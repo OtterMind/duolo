@@ -298,6 +298,15 @@ host_commands! {
         write_paste(&dir, &name, &data)
     }
 
+    /// An image going with a message to a task on this host, from the desktop that has it (picked there, or
+    /// received from a phone): kept under its id once checked to be the image named.
+    fn put_image(host, image: duolo_core::Image, data: String) -> () {
+        use base64::Engine as _;
+        let data = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| UserError::ImageUnavailable)?;
+        let paths = host.engine().paths().clone();
+        duolo_engine::attachments::keep_image(&paths, &image, &data)
+    }
+
     /// Creates a folder as a project (a new git repository), in `~/DuoloProjects` when `parent` is empty.
     fn create_project_folder(host, name: String, parent: Option<String>) -> String {
         let parent = parent.map(PathBuf::from).unwrap_or_else(projects_dir);

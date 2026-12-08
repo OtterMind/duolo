@@ -447,6 +447,21 @@ impl Hosts {
         }
     }
 
+    /// Sends the images of a message for a task on host `id` there, from this computer's `attachments/` (where the
+    /// desktop keeps those picked here and those received from phones); this computer keeps its copies, to show them.
+    pub fn send_images(&self, id: &str, paths: &Paths, images: &[duolo_core::Image]) -> Res<()> {
+        use base64::Engine as _;
+        for image in images {
+            let path = paths.image(image).ok_or(UserError::ImageUnavailable)?;
+            let data = std::fs::read(&path).map_err(|_| UserError::ImageUnavailable)?;
+            let data = base64::engine::general_purpose::STANDARD.encode(data);
+            let image = duolo_core::Image { key: None, ..image.clone() };
+            self.call(id, "put_image", serde_json::json!({ "image": image, "data": data }))?;
+            duolo_engine::attachments::mark_remote(paths, &image);
+        }
+        Ok(())
+    }
+
     /// Passes a UI command on to the host, waiting as long as a merge or a pull request may take
     /// ([`CALL_TIMEOUT`]). Only the commands a host runs (`commands::METHODS`), its snapshot and `attach` go through.
     pub fn call(&self, id: &str, method: &str, params: Value) -> Res<Value> {

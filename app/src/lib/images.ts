@@ -1,7 +1,7 @@
 // Images sent with a message (docs/design/attachments.md): picked, pasted or dropped, kept on this computer by
 // the backend (`attachments/`), and sent by id with the message.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { api, type Image } from "./api";
 
@@ -13,15 +13,33 @@ const LONG_SIDE = 2048;
 const IMAGE_FILE = /\.(png|jpe?g|webp|gif)$/i;
 export const isImagePath = (path: string) => IMAGE_FILE.test(path);
 
-/** Who takes images dropped on the window now (the open chat or new-task panel); the last to ask wins. */
-let dropTarget: ((paths: string[]) => void) | null = null;
+/** Where images dropped on the window may go: each open chat input and the new-task panel. */
+interface DropTarget {
+  /** The part of the window it covers. */
+  zone(): Element | null;
+  take(paths: string[]): void;
+  /** A dialog over everything else: it takes every drop while open. */
+  modal: boolean;
+}
+const dropTargets: DropTarget[] = [];
 
-/** Hands paths dropped on the window to the open input; false when none takes images or none is an image. */
-export function dropImages(paths: string[]) {
+/**
+ * Hands image files dropped on the window at `at` (CSS pixels) to the input under it: an open dialog's, or the chat
+ * pane's it was dropped on, or the only one there is. False when none takes them or none is an image.
+ */
+export function dropImages(paths: string[], at?: { x: number; y: number }) {
   const images = paths.filter(isImagePath);
-  if (!dropTarget || images.length === 0) return false;
-  dropTarget(images);
-  return true;
+  const target = images.length > 0 ? dropTargetAt(at) : undefined;
+  target?.take(images);
+  return !!target;
+}
+
+function dropTargetAt(at?: { x: number; y: number }) {
+  const modal = [...dropTargets].reverse().find((t) => t.modal);
+  if (modal) return modal;
+  const hit = at ? document.elementFromPoint(at.x, at.y) : null;
+  const under = hit ? dropTargets.find((t) => t.zone()?.contains(hit)) : undefined;
+  return under ?? (dropTargets.length === 1 ? dropTargets[0] : undefined);
 }
 
 /** An image ready to go, or one still being saved. */
@@ -30,24 +48,37 @@ export interface DraftImage {
   image: Image | null;
 }
 
+interface DropOptions {
+  /** The pane whose drops come here; without one, only while it is the only input taking images. */
+  zone?: RefObject<Element | null>;
+  modal?: boolean;
+  /** False while it doesn't take images (a plain terminal chosen). */
+  enabled?: boolean;
+}
+
 /**
  * Images waiting to go with the message being written. `ready` is false while one is still being saved; `take`
- * hands the saved ones over and empties the list. While `dropping` is true, images dropped on the window come here.
+ * hands the saved ones over and empties the list. Images dropped on the window come here as `drop` says. One taken
+ * out, or left when the input goes away, is deleted (`discardImage`).
  */
-export function useImageDraft(onError: (err: unknown) => void, dropping = true) {
+export function useImageDraft(onError: (err: unknown) => void, drop: DropOptions = {}) {
   const [images, setImages] = useState<DraftImage[]>([]);
   const next = useRef(0);
   const count = useRef(0);
   count.current = images.length;
+  const latest = useRef(images);
+  latest.current = images;
 
-  const save = (saving: Promise<Image>[]) => {
-    const room = MAX_IMAGES - count.current;
-    if (saving.length > room) onError({ code: "tooManyImages" });
-    const kept = saving.slice(0, Math.max(room, 0));
-    for (const promise of kept) {
+  /** Saves at most as many as there is room for: the rest aren't saved at all. */
+  const save = <T,>(inputs: T[], saving: (input: T) => Promise<Image>) => {
+    const room = Math.max(MAX_IMAGES - count.current, 0);
+    if (inputs.length > room) onError({ code: "tooManyImages" });
+    const kept = inputs.slice(0, room);
+    count.current += kept.length;
+    for (const input of kept) {
       const key = next.current++;
       setImages((list) => [...list, { key, image: null }]);
-      promise.then(
+      saving(input).then(
         (image) => setImages((list) => list.map((d) => (d.key === key ? { key, image } : d))),
         (err) => {
           setImages((list) => list.filter((d) => d.key !== key));
@@ -55,37 +86,53 @@ export function useImageDraft(onError: (err: unknown) => void, dropping = true) 
         },
       );
     }
-    count.current += kept.length;
   };
-  const addFiles = (files: Blob[]) => save(files.map((file) => shrink(file).then(api.saveImage)));
-  const addPaths = (paths: string[]) => save(paths.map((path) => api.saveImageFile(path)));
+  const addFiles = (files: Blob[]) => save(files, (file) => shrink(file).then(api.saveImage));
+  const addPaths = (paths: string[]) => save(paths, (path) => api.saveImageFile(path));
 
   const addPathsRef = useRef(addPaths);
   addPathsRef.current = addPaths;
+  const zone = drop.zone;
+  const modal = drop.modal ?? false;
+  const enabled = drop.enabled ?? true;
   useEffect(() => {
-    if (!dropping) return;
-    const target = (paths: string[]) => addPathsRef.current(paths);
-    const before = dropTarget;
-    dropTarget = target;
+    if (!enabled) return;
+    const target: DropTarget = { zone: () => zone?.current ?? null, take: (paths) => addPathsRef.current(paths), modal };
+    dropTargets.push(target);
     return () => {
-      if (dropTarget === target) dropTarget = before;
+      const at = dropTargets.indexOf(target);
+      if (at >= 0) dropTargets.splice(at, 1);
     };
-  }, [dropping]);
+  }, [zone, modal, enabled]);
+
+  // Images never sent are deleted when the input goes away.
+  useEffect(
+    () => () => {
+      for (const d of latest.current) if (d.image) api.discardImage(d.image.id);
+    },
+    [],
+  );
 
   return {
     images,
     ready: images.every((d) => d.image),
     addFiles,
     addPaths,
-    remove: (key: number) => setImages((list) => list.filter((d) => d.key !== key)),
+    remove: (key: number) => {
+      const removed = latest.current.find((d) => d.key === key)?.image;
+      if (removed) api.discardImage(removed.id);
+      setImages((list) => list.filter((d) => d.key !== key));
+    },
     /** The saved images, and the list emptied. */
     take: () => {
       const taken = images.flatMap((d) => (d.image ? [d.image] : []));
       setImages([]);
+      count.current = 0;
       return taken;
     },
-    /** Puts images back (a send that failed). */
-    restore: (back: Image[]) => setImages(back.map((image) => ({ key: next.current++, image }))),
+    /** Puts images taken for a send that failed back before those added since. */
+    restore: (back: Image[]) =>
+      setImages((list) => [...back.map((image) => ({ key: next.current++, image })), ...list]),
   };
 }
 

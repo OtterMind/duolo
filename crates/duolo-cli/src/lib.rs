@@ -689,6 +689,9 @@ fn serve(paths: Paths) -> Result<()> {
         engine.set_cli_dir(dir);
     }
     let host = std::sync::Arc::new(duolo_host::HostState::new(engine));
+    // Images of tasks closed since, as the desktop does for its own.
+    let sweeping = host.clone();
+    std::thread::spawn(move || duolo_engine::ops::sweep_attachments(&sweeping.engine));
     duolo_host::serve::serve(std::io::stdin().lock(), std::io::stdout(), host);
     Ok(())
 }

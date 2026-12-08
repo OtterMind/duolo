@@ -137,7 +137,7 @@ impl Driver for Codex {
 
 /// What the user says; Codex reads the images from their files.
 fn input(message: &Outgoing) -> Vec<Value> {
-    let images = message.images.iter().map(|path| json!({"type": "localImage", "path": path}));
+    let images = message.images.iter().map(|a| json!({"type": "localImage", "path": a.path}));
     let text = Some(message.text.trim())
         .filter(|t| !t.is_empty())
         .map(|text| json!({"type": "text", "text": text, "text_elements": []}));
@@ -275,7 +275,7 @@ mod tests {
         let message = crate::with_png("Why is this red?");
         let input = input(&message);
         assert_eq!(input[0]["text"], "Why is this red?");
-        assert_eq!(input[1], json!({"type": "localImage", "path": message.images[0]}));
+        assert_eq!(input[1], json!({"type": "localImage", "path": message.images[0].path}));
     }
 
     #[test]

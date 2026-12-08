@@ -115,16 +115,23 @@ pub struct Spec {
     /// 新开会话时第一句话（需求或交接说明）。接回原来的会话时不发。
     pub prompt: Option<String>,
     /// Images that go with `prompt`.
-    pub images: Vec<PathBuf>,
+    pub images: Vec<Attachment>,
     /// 不问你能做多少事，之后可以用 [`Chat::set_permission`] 换。
     pub permission: Permission,
 }
 
-/// One message for the agent: the words and the images with them (files, see `duolo_core::Paths::image`).
+/// An image sent with a message: what it is, and its file (see `duolo_core::Paths::image`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attachment {
+    pub image: Image,
+    pub path: PathBuf,
+}
+
+/// One message for the agent: the words and the images with them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Outgoing {
     pub text: String,
-    pub images: Vec<PathBuf>,
+    pub images: Vec<Attachment>,
 }
 
 impl Outgoing {
@@ -134,7 +141,7 @@ impl Outgoing {
 
     /// The text with the images' paths after it, for agents that only take words: they can open the files.
     pub fn text_with_paths(&self) -> String {
-        let paths = self.images.iter().map(|p| p.display().to_string());
+        let paths = self.images.iter().map(|a| a.path.display().to_string());
         std::iter::once(self.text.trim().to_string())
             .chain(paths)
             .filter(|s| !s.is_empty())
@@ -142,11 +149,23 @@ impl Outgoing {
             .join("\n")
     }
 
-    /// Each image's type and its bytes in base64, for protocols that take images inline. One that can't be read
-    /// (deleted meanwhile) is left out.
-    fn inline_images(&self) -> Vec<(&'static str, String)> {
-        self.images.iter().filter_map(|path| Some((Image::mime_of(path)?, base64_file(path)?))).collect()
+    /// Each image's type and its bytes in base64, for protocols that take images inline; an error (for the user)
+    /// when one can't be read: the message doesn't go without it.
+    fn inline_images(&self) -> Result<Vec<(&'static str, String)>, String> {
+        self.images
+            .iter()
+            .map(|a| Image::mime_of(&a.path).zip(base64_file(&a.path)).ok_or_else(image_unavailable))
+            .collect()
     }
+
+    /// The first image whose file is gone.
+    fn missing_image(&self) -> Option<&Attachment> {
+        self.images.iter().find(|a| !a.path.is_file())
+    }
+}
+
+fn image_unavailable() -> String {
+    duolo_core::t("error.imageUnavailable")
 }
 
 impl From<&str> for Outgoing {
@@ -181,7 +200,16 @@ pub(crate) fn with_png(text: &str) -> Outgoing {
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!("duolo-chat-{}-{n}.png", std::process::id()));
     std::fs::write(&path, b"\x89PNG\r\n\x1a\n").unwrap();
-    Outgoing { text: text.into(), images: vec![path] }
+    let image = Image {
+        id: format!("test{n:012}"),
+        mime: "image/png".into(),
+        width: 1,
+        height: 1,
+        bytes: 8,
+        sha256: String::new(),
+        key: None,
+    };
+    Outgoing { text: text.into(), images: vec![Attachment { image, path }] }
 }
 
 fn base64_file(path: &Path) -> Option<String> {
@@ -201,6 +229,11 @@ pub enum Entry {
 pub enum Update {
     /// 这次用的会话编号：新开的，或者接回的。
     Session(String),
+    /// A message of the user's that went to the agent just now, with its images.
+    Sent {
+        text: String,
+        images: Vec<Image>,
+    },
     /// 接回会话时它重放的以前的对话（之前可能已经记过，由调用方去重）。
     History(Vec<Entry>),
     Entry(Entry),
@@ -596,10 +629,16 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
         };
         {
             let mut inner = link.inner();
+            // An image gone since it was queued: the message isn't sent without it, nor shown as sent.
+            if message.missing_image().is_some() {
+                inner.error = Some(image_unavailable());
+                continue;
+            }
             inner.working = true;
             inner.error = None;
             inner.turn_end = None;
-            inner.updates.push(Update::Entry(Entry::User(message.text.clone())));
+            let images = message.images.iter().map(|a| a.image.clone()).collect();
+            inner.updates.push(Update::Sent { text: message.text.clone(), images });
         }
         let result = driver.prompt(link, &message);
         let mut inner = link.inner();

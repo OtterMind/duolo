@@ -177,8 +177,9 @@ pub async fn execute(app: AppHandle, command: Command) -> Res<CommandResult> {
 #[tauri::command]
 pub async fn save_image_file(app: AppHandle, path: String) -> Res<Image> {
     blocking(app, move |state| {
-        let data = std::fs::read(&path).map_err(|_| UserError::ImageUnavailable)?;
-        duolo_engine::attachments::save_image(state.engine().paths(), &data)
+        let paths = state.engine().paths().clone();
+        let data = duolo_engine::attachments::read_image_file(std::path::Path::new(&path))?;
+        duolo_engine::attachments::save_image(&paths, &data)
     })
     .await
 }
@@ -188,7 +189,21 @@ pub async fn save_image_file(app: AppHandle, path: String) -> Res<Image> {
 pub async fn save_image(app: AppHandle, request: tauri::ipc::Request<'_>) -> Res<Image> {
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err(UserError::ImageUnavailable.into()) };
     let data = data.clone();
-    blocking(app, move |state| duolo_engine::attachments::save_image(state.engine().paths(), &data)).await
+    blocking(app, move |state| {
+        let paths = state.engine().paths().clone();
+        duolo_engine::attachments::save_image(&paths, &data)
+    })
+    .await
+}
+
+/// Deletes an image taken out of a message before it was sent.
+#[tauri::command]
+pub async fn discard_image(app: AppHandle, id: String) -> Res<()> {
+    blocking(app, move |state| {
+        duolo_engine::ops::discard_image(&state.engine, &id);
+        Ok(())
+    })
+    .await
 }
 
 /// The plugin host, or "unavailable" before it has started.

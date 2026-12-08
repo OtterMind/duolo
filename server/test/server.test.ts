@@ -269,6 +269,8 @@ describe("Duolo server", () => {
     // Sending it again after a lost answer is fine; another image can't take the id.
     expect((await blob(id, { method: "PUT", token: phoneToken, to: macId, body: sealed })).status).toBe(200);
     expect((await blob(id, { method: "PUT", token: phoneToken, to: macId, body: Buffer.from("other") })).status).toBe(409);
+    const sameLength = Buffer.from("sealed image BYTES");
+    expect((await blob(id, { method: "PUT", token: phoneToken, to: macId, body: sameLength })).status).toBe(409);
     expect((await blob("short", { method: "PUT", token: phoneToken, to: macId, body: sealed })).status).toBe(400);
 
     const taken = await blob(id, { token: macToken });
@@ -289,6 +291,38 @@ describe("Duolo server", () => {
 
     const tooBig = Buffer.alloc(11 * 1024 * 1024);
     expect((await blob("img-too-big-0123456", { method: "PUT", token: phoneToken, to: macId, body: tooBig })).status).toBe(413);
+    // Refused before the body is read.
+    const anonymous = await fetch(`${base}/v1/blobs/img-anonymous-0123`, {
+      method: "PUT",
+      headers: { "content-type": "application/octet-stream", "duolo-to": macId },
+      body: sealed,
+    });
+    expect(anonymous.status).toBe(401);
+  });
+
+  it("keeps a user's sealed images within the quota, even when they come at once", async () => {
+    const instance = await startInstance({ blobQuotaBytes: 250 });
+    const http = instance.ws.replace(/^ws:/, "http:");
+    const put = (id: string, body: Buffer) =>
+      fetch(`${http}/v1/blobs/${id}`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${phoneToken}`, "content-type": "application/octet-stream", "duolo-to": macId },
+        body,
+      }).then((r) => r.status);
+    try {
+      const ids = Array.from({ length: 5 }, (_, i) => `img-quota-000000${i}`);
+      const statuses = await Promise.all(ids.map((id) => put(id, Buffer.alloc(100, 1))));
+      expect(statuses.filter((s) => s === 200)).toHaveLength(2);
+      expect(statuses.filter((s) => s === 413)).toHaveLength(3);
+      // A retry of one that made it is still fine at the edge of the quota: it isn't counted again.
+      const kept = ids[statuses.indexOf(200)];
+      expect(await put(kept, Buffer.alloc(100, 1))).toBe(200);
+      for (const id of ids) {
+        await fetch(`${http}/v1/blobs/${id}`, { method: "DELETE", headers: { authorization: `Bearer ${macToken}` } });
+      }
+    } finally {
+      await instance.close();
+    }
   });
 
   it("keeps messages sent right after connecting, before the server has checked who it is", async () => {

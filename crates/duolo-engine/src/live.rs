@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use duolo_agent::{Entry, Home, HookEvent, Sessions, Watch};
-use duolo_chat::Outgoing;
+use duolo_chat::{Attachment, Outgoing};
 use duolo_core::{AgentKey, AgentRole, EventKind, Image, Speaker, State, TaskEvent, TaskId, UserError};
 use duolo_pty::{AgentState, Reported};
 
@@ -57,9 +57,10 @@ pub(crate) struct LiveState {
     diff: HashMap<TaskId, duolo_git::DiffStat>,
     /// Agent 还没准备好时收到的消息，准备好后再发。
     pub(crate) pending: HashMap<AgentKey, Vec<Outgoing>>,
-    /// Images of messages sent, with the text sent, until the agent's record of the message is read back (see
-    /// `record`): the agent's record has no images, or only their paths.
-    sent_images: HashMap<TaskId, VecDeque<(String, Vec<Image>)>>,
+    /// Images of messages typed into an agent's terminal, with the text typed, until the agent's record of the
+    /// message is read back (see `record`): the agent's record has no images, or only their paths. A chat says what
+    /// it sent itself (`Update::Sent`).
+    sent_images: HashMap<AgentKey, VecDeque<SentImages>>,
     /// A command to type into a shell once it is ready, without Enter (see `early_exit`).
     pub(crate) typed: HashMap<AgentKey, String>,
     /// Original text and audit details for sent prompts awaiting their transcript echo.
@@ -443,9 +444,11 @@ impl Engine {
     /// Keep the user's words in conversation history and attach the effective input for auditing.
     pub(crate) fn record(&mut self, task: TaskId, mut kind: EventKind) -> Option<u64> {
         if let EventKind::Message { speaker: Speaker::User, agent, text, transform, images } = &mut kind {
-            if let Some((sent, sent_images)) = self.take_sent_images(task, text) {
-                *text = sent;
-                *images = sent_images;
+            if images.is_empty() {
+                if let Some(sent) = self.take_sent_images(AgentKey { task, agent: *agent }, text) {
+                    *text = sent.text;
+                    *images = sent.images;
+                }
             }
             // Read back from the agent's transcript, what Duolo told it (a handoff, "continue") is not the user's;
             // a request the user passed on with it is.
@@ -683,13 +686,11 @@ impl Engine {
                         self.live.pending.remove(&key);
                     }
                     if let Some(message) = next {
-                        let text = self.terminal_text(key, &message);
-                        let _ = self.paste(key, &text, true);
+                        let _ = self.type_message(key, &message);
                     }
                 } else if let Some(queued) = self.live.pending.remove(&key) {
                     for message in queued {
-                        let text = self.terminal_text(key, &message);
-                        let _ = self.paste(key, &text, true);
+                        let _ = self.type_message(key, &message);
                     }
                 }
             }
@@ -933,8 +934,7 @@ impl Engine {
         // Behind messages already waiting: they go first.
         let waiting = self.live.pending.get(&key).is_some_and(|q| !q.is_empty());
         if !waiting && self.accepts_message(key) {
-            let text = self.terminal_text(key, &message);
-            return self.paste(key, &text, true);
+            return self.type_message(key, &message);
         }
         self.queue_message(key, message);
         Ok(())
@@ -949,48 +949,72 @@ impl Engine {
     /// What to type into an agent's terminal for `message`: images go by their paths, as the agent declares.
     pub(crate) fn terminal_text(&self, key: AgentKey, message: &Outgoing) -> String {
         match self.plugin_of(key) {
-            Ok(plugin) if !message.images.is_empty() => plugin.with_image_refs(&message.text, &message.images),
+            Ok(plugin) if !message.images.is_empty() => {
+                let paths: Vec<PathBuf> = message.images.iter().map(|a| a.path.clone()).collect();
+                plugin.with_image_refs(&message.text, &paths)
+            }
             _ => message.text.clone(),
         }
     }
 
-    /// The files of images sent with a message; an error when one isn't on this computer.
-    pub(crate) fn image_files(&self, images: &[Image]) -> Result<Vec<PathBuf>> {
+    /// Types `message` into the agent's terminal and presses Enter; its images go on the event the agent's record
+    /// of it becomes.
+    fn type_message(&mut self, key: AgentKey, message: &Outgoing) -> Result<()> {
+        let text = self.terminal_text(key, message);
+        self.paste(key, &text, true)?;
+        let images: Vec<Image> = message.images.iter().map(|a| a.image.clone()).collect();
+        self.remember_images(key, &message.text, &images);
+        Ok(())
+    }
+
+    /// The images sent with a message and their files; an error when one isn't on this computer.
+    pub(crate) fn image_files(&self, images: &[Image]) -> Result<Vec<Attachment>> {
         if images.len() > Image::MAX {
             return Err(UserError::TooManyImages.into());
         }
         images
             .iter()
             .map(|image| {
-                self.paths.image(image).filter(|path| path.is_file()).ok_or(UserError::ImageUnavailable.into())
+                let path = self.paths.image(image).filter(|path| path.is_file()).ok_or(UserError::ImageUnavailable)?;
+                Ok(Attachment { image: image.clone(), path })
             })
             .collect()
     }
 
-    /// Remembers the images of a message sent as `sent`, for the event the agent's record of it becomes.
-    pub(crate) fn remember_images(&mut self, task: TaskId, sent: &str, images: &[Image]) {
+    /// Ids of the images tasks have: their requests', and those of messages waiting to go. Sent messages' are in
+    /// the event logs (see `attachments::sweep`).
+    pub(crate) fn images_in_use(&self) -> HashSet<String> {
+        let requests = self.state.tasks.iter().flat_map(|t| &t.images).map(|i| i.id.clone());
+        let pending = self.live.pending.values().flatten().flat_map(|m| &m.images).map(|a| a.image.id.clone());
+        requests.chain(pending).collect()
+    }
+
+    /// Remembers the images of a message `key` got as `sent`, for the event the agent's record of it becomes.
+    pub(crate) fn remember_images(&mut self, key: AgentKey, sent: &str, images: &[Image]) {
         if images.is_empty() {
             return;
         }
-        let queue = self.live.sent_images.entry(task).or_default();
+        let queue = self.live.sent_images.entry(key).or_default();
         if queue.len() >= 100 {
             queue.pop_front();
         }
-        queue.push_back((sent.trim().to_string(), images.to_vec()));
+        queue.push_back(SentImages { text: sent.trim().to_string(), images: images.to_vec() });
     }
 
-    /// The images sent with the message the agent records as `text`, and the text as sent. Messages go in order, so
-    /// only the oldest waiting is looked at. The record may name the images its own way (paths, `[Image #1]`), so
-    /// it is taken when it contains what was sent.
-    fn take_sent_images(&mut self, task: TaskId, text: &str) -> Option<(String, Vec<Image>)> {
-        let queue = self.live.sent_images.get_mut(&task)?;
-        let (sent, _) = queue.front()?;
-        if !sent.is_empty() && !text.contains(sent.as_str()) {
-            return None;
-        }
-        let taken = queue.pop_front();
+    /// A new process: what the last one was sent won't be read back from this one's record.
+    pub(crate) fn forget_sent_images(&mut self, key: AgentKey) {
+        self.live.sent_images.remove(&key);
+    }
+
+    /// The message with images the agent records as `text`. The record may name the images its own way (paths,
+    /// `[Image #1]`), so it is the one when it contains the words sent; one of only images when it has no other
+    /// words. Messages go in order: those before the one found were recorded in some way not recognized.
+    fn take_sent_images(&mut self, key: AgentKey, text: &str) -> Option<SentImages> {
+        let queue = self.live.sent_images.get_mut(&key)?;
+        let found = queue.iter().position(|sent| sent.recorded_as(text))?;
+        let taken = queue.drain(..=found).next_back();
         if queue.is_empty() {
-            self.live.sent_images.remove(&task);
+            self.live.sent_images.remove(&key);
         }
         taken
     }
@@ -1020,8 +1044,8 @@ impl Engine {
         let t = self.state.task(task).ok_or(UserError::TaskNotFound)?;
         // 还没启动过的空白任务：这句话成为它的需求，随启动交给 Agent，不用再发一遍。
         // 调度 bot 没有需求（见 `name_task`），它的第一句话照常发。
-        let becomes_prompt = !text.is_empty()
-            && t.prompt.is_empty()
+        let becomes_prompt = t.prompt.is_empty()
+            && t.images.is_empty()
             && t.agent(key.agent).is_some_and(|a| !a.launched)
             && self.state.bot != Some(task);
         let initial = (becomes_prompt && sent != text).then_some((key.agent, sent));
@@ -1034,13 +1058,10 @@ impl Engine {
         self.name_task_with_prompt(task, text, None, initial)?;
         let message = Outgoing { text: sent.trim().to_string(), images: files };
         if self.is_running(key) {
-            self.remember_images(task, sent, images);
             self.submit(key, message)
         } else {
-            // Started with the request: it remembers the request's images itself.
             self.start_agent(key)?;
             if !becomes_prompt {
-                self.remember_images(task, sent, images);
                 self.queue_message(key, message);
             }
             Ok(())
@@ -1184,6 +1205,7 @@ impl Engine {
         if let (Some(rewrites), Some(successor)) = (self.live.rewrites.remove(&key), successor) {
             self.live.rewrites.entry(successor).or_default().extend(rewrites);
         }
+        self.forget_sent_images(key);
         let unsent = self.take_unsent(key);
         let queued: Vec<Outgoing> = unsent
             .into_iter()
@@ -1203,13 +1225,46 @@ impl Engine {
         self.live.settling.retain(|k, _| k.task != task);
         self.live.prompt.retain(|k, _| k.task != task);
         self.live.pending.retain(|k, _| k.task != task);
-        self.live.sent_images.remove(&task);
+        self.live.sent_images.retain(|k, _| k.task != task);
         self.live.submitting.retain(|k, _| k.task != task);
         self.live.held.retain(|k, _| k.task != task);
         self.live.rewrites.retain(|k, _| k.task != task);
         self.live.settled.retain(|k| k.task != task);
         self.live.diff.remove(&task);
         self.launch_env.retain(|k, _| k.task != task);
+    }
+}
+
+/// The images of a message typed into a terminal, until the agent's record of it is read back.
+#[derive(Debug)]
+pub(crate) struct SentImages {
+    text: String,
+    images: Vec<Image>,
+}
+
+impl SentImages {
+    /// Whether the agent's record `text` is this message: it has the words sent, or for images alone, nothing but
+    /// what stands for the images (their paths, a bracketed placeholder).
+    fn recorded_as(&self, text: &str) -> bool {
+        if !self.text.is_empty() {
+            return text.contains(self.text.as_str());
+        }
+        let mut rest = text.to_string();
+        for image in &self.images {
+            while let Some(at) = rest.find(&image.id) {
+                // The whole path or reference around the id.
+                let start = rest[..at].rfind(char::is_whitespace).map_or(0, |i| i + 1);
+                let end = rest[at..].find(char::is_whitespace).map_or(rest.len(), |i| at + i);
+                rest.replace_range(start..end, " ");
+            }
+        }
+        while let (Some(open), Some(close)) = (rest.find('['), rest.find(']')) {
+            if close < open {
+                break;
+            }
+            rest.replace_range(open..=close, " ");
+        }
+        rest.trim().is_empty()
     }
 }
 
@@ -1262,6 +1317,68 @@ mod tests {
             assert!(Instant::now() < deadline, "timed out waiting for {what}: {all:#?}");
             thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    fn image(id: &str) -> Image {
+        Image {
+            id: id.into(),
+            mime: "image/png".into(),
+            width: 1,
+            height: 1,
+            bytes: 1,
+            sha256: String::new(),
+            key: None,
+        }
+    }
+
+    #[test]
+    fn images_go_on_the_record_of_the_message_they_were_typed_with() {
+        let (_dir, mut engine, project) = engine("sleep 30");
+        let task = engine.create_task(&project, "").unwrap();
+        let key = AgentKey { task, agent: 0 };
+        let (a, b) = (image("aaaaaaaaaaaaaaaa"), image("bbbbbbbbbbbbbbbb"));
+        engine.remember_images(key, "", std::slice::from_ref(&a));
+        engine.remember_images(key, "Why is this red?", std::slice::from_ref(&b));
+        // Words of the user's own, typed into the terminal: not the message of images alone.
+        assert!(engine.take_sent_images(key, "fix the build").is_none());
+        // Images alone are recorded by their paths or a placeholder.
+        let taken = engine.take_sent_images(key, "[Image #1] /home/u/.duolo/attachments/aaaaaaaaaaaaaaaa.png");
+        assert_eq!(taken.map(|s| s.images), Some(vec![a.clone()]));
+        assert_eq!(engine.take_sent_images(key, "Why is this red? [Image #1]").map(|s| s.images), Some(vec![b]));
+        assert!(engine.live.sent_images.is_empty());
+
+        // One whose record wasn't recognized doesn't hold back the next.
+        engine.remember_images(key, "first", std::slice::from_ref(&a));
+        engine.remember_images(key, "second", std::slice::from_ref(&a));
+        assert_eq!(engine.take_sent_images(key, "second").map(|s| s.text), Some("second".into()));
+        assert!(engine.take_sent_images(key, "first").is_none(), "dropped: messages go in order");
+        // Another agent's, or one of a process since replaced, is not taken.
+        engine.remember_images(key, "", std::slice::from_ref(&a));
+        assert!(engine.take_sent_images(AgentKey { task, agent: 1 }, "").is_none());
+        engine.forget_sent_images(key);
+        assert!(engine.take_sent_images(key, "").is_none());
+    }
+
+    #[test]
+    fn a_blank_task_starts_with_images_alone() {
+        let (_dir, engine, project) = engine("sleep 30");
+        let engine = Mutex::new(engine);
+        let task = engine.lock().unwrap().create_task(&project, "").unwrap();
+        let paths = engine.lock().unwrap().paths().clone();
+        let image = crate::attachments::save_image(&paths, b"GIF89a\x01\x00\x01\x00").unwrap();
+        let sent = execute(&engine, Command::SendMessage { task, text: String::new(), images: vec![image.clone()] });
+        assert!(sent.ok, "{sent:?}");
+        let mut engine = engine.into_inner().unwrap();
+        let t = engine.state().task(task).unwrap();
+        assert_eq!(t.images, vec![image.clone()], "the request's images");
+        assert!(t.agents[0].launched || engine.is_running(AgentKey { task, agent: 0 }));
+        let key = AgentKey { task, agent: 0 };
+        // Started with them: not queued to go again.
+        assert!(engine.queued_texts(key).is_none());
+        let (spec, _) = engine.session_spec(key, true, None).unwrap();
+        let path = paths.image(&image).unwrap().display().to_string();
+        assert!(spec.args.iter().any(|a| a.contains(&path)), "{:?}", spec.args);
+        engine.shutdown();
     }
 
     /// 通过 `ops` 执行命令，和桌面应用一样。

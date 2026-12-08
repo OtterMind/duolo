@@ -1126,6 +1126,8 @@ export const api = {
   /** Keeps an image for a message on this computer; the body goes as raw bytes. */
   saveImage: (data: Uint8Array) => invokeLocal<Image>("save_image", data),
   saveImageFile: (path: string) => invokeLocal<Image>("save_image_file", { path }),
+  /** Deletes an image taken out of a message before it was sent; never one a task has. */
+  discardImage: (id: string) => void invokeLocal<void>("discard_image", { id }).catch(() => {}),
   suggestBranch: (prompt: string) => invoke<string | null>("suggest_branch", { prompt }),
   renameBranch: (task: number, branch: string) => invoke<void>("rename_branch", { task, branch }),
   projectRepos: (project: string) => invoke<Repo[]>("project_repos", { project }),

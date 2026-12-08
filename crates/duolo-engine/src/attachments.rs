@@ -2,12 +2,33 @@
 //! docs/design/attachments.md). Images from a phone are put there by `duolo-link`; this saves the ones picked,
 //! pasted or dropped on this computer.
 
+use std::collections::HashSet;
+use std::io::Read;
+use std::path::Path;
+use std::time::Duration;
+
 use anyhow::{Context, Result};
 use duolo_core::{Image, Paths, UserError};
 use sha2::{Digest, Sha256};
 
 /// The largest image taken from this computer. The desktop scales big screenshots down before saving.
 pub const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+
+/// An image no task has is kept this long before [`sweep`] deletes it: it may be in a draft not sent yet, or
+/// received for a command another process is about to run.
+pub const UNUSED_FOR: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Reads an image file picked on this computer, at most [`MAX_IMAGE_BYTES`] of it: a bigger one is refused
+/// without reading it all.
+pub fn read_image_file(path: &Path) -> Result<Vec<u8>> {
+    let file = std::fs::File::open(path).map_err(|_| UserError::ImageUnavailable)?;
+    let mut data = Vec::new();
+    file.take(MAX_IMAGE_BYTES as u64 + 1).read_to_end(&mut data).map_err(|_| UserError::ImageUnavailable)?;
+    if data.len() > MAX_IMAGE_BYTES {
+        return Err(UserError::ImageUnavailable.into());
+    }
+    Ok(data)
+}
 
 /// Keeps `data` as a new image and returns it; refused when it's not a JPEG, PNG, WebP or GIF, or too big.
 pub fn save_image(paths: &Paths, data: &[u8]) -> Result<Image> {
@@ -32,6 +53,73 @@ pub fn save_image(paths: &Paths, data: &[u8]) -> Result<Image> {
     std::fs::write(&partial, data)?;
     std::fs::rename(&partial, &path)?;
     Ok(image)
+}
+
+/// Keeps an image sent from another computer (a remote host's desktop) under its own id, once it is checked to be
+/// what `image` says. One already kept is fine.
+pub fn keep_image(paths: &Paths, image: &Image, data: &[u8]) -> Result<()> {
+    let path = paths.image(image).ok_or(UserError::ImageUnavailable)?;
+    if path.is_file() {
+        return Ok(());
+    }
+    let same = data.len() <= MAX_IMAGE_BYTES
+        && Image::sniff(data) == Some(image.mime.as_str())
+        && (image.sha256.is_empty() || hex(&Sha256::digest(data)) == image.sha256.to_ascii_lowercase());
+    if !same {
+        return Err(UserError::ImageUnavailable.into());
+    }
+    std::fs::create_dir_all(paths.attachments())?;
+    let partial = path.with_extension("partial");
+    std::fs::write(&partial, data)?;
+    std::fs::rename(&partial, &path)?;
+    Ok(())
+}
+
+/// Marks an image as sent to a remote host: its copy here shows it in that host's tasks, which [`sweep`] can't see.
+pub fn mark_remote(paths: &Paths, image: &Image) {
+    let _ = std::fs::write(paths.attachments().join(format!("{}.remote", image.id)), b"");
+}
+
+/// Deletes the file of an image taken out of a message before it was sent, unless a task has it.
+pub fn discard(paths: &Paths, id: &str, in_use: &HashSet<String>) {
+    if !Image::valid_id(id) || in_use.contains(id) {
+        return;
+    }
+    for (_, ext) in Image::TYPES {
+        let _ = std::fs::remove_file(paths.attachments().join(format!("{id}.{ext}")));
+    }
+}
+
+/// Deletes images no task has any more (a draft never sent, a task closed with its history) that have not been
+/// touched for `unused_for`: those in `in_use` (tasks' requests, messages waiting to go) and those named in an
+/// event log are kept. Returns how many were deleted.
+pub fn sweep(paths: &Paths, in_use: &HashSet<String>, unused_for: Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(paths.attachments()) else { return 0 };
+    let mut unused: Vec<(String, std::path::PathBuf)> = entries
+        .flatten()
+        .filter(|entry| {
+            entry.metadata().ok().and_then(|m| m.modified().ok()?.elapsed().ok()).is_some_and(|age| age >= unused_for)
+        })
+        .filter_map(|entry| {
+            let path = entry.path();
+            let id = path.file_stem()?.to_str()?.to_string();
+            let remote = path.with_file_name(format!("{id}.remote")).exists();
+            (Image::valid_id(&id) && !in_use.contains(&id) && !remote && path.extension()? != "remote")
+                .then_some((id, path))
+        })
+        .collect();
+    if unused.is_empty() {
+        return 0;
+    }
+    // Messages sent with images: their ids are in the events of the tasks still there.
+    for entry in std::fs::read_dir(paths.events()).into_iter().flatten().flatten() {
+        let Ok(log) = std::fs::read_to_string(entry.path()) else {
+            // Not knowing what it has, nothing is deleted.
+            return 0;
+        };
+        unused.retain(|(id, _)| !log.contains(id.as_str()));
+    }
+    unused.iter().filter(|(_, path)| std::fs::remove_file(path).is_ok()).count()
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -107,5 +195,52 @@ mod tests {
         assert_eq!(std::fs::read(paths.image(&image).unwrap()).unwrap(), png(4, 3));
         let refused = save_image(&paths, b"#!/bin/sh").unwrap_err();
         assert_eq!(refused.downcast_ref::<UserError>(), Some(&UserError::ImageUnavailable));
+    }
+
+    #[test]
+    fn reads_picked_files_only_up_to_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let small = dir.path().join("a.png");
+        std::fs::write(&small, png(1, 1)).unwrap();
+        assert_eq!(read_image_file(&small).unwrap(), png(1, 1));
+        let big = dir.path().join("b.png");
+        std::fs::File::create(&big).unwrap().set_len(MAX_IMAGE_BYTES as u64 + 1).unwrap();
+        assert!(read_image_file(&big).is_err());
+        assert!(read_image_file(&dir.path().join("none.png")).is_err());
+    }
+
+    #[test]
+    fn keeps_images_from_another_computer_only_as_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let mut image = save_image(&Paths::at(dir.path().join("desktop")), &png(2, 2)).unwrap();
+        assert!(keep_image(&paths, &image, &png(3, 3)).is_err(), "another image");
+        keep_image(&paths, &image, &png(2, 2)).unwrap();
+        assert_eq!(std::fs::read(paths.image(&image).unwrap()).unwrap(), png(2, 2));
+        image.id = "../../escape".into();
+        assert!(keep_image(&paths, &image, &png(2, 2)).is_err());
+    }
+
+    #[test]
+    fn sweeps_images_nothing_has() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let [request, sent, draft, other] = std::array::from_fn(|_| save_image(&paths, &png(1, 1)).unwrap());
+        std::fs::create_dir_all(paths.events()).unwrap();
+        std::fs::write(paths.events().join("1.jsonl"), format!("{{\"images\":[{{\"id\":\"{}\"}}]}}\n", sent.id))
+            .unwrap();
+        let in_use: HashSet<String> = [request.id.clone()].into();
+        // Recent ones stay: a draft being written.
+        assert_eq!(sweep(&paths, &in_use, UNUSED_FOR), 0);
+        // One sent to a remote host stays: its tasks are there.
+        mark_remote(&paths, &other);
+        assert_eq!(sweep(&paths, &in_use, Duration::ZERO), 1);
+        let there = |image: &Image| paths.image(image).unwrap().is_file();
+        assert!(there(&request) && there(&sent) && !there(&draft) && there(&other));
+
+        let in_use: HashSet<String> = [sent.id.clone()].into();
+        discard(&paths, &sent.id, &in_use);
+        discard(&paths, &request.id, &in_use);
+        assert!(there(&sent) && !there(&request));
     }
 }

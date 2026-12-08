@@ -685,10 +685,18 @@ pub fn remote_events(state: &HostState, task: TaskId, after: u64) -> Option<Vec<
 pub fn remote_execute(state: &HostState, id: &str, command: &Command) -> Option<CommandResult> {
     let hosts = state.hosts.get()?;
     let (host, remote) = command_on(command, |t| hosts.task_on(t))?;
+    let failed = |code: &str| CommandResult { ok: false, task: None, error: Some(code.to_string()) };
+    // The images were received here (`duolo_link`); the task's agent reads them on its host.
+    if let Command::SendMessage { images, .. } | Command::CreateTask { images, .. } = command {
+        let paths = state.engine().paths().clone();
+        if let Err(err) = hosts.send_images(&host, &paths, images) {
+            eprintln!("phone: {host} put_image: {err}");
+            return Some(failed(&remote_error(&err, command, hosts.entry(&host).map_or(host.clone(), |e| e.name))));
+        }
+    }
     let answer = hosts
         .call_within(&host, "phone_execute", json!({ "id": id, "command": remote }), crate::remote::ASK_TIMEOUT)
         .map(serde_json::from_value::<CommandResult>);
-    let failed = |code: &str| CommandResult { ok: false, task: None, error: Some(code.to_string()) };
     Some(match answer {
         Ok(Ok(result)) => {
             CommandResult { task: result.task.map(|t| TaskId(crate::hosts::remote_task(&host, t.0))), ..result }

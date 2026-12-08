@@ -94,9 +94,10 @@ impl Driver for Claude {
 
     fn prompt(&self, link: &Link, message: &Outgoing) -> Result<(), String> {
         self.interrupted.store(false, Ordering::Relaxed);
+        let content = content(message)?;
         link.rpc.send(json!({
             "type": "user",
-            "message": {"role": "user", "content": content(message)},
+            "message": {"role": "user", "content": content},
             "parent_tool_use_id": null,
             "session_id": link.session().unwrap_or_default(),
         }));
@@ -118,13 +119,13 @@ impl Driver for Claude {
 }
 
 /// What the user says: images first, as the Messages API suggests; an empty text block is refused.
-fn content(message: &Outgoing) -> Vec<Value> {
+fn content(message: &Outgoing) -> Result<Vec<Value>, String> {
     let images = message
-        .inline_images()
+        .inline_images()?
         .into_iter()
         .map(|(mime, data)| json!({"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}));
     let text = Some(message.text.trim()).filter(|t| !t.is_empty()).map(|text| json!({"type": "text", "text": text}));
-    images.chain(text).collect()
+    Ok(images.chain(text).collect())
 }
 
 /// 权限在 Claude Code 里叫什么；按它自己的设置时不设。
@@ -227,11 +228,14 @@ mod tests {
     #[test]
     fn images_go_inline_before_the_text() {
         let message = crate::with_png(" Why is this red? ");
-        let sent = content(&message);
+        let sent = content(&message).unwrap();
         assert_eq!(sent[0]["source"], json!({"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}));
         assert_eq!(sent[1], json!({"type": "text", "text": "Why is this red?"}));
         // Only images: no empty text block, which is refused.
-        assert_eq!(content(&Outgoing { text: String::new(), ..message }).len(), 1);
+        assert_eq!(content(&Outgoing { text: String::new(), ..message.clone() }).unwrap().len(), 1);
+        // An image that can't be read: not sent without it.
+        std::fs::remove_file(&message.images[0].path).unwrap();
+        assert!(content(&message).is_err());
     }
 
     #[test]

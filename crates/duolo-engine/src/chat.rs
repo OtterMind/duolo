@@ -156,7 +156,7 @@ impl Engine {
         launch.args.extend(self.tool_args(key, plugin));
         let resumed = !fresh && agent.launched;
         // The first message, sent only in a new session.
-        let prompt = agent.prompt.clone().or_else(|| Some(task.prompt.clone()).filter(|p| !p.is_empty()));
+        let prompt = agent.prompt.clone().or_else(|| Some(task.prompt.clone()).filter(|_| Self::has_request(task)));
         let protocol = Protocol::from_name(&launch.protocol).ok_or(UserError::ChatUnsupported)?;
         let prefs = self.launch_prefs(key);
         let mut spec = Spec {
@@ -180,7 +180,7 @@ impl Engine {
             resume_latest: resumed && agent.session.is_none() && !crate::live::shares_folder(&self.state, key),
             require_session: resumed,
             prompt: prompt.clone(),
-            images: if resumed || prompt.is_none() { Vec::new() } else { self.request_images(key).1 },
+            images: if resumed || prompt.is_none() { Vec::new() } else { self.request_images(key) },
             permission: prefs.permission,
         };
         spec.env.extend(self.tool_session(key));
@@ -191,8 +191,8 @@ impl Engine {
         self.live.watchers.remove(&key);
         self.forget_runtime(key);
         if let Some(prompt) = prompt.filter(|_| !resumed) {
+            // The chat says what it sent, with the images (`Update::Sent`).
             self.drop_queued(key, &prompt);
-            self.remember_request_images(key);
         }
         self.chats.insert(key, chat);
         // A new session: it is the agent's once the chat has made it (see `chat_session`), so a first start that fails
@@ -273,6 +273,16 @@ impl Engine {
             for update in updates {
                 match update {
                     Update::Session(id) => self.chat_session(key, id),
+                    Update::Sent { text, images } => {
+                        let kind = EventKind::Message {
+                            transform: None,
+                            images,
+                            speaker: Speaker::User,
+                            agent: key.agent,
+                            text,
+                        };
+                        self.record(key.task, kind);
+                    }
                     Update::History(entries) => self.record_history(key, entries),
                     Update::Entry(entry) => {
                         self.record(key.task, event_of(key, entry));
@@ -330,6 +340,7 @@ impl Engine {
         self.session_ids.remove(&key);
         self.unsettle(key);
         self.live.prompt.remove(&key);
+        self.forget_sent_images(key);
     }
 }
 

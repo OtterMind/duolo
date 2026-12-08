@@ -1075,7 +1075,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         id: task.id.0,
         title: task.title.clone(),
         prompt: task.prompt.clone(),
-        untitled: task.prompt.is_empty() && duolo_core::text::is_default_title(&task.title),
+        untitled: task.prompt.is_empty() && task.images.is_empty() && duolo_core::text::is_default_title(&task.title),
         branch: task.branch.clone(),
         base: task.base.clone(),
         worktree: task.worktree.display().to_string(),

@@ -145,6 +145,18 @@ pub async fn host_call(app: AppHandle, host: String, method: String, args: Value
         .or_internal()?
 }
 
+/// Sends the images of a message or new task for a remote host there first (see `Hosts::send_images`).
+#[tauri::command]
+pub async fn host_put_images(app: AppHandle, host: String, images: Vec<duolo_core::Image>) -> Res<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let paths = state.engine().paths().clone();
+        hosts(&state)?.send_images(&host, &paths, &images)
+    })
+    .await
+    .or_internal()?
+}
+
 /// Watches an agent's terminal on a remote host, as `attach` does on the local one.
 #[tauri::command]
 pub async fn host_attach(

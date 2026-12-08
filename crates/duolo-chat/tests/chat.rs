@@ -56,7 +56,7 @@ fn first_prompt_runs_and_permission_is_answered() {
         updates,
         vec![
             Update::Session("s-1".into()),
-            Update::Entry(Entry::User("Run the tests".into())),
+            Update::Sent { text: "Run the tests".into(), images: Vec::new() },
             Update::Entry(Entry::Tool { tool: "Bash".into(), target: "pnpm test".into() }),
             Update::Entry(Entry::Agent("You chose once.".into())),
         ]
@@ -122,7 +122,7 @@ fn claude_turn_with_permission() {
         c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
     }));
     // 新开的会话，编号要等它收到第一句话才说。
-    assert_eq!(updates[0], Update::Entry(Entry::User("Create a file".into())));
+    assert_eq!(updates[0], Update::Sent { text: "Create a file".into(), images: Vec::new() });
     assert_eq!(updates[1], Update::Session("8cf00cda-209b-4645-9d91-5721f9f251b1".into()));
     assert!(matches!(&updates[2], Update::Entry(Entry::Tool { tool, .. }) if tool == "Write"), "{updates:#?}");
     assert!(

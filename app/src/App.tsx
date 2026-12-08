@@ -295,7 +295,7 @@ export function App() {
           (!opts.surface || writerOf(t)?.surface === opts.surface),
       );
       setPanel(null);
-      if (!prompt && !opts.base && !opts.branch && blank) return openTask(blank.id);
+      if (!prompt && !opts.images?.length && !opts.base && !opts.branch && blank) return openTask(blank.id);
       setCreating(true);
       try {
         const id = await api.createTask(project, prompt, opts);
@@ -911,7 +911,8 @@ export function App() {
       else if (payload.type === "drop") {
         setDragging(false);
         // Images go with the message being written; anything else is a project to add.
-        if (!dropImages(payload.paths) && payload.paths[0]) void addProjectRef.current(payload.paths[0]);
+        const at = { x: payload.position.x / window.devicePixelRatio, y: payload.position.y / window.devicePixelRatio };
+        if (!dropImages(payload.paths, at) && payload.paths[0]) void addProjectRef.current(payload.paths[0]);
       }
     });
     return () => {

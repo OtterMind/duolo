@@ -337,6 +337,24 @@ pub fn send_message(engine: &Mutex<Engine>, task: TaskId, text: &str) -> Result<
 }
 
 /// [`send_message`] with images (files under `attachments/`, see [`crate::save_image`]); the text may be empty.
+/// Deletes the file of an image taken out of a message before it was sent (see `attachments::discard`).
+pub fn discard_image(engine: &Mutex<Engine>, id: &str) {
+    let (paths, in_use) = {
+        let engine = lock(engine);
+        (engine.paths().clone(), engine.images_in_use())
+    };
+    crate::attachments::discard(&paths, id, &in_use);
+}
+
+/// Deletes images nothing has any more (see `attachments::sweep`); reads every event log, so not under the lock.
+pub fn sweep_attachments(engine: &Mutex<Engine>) -> usize {
+    let (paths, in_use) = {
+        let engine = lock(engine);
+        (engine.paths().clone(), engine.images_in_use())
+    };
+    crate::attachments::sweep(&paths, &in_use, crate::attachments::UNUSED_FOR)
+}
+
 pub fn send_message_with_images(engine: &Mutex<Engine>, task: TaskId, text: &str, images: &[Image]) -> Result<()> {
     send_message_from(engine, None, task, text, images)
 }

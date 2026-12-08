@@ -51,7 +51,8 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   const stick = useRef(true);
   const [starting, setStarting] = useState(false);
   const panel = useBotPanel();
-  const pics = useImageDraft(onError);
+  const root = useRef<HTMLDivElement>(null);
+  const pics = useImageDraft(onError, { zone: root });
   // Text another page asked to put in the bot's input (`askBot`), for the user to finish and send.
   useEffect(() => {
     if (!bot) return;
@@ -103,7 +104,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
         const before = textRef.current.slice(0, at);
         const glue = before && !/\s$/.test(before) ? " " : "";
         const next = before + glue + said + textRef.current.slice(at);
-        if (submit) void sendText(next);
+        if (submit) void sendRef.current(next);
         else setText(next);
         el?.focus();
       },
@@ -165,10 +166,14 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
     stick.current = true;
     setText("");
     if (!(await run({ type: "send_message", task: task.id, text: said, ...(images.length > 0 && { images }) }))) {
-      setText(said);
+      // Back in the input, before what was written since.
+      setText((now) => (now.trim() ? `${said}\n${now}` : said));
       pics.restore(images);
     }
   };
+  // Voice's "insert and send" registers once: it sends with what is in the input then.
+  const sendRef = useRef(sendText);
+  sendRef.current = sendText;
   const pickImages = async () => {
     const picked = await openDialog({ multiple: true, filters: [{ name: t("chat.image"), extensions: ["png", "jpg", "jpeg", "webp", "gif"] }] });
     const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
@@ -205,7 +210,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   const pending = bot ? pendingItems(bot.plans, bot.tasks, bot.ask).length : 0;
 
   return (
-    <div className="chat">
+    <div className="chat" ref={root}>
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-column">
           {earlier.length > 0 && !showEarlier && (

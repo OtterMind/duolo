@@ -210,17 +210,43 @@ export class Store {
 
   // ---- Sealed images ----
 
-  /** Keeps a sealed image; false when the id is taken by another one. Sending the same one again is fine (a retry). */
-  async putBlob(b: { id: string; userId: string; from: string; to: string; body: Buffer }) {
-    const { rows } = await this.pool.query(
-      `insert into blob (id, user_id, from_device, to_device, size, body) values ($1, $2, $3, $4, $5, $6)
-       on conflict (id) do update set id = blob.id
-         where blob.from_device = excluded.from_device and blob.to_device = excluded.to_device
-           and blob.size = excluded.size
-       returning id`,
-      [b.id, b.userId, b.from, b.to, b.body.length, b.body],
-    );
-    return rows.length > 0;
+  /**
+   * Keeps a sealed image within the user's quota. Sending the same one again (a retry after a lost answer) is fine and
+   * not counted twice; another image can't take its id. Uploads of one user go one at a time, so two can't both pass
+   * the quota check.
+   */
+  async putBlob(b: { id: string; userId: string; from: string; to: string; body: Buffer }, quota: number) {
+    const digest = createHash("sha256").update(b.body).digest();
+    const client = await this.pool.connect();
+    try {
+      await client.query("begin");
+      await client.query("select pg_advisory_xact_lock(hashtext('blob:' || $1))", [b.userId]);
+      const { rows } = await client.query("select from_device, to_device, digest from blob where id = $1", [b.id]);
+      let result: "ok" | "exists" | "quota" = "ok";
+      if (rows.length > 0) {
+        const same = rows[0].from_device === b.from && rows[0].to_device === b.to && digest.equals(rows[0].digest ?? Buffer.alloc(0));
+        result = same ? "ok" : "exists";
+      } else {
+        const { rows: used } = await client.query(
+          "select coalesce(sum(size), 0)::bigint as n from blob where user_id = $1",
+          [b.userId],
+        );
+        if (Number(used[0].n) + b.body.length > quota) result = "quota";
+        else {
+          await client.query(
+            `insert into blob (id, user_id, from_device, to_device, size, digest, body) values ($1, $2, $3, $4, $5, $6, $7)`,
+            [b.id, b.userId, b.from, b.to, b.body.length, digest, b.body],
+          );
+        }
+      }
+      await client.query("commit");
+      return result;
+    } catch (e) {
+      await client.query("rollback").catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
   }
 
   /** A sealed image, for its sender or recipient. */
@@ -234,14 +260,6 @@ export class Store {
 
   async deleteBlob(id: string, device: string) {
     await this.pool.query("delete from blob where id = $1 and (from_device = $2 or to_device = $2)", [id, device]);
-  }
-
-  /** How many bytes of a user's sealed images wait to be taken. */
-  async blobBytesOf(userId: string) {
-    const { rows } = await this.pool.query("select coalesce(sum(size), 0)::bigint as n from blob where user_id = $1", [
-      userId,
-    ]);
-    return Number(rows[0].n);
   }
 
   /** 清理过期的消息和配对码。 */

@@ -229,7 +229,11 @@ export function route(cmd: string, args?: Record<string, unknown>): Promise<unkn
     out.before = on && on.host === host ? on.id : null;
   }
   const on = host;
-  return invoke<unknown>("host_call", { host: on, method: cmd, args: out }).then((result) => {
+  // Images are kept on this computer: the host gets its own copies first, for its agent to read.
+  const command = out.command as Record<string, unknown> | undefined;
+  const images = (command?.images ?? out.images) as unknown[] | null | undefined;
+  const sent = images?.length ? invoke<void>("host_put_images", { host: on, images }) : Promise.resolve();
+  return sent.then(() => invoke<unknown>("host_call", { host: on, method: cmd, args: out })).then((result) => {
     if (RESULT_TASK.has(cmd) && typeof result === "number") return remoteTask(on, result);
     if (cmd === "run_automation" && Array.isArray(result)) return result.map((task: number) => remoteTask(on, task));
     if (cmd === "execute" && result && typeof (result as CommandResult).task === "number") {

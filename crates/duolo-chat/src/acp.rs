@@ -96,7 +96,7 @@ impl Driver for Acp {
 
     fn prompt(&self, link: &Link, message: &Outgoing) -> Result<(), String> {
         let prompt =
-            json!({"sessionId": link.session(), "prompt": content(message, self.images.load(Ordering::Relaxed))});
+            json!({"sessionId": link.session(), "prompt": content(message, self.images.load(Ordering::Relaxed))?});
         match wait(&link.rpc.request("session/prompt", prompt), None) {
             Err(Failure::Rejected(err)) => Err(err.message),
             _ => Ok(()),
@@ -111,16 +111,16 @@ impl Driver for Acp {
 }
 
 /// What the user says. Agents that don't take images get their paths, to open the files themselves.
-fn content(message: &Outgoing, images: bool) -> Vec<Value> {
+fn content(message: &Outgoing, images: bool) -> Result<Vec<Value>, String> {
     if !images {
-        return vec![json!({"type": "text", "text": message.text_with_paths()})];
+        return Ok(vec![json!({"type": "text", "text": message.text_with_paths()})]);
     }
     let images = message
-        .inline_images()
+        .inline_images()?
         .into_iter()
         .map(|(mime, data)| json!({"type": "image", "mimeType": mime, "data": data}));
     let text = Some(message.text.trim()).filter(|t| !t.is_empty()).map(|text| json!({"type": "text", "text": text}));
-    text.into_iter().chain(images).collect()
+    Ok(text.into_iter().chain(images).collect())
 }
 
 /// 这个目录里最近的一次会话。
@@ -200,10 +200,13 @@ mod tests {
     #[test]
     fn images_go_inline_when_the_agent_takes_them() {
         let message = crate::with_png("Why is this red?");
-        let inline = content(&message, true);
+        let inline = content(&message, true).unwrap();
         assert_eq!(inline[1], json!({"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo="}));
-        let path = message.images[0].display().to_string();
-        assert_eq!(content(&message, false), [json!({"type": "text", "text": format!("Why is this red?\n{path}")})]);
+        let path = message.images[0].path.display().to_string();
+        let paths = content(&message, false).unwrap();
+        assert_eq!(paths, [json!({"type": "text", "text": format!("Why is this red?\n{path}")})]);
+        std::fs::remove_file(&message.images[0].path).unwrap();
+        assert!(content(&message, true).is_err());
     }
 
     #[test]

@@ -273,26 +273,33 @@ export async function buildApp({
   // The body is the image sealed by the sender; the key to open it goes only inside an end-to-end encrypted command.
   app.addContentTypeParser("application/octet-stream", { parseAs: "buffer" }, (_request, body, done) => done(null, body));
 
+  // Who sends and to whom is settled before the body is read: a request that will be refused doesn't get to fill a
+  // buffer of up to blobMaxBytes first.
+  const uploads = new WeakMap<FastifyRequest, { from: Device; to: Device }>();
   app.put<{ Params: { id: string } }>(
     "/v1/blobs/:id",
-    { bodyLimit: config.blobMaxBytes },
+    {
+      bodyLimit: config.blobMaxBytes,
+      onRequest: async (request, reply) => {
+        const me = await requireDevice(request, reply);
+        if (!me) return reply;
+        if (!BLOB_ID.test(request.params.id)) return reply.status(400).send({ error: "badRequest" });
+        const to = await store.device(String(request.headers["duolo-to"] ?? ""));
+        if (!to || to.userId !== me.userId || to.id === me.id) return reply.status(404).send({ error: "notFound" });
+        if (!blobLimit.allow(me.id)) return reply.status(429).send({ error: "rateLimited" });
+        uploads.set(request, { from: me, to });
+      },
+    },
     async (request, reply) => {
-      const me = await requireDevice(request, reply);
-      if (!me) return;
-      const { id } = request.params;
+      const upload = uploads.get(request);
       const body = request.body;
-      if (!BLOB_ID.test(id) || !Buffer.isBuffer(body) || body.length === 0) {
-        return reply.status(400).send({ error: "badRequest" });
-      }
-      const to = await store.device(String(request.headers["duolo-to"] ?? ""));
-      if (!to || to.userId !== me.userId || to.id === me.id) return reply.status(404).send({ error: "notFound" });
-      if (!blobLimit.allow(me.id)) return reply.status(429).send({ error: "rateLimited" });
-      if ((await store.blobBytesOf(me.userId)) + body.length > config.blobQuotaBytes) {
-        return reply.status(413).send({ error: "blobQuotaExceeded" });
-      }
-      if (!(await store.putBlob({ id, userId: me.userId, from: me.id, to: to.id, body }))) {
-        return reply.status(409).send({ error: "exists" });
-      }
+      if (!upload) return reply.status(401).send({ error: "unauthorized" });
+      if (!Buffer.isBuffer(body) || body.length === 0) return reply.status(400).send({ error: "badRequest" });
+      const { from, to } = upload;
+      const put = { id: request.params.id, userId: from.userId, from: from.id, to: to.id, body };
+      const result = await store.putBlob(put, config.blobQuotaBytes);
+      if (result === "quota") return reply.status(413).send({ error: "blobQuotaExceeded" });
+      if (result === "exists") return reply.status(409).send({ error: "exists" });
       return { ok: true };
     },
   );

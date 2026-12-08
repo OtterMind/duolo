@@ -232,6 +232,14 @@ fn main() {
                     eprintln!("resumed {} agents after the restart", resumed.len());
                 }
             });
+            // Images of drafts never sent and of tasks closed since.
+            let handle = app.handle().clone();
+            thread::spawn(move || {
+                let swept = duolo_engine::ops::sweep_attachments(&handle.state::<AppState>().engine);
+                if swept > 0 {
+                    eprintln!("deleted {swept} images nothing has any more");
+                }
+            });
             duolo_host::start_loops(host, ui);
             voice_key::start(app.handle().clone());
             updater::start(app.handle());
@@ -265,6 +273,7 @@ fn main() {
             hosts::host_reveal,
             hosts::host_open_terminal,
             hosts::host_clipboard_paths,
+            hosts::host_put_images,
             commands::quit_options,
             request_full_quit,
             commands::go_background,
@@ -292,6 +301,7 @@ fn main() {
             commands::create_task,
             commands::save_image,
             commands::save_image_file,
+            commands::discard_image,
             commands::agent_plugins,
             commands::appearance,
             commands::set_appearance,

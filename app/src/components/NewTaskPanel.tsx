@@ -98,7 +98,6 @@ export function NewTaskPanel(props: Props) {
   const [project, setProject] = useState(props.project ?? userProjects(snap)[0]?.id ?? null);
   const [prompt, setPrompt] = useState("");
   const [creating, setCreating] = useState(false);
-  const pics = useImageDraft(props.onError);
   const [open, setOpen] = useState<Menu>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const promptRef = useRef(prompt);
@@ -222,6 +221,8 @@ export function NewTaskPanel(props: Props) {
 
   // 选「终端」不需要装任何 Agent。
   const shell = choice.writer === "shell";
+  // Over everything while open: images dropped anywhere come here, unless the task is a plain terminal.
+  const pics = useImageDraft(props.onError, { modal: true, enabled: !shell });
   // 项目里没有 git 仓库时也能建：任务直接在项目文件夹里运行（git 是可选的）。
   const canStart = !!project && (!!repo || repos?.length === 0) && (shell || (!noAgent && !!choice.writer && writerEnabled)) && !creating;
   const submit = async () => {
@@ -239,7 +240,8 @@ export function NewTaskPanel(props: Props) {
         surface: chosen,
         issue: issuesEnabled ? issue?.issue ?? null : null,
         permission: shell ? null : permission,
-        images: shell ? [] : pics.images.flatMap((d) => (d.image ? [d.image] : [])),
+        // Taken off the draft: the panel closing doesn't delete them.
+        images: shell ? [] : pics.take(),
       });
     } finally {
       setCreating(false);

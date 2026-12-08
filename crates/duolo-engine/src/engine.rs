@@ -1512,6 +1512,7 @@ impl Engine {
         self.trust_folder(key);
         let session = Session::spawn(spec)?;
         self.sessions.insert(key, session);
+        self.forget_sent_images(key);
         if !resumed {
             // 需求已经随启动交给 Agent 了，排队的消息里有同样的话就不再发一遍。
             let prompt = self.state.task(key.task).map(|t| t.prompt.clone()).unwrap_or_default();
@@ -1793,7 +1794,7 @@ impl Engine {
     }
 
     /// `assigned` 是新开会话时 Duolo 给它定的会话编号。
-    fn session_spec(
+    pub(crate) fn session_spec(
         &self,
         key: AgentKey,
         fresh: bool,
@@ -1806,7 +1807,7 @@ impl Engine {
         let prompt = match agent.role {
             _ if resume => None,
             _ if agent.prompt.is_some() => agent.prompt.clone(),
-            AgentRole::Writer => Some(task.prompt.clone()).filter(|p| !p.is_empty()),
+            AgentRole::Writer => Some(task.prompt.clone()).filter(|_| Self::has_request(task)),
             AgentRole::Shell => None,
             AgentRole::Reviewer => Some(self.config.review_prompt_for(
                 &task.base,
@@ -1815,7 +1816,7 @@ impl Engine {
                 CHANGES_IN_GIT,
             )),
         };
-        let images = self.request_images(key).1;
+        let images: Vec<PathBuf> = self.request_images(key).into_iter().map(|a| a.path).collect();
         let prompt = prompt.map(|p| if images.is_empty() { p } else { plugin.with_image_refs(&p, &images) });
         let session = if resume { agent.session.as_deref() } else { assigned };
         let hooks = self.prepare_hooks(key, plugin);
@@ -1872,26 +1873,31 @@ impl Engine {
 
     /// The request's images when `key` is about to get the request in a new session: only the task's first writer
     /// gets them, the agents after it get a handoff instead. Files gone meanwhile are left out.
-    pub(crate) fn request_images(&self, key: AgentKey) -> (Vec<duolo_core::Image>, Vec<PathBuf>) {
-        let Some(task) = self.state.task(key.task) else { return Default::default() };
+    pub(crate) fn request_images(&self, key: AgentKey) -> Vec<duolo_chat::Attachment> {
+        let Some(task) = self.state.task(key.task) else { return Vec::new() };
         let first_writer = task.agent(key.agent).is_some_and(|a| a.id == 0 && a.role == AgentRole::Writer);
-        let mut found = (Vec::new(), Vec::new());
-        for image in task.images.iter().filter(|_| first_writer) {
-            if let Some(path) = self.paths.image(image).filter(|p| p.is_file()) {
-                found.0.push(image.clone());
-                found.1.push(path);
-            }
-        }
-        found
+        let images = task.images.iter().filter(|_| first_writer);
+        images
+            .filter_map(|image| {
+                let path = self.paths.image(image).filter(|p| p.is_file())?;
+                Some(duolo_chat::Attachment { image: image.clone(), path })
+            })
+            .collect()
     }
 
-    /// After starting `key` with the request: its images go on the event the agent's record of it becomes.
+    /// Whether the task's writer starts with a request: words, or images alone.
+    pub(crate) fn has_request(task: &duolo_core::Task) -> bool {
+        !task.prompt.is_empty() || !task.images.is_empty()
+    }
+
+    /// After starting `key` in a terminal with the request: its images go on the event the agent's record of it
+    /// becomes.
     pub(crate) fn remember_request_images(&mut self, key: AgentKey) {
-        let images = self.request_images(key).0;
+        let images: Vec<_> = self.request_images(key).into_iter().map(|a| a.image).collect();
         let Some(task) = self.state.task(key.task) else { return };
         let Some(agent) = task.agent(key.agent) else { return };
         let sent = agent.prompt.clone().unwrap_or_else(|| task.prompt.clone());
-        self.remember_images(key.task, &sent, &images);
+        self.remember_images(key, &sent, &images);
     }
 
     /// 任务里某个 Agent 的插件。

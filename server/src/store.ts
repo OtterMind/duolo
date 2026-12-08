@@ -146,8 +146,9 @@ export class Store {
 
   // ---- 离线信箱 ----
 
-  /** 存一条消息；同一个编号重复发送时只存一次。 `ttlMs`: kept only this long (null: as long as the mailbox keeps
-   *  anything). `collapse`: takes the place of the sender's messages to this device with the same `collapse`. */
+  /** Keeps a message; one sent again with the same id is kept once. `ttlMs`: kept only this long (null: as long as the
+   *  mailbox keeps anything). `collapse`: takes the place of the sender's messages to this device with the same
+   *  `collapse`. */
   async putMessage(e: Omit<Envelope, "createdAt"> & { ttlMs?: number | null; collapse?: string | null }) {
     const { rows } = await this.pool.query(
       `with replaced as (
@@ -206,8 +207,13 @@ export class Store {
   }
 
   /** 信箱里有多少条还没确认的。 */
+  /** How many messages wait for a device: as `pendingFor` sees them, so expired ones don't fill a mailbox before the
+   *  hourly purge takes them out. */
   async pendingCount(device: string) {
-    const { rows } = await this.pool.query("select count(*)::int as n from mailbox where to_device = $1", [device]);
+    const { rows } = await this.pool.query(
+      "select count(*)::int as n from mailbox where to_device = $1 and (expires_at is null or expires_at > now())",
+      [device],
+    );
     return rows[0].n as number;
   }
 

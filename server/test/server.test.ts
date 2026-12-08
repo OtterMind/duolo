@@ -13,6 +13,7 @@ import { buildApp, redactUrl } from "../src/app.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { migrate } from "../src/db.js";
 import { MemoryMailer } from "../src/mailer.js";
+import { Store } from "../src/store.js";
 
 process.env.NODE_ENV = "test";
 const ADMIN_URL = process.env.TEST_DATABASE_URL ?? "postgres://duolo:duolo@localhost:54329/duolo";
@@ -26,6 +27,8 @@ let wsOther = "";
 let startInstance: (overrides?: Partial<Config>) => Promise<{ ws: string; close: () => Promise<void> }>;
 const mailer = new MemoryMailer();
 let close: () => Promise<void>;
+/** The test database, for looking at the mailbox directly. */
+let db: pg.Pool;
 
 beforeAll(async () => {
   const admin = new pg.Client({ connectionString: ADMIN_URL });
@@ -35,6 +38,7 @@ beforeAll(async () => {
 
   const databaseUrl = ADMIN_URL.replace(/\/[^/]*$/, `/${dbName}`);
   const pool = new pg.Pool({ connectionString: databaseUrl });
+  db = pool;
   const config = { ...loadConfig({ NODE_ENV: "test" }), databaseUrl, publicUrl: "http://localhost" };
   await migrate(pool, authOptions(config, pool, mailer));
   const app = await buildApp({ config, pool, auth: createAuth(config, pool, mailer) });
@@ -252,6 +256,19 @@ describe("Duolo server", () => {
     phone.send({ type: "ack", ids: got });
     await phone.closeAndWait();
     await mac.closeAndWait();
+  });
+
+  it("doesn't count expired messages against a full mailbox", async () => {
+    const store = new Store(db);
+    const id = randomUUID();
+    const before = await store.pendingCount(phoneId);
+    for (const n of ["a", "b"]) await store.putMessage({ id: `${id}-${n}`, from: macId, to: phoneId, body: "x", ttlMs: 1 });
+    await store.putMessage({ id: `${id}-c`, from: macId, to: phoneId, body: "x", ttlMs: 60_000 });
+    await new Promise((r) => setTimeout(r, 20));
+    const waiting = (await store.pendingFor(phoneId)).map((e) => e.id).filter((m) => m.startsWith(id));
+    expect(waiting).toEqual([`${id}-c`]);
+    expect(await store.pendingCount(phoneId)).toBe(before + 1);
+    await store.ack(phoneId, [`${id}-c`]);
   });
 
   it("lets Windows and Linux desktops pair too, but not phones", async () => {

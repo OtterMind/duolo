@@ -36,7 +36,7 @@ import type { Device, Store } from "./store.js";
 
 /** 一台设备的离线信箱最多存多少条。正常使用远远到不了，防的是出错的客户端把数据库塞满。 */
 export const MAILBOX_LIMIT = 10_000;
-/** 连上时一次补发多少条。 */
+/** How many mailbox messages are looked at a time when sending what waits (`Hub.pump`). */
 export const BACKLOG_PAGE = 500;
 /** The longest a sender may ask a message to be kept. */
 export const MAX_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -44,13 +44,14 @@ export const MAX_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAILBOX_CHECK_EVERY = 100;
 /** How long a device looked up to pass a message on is used again without asking the database. */
 const TARGET_CACHE_MS = 60_000;
-/** Pass-on backpressure: past HIGH bytes waiting to go to a device, reading from the sender pauses until LOW
- *  (docs/design/realtime-sync.md, C4). A connection with more than MAX_BUFFERED waiting is closed to start over. */
+/** Backpressure (docs/design/realtime-sync.md, C4): past HIGH bytes waiting to go to a device, what comes for it is only
+ *  kept in its mailbox, and goes once it has read down to LOW (`Hub.pump`); the sender is never held up, so its pings
+ *  are answered, and a full mailbox tells it to slow down. A connection with more than MAX_BUFFERED waiting is closed. */
 export const BUFFER_HIGH = 256 * 1024;
 export const BUFFER_LOW = 64 * 1024;
 export const MAX_BUFFERED = 8 * 1024 * 1024;
-/** Longest a sender waits for a device to read what it was sent before the rest goes on anyway. */
-const BACKPRESSURE_MAX_MS = 30_000;
+/** How often a device that is behind is looked at to see whether it has read down to BUFFER_LOW. */
+const DRAIN_CHECK_MS = 20;
 
 const Incoming = z.discriminatedUnion("type", [
   z.object({
@@ -170,10 +171,13 @@ export class PgBus implements Bus {
 interface Connection {
   socket: WebSocket;
   device: Device;
-  /** 补发了、还没确认的消息编号。 */
-  backlog: Set<string>;
-  /** 上一批补发是满的：信箱里可能还有，确认完再取。 */
-  more: boolean;
+  /** Messages sent on this connection and not acknowledged yet: not sent again by `pump`. */
+  sent: Set<string>;
+  /** Mailbox messages wait to go on this connection: what comes for it is kept and goes after them, in order. */
+  behind: boolean;
+  /** `pump` is running; `again` asks it to look once more before it stops (a message came meanwhile). */
+  pumping: boolean;
+  again: boolean;
   /** 上次检查以来收到过回应（pong 或消息）。 */
   alive: boolean;
 }
@@ -226,7 +230,7 @@ export class Hub {
   /** 设备连上来了（身份已经验证过）。`early` 是验证身份期间已经收到的消息，按顺序先处理。 */
   async connect(socket: WebSocket, device: Device, early: RawData[] = []) {
     this.sockets.get(device.id)?.socket.close(4000, "replaced");
-    const conn: Connection = { socket, device, backlog: new Set(), more: false, alive: true };
+    const conn: Connection = { socket, device, sent: new Set(), behind: false, pumping: false, again: false, alive: true };
     socket.on("pong", () => (conn.alive = true));
     this.sockets.set(device.id, conn);
     // 同一台设备连在别的实例上的旧连接也断开。
@@ -238,6 +242,8 @@ export class Hub {
     const handle = (data: RawData) => {
       conn.alive = true;
       const text = data.toString();
+      // Answered at once, not after what came before it: a ping says whether the connection works, whatever waits.
+      if (isPing(text)) return send(socket, { type: "pong" });
       handled = handled.then(() => this.onMessage(device, text)).catch((err) => this.fail(socket, err));
     };
     socket.on("message", handle);
@@ -252,19 +258,57 @@ export class Hub {
     const peers = (await this.store.devicesOf(device.userId)).filter((d) => d.id !== device.id);
     send(socket, { type: "hello", device: this.peerView(device), peers: peers.map((p) => this.peerView(p)) });
     await this.broadcastPresence(device, true);
-    // 补发离线期间没确认的消息。
-    await this.sendBacklog(conn);
+    // What came while it was away; as fast as it reads, so not waited for here.
+    void this.pump(conn).catch((err) => this.fail(socket, err));
   }
 
-  /** 补发信箱里还没确认、这条连接也还没发过的消息。 */
-  private async sendBacklog(conn: Connection) {
-    const pending = await this.store.pendingFor(conn.device.id, BACKLOG_PAGE);
-    conn.more = pending.length >= BACKLOG_PAGE;
-    for (const e of pending) {
-      if (conn.backlog.has(e.id)) continue;
-      conn.backlog.add(e.id);
-      send(conn.socket, { type: "message", id: e.id, from: e.from, body: e.body, at: e.createdAt.toISOString() });
+  /**
+   * Sends what waits in a device's mailbox and wasn't sent on this connection, oldest first, as fast as it reads: a
+   * batch goes until BUFFER_HIGH waits, the next once it is down to BUFFER_LOW. A page of messages all sent and not
+   * acknowledged yet waits for the acknowledgements (see "ack"). While it runs, what comes for the device only waits in
+   * the mailbox, so it goes in order.
+   */
+  private async pump(conn: Connection) {
+    if (conn.pumping) {
+      conn.again = true;
+      return;
     }
+    conn.pumping = true;
+    try {
+      while (this.sockets.get(conn.device.id) === conn && conn.socket.readyState === conn.socket.OPEN) {
+        if (conn.socket.bufferedAmount > BUFFER_LOW) {
+          conn.behind = true;
+          await new Promise((r) => setTimeout(r, DRAIN_CHECK_MS));
+          continue;
+        }
+        conn.again = false;
+        const pending = await this.store.pendingFor(conn.device.id, BACKLOG_PAGE);
+        const fresh = pending.filter((e) => !conn.sent.has(e.id));
+        if (fresh.length === 0) {
+          if (conn.again) continue;
+          conn.behind = pending.length >= BACKLOG_PAGE;
+          return;
+        }
+        conn.behind = true;
+        for (const e of fresh) {
+          conn.sent.add(e.id);
+          send(conn.socket, { type: "message", id: e.id, from: e.from, body: e.body, at: e.createdAt.toISOString() });
+          if (conn.socket.bufferedAmount > BUFFER_HIGH) break;
+        }
+      }
+    } finally {
+      conn.pumping = false;
+    }
+  }
+
+  /** A message kept in the device's mailbox goes now, unless older ones wait to go before it. */
+  private deliver(conn: Connection, message: { type: "message"; id: string; from: string; body: string; at: string }) {
+    if (conn.behind || conn.pumping || conn.socket.bufferedAmount > BUFFER_HIGH) {
+      void this.pump(conn).catch((err) => console.error("[relay]", err));
+      return;
+    }
+    conn.sent.add(message.id);
+    send(conn.socket, message);
   }
 
   /** 设备被解除（或退出登录）：断开它的连接，连在别的实例上的也断开。 */
@@ -280,7 +324,7 @@ export class Hub {
         const conn = this.sockets.get(event.to);
         if (!conn) return;
         const e = await this.store.message(event.to, event.id);
-        if (e) send(conn.socket, { type: "message", id: e.id, from: e.from, body: e.body, at: e.createdAt.toISOString() });
+        if (e) this.deliver(conn, { type: "message", id: e.id, from: e.from, body: e.body, at: e.createdAt.toISOString() });
         return;
       }
       case "transient": {
@@ -330,13 +374,14 @@ export class Hub {
     }
     switch (parsed.type) {
       case "ping":
+        // Answered on arrival (`connect`); one that got here anyway.
         return send(socket, { type: "pong" });
       case "ack": {
         await this.store.ack(device.id, parsed.ids);
-        for (const id of parsed.ids) conn.backlog.delete(id);
-        // 上一批补发确认得差不多了，再取下一批。
-        if (conn.more && conn.backlog.size < BACKLOG_PAGE / 5 && this.sockets.get(device.id) === conn) {
-          await this.sendBacklog(conn);
+        for (const id of parsed.ids) conn.sent.delete(id);
+        // Most of a page that waited on acknowledgements is acknowledged: the next.
+        if (conn.behind && !conn.pumping && conn.sent.size < BACKLOG_PAGE / 5 && this.sockets.get(device.id) === conn) {
+          await this.pump(conn);
         }
         return;
       }
@@ -348,7 +393,8 @@ export class Hub {
         if (parsed.transient || parsed.ttl === 0) {
           const online = this.sockets.get(to);
           if (online) {
-            await this.forward(conn, online, { type: "message", id, from: device.id, body, at: new Date().toISOString(), transient: true });
+            // Not kept, so not held back behind what waits: it is wanted now or not at all.
+            send(online.socket, { type: "message", id, from: device.id, body, at: new Date().toISOString(), transient: true });
           } else if (this.bus && this.elsewhere.has(to)) {
             await this.store.putTransient({ id, from: device.id, to, body });
             this.bus.publish({ kind: "transient", to, id });
@@ -364,7 +410,7 @@ export class Hub {
         // 重复发送的同一条消息不再推第二次。
         if (!at) return;
         const online = this.sockets.get(to);
-        if (online) await this.forward(conn, online, { type: "message", id, from: device.id, body, at: at.toISOString() });
+        if (online) this.deliver(online, { type: "message", id, from: device.id, body, at: at.toISOString() });
         else this.bus?.publish({ kind: "deliver", to, id });
         return;
       }
@@ -394,29 +440,6 @@ export class Hub {
     return state.full;
   }
 
-  /** Passes a message on. While more than BUFFER_HIGH waits to go to the device, nothing more is read from the sender
-   *  (its connection is paused), until the device has read it down to BUFFER_LOW: a slow phone slows the computer
-   *  sending to it instead of piling up here. */
-  private async forward(from: Connection, to: Connection, message: object) {
-    send(to.socket, message);
-    if (!(to.socket.bufferedAmount > BUFFER_HIGH)) return;
-    const started = Date.now();
-    from.socket.pause();
-    try {
-      while (
-        to.socket.readyState === to.socket.OPEN &&
-        to.socket.bufferedAmount > BUFFER_LOW &&
-        Date.now() - started < BACKPRESSURE_MAX_MS
-      ) {
-        await new Promise((r) => setTimeout(r, 20));
-      }
-    } finally {
-      from.socket.resume();
-    }
-    const waited = Date.now() - started;
-    if (waited > 1000) console.warn(`[relay] ${from.device.id} waited ${waited}ms for ${to.device.id} to read`);
-  }
-
   private async broadcastPresence(device: Device, online: boolean) {
     for (const peer of await this.store.devicesOf(device.userId)) {
       const conn = this.sockets.get(peer.id);
@@ -434,6 +457,16 @@ export class Hub {
     clearInterval(this.heartbeat);
     for (const { socket } of this.sockets.values()) socket.close(1001, "server shutting down");
     this.sockets.clear();
+  }
+}
+
+/** Whether a frame is a ping, without parsing a large one. */
+function isPing(text: string) {
+  if (text.length > 64) return false;
+  try {
+    return JSON.parse(text)?.type === "ping";
+  } catch {
+    return false;
   }
 }
 

@@ -19,13 +19,26 @@ public struct Timeline: Hashable, Sendable {
         case review(seq: Int64, reviewer: String, ok: Bool, verdict: String, issues: Int, summary: String)
         /// 换账号时上下文太大，开了新会话接着做。`current`：之后没再换过写代码的 Agent，还能改为接回原会话。
         case fresh(seq: Int64, tokens: Int64, window: Int64, current: Bool)
+        /// What Duolo told Duolo Bot on its own, back to back, with the bot's answers until the user spoke: one item,
+        /// folded, so the conversation stays the user's (mobile/contract/behavior.json `timeline`).
+        case notices(NoticeGroup)
 
         public var id: Int64 {
             switch self {
             case .user(let seq, _), .agent(let seq, _), .review(let seq, _, _, _, _, _), .fresh(let seq, _, _, _): seq
             case .steps(let steps): steps.first?.seq ?? 0
+            case .notices(let group): group.seq
             }
         }
+    }
+
+    /// See `Item.notices`.
+    public struct NoticeGroup: Hashable, Sendable {
+        public var seq: Int64
+        /// The notices, oldest first.
+        public var notices: [String]
+        /// The bot's answers to them: its messages and steps.
+        public var replies: [Item]
     }
 
     /// The current conversation: what came after Duolo Bot last started over (`earlier` has the rest).
@@ -49,24 +62,56 @@ public struct Timeline: Hashable, Sendable {
     public var steps: [Step] {
         items.flatMap { item -> [Step] in
             if case .steps(let steps) = item { return steps }
+            if case .notices(let group) = item {
+                return group.replies.flatMap { reply -> [Step] in
+                    if case .steps(let steps) = reply { return steps }
+                    return []
+                }
+            }
             return []
         }
+    }
+
+    /// Where the bot's words and steps go: into the notice group that ends the conversation, while there is one.
+    private mutating func place(_ change: (inout [Item]) -> Void) {
+        if case .notices(var group) = items.last {
+            change(&group.replies)
+            items[items.count - 1] = .notices(group)
+        } else {
+            change(&items)
+        }
+    }
+
+    /// Adds a step to the steps that end `list`, or as new steps; whether they are new.
+    private static func add(_ step: Step, to list: inout [Item]) -> Bool {
+        if case .steps(let steps) = list.last {
+            list[list.count - 1] = .steps(steps + [step])
+            return false
+        }
+        list.append(.steps([step]))
+        return true
     }
 
     public mutating func add(_ event: TaskEvent) {
         switch event.kind {
         case .message(let fromUser, let text):
             activity = nil
-            items.append(fromUser ? .user(seq: event.seq, text: text) : .agent(seq: event.seq, text: text))
+            // The user speaking ends the notices; the bot's words answer them.
+            if fromUser { items.append(.user(seq: event.seq, text: text)) } else { place { $0.append(.agent(seq: event.seq, text: text)) } }
             times[event.seq] = event.at
             if fromUser, !event.images.isEmpty { images[event.seq] = event.images }
         case .tool(let name, let target):
             let step = Step(seq: event.seq, kind: Self.kind(of: name), tool: name, target: target)
             activity = step
-            if case .steps(let steps) = items.last {
-                items[items.count - 1] = .steps(steps + [step])
+            var new = false
+            place { new = Self.add(step, to: &$0) }
+            if new { times[event.seq] = event.at }
+        case .notice(let text):
+            if case .notices(var group) = items.last {
+                group.notices.append(text)
+                items[items.count - 1] = .notices(group)
             } else {
-                items.append(.steps([step]))
+                items.append(.notices(NoticeGroup(seq: event.seq, notices: [text], replies: [])))
                 times[event.seq] = event.at
             }
         case .reviewStarted(let name):

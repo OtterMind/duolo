@@ -518,10 +518,15 @@ class BehaviorContractTest {
         for (c in contract.at("timeline").jsonArray) {
             val t = Timeline(c.at("events").jsonArray.map { TaskEvent.parse(it.jsonObject) })
             fun show(s: Timeline.Step) = "${s.kind.name.lowercase()} ${s.target}"
-            val items = t.items.map { item ->
+            fun json(item: Timeline.Item): JsonObject =
                 buildJsonObject {
                     put("seq", item.seq)
                     when (item) {
+                        is Timeline.Item.Notices -> {
+                            put("kind", "notices")
+                            put("notices", JsonArray(item.notices.map { JsonPrimitive(it) }))
+                            put("replies", JsonArray(item.replies.map(::json)))
+                        }
                         is Timeline.Item.User -> {
                             put("kind", "user")
                             put("text", item.text)
@@ -555,7 +560,7 @@ class BehaviorContractTest {
                         }
                     }
                 }
-            }
+            val items = t.items.map(::json)
             assertEquals(c.at("name").string, c.at("items"), JsonArray(items))
             assertEquals(c.at("activity").jsonPrimitive.contentOrNull, t.activity?.let(::show))
             val diff = c.at("diff").takeIf { it != JsonNull }?.jsonArray?.map { it.jsonPrimitive.int }

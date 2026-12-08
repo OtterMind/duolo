@@ -443,6 +443,7 @@ impl Engine {
             return;
         }
         if let Some(bot) = self.state().bot.filter(|id| self.state().task(*id).is_some()) {
+            self.told_bot(bot, text);
             if let Err(err) = self.send_message(bot, text) {
                 eprintln!("dispatch: cannot tell the bot: {err:#}");
             }
@@ -504,8 +505,13 @@ impl Engine {
                 .collect::<Vec<_>>())
         });
         let mut sent = Vec::new();
+        let bot = self.state().bot;
         for (id, messages) in taken.unwrap_or_default() {
             for text in messages {
+                // What waited for the bot is Duolo's (follow-ups, summaries, patrols, reminders), not the user's.
+                if Some(id) == bot {
+                    self.told_bot(id, &text);
+                }
                 let since = now_millis();
                 match self.send_message(id, &text) {
                     Ok(()) => {
@@ -520,7 +526,33 @@ impl Engine {
     }
 }
 
+/// How long a notice to the bot waits to come back from its transcript or chat before it is forgotten.
+const NOTICE_KEPT_MS: u64 = 30 * 60 * 1000;
+
+/// A message's words with its spacing evened out: a transcript may keep them with other line breaks than were sent.
+fn words_of(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 impl Engine {
+    /// Remembers that Duolo told the bot `text` on its own, to record it as a notice when it comes back.
+    fn told_bot(&mut self, bot: TaskId, text: &str) {
+        let now = now_millis();
+        let kept = self.live.notices.entry(bot).or_default();
+        kept.retain(|(_, at)| now.saturating_sub(*at) < NOTICE_KEPT_MS);
+        kept.push((words_of(text), now));
+    }
+
+    /// Whether `text`, coming back as the user's from a task's transcript or chat, is something Duolo told the bot on
+    /// its own ([`Engine::told_bot`]); it is taken off the list then.
+    pub(crate) fn take_notice(&mut self, task: TaskId, text: &str) -> bool {
+        let Some(kept) = self.live.notices.get_mut(&task) else { return false };
+        let words = words_of(text);
+        let Some(i) = kept.iter().position(|(sent, _)| *sent == words) else { return false };
+        kept.remove(i);
+        true
+    }
+
     /// 跟着这个任务：bot 在 `since`（开始发之前的时间）派了活，这一轮停下来时告诉 bot。没有 bot 或者就是 bot 时不跟。
     fn follow(&mut self, task: TaskId, since: u64) {
         if self.dispatch_enabled() && self.state().bot.is_some_and(|bot| bot != task) {
@@ -939,6 +971,18 @@ mod tests {
     fn item(title: &str, project: &ProjectId) -> PlanItem {
         serde_json::from_value(serde_json::json!({"title": title, "prompt": format!("Do {title}"), "project": project}))
             .unwrap()
+    }
+
+    #[test]
+    fn what_duolo_told_the_bot_comes_back_as_a_notice_once() {
+        let (dir, mut engine, _project) = engine_with_repo();
+        let bot = engine.open_bot_in(dir.path()).unwrap();
+        engine.told_bot(bot, "#94 Export orders stopped.\nIt said:  done");
+        // The transcript keeps it with other spacing.
+        assert!(!engine.take_notice(TaskId(bot.0 + 1), "#94 Export orders stopped. It said: done"), "another task's");
+        assert!(engine.take_notice(bot, "#94 Export orders stopped. It said: done"));
+        assert!(!engine.take_notice(bot, "#94 Export orders stopped. It said: done"), "once");
+        assert!(!engine.take_notice(bot, "Split the export"), "the user's own");
     }
 
     #[test]

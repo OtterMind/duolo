@@ -187,6 +187,13 @@ pub enum EventKind {
     /// Duolo Bot started over in a new conversation: its agent's next session starts fresh, and what came before is an
     /// earlier conversation (clients show it on request).
     ConversationStarted,
+    /// Something Duolo told Duolo Bot on its own, not the user (a dispatched task stopped, the day's summary of
+    /// scheduled tasks, what a patrol found, a reminder): clients fold it, and the bot's answer to it, into one line,
+    /// so the conversation stays the user's. Clients that don't know it leave it out.
+    Notice {
+        agent: u32,
+        text: String,
+    },
 }
 
 /// 从别的设备（手机）发给电脑的命令。电脑执行后回一个 [`CommandResult`]。

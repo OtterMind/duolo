@@ -276,6 +276,9 @@ impl Engine {
             for update in updates {
                 match update {
                     Update::Session(id) => self.chat_session(key, id),
+                    Update::Sent { text, .. } if self.take_notice(key.task, &text) => {
+                        self.record(key.task, EventKind::Notice { agent: key.agent, text });
+                    }
                     Update::Sent { text, images } => {
                         let kind = EventKind::Message {
                             transform: None,

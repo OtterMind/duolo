@@ -500,6 +500,9 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
         /** Duolo Bot started over in a new conversation: what came before is an earlier one. */
         data object ConversationStarted : Kind
 
+        /** Something Duolo told Duolo Bot on its own (a task stopped, a summary, a patrol), not the user. */
+        data class Notice(val text: String) : Kind
+
         /** 更新版本的电脑发来的、这个版本还不认识的事件，或者字段对不上的。 */
         data object Unknown : Kind
     }
@@ -520,6 +523,7 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
                 "task_renamed" -> Kind.TaskRenamed(text("title"), text("branch"))
                 "task_closed" -> Kind.TaskClosed
                 "conversation_started" -> Kind.ConversationStarted
+                "notice" -> Kind.Notice(text("text"))
                 "message" -> Kind.Message(text("speaker") == "user", text("text"))
                 "tool" -> Kind.Tool(text("tool"), text("target"))
                 "status" -> Kind.Status(text("status"))

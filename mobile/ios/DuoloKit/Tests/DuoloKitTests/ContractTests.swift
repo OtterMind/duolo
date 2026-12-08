@@ -454,8 +454,13 @@ extension JSONValue {
     @Test func timelines() throws {
         for c in contract["timeline"].array {
             let t = Timeline(try c["events"].decoded([TaskEvent].self))
-            let items = t.items.map { item -> JSONValue in
+            func json(_ item: Timeline.Item) -> JSONValue {
                 switch item {
+                case .notices(let group):
+                    .object([
+                        "kind": .string("notices"), "seq": .int(group.seq), "notices": .array(group.notices.map { .string($0) }),
+                        "replies": .array(group.replies.map(json)),
+                    ])
                 case .user(let seq, let text): .object(["kind": .string("user"), "seq": .int(seq), "text": .string(text)])
                 case .agent(let seq, let text): .object(["kind": .string("agent"), "seq": .int(seq), "text": .string(text)])
                 case .steps(let steps):
@@ -479,6 +484,7 @@ extension JSONValue {
                     ])
                 }
             }
+            let items = t.items.map(json)
             #expect(items == c["items"].array, "\(c["name"].string)")
             #expect(t.activity.map { "\($0.kind.rawValue) \($0.target)" } ?? "" == c["activity"].string)
             #expect((t.diff.map { [$0.files, $0.insertions, $0.deletions].map { Int64($0) } } ?? []) == c["diff"].array.compactMap(\.int))

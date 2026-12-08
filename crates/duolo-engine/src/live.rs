@@ -73,6 +73,9 @@ pub(crate) struct LiveState {
     digests: HashMap<TaskId, Digest>,
     /// 调度 bot 派了活、还没做完这一轮的任务，和派活的时间（Unix 毫秒，见 `crate::dispatch`）。
     pub(crate) dispatched: HashMap<TaskId, u64>,
+    /// What Duolo told Duolo Bot on its own, and when (Unix ms), until its transcript or chat brings it back: then it is
+    /// recorded as a notice, not as the user's (`Engine::take_notice`).
+    pub(crate) notices: HashMap<TaskId, Vec<(String, u64)>>,
     /// 派了活的任务从运行中停下来了：写代码的 Agent 和停下来时的状态码，等着告诉 bot。
     pub(crate) stopped: Vec<(AgentKey, &'static str)>,
     /// 定时任务建的、还没有结果的任务从运行中停下来了（见 `crate::automation`）。
@@ -334,6 +337,7 @@ impl LiveState {
             home: agent_home(),
             digests: HashMap::new(),
             dispatched: HashMap::new(),
+            notices: HashMap::new(),
             stopped: Vec::new(),
             run_stops: Vec::new(),
             submitting: HashMap::new(),
@@ -505,6 +509,7 @@ impl Engine {
         self.remember_sessions(sessions);
         for (key, entry) in found {
             let kind = match entry {
+                Entry::User(text) if self.take_notice(key.task, &text) => EventKind::Notice { agent: key.agent, text },
                 Entry::User(text) => EventKind::Message {
                     transform: None,
                     images: Vec::new(),

@@ -33,6 +33,8 @@ public struct TaskEvent: Codable, Hashable, Sendable {
         case freshSession(tokens: Int64, window: Int64)
         /// Duolo Bot started over in a new conversation: what came before is an earlier one.
         case conversationStarted
+        /// Something Duolo told Duolo Bot on its own (a task stopped, a summary, a patrol), not the user.
+        case notice(text: String)
         /// 更新版本的电脑发来的、这个版本还不认识的事件，或者字段对不上的。
         case unknown
     }
@@ -67,6 +69,7 @@ public struct TaskEvent: Codable, Hashable, Sendable {
         case "task_renamed": return .taskRenamed(title: try text(.title), branch: try text(.branch))
         case "task_closed": return .taskClosed
         case "conversation_started": return .conversationStarted
+        case "notice": return .notice(text: try text(.text))
         case "message": return .message(fromUser: try text(.speaker) == "user", text: try text(.text))
         case "tool": return .tool(name: try text(.tool), target: try text(.target))
         case "status": return .status(try text(.status))

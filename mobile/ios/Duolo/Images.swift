@@ -28,12 +28,14 @@ struct ImageButton: View {
 }
 
 /// Picks photos or takes one for a message: `picking` shows the library, `shooting` the camera. Used by the image button and
-/// by Duolo Bot's +, where the photos come first.
+/// by Duolo Bot's +, where the photos come first (over it, closing it once some are picked: `taken`).
 struct ImagePicking: ViewModifier {
     @Environment(AppModel.self) private var model
     @Binding var images: [MessageImage]
     @Binding var picking: Bool
     @Binding var shooting: Bool
+    /// Some were picked or one was taken; they are still being made ready.
+    var taken: () -> Void = {}
     @State private var picked: [PhotosPickerItem] = []
 
     static var hasCamera: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
@@ -50,11 +52,12 @@ struct ImagePicking: ViewModifier {
             .onChange(of: picked) { _, items in
                 guard !items.isEmpty else { return }
                 picked = []
-                let taken = Array(items.prefix(max(room, 0)))
+                let chosen = Array(items.prefix(max(room, 0)))
                 // Their places are kept, and the message waits, until they are ready.
-                model.preparingImages += taken.count
+                model.preparingImages += chosen.count
+                taken()
                 Task {
-                    for item in taken {
+                    for item in chosen {
                         if let data = try? await item.loadTransferable(type: Data.self), let image = await model.addImage(data, draft: images) {
                             images.append(image)
                         }
@@ -65,6 +68,7 @@ struct ImagePicking: ViewModifier {
             .fullScreenCover(isPresented: $shooting) {
                 CameraPicker { data in
                     model.preparingImages += 1
+                    taken()
                     Task {
                         if let image = await model.addImage(data, draft: images) { images.append(image) }
                         model.preparingImages -= 1

@@ -43,12 +43,6 @@ struct TaskView: View {
     @State private var pendingOpen = false
     @State private var pendingStart: String?
     @State private var moreOpen = false
-    /// Duolo Bot's + holds the photos: what was picked there opens once it has gone (a sheet can't open over another).
-    @State private var afterMore: PhotoSource?
-    @State private var pickingPhotos = false
-    @State private var shootingPhoto = false
-
-    enum PhotoSource { case library, camera }
 
     /// 一次多显示多少段对话。
     private static let page = 60
@@ -58,11 +52,6 @@ struct TaskView: View {
     private static let viewport = "conversation"
 
     private var row: TaskRow? { model.row(id) }
-    /// The photos at the top of Duolo Bot's +, while the message can take more.
-    private var morePhotos: (library: () -> Void, camera: (() -> Void)?)? {
-        guard model.takesImages(row?.task), ImagePicking.room(draftImages, model) > 0 else { return nil }
-        return ({ afterMore = .library }, ImagePicking.hasCamera ? { afterMore = .camera } : nil)
-    }
     private var isBot: Bool { id == model.overview?.bot }
     /// This task's conversation; empty until it's opened (the one opened before may still be another task's for a moment).
     private var timeline: DuoloKit.Timeline { model.opened.flatMap { $0.id == id ? $0.timeline : nil } ?? DuoloKit.Timeline() }
@@ -174,16 +163,8 @@ struct TaskView: View {
             .showsProblems()
             .environment(model).presentationDetents([.large])
         }
-        .modifier(ImagePicking(images: $draftImages, picking: $pickingPhotos, shooting: $shootingPhoto))
-        .sheet(isPresented: $moreOpen, onDismiss: {
-            switch afterMore {
-            case .library: pickingPhotos = true
-            case .camera: shootingPhoto = true
-            case nil: break
-            }
-            afterMore = nil
-        }) {
-            BotMoreSheet(photos: morePhotos) { entry in
+        .sheet(isPresented: $moreOpen) {
+            BotMoreSheet(images: model.takesImages(row?.task) ? $draftImages : nil) { entry in
                 if entry.send {
                     say(entry.say)
                 } else {

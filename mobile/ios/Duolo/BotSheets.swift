@@ -409,8 +409,10 @@ private struct ReviewForm: View {
 struct BotMoreSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    /// Adding photos, first: nil where the message can't take images; `camera` nil without one.
-    var photos: (library: () -> Void, camera: (() -> Void)?)? = nil
+    /// The message's images: photos are added first in here, nil where the message can't take them.
+    var images: Binding<[MessageImage]>? = nil
+    @State private var picking = false
+    @State private var shooting = false
     /// Picking a capability: `send` ones go to the bot, the others fill the input.
     let pick: (BotEntryOverview) -> Void
 
@@ -419,10 +421,10 @@ struct BotMoreSheet: View {
         let home = model.overview?.botHome
         NavigationStack {
             List {
-                if let photos {
+                if let images, ImagePicking.room(images.wrappedValue, model) > 0 {
                     Section {
-                        photo("image", t("mobile.image.library"), photos.library)
-                        if let camera = photos.camera { photo("camera", t("mobile.image.camera"), camera) }
+                        photo("image", t("mobile.image.library")) { picking = true }
+                        if ImagePicking.hasCamera { photo("camera", t("mobile.image.camera")) { shooting = true } }
                     }
                 }
                 ForEach(home?.groups ?? []) { group in
@@ -474,13 +476,12 @@ struct BotMoreSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("mobile.done")) { dismiss() } } }
             .tint(Palette.text)
         }
+        // The library and the camera open over this sheet; it closes once some are picked.
+        .modifier(ImagePicking(images: images ?? .constant([]), picking: $picking, shooting: $shooting) { dismiss() })
     }
 
     private func photo(_ icon: String, _ title: String, _ action: @escaping () -> Void) -> some View {
-        Button {
-            dismiss()
-            action()
-        } label: {
+        Button(action: action) {
             HStack(spacing: 14) {
                 Icon(icon, size: 16).foregroundStyle(.white).frame(width: 29, height: 29).background(Palette.green, in: .rect(cornerRadius: 7))
                 Text(title).font(.app(17)).foregroundStyle(Palette.text)

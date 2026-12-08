@@ -76,9 +76,15 @@ fun HomeScreen(
     val model = LocalModel.current
     val overview = model.overview
     val botHome = overview?.dispatchDisabled == false
+    // Scheduled tasks once the computer says they are on, as the bot's tab.
     val tabs = listOfNotNull(
-        HomeTab.Bot.takeIf { botHome }, HomeTab.Tasks, HomeTab.Automations.takeIf { overview?.automationsDisabled != true }, HomeTab.Settings,
+        HomeTab.Bot.takeIf { botHome }, HomeTab.Tasks, HomeTab.Automations.takeIf { overview?.automationsDisabled == false }, HomeTab.Settings,
     )
+    // Scheduled tasks turned off while their tab was open: on the task list, not back on them if they come back on.
+    val automationsOff = overview?.automationsDisabled == true
+    LaunchedEffect(automationsOff) {
+        if (automationsOff && tab == HomeTab.Automations) choose(HomeTab.Tasks)
+    }
     // Bot's tab is the task list while the bot is off.
     val shown = if (tab in tabs) tab else HomeTab.Tasks
     // The keyboard is up: the tab bar steps aside so the input sits right on it.

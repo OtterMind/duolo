@@ -29,7 +29,8 @@ struct HomeView: View {
     /// The chat with Duolo Bot is the first tab unless the bot is turned off on the computer.
     private var botHome: Bool { model.overview?.dispatchDisabled == false }
     private var tabs: [Tab] {
-        (botHome ? [.bot] : []) + [.tasks] + (model.overview?.automationsDisabled == true ? [] : [.automations]) + [.settings]
+        // Scheduled tasks once the computer says they are on, as the bot's tab.
+        (botHome ? [.bot] : []) + [.tasks] + (model.overview?.automationsDisabled == false ? [.automations] : []) + [.settings]
     }
     /// The tab shown: Bot's is the task list while the bot is off.
     private var shown: Tab { tabs.contains(tab) ? tab : .tasks }
@@ -66,6 +67,10 @@ struct HomeView: View {
         .fullScreenCover(item: $newTask) { NewTaskView(initial: $0.text).environment(model) }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
+        // Scheduled tasks turned off while their tab was open: on the task list, not back on them if they come back on.
+        .onChange(of: model.overview?.automationsDisabled) { _, off in
+            if off == true && tab == .automations { tab = .tasks }
+        }
         // A fork from the open task: open the new one on top, so back returns to the first.
         .task(id: model.forkedTask) {
             guard let id = model.forkedTask else { return }

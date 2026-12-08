@@ -80,6 +80,10 @@ public actor SyncEngine {
     private var opening: [Int64: Int64] = [:]
     /// 预先取过对话的任务（见 `warmUp`）。
     private var warmed: Set<Int64> = []
+    /// Watched tasks found behind the overview, asked for after the seq they had then, and when (`fetchMissing`).
+    private var missing: [Int64: (after: Int64, at: Int64)] = [:]
+    /// The same gap is asked for again only after this long (ms): the answer may still be on its way.
+    private static let missingAgain: Int64 = 10_000
     /// 预先取对话的任务数。
     static let warmTasks = 3
     /// How long the server keeps a request for a computer that is away: by then the phone has asked again.
@@ -277,6 +281,21 @@ public actor SyncEngine {
         await request(.sync(rev: rev, features: PhoneFeature.all, watching: watching()))
     }
 
+    /// A watched task the overview says has events this phone hasn't: the push of the last ones went missing (dropped as
+    /// too late on the computer, docs/design/realtime-sync.md A5), and nothing after them would show the gap. Asked for
+    /// what follows what is kept, once a while for the same gap: the overview says where a task is, the events are pulled
+    /// (as Orca's phone does).
+    private func fetchMissing() async {
+        guard let tasks = (try? store.overview(computer.id))?.tasks else { return }
+        for task in watching() {
+            guard let seq = tasks.first(where: { $0.id == task })?.seq, opening[task] == nil,
+                  let last = try? store.lastSeq(computer.id, task), last > 0, seq > last else { continue }
+            if let asked = missing[task], asked.after == last, now() - asked.at < Self.missingAgain { continue }
+            missing[task] = (last, now())
+            await request(.fetch(task: task, after: last))
+        }
+    }
+
     /// The tasks whose new events this phone wants pushed: the one open, and Duolo Bot's.
     private func watching() -> [Int64] {
         let bot = (try? store.overview(computer.id))?.bot
@@ -381,12 +400,14 @@ public actor SyncEngine {
             if try store.save(overview, for: computer.id) {
                 emit(.overview)
                 await warmUp()
+                await fetchMissing()
             }
         case .overviewPatch(let patch):
             switch try store.apply(patch, for: computer.id) {
             case .applied:
                 emit(.overview)
                 await warmUp()
+                await fetchMissing()
             case .stale:
                 break
             case .missing(let rev):

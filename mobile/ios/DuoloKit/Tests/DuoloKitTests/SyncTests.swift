@@ -281,6 +281,23 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await until("filled") { try rig.store.lastSeq("mac", 3) == 4 }
     }
 
+    @Test func aWatchedTaskBehindTheOverviewAsksForWhatItMissed() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        await rig.engine.open(3)
+        rig.desktop(events(1...2, latest: 2), id: "e")
+        try await until("events") { try rig.store.lastSeq("mac", 3) == 2 }
+        // The push of the third was dropped on the computer: the overview says there is one.
+        func asked() -> Int { rig.received.filter { $0["type"].string == "fetch" && $0["after"].int == 2 }.count }
+        let before = asked()
+        rig.desktop(overview(rev: 1, tasks: [(3, 3)]), id: "o1")
+        try await until("asked") { asked() == before + 1 }
+        // Asked once for the same gap while the answer may be on its way.
+        rig.desktop(overview(rev: 2, tasks: [(3, 3)], state: "written"), id: "o2")
+        try await until("o2") { rig.acked.contains("o2") }
+        #expect(asked() == before + 1)
+    }
+
     @Test func closedTasksAreForgotten() async throws {
         let rig = try Rig()
         try await rig.online()

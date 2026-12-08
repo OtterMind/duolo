@@ -631,6 +631,24 @@ class SyncTest {
     }
 
     @Test
+    fun aWatchedTaskBehindTheOverviewAsksForWhatItMissed() = test {
+        val rig = Rig()
+        rig.online()
+        rig.engine.open(3)
+        rig.desktop(events(1..2, 2), "e")
+        until("events") { rig.store.lastSeq("mac", 3) == 2L }
+        // The push of the third was dropped on the computer: the overview says there is one.
+        val before = rig.received.count { it.text("type") == "fetch" && it["after"]?.jsonPrimitive?.longOrNull == 2L }
+        rig.desktop(overview(1, 3 to 3), "o1")
+        until("asked") { rig.received.count { it.text("type") == "fetch" && it["after"]?.jsonPrimitive?.longOrNull == 2L } == before + 1 }
+        // Asked once for the same gap while the answer may be on its way.
+        rig.desktop(overview(2, 3 to 3, state = "written"), "o2")
+        until("o2") { "o2" in rig.acked }
+        assertEquals(before + 1, rig.received.count { it.text("type") == "fetch" && it["after"]?.jsonPrimitive?.longOrNull == 2L })
+        rig.engine.stop()
+    }
+
+    @Test
     fun aPingNotAnsweredSoonReconnects() = test {
         val rig = Rig(SyncEngine.Timing(ping = 60_000, silence = 60_000, pong = 50, backoff = { 5L }))
         rig.online()

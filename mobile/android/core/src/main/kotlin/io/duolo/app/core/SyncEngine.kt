@@ -43,6 +43,9 @@ private const val REQUEST_TTL_MS = 30_000L
 /** How long an intent may still run, from when it was queued: the computer's `COMMAND_TTL_MS`. */
 private const val COMMAND_TTL_MS = 7L * 24 * 3600 * 1000
 
+/** The same gap in a watched task is asked for again only after this long: the answer may still be on its way. */
+private const val MISSING_AGAIN_MS = 10_000L
+
 /** Acknowledgements wait for this many to go together (or [SyncEngine.Timing.ackDelay]). */
 private const val ACK_BATCH = 50
 
@@ -146,6 +149,9 @@ class SyncEngine(
 
     /** 预先取过对话的任务（见 [warmUp]）。 */
     private val warmed = mutableSetOf<Long>()
+
+    /** Watched tasks found behind the overview: asked for after the seq they had then, and when ([fetchMissing]). */
+    private val missing = mutableMapOf<Long, Pair<Long, Long>>()
 
     /** 在等结果的实时命令（回答、打断）。 */
     private val live = mutableMapOf<String, CompletableDeferred<Unit>>()
@@ -360,6 +366,23 @@ class SyncEngine(
         request(PhoneMessage.Sync(rev, PhoneFeature.ALL, watching()))
     }
 
+    /** A watched task the overview says has events this phone hasn't: the push of the last ones went missing (dropped as
+     *  too late on the computer, docs/design/realtime-sync.md A5), and nothing after them would show the gap. Asked for
+     *  what follows what is kept, once a while for the same gap: the overview says where a task is, the events are pulled
+     *  (as Orca's phone does). */
+    private fun fetchMissing() {
+        val tasks = store.overview(computer.id)?.tasks ?: return
+        for (task in watching()) {
+            val seq = tasks.firstOrNull { it.id == task }?.seq ?: continue
+            val last = store.lastSeq(computer.id, task)
+            if (task in opening || last == 0L || seq <= last) continue
+            val asked = missing[task]
+            if (asked != null && asked.first == last && now() - asked.second < MISSING_AGAIN_MS) continue
+            missing[task] = last to now()
+            request(PhoneMessage.Fetch(task, last))
+        }
+    }
+
     /** The tasks whose new events this phone wants pushed: the one open, and Duolo Bot's. */
     private fun watching(): List<Long> = setOfNotNull(focus, store.overview(computer.id)?.bot).sorted()
 
@@ -395,12 +418,14 @@ class SyncEngine(
                 if (store.save(message.overview, computer.id)) {
                     emit(Change.Overview)
                     warmUp()
+                    fetchMissing()
                 }
             }
             is DesktopMessage.OverviewPatched -> when (val patched = store.apply(message.patch, computer.id)) {
                 LocalStore.Patched.Applied -> {
                     emit(Change.Overview)
                     warmUp()
+                    fetchMissing()
                 }
                 LocalStore.Patched.Stale -> Unit
                 // A patch went missing: the computer sends the whole overview for the one this phone has.

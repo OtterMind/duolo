@@ -363,6 +363,10 @@ pub struct TranscriptSpec {
     /// model's starts with, before `context_window`.
     #[serde(default)]
     pub context_windows: std::collections::BTreeMap<String, u64>,
+    /// A variable that, on (`1`, `true`, `yes`, `on`) in the agent's environment, keeps a window from
+    /// `context_windows` to `context_window` (Claude Code's `CLAUDE_CODE_DISABLE_1M_CONTEXT`).
+    #[serde(default)]
+    pub context_window_cap_env: Option<String>,
 }
 
 /// 会话不是一个个文件（例如存在数据库里）时，用它自己的命令列出会话，认出这次的会话编号。

@@ -137,6 +137,8 @@ home_env = "TOY_HOME"      # 设置了这个环境变量时用它
 data_env = "TOY_RUNTIME_DIR"  # 会话记录单独放的目录（设置了时优先于 home_env），例如 Qwen Code 的 QWEN_RUNTIME_DIR
 context_window = 200000    # 模型的上下文窗口（token），会话记录里没写窗口时用；换账号时按它判断上下文大不大
 
+context_window_cap_env = "TOY_NO_1M"   # Agent 的环境里这个变量打开（1、true、yes、on）时，按模型查到的窗口最多 context_window
+
 [transcript.context_windows]   # 按模型的窗口：记录里写了模型、没写窗口时，取模型名以它开头的最长一项，先于 context_window
 "toy-large" = 1000000
 
@@ -217,7 +219,9 @@ Agent 报告额度用完（`[account].limit_errors`），设置里又开着自�
 Claude 是一条回复的 `usage`（输入、写缓存、读缓存、输出四项加起来），Codex 是 `token_count` 事件的 `last_token_usage`，
 窗口大小 `model_context_window` 也在里面。记录里没有窗口大小时，按那条回复的模型查 `[transcript].context_windows`
 （Claude 的记录写了 `message.model`，表照 Claude Code 自带的模型表抄），查不到再用 `[transcript].context_window`。
-上下文已经超过查到的窗口时（例如用 `[1m]` 给老模型开了 1M 窗口，记录里看不出来），当作不知道窗口，接回原会话。
+Claude Code 设了 `CLAUDE_CODE_DISABLE_1M_CONTEXT` 时所有模型都只用 20 万，所以 Claude 插件声明了
+`context_window_cap_env`，按 Agent 启动时的环境看它。上下文已经超过声明的窗口时（例如用 `[1m]` 给老模型开了 1M 窗口，
+记录里看不出来），当作不知道窗口，接回原会话；记录里自己写了的窗口（Codex 的 `model_context_window`）照用。
 
 开了新会话时记一条 `fresh_session { from, to, tokens, window }` 事件：
 

@@ -123,6 +123,8 @@ home_env = "CLAUDE_CONFIG_DIR"
 # 200k for a model not listed. An older model given a 1M window with `[1m]` is past it after 200k, and then counts as
 # not known (see docs/agents.md, running out of quota).
 context_window = 200000
+# With it on, Claude Code keeps every model to 200k.
+context_window_cap_env = "CLAUDE_CODE_DISABLE_1M_CONTEXT"
 
 [transcript.context_windows]
 "claude-haiku-4" = 200000

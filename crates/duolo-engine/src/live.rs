@@ -258,6 +258,8 @@ pub struct FreshSession {
     pub to: u32,
     pub tokens: u64,
     pub window: u64,
+    /// The user has said something to the new session since.
+    pub spoken: bool,
 }
 
 impl Digest {
@@ -265,7 +267,10 @@ impl Digest {
         self.seq = self.seq.max(event.seq);
         self.at = self.at.max(event.at);
         match &event.kind {
-            EventKind::Message { speaker, text, .. } => {
+            EventKind::Message { speaker, text, agent, .. } => {
+                if let Some(fresh) = self.fresh.as_mut().filter(|f| *speaker == Speaker::User && f.to == *agent) {
+                    fresh.spoken = true;
+                }
                 self.last.clone_from(text);
                 self.last_at = event.at;
                 self.last_from_user = *speaker == Speaker::User;
@@ -291,6 +296,7 @@ impl Digest {
                     to: *to,
                     tokens: *tokens,
                     window: *window,
+                    spoken: false,
                 });
             }
             EventKind::WriterChanged { .. } => self.fresh = None,
@@ -2647,6 +2653,18 @@ mod tests {
         let started = screen(&engine, fresh);
         assert!(started.contains("in a new session") && !started.contains("--resume"), "{started}");
         assert_eq!(engine.digest(task).fresh.map(|f| (f.from, f.to)), Some((key.agent, fresh.agent)));
+        // Said to another agent of the task, it isn't said to the new session; said to it, it is.
+        let said = |agent| EventKind::Message {
+            transform: None,
+            images: Vec::new(),
+            speaker: Speaker::User,
+            agent,
+            text: "and the totals".into(),
+        };
+        engine.record(task, said(fresh.agent + 100));
+        assert_eq!(engine.digest(task).fresh.map(|f| f.spoken), Some(false));
+        engine.record(task, said(fresh.agent));
+        assert_eq!(engine.digest(task).fresh.map(|f| f.spoken), Some(true));
 
         let back = engine.resume_earlier_session(task).unwrap();
         assert_eq!(back, key, "接回原来的会话");

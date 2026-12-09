@@ -618,19 +618,16 @@ impl Plugin {
     }
 
     /// How large session `session`'s context is now. A window the record doesn't say is the declared one: by the model
-    /// that answered (`context_windows`), else `context_window`. None when the usage or the window can't be read, and
-    /// when the context is past the window found, which then isn't the one it has (a 1M window chosen with `[1m]`).
-    /// Reads only the end of the session file.
+    /// that answered (`context_windows`, at most `context_window` while the agent's `context_window_cap_env` is on),
+    /// else `context_window`. None when the usage or the window can't be read, and when the context is past a declared
+    /// window, which then isn't the one it has (a 1M window chosen with `[1m]`). Reads only the end of the session file.
     pub fn context(&self, worktree: &std::path::Path, home: &Home, session: &str) -> Option<transcript::Context> {
         let spec = self.manifest.transcript.as_ref()?;
         let format = transcript::format(&spec.format)?;
         let data = home.data_dir(&spec.home, &transcript_envs(spec), worktree);
         let (found, model) = transcript::context_of(format, &data, worktree, session)?;
-        let window = found
-            .window
-            .or_else(|| model.and_then(|model| window_of(&spec.context_windows, &model)))
-            .or(spec.context_window)
-            .filter(|w| *w > 0 && *w >= found.tokens)?;
+        let capped = spec.context_window_cap_env.as_deref().is_some_and(|name| home.var_on(name));
+        let window = window_for(spec, found, model.as_deref(), capped)?;
         Some(transcript::Context { window: Some(window), ..found })
     }
 
@@ -658,6 +655,24 @@ impl Plugin {
 }
 
 /// 客户端的路径：`~` 换成家目录，`{变量名}` 换成环境变量（没有这个变量时整个路径不算）。
+/// The window of a context `found` answered by `model` (see [`Plugin::context`]): the record's own, else the declared
+/// one while the context isn't past it. `capped`: the agent's `context_window_cap_env` is on.
+fn window_for(
+    spec: &crate::manifest::TranscriptSpec,
+    found: transcript::Context,
+    model: Option<&str>,
+    capped: bool,
+) -> Option<u64> {
+    let by_model = model.and_then(|model| window_of(&spec.context_windows, model)).map(|w| {
+        match spec.context_window.filter(|_| capped) {
+            Some(cap) => w.min(cap),
+            None => w,
+        }
+    });
+    let declared = by_model.or(spec.context_window).filter(|w| *w >= found.tokens);
+    found.window.filter(|w| *w > 0).or(declared).filter(|w| *w > 0)
+}
+
 /// The window of the longest model name in `windows` that `model` starts with.
 fn window_of(windows: &std::collections::BTreeMap<String, u64>, model: &str) -> Option<u64> {
     windows
@@ -729,6 +744,27 @@ mod tests {
         assert_eq!(window("some-other-model", 30_000), Some(200_000));
         // Given a 1M window with `[1m]`, which the record doesn't say.
         assert_eq!(window("claude-sonnet-4-5", 243_000), None);
+    }
+
+    /// The window a record gives stays, past it or not; Claude Code's switch to keep to 200k caps the model's.
+    #[test]
+    fn a_recorded_window_stays_and_the_cap_applies_to_declared_ones() {
+        let spec = crate::manifest::TranscriptSpec {
+            format: "claude".into(),
+            home: ".claude".into(),
+            home_env: None,
+            data_env: None,
+            context_window: Some(200_000),
+            context_windows: [("claude-opus-5".to_string(), 1_000_000)].into(),
+            context_window_cap_env: Some("X_DISABLE_1M".into()),
+        };
+        let context = |tokens, window| transcript::Context { tokens, window };
+        assert_eq!(window_for(&spec, context(259_000, Some(258_400)), None, false), Some(258_400));
+        assert_eq!(window_for(&spec, context(60_000, None), Some("claude-opus-5-5"), false), Some(1_000_000));
+        assert_eq!(window_for(&spec, context(60_000, None), Some("claude-opus-5-5"), true), Some(200_000));
+        assert_eq!(window_for(&spec, context(259_000, None), Some("other"), false), None);
+        let on = |value: &str| Home::With(vec![("X_DISABLE_1M".into(), value.into())]).var_on("X_DISABLE_1M");
+        assert!(on("1") && on("TRUE") && on(" yes") && !on("0") && !on(""));
     }
 
     #[test]

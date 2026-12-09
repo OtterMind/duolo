@@ -217,6 +217,13 @@ impl Home {
         }
     }
 
+    /// Whether the agent's variable `name` is on: `1`, `true`, `yes` or `on`, in any case.
+    pub(crate) fn var_on(&self, name: &str) -> bool {
+        self.var(name)
+            .and_then(|v| v.into_string().ok())
+            .is_some_and(|v| ["1", "true", "yes", "on"].contains(&v.trim().to_lowercase().as_str()))
+    }
+
     fn var(&self, name: &str) -> Option<std::ffi::OsString> {
         match self {
             Self::With(vars) => vars

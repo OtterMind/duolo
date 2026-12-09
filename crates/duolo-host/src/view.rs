@@ -1116,7 +1116,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         fresh_session: digest
             .fresh
             .filter(|f| task.agent_with_role(AgentRole::Writer).is_some_and(|w| w.id == f.to))
-            .filter(|f| digest.user_at <= f.at)
+            .filter(|f| !f.spoken)
             .map(|f| FreshSessionView { seq: f.seq, tokens: f.tokens, window: f.window }),
         grants: engine.grant_counts(task.id),
         review: task.review.as_ref().map(|r| review_view(engine, r)),

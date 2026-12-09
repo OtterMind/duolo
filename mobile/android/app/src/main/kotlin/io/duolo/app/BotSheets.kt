@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -148,7 +149,8 @@ private fun SheetTitle(title: String, back: (() -> Unit)? = null, action: (@Comp
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         if (back != null) IconButton(R.drawable.ic_chevron_left, t("mobile.back"), onClick = back) else Spacer(Modifier.width(48.dp))
         Label(title, Modifier.weight(1f), size = 17.sp, weight = FontWeight.SemiBold, align = TextAlign.Center, maxLines = 1)
-        Box(Modifier.width(96.dp), Alignment.CenterEnd) { action?.invoke() }
+        // As wide as the action ("Approve and Dispatch" doesn't fit a fixed width); the title takes what's left.
+        Box(Modifier.widthIn(min = 48.dp), Alignment.CenterEnd) { action?.invoke() }
     }
 }
 

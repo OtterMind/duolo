@@ -91,9 +91,15 @@ extension JSONValue {
                 // Handing over: whether it runs in the folder itself, who can pick up their own conversation, its account.
                 #expect(o.tasks[0].inPlace && !o.tasks[1].inPlace && o.tasks[1].resumable == ["codex"] && o.tasks[0].resumable.isEmpty)
                 #expect(o.tasks[1].account == "9f86d081884c7d65" && o.tasks[0].account == nil && o.features.contains(Feature.accounts))
+                // Its writer's replies can't be read on the computer.
+                #expect(o.tasks[1].repliesUnseen && !o.tasks[0].repliesUnseen)
+            case .accounts(let a) where a.agents.isEmpty && a.request != nil:
+                kinds.append("accounts")
+                // The checked answer to a named request.
+                #expect(a.request == "r-7" && a.checked && a.autoSwitch)
             case .accounts(let a) where a.agents.isEmpty:
                 kinds.append("accounts")
-                #expect(!a.autoSwitch && a.at == 1_795_370_000_000)
+                #expect(!a.autoSwitch && a.at == 1_795_370_000_000 && a.request == nil && !a.checked)
             case .accounts(let a):
                 kinds.append("accounts")
                 #expect(a.autoSwitch && a.agents.map(\.agent.kind) == ["claude", "codex"] && a.agents.allSatisfy(\.usage))
@@ -187,7 +193,7 @@ extension JSONValue {
                 Issue.record("\(c["name"].string) was not understood")
             }
         }
-        #expect(kinds == ["overviewPatch", "overview", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff"])
+        #expect(kinds == ["overviewPatch", "overview", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff"])
     }
 
     @Test func newerDesktopsDoNotBreakOldPhones() throws {

@@ -64,7 +64,7 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `sync { rev? }` | 要最新总览。前台心跳每 15 秒带上手机已保存的版本号，电脑只在版本不同时回传；刚连接或回到前台时直接要完整总览 |
 | `fetch { task, after }` | 要任务第 `after` 条之后的事件 |
 | `command { id, at, command }` | 执行命令（`event.rs` 的 `Command`） |
-| `accounts { force? }` | 要 AI 账号和额度；`force` 要电脑重新向服务商查一次（下拉刷新） |
+| `accounts { force?, request? }` | 要 AI 账号和额度；`force` 要电脑重新向服务商查一次（下拉刷新）；`request` 是手机给这次请求起的名字，电脑在两次回复里原样带回 |
 | `changes { task }` | 要任务改了哪些文件（相对任务分出来的地方，含没提交的改动和新文件）。电脑带 `changes` 功能才发 |
 | `file_diff { task, from, to, path, oldPath? }` | 要一个文件的 diff；`from`、`to` 是 `changes` 回答里的原样交回 |
 
@@ -76,7 +76,7 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `events { task, events, latest }` | 任务的事件，编号连续；`latest` 是电脑上最后一条 |
 | `review { task, finishedAt, output }` | 最近一次审阅的全文，`fetch` 时一起发 |
 | `result { id, result }` | 命令的结果 |
-| `accounts { at, autoSwitch, agents }` | AI 账号和额度，回 `accounts` 各两次：先马上回已知的，查完再回一次；手机按 `at` 留新的。账号的 `id` 是电脑上账号目录的哈希（默认账号为空），手机用它发 `choose_account`，不知道路径。邮箱只在这里，不进推送 |
+| `accounts { at, autoSwitch, agents, request?, checked? }` | AI 账号和额度，回 `accounts` 各两次：先马上回已知的，查完再回一次（带 `checked`）；手机按 `at` 留新的，下拉刷新以带着自己 `request` 的 `checked` 那份为准（旧电脑不带这两项）。账号的 `id` 是电脑上账号目录的哈希（默认账号为空），手机用它发 `choose_account`，不知道路径。邮箱只在这里，不进推送 |
 | `changes { task, changes?, error? }` | 改了哪些文件，或者读不了的错误码（如 `needsGit`、`hostNotResponding`）。放不进一条消息的文件记在 `more` 里 |
 | `file_diff { task, path, to, diff?, error? }` | 一个文件的 diff。太长的从后面截掉、标 `truncated`，一行超过 1000 字节的截短；`path`、`to` 是手机问的，用来对上 |
 | `notify { task, project, title, untitled, state, issues, text }` | 推送通知的内容，只放在推送里，不走转发的连接（见「推送通知」） |

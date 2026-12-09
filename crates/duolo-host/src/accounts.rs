@@ -136,7 +136,7 @@ pub fn phone_accounts(host: &HostState, force: bool, checked: bool, known: &Know
         .collect();
     let auto_switch = engine.auto_switch_account().unwrap_or(true);
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    AccountsOverview { at, auto_switch, agents }
+    AccountsOverview { at, auto_switch, agents, request: None, checked }
 }
 
 /// One account as phones see it: its folder only as a hash, times in milliseconds.

@@ -341,14 +341,15 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
     case command(id: String, at: Int64, command: Command)
     /// An earlier round of a task's review (`ReviewOverview.earlier`). Needs `Feature.reviewRounds`.
     case reviewRound(task: Int64, round: Int)
-    /// The agents' accounts and usage; `force` asks the providers again. Needs `Feature.accounts`.
-    case accounts(force: Bool = false)
+    /// The agents' accounts and usage; `force` asks the providers again, `request` names it for its answers
+    /// (`AccountsOverview.request`). Needs `Feature.accounts`.
+    case accounts(force: Bool = false, request: String? = nil)
     /// The files a task changed. Needs `Feature.changes`.
     case changes(task: Int64)
     /// One file's diff; `from` and `to` are the `ChangesOverview`'s. Needs `Feature.changes`.
     case fileDiff(task: Int64, from: String, to: String, path: String, oldPath: String? = nil)
 
-    private enum Keys: String, CodingKey { case v, type, task, after, id, at, command, rev, features, watching, round, force, from, to, path, oldPath }
+    private enum Keys: String, CodingKey { case v, type, task, after, id, at, command, rev, features, watching, round, force, request, from, to, path, oldPath }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -359,7 +360,8 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
                 watching: try c.decodeIfPresent([Int64].self, forKey: .watching))
         case "fetch": self = .fetch(task: try c.decode(Int64.self, forKey: .task), after: try c.decode(Int64.self, forKey: .after))
         case "review_round": self = .reviewRound(task: try c.decode(Int64.self, forKey: .task), round: try c.decode(Int.self, forKey: .round))
-        case "accounts": self = .accounts(force: try c.decodeIfPresent(Bool.self, forKey: .force) ?? false)
+        case "accounts":
+            self = .accounts(force: try c.decodeIfPresent(Bool.self, forKey: .force) ?? false, request: try c.decodeIfPresent(String.self, forKey: .request))
         case "changes": self = .changes(task: try c.decode(Int64.self, forKey: .task))
         case "file_diff":
             self = .fileDiff(
@@ -388,9 +390,10 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
             try c.encode("review_round", forKey: .type)
             try c.encode(task, forKey: .task)
             try c.encode(round, forKey: .round)
-        case .accounts(let force):
+        case .accounts(let force, let request):
             try c.encode("accounts", forKey: .type)
             if force { try c.encode(true, forKey: .force) }
+            try c.encodeIfPresent(request, forKey: .request)
         case .changes(let task):
             try c.encode("changes", forKey: .type)
             try c.encode(task, forKey: .task)

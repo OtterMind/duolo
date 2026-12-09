@@ -296,6 +296,11 @@ data class AccountsOverview(
     val at: Long,
     val autoSwitch: Boolean = false,
     val agents: List<AgentAccounts> = emptyList(),
+    /** The request it answers ([PhoneMessage.Accounts.request]); null from old computers. */
+    val request: String? = null,
+    /** The answer once sign-ins and usage were checked, the last to its request; false for the one from what the
+     *  computer knew at once. */
+    val checked: Boolean = false,
 )
 
 @Serializable
@@ -833,11 +838,15 @@ sealed interface PhoneMessage {
     @SerialName("review_round")
     data class ReviewRound(val task: Long, val round: Int) : PhoneMessage
 
-    /** The agents' accounts and usage; [force] asks the providers again. Needs [Feature.ACCOUNTS]. */
+    /** The agents' accounts and usage; [force] asks the providers again, [request] names it for its answers
+     *  ([AccountsOverview.request]). Needs [Feature.ACCOUNTS]. */
     @Serializable
     @SerialName("accounts")
     @OptIn(ExperimentalSerializationApi::class)
-    data class Accounts(@EncodeDefault(EncodeDefault.Mode.NEVER) val force: Boolean = false) : PhoneMessage
+    data class Accounts(
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val force: Boolean = false,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val request: String? = null,
+    ) : PhoneMessage
 
     /** The files a task changed. Needs [Feature.CHANGES]. */
     @Serializable

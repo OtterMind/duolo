@@ -323,7 +323,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
                 // Answers may cross: the one put together last wins.
                 if (change.accounts.at >= (accounts?.at ?: 0)) accounts = change.accounts
                 accountsAsked = null
-                settleAccountsRefresh()
+                settleAccountsRefresh(change.accounts)
             }
             is SyncEngine.Change.Forked -> if (opened?.id == change.from) forkedTask = change.to
             is SyncEngine.Change.RoundUnavailable ->
@@ -789,8 +789,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     /** What refreshing the accounts' usage is doing or did, said on the accounts page. */
     sealed interface AccountsRefresh {
-        /** Asked at [since]: every account's provider is being asked again. */
-        data class Checking(val since: Long) : AccountsRefresh
+        /** Asked at [since] as [request]: every account's provider is being asked again. */
+        data class Checking(val since: Long, val request: String) : AccountsRefresh
 
         /** All answered at [at]; [failed] of them couldn't be checked. */
         data class Done(val at: Long, val failed: Int) : AccountsRefresh
@@ -807,18 +807,28 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     /** Asks every account's provider now (pull to refresh); [accountsRefresh] says how it went, 20 s at most. */
     fun refreshAccounts() {
-        val asked = AccountsRefresh.Checking(System.currentTimeMillis())
+        val asked = AccountsRefresh.Checking(System.currentTimeMillis(), java.util.UUID.randomUUID().toString())
         accountsRefresh = asked
-        loadAccounts(force = true)
+        loadAccounts(force = true, request = asked.request)
         scope.launch {
             delay(20_000)
             if (accountsRefresh == asked) accountsRefresh = AccountsRefresh.TimedOut
         }
     }
 
-    /** Refreshing is done once each account the computer reads usage of was checked since it was asked, or said why not. */
-    private fun settleAccountsRefresh() {
+    /**
+     * Refreshing is done with the computer's checked answer to its request ([next]), whatever came before: an answer from
+     * what it knew at once may still have an old problem. A computer that doesn't name answers: once each account it reads
+     * usage of was checked since it was asked, or said why not.
+     */
+    private fun settleAccountsRefresh(next: AccountsOverview) {
         val checking = accountsRefresh as? AccountsRefresh.Checking ?: return
+        if (next.request != null) {
+            if (next.request != checking.request || !next.checked) return
+            val rows = next.agents.filter { it.usage }.flatMap { it.accounts }
+            accountsRefresh = AccountsRefresh.Done(System.currentTimeMillis(), rows.count { it.signedIn == false || it.problem != null })
+            return
+        }
         val rows = accounts?.agents.orEmpty().filter { it.usage }.flatMap { it.accounts }
         val failed = rows.count { it.signedIn == false || it.problem != null }
         val checked = rows.all { (it.checkedAt ?: 0) >= checking.since - 1000 || it.signedIn == false || it.problem != null }
@@ -867,10 +877,12 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     fun diff(task: Long, changes: ChangesOverview, file: FileChangeOverview): Loaded<FileDiffOverview>? = diffs[DiffKey(task, file.path, changes.to)]
 
-    fun loadAccounts(force: Boolean = false) {
+    fun loadAccounts(force: Boolean = false, request: String? = null) {
         val engine = engine ?: return
         if (!availability(Feature.ACCOUNTS).isAvailable) return
-        scope.launch { if (engine.requestAccounts(force)) accountsAsked = System.currentTimeMillis() }
+        // Every request is named: an answer without a name is from a computer too old to give it back.
+        val named = request ?: java.util.UUID.randomUUID().toString()
+        scope.launch { if (engine.requestAccounts(force, named)) accountsAsked = System.currentTimeMillis() }
     }
 
     /** The accounts, asked again when what's here is older than a few minutes (the usage ring of an open task). */

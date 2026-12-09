@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
-use duolo_core::wire::{DesktopMessage, PhoneMessage};
+use duolo_core::wire::{AccountsOverview, DesktopMessage, PhoneMessage};
 use duolo_core::{Command, HandoffMode};
 use serde::Deserialize;
 use tungstenite::client::IntoClientRequest;
@@ -442,12 +442,13 @@ fn on_phone_message(
                 link.send_to(&phone, desk::review_round(task, round, host.review_round(task, round)));
             });
         }
-        PhoneMessage::Accounts { force } => {
+        PhoneMessage::Accounts { force, request } => {
             // Reading sign-ins and usage takes seconds: answer from what is known now, then again once checked.
             let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
             thread::spawn(move || {
                 for checked in [false, true] {
                     if let Some(accounts) = host.accounts(force, checked) {
+                        let accounts = AccountsOverview { request: request.clone(), ..accounts };
                         link.send_to(&phone, DesktopMessage::Accounts(Box::new(accounts)));
                     }
                 }

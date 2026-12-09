@@ -631,11 +631,18 @@ public struct AccountsOverview: Codable, Hashable, Sendable {
     public var at: Int64
     public var autoSwitch: Bool
     public var agents: [AgentAccounts]
+    /// The request it answers (`PhoneMessage.accounts`'s `request`); nil from old computers.
+    public var request: String? = nil
+    /// The answer once sign-ins and usage were checked, the last to its request; false for the one from what the
+    /// computer knew at once.
+    public var checked: Bool = false
 
-    public init(at: Int64, autoSwitch: Bool, agents: [AgentAccounts]) {
+    public init(at: Int64, autoSwitch: Bool, agents: [AgentAccounts], request: String? = nil, checked: Bool = false) {
         self.at = at
         self.autoSwitch = autoSwitch
         self.agents = agents
+        self.request = request
+        self.checked = checked
     }
 
     public init(from decoder: Decoder) throws {
@@ -643,6 +650,8 @@ public struct AccountsOverview: Codable, Hashable, Sendable {
         at = try c.decode(Int64.self, forKey: .at)
         autoSwitch = try c.value(.autoSwitch, or: false)
         agents = try c.value(.agents, or: [])
+        request = try c.decodeIfPresent(String.self, forKey: .request)
+        checked = try c.value(.checked, or: false)
     }
 }
 

@@ -172,8 +172,13 @@ class WireContractTest {
                 }
                 is DesktopMessage.Accounts -> "accounts".also {
                     val a = m.accounts
+                    if (a.agents.isEmpty() && a.request != null) {
+                        // The checked answer to a named request.
+                        assertTrue(a.request == "r-7" && a.checked && a.autoSwitch)
+                        return@also
+                    }
                     if (a.agents.isEmpty()) {
-                        assertTrue(!a.autoSwitch && a.at == 1_795_370_000_000)
+                        assertTrue(!a.autoSwitch && a.at == 1_795_370_000_000 && a.request == null && !a.checked)
                         return@also
                     }
                     assertTrue(a.autoSwitch && a.agents.all { it.usage })
@@ -229,7 +234,7 @@ class WireContractTest {
         assertEquals(
             listOf(
                 "overviewPatch", "overview", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound",
-                "reviewRound", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff",
+                "reviewRound", "accounts", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff",
             ),
             kinds,
         )

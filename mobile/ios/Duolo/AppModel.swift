@@ -238,7 +238,7 @@ final class AppModel {
             // Answers may cross: the one put together last wins.
             if next.at >= accounts?.at ?? 0 { accounts = next }
             accountsAsked = nil
-            settleAccountsRefresh()
+            settleAccountsRefresh(next)
         case .forked(let from, let to):
             if opened?.id == from { forkedTask = to }
         case .roundUnavailable(let task, let round):
@@ -684,8 +684,8 @@ final class AppModel {
 
     /// What refreshing the accounts' usage is doing or did, said on the accounts page.
     enum AccountsRefresh: Equatable {
-        /// Asked at `since`: every account's provider is being asked again.
-        case checking(since: Date)
+        /// Asked at `since` as `request`: every account's provider is being asked again.
+        case checking(since: Date, request: String)
         /// All answered at `at`; `failed` of them couldn't be checked.
         case done(at: Date, failed: Int)
         /// No answer for all of them in time.
@@ -699,8 +699,9 @@ final class AppModel {
     /// Asks every account's provider now (pull to refresh); returns once all have answered, 20 s at most, saying how it
     /// went (`accountsRefresh`).
     func refreshAccounts() async {
-        accountsRefresh = .checking(since: .now)
-        await loadAccounts(force: true)
+        let request = UUID().uuidString
+        accountsRefresh = .checking(since: .now, request: request)
+        await loadAccounts(force: true, request: request)
         for _ in 0..<100 {
             guard case .checking = accountsRefresh else { return }
             try? await Task.sleep(for: .milliseconds(200))
@@ -708,9 +709,18 @@ final class AppModel {
         if case .checking = accountsRefresh { accountsRefresh = .timedOut }
     }
 
-    /// Refreshing is done once each account the computer reads usage of was checked since it was asked, or said why not.
-    private func settleAccountsRefresh() {
-        guard case .checking(let since) = accountsRefresh, let accounts else { return }
+    /// Refreshing is done with the computer's checked answer to its request (`next`), whatever came before: an
+    /// answer from what it knew at once may still have an old problem. A computer that doesn't name answers: once each
+    /// account it reads usage of was checked since it was asked, or said why not.
+    private func settleAccountsRefresh(_ next: AccountsOverview) {
+        guard case .checking(let since, let request) = accountsRefresh else { return }
+        if next.request != nil {
+            guard next.request == request, next.checked else { return }
+            let rows = next.agents.filter(\.usage).flatMap(\.accounts)
+            accountsRefresh = .done(at: .now, failed: rows.count { $0.signedIn == false || $0.problem != nil })
+            return
+        }
+        guard let accounts else { return }
         let asked = Int64(since.timeIntervalSince1970 * 1000) - 1000
         let rows = accounts.agents.filter(\.usage).flatMap(\.accounts)
         let failed = rows.filter { $0.signedIn == false || $0.problem != nil }
@@ -726,9 +736,10 @@ final class AppModel {
     }
 
     /// Asks the computer for its accounts (they come twice: at once, then once checked). `force` asks the providers again.
-    func loadAccounts(force: Bool = false) async {
+    func loadAccounts(force: Bool = false, request: String? = nil) async {
         guard let engine, availability(Feature.accounts).isAvailable else { return }
-        if await engine.requestAccounts(force: force) { accountsAsked = Date.now.timeIntervalSince1970 }
+        // Every request is named: an answer without a name is from a computer too old to give it back.
+        if await engine.requestAccounts(force: force, request: request ?? UUID().uuidString) { accountsAsked = Date.now.timeIntervalSince1970 }
     }
 
     /// The accounts, asked again when what's here is older than a few minutes (the usage ring of an open task).

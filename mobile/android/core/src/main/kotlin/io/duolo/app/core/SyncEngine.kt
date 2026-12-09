@@ -561,9 +561,9 @@ class SyncEngine(
      * Asks for the agents' accounts and usage (they arrive as [Change.Accounts], twice: at once, then once checked);
      * [force] asks the providers again. False while the computer is away.
      */
-    suspend fun requestAccounts(force: Boolean = false): Boolean = withContext(confined) {
+    suspend fun requestAccounts(force: Boolean = false, request: String? = null): Boolean = withContext(confined) {
         if (linkState.value != Link.Connected(true)) return@withContext false
-        request(PhoneMessage.Accounts(force))
+        request(PhoneMessage.Accounts(force, request))
         true
     }
 

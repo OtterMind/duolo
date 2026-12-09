@@ -116,6 +116,10 @@ pub enum PhoneMessage {
     Accounts {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         force: bool,
+        /// The phone's name for this request, given back on both answers ([`AccountsOverview::request`]): which
+        /// answers are this request's. Old phones don't send it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// The files a task changed, answered with [`DesktopMessage::Changes`]. Only sent to computers with
     /// [`feature::CHANGES`].
@@ -287,6 +291,13 @@ pub struct AccountsOverview {
     /// Agents that can have more than one account, in the computer's order.
     #[serde(default)]
     pub agents: Vec<AgentAccounts>,
+    /// The request it answers ([`PhoneMessage::Accounts`]'s `request`). Old computers don't send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+    /// The answer once sign-ins and usage were checked, not the one from what was known at once: the last answer to
+    /// its request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checked: bool,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

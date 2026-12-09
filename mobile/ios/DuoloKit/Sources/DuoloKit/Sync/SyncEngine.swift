@@ -533,9 +533,9 @@ public actor SyncEngine {
     /// Asks for the agents' accounts and usage (they arrive as `.accounts`, twice: at once, then once checked); `force`
     /// asks the providers again. False while the computer is away.
     @discardableResult
-    public func requestAccounts(force: Bool = false) async -> Bool {
+    public func requestAccounts(force: Bool = false, request named: String? = nil) async -> Bool {
         guard link == .connected(computerOnline: true) else { return false }
-        await request(.accounts(force: force))
+        await request(.accounts(force: force, request: named))
         return true
     }
 

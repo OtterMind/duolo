@@ -110,6 +110,7 @@
     },
     { "name": "accounts", "json": { "v": 1, "type": "accounts" } },
     { "name": "accounts checked again", "json": { "v": 1, "type": "accounts", "force": true } },
+    { "name": "accounts checked again, named", "json": { "v": 1, "type": "accounts", "force": true, "request": "r-7" } },
     { "name": "changes", "json": { "v": 1, "type": "changes", "task": 4 } },
     { "name": "file diff", "json": { "v": 1, "type": "file_diff", "task": 4, "from": "a1b2c3", "to": "d4e5f6", "path": "src/order.rs" } },
     { "name": "file diff of a renamed file", "json": { "v": 1, "type": "file_diff", "task": 4, "from": "a1b2c3", "to": "d4e5f6", "path": "src/cart.rs", "oldPath": "src/basket.rs" } },
@@ -360,6 +361,7 @@
         ]
       }
     },
+    { "name": "accounts checked, answering a named request", "json": { "v": 1, "type": "accounts", "at": 1795370000000, "autoSwitch": true, "agents": [], "request": "r-7", "checked": true } },
     { "name": "accounts of a computer that can't read usage", "json": { "v": 1, "type": "accounts", "at": 1795370000000, "autoSwitch": false, "agents": [] } },
     { "name": "changes", "json": { "v": 1, "type": "changes", "task": 4, "changes": { "from": "a1b2c3", "to": "d4e5f6", "files": [
       { "path": "src/order.rs", "kind": "modified", "insertions": 12, "deletions": 3 },

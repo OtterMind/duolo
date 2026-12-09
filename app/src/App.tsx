@@ -926,6 +926,7 @@ export function App() {
     <div className="app">
       <Sidebar
         snap={snap}
+        onConfirm={setConfirm}
         onOpenSettings={() => setSettingsOpen(true)}
         appUpdate={appUpdate}
         updating={updating}

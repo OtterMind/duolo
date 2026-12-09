@@ -59,6 +59,11 @@ export function AccountNoteBar({ task, onError }: { task: Task; onError(err: unk
     setBusy(true);
     api.restartAgent(task.id).catch(onError).finally(() => setBusy(false));
   };
+  // A task with its own account waits for it; this lets it go on with the others.
+  const useOthers = () => {
+    setBusy(true);
+    api.setTaskAccount(task.id, null, true).catch(onError).finally(() => setBusy(false));
+  };
   const who = pluginName(agent);
 
   let icon = <ArrowRightLeft size={14} strokeWidth={1.75} className="dim" />;
@@ -83,6 +88,11 @@ export function AccountNoteBar({ task, onError }: { task: Task; onError(err: unk
     <div className="fresh-session" role="status">
       {icon}
       <span className="grow">{text}</span>
+      {note.kind === "waiting" && task.account != null && (
+        <button className="btn small" onClick={useOthers} disabled={busy}>
+          {t("accountNote.useOthers")}
+        </button>
+      )}
       {action && (
         <button className="btn small" onClick={action.run} disabled={busy}>
           <RotateCw size={12} strokeWidth={1.75} />

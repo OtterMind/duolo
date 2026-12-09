@@ -452,27 +452,40 @@ fn reset_usage_limit(engine: &Mutex<Engine>, kind: &AgentKind, token: &str) -> R
 
 pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Command) -> CommandResult {
     let result = match command {
-        Command::CreateTask { project, prompt, repo, base, branch, writer, reviewer, images } => {
-            let opts = TaskOptions {
-                repo: repo.map(PathBuf::from),
-                base,
-                branch,
-                title: None,
-                writer: writer.map(AgentKind),
-                reviewer: reviewer.map(AgentKind),
-                surface: None,
-                issue: None,
-                permission: None,
-                origin: origin.map(str::to_string),
-                images,
-            };
-            // Before the task is made: one without the images it was asked with is not what the user sent.
-            let images = lock(engine).image_files(&opts.images).map(|_| ());
-            images.and_then(|()| create_task(engine, &ProjectId(project), &prompt, &opts)).and_then(|id| {
-                match start_unattended(engine, id) {
-                    Ok(()) => Ok(Some(id)),
-                    Err(err) => Err(Started { task: id, err }.into()),
+        Command::CreateTask { project, prompt, repo, base, branch, writer, reviewer, images, account } => {
+            let writer = writer.map(AgentKind);
+            // Phones name the account by its token: found among the writer's accounts before the task is made.
+            let account = match account {
+                Some(token) => {
+                    let engine = lock(engine);
+                    let kind = writer.clone().unwrap_or_else(|| engine.default_writer());
+                    engine.account_by_token(&kind, &token).map(Some).ok_or_else(|| UserError::AccountNotFound.into())
                 }
+                None => Ok(None),
+            };
+            account.and_then(|account| {
+                let opts = TaskOptions {
+                    repo: repo.map(PathBuf::from),
+                    base,
+                    branch,
+                    title: None,
+                    writer,
+                    reviewer: reviewer.map(AgentKind),
+                    surface: None,
+                    issue: None,
+                    permission: None,
+                    origin: origin.map(str::to_string),
+                    images,
+                    account,
+                };
+                // Before the task is made: one without the images it was asked with is not what the user sent.
+                let images = lock(engine).image_files(&opts.images).map(|_| ());
+                images.and_then(|()| create_task(engine, &ProjectId(project), &prompt, &opts)).and_then(|id| {
+                    match start_unattended(engine, id) {
+                        Ok(()) => Ok(Some(id)),
+                        Err(err) => Err(Started { task: id, err }.into()),
+                    }
+                })
             })
         }
         Command::SendMessage { task, text, images } => {
@@ -489,6 +502,22 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
                 .map(|()| None)
         }
         Command::ResumeSession { task } => lock(engine).resume_earlier_session(task).map(|_| None),
+        Command::SetTaskAccount { task, account, restart } => {
+            let mut engine = lock(engine);
+            let id = match account {
+                Some(token) => engine
+                    .writer_kind(task)
+                    .and_then(|kind| engine.account_by_token(&kind, &token))
+                    .ok_or_else(|| UserError::AccountNotFound.into())
+                    .map(Some),
+                None => Ok(None),
+            };
+            id.and_then(|id| engine.set_task_account(task, id.as_deref(), restart)).map(|()| None)
+        }
+        Command::RestartAgent { task } => {
+            duolo_core::process::await_shell_env();
+            lock(engine).restart_agent(task).map(|()| None)
+        }
         Command::SetReviewer { task, agent } => lock(engine).set_reviewer(task, AgentKind(agent)).map(|()| None),
         Command::CloseTask { task } => close_task(engine, task).map(|_| None),
         Command::OpenBot => lock(engine).open_bot().map(Some),
@@ -959,6 +988,7 @@ mod tests {
         let project = opened.add_project(&repo).unwrap();
         let engine = Mutex::new(opened);
         let create = Command::CreateTask {
+            account: None,
             project: project.0.clone(),
             prompt: "Export orders".into(),
             repo: None,

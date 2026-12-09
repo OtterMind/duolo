@@ -226,6 +226,7 @@ impl PhoneView {
                     in_place: task.in_place,
                     resumable: task.resumable.clone(),
                     account: account.map(|id| duolo_engine::account_token(&id)),
+                    account_pinned: engine.chosen_task_account(id).is_some(),
                     waiting: crate::reminders::waiting(snapshot, task),
                     replies_unseen: !engine.reads_conversation(id),
                 });

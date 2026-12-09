@@ -1,0 +1,67 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import "../styles.css";
+import { api, type AgentAccount } from "../lib/api";
+import { AccountPicker } from "./AccountPicker";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const account = (id: string, email: string, chosen = false): AgentAccount => ({
+  id,
+  source: id === "" ? "default" : "duolo",
+  email,
+  signedIn: true,
+  chosen,
+});
+
+let root: Root | null = null;
+
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  document.body.innerHTML = "";
+  clearMocks();
+  vi.restoreAllMocks();
+});
+
+async function render(accounts: AgentAccount[], value: string | null) {
+  mockIPC(() => undefined, { shouldMockEvents: true });
+  vi.spyOn(api, "agentAccounts").mockResolvedValue(accounts);
+  vi.spyOn(api, "agentUsage").mockResolvedValue([]);
+  const picks: (string | null)[] = [];
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root!.render(<AccountPicker agent="claude" value={value} onPick={(id) => picks.push(id)} />));
+  return picks;
+}
+
+describe("AccountPicker", () => {
+  it("is left out with only one account", async () => {
+    await render([account("", "a@x.dev", true)], null);
+    expect(document.querySelector(".account-picker")).toBeNull();
+  });
+
+  it("starts on Auto and picks an account or Auto", async () => {
+    const picks = await render([account("", "a@x.dev", true), account("/acc/2", "b@x.dev")], null);
+    const chip = document.querySelector<HTMLButtonElement>(".account-picker .chip")!;
+    expect(chip.textContent).toContain("Auto");
+    act(() => chip.click());
+    const items = [...document.querySelectorAll<HTMLButtonElement>(".account-picker .menu-item")];
+    expect(items.map((i) => i.textContent)).toEqual([
+      expect.stringContaining("a@x.dev"),
+      expect.stringContaining("a@x.dev"),
+      expect.stringContaining("b@x.dev"),
+    ]);
+    act(() => items[2].click());
+    act(() => document.querySelector<HTMLButtonElement>(".account-picker .chip")!.click());
+    act(() => document.querySelectorAll<HTMLButtonElement>(".account-picker .menu-item")[0].click());
+    expect(picks).toEqual(["/acc/2", null]);
+  });
+
+  it("names the chosen account", async () => {
+    await render([account("", "a@x.dev", true), account("/acc/2", "b@x.dev")], "/acc/2");
+    expect(document.querySelector(".account-picker .chip")!.textContent).toContain("b@x.dev");
+  });
+});

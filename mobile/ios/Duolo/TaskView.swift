@@ -324,7 +324,16 @@ struct TaskView: View {
                         .buttonStyle(.plain)
                     case .said(.fresh(_, let tokens, let window, let current)):
                         FreshSessionLine(tokens: tokens, window: window, resume: current ? { resumeEarlierSession() } : nil)
-                    case .said(.account(_, let note, let resetsAt)): AccountLine(note: note, resetsAt: resetsAt)
+                    case .said(.account(let seq, let note, let resetsAt)):
+                        // Buttons only while the task still waits on it (its waiting key), and the computer knows how.
+                        let waits = row.task.waiting.contains(note == "failed" ? "restart-\(seq)" : "quota-\(seq)")
+                        let tryNow = waits && model.availability(Feature.restartAgent, task: row.task).isAvailable
+                        let others = waits && note == "waiting" && row.task.accountPinned
+                            && model.availability(Feature.taskAccount, task: row.task).isAvailable
+                        AccountLine(
+                            note: note, resetsAt: resetsAt,
+                            tryNow: tryNow ? { Task { await model.submit(.restartAgent(task: id)) } } : nil,
+                            useOthers: others ? { Task { await model.submit(.setTaskAccount(task: id, account: nil, restart: true)) } } : nil)
                     case .said(.notices(let group)): noticesLine(group)
                     // Only inside a group.
                     case .said(.notice): EmptyView()
@@ -772,6 +781,10 @@ struct AccountLine: View {
     @Environment(AppModel.self) private var model
     let note: String
     let resetsAt: Int64?
+    /// Go on now: while it waits for usage or failed to start.
+    let tryNow: (() -> Void)?
+    /// A task with its own account goes on with the others this time.
+    let useOthers: (() -> Void)?
 
     var body: some View {
         let t = model.t
@@ -781,9 +794,21 @@ struct AccountLine: View {
         case "waiting": resetsAt.map { t("accountNote.lineWaitingUntil", ["time": model.clock($0)]) } ?? t("accountNote.lineWaiting")
         default: t("accountNote.lineSwitched")
         }
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Icon(note == "failed" ? "alert" : note == "waiting" ? "clock" : "sync", size: 14).accessibilityHidden(true)
-            Text(text).multilineTextAlignment(.leading)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Icon(note == "failed" ? "alert" : note == "waiting" ? "clock" : "sync", size: 14).accessibilityHidden(true)
+                Text(text).multilineTextAlignment(.leading)
+            }
+            HStack(spacing: 20) {
+                if let tryNow {
+                    Button(t(note == "failed" ? "accountNote.tryAgain" : "accountNote.tryNow"), action: tryNow)
+                        .font(.app(14, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.greenText).frame(minHeight: 44)
+                }
+                if let useOthers {
+                    Button(t("accountNote.useOthers"), action: useOthers)
+                        .font(.app(14, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.greenText).frame(minHeight: 44)
+                }
+            }
         }
         .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
     }

@@ -103,6 +103,8 @@ pub struct AutomationView {
     pub agent: Option<String>,
     pub base: Option<String>,
     pub cron: String,
+    /// The account its tasks' writers use ([`AccountView::id`]); None: the one chosen for the agent.
+    pub account: Option<String>,
     pub enabled: bool,
     /// 连续失败好几次被自动暂停的。
     pub auto_paused: bool,
@@ -185,6 +187,9 @@ pub struct TaskView {
     pub fresh_session: Option<FreshSessionView>,
     /// How its agent fares with its accounts (docs/design/task-accounts.md), said at the top of the task.
     pub account_note: Option<AccountNoteView>,
+    /// The account chosen for this task's writer ([`AccountView::id`]): only it is used. None: the one chosen for the
+    /// agent, switching when one runs out.
+    pub account: Option<String>,
 }
 
 /// The task's agent and its accounts: waiting for usage to come back, couldn't start after switching, or went on with
@@ -1041,6 +1046,7 @@ fn automation_view(automation: &Automation) -> AutomationView {
         prompt: automation.prompt.clone(),
         agent: automation.agent.as_ref().map(|a| a.0.clone()),
         base: automation.base.clone(),
+        account: automation.account.clone(),
         cron: automation.cron.clone(),
         enabled: automation.enabled,
         auto_paused: automation.auto_paused,
@@ -1145,6 +1151,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             .filter(|f| !f.spoken)
             .map(|f| FreshSessionView { seq: f.seq, tokens: f.tokens, window: f.window }),
         account_note,
+        account: engine.chosen_task_account(task.id),
         grants: engine.grant_counts(task.id),
         review: task.review.as_ref().map(|r| review_view(engine, r)),
         earlier_reviews: task.earlier_reviews.iter().rev().map(|r| review_view(engine, r)).collect(),

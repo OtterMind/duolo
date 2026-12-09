@@ -791,6 +791,8 @@ pub fn method_capability(name: &str) -> Option<Option<Capability>> {
 /// no plugin gets them in P0 (docs/plugin-p0.md, "duolo-plugin-api").
 pub fn command_capability(command: &Command) -> Option<Capability> {
     match command {
+        // Which of the user's accounts a task uses is the user's to decide.
+        Command::CreateTask { account: Some(_), .. } => None,
         Command::CreateTask { .. } => Some(Capability::TaskCreate),
         Command::StartReview { .. }
         | Command::SwitchWriter { .. }
@@ -819,6 +821,8 @@ pub fn command_capability(command: &Command) -> Option<Capability> {
         | Command::FindingsLooked { .. }
         | Command::ChooseAccount { .. }
         | Command::SetAutoSwitchAccount { .. }
+        | Command::SetTaskAccount { .. }
+        | Command::RestartAgent { .. }
         | Command::ResetUsageLimit { .. } => None,
     }
 }

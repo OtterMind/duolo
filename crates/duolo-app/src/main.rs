@@ -364,6 +364,7 @@ fn main() {
             commands::switch_writer,
             commands::resume_earlier_session,
             commands::restart_agent,
+            commands::set_task_account,
             commands::fork_task,
             commands::open_shell,
             commands::open_launch_shell,

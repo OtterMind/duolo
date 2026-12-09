@@ -392,6 +392,8 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
     public var resumable: [String] = []
     /// The account its writer uses (`AccountOverview.id`); nil when its agent has no accounts to pick from.
     public var account: String? = nil
+    /// `account` was chosen for this task: only it is used, waiting when it runs out. False from old computers.
+    public var accountPinned: Bool = false
     /// How many times its writer was given work since the computer's Duolo started; a relay names the one the user saw.
     public var turn: Int64 = 0
     /// What it waits on the user for, one key per thing with its version (a push's `Notice.keys`); empty from old
@@ -428,6 +430,7 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
         inPlace = try c.value(.inPlace, or: false)
         resumable = try c.value(.resumable, or: [])
         account = try c.decodeIfPresent(String.self, forKey: .account)
+        accountPinned = try c.value(.accountPinned, or: false)
         turn = try c.value(.turn, or: 0)
         waiting = try c.value(.waiting, or: [])
         repliesUnseen = try c.value(.repliesUnseen, or: false)

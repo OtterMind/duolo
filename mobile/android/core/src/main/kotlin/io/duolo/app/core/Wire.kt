@@ -286,6 +286,8 @@ data class TaskOverview(
     val resumable: List<String> = emptyList(),
     /** The account its writer uses ([AccountOverview.id]); null when its agent has no accounts to pick from. */
     val account: String? = null,
+    /** [account] was chosen for this task: only it is used, waiting when it runs out. False from old computers. */
+    val accountPinned: Boolean = false,
     /** How many times its writer was given work since the computer's Duolo started; a relay names the one the user saw. */
     val turn: Long = 0,
     /** What it waits on the user for, one key per thing with its version (a push's [Notice.keys]); empty from old computers. */
@@ -637,6 +639,8 @@ sealed interface Command {
         @EncodeDefault val reviewer: String? = null,
         /** Need [Feature.IMAGES], like those of [SendMessage]. */
         @EncodeDefault(EncodeDefault.Mode.NEVER) override val images: List<MessageImage> = emptyList(),
+        /** The writer's own account ([AccountOverview.id]), only that one; needs [Feature.TASK_ACCOUNT]. */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val account: String? = null,
     ) : Command
 
     /** The text may be empty when images go with it; those need [Feature.IMAGES]. */
@@ -790,6 +794,22 @@ sealed interface Command {
     @SerialName("reset_usage_limit")
     data class ResetUsageLimit(val agent: String, val account: String) : Command
 
+    /** The account the task's writer uses ([AccountOverview.id]; null: the one chosen for the agent), from its next
+     *  start or now ([restart]). Needs [Feature.TASK_ACCOUNT]. */
+    @Serializable
+    @SerialName("set_task_account")
+    data class SetTaskAccount(
+        override val task: Long,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val account: String? = null,
+        val restart: Boolean = false,
+    ) : Command
+
+    /** The task's agent waiting for usage, or that couldn't start after switching accounts, goes on now. Needs
+     *  [Feature.RESTART_AGENT]. */
+    @Serializable
+    @SerialName("restart_agent")
+    data class RestartAgent(override val task: Long) : Command
+
     val task: Long? get() = null
 
     /** The computer feature it needs ([Overview.features]); null for what every computer knows. */
@@ -803,8 +823,10 @@ sealed interface Command {
             is ResetUsageLimit -> Feature.RESET_LIMITS
             is DecideFindingSeen -> Feature.DECIDE_SEEN
             is FindingsLooked -> Feature.FINDINGS_LOOKED
+            is SetTaskAccount -> Feature.TASK_ACCOUNT
+            is RestartAgent -> Feature.RESTART_AGENT
             is SendMessage -> Feature.IMAGES.takeIf { images.isNotEmpty() }
-            is CreateTask -> Feature.IMAGES.takeIf { images.isNotEmpty() }
+            is CreateTask -> if (account != null) Feature.TASK_ACCOUNT else Feature.IMAGES.takeIf { images.isNotEmpty() }
             else -> null
         }
 

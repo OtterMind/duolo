@@ -64,6 +64,8 @@ pub struct AutomationDraft {
     pub agent: Option<AgentKind>,
     pub base: Option<String>,
     pub cron: String,
+    /// The account its tasks' writers use (`Account::id`); None: the one chosen for that kind of agent.
+    pub account: Option<String>,
 }
 
 /// 这台电脑时区的"月-日 时:分"，定时任务建的任务标题用。
@@ -216,6 +218,8 @@ fn launch_one(engine: &Mutex<Engine>, launch: &Launch) -> Result<TaskId> {
         title: Some(format!("{} · {}", automation.name, short_time(launch.scheduled_for))),
         writer: automation.agent.clone(),
         base: automation.base.clone(),
+        // An account removed since is left to the one chosen, rather than the run failing.
+        account: automation.account.clone().filter(|id| lock(engine).has_account(automation.agent.as_ref(), id)),
         permission: Some(Permission::Full),
         ..TaskOptions::default()
     };
@@ -303,6 +307,11 @@ impl Engine {
         if let Some(agent) = &draft.agent {
             self.available_agent(agent)?;
         }
+        if let Some(id) = draft.account.as_deref().filter(|_| draft.task.is_none()) {
+            if !self.has_account(draft.agent.as_ref(), id) {
+                return Err(UserError::AccountNotFound.into());
+            }
+        }
         let cron = parse_cron(&draft.cron)?;
         let name = match draft.name.trim() {
             "" => derive_title(&draft.prompt),
@@ -342,6 +351,7 @@ impl Engine {
                 run_requested: false,
                 created_at: now,
                 runs: Vec::new(),
+                account: draft.account.filter(|_| !in_task),
             });
             Ok(id)
         })
@@ -360,6 +370,7 @@ impl Engine {
             automation.prompt = draft.prompt.trim().to_string();
             automation.task = draft.task;
             automation.agent = draft.agent.filter(|_| !in_task);
+            automation.account = draft.account.filter(|_| !in_task);
             automation.base = draft.base.filter(|b| !in_task && !b.trim().is_empty());
             automation.cron = draft.cron.trim().to_string();
             automation.next_run_at = next;
@@ -673,6 +684,7 @@ mod tests {
 
     fn automation(cron: &str, next: u64) -> Automation {
         Automation {
+            account: None,
             id: AutomationId(1),
             name: "Nightly".into(),
             project: ProjectId("shop".into()),
@@ -727,6 +739,7 @@ mod tests {
         let mut opened = Engine::open(duolo_core::Paths::at(&home)).unwrap();
         let project = opened.add_project(&repo).unwrap();
         let draft = AutomationDraft {
+            account: None,
             name: String::new(),
             project: Some(project.clone()),
             task: None,
@@ -758,6 +771,7 @@ mod tests {
             // 发进已有的任务：项目跟着那个任务，不看 Agent 和分支。
             let existing = guard.create_task_with(&project, "Keep the docs in sync", &TaskOptions::default()).unwrap();
             let draft = AutomationDraft {
+                account: None,
                 name: "Docs".into(),
                 project: None,
                 task: Some(existing),
@@ -924,6 +938,7 @@ mod tests {
         let mut engine = Engine::open(paths.clone()).unwrap();
         let project = engine.automations_project_in(&dir.path().join("DuoloProjects")).unwrap();
         let draft = AutomationDraft {
+            account: None,
             name: String::new(),
             project: Some(project),
             task: None,

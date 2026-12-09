@@ -79,13 +79,13 @@ pub struct QuotaWait {
 
 impl Engine {
     /// Account `used` ran out and no account can go on: wait for usage to come back, said in the task
-    /// ([`EventKind::NoAccountLeft`]).
-    pub(crate) fn wait_for_quota(&mut self, key: AgentKey, kind: &AgentKind, used: &str) {
+    /// ([`EventKind::NoAccountLeft`]). `only`: the account chosen for the task, the one it may go on with.
+    pub(crate) fn wait_for_quota(&mut self, key: AgentKey, kind: &AgentKind, used: &str, only: Option<Account>) {
         let all = self.accounts_of(kind).unwrap_or_default();
-        let accounts: Vec<Account> = if self.auto_switch_account() == Some(true) {
-            all
-        } else {
-            all.into_iter().filter(|a| a.id() == used).collect()
+        let accounts: Vec<Account> = match only {
+            Some(account) => vec![account],
+            None if self.auto_switch_account() == Some(true) => all,
+            None => all.into_iter().filter(|a| a.id() == used).collect(),
         };
         let until = accounts.iter().filter_map(|a| self.exhausted_until(kind, &a.id())).min();
         let event = EventKind::NoAccountLeft { agent: key.agent, resets_at: until.map(|s| s * 1000) };

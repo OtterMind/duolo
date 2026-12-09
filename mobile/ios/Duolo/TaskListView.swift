@@ -190,7 +190,7 @@ struct TaskListView: View {
     private var newTasksWaiting: [OutboxItem] {
         guard query.isEmpty else { return [] }
         return model.outbox.filter {
-            if case .createTask(let project, _, _, _, _, _) = $0.command { return model.currentProject.map { $0.id == project } ?? true }
+            if case .createTask(let project, _, _, _, _, _, _) = $0.command { return model.currentProject.map { $0.id == project } ?? true }
             return false
         }
     }
@@ -260,7 +260,7 @@ struct PendingRow: View {
     let item: OutboxItem
 
     var body: some View {
-        if case .createTask(_, let prompt, _, _, _, _) = item.command {
+        if case .createTask(_, let prompt, _, _, _, _, _) = item.command {
             let t = model.t
             let failed = item.state == .failed
             // 和任务行一样：名字前面一个小图标（这里是时钟），第二行是状态。

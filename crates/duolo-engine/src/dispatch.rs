@@ -773,6 +773,7 @@ fn automation_draft(a: &PlanAutomation) -> crate::AutomationDraft {
         agent: a.agent.clone(),
         base: None,
         cron: a.cron.clone(),
+        account: None,
     }
 }
 
@@ -1183,6 +1184,7 @@ mod tests {
         let (dir, mut engine, project) = engine_with_repo();
         let bot = engine.open_bot_in(dir.path()).unwrap();
         let draft = crate::AutomationDraft {
+            account: None,
             name: "Audit deps".into(),
             project: Some(project.clone()),
             task: None,

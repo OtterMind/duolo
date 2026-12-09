@@ -1,8 +1,11 @@
 # 多个任务并行时额度稳定：换号看得见、用完等额度、任务指定账号（方案）
 
-状态（2026-12-09）：第一阶段（第一、二节）已实现，见 docs/agents.md「额度用完换账号」；第二阶段（第三节）还没做。
-实现时的调整：重启失败的「重试」和等额度的「现在就试」只在桌面上有（Tauri 命令 `restart_agent`），手机上发一句话就能接着做，
-`Command::RestartAgent` 留到第二阶段和 `SetTaskAccount` 一起加；换号事件在手机对话里不带邮箱（timeline 里拿不到账号列表）。基于 origin/main `4b99e136`。手机端的命令和"等你处理的事"按
+状态（2026-12-09）：两个阶段都已实现，见 docs/agents.md「额度用完换账号」。实现时的调整：
+- 指定的账号记在 `Task.account`（带着 Agent 种类），不在 `AgentSpec` 上：换写代码的 Agent、开新会话时不用一路带着。
+- 指定的账号被删了直接退回这种 Agent 选的账号，不另记事件。
+- 「重试」「现在就试」用 `Command::RestartAgent`（功能 `restart_agent`），手机和桌面都有；按钮只在任务的等待项还在时显示。
+- 换号事件在手机对话里不带邮箱（timeline 里拿不到账号列表）；桌面的提示条按文件夹找到邮箱。
+- 命令行 `--account` 认 `default`、设置里的编号或邮箱。基于 origin/main `4b99e136`。手机端的命令和"等你处理的事"按
 docs/design/mobile-architecture-rules.md 的五条规则来，冲突时以那份为准。
 
 ## 为什么做

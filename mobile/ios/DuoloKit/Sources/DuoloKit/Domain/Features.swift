@@ -20,6 +20,10 @@ public enum Feature {
     public static let resetLimits = "reset_limits"
     /// Saying the user looked at a review's findings (`Command.findingsLooked`).
     public static let findingsLooked = "findings_looked"
+    /// An account for a task (`Command.createTask` with an `account`, `Command.setTaskAccount`, `TaskOverview.accountPinned`).
+    public static let taskAccount = "task_account"
+    /// Going on now after running out of usage (`Command.restartAgent`).
+    public static let restartAgent = "restart_agent"
 }
 
 /// What this phone can read beyond the first version, told to the computer with every sync.

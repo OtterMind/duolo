@@ -11,6 +11,8 @@ import { accountName, ago, clock, day, duration, extraText, resetCaption, shortN
 import { useAccountUsage } from "../lib/useAccountUsage";
 import { pollAccountUsage } from "../lib/usagePolling";
 import { AgentIcon } from "./AgentIcon";
+import { AccountPicker } from "./AccountPicker";
+import type { ConfirmSpec } from "./Confirm";
 
 /** 多久问一次后端（后端按账号缓存，过几分钟才真的重新查）。 */
 const POLL_MS = 60_000;
@@ -63,7 +65,21 @@ export function ProviderUsageRows() {
  * （和 Claude Code 的 `/usage` 一样），排成一行，快用完变黄、用完变红。点一下打开详情（[`UsagePanel`]）。
  * 没选任务、Agent 不支持查额度时什么也不显示，不占位置。
  */
-export function UsageMeter({ task, onManage }: { task: number | null; onManage(): void }) {
+export function UsageMeter({
+  task,
+  taskAccount,
+  running,
+  onManage,
+  onConfirm,
+}: {
+  task: number | null;
+  /** The account chosen for the task (`Task.account`). */
+  taskAccount: string | null;
+  /** Its writer is running: a new account would only be used from its next start. */
+  running: boolean;
+  onManage(): void;
+  onConfirm(spec: ConfirmSpec): void;
+}) {
   const { t } = useI18n();
   const [usage, setUsage] = useState<{ task: number; data: AccountUsage } | null>(null);
   const [open, setOpen] = useState(false);
@@ -124,6 +140,9 @@ export function UsageMeter({ task, onManage }: { task: number | null; onManage()
         <UsagePanel
           key={JSON.stringify([task, data.agent, data.account])}
           task={task}
+          taskAccount={taskAccount}
+          running={running}
+          onConfirm={onConfirm}
           anchor={button.current}
           usage={data}
           onRefresh={async () => { await polling.current?.refresh(true); }}
@@ -152,6 +171,9 @@ function Bar({ window: w, wide = false }: { window: UsageWindow; wide?: boolean 
  */
 function UsagePanel({
   task,
+  taskAccount,
+  running,
+  onConfirm,
   anchor,
   usage,
   onRefresh,
@@ -160,6 +182,9 @@ function UsagePanel({
 }: {
   /** The task whose account this is: on a remote host, its accounts are that host's. */
   task: number;
+  taskAccount: string | null;
+  running: boolean;
+  onConfirm(spec: ConfirmSpec): void;
   anchor: HTMLElement | null;
   usage: AccountUsage;
   onRefresh(): Promise<void>;
@@ -232,6 +257,20 @@ function UsagePanel({
     }, () => {});
   const now = Date.now() / 1000;
   const chosen = accounts?.find((a) => a.chosen)?.id;
+  // The task's own account: from its next start; asked whether to switch now while it runs.
+  const pickForTask = (id: string | null) => {
+    if (id === taskAccount) return;
+    api.setTaskAccount(task, id, false).then(() => {
+      if (!running) return;
+      onConfirm({
+        title: t("accountPick.nowTitle"),
+        body: t("accountPick.nowBody"),
+        action: t("accountPick.now"),
+        cancel: t("accountPick.later"),
+        run: () => api.setTaskAccount(task, id, true),
+      });
+    }, console.error);
+  };
 
   return createPortal(
     <div
@@ -350,6 +389,13 @@ function UsagePanel({
               )}
             </div>
           ))}
+        </div>
+      )}
+
+      {accounts && accounts.length > 1 && (
+        <div className="usage-section usage-task-account">
+          <span className="meta grow">{t("accountPick.forTask")}</span>
+          <AccountPicker agent={agent} task={task} value={taskAccount} onPick={pickForTask} />
         </div>
       )}
 

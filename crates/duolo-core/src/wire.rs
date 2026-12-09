@@ -48,6 +48,12 @@ pub mod feature {
     /// Images with [`crate::Command::SendMessage`] and [`crate::Command::CreateTask`], sealed onto the server first.
     pub const IMAGES: &str = "images";
 
+    /// An account for a task: [`crate::Command::CreateTask`] with an `account`, [`crate::Command::SetTaskAccount`],
+    /// and [`super::TaskOverview::account_pinned`] (docs/design/task-accounts.md).
+    pub const TASK_ACCOUNT: &str = "task_account";
+    /// [`crate::Command::RestartAgent`].
+    pub const RESTART_AGENT: &str = "restart_agent";
+
     /// Everything this version can do, in the overview.
     pub const ALL: &[&str] = &[
         REVIEW_WITH,
@@ -62,6 +68,8 @@ pub mod feature {
         IMAGES,
         RESET_LIMITS,
         FINDINGS_LOOKED,
+        TASK_ACCOUNT,
+        RESTART_AGENT,
     ];
 
     /// What phones say they can read (`PhoneMessage::Sync::features`).
@@ -924,6 +932,10 @@ pub struct TaskOverview {
     /// otherwise. Absent when its agent has no accounts to pick from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// `account` was chosen for this task: only it is used, waiting when it runs out
+    /// ([`feature::TASK_ACCOUNT`]). Old computers don't send it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub account_pinned: bool,
     /// How many times its writer was given work (a message, a start) since Duolo started; a relay names the one the
     /// user saw ([`crate::HandoffSeen::turn`]), so a message sent meanwhile isn't cut short.
     #[serde(default, skip_serializing_if = "is_zero_u64")]
@@ -1149,6 +1161,8 @@ impl Command {
             Self::Handoff { .. } => Some(feature::HANDOFF),
             Self::DecideFindingSeen { .. } => Some(feature::DECIDE_SEEN),
             Self::FindingsLooked { .. } => Some(feature::FINDINGS_LOOKED),
+            Self::CreateTask { account: Some(_), .. } | Self::SetTaskAccount { .. } => Some(feature::TASK_ACCOUNT),
+            Self::RestartAgent { .. } => Some(feature::RESTART_AGENT),
             Self::SendMessage { images, .. } | Self::CreateTask { images, .. } if !images.is_empty() => {
                 Some(feature::IMAGES)
             }

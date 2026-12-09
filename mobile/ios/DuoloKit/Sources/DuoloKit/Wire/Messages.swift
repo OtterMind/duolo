@@ -5,8 +5,9 @@ public let wireVersion = 1
 
 /// 让电脑做的事，和 crates/duolo-core/src/event.rs 的 `Command` 一致。
 public enum Command: Codable, Hashable, Sendable {
-    /// `images` need `Feature.images`, like those of `sendMessage`.
-    case createTask(project: String, prompt: String, base: String?, writer: String?, reviewer: String?, images: [MessageImage] = [])
+    /// `images` need `Feature.images`, like those of `sendMessage`; `account` (`AccountOverview.id`, only that one for the
+    /// writer) needs `Feature.taskAccount`.
+    case createTask(project: String, prompt: String, base: String?, writer: String?, reviewer: String?, images: [MessageImage] = [], account: String? = nil)
     /// The text may be empty when images go with it; those need `Feature.images`.
     case sendMessage(task: Int64, text: String, images: [MessageImage] = [])
     case answer(task: Int64, option: Int, prompt: Int64)
@@ -57,6 +58,12 @@ public enum Command: Codable, Hashable, Sendable {
     /// Spends one of the account's usage-limit resets (`AccountOverview.id`). Needs `Feature.resetLimits`; nothing to
     /// reset now and none left come back as errors (`usageResetNothing`, `usageResetNoCredit`).
     case resetUsageLimit(agent: String, account: String)
+    /// The account the task's writer uses (`AccountOverview.id`; nil: the one chosen for the agent), from its next start
+    /// or now (`restart`). Needs `Feature.taskAccount`.
+    case setTaskAccount(task: Int64, account: String?, restart: Bool)
+    /// The task's agent waiting for usage, or that couldn't start after switching accounts, goes on now. Needs
+    /// `Feature.restartAgent`.
+    case restartAgent(task: Int64)
 
     /// A decision on what the user sees now (docs/design/mobile-architecture-rules.md, rule 1): sent only while the
     /// computer is online, waiting for its result, never queued; a late "allow" could approve something else. The rest
@@ -83,7 +90,7 @@ public enum Command: Codable, Hashable, Sendable {
             nil
         case .sendMessage(let task, _, _), .answer(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
             .closeTask(let task), .resumeSession(let task), .decideFinding(let task, _, _), .decideFindingSeen(let task, _, _, _, _), .reviewWith(let task, _, _),
-            .findingsLooked(let task, _, _),
+            .findingsLooked(let task, _, _), .setTaskAccount(let task, _, _), .restartAgent(let task),
             .setReviewer(let task, _), .cancelReview(let task, _), .sendFindings(let task, _, _, _), .handoff(let task, _, _, _, _):
             task
         }
@@ -100,8 +107,10 @@ public enum Command: Codable, Hashable, Sendable {
         case .resetUsageLimit: Feature.resetLimits
         case .decideFindingSeen: Feature.decideSeen
         case .findingsLooked: Feature.findingsLooked
+        case .setTaskAccount, .createTask(_, _, _, _, _, _, .some): Feature.taskAccount
+        case .restartAgent: Feature.restartAgent
         case .sendMessage(_, _, let images) where !images.isEmpty: Feature.images
-        case .createTask(_, _, _, _, _, let images) where !images.isEmpty: Feature.images
+        case .createTask(_, _, _, _, _, let images, _) where !images.isEmpty: Feature.images
         default: nil
         }
     }
@@ -109,7 +118,7 @@ public enum Command: Codable, Hashable, Sendable {
     /// The images that go with it.
     public var images: [MessageImage] {
         switch self {
-        case .sendMessage(_, _, let images), .createTask(_, _, _, _, _, let images): images
+        case .sendMessage(_, _, let images), .createTask(_, _, _, _, _, let images, _): images
         default: []
         }
     }
@@ -117,7 +126,7 @@ public enum Command: Codable, Hashable, Sendable {
     private enum Keys: String, CodingKey {
         case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option, keys, screen, plan, item, decision
         case automation, enabled, items, wake, focus, agent, run, round, to, mode, request, seen, account, on, revision, previous, version, expected, fixer
-        case images
+        case images, restart
     }
 
     public init(from decoder: Decoder) throws {
@@ -129,7 +138,8 @@ public enum Command: Codable, Hashable, Sendable {
                 project: try c.decode(String.self, forKey: .project), prompt: try c.decode(String.self, forKey: .prompt),
                 base: try c.decodeIfPresent(String.self, forKey: .base), writer: try c.decodeIfPresent(String.self, forKey: .writer),
                 reviewer: try c.decodeIfPresent(String.self, forKey: .reviewer),
-                images: try c.decodeIfPresent([MessageImage].self, forKey: .images) ?? [])
+                images: try c.decodeIfPresent([MessageImage].self, forKey: .images) ?? [],
+                account: try c.decodeIfPresent(String.self, forKey: .account))
         case "send_message":
             self = .sendMessage(
                 task: try task(), text: try c.decode(String.self, forKey: .text),
@@ -179,6 +189,11 @@ public enum Command: Codable, Hashable, Sendable {
             self = .findingsLooked(task: try task(), round: try c.decode(Int.self, forKey: .round), items: try c.decode([FindingRevision].self, forKey: .items))
         case "reset_usage_limit":
             self = .resetUsageLimit(agent: try c.decode(String.self, forKey: .agent), account: try c.decode(String.self, forKey: .account))
+        case "set_task_account":
+            self = .setTaskAccount(
+                task: try task(), account: try c.decodeIfPresent(String.self, forKey: .account),
+                restart: try c.decodeIfPresent(Bool.self, forKey: .restart) ?? false)
+        case "restart_agent": self = .restartAgent(task: try task())
         case let type:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown command \(type)")
         }
@@ -187,7 +202,7 @@ public enum Command: Codable, Hashable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
         switch self {
-        case .createTask(let project, let prompt, let base, let writer, let reviewer, let images):
+        case .createTask(let project, let prompt, let base, let writer, let reviewer, let images, let account):
             try c.encode("create_task", forKey: .type)
             try c.encode(project, forKey: .project)
             try c.encode(prompt, forKey: .prompt)
@@ -198,6 +213,7 @@ public enum Command: Codable, Hashable, Sendable {
             try c.encode(writer, forKey: .writer)
             try c.encode(reviewer, forKey: .reviewer)
             if !images.isEmpty { try c.encode(images, forKey: .images) }
+            try c.encodeIfPresent(account, forKey: .account)
         case .sendMessage(let task, let text, let images):
             try c.encode("send_message", forKey: .type)
             try c.encode(task, forKey: .task)
@@ -302,6 +318,14 @@ public enum Command: Codable, Hashable, Sendable {
             try c.encode("reset_usage_limit", forKey: .type)
             try c.encode(agent, forKey: .agent)
             try c.encode(account, forKey: .account)
+        case .setTaskAccount(let task, let account, let restart):
+            try c.encode("set_task_account", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encodeIfPresent(account, forKey: .account)
+            try c.encode(restart, forKey: .restart)
+        case .restartAgent(let task):
+            try c.encode("restart_agent", forKey: .type)
+            try c.encode(task, forKey: .task)
         case .findingsLooked(let task, let round, let items):
             try c.encode("findings_looked", forKey: .type)
             try c.encode(task, forKey: .task)

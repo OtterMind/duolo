@@ -52,6 +52,8 @@ pub struct TaskOptions {
     pub origin: Option<String>,
     /// Images that go with the request (files under `attachments/`), see [`Task::images`].
     pub images: Vec<duolo_core::Image>,
+    /// The account the writer uses (`Account::id`), see [`Task::account`]; None: the one chosen for its kind.
+    pub account: Option<String>,
 }
 
 /// 新任务的标题：选项里给了就用它，否则取需求的第一行。
@@ -716,6 +718,11 @@ impl Engine {
         for kind in std::iter::once(&writer).chain(reviewer.as_ref()) {
             self.available_agent(kind)?;
         }
+        if let Some(id) = &opts.account {
+            if !self.accounts_of(&writer)?.iter().any(|a| a.id() == *id) {
+                return Err(UserError::AccountNotFound.into());
+            }
+        }
         // git 是可选的：项目里没有仓库、或者仓库还没有提交（建不了分支）时，直接在那个文件夹里运行。
         let repo = match &opts.repo {
             Some(repo) => Some(repo.clone()),
@@ -779,6 +786,7 @@ impl Engine {
             None => auto,
         };
         let worktree = self.paths.worktrees().join(&project.id.0).join(format!("{id}-{label}"));
+        let writer_kind = writer.clone();
         let mut writer = AgentSpec::new(0, writer, AgentRole::Writer);
         if let Some(surface) = opts.surface {
             self.remember_surface(surface);
@@ -811,6 +819,7 @@ impl Engine {
             images: opts.images.clone(),
             inbox: Vec::new(),
             answers: Vec::new(),
+            account: opts.account.clone().map(|id| duolo_core::TaskAccount { agent: writer_kind.clone(), id }),
         };
         Ok(NewTask { task, repo, like: None })
     }
@@ -826,6 +835,7 @@ impl Engine {
         opts: &TaskOptions,
     ) -> Result<NewTask> {
         let id = self.update(|state| Ok(state.allocate_task_id()))?;
+        let writer_kind = writer.clone();
         let mut writer = AgentSpec::new(0, writer, AgentRole::Writer);
         if let Some(surface) = opts.surface {
             self.remember_surface(surface);
@@ -858,6 +868,7 @@ impl Engine {
             images: opts.images.clone(),
             inbox: Vec::new(),
             answers: Vec::new(),
+            account: opts.account.clone().map(|id| duolo_core::TaskAccount { agent: writer_kind.clone(), id }),
         };
         Ok(NewTask { task, repo: folder, like: None })
     }

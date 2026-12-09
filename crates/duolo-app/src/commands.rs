@@ -132,10 +132,11 @@ pub async fn create_task(
     issue: Option<IssueView>,
     permission: Option<Permission>,
     images: Option<Vec<Image>>,
+    account: Option<String>,
 ) -> Res<u64> {
     blocking(app, move |state| {
         host::create_task(
-            state, project, prompt, repo, base, branch, writer, reviewer, surface, issue, permission, images,
+            state, project, prompt, repo, base, branch, writer, reviewer, surface, issue, permission, images, account,
         )
     })
     .await
@@ -714,6 +715,11 @@ pub fn resume_earlier_session(state: State<'_, AppState>, task: u64) -> Res<u32>
 #[tauri::command]
 pub fn restart_agent(state: State<'_, AppState>, task: u64) -> Res<()> {
     Ok(host::restart_agent(&state.host, task)?)
+}
+
+#[tauri::command]
+pub fn set_task_account(state: State<'_, AppState>, task: u64, account: Option<String>, restart: bool) -> Res<()> {
+    Ok(host::set_task_account(&state.host, task, account, restart)?)
 }
 
 #[tauri::command]

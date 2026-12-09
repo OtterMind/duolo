@@ -129,6 +129,8 @@ export interface Task {
   freshSession: FreshSession | null;
   /** How its agent fares with its accounts, said at the top of the task (docs/design/task-accounts.md). */
   accountNote: AccountNote | null;
+  /** The account chosen for this task's writer (`AgentAccount.id`): only it is used. null: the one chosen for the agent. */
+  account: string | null;
 }
 
 /**
@@ -393,6 +395,8 @@ export interface Automation {
   base: string | null;
   /** 5 段 cron，按这台电脑的时区。 */
   cron: string;
+  /** The account its tasks' writers use (`AgentAccount.id`); null: the one chosen for the agent. */
+  account: string | null;
   enabled: boolean;
   /** 连续失败好几次被自动暂停的。 */
   autoPaused: boolean;
@@ -435,6 +439,8 @@ export interface AutomationInput {
   agent: string | null;
   base: string | null;
   cron: string;
+  /** The account its tasks' writers use (`AgentAccount.id`); null: the one chosen for the agent. */
+  account: string | null;
 }
 
 /** Toolbar buttons the user hid, and the order they put the movable ones in, by button id
@@ -1053,6 +1059,8 @@ export interface NewTaskOptions {
   permission?: Permission | null;
   /** Images that go with the request (`api.saveImage`). */
   images?: Image[];
+  /** The account the writer uses, only that one (`AgentAccount.id`); none: the one chosen for the agent. */
+  account?: string | null;
 }
 
 export interface VoiceStatus {
@@ -1140,6 +1148,7 @@ export const api = {
       issue: opts.issue ?? null,
       permission: opts.permission ?? null,
       images: opts.images?.length ? opts.images : null,
+      account: opts.account ?? null,
     }),
   taskEvents: (task: number, after: number) => invoke<TaskEvent[]>("task_events", { task, after }),
   execute: (command: RemoteCommand) => invoke<CommandResult>("execute", { command }),
@@ -1220,6 +1229,9 @@ export const api = {
   resumeEarlierSession: (task: number) => invoke<number>("resume_earlier_session", { task }),
   /** The task's agent waiting for usage, or that failed to start after switching accounts, goes on now. */
   restartAgent: (task: number) => invoke<void>("restart_agent", { task }),
+  /** The account the task's writer uses (null: the one chosen for the agent), from its next start, or now (`restart`). */
+  setTaskAccount: (task: number, account: string | null, restart: boolean) =>
+    invoke<void>("set_task_account", { task, account, restart }),
   /** 在任务里开一个终端（用户自己的 shell，在任务的工作目录里）。返回它的编号。 */
   openShell: (task: number) => invoke<number>("open_shell", { task }),
   /** A shell in the task with the agent's start command typed, not run; returns the shell. */

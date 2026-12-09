@@ -246,6 +246,10 @@ pub enum Command {
         /// Images that go with the request ([`crate::wire::feature::IMAGES`]).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<Image>,
+        /// The account the writer uses (`AccountOverview::id`, the token), only that one
+        /// ([`crate::wire::feature::TASK_ACCOUNT`]); absent: the one chosen for its kind of agent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
     },
     /// 给任务的 Agent 发一句话（Agent 没在运行时先接着上次的会话启动）。
     SendMessage {
@@ -401,6 +405,20 @@ pub enum Command {
     /// Switch to the next account when an agent runs out of usage.
     SetAutoSwitchAccount {
         on: bool,
+    },
+    /// The account the task's writer uses (`AccountOverview::id`; absent: the one chosen for its kind of agent), from
+    /// its next start, or now when `restart` ([`crate::wire::feature::TASK_ACCOUNT`]).
+    SetTaskAccount {
+        task: TaskId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        #[serde(default)]
+        restart: bool,
+    },
+    /// The task's agent waiting for usage to come back, or that couldn't start after switching accounts, goes on now
+    /// ([`crate::wire::feature::RESTART_AGENT`]).
+    RestartAgent {
+        task: TaskId,
     },
     /// Spends one of the account's usage-limit resets (`AccountOverview::id`); needs
     /// [`crate::wire::feature::RESET_LIMITS`]. Nothing to reset now and none left come back as their errors

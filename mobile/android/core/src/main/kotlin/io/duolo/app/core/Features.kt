@@ -21,6 +21,12 @@ object Feature {
     const val RESET_LIMITS = "reset_limits"
     /** Saying the user looked at a review's findings ([Command.FindingsLooked]). */
     const val FINDINGS_LOOKED = "findings_looked"
+
+    /** An account for a task ([Command.CreateTask] with an `account`, [Command.SetTaskAccount], [TaskOverview.accountPinned]). */
+    const val TASK_ACCOUNT = "task_account"
+
+    /** Going on now after running out of usage ([Command.RestartAgent]). */
+    const val RESTART_AGENT = "restart_agent"
 }
 
 /** What this phone can read beyond the first version, told to the computer with every sync. */

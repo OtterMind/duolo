@@ -3227,7 +3227,16 @@ body.is-dragging-pane * {
 .agent-picker {
   min-width: 0;
 }
-.new-task-bar > :not(.agent-picker):not(.grow) {
+/* Which account a task uses: a chip like the agent's, beside it in the new-task bar. */
+.account-picker {
+  min-width: 0;
+}
+.usage-task-account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.new-task-bar > :not(.agent-picker):not(.account-picker):not(.grow) {
   flex-shrink: 0;
 }
 .menu-title,

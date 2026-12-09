@@ -478,7 +478,18 @@ private fun Conversation(
                 // One line per round; the review itself is on its own page.
                 is Timeline.Item.Review -> ReviewLine(item, openReview)
                 is Timeline.Item.Fresh -> FreshSessionLine(item, resume = if (item.current) ({ model.submit(Command.ResumeSession(row.id)) }) else null)
-                is Timeline.Item.Account -> AccountLine(item)
+                is Timeline.Item.Account -> {
+                    // Buttons only while the task still waits on it (its waiting key), and the computer knows how.
+                    val waits = (if (item.note == "failed") "restart-${item.seq}" else "quota-${item.seq}") in row.task.waiting
+                    val tryNow = waits && model.availability(Feature.RESTART_AGENT, row.task).isAvailable
+                    val others = waits && item.note == "waiting" && row.task.accountPinned &&
+                        model.availability(Feature.TASK_ACCOUNT, row.task).isAvailable
+                    AccountLine(
+                        item,
+                        tryNow = if (tryNow) ({ model.submit(Command.RestartAgent(row.id)) }) else null,
+                        useOthers = if (others) ({ model.submit(Command.SetTaskAccount(row.id, null, restart = true)) }) else null,
+                    )
+                }
                 is Timeline.Item.Notices -> NoticesLine(item, showSteps)
                 // Only inside a group.
                 is Timeline.Item.Notice -> {}
@@ -566,7 +577,7 @@ private fun FreshSessionLine(item: Timeline.Item.Fresh, resume: (() -> Unit)?) {
 
 /** How the agent went on after running out of usage (docs/design/task-accounts.md); the same words as iOS's. */
 @Composable
-private fun AccountLine(item: Timeline.Item.Account) {
+private fun AccountLine(item: Timeline.Item.Account, tryNow: (() -> Unit)?, useOthers: (() -> Unit)?) {
     val t = LocalModel.current.t
     val text = when (item.note) {
         "back" -> t("accountNote.lineBack")
@@ -579,9 +590,23 @@ private fun AccountLine(item: Timeline.Item.Account) {
         "waiting" -> R.drawable.ic_clock
         else -> R.drawable.ic_sync
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(icon, Modifier.padding(top = 3.dp), size = 14.dp, tint = palette.muted)
-        Label(text, size = 14.sp, color = palette.muted)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(icon, Modifier.padding(top = 3.dp), size = 14.dp, tint = palette.muted)
+            Label(text, size = 14.sp, color = palette.muted)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            if (tryNow != null) {
+                Box(Modifier.clickable(role = Role.Button, onClick = tryNow).defaultMinSize(minHeight = 44.dp), Alignment.CenterStart) {
+                    Label(t(if (item.note == "failed") "accountNote.tryAgain" else "accountNote.tryNow"), size = 14.sp, color = palette.greenText, weight = FontWeight.Medium)
+                }
+            }
+            if (useOthers != null) {
+                Box(Modifier.clickable(role = Role.Button, onClick = useOthers).defaultMinSize(minHeight = 44.dp), Alignment.CenterStart) {
+                    Label(t("accountNote.useOthers"), size = 14.sp, color = palette.greenText, weight = FontWeight.Medium)
+                }
+            }
+        }
     }
 }
 

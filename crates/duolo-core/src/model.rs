@@ -291,6 +291,19 @@ pub struct Task {
     /// gives them like the inbox, and drops one whose prompt was answered meanwhile.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<QueuedAnswer>,
+    /// The account its writer uses, chosen for this task (docs/design/task-accounts.md): only that one, waiting
+    /// when it runs out. None: the account chosen for its kind of agent, switching to the next when one runs out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<TaskAccount>,
+}
+
+/// An account chosen for a task's writer: for agents of `agent` only (an account belongs to a kind of agent; the
+/// default one's `id` is empty for every kind).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskAccount {
+    pub agent: AgentKind,
+    /// The account's folder (`Account::id` in duolo-agent), empty for the default account.
+    pub id: String,
 }
 
 /// An option (from 0) picked for one prompt (its event number).
@@ -362,6 +375,9 @@ pub struct Automation {
     /// 最近几次执行，旧的在前，只留最近 [`Automation::KEEP_RUNS`] 次。
     #[serde(default)]
     pub runs: Vec<AutomationRun>,
+    /// The account its tasks' writers use (`TaskAccount::id`); None: the one chosen for that kind of agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 impl Automation {

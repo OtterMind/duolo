@@ -58,6 +58,8 @@ import { onSetupReady, requestSetup } from "../lib/setup";
 import { Waveform } from "./VoiceBar";
 import { useTalkKey } from "../lib/voiceSwitch";
 import { userProjects } from "../lib/format";
+import { projectOn } from "../lib/hosts";
+import { AccountPicker } from "./AccountPicker";
 
 interface Props {
   snap: Snapshot;
@@ -164,6 +166,9 @@ export function NewTaskPanel(props: Props) {
     pickedAgents.current = true;
     setChoice((c) => ({ ...c, writer: id }));
   };
+  // The account is for one kind of agent, and chosen each time: not remembered, so one choice doesn't pin every task.
+  const [account, setAccount] = useState<string | null>(null);
+  useEffect(() => setAccount(null), [choice.writer]);
   // 一键装好、登录好的 Agent 顺手选上。
   useEffect(() => onSetupReady(pickWriter), []);
   /** 在输入框里按 ⇥ / ⇧⇥ 轮换写代码的 Agent（只在装了的里面换）。 */
@@ -240,6 +245,7 @@ export function NewTaskPanel(props: Props) {
         surface: chosen,
         issue: issuesEnabled ? issue?.issue ?? null : null,
         permission: shell ? null : permission,
+        account: shell ? null : account,
         // Taken off the draft: the panel closing doesn't delete them.
         images: shell ? [] : pics.take(),
       });
@@ -476,6 +482,17 @@ export function NewTaskPanel(props: Props) {
               settings={launchSettings}
               onPick={(p) => {
                 setPermission(p);
+                refocus();
+              }}
+            />
+          )}
+          {/* A remote host's accounts are its own: picked there. */}
+          {!shell && project && !projectOn(project) && (
+            <AccountPicker
+              agent={choice.writer}
+              value={account}
+              onPick={(id) => {
+                setAccount(id);
                 refocus();
               }}
             />

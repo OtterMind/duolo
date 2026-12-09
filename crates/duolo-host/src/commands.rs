@@ -434,6 +434,13 @@ host_commands! {
         host.engine().restart_agent(TaskId(task))
     }
 
+    /// The account the task's writer uses (an account's folder; none: the one chosen for the agent), from its next
+    /// start, or now when `restart` (docs/design/task-accounts.md).
+    fn set_task_account(host, task: u64, account: Option<String>, restart: bool) -> () {
+        launches();
+        host.engine().set_task_account(TaskId(task), account.as_deref(), restart)
+    }
+
     /// Forks a new task: a new worktree from the current code, where `kind` continues with the handoff notes and
     /// `request`; the original task keeps going. Returns the new task.
     /// A new task as the desktop's new-task panel asks for it (on a remote host too). Returns its number.
@@ -451,9 +458,11 @@ host_commands! {
         issue: Option<view::IssueView>,
         permission: Option<Permission>,
         images: Option<Vec<duolo_core::Image>>,
+        account: Option<String>,
     ) -> u64 {
         launches();
         let opts = duolo_engine::TaskOptions {
+            account,
             repo: repo.map(PathBuf::from),
             base,
             branch,
@@ -649,11 +658,15 @@ pub struct AutomationInput {
     agent: Option<String>,
     base: Option<String>,
     cron: String,
+    /// The account its tasks' writers use ([`view::AccountView::id`]); none: the one chosen for the agent.
+    #[serde(default)]
+    account: Option<String>,
 }
 
 impl From<AutomationInput> for AutomationDraft {
     fn from(input: AutomationInput) -> Self {
         Self {
+            account: input.account,
             name: input.name,
             project: input.project.map(ProjectId),
             task: input.task.map(TaskId),

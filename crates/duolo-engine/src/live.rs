@@ -1547,6 +1547,7 @@ mod tests {
         let result = execute(
             &engine,
             Command::CreateTask {
+                account: None,
                 project: project.0.clone(),
                 prompt: "Run the tests".into(),
                 repo: None,
@@ -2764,6 +2765,70 @@ mod tests {
         // The user speaks to it: it no longer waits on its own.
         engine.submit(key, "carry on").unwrap();
         assert_eq!(engine.quota_wait(task), None);
+        engine.close_task(task).unwrap();
+    }
+
+    /// An account chosen for the task: the writer starts with it whatever is chosen for its kind, and when it runs out
+    /// the task waits for it rather than using up the other accounts. Going back to the one chosen for the kind goes
+    /// on at once with it.
+    #[cfg(unix)]
+    #[test]
+    fn a_task_with_its_own_account_waits_for_it() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let hook = dir.path().join("hook.sh");
+        std::fs::write(
+            &hook,
+            "f=\"$DUOLO_HOOK_DIR/$(date +%s)$$-$1.json\"; cat > \"$f.tmp\" && mv \"$f.tmp\" \"$f\"\n",
+        )
+        .unwrap();
+        let second = dir.path().join("home/accounts/claude/000000000000001");
+        std::fs::create_dir_all(&second).unwrap();
+        // The second account runs out; the default one works.
+        let script = format!(
+            "echo \"started home:${{CLAUDE_CONFIG_DIR:-none}}\"; \
+             if [ \"$CLAUDE_CONFIG_DIR\" = {second:?} ]; then \
+               printf '%s' '{{\"hook_event_name\":\"SessionStart\",\"session_id\":\"zz-1\"}}' | sh {hook} 1; \
+               printf '%s' '{{\"hook_event_name\":\"StopFailure\",\"error\":\"rate_limit\"}}' | sh {hook} 2; \
+             fi; cat",
+            hook = hook.display(),
+            second = second.display().to_string()
+        );
+        let config = format!(
+            "[agents.claude]\ncommand = \"sh\"\nargs = [\"-c\", {script:?}, \"agent\"]\nsession_id_args = []\n"
+        );
+        std::fs::write(dir.path().join("home/config.toml"), config).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        duolo_core::process::remember("sh", &["--version".to_string()], "2.1.300 (Claude Code)");
+        engine.set_hook_program(hook.clone());
+        let claude = duolo_core::AgentKind("claude".into());
+        let second_id = second.display().to_string();
+
+        let gone = crate::TaskOptions { account: Some("/no/such/account".into()), ..Default::default() };
+        let err = engine.create_task_with(&project, "Export orders", &gone).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::AccountNotFound));
+        let opts = crate::TaskOptions { account: Some(second_id.clone()), ..Default::default() };
+        let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();
+        assert_eq!(engine.chosen_task_account(task), Some(second_id.clone()));
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, &format!("home:{}", second.display()));
+        wait_for(&mut engine, "the wait", |events| {
+            events.iter().any(|e| matches!(e.kind, EventKind::NoAccountLeft { .. }))
+        });
+        let waits = engine.quota_waits();
+        assert_eq!(waits[0].accounts.iter().map(|a| a.id()).collect::<Vec<_>>(), vec![second_id.clone()]);
+        assert_eq!(engine.chosen_account(&claude).id(), "", "the other accounts are left alone");
+
+        // Back to the one chosen for the kind, now.
+        engine.set_task_account(task, None, true).unwrap();
+        assert_eq!(engine.chosen_task_account(task), None);
+        assert_eq!(engine.quota_wait(task), None);
+        wait_screen(&mut engine, key, "continue where you left off");
+        assert!(!screen(&engine, key).contains(&second_id), "{}", screen(&engine, key));
+        let events = engine.events_since(task, 0).unwrap();
+        assert!(events.iter().any(|e| matches!(&e.kind, EventKind::AccountSwitched { to, .. } if to.is_empty())));
         engine.close_task(task).unwrap();
     }
 

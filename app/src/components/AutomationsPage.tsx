@@ -16,6 +16,8 @@ import {
   type Preset,
 } from "../lib/schedule";
 import { AgentIcon } from "./AgentIcon";
+import { AccountPicker } from "./AccountPicker";
+import { projectOn } from "../lib/hosts";
 
 const ICON = { size: 14, strokeWidth: 1.75 };
 
@@ -337,6 +339,7 @@ function Editor({
           : { kind: "project", project: automation.project },
   );
   const [agent, setAgent] = useState<string | null>(automation?.agent ?? null);
+  const [account, setAccount] = useState<string | null>(automation?.account ?? null);
   const [preset, setPreset] = useState<Preset>(() =>
     automation ? fromCron(automation.cron) : { kind: "weekdays", hour: 9, minute: 0 },
   );
@@ -379,6 +382,7 @@ function Editor({
         agent: place.kind === "task" ? null : agent,
         base: place.kind === "project" && automation?.project === place.project ? automation.base : null,
         cron,
+        account: place.kind === "task" || agent == null ? null : account,
       });
       onDone();
     } catch (err) {
@@ -486,7 +490,14 @@ function Editor({
         <div className="handoff-field">
           <span className="handoff-label">{t("automation.agent")}</span>
           <div className="handoff-agents">
-            <button className={`chip ${agent == null ? "is-open" : ""}`} aria-pressed={agent == null} onClick={() => setAgent(null)}>
+            <button
+              className={`chip ${agent == null ? "is-open" : ""}`}
+              aria-pressed={agent == null}
+              onClick={() => {
+                setAgent(null);
+                setAccount(null);
+              }}
+            >
               {t("automation.defaultAgent")}
             </button>
             {installed.map((a) => (
@@ -494,13 +505,20 @@ function Editor({
                 key={a.id}
                 className={`chip ${a.id === agent ? "is-open" : ""}`}
                 aria-pressed={a.id === agent}
-                onClick={() => setAgent(a.id)}
+                onClick={() => {
+                  if (a.id !== agent) setAccount(null);
+                  setAgent(a.id);
+                }}
               >
                 <AgentIcon kind={a.id} size={13} />
                 {a.name}
               </button>
             ))}
           </div>
+          {/* The agent's accounts, once one is picked (an account belongs to a kind of agent). */}
+          {agent != null && (place.kind === "none" || !projectOn(place.project)) && (
+            <AccountPicker agent={agent} value={account} onPick={setAccount} />
+          )}
         </div>
       )}
 

@@ -206,6 +206,10 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     var accounts by mutableStateOf<AccountsOverview?>(null)
         private set
 
+    /** The latest refresh of the accounts' usage ([AccountsRefresh]). */
+    var accountsRefresh by mutableStateOf<AccountsRefresh?>(null)
+        private set
+
     /** The files each task changed, as the computer last said; asked again each time they're shown. */
     var changes by mutableStateOf<Map<Long, Loaded<ChangesOverview>>>(emptyMap())
         private set
@@ -827,9 +831,6 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         /** A usage limit was reset. */
         data object Reset : AccountsRefresh
     }
-
-    var accountsRefresh by mutableStateOf<AccountsRefresh?>(null)
-        private set
 
     /** Asks every account's provider now (pull to refresh); [accountsRefresh] says how it went, 20 s at most. */
     fun refreshAccounts() {

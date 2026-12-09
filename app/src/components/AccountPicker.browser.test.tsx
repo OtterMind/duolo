@@ -33,7 +33,7 @@ async function render(accounts: AgentAccount[], value: string | null) {
   vi.spyOn(api, "agentUsage").mockResolvedValue([]);
   const picks: (string | null)[] = [];
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () => root!.render(<AccountPicker agent="claude" value={value} onPick={(id) => picks.push(id)} />));
+  await act(async () => root!.render(<AccountPicker agent="toy" value={value} onPick={(id) => picks.push(id)} />));
   return picks;
 }
 

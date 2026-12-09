@@ -816,6 +816,7 @@ pub fn command_capability(command: &Command) -> Option<Capability> {
         | Command::Handoff { .. }
         | Command::ChangeAccount { .. }
         | Command::DecideFindingSeen { .. }
+        | Command::FindingsLooked { .. }
         | Command::ChooseAccount { .. }
         | Command::SetAutoSwitchAccount { .. }
         | Command::ResetUsageLimit { .. } => None,

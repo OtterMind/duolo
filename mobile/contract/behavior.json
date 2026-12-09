@@ -319,7 +319,7 @@
     ]
   },
   "pending": {
-    "comment": "Duolo Bot 的「待你确认」（电脑侧栏、手机输入框上方的入口，三端一样）：等批准的方案（status 是 proposed、不是 direct），按提出的先后；然后是在等你选的任务（有 prompt，或者电脑认不出要选什么、只能照着画面按键回答的：screen；bot 派的和你自己开的都算，不含 Duolo Bot 自己，传进来的 tasks 已经去掉了它），按传进来的顺序；最后是任务里审阅等你定的（没有 prompt，审阅里有一条 open 且写代码的 Agent 回复了不改：fixed 是 false）。bot 在问你选一个（总览的 botAsk，见 botAsk）时排在方案之后、任务之前。out 是每件的键：plan-<方案>、ask-<botAsk.at>、choice-<任务>、review-<任务>。",
+    "comment": "Duolo Bot 的「待你确认」（电脑侧栏、手机输入框上方的入口，三端一样）：等批准的方案（status 是 proposed、不是 direct），按提出的先后；然后是在等你选的任务（有 prompt，或者电脑认不出要选什么、只能照着画面按键回答的：screen；bot 派的和你自己开的都算，不含 Duolo Bot 自己，传进来的 tasks 已经去掉了它），按传进来的顺序；最后是任务里审阅等你定的（没有 prompt，审阅里有一条 open 且写代码的 Agent 回复了不改：fixed 是 false，你也没有看过后关掉审阅：looked 不是 true）。bot 在问你选一个（总览的 botAsk，见 botAsk）时排在方案之后、任务之前。out 是每件的键：plan-<方案>、ask-<botAsk.at>、choice-<任务>、review-<任务>。",
     "cases": [
       { "name": "nothing waits", "plans": [{ "id": 1, "status": "approved", "createdAt": 1, "items": [{ "created": 5 }] }], "tasks": [{ "id": 5 }], "out": [] },
       {
@@ -352,6 +352,15 @@
           { "id": 9, "prompt": true, "findings": [{ "open": true, "fixed": false }] }
         ],
         "out": ["plan-1", "choice-6", "choice-9", "review-5"]
+      },
+      {
+        "name": "a review looked at and closed waits no more, until a finding changes",
+        "plans": [],
+        "tasks": [
+          { "id": 5, "findings": [{ "open": true, "fixed": false, "looked": true }] },
+          { "id": 6, "findings": [{ "open": true, "fixed": false, "looked": true }, { "open": true, "fixed": false }] }
+        ],
+        "out": ["review-6"]
       },
       {
         "name": "the bot's question comes after plans",

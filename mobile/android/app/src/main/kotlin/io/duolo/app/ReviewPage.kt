@@ -7,16 +7,23 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -25,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +56,8 @@ fun ReviewPage(id: Long, close: () -> Unit) {
     val t = model.t
     val row = model.row(id)
     var reviewAgain by rememberSaveable { mutableStateOf(false) }
+    // Closed (Done, or swiped away): what waits for a decision has been looked at.
+    DisposableEffect(id) { onDispose { model.lookedAt(id) } }
     DuoloSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp)) {
             if (row != null && row.state != TaskRow.State.Reviewing && model.overview?.reviewsDisabled != true) {
@@ -116,23 +126,39 @@ fun reviewState(review: ReviewOverview): TaskRow.State = when {
     else -> TaskRow.State.Reviewed
 }
 
-/** The line above a task's input when it has a review: how it went, or how many findings wait for you; opens [ReviewPage]. */
+/**
+ * The task's review next to its title: how it went, as its status icon (one that found issues has their number in it),
+ * with how many findings wait for your decision on it; nothing before the first. Opens [ReviewPage].
+ */
 @Composable
-fun ReviewEntry(task: TaskOverview, review: ReviewOverview, open: () -> Unit) {
+fun ReviewMark(row: TaskRow, open: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
-    val style = statusStyle(reviewState(review), t)
-    val waiting = review.findings.count { it.awaitsYou }
-    val name = review.reviewer?.let(model::agentName) ?: task.reviewer.name
-    Box(Modifier.fillMaxWidth(), Alignment.Center) {
-        Row(
-            Modifier.clip(CircleShape).background(palette.bg).border(1.dp, palette.line, CircleShape)
-                .clickable(role = Role.Button, onClick = open).heightIn(min = 40.dp).padding(start = 8.dp, end = 12.dp),
-            Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
-        ) {
-            StatusBadge(style, 18.dp)
-            Label(if (waiting > 0) t("mobile.review.entryWaiting", "n" to waiting) else "$name · ${style.label}", size = 14.sp, weight = FontWeight.Medium, maxLines = 1)
-            Icon(R.drawable.ic_chevron_right, size = 12.dp, tint = palette.muted)
+    val review = row.task.review
+    val reviewing = row.state == TaskRow.State.Reviewing
+    if (!reviewing && review == null) return
+    val style = statusStyle(if (reviewing || review == null) TaskRow.State.Reviewing else reviewState(review), t)
+    val waiting = if (reviewing) 0 else review?.findings?.count { it.awaitsYou } ?: 0
+    val name = review?.reviewer?.let(model::agentName) ?: row.task.reviewer.name
+    val label = if (waiting > 0) t("mobile.review.entryWaiting", "n" to waiting) else "$name · ${style.label}"
+    Box(
+        Modifier.size(48.dp).clickable(role = Role.Button, onClick = open).semantics { contentDescription = label },
+        Alignment.Center,
+    ) {
+        Box {
+            StatusBadge(style, 20.dp)
+            if (waiting > 0) {
+                Box(
+                    Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-6).dp).wrapContentSize(unbounded = true)
+                        .defaultMinSize(15.dp, 15.dp).clip(RoundedCornerShape(8.dp)).background(palette.wait).padding(horizontal = 4.dp),
+                    Alignment.Center,
+                ) {
+                    Text(
+                        if (waiting > 99) "99+" else "$waiting", color = palette.bg, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                        lineHeight = 12.sp, maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }

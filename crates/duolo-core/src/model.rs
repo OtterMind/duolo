@@ -541,6 +541,10 @@ pub struct Finding {
     /// told not to raise it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sent_at: Option<u64>,
+    /// The revision the user looked at it in, closing the review ([`crate::Command::FindingsLooked`]): it no longer
+    /// waits for them in Duolo Bot's list until it changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub looked: Option<u64>,
 }
 
 /// A finding's priority. Stored as the older names: `critical` is P0, `suggestion` P1 and `style` P2.
@@ -595,6 +599,11 @@ impl Finding {
             (&self.reply, self.decision),
             (Some(FindingReply { fixed: true, .. }), _) | (_, Some(Decision::Accepted))
         )
+    }
+
+    /// Looked at as it is now ([`Finding::looked`]).
+    pub fn looked_at(&self) -> bool {
+        self.looked == Some(self.revision)
     }
 
     /// The reviewer couldn't verify it: its text starts with "unverified" (see `DEFAULT_REVIEW_PROMPT`).
@@ -656,6 +665,7 @@ fn parse_finding(line: &str) -> Option<Finding> {
         reply: None,
         decision: None,
         sent_at: None,
+        looked: None,
     })
 }
 

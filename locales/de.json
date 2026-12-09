@@ -1942,7 +1942,6 @@
   "mobile.accounts.addOnComputer": "Um ein Konto hinzuzufügen oder dich neu anzumelden, öffne in Duolo auf deinem Computer Einstellungen → KI-Konten.",
   "mobile.accounts.switched": "Ab jetzt gestartete Agents nutzen {account}. Bereits laufende behalten ihr Konto.",
   "mobile.accounts.none": "Keiner der Agents auf diesem Computer kann das Konto wechseln.",
-  "mobile.accounts.ring": "{agent}: {percent} % des Limits ({window}) verbraucht",
   "mobile.settings.notifications": "Mitteilungen",
   "mobile.notify.on": "Ein",
   "mobile.notify.off": "Mitteilungen sind aus, du erfährst also nicht, wenn eine Aufgabe auf dich wartet. Schalte sie in den Einstellungen ein.",

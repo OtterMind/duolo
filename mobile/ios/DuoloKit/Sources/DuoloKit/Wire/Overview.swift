@@ -128,6 +128,8 @@ public struct FindingOverview: Codable, Hashable, Sendable, Identifiable {
     public var sent: Bool
     /// Goes back to be fixed by default: P0, or an unverified possible blocker. Older computers leave it out.
     public var blocking: Bool?
+    /// Looked at as it is now, the review closed (`Command.findingsLooked`): it no longer waits in Duolo Bot's list.
+    public var looked = false
 
     /// 等你决定：它说不改，你还没表态。
     public var awaitsYou: Bool { open && fixed == false }
@@ -149,6 +151,7 @@ public struct FindingOverview: Codable, Hashable, Sendable, Identifiable {
         open = try c.value(.open, or: false)
         sent = try c.value(.sent, or: false)
         blocking = try c.decodeIfPresent(Bool.self, forKey: .blocking)
+        looked = try c.value(.looked, or: false)
     }
 }
 

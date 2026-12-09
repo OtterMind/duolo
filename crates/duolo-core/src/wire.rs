@@ -42,6 +42,9 @@ pub mod feature {
     /// [`crate::Command::ResetUsageLimit`]: spending one of an account's usage-limit resets.
     pub const RESET_LIMITS: &str = "reset_limits";
 
+    /// [`crate::Command::FindingsLooked`], and [`super::FindingOverview::looked`].
+    pub const FINDINGS_LOOKED: &str = "findings_looked";
+
     /// Images with [`crate::Command::SendMessage`] and [`crate::Command::CreateTask`], sealed onto the server first.
     pub const IMAGES: &str = "images";
 
@@ -58,6 +61,7 @@ pub mod feature {
         CHANGES,
         IMAGES,
         RESET_LIMITS,
+        FINDINGS_LOOKED,
     ];
 
     /// What phones say they can read (`PhoneMessage::Sync::features`).
@@ -1017,6 +1021,9 @@ pub struct FindingOverview {
     /// only P0 (`critical`) does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocking: Option<bool>,
+    /// The user looked at it as it is now and closed the review: it no longer waits in Duolo Bot's list.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub looked: bool,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1138,6 +1145,7 @@ impl Command {
             Self::SendFindings { .. } => Some(feature::SEND_FINDINGS),
             Self::Handoff { .. } => Some(feature::HANDOFF),
             Self::DecideFindingSeen { .. } => Some(feature::DECIDE_SEEN),
+            Self::FindingsLooked { .. } => Some(feature::FINDINGS_LOOKED),
             Self::SendMessage { images, .. } | Self::CreateTask { images, .. } if !images.is_empty() => {
                 Some(feature::IMAGES)
             }

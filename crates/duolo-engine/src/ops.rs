@@ -516,6 +516,9 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
         Command::DecideFindingSeen { task, item, decision, round, revision } => {
             decide_finding(engine, task, item, &decision, Some((round, revision))).map(|()| None)
         }
+        Command::FindingsLooked { task, round, items } => {
+            lock(engine).findings_looked(task, round, &items).map(|()| None)
+        }
         Command::ReviewWith { task, reviewer, reason, focus } => {
             review_with(engine, task, reviewer, reason, focus).map(|()| None)
         }

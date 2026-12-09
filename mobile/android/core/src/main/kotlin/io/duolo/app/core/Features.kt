@@ -19,6 +19,8 @@ object Feature {
     const val IMAGES = "images"
     /** Spending one of an account's usage-limit resets ([Command.ResetUsageLimit]). */
     const val RESET_LIMITS = "reset_limits"
+    /** Saying the user looked at a review's findings ([Command.FindingsLooked]). */
+    const val FINDINGS_LOOKED = "findings_looked"
 }
 
 /** What this phone can read beyond the first version, told to the computer with every sync. */

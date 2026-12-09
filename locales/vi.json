@@ -1942,7 +1942,6 @@
   "mobile.accounts.addOnComputer": "Để thêm tài khoản hoặc đăng nhập lại, hãy mở Cài đặt → Tài khoản AI trong Duolo trên máy tính.",
   "mobile.accounts.switched": "Các Agent khởi động từ bây giờ dùng {account}. Những Agent đang chạy vẫn giữ tài khoản cũ.",
   "mobile.accounts.none": "Không Agent nào trên máy tính này có thể đổi tài khoản.",
-  "mobile.accounts.ring": "{agent}: đã dùng {percent}% hạn mức {window}",
   "mobile.settings.notifications": "Thông báo",
   "mobile.notify.on": "Đang bật",
   "mobile.notify.off": "Thông báo đang tắt nên bạn sẽ không biết khi tác vụ cần bạn. Hãy bật trong Cài đặt.",

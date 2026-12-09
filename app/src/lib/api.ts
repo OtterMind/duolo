@@ -335,6 +335,8 @@ export interface Finding {
   sent: boolean;
   /** Goes back to be fixed by default: P0, or an unverified possible blocker. */
   blocking: boolean;
+  /** Looked at as it is now, the review closed on a phone: it no longer waits in Duolo Bot's list. */
+  looked: boolean;
 }
 
 export interface Project {

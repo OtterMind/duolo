@@ -110,7 +110,7 @@ class BotHome(val open: (Long) -> Unit, val tasks: () -> Unit)
 
 @Composable
 fun TaskScreen(
-    id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit = {}, home: BotHome? = null, openAccounts: () -> Unit = {},
+    id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit = {}, home: BotHome? = null,
     openChanges: () -> Unit = {},
 ) {
     val model = LocalModel.current
@@ -187,7 +187,7 @@ fun TaskScreen(
             }), crew = { crewOpen = true })
         } else {
             TaskHeader(row, back, showSteps = { steps = true }, close = { confirmClose = true }, pickLocalhost = { pickLocalhost = true },
-                review = { reviewing = true }, handoff = { handingOff = true }, openAccounts = openAccounts, openChanges = openChanges)
+                review = { reviewing = true }, handoff = { handingOff = true }, openReview = { reviewPage = true }, openChanges = openChanges)
         }
         if (row == null) {
             Box(Modifier.fillMaxSize(), Alignment.Center) { Label(t("error.taskNotFound"), color = palette.muted) }
@@ -227,12 +227,6 @@ fun TaskScreen(
                         }
                     }
                     Activity(row, timeline, stopReview = { stopReview = row.task }) { steps = true }
-                    val review = row.task.review
-                    if (!bot && review != null && row.state != TaskRow.State.Reviewing) {
-                        Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp)) {
-                            ReviewEntry(row.task, review) { reviewPage = true }
-                        }
-                    }
                     // The one entry to what waits for you.
                     if (bot && model.botPending.isNotEmpty()) {
                         Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp)) {
@@ -321,10 +315,6 @@ fun TaskScreen(
         model.reviewIntent = null
     }
     if (handingOff && row != null) HandoffSheet(row.task) { handingOff = false }
-    // The usage ring of the account its writer uses.
-    LaunchedEffect(row?.task?.account, model.computerOnline) {
-        if (row?.task?.account != null && !bot && model.computerOnline) model.loadAccountsIfStale()
-    }
     stopReview?.let { seen ->
         // Stopping a review loses what it found so far: asked first.
         val since = seen.reviewingSince ?: System.currentTimeMillis()
@@ -362,7 +352,7 @@ fun TaskScreen(
 @Composable
 private fun TaskHeader(
     row: TaskRow?, back: () -> Unit, showSteps: () -> Unit, close: () -> Unit, pickLocalhost: () -> Unit, review: () -> Unit,
-    handoff: () -> Unit, openAccounts: () -> Unit, openChanges: () -> Unit,
+    handoff: () -> Unit, openReview: () -> Unit, openChanges: () -> Unit,
 ) {
     val model = LocalModel.current
     val t = model.t
@@ -374,7 +364,7 @@ private fun TaskHeader(
             row?.let { model.title(it.task) }.orEmpty(), Modifier.weight(1f).semantics { heading() }, weight = FontWeight.SemiBold, maxLines = 1,
             align = TextAlign.Center,
         )
-        row?.let { UsageRing(it.task, openAccounts) }
+        if (row != null && row.id != model.overview?.bot) ReviewMark(row, openReview)
         Box {
             IconButton(R.drawable.ic_kebab_horizontal, t("common.more"), enabled = row != null) { menu = true }
             DropdownMenu(menu, { menu = false }) {

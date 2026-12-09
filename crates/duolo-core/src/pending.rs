@@ -42,7 +42,8 @@ pub struct TaskFacts {
     pub id: TaskId,
     /// Waits for the user: a choice it can read, or only its screen to answer from.
     pub prompt: bool,
-    /// Its last review has a finding the writer declined and the user hasn't decided on ([`awaits_you`]).
+    /// Its last review has a finding the writer declined and the user hasn't decided on ([`awaits_you`]), nor looked
+    /// at as it is now and closed the review.
     pub deciding: bool,
 }
 
@@ -115,7 +116,10 @@ mod tests {
                     id: TaskId(t["id"].as_u64().unwrap()),
                     prompt: t["prompt"].as_bool().or(t["screen"].as_bool()).unwrap_or(false),
                     deciding: t["findings"].as_array().is_some_and(|f| {
-                        f.iter().any(|f| awaits_you(f["open"].as_bool().unwrap(), f["fixed"].as_bool()))
+                        f.iter().any(|f| {
+                            awaits_you(f["open"].as_bool().unwrap(), f["fixed"].as_bool())
+                                && f["looked"].as_bool() != Some(true)
+                        })
                     }),
                 })
                 .collect();

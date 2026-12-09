@@ -407,6 +407,7 @@ mod tests {
             open: true,
             sent: false,
             blocking: Some(true),
+            looked: false,
         };
         let review: duolo_core::wire::ReviewOverview =
             serde_json::from_value(serde_json::json!({ "finishedAt": 1, "ok": true, "verdict": "issues" })).unwrap();

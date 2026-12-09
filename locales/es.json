@@ -1942,7 +1942,6 @@
   "mobile.accounts.addOnComputer": "Para añadir una cuenta o volver a iniciar sesión, abre Ajustes → Cuentas de IA en Duolo en tu ordenador.",
   "mobile.accounts.switched": "Los agentes que se inicien a partir de ahora usan {account}. Los que ya están en marcha conservan la suya.",
   "mobile.accounts.none": "Ninguno de los agentes de este ordenador puede cambiar de cuenta.",
-  "mobile.accounts.ring": "{agent}: {percent} % del límite de {window} usado",
   "mobile.settings.notifications": "Notificaciones",
   "mobile.notify.on": "Activadas",
   "mobile.notify.off": "Las notificaciones están desactivadas: no sabrás cuándo una tarea te necesita. Actívalas en Ajustes.",

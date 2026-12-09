@@ -21,7 +21,7 @@ pub struct Notice {
 /// reminded of: Duolo Bot's plans to approve (`plan-<id>`) and question (`ask-<at>`), a task's choice to make
 /// (`prompt-<event>`), and the review findings the writer declined, for the user to decide on
 /// (`review-<round>-<item>-<revision>`, which every reply moves on: declined again after "fix it anyway" is a new thing
-/// to decide).
+/// to decide), unless the user looked at them as they are and closed the review.
 /// The same things as "N waiting for you" (`duolo_core::pending`), and phones get them as `TaskOverview::waiting`.
 pub fn waiting(snapshot: &Snapshot, task: &TaskView) -> Vec<String> {
     if Some(task.id) == snapshot.bot {
@@ -49,7 +49,7 @@ pub fn waiting(snapshot: &Snapshot, task: &TaskView) -> Vec<String> {
             review
                 .findings
                 .iter()
-                .filter(|f| pending::awaits_you(f.open, f.reply.as_ref().map(|r| r.fixed)))
+                .filter(|f| pending::awaits_you(f.open, f.reply.as_ref().map(|r| r.fixed)) && !f.looked)
                 .map(|f| format!("review-{}-{}-{}", review.round.max(1), f.id, f.revision)),
         );
     }

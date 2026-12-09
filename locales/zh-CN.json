@@ -1942,7 +1942,6 @@
   "mobile.accounts.addOnComputer": "要添加账号或重新登录，请在电脑上的 Duolo 里打开设置 → AI 账号。",
   "mobile.accounts.switched": "之后启动的 Agent 用 {account}，正在运行的不受影响。",
   "mobile.accounts.none": "这台电脑上的 Agent 都不能切换账号。",
-  "mobile.accounts.ring": "{agent}：{window}额度已用 {percent}%",
   "mobile.settings.notifications": "通知",
   "mobile.notify.on": "已开启",
   "mobile.notify.off": "通知关着，任务在等你时不会提醒你。请在系统设置里打开。",

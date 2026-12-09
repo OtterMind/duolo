@@ -188,13 +188,6 @@ private fun MainScreens(debugRoute: String?) {
             TaskScreen(
                 id, back = { nav.popBackStack() },
                 openLocalhost = { nav.navigate("localhost?url=${android.net.Uri.encode(it.url)}") },
-                openAccounts = {
-                    // Opened at the account the task's writer uses.
-                    val task = model.overview?.tasks?.firstOrNull { it.id == id }
-                    val agent = android.net.Uri.encode(task?.writer?.kind.orEmpty())
-                    val account = android.net.Uri.encode(task?.account.orEmpty())
-                    nav.navigate("accounts?agent=$agent&account=$account") { launchSingleTop = true }
-                },
                 openChanges = { nav.navigate("changes/$id") { launchSingleTop = true } },
             )
         }

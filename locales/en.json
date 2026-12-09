@@ -1942,7 +1942,6 @@
   "mobile.accounts.addOnComputer": "To add an account or sign in again, open Settings → AI accounts in Duolo on your computer.",
   "mobile.accounts.switched": "Agents started from now on use {account}. Ones already running keep theirs.",
   "mobile.accounts.none": "None of the agents on this computer can switch accounts.",
-  "mobile.accounts.ring": "{agent}: {percent}% of the {window} limit used",
   "mobile.settings.notifications": "Notifications",
   "mobile.notify.on": "On",
   "mobile.notify.off": "Notifications are off, so you won't hear when a task needs you. Turn them on in Settings.",

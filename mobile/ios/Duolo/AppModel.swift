@@ -196,7 +196,6 @@ final class AppModel {
         // What's read next is compared with this computer's outbox, not the last one's.
         outbox = []
         accounts = nil
-        accountsAsked = nil
         accountsRefresh = nil
         changes = [:]
         diffs = [:]
@@ -240,7 +239,6 @@ final class AppModel {
         case .accounts(let next):
             // Answers may cross: the one put together last wins.
             if next.at >= accounts?.at ?? 0 { accounts = next }
-            accountsAsked = nil
             settleAccountsRefresh(next)
         case .forked(let from, let to):
             if opened?.id == from { forkedTask = to }
@@ -610,6 +608,17 @@ final class AppModel {
         }
     }
 
+    /// The review was looked at and closed: its findings waiting for a decision leave Duolo Bot's list until they change.
+    /// The computer keeps it, for every device; nothing is said on one that can't, or while it is away.
+    func lookedAt(_ task: TaskOverview) async {
+        guard let review = task.review, availability(Feature.findingsLooked, task: task).isAvailable,
+            link == .connected(computerOnline: true)
+        else { return }
+        let items = review.findings.filter { $0.awaitsYou && !$0.looked }.map { FindingRevision(item: $0.id, revision: $0.revision ?? 0) }
+        guard !items.isEmpty else { return }
+        if await submit(.findingsLooked(task: task.id, round: review.round, items: items)) { markHandled(.review(task)) }
+    }
+
     /// Asks the computer for an earlier round of the open task's review; it shows up in `opened.rounds`.
     func fetchRound(task: Int64, round: Int) async {
         if opened?.id == task { opened?.unavailable.remove(round) }
@@ -689,8 +698,6 @@ final class AppModel {
 
     /// The computer's agents' accounts and usage, the latest it sent; nil until asked.
     private(set) var accounts: AccountsOverview?
-    /// When they were last asked for and nothing has come back yet (Unix seconds).
-    private(set) var accountsAsked: TimeInterval?
     /// An account just switched to, to undo: the agent, the account chosen before, and the new one's name.
     struct AccountSwitch: Equatable {
         let version: String
@@ -763,15 +770,7 @@ final class AppModel {
     func loadAccounts(force: Bool = false, request: String? = nil) async {
         guard let engine, availability(Feature.accounts).isAvailable else { return }
         // Every request is named: an answer without a name is from a computer too old to give it back.
-        if await engine.requestAccounts(force: force, request: request ?? UUID().uuidString) { accountsAsked = Date.now.timeIntervalSince1970 }
-    }
-
-    /// The accounts, asked again when what's here is older than a few minutes (the usage ring of an open task).
-    func loadAccountsIfStale() async {
-        let now = Date.now.timeIntervalSince1970
-        // Asked a minute ago and nothing came (the computer went away): ask again.
-        guard now - Double(accounts?.at ?? 0) / 1000 > 300, now - (accountsAsked ?? 0) > 60 else { return }
-        await loadAccounts()
+        await engine.requestAccounts(force: force, request: request ?? UUID().uuidString)
     }
 
     /// The name an account goes by: its email, or by where it came from (`index` from the agent's list, like the desktop).
@@ -810,17 +809,6 @@ final class AppModel {
     private func markChosen(_ agent: String, _ id: String) {
         guard let i = accounts?.agents.firstIndex(where: { $0.agent.kind == agent }) else { return }
         for j in accounts!.agents[i].accounts.indices { accounts!.agents[i].accounts[j].chosen = accounts!.agents[i].accounts[j].id == id }
-    }
-
-    /// The account task `task`'s writer uses, and its most used window, once the accounts are known. None for a remote
-    /// host's task: the accounts are this computer's (docs/design/mobile-architecture-rules.md, rule 3).
-    func usage(of task: TaskOverview) -> (account: AccountOverview, window: UsageWindowOverview)? {
-        guard task.host == nil, let id = task.account, let agent = accounts?.agents.first(where: { $0.agent.kind == task.writer.kind }),
-            let account = agent.accounts.first(where: { $0.id == id })
-        else { return nil }
-        let windows = account.windows.filter { $0.model == nil }
-        guard let window = (windows.isEmpty ? account.windows : windows).max(by: { $0.percent < $1.percent }) else { return nil }
-        return (account, window)
     }
 
     // MARK: Notifications

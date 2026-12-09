@@ -256,33 +256,3 @@ struct AccountsView: View {
         }
     }
 }
-
-/// A small ring for how much of the task's account is used, shown from 80% (the desktop's warning level). Taps open the
-/// accounts.
-struct UsageRing: View {
-    @Environment(AppModel.self) private var model
-    let task: TaskOverview
-    let open: () -> Void
-
-    var body: some View {
-        if let (_, window) = model.usage(of: task), window.percent >= 80 {
-            let color = window.percent >= 95 ? Palette.bad : Palette.wait
-            Button(action: open) {
-                ZStack {
-                    Circle().stroke(Palette.line, lineWidth: 3)
-                    Circle().trim(from: 0, to: min(1, window.percent / 100)).stroke(color, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                }
-                .frame(width: 18, height: 18).frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(
-                model.t(
-                    "mobile.accounts.ring",
-                    [
-                        "agent": task.writer.name, "percent": "\(Int(window.percent.rounded()))",
-                        "window": Usage.windowName(model.t, minutes: window.minutes, model: window.model),
-                    ]))
-        }
-    }
-}

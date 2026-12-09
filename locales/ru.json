@@ -1942,7 +1942,6 @@
   "mobile.accounts.addOnComputer": "Чтобы добавить аккаунт или войти заново, откройте в Duolo на компьютере Настройки → Аккаунты ИИ.",
   "mobile.accounts.switched": "Агенты, запущенные с этого момента, используют {account}. Уже работающие сохраняют свой.",
   "mobile.accounts.none": "Ни один агент на этом компьютере не может сменить аккаунт.",
-  "mobile.accounts.ring": "{agent}: использовано {percent}% лимита ({window})",
   "mobile.settings.notifications": "Уведомления",
   "mobile.notify.on": "Включены",
   "mobile.notify.off": "Уведомления выключены, и вы не узнаете, когда задача ждёт вас. Включите их в настройках.",

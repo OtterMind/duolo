@@ -19,7 +19,7 @@ interface CaseTask {
   prompt?: boolean;
   /** Waits with only its screen to answer from. */
   screen?: boolean;
-  findings?: { open: boolean; fixed: boolean }[];
+  findings?: { open: boolean; fixed: boolean; looked?: boolean }[];
 }
 
 const plan = (p: CasePlan) =>
@@ -31,7 +31,9 @@ const task = (t: CaseTask) =>
     plan: null,
     state: t.prompt || t.screen ? "needs_you" : "written",
     waiting: t.prompt ? { seq: 1, question: "Keep it?", detail: "", options: ["Yes", "No"] } : null,
-    review: t.findings ? { findings: t.findings.map((f) => ({ open: f.open, reply: { fixed: f.fixed, note: "" } })) } : null,
+    review: t.findings
+      ? { findings: t.findings.map((f) => ({ open: f.open, reply: { fixed: f.fixed, note: "" }, looked: f.looked ?? false })) }
+      : null,
   }) as unknown as Task;
 
 describe("pendingItems", () => {

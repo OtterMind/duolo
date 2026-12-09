@@ -17,7 +17,8 @@ const choosing = (task: Task) => !!task.waiting || task.state === "needs_you";
 
 /**
  * What waits for you: plans to approve (oldest first), the bot's question, then tasks waiting for a choice, then reviews
- * waiting for a decision, both in the order of `tasks` (which leaves out Duolo Bot's own task).
+ * waiting for a decision (not looked at since they changed), both in the order of `tasks` (which leaves out Duolo Bot's
+ * own task).
  */
 export function pendingItems(plans: Plan[], tasks: Task[], ask: BotAsk | null = null): Pending[] {
   return [
@@ -28,7 +29,7 @@ export function pendingItems(plans: Plan[], tasks: Task[], ask: BotAsk | null = 
     ...(ask ? [{ key: `ask-${ask.at}`, kind: "ask" as const, ask }] : []),
     ...tasks.filter(choosing).map((task): Pending => ({ key: `choice-${task.id}`, kind: "choice", task })),
     ...tasks
-      .filter((task) => !choosing(task) && (task.review?.findings.some(awaitingYou) ?? false))
+      .filter((task) => !choosing(task) && (task.review?.findings.some((f) => awaitingYou(f) && !f.looked) ?? false))
       .map((task): Pending => ({ key: `review-${task.id}`, kind: "review", task })),
   ];
 }

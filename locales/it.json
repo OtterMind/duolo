@@ -1942,7 +1942,6 @@
   "mobile.accounts.addOnComputer": "Per aggiungere un account o accedere di nuovo, apri Impostazioni → Account IA in Duolo sul computer.",
   "mobile.accounts.switched": "Gli agenti avviati da adesso usano {account}. Quelli già in esecuzione mantengono il loro.",
   "mobile.accounts.none": "Nessuno degli agenti su questo computer può cambiare account.",
-  "mobile.accounts.ring": "{agent}: {percent}% del limite {window} usato",
   "mobile.settings.notifications": "Notifiche",
   "mobile.notify.on": "Attive",
   "mobile.notify.off": "Le notifiche sono disattivate: non saprai quando un’attività ha bisogno di te. Attivale nelle Impostazioni.",

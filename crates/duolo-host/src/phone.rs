@@ -572,6 +572,7 @@ pub fn review_overview(r: &ReviewView) -> ReviewOverview {
                 open: f.open,
                 sent: f.sent,
                 blocking: Some(f.blocking),
+                looked: f.looked,
             })
             .collect(),
         focus: r.focus.clone(),

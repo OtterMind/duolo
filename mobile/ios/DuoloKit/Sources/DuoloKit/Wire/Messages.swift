@@ -29,6 +29,9 @@ public enum Command: Codable, Hashable, Sendable {
     /// 写代码的 Agent 不改的那条：`accepted` 同意不改，`must_fix` 还是要改。
     case decideFindingSeen(task: Int64, item: Int, decision: String, round: Int, revision: Int64)
     case decideFinding(task: Int64, item: Int, decision: String)
+    /// The user looked at these findings of review round `round` (each at the revision seen) and closed the review: they
+    /// leave Duolo Bot's list until they change. Needs `Feature.findingsLooked`.
+    case findingsLooked(task: Int64, round: Int, items: [FindingRevision])
     /// 暂停、恢复、立即运行定时任务。
     case setAutomationEnabled(automation: Int64, enabled: Bool)
     case runAutomation(automation: Int64)
@@ -80,6 +83,7 @@ public enum Command: Codable, Hashable, Sendable {
             nil
         case .sendMessage(let task, _, _), .answer(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
             .closeTask(let task), .resumeSession(let task), .decideFinding(let task, _, _), .decideFindingSeen(let task, _, _, _, _), .reviewWith(let task, _, _),
+            .findingsLooked(let task, _, _),
             .setReviewer(let task, _), .cancelReview(let task, _), .sendFindings(let task, _, _, _), .handoff(let task, _, _, _, _):
             task
         }
@@ -95,6 +99,7 @@ public enum Command: Codable, Hashable, Sendable {
         case .chooseAccount, .changeAccount, .setAutoSwitchAccount: Feature.accounts
         case .resetUsageLimit: Feature.resetLimits
         case .decideFindingSeen: Feature.decideSeen
+        case .findingsLooked: Feature.findingsLooked
         case .sendMessage(_, _, let images) where !images.isEmpty: Feature.images
         case .createTask(_, _, _, _, _, let images) where !images.isEmpty: Feature.images
         default: nil
@@ -170,6 +175,8 @@ public enum Command: Codable, Hashable, Sendable {
         case "choose_account":
             self = .chooseAccount(agent: try c.decode(String.self, forKey: .agent), account: try c.decode(String.self, forKey: .account))
         case "set_auto_switch_account": self = .setAutoSwitchAccount(on: try c.decode(Bool.self, forKey: .on))
+        case "findings_looked":
+            self = .findingsLooked(task: try task(), round: try c.decode(Int.self, forKey: .round), items: try c.decode([FindingRevision].self, forKey: .items))
         case "reset_usage_limit":
             self = .resetUsageLimit(agent: try c.decode(String.self, forKey: .agent), account: try c.decode(String.self, forKey: .account))
         case let type:
@@ -295,7 +302,23 @@ public enum Command: Codable, Hashable, Sendable {
             try c.encode("reset_usage_limit", forKey: .type)
             try c.encode(agent, forKey: .agent)
             try c.encode(account, forKey: .account)
+        case .findingsLooked(let task, let round, let items):
+            try c.encode("findings_looked", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(round, forKey: .round)
+            try c.encode(items, forKey: .items)
         }
+    }
+}
+
+/// A review finding as the user saw it: its number and revision.
+public struct FindingRevision: Codable, Hashable, Sendable {
+    public var item: Int
+    public var revision: Int64
+
+    public init(item: Int, revision: Int64) {
+        self.item = item
+        self.revision = revision
     }
 }
 

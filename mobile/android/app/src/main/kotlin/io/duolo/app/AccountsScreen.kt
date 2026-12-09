@@ -327,31 +327,3 @@ private fun levelColor(level: String): Color = when (level) {
     "warning" -> palette.wait
     else -> palette.green
 }
-
-/**
- * A small ring for how much of the task's account is used, shown from 80% (the desktop's warning level). Taps open the
- * accounts.
- */
-@Composable
-fun UsageRing(task: TaskOverview, open: () -> Unit) {
-    val model = LocalModel.current
-    val t = model.t
-    val (_, window) = model.usage(task) ?: return
-    if (window.percent < 80) return
-    val color = if (window.percent >= 95) palette.bad else palette.wait
-    val track = palette.line
-    val label = t(
-        "mobile.accounts.ring", "agent" to task.writer.name, "percent" to Math.round(window.percent),
-        "window" to Usage.windowName(t, window.minutes, window.model),
-    )
-    Box(
-        Modifier.size(48.dp).clickable(role = Role.Button, onClick = open).semantics { contentDescription = label },
-        Alignment.Center,
-    ) {
-        Canvas(Modifier.size(18.dp)) {
-            val stroke = Stroke(3.dp.toPx(), cap = StrokeCap.Round)
-            drawArc(track, 0f, 360f, false, style = stroke)
-            drawArc(color, -90f, 360f * (window.percent / 100).toFloat().coerceIn(0f, 1f), false, style = stroke)
-        }
-    }
-}

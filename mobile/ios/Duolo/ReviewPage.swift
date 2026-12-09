@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A task's review on a page of its own, like the computer's review panel: the latest round's findings to decide and hand
 /// back (or its text, when it has no numbered findings), then the earlier rounds. The chat keeps one line per round, and
-/// the line above the input (`ReviewEntry`) opens this page. Android's ReviewPage.kt is the same.
+/// the mark by its title (`ReviewMark`) opens this page. Android's ReviewPage.kt is the same.
 struct ReviewPage: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -35,6 +35,10 @@ struct ReviewPage: View {
             }
         }
         .tint(Palette.text)
+        // Closed (Done, or swiped away): what waits for a decision has been looked at.
+        .onDisappear {
+            if let task = model.row(id)?.task { Task { await model.lookedAt(task) } }
+        }
     }
 
     @ViewBuilder private func content(_ row: TaskRow) -> some View {
@@ -77,32 +81,38 @@ struct ReviewPage: View {
     }
 }
 
-/// The line above a task's input when it has a review: how it went, or how many findings wait for you; opens `ReviewPage`.
-struct ReviewEntry: View {
+/// The task's review next to its title: how it went, as its status icon (one that found issues has their number in it),
+/// with how many findings wait for your decision on it; nothing before the first. Opens `ReviewPage`.
+struct ReviewMark: View {
     @Environment(AppModel.self) private var model
-    let task: TaskOverview
-    let review: ReviewOverview
+    let row: TaskRow
     let open: () -> Void
 
     var body: some View {
         let t = model.t
-        let state: TaskRow.State = !review.ok ? .reviewFailed : review.verdict == "issues" ? .issues(review.issues) : review.verdict == "pass" ? .passed : .reviewed
-        let style = StatusStyle(state, t)
-        let waiting = review.findings.filter(\.awaitsYou).count
-        let name = model.overview?.agents.first { $0.kind == review.reviewer }?.name ?? task.reviewer.name
-        Button(action: open) {
-            HStack(spacing: 8) {
-                StatusBadge(style: style, size: 18).accessibilityHidden(true)
-                Text(waiting > 0 ? t("mobile.review.entryWaiting", ["n": "\(waiting)"]) : "\(name) · \(style.label)")
-                    .font(.app(14, .medium)).foregroundStyle(Palette.text).lineLimit(1)
-                Icon("chevron-right", size: 12).foregroundStyle(Palette.muted)
+        let review = row.task.review
+        if row.state == .reviewing || review != nil {
+            let state: TaskRow.State =
+                if row.state == .reviewing { .reviewing } else if let review {
+                    !review.ok ? .reviewFailed : review.verdict == "issues" ? .issues(review.issues) : review.verdict == "pass" ? .passed : .reviewed
+                } else { .reviewed }
+            let style = StatusStyle(state, t)
+            let waiting = row.state == .reviewing ? 0 : review?.findings.filter(\.awaitsYou).count ?? 0
+            let name = model.overview?.agents.first { $0.kind == review?.reviewer }?.name ?? row.task.reviewer.name
+            Button(action: open) {
+                StatusBadge(style: style, size: 20)
+                    .overlay(alignment: .topTrailing) {
+                        if waiting > 0 {
+                            Text(waiting > 99 ? "99+" : "\(waiting)").font(.app(10, .semibold, relativeTo: .caption2)).foregroundStyle(Palette.bg)
+                                .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15).background(Palette.wait, in: .capsule)
+                                .fixedSize().offset(x: 8, y: -6)
+                        }
+                    }
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
-            .padding(.leading, 8).padding(.trailing, 12).frame(minHeight: 40)
-            .background(Palette.bg, in: .capsule)
-            .overlay(Capsule().stroke(Palette.line))
+            .buttonStyle(.plain)
+            .accessibilityLabel(waiting > 0 ? t("mobile.review.entryWaiting", ["n": "\(waiting)"]) : "\(name) · \(style.label)")
+            .accessibilityHint(t("mobile.review.title"))
         }
-        .buttonStyle(.plain)
-        .frame(maxWidth: .infinity)
-        .accessibilityHint(t("mobile.review.title"))
     }
 }

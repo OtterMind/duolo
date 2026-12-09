@@ -1942,7 +1942,6 @@
   "mobile.accounts.addOnComputer": "アカウントの追加や再ログインは、コンピュータの Duolo で設定 → AI アカウントを開いて行います。",
   "mobile.accounts.switched": "これから起動する Agent は {account} を使います。実行中のものはそのままです。",
   "mobile.accounts.none": "このコンピュータの Agent はどれもアカウントを切り替えられません。",
-  "mobile.accounts.ring": "{agent}：{window}の上限の {percent}% を使用",
   "mobile.settings.notifications": "通知",
   "mobile.notify.on": "オン",
   "mobile.notify.off": "通知がオフのため、タスクが待っていてもお知らせできません。設定でオンにしてください。",

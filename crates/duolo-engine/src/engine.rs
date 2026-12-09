@@ -1210,6 +1210,27 @@ impl Engine {
         })
     }
 
+    /// The user looked at `items` of review round `round` (each at the revision they saw) and closed the review: they
+    /// leave Duolo Bot's list of what waits for you until they change. One that changed since, or another round, is
+    /// left as it is.
+    pub fn findings_looked(&mut self, id: TaskId, round: u32, items: &[duolo_core::FindingRevision]) -> Result<()> {
+        self.update(|state| {
+            let task = state.task_mut(id).ok_or(UserError::TaskNotFound)?;
+            let review = task.review.as_mut().ok_or(UserError::NoReview)?;
+            if review.round.max(1) != round.max(1) {
+                return Ok(());
+            }
+            for seen in items {
+                if let Some(finding) =
+                    review.findings.iter_mut().find(|f| f.id == seen.item && f.revision == seen.revision)
+                {
+                    finding.looked = Some(seen.revision);
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// 任务的审阅 Agent：这个任务上次叫的，没有就是上次在任何任务里叫的，再没有按配置默认。
     pub fn reviewer_of(&self, id: TaskId) -> Result<AgentKind> {
         let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
@@ -2583,6 +2604,18 @@ pub(crate) mod tests {
         engine.reply_finding(id, 2, false, "not now").unwrap();
         let finding = engine.state().task(id).unwrap().review.as_ref().unwrap().findings[1].clone();
         assert!(finding.decision.is_none() && finding.open(), "{finding:?}");
+        // Looked at and closed: undecided, it waits no more until it changes; another round's look is ignored.
+        let looked =
+            |engine: &Engine| engine.state().task(id).unwrap().review.as_ref().unwrap().findings[1].looked_at();
+        let seen = |revision| [duolo_core::FindingRevision { item: 2, revision }];
+        engine.findings_looked(id, 2, &seen(revision(&engine))).unwrap();
+        assert!(!looked(&engine));
+        engine.findings_looked(id, 1, &seen(revision(&engine) - 1)).unwrap();
+        assert!(!looked(&engine), "an older revision than the one there");
+        engine.findings_looked(id, 1, &seen(revision(&engine))).unwrap();
+        assert!(looked(&engine));
+        engine.reply_finding(id, 2, false, "still not now").unwrap();
+        assert!(!looked(&engine), "a new reply waits again");
         // Saved before a new reply cleared the decision: "fix it anyway" with a reply declining again.
         engine
             .update(|state| {

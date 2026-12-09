@@ -18,6 +18,8 @@ public enum Feature {
     public static let images = "images"
     /// Spending one of an account's usage-limit resets (`Command.resetUsageLimit`).
     public static let resetLimits = "reset_limits"
+    /// Saying the user looked at a review's findings (`Command.findingsLooked`).
+    public static let findingsLooked = "findings_looked"
 }
 
 /// What this phone can read beyond the first version, told to the computer with every sync.

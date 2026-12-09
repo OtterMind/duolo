@@ -24,7 +24,6 @@ struct TaskView: View {
     /// The folded notices opened to read (by their first seq).
     @State private var openNotices: Set<Int64> = []
     @State private var handingOff = false
-    @State private var showAccounts = false
     @State private var showChanges = false
     /// The task as it was when stopping its review was asked about: a stop confirmed later still names that run.
     @State private var stopReview: TaskOverview?
@@ -132,13 +131,6 @@ struct TaskView: View {
                 HandoffSheet(task: row.task, agents: model.overview?.agents(for: row.task) ?? []).showsProblems().environment(model).presentationDetents([.large])
             }
         }
-        .sheet(isPresented: $showAccounts) {
-            if let row { AccountsView(agent: row.task.writer.kind, account: row.task.account).showsProblems().environment(model) }
-        }
-        // The usage ring of the account its writer uses.
-        .task(id: [row?.task.account ?? "-", "\(model.computerOnline)"]) {
-            if row?.task.account != nil && model.computerOnline { await model.loadAccountsIfStale() }
-        }
         .alert(
             t("mobile.review.stopTitle"), isPresented: Binding(get: { stopReview != nil }, set: { if !$0 { stopReview = nil } }),
             presenting: stopReview
@@ -229,7 +221,7 @@ struct TaskView: View {
             IconButton(icon: "chevron-left", label: t("mobile.back")) { dismiss() }
             Text(row.map { model.title($0.task) } ?? "").font(.app(16, .semibold)).lineLimit(1).frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
-            if let row, !isBot { UsageRing(task: row.task) { showAccounts = true } }
+            if let row, !isBot { ReviewMark(row: row) { reviewPage = true } }
             Menu {
                 if let row, !isBot {
                     let changes = changesAvailability(row.task)
@@ -563,9 +555,6 @@ struct TaskView: View {
                     pendingStart = nil
                     pendingOpen = true
                 }
-            }
-            if !isBot, let review = row.task.review, row.state != .reviewing {
-                ReviewEntry(task: row.task, review: review) { reviewPage = true }
             }
             if welcome {
                 BotSuggestions(say: say) { text in

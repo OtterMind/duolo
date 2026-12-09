@@ -335,6 +335,8 @@ pub struct FindingView {
     pub sent: bool,
     /// Goes back to be fixed by default: P0, or an unverified possible blocker (`Finding::blocking`).
     pub blocking: bool,
+    /// Looked at as it is now, the review closed: it no longer waits in Duolo Bot's list (`Finding::looked`).
+    pub looked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1162,6 +1164,7 @@ fn finding_view(f: &Finding) -> FindingView {
         open: f.open(),
         sent: f.sent_at.is_some(),
         blocking: f.blocking(),
+        looked: f.looked_at(),
     }
 }
 

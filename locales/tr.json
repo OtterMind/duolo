@@ -1942,7 +1942,6 @@
   "mobile.accounts.addOnComputer": "Hesap eklemek ya da yeniden giriş yapmak için bilgisayarınızdaki Duolo'da Ayarlar → Yapay zekâ hesapları'nı açın.",
   "mobile.accounts.switched": "Bundan sonra başlatılan Agent'lar {account} kullanır. Çalışmakta olanlar kendi hesabını korur.",
   "mobile.accounts.none": "Bu bilgisayardaki Agent'ların hiçbiri hesap değiştiremiyor.",
-  "mobile.accounts.ring": "{agent}: {window} sınırının %{percent} kadarı kullanıldı",
   "mobile.settings.notifications": "Bildirimler",
   "mobile.notify.on": "Açık",
   "mobile.notify.off": "Bildirimler kapalı; bir görev seni beklediğinde haberin olmaz. Ayarlar’dan aç.",

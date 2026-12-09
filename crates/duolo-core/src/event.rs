@@ -196,6 +196,14 @@ pub enum EventKind {
     },
 }
 
+/// A review finding as the user saw it: its number and revision.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindingRevision {
+    pub item: u32,
+    pub revision: u64,
+}
+
 /// 从别的设备（手机）发给电脑的命令。电脑执行后回一个 [`CommandResult`]。
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -307,6 +315,13 @@ pub enum Command {
         task: TaskId,
         item: u32,
         decision: String,
+    },
+    /// The user looked at these findings of review round `round`, each at its `revision`, and closed the review: they
+    /// leave Duolo Bot's list of what waits for you, undecided, until they change. One changed since is left as it is.
+    FindingsLooked {
+        task: TaskId,
+        round: u32,
+        items: Vec<FindingRevision>,
     },
     /// Review the task with `reviewer` (remembered as the task's and the default reviewer, like `duolo handoff
     /// --review`), or with its own reviewer when absent; a re-review when the last round had findings. `reason` goes

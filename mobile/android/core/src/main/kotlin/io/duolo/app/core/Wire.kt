@@ -95,6 +95,10 @@ data class ReviewOverview(
     val earlier: List<Int> = emptyList(),
 )
 
+/** A review finding as the user saw it: its number and revision. */
+@Serializable
+data class FindingRevision(val item: Int, val revision: Long)
+
 /** 审阅的一条问题，和写代码的 Agent 的回应、你的决定。 */
 @Serializable
 data class FindingOverview(
@@ -115,6 +119,8 @@ data class FindingOverview(
     val sent: Boolean = false,
     /** Goes back to be fixed by default: P0, or an unverified possible blocker. Older computers leave it out. */
     val blocking: Boolean? = null,
+    /** Looked at as it is now, the review closed ([Command.FindingsLooked]): it no longer waits in Duolo Bot's list. */
+    val looked: Boolean = false,
 ) {
     /** 等你决定：它说不改，你还没表态。 */
     val awaitsYou: Boolean get() = open && fixed == false
@@ -747,6 +753,12 @@ sealed interface Command {
     @SerialName("decide_finding_seen")
     data class DecideFindingSeen(override val task: Long, val item: Int, val decision: String, val round: Int, val revision: Long) : Command
 
+    /** The user looked at these findings of review round [round] (each at the revision seen) and closed the review: they
+     *  leave Duolo Bot's list until they change. Needs [Feature.FINDINGS_LOOKED]. */
+    @Serializable
+    @SerialName("findings_looked")
+    data class FindingsLooked(override val task: Long, val round: Int, val items: List<FindingRevision>) : Command
+
     @Serializable
     @SerialName("choose_account")
     data class ChooseAccount(val agent: String, val account: String) : Command
@@ -774,6 +786,7 @@ sealed interface Command {
             is ChooseAccount, is ChangeAccount, is SetAutoSwitchAccount -> Feature.ACCOUNTS
             is ResetUsageLimit -> Feature.RESET_LIMITS
             is DecideFindingSeen -> Feature.DECIDE_SEEN
+            is FindingsLooked -> Feature.FINDINGS_LOOKED
             is SendMessage -> Feature.IMAGES.takeIf { images.isNotEmpty() }
             is CreateTask -> Feature.IMAGES.takeIf { images.isNotEmpty() }
             else -> null

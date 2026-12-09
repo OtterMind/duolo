@@ -12,6 +12,7 @@ import io.duolo.app.core.UsageWindowOverview
 import io.duolo.app.core.Availability
 import io.duolo.app.core.Feature
 import io.duolo.app.core.FindingOverview
+import io.duolo.app.core.FindingRevision
 import io.duolo.app.core.ReviewOverview
 import io.duolo.app.core.StoredRound
 import io.duolo.app.core.availability
@@ -205,9 +206,6 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     var accounts by mutableStateOf<AccountsOverview?>(null)
         private set
 
-    /** When they were last asked for and nothing has come back yet. */
-    private var accountsAsked: Long? = null
-
     /** The files each task changed, as the computer last said; asked again each time they're shown. */
     var changes by mutableStateOf<Map<Long, Loaded<ChangesOverview>>>(emptyMap())
         private set
@@ -279,7 +277,6 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         // What's read next is compared with this computer's outbox, not the last one's.
         outbox = emptyList()
         accounts = null
-        accountsAsked = null
         accountsRefresh = null
         changes = emptyMap()
         diffs = emptyMap()
@@ -325,7 +322,6 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             is SyncEngine.Change.Accounts -> {
                 // Answers may cross: the one put together last wins.
                 if (change.accounts.at >= (accounts?.at ?: 0)) accounts = change.accounts
-                accountsAsked = null
                 settleAccountsRefresh(change.accounts)
             }
             is SyncEngine.Change.Forked -> if (opened?.id == change.from) forkedTask = change.to
@@ -777,6 +773,17 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         }
     }
 
+    /** The review of [task] was looked at and closed: its findings waiting for a decision leave Duolo Bot's list until they
+     *  change. The computer keeps it, for every device; nothing is said on one that can't, or while it is away. */
+    fun lookedAt(task: Long) {
+        val overview = row(task)?.task ?: return
+        val review = overview.review ?: return
+        if (!availability(Feature.FINDINGS_LOOKED, overview).isAvailable || !computerOnline) return
+        val items = review.findings.filter { it.awaitsYou && !it.looked }.map { FindingRevision(it.id, it.revision) }
+        if (items.isEmpty()) return
+        submit(Command.FindingsLooked(task, review.round, items)) { ok -> if (ok) markHandled(Pending.Review(overview)) }
+    }
+
     /** Asks the computer for an earlier round of the open task's review; it shows up in [OpenedTask.rounds]. */
     fun fetchRound(task: Long, round: Int) {
         opened?.takeIf { it.id == task }?.let { opened = it.copy(unavailable = it.unavailable - round) }
@@ -902,14 +909,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         if (!availability(Feature.ACCOUNTS).isAvailable) return
         // Every request is named: an answer without a name is from a computer too old to give it back.
         val named = request ?: java.util.UUID.randomUUID().toString()
-        scope.launch { if (engine.requestAccounts(force, named)) accountsAsked = System.currentTimeMillis() }
-    }
-
-    /** The accounts, asked again when what's here is older than a few minutes (the usage ring of an open task). */
-    fun loadAccountsIfStale() {
-        val now = System.currentTimeMillis()
-        // Asked a minute ago and nothing came (the computer went away): ask again.
-        if (now - (accounts?.at ?: 0) > 300_000 && now - (accountsAsked ?: 0) > 60_000) loadAccounts()
+        scope.launch { engine.requestAccounts(force, named) }
     }
 
     /** The name an account goes by: its email, or by where it came from ([index] from the agent's list, like the desktop). */
@@ -957,16 +957,6 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
                 if (a.agent.kind != agent) a else a.copy(accounts = a.accounts.map { it.copy(chosen = it.id == id) })
             })
         }
-    }
-
-    /** The account [task]'s writer uses, and its most used window, once the accounts are known. None for a remote host's
-     *  task: the accounts are this computer's (docs/design/mobile-architecture-rules.md, rule 3). */
-    fun usage(task: TaskOverview): Pair<AccountOverview, UsageWindowOverview>? {
-        if (task.host != null) return null
-        val id = task.account ?: return null
-        val account = accounts?.agents?.firstOrNull { it.agent.kind == task.writer.kind }?.accounts?.firstOrNull { it.id == id } ?: return null
-        val windows = account.windows.filter { it.model == null }.ifEmpty { account.windows }
-        return windows.maxByOrNull { it.percent }?.let { account to it }
     }
 
     suspend fun refresh() {

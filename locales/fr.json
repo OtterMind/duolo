@@ -1942,7 +1942,6 @@
   "mobile.accounts.addOnComputer": "Pour ajouter un compte ou vous reconnecter, ouvrez Réglages → Comptes IA dans Duolo sur votre ordinateur.",
   "mobile.accounts.switched": "Les agents lancés à partir de maintenant utilisent {account}. Ceux déjà en cours gardent le leur.",
   "mobile.accounts.none": "Aucun agent de cet ordinateur ne peut changer de compte.",
-  "mobile.accounts.ring": "{agent} : {percent} % de la limite {window} utilisés",
   "mobile.settings.notifications": "Notifications",
   "mobile.notify.on": "Activées",
   "mobile.notify.off": "Les notifications sont désactivées : vous ne saurez pas quand une tâche vous attend. Activez-les dans Réglages.",

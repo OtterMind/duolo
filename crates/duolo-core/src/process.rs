@@ -639,12 +639,11 @@ pub fn projects_dir() -> PathBuf {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod shell_env_tests {
     use super::*;
 
     // Other tests run alongside and share this state: only variables nothing else looks at, never PATH.
-    #[cfg(unix)]
     #[test]
     fn children_get_what_the_login_shell_set_late() {
         expect_shell_env();

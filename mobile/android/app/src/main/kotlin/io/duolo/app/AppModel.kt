@@ -98,7 +98,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     )
 
     /** 一句送到了电脑的话：`after` 是那时手机上这个任务最后一条事件的编号，之后的对话里出现了同样的话就不再单独显示。 */
-    data class Echo(val id: String, val task: Long, val text: String, val after: Long, val at: Long, val images: List<MessageImage> = emptyList())
+    data class Echo(val id: String, val computer: String, val task: Long, val text: String, val after: Long, val at: Long, val images: List<MessageImage> = emptyList())
 
     // ---- 数据 ----
 
@@ -273,6 +273,9 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         engine = null
         current = computer
         opened = null
+        // Another computer's messages aren't this one's, even to a task with the same number.
+        echoes = emptyList()
+        queuedAfter.clear()
         accounts = null
         accountsAsked = null
         changes = emptyMap()
@@ -487,7 +490,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         for (item in answered) Log.i(LOG, "command ${item.command.wireName} answered ${now - item.at}ms after it was queued")
         val delivered = answered.mapNotNull { item ->
             val command = item.command as? Command.SendMessage ?: return@mapNotNull null
-            Echo(item.id, command.task, command.text, queuedAfter.remove(item.id) ?: store.lastSeq(computer.id, command.task), now, command.images)
+            Echo(item.id, computer.id, command.task, command.text, queuedAfter.remove(item.id) ?: store.lastSeq(computer.id, command.task), now, command.images)
         }
         queuedAfter.keys.retainAll(outbox.map { it.id }.toSet())
         echoes = echoes.filter { now - it.at <= ECHO_MILLIS } + delivered
@@ -506,10 +509,12 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
      *  [ECHO_MILLIS] has passed); an agent busy with a turn takes one only once the turn ends. */
     fun sent(task: Long, timeline: Timeline): List<Echo> {
         val now = System.currentTimeMillis()
-        return echoes.filter { echo ->
-            echo.task == task && now - echo.at <= ECHO_MILLIS &&
-                timeline.items.none { it is Timeline.Item.User && it.seq > echo.after && it.text.trim() == echo.text.trim() }
-        }
+        return echoes.filter { echo -> echo.computer == current?.id && echo.task == task && now - echo.at <= ECHO_MILLIS && !has(echo, timeline) }
+    }
+
+    /** Whether the conversation has the message, here or in an earlier conversation of Duolo Bot's. */
+    private fun has(echo: Echo, timeline: Timeline): Boolean = (timeline.earlier + timeline.items).any {
+        it is Timeline.Item.User && it.seq > echo.after && it.text.trim() == echo.text.trim()
     }
 
     // ---- Images ----
@@ -692,6 +697,9 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             val before = opened?.takeIf { it.id == id } ?: return@launch
             val next = before.copy(timeline = timeline.timeline, review = review, rounds = rounds, unavailable = before.unavailable - rounds.keys)
             if (next != before) opened = next
+            // In the conversation now: no longer shown on its own.
+            val kept = echoes.filterNot { it.computer == computer.id && it.task == id && has(it, next.timeline) }
+            if (kept.size != echoes.size) echoes = kept
         }
         clearNotifications(id)
     }

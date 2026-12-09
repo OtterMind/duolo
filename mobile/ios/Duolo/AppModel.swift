@@ -48,6 +48,7 @@ final class AppModel {
     /// 一句送到了电脑的话：`after` 是那时手机上这个任务最后一条事件的编号，之后的对话里出现了同样的话就不再单独显示。
     struct Echo: Identifiable {
         let id: String
+        let computer: String
         let task: Int64
         let text: String
         var images: [MessageImage] = []
@@ -189,6 +190,9 @@ final class AppModel {
         engine = nil
         current = computer
         opened = nil
+        // Another computer's messages aren't this one's, even to a task with the same number.
+        echoes = []
+        queuedAfter = [:]
         accounts = nil
         accountsAsked = nil
         changes = [:]
@@ -407,7 +411,7 @@ final class AppModel {
             log.notice("command \(item.command.name, privacy: .public) answered \(waited, privacy: .public)ms after it was queued")
             if case .sendMessage(let task, let text, let images) = item.command {
                 let after = queuedAfter.removeValue(forKey: item.id) ?? (try? store.lastSeq(current.id, task)) ?? 0
-                echoes.append(Echo(id: item.id, task: task, text: text, images: images, after: after, at: .now))
+                echoes.append(Echo(id: item.id, computer: current.id, task: task, text: text, images: images, after: after, at: .now))
             }
         }
         let waiting = Set(outbox.map(\.id))
@@ -432,11 +436,17 @@ final class AppModel {
     /// `echoKept` has passed).
     func sent(for task: Int64, in timeline: Timeline) -> [Echo] {
         echoes.filter { echo in
-            echo.task == task && Date.now.timeIntervalSince(echo.at) <= Self.echoKept
-                && !timeline.items.contains { item in
-                    if case .user(let seq, let text) = item { return seq > echo.after && text.trimmingCharacters(in: .whitespacesAndNewlines) == echo.text.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    return false
-                }
+            echo.computer == current?.id && echo.task == task && Date.now.timeIntervalSince(echo.at) <= Self.echoKept
+                && !Self.has(echo, timeline)
+        }
+    }
+
+    /// Whether the conversation has the message, here or in an earlier conversation of Duolo Bot's.
+    private static func has(_ echo: Echo, _ timeline: Timeline) -> Bool {
+        let text = echo.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (timeline.earlier + timeline.items).contains { item in
+            if case .user(let seq, let said) = item { return seq > echo.after && said.trimmingCharacters(in: .whitespacesAndNewlines) == text }
+            return false
         }
     }
 
@@ -502,6 +512,8 @@ final class AppModel {
         let same = !grew && next.review == before.review && next.unavailable == before.unavailable
             && rounds.mapValues(\.output) == before.rounds.mapValues(\.output)
         if !same { opened = next }
+        // In the conversation now: no longer shown on its own.
+        if grew { echoes.removeAll { $0.computer == current.id && $0.task == id && Self.has($0, next.timeline) } }
         clearNotifications(task: id)
     }
 

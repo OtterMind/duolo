@@ -13,8 +13,11 @@ pub fn poll(engine: &mut Engine, projects_by_recent: bool) -> (Snapshot, Vec<Tas
     engine.sync();
     engine.retry_failed_resumes();
     engine.poll_reviews();
-    // Messages the command line and the dispatch bot left for tasks (`duolo send`, approved plans).
-    engine.deliver_inbox();
+    // Messages the command line and the dispatch bot left for tasks (`duolo send`, approved plans). They may start an
+    // agent: not before the login shell's first read settled (a few seconds at most), so it has the user's variables.
+    if duolo_core::process::wait_for_shell_env(std::time::Duration::ZERO) {
+        engine.deliver_inbox();
+    }
     let events = engine.poll_events();
     (view::snapshot(engine, projects_by_recent), events)
 }

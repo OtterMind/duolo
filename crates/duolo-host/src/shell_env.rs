@@ -189,8 +189,10 @@ fn read_and_publish(timeout: Duration) -> bool {
         let dirs = std::env::split_paths(path).chain(std::env::split_paths(&current)).collect();
         std::env::join_paths(dedup(dirs)).unwrap_or_else(|_| path.clone())
     });
-    let removed = launch.from_cache.iter().filter(|name| !login.contains_key(*name)).cloned().collect();
-    let vars = additions(&launch.env, login).filter(|(name, _)| name != "PATH").collect();
+    // The data folder is the one this run opened: what the shell says only takes effect at the next start (the cache).
+    let data = |name: &OsString| name == duolo_core::paths::HOME_ENV;
+    let removed = launch.from_cache.iter().filter(|name| !login.contains_key(*name) && !data(name)).cloned().collect();
+    let vars = additions(&launch.env, login).filter(|(name, _)| name != "PATH" && !data(name)).collect();
     duolo_core::process::set_shell_env(path, vars, removed);
     true
 }

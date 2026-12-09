@@ -87,6 +87,20 @@ pub fn shell_env_vars() -> (Vec<(OsString, OsString)>, Vec<OsString>) {
     (env.vars.clone(), env.removed.clone())
 }
 
+/// A variable as the processes started now see it: what the login shell set when it was read late, this process's
+/// otherwise. For what Duolo reads as an agent would (where it keeps its data).
+pub fn var_os(name: &str) -> Option<OsString> {
+    let env = shell_env();
+    if let Some((_, value)) = env.vars.iter().find(|(var, _)| var == name) {
+        return Some(value.clone());
+    }
+    if env.removed.iter().any(|var| var == name) {
+        return None;
+    }
+    drop(env);
+    std::env::var_os(name)
+}
+
 /// The PATH a child looks in: the login shell's when it was read late, this process's otherwise.
 fn base_path() -> OsString {
     shell_env().path.clone().or_else(|| std::env::var_os("PATH")).unwrap_or_default()
@@ -662,7 +676,13 @@ mod shell_env_tests {
             .unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "mine");
         assert_eq!(shell_env_vars().1, vec![OsString::from("DUOLO_GONE_TEST")]);
+        // What Duolo reads as an agent would reads the same.
+        assert_eq!(var_os("DUOLO_LATE_TEST"), Some("from the shell".into()));
+        std::env::set_var("DUOLO_GONE_TEST", "cached");
+        assert_eq!(var_os("DUOLO_GONE_TEST"), None);
         set_shell_env(None, Vec::new(), Vec::new());
+        assert_eq!(var_os("DUOLO_GONE_TEST"), Some("cached".into()));
+        std::env::remove_var("DUOLO_GONE_TEST");
     }
 }
 

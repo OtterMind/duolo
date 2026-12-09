@@ -663,9 +663,9 @@ fn expand(path: &str) -> std::path::PathBuf {
     while let Some(start) = rest.find('{') {
         let Some(len) = rest[start..].find('}') else { break };
         out.push_str(&rest[..start]);
-        match std::env::var(&rest[start + 1..start + len]) {
-            Ok(value) => out.push_str(&value),
-            Err(_) => return std::path::PathBuf::new(),
+        match process::var_os(&rest[start + 1..start + len]).and_then(|value| value.into_string().ok()) {
+            Some(value) => out.push_str(&value),
+            None => return std::path::PathBuf::new(),
         }
         rest = &rest[start + len + 1..];
     }

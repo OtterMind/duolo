@@ -219,8 +219,8 @@ impl Home {
                 .rev()
                 .find(|(var, _)| same_var(var, name, cfg!(windows)))
                 .map(|(_, value)| value.clone())
-                .or_else(|| std::env::var_os(name)),
-            _ => std::env::var_os(name),
+                .or_else(|| duolo_core::process::var_os(name)),
+            _ => duolo_core::process::var_os(name),
         }
     }
 }

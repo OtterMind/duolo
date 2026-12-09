@@ -666,27 +666,28 @@ mod tests {
 
     #[test]
     fn data_dir_follows_the_environment_variable() {
-        // PATH 一定有值，借来当作 Agent 的变量。
-        let path = PathBuf::from(std::env::var_os("PATH").unwrap());
+        // A variable of its own, set in Duolo's environment (PATH is not one: children get Duolo's search directories too).
+        const VAR: &str = "DUOLO_TEST_DATA_DIR";
+        let path = std::env::temp_dir().join("duolo-data-x");
+        std::env::set_var(VAR, &path);
         let cwd = Path::new("/w/1-x");
-        let path = agent_path(&path, &duolo_core::process::home_dir(), cwd);
-        assert_eq!(Home::User.data_dir(".x", &["PATH"], cwd), path);
-        assert_eq!(Home::User.data_dir(".x", &["DUOLO_NO_SUCH_VAR", "PATH"], cwd), path, "the first one set");
+        assert_eq!(Home::User.data_dir(".x", &[VAR], cwd), path);
+        assert_eq!(Home::User.data_dir(".x", &["DUOLO_NO_SUCH_VAR", VAR], cwd), path, "the first one set");
         assert!(Home::User.data_dir(".x", &["DUOLO_NO_SUCH_VAR"], cwd).ends_with(".x"));
-        assert_eq!(Home::At("/h".into()).data_dir(".x", &["PATH"], cwd), Path::new("/h/.x"));
+        assert_eq!(Home::At("/h".into()).data_dir(".x", &[VAR], cwd), Path::new("/h/.x"));
         // Set for the agent (in Duolo's settings): wins over Duolo's own environment, the later one first.
-        let set = Home::User.with_vars([("PATH".to_string(), "/runtime".to_string())]);
-        assert_eq!(set.data_dir(".x", &["PATH"], cwd), Path::new("/runtime"));
-        let account = set.with_vars([("PATH".to_string(), "/account".to_string())]);
-        assert_eq!(account.data_dir(".x", &["PATH"], cwd), Path::new("/account"));
+        let set = Home::User.with_vars([(VAR.to_string(), "/runtime".to_string())]);
+        assert_eq!(set.data_dir(".x", &[VAR], cwd), Path::new("/runtime"));
+        let account = set.with_vars([(VAR.to_string(), "/account".to_string())]);
+        assert_eq!(account.data_dir(".x", &[VAR], cwd), Path::new("/account"));
         // Read as the agent reads it: `~`, and a folder relative to where it runs.
-        let tilde = Home::User.with_vars([("PATH".to_string(), "~/runtime".to_string())]);
-        assert_eq!(tilde.data_dir(".x", &["PATH"], cwd), duolo_core::process::home_dir().join("runtime"));
-        let relative = Home::User.with_vars([("PATH".to_string(), "runtime".to_string())]);
-        assert_eq!(relative.data_dir(".x", &["PATH"], cwd), cwd.join("runtime"));
+        let tilde = Home::User.with_vars([(VAR.to_string(), "~/runtime".to_string())]);
+        assert_eq!(tilde.data_dir(".x", &[VAR], cwd), duolo_core::process::home_dir().join("runtime"));
+        let relative = Home::User.with_vars([(VAR.to_string(), "runtime".to_string())]);
+        assert_eq!(relative.data_dir(".x", &[VAR], cwd), cwd.join("runtime"));
         // A config folder named relatively is in the task's folder too, not where Duolo runs.
-        let conf = Home::User.with_vars([("PATH".to_string(), "conf".to_string())]);
-        assert_eq!(conf.config_file(".x/s.json", Some("PATH"), Some("s.json"), cwd), cwd.join("conf/s.json"));
+        let conf = Home::User.with_vars([(VAR.to_string(), "conf".to_string())]);
+        assert_eq!(conf.config_file(".x/s.json", Some(VAR), Some("s.json"), cwd), cwd.join("conf/s.json"));
     }
 
     /// A home folder set for the agent alone: its default folders and `~` are there, not in the user's.

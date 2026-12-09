@@ -22,10 +22,12 @@ public struct Timeline: Hashable, Sendable {
         /// What Duolo told Duolo Bot on its own, back to back, with the bot's answers until the user spoke: one item,
         /// folded, so the conversation stays the user's (mobile/contract/behavior.json `timeline`).
         case notices(NoticeGroup)
+        /// One of them, in its group's `items`.
+        case notice(seq: Int64, text: String)
 
         public var id: Int64 {
             switch self {
-            case .user(let seq, _), .agent(let seq, _), .review(let seq, _, _, _, _, _), .fresh(let seq, _, _, _): seq
+            case .user(let seq, _), .agent(let seq, _), .review(let seq, _, _, _, _, _), .fresh(let seq, _, _, _), .notice(let seq, _): seq
             case .steps(let steps): steps.first?.seq ?? 0
             case .notices(let group): group.seq
             }
@@ -35,10 +37,16 @@ public struct Timeline: Hashable, Sendable {
     /// See `Item.notices`.
     public struct NoticeGroup: Hashable, Sendable {
         public var seq: Int64
-        /// The notices, oldest first.
-        public var notices: [String]
-        /// The bot's answers to them: its messages and steps.
-        public var replies: [Item]
+        /// The notices (`Item.notice`) and the bot's answers to them (its messages and steps), in the order they came.
+        public var items: [Item]
+
+        /// The notices' texts, oldest first.
+        public var notices: [String] {
+            items.compactMap { item in
+                if case .notice(_, let text) = item { return text }
+                return nil
+            }
+        }
     }
 
     /// The current conversation: what came after Duolo Bot last started over (`earlier` has the rest).
@@ -63,7 +71,7 @@ public struct Timeline: Hashable, Sendable {
         items.flatMap { item -> [Step] in
             if case .steps(let steps) = item { return steps }
             if case .notices(let group) = item {
-                return group.replies.flatMap { reply -> [Step] in
+                return group.items.flatMap { reply -> [Step] in
                     if case .steps(let steps) = reply { return steps }
                     return []
                 }
@@ -75,7 +83,7 @@ public struct Timeline: Hashable, Sendable {
     /// Where the bot's words and steps go: into the notice group that ends the conversation, while there is one.
     private mutating func place(_ change: (inout [Item]) -> Void) {
         if case .notices(var group) = items.last {
-            change(&group.replies)
+            change(&group.items)
             items[items.count - 1] = .notices(group)
         } else {
             change(&items)
@@ -107,11 +115,10 @@ public struct Timeline: Hashable, Sendable {
             place { new = Self.add(step, to: &$0) }
             if new { times[event.seq] = event.at }
         case .notice(let text):
-            if case .notices(var group) = items.last {
-                group.notices.append(text)
-                items[items.count - 1] = .notices(group)
+            if case .notices = items.last {
+                place { $0.append(.notice(seq: event.seq, text: text)) }
             } else {
-                items.append(.notices(NoticeGroup(seq: event.seq, notices: [text], replies: [])))
+                items.append(.notices(NoticeGroup(seq: event.seq, items: [.notice(seq: event.seq, text: text)])))
                 times[event.seq] = event.at
             }
         case .reviewStarted(let name):

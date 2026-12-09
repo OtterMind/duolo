@@ -35,18 +35,17 @@ type Item = Extract<TaskEvent, { type: "message" | "tool" | "prompt" | "notice" 
 
 /** What's drawn: an item, or notices back to back with the bot's answers until the user speaks, folded into one
  *  line (as on phones, mobile/contract/behavior.json `timeline`). */
-type Entry = Item | { type: "notices"; seq: number; notices: string[]; replies: Item[] };
+type Entry = Item | { type: "notices"; seq: number; items: Item[] };
 
 function fold(items: Item[]): Entry[] {
   const out: Entry[] = [];
   for (const item of items) {
     const last = out[out.length - 1];
     const group = last?.type === "notices" ? last : null;
-    if (item.type === "notice") {
-      if (group) group.notices.push(item.text);
-      else out.push({ type: "notices", seq: item.seq, notices: [item.text], replies: [] });
+    if (item.type === "notice" && !group) {
+      out.push({ type: "notices", seq: item.seq, items: [item] });
     } else if (group && !(item.type === "message" && item.speaker === "user")) {
-      group.replies.push(item);
+      group.items.push(item);
     } else {
       out.push(item);
     }
@@ -406,25 +405,27 @@ function ChatEntry({ entry, open, bot }: { entry: Entry; open: Item | null; bot:
 function Notices({ group, open, bot }: { group: Extract<Entry, { type: "notices" }>; open: Item | null; bot: boolean }) {
   const t = useT();
   const [shown, setShown] = useState(false);
-  const latest = group.notices[group.notices.length - 1].split("\n")[0];
+  const notices = group.items.filter((item) => item.type === "notice");
+  const latest = notices[notices.length - 1].text.split("\n")[0];
   return (
     <div className="chat-notices">
       <button className="chat-notices-head" aria-expanded={shown} onClick={() => setShown((s) => !s)}>
         <RefreshCw size={13} strokeWidth={1.75} className="chat-tool-icon" />
-        <span className="chat-notices-count">{t("bot.notices", { n: group.notices.length })}</span>
+        <span className="chat-notices-count">{t("bot.notices", { n: notices.length })}</span>
         <span className="chat-notices-latest">{latest}</span>
         {shown ? <ChevronDown size={13} strokeWidth={1.75} /> : <ChevronRight size={13} strokeWidth={1.75} />}
       </button>
       {shown && (
         <div className="chat-notices-body">
-          {group.notices.map((notice, i) => (
-            <div key={i} className="chat-notice">
-              {notice}
-            </div>
-          ))}
-          {group.replies.map((item) => (
-            <ChatItem key={item.seq} item={item} open={item === open} bot={bot} />
-          ))}
+          {group.items.map((item) =>
+            item.type === "notice" ? (
+              <div key={item.seq} className="chat-notice">
+                {item.text}
+              </div>
+            ) : (
+              <ChatItem key={item.seq} item={item} open={item === open} bot={bot} />
+            ),
+          )}
         </div>
       )}
     </div>

@@ -529,8 +529,7 @@ class BehaviorContractTest {
                     when (item) {
                         is Timeline.Item.Notices -> {
                             put("kind", "notices")
-                            put("notices", JsonArray(item.notices.map { JsonPrimitive(it) }))
-                            put("replies", JsonArray(item.replies.map(::json)))
+                            put("items", JsonArray(item.items.map(::json)))
                         }
                         is Timeline.Item.User -> {
                             put("kind", "user")
@@ -562,6 +561,10 @@ class BehaviorContractTest {
                             put("tokens", item.tokens)
                             put("window", item.window)
                             put("current", item.current)
+                        }
+                        is Timeline.Item.Notice -> {
+                            put("kind", "notice")
+                            put("text", item.text)
                         }
                     }
                 }

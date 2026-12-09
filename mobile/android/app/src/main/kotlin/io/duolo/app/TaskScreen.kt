@@ -489,6 +489,8 @@ private fun Conversation(
                 is Timeline.Item.Review -> ReviewLine(item, openReview)
                 is Timeline.Item.Fresh -> FreshSessionLine(item, resume = if (item.current) ({ model.submit(Command.ResumeSession(row.id)) }) else null)
                 is Timeline.Item.Notices -> NoticesLine(item, showSteps)
+                // Only inside a group.
+                is Timeline.Item.Notice -> {}
             }
         }
         items(sent, { "sent:" + it.id }) { EchoBubble(it, row.task.writer.name) }
@@ -539,11 +541,11 @@ private fun NoticesLine(group: Timeline.Item.Notices, showSteps: () -> Unit) {
                 Modifier.drawBehind { drawRect(line, size = Size(2.dp.toPx(), size.height)) }.padding(start = 14.dp),
                 Arrangement.spacedBy(12.dp),
             ) {
-                group.notices.forEach { Label(it, size = 15.sp, color = palette.muted) }
-                group.replies.forEach { reply ->
-                    when (reply) {
-                        is Timeline.Item.Agent -> Markdown(BotAsk.shown(reply.text))
-                        is Timeline.Item.Steps -> StepsLine(reply.steps, showSteps)
+                group.items.forEach { item ->
+                    when (item) {
+                        is Timeline.Item.Notice -> Label(item.text, size = 15.sp, color = palette.muted)
+                        is Timeline.Item.Agent -> Markdown(BotAsk.shown(item.text))
+                        is Timeline.Item.Steps -> StepsLine(item.steps, showSteps)
                         else -> {}
                     }
                 }

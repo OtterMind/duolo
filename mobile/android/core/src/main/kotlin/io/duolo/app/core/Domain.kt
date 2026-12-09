@@ -163,10 +163,16 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
         /** 换账号时上下文太大，开了新会话接着做。[current]：之后没再换过写代码的 Agent，还能改为接回原会话。 */
         data class Fresh(override val seq: Long, val tokens: Long, val window: Long, val current: Boolean) : Item
 
-        /** What Duolo told Duolo Bot on its own, back to back ([notices], oldest first), with the bot's answers ([replies]:
-         *  its messages and steps) until the user spoke: one item, folded, so the conversation stays the user's
-         *  (mobile/contract/behavior.json `timeline`). */
-        data class Notices(override val seq: Long, val notices: List<String>, val replies: List<Item>) : Item
+        /** What Duolo told Duolo Bot on its own, back to back, with the bot's answers (its messages and steps) until the
+         *  user spoke: one item, folded, so the conversation stays the user's (mobile/contract/behavior.json `timeline`).
+         *  [items] has them in the order they came. */
+        data class Notices(override val seq: Long, val items: List<Item>) : Item {
+            /** The notices' texts, oldest first. */
+            val notices get() = items.filterIsInstance<Notice>().map { it.text }
+        }
+
+        /** One of them, in its group's [Notices.items]. */
+        data class Notice(override val seq: Long, val text: String) : Item
     }
 
     /** 一组里读了、改了几个文件（同一个文件只算一次），运行了几次，其他几次。 */
@@ -212,15 +218,15 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
         val run = mutableListOf<Step>()
         var reviewer = ""
         // The notices that end the conversation, with the bot's answers so far; the user speaking ends them.
-        var group: Triple<Long, MutableList<String>, MutableList<Item>>? = null
-        fun target() = group?.third ?: list
+        var group: Pair<Long, MutableList<Item>>? = null
+        fun target() = group?.second ?: list
         fun endRun() {
             if (run.isNotEmpty()) target() += Item.Steps(run.toList())
             run.clear()
         }
         fun endGroup() {
             endRun()
-            group?.let { (seq, notices, replies) -> list += Item.Notices(seq, notices.toList(), replies.toList()) }
+            group?.let { (seq, items) -> list += Item.Notices(seq, items.toList()) }
             group = null
         }
         // 又换了写代码的 Agent：之前开的新会话不再能改为接回原会话。
@@ -240,10 +246,13 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
                     run += it
                 }
                 is TaskEvent.Kind.ReviewStarted -> reviewer = kind.reviewer
-                is TaskEvent.Kind.Notice -> group?.second?.add(kind.text) ?: run {
+                is TaskEvent.Kind.Notice -> {
                     endRun()
-                    group = Triple(event.seq, mutableListOf(kind.text), mutableListOf())
-                    at[event.seq] = event.at
+                    if (group == null) {
+                        group = event.seq to mutableListOf()
+                        at[event.seq] = event.at
+                    }
+                    target() += Item.Notice(event.seq, kind.text)
                 }
                 is TaskEvent.Kind.ReviewFinished -> {
                     endGroup()
@@ -279,7 +288,7 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
         get() = items.flatMap { item ->
             when (item) {
                 is Item.Steps -> item.steps
-                is Item.Notices -> item.replies.filterIsInstance<Item.Steps>().flatMap { it.steps }
+                is Item.Notices -> item.items.filterIsInstance<Item.Steps>().flatMap { it.steps }
                 else -> emptyList()
             }
         }

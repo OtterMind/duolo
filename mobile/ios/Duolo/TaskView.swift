@@ -333,6 +333,8 @@ struct TaskView: View {
                     case .said(.fresh(_, let tokens, let window, let current)):
                         FreshSessionLine(tokens: tokens, window: window, resume: current ? { resumeEarlierSession() } : nil)
                     case .said(.notices(let group)): noticesLine(group)
+                    // Only inside a group.
+                    case .said(.notice): EmptyView()
                     }
                 }
                 .id(entry.id)
@@ -430,11 +432,9 @@ struct TaskView: View {
             .buttonStyle(.plain)
             if open {
                 VStack(alignment: .leading, spacing: 12) {
-                    ForEach(Array(group.notices.enumerated()), id: \.offset) { _, notice in
-                        Text(notice).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
-                    }
-                    ForEach(group.replies) { reply in
-                        switch reply {
+                    ForEach(group.items) { item in
+                        switch item {
+                        case .notice(_, let text): Text(text).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
                         case .agent(_, let text): MarkdownText(BotAsk.shown(text))
                         case .steps(let steps): stepsLine(steps)
                         default: EmptyView()

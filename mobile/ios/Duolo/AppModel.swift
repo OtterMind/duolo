@@ -193,8 +193,11 @@ final class AppModel {
         // Another computer's messages aren't this one's, even to a task with the same number.
         echoes = []
         queuedAfter = [:]
+        // What's read next is compared with this computer's outbox, not the last one's.
+        outbox = []
         accounts = nil
         accountsAsked = nil
+        accountsRefresh = nil
         changes = [:]
         diffs = [:]
         link = .connecting
@@ -435,19 +438,34 @@ final class AppModel {
     /// Messages to this task that were delivered but aren't in the conversation yet: shown until they are (or
     /// `echoKept` has passed).
     func sent(for task: Int64, in timeline: Timeline) -> [Echo] {
-        echoes.filter { echo in
-            echo.computer == current?.id && echo.task == task && Date.now.timeIntervalSince(echo.at) <= Self.echoKept
-                && !Self.has(echo, timeline)
-        }
+        let mine = echoes.filter { $0.computer == current?.id && $0.task == task && Date.now.timeIntervalSince($0.at) <= Self.echoKept }
+        let arrived = Self.arrived(mine, in: timeline)
+        return mine.filter { !arrived.contains($0.id) }
     }
 
-    /// Whether the conversation has the message, here or in an earlier conversation of Duolo Bot's.
-    private static func has(_ echo: Echo, _ timeline: Timeline) -> Bool {
-        let text = echo.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (timeline.earlier + timeline.items).contains { item in
-            if case .user(let seq, let said) = item { return seq > echo.after && said.trimmingCharacters(in: .whitespacesAndNewlines) == text }
-            return false
+    /// The echoes (of one task) the conversation has, here or in an earlier conversation of Duolo Bot's: each to a
+    /// message of its own, in the order they were sent, the first after it with its words and its images (when the
+    /// computer gave them back) not taken by an earlier one.
+    private static func arrived(_ echoes: [Echo], in timeline: Timeline) -> Set<String> {
+        let said: [(seq: Int64, text: String)] = (timeline.earlier + timeline.items).compactMap { item in
+            if case .user(let seq, let text) = item { return (seq, text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            return nil
         }
+        var taken = Set<Int64>()
+        var found = Set<String>()
+        for echo in echoes {
+            let text = echo.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let match = said.first { message in
+                let images = Set((timeline.images[message.seq] ?? []).map(\.id))
+                return !taken.contains(message.seq) && message.seq > echo.after && message.text == text
+                    && (images.isEmpty || images == Set(echo.images.map(\.id)))
+            }
+            if let match {
+                taken.insert(match.seq)
+                found.insert(echo.id)
+            }
+        }
+        return found
     }
 
     /// What a message or new task not answered yet says: sending, waiting for the computer, and the network slow past a
@@ -513,7 +531,10 @@ final class AppModel {
             && rounds.mapValues(\.output) == before.rounds.mapValues(\.output)
         if !same { opened = next }
         // In the conversation now: no longer shown on its own.
-        if grew { echoes.removeAll { $0.computer == current.id && $0.task == id && Self.has($0, next.timeline) } }
+        if grew {
+            let arrived = Self.arrived(echoes.filter { $0.computer == current.id && $0.task == id }, in: next.timeline)
+            echoes.removeAll { arrived.contains($0.id) }
+        }
         clearNotifications(task: id)
     }
 
@@ -701,12 +722,14 @@ final class AppModel {
     func refreshAccounts() async {
         let request = UUID().uuidString
         accountsRefresh = .checking(since: .now, request: request)
+        // Only this refresh's own: a later one, or another computer chosen meanwhile, is not ended by it.
+        let mine = { if case .checking(_, request) = self.accountsRefresh { true } else { false } }
         await loadAccounts(force: true, request: request)
         for _ in 0..<100 {
-            guard case .checking = accountsRefresh else { return }
+            guard mine(), !Task.isCancelled else { return }
             try? await Task.sleep(for: .milliseconds(200))
         }
-        if case .checking = accountsRefresh { accountsRefresh = .timedOut }
+        if mine() { accountsRefresh = .timedOut }
     }
 
     /// Refreshing is done with the computer's checked answer to its request (`next`), whatever came before: an
@@ -730,7 +753,8 @@ final class AppModel {
 
     /// Spends one of the account's usage-limit resets; nothing to reset and none left are said as problems.
     func resetUsageLimit(_ agent: String, _ account: AccountOverview) async {
-        guard await submit(.resetUsageLimit(agent: agent, account: account.id)) else { return }
+        let computer = current?.id
+        guard await submit(.resetUsageLimit(agent: agent, account: account.id)), current?.id == computer else { return }
         accountsRefresh = .reset
         await loadAccounts(force: true)
     }

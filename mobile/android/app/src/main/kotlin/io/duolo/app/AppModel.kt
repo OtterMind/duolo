@@ -276,8 +276,11 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         // Another computer's messages aren't this one's, even to a task with the same number.
         echoes = emptyList()
         queuedAfter.clear()
+        // What's read next is compared with this computer's outbox, not the last one's.
+        outbox = emptyList()
         accounts = null
         accountsAsked = null
+        accountsRefresh = null
         changes = emptyMap()
         diffs = emptyMap()
         link = SyncEngine.Link.Connecting
@@ -509,12 +512,28 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
      *  [ECHO_MILLIS] has passed); an agent busy with a turn takes one only once the turn ends. */
     fun sent(task: Long, timeline: Timeline): List<Echo> {
         val now = System.currentTimeMillis()
-        return echoes.filter { echo -> echo.computer == current?.id && echo.task == task && now - echo.at <= ECHO_MILLIS && !has(echo, timeline) }
+        val mine = echoes.filter { echo -> echo.computer == current?.id && echo.task == task && now - echo.at <= ECHO_MILLIS }
+        val arrived = arrived(mine, timeline)
+        return mine.filter { it.id !in arrived }
     }
 
-    /** Whether the conversation has the message, here or in an earlier conversation of Duolo Bot's. */
-    private fun has(echo: Echo, timeline: Timeline): Boolean = (timeline.earlier + timeline.items).any {
-        it is Timeline.Item.User && it.seq > echo.after && it.text.trim() == echo.text.trim()
+    /** The echoes (of one task) the conversation has, here or in an earlier conversation of Duolo Bot's: each to a
+     *  message of its own, in the order they were sent, the first after it with its words and its images (when the
+     *  computer gave them back) not taken by an earlier one. */
+    private fun arrived(echoes: List<Echo>, timeline: Timeline): Set<String> {
+        val said = (timeline.earlier + timeline.items).filterIsInstance<Timeline.Item.User>()
+        val taken = mutableSetOf<Long>()
+        val found = mutableSetOf<String>()
+        for (echo in echoes) {
+            val match = said.firstOrNull { message ->
+                val images = timeline.images[message.seq].orEmpty().map { it.id }.toSet()
+                message.seq !in taken && message.seq > echo.after && message.text.trim() == echo.text.trim() &&
+                    (images.isEmpty() || images == echo.images.map { it.id }.toSet())
+            } ?: continue
+            taken += match.seq
+            found += echo.id
+        }
+        return found
     }
 
     // ---- Images ----
@@ -698,8 +717,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             val next = before.copy(timeline = timeline.timeline, review = review, rounds = rounds, unavailable = before.unavailable - rounds.keys)
             if (next != before) opened = next
             // In the conversation now: no longer shown on its own.
-            val kept = echoes.filterNot { it.computer == computer.id && it.task == id && has(it, next.timeline) }
-            if (kept.size != echoes.size) echoes = kept
+            val arrived = arrived(echoes.filter { it.computer == computer.id && it.task == id }, next.timeline)
+            if (arrived.isNotEmpty()) echoes = echoes.filterNot { it.id in arrived }
         }
         clearNotifications(id)
     }
@@ -837,8 +856,9 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     /** Spends one of the account's usage-limit resets; nothing to reset and none left are said as problems. */
     fun resetUsageLimit(agent: String, account: AccountOverview) {
+        val computer = current?.id
         submit(Command.ResetUsageLimit(agent, account.id)) { ok ->
-            if (!ok) return@submit
+            if (!ok || current?.id != computer) return@submit
             accountsRefresh = AccountsRefresh.Reset
             loadAccounts(force = true)
         }

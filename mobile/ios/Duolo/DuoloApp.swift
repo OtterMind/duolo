@@ -1,4 +1,5 @@
 import DuoloKit
+import OSLog
 import SwiftUI
 import UserNotifications
 
@@ -43,6 +44,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         // 模拟器、没有推送权限的签名拿不到令牌：不发通知，别的照常。
+        Logger(subsystem: "io.duolo.app", category: "push").error("no push token: \(error.localizedDescription, privacy: .public)")
     }
 
     /// 点了通知：通知扩展把电脑和任务编号放在了 userInfo 里。

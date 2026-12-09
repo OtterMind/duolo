@@ -352,7 +352,14 @@ final class AppModel {
             guard let token else { continue }
             let api = ServerAPI(server: computer.server)
             let locale = t.code
-            Task { try? await api.registerPush(token: token, sandbox: sandbox, locale: locale, auth: secret.token) }
+            Task {
+                do {
+                    try await api.registerPush(token: token, sandbox: sandbox, locale: locale, auth: secret.token)
+                    log.notice("push token given to the server (sandbox: \(sandbox, privacy: .public))")
+                } catch {
+                    log.error("push token not given to the server: \(String(describing: error), privacy: .public)")
+                }
+            }
         }
     }
 

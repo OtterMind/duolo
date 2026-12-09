@@ -447,7 +447,8 @@ impl Engine {
 
     /// Sends `original` as the prompt hooks changed it (`transform`) with `send`. The rewrite is remembered before it
     /// goes (an agent whose record isn't read has it recorded as it is typed), and taken back when it didn't go: a
-    /// later message with the same text isn't taken for this one.
+    /// later message with the same text isn't taken for this one. Kept when it is a blank task's request now, to go
+    /// with the agent's next start (an agent that couldn't start this time).
     pub(crate) fn send_transformed(
         &mut self,
         key: AgentKey,
@@ -459,7 +460,8 @@ impl Engine {
         let remembered = transform.is_some();
         self.remember_transform(key, original, transform);
         let result = send(self, &sent);
-        if result.is_err() && remembered {
+        let request = self.state.task(key.task).and_then(|t| t.agent(key.agent)).and_then(|a| a.prompt.as_deref());
+        if result.is_err() && remembered && request != Some(sent.as_str()) {
             let queue = self.live.rewrites.entry(key).or_default();
             if queue.back().is_some_and(|(said, t)| said == original && t.sent == sent) {
                 queue.pop_back();
@@ -1947,6 +1949,16 @@ mod tests {
         assert!(engine.live.rewrites.get(&key).is_none_or(|q| q.is_empty()));
         engine.send_transformed(key, "and Excel", polite(), |_, _| Ok(())).unwrap();
         assert_eq!(engine.live.rewrites.get(&key).map(|q| q.len()), Some(1));
+        // A blank task's first message kept as its request, its agent not started: the rewrite goes with it later.
+        let kept = engine.send_transformed(key, "and Excel", polite(), |engine, sent| {
+            engine.update(|state| {
+                state.task_mut(task).and_then(|t| t.agent_mut(key.agent)).unwrap().prompt = Some(sent.to_string());
+                Ok(())
+            })?;
+            Err(anyhow::anyhow!("cannot start"))
+        });
+        assert!(kept.is_err());
+        assert_eq!(engine.live.rewrites.get(&key).map(|q| q.len()), Some(2));
     }
 
     /// The request given as an argument to an agent whose record Duolo doesn't read is in the conversation, once.
@@ -1979,6 +1991,49 @@ mod tests {
         thread::sleep(Duration::from_millis(300));
         let events = [events, engine.poll_events()].concat();
         assert_eq!(said(&events), vec!["Export orders".to_string()]);
+        engine.shutdown();
+    }
+
+    /// Started again without an option it didn't know, an agent whose record Duolo doesn't read has its request in
+    /// the conversation once.
+    #[test]
+    fn a_request_given_again_after_a_refused_option_is_recorded_once() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/toy");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let script =
+            "case \"$*\" in *--session-id*) echo \"error: unknown option '--session-id'\"; exit 1;; esac; exec cat";
+        let manifest = format!(
+            "schema = 1\nid = \"toy\"\nname = \"Toy\"\ncommand = \"sh\"\n\
+             [start]\nargs = [\"-c\", {}, \"toy\"]\nsession_id_args = [\"--session-id\", \"{{session}}\"]\n\
+             prompt = \"argument\"\n[screen]\napproval = []\nbusy = []\nchoosing = []\n",
+            serde_json::to_string(script).unwrap()
+        );
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        let toy = duolo_core::AgentKind("toy".into());
+        let opts = crate::TaskOptions { writer: Some(toy.clone()), ..Default::default() };
+        let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while engine.retry_failed_resumes().is_empty() {
+            assert!(Instant::now() < deadline, "not started again");
+            thread::sleep(Duration::from_millis(100));
+        }
+        assert!(engine.refuses(Some(&toy), "--session-id"));
+        thread::sleep(Duration::from_millis(300));
+        let said: Vec<String> = engine
+            .events_since(task, 0)
+            .unwrap()
+            .into_iter()
+            .filter_map(|e| match e.kind {
+                EventKind::Message { speaker: Speaker::User, text, .. } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, vec!["Export orders".to_string()]);
         engine.shutdown();
     }
 

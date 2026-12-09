@@ -88,8 +88,12 @@ pub fn shell_env_vars() -> (Vec<(OsString, OsString)>, Vec<OsString>) {
 }
 
 /// A variable as the processes started now see it: what the login shell set when it was read late, this process's
-/// otherwise. For what Duolo reads as an agent would (where it keeps its data).
+/// otherwise; PATH is the one they look in ([`search_path`]). For what Duolo reads as an agent would (where it keeps
+/// its data).
 pub fn var_os(name: &str) -> Option<OsString> {
+    if name == "PATH" {
+        return search_path().or_else(|| std::env::var_os("PATH"));
+    }
     let env = shell_env();
     if let Some((_, value)) = env.vars.iter().find(|(var, _)| var == name) {
         return Some(value.clone());
@@ -683,6 +687,9 @@ mod shell_env_tests {
         set_shell_env(None, Vec::new(), Vec::new());
         assert_eq!(var_os("DUOLO_GONE_TEST"), Some("cached".into()));
         std::env::remove_var("DUOLO_GONE_TEST");
+        // PATH too, with the directories Duolo also looks in.
+        let out = command("sh").args(["-c", "printf %s \"$PATH\""]).output().unwrap();
+        assert_eq!(var_os("PATH"), Some(OsString::from(String::from_utf8(out.stdout).unwrap())));
     }
 }
 

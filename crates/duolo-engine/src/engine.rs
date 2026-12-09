@@ -1918,14 +1918,17 @@ impl Engine {
 
     /// After starting `key` in a terminal with the request: its images go on the event the agent's record of it
     /// becomes. A writer whose record Duolo doesn't read has it recorded now when it went with the start (an argument,
-    /// a flag), so the conversation keeps it; a `pasted` one is recorded as it is typed (`type_message`).
+    /// a flag), so the conversation keeps it, unless it is already the last thing said (started again without an
+    /// option it didn't know); a `pasted` one is recorded as it is typed (`type_message`).
     pub(crate) fn took_request(&mut self, key: AgentKey, pasted: bool) {
         let images: Vec<_> = self.request_images(key).unwrap_or_default().into_iter().map(|a| a.image).collect();
         let Some(task) = self.state.task(key.task) else { return };
         let Some(agent) = task.agent(key.agent) else { return };
         let sent = agent.prompt.clone().unwrap_or_else(|| task.prompt.clone());
         let given = agent.role == AgentRole::Writer && (agent.prompt.is_some() || Self::has_request(task));
-        if given && !pasted && !self.plugin_of(key).is_ok_and(|p| p.reads_conversation()) {
+        let said = self.digest(key.task);
+        let again = said.last_from_user && said.last == sent;
+        if given && !pasted && !again && !self.plugin_of(key).is_ok_and(|p| p.reads_conversation()) {
             let kind = EventKind::Message {
                 transform: None,
                 images,

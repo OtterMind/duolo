@@ -7,8 +7,9 @@
 //! Duolo meanwhile, so the Dock icon came, went and came back. It starts with what the last run read and the system
 //! offers, reads the shell in the background, and gives what it reads to the processes started after
 //! (`duolo_core::process::set_shell_env`); starting an agent or a terminal waits for that first read, a few seconds at
-//! most (`duolo_core::process::await_shell_env`). Without anything kept from a last run (the first start), it is the same, with only the launch's
-//! environment and the usual install places to start with.
+//! most (`duolo_core::process::await_shell_env`). Without anything kept from a last run (the first start, the first since
+//! an update) the shell is read once before the window, as it was before there was a cache: it may set where Duolo's
+//! data is (`DUOLO_HOME`).
 //!
 //! When the shell can't be read (a profile slow right after booting, a timeout), commands are still found:
 //! - the usual install places (Homebrew, ~/.local/bin, version managers) are always looked in too;
@@ -104,7 +105,14 @@ static LAUNCH: std::sync::OnceLock<Launch> = std::sync::OnceLock::new();
 pub fn start() {
     let launch: HashMap<OsString, OsString> = std::env::vars_os().collect();
     let cache = Paths::discover().ok().map(|paths| (paths.shell_env_file(), paths.shell_path_file()));
-    let kept = cache.as_ref().map(|(file, old)| read_cache(file, old)).unwrap_or_default();
+    // Nothing kept yet (the first start, or the first since an update): read the shell now, as before there was a
+    // cache, so a data folder (`DUOLO_HOME`) set only there is the one opened, by this run as by the next.
+    let read_now = cache.as_ref().filter(|(file, _)| !file.exists()).and_then(|(file, _)| {
+        let login = login_env(TIMEOUT)?;
+        write_cache(file, &login);
+        Some(kept_of(&login).map(|(name, value)| (name.into(), value.into())).collect())
+    });
+    let kept = read_now.or_else(|| cache.as_ref().map(|(file, old)| read_cache(file, old))).unwrap_or_default();
     let mut from_cache = Vec::new();
     for (name, value) in kept {
         if name == "PATH" {
@@ -159,10 +167,14 @@ fn read_cache(file: &Path, old: &Path) -> Vec<(OsString, OsString)> {
         .unwrap_or_default()
 }
 
+/// What [`CACHED`] names of what the shell set.
+fn kept_of(login: &HashMap<OsString, OsString>) -> impl Iterator<Item = (&'static str, &str)> {
+    CACHED.iter().filter_map(|name| Some((*name, login.get(OsStr::new(name))?.to_str()?)))
+}
+
 /// Keeps what [`CACHED`] names of what the shell set, readable by this user only.
 fn write_cache(file: &Path, login: &HashMap<OsString, OsString>) {
-    let kept: HashMap<&str, &str> =
-        CACHED.iter().filter_map(|name| Some((*name, login.get(OsStr::new(name))?.to_str()?))).collect();
+    let kept: HashMap<&str, &str> = kept_of(login).collect();
     let Ok(json) = serde_json::to_vec(&kept) else { return };
     let tmp = file.with_extension("json.tmp");
     let written = std::fs::OpenOptions::new()

@@ -386,7 +386,6 @@
   "newTask.startBlank": "빈 작업 시작(↵)",
   "newTask.searchProjects": "프로젝트 검색",
   "newTask.searchBranches": "브랜치 검색",
-  "newTask.writer": "{agent}가 코드 작성",
   "newTask.writerTitle": "코드 작성",
   "newTask.reviewerTitle": "리뷰 담당",
   "newTask.notInstalled": "설치 안 됨",

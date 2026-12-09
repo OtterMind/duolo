@@ -386,7 +386,6 @@
   "newTask.startBlank": "Mulai tugas kosong (↵)",
   "newTask.searchProjects": "Cari proyek",
   "newTask.searchBranches": "Cari branch",
-  "newTask.writer": "{agent} menulis kode",
   "newTask.writerTitle": "Siapa yang menulis kode",
   "newTask.reviewerTitle": "Siapa yang meninjau",
   "newTask.notInstalled": "Belum terpasang",

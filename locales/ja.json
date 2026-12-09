@@ -386,7 +386,6 @@
   "newTask.startBlank": "空白のタスクを開始（↵）",
   "newTask.searchProjects": "プロジェクトを検索",
   "newTask.searchBranches": "ブランチを検索",
-  "newTask.writer": "{agent} がコードを書く",
   "newTask.writerTitle": "コードを書く担当",
   "newTask.reviewerTitle": "レビュー担当",
   "newTask.notInstalled": "未インストール",

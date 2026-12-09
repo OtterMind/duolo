@@ -386,7 +386,6 @@
   "newTask.startBlank": "Bắt đầu tác vụ trống (↵)",
   "newTask.searchProjects": "Tìm dự án",
   "newTask.searchBranches": "Tìm nhánh",
-  "newTask.writer": "{agent} viết mã",
   "newTask.writerTitle": "Ai viết mã",
   "newTask.reviewerTitle": "Ai xem xét",
   "newTask.notInstalled": "Chưa cài",

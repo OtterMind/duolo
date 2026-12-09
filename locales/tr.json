@@ -386,7 +386,6 @@
   "newTask.startBlank": "Boş görev başlat (↵)",
   "newTask.searchProjects": "Proje ara",
   "newTask.searchBranches": "Dal ara",
-  "newTask.writer": "Kodu {agent} yazar",
   "newTask.writerTitle": "Kodu kim yazar",
   "newTask.reviewerTitle": "Kim inceler",
   "newTask.notInstalled": "Kurulu değil",

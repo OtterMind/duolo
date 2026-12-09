@@ -386,7 +386,6 @@
   "newTask.startBlank": "開一個空白任務（↵）",
   "newTask.searchProjects": "搜尋專案",
   "newTask.searchBranches": "搜尋分支",
-  "newTask.writer": "{agent} 寫程式",
   "newTask.writerTitle": "誰寫程式",
   "newTask.reviewerTitle": "誰來審閱",
   "newTask.notInstalled": "未安裝",

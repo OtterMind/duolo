@@ -386,7 +386,6 @@
   "newTask.startBlank": "Avvia un’attività vuota (↵)",
   "newTask.searchProjects": "Cerca progetti",
   "newTask.searchBranches": "Cerca branch",
-  "newTask.writer": "{agent} scrive il codice",
   "newTask.writerTitle": "Chi scrive il codice",
   "newTask.reviewerTitle": "Chi revisiona",
   "newTask.notInstalled": "Non installato",

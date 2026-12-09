@@ -386,7 +386,6 @@
   "newTask.startBlank": "Начать пустую задачу (↵)",
   "newTask.searchProjects": "Поиск проектов",
   "newTask.searchBranches": "Поиск веток",
-  "newTask.writer": "{agent} пишет код",
   "newTask.writerTitle": "Кто пишет код",
   "newTask.reviewerTitle": "Кто проверяет",
   "newTask.notInstalled": "Не установлен",

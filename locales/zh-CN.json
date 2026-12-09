@@ -386,7 +386,6 @@
   "newTask.startBlank": "开一个空白任务（↵）",
   "newTask.searchProjects": "搜索项目",
   "newTask.searchBranches": "搜索分支",
-  "newTask.writer": "{agent} 写代码",
   "newTask.writerTitle": "谁写代码",
   "newTask.reviewerTitle": "谁来审阅",
   "newTask.notInstalled": "未安装",

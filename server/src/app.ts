@@ -87,7 +87,7 @@ export async function buildApp({
     };
   const app = Fastify({ logger, bodyLimit: 1024 * 1024, trustProxy: config.trustProxy });
   const store = new Store(pool);
-  const hub = new Hub(store, config.maxMessageBytes, bus, config.heartbeatMs);
+  const hub = new Hub(store, config.maxMessageBytes, bus, config.heartbeatMs, config.presenceMs);
   const pushLimit = new RateLimiter(PUSH_LIMIT, PUSH_WINDOW_MS);
   const anonymousLimit = new RateLimiter(ANONYMOUS_LIMIT, ANONYMOUS_WINDOW_MS);
   const claimLimit = new RateLimiter(CLAIM_LIMIT, CLAIM_WINDOW_MS);
@@ -361,7 +361,7 @@ export async function buildApp({
   const purge = setInterval(() => void store.purge(config.mailboxTtlMs).catch(() => {}), 60 * 60 * 1000);
   app.addHook("onClose", async () => {
     clearInterval(purge);
-    hub.close();
+    await hub.close();
     bus.close();
     push.close?.();
   });

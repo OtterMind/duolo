@@ -22,6 +22,8 @@ export interface Config {
   blobQuotaBytes: number;
   /** 多久 ping 一次在线设备，连着两次没回应的算断了（见 relay.ts 的 `Hub`）。 */
   heartbeatMs: number;
+  /** How often an instance names its connected devices to the others; one silent for three times that is gone. */
+  presenceMs: number;
   /** 前面有反向代理（Nginx → APISIX），客户端的地址按 X-Forwarded-For 最左边的算（限流用）。
    * 生产环境默认信任：deploy/ 里的 Nginx 会用真实地址覆盖这个头。 */
   trustProxy: boolean;
@@ -47,6 +49,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     blobMaxBytes: Number(env.BLOB_MAX_MB ?? 10) * 1024 * 1024,
     blobQuotaBytes: Number(env.BLOB_QUOTA_MB ?? 200) * 1024 * 1024,
     heartbeatMs: Number(env.RELAY_HEARTBEAT_SECONDS ?? 30) * 1000,
+    presenceMs: Number(env.RELAY_PRESENCE_SECONDS ?? 30) * 1000,
     trustProxy: env.TRUST_PROXY ? env.TRUST_PROXY === "true" : production,
     voice: {
       url: env.DOUBAO_ASR_URL ?? "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async",

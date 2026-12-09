@@ -79,14 +79,18 @@ export interface PeerView {
 export type BusEvent =
   | { kind: "deliver"; to: string; id: string }
   | { kind: "transient"; to: string; id: string }
-  | { kind: "presence"; user: string; device: string; online: boolean }
+  /** `instance`: the one it is (was) connected to; older servers leave it out. */
+  | { kind: "presence"; user: string; device: string; online: boolean; instance?: string }
+  /** Every `presenceMs` (and answering a rollcall): the devices connected to `instance`, still there. */
+  | { kind: "present"; instance: string; devices: { user: string; device: string }[] }
   | { kind: "disconnect"; device: string; code: number; reason: string }
   /** 刚开始监听的实例点名：别的实例把自己连着的设备重新报一遍在线。 */
   | { kind: "rollcall" };
 
 /** 实例之间的通知。只有一个实例时可以不给。 */
 export interface Bus {
-  publish(event: BusEvent): void;
+  /** Settles once sent (or failed): an instance closing waits for its last words. */
+  publish(event: BusEvent): Promise<void> | void;
   subscribe(handler: (event: BusEvent) => void): void;
   /** 每次（重新）开始监听时调用：断开期间别处的变化收不到，要重新问一遍。 */
   onListening(handler: () => void): void;
@@ -150,7 +154,10 @@ export class PgBus implements Bus {
 
   publish(event: BusEvent) {
     const payload = JSON.stringify({ from: this.instance, event });
-    void this.pool.query("select pg_notify($1, $2)", [CHANNEL, payload]).catch((err) => console.error("[bus]", err.message));
+    return this.pool
+      .query("select pg_notify($1, $2)", [CHANNEL, payload])
+      .then(() => {})
+      .catch((err) => console.error("[bus]", err.message));
   }
 
   subscribe(handler: (event: BusEvent) => void) {
@@ -182,29 +189,86 @@ interface Connection {
   alive: boolean;
 }
 
+/** How many devices one `present` names: a NOTIFY payload stays under PostgreSQL's 8000 bytes. */
+const PRESENT_CHUNK = 50;
+
+/** A device connected to another instance, as the bus said: which one (none from older servers) and when it last did. */
+interface Elsewhere {
+  user: string;
+  instance?: string;
+  at: number;
+}
+
 export class Hub {
   /** 在线设备的连接，每台设备一条（新连接顶掉旧的）。 */
   private readonly sockets = new Map<string, Connection>();
-  /** 连在别的实例上的设备（从那边转告的在线状态来）。 */
-  private readonly elsewhere = new Set<string>();
+  /** This instance on the bus: what it says of its devices is known to be its own. */
+  private readonly instance = randomUUID();
+  /** Devices connected to other instances, as the bus told: one not named again for three `presenceMs` (its instance
+   * went away without a word) counts as gone. */
+  private readonly elsewhere = new Map<string, Elsewhere>();
   /** Devices looked up to pass messages on (see TARGET_CACHE_MS). */
   private readonly targets = new Map<string, { device: Device; at: number }>();
   /** For each device sent to: messages since its mailbox was last counted, and whether it was full then. */
   private readonly mailboxes = new Map<string, { sends: number; full: boolean }>();
   private readonly heartbeat: NodeJS.Timeout;
+  private readonly presence: NodeJS.Timeout;
+  private closing = false;
 
-  /** `heartbeatMs`：每隔这么久 ping 一次每条连接，上一次的也没回应的断掉。网络悄悄断了的设备
-   * （换了网络、代理断开）不然要等系统超时才算离线，期间它的"在线"是假的，发给它的都丢了。 */
+  /** `heartbeatMs`: how often each connection is pinged; one that didn't answer the last ping is closed. A device whose
+   * network went away quietly (another network, a proxy gone) would otherwise count as online until the system timed
+   * it out, and what is sent to it meanwhile would be lost.
+   * `presenceMs`: how often this instance names its devices on the bus, and forgets those of another one not named
+   * for three times as long. */
   constructor(
     private readonly store: Store,
     private readonly maxMessageBytes: number,
     private readonly bus?: Bus,
     heartbeatMs = 30_000,
+    private readonly presenceMs = 30_000,
   ) {
     bus?.subscribe((event) => void this.onBus(event).catch((err) => console.error("[relay]", err)));
     bus?.onListening(() => bus.publish({ kind: "rollcall" }));
     this.heartbeat = setInterval(() => this.sweep(), heartbeatMs);
     this.heartbeat.unref();
+    this.presence = setInterval(() => {
+      this.announce();
+      this.forgetSilent();
+    }, presenceMs);
+    this.presence.unref();
+  }
+
+  /** Names this instance's devices on the bus, a chunk at a time. */
+  private announce() {
+    const devices = [...this.sockets.values()].map((c) => ({ user: c.device.userId, device: c.device.id }));
+    for (let i = 0; i < devices.length; i += PRESENT_CHUNK) {
+      void this.bus?.publish({ kind: "present", instance: this.instance, devices: devices.slice(i, i + PRESENT_CHUNK) });
+    }
+  }
+
+  /** Devices of another instance not named for three `presenceMs`: it went away without saying; they are gone. */
+  private forgetSilent() {
+    const now = Date.now();
+    for (const [device, seen] of this.elsewhere) {
+      if (seen.instance && now - seen.at > 3 * this.presenceMs) {
+        this.elsewhere.delete(device);
+        this.tellUser(seen.user, device, false);
+      }
+    }
+  }
+
+  /** Online on another instance, as the bus last said. */
+  private onlineElsewhere(deviceId: string) {
+    return this.elsewhere.has(deviceId);
+  }
+
+  /** This instance's devices of `user` (but `device` itself) learn that it came or went. */
+  private tellUser(user: string, device: string, online: boolean) {
+    for (const conn of this.sockets.values()) {
+      if (conn.device.userId === user && conn.device.id !== device) {
+        send(conn.socket, { type: "presence", device, online });
+      }
+    }
   }
 
   /** 没回应的连接断掉（关闭时照常广播离线），其余的再 ping 一次。 */
@@ -226,7 +290,7 @@ export class Hub {
   /** Online here or on another instance (`elsewhere`, from the bus): a phone that lands on another instance than its
    * computer is told the computer is there, not offline until it next comes or goes. */
   peerView(d: Device): PeerView {
-    const online = this.isOnline(d.id) || this.elsewhere.has(d.id);
+    const online = this.isOnline(d.id) || this.onlineElsewhere(d.id);
     return { id: d.id, name: d.name, platform: d.platform, online, lastSeen: d.lastSeen.toISOString() };
   }
 
@@ -337,21 +401,31 @@ export class Hub {
         if (e) send(conn.socket, { type: "message", id: e.id, from: e.from, body: e.body, at: e.createdAt.toISOString(), transient: true });
         return;
       }
-      case "presence":
+      case "presence": {
         // 设备换到了这台实例上：别处旧连接断开的"离线"不算数。
         if (!event.online && this.sockets.has(event.device)) return;
-        if (event.online) this.elsewhere.add(event.device);
-        else this.elsewhere.delete(event.device);
-        for (const conn of this.sockets.values()) {
-          if (conn.device.userId === event.user && conn.device.id !== event.device) {
-            send(conn.socket, { type: "presence", device: event.device, online: event.online });
-          }
+        if (event.online) {
+          this.elsewhere.set(event.device, { user: event.user, instance: event.instance, at: Date.now() });
+        } else {
+          // Gone from an instance it had already left for a third one: still there.
+          const seen = this.elsewhere.get(event.device);
+          if (seen?.instance && event.instance && seen.instance !== event.instance) return;
+          this.elsewhere.delete(event.device);
+        }
+        this.tellUser(event.user, event.device, event.online);
+        return;
+      }
+      case "present":
+        for (const { user, device } of event.devices) {
+          if (this.sockets.has(device)) continue;
+          const known = this.elsewhere.has(device);
+          this.elsewhere.set(device, { user, instance: event.instance, at: Date.now() });
+          // Missed it coming (this instance started after): its peers here learn it now.
+          if (!known) this.tellUser(user, device, true);
         }
         return;
       case "rollcall":
-        for (const conn of this.sockets.values()) {
-          this.bus?.publish({ kind: "presence", user: conn.device.userId, device: conn.device.id, online: true });
-        }
+        this.announce();
         return;
       case "disconnect": {
         if (event.code === 4401) this.targets.delete(event.device);
@@ -398,7 +472,7 @@ export class Hub {
           if (online) {
             // Not kept, so not held back behind what waits: it is wanted now or not at all.
             send(online.socket, { type: "message", id, from: device.id, body, at: new Date().toISOString(), transient: true });
-          } else if (this.bus && this.elsewhere.has(to)) {
+          } else if (this.bus && this.onlineElsewhere(to)) {
             await this.store.putTransient({ id, from: device.id, to, body });
             this.bus.publish({ kind: "transient", to, id });
           } else {
@@ -448,7 +522,8 @@ export class Hub {
       const conn = this.sockets.get(peer.id);
       if (conn && peer.id !== device.id) send(conn.socket, { type: "presence", device: device.id, online });
     }
-    this.bus?.publish({ kind: "presence", user: device.userId, device: device.id, online });
+    if (this.closing) return;
+    await this.bus?.publish({ kind: "presence", user: device.userId, device: device.id, online, instance: this.instance });
   }
 
   private fail(socket: WebSocket, err: unknown) {
@@ -456,8 +531,16 @@ export class Hub {
     send(socket, { type: "error", code: "internal" });
   }
 
-  close() {
+  /** Says on the bus that this instance's devices are gone (they reconnect elsewhere), then closes them. Waits for the
+   * bus, a second at most: the database goes once the server has closed. */
+  async close() {
+    this.closing = true;
     clearInterval(this.heartbeat);
+    clearInterval(this.presence);
+    const gone = [...this.sockets.values()].map((c) =>
+      this.bus?.publish({ kind: "presence", user: c.device.userId, device: c.device.id, online: false, instance: this.instance }),
+    );
+    await Promise.race([Promise.all(gone), new Promise((r) => setTimeout(r, 1000))]);
     for (const { socket } of this.sockets.values()) socket.close(1001, "server shutting down");
     this.sockets.clear();
   }

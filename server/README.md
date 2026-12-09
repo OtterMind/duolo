@@ -42,6 +42,7 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 | `BLOB_MAX_MB` | Maximum size of one sealed image | `10` |
 | `BLOB_QUOTA_MB` | How much of a user's sealed images may wait to be taken | `200` |
 | `RELAY_HEARTBEAT_SECONDS` | How often to ping each connected device; a device that misses a ping is disconnected and reported offline | `30` |
+| `RELAY_PRESENCE_SECONDS` | With several instances: how often each names its connected devices to the others; a device of an instance silent for three times as long (it crashed) is reported offline | `30` |
 | `TRUST_PROXY` | Take the client address from the leftmost `X-Forwarded-For` entry (for rate limits). Only turn it on behind a proxy that overwrites this header, like the Nginx in `deploy/` | `true` in production, otherwise `false` |
 | `DOUBAO_ASR_API_KEY` | Doubao speech API key for voice input. Empty turns voice input off. Keep keys in the environment, never in the repository | empty |
 | `DOUBAO_ASR_RESOURCE_ID` / `DOUBAO_ASR_URL` | Doubao streaming recognition resource and address | `volc.seedasr.sauc.duration` / `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async` |

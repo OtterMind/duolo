@@ -401,6 +401,37 @@ describe("Duolo server", () => {
     await mac.closeAndWait();
   });
 
+  it("says a device is gone when the instance it was on closes", async () => {
+    const mac = new Client(macToken, wsBase);
+    await mac.waitFor((m) => m.type === "hello", "mac hello");
+    const late = await startInstance();
+    const phone = new Client(phoneToken, late.ws);
+    await phone.waitFor((m) => m.type === "hello", "phone hello");
+    await mac.waitFor((m) => m.type === "presence" && m.device === phoneId && m.online === true, "phone online elsewhere");
+    await late.close();
+    await mac.waitFor((m) => m.type === "presence" && m.device === phoneId && m.online === false, "phone gone with its instance");
+    // Arriving on the other instance, the computer is told so too.
+    const again = new Client(macToken, wsOther);
+    const hello = await again.waitFor((m) => m.type === "hello", "mac hello again");
+    expect((hello.peers as { id: string; online: boolean }[]).find((p) => p.id === phoneId)).toMatchObject({ online: false });
+    await again.closeAndWait();
+    await mac.closeAndWait();
+  });
+
+  it("forgets a device of an instance that went away without a word", async () => {
+    const quick = await startInstance({ presenceMs: 100 });
+    const mac = new Client(macToken, quick.ws);
+    await mac.waitFor((m) => m.type === "hello", "mac hello");
+    const { rows } = await db.query<{ user_id: string }>("select user_id from device where id = $1", [macId]);
+    // An instance that crashed: it said a device of the user's came, and nothing since.
+    const ghost = { from: "crashed", event: { kind: "presence", user: rows[0].user_id, device: "ghost-device", online: true, instance: "crashed" } };
+    await db.query("select pg_notify('duolo_relay', $1)", [JSON.stringify(ghost)]);
+    await mac.waitFor((m) => m.type === "presence" && m.device === "ghost-device" && m.online === true, "ghost online");
+    await mac.waitFor((m) => m.type === "presence" && m.device === "ghost-device" && m.online === false, "ghost forgotten");
+    await mac.closeAndWait();
+    await quick.close();
+  });
+
   it("passes transient messages to a device on another instance, even one that started later", async () => {
     const mac = new Client(macToken, wsBase);
     await mac.waitFor((m) => m.type === "hello", "mac hello");

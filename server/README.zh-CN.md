@@ -43,6 +43,7 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `BLOB_MAX_MB` | 单张加密图片的上限 | `10` |
 | `BLOB_QUOTA_MB` | 一个用户还没被取走的加密图片合计上限 | `200` |
 | `RELAY_HEARTBEAT_SECONDS` | 多久 ping 一次在线设备；上一次也没回应的断开，并通知其他设备它离线了 | `30` |
+| `RELAY_PRESENCE_SECONDS` | 多个实例时：每个实例隔多久向其他实例报一次自己连着的设备；某个实例三倍时间没报（崩溃了），它的设备算离线 | `30` |
 | `TRUST_PROXY` | 客户端地址取 `X-Forwarded-For` 最左边的（限流用）。只在会覆盖这个头的反向代理后面打开，例如 `deploy/` 里的 Nginx | 生产环境 `true`，否则 `false` |
 | `DOUBAO_ASR_API_KEY` | 语音输入用的豆包语音 API Key。为空时语音输入不可用。密钥只放在环境变量里，不要提交到仓库 | 空 |
 | `DOUBAO_ASR_RESOURCE_ID` / `DOUBAO_ASR_URL` | 豆包流式语音识别的资源和地址 | `volc.seedasr.sauc.duration` / `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async` |

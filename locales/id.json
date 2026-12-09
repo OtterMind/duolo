@@ -410,6 +410,8 @@
   "newTask.startBlank": "Mulai tugas kosong (↵)",
   "newTask.searchProjects": "Cari proyek",
   "newTask.searchBranches": "Cari branch",
+  "newTask.remoteBranch": "Hanya di remote: saat tugas dimulai, dibuat branch lokal yang melacaknya, sesuai isi remote saat ini",
+  "newTask.fetchingBranches": "Mengambil branch dari remote…",
   "newTask.writerTitle": "Siapa yang menulis kode",
   "newTask.reviewerTitle": "Siapa yang meninjau",
   "newTask.notInstalled": "Belum terpasang",

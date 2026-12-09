@@ -410,6 +410,8 @@
   "newTask.startBlank": "Leere Aufgabe starten (↵)",
   "newTask.searchProjects": "Projekte suchen",
   "newTask.searchBranches": "Branches suchen",
+  "newTask.remoteBranch": "Nur im Remote: Beim Start der Aufgabe wird ein lokaler Branch angelegt, der ihm folgt, mit dem aktuellen Stand des Remotes",
+  "newTask.fetchingBranches": "Branches werden vom Remote geholt …",
   "newTask.writerTitle": "Wer den Code schreibt",
   "newTask.reviewerTitle": "Wer prüft",
   "newTask.notInstalled": "Nicht installiert",

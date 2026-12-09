@@ -410,6 +410,8 @@
   "newTask.startBlank": "空白のタスクを開始（↵）",
   "newTask.searchProjects": "プロジェクトを検索",
   "newTask.searchBranches": "ブランチを検索",
+  "newTask.remoteBranch": "リモートにのみあるブランチ：タスク開始時に、リモートの最新の内容でこれを追跡するローカルブランチを作ります",
+  "newTask.fetchingBranches": "リモートからブランチを取得しています…",
   "newTask.writerTitle": "コードを書く担当",
   "newTask.reviewerTitle": "レビュー担当",
   "newTask.notInstalled": "未インストール",

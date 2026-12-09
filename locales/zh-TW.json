@@ -410,6 +410,8 @@
   "newTask.startBlank": "開一個空白任務（↵）",
   "newTask.searchProjects": "搜尋專案",
   "newTask.searchBranches": "搜尋分支",
+  "newTask.remoteBranch": "只在遠端有：任務開始時按遠端現在的樣子建一個追蹤它的本地分支",
+  "newTask.fetchingBranches": "正在從遠端取得分支…",
   "newTask.writerTitle": "誰寫程式",
   "newTask.reviewerTitle": "誰來審閱",
   "newTask.notInstalled": "未安裝",

@@ -410,6 +410,8 @@
   "newTask.startBlank": "빈 작업 시작(↵)",
   "newTask.searchProjects": "프로젝트 검색",
   "newTask.searchBranches": "브랜치 검색",
+  "newTask.remoteBranch": "원격에만 있는 브랜치: 작업을 시작할 때 원격의 현재 내용으로 이를 추적하는 로컬 브랜치를 만듭니다",
+  "newTask.fetchingBranches": "원격에서 브랜치를 가져오는 중…",
   "newTask.writerTitle": "코드 작성",
   "newTask.reviewerTitle": "리뷰 담당",
   "newTask.notInstalled": "설치 안 됨",

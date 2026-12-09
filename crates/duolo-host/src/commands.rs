@@ -191,9 +191,20 @@ host_commands! {
         Ok(preview)
     }
 
-    /// The repository's local branches, the current one first.
-    fn branches(_host, repo: String) -> Vec<String> {
-        duolo_git::branches(&PathBuf::from(repo))
+    /// The branches a task can start from: the local ones (the current one first), then the remote ones with no
+    /// local branch of the same name.
+    fn branches(_host, repo: String) -> Vec<BranchView> {
+        Ok(duolo_git::base_branches(&PathBuf::from(repo))?.into_iter().map(BranchView::from).collect())
+    }
+
+    /// [`branches`] after fetching the remotes' branches, which takes seconds and the network; when that fails, the
+    /// ones fetched before.
+    fn fetch_branches(_host, repo: String) -> Vec<BranchView> {
+        let repo = PathBuf::from(repo);
+        if let Err(err) = duolo_git::fetch_branches(&repo) {
+            eprintln!("fetching branches: {err:#}");
+        }
+        Ok(duolo_git::base_branches(&repo)?.into_iter().map(BranchView::from).collect())
     }
 
     /// Git repositories in the usual code folders on this computer that aren't projects yet.
@@ -616,6 +627,19 @@ host_commands! {
     fn create_pr(host, task: u64, message: String, title: String, body: String, base: String) -> view::PullRequestView {
         let pr = ops::pull_request(&host.engine, TaskId(task), &message, &title, &body, Some(&base))?;
         Ok(view::PullRequestView { url: pr.url, existed: pr.existed })
+    }
+}
+
+/// A branch to start a task from: `remote` for a remote one (`origin/topic`) with no local branch of that name.
+#[derive(Debug, Serialize)]
+pub struct BranchView {
+    name: String,
+    remote: bool,
+}
+
+impl From<duolo_git::BaseBranch> for BranchView {
+    fn from(branch: duolo_git::BaseBranch) -> Self {
+        Self { name: branch.name, remote: branch.remote }
     }
 }
 

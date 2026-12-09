@@ -117,8 +117,26 @@ pub fn review_with(
     engine.start_review_with(task, reason, focus)
 }
 
+/// A remote branch picked as the base (`origin/topic`, with no local `topic`): fetched and tracked by a local branch,
+/// which becomes the base (`duolo_git::track_remote_branch`). Fetching takes seconds: without the engine's lock.
+fn local_base(engine: &Mutex<Engine>, project: &ProjectId, opts: &TaskOptions) -> Result<TaskOptions> {
+    let Some(base) = opts.base.as_deref().map(str::trim).filter(|b| !b.is_empty() && !b.starts_with('-')) else {
+        return Ok(opts.clone());
+    };
+    let repo = match &opts.repo {
+        Some(repo) => Some(repo.clone()),
+        None => lock(engine).repos_of(project)?.into_iter().next(),
+    };
+    let Some(repo) = repo.filter(|r| duolo_git::has_commits(r)) else { return Ok(opts.clone()) };
+    match duolo_git::track_remote_branch(&repo, base)? {
+        Some(local) => Ok(TaskOptions { base: Some(local), ..opts.clone() }),
+        None => Ok(opts.clone()),
+    }
+}
+
 /// Run creation hooks before preparing the checkout, outside the engine lock.
 pub fn create_task(engine: &Mutex<Engine>, project: &ProjectId, prompt: &str, opts: &TaskOptions) -> Result<TaskId> {
+    let opts = &local_base(engine, project, opts)?;
     let hooks = lock(engine).prompt_hooks().filter(|_| !from_plugin(opts.origin.as_deref()));
     let new = if let Some(hooks) = hooks {
         let draft = hooks.task_create(crate::hooks::TaskDraft {

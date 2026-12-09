@@ -1,18 +1,25 @@
 import { useState } from "react";
-import { Check, GitBranch, Search } from "lucide-react";
+import { Check, Cloud, GitBranch, Search } from "lucide-react";
 import { useT } from "../i18n";
 import { Popover } from "./AgentMenu";
 
-/** 选分支的下拉菜单：上面能搜，列出前 50 个。`branches` 为 null 时还在读。 */
+/**
+ * 选分支的下拉菜单：上面能搜（搜全部），列出前 50 个。`branches` 为 null 时还在读。`remote`: the ones only on a remote,
+ * marked; `fetching`: the remotes are being fetched, the list may still grow.
+ */
 export function BranchMenu({
   title,
   branches,
+  remote,
+  fetching = false,
   selected,
   onPick,
   onClose,
 }: {
   title: string;
   branches: string[] | null;
+  remote?: Set<string>;
+  fetching?: boolean;
   selected: string | null;
   onPick(branch: string): void;
   onClose(): void;
@@ -39,14 +46,24 @@ export function BranchMenu({
       <div className="menu-list">
         {branches === null && <div className="menu-empty">…</div>}
         {list.map((b) => (
-          <button key={b} className="menu-item mono" onClick={() => onPick(b)}>
-            <GitBranch size={12} strokeWidth={1.75} className="dim" />
+          <button
+            key={b}
+            className="menu-item mono"
+            title={remote?.has(b) ? t("newTask.remoteBranch") : undefined}
+            onClick={() => onPick(b)}
+          >
+            {remote?.has(b) ? (
+              <Cloud size={12} strokeWidth={1.75} className="dim" />
+            ) : (
+              <GitBranch size={12} strokeWidth={1.75} className="dim" />
+            )}
             <span className="ellipsis">{b}</span>
             <span className="grow" />
             {b === active && <Check size={13} strokeWidth={2} />}
           </button>
         ))}
       </div>
+      {fetching && <div className="menu-hint">{t("newTask.fetchingBranches")}</div>}
     </Popover>
   );
 }

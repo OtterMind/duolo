@@ -410,6 +410,8 @@
   "newTask.startBlank": "Empezar una tarea vacía (↵)",
   "newTask.searchProjects": "Buscar proyectos",
   "newTask.searchBranches": "Buscar ramas",
+  "newTask.remoteBranch": "Solo en el remoto: al empezar la tarea se crea una rama local que lo sigue, con lo que hay ahora en el remoto",
+  "newTask.fetchingBranches": "Obteniendo ramas del remoto…",
   "newTask.writerTitle": "Quién escribe el código",
   "newTask.reviewerTitle": "Quién revisa",
   "newTask.notInstalled": "No instalado",

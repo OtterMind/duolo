@@ -410,6 +410,8 @@
   "newTask.startBlank": "Начать пустую задачу (↵)",
   "newTask.searchProjects": "Поиск проектов",
   "newTask.searchBranches": "Поиск веток",
+  "newTask.remoteBranch": "Только на удалённом репозитории: при старте задачи создаётся локальная ветка, отслеживающая его, с его текущим состоянием",
+  "newTask.fetchingBranches": "Загрузка веток с удалённого репозитория…",
   "newTask.writerTitle": "Кто пишет код",
   "newTask.reviewerTitle": "Кто проверяет",
   "newTask.notInstalled": "Не установлен",

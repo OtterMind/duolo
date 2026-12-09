@@ -410,6 +410,8 @@
   "newTask.startBlank": "Boş görev başlat (↵)",
   "newTask.searchProjects": "Proje ara",
   "newTask.searchBranches": "Dal ara",
+  "newTask.remoteBranch": "Yalnızca uzak depoda: görev başlarken uzak depodaki güncel hâliyle onu izleyen yerel bir dal oluşturulur",
+  "newTask.fetchingBranches": "Dallar uzak depodan alınıyor…",
   "newTask.writerTitle": "Kodu kim yazar",
   "newTask.reviewerTitle": "Kim inceler",
   "newTask.notInstalled": "Kurulu değil",

@@ -30,6 +30,7 @@ import { panelContext } from "../lib/pluginContext";
 import { looksLikeIssue, IssueMenu } from "../plugins/views";
 import {
   api,
+  type BaseBranch,
   type Check as EnvCheck,
   type IssueDraft,
   type NewTaskOptions,
@@ -827,7 +828,7 @@ function BranchName({ repo, base }: { repo: string; base: string | null }) {
   const [current, setCurrent] = useState<string | null>(null);
   useEffect(() => {
     setCurrent(null);
-    api.branches(repo).then((list) => setCurrent(list[0] ?? null), () => {});
+    api.branches(repo).then((list) => setCurrent(list[0]?.name ?? null), () => {});
   }, [repo]);
   return <span className="ellipsis">{base ?? current ?? "…"}</span>;
 }
@@ -845,11 +846,32 @@ function RepoBranchMenu({
   onClose(): void;
 }) {
   const t = useT();
-  const [branches, setBranches] = useState<string[] | null>(null);
+  const [branches, setBranches] = useState<BaseBranch[] | null>(null);
+  const [fetching, setFetching] = useState(true);
+  // What is known at once; then again once the remotes are fetched, so a branch just pushed by someone else shows up.
   useEffect(() => {
-    api.branches(repo).then(setBranches, () => setBranches([]));
+    let live = true;
+    setFetching(true);
+    api.branches(repo).then((list) => live && setBranches((had) => had ?? list), () => live && setBranches((had) => had ?? []));
+    api
+      .fetchBranches(repo)
+      .then((list) => live && setBranches(list), () => {})
+      .finally(() => live && setFetching(false));
+    return () => {
+      live = false;
+    };
   }, [repo]);
-  return <BranchMenu title={t("newTask.baseBranch")} branches={branches} selected={selected} onPick={onPick} onClose={onClose} />;
+  return (
+    <BranchMenu
+      title={t("newTask.baseBranch")}
+      branches={branches?.map((b) => b.name) ?? null}
+      remote={new Set(branches?.filter((b) => b.remote).map((b) => b.name))}
+      fetching={fetching}
+      selected={selected}
+      onPick={onPick}
+      onClose={onClose}
+    />
+  );
 }
 
 /** 本机一个 Agent 都没装：说明要装什么，给出可以复制的安装命令。 */

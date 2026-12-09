@@ -1042,6 +1042,13 @@ export interface Image {
   sha256?: string;
 }
 
+/** A branch a task can start from, as `commands.rs` `BranchView` says it: `remote` for `origin/topic` with no local
+ *  `topic` (a local branch tracking it is made when the task starts). */
+export interface BaseBranch {
+  name: string;
+  remote: boolean;
+}
+
 export interface NewTaskOptions {
   /** 项目里的哪个仓库（路径）。 */
   repo?: string | null;
@@ -1197,7 +1204,10 @@ export const api = {
   setSound: (volume: number, muted: boolean) => invoke<void>("set_sound", { volume, muted }),
   agentDefaults: () => invoke<{ writer: string; reviewer: string; surface: Surface }>("agent_defaults"),
   renameTask: (task: number, title: string) => invoke<void>("rename_task", { task, title }),
-  branches: (repo: string) => invoke<string[]>("branches", { repo }),
+  /** The branches a task can start from: local ones (the current one first), then remote ones with no local twin. */
+  branches: (repo: string) => invoke<BaseBranch[]>("branches", { repo }),
+  /** `branches` after fetching the remotes (seconds; the earlier fetch's when it fails). */
+  fetchBranches: (repo: string) => invoke<BaseBranch[]>("fetch_branches", { repo }),
   /** 仓库（origin 在 GitHub 上）打开着的 issue，用 gh 取，要联网。 */
   /** 读一个 issue（编号、#123 或链接），拼好需求。 */
   githubIssue: (repo: string, issue: string) => invoke<IssueDraft>("github_issue", { repo, issue }),

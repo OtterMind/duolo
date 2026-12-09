@@ -410,6 +410,8 @@
   "newTask.startBlank": "Start a blank task (↵)",
   "newTask.searchProjects": "Search projects",
   "newTask.searchBranches": "Search branches",
+  "newTask.remoteBranch": "Only on the remote: a local branch tracking it is made, from what is on the remote now, when the task starts",
+  "newTask.fetchingBranches": "Fetching branches from the remote…",
   "newTask.writerTitle": "Who writes the code",
   "newTask.reviewerTitle": "Who reviews",
   "newTask.notInstalled": "Not installed",

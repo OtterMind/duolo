@@ -549,8 +549,13 @@ pub async fn setup_preview(app: AppHandle, project: String) -> Res<SetupPreview>
 }
 
 #[tauri::command]
-pub async fn branches(app: AppHandle, repo: String) -> Res<Vec<String>> {
+pub async fn branches(app: AppHandle, repo: String) -> Res<Vec<host::BranchView>> {
     blocking(app, move |state| host::branches(&state.host, repo)).await
+}
+
+#[tauri::command]
+pub async fn fetch_branches(app: AppHandle, repo: String) -> Res<Vec<host::BranchView>> {
+    blocking(app, move |state| host::fetch_branches(&state.host, repo)).await
 }
 
 #[tauri::command]

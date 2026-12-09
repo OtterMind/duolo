@@ -410,6 +410,8 @@
   "newTask.startBlank": "Bắt đầu tác vụ trống (↵)",
   "newTask.searchProjects": "Tìm dự án",
   "newTask.searchBranches": "Tìm nhánh",
+  "newTask.remoteBranch": "Chỉ có trên remote: khi tác vụ bắt đầu, sẽ tạo một nhánh cục bộ theo dõi nó, theo trạng thái hiện tại trên remote",
+  "newTask.fetchingBranches": "Đang lấy các nhánh từ remote…",
   "newTask.writerTitle": "Ai viết mã",
   "newTask.reviewerTitle": "Ai xem xét",
   "newTask.notInstalled": "Chưa cài",

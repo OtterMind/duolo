@@ -410,6 +410,8 @@
   "newTask.startBlank": "Começar uma tarefa em branco (↵)",
   "newTask.searchProjects": "Buscar projetos",
   "newTask.searchBranches": "Buscar branches",
+  "newTask.remoteBranch": "Só no remoto: ao iniciar a tarefa, é criado um branch local que o acompanha, com o que está no remoto agora",
+  "newTask.fetchingBranches": "Buscando branches do remoto…",
   "newTask.writerTitle": "Quem escreve o código",
   "newTask.reviewerTitle": "Quem revisa",
   "newTask.notInstalled": "Não instalado",

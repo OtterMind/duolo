@@ -49,8 +49,16 @@ struct BranchCache(Arc<Mutex<HashMap<String, Branches>>>);
 /// 读一个项目的当前分支和所有分支。
 type ReadBranches = fn(&Path) -> (String, Vec<String>);
 
+/// The most branches a project lists to phones: the overview has to stay small, and phones search what they get.
+const PHONE_BRANCHES: usize = 200;
+
+/// The local branches, then the remote ones with no local branch of the same name (`duolo_git::base_branches`).
 fn read_branches(root: &Path) -> (String, Vec<String>) {
-    (duolo_git::current_branch(root).unwrap_or_default(), duolo_git::branches(root).unwrap_or_default())
+    let list = duolo_git::base_branches(root).unwrap_or_default();
+    (
+        duolo_git::current_branch(root).unwrap_or_default(),
+        list.into_iter().take(PHONE_BRANCHES).map(|b| b.name).collect(),
+    )
 }
 
 impl BranchCache {

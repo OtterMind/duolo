@@ -339,6 +339,7 @@ fn main() {
             commands::execute,
             commands::rename_task,
             commands::branches,
+            commands::fetch_branches,
             commands::github_issue,
             commands::discover_repos,
             commands::clone_project,

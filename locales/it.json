@@ -410,6 +410,8 @@
   "newTask.startBlank": "Avvia un’attività vuota (↵)",
   "newTask.searchProjects": "Cerca progetti",
   "newTask.searchBranches": "Cerca branch",
+  "newTask.remoteBranch": "Solo sul remoto: all’avvio dell’attività viene creato un branch locale che lo segue, con lo stato attuale del remoto",
+  "newTask.fetchingBranches": "Recupero dei branch dal remoto…",
   "newTask.writerTitle": "Chi scrive il codice",
   "newTask.reviewerTitle": "Chi revisiona",
   "newTask.notInstalled": "Non installato",

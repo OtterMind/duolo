@@ -410,6 +410,8 @@
   "newTask.startBlank": "Démarrer une tâche vide (↵)",
   "newTask.searchProjects": "Rechercher des projets",
   "newTask.searchBranches": "Rechercher des branches",
+  "newTask.remoteBranch": "Uniquement sur le dépôt distant : une branche locale qui le suit est créée au démarrage de la tâche, à partir de son état actuel",
+  "newTask.fetchingBranches": "Récupération des branches du dépôt distant…",
   "newTask.writerTitle": "Qui écrit le code",
   "newTask.reviewerTitle": "Qui relit",
   "newTask.notInstalled": "Non installé",

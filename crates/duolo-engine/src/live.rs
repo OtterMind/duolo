@@ -1105,6 +1105,13 @@ impl Engine {
             && t.images.is_empty()
             && t.agent(key.agent).is_some_and(|a| !a.launched)
             && self.state.bot != Some(task);
+        // Started now for the first time, it is given its request with the start: the same words sent (`duolo send`
+        // repeating it to start a task made on the command line) aren't sent a second time.
+        let is_request = !becomes_prompt
+            && images.is_empty()
+            && t.agent(key.agent).is_some_and(|a| !a.launched)
+            && self.state.bot != Some(task)
+            && t.prompt.trim() == text;
         let initial = (becomes_prompt && sent != text).then_some((key.agent, sent));
         if becomes_prompt && !images.is_empty() {
             self.update(|state| {
@@ -1118,7 +1125,7 @@ impl Engine {
             self.submit(key, message)
         } else {
             self.start_agent(key)?;
-            if !becomes_prompt {
+            if !becomes_prompt && !is_request {
                 self.queue_message(key, message);
             }
             Ok(())
@@ -1939,6 +1946,18 @@ mod tests {
             said(&events),
             vec![("Export orders".to_string(), None), ("and Excel".to_string(), Some("and Excel, please".to_string()))]
         );
+        engine.shutdown();
+    }
+
+    /// A task made but not started yet, sent its own request (`duolo send` to start it), gets it once: with the start.
+    #[test]
+    fn a_request_sent_to_a_task_not_started_goes_once() {
+        let (_dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.send_message(task, "Export orders").unwrap();
+        assert!(engine.is_running(key));
+        assert!(engine.queued_texts(key).is_none_or(|q| q.is_empty()), "{:?}", engine.queued_texts(key));
         engine.shutdown();
     }
 

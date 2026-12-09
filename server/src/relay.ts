@@ -223,8 +223,11 @@ export class Hub {
     return this.sockets.has(deviceId);
   }
 
+  /** Online here or on another instance (`elsewhere`, from the bus): a phone that lands on another instance than its
+   * computer is told the computer is there, not offline until it next comes or goes. */
   peerView(d: Device): PeerView {
-    return { id: d.id, name: d.name, platform: d.platform, online: this.isOnline(d.id), lastSeen: d.lastSeen.toISOString() };
+    const online = this.isOnline(d.id) || this.elsewhere.has(d.id);
+    return { id: d.id, name: d.name, platform: d.platform, online, lastSeen: d.lastSeen.toISOString() };
   }
 
   /** 设备连上来了（身份已经验证过）。`early` 是验证身份期间已经收到的消息，按顺序先处理。 */

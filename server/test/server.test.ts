@@ -380,7 +380,9 @@ describe("Duolo server", () => {
     const mac = new Client(macToken, wsBase);
     await mac.waitFor((m) => m.type === "hello", "mac hello");
     const phone = new Client(phoneToken, wsOther);
-    await phone.waitFor((m) => m.type === "hello", "phone hello");
+    const hello = await phone.waitFor((m) => m.type === "hello", "phone hello");
+    // The computer on the other instance is online, as the phone is told on arriving.
+    expect((hello.peers as { id: string; online: boolean }[]).find((p) => p.id === macId)).toMatchObject({ online: true });
     await mac.waitFor((m) => m.type === "presence" && m.device === phoneId && m.online === true, "phone online elsewhere");
     mac.send({ type: "send", to: phoneId, id: "x1", body: "across" });
     const got = await phone.waitFor((m) => m.type === "message" && m.id === "x1", "message across instances");
@@ -414,7 +416,8 @@ describe("Duolo server", () => {
     const late = await startInstance();
     await new Promise((r) => setTimeout(r, 500));
     const moved = new Client(phoneToken, late.ws);
-    await moved.waitFor((m) => m.type === "hello", "phone hello on the new instance");
+    const lateHello = await moved.waitFor((m) => m.type === "hello", "phone hello on the new instance");
+    expect((lateHello.peers as { id: string; online: boolean }[]).find((p) => p.id === macId)).toMatchObject({ online: true });
     moved.send({ type: "send", to: macId, id: "tx2", body: "request", transient: true });
     const request = await mac.waitFor((m) => m.type === "message" && m.id === "tx2", "transient to the computer");
     expect(request).toMatchObject({ from: phoneId, transient: true });

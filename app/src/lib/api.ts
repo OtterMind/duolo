@@ -1204,10 +1204,11 @@ export const api = {
   setSound: (volume: number, muted: boolean) => invoke<void>("set_sound", { volume, muted }),
   agentDefaults: () => invoke<{ writer: string; reviewer: string; surface: Surface }>("agent_defaults"),
   renameTask: (task: number, title: string) => invoke<void>("rename_task", { task, title }),
-  /** The branches a task can start from: local ones (the current one first), then remote ones with no local twin. */
-  branches: (repo: string) => invoke<BaseBranch[]>("branches", { repo }),
+  /** The branches a task can start from: local ones (the current one first), then remote ones with no local twin.
+   *  `project` is the repository's project: a remote host's repository is read on that host. */
+  branches: (repo: string, project: string) => invoke<BaseBranch[]>("branches", { repo, project }),
   /** `branches` after fetching the remotes (seconds; the earlier fetch's when it fails). */
-  fetchBranches: (repo: string) => invoke<BaseBranch[]>("fetch_branches", { repo }),
+  fetchBranches: (repo: string, project: string) => invoke<BaseBranch[]>("fetch_branches", { repo, project }),
   /** 仓库（origin 在 GitHub 上）打开着的 issue，用 gh 取，要联网。 */
   /** 读一个 issue（编号、#123 或链接），拼好需求。 */
   githubIssue: (repo: string, issue: string) => invoke<IssueDraft>("github_issue", { repo, issue }),

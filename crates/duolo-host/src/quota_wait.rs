@@ -10,7 +10,7 @@ use crate::HostState;
 /// (a limit its usage doesn't show). Doubles with each time it ran out again right away, up to [`LONGEST_WAIT`].
 const SHORTEST_WAIT: u64 = 5 * 60;
 const LONGEST_WAIT: u64 = 60 * 60;
-/// How long to wait when no account's usage can be read.
+/// How long to wait when no account's usage can be read since the wait started.
 const UNKNOWN_WAIT: u64 = 60 * 60;
 
 /// What to do with a waiting agent.
@@ -50,7 +50,9 @@ pub(crate) fn step(wait: &QuotaWait, reads: &[(Account, Option<AccountUsage>)], 
             return Step::GoOn(Some(account.clone()));
         }
     }
-    let read = reads.iter().any(|(_, usage)| usage.as_ref().is_some_and(|u| u.checked_at.is_some()));
+    // Only what was read since it started says anything about now: a read failing ever since leaves the cache's old one.
+    let read =
+        reads.iter().any(|(_, usage)| usage.as_ref().is_some_and(|u| u.checked_at.is_some_and(|at| at > wait.since)));
     if !read && waited >= UNKNOWN_WAIT.max(shortest) {
         return Step::GoOn(None);
     }
@@ -144,9 +146,10 @@ mod tests {
         assert_eq!(step(&wait(0), &reads, 1_000 + 300), Step::GoOn(Some(a.clone())));
         assert_eq!(step(&wait(2), &reads, 1_000 + 1_199), Step::Wait { until: None });
         assert_eq!(step(&wait(9), &reads, 1_000 + 3_600), Step::GoOn(Some(a.clone())));
-        // Read before the wait started: it said nothing about now.
+        // Read before the wait started: it says nothing about now, and reads failing since go on after an hour.
         let old = vec![(a.clone(), usage(&a, 900, &[(20.0, None)]))];
-        assert_eq!(step(&wait(0), &old, 5_000), Step::Wait { until: None });
+        assert_eq!(step(&wait(0), &old, 1_000 + 3_599), Step::Wait { until: None });
+        assert_eq!(step(&wait(0), &old, 1_000 + 3_600), Step::GoOn(None));
     }
 
     #[test]

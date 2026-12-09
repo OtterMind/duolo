@@ -133,7 +133,11 @@ impl Engine {
         let task = self.state.task(task)?;
         let writer = task.agent_with_role(AgentRole::Writer)?;
         let (key, kind) = (task.key(writer.id), writer.kind.clone());
-        let account = if self.is_running(key) { self.account_of(key, &kind) } else { self.chosen_account(&kind) };
+        let account = if self.is_running(key) {
+            self.account_of(key, &kind)
+        } else {
+            self.account_to_use(key).unwrap_or_else(|| self.chosen_account(&kind))
+        };
         self.account_usage_target(&kind, account)
     }
 

@@ -181,7 +181,10 @@ impl PhoneView {
                 let since = writer.and_then(|a| engine.status_since(model.key(a.id))).unwrap_or(0);
                 let turn = writer.map_or(0, |a| engine.turn(model.key(a.id)));
                 let reviewer = AgentKind(task.reviewer.kind.clone());
-                let account = match writer.and_then(|a| engine.started_account(model.key(a.id))) {
+                // Running: the one it started with. Otherwise the one it starts with next: its task's own, else the
+                // one chosen for its kind.
+                let own = engine.chosen_task_account(id).and_then(|_| engine.next_writer_account(id));
+                let account = match writer.and_then(|a| engine.started_account(model.key(a.id))).or(own) {
                     Some(id) => Some(id),
                     None => chosen
                         .entry(writer_kind.clone())

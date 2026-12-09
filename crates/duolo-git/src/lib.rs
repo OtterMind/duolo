@@ -85,9 +85,11 @@ pub struct BaseBranch {
 }
 
 /// The branches a task can start from: the local ones (the current one first, then by the last commit), then the
-/// remote-tracking ones that have no local branch of the same name (by the last commit). Remote `HEAD`s are left out.
+/// remote-tracking ones no local branch stands for (by the last commit): one a local branch tracks, or one whose name a
+/// local branch tracking nothing has, is that local branch. Remote `HEAD`s are left out.
 pub fn base_branches(root: &Path) -> Result<Vec<BaseBranch>> {
     let local = branches(root)?;
+    let upstreams = local_upstreams(root)?;
     let out = git(root, &["for-each-ref", "--sort=-committerdate", "--format=%(refname)%09%(symref)", "refs/remotes"])?;
     let remotes: Vec<String> = git(root, &["remote"])?.lines().map(String::from).collect();
     let mut list: Vec<BaseBranch> = local.iter().map(|name| BaseBranch { name: name.clone(), remote: false }).collect();
@@ -98,13 +100,25 @@ pub fn base_branches(root: &Path) -> Result<Vec<BaseBranch>> {
         if !symref.is_empty() {
             continue;
         }
-        let branch = split_remote(name, &remotes).map(|(_, branch)| branch);
-        if branch.is_some_and(|b| local.iter().any(|l| l == b)) {
-            continue;
+        let tracked = upstreams.iter().any(|(_, upstream)| upstream == refname);
+        let twin = split_remote(name, &remotes).is_some_and(|(_, branch)| {
+            upstreams.iter().any(|(local, upstream)| local == branch && upstream.is_empty())
+        });
+        if !tracked && !twin {
+            list.push(BaseBranch { name: name.to_string(), remote: true });
         }
-        list.push(BaseBranch { name: name.to_string(), remote: true });
     }
     Ok(list)
+}
+
+/// Each local branch and the ref it tracks (`refs/remotes/origin/topic`), empty when it tracks none.
+fn local_upstreams(root: &Path) -> Result<Vec<(String, String)>> {
+    let out = git(root, &["for-each-ref", "--format=%(refname:short)%09%(upstream)", "refs/heads"])?;
+    Ok(out
+        .lines()
+        .map(|line| line.split_once('\t').unwrap_or((line, "")))
+        .map(|(name, upstream)| (name.to_string(), upstream.to_string()))
+        .collect())
 }
 
 /// `origin/topic` as its remote and branch, by the remotes there are (a remote's name may itself have a `/`).
@@ -126,10 +140,11 @@ pub fn fetch_branches(root: &Path) -> Result<()> {
     git_within(root, &["fetch", "--quiet", "--all", "--prune", "--no-tags"], FETCH_TIMEOUT)
 }
 
-/// The local branch to start a task from when `base` is a remote-tracking branch (`origin/topic`) with no local
-/// branch of that name; None for any other base. The remote's branch is fetched first, so the task starts from what is
-/// on the remote now (when that fails, from what was fetched before), then a local branch tracking it is made: the
-/// task's base is that local branch, so its diffs and pull request go against `topic`, not `origin/topic`. Takes
+/// The local branch to start a task from when `base` is a remote-tracking branch (`origin/topic`); None for any other
+/// base. The remote's branch is fetched first, so the task starts from what is on the remote now (when that fails, from
+/// what was fetched before), then a local branch tracking it is made: the task's base is that local branch, so its
+/// diffs and pull request go against `topic`, not `origin/topic`. A local `topic` tracking it is that branch; one
+/// tracking something else (another remote's `topic`) is left alone, and the task starts from `base` itself. Takes
 /// seconds: never while holding the engine's lock.
 pub fn track_remote_branch(root: &Path, base: &str) -> Result<Option<String>> {
     let remote_ref = format!("refs/remotes/{base}");
@@ -142,11 +157,13 @@ pub fn track_remote_branch(root: &Path, base: &str) -> Result<Option<String>> {
     if let Err(err) = git_within(root, &["fetch", "--quiet", "--no-tags", remote, &refspec], FETCH_TIMEOUT) {
         eprintln!("fetching {base} before starting a task from it: {err:#}");
     }
-    // Made meanwhile (another task from the same remote branch): it is the base.
     if !branch_exists(root, branch) {
         git(root, &["branch", "--quiet", "--track", branch, &remote_ref])?;
+        return Ok(Some(branch.to_string()));
     }
-    Ok(Some(branch.to_string()))
+    // Made meanwhile (another task from the same remote branch) is the base; another remote's isn't.
+    let tracks = local_upstreams(root)?.into_iter().any(|(local, upstream)| local == branch && upstream == remote_ref);
+    Ok(tracks.then(|| branch.to_string()))
 }
 
 /// Runs git that talks to a remote: never asking for a password, and ended with all it started after `timeout`.
@@ -1025,6 +1042,15 @@ mod tests {
         assert_eq!(track_remote_branch(&mine, "shared").unwrap(), None);
         assert_eq!(track_remote_branch(&mine, "origin/nope").unwrap(), None);
         assert!(!base_branches(&mine).unwrap().iter().any(|b| b.name == "origin/topic"), "now local");
+
+        // Another remote's `topic`, at another commit: listed, and picked as itself, not as the local `topic`.
+        git(&mine, &["remote", "add", "fork", &other.to_string_lossy()]).unwrap();
+        commit(&other, "only on the fork");
+        git(&mine, &["fetch", "-q", "fork"]).unwrap();
+        assert!(base_branches(&mine).unwrap().contains(&BaseBranch { name: "fork/topic".into(), remote: true }));
+        assert_eq!(track_remote_branch(&mine, "fork/topic").unwrap(), None);
+        assert_eq!(git(&mine, &["rev-parse", "topic"]).unwrap(), pushed, "the local topic is left alone");
+        assert_eq!(track_remote_branch(&mine, "origin/topic").unwrap().as_deref(), Some("topic"));
     }
 
     #[test]

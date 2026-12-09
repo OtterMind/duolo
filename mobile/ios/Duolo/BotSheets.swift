@@ -338,6 +338,13 @@ private struct ChoiceForm: View {
     @State private var picked: Int?
     @State private var busy = false
 
+    /// What it waits on when it has no question: its usage, a start that failed, or a choice (the same as Android's).
+    private var waitsFor: String {
+        if task.waiting.contains(where: { $0.hasPrefix("quota-") }) { return model.t("accountNote.lineWaiting") }
+        if task.waiting.contains(where: { $0.hasPrefix("restart-") }) { return model.t("accountNote.lineFailed") }
+        return model.t("bot.pendingChoice")
+    }
+
     var body: some View {
         let t = model.t
         List {
@@ -361,6 +368,9 @@ private struct ChoiceForm: View {
                         .accessibilityAddTraits(picked == i ? .isSelected : [])
                     }
                 }
+            } else {
+                // No question to answer here (its screen, or its usage it waits for): what it waits on.
+                FormHero(item: .choice(task), kicker: "#\(task.id) \(model.title(task)) · \(task.writer.name)", title: waitsFor)
             }
             Section { Button(t("bot.openTask")) { openTask(task.id) } }
         }

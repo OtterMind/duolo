@@ -169,7 +169,7 @@ export function NewTaskPanel(props: Props) {
   };
   // The account is for one kind of agent, and chosen each time: not remembered, so one choice doesn't pin every task.
   const [account, setAccount] = useState<string | null>(null);
-  useEffect(() => setAccount(null), [choice.writer]);
+  useEffect(() => setAccount(null), [choice.writer, project]);
   // 一键装好、登录好的 Agent 顺手选上。
   useEffect(() => onSetupReady(pickWriter), []);
   /** 在输入框里按 ⇥ / ⇧⇥ 轮换写代码的 Agent（只在装了的里面换）。 */
@@ -246,7 +246,8 @@ export function NewTaskPanel(props: Props) {
         surface: chosen,
         issue: issuesEnabled ? issue?.issue ?? null : null,
         permission: shell ? null : permission,
-        account: shell ? null : account,
+        // A remote host's accounts are its own: this computer's folder means nothing there.
+        account: shell || projectOn(project) ? null : account,
         // Taken off the draft: the panel closing doesn't delete them.
         images: shell ? [] : pics.take(),
       });
@@ -417,11 +418,12 @@ export function NewTaskPanel(props: Props) {
                   onClick={() => setOpen(open === "base" ? null : "base")}
                 >
                   <GitBranch size={12} strokeWidth={1.75} />
-                  <BranchName repo={repo} base={base} />
+                  <BranchName repo={repo} project={project} base={base} />
                 </button>
                 {open === "base" && (
                   <RepoBranchMenu
                     repo={repo}
+                    project={project}
                     selected={base}
                     onPick={(b) => {
                       setBase(b);
@@ -824,23 +826,26 @@ function RepoMenu({
 }
 
 /** 当前选的基准分支；没选时显示仓库当前分支。 */
-function BranchName({ repo, base }: { repo: string; base: string | null }) {
+function BranchName({ repo, project, base }: { repo: string; project: string; base: string | null }) {
   const [current, setCurrent] = useState<string | null>(null);
   useEffect(() => {
     setCurrent(null);
-    api.branches(repo).then((list) => setCurrent(list[0]?.name ?? null), () => {});
-  }, [repo]);
+    api.branches(repo, project).then((list) => setCurrent(list[0]?.name ?? null), () => {});
+  }, [repo, project]);
   return <span className="ellipsis">{base ?? current ?? "…"}</span>;
 }
 
 /** 新任务从哪个本地分支开始。 */
 function RepoBranchMenu({
   repo,
+  project,
   selected,
   onPick,
   onClose,
 }: {
   repo: string;
+  /** The repository's project: a remote host's repository is read and fetched there. */
+  project: string;
   selected: string | null;
   onPick(branch: string): void;
   onClose(): void;
@@ -852,15 +857,15 @@ function RepoBranchMenu({
   useEffect(() => {
     let live = true;
     setFetching(true);
-    api.branches(repo).then((list) => live && setBranches((had) => had ?? list), () => live && setBranches((had) => had ?? []));
+    api.branches(repo, project).then((list) => live && setBranches((had) => had ?? list), () => live && setBranches((had) => had ?? []));
     api
-      .fetchBranches(repo)
+      .fetchBranches(repo, project)
       .then((list) => live && setBranches(list), () => {})
       .finally(() => live && setFetching(false));
     return () => {
       live = false;
     };
-  }, [repo]);
+  }, [repo, project]);
   return (
     <BranchMenu
       title={t("newTask.baseBranch")}

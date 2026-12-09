@@ -273,7 +273,8 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
                     list += Item.Fresh(event.seq, kind.tokens, kind.window, current = true)
                     at[event.seq] = event.at
                 }
-                is TaskEvent.Kind.AccountSwitched -> if (!kind.fresh) {
+                // A new session that started is said by Fresh; one that didn't is said here.
+                is TaskEvent.Kind.AccountSwitched -> if (!kind.fresh || !kind.resumed) {
                     endGroup()
                     val note = if (!kind.resumed) "failed" else if (kind.from == kind.to) "back" else "switched"
                     list += Item.Account(event.seq, note, null)

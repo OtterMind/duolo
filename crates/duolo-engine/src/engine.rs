@@ -56,6 +56,19 @@ pub struct TaskOptions {
     pub account: Option<String>,
 }
 
+/// `repo` is a repository's root inside the project folder `root`, or it is `NoRepository`. Compared by real path:
+/// `<project>/../other` starts with the project too, as written.
+pub(crate) fn check_repo_in(root: &Path, repo: &Path) -> Result<()> {
+    let inside = match (repo.canonicalize(), root.canonicalize()) {
+        (Ok(repo), Ok(root)) => repo.starts_with(root),
+        _ => false,
+    };
+    if !inside || !duolo_git::is_repo_root(repo) {
+        return Err(UserError::NoRepository.into());
+    }
+    Ok(())
+}
+
 /// 新任务的标题：选项里给了就用它，否则取需求的第一行。
 fn title_of(prompt: &str, opts: &TaskOptions) -> String {
     match opts.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
@@ -730,14 +743,7 @@ impl Engine {
         };
         let project = self.state.project(project).cloned().ok_or(UserError::ProjectNotFound)?;
         if let Some(repo) = &repo {
-            // 比真实路径：`<项目>/../别的仓库` 按字面也以项目开头。
-            let inside = match (repo.canonicalize(), project.root.canonicalize()) {
-                (Ok(repo), Ok(root)) => repo.starts_with(root),
-                _ => false,
-            };
-            if !inside || !duolo_git::is_repo_root(repo) {
-                return Err(UserError::NoRepository.into());
-            }
+            check_repo_in(&project.root, repo)?;
         }
         let repo = match repo {
             Some(repo) if duolo_git::has_commits(&repo) => repo,

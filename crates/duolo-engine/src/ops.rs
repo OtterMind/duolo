@@ -124,7 +124,12 @@ fn local_base(engine: &Mutex<Engine>, project: &ProjectId, opts: &TaskOptions) -
         return Ok(opts.clone());
     };
     let repo = match &opts.repo {
-        Some(repo) => Some(repo.clone()),
+        // Checked before anything is fetched or made in it, as creating the task would.
+        Some(repo) => {
+            let root = lock(engine).state().project(project).ok_or(UserError::ProjectNotFound)?.root.clone();
+            crate::engine::check_repo_in(&root, repo)?;
+            Some(repo.clone())
+        }
         None => lock(engine).repos_of(project)?.into_iter().next(),
     };
     let Some(repo) = repo.filter(|r| duolo_git::has_commits(r)) else { return Ok(opts.clone()) };
@@ -713,6 +718,35 @@ mod tests {
 
     fn branch_of(engine: &Mutex<Engine>, task: TaskId) -> String {
         lock(engine).state().task(task).unwrap().branch.clone()
+    }
+
+    /// A repository outside the project is refused before its remote branch is fetched or tracked: nothing in it
+    /// changes. One inside, given a remote branch, starts from a local branch tracking it.
+    #[test]
+    fn a_remote_base_is_tracked_only_in_the_projects_repository() {
+        let (dir, engine, project) = crate::engine::tests::engine_with_repo();
+        let engine = Mutex::new(engine);
+        let root = lock(&engine).state().project(&project).unwrap().root.clone();
+        let upstream = dir.path().join("upstream.git");
+        git(dir.path(), &["clone", "-q", "--bare", &root.to_string_lossy(), &upstream.to_string_lossy()]);
+        let other = dir.path().join("other");
+        git(dir.path(), &["clone", "-q", &upstream.to_string_lossy(), &other.to_string_lossy()]);
+        git(&root, &["remote", "add", "origin", &upstream.to_string_lossy()]);
+        git(&root, &["branch", "topic"]);
+        git(&root, &["push", "-q", "origin", "topic"]);
+        git(&root, &["branch", "-D", "topic"]);
+        git(&other, &["fetch", "-q"]);
+
+        let outside =
+            TaskOptions { repo: Some(other.clone()), base: Some("origin/topic".into()), ..Default::default() };
+        let err = create_task(&engine, &project, "Fix login", &outside).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::NoRepository));
+        assert!(!duolo_git::branch_exists(&other, "topic"), "nothing made in the other repository");
+
+        let inside = TaskOptions { base: Some("origin/topic".into()), ..Default::default() };
+        let task = create_task(&engine, &project, "Fix login", &inside).unwrap();
+        assert_eq!(lock(&engine).state().task(task).unwrap().base, "topic");
+        assert!(duolo_git::branch_exists(&root, "topic"));
     }
 
     /// A hook's branch that exists or that git refuses must not keep the user from creating the task.

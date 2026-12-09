@@ -776,6 +776,10 @@ impl Engine {
     pub(crate) fn user_typed(&mut self, key: AgentKey, bytes: &[u8]) {
         let newline = self.plugin_of(key).map(|p| p.keys().newline.clone()).unwrap_or_default();
         let keys = keystrokes(bytes, newline.as_bytes());
+        // Typed into its terminal: the user took it over, it no longer goes on by itself after a usage limit.
+        if keys != Keystrokes::Other {
+            self.user_took_over(key);
+        }
         if keys == Keystrokes::Other || self.agent_status(key) == AgentStatus::NeedsInput {
             return;
         }
@@ -2762,9 +2766,14 @@ mod tests {
         assert!(events.iter().any(|e| matches!(&e.kind, EventKind::AccountSwitched { from, to, resumed: true, .. } if from.is_empty() && to.is_empty())));
         assert_eq!(engine.quota_waits()[0].tries, 1, "ran out again right away");
 
-        // The user speaks to it: it no longer waits on its own.
-        engine.submit(key, "carry on").unwrap();
+        // Typing into its terminal is taking it over: it no longer goes on by itself.
+        engine.user_typed(key, b"x");
         assert_eq!(engine.quota_wait(task), None);
+        // "Try now" from before it went on (or the user took it over) doesn't stop what runs.
+        let running = engine.session_id(key);
+        let err = engine.restart_agent(task).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::TaskChanged));
+        assert_eq!(engine.session_id(key), running);
         engine.close_task(task).unwrap();
     }
 
@@ -2820,6 +2829,13 @@ mod tests {
         let waits = engine.quota_waits();
         assert_eq!(waits[0].accounts.iter().map(|a| a.id()).collect::<Vec<_>>(), vec![second_id.clone()]);
         assert_eq!(engine.chosen_account(&claude).id(), "", "the other accounts are left alone");
+        // Choosing an account for the kind doesn't wake a task with its own.
+        engine.choose_account(&claude, "").unwrap();
+        assert!(!engine.quota_waits()[0].now);
+        // Another account for the task meanwhile wins over what the wait read: it goes on with the new choice.
+        engine.set_task_account(task, Some(""), false).unwrap();
+        assert!(engine.quota_waits()[0].now, "its next start is now");
+        engine.set_task_account(task, Some(&second_id), false).unwrap();
 
         // Back to the one chosen for the kind, now.
         engine.set_task_account(task, None, true).unwrap();

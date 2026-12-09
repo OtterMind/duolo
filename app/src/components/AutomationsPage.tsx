@@ -382,7 +382,8 @@ function Editor({
         agent: place.kind === "task" ? null : agent,
         base: place.kind === "project" && automation?.project === place.project ? automation.base : null,
         cron,
-        account: place.kind === "task" || agent == null ? null : account,
+        // Kept as it is (the command line can give one to the default agent) until the user picks another.
+        account: place.kind === "task" ? null : account,
       });
       onDone();
     } catch (err) {
@@ -494,8 +495,9 @@ function Editor({
               className={`chip ${agent == null ? "is-open" : ""}`}
               aria-pressed={agent == null}
               onClick={() => {
+                // Another kind of agent than before: its account isn't one of the new agent's.
+                if (agent != null) setAccount(null);
                 setAgent(null);
-                setAccount(null);
               }}
             >
               {t("automation.defaultAgent")}

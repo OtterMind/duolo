@@ -300,6 +300,11 @@ impl Engine {
         self.accounts_of(&agent.kind).ok()?.into_iter().find(|a| a.id() == chosen.id)
     }
 
+    /// The account the task's writer starts with next ([`Account::id`]): the one chosen for the task, or for its kind.
+    pub fn next_writer_account(&self, task: TaskId) -> Option<String> {
+        self.writer_key(task).ok().and_then(|key| self.account_to_use(key)).map(|a| a.id())
+    }
+
     /// Whether `id` is one of the accounts of `agent` (the default writer when None).
     pub fn has_account(&self, agent: Option<&AgentKind>, id: &str) -> bool {
         let kind = agent.cloned().unwrap_or_else(|| self.default_writer());
@@ -331,7 +336,10 @@ impl Engine {
         })?;
         let waiting = self.accounts.waits.busy(key) || self.restart_failed(task).is_some();
         if restart && (waiting || self.is_running(key)) {
-            self.restart_agent(task)?;
+            self.restart_now(key)?;
+        } else {
+            // Its next start is when the wait ends: now, with the account just chosen.
+            self.wake_quota_wait(key);
         }
         Ok(())
     }
@@ -460,6 +468,8 @@ impl Engine {
     /// when its context is large, otherwise the same one, told to go on. Said in the task
     /// ([`duolo_core::EventKind::AccountSwitched`]); a start that fails is tried once more ([`Engine::retry_restarts`]).
     pub(crate) fn restart_after_limit(&mut self, key: AgentKey, from: &str) {
+        // The account it starts with: a fallback for this restart is gone after the first try.
+        let target = self.account_to_use(key);
         let large = if self.accounts.fresh_session { self.large_context(key) } else { None };
         self.stop_agent(key);
         if let Some(context) = large {
@@ -469,7 +479,7 @@ impl Engine {
                         let to = self.accounts.used.get(&next).map(Account::id).unwrap_or_default();
                         self.switched(next, from, &to, true, true);
                     } else {
-                        self.accounts.waits.retry_later(next, from, true);
+                        self.accounts.waits.retry_later(next, from, true, target);
                     }
                     return;
                 }
@@ -481,7 +491,7 @@ impl Engine {
             self.queue_message(key, t("account.continue"));
             self.switched(key, from, &to, false, true);
         } else {
-            self.accounts.waits.retry_later(key, from, false);
+            self.accounts.waits.retry_later(key, from, false, target);
         }
     }
 

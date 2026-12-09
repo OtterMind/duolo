@@ -138,7 +138,8 @@ public struct Timeline: Hashable, Sendable {
             settleFresh()
             items.append(.fresh(seq: event.seq, tokens: tokens, window: window, current: true))
             times[event.seq] = event.at
-        case .accountSwitched(let from, let to, let fresh, let resumed) where !fresh:
+        // A new session that started is said by `fresh`; one that didn't is said here.
+        case .accountSwitched(let from, let to, let fresh, let resumed) where !fresh || !resumed:
             items.append(.account(seq: event.seq, note: !resumed ? "failed" : from == to ? "back" : "switched", resetsAt: nil))
             times[event.seq] = event.at
         case .noAccountLeft(let resetsAt):

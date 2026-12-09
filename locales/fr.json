@@ -471,6 +471,8 @@
   "mobile.closeQueued": "Sera fermée quand votre ordinateur sera de retour",
   "mobile.earlier": "Afficher les messages précédents",
   "mobile.notDelivered": "Non remis",
+  "mobile.repliesUnseen": "Duolo ne peut pas lire ce que {agent} dit dans le terminal : seuls vos messages s’affichent ici. Pour voir ce qu’il fait, ouvrez cette tâche sur votre ordinateur.",
+  "mobile.sentWaiting": "Remis · en attente de {agent}",
   "mobile.retry": "Réessayer",
   "mobile.banner.offline": "Votre ordinateur est hors ligne. Les messages seront remis à son retour.",
   "mobile.banner.connecting": "Mise à jour…",

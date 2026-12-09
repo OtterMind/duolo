@@ -471,6 +471,8 @@
   "mobile.closeQueued": "Wird geschlossen, sobald dein Computer wieder da ist",
   "mobile.earlier": "Frühere Nachrichten anzeigen",
   "mobile.notDelivered": "Nicht zugestellt",
+  "mobile.repliesUnseen": "Duolo kann nicht lesen, was {agent} im Terminal sagt; hier stehen nur deine Nachrichten. Um zu sehen, was es gerade tut, öffne diese Aufgabe auf deinem Computer.",
+  "mobile.sentWaiting": "Zugestellt · wartet, bis {agent} sie annimmt",
   "mobile.retry": "Erneut versuchen",
   "mobile.banner.offline": "Dein Computer ist offline. Nachrichten werden zugestellt, sobald er wieder da ist.",
   "mobile.banner.connecting": "Wird aktualisiert…",

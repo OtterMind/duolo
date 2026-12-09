@@ -471,6 +471,8 @@
   "mobile.closeQueued": "Sẽ đóng khi máy tính kết nối lại",
   "mobile.earlier": "Hiện tin nhắn trước đó",
   "mobile.notDelivered": "Chưa gửi được",
+  "mobile.repliesUnseen": "Duolo không đọc được những gì {agent} nói trong terminal, nên ở đây chỉ hiện tin nhắn của bạn. Để xem nó đang làm gì, hãy mở tác vụ này trên máy tính.",
+  "mobile.sentWaiting": "Đã gửi tới · đang chờ {agent} nhận",
   "mobile.retry": "Thử lại",
   "mobile.banner.offline": "Máy tính đang ngoại tuyến. Tin nhắn sẽ được gửi khi máy trở lại.",
   "mobile.banner.connecting": "Đang cập nhật…",

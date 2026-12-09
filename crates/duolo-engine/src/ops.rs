@@ -320,9 +320,10 @@ pub fn submit(engine: &Mutex<Engine>, key: AgentKey, text: &str) -> Result<()> {
     let hooks = lock(engine).prompt_hooks();
     let transform = crate::hooks::transform(hooks.as_deref(), key, text);
     let mut engine = lock(engine);
-    engine.submit(key, transform.as_ref().map_or(text, |t| &t.sent))?;
+    let sent = transform.as_ref().map_or(text, |t| &t.sent).to_string();
+    // Before it goes: an agent whose record isn't read has it recorded as it is typed.
     engine.remember_transform(key, text, transform);
-    Ok(())
+    engine.submit(key, sent.as_str())
 }
 
 /// Sends comments on the diff to the task's writer (see [`Engine::send_comments`]). A running agent gets them
@@ -410,9 +411,10 @@ fn send_checked(
         return Err(UserError::AgentNotRunning.into());
     }
     still(&engine)?;
-    engine.send_message_with(task, text, transform.as_ref().map_or(text, |t| &t.sent), images)?;
+    let sent = transform.as_ref().map_or(text, |t| &t.sent).to_string();
+    // Before it goes: an agent whose record isn't read has it recorded as it is typed.
     engine.remember_transform(key, text, transform);
-    Ok(())
+    engine.send_message_with(task, text, &sent, images)
 }
 
 /// Runs a task-creating command a remote host got through the desktop, once per id: the desktop sends it again when

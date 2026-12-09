@@ -284,6 +284,9 @@ data class TaskOverview(
     val turn: Long = 0,
     /** What it waits on the user for, one key per thing with its version (a push's [Notice.keys]); empty from old computers. */
     val waiting: List<String> = emptyList(),
+    /** The computer can't read what its writer says (an agent in the terminal whose record it doesn't read): the
+     *  conversation has only what was sent to it. False from old computers. */
+    val repliesUnseen: Boolean = false,
 )
 
 /** The accounts of a computer's agents and their usage (crates/duolo-core/src/wire.rs `AccountsOverview`). */

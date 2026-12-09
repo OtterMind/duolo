@@ -471,6 +471,8 @@
   "mobile.closeQueued": "컴퓨터가 연결되면 닫혀요",
   "mobile.earlier": "이전 대화 보기",
   "mobile.notDelivered": "전달되지 않음",
+  "mobile.repliesUnseen": "Duolo가 터미널에서 {agent}의 말을 읽을 수 없어서 여기에는 보낸 메시지만 표시돼요. 무엇을 하고 있는지 보려면 컴퓨터에서 이 작업을 여세요.",
+  "mobile.sentWaiting": "전달됨 · {agent} 수신 대기 중",
   "mobile.retry": "다시 시도",
   "mobile.banner.offline": "컴퓨터가 오프라인입니다. 온라인이 되면 메시지가 전달됩니다.",
   "mobile.banner.connecting": "업데이트 중…",

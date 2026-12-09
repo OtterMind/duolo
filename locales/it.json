@@ -471,6 +471,8 @@
   "mobile.closeQueued": "Si chiuderà quando il computer sarà di nuovo connesso",
   "mobile.earlier": "Mostra messaggi precedenti",
   "mobile.notDelivered": "Non consegnato",
+  "mobile.repliesUnseen": "Duolo non riesce a leggere cosa dice {agent} nel terminale, quindi qui compaiono solo i tuoi messaggi. Per vedere cosa sta facendo, apri questa attività sul computer.",
+  "mobile.sentWaiting": "Consegnato · in attesa che {agent} lo riceva",
   "mobile.retry": "Riprova",
   "mobile.banner.offline": "Il computer è offline. I messaggi saranno consegnati quando torna.",
   "mobile.banner.connecting": "Aggiornamento…",

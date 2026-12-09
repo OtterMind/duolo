@@ -394,6 +394,9 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
     /// What it waits on the user for, one key per thing with its version (a push's `Notice.keys`); empty from old
     /// computers.
     public var waiting: [String] = []
+    /// The computer can't read what its writer says (an agent in the terminal whose record it doesn't read): the
+    /// conversation has only what was sent to it. False from old computers.
+    public var repliesUnseen: Bool = false
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -424,6 +427,7 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
         account = try c.decodeIfPresent(String.self, forKey: .account)
         turn = try c.value(.turn, or: 0)
         waiting = try c.value(.waiting, or: [])
+        repliesUnseen = try c.value(.repliesUnseen, or: false)
     }
 }
 

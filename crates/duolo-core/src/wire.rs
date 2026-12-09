@@ -915,6 +915,10 @@ pub struct TaskOverview {
     /// notification once none of its keys is left. Old computers don't send it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting: Vec<String>,
+    /// Duolo can't read what its writer says (an agent in the terminal whose record it doesn't read): the
+    /// conversation has only what was sent to it, and phones say so. Old computers don't send it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replies_unseen: bool,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

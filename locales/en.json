@@ -471,6 +471,8 @@
   "mobile.closeQueued": "Closes when your computer is back",
   "mobile.earlier": "Show earlier messages",
   "mobile.notDelivered": "Not delivered",
+  "mobile.repliesUnseen": "Duolo can't read what {agent} says in the terminal, so only your messages show here. To see what it's doing, open this task on your computer.",
+  "mobile.sentWaiting": "Delivered · waiting for {agent} to take it",
   "mobile.retry": "Try Again",
   "mobile.banner.offline": "Your computer is offline. Messages are delivered when it's back.",
   "mobile.banner.connecting": "Updating…",

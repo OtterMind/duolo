@@ -81,8 +81,9 @@ class DuoloApplication : Application() {
     }
 }
 
-/** 送到了的话对话里一直没出现，最多先显示多久（毫秒）。和 iOS 一样。 */
-private const val ECHO_MILLIS = 60_000L
+/** How long a delivered message is shown at most while the conversation doesn't have it (ms): past that, the
+ *  computer won't put it there (one too old to record it for an agent whose record it doesn't read). As on iOS. */
+private const val ECHO_MILLIS = 30 * 60_000L
 
 /** 界面用的全部状态。数据都从 `LocalStore` 读，`SyncEngine` 说变了就重新读一遍，界面不直接碰网络。只在主线程上改。 */
 class AppModel(private val app: Application) : DefaultLifecycleObserver {
@@ -501,7 +502,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         }
     }
 
-    /** 给这个任务、已经送到但对话里还没出现的话。对话里有了、或者过了一分钟（推回来的丢了，下拉刷新会补上）就不再显示。 */
+    /** Messages to this task that were delivered but aren't in the conversation yet: shown until they are (or
+     *  [ECHO_MILLIS] has passed); an agent busy with a turn takes one only once the turn ends. */
     fun sent(task: Long, timeline: Timeline): List<Echo> {
         val now = System.currentTimeMillis()
         return echoes.filter { echo ->

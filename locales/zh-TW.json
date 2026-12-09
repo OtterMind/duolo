@@ -471,6 +471,8 @@
   "mobile.closeQueued": "電腦連上後關閉",
   "mobile.earlier": "顯示更早的對話",
   "mobile.notDelivered": "未送達",
+  "mobile.repliesUnseen": "Duolo 讀不到 {agent} 在終端機裡說的話，這裡只顯示你傳的訊息。要看它在做什麼，請在電腦上打開這個任務。",
+  "mobile.sentWaiting": "已送達 · 等 {agent} 接收",
   "mobile.retry": "重試",
   "mobile.banner.offline": "電腦離線，訊息會在它上線後送達。",
   "mobile.banner.connecting": "正在更新…",

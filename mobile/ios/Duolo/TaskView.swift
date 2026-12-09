@@ -313,7 +313,8 @@ struct TaskView: View {
                     .font(.app(14, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
-            if timeline.items.isEmpty && !showEarlier {
+            if row.task.repliesUnseen && all.count <= shown { repliesUnseenLine(row) }
+            if timeline.items.isEmpty && !showEarlier && !row.task.repliesUnseen {
                 ProgressView().frame(maxWidth: .infinity).padding(40).opacity(row.task.seq > 0 ? 1 : 0)
             }
             ForEach(items) { entry in
@@ -336,8 +337,8 @@ struct TaskView: View {
                 }
                 .id(entry.id)
             }
-            // 已经送到、电脑还没把它记进对话推回来的话：先照样显示，免得发完一闪不见。
-            ForEach(sent) { Bubble(text: $0.text, images: $0.images) }
+            // Delivered, not in the conversation yet: shown anyway, so it doesn't flash away once sent.
+            ForEach(sent) { EchoBubble(echo: $0, agent: row.task.writer.name) }
             ForEach(model.pending(for: id)) { PendingBubble(item: $0) }
             Color.clear.frame(height: 1).id(Self.end)
                 .background(GeometryReader { g in Color.clear.preference(key: BottomEdge.self, value: g.frame(in: .named(Self.viewport)).maxY) })
@@ -395,6 +396,15 @@ struct TaskView: View {
         guard isBot, !showEarlier, row?.task.last.isEmpty ?? false else { return false }
         return !timeline.items.contains { if case .steps = $0 { false } else if case .review = $0 { false } else { true } }
             && model.pending(for: id).isEmpty && model.sent(for: id, in: timeline).isEmpty
+    }
+
+    /// The computer can't read what the writer says: only what was sent to it is in the conversation.
+    private func repliesUnseenLine(_ row: TaskRow) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Icon("device-desktop", size: 13)
+            Text(model.t("mobile.repliesUnseen", ["agent": row.task.writer.name])).font(.app(13, relativeTo: .footnote))
+        }
+        .foregroundStyle(Palette.muted)
     }
 
     /// What Duolo told the bot on its own, and the bot's answers, folded into one line; opened to read them.
@@ -659,13 +669,33 @@ struct Bubble: View {
     }
 }
 
-/// 还没送到、或没成功的话。
+/// A delivered message the conversation doesn't have yet. Past a few seconds the agent hasn't taken it (busy with
+/// a turn, it gets it once the turn ends), and it says so.
+private struct EchoBubble: View {
+    @Environment(AppModel.self) private var model
+    let echo: AppModel.Echo
+    let agent: String
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            Bubble(text: echo.text, images: echo.images)
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                if context.date.timeIntervalSince(echo.at) >= 5 {
+                    Text(model.t("mobile.sentWaiting", ["agent": agent])).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
 /// 对话最底下那一点在对话框里的位置，用来判断是不是停在底部。
 private struct BottomEdge: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
+/// A message not delivered yet, or that didn't go through.
 struct PendingBubble: View {
     @Environment(AppModel.self) private var model
     let item: OutboxItem

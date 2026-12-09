@@ -131,7 +131,7 @@ created = "created"
 
 [transcript]               # 对话记录（手机端要用），没有就省略
 format = "claude"          # 用哪段代码读，见 crates/duolo-agent/src/transcript/（只认得出会话编号、读不了内容的格式也算，
-                           # 例如 dsh：能接回会话，手机端看不到对话）
+                           # 例如 dsh：能接回会话，手机端看不到它说的话，只有 Duolo 替用户记下的发给它的话）
 home = ".toy"              # 数据目录，相对家目录
 home_env = "TOY_HOME"      # 设置了这个环境变量时用它
 data_env = "TOY_RUNTIME_DIR"  # 会话记录单独放的目录（设置了时优先于 home_env），例如 Qwen Code 的 QWEN_RUNTIME_DIR

@@ -963,13 +963,34 @@ impl Engine {
     }
 
     /// Types `message` into the agent's terminal and presses Enter; its images go on the event the agent's record
-    /// of it becomes.
+    /// of it becomes. An agent whose record Duolo doesn't read has the message recorded as it is typed, so the
+    /// conversation keeps what the user said to it.
     fn type_message(&mut self, key: AgentKey, message: &Outgoing) -> Result<()> {
         let text = self.terminal_text(key, message);
         self.paste(key, &text, true)?;
         let images: Vec<Image> = message.images.iter().map(|a| a.image.clone()).collect();
-        self.remember_images(key, &message.text, &images);
+        if self.plugin_of(key).is_ok_and(|p| p.reads_conversation()) {
+            self.remember_images(key, &message.text, &images);
+        } else if self.take_notice(key.task, &message.text) {
+            self.record(key.task, EventKind::Notice { agent: key.agent, text: message.text.clone() });
+        } else {
+            let kind = EventKind::Message {
+                transform: None,
+                images,
+                speaker: Speaker::User,
+                agent: key.agent,
+                text: message.text.clone(),
+            };
+            self.record(key.task, kind);
+        }
         Ok(())
+    }
+
+    /// Whether Duolo reads what the task's writer says: in chat mode, or from its record in the terminal. When it
+    /// doesn't, the conversation has only what was sent to it.
+    pub fn reads_conversation(&self, task: TaskId) -> bool {
+        let Ok(key) = self.writer_key(task) else { return true };
+        self.runs_in_chat(key) || self.plugin_of(key).is_ok_and(|p| p.reads_conversation())
     }
 
     /// The images sent with a message and their files; an error when one isn't on this computer.
@@ -1840,6 +1861,53 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(screen(&engine, key).matches("SENT:").count(), 2, "{}", screen(&engine, key));
+        engine.shutdown();
+    }
+
+    /// An agent whose record Duolo doesn't read: what the user sends it is recorded as it is typed, in the user's
+    /// own words (before the prompt hooks), so the conversation keeps it. Agents whose record is read have it from
+    /// there instead.
+    #[test]
+    fn what_is_typed_to_an_agent_whose_record_is_not_read_is_recorded() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/toy");
+        std::fs::create_dir_all(&plugin).unwrap();
+        // Shows an input box (bracketed paste on), then takes whatever comes.
+        let manifest = "schema = 1\nid = \"toy\"\nname = \"Toy\"\ncommand = \"sh\"\n\
+                        [start]\nargs = [\"-c\", \"printf '\\\\033[?2004h> '; exec cat\"]\nprompt = \"paste\"\n\
+                        [screen]\napproval = []\nbusy = []\nchoosing = []\n";
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        let toy = duolo_core::AgentKind("toy".into());
+        let opts = crate::TaskOptions { writer: Some(toy), ..Default::default() };
+        let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        assert!(!engine.reads_conversation(task));
+        engine.start_agent(key).unwrap();
+        engine.remember_transform(
+            key,
+            "and Excel",
+            Some(duolo_core::PromptTransform { sent: "and Excel, please".into(), plugins: vec!["polite".into()] }),
+        );
+        engine.submit(key, "and Excel, please").unwrap();
+        let said = |events: &[TaskEvent]| {
+            events
+                .iter()
+                .filter_map(|e| match &e.kind {
+                    EventKind::Message { speaker: Speaker::User, text, transform, .. } => {
+                        Some((text.clone(), transform.as_ref().map(|t| t.sent.clone())))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        // The request, typed in as it starts, and the message.
+        let events = wait_for(&mut engine, "the message", |all| said(all).len() == 2);
+        assert_eq!(
+            said(&events),
+            vec![("Export orders".to_string(), None), ("and Excel".to_string(), Some("and Excel, please".to_string()))]
+        );
         engine.shutdown();
     }
 

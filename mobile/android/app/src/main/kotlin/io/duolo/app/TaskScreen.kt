@@ -451,7 +451,7 @@ private fun Conversation(
 ) {
     val model = LocalModel.current
     val pending = model.pending(row.id)
-    // 已经送到、电脑还没把它记进对话推回来的话：先照样显示，免得发完一闪不见。
+    // Delivered, not in the conversation yet: shown anyway, so it doesn't flash away once sent.
     val sent = model.sent(row.id, timeline)
     val all = if (showEarlier) timeline.earlier + timeline.items else timeline.items
     var shown by rememberSaveable(row.id) { mutableIntStateOf(PAGE) }
@@ -475,7 +475,8 @@ private fun Conversation(
             }
         }
         if (offerEarlier != null && !earlier) item("conversations") { EarlierButton(offerEarlier) }
-        if (timeline.items.isEmpty() && !showEarlier && row.task.seq > 0) item {
+        if (row.task.repliesUnseen && !earlier) item("unseen") { RepliesUnseenLine(row.task.writer.name) }
+        if (timeline.items.isEmpty() && !showEarlier && row.task.seq > 0 && !row.task.repliesUnseen) item {
             Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
         }
         items(items, { "seq:" + it.seq }) { item ->
@@ -490,7 +491,7 @@ private fun Conversation(
                 is Timeline.Item.Notices -> NoticesLine(item, showSteps)
             }
         }
-        items(sent, { "sent:" + it.id }) { Bubble(it.text, it.images) }
+        items(sent, { "sent:" + it.id }) { EchoBubble(it, row.task.writer.name) }
         items(pending, { it.id }) { PendingBubble(it) }
     }
 }
@@ -599,7 +600,29 @@ fun Bubble(text: String, images: List<MessageImage> = emptyList()) = Column(Modi
     }
 }
 
-/** 还没送到、或没成功的话。 */
+/** A delivered message the conversation doesn't have yet. Past a few seconds the agent hasn't taken it (busy with a
+ *  turn, it gets it once the turn ends), and it says so. */
+@Composable
+private fun EchoBubble(echo: AppModel.Echo, agent: String) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.End) {
+    Bubble(echo.text, echo.images)
+    val waiting by produceState(System.currentTimeMillis() - echo.at >= ECHO_WAIT_MS, echo.at) {
+        delay((ECHO_WAIT_MS - (System.currentTimeMillis() - echo.at)).coerceAtLeast(0))
+        value = true
+    }
+    if (waiting) Label(LocalModel.current.t("mobile.sentWaiting", "agent" to agent), size = 13.sp, color = palette.muted, align = TextAlign.End)
+}
+
+/** How long a delivered message waits before it says the agent hasn't taken it yet (ms). As on iOS. */
+private const val ECHO_WAIT_MS = 5_000L
+
+/** The computer can't read what the writer says: only what was sent to it is in the conversation. */
+@Composable
+private fun RepliesUnseenLine(agent: String) = Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Icon(R.drawable.ic_device_desktop, Modifier.padding(top = 2.dp), size = 14.dp, tint = palette.muted)
+    Label(LocalModel.current.t("mobile.repliesUnseen", "agent" to agent), size = 13.sp, color = palette.muted)
+}
+
+/** A message not delivered yet, or that didn't go through. */
 @Composable
 private fun PendingBubble(item: OutboxItem) {
     val model = LocalModel.current

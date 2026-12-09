@@ -227,6 +227,7 @@ impl PhoneView {
                     resumable: task.resumable.clone(),
                     account: account.map(|id| duolo_engine::account_token(&id)),
                     waiting: crate::reminders::waiting(snapshot, task),
+                    replies_unseen: !engine.reads_conversation(id),
                 });
             }
         }

@@ -393,8 +393,9 @@ final class AppModel {
     private func reloadOutbox() {
         let before = outbox
         outbox = current.flatMap { try? store.outbox($0.id) } ?? []
-        // 送到了（不在发件箱里了，也不是失败后被用户取消的）：电脑把它记成对话推回来之前照样显示，免得一闪不见。
-        echoes.removeAll { Date.now.timeIntervalSince($0.at) > 60 }
+        // Delivered (out of the outbox, and not a failed one the user discarded): shown until the computer has it in
+        // the conversation, so it doesn't flash away; an agent busy with a turn takes it only once the turn ends.
+        echoes.removeAll { Date.now.timeIntervalSince($0.at) > Self.echoKept }
         guard let current else { return }
         // 放进发件箱时对话到了第几条：电脑可能先把这句话推回来、再回"送到了"，到那时再记就晚了。
         for item in outbox where queuedAfter[item.id] == nil {
@@ -423,10 +424,15 @@ final class AppModel {
         }
     }
 
-    /// 给这个任务、已经送到但对话里还没出现的话。对话里有了、或者过了一分钟（推回来的丢了，下拉刷新会补上）就不再显示。
+    /// How long a delivered message is shown at most while the conversation doesn't have it: past that, the
+    /// computer won't put it there (one too old to record it for an agent whose record it doesn't read).
+    static let echoKept: TimeInterval = 30 * 60
+
+    /// Messages to this task that were delivered but aren't in the conversation yet: shown until they are (or
+    /// `echoKept` has passed).
     func sent(for task: Int64, in timeline: Timeline) -> [Echo] {
         echoes.filter { echo in
-            echo.task == task && Date.now.timeIntervalSince(echo.at) <= 60
+            echo.task == task && Date.now.timeIntervalSince(echo.at) <= Self.echoKept
                 && !timeline.items.contains { item in
                     if case .user(let seq, let text) = item { return seq > echo.after && text.trimmingCharacters(in: .whitespacesAndNewlines) == echo.text.trimmingCharacters(in: .whitespacesAndNewlines) }
                     return false

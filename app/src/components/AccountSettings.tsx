@@ -108,7 +108,8 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
     if (id === agent) void refresh(true);
   }), [agent, refresh]);
   useEffect(() => {
-    if (!confirming) return;
+    // The default account's id is "": only null means none.
+    if (confirming === null) return;
     const timer = setTimeout(() => setConfirming(null), 4000);
     return () => clearTimeout(timer);
   }, [confirming]);
@@ -120,7 +121,12 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
     setNotice(t("usage.refreshing"));
     try {
       const fresh = await refresh(true);
-      const failed = (fresh ?? []).filter((u) => u.problem).length;
+      // Nothing came back: the read failed (and said so) or another one took its place.
+      if (fresh === undefined) {
+        setNotice(null);
+        return;
+      }
+      const failed = fresh.filter((u) => u.problem).length;
       setNotice(failed > 0 ? t("usage.refreshedSome", { n: failed }) : t("usage.refreshed", { time: clock(Date.now() / 1000, locale) }));
     } catch (error) {
       setNotice(null);

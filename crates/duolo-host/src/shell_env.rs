@@ -326,12 +326,19 @@ fn additions(
     })
 }
 
+/// The desktop app's shell starts with the launch's environment, not this process's: what [`start`] took from the
+/// cache would otherwise come back from it, still there after the user took it out of their profile.
 fn login_env(timeout: Duration) -> Option<HashMap<OsString, OsString>> {
     let fallback = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/sh" };
-    login_env_of(&std::env::var("SHELL").unwrap_or_else(|_| fallback.into()), timeout)
+    login_env_of(&std::env::var("SHELL").unwrap_or_else(|_| fallback.into()), timeout, LAUNCH.get().map(|l| &l.env))
 }
 
-fn login_env_of(shell: &str, timeout: Duration) -> Option<HashMap<OsString, OsString>> {
+/// `base`: the environment the shell starts with, instead of this process's.
+fn login_env_of(
+    shell: &str,
+    timeout: Duration,
+    base: Option<&HashMap<OsString, OsString>>,
+) -> Option<HashMap<OsString, OsString>> {
     // 交互式登录 shell 才会读 .zshrc；输出前后加标记，避开 shell 启动时打印的其他内容。
     // 变量的值里可能有换行，用 \0 分隔。
     let script = format!("printf {MARKER}%s BEGIN; /usr/bin/env -0; printf {MARKER}%s END");
@@ -340,7 +347,11 @@ fn login_env_of(shell: &str, timeout: Duration) -> Option<HashMap<OsString, OsSt
     // behind for good. A background program its profile starts can't hold a file open past the point either.
     let (out, mut reader) = output_file()?;
     // 不放进单独的进程组：从终端启动时，交互式 shell 在后台进程组里会被系统暂停。
-    let mut child = Command::new(shell)
+    let mut command = Command::new(shell);
+    if let Some(base) = base {
+        command.env_clear().envs(base);
+    }
+    let mut child = command
         .args(["-ilc", &script])
         .env(PROBE, "1")
         .stdin(Stdio::null())
@@ -514,7 +525,7 @@ mod tests {
         );
         std::fs::write(&shell, script).unwrap();
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let vars = login_env_of(shell.to_str().unwrap(), SLOW_TIMEOUT).unwrap();
+        let vars = login_env_of(shell.to_str().unwrap(), SLOW_TIMEOUT, None).unwrap();
         assert_eq!(vars[&OsString::from("X")], "1");
         let text = std::fs::read_to_string(&pids).unwrap();
         let alive =
@@ -538,7 +549,7 @@ mod tests {
         );
         std::fs::write(&shell, script).unwrap();
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let vars = login_env_of(shell.to_str().unwrap(), SLOW_TIMEOUT).unwrap();
+        let vars = login_env_of(shell.to_str().unwrap(), SLOW_TIMEOUT, None).unwrap();
         assert_eq!(vars[&OsString::from("OUT")], "file");
     }
 
@@ -546,7 +557,7 @@ mod tests {
     #[test]
     fn a_shell_that_fails_is_not_waited_for() {
         let started = std::time::Instant::now();
-        assert!(login_env_of("/usr/bin/false", SLOW_TIMEOUT).is_none());
+        assert!(login_env_of("/usr/bin/false", SLOW_TIMEOUT, None).is_none());
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
@@ -562,11 +573,11 @@ mod tests {
         };
         write("#!/bin/sh\nwhile :; do echo noise; done\n");
         let started = std::time::Instant::now();
-        assert!(login_env_of(shell.to_str().unwrap(), Duration::from_secs(1)).is_none());
+        assert!(login_env_of(shell.to_str().unwrap(), Duration::from_secs(1), None).is_none());
         assert!(started.elapsed() < Duration::from_secs(5));
         write(&format!("#!/bin/sh\nprintf '{BEGIN}PATH=/bin\\000{END}'\nwhile :; do echo noise; done\n"));
         let started = std::time::Instant::now();
-        assert!(login_env_of(shell.to_str().unwrap(), SLOW_TIMEOUT).is_some());
+        assert!(login_env_of(shell.to_str().unwrap(), SLOW_TIMEOUT, None).is_some());
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
@@ -583,6 +594,25 @@ mod tests {
         let mut text = String::new();
         read.read_to_string(&mut text).unwrap();
         assert_eq!(text, "x");
+    }
+
+    /// The shell starts with what it is given (the launch's environment), not with what this process took from the
+    /// cache since: a variable the user took out of their profile is no longer set.
+    #[test]
+    fn the_shell_starts_with_the_launch_environment() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let shell = dir.path().join("shell");
+        let script = format!("#!/bin/sh\nprintf '{BEGIN}PATH=/bin\\000GONE=%s\\000{END}' \"$DUOLO_GONE_SHELL_TEST\"\n");
+        std::fs::write(&shell, script).unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("DUOLO_GONE_SHELL_TEST", "/retired-jdk");
+        let launch: HashMap<OsString, OsString> = [("PATH".into(), "/bin".into())].into();
+        let vars = login_env_of(shell.to_str().unwrap(), SLOW_TIMEOUT, Some(&launch)).unwrap();
+        assert_eq!(vars[&OsString::from("GONE")], "");
+        let vars = login_env_of(shell.to_str().unwrap(), SLOW_TIMEOUT, None).unwrap();
+        assert_eq!(vars[&OsString::from("GONE")], "/retired-jdk");
+        std::env::remove_var("DUOLO_GONE_SHELL_TEST");
     }
 
     #[test]

@@ -326,14 +326,23 @@ final class AppModel {
         refreshPush()
     }
 
+    /// Whether Apple gives this build's push tokens for its sandbox: signed for development (a build put on the phone from
+    /// Xcode or by USB, Release or not), as its provisioning profile says. One from the App Store or TestFlight has no
+    /// profile in it, and uses the production service.
+    static let pushSandbox: Bool = {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+            let data = try? Data(contentsOf: url),
+            let start = data.range(of: Data("<?xml".utf8)), let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
+            let plist = try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<end.upperBound], format: nil) as? [String: Any],
+            let entitlements = plist["Entitlements"] as? [String: Any]
+        else { return false }
+        return entitlements["aps-environment"] as? String == "development"
+    }()
+
     /// 重新写一遍扩展要用的密钥（语言变了、配对变了），再上报令牌。
     private func refreshPush() {
         let token = defaults.string(forKey: "pushToken")
-        #if DEBUG
-        let sandbox = true
-        #else
-        let sandbox = false
-        #endif
+        let sandbox = Self.pushSandbox
         for computer in computers {
             guard let secret = try? secrets.load(computer.id) else { continue }
             pushKeys.save(

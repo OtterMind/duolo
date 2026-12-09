@@ -559,7 +559,6 @@
   "toolbar.pluginEntry": "{title} ({plugin})",
   "toolbar.pluginRunning": "{title} (실행 중…)",
   "toolbar.pluginFailed": "{title}: 지난번 실행이 실패했습니다. {error}",
-  "newTask.moreAgents": "다른 에이전트",
   "newTask.writerHint": "코드를 작성할 에이전트 (⇥로 전환)",
   "newTask.surfaceTerminal": "{agent}을(를) 자체 터미널에서 실행",
   "newTask.surfaceChat": "여기서 {agent}와(과) 대화",

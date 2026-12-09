@@ -559,7 +559,6 @@
   "toolbar.pluginEntry": "{title} ({plugin})",
   "toolbar.pluginRunning": "{title} (sedang berjalan…)",
   "toolbar.pluginFailed": "{title}: eksekusi terakhir gagal. {error}",
-  "newTask.moreAgents": "Agen lainnya",
   "newTask.writerHint": "Siapa yang menulis kode (⇥ untuk ganti)",
   "newTask.surfaceTerminal": "Jalankan {agent} di terminalnya sendiri",
   "newTask.surfaceChat": "Mengobrol dengan {agent} di sini",

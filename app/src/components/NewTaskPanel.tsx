@@ -3,8 +3,8 @@ import {
   ArrowRight,
   ArrowUp,
   Check,
+  ChevronDown,
   CircleDot,
-  Ellipsis,
   Folder,
   FolderGit2,
   FolderPlus,
@@ -52,7 +52,7 @@ import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
 import { useModalFocus } from "../lib/modal";
 import { agentEnabled, pluginName, pluginOf } from "../lib/plugins";
 import { AgentIcon } from "./AgentIcon";
-import { AgentMenu, CopyCommand, Popover } from "./AgentMenu";
+import { AgentList, CopyCommand, Popover } from "./AgentMenu";
 import { BranchMenu } from "./BranchMenu";
 import { onSetupReady, requestSetup } from "../lib/setup";
 import { Waveform } from "./VoiceBar";
@@ -930,8 +930,8 @@ function writeDismissed(ids: string[]) {
 }
 
 /**
- * 谁来写：装了的 Agent 一字排开，点一下就换，选中的那个显示名字；在输入框里按 ⇥ / ⇧⇥ 也能换。
- * 没装的（和太旧的）放在最后的"更多"里，带安装命令。
+ * Who writes: a dropdown with the chosen agent; installed agents come first, the rest show how to install them, and
+ * "Terminal" (no AI) is last. ⇥ / ⇧⇥ in the request box switches between the installed ones.
  */
 export function AgentPicker({
   agents,
@@ -947,91 +947,38 @@ export function AgentPicker({
   onPick(id: string): void;
 }) {
   const t = useT();
-  const installed = agents.filter((a) => a.installed);
-  const others = agents.length > installed.length;
-  // With many agents the row scrolls sideways instead of pushing the send button out of the panel;
-  // the cut-off ends fade so it's clear there's more.
-  const strip = useRef<HTMLDivElement>(null);
-  const [cut, setCut] = useState({ start: false, end: false });
-  const measure = () => {
-    const el = strip.current;
-    if (!el) return;
-    const start = el.scrollLeft > 1;
-    const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
-    setCut((c) => (c.start === start && c.end === end ? c : { start, end }));
+  const shell = selected === "shell";
+  const name = shell ? t("agent.shell") : (agents.find((a) => a.id === selected)?.name ?? pluginName(selected));
+  const sorted = [...agents.filter((a) => a.installed), ...agents.filter((a) => !a.installed)];
+  const pick = (id: string) => {
+    onPick(id);
+    onMenu(false);
   };
-  useEffect(() => {
-    const el = strip.current;
-    if (!el) return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  // Keep the chosen agent in view, also when ⇥ cycles to one that's scrolled away.
-  useLayoutEffect(() => {
-    const el = strip.current;
-    const pill = el?.querySelector<HTMLElement>(".agent-pill.is-on");
-    if (!el || !pill) return;
-    const left = pill.getBoundingClientRect().left - el.getBoundingClientRect().left + el.scrollLeft;
-    if (left < el.scrollLeft) el.scrollLeft = left;
-    else if (left + pill.offsetWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = left + pill.offsetWidth - el.clientWidth;
-    measure();
-  }, [selected, installed.length]);
   return (
-    <div className="agent-picker" role="radiogroup" aria-label={t("newTask.writerTitle")} title={t("newTask.writerHint")}>
-      <div
-        ref={strip}
-        className={`agent-pills ${cut.start ? "cut-start" : ""} ${cut.end ? "cut-end" : ""}`}
-        onScroll={measure}
-        onWheel={(e) => {
-          // A plain mouse wheel only scrolls vertically; turn it sideways here.
-          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
-        }}
+    <div className="dropdown-anchor agent-picker">
+      <button
+        className={`chip ${menuOpen ? "is-open" : ""}`}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        title={t("newTask.writerHint")}
+        onClick={() => onMenu(!menuOpen)}
       >
-        {installed.map((a) => (
-          <button
-            key={a.id}
-            role="radio"
-            aria-checked={a.id === selected}
-            className={`agent-pill ${a.id === selected ? "is-on" : ""}`}
-            title={t("newTask.writer", { agent: a.name })}
-            onClick={() => onPick(a.id)}
-          >
-            <AgentIcon kind={a.id} size={14} />
-            {a.id === selected && <span>{a.name}</span>}
+        <AgentIcon kind={selected} size={14} />
+        <span className="ellipsis">{name}</span>
+        <ChevronDown size={12} strokeWidth={1.75} className="dim" />
+      </button>
+      {menuOpen && (
+        <Popover onClose={() => onMenu(false)}>
+          <AgentList title={t("newTask.writerTitle")} agents={sorted} selected={selected} onPick={pick} />
+          <div className="menu-sep" />
+          {/* 不用 AI：在任务的工作目录里运行一条命令，或者只开一个终端。 */}
+          <button className="menu-item" title={t("newTask.shell")} onClick={() => pick("shell")}>
+            <AgentIcon kind="shell" size={14} />
+            <span>{t("agent.shell")}</span>
+            <span className="grow" />
+            {shell && <Check size={13} strokeWidth={2} />}
           </button>
-        ))}
-        {/* 不用 AI：在任务的工作目录里运行一条命令，或者只开一个终端。 */}
-        <button
-          role="radio"
-          aria-checked={selected === "shell"}
-          className={`agent-pill ${selected === "shell" ? "is-on" : ""}`}
-          title={t("newTask.shell")}
-          onClick={() => onPick("shell")}
-        >
-          <AgentIcon kind="shell" size={14} />
-          {selected === "shell" && <span>{t("agent.shell")}</span>}
-        </button>
-      </div>
-      {others && (
-        <div className="dropdown-anchor">
-          <button
-            className={`icon-btn agent-more ${menuOpen ? "is-open" : ""}`}
-            title={t("newTask.moreAgents")}
-            onClick={() => onMenu(!menuOpen)}
-          >
-            <Ellipsis {...ICON} />
-          </button>
-          {menuOpen && (
-            <AgentMenu
-              title={t("newTask.writerTitle")}
-              agents={agents}
-              selected={selected}
-              onPick={onPick}
-              onClose={() => onMenu(false)}
-            />
-          )}
-        </div>
+        </Popover>
       )}
     </div>
   );

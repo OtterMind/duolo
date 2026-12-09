@@ -559,7 +559,6 @@
   "toolbar.pluginEntry": "{title} ({plugin})",
   "toolbar.pluginRunning": "{title} (çalışıyor…)",
   "toolbar.pluginFailed": "{title}: son çalıştırma başarısız oldu. {error}",
-  "newTask.moreAgents": "Diğer ajanlar",
   "newTask.writerHint": "Kodu kim yazacak (değiştirmek için ⇥)",
   "newTask.surfaceTerminal": "{agent} kendi terminalinde çalıştır",
   "newTask.surfaceChat": "Burada {agent} ile sohbet et",

@@ -559,7 +559,6 @@
   "toolbar.pluginEntry": "{title}（{plugin}）",
   "toolbar.pluginRunning": "{title}（執行中…）",
   "toolbar.pluginFailed": "{title}：上次執行沒有成功。{error}",
-  "newTask.moreAgents": "更多 Agent",
   "newTask.writerHint": "誰來寫程式（⇥ 切換）",
   "newTask.surfaceTerminal": "在終端機裡執行 {agent} 自己的命令列",
   "newTask.surfaceChat": "在這裡和 {agent} 對話",

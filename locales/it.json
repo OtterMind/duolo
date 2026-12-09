@@ -559,7 +559,6 @@
   "toolbar.pluginEntry": "{title} ({plugin})",
   "toolbar.pluginRunning": "{title} (in esecuzione…)",
   "toolbar.pluginFailed": "{title}: l'ultima esecuzione non è riuscita. {error}",
-  "newTask.moreAgents": "Altri agenti",
   "newTask.writerHint": "Chi scrive il codice (⇥ per cambiare)",
   "newTask.surfaceTerminal": "Esegui {agent} nel suo terminale",
   "newTask.surfaceChat": "Chatta con {agent} qui",

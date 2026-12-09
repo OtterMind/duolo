@@ -559,7 +559,6 @@
   "toolbar.pluginEntry": "{title} ({plugin})",
   "toolbar.pluginRunning": "{title} (выполняется…)",
   "toolbar.pluginFailed": "{title}: последний запуск не удался. {error}",
-  "newTask.moreAgents": "Другие агенты",
   "newTask.writerHint": "Кто пишет код (⇥ — переключить)",
   "newTask.surfaceTerminal": "Запустить {agent} в его собственном терминале",
   "newTask.surfaceChat": "Общаться с {agent} здесь",

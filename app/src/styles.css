@@ -3223,72 +3223,12 @@ body.is-dragging-pane * {
 }
 
 /* 新建任务面板：谁写 → 谁审 */
-/* 新建任务：谁来写。一排 Agent，选中的那个亮起来并显示名字。 */
+/* New task: who writes, a dropdown like the project and branch chips. Only it gives way when space runs out. */
 .agent-picker {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
   min-width: 0;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--raised);
-  border: 1px solid var(--picker-border);
 }
-/* Only the agent row gives way when space runs out; it scrolls sideways and fades where it's cut
-   (a mask reads only alpha, so its colors don't follow the theme). */
 .new-task-bar > :not(.agent-picker):not(.grow) {
   flex-shrink: 0;
-}
-.agent-pills {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.agent-pills::-webkit-scrollbar {
-  display: none;
-}
-.agent-pills > .agent-pill {
-  flex-shrink: 0;
-}
-.agent-pills.cut-end {
-  -webkit-mask-image: linear-gradient(to right, black calc(100% - 24px), transparent);
-  mask-image: linear-gradient(to right, black calc(100% - 24px), transparent);
-}
-.agent-pills.cut-start {
-  -webkit-mask-image: linear-gradient(to left, black calc(100% - 24px), transparent);
-  mask-image: linear-gradient(to left, black calc(100% - 24px), transparent);
-}
-.agent-pills.cut-start.cut-end {
-  -webkit-mask-image: linear-gradient(to right, transparent, black 24px, black calc(100% - 24px), transparent);
-  mask-image: linear-gradient(to right, transparent, black 24px, black calc(100% - 24px), transparent);
-}
-.agent-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 7px;
-  border-radius: 6px;
-  color: var(--muted);
-  font-size: 12.5px;
-  opacity: 0.6;
-}
-.agent-pill:hover {
-  opacity: 1;
-  background: var(--hover);
-}
-.agent-pill.is-on {
-  opacity: 1;
-  color: var(--text);
-  background: var(--control-hover);
-  padding-right: 9px;
-}
-.agent-more {
-  width: 24px;
-  height: 24px;
 }
 .menu-title,
 .menu-hint {

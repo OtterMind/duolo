@@ -559,7 +559,6 @@
   "toolbar.pluginEntry": "{title} ({plugin})",
   "toolbar.pluginRunning": "{title} (läuft…)",
   "toolbar.pluginFailed": "{title}: Der letzte Lauf hat nicht geklappt. {error}",
-  "newTask.moreAgents": "Weitere Agenten",
   "newTask.writerHint": "Wer den Code schreibt (⇥ zum Wechseln)",
   "newTask.surfaceTerminal": "{agent} im eigenen Terminal ausführen",
   "newTask.surfaceChat": "Hier mit {agent} chatten",

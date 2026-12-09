@@ -559,7 +559,6 @@
   "toolbar.pluginEntry": "{title}（{plugin}）",
   "toolbar.pluginRunning": "{title}（実行中…）",
   "toolbar.pluginFailed": "{title}：前回の実行に失敗しました。{error}",
-  "newTask.moreAgents": "その他のエージェント",
   "newTask.writerHint": "コードを書くエージェント（⇥ で切り替え）",
   "newTask.surfaceTerminal": "{agent} を自身のターミナルで実行",
   "newTask.surfaceChat": "ここで {agent} とチャット",

@@ -60,6 +60,11 @@ pub(crate) trait Format: std::fmt::Debug + Send + Sync {
         None
     }
 
+    /// The model a line with a context ([`Format::context`]) was answered by, when the record says.
+    fn model(&self, _line: &Value) -> Option<String> {
+        None
+    }
+
     /// 每行都带 `timestamp`：只读这次启动之后的。没有时间的格式（Grok）每行都读：
     /// 新会话的文件是启动后才建的，接回的会话从启动时的文件末尾读起。
     fn dated(&self) -> bool {
@@ -511,8 +516,14 @@ impl Reader {
 /// 读上下文大小时最多读会话文件末尾多少。
 const TAIL_BYTES: u64 = 1024 * 1024;
 
-/// `worktree` 里编号为 `id` 的会话现在的上下文有多大。只读会话文件的末尾，很快。
-pub(crate) fn context_of(format: &dyn Format, data: &Path, worktree: &Path, id: &str) -> Option<Context> {
+/// How large the context of session `id` in `worktree` is now, and the model that answered then (when the record
+/// says). Reads only the end of the session file, so it is quick.
+pub(crate) fn context_of(
+    format: &dyn Format,
+    data: &Path,
+    worktree: &Path,
+    id: &str,
+) -> Option<(Context, Option<String>)> {
     let real = worktree.canonicalize().ok();
     let path = [Some(worktree), real.as_deref()].into_iter().flatten().find_map(|w| format.find(data, w, id))?;
     let mut file = File::open(path).ok()?;
@@ -524,7 +535,7 @@ pub(crate) fn context_of(format: &dyn Format, data: &Path, worktree: &Path, id: 
     String::from_utf8_lossy(&tail)
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter_map(|v| format.context(&v))
+        .filter_map(|v| format.context(&v).map(|context| (context, format.model(&v))))
         .last()
 }
 
@@ -754,8 +765,11 @@ mod tests {
         let dir = data.path().join("projects").join(claude::dir_name(Path::new("/w/shop/1-x")));
         fs::create_dir_all(&dir).unwrap();
         let mut f = File::create(dir.join("abc.jsonl")).unwrap();
-        let reply =
-            |tokens: u64| format!(r#"{{"type":"assistant","message":{{"usage":{{"input_tokens":{tokens}}}}}}}"#);
+        let reply = |tokens: u64| {
+            format!(
+                r#"{{"type":"assistant","message":{{"model":"claude-opus-5-5","usage":{{"input_tokens":{tokens}}}}}}}"#
+            )
+        };
         writeln!(f, "{}", reply(10)).unwrap();
         // 很长的一段（超过只读的末尾），后面还有一条回复和不带用量的记录。
         writeln!(f, r#"{{"type":"user","message":{{"content":"{}"}}}}"#, "x".repeat(TAIL_BYTES as usize)).unwrap();
@@ -763,7 +777,7 @@ mod tests {
         writeln!(f, r#"{{"type":"user","message":{{"content":"next"}}}}"#).unwrap();
         let claude = format("claude").unwrap();
         let found = context_of(claude, data.path(), Path::new("/w/shop/1-x"), "abc");
-        assert_eq!(found, Some(Context { tokens: 120_000, window: None }));
+        assert_eq!(found, Some((Context { tokens: 120_000, window: None }, Some("claude-opus-5-5".into()))));
         assert_eq!(context_of(claude, data.path(), Path::new("/w/shop/1-x"), "nope"), None);
     }
 

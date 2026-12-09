@@ -137,6 +137,9 @@ home_env = "TOY_HOME"      # 设置了这个环境变量时用它
 data_env = "TOY_RUNTIME_DIR"  # 会话记录单独放的目录（设置了时优先于 home_env），例如 Qwen Code 的 QWEN_RUNTIME_DIR
 context_window = 200000    # 模型的上下文窗口（token），会话记录里没写窗口时用；换账号时按它判断上下文大不大
 
+[transcript.context_windows]   # 按模型的窗口：记录里写了模型、没写窗口时，取模型名以它开头的最长一项，先于 context_window
+"toy-large" = 1000000
+
 [hooks]                    # 钩子：每次启动交给它一份设置文件，事件由 Duolo 自己的程序（`__hook`）收
 format = "claude"          # 用哪段代码拼设置、读事件，见 crates/duolo-agent/src/hooks.rs
 args = ["--settings", "{settings}"]   # 怎么把设置文件交给它
@@ -212,8 +215,9 @@ Agent 报告额度用完（`[account].limit_errors`），设置里又开着自�
 
 上下文大小取自 Agent 自己写的会话记录里最近一次的用量（`transcript::Format::context`），只读会话文件末尾的 1 MB：
 Claude 是一条回复的 `usage`（输入、写缓存、读缓存、输出四项加起来），Codex 是 `token_count` 事件的 `last_token_usage`，
-窗口大小 `model_context_window` 也在里面。记录里没有窗口大小时用 `[transcript].context_window`。
-Claude 的 1M 窗口模型从记录里认不出来，按声明的 20 万算，最多是早一点开新会话。
+窗口大小 `model_context_window` 也在里面。记录里没有窗口大小时，按那条回复的模型查 `[transcript].context_windows`
+（Claude 的记录写了 `message.model`，表照 Claude Code 自带的模型表抄），查不到再用 `[transcript].context_window`。
+上下文已经超过查到的窗口时（例如用 `[1m]` 给老模型开了 1M 窗口，记录里看不出来），当作不知道窗口，接回原会话。
 
 开了新会话时记一条 `fresh_session { from, to, tokens, window }` 事件：
 

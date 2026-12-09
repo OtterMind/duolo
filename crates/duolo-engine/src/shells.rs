@@ -128,9 +128,10 @@ mod tests {
         let worktree = engine.state().task(id).unwrap().worktree.clone();
         let key = engine.writer_key(id).unwrap();
         engine.start_agent(key).unwrap();
+        // Written, not only made: the shell creates the file before it writes the line.
         wait("the command", || {
             engine.poll_events();
-            worktree.join("where.txt").exists()
+            std::fs::read_to_string(worktree.join("where.txt")).is_ok_and(|s| s.ends_with('\n'))
         });
         let written = std::fs::read_to_string(worktree.join("where.txt")).unwrap();
         assert_eq!(Path::new(written.trim()).canonicalize().unwrap(), worktree.canonicalize().unwrap());

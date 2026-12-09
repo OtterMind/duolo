@@ -119,8 +119,22 @@ newline = "\u001B\r"
 format = "claude"
 home = ".claude"
 home_env = "CLAUDE_CONFIG_DIR"
-# 记录里没写窗口大小。1M 窗口的模型认不出来，按 20 万算只是早一点开新会话（见 docs/agents.md「额度用完换账号」）。
+# The record doesn't say the window: it is looked up by the model of the reply (Claude Code 2.1.311's model table),
+# 200k for a model not listed. An older model given a 1M window with `[1m]` is past it after 200k, and then counts as
+# not known (see docs/agents.md, running out of quota).
 context_window = 200000
+
+[transcript.context_windows]
+"claude-haiku-4" = 200000
+"claude-haiku-5" = 1000000
+"claude-sonnet-4" = 200000
+"claude-sonnet-5" = 1000000
+"claude-opus-4" = 200000
+"claude-opus-4-7" = 1000000
+"claude-opus-4-8" = 1000000
+"claude-opus-5" = 1000000
+"claude-fable-5" = 1000000
+"claude-mythos-5" = 1000000
 
 # 从 Claude Code 里启动 Duolo 时会被继承下来，让 Agent 以为自己是子会话（例如不保存对话记录，之后就无法恢复）。
 [env]

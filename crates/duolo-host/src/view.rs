@@ -180,7 +180,8 @@ pub struct TaskView {
     pub last: String,
     /// 在等你选的提示（列表状态是"等你"时才有）：和 bot 的对话里直接回答。
     pub waiting: Option<WaitingView>,
-    /// 额度用完换账号时上下文太大，现在写代码的是新开的会话：任务顶部提示一句，可以改为接回原会话。
+    /// The writer is a session started fresh when its account ran out with a large context: said at the top of the
+    /// task, with a way back to the earlier session, until the user speaks in the new one.
     pub fresh_session: Option<FreshSessionView>,
 }
 
@@ -1111,9 +1112,11 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             .prompt
             .filter(|_| state == TaskState::NeedsYou)
             .map(|(seq, question, detail, options)| WaitingView { seq, question, detail, options }),
+        // Said once: gone once the user spoke in the new session.
         fresh_session: digest
             .fresh
             .filter(|f| task.agent_with_role(AgentRole::Writer).is_some_and(|w| w.id == f.to))
+            .filter(|f| digest.user_at <= f.at)
             .map(|f| FreshSessionView { seq: f.seq, tokens: f.tokens, window: f.window }),
         grants: engine.grant_counts(task.id),
         review: task.review.as_ref().map(|r| review_view(engine, r)),

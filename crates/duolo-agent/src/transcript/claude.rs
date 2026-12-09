@@ -103,6 +103,10 @@ impl Format for Claude {
             .sum();
         (tokens > 0).then_some(Context { tokens, window: None })
     }
+
+    fn model(&self, v: &Value) -> Option<String> {
+        v["message"]["model"].as_str().filter(|m| !m.is_empty()).map(str::to_string)
+    }
 }
 
 /// Claude Code 存会话的目录名：工作目录里不是字母、数字、`-` 的字符都换成 `-`。

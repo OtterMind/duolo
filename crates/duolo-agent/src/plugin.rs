@@ -617,14 +617,20 @@ impl Plugin {
         Some((spec, trust::store(&spec.format, spec.key.as_deref())?))
     }
 
-    /// 编号为 `session` 的会话现在的上下文有多大，窗口大小记录里没有时用声明的 `context_window`。
-    /// 读不出用量或窗口大小时为 None。只读会话文件的末尾。
+    /// How large session `session`'s context is now. A window the record doesn't say is the declared one: by the model
+    /// that answered (`context_windows`), else `context_window`. None when the usage or the window can't be read, and
+    /// when the context is past the window found, which then isn't the one it has (a 1M window chosen with `[1m]`).
+    /// Reads only the end of the session file.
     pub fn context(&self, worktree: &std::path::Path, home: &Home, session: &str) -> Option<transcript::Context> {
         let spec = self.manifest.transcript.as_ref()?;
         let format = transcript::format(&spec.format)?;
         let data = home.data_dir(&spec.home, &transcript_envs(spec), worktree);
-        let found = transcript::context_of(format, &data, worktree, session)?;
-        let window = found.window.or(spec.context_window).filter(|w| *w > 0)?;
+        let (found, model) = transcript::context_of(format, &data, worktree, session)?;
+        let window = found
+            .window
+            .or_else(|| model.and_then(|model| window_of(&spec.context_windows, &model)))
+            .or(spec.context_window)
+            .filter(|w| *w > 0 && *w >= found.tokens)?;
         Some(transcript::Context { window: Some(window), ..found })
     }
 
@@ -652,6 +658,15 @@ impl Plugin {
 }
 
 /// 客户端的路径：`~` 换成家目录，`{变量名}` 换成环境变量（没有这个变量时整个路径不算）。
+/// The window of the longest model name in `windows` that `model` starts with.
+fn window_of(windows: &std::collections::BTreeMap<String, u64>, model: &str) -> Option<u64> {
+    windows
+        .iter()
+        .filter(|(name, _)| model.starts_with(name.as_str()))
+        .max_by_key(|(name, _)| name.len())
+        .map(|(_, w)| *w)
+}
+
 fn expand(path: &str) -> std::path::PathBuf {
     let mut out = String::new();
     let mut rest = path;
@@ -688,6 +703,33 @@ fn trust_file(spec: &TrustSpec, home: &Home, worktree: &Path) -> std::path::Path
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Claude's record names the model, not its window: the window is the model's, the declared one for a model
+    /// not listed, and not known once the context is past it.
+    #[test]
+    fn claudes_window_is_its_models() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, _) = crate::Registry::load(&duolo_core::Config::default(), &dir.path().join("none"));
+        let claude = registry.get(&duolo_core::AgentKind("claude".into())).unwrap();
+        let home = Home::At(dir.path().join("home"));
+        let worktree = std::path::Path::new("/w/shop/1-x");
+        let sessions = dir.path().join("home/.claude/projects/-w-shop-1-x");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let window = |model: &str, tokens: u64| {
+            let reply = format!(
+                r#"{{"type":"assistant","message":{{"model":"{model}","usage":{{"input_tokens":{tokens}}}}}}}"#
+            );
+            std::fs::write(sessions.join("s.jsonl"), reply + "\n").unwrap();
+            claude.context(worktree, &home, "s").and_then(|c| c.window)
+        };
+        assert_eq!(window("claude-opus-5-5", 243_000), Some(1_000_000));
+        assert_eq!(window("claude-opus-4-7", 30_000), Some(1_000_000));
+        assert_eq!(window("claude-opus-4-5-20251101", 30_000), Some(200_000));
+        assert_eq!(window("claude-sonnet-4-20250514", 30_000), Some(200_000));
+        assert_eq!(window("some-other-model", 30_000), Some(200_000));
+        // Given a 1M window with `[1m]`, which the record doesn't say.
+        assert_eq!(window("claude-sonnet-4-5", 243_000), None);
+    }
 
     #[test]
     fn permission_and_own_args_come_before_the_prompt() {

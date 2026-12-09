@@ -158,7 +158,8 @@ private struct HomeTabBar: View {
         HStack(spacing: 0) {
             ForEach(tabs, id: \.self) { item($0) }
         }
-        .padding(.horizontal, 24).padding(.top, 6).padding(.bottom, 2)
+        // The whole width in equal parts, as the system's own tab bar (WeChat's) has them.
+        .padding(.top, 6).padding(.bottom, 2)
         .background(Palette.bg.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Palette.line.frame(height: 0.5) }
     }

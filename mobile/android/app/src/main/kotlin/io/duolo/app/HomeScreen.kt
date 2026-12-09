@@ -157,7 +157,8 @@ private fun HomeTabBar(tabs: List<HomeTab>, shown: HomeTab, choose: (HomeTab) ->
     val t = model.t
     Column(Modifier.fillMaxWidth().background(palette.bg)) {
         HorizontalDivider(thickness = 0.5.dp, color = palette.line)
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp).padding(top = 6.dp, bottom = 4.dp)) {
+        // The whole width in equal parts, as the system's own tab bar (WeChat's) has them.
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(top = 6.dp, bottom = 4.dp)) {
             tabs.forEach { tab ->
                 val on = tab == shown
                 val color = if (on) palette.greenText else palette.dim

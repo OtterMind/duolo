@@ -92,10 +92,30 @@ export function signJwt(key: KeyObject, algorithm: "ES256" | "RS256", header: ob
   return `${input}.${base64url(signature)}`;
 }
 
+/**
+ * A sender of one kind from its credentials, saying in the log whether that kind is on: none when they are missing or
+ * can't be used (a key the environment file mangled), so phones of that kind go without notifications instead of the
+ * server not starting.
+ */
+function startSender<C, S>(name: string, config: C | null, make: (config: C) => S): S | null {
+  if (!config) {
+    console.log(`[push] ${name}: not configured, its notifications are off`);
+    return null;
+  }
+  try {
+    const sender = make(config);
+    console.log(`[push] ${name}: on`);
+    return sender;
+  } catch (err) {
+    console.error(`[push] ${name}: credentials can't be used, its notifications are off: ${(err as Error).message}`);
+    return null;
+  }
+}
+
 /** 按配置建发送器：两种都没配置时什么也不发。 */
 export function createPushSender(config: PushConfig): PushSender {
-  const apns = config.apns ? new ApnsSender(config.apns) : null;
-  const fcm = config.fcm ? new FcmSender(config.fcm) : null;
+  const apns = startSender("APNs", config.apns, (c) => new ApnsSender(c));
+  const fcm = startSender("FCM", config.fcm, (c) => new FcmSender(c));
   return {
     async send(target, message, options) {
       const sender = target.kind === "apns" ? apns : fcm;

@@ -16,6 +16,7 @@ import { migrate } from "../src/db.js";
 import { MemoryMailer } from "../src/mailer.js";
 import {
   ApnsSender,
+  createPushSender,
   FcmSender,
   pushConfigFromEnv,
   RateLimiter,
@@ -58,6 +59,16 @@ describe("push config", () => {
     });
     expect(config.apns?.key).toBe("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----");
     expect(pushConfigFromEnv({ APNS_KEY_P8: "x", APNS_KEY_ID: "k" }).apns).toBeNull();
+  });
+
+  it("goes without a kind whose credentials can't be used, instead of not starting", async () => {
+    const broken = createPushSender({
+      apns: { key: "-----BEGIN PRIVATE KEY-----\nnot a key\n-----END PRIVATE KEY-----", keyId: "K", teamId: "T", topic: "io.duolo.app" },
+      fcm: "{ not json",
+    });
+    const message = { id: "m1", from: "mac", body: "sealed" };
+    expect(await broken.send({ kind: "apns", token: "t", sandbox: false, locale: null }, message)).toBe("unavailable");
+    expect(await broken.send({ kind: "fcm", token: "t", sandbox: false, locale: null }, message)).toBe("unavailable");
   });
 
   it("limits each key within the window", () => {

@@ -69,6 +69,12 @@ deploy/deploy.sh logs server-1
 
 改了 `.env.production` 之后运行 `setup` 上传，再 `release` 一次让服务端用上新的环境变量。
 
+服务器上由 systemd 读这个文件，值里的反斜杠和引号会被它处理（旧版 systemd 连单引号里的也处理），APNs 密钥的 `\n`、
+Firebase 服务账号 JSON 里的引号原样写进去就会被改坏。`setup` 上传前先运行 `deploy/check-env.py`：这类值没写对时停下，
+`deploy/check-env.py deploy/.env.production --fix` 把它们改写成双引号里转义好的形式；没配推送（`APNS_*`、
+`FCM_SERVICE_ACCOUNT_JSON`）只给出警告。多机部署时直接改各节点的 `/opt/duolo/shared/.env.production`，改前也用它检查一遍。
+服务端启动时会在日志里写明 APNs、FCM 各自开没开（`[push] APNs: on`）。
+
 ## 国内多机发布
 
 `${DUOLO_DOMAIN}` 由入口机上的 Nginx Proxy Manager 终止 TLS，经 Docker 内网把 HTTP 和 WebSocket 转到现有 APISIX 的 `9080`。此部署使用 NPM 的自定义 Nginx 配置，证书由容器内的 Certbot 管理。入口机上可用 `systemctl list-timers duolo-cn-certificate.timer` 查看续期时间。

@@ -133,6 +133,8 @@ setup() {
   [[ -f $production_env ]] || die "missing $production_env (run: deploy/deploy.sh init)"
   grep -q '^DATABASE_URL=.\+' "$production_env" || die "set DATABASE_URL in $production_env (or run db-init)"
   grep -q '^BETTER_AUTH_SECRET=.\{32,\}' "$production_env" || die "set BETTER_AUTH_SECRET (32+ characters) in $production_env"
+  # systemd reads it: a value with a backslash or quote must be written so it isn't changed (see check-env.py).
+  python3 "$here/check-env.py" "$production_env" || die "fix $production_env first: deploy/check-env.py $production_env --fix"
   log "uploading $remote_root/shared/.env.production"
   "${ssh_cmd[@]}" "$sudo sh -c 'umask 077 && mkdir -p $remote_root/shared && cat > $remote_root/shared/.env.production'" <"$production_env"
   # setup.sh 要用到 deploy/ 下的其他文件：把当前提交的 deploy/ 传到临时目录再运行。

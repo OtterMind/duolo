@@ -127,7 +127,19 @@ export interface Task {
   waiting: Waiting | null;
   /** 额度用完换账号时上下文太大，现在写代码的是新开的会话：顶部提示一句，可以改为接回原会话。 */
   freshSession: FreshSession | null;
+  /** How its agent fares with its accounts, said at the top of the task (docs/design/task-accounts.md). */
+  accountNote: AccountNote | null;
 }
+
+/**
+ * The task's agent and its accounts, as `view.rs` `AccountNoteView` says it: waiting for usage to come back (`until`:
+ * Unix ms when known), couldn't start after switching, or went on with another account. Agents by plugin id,
+ * accounts by folder (empty for the default one).
+ */
+export type AccountNote =
+  | { kind: "waiting"; seq: number; agent: string; until: number | null }
+  | { kind: "failed"; seq: number; agent: string; to: string }
+  | { kind: "switched"; seq: number; agent: string; from: string; to: string };
 
 /** 换账号时开的新会话：事件编号（关掉提示时按它记住）、原来会话的上下文和模型窗口（token）。 */
 export interface FreshSession {
@@ -1206,6 +1218,8 @@ export const api = {
     invoke<number>("switch_writer", { task, kind, request }),
   /** 换账号时开了新会话后，改为接回原来的会话；返回接回的 Agent 的编号。 */
   resumeEarlierSession: (task: number) => invoke<number>("resume_earlier_session", { task }),
+  /** The task's agent waiting for usage, or that failed to start after switching accounts, goes on now. */
+  restartAgent: (task: number) => invoke<void>("restart_agent", { task }),
   /** 在任务里开一个终端（用户自己的 shell，在任务的工作目录里）。返回它的编号。 */
   openShell: (task: number) => invoke<number>("open_shell", { task }),
   /** A shell in the task with the agent's start command typed, not run; returns the shell. */

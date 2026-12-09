@@ -478,6 +478,7 @@ private fun Conversation(
                 // One line per round; the review itself is on its own page.
                 is Timeline.Item.Review -> ReviewLine(item, openReview)
                 is Timeline.Item.Fresh -> FreshSessionLine(item, resume = if (item.current) ({ model.submit(Command.ResumeSession(row.id)) }) else null)
+                is Timeline.Item.Account -> AccountLine(item)
                 is Timeline.Item.Notices -> NoticesLine(item, showSteps)
                 // Only inside a group.
                 is Timeline.Item.Notice -> {}
@@ -560,6 +561,27 @@ private fun FreshSessionLine(item: Timeline.Item.Fresh, resume: (() -> Unit)?) {
                 Label(t("freshSession.resume"), size = 14.sp, color = palette.greenText, weight = FontWeight.Medium)
             }
         }
+    }
+}
+
+/** How the agent went on after running out of usage (docs/design/task-accounts.md); the same words as iOS's. */
+@Composable
+private fun AccountLine(item: Timeline.Item.Account) {
+    val t = LocalModel.current.t
+    val text = when (item.note) {
+        "back" -> t("accountNote.lineBack")
+        "failed" -> t("accountNote.lineFailed")
+        "waiting" -> item.resetsAt?.let { t("accountNote.lineWaitingUntil", "time" to Times.clock(t, it)) } ?: t("accountNote.lineWaiting")
+        else -> t("accountNote.lineSwitched")
+    }
+    val icon = when (item.note) {
+        "failed" -> R.drawable.ic_alert
+        "waiting" -> R.drawable.ic_clock
+        else -> R.drawable.ic_sync
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(icon, Modifier.padding(top = 3.dp), size = 14.dp, tint = palette.muted)
+        Label(text, size = 14.sp, color = palette.muted)
     }
 }
 

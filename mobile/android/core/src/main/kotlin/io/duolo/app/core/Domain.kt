@@ -171,6 +171,12 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
             val notices get() = items.filterIsInstance<Notice>().map { it.text }
         }
 
+        /**
+         * How the agent went on after running out of usage: [note] is `switched`, `back`, `failed` or `waiting`
+         * ([resetsAt]: Unix ms, when known). A switch to a new session is said by [Fresh].
+         */
+        data class Account(override val seq: Long, val note: String, val resetsAt: Long?) : Item
+
         /** One of them, in its group's [Notices.items]. */
         data class Notice(override val seq: Long, val text: String) : Item
     }
@@ -265,6 +271,17 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
                     endGroup()
                     settleFresh()
                     list += Item.Fresh(event.seq, kind.tokens, kind.window, current = true)
+                    at[event.seq] = event.at
+                }
+                is TaskEvent.Kind.AccountSwitched -> if (!kind.fresh) {
+                    endGroup()
+                    val note = if (!kind.resumed) "failed" else if (kind.from == kind.to) "back" else "switched"
+                    list += Item.Account(event.seq, note, null)
+                    at[event.seq] = event.at
+                }
+                is TaskEvent.Kind.NoAccountLeft -> {
+                    endGroup()
+                    list += Item.Account(event.seq, "waiting", kind.resetsAt)
                     at[event.seq] = event.at
                 }
                 TaskEvent.Kind.TaskClosed -> closed = true

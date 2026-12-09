@@ -566,6 +566,11 @@ class BehaviorContractTest {
                             put("kind", "notice")
                             put("text", item.text)
                         }
+                        is Timeline.Item.Account -> {
+                            put("kind", "account")
+                            put("note", item.note)
+                            put("resetsAt", item.resetsAt)
+                        }
                     }
                 }
             val items = t.items.map(::json)

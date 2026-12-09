@@ -12,6 +12,7 @@ pub fn poll(engine: &mut Engine, projects_by_recent: bool) -> (Snapshot, Vec<Tas
     // `duolo new` or the terminal UI may have just changed a task.
     engine.sync();
     engine.retry_failed_resumes();
+    engine.retry_restarts();
     engine.poll_reviews();
     // Messages the command line and the dispatch bot left for tasks (`duolo send`, approved plans). They may start an
     // agent: not before the login shell's first read settled (a few seconds at most), so it has the user's variables.
@@ -40,12 +41,14 @@ pub fn start_plans(host: &HostState) {
     duolo_engine::dispatch::start_pending(&host.engine);
 }
 
-/// Runs due automations, patrols and the bot's wake-ups. Called every `duolo_engine::automation::CHECK_EVERY` in a
-/// loop of its own: creating a task takes seconds and must not slow the snapshots.
+/// Runs due automations, patrols and the bot's wake-ups, and goes on with agents whose usage is back. Called every
+/// `duolo_engine::automation::CHECK_EVERY` in a loop of its own: creating a task and reading usage take seconds and
+/// must not slow the snapshots.
 pub fn run_due(host: &HostState) {
     duolo_engine::automation::run_due(&host.engine);
     duolo_engine::patrol::run_due(&host.engine);
     duolo_engine::wake::run_due(&host.engine);
+    crate::quota_wait::resume_due(host);
 }
 
 /// What reminders need of a host's tasks (`task-states`, pushed when it changes): the desktop shows the system

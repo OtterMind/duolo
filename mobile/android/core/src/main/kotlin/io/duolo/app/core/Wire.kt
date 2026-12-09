@@ -511,6 +511,15 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
         /** 换账号时上下文太大，开了新会话接着做：原来会话的上下文和模型窗口（token）。 */
         data class FreshSession(val tokens: Long, val window: Long) : Kind
 
+        /**
+         * An account ran out and the agent went on with [to] (tokens, "" is the default account); [from] == [to] when it
+         * waited for that account's usage. [fresh]: in a new session. [resumed]: false when it couldn't start.
+         */
+        data class AccountSwitched(val from: String, val to: String, val fresh: Boolean, val resumed: Boolean) : Kind
+
+        /** Every account ran out: it waits for usage and goes on by itself. [resetsAt]: Unix ms, when known. */
+        data class NoAccountLeft(val resetsAt: Long?) : Kind
+
         /** Duolo Bot started over in a new conversation: what came before is an earlier one. */
         data object ConversationStarted : Kind
 
@@ -545,6 +554,13 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
                 "review_started" -> Kind.ReviewStarted(text("reviewer"))
                 "writer_changed" -> Kind.WriterChanged
                 "fresh_session" -> Kind.FreshSession(o.getValue("tokens").jsonPrimitive.long, o.getValue("window").jsonPrimitive.long)
+                "account_switched" -> Kind.AccountSwitched(
+                    text("from"),
+                    text("to"),
+                    o["fresh"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    o["resumed"]?.jsonPrimitive?.booleanOrNull ?: true,
+                )
+                "no_account_left" -> Kind.NoAccountLeft(o["resets_at"]?.takeIf { it != JsonNull }?.jsonPrimitive?.long)
                 "review_finished" -> Kind.ReviewFinished(
                     o.getValue("ok").jsonPrimitive.content.toBooleanStrict(),
                     text("verdict"),

@@ -324,6 +324,7 @@ struct TaskView: View {
                         .buttonStyle(.plain)
                     case .said(.fresh(_, let tokens, let window, let current)):
                         FreshSessionLine(tokens: tokens, window: window, resume: current ? { resumeEarlierSession() } : nil)
+                    case .said(.account(_, let note, let resetsAt)): AccountLine(note: note, resetsAt: resetsAt)
                     case .said(.notices(let group)): noticesLine(group)
                     // Only inside a group.
                     case .said(.notice): EmptyView()
@@ -761,6 +762,28 @@ struct FreshSessionLine: View {
                 Button(t("freshSession.resume"), action: resume)
                     .font(.app(14, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.greenText).frame(minHeight: 44)
             }
+        }
+        .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
+    }
+}
+
+/// How the agent went on after running out of usage (docs/design/task-accounts.md); the same words as Android's.
+struct AccountLine: View {
+    @Environment(AppModel.self) private var model
+    let note: String
+    let resetsAt: Int64?
+
+    var body: some View {
+        let t = model.t
+        let text = switch note {
+        case "back": t("accountNote.lineBack")
+        case "failed": t("accountNote.lineFailed")
+        case "waiting": resetsAt.map { t("accountNote.lineWaitingUntil", ["time": model.clock($0)]) } ?? t("accountNote.lineWaiting")
+        default: t("accountNote.lineSwitched")
+        }
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Icon(note == "failed" ? "alert" : note == "waiting" ? "clock" : "sync", size: 14).accessibilityHidden(true)
+            Text(text).multilineTextAlignment(.leading)
         }
         .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
     }

@@ -28,11 +28,16 @@ pub(crate) struct Accounts {
     /// 换账号时上下文太大就开新会话（`settings.json` 的 `fresh_session_on_switch`）。
     fresh_session: bool,
     /// 每个正在运行的 Agent 用的是哪个账号（启动时定下）。
-    used: HashMap<AgentKey, Account>,
+    pub(crate) used: HashMap<AgentKey, Account>,
     /// One restart may use a fallback while the persisted global choice stays in effect.
-    restart_account: Option<(duolo_core::TaskId, Account)>,
+    pub(crate) restart_account: Option<(duolo_core::TaskId, Account)>,
     /// 额度用完的账号，什么时候发现的。
     exhausted: HashMap<(AgentKind, String), Instant>,
+    /// When a run-out account's usage is back (Unix seconds), as the host read it from its usage: switching skips it
+    /// until then instead of for an hour.
+    exhausted_until: HashMap<(AgentKind, String), u64>,
+    /// Agents waiting out a usage limit and restarts to try again ([`crate::quota_wait`]).
+    pub(crate) waits: crate::quota_wait::Waits,
     /// Distinct agent-reported limits awaiting delivery to local quota observers.
     reported_limits: Vec<(String, String)>,
     /// Goes up whenever the chosen accounts or the switches change, here or from a phone ([`Engine::accounts_rev`]).
@@ -80,12 +85,28 @@ impl Engine {
         chosen.insert(kind.0.clone(), id.to_string());
         self.save_account_settings(chosen, self.accounts.auto_switch, self.accounts.fresh_session)?;
         self.accounts.exhausted.remove(&(kind.clone(), id.to_string()));
+        self.accounts.exhausted_until.remove(&(kind.clone(), id.to_string()));
+        self.wake_quota_waits(kind);
         Ok(())
     }
 
     /// One of the account's usage-limit resets was spent: it no longer counts as run out when switching.
     pub fn limit_reset(&mut self, kind: &AgentKind, id: &str) {
         self.accounts.exhausted.remove(&(kind.clone(), id.to_string()));
+        self.accounts.exhausted_until.remove(&(kind.clone(), id.to_string()));
+    }
+
+    /// The host read from a run-out account's usage when it is back (Unix seconds).
+    pub fn note_exhausted_until(&mut self, kind: &AgentKind, id: &str, until: u64) {
+        let key = (kind.clone(), id.to_string());
+        if self.accounts.exhausted.contains_key(&key) {
+            self.accounts.exhausted_until.insert(key, until);
+        }
+    }
+
+    /// When a run-out account is back (Unix seconds), as far as known.
+    pub(crate) fn exhausted_until(&self, kind: &AgentKind, id: &str) -> Option<u64> {
+        self.accounts.exhausted_until.get(&(kind.clone(), id.to_string())).copied()
     }
 
     /// [`Engine::choose_account`] by the id phones know it by ([`account_token`]).
@@ -127,8 +148,10 @@ impl Engine {
         settings.account_version = version.into();
         settings.save(&path)?;
         self.accounts.chosen = settings.accounts;
-        self.accounts.exhausted.remove(&(kind.clone(), id));
+        self.accounts.exhausted.remove(&(kind.clone(), id.clone()));
+        self.accounts.exhausted_until.remove(&(kind.clone(), id));
         self.accounts.rev += 1;
+        self.wake_quota_waits(kind);
         Ok(())
     }
 
@@ -241,14 +264,20 @@ impl Engine {
 
     /// 启动前定下这个 Agent 用哪个账号。
     pub(crate) fn use_account(&mut self, key: AgentKey) {
-        let Ok(kind) = self.plugin_of(key).map(|p| p.kind()) else { return };
-        let account = self
-            .accounts
-            .restart_account
-            .take_if(|(task, _)| *task == key.task)
-            .map(|(_, a)| a)
-            .unwrap_or_else(|| self.chosen_account(&kind));
+        let Some(account) = self.account_to_use(key) else { return };
+        self.accounts.restart_account.take_if(|(task, _)| *task == key.task);
         self.accounts.used.insert(key, account);
+        // It starts: whatever it waited for is over.
+        self.accounts.waits.started(key);
+    }
+
+    /// The account the agent's next start uses.
+    pub(crate) fn account_to_use(&self, key: AgentKey) -> Option<Account> {
+        let kind = self.plugin_of(key).map(|p| p.kind()).ok()?;
+        Some(match &self.accounts.restart_account {
+            Some((task, account)) if *task == key.task => account.clone(),
+            _ => self.chosen_account(&kind),
+        })
     }
 
     /// 这个 Agent 用的账号：启动过的是启动时定下的，没启动过的是下次启动会用的。
@@ -292,12 +321,19 @@ impl Engine {
         }
         let kind = plugin.kind();
         let used = self.accounts.used.get(&key).map(Account::id).unwrap_or_default();
-        let Some((next, saved)) = self.ran_out(&kind, &used) else { return };
+        // Reported again while it already waits (or is being restarted).
+        if self.accounts.waits.busy(key) {
+            return;
+        }
+        let Some((next, saved)) = self.ran_out(&kind, &used) else {
+            self.wait_for_quota(key, &kind, &used);
+            return;
+        };
         if !saved {
             // Keep the previous selection until a switch can be saved.
             self.accounts.restart_account = Some((key.task, next));
         }
-        self.restart_after_limit(key);
+        self.restart_after_limit(key, &used);
         self.accounts.restart_account = None;
     }
 
@@ -314,12 +350,25 @@ impl Engine {
             return None;
         }
         self.accounts.exhausted.insert((kind.clone(), used.to_string()), Instant::now());
+        // What was read of it before is old now; the host reads when it is back again.
+        self.accounts.exhausted_until.remove(&(kind.clone(), used.to_string()));
+        let now = duolo_core::text::now_secs();
+        let exhausted_for = |a: &Account| {
+            let key = (kind.clone(), a.id());
+            match self.accounts.exhausted_until.get(&key) {
+                Some(&until) if until > now => Some(Duration::ZERO),
+                Some(_) => None,
+                None => self.accounts.exhausted.get(&key).map(Instant::elapsed),
+            }
+        };
         let chosen = self.chosen_account(kind);
         if chosen.id() != used {
-            return Some((chosen, true));
+            // Something else already moved on, unless to an account that has run out too.
+            if exhausted_for(&chosen).is_none_or(|elapsed| elapsed >= Duration::from_secs(3600)) {
+                return Some((chosen, true));
+            }
         }
         let accounts = self.accounts_of(kind).ok()?;
-        let exhausted_for = |a: &Account| self.accounts.exhausted.get(&(kind.clone(), a.id())).map(Instant::elapsed);
         let next = next_account(&accounts, used, &exhausted_for)?;
         let mut chosen = self.accounts.chosen.clone();
         chosen.insert(kind.0.clone(), next.id());
@@ -338,17 +387,32 @@ impl Engine {
         self.agents.get(kind).map(|plugin| plugin.account_vars(account)).unwrap_or_default()
     }
 
-    fn restart_after_limit(&mut self, key: AgentKey) {
+    /// Stops the agent whose account `from` ran out and starts it again with the account it uses now: in a new session
+    /// when its context is large, otherwise the same one, told to go on. Said in the task
+    /// ([`duolo_core::EventKind::AccountSwitched`]); a start that fails is tried once more ([`Engine::retry_restarts`]).
+    pub(crate) fn restart_after_limit(&mut self, key: AgentKey, from: &str) {
         let large = if self.accounts.fresh_session { self.large_context(key) } else { None };
         self.stop_agent(key);
         if let Some(context) = large {
             match self.fresh_session(key, context) {
-                Ok(_) => return,
+                Ok(next) => {
+                    if self.is_running(next) {
+                        let to = self.accounts.used.get(&next).map(Account::id).unwrap_or_default();
+                        self.switched(next, from, &to, true, true);
+                    } else {
+                        self.accounts.waits.retry_later(next, from, true);
+                    }
+                    return;
+                }
                 Err(err) => eprintln!("fresh session after switching accounts: {err:#}"),
             }
         }
+        let to = self.account_to_use(key).map(|a| a.id()).unwrap_or_default();
         if self.spawn(key, false).is_ok() {
             self.queue_message(key, t("account.continue"));
+            self.switched(key, from, &to, false, true);
+        } else {
+            self.accounts.waits.retry_later(key, from, false);
         }
     }
 

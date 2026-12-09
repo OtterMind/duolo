@@ -1,0 +1,217 @@
+//! Agents that ran out of usage with no account to go on with wait until usage is back, then go on by themselves;
+//! a start after switching accounts that failed is tried once more, then left for the user
+//! (docs/design/task-accounts.md). Both count as waiting for the user while they last.
+//!
+//! The engine only keeps what waits. When usage is back is read by the host from the accounts' usage, outside the
+//! engine's lock (`duolo_host::quota_wait`).
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use duolo_agent::Account;
+use duolo_core::text::now_secs;
+use duolo_core::{t, AgentKey, AgentKind, EventKind, TaskId};
+
+use crate::accounts::account_token;
+use crate::engine::Engine;
+
+/// How long after a failed start it is tried again.
+const RETRY_AFTER: Duration = Duration::from_secs(5);
+/// Going on after a wait and running out again within this long makes the next wait longer.
+const TRIES_FOR: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Debug, Default)]
+pub(crate) struct Waits {
+    waiting: HashMap<AgentKey, QuotaWait>,
+    /// Starts after switching accounts that failed once, to try again: since when, the account that ran out, and
+    /// whether it went on in a new session.
+    retry: HashMap<AgentKey, (Instant, String, bool)>,
+    /// Starts that failed twice: the `account_switched` event that says so.
+    failed: HashMap<AgentKey, u64>,
+    /// Times in a row an agent went on after a wait and ran out again, and when it last went on.
+    tries: HashMap<AgentKey, (u32, Instant)>,
+}
+
+impl Waits {
+    /// It started: whatever it waited for is over.
+    pub(crate) fn started(&mut self, key: AgentKey) {
+        self.waiting.remove(&key);
+        self.retry.remove(&key);
+        self.failed.remove(&key);
+    }
+
+    /// It waits for usage, or for its start to be tried again.
+    pub(crate) fn busy(&self, key: AgentKey) -> bool {
+        self.waiting.contains_key(&key) || self.retry.contains_key(&key)
+    }
+
+    pub(crate) fn retry_later(&mut self, key: AgentKey, from: &str, fresh: bool) {
+        self.retry.insert(key, (Instant::now(), from.to_string(), fresh));
+    }
+
+    fn forget_task(&mut self, task: TaskId) {
+        self.waiting.retain(|k, _| k.task != task);
+        self.retry.retain(|k, _| k.task != task);
+        self.failed.retain(|k, _| k.task != task);
+        self.tries.retain(|k, _| k.task != task);
+    }
+}
+
+/// An agent waiting for usage to come back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuotaWait {
+    pub key: AgentKey,
+    pub kind: AgentKind,
+    /// The `no_account_left` event it started with.
+    pub seq: u64,
+    /// When it started (Unix seconds).
+    pub since: u64,
+    /// When usage is back (Unix seconds), as far as the host read it.
+    pub until: Option<u64>,
+    /// The accounts it may go on with: every account when switching automatically, otherwise the one it used.
+    pub accounts: Vec<Account>,
+    /// Times in a row it went on after waiting and ran out again: each makes the next wait longer.
+    pub tries: u32,
+    /// The user chose another account meanwhile: go on with it at the next check.
+    pub now: bool,
+}
+
+impl Engine {
+    /// Account `used` ran out and no account can go on: wait for usage to come back, said in the task
+    /// ([`EventKind::NoAccountLeft`]).
+    pub(crate) fn wait_for_quota(&mut self, key: AgentKey, kind: &AgentKind, used: &str) {
+        let all = self.accounts_of(kind).unwrap_or_default();
+        let accounts: Vec<Account> = if self.auto_switch_account() == Some(true) {
+            all
+        } else {
+            all.into_iter().filter(|a| a.id() == used).collect()
+        };
+        let until = accounts.iter().filter_map(|a| self.exhausted_until(kind, &a.id())).min();
+        let event = EventKind::NoAccountLeft { agent: key.agent, resets_at: until.map(|s| s * 1000) };
+        let Some(seq) = self.record(key.task, event) else { return };
+        let tries = match self.accounts.waits.tries.get(&key) {
+            Some(&(tries, at)) if at.elapsed() < TRIES_FOR => tries,
+            _ => 0,
+        };
+        let wait = QuotaWait { key, kind: kind.clone(), seq, since: now_secs(), until, accounts, tries, now: false };
+        self.accounts.waits.waiting.insert(key, wait);
+    }
+
+    /// What waits for usage to come back, for the host to check against the accounts' usage.
+    pub fn quota_waits(&self) -> Vec<QuotaWait> {
+        self.accounts.waits.waiting.values().cloned().collect()
+    }
+
+    /// When the waiting agent's accounts are back (Unix seconds), as the host read it.
+    pub fn set_quota_until(&mut self, key: AgentKey, until: Option<u64>) {
+        if let Some(wait) = self.accounts.waits.waiting.get_mut(&key) {
+            wait.until = until;
+        }
+    }
+
+    /// The user chose an account of `kind`: what waits goes on with it.
+    pub(crate) fn wake_quota_waits(&mut self, kind: &AgentKind) {
+        for wait in self.accounts.waits.waiting.values_mut().filter(|w| w.kind == *kind) {
+            wait.now = true;
+        }
+    }
+
+    /// Usage is back: the waiting agent goes on, with `account` when given (one of [`QuotaWait::accounts`]),
+    /// otherwise the one chosen now.
+    pub fn end_quota_wait(&mut self, key: AgentKey, account: Option<Account>) {
+        let Some(wait) = self.accounts.waits.waiting.remove(&key) else { return };
+        self.accounts.waits.tries.insert(key, (wait.tries + 1, Instant::now()));
+        if let Some(account) = account.filter(|a| *a != self.chosen_account(&wait.kind)) {
+            self.accounts.restart_account = Some((key.task, account));
+        }
+        let from = self.accounts.used.get(&key).map(Account::id).unwrap_or_default();
+        self.restart_after_limit(key, &from);
+        self.accounts.restart_account = None;
+    }
+
+    /// Starts after switching accounts that failed: tried once more after [`RETRY_AFTER`]; failing again is said in
+    /// the task and waits for the user ([`Engine::restart_failed`]). Starting an agent is quick: called with each
+    /// snapshot.
+    pub fn retry_restarts(&mut self) {
+        let due: Vec<(AgentKey, String, bool)> = self
+            .accounts
+            .waits
+            .retry
+            .iter()
+            .filter(|(_, (at, _, _))| at.elapsed() >= RETRY_AFTER)
+            .map(|(key, (_, from, fresh))| (*key, from.clone(), *fresh))
+            .collect();
+        for (key, from, fresh) in due {
+            self.accounts.waits.retry.remove(&key);
+            if self.state.task(key.task).and_then(|t| t.agent(key.agent)).is_none() {
+                continue;
+            }
+            let to = self.account_to_use(key).map(|a| a.id()).unwrap_or_default();
+            let resumed = self.spawn(key, false).is_ok();
+            // A new session is told what to do by its handoff; the same one is told to go on.
+            if resumed && !fresh {
+                self.queue_message(key, t("account.continue"));
+            }
+            self.switched(key, &from, &to, fresh, resumed);
+        }
+    }
+
+    /// Says in the task that agent `key` went on with account `to` after `from` ran out; one that couldn't start
+    /// then waits for the user.
+    pub(crate) fn switched(&mut self, key: AgentKey, from: &str, to: &str, fresh: bool, resumed: bool) {
+        let event = EventKind::AccountSwitched {
+            agent: key.agent,
+            from: account_token(from),
+            to: account_token(to),
+            fresh,
+            resumed,
+        };
+        let seq = self.record(key.task, event);
+        if let (false, Some(seq)) = (resumed, seq) {
+            self.accounts.waits.failed.insert(key, seq);
+        }
+    }
+
+    /// The user's "Try now" / "Try again": the task's agent that waits for usage or failed to start goes on now, with
+    /// the account chosen now (the writer when none does). A start that fails is the user's error to see.
+    pub fn restart_agent(&mut self, task: TaskId) -> Result<()> {
+        let waits = &self.accounts.waits;
+        let waiting = waits.waiting.keys().chain(waits.failed.keys()).find(|k| k.task == task).copied();
+        let key = match waiting {
+            Some(key) => key,
+            None => self.writer_key(task)?,
+        };
+        let from = self.accounts.used.get(&key).map(Account::id).unwrap_or_default();
+        self.accounts.waits.started(key);
+        self.accounts.waits.tries.remove(&key);
+        self.stop_agent(key);
+        let to = self.account_to_use(key).map(|a| a.id()).unwrap_or_default();
+        self.spawn(key, false)?;
+        self.queue_message(key, t("account.continue"));
+        if to != from {
+            self.switched(key, &from, &to, false, true);
+        }
+        Ok(())
+    }
+
+    /// The user spoke to the agent: it no longer waits on its own.
+    pub(crate) fn user_took_over(&mut self, key: AgentKey) {
+        self.accounts.waits.started(key);
+        self.accounts.waits.tries.remove(&key);
+    }
+
+    /// The task's agent waiting for usage: its `no_account_left` event and when usage is back (Unix seconds).
+    pub fn quota_wait(&self, task: TaskId) -> Option<(u64, Option<u64>)> {
+        self.accounts.waits.waiting.values().find(|w| w.key.task == task).map(|w| (w.seq, w.until))
+    }
+
+    /// The task's agent that couldn't start after switching accounts: the `account_switched` event that says so.
+    pub fn restart_failed(&self, task: TaskId) -> Option<u64> {
+        self.accounts.waits.failed.iter().find(|(k, _)| k.task == task).map(|(_, seq)| *seq)
+    }
+
+    pub(crate) fn forget_quota_waits(&mut self, task: TaskId) {
+        self.accounts.waits.forget_task(task);
+    }
+}

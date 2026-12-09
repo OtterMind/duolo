@@ -18,6 +18,7 @@ pub mod phone;
 pub mod phone_theme;
 pub mod plugins;
 pub mod quota_events;
+pub mod quota_wait;
 pub mod reminders;
 pub mod remote;
 pub mod rpc;

@@ -163,6 +163,26 @@ pub enum EventKind {
         tokens: u64,
         window: u64,
     },
+    /// Agent `agent`'s account ran out and it went on with account `to`; `from` == `to` when it waited for that
+    /// account's usage to come back. Accounts are named by their token (`account_token` in duolo-engine, empty for
+    /// the default account), never their folder or email. `fresh`: it went on in a new session
+    /// ([`EventKind::FreshSession`] follows). `resumed`: false when it couldn't be started again.
+    AccountSwitched {
+        agent: u32,
+        from: String,
+        to: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fresh: bool,
+        #[serde(default = "yes")]
+        resumed: bool,
+    },
+    /// Agent `agent`'s account ran out and no account could go on: it waits for usage to come back and then goes on by
+    /// itself. `resets_at` (Unix milliseconds): the earliest any of them is back, when known.
+    NoAccountLeft {
+        agent: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resets_at: Option<u64>,
+    },
     /// 换了审阅的 Agent（插件 id）。
     ReviewerChanged {
         reviewer: String,
@@ -414,6 +434,10 @@ pub struct HandoffSeen {
     pub since: u64,
     #[serde(default)]
     pub turn: u64,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// 照着画面按键时能按的键（[`Command::PressKeys`]）和发给终端的字节：数字选项、方向键、回车、Esc、Tab。

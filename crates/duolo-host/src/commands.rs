@@ -427,6 +427,13 @@ host_commands! {
         Ok(host.engine().resume_earlier_session(TaskId(task))?.agent)
     }
 
+    /// The task's agent waiting for usage to come back, or that failed to start after switching accounts, goes on
+    /// now (docs/design/task-accounts.md).
+    fn restart_agent(host, task: u64) -> () {
+        launches();
+        host.engine().restart_agent(TaskId(task))
+    }
+
     /// Forks a new task: a new worktree from the current code, where `kind` continues with the handoff notes and
     /// `request`; the original task keeps going. Returns the new task.
     /// A new task as the desktop's new-task panel asks for it (on a remote host too). Returns its number.

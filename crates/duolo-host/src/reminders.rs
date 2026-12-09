@@ -1,7 +1,7 @@
 //! Derives the task states and pending bot decisions used by plugin reminders and phone notifications.
 
 use crate::live::{StatesReport, TaskStatus};
-use crate::view::{PlanView, Snapshot, TaskView};
+use crate::view::{AccountNoteView, PlanView, Snapshot, TaskView};
 use duolo_core::pending::{self, PlanFacts};
 use duolo_core::wire::{NoticeReason, TaskState};
 use duolo_core::{tf, Risk, TaskId};
@@ -21,7 +21,8 @@ pub struct Notice {
 /// reminded of: Duolo Bot's plans to approve (`plan-<id>`) and question (`ask-<at>`), a task's choice to make
 /// (`prompt-<event>`), and the review findings the writer declined, for the user to decide on
 /// (`review-<round>-<item>-<revision>`, which every reply moves on: declined again after "fix it anyway" is a new thing
-/// to decide), unless the user looked at them as they are and closed the review.
+/// to decide), unless the user looked at them as they are and closed the review; and its agent waiting for usage to
+/// come back (`quota-<event>`) or that couldn't start after switching accounts (`restart-<event>`).
 /// The same things as "N waiting for you" (`duolo_core::pending`), and phones get them as `TaskOverview::waiting`.
 pub fn waiting(snapshot: &Snapshot, task: &TaskView) -> Vec<String> {
     if Some(task.id) == snapshot.bot {
@@ -44,6 +45,11 @@ pub fn waiting(snapshot: &Snapshot, task: &TaskView) -> Vec<String> {
     if let Some(waiting) = task.waiting.as_ref().filter(|_| task.state == TaskState::NeedsYou) {
         keys.push(format!("prompt-{}", waiting.seq));
     }
+    match &task.account_note {
+        Some(AccountNoteView::Waiting { seq, .. }) => keys.push(format!("quota-{seq}")),
+        Some(AccountNoteView::Failed { seq, .. }) => keys.push(format!("restart-{seq}")),
+        _ => {}
+    }
     if let Some(review) = &task.review {
         keys.extend(
             review
@@ -62,6 +68,8 @@ pub fn reason_of(key: &str) -> NoticeReason {
         Some("plan") => NoticeReason::Plan,
         Some("ask") => NoticeReason::Ask,
         Some("review") => NoticeReason::Decide,
+        Some("quota") => NoticeReason::Quota,
+        Some("restart") => NoticeReason::Crashed,
         _ => NoticeReason::Prompt,
     }
 }
@@ -119,6 +127,22 @@ pub fn word_each(snapshot: &Snapshot, task: &TaskView, keys: &[String]) -> Vec<W
                 worded.text = tf("notify.reviewDecide", &[("agent", agent), ("count", &reviews.len())]);
                 worded.round = review.round.max(1);
                 worded.keys.clone_from(&reviews);
+            }
+            "quota" => {
+                let Some(AccountNoteView::Waiting { agent, until, .. }) = &task.account_note else { continue };
+                let agent = agent_name(snapshot, agent);
+                let left = until.map(|at| at.saturating_sub(duolo_core::text::now_secs() * 1000) / 60_000);
+                worded.text = match left {
+                    Some(minutes) if minutes >= 60 => {
+                        tf("notify.quotaWaitHours", &[("agent", &agent), ("count", &minutes.div_ceil(60))])
+                    }
+                    Some(minutes) => tf("notify.quotaWaitMinutes", &[("agent", &agent), ("count", &minutes.max(1))]),
+                    None => tf("notify.quotaWait", &[("agent", &agent)]),
+                };
+            }
+            "restart" => {
+                let Some(AccountNoteView::Failed { agent, .. }) = &task.account_note else { continue };
+                worded.text = tf("notify.restartFailed", &[("agent", &agent_name(snapshot, agent))]);
             }
             _ => worded.text = task.waiting.as_ref().map(|w| w.question.clone()).unwrap_or_else(|| task.last.clone()),
         }
@@ -273,6 +297,14 @@ pub fn bot_waiting(snapshot: &Snapshot) -> Option<String> {
     let ask = snapshot.bot_ask.as_ref()?;
     let question = if ask.question.is_empty() { ask.options.join(" / ") } else { ask.question.clone() };
     Some(duolo_core::tf("notify.botAsk", &[("question", &question)]))
+}
+
+/// An agent's name by its plugin id, as the snapshot's tasks show it.
+fn agent_name(snapshot: &Snapshot, kind: &str) -> String {
+    tasks(snapshot)
+        .flat_map(|t| &t.agents)
+        .find(|a| a.kind == kind)
+        .map_or_else(|| kind.to_string(), |a| a.name.clone())
 }
 
 pub fn tasks(snapshot: &Snapshot) -> impl Iterator<Item = &TaskView> {

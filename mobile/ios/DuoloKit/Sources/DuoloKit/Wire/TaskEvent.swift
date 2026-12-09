@@ -31,6 +31,11 @@ public struct TaskEvent: Codable, Hashable, Sendable {
         case writerChanged
         /// 换账号时上下文太大，开了新会话接着做：原来会话的上下文和模型窗口（token）。
         case freshSession(tokens: Int64, window: Int64)
+        /// An account ran out and the agent went on with `to` (tokens, `""` is the default account); `from == to` when it
+        /// waited for that account's usage. `fresh`: in a new session. `resumed`: false when it couldn't start.
+        case accountSwitched(from: String, to: String, fresh: Bool, resumed: Bool)
+        /// Every account ran out: it waits for usage and goes on by itself. `resetsAt`: Unix ms, when known.
+        case noAccountLeft(resetsAt: Int64?)
         /// Duolo Bot started over in a new conversation: what came before is an earlier one.
         case conversationStarted
         /// Something Duolo told Duolo Bot on its own (a task stopped, a summary, a patrol), not the user.
@@ -45,6 +50,8 @@ public struct TaskEvent: Codable, Hashable, Sendable {
     private enum Keys: String, CodingKey {
         case task, seq, at, type, title, branch, speaker, text, tool, target, status, question, detail, options
         case transform, reviewer, ok, verdict, issues, summary, files, insertions, deletions, tokens, window, images
+        case from, to, fresh, resumed
+        case resetsAt = "resets_at"
     }
 
     public init(from decoder: Decoder) throws {
@@ -79,6 +86,11 @@ public struct TaskEvent: Codable, Hashable, Sendable {
         case "writer_changed": return .writerChanged
         case "fresh_session":
             return .freshSession(tokens: try c.decode(Int64.self, forKey: .tokens), window: try c.decode(Int64.self, forKey: .window))
+        case "account_switched":
+            return .accountSwitched(
+                from: try text(.from), to: try text(.to), fresh: try c.decodeIfPresent(Bool.self, forKey: .fresh) ?? false,
+                resumed: try c.decodeIfPresent(Bool.self, forKey: .resumed) ?? true)
+        case "no_account_left": return .noAccountLeft(resetsAt: try c.decodeIfPresent(Int64.self, forKey: .resetsAt))
         case "review_finished":
             return .reviewFinished(
                 ok: try c.decode(Bool.self, forKey: .ok), verdict: try text(.verdict),

@@ -461,6 +461,8 @@ pub enum NoticeReason {
     Reviewed,
     /// Several at once, summed up.
     Summary,
+    /// Its agent ran out of usage on every account and waits for it to come back.
+    Quota,
 }
 
 impl NoticeReason {
@@ -475,6 +477,7 @@ impl NoticeReason {
             Self::Written => "written",
             Self::Reviewed => "reviewed",
             Self::Summary => "summary",
+            Self::Quota => "quota",
         }
     }
 

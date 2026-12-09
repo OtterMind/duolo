@@ -712,6 +712,11 @@ pub fn resume_earlier_session(state: State<'_, AppState>, task: u64) -> Res<u32>
 }
 
 #[tauri::command]
+pub fn restart_agent(state: State<'_, AppState>, task: u64) -> Res<()> {
+    Ok(host::restart_agent(&state.host, task)?)
+}
+
+#[tauri::command]
 pub async fn fork_task(app: AppHandle, task: u64, kind: String, request: String) -> Res<u64> {
     blocking(app, move |state| host::fork_task(&state.host, task, kind, request)).await
 }

@@ -1853,7 +1853,7 @@ impl Engine {
         let prompt = match agent.role {
             _ if resume => None,
             _ if agent.prompt.is_some() => agent.prompt.clone(),
-            AgentRole::Writer => Some(task.prompt.clone()).filter(|_| Self::has_request(task)),
+            AgentRole::Writer => Self::has_request(task).then(|| task.prompt.clone()),
             AgentRole::Shell => None,
             AgentRole::Reviewer => Some(self.config.review_prompt_for(
                 &task.base,
@@ -2136,8 +2136,6 @@ pub(crate) fn refuses_option(screen: &str, option: &str) -> bool {
 pub(crate) mod tests {
     use std::process::Command;
     use std::thread;
-
-    use duolo_core::Verdict;
 
     use super::*;
 
@@ -2632,7 +2630,7 @@ pub(crate) mod tests {
         let late = engine.findings_message(id, 1, None).unwrap_err();
         assert_eq!(late.downcast_ref::<UserError>(), Some(&UserError::ReviewChanged));
         let second = finish(&mut engine);
-        assert_eq!(second.verdict(), Verdict::Pass, "{}", second.output);
+        assert_eq!(second.verdict(), duolo_core::Verdict::Pass, "{}", second.output);
         assert_eq!((second.round, second.reason.as_ref()), (2, None));
         let task = engine.state().task(id).unwrap();
         assert_eq!(task.earlier_reviews.len(), 1);
@@ -2687,10 +2685,10 @@ fi"#;
 
         engine.start_review(id).unwrap();
         let second = finish(&mut engine);
-        assert_eq!(second.verdict(), Verdict::Pass, "{}", second.output);
+        assert_eq!(second.verdict(), duolo_core::Verdict::Pass, "{}", second.output);
         engine.start_review(id).unwrap();
         let third = finish(&mut engine);
-        assert_eq!(third.verdict(), Verdict::Pass, "{}", third.output);
+        assert_eq!(third.verdict(), duolo_core::Verdict::Pass, "{}", third.output);
     }
 
     /// 叫谁来审阅随时选：记在任务上，也成为以后新任务的默认，重开引擎也记得。

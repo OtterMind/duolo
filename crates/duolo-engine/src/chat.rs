@@ -159,7 +159,7 @@ impl Engine {
         launch.args.extend(self.tool_args(key, plugin));
         let resumed = !fresh && agent.launched;
         // The first message, sent only in a new session.
-        let prompt = agent.prompt.clone().or_else(|| Some(task.prompt.clone()).filter(|_| Self::has_request(task)));
+        let prompt = agent.prompt.clone().or_else(|| Self::has_request(task).then(|| task.prompt.clone()));
         let protocol = Protocol::from_name(&launch.protocol).ok_or(UserError::ChatUnsupported)?;
         let prefs = self.launch_prefs(key);
         let mut spec = Spec {

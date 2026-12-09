@@ -19,5 +19,4 @@ sha2.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 tempfile.workspace = true
 toml.workspace = true
-uuid.workspace = true
 

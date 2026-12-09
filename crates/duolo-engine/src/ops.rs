@@ -319,11 +319,7 @@ pub fn submit(engine: &Mutex<Engine>, key: AgentKey, text: &str) -> Result<()> {
     let _in_order = turn.lock().unwrap_or_else(|p| p.into_inner());
     let hooks = lock(engine).prompt_hooks();
     let transform = crate::hooks::transform(hooks.as_deref(), key, text);
-    let mut engine = lock(engine);
-    let sent = transform.as_ref().map_or(text, |t| &t.sent).to_string();
-    // Before it goes: an agent whose record isn't read has it recorded as it is typed.
-    engine.remember_transform(key, text, transform);
-    engine.submit(key, sent.as_str())
+    lock(engine).send_transformed(key, text, transform, |engine, sent| engine.submit(key, sent))
 }
 
 /// Sends comments on the diff to the task's writer (see [`Engine::send_comments`]). A running agent gets them
@@ -411,10 +407,7 @@ fn send_checked(
         return Err(UserError::AgentNotRunning.into());
     }
     still(&engine)?;
-    let sent = transform.as_ref().map_or(text, |t| &t.sent).to_string();
-    // Before it goes: an agent whose record isn't read has it recorded as it is typed.
-    engine.remember_transform(key, text, transform);
-    engine.send_message_with(task, text, &sent, images)
+    engine.send_transformed(key, text, transform, |engine, sent| engine.send_message_with(task, text, sent, images))
 }
 
 /// Runs a task-creating command a remote host got through the desktop, once per id: the desktop sends it again when
@@ -439,12 +432,16 @@ pub fn execute(engine: &Mutex<Engine>, command: Command) -> CommandResult {
 
 /// 执行别的设备发来的命令，`origin` 是命令编号：新建的任务记下它，重发时用 [`created_by`] 找回。
 /// A phone's [`Command::ResetUsageLimit`]: the account found under the engine's lock, the provider asked without it.
-/// Only a reset spent is done; nothing to reset and none left are said as their errors.
+/// Only a reset spent is done; nothing to reset and none left are said as their errors. Answered at once: the phone
+/// asks for the accounts again itself.
 fn reset_usage_limit(engine: &Mutex<Engine>, kind: &AgentKind, token: &str) -> Result<()> {
-    use crate::usage::{ResetOutcome, ResetProblem, UsageCache};
+    use crate::usage::{ResetOutcome, ResetProblem};
     let target = lock(engine).usage_target_of(kind, token, true).ok_or(UserError::AccountNotFound)?;
-    match UsageCache::default().reset(&target) {
-        Ok(ResetOutcome::Reset { .. }) => Ok(()),
+    match crate::usage::spend_reset(&target) {
+        Ok(ResetOutcome::Reset { .. }) => {
+            lock(engine).limit_reset(kind, &target.account_id());
+            Ok(())
+        }
         Ok(ResetOutcome::NothingToReset) => Err(UserError::UsageResetNothing.into()),
         Ok(ResetOutcome::NoCredit) => Err(UserError::UsageResetNoCredit.into()),
         Err(ResetProblem::NotOffered) => Err(UserError::UsageResetNotOffered.into()),

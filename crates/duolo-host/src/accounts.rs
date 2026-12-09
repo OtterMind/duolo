@@ -32,7 +32,10 @@ pub fn reset_usage_limit(host: &HostState, kind: &AgentKind, id: &str, token: bo
     use duolo_engine::usage::ResetProblem;
     let target = host.engine().usage_target_of(kind, id, token).ok_or(UserError::AccountNotFound)?;
     match host.usage.reset(&target) {
-        Ok(duolo_engine::usage::ResetOutcome::Reset { .. }) => Ok("reset"),
+        Ok(duolo_engine::usage::ResetOutcome::Reset { .. }) => {
+            host.engine().limit_reset(kind, &target.account_id());
+            Ok("reset")
+        }
         Ok(duolo_engine::usage::ResetOutcome::NothingToReset) => Ok("nothingToReset"),
         Ok(duolo_engine::usage::ResetOutcome::NoCredit) => Ok("noCredit"),
         Err(ResetProblem::NotOffered) => Err(UserError::UsageResetNotOffered.into()),

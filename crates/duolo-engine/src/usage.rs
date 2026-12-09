@@ -27,6 +27,13 @@ pub struct UsageTarget {
     home: Home,
 }
 
+impl UsageTarget {
+    /// The account it reads ([`Account::id`]).
+    pub fn account_id(&self) -> String {
+        self.account.id()
+    }
+}
+
 /// 最近一次没查到的原因。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UsageProblem {
@@ -278,16 +285,7 @@ impl UsageCache {
     /// Spends one of the account's usage-limit resets, then reads its usage again (its windows start over). Takes
     /// seconds: never while holding the engine's lock.
     pub fn reset(&self, target: &UsageTarget) -> Result<ResetOutcome, ResetProblem> {
-        if !target.source.offers_reset() {
-            return Err(ResetProblem::NotOffered);
-        }
-        let at = target.plugin.usage_location(&target.home, &target.account).ok_or(ResetProblem::SignedOut)?;
-        // Named once: tried again after a failed answer, it isn't spent a second time.
-        let request = uuid::Uuid::new_v4().to_string();
-        let mut outcome = spend(target, &at, &request);
-        if outcome == Err(ResetProblem::Failed) {
-            outcome = spend(target, &at, &request);
-        }
+        let outcome = spend_reset(target);
         if outcome.is_ok() {
             self.force(target);
         }
@@ -346,6 +344,22 @@ impl UsageCache {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
         self.entries.lock().unwrap_or_else(|p| p.into_inner())
     }
+}
+
+/// Spends one of the account's usage-limit resets, without reading its usage again (see [`UsageCache::reset`]).
+/// Takes seconds: never while holding the engine's lock.
+pub fn spend_reset(target: &UsageTarget) -> Result<ResetOutcome, ResetProblem> {
+    if !target.source.offers_reset() {
+        return Err(ResetProblem::NotOffered);
+    }
+    let at = target.plugin.usage_location(&target.home, &target.account).ok_or(ResetProblem::SignedOut)?;
+    // Named once: tried again after a failed answer, it isn't spent a second time.
+    let request = uuid::Uuid::new_v4().to_string();
+    let outcome = spend(target, &at, &request);
+    if outcome == Err(ResetProblem::Failed) {
+        return spend(target, &at, &request);
+    }
+    outcome
 }
 
 /// Asks the provider to spend one reset, named `request`.

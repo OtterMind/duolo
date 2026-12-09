@@ -1542,7 +1542,7 @@ impl Engine {
             // 需求已经随启动交给 Agent 了，排队的消息里有同样的话就不再发一遍。
             let prompt = self.state.task(key.task).map(|t| t.prompt.clone()).unwrap_or_default();
             self.drop_queued(key, &prompt);
-            self.remember_request_images(key);
+            self.took_request(key, paste_later.is_some());
         }
         if let Some(text) = paste_later {
             self.queue_message(key, text);
@@ -1917,13 +1917,26 @@ impl Engine {
     }
 
     /// After starting `key` in a terminal with the request: its images go on the event the agent's record of it
-    /// becomes.
-    pub(crate) fn remember_request_images(&mut self, key: AgentKey) {
+    /// becomes. A writer whose record Duolo doesn't read has it recorded now when it went with the start (an argument,
+    /// a flag), so the conversation keeps it; a `pasted` one is recorded as it is typed (`type_message`).
+    pub(crate) fn took_request(&mut self, key: AgentKey, pasted: bool) {
         let images: Vec<_> = self.request_images(key).unwrap_or_default().into_iter().map(|a| a.image).collect();
         let Some(task) = self.state.task(key.task) else { return };
         let Some(agent) = task.agent(key.agent) else { return };
         let sent = agent.prompt.clone().unwrap_or_else(|| task.prompt.clone());
-        self.remember_images(key, &sent, &images);
+        let given = agent.role == AgentRole::Writer && (agent.prompt.is_some() || Self::has_request(task));
+        if given && !pasted && !self.plugin_of(key).is_ok_and(|p| p.reads_conversation()) {
+            let kind = EventKind::Message {
+                transform: None,
+                images,
+                speaker: duolo_core::Speaker::User,
+                agent: key.agent,
+                text: sent,
+            };
+            self.record(key.task, kind);
+        } else {
+            self.remember_images(key, &sent, &images);
+        }
     }
 
     /// 任务里某个 Agent 的插件。

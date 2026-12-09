@@ -445,6 +445,29 @@ impl Engine {
         }
     }
 
+    /// Sends `original` as the prompt hooks changed it (`transform`) with `send`. The rewrite is remembered before it
+    /// goes (an agent whose record isn't read has it recorded as it is typed), and taken back when it didn't go: a
+    /// later message with the same text isn't taken for this one.
+    pub(crate) fn send_transformed(
+        &mut self,
+        key: AgentKey,
+        original: &str,
+        transform: Option<duolo_core::PromptTransform>,
+        send: impl FnOnce(&mut Self, &str) -> Result<()>,
+    ) -> Result<()> {
+        let sent = transform.as_ref().map_or(original, |t| &t.sent).to_string();
+        let remembered = transform.is_some();
+        self.remember_transform(key, original, transform);
+        let result = send(self, &sent);
+        if result.is_err() && remembered {
+            let queue = self.live.rewrites.entry(key).or_default();
+            if queue.back().is_some_and(|(said, t)| said == original && t.sent == sent) {
+                queue.pop_back();
+            }
+        }
+        result
+    }
+
     /// Keep the user's words in conversation history and attach the effective input for auditing.
     pub(crate) fn record(&mut self, task: TaskId, mut kind: EventKind) -> Option<u64> {
         if let EventKind::Message { speaker: Speaker::User, agent, text, transform, images } = &mut kind {
@@ -1908,6 +1931,54 @@ mod tests {
             said(&events),
             vec![("Export orders".to_string(), None), ("and Excel".to_string(), Some("and Excel, please".to_string()))]
         );
+        engine.shutdown();
+    }
+
+    /// A rewritten message that didn't go is forgotten: the same words sent later aren't taken for it.
+    #[test]
+    fn a_rewrite_that_did_not_go_is_forgotten() {
+        let (_dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "x").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let polite =
+            || Some(duolo_core::PromptTransform { sent: "and Excel, please".into(), plugins: vec!["polite".into()] });
+        let failed = engine.send_transformed(key, "and Excel", polite(), |_, _| Err(anyhow::anyhow!("gone")));
+        assert!(failed.is_err());
+        assert!(engine.live.rewrites.get(&key).is_none_or(|q| q.is_empty()));
+        engine.send_transformed(key, "and Excel", polite(), |_, _| Ok(())).unwrap();
+        assert_eq!(engine.live.rewrites.get(&key).map(|q| q.len()), Some(1));
+    }
+
+    /// The request given as an argument to an agent whose record Duolo doesn't read is in the conversation, once.
+    #[test]
+    fn a_request_given_as_an_argument_to_an_agent_whose_record_is_not_read_is_recorded() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/toy");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let manifest = "schema = 1\nid = \"toy\"\nname = \"Toy\"\ncommand = \"sh\"\n\
+                        [start]\nargs = [\"-c\", \"exec cat\", \"toy\"]\nprompt = \"argument\"\n\
+                        [screen]\napproval = []\nbusy = []\nchoosing = []\n";
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        let toy = duolo_core::AgentKind("toy".into());
+        let opts = crate::TaskOptions { writer: Some(toy), ..Default::default() };
+        let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let said = |events: &[TaskEvent]| {
+            events
+                .iter()
+                .filter_map(|e| match &e.kind {
+                    EventKind::Message { speaker: Speaker::User, text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let events = wait_for(&mut engine, "the request", |all| !said(all).is_empty());
+        thread::sleep(Duration::from_millis(300));
+        let events = [events, engine.poll_events()].concat();
+        assert_eq!(said(&events), vec!["Export orders".to_string()]);
         engine.shutdown();
     }
 

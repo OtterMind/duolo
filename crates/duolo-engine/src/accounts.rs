@@ -83,6 +83,11 @@ impl Engine {
         Ok(())
     }
 
+    /// One of the account's usage-limit resets was spent: it no longer counts as run out when switching.
+    pub fn limit_reset(&mut self, kind: &AgentKind, id: &str) {
+        self.accounts.exhausted.remove(&(kind.clone(), id.to_string()));
+    }
+
     /// [`Engine::choose_account`] by the id phones know it by ([`account_token`]).
     pub fn choose_account_by_token(&mut self, kind: &AgentKind, token: &str) -> Result<()> {
         let id = self
@@ -491,6 +496,19 @@ mod tests {
         assert_eq!(next_account(&accounts, "c", &|_| Some(Duration::from_secs(3600))), Some(accounts[0].clone()));
         assert_eq!(next_account(&accounts, "c", &|_| Some(Duration::ZERO)), None);
         assert_eq!(next_account(&accounts[..1], "a", &|_| None), None);
+    }
+
+    /// An account whose limit was reset is switched back to when the next one runs out, within the hour.
+    #[test]
+    fn a_reset_account_is_switched_to_again() {
+        let (_dir, mut engine, _) = crate::engine::tests::engine_with_repo();
+        let claude = AgentKind("claude".into());
+        engine.set_auto_switch_account(true).unwrap();
+        let first = Account::default_account().id();
+        let second = engine.new_account_dir(&claude).unwrap().display().to_string();
+        assert_eq!(engine.ran_out(&claude, &first).map(|(a, _)| a.id()), Some(second.clone()));
+        engine.limit_reset(&claude, &first);
+        assert_eq!(engine.ran_out(&claude, &second).map(|(a, _)| a.id()), Some(first));
     }
 
     /// A switch that can't be saved isn't used either, and says so: a phone isn't told it worked only for it to be

@@ -304,6 +304,11 @@ impl Engine {
     fn record_history(&mut self, key: AgentKey, entries: Vec<Entry>) {
         let mut known: HashMap<EventKind, usize> = HashMap::new();
         for mut event in self.live.log.since(key.task, 0).unwrap_or_default() {
+            // What Duolo told the bot comes back as the user's words.
+            if let EventKind::Notice { agent, text } = event.kind {
+                event.kind =
+                    EventKind::Message { transform: None, images: Vec::new(), speaker: Speaker::User, agent, text };
+            }
             if let EventKind::Message { text, transform, images, .. } = &mut event.kind {
                 if let Some(audit) = transform.take() {
                     *text = audit.sent;
@@ -813,5 +818,10 @@ mod tests {
         let messages =
             events.iter().filter(|e| matches!(e.kind, EventKind::Message { .. } | EventKind::Tool { .. })).count();
         assert_eq!(messages, 3, "终端里记过的、上次接回时补过的都不再记");
+        // What Duolo told the bot, replayed as the user's words, stays a notice.
+        engine.record(task, EventKind::Notice { agent: key.agent, text: "#94 stopped".into() });
+        let before = engine.events_since(task, 0).unwrap().len();
+        engine.record_history(key, vec![Entry::User("#94 stopped".into())]);
+        assert_eq!(engine.events_since(task, 0).unwrap().len(), before);
     }
 }

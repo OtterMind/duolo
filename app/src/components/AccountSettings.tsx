@@ -162,7 +162,7 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
     api
       .chooseAccount(agent, a.id)
       .then(() => {
-        setAccounts((list) => list && list.map((x) => ({ ...x, chosen: x.id === a.id })));
+        setAccounts((list) => list.map((x) => ({ ...x, chosen: x.id === a.id })));
         accountsChanged();
       })
       .catch(onError);

@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 
 use duolo_core::text::now_secs;
-use duolo_core::{t, Departure, EventKind, Speaker, Task, TaskEvent, TaskId};
+use duolo_core::{Departure, EventKind, Speaker, Task, TaskEvent, TaskId};
 
 use crate::engine::Engine;
 
@@ -35,10 +35,13 @@ const POINTER_INTRO: &str = "Read the handoff for this task before anything else
 pub(crate) const REQUEST_INTRO: &str = "\n\nWhat the user wants you to do now:\n";
 
 /// Duolo said this to the agent (a handoff, a welcome back, "continue" after switching accounts), not the user.
+/// "Continue" in any language: it was said in the one chosen then, which may since have changed.
 fn said_by_duolo(text: &str) -> bool {
     let text = text.trim();
+    let continues = ["account.continue", "account.moved", "account.resume"];
     [TAKEOVER_INTRO, FRESH_INTRO, WELCOME_INTRO, POINTER_INTRO].iter().any(|intro| text.starts_with(intro))
-        || ["account.continue", "account.moved", "account.resume"].iter().any(|key| text == t(key).trim())
+        || duolo_core::i18n::locales()
+            .any(|locale| continues.iter().any(|key| text == duolo_core::i18n::translate(locale, key).trim()))
 }
 
 /// The user's own words in a message read back from an agent's transcript: the text as it is, except for what
@@ -341,6 +344,7 @@ fn cut_between(text: &str, head: usize, tail: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use duolo_core::t;
 
     fn line(seq: u64, who: &str, text: &str) -> Line {
         Line { seq, user: who == "User", who: who.into(), text: text.into() }
@@ -397,6 +401,8 @@ mod tests {
         assert_eq!(user_words(&format!("{POINTER_INTRO}: /x.md")), None);
         assert_eq!(user_words(&t("account.continue")), None);
         assert_eq!(user_words(&t("account.resume")), None);
+        // Said in another language than the one chosen now.
+        assert_eq!(user_words(&duolo_core::i18n::translate("zh-CN", "account.moved")), None);
         assert_eq!(user_words("You are taking too long"), Some("You are taking too long"));
         // The request passed on with a note is the user's.
         let note = format!("{WELCOME_INTRO}. …\n\n[#3 User] Old ask{REQUEST_INTRO} Add a total row \n");

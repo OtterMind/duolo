@@ -1012,13 +1012,15 @@ impl Engine {
         if self.session_mut(key).ok_or(UserError::AgentNotRunning)?.poll_exit().is_some() {
             return Err(UserError::AgentNotRunning.into());
         }
-        self.user_took_over(key);
         // Behind messages already waiting: they go first.
         let waiting = self.live.pending.get(&key).is_some_and(|q| !q.is_empty());
         if !waiting && self.accepts_message(key) {
-            return self.type_message(key, &message);
+            self.type_message(key, &message)?;
+        } else {
+            self.queue_message(key, message);
         }
-        self.queue_message(key, message);
+        // Once it got there (or waits its turn): typing it failing leaves the wait as it was.
+        self.user_took_over(key);
         Ok(())
     }
 
@@ -2785,6 +2787,10 @@ mod tests {
             events.iter().any(|e| e.seq > seq && matches!(e.kind, EventKind::NoAccountLeft { .. }))
         });
         assert!(events.iter().any(|e| e.seq > seq && matches!(e.kind, EventKind::AccountSwitched { .. })));
+        // Woken by the user with another account meanwhile: a reset leaves it to go on with that one at the next check.
+        engine.wake_quota_wait(key);
+        engine.limit_reset(&duolo_core::AgentKind("claude".into()), "");
+        assert!(engine.quota_wait(task).is_some_and(|w| w.now));
 
         // Typing into its terminal is taking it over: it no longer goes on by itself.
         engine.user_typed(key, b"x");
@@ -2865,6 +2871,13 @@ mod tests {
         assert!(!screen(&engine, key).contains(&second_id), "{}", screen(&engine, key));
         let events = engine.events_since(task, 0).unwrap();
         assert!(events.iter().any(|e| matches!(&e.kind, EventKind::AccountSwitched { to, .. } if to.is_empty())));
+
+        // Switched by the user with usage left: told so, and nothing in the task says an account ran out.
+        let last = events.last().map_or(0, |e| e.seq);
+        engine.set_task_account(task, Some(&second_id), true).unwrap();
+        wait_screen(&mut engine, key, "I switched you to another account");
+        let events = engine.events_since(task, last).unwrap();
+        assert!(!events.iter().any(|e| matches!(e.kind, EventKind::AccountSwitched { .. })), "{events:#?}");
         engine.close_task(task).unwrap();
     }
 

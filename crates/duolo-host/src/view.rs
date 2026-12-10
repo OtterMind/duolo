@@ -1189,6 +1189,11 @@ fn account_note(
         return None;
     }
     let (from, to) = (folder(engine, &kind, &switched.from), folder(engine, &kind, &switched.to));
+    // Since moved on to another account (the user switched): what it said is no longer how things are.
+    let key = duolo_core::AgentKey { task: task.id, agent: switched.agent };
+    if engine.started_account(key).is_some_and(|now| now != to) {
+        return None;
+    }
     Some(AccountNoteView::Switched { seq: switched.seq, agent: kind.0, from, to })
 }
 

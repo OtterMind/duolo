@@ -252,7 +252,7 @@ function UsagePanel({
   const others = rows.filter(row => row.account !== usage.account);
   const choose = (id: string) =>
     api.chooseAccount(agent, id, task).then(() => {
-      setAccounts((list) => list && list.map((a) => ({ ...a, chosen: a.id === id })));
+      setAccounts((list) => list.map((a) => ({ ...a, chosen: a.id === id })));
       accountsChanged();
     }, () => {});
   const now = Date.now() / 1000;

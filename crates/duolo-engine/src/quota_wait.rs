@@ -216,7 +216,8 @@ impl Engine {
     }
 
     /// Stops `key` and starts it again with the account it uses now, told to go on. When the start fails, what it
-    /// waited for is kept: the button, and going on by itself.
+    /// waited for is kept: the button, and going on by itself. Neither waiting nor failed to start: the user switched
+    /// accounts with enough usage left.
     pub(crate) fn restart_now(&mut self, key: AgentKey) -> Result<()> {
         let from = self.accounts.used.get(&key).map(Account::id).unwrap_or_default();
         let wait = self.accounts.waits.waiting.remove(&key);
@@ -232,7 +233,9 @@ impl Engine {
         }
         self.accounts.waits.tries.remove(&key);
         self.queue_message(key, continue_message(&from, &to, limit));
-        if to != from {
+        // Said in the task only after a usage limit: the event says the old account ran out, and a switch the user
+        // chose is theirs to know.
+        if limit && to != from {
             self.switched(key, &from, &to, false, true);
         }
         Ok(())
@@ -249,14 +252,15 @@ impl Engine {
         self.accounts.waits.waiting.values().find(|w| w.key.task == task)
     }
 
-    /// A usage-limit reset was spent on account `id` of `kind`: what waits for it goes on with it now.
+    /// A usage-limit reset was spent on account `id` of `kind`: what waits for it goes on with it now. Except what the
+    /// user already woke with another account ([`QuotaWait::now`]): it goes on with that one at the next check.
     pub(crate) fn reset_quota_waits(&mut self, kind: &AgentKind, id: &str) {
         let due: Vec<(AgentKey, u64, Account)> = self
             .accounts
             .waits
             .waiting
             .values()
-            .filter(|w| w.kind == *kind)
+            .filter(|w| w.kind == *kind && !w.now)
             .filter_map(|w| w.accounts.iter().find(|a| a.id() == id).map(|a| (w.key, w.seq, a.clone())))
             .collect();
         for (key, seq, account) in due {

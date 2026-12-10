@@ -17,7 +17,7 @@ import {
 } from "../lib/schedule";
 import { AgentIcon } from "./AgentIcon";
 import { AccountPicker } from "./AccountPicker";
-import { projectOn } from "../lib/hosts";
+import { projectOn, taskOn } from "../lib/hosts";
 
 const ICON = { size: 14, strokeWidth: 1.75 };
 
@@ -42,8 +42,9 @@ type Place = { kind: "none" } | { kind: "project"; project: string } | { kind: "
 
 const placeValue = (p: Place) => (p.kind === "none" ? "none" : p.kind === "project" ? `p:${p.project}` : `t:${p.task}`);
 
-/** The host a new task of the place runs on, "" for this computer: an account is a folder on that host. */
-const placeHost = (p: Place) => (p.kind === "project" ? (projectOn(p.project)?.host ?? "") : "");
+/** The host of the place's project or task, "" for this computer. */
+const placeHost = (p: Place) =>
+  p.kind === "project" ? (projectOn(p.project)?.host ?? "") : p.kind === "task" ? (taskOn(p.task)?.host ?? "") : "";
 
 function parsePlace(value: string): Place {
   if (value.startsWith("p:")) return { kind: "project", project: value.slice(2) };
@@ -350,6 +351,9 @@ function Editor({
   const [saving, setSaving] = useState(false);
   const promptBox = useRef<HTMLTextAreaElement>(null);
   const cron = toCron(preset);
+  // Where it is saved and runs, "" for this computer: an existing one stays on its host (saving goes there by its
+  // number), a new one goes to its place's. Its account is a folder on that host.
+  const hostOf = (p: Place) => (automation ? (taskOn(automation.id)?.host ?? "") : placeHost(p));
   const installed = agents.filter((a) => a.installed);
   const projects = userProjects(snap).filter((p) => p.id !== scratch);
   const tasks = userProjects(snap).flatMap((p) => p.tasks.filter((x) => !x.untitled).map((task) => ({ task, project: p })));
@@ -453,8 +457,8 @@ function Editor({
           value={placeValue(place)}
           onChange={(e) => {
             const next = parsePlace(e.target.value);
-            // On another host: the account is a folder on this one, not one of its.
-            if (placeHost(next) !== placeHost(place)) setAccount(null);
+            // Saved on another host: the account is a folder on this one, not one of its.
+            if (hostOf(next) !== hostOf(place)) setAccount(null);
             setPlace(next);
           }}
         >
@@ -530,7 +534,7 @@ function Editor({
             ))}
           </div>
           {/* The agent's accounts, once one is picked (an account belongs to a kind of agent). */}
-          {agent != null && (place.kind === "none" || !projectOn(place.project)) && (
+          {agent != null && hostOf(place) === "" && (
             <AccountPicker agent={agent} value={account} onPick={setAccount} />
           )}
         </div>

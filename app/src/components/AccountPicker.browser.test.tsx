@@ -60,6 +60,28 @@ describe("AccountPicker", () => {
     expect(picks).toEqual(["/acc/2", null]);
   });
 
+  it("offers none of the previous agent's accounts while the new one's are read", async () => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+    let answer: (list: AgentAccount[]) => void = () => {};
+    vi.spyOn(api, "agentAccounts").mockImplementation((agent) =>
+      agent === "alpha"
+        ? Promise.resolve([account("", "a@x.dev", true), account("/acc/alpha/2", "b@x.dev")])
+        : new Promise((resolve) => (answer = resolve)),
+    );
+    vi.spyOn(api, "agentUsage").mockResolvedValue([]);
+    const picks: (string | null)[] = [];
+    const show = (agent: string) => root!.render(<AccountPicker agent={agent} value={null} onPick={(id) => picks.push(id)} />);
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => show("alpha"));
+    expect(document.querySelector(".account-picker")).not.toBeNull();
+    await act(async () => show("beta"));
+    expect(document.querySelector(".account-picker")).toBeNull();
+    await act(async () => answer([account("", "c@x.dev", true), account("/acc/beta/2", "d@x.dev")]));
+    act(() => document.querySelector<HTMLButtonElement>(".account-picker .chip")!.click());
+    act(() => document.querySelectorAll<HTMLButtonElement>(".account-picker .menu-item")[2].click());
+    expect(picks).toEqual(["/acc/beta/2"]);
+  });
+
   it("names the chosen account", async () => {
     await render([account("", "a@x.dev", true), account("/acc/2", "b@x.dev")], "/acc/2");
     expect(document.querySelector(".account-picker .chip")!.textContent).toContain("b@x.dev");

@@ -2057,5 +2057,11 @@
   "feedback.state.open": "處理中",
   "feedback.state.done": "已完成，之後的版本會帶上",
   "feedback.state.declined": "暫不處理",
-  "feedback.state.duplicate": "重複"
+  "feedback.state.duplicate": "重複",
+  "feedback.viaDuolo": "由 Duolo 代你送出",
+  "feedback.error.rateLimited": "這台電腦今天送出的回饋太多了，明天再試。",
+  "feedback.error.notFound": "這個 issue 在 GitHub 上已經不存在了。",
+  "feedback.error.unavailable": "Duolo 現在無法代你送出。安裝 GitHub CLI（gh）並登入後，可以用自己的帳號送出。",
+  "feedback.error.offline": "連不上 Duolo 的回饋服務。檢查一下網路再試。",
+  "feedback.error.failed": "GitHub 沒有收下，稍後再試。"
 }

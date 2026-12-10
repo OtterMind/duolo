@@ -2057,5 +2057,11 @@
   "feedback.state.open": "Terbuka",
   "feedback.state.done": "Selesai, hadir di versi berikutnya",
   "feedback.state.declined": "Belum direncanakan",
-  "feedback.state.duplicate": "Duplikat"
+  "feedback.state.duplicate": "Duplikat",
+  "feedback.viaDuolo": "Duolo mengirimkannya untuk Anda",
+  "feedback.error.rateLimited": "Terlalu banyak masukan dari komputer ini hari ini. Coba lagi besok.",
+  "feedback.error.notFound": "Issue itu sudah tidak ada di GitHub.",
+  "feedback.error.unavailable": "Saat ini Duolo tidak bisa mengirimkannya untuk Anda. Pasang GitHub CLI (gh) lalu masuk untuk mengirim sendiri.",
+  "feedback.error.offline": "Tidak dapat menghubungi layanan masukan Duolo. Periksa koneksi Anda lalu coba lagi.",
+  "feedback.error.failed": "GitHub tidak menerimanya. Coba lagi sebentar lagi."
 }

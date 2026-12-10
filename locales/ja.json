@@ -2057,5 +2057,11 @@
   "feedback.state.open": "対応中",
   "feedback.state.done": "対応済み、今後のバージョンに入ります",
   "feedback.state.declined": "今は予定なし",
-  "feedback.state.duplicate": "重複"
+  "feedback.state.duplicate": "重複",
+  "feedback.viaDuolo": "Duolo が代わりに送信します",
+  "feedback.error.rateLimited": "このパソコンからの今日の送信が多すぎます。明日もう一度お試しください。",
+  "feedback.error.notFound": "その Issue は GitHub 上にもうありません。",
+  "feedback.error.unavailable": "今は Duolo が代わりに送信できません。GitHub CLI（gh）をインストールしてサインインすれば、自分のアカウントで送信できます。",
+  "feedback.error.offline": "Duolo のフィードバックサービスに接続できません。接続を確認してもう一度お試しください。",
+  "feedback.error.failed": "GitHub に受け付けられませんでした。少ししてからもう一度お試しください。"
 }

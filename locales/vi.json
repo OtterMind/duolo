@@ -2057,5 +2057,11 @@
   "feedback.state.open": "Đang mở",
   "feedback.state.done": "Đã xong, có trong phiên bản sau",
   "feedback.state.declined": "Chưa có kế hoạch",
-  "feedback.state.duplicate": "Trùng lặp"
+  "feedback.state.duplicate": "Trùng lặp",
+  "feedback.viaDuolo": "Duolo gửi giúp bạn",
+  "feedback.error.rateLimited": "Hôm nay máy này đã gửi quá nhiều phản hồi. Hãy thử lại vào ngày mai.",
+  "feedback.error.notFound": "Issue đó không còn trên GitHub.",
+  "feedback.error.unavailable": "Hiện Duolo không gửi giúp bạn được. Cài GitHub CLI (gh) và đăng nhập để tự gửi.",
+  "feedback.error.offline": "Không kết nối được dịch vụ phản hồi của Duolo. Kiểm tra kết nối rồi thử lại.",
+  "feedback.error.failed": "GitHub không nhận. Hãy thử lại sau giây lát."
 }

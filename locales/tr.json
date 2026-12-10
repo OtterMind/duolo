@@ -2057,5 +2057,11 @@
   "feedback.state.open": "Açık",
   "feedback.state.done": "Yapıldı, sonraki bir sürümde gelecek",
   "feedback.state.declined": "Şimdilik planlanmıyor",
-  "feedback.state.duplicate": "Yinelenen"
+  "feedback.state.duplicate": "Yinelenen",
+  "feedback.viaDuolo": "Duolo sizin yerinize gönderir",
+  "feedback.error.rateLimited": "Bugün bu bilgisayardan çok fazla geri bildirim gönderildi. Yarın tekrar deneyin.",
+  "feedback.error.notFound": "Bu issue artık GitHub'da yok.",
+  "feedback.error.unavailable": "Duolo şu anda sizin yerinize gönderemiyor. Kendiniz göndermek için GitHub CLI'ı (gh) kurup oturum açın.",
+  "feedback.error.offline": "Duolo'nun geri bildirim hizmetine ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.",
+  "feedback.error.failed": "GitHub kabul etmedi. Birazdan tekrar deneyin."
 }

@@ -2057,5 +2057,11 @@
   "feedback.state.open": "진행 중",
   "feedback.state.done": "완료됨, 이후 버전에 포함",
   "feedback.state.declined": "당분간 계획 없음",
-  "feedback.state.duplicate": "중복"
+  "feedback.state.duplicate": "중복",
+  "feedback.viaDuolo": "Duolo가 대신 보내요",
+  "feedback.error.rateLimited": "오늘 이 컴퓨터에서 보낸 피드백이 너무 많아요. 내일 다시 시도해 주세요.",
+  "feedback.error.notFound": "그 이슈는 GitHub에 더 이상 없어요.",
+  "feedback.error.unavailable": "지금은 Duolo가 대신 보낼 수 없어요. GitHub CLI(gh)를 설치하고 로그인하면 내 계정으로 보낼 수 있어요.",
+  "feedback.error.offline": "Duolo 피드백 서비스에 연결할 수 없어요. 연결을 확인하고 다시 시도해 주세요.",
+  "feedback.error.failed": "GitHub가 받지 않았어요. 잠시 후 다시 시도해 주세요."
 }

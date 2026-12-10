@@ -51,6 +51,9 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 | `VOICE_ORGANIZE_TIMEOUT_MS` | How long to wait for the clean-up before using what was said | `4000` |
 | `APNS_KEY_P8` / `APNS_KEY_ID` / `APNS_TEAM_ID` / `APNS_TOPIC` | iPhone push notifications: the APNs key (.p8 contents; newlines may be written as `\n`), its key ID, your Apple team ID, and the app's bundle ID (`io.duolo.app`). If any is empty, nothing is sent to iPhones | empty |
 | `FCM_SERVICE_ACCOUNT_JSON` | Android push notifications: the Firebase service account key (the whole JSON on one line). Empty sends nothing to Android | empty |
+| `FEEDBACK_GITHUB_TOKEN` | Feedback from users without a signed-in GitHub CLI: a fine-grained GitHub token with read and write access to the issues of `FEEDBACK_REPO` only. The issues are filed as its account. Empty turns it off (the desktop then asks for `gh`) | empty |
+| `FEEDBACK_REPO` | Where feedback issues go | `OtterMind/duolo` |
+| `FEEDBACK_DAILY_PER_SENDER` / `FEEDBACK_DAILY_TOTAL` | Issues one address or one installation may file a day, and the service in all | `10` / `300` |
 
 ## API
 
@@ -70,6 +73,10 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 | `GET /v1/blobs/:id`, `DELETE /v1/blobs/:id` | The recipient (or the sender) takes a sealed image, and deletes it once it has it |
 | `GET /v1/connect` | WebSocket relay. The protocol is described in `src/relay.ts` |
 | `GET /v1/voice` | WebSocket voice recognition, anonymous sessions allowed. Audio goes to Doubao with the task's hot words and recent conversation. The protocol is described in `src/voice.ts` |
+| `POST /v1/feedback` | File a feature request or bug as the bot, no sign-in: `{ title, body, kind?: "bug" \| "feature", install }` → `{ number, url }`. `install` is the desktop's random id; the kind becomes the `bug` or `enhancement` label. Limited per address and per installation a day (`rateLimited`); without `FEEDBACK_GITHUB_TOKEN`, `feedbackUnavailable`. See `docs/feedback.md` |
+| `POST /v1/feedback/:number/plus-one` | "Me too" on an issue: `{ install }` → `{ count }`. Each installation counts once; the count is in one comment the bot keeps up to date. 30 a day per address |
+| `GET /v1/feedback/search?q=` | Similar issues: `{ issues: [{ number, title, url, state }] }`, reused for five minutes |
+| `GET /v1/feedback/states?numbers=1,2` | Where issues stand (at most 50): `{ states: { "1": "open" \| "done" \| "declined" \| "duplicate" } }`; ones that can't be seen are left out |
 | `GET /`, `/privacy`, `/terms`, `/support` | The website at `PUBLIC_URL` (`src/site.ts`). The home and support pages use `site.*` in `locales/`; the privacy policy and terms are legal texts in `site/`, in English and Simplified Chinese only |
 | `GET /install.sh`, `/install.ps1` | The one-line installers (`curl -fsSL $PUBLIC_URL/install.sh \| sh`, `irm $env:PUBLIC_URL/install.ps1 \| iex`), served from `site/`. Their messages come from `install.*` in `locales/`, copied in by `scripts/install-messages.mjs`; tests in `test/install.test.ts` |
 

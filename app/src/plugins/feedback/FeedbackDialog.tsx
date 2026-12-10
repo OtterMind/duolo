@@ -3,7 +3,14 @@ import { ChevronLeft, CircleCheck } from "lucide-react";
 import { errorMessage, useT } from "../../i18n";
 import { useModalFocus } from "../../lib/modal";
 import type { PanelContext } from "../../ui";
-import { feedbackApi, type FeedbackMine, type FeedbackSimilar, type FeedbackState, type FeedbackStatus } from "./api";
+import {
+  feedbackApi,
+  type FeedbackMine,
+  type FeedbackSimilar,
+  type FeedbackState,
+  type FeedbackStatus,
+  type FeedbackVia,
+} from "./api";
 
 /** How long typing has to pause before looking for similar issues. */
 const SEARCH_DELAY_MS = 600;
@@ -19,7 +26,8 @@ const STATE_TEXT = {
 } as const satisfies Record<FeedbackState, string>;
 
 /** Feature requests and bug reports (docs/feedback.md): a sentence becomes an issue on Duolo's GitHub repository,
- *  sent with the user's own `gh`. "My feedback" lists what was sent or joined from this computer. */
+ *  sent with the user's own `gh`, or by Duolo's feedback service without one. "My feedback" lists what was sent or
+ *  joined from this computer. */
 export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): void }) {
   const t = useT();
   const api = useMemo(() => feedbackApi(ctx), [ctx]);
@@ -54,26 +62,28 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
 
   // Similar issues for what is typed so far, once typing pauses; a later search replaces an earlier one.
   useEffect(() => {
-    if (!status?.account || text.trim().length < 4) {
+    const via = status?.via;
+    if (!via || text.trim().length < 4) {
       setSimilar([]);
       return;
     }
     let live = true;
     const timer = window.setTimeout(() => {
-      api.search(text).then((found) => live && setSimilar(found), () => live && setSimilar([]));
+      api.search(via, text).then((found) => live && setSimilar(found), () => live && setSimilar([]));
     }, SEARCH_DELAY_MS);
     return () => {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [api, status?.account, text]);
+  }, [api, status?.via, text]);
 
   const send = async () => {
+    if (!status?.via) return;
     setBusy(true);
     setError(null);
     try {
       const draft = await api.draft(text);
-      const sent = await api.submit(text, draft);
+      const sent = await api.submit(status.via, text, draft);
       setDone({ number: sent.number, url: sent.url, joined: false });
     } catch (e) {
       setError(errorMessage(t, e));
@@ -83,10 +93,11 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
   };
 
   const join = async (issue: FeedbackSimilar) => {
+    if (!status?.via) return;
     setBusy(true);
     setError(null);
     try {
-      await api.join(issue);
+      await api.join(status.via, issue);
       setDone({ number: issue.number, url: issue.url, joined: true });
     } catch (e) {
       setError(errorMessage(t, e));
@@ -99,7 +110,7 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
     <div className="scrim" onMouseDown={onDone}>
       <div className="dialog feedback-dialog" role="dialog" aria-labelledby="feedback-title" onMouseDown={(e) => e.stopPropagation()}>
         {view === "mine" ? (
-          <Mine api={api} onBack={() => setView("compose")} />
+          <Mine api={api} via={status?.via ?? "gh"} onBack={() => setView("compose")} />
         ) : done ? (
           <>
             <CircleCheck className="feedback-done-icon" size={22} strokeWidth={1.75} aria-hidden />
@@ -137,12 +148,15 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
               </div>
             )}
             {status && <p className="feedback-note selectable">{t("feedback.attached", { about: status.about })}</p>}
-            {status?.problem && <p className="feedback-warn">{t(`error.${status.problem}`)}</p>}
+            {status && !status.via && status.problem && <p className="feedback-warn">{t(`error.${status.problem}`)}</p>}
             {error && <p className="feedback-warn">{error}</p>}
             <div className="dialog-actions">
-              <span className="grow feedback-note">{status?.account && t("feedback.via", { login: status.account })}</span>
+              <span className="grow feedback-note">
+                {status?.via === "gh" && status.account && t("feedback.via", { login: status.account })}
+                {status?.via === "duolo" && t("feedback.viaDuolo")}
+              </span>
               <button className="btn" onClick={onDone}>{t("common.cancel")}</button>
-              <button className="btn primary" disabled={busy || !status?.account || !text.trim()} onClick={() => void send()}>
+              <button className="btn primary" disabled={busy || !status?.via || !text.trim()} onClick={() => void send()}>
                 {busy ? t("feedback.sending") : t("feedback.send")}
               </button>
             </div>
@@ -154,19 +168,19 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
 }
 
 /** What was sent or joined from this computer, newest first, with where each stands on GitHub. */
-function Mine({ api, onBack }: { api: ReturnType<typeof feedbackApi>; onBack(): void }) {
+function Mine({ api, via, onBack }: { api: ReturnType<typeof feedbackApi>; via: FeedbackVia; onBack(): void }) {
   const t = useT();
   const [list, setList] = useState<FeedbackMine[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
-    api.mine().then(
+    api.mine(via).then(
       (found) => live && setList(found),
       (e) => live && setError(errorMessage(t, e)),
     );
     return () => { live = false; };
-  }, [api, t]);
+  }, [api, via, t]);
 
   return (
     <>

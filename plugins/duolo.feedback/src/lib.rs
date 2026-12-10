@@ -1,10 +1,12 @@
 //! Feature requests and bug reports from inside Duolo (docs/feedback.md): a built-in plugin. The user writes a
-//! sentence; it becomes an issue on Duolo's GitHub repository, sent with the user's own signed-in `gh`. Its
-//! window (`app/src/plugins/feedback/`) calls the commands below; each runs as a job, as they wait on GitHub or
-//! the agent.
+//! sentence; it becomes an issue on Duolo's GitHub repository, sent with the user's own signed-in `gh`, or, without
+//! one, by Duolo's feedback service (`server/src/feedback.ts`) as its bot. Its window (`app/src/plugins/feedback/`)
+//! calls the commands below with the way `status` found (`via`); each runs as a job, as they wait on GitHub, the
+//! service or the agent.
 
 pub const PLUGIN_ID: &str = "duolo.feedback";
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -25,8 +27,12 @@ const OWNER: &str = "OtterMind";
 const NAME: &str = "duolo";
 /// Less than the host waits for a call, so a stuck network is the user's error (`ghTimedOut`).
 const GH_TIMEOUT: Duration = Duration::from_secs(20);
+/// The service's requests may take as long as `gh`'s.
+const SERVICE_TIMEOUT: Duration = GH_TIMEOUT;
 /// The storage key of the issues sent or joined from this computer.
 const REPORTS: &str = "reports";
+/// The storage key of this installation's random id, which the service counts "me too"s and limits by.
+const INSTALL: &str = "install";
 /// How many similar issues the window offers.
 const SIMILAR: usize = 3;
 /// How many issues "My feedback" shows, newest first.
@@ -75,14 +81,25 @@ impl NativePlugin for Feedback {
     }
 }
 
+/// How feedback goes to GitHub: the user's `gh`, or Duolo's feedback service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Via {
+    Gh,
+    Duolo,
+}
+
 fn run(host: &dyn HostApi, command: &str, args: Value) -> Result<Value, PluginError> {
+    let via = args.get("via").cloned().and_then(|v| serde_json::from_value(v).ok()).unwrap_or(Via::Gh);
     match command {
         "status" => Ok(status()),
-        "search" => Ok(json!(search(&text_arg(&args)))),
+        "search" => Ok(json!(search(&text_arg(&args), via))),
         "draft" => Ok(json!(draft(host, &text_arg(&args)))),
-        "submit" => parse::<Submit>(args).and_then(|s| submit(host, s).map(|issue| json!(issue)).map_err(user_error)),
-        "join" => parse::<Report>(args).and_then(|r| join(host, r).map(|_| json!({})).map_err(user_error)),
-        "mine" => mine(host),
+        "submit" => {
+            parse::<Submit>(args).and_then(|s| submit(host, s, via).map(|issue| json!(issue)).map_err(user_error))
+        }
+        "join" => parse::<Report>(args).and_then(|r| join(host, r, via).map(|_| json!({})).map_err(user_error)),
+        "mine" => Ok(mine(host, via)),
         other => Err(PluginError::new(ErrorCode::UnknownMethod, other)),
     }
 }
@@ -97,7 +114,11 @@ fn text_arg(args: &Value) -> String {
 
 /// The reason in the user's language: the window shows it as it is.
 fn user_error(err: anyhow::Error) -> PluginError {
-    PluginError::new(ErrorCode::CommandFailed, duolo_core::error::describe(&err))
+    let shown = match err.downcast_ref::<Refused>() {
+        Some(refused) => refused.shown(),
+        None => duolo_core::error::describe(&err),
+    };
+    PluginError::new(ErrorCode::CommandFailed, shown)
 }
 
 fn gh() -> Result<Gh> {
@@ -115,8 +136,9 @@ fn spec() -> String {
 
 // ---- status ----
 
-/// Whether feedback can be sent now and what it carries: `{ account, problem, about }`. `account` is the GitHub
-/// login `gh` is signed in as; otherwise `problem` is `ghMissing` or `ghSignedOut` (an `error.*` key).
+/// How feedback can be sent now and what it carries: `{ via, account, problem, about }`. With a signed-in `gh`,
+/// `via` is `gh` and `account` its GitHub login; otherwise `via` is `duolo` when the feedback service answers.
+/// `problem` says why `gh` can't be used (`ghMissing` or `ghSignedOut`, an `error.*` key).
 fn status() -> Value {
     let account = gh().and_then(|gh| gh.run(&workdir(), &["api", "user", "--jq", ".login"]));
     let (account, problem) = match account {
@@ -127,7 +149,11 @@ fn status() -> Value {
             (None, Some(if code == Some("ghMissing") { "ghMissing" } else { "ghSignedOut" }))
         }
     };
-    json!({ "account": account, "problem": problem, "about": about() })
+    let via = match account {
+        Some(_) => Some(Via::Gh),
+        None => service_get("/v1/feedback/search", &[]).is_ok().then_some(Via::Duolo),
+    };
+    json!({ "via": via, "account": account, "problem": problem, "about": about() })
 }
 
 /// What every issue carries about this computer: Duolo's version and build, and the system.
@@ -175,10 +201,14 @@ struct Similar {
 }
 
 /// Issues that may be the same, open ones first; none when searching fails (the window just doesn't offer any).
-fn search(text: &str) -> Vec<Similar> {
+fn search(text: &str, via: Via) -> Vec<Similar> {
     let query = truncate_chars(text.lines().next().unwrap_or_default(), 120);
     if query.trim().chars().count() < 4 {
         return Vec::new();
+    }
+    if via == Via::Duolo {
+        let found = service_get("/v1/feedback/search", &[("q", &query)]).ok();
+        return found.map(|answer| parse_similar(&answer["issues"].to_string())).unwrap_or_default();
     }
     let repo = spec();
     let limit = (SIMILAR * 2).to_string();
@@ -261,15 +291,28 @@ struct Report {
     at: u64,
 }
 
-fn submit(host: &dyn HostApi, submit: Submit) -> Result<Report> {
+fn submit(host: &dyn HostApi, submit: Submit, via: Via) -> Result<Report> {
     let text = truncate_chars(submit.text.trim(), TEXT_CHARS);
     let title = if submit.title.trim().is_empty() { plain_title(&text) } else { submit.title.trim().to_string() };
     let title = scrub(&title, &workdir());
     let body = issue_body(&scrub(&text, &workdir()), submit.kind, &about());
-    let repo = spec();
-    let out = gh()?.run(&workdir(), &["issue", "create", "--repo", &repo, "--title", &title, "--body", &body])?;
-    let url = out.lines().rev().find(|l| l.starts_with("https://")).unwrap_or_default().to_string();
-    let number = issue_number(&url).ok_or_else(|| anyhow::anyhow!("gh printed no issue address: {out}"))?;
+    let (number, url) = match via {
+        Via::Gh => {
+            let repo = spec();
+            let out =
+                gh()?.run(&workdir(), &["issue", "create", "--repo", &repo, "--title", &title, "--body", &body])?;
+            let url = out.lines().rev().find(|l| l.starts_with("https://")).unwrap_or_default().to_string();
+            (issue_number(&url).ok_or_else(|| anyhow::anyhow!("gh printed no issue address: {out}"))?, url)
+        }
+        Via::Duolo => {
+            let filed = service_post(
+                "/v1/feedback",
+                json!({ "title": title, "body": body, "kind": submit.kind, "install": install(host) }),
+            )?;
+            let number = filed["number"].as_u64().ok_or_else(|| anyhow::anyhow!("no issue number: {filed}"))?;
+            (number, filed["url"].as_str().unwrap_or_default().to_string())
+        }
+    };
     let report = Report { number, title, url, mine: true, at: now() };
     remember(host, report.clone());
     Ok(report)
@@ -289,10 +332,18 @@ fn issue_number(url: &str) -> Option<u64> {
     url.trim_end_matches('/').rsplit('/').next()?.parse().ok()
 }
 
-/// "Me too": a 👍 on the issue from the user's account, and the issue joins "My feedback".
-fn join(host: &dyn HostApi, report: Report) -> Result<()> {
-    let path = format!("repos/{}/issues/{}/reactions", spec(), report.number);
-    gh()?.run(&workdir(), &["api", "--method", "POST", &path, "-f", "content=+1", "--silent"])?;
+/// "Me too": a 👍 on the issue from the user's account (or a count the service keeps), and the issue joins
+/// "My feedback".
+fn join(host: &dyn HostApi, report: Report, via: Via) -> Result<()> {
+    match via {
+        Via::Gh => {
+            let path = format!("repos/{}/issues/{}/reactions", spec(), report.number);
+            gh()?.run(&workdir(), &["api", "--method", "POST", &path, "-f", "content=+1", "--silent"])?;
+        }
+        Via::Duolo => {
+            service_post(&format!("/v1/feedback/{}/plus-one", report.number), json!({ "install": install(host) }))?;
+        }
+    }
     remember(host, Report { mine: false, at: now(), ..report });
     Ok(())
 }
@@ -364,13 +415,101 @@ struct Mine {
     state: Option<&'static str>,
 }
 
-/// The issues sent or joined from here with where each stands on GitHub, asked in one query.
-fn mine(host: &dyn HostApi) -> Result<Value, PluginError> {
+/// The issues sent or joined from here with where each stands on GitHub.
+fn mine(host: &dyn HostApi, via: Via) -> Value {
     let all = reports(host);
-    let states = if all.is_empty() { Default::default() } else { issue_states(&all).unwrap_or_default() };
+    let states = match via {
+        _ if all.is_empty() => BTreeMap::new(),
+        Via::Gh => issue_states(&all).unwrap_or_default(),
+        Via::Duolo => service_states(&all).unwrap_or_default(),
+    };
     let list: Vec<Mine> =
         all.into_iter().map(|report| Mine { state: states.get(&report.number).copied(), report }).collect();
-    Ok(json!(list))
+    json!(list)
+}
+
+fn service_states(all: &[Report]) -> Result<BTreeMap<u64, &'static str>> {
+    let numbers: Vec<String> = all.iter().map(|r| r.number.to_string()).collect();
+    let answer = service_get("/v1/feedback/states", &[("numbers", &numbers.join(","))])?;
+    let known = ["open", "done", "declined", "duplicate"];
+    let states = answer["states"].as_object().cloned().unwrap_or_default();
+    Ok(states
+        .into_iter()
+        .filter_map(|(number, state)| {
+            let state = known.into_iter().find(|k| state.as_str() == Some(k))?;
+            Some((number.parse().ok()?, state))
+        })
+        .collect())
+}
+
+/// This installation's random id, made the first time it is needed.
+fn install(host: &dyn HostApi) -> String {
+    let saved = host.call_as::<StorageValue>(method::STORAGE_GET, StorageKey { key: INSTALL.into() });
+    if let Some(id) = saved.ok().and_then(|v| v.value.as_str().map(str::to_string)).filter(|id| id.len() >= 8) {
+        return id;
+    }
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let set = StorageSetParams { key: INSTALL.into(), value: json!(id) };
+    let _ = host.call(method::STORAGE_SET, json!(set));
+    id
+}
+
+// ---- Duolo's feedback service ----
+
+/// The feedback service said no: its error code (`server/src/feedback.ts`), or `offline` when it can't be reached.
+#[derive(Debug)]
+struct Refused(String);
+
+impl Refused {
+    fn shown(&self) -> String {
+        duolo_core::t(match self.0.as_str() {
+            "rateLimited" => "feedback.error.rateLimited",
+            "notFound" => "feedback.error.notFound",
+            "feedbackUnavailable" => "feedback.error.unavailable",
+            "offline" => "feedback.error.offline",
+            _ => "feedback.error.failed",
+        })
+    }
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the feedback service refused: {}", self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// The service's address: Duolo's server, or `DUOLO_FEEDBACK_SERVER` when set (for trying a local one).
+fn service_url(path: &str) -> String {
+    let base = std::env::var("DUOLO_FEEDBACK_SERVER").ok().filter(|s| !s.is_empty());
+    format!("{}{path}", base.as_deref().unwrap_or(duolo_core::config::DEFAULT_SERVER).trim_end_matches('/'))
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder().timeout_global(Some(SERVICE_TIMEOUT)).http_status_as_error(false).build().into()
+}
+
+fn answer(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Value> {
+    let mut response = response.map_err(|_| Refused("offline".into()))?;
+    let ok = response.status().is_success();
+    let body: Value = response.body_mut().read_json().unwrap_or_default();
+    if ok {
+        return Ok(body);
+    }
+    Err(Refused(body["error"].as_str().unwrap_or("feedbackFailed").to_string()).into())
+}
+
+fn service_get(path: &str, query: &[(&str, &str)]) -> Result<Value> {
+    let mut request = agent().get(&service_url(path));
+    for (key, value) in query {
+        request = request.query(*key, *value);
+    }
+    answer(request.call())
+}
+
+fn service_post(path: &str, body: Value) -> Result<Value> {
+    answer(agent().post(&service_url(path)).send_json(body))
 }
 
 /// Each issue's state, in one query. One issue that can't be had (deleted, moved) fails the whole query, so then
@@ -515,16 +654,20 @@ mod tests {
     /// Keeps storage in memory and answers `agent/ask` with a fixed text.
     #[derive(Default)]
     struct Fake {
-        stored: Mutex<Value>,
+        stored: Mutex<BTreeMap<String, Value>>,
         answer: Option<&'static str>,
     }
 
     impl HostApi for Fake {
         fn call(&self, method: &str, params: Value) -> Result<Value, PluginError> {
             match method {
-                method::STORAGE_GET => Ok(json!({ "value": self.stored.lock().unwrap().clone() })),
+                method::STORAGE_GET => {
+                    let key = params["key"].as_str().unwrap();
+                    Ok(json!({ "value": self.stored.lock().unwrap().get(key).cloned().unwrap_or(Value::Null) }))
+                }
                 method::STORAGE_SET => {
-                    *self.stored.lock().unwrap() = params["value"].clone();
+                    let key = params["key"].as_str().unwrap().to_string();
+                    self.stored.lock().unwrap().insert(key, params["value"].clone());
                     Ok(Value::Null)
                 }
                 method::AGENT_ASK => match self.answer {
@@ -557,6 +700,101 @@ mod tests {
             remember(&host, report(n, true));
         }
         assert_eq!(reports(&host).len(), MINE);
+    }
+
+    /// A stand-in for Duolo's feedback service on a local port, answering by path; what it was sent, in order.
+    struct FakeService {
+        received: Arc<Mutex<Vec<(String, Value)>>>,
+    }
+
+    fn service() -> &'static FakeService {
+        static SERVICE: std::sync::OnceLock<FakeService> = std::sync::OnceLock::new();
+        SERVICE.get_or_init(|| {
+            use std::io::{BufRead, BufReader, Read, Write};
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            std::env::set_var("DUOLO_FEEDBACK_SERVER", format!("http://{}", listener.local_addr().unwrap()));
+            let received = Arc::new(Mutex::new(Vec::new()));
+            let log = received.clone();
+            std::thread::spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    let mut reader = BufReader::new(stream);
+                    let mut first = String::new();
+                    reader.read_line(&mut first).unwrap();
+                    let target = first.split(' ').nth(1).unwrap_or_default().to_string();
+                    let mut length = 0;
+                    loop {
+                        let mut line = String::new();
+                        reader.read_line(&mut line).unwrap();
+                        if line.trim().is_empty() {
+                            break;
+                        }
+                        if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                            length = n.trim().parse().unwrap();
+                        }
+                    }
+                    let mut body = vec![0; length];
+                    reader.read_exact(&mut body).unwrap();
+                    let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+                    log.lock().unwrap().push((target.clone(), body));
+                    let (status, answer) = match target.split('?').next().unwrap() {
+                        "/v1/feedback" => ("200 OK", json!({ "number": 120, "url": "https://github.com/OtterMind/duolo/issues/120" })),
+                        "/v1/feedback/7/plus-one" => ("200 OK", json!({ "count": 3 })),
+                        "/v1/feedback/8/plus-one" => ("429 Too Many Requests", json!({ "error": "rateLimited" })),
+                        "/v1/feedback/states" => ("200 OK", json!({ "states": { "7": "done", "120": "open", "9": "odd" } })),
+                        _ => ("503 Service Unavailable", json!({ "error": "feedbackUnavailable" })),
+                    };
+                    let text = answer.to_string();
+                    let mut stream = reader.into_inner();
+                    let reply = format!("HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}", text.len());
+                    let _ = stream.write_all(reply.as_bytes());
+                }
+            });
+            FakeService { received }
+        })
+    }
+
+    #[test]
+    fn without_gh_the_service_files_counts_and_tells_states() {
+        let service = service();
+        let host = Fake::default();
+        let sent = Submit {
+            text: "Typing drops characters".into(),
+            title: "Input drops characters".into(),
+            kind: Some(Kind::Bug),
+        };
+        let report = submit(&host, sent, Via::Duolo).unwrap();
+        assert_eq!((report.number, report.mine), (120, true));
+        let joined = Report { number: 7, title: "Same".into(), url: "u".into(), mine: false, at: 0 };
+        join(&host, joined, Via::Duolo).unwrap();
+
+        let received = service.received.lock().unwrap().clone();
+        let (_, filed) = received.iter().find(|(target, _)| target == "/v1/feedback").unwrap();
+        assert_eq!(filed["title"], "Input drops characters");
+        assert_eq!(filed["kind"], "bug");
+        assert!(filed["body"].as_str().unwrap().starts_with("Typing drops characters\n\n---\nKind: bug\n"));
+        let install = filed["install"].as_str().unwrap().to_string();
+        assert!(install.len() >= 8);
+        let (_, plus_one) = received.iter().find(|(target, _)| target == "/v1/feedback/7/plus-one").unwrap();
+        assert_eq!(plus_one["install"], install, "one id for this installation");
+
+        let list = mine(&host, Via::Duolo);
+        let states: Vec<(u64, Value)> =
+            list.as_array().unwrap().iter().map(|m| (m["number"].as_u64().unwrap(), m["state"].clone())).collect();
+        assert_eq!(states, [(7, json!("done")), (120, json!("open"))]);
+    }
+
+    #[test]
+    fn the_services_refusals_are_in_the_users_words() {
+        service();
+        duolo_core::i18n::set_locale("en");
+        let host = Fake::default();
+        let joined = Report { number: 8, title: "Busy".into(), url: "u".into(), mine: false, at: 0 };
+        let err = user_error(join(&host, joined, Via::Duolo).unwrap_err());
+        assert_eq!(err.message, duolo_core::t("feedback.error.rateLimited"));
+        let unknown = service_get("/v1/elsewhere", &[]).unwrap_err();
+        assert_eq!(user_error(unknown).message, duolo_core::t("feedback.error.unavailable"));
+        assert_eq!(Refused("offline".into()).shown(), duolo_core::t("feedback.error.offline"));
+        assert_eq!(Refused("feedbackFailed".into()).shown(), duolo_core::t("feedback.error.failed"));
     }
 
     #[test]

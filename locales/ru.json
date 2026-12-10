@@ -2057,5 +2057,11 @@
   "feedback.state.open": "Открыто",
   "feedback.state.done": "Сделано, войдёт в одну из следующих версий",
   "feedback.state.declined": "Пока не планируется",
-  "feedback.state.duplicate": "Дубликат"
+  "feedback.state.duplicate": "Дубликат",
+  "feedback.viaDuolo": "Duolo отправит за вас",
+  "feedback.error.rateLimited": "С этого компьютера сегодня отправлено слишком много. Попробуйте завтра.",
+  "feedback.error.notFound": "Этой задачи на GitHub больше нет.",
+  "feedback.error.unavailable": "Сейчас Duolo не может отправить за вас. Установите GitHub CLI (gh) и войдите, чтобы отправить самостоятельно.",
+  "feedback.error.offline": "Не удалось связаться со службой отзывов Duolo. Проверьте подключение и попробуйте ещё раз.",
+  "feedback.error.failed": "GitHub не принял запрос. Попробуйте чуть позже."
 }

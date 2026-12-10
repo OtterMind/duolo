@@ -1,6 +1,6 @@
 # 提需求和 bug（设计）
 
-状态：**在做**。第 1、2 步已完成（见文末"进度"）。社区聊天放在后面做，见 [readmex-community.md](readmex-community.md)；两件事互不依赖，反馈不经过 ReadmeX。
+状态：**在做**。第 1～3 步已完成（见文末"进度"）。社区聊天放在后面做，见 [readmex-community.md](readmex-community.md)；两件事互不依赖，反馈不经过 ReadmeX。
 
 设计稿：[docs/design/community/](design/community/README.md) 里的 Feedback、Fixed 两张。
 
@@ -36,7 +36,7 @@
 | | 条件 | 怎么做 |
 |---|---|---|
 | 用户的账号 | `gh auth status` 已登录 github.com | `gh issue create -R OtterMind/duolo --title … --body-file … --label …`；"我也遇到了"用 `gh api` 给 issue 加 👍 |
-| Duolo 代发 | 没装 `gh` 或没登录 | 调 Duolo 服务端 `POST /api/feedback`，服务端用机器人账号建 issue，正文写明"来自 Duolo 用户反馈"；"我也遇到了"由服务端在 issue 下维护一条计数评论（机器人自己只能点一次 👍） |
+| Duolo 代发 | 没装 `gh` 或没登录 | 调 Duolo 服务端 `POST /v1/feedback`，服务端用机器人账号建 issue，正文写明"来自 Duolo 用户反馈"；"我也遇到了"由服务端在 issue 下维护一条计数评论（机器人自己只能点一次 👍） |
 
 - **标题和类型**：用 `agent:ask`（和起名插件一样，问用户已经装好的 Agent）把这句话整理成一行英文标题，判断是 bug 还是需求。Agent 不可用时，标题就用用户的原话（截到 80 字），不写类型。
 - **不打标签**：不是仓库成员的人用 `gh` 建 issue 时加不了标签，所以类型写在正文末尾（`Kind: bug`），维护者看到再打标签。代发时由机器人打。
@@ -57,7 +57,7 @@
 ## 查重
 
 - 搜 `repo:OtterMind/duolo is:issue` 加上用户这句话的关键词，按相关度取前 3 条，开着的排前面。
-- 有 `gh` 走 `gh search issues`；没有就走服务端 `GET /api/feedback/search`（GitHub 的匿名搜索每分钟只能 10 次，大家共用一个出口不够）。
+- 有 `gh` 走 `gh search issues`；没有就走服务端 `GET /v1/feedback/search`（GitHub 的匿名搜索每分钟只能 10 次，大家共用一个出口不够）。
 - 输入停下 600 毫秒再搜；搜不到或出错就不显示这一块，不影响提交。
 
 ## 修好的版本怎么知道
@@ -95,13 +95,18 @@ GitHub 上 issue 关闭时并不知道会进哪个版本，靠发版流程补上
 | 读更新状态 | 当前版本、后台已下载好的版本、"重启更新"动作；现在只在 `duolo-app/src/updater.rs` 里 |
 | 定时 | 跟着更新检查的节奏（6 小时）跑一次；已有 `schedule` 的话直接用 |
 
-服务端（`server/`）加三个接口，不需要登录，按设备随机 ID 和 IP 限频（每天每台最多 10 条反馈）：
+服务端（`server/src/feedback.ts`）加四个接口，不需要登录，按地址和电脑的随机编号限频（每个地址、每台电脑每天最多 10 条，整个服务每天最多 300 条）：
 
 | 接口 | 做什么 |
 |---|---|
-| `POST /api/feedback` | 代发 issue，返回编号。机器人凭据在环境变量 `FEEDBACK_GITHUB_TOKEN`（只给 OtterMind/duolo 的 Issues 读写权限的 fine-grained token，或一个 GitHub App） |
-| `POST /api/feedback/:number/plus-one` | 记一次"我也遇到了"，更新计数评论 |
-| `GET /api/feedback/search?q=` | 代搜，带缓存 |
+| `POST /v1/feedback` | 代发 issue，返回编号；类型变成 `bug` / `enhancement` 标签。机器人凭据在环境变量 `FEEDBACK_GITHUB_TOKEN`：只给 OtterMind/duolo 的 Issues 读写权限的 fine-grained token（已定） |
+| `POST /v1/feedback/:number/plus-one` | 记一次"我也遇到了"，每台电脑只算一次（存在数据库 `feedback_plus_one`），人数写在机器人维护的一条评论里 |
+| `GET /v1/feedback/search?q=` | 代搜，五分钟缓存 |
+| `GET /v1/feedback/states?numbers=` | "我的反馈"的状态，五分钟缓存；查不到的不列 |
+
+代发的 issue 不留联系方式（已定），用户只在 Duolo 里看进度。
+没有令牌时这几个接口都回 `feedbackUnavailable`，电脑端就提示装好并登录 `gh`。
+开发时可以用环境变量 `DUOLO_FEEDBACK_SERVER` 让电脑端连本机的服务端。
 
 ## 语言
 
@@ -124,9 +129,8 @@ GitHub 上 issue 关闭时并不知道会进哪个版本，靠发版流程补上
 
 - 第 1 步：`app_actions` 和插件上下文的 `openUrl` 已做。读更新状态放到第 4 步一起做。
 - 第 2 步：`duolo.feedback` 已做。命令 `status`、`search`、`draft`、`submit`、`join`、`mine`，都在后台跑（`Job`）；
-  "我的反馈"一次 GraphQL 查全部状态，有一条查不到（删了、转走了）就逐条查、跳过它。没装或没登录 `gh` 时提交按钮不可用，提示怎么装、怎么登录（第 3 步之后改成由 Duolo 代发）。
+  "我的反馈"一次 GraphQL 查全部状态，有一条查不到（删了、转走了）就逐条查、跳过它。
+- 第 3 步：服务端四个接口已做（`server/test/feedback.test.ts` 用假的 GitHub 测）。插件的 `status` 先看 `gh`，没有就问服务端在不在，
+  把走哪条路（`via`：`gh` / `duolo`）交给窗口，之后的命令都带着它；两条都不通时提交按钮不可用，提示装好并登录 `gh`。
+  上线前要在生产环境配 `FEEDBACK_GITHUB_TOKEN`（`deploy/.env.production.example`）。
 
-## 需要定的
-
-1. 代发用 fine-grained token（简单）还是 GitHub App（权限更细、能显示成"Duolo Feedback"机器人）？
-2. 代发的 issue 里要不要留联系方式？默认不留，用户只在 Duolo 里收通知。

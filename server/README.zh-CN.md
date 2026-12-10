@@ -52,6 +52,9 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `VOICE_ORGANIZE_TIMEOUT_MS` | 整理最多等多久，超时用原话 | `4000` |
 | `APNS_KEY_P8` / `APNS_KEY_ID` / `APNS_TEAM_ID` / `APNS_TOPIC` | iPhone 的推送通知：APNs 密钥（.p8 的内容，换行可以写成 `\n`）、密钥 ID、Apple 团队 ID、应用的 Bundle ID（`io.duolo.app`）。有一项为空就不给 iPhone 发 | 空 |
 | `FCM_SERVICE_ACCOUNT_JSON` | Android 的推送通知：Firebase 服务账号密钥（整个 JSON 写成一行）。为空就不给 Android 发 | 空 |
+| `FEEDBACK_GITHUB_TOKEN` | 没登录 GitHub CLI 的用户提的需求和 bug 由它代发：一个 fine-grained 的 GitHub 令牌，只给 `FEEDBACK_REPO` 的 Issues 读写权限，issue 以它的账号建。为空就不代发（电脑端提示用 `gh`） | 空 |
+| `FEEDBACK_REPO` | 反馈的 issue 建在哪个仓库 | `OtterMind/duolo` |
+| `FEEDBACK_DAILY_PER_SENDER` / `FEEDBACK_DAILY_TOTAL` | 每个地址、每台电脑每天最多代发几条，整个服务每天最多几条 | `10` / `300` |
 
 ## 接口
 
@@ -71,6 +74,10 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `GET /v1/blobs/:id`、`DELETE /v1/blobs/:id` | 收件设备（或发送方）取加密的图片，存好以后删掉 |
 | `GET /v1/connect` | WebSocket 转发，协议见 `src/relay.ts` |
 | `GET /v1/voice` | WebSocket 语音识别，匿名会话也能用。声音连同任务的热词和最近的对话一起交给豆包识别，协议见 `src/voice.ts` |
+| `POST /v1/feedback` | 由机器人代发一条需求或 bug，不用登录：`{ title, body, kind?: "bug" \| "feature", install }` → `{ number, url }`。`install` 是电脑端的随机编号；类型变成 `bug` 或 `enhancement` 标签。按地址、按电脑每天限量（`rateLimited`）；没有 `FEEDBACK_GITHUB_TOKEN` 时回 `feedbackUnavailable`。见 `docs/feedback.md` |
+| `POST /v1/feedback/:number/plus-one` | "我也遇到了"：`{ install }` → `{ count }`。每台电脑只算一次；人数写在机器人维护的一条评论里。每个地址每天最多 30 次 |
+| `GET /v1/feedback/search?q=` | 相似的 issue：`{ issues: [{ number, title, url, state }] }`，五分钟内重复的直接用上次的结果 |
+| `GET /v1/feedback/states?numbers=1,2` | 这些 issue 的状态（最多 50 个）：`{ states: { "1": "open" \| "done" \| "declined" \| "duplicate" } }`，查不到的不列 |
 | `GET /`、`/privacy`、`/terms`、`/support` | `PUBLIC_URL` 指向的网页（`src/site.ts`）。首页和支持页的文案在 `locales/` 的 `site.*`；隐私政策和使用条款是法律文本，在 `site/` 下，只有英文和简体中文 |
 | `GET /install.sh`、`/install.ps1` | 一行安装脚本（`curl -fsSL $PUBLIC_URL/install.sh \| sh`、`irm $env:PUBLIC_URL/install.ps1 \| iex`），文件在 `site/` 下。文案取自 `locales/` 的 `install.*`，由 `scripts/install-messages.mjs` 写进脚本；测试在 `test/install.test.ts` |
 

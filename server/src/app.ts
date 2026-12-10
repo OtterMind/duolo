@@ -10,6 +10,7 @@
 //   POST   /v1/pairings/claim   手机用配对码登录同一个账号，并拿到电脑端的公钥
 //   GET    /v1/connect          WebSocket 转发（见 relay.ts）
 //   GET    /v1/voice            WebSocket 语音识别（见 voice.ts），匿名登录的也能用
+//   /v1/feedback/*              Feedback filed on GitHub for users without gh (see feedback.ts); no sign-in
 //   GET    /, /privacy, /terms, /support   Public website (see site.ts).
 
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
@@ -22,6 +23,7 @@ import type { Config } from "./config.js";
 import { createPushSender, RateLimiter, type PushSender } from "./push.js";
 import { Hub, PgBus, type Bus } from "./relay.js";
 import { registerDemo } from "./demo.js";
+import { registerFeedback } from "./feedback.js";
 import { registerSite } from "./site.js";
 import { DESKTOP_PLATFORMS, Store, type Device } from "./store.js";
 import { bufferMessages, serveVoice } from "./voice.js";
@@ -70,6 +72,8 @@ export interface AppDeps {
   push?: PushSender;
   /** 实例之间的通知；不给时用数据库的 LISTEN/NOTIFY。 */
   bus?: Bus;
+  /** How the feedback service reaches GitHub (a fake in tests). */
+  githubFetch?: typeof fetch;
 }
 
 export async function buildApp({
@@ -78,6 +82,7 @@ export async function buildApp({
   auth,
   push = createPushSender(config.push),
   bus = new PgBus(config.databaseUrl, pool),
+  githubFetch = fetch,
 }: AppDeps) {
   const logger =
     process.env.NODE_ENV !== "test" && {
@@ -147,6 +152,7 @@ export async function buildApp({
 
   app.get("/health", async () => ({ ok: true }));
   registerSite(app, config.publicUrl, registerDemo(app, config.publicUrl));
+  registerFeedback(app, pool, config.feedback, githubFetch);
 
   // ---- 设备 ----
 

@@ -2057,5 +2057,11 @@
   "feedback.state.open": "Aperto",
   "feedback.state.done": "Fatto, in una prossima versione",
   "feedback.state.declined": "Non previsto per ora",
-  "feedback.state.duplicate": "Duplicato"
+  "feedback.state.duplicate": "Duplicato",
+  "feedback.viaDuolo": "Lo invia Duolo per te",
+  "feedback.error.rateLimited": "Troppe segnalazioni da questo computer oggi. Riprova domani.",
+  "feedback.error.notFound": "Quella issue non esiste più su GitHub.",
+  "feedback.error.unavailable": "Ora Duolo non può inviarla per te. Installa GitHub CLI (gh) e accedi per inviarla tu.",
+  "feedback.error.offline": "Impossibile raggiungere il servizio di segnalazioni di Duolo. Controlla la connessione e riprova.",
+  "feedback.error.failed": "GitHub non l'ha accettata. Riprova tra un momento."
 }

@@ -1761,6 +1761,8 @@ dependencies = [
  "duolo-plugin-api",
  "serde",
  "serde_json",
+ "ureq",
+ "uuid",
 ]
 
 [[package]]

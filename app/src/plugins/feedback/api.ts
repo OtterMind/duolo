@@ -2,9 +2,12 @@
 // the window (`command/run`), as for a third-party plugin's panel (docs/feedback.md).
 import type { PanelContext } from "../../ui";
 
-/** Whether feedback can be sent now: `account` is the GitHub login `gh` uses; otherwise `problem` is an
- *  `error.*` key. `about` is what every issue carries about this computer. */
+/** How feedback can be sent now: with the user's `gh` (`account` is its GitHub login), by Duolo's feedback
+ *  service, or not at all (`via` null). `problem` says why `gh` can't be used, an `error.*` key. `about` is what
+ *  every issue carries about this computer. */
+export type FeedbackVia = "gh" | "duolo";
 export interface FeedbackStatus {
+  via: FeedbackVia | null;
   account: string | null;
   problem: "ghMissing" | "ghSignedOut" | null;
   about: string;
@@ -21,11 +24,13 @@ export type FeedbackApi = ReturnType<typeof feedbackApi>;
 export function feedbackApi(ctx: PanelContext) {
   return {
     status: () => ctx.command<FeedbackStatus>("status"),
-    search: (text: string) => ctx.command<FeedbackSimilar[]>("search", { text }),
+    search: (via: FeedbackVia, text: string) => ctx.command<FeedbackSimilar[]>("search", { via, text }),
     draft: (text: string) => ctx.command<FeedbackDraft>("draft", { text }),
-    submit: (text: string, draft: FeedbackDraft) => ctx.command<FeedbackReport>("submit", { text, ...draft }),
-    join: (issue: FeedbackSimilar) => ctx.command<object>("join", { number: issue.number, title: issue.title, url: issue.url }),
-    mine: () => ctx.command<FeedbackMine[]>("mine"),
+    submit: (via: FeedbackVia, text: string, draft: FeedbackDraft) =>
+      ctx.command<FeedbackReport>("submit", { via, text, ...draft }),
+    join: (via: FeedbackVia, issue: FeedbackSimilar) =>
+      ctx.command<object>("join", { via, number: issue.number, title: issue.title, url: issue.url }),
+    mine: (via: FeedbackVia) => ctx.command<FeedbackMine[]>("mine", { via }),
     open: (url: string) => ctx.openUrl(url),
   };
 }

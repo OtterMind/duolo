@@ -1069,7 +1069,7 @@ body.is-resizing * {
 }
 .phone-panel-qr img {
   border-radius: 8px;
-  background: var(--inverse-hover);
+  background: #fff; /* fixed: QR codes need a white background in every theme */
   padding: 6px;
 }
 .phone-panel-qr p {
@@ -3736,7 +3736,7 @@ body.is-dragging-pane * {
 }
 .onboard-qr.is-on {
   border: 0;
-  background: var(--inverse-hover);
+  background: #fff; /* fixed: QR codes need a white background in every theme */
 }
 .onboard-foot {
   flex: none;

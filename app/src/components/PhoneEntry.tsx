@@ -3,29 +3,14 @@ import { createPortal } from "react-dom";
 import { QrCode, Smartphone, X } from "lucide-react";
 
 import { useT } from "../i18n";
-import { api, type LinkStatus, type Pairing, type PhoneView } from "../lib/api";
+import type { LinkStatus, PhoneView } from "../lib/api";
+import { usePairing, usePhones } from "../lib/phones";
 import { rememberSettingsTab } from "./SettingsDialog";
 
 /** How often the sidebar looks at the phones: often while the panel is open (waiting for a scan), rarely otherwise. */
 const POLL_OPEN_MS = 2000;
 const POLL_IDLE_MS = 15000;
 const DISMISS_KEY = "duolo.phoneCardDismissed";
-
-/** The connection and the paired phones, polled; `fast` while someone may be scanning a code. */
-function usePhones(fast: boolean) {
-  const [status, setStatus] = useState<LinkStatus | null>(null);
-  const [phones, setPhones] = useState<PhoneView[] | null>(null);
-  const refresh = useCallback(() => {
-    api.linkStatus().then(setStatus, () => {});
-    api.linkPhones().then(setPhones, () => {});
-  }, []);
-  useEffect(() => {
-    refresh();
-    const timer = window.setInterval(refresh, fast ? POLL_OPEN_MS : POLL_IDLE_MS);
-    return () => window.clearInterval(timer);
-  }, [refresh, fast]);
-  return { status, phones };
-}
 
 /**
  * The phone entry at the bottom of the sidebar (docs/design/bot-roles/Sidebar*.html): a button by Settings with a green
@@ -39,7 +24,7 @@ export function usePhoneEntry({ onOpenSettings, onError }: { onOpenSettings(): v
   const t = useT();
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
-  const { status, phones } = usePhones(open);
+  const { status, phones } = usePhones(open ? POLL_OPEN_MS : POLL_IDLE_MS);
   const [dismissed, setDismissed] = useState(() => {
     try {
       return localStorage.getItem(DISMISS_KEY) === "1";
@@ -92,7 +77,7 @@ export function usePhoneEntry({ onOpenSettings, onError }: { onOpenSettings(): v
         <PhonePanel
           anchor={anchor.current}
           status={status}
-          phones={phones ?? []}
+          phones={phones}
           onClose={close}
           onOpenSettings={() => {
             setOpen(false);
@@ -117,7 +102,8 @@ function PhonePanel({
 }: {
   anchor: HTMLElement | null;
   status: LinkStatus | null;
-  phones: PhoneView[];
+  /** Null until known. */
+  phones: PhoneView[] | null;
   onClose(): void;
   onOpenSettings(): void;
   onError(err: unknown): void;
@@ -125,9 +111,7 @@ function PhonePanel({
   const t = useT();
   const panel = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ left: number; bottom: number } | null>(null);
-  const [pairing, setPairing] = useState<Pairing | null>(null);
-  const [making, setMaking] = useState(false);
-  const known = useRef<Set<string> | null>(null);
+  const { pairing, making, pair } = usePairing(phones, onError);
 
   // Beside the sidebar, its bottom level with the button's.
   useLayoutEffect(() => {
@@ -156,32 +140,11 @@ function PhonePanel({
     };
   }, [anchor, onClose]);
 
-  // A phone that just paired used the code up.
-  useEffect(() => {
-    const ids = new Set(phones.map((p) => p.id));
-    if (known.current && phones.some((p) => !known.current!.has(p.id))) setPairing(null);
-    known.current = ids;
-  }, [phones]);
-  useEffect(() => {
-    if (!pairing) return;
-    const timer = window.setTimeout(() => setPairing(null), Math.max(0, pairing.expiresAt - Date.now()));
-    return () => window.clearTimeout(timer);
-  }, [pairing]);
-
-  const pair = async () => {
-    setMaking(true);
-    try {
-      setPairing(await api.linkPair());
-    } catch (err) {
-      onError(err);
-    } finally {
-      setMaking(false);
-    }
-  };
   const off = status?.state === "off";
-  const paired = phones.length > 0;
+  const list = phones ?? [];
+  const paired = list.length > 0;
   const state = off
-    ? { text: t("onboard.phoneOff"), cls: "" }
+    ? { text: t("phone.notSetUp"), cls: "" }
     : status?.state === "online"
       ? paired
         ? { text: t("phone.connected"), cls: "is-ok" }
@@ -210,7 +173,7 @@ function PhonePanel({
 
       {paired ? (
         <div className="phone-panel-list">
-          {phones.map((p) => (
+          {list.map((p) => (
             <div key={p.id} className="phone-panel-row">
               <Smartphone size={14} strokeWidth={1.75} className="dim" />
               <span className="grow ellipsis">{p.name}</span>

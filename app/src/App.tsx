@@ -325,6 +325,11 @@ export function App() {
   const [onboarding, setOnboarding] = useState(false);
   const onboardingRef = useRef(onboarding);
   onboardingRef.current = onboarding;
+  // Leaving it from the sidebar (a task, the bot, automations) ends it: projects added later open as usual, and it
+  // doesn't come back once the tasks are closed.
+  useEffect(() => {
+    if (view.kind !== "empty") setOnboarding(false);
+  }, [view.kind]);
 
   /**
    * 添加了项目（`known` 是添加之前已有的项目）：

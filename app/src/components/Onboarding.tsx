@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Check as CheckIcon, Eye, Folder, QrCode, Smartphone, Upload } from "lucide-react";
 
 import { useT } from "../i18n";
-import { api, AUTONOMY, type Autonomy, type BotHome, type Check, type LinkStatus, type Pairing, type Snapshot } from "../lib/api";
+import { api, AUTONOMY, type Autonomy, type BotHome, type Check, type Snapshot } from "../lib/api";
 import { agentOptions, canSetUp, defaultChoice, rememberChoice, type AgentOption } from "../lib/agents";
 import { userProjects } from "../lib/format";
+import { usePairing, usePhones } from "../lib/phones";
+import { iconTone } from "../lib/pluginIcons";
 import { type ProjectAdder, tildify } from "../lib/projects";
 import { requestSetup } from "../lib/setup";
 import { AddProject } from "./AddProject";
@@ -60,19 +62,25 @@ export function Onboarding({
   const [patrols, setPatrols] = useState<BotHome["patrols"]>([]);
   const [paired, setPaired] = useState<string | null>(null);
 
+  const [defaults, setDefaults] = useState<{ writer: string; reviewer: string } | null>(null);
+  /** The user picked who writes or reviews: later environment checks leave it alone. */
+  const picked = useRef(false);
+
   useEffect(() => {
-    api.agentDefaults().then((d) => {
-      setWriter((w) => w || defaultChoice(env, d).writer);
-      setReviewer((r) => r || d.reviewer);
-    }, onError);
+    api.agentDefaults().then(setDefaults, onError);
     api.botAutonomy().then(setAutonomy, onError);
     api.botHome().then((home) => setPatrols(home.patrols), onError);
-    // Only once: later environment checks shouldn't undo what was picked.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onError]);
+  // The defaults, among the agents the environment check found installed (it may finish after the settings load).
   useEffect(() => {
-    if (!writer && env) setWriter(defaultChoice(env, null).writer);
-  }, [env, writer]);
+    if (!env || !defaults || picked.current) return;
+    const write = defaultChoice(env, defaults).writer;
+    const reviewers = agentOptions(env).filter((a) => a.installed && !a.tooOld && a.reviews);
+    setWriter(write);
+    // Another agent reviews when there is one: the configured reviewer first.
+    const other = reviewers.filter((a) => a.id !== write);
+    setReviewer((other.find((a) => a.id === defaults.reviewer) ?? other[0] ?? reviewers[0])?.id ?? "");
+  }, [env, defaults]);
 
   const projects = userProjects(snap);
   const index = STEPS.indexOf(step);
@@ -81,14 +89,10 @@ export function Onboarding({
     setStep(next);
   };
   const finish = () => {
-    // Patrols were chosen on the bot step: the bot's home doesn't ask again. Answering turns them all on, so the ones
-    // switched off are switched off again after it.
-    if (visited.has("bot") && patrols.length > 0) {
-      const off = patrols.filter((p) => !p.enabled);
-      void api
-        .answerPatrols(off.length < patrols.length)
-        .then(() => Promise.all(off.length < patrols.length ? off.map((p) => api.setPatrolEnabled(p.id, false)) : []))
-        .catch(onError);
+    // Patrols were seen on the bot step: each is saved as chosen, which also stops the bot's home asking. One after
+    // another, as each rewrites the settings file.
+    if (visited.has("bot")) {
+      void patrols.reduce((done, p) => done.then(() => api.setPatrolEnabled(p.id, p.enabled)), Promise.resolve()).catch(onError);
     }
     onDone(projects[0]?.id ?? null);
   };
@@ -135,7 +139,21 @@ export function Onboarding({
           <div className="onboard-scroll">
             <div className="onboard-count">{t("onboard.count", { n: index + 1, total: STEPS.length })}</div>
             {step === "agent" && (
-              <AgentStep agents={agents} env={env} writer={writer} reviewer={reviewer} setWriter={setWriter} setReviewer={setReviewer} onError={onError} />
+              <AgentStep
+              agents={agents}
+              env={env}
+              writer={writer}
+              reviewer={reviewer}
+              setWriter={(id) => {
+                picked.current = true;
+                setWriter(id);
+              }}
+              setReviewer={(id) => {
+                picked.current = true;
+                setReviewer(id);
+              }}
+              onError={onError}
+            />
             )}
             {step === "project" && <ProjectStep snap={snap} dragging={dragging} adder={adder} />}
             {step === "bot" && <BotStep autonomy={autonomy} setAutonomy={setAutonomy} patrols={patrols} setPatrols={setPatrols} onError={onError} />}
@@ -264,7 +282,7 @@ function ProjectStep({ snap, dragging, adder }: { snap: Snapshot; dragging: bool
   return (
     <>
       <h1>{t("onboard.projectTitle")}</h1>
-      <p className="onboard-lead">{t("welcome.body")}</p>
+      <p className="onboard-lead">{t("onboard.projectBody")}</p>
       {projects.length > 0 && (
         <div className="onboard-list">
           {projects.map((p) => (
@@ -340,7 +358,7 @@ function BotStep({
           <div className="onboard-list">
             {patrols.map((p) => (
               <label key={p.id} className="onboard-patrol">
-                <span className="cap-tile" style={{ "--tone": "var(--pass)" } as CSSProperties}>
+                <span className="cap-tile" style={{ "--tone": iconTone("eye") } as CSSProperties}>
                   <Eye size={15} strokeWidth={1.9} />
                 </span>
                 <span className="grow">
@@ -370,45 +388,13 @@ function BotStep({
 /** Step 4: pair a phone with a one-time code; the step notices when a new phone shows up. */
 function PhoneStep({ onPaired, onError }: { onPaired(name: string): void; onError(err: unknown): void }) {
   const t = useT();
-  const [status, setStatus] = useState<LinkStatus | null>(null);
-  const [pairing, setPairing] = useState<Pairing | null>(null);
-  const [making, setMaking] = useState(false);
-  const [paired, setPaired] = useState<string | null>(null);
-  const known = useRef<Set<string> | null>(null);
-
-  const refresh = useCallback(() => {
-    api.linkStatus().then(setStatus, () => {});
-    api.linkPhones().then((list) => {
-      const fresh = known.current ? list.find((p) => !known.current!.has(p.id)) : undefined;
-      if (fresh) {
-        setPairing(null);
-        setPaired(fresh.name);
-        onPaired(fresh.name);
-      }
-      known.current = new Set(list.map((p) => p.id));
-    }, () => {});
-  }, [onPaired]);
+  const { status, phones } = usePhones(PHONE_POLL_MS);
+  const { pairing, making, pair, paired: phone } = usePairing(phones, onError);
+  const paired = phone?.name ?? null;
   useEffect(() => {
-    refresh();
-    const timer = window.setInterval(refresh, PHONE_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [refresh]);
-  useEffect(() => {
-    if (!pairing) return;
-    const timer = window.setTimeout(() => setPairing(null), Math.max(0, pairing.expiresAt - Date.now()));
-    return () => window.clearTimeout(timer);
-  }, [pairing]);
+    if (phone) onPaired(phone.name);
+  }, [phone, onPaired]);
 
-  const pair = async () => {
-    setMaking(true);
-    try {
-      setPairing(await api.linkPair());
-    } catch (err) {
-      onError(err);
-    } finally {
-      setMaking(false);
-    }
-  };
   const off = status?.state === "off";
   return (
     <>

@@ -135,7 +135,14 @@ GitHub 上 issue 关闭时并不知道会进哪个版本，靠发版流程补上
   把走哪条路（`via`：`gh` / `duolo`）交给窗口，之后的命令都带着它；两条都不通时提交按钮不可用，提示装好并登录 `gh`。
   上线前要在生产环境配 `FEEDBACK_GITHUB_TOKEN`（`deploy/.env.production.example`）。
 - 第 4 步：发版流程（`scripts/ci/fixed-issues.mjs`，测试在同目录）：
-  - 打标签时 `release.yml` 的 `fixed-issues` 任务找出上一个 `v*` 标签以来合并的 PR 关闭的 issue（还有提交说明里写了 `Fixes #12` 的），
-    加到上一个版本的清单上，作为 `fixed-issues.json` 放进草稿 Release。
+  - 打标签时 `release.yml` 的 `fixed-issues` 任务往前找最近一个带清单的正式版（`vX.Y.Z`，不算预发布；最多找 20 个），
+    找出从那以后合并的 PR 关闭的 issue（还有提交说明里写了 `Fixes #12` 的），加到那份清单上，作为 `fixed-issues.json` 放进草稿 Release。
+    某一版的清单丢了也不会丢记录；都没有时（第一次）从上一个正式版算起。下载清单出了"没有这个文件"以外的错，任务失败，不悄悄从头开始。
   - 正式发布后 `release-published.yml` 的 `fixed-issues` 任务在这些 issue 下回 "Fixed in v0.9.3"，发布说明末尾加 "Fixed" 一节；重跑不会重复。
   - 插件每 6 小时（`schedules`，`17 */6 * * *`）读 `releases/latest/download/fixed-issues.json` 和 issue 状态，发通知；"我的反馈"里显示"已在 X 修好"。
+- 审查后的修正：
+  - "我也遇到了"每次都按数据库里的人数重写那条评论（上次失败的补上，被删的重建），同一个 issue 的请求排队（数据库咨询锁），不会建出两条。
+    只有真的建成 issue 才扣限额；限额写错（不是整数）时用默认值。
+  - 插件同时问 `gh` 和服务端，各自最多 10 秒；用不了 `gh` 的原因原样给窗口（没装、没登录、超时分开说）。"我的反馈"最多 25 秒。
+    改存储的命令排队。去隐私不再误伤 `codex@0.175.0`、`git@github.com:…` 这类写法，句末标点保留。
+  - 报告时用的版本已经包含修复（用户还是遇到了），不再通知"已修好"；已经用上修复的，通知说"你已经用上了"。

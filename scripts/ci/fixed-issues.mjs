@@ -2,9 +2,10 @@
 // Which issues each release fixed (docs/feedback.md), for "fixed in 0.9.3" notices in Duolo.
 //
 //   node scripts/ci/fixed-issues.mjs collect <tag> <out.json>
-//       The issues closed by the pull requests (and the commits saying "Fixes #12") between the previous v* tag and
-//       <tag>, added to the previous release's fixed-issues.json: { version: 1, fixed: { "12": "0.9.3", ... } }.
-//       Cumulative, so a Duolo that skipped versions still finds its issues. release.yml attaches it to the draft.
+//       The issues closed by the pull requests (and the commits saying "Fixes #12") since the latest earlier release
+//       that has a fixed-issues.json, added to that file: { version: 1, fixed: { "12": "0.9.3", ... } }. Cumulative,
+//       so a Duolo that skipped versions still finds its issues. Only releases (vX.Y.Z) count: a fix that went into
+//       a prerelease (v0.3.0-rc.1) is the release's. release.yml attaches it to the draft.
 //   node scripts/ci/fixed-issues.mjs publish <tag>
 //       Once the release is published (release-published.yml): "Fixed in v0.9.3" under each issue it fixed, and a
 //       "Fixed" section in its notes. Both are skipped when already there, so running it again changes nothing.
@@ -37,6 +38,25 @@ export function merge(previous, issues, version, keep = KEEP) {
   return { version: 1, fixed: Object.fromEntries(numbers.map((n) => [n, fixed[n]])) };
 }
 
+/** A release's tag, not a prerelease's: `v1.2.3`. */
+export function isRelease(tag) {
+  return /^v\d+\.\d+\.\d+$/.test(tag);
+}
+
+/** The releases before `tag`, newest first, from all tags. */
+export function earlierReleases(tags, tag) {
+  const key = (t) => t.slice(1).split(".").map(Number);
+  const older = (a, b) => {
+    const [x, y] = [key(a), key(b)];
+    for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i];
+    return false;
+  };
+  const current = tag.replace(/-.*$/, "");
+  return tags
+    .filter((t) => isRelease(t) && older(t, current))
+    .sort((a, b) => (older(a, b) ? 1 : older(b, a) ? -1 : 0));
+}
+
 /** The issues `file` says `version` fixed, oldest number first. */
 export function fixedIn(file, version) {
   return Object.entries(file.fixed).filter(([, v]) => v === version).map(([n]) => Number(n)).sort((a, b) => a - b);
@@ -57,12 +77,31 @@ const run = (program, args, options = {}) => execFileSync(program, args, { encod
 const gh = (...args) => run("gh", args);
 const repo = () => process.env.GH_REPO || gh("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner");
 
-function previousTag(tag) {
+/** A release's fixed-issues.json; null when the release or the file isn't there (anything else is an error, so a
+ *  network hiccup can't silently start the list over). */
+function releaseFile(tag) {
   try {
-    return run("git", ["describe", "--tags", "--abbrev=0", "--match", "v*", `${tag}^`]);
-  } catch {
-    return null;
+    return JSON.parse(execFileSync("gh", ["release", "download", tag, "-p", "fixed-issues.json", "-O", "-"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+  } catch (err) {
+    const said = String(err.stderr ?? err.message);
+    if (/no assets match|release not found|not found/i.test(said)) return null;
+    throw err;
   }
+}
+
+/** How many earlier releases to look through for a fixed-issues.json. */
+const LOOK_BACK = 20;
+
+/** Where to count from: the latest earlier release with a fixed-issues.json, and that file. When none of the recent
+ *  ones has one (the first release with this script), the previous release and an empty list. */
+function base(tag) {
+  const tags = run("git", ["tag", "--list", "v*"]).split("\n").filter(Boolean);
+  const earlier = earlierReleases(tags, tag);
+  for (const release of earlier.slice(0, LOOK_BACK)) {
+    const file = releaseFile(release);
+    if (file) return { tag: release, file };
+  }
+  return { tag: earlier[0] ?? null, file: null };
 }
 
 /** Issues of this repository closed by the pull requests that brought in `commits`, and those the commits name. */
@@ -86,31 +125,20 @@ function closedBy(commits) {
   return [...issues];
 }
 
-function previousFile(tag) {
-  if (!tag) return null;
-  try {
-    return JSON.parse(gh("release", "download", tag, "-p", "fixed-issues.json", "-O", "-"));
-  } catch {
-    return null;
-  }
-}
-
 function collect(tag, out) {
   const version = tag.replace(/^v/, "");
-  const before = previousTag(tag);
+  const { tag: before, file: earlier } = base(tag);
   const commits = run("git", ["rev-list", before ? `${before}..${tag}` : tag]).split("\n").filter(Boolean);
   const issues = closedBy(commits);
-  const file = merge(previousFile(before), issues, version);
+  const file = merge(earlier, issues, version);
   writeFileSync(out, `${JSON.stringify(file, null, 2)}\n`);
   console.log(`${tag}: ${commits.length} commits since ${before ?? "the start"}, fixed ${issues.map((n) => `#${n}`).join(" ") || "nothing"}`);
 }
 
 function publish(tag) {
   const version = tag.replace(/^v/, "");
-  let file;
-  try {
-    file = JSON.parse(gh("release", "download", tag, "-p", "fixed-issues.json", "-O", "-"));
-  } catch {
+  const file = releaseFile(tag);
+  if (!file) {
     console.log(`${tag} has no fixed-issues.json`);
     return;
   }

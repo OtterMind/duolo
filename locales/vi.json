@@ -2067,7 +2067,7 @@
   "feedback.state.fixed": "Đã sửa trong {version}",
   "feedback.notify.title": "Phản hồi của bạn có tiến triển",
   "feedback.notify.fixed": "“{title}” đã được sửa trong {version}. Cập nhật Duolo để dùng bản sửa.",
-  "feedback.notify.fixedHere": "“{title}” đã được sửa trong {version}, chính là phiên bản bạn đang dùng.",
+  "feedback.notify.fixedHere": "“{title}” đã được sửa trong {version}, và bạn đã có bản sửa.",
   "feedback.notify.declined": "“{title}” hiện chưa có kế hoạch. Xem lý do trên GitHub.",
   "feedback.notify.duplicate": "“{title}” đã đóng vì trùng lặp. Bản gốc ở trên GitHub."
 }

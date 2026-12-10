@@ -3,13 +3,13 @@
 import type { PanelContext } from "../../ui";
 
 /** How feedback can be sent now: with the user's `gh` (`account` is its GitHub login), by Duolo's feedback
- *  service, or not at all (`via` null). `problem` says why `gh` can't be used, an `error.*` key. `about` is what
- *  every issue carries about this computer. */
+ *  service, or not at all (`via` null). `problem` says why `gh` can't be used, in the user's language. `about` is
+ *  what every issue carries about this computer. */
 export type FeedbackVia = "gh" | "duolo";
 export interface FeedbackStatus {
   via: FeedbackVia | null;
   account: string | null;
-  problem: "ghMissing" | "ghSignedOut" | null;
+  problem: string | null;
   about: string;
 }
 export interface FeedbackSimilar { number: number; title: string; url: string; state: "open" | "closed" }

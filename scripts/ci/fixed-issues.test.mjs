@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { closedInMessage, commentFor, fixedIn, merge, withFixedSection } from "./fixed-issues.mjs";
+import { closedInMessage, commentFor, earlierReleases, fixedIn, isRelease, merge, withFixedSection } from "./fixed-issues.mjs";
 
 test("reads the issues a commit message closes", () => {
   assert.deepEqual(closedInMessage("fix(app): keep the draft\n\nFixes #12"), [12]);
@@ -24,4 +24,13 @@ test("puts a Fixed section in the notes once", () => {
   assert.equal(withFixedSection(notes, [3, 4]), notes);
   assert.equal(withFixedSection("notes", []), "notes");
   assert.match(commentFor("v0.9.3", "https://github.com/OtterMind/duolo/releases/tag/v0.9.3"), /Fixed in \[v0\.9\.3\]/);
+});
+
+test("builds on earlier releases only, newest first", () => {
+  const tags = ["v0.2.9", "v0.3.0-rc.1", "v0.2.10", "v0.3.0", "v0.1.0", "v0.2.10-beta"];
+  assert.deepEqual(earlierReleases(tags, "v0.3.0"), ["v0.2.10", "v0.2.9", "v0.1.0"]);
+  assert.deepEqual(earlierReleases(tags, "v0.3.0-rc.2"), ["v0.2.10", "v0.2.9", "v0.1.0"]);
+  assert.deepEqual(earlierReleases(tags, "v0.1.0"), []);
+  assert.equal(isRelease("v1.2.3"), true);
+  assert.equal(isRelease("v1.2.3-rc.1"), false);
 });

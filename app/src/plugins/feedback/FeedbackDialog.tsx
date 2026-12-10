@@ -148,7 +148,7 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
               </div>
             )}
             {status && <p className="feedback-note selectable">{t("feedback.attached", { about: status.about })}</p>}
-            {status && !status.via && status.problem && <p className="feedback-warn">{t(`error.${status.problem}`)}</p>}
+            {status && !status.via && status.problem && <p className="feedback-warn">{status.problem}</p>}
             {error && <p className="feedback-warn">{error}</p>}
             <div className="dialog-actions">
               <span className="grow feedback-note">

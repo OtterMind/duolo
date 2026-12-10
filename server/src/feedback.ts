@@ -35,9 +35,15 @@ export function feedbackConfigFromEnv(env: NodeJS.ProcessEnv): FeedbackConfig {
     token: env.FEEDBACK_GITHUB_TOKEN ?? "",
     repo: env.FEEDBACK_REPO ?? "OtterMind/duolo",
     apiUrl: (env.FEEDBACK_GITHUB_API ?? "https://api.github.com").replace(/\/+$/, ""),
-    dailyPerSender: Number(env.FEEDBACK_DAILY_PER_SENDER ?? 10),
-    dailyTotal: Number(env.FEEDBACK_DAILY_TOTAL ?? 300),
+    dailyPerSender: count(env.FEEDBACK_DAILY_PER_SENDER, 10),
+    dailyTotal: count(env.FEEDBACK_DAILY_TOTAL, 300),
   };
+}
+
+/** A limit from the environment; the default when it is unset or not a whole number (a typo must not lift it). */
+function count(text: string | undefined, fallback: number) {
+  const value = Number(text);
+  return text !== undefined && text.trim() !== "" && Number.isInteger(value) && value >= 0 ? value : fallback;
 }
 
 export const FEEDBACK_SCHEMA = `
@@ -48,11 +54,12 @@ create table if not exists feedback_plus_one (
   created_at timestamptz not null default now(),
   primary key (issue, install)
 );
--- The bot's comment that carries the count, one per issue.
+-- The bot's comment that carries the count, one per issue, and the count it shows now.
 create table if not exists feedback_comment (
   issue integer primary key,
   comment_id bigint not null
 );
+alter table feedback_comment add column if not exists shown integer not null default 0;
 `;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -67,6 +74,8 @@ const SIMILAR = 6;
 const MAX_STATES = 50;
 /** Marks the bot's counting comment. */
 const COUNT_MARK = "<!-- duolo-feedback-count -->";
+/** The first key of the advisory lock one issue's count is kept under. */
+const COUNT_LOCK = 0x6662;
 
 const Install = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 const FileInput = z.object({
@@ -139,8 +148,15 @@ export class GitHub {
     return made.id;
   }
 
+  /** False when the comment is gone (someone deleted it). */
   async editComment(id: number, body: string) {
-    await this.call("PATCH", `/repos/${this.config.repo}/issues/comments/${id}`, { body });
+    try {
+      await this.call("PATCH", `/repos/${this.config.repo}/issues/comments/${id}`, { body });
+      return true;
+    } catch (err) {
+      if (err instanceof GitHubError && (err.status === 404 || err.status === 410)) return false;
+      throw err;
+    }
   }
 
   async search(text: string): Promise<Similar[]> {
@@ -208,12 +224,17 @@ export function registerFeedback(app: FastifyInstance, pool: Pool, config: Feedb
     const input = FileInput.safeParse(request.body);
     if (!input.success) return reply.status(400).send({ error: "badRequest" });
     const { title, body, kind, install } = input.data;
-    if (!perSender.allow(`ip:${request.ip}`) || !perSender.allow(`install:${install}`) || !total.allow("all")) {
+    // Every limit has to have room before any of them counts, and only an issue actually filed counts.
+    const senders = [`ip:${request.ip}`, `install:${install}`];
+    if (!senders.every((key) => perSender.wouldAllow(key)) || !total.wouldAllow("all")) {
       return reply.status(429).send({ error: "rateLimited" });
     }
     try {
       const labels = kind === "bug" ? ["bug"] : kind === "feature" ? ["enhancement"] : [];
-      return await github.createIssue(title, body, labels);
+      const filed = await github.createIssue(title, body, labels);
+      senders.forEach((key) => perSender.record(key));
+      total.record("all");
+      return filed;
     } catch (err) {
       request.log.warn({ err }, "feedback: filing the issue failed");
       return reply.status(502).send({ error: "feedbackFailed" });
@@ -228,30 +249,47 @@ export function registerFeedback(app: FastifyInstance, pool: Pool, config: Feedb
     if (!plusOnes.allow(`ip:${request.ip}`)) return reply.status(429).send({ error: "rateLimited" });
     try {
       if (!(await github.isIssue(number))) return reply.status(404).send({ error: "notFound" });
-      const added = await pool.query(
-        "insert into feedback_plus_one (issue, install) values ($1, $2) on conflict do nothing",
-        [number, install.data],
-      );
-      const { rows } = await pool.query("select count(*)::int as count from feedback_plus_one where issue = $1", [number]);
-      const count = rows[0].count as number;
-      if (added.rowCount) await keepCount(number, count);
-      return { count };
+      await pool.query("insert into feedback_plus_one (issue, install) values ($1, $2) on conflict do nothing", [
+        number,
+        install.data,
+      ]);
+      return { count: await keepCount(number) };
     } catch (err) {
       request.log.warn({ err }, "feedback: me too failed");
       return reply.status(502).send({ error: "feedbackFailed" });
     }
   });
 
-  /** One comment per issue carries the count: made the first time, edited after. */
-  async function keepCount(number: number, count: number) {
-    const { rows } = await pool.query("select comment_id from feedback_comment where issue = $1", [number]);
-    const body = countComment(count);
-    if (rows[0]) return github.editComment(Number(rows[0].comment_id), body);
-    const id = await github.comment(number, body);
-    await pool.query(
-      "insert into feedback_comment (issue, comment_id) values ($1, $2) on conflict (issue) do update set comment_id = excluded.comment_id",
-      [number, id],
-    );
+  /**
+   * One comment per issue carries the count, brought up to date with the rows every time (so a retry after a failed
+   * GitHub call mends it): made the first time, edited after, made again when someone deleted it. One request per
+   * issue at a time (an advisory lock, across instances), so two first "me too"s don't make two comments.
+   */
+  async function keepCount(number: number) {
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
+      await client.query("select pg_advisory_xact_lock($1, $2)", [COUNT_LOCK, number]);
+      const counted = await client.query("select count(*)::int as count from feedback_plus_one where issue = $1", [number]);
+      const count = counted.rows[0].count as number;
+      const kept = (await client.query("select comment_id, shown from feedback_comment where issue = $1", [number])).rows[0];
+      const body = countComment(count);
+      let id = kept ? Number(kept.comment_id) : null;
+      if (id !== null && kept.shown !== count && !(await github.editComment(id, body))) id = null;
+      if (id === null) id = await github.comment(number, body);
+      await client.query(
+        `insert into feedback_comment (issue, comment_id, shown) values ($1, $2, $3)
+         on conflict (issue) do update set comment_id = excluded.comment_id, shown = excluded.shown`,
+        [number, id, count],
+      );
+      await client.query("commit");
+      return count;
+    } catch (err) {
+      await client.query("rollback").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   app.get<{ Querystring: { q?: string } }>("/v1/feedback/search", async (request, reply) => {

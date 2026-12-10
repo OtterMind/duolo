@@ -2067,7 +2067,7 @@
   "feedback.state.fixed": "{version}에서 수정됨",
   "feedback.notify.title": "피드백에 진행 상황이 있어요",
   "feedback.notify.fixed": "'{title}'이(가) {version}에서 수정됐어요. Duolo를 업데이트하면 쓸 수 있어요.",
-  "feedback.notify.fixedHere": "'{title}'이(가) {version}에서 수정됐어요. 지금 쓰는 버전이에요.",
+  "feedback.notify.fixedHere": "'{title}'이(가) {version}에서 수정됐어요. 이미 쓰고 있는 버전에 들어 있어요.",
   "feedback.notify.declined": "'{title}'은(는) 당분간 계획이 없어요. 이유는 GitHub에서 볼 수 있어요.",
   "feedback.notify.duplicate": "'{title}'은(는) 중복으로 닫혔어요. 원래 이슈는 GitHub에 있어요."
 }

@@ -11,7 +11,7 @@ import { authOptions, createAuth } from "../src/auth.js";
 import { buildApp } from "../src/app.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { migrate } from "../src/db.js";
-import { countComment } from "../src/feedback.js";
+import { countComment, feedbackConfigFromEnv } from "../src/feedback.js";
 import { MemoryMailer } from "../src/mailer.js";
 
 process.env.NODE_ENV = "test";
@@ -20,12 +20,14 @@ const dbName = `duolo_test_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
 
 type Call = { method: string; path: string; body: any };
 
-/** GitHub as the service sees it: issue 7 exists, 8 is a pull request, the rest don't. */
+/** GitHub as the service sees it: issues 7, 11 and 12 exist, 8 is a pull request, the rest don't. */
 class FakeGitHub {
   calls: Call[] = [];
   private nextIssue = 100;
   private nextComment = 1;
   comments = new Map<number, string>();
+  /** The next request of this kind fails with a 502. */
+  failNext: "issue" | "comment" | null = null;
 
   fetch: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
@@ -35,23 +37,33 @@ class FakeGitHub {
     const { method, body } = call;
     const path = url.pathname;
     if (method === "POST" && path === "/repos/OtterMind/duolo/issues") {
+      if (this.failNext === "issue") {
+        this.failNext = null;
+        return json(502, { message: "Bad Gateway" });
+      }
       const number = this.nextIssue++;
       return json(201, { number, html_url: `https://github.com/OtterMind/duolo/issues/${number}` });
     }
     const issue = path.match(/^\/repos\/OtterMind\/duolo\/issues\/(\d+)$/);
     if (method === "GET" && issue) {
-      if (issue[1] === "7") return json(200, { number: 7 });
+      if (["7", "11", "12"].includes(issue[1])) return json(200, { number: Number(issue[1]) });
       if (issue[1] === "8") return json(200, { number: 8, pull_request: {} });
       return json(404, { message: "Not Found" });
     }
     const comment = path.match(/^\/repos\/OtterMind\/duolo\/issues\/(\d+)\/comments$/);
     if (method === "POST" && comment) {
+      if (this.failNext === "comment") {
+        this.failNext = null;
+        return json(502, { message: "Bad Gateway" });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
       const id = this.nextComment++;
       this.comments.set(id, body.body);
       return json(201, { id });
     }
     const edit = path.match(/^\/repos\/OtterMind\/duolo\/issues\/comments\/(\d+)$/);
     if (method === "PATCH" && edit) {
+      if (!this.comments.has(Number(edit[1]))) return json(404, { message: "Not Found" });
       this.comments.set(Number(edit[1]), body.body);
       return json(200, { id: Number(edit[1]) });
     }
@@ -135,6 +147,11 @@ describe("feedback", () => {
     const filed = github.calls.find((c) => c.path === "/repos/OtterMind/duolo/issues")!;
     expect(filed.body).toEqual({ title: issue.title, body: issue.body, labels: ["bug"] });
 
+    github.failNext = "issue";
+    const failed = await post(`${base}/v1/feedback`, { ...issue, kind: undefined });
+    expect(failed.status).toBe(502);
+    expect(await failed.json()).toEqual({ error: "feedbackFailed" });
+    // What GitHub didn't take doesn't count against the sender.
     expect((await post(`${base}/v1/feedback`, { ...issue, kind: undefined })).status).toBe(200);
     expect(github.calls.filter((c) => c.path === "/repos/OtterMind/duolo/issues").at(-1)!.body.labels).toEqual([]);
     const third = await post(`${base}/v1/feedback`, { ...issue, install: "install-b2" });
@@ -156,6 +173,22 @@ describe("feedback", () => {
     expect([...github.comments.values()]).toEqual([countComment(2)]);
     expect(countComment(1)).toContain("1 more Duolo user has run into this too.");
 
+    // Someone deletes the counting comment: the next change puts it back.
+    github.comments.clear();
+    expect(await (await plusOne(7, "install-c3")).json()).toEqual({ count: 3 });
+    expect([...github.comments.values()]).toEqual([countComment(3)]);
+
+    // GitHub fails while the count is being shown: the same "me too" again mends it, counted once.
+    github.failNext = "comment";
+    expect((await plusOne(11, "install-a1")).status).toBe(502);
+    expect(await (await plusOne(11, "install-a1")).json()).toEqual({ count: 1 });
+    expect(github.calls.filter((c) => c.method === "POST" && c.path.endsWith("/issues/11/comments")).length).toBe(2);
+
+    // Two first "me too"s at once make one comment.
+    const both = await Promise.all([plusOne(12, "install-a1"), plusOne(12, "install-b2")]);
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+    expect(github.calls.filter((c) => c.method === "POST" && c.path.endsWith("/issues/12/comments")).length).toBe(1);
+
     expect((await plusOne(8, "install-a1")).status).toBe(404);
     expect((await plusOne(9, "install-a1")).status).toBe(404);
     expect((await plusOne(0, "install-a1")).status).toBe(400);
@@ -170,6 +203,14 @@ describe("feedback", () => {
     const searched = github.calls.filter((c) => c.path.startsWith("/search/issues"));
     expect(searched.length).toBe(1);
     expect(new URL(`https://x${searched[0].path}`).searchParams.get("q")).toBe("repo:OtterMind/duolo is:issue 中文输入会丢字");
+  });
+
+  it("keeps its limits when they are written wrong", () => {
+    expect(feedbackConfigFromEnv({ FEEDBACK_DAILY_PER_SENDER: "ten", FEEDBACK_DAILY_TOTAL: "" })).toMatchObject({
+      dailyPerSender: 10,
+      dailyTotal: 300,
+    });
+    expect(feedbackConfigFromEnv({ FEEDBACK_DAILY_PER_SENDER: "3" }).dailyPerSender).toBe(3);
   });
 
   it("tells where issues stand, leaving out those it can't see", async () => {

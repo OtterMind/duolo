@@ -2067,7 +2067,7 @@
   "feedback.state.fixed": "Diperbaiki di {version}",
   "feedback.notify.title": "Ada kabar soal masukan Anda",
   "feedback.notify.fixed": "“{title}” sudah diperbaiki di {version}. Perbarui Duolo untuk mendapatkannya.",
-  "feedback.notify.fixedHere": "“{title}” sudah diperbaiki di {version}, versi yang Anda pakai.",
+  "feedback.notify.fixedHere": "“{title}” sudah diperbaiki di {version}, dan Anda sudah memilikinya.",
   "feedback.notify.declined": "“{title}” belum direncanakan untuk saat ini. Lihat alasannya di GitHub.",
   "feedback.notify.duplicate": "“{title}” ditutup sebagai duplikat. Yang asli ada di GitHub."
 }

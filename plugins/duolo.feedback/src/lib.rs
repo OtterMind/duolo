@@ -9,7 +9,7 @@ pub const PLUGIN_ID: &str = "duolo.feedback";
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
@@ -28,8 +28,13 @@ const OWNER: &str = "OtterMind";
 const NAME: &str = "duolo";
 /// Less than the host waits for a call, so a stuck network is the user's error (`ghTimedOut`).
 const GH_TIMEOUT: Duration = Duration::from_secs(20);
-/// The service's requests may take as long as `gh`'s.
-const SERVICE_TIMEOUT: Duration = GH_TIMEOUT;
+/// For lookups (who `gh` is signed in as, issue states, the fixed list), which run side by side or one after
+/// another within one call: short enough that a call stays well inside the host's 30 seconds.
+const QUICK: Duration = Duration::from_secs(10);
+/// The service's requests.
+const SERVICE_TIMEOUT: Duration = QUICK;
+/// How long "My feedback" may take in all.
+const MINE_BUDGET: Duration = Duration::from_secs(25);
 /// The storage key of the issues sent or joined from this computer.
 const REPORTS: &str = "reports";
 /// The storage key of this installation's random id, which the service counts "me too"s and limits by.
@@ -42,8 +47,6 @@ const FIXED_URL: &str = "https://github.com/OtterMind/duolo/releases/latest/down
 const SIMILAR: usize = 3;
 /// How many issues "My feedback" shows, newest first.
 const MINE: usize = 50;
-/// How long "My feedback" may spend asking for issues one by one.
-const ONE_BY_ONE: Duration = Duration::from_secs(15);
 const TITLE_CHARS: usize = 80;
 const TEXT_CHARS: usize = 4000;
 
@@ -160,20 +163,20 @@ fn spec() -> String {
 
 /// How feedback can be sent now and what it carries: `{ via, account, problem, about }`. With a signed-in `gh`,
 /// `via` is `gh` and `account` its GitHub login; otherwise `via` is `duolo` when the feedback service answers.
-/// `problem` says why `gh` can't be used (`ghMissing` or `ghSignedOut`, an `error.*` key).
+/// `problem` says, in the user's language, why `gh` can't be used (missing, signed out, timed out…). `gh` and the
+/// service are asked side by side, each for at most [`QUICK`].
 fn status() -> Value {
-    let account = gh().and_then(|gh| gh.run(&workdir(), &["api", "user", "--jq", ".login"]));
+    let service = std::thread::spawn(|| service_get("/v1/feedback/search", &[]).is_ok());
+    let account = gh().and_then(|gh| gh.within(QUICK).run(&workdir(), &["api", "user", "--jq", ".login"]));
     let (account, problem) = match account {
         Ok(login) if !login.is_empty() => (Some(login), None),
-        Ok(_) => (None, Some("ghSignedOut")),
-        Err(err) => {
-            let code = err.downcast_ref::<duolo_core::UserError>().map(|e| e.code());
-            (None, Some(if code == Some("ghMissing") { "ghMissing" } else { "ghSignedOut" }))
-        }
+        Ok(_) => (None, Some(duolo_core::error::describe(&duolo_core::UserError::GhSignedOut.into()))),
+        Err(err) => (None, Some(duolo_core::error::describe(&err))),
     };
+    let service = service.join().unwrap_or(false);
     let via = match account {
         Some(_) => Some(Via::Gh),
-        None => service_get("/v1/feedback/search", &[]).is_ok().then_some(Via::Duolo),
+        None => service.then_some(Via::Duolo),
     };
     json!({ "via": via, "account": account, "problem": problem, "about": about() })
 }
@@ -311,6 +314,9 @@ struct Report {
     /// Unix seconds.
     #[serde(default)]
     at: u64,
+    /// The Duolo version that sent or joined it (empty in entries kept before this was).
+    #[serde(default)]
+    version: String,
 }
 
 fn submit(host: &dyn HostApi, submit: Submit, via: Via) -> Result<Report> {
@@ -335,7 +341,7 @@ fn submit(host: &dyn HostApi, submit: Submit, via: Via) -> Result<Report> {
             (number, filed["url"].as_str().unwrap_or_default().to_string())
         }
     };
-    let report = Report { number, title, url, mine: true, at: now() };
+    let report = Report { number, title, url, mine: true, at: now(), version: version().into() };
     remember(host, report.clone());
     Ok(report)
 }
@@ -366,7 +372,7 @@ fn join(host: &dyn HostApi, report: Report, via: Via) -> Result<()> {
             service_post(&format!("/v1/feedback/{}/plus-one", report.number), json!({ "install": install(host) }))?;
         }
     }
-    remember(host, Report { mine: false, at: now(), ..report });
+    remember(host, Report { mine: false, at: now(), version: version().into(), ..report });
     Ok(())
 }
 
@@ -382,7 +388,14 @@ fn scrub(text: &str, home: &std::path::Path) -> String {
     let mut out = String::with_capacity(text.len());
     let mut word = String::new();
     let flush = |word: &mut String, out: &mut String| {
-        out.push_str(if secret_like(word) { "[removed]" } else { word });
+        // Punctuation that ends the sentence stays.
+        let core = word.trim_end_matches(['.', ':', '!', '?']);
+        if secret_like(core) {
+            out.push_str("[removed]");
+            out.push_str(&word[core.len()..]);
+        } else {
+            out.push_str(word);
+        }
         word.clear();
     };
     for c in text.chars() {
@@ -398,20 +411,38 @@ fn scrub(text: &str, home: &std::path::Path) -> String {
 }
 
 fn secret_like(word: &str) -> bool {
-    let word = word.trim_end_matches(['.', ':', '!', '?']);
-    let email = word.split_once('@').is_some_and(|(user, domain)| {
-        !user.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
-    });
-    const PREFIXES: &[&str] = &["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "sk-", "xoxb-", "xoxp-", "AKIA"];
-    let prefixed = PREFIXES.iter().any(|p| word.starts_with(p) && word.len() >= p.len() + 12);
-    let long = word.len() >= 32
-        && word.chars().all(|c| c.is_ascii_alphanumeric() || "_-+/=".contains(c))
-        && word.chars().any(|c| c.is_ascii_digit())
-        && word.chars().any(|c| c.is_ascii_alphabetic());
-    email || prefixed || long
+    email_like(word) || {
+        const PREFIXES: &[&str] =
+            &["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "sk-", "xoxb-", "xoxp-", "AKIA"];
+        let prefixed = PREFIXES.iter().any(|p| word.starts_with(p) && word.len() >= p.len() + 12);
+        let long = word.len() >= 32
+            && word.chars().all(|c| c.is_ascii_alphanumeric() || "_-+/=".contains(c))
+            && word.chars().any(|c| c.is_ascii_digit())
+            && word.chars().any(|c| c.is_ascii_alphabetic());
+        prefixed || long
+    }
+}
+
+/// `name@host.tld` with a real domain: not `codex@0.175.0` or `git@github.com:me/repo.git`, which developers write
+/// in bug reports and maintainers need.
+fn email_like(word: &str) -> bool {
+    let Some((user, domain)) = word.split_once('@') else { return false };
+    let user_ok = !user.is_empty() && user.chars().all(|c| c.is_ascii_alphanumeric() || "._%+-".contains(c));
+    let labels: Vec<&str> = domain.split('.').collect();
+    let labels_ok = labels.len() >= 2
+        && labels.iter().all(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+    let tld = labels.last().copied().unwrap_or_default();
+    user_ok && labels_ok && tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic())
 }
 
 // ---- my feedback ----
+
+/// Commands run as jobs on threads of their own: changes to storage (read, change, write) take turns.
+static STORAGE: Mutex<()> = Mutex::new(());
+
+fn storage_turn() -> std::sync::MutexGuard<'static, ()> {
+    STORAGE.lock().unwrap_or_else(|p| p.into_inner())
+}
 
 fn reports(host: &dyn HostApi) -> Vec<Report> {
     let value = host.call_as::<StorageValue>(method::STORAGE_GET, StorageKey { key: REPORTS.into() });
@@ -420,6 +451,7 @@ fn reports(host: &dyn HostApi) -> Vec<Report> {
 
 /// Keeps `report`, newest first; sending or joining an issue again keeps one entry (sent wins over joined).
 fn remember(host: &dyn HostApi, report: Report) {
+    let _turn = storage_turn();
     let mut all = reports(host);
     let mine = report.mine || all.iter().any(|r| r.number == report.number && r.mine);
     all.retain(|r| r.number != report.number);
@@ -440,15 +472,18 @@ struct Mine {
     fixed_in: Option<String>,
 }
 
-/// The issues sent or joined from here with where each stands on GitHub.
+/// The issues sent or joined from here with where each stands on GitHub, within [`MINE_BUDGET`]: the fixed list
+/// is fetched alongside the states.
 fn mine(host: &dyn HostApi, via: Via) -> Value {
+    let deadline = std::time::Instant::now() + MINE_BUDGET;
     let all = reports(host);
+    let fixed = std::thread::spawn(fixed_versions);
     let states = match via {
         _ if all.is_empty() => BTreeMap::new(),
-        Via::Gh => issue_states(&all).unwrap_or_default(),
+        Via::Gh => issue_states(&all, deadline).unwrap_or_default(),
         Via::Duolo => service_states(&all).unwrap_or_default(),
     };
-    let fixed = fixed_versions();
+    let fixed = fixed.join().unwrap_or_default();
     let list: Vec<Mine> = all
         .into_iter()
         .map(|report| Mine {
@@ -481,7 +516,9 @@ fn any_states(all: &[Report]) -> BTreeMap<u64, &'static str> {
     if all.is_empty() {
         return BTreeMap::new();
     }
-    issue_states(all).ok().filter(|s| !s.is_empty()).or_else(|| service_states(all).ok()).unwrap_or_default()
+    let deadline = std::time::Instant::now() + MINE_BUDGET;
+    let with_gh = issue_states(all, deadline).ok().filter(|s| !s.is_empty());
+    with_gh.or_else(|| service_states(all).ok()).unwrap_or_default()
 }
 
 /// What to tell about an issue now: fixed in a release, or closed without a fix; nothing while it is open or only
@@ -493,7 +530,7 @@ fn outcome(number: u64, fixed: &BTreeMap<u64, String>, states: &BTreeMap<u64, &'
     states.get(&number).filter(|s| matches!(**s, "declined" | "duplicate")).map(|s| s.to_string())
 }
 
-/// The notice for `outcome` of the issue titled `title`, in the user's language.
+/// The notice for `outcome` of the issue titled `title`, in the user's language: get the version, or you have it.
 fn notice(title: &str, outcome: &str) -> String {
     let title: &dyn std::fmt::Display = &title;
     match outcome.strip_prefix("fixed:") {
@@ -508,6 +545,7 @@ fn notice(title: &str, outcome: &str) -> String {
 
 /// Tells the user once about each issue whose outcome changed since they were last told.
 fn tell(host: &dyn HostApi, fixed: &BTreeMap<u64, String>, states: &BTreeMap<u64, &'static str>) {
+    let _turn = storage_turn();
     let saved = host.call_as::<StorageValue>(method::STORAGE_GET, StorageKey { key: TOLD.into() });
     let mut told: BTreeMap<u64, String> =
         saved.ok().and_then(|v| serde_json::from_value(v.value).ok()).unwrap_or_default();
@@ -517,8 +555,14 @@ fn tell(host: &dyn HostApi, fixed: &BTreeMap<u64, String>, states: &BTreeMap<u64
         if told.get(&report.number) == Some(&now) {
             continue;
         }
-        let body = notice(&report.title, &now);
-        let _ = host.notify(NotifyParams { title: duolo_core::t("feedback.notify.title"), body, task: None });
+        // Sent or joined on a version that already had the fix: the user still runs into it, so "fixed" is no news.
+        let known = now
+            .strip_prefix("fixed:")
+            .is_some_and(|v| !report.version.is_empty() && !duolo_core::text::is_older(&report.version, v));
+        if !known {
+            let body = notice(&report.title, &now);
+            let _ = host.notify(NotifyParams { title: duolo_core::t("feedback.notify.title"), body, task: None });
+        }
         told.insert(report.number, now);
         changed = true;
     }
@@ -544,6 +588,7 @@ fn service_states(all: &[Report]) -> Result<BTreeMap<u64, &'static str>> {
 
 /// This installation's random id, made the first time it is needed.
 fn install(host: &dyn HostApi) -> String {
+    let _turn = storage_turn();
     let saved = host.call_as::<StorageValue>(method::STORAGE_GET, StorageKey { key: INSTALL.into() });
     if let Some(id) = saved.ok().and_then(|v| v.value.as_str().map(str::to_string)).filter(|id| id.len() >= 8) {
         return id;
@@ -613,9 +658,10 @@ fn service_post(path: &str, body: Value) -> Result<Value> {
 }
 
 /// Each issue's state, in one query. One issue that can't be had (deleted, moved) fails the whole query, so then
-/// each is asked alone, skipping those, for as long as a call may take.
-fn issue_states(all: &[Report]) -> Result<std::collections::BTreeMap<u64, &'static str>> {
-    let gh = gh()?;
+/// each is asked alone, skipping those, while another question still ends before `deadline`. Not when the query
+/// timed out: GitHub is out of reach, and asking again only waits more.
+fn issue_states(all: &[Report], deadline: std::time::Instant) -> Result<BTreeMap<u64, &'static str>> {
+    let gh = gh()?.within(QUICK);
     let ask = |reports: &[Report]| -> Result<_> {
         let fields: String = reports
             .iter()
@@ -624,13 +670,14 @@ fn issue_states(all: &[Report]) -> Result<std::collections::BTreeMap<u64, &'stat
         let query = format!("query {{ repository(owner: \"{OWNER}\", name: \"{NAME}\") {{ {fields}}} }}");
         Ok(parse_states(&gh.run(&workdir(), &["api", "graphql", "-f", &format!("query={query}")])?))
     };
-    if let Ok(states) = ask(all) {
-        return Ok(states);
-    }
-    let started = std::time::Instant::now();
-    let mut states = std::collections::BTreeMap::new();
+    let failed = match ask(all) {
+        Ok(states) => return Ok(states),
+        Err(err) => err,
+    };
+    let timed_out = failed.downcast_ref::<duolo_core::UserError>().is_some_and(|e| e.code() == "ghTimedOut");
+    let mut states = BTreeMap::new();
     for report in all {
-        if started.elapsed() > ONE_BY_ONE {
+        if timed_out || std::time::Instant::now() + QUICK > deadline {
             break;
         }
         if let Ok(found) = ask(std::slice::from_ref(report)) {
@@ -640,7 +687,7 @@ fn issue_states(all: &[Report]) -> Result<std::collections::BTreeMap<u64, &'stat
     Ok(states)
 }
 
-fn parse_states(json: &str) -> std::collections::BTreeMap<u64, &'static str> {
+fn parse_states(json: &str) -> BTreeMap<u64, &'static str> {
     let value: Value = serde_json::from_str(json).unwrap_or_default();
     let Some(issues) = value.pointer("/data/repository").and_then(Value::as_object) else { return Default::default() };
     issues
@@ -661,8 +708,8 @@ fn parse_states(json: &str) -> std::collections::BTreeMap<u64, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
     use std::path::Path;
-    use std::sync::Mutex;
 
     #[test]
     fn reads_the_agents_title() {
@@ -698,11 +745,15 @@ mod tests {
     fn removes_personal_details() {
         let home = Path::new("/Users/alice");
         let text = "Crash in /Users/alice/code/app, mail me at alice@example.com, token ghp_abcdefghijklmnop123456.";
-        assert_eq!(scrub(text, home), "Crash in ~/code/app, mail me at [removed], token [removed]");
+        assert_eq!(scrub(text, home), "Crash in ~/code/app, mail me at [removed], token [removed].");
         let key = "key=sk-proj-0123456789abcdef and 3f9a0c1e7b2d4a6f8e0c2b4d6a8f0e1c2b3d4e5f";
         assert_eq!(scrub(key, home), "key=[removed] and [removed]");
         assert_eq!(scrub("sk-proj-0123456789abcdef", home), "[removed]");
         assert_eq!(scrub("Version 0.9.2 @ 3pm, see #482", home), "Version 0.9.2 @ 3pm, see #482");
+        // Versions and remotes developers paste are what maintainers need.
+        let kept = "fails with codex@0.175.0 and react@18.3.1 from git@github.com:me/repo.git";
+        assert_eq!(scrub(kept, home), kept);
+        assert_eq!(scrub("write to dev.team+duolo@mail.example.co.uk.", home), "write to [removed].");
     }
 
     #[test]
@@ -790,7 +841,14 @@ mod tests {
     #[test]
     fn remembers_each_issue_once_newest_first() {
         let host = Fake::default();
-        let report = |number, mine| Report { number, title: format!("#{number}"), url: String::new(), mine, at: 0 };
+        let report = |number, mine| Report {
+            number,
+            title: format!("#{number}"),
+            url: String::new(),
+            mine,
+            at: 0,
+            version: String::new(),
+        };
         remember(&host, report(1, true));
         remember(&host, report(2, false));
         remember(&host, report(1, false));
@@ -867,7 +925,8 @@ mod tests {
         };
         let report = submit(&host, sent, Via::Duolo).unwrap();
         assert_eq!((report.number, report.mine), (120, true));
-        let joined = Report { number: 7, title: "Same".into(), url: "u".into(), mine: false, at: 0 };
+        let joined =
+            Report { number: 7, title: "Same".into(), url: "u".into(), mine: false, at: 0, version: String::new() };
         join(&host, joined, Via::Duolo).unwrap();
 
         let received = service.received.lock().unwrap().clone();
@@ -893,7 +952,8 @@ mod tests {
         service();
         duolo_core::i18n::set_locale("en");
         let host = Fake::default();
-        let joined = Report { number: 8, title: "Busy".into(), url: "u".into(), mine: false, at: 0 };
+        let joined =
+            Report { number: 8, title: "Busy".into(), url: "u".into(), mine: false, at: 0, version: String::new() };
         let err = user_error(join(&host, joined, Via::Duolo).unwrap_err());
         assert_eq!(err.message, duolo_core::t("feedback.error.rateLimited"));
         let unknown = service_get("/v1/elsewhere", &[]).unwrap_err();
@@ -928,8 +988,14 @@ mod tests {
             }
         }
         let host = Telling::default();
-        let report =
-            |number, title: &str| Report { number, title: title.into(), url: String::new(), mine: true, at: 0 };
+        let report = |number, title: &str| Report {
+            number,
+            title: title.into(),
+            url: String::new(),
+            mine: true,
+            at: 0,
+            version: String::new(),
+        };
         remember(&host, report(1, "Input drops characters"));
         remember(&host, report(2, "Split terminals"));
         remember(&host, report(3, "Filter by project"));
@@ -951,6 +1017,50 @@ mod tests {
         assert_eq!(notices.len(), 3);
         assert_eq!(notices[2], notice("Filter by project", "fixed:0.0.1"));
         assert_ne!(notice("x", "fixed:0.0.1"), notice("x", "fixed:999.0.0"), "already have it, or update to get it");
+
+        // Joined on a version that already had the fix (the user still runs into it): "fixed" is no news.
+        let joined = Report { version: "1.2.0".into(), ..report(4, "Still broken") };
+        remember(&host, joined);
+        let fixed: BTreeMap<u64, String> = [(4, "1.0.0".to_string())].into();
+        tell(&host, &fixed, &states);
+        assert_eq!(host.notices.lock().unwrap().len(), 3);
+    }
+
+    /// Storage changes from commands running at once take turns: none is lost.
+    #[test]
+    fn concurrent_changes_keep_every_issue() {
+        /// Storage that is slow to answer, so unguarded read-change-write cycles would overlap.
+        #[derive(Default)]
+        struct Slow(Fake);
+        impl HostApi for Slow {
+            fn call(&self, method: &str, params: Value) -> Result<Value, PluginError> {
+                if method == method::STORAGE_GET {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                self.0.call(method, params)
+            }
+        }
+        let host = Arc::new(Slow::default());
+        let threads: Vec<_> = (1..=8u64)
+            .map(|n| {
+                let host = host.clone();
+                std::thread::spawn(move || {
+                    let report = Report {
+                        number: n,
+                        title: String::new(),
+                        url: String::new(),
+                        mine: true,
+                        at: 0,
+                        version: String::new(),
+                    };
+                    remember(host.as_ref(), report);
+                    install(host.as_ref())
+                })
+            })
+            .collect();
+        let ids: BTreeSet<String> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        assert_eq!(ids.len(), 1, "one id for this installation");
+        assert_eq!(reports(host.as_ref()).len(), 8);
     }
 
     #[test]

@@ -2067,7 +2067,7 @@
   "feedback.state.fixed": "Risolto in {version}",
   "feedback.notify.title": "Novità sulle tue segnalazioni",
   "feedback.notify.fixed": "«{title}» è risolto in {version}. Aggiorna Duolo per averlo.",
-  "feedback.notify.fixedHere": "«{title}» è risolto in {version}, la versione che hai.",
+  "feedback.notify.fixedHere": "«{title}» è risolto in {version}, e ce l'hai già.",
   "feedback.notify.declined": "«{title}» non è previsto per ora. Il motivo è su GitHub.",
   "feedback.notify.duplicate": "«{title}» è stato chiuso come duplicato. L'originale è su GitHub."
 }

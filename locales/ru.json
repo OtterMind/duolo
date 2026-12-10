@@ -2067,7 +2067,7 @@
   "feedback.state.fixed": "Исправлено в {version}",
   "feedback.notify.title": "Новости по вашему отзыву",
   "feedback.notify.fixed": "«{title}» исправлено в {version}. Обновите Duolo, чтобы получить исправление.",
-  "feedback.notify.fixedHere": "«{title}» исправлено в {version} — это ваша версия.",
+  "feedback.notify.fixedHere": "«{title}» исправлено в {version}, и у вас это исправление уже есть.",
   "feedback.notify.declined": "«{title}» пока не планируется. Причина — на GitHub.",
   "feedback.notify.duplicate": "«{title}» закрыто как дубликат. Исходная задача — на GitHub."
 }

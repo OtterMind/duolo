@@ -2067,7 +2067,7 @@
   "feedback.state.fixed": "{version} sürümünde düzeltildi",
   "feedback.notify.title": "Geri bildiriminizde gelişme var",
   "feedback.notify.fixed": "“{title}” {version} sürümünde düzeltildi. Almak için Duolo'yu güncelleyin.",
-  "feedback.notify.fixedHere": "“{title}” {version} sürümünde düzeltildi; kullandığınız sürüm bu.",
+  "feedback.notify.fixedHere": "“{title}” {version} sürümünde düzeltildi ve sizde zaten var.",
   "feedback.notify.declined": "“{title}” şimdilik planlanmıyor. Nedenini GitHub'da görebilirsiniz.",
   "feedback.notify.duplicate": "“{title}” yinelenen olarak kapatıldı. Asıl kayıt GitHub'da."
 }

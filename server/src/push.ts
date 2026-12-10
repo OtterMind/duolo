@@ -309,11 +309,19 @@ export class RateLimiter {
   ) {}
 
   allow(key: string, now = Date.now()) {
+    if (!this.wouldAllow(key, now)) return false;
+    this.record(key, now);
+    return true;
+  }
+
+  /** Whether `key` has room now, without using any (for checks that must all pass before any counts). */
+  wouldAllow(key: string, now = Date.now()) {
+    return (this.hits.get(key) ?? []).filter((at) => now - at < this.windowMs).length < this.limit;
+  }
+
+  /** Counts one for `key`. */
+  record(key: string, now = Date.now()) {
     const recent = (this.hits.get(key) ?? []).filter((at) => now - at < this.windowMs);
-    if (recent.length >= this.limit) {
-      this.hits.set(key, recent);
-      return false;
-    }
     recent.push(now);
     this.hits.set(key, recent);
     // 偶尔清一下早就不动的键。

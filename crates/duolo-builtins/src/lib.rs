@@ -22,11 +22,18 @@ manifests!(
     "duolo.database",
     "duolo.naming",
     "duolo.github-issues",
+    "duolo.feedback",
 );
 
 /// Every built-in plugin with code.
 pub fn natives() -> Vec<NativeEntry> {
-    vec![duolo_db::entry(), duolo_github_issues::entry(), duolo_naming::entry(), duolo_notifications::entry()]
+    vec![
+        duolo_db::entry(),
+        duolo_feedback::entry(),
+        duolo_github_issues::entry(),
+        duolo_naming::entry(),
+        duolo_notifications::entry(),
+    ]
 }
 
 #[cfg(test)]

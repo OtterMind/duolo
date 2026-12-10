@@ -1,0 +1,549 @@
+//! Feature requests and bug reports from inside Duolo (docs/feedback.md): a built-in plugin. The user writes a
+//! sentence; it becomes an issue on Duolo's GitHub repository, sent with the user's own signed-in `gh`. Its
+//! window (`app/src/plugins/feedback/`) calls the commands below; each runs as a job, as they wait on GitHub or
+//! the agent.
+
+pub const PLUGIN_ID: &str = "duolo.feedback";
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::Result;
+use duolo_core::github::Gh;
+use duolo_core::text::truncate_chars;
+use duolo_plugin_api::protocol::{
+    method, AgentAskParams, AgentAskResult, CommandRunParams, ErrorCode, InitializeResult, StorageKey,
+    StorageSetParams, StorageValue,
+};
+use duolo_plugin_api::{HostApi, HostApiExt, Job, NativeEntry, NativePlugin, PluginError};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+/// Where feedback goes.
+const OWNER: &str = "OtterMind";
+const NAME: &str = "duolo";
+/// Less than the host waits for a call, so a stuck network is the user's error (`ghTimedOut`).
+const GH_TIMEOUT: Duration = Duration::from_secs(20);
+/// The storage key of the issues sent or joined from this computer.
+const REPORTS: &str = "reports";
+/// How many similar issues the window offers.
+const SIMILAR: usize = 3;
+/// How many issues "My feedback" shows, newest first.
+const MINE: usize = 50;
+const TITLE_CHARS: usize = 80;
+const TEXT_CHARS: usize = 4000;
+
+const TITLE_PROMPT: &str = "A user of Duolo, a desktop app for running AI coding agents, wrote the feedback below. \
+Reply with exactly two lines and nothing else. Line 1: `bug` if it reports something broken, otherwise `feature`. \
+Line 2: a short English title for a GitHub issue, at most 70 characters, no quotes.\n\nFeedback:\n";
+
+const COMMANDS: &[&str] = &["status", "search", "draft", "submit", "join", "mine"];
+
+/// The plugin's code, for the host.
+pub fn entry() -> NativeEntry {
+    NativeEntry { id: PLUGIN_ID.into(), manifest: None, make: Arc::new(|| Box::new(Feedback::default())) }
+}
+
+#[derive(Default)]
+struct Feedback {
+    host: Option<Arc<dyn HostApi>>,
+}
+
+impl NativePlugin for Feedback {
+    fn activate(&mut self, host: Arc<dyn HostApi>) -> Result<InitializeResult, PluginError> {
+        self.host = Some(host);
+        Ok(InitializeResult {
+            commands: COMMANDS.iter().map(|c| c.to_string()).collect(),
+            hooks: vec![],
+            events: vec![],
+        })
+    }
+
+    fn command_job(&mut self, params: &CommandRunParams) -> Option<Job> {
+        let host = self.host.clone();
+        let command = params.command.clone();
+        let args = params.args.first().cloned().unwrap_or_else(|| "{}".into());
+        Some(Box::new(move || {
+            let host = host.ok_or_else(|| PluginError::new(ErrorCode::CommandFailed, "not started"))?;
+            let args: Value =
+                serde_json::from_str(&args).map_err(|e| PluginError::new(ErrorCode::InvalidParams, e.to_string()))?;
+            run(host.as_ref(), &command, args)
+        }))
+    }
+}
+
+fn run(host: &dyn HostApi, command: &str, args: Value) -> Result<Value, PluginError> {
+    match command {
+        "status" => Ok(status()),
+        "search" => Ok(json!(search(&text_arg(&args)))),
+        "draft" => Ok(json!(draft(host, &text_arg(&args)))),
+        "submit" => parse::<Submit>(args).and_then(|s| submit(host, s).map(|issue| json!(issue)).map_err(user_error)),
+        "join" => parse::<Report>(args).and_then(|r| join(host, r).map(|_| json!({})).map_err(user_error)),
+        "mine" => mine(host),
+        other => Err(PluginError::new(ErrorCode::UnknownMethod, other)),
+    }
+}
+
+fn parse<T: for<'de> Deserialize<'de>>(value: Value) -> Result<T, PluginError> {
+    serde_json::from_value(value).map_err(|e| PluginError::new(ErrorCode::InvalidParams, e.to_string()))
+}
+
+fn text_arg(args: &Value) -> String {
+    args.get("text").and_then(Value::as_str).unwrap_or_default().trim().to_string()
+}
+
+/// The reason in the user's language: the window shows it as it is.
+fn user_error(err: anyhow::Error) -> PluginError {
+    PluginError::new(ErrorCode::CommandFailed, duolo_core::error::describe(&err))
+}
+
+fn gh() -> Result<Gh> {
+    Ok(Gh::find()?.within(GH_TIMEOUT))
+}
+
+/// Where `gh` runs: it is told the repository, so any folder does.
+fn workdir() -> PathBuf {
+    duolo_core::process::home_dir()
+}
+
+fn spec() -> String {
+    format!("{OWNER}/{NAME}")
+}
+
+// ---- status ----
+
+/// Whether feedback can be sent now and what it carries: `{ account, problem, about }`. `account` is the GitHub
+/// login `gh` is signed in as; otherwise `problem` is `ghMissing` or `ghSignedOut` (an `error.*` key).
+fn status() -> Value {
+    let account = gh().and_then(|gh| gh.run(&workdir(), &["api", "user", "--jq", ".login"]));
+    let (account, problem) = match account {
+        Ok(login) if !login.is_empty() => (Some(login), None),
+        Ok(_) => (None, Some("ghSignedOut")),
+        Err(err) => {
+            let code = err.downcast_ref::<duolo_core::UserError>().map(|e| e.code());
+            (None, Some(if code == Some("ghMissing") { "ghMissing" } else { "ghSignedOut" }))
+        }
+    };
+    json!({ "account": account, "problem": problem, "about": about() })
+}
+
+/// What every issue carries about this computer: Duolo's version and build, and the system.
+fn about() -> String {
+    format!("Duolo {} ({}-{}) · {}", version(), std::env::consts::OS, std::env::consts::ARCH, system())
+}
+
+/// The release version when the release workflow sets `DUOLO_VERSION`, as `duolo_host::rpc::build` does.
+fn version() -> &'static str {
+    let version = option_env!("DUOLO_VERSION").filter(|v| !v.is_empty()).unwrap_or(env!("CARGO_PKG_VERSION"));
+    version.strip_prefix('v').unwrap_or(version)
+}
+
+/// The system's name and version, such as `macOS 15.3`; just the platform when it can't be read.
+fn system() -> String {
+    let probe = |program: &str, args: &[&str]| -> Option<String> {
+        let out = duolo_core::process::command(program).args(args).output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && !text.is_empty()).then_some(text)
+    };
+    let found = match std::env::consts::OS {
+        "macos" => probe("sw_vers", &["-productVersion"]).map(|v| format!("macOS {v}")),
+        "windows" => probe("cmd", &["/C", "ver"]),
+        "linux" => std::fs::read_to_string("/etc/os-release").ok().and_then(|text| os_release_name(&text)),
+        _ => None,
+    };
+    found.unwrap_or_else(|| std::env::consts::OS.to_string())
+}
+
+fn os_release_name(text: &str) -> Option<String> {
+    let line = text.lines().find_map(|l| l.strip_prefix("PRETTY_NAME="))?;
+    let name = line.trim().trim_matches('"').trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+// ---- search ----
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Similar {
+    number: u64,
+    title: String,
+    url: String,
+    /// `open` or `closed`.
+    state: String,
+}
+
+/// Issues that may be the same, open ones first; none when searching fails (the window just doesn't offer any).
+fn search(text: &str) -> Vec<Similar> {
+    let query = truncate_chars(text.lines().next().unwrap_or_default(), 120);
+    if query.trim().chars().count() < 4 {
+        return Vec::new();
+    }
+    let repo = spec();
+    let limit = (SIMILAR * 2).to_string();
+    let args =
+        ["search", "issues", "--repo", &repo, "--limit", &limit, "--json", "number,title,url,state", "--", &query];
+    let found = gh().and_then(|gh| gh.run(&workdir(), &args)).ok();
+    found.map(|json| parse_similar(&json)).unwrap_or_default()
+}
+
+fn parse_similar(json: &str) -> Vec<Similar> {
+    let mut found: Vec<Similar> = serde_json::from_str(json).unwrap_or_default();
+    for item in &mut found {
+        item.state = item.state.to_lowercase();
+    }
+    found.sort_by_key(|item| item.state != "open");
+    found.truncate(SIMILAR);
+    found
+}
+
+// ---- draft and submit ----
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Bug,
+    Feature,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Draft {
+    title: String,
+    kind: Option<Kind>,
+}
+
+/// A title and kind for the user's words: the agent's, or the first line of the words when it can't.
+fn draft(host: &dyn HostApi, text: &str) -> Draft {
+    let asked = host.call_as::<AgentAskResult>(
+        method::AGENT_ASK,
+        AgentAskParams { prompt: format!("{TITLE_PROMPT}{}", truncate_chars(text, TEXT_CHARS)) },
+    );
+    asked
+        .ok()
+        .and_then(|answer| parse_draft(&answer.text))
+        .unwrap_or_else(|| Draft { title: plain_title(text), kind: None })
+}
+
+fn parse_draft(answer: &str) -> Option<Draft> {
+    let mut lines = answer.lines().map(|l| l.trim().trim_matches('`').trim()).filter(|l| !l.is_empty());
+    let kind = match lines.next()?.to_lowercase().as_str() {
+        "bug" => Kind::Bug,
+        "feature" => Kind::Feature,
+        _ => return None,
+    };
+    let title = lines.next()?.trim_matches(|c| c == '"' || c == '\'').trim();
+    (!title.is_empty()).then(|| Draft { title: truncate_chars(title, TITLE_CHARS).to_string(), kind: Some(kind) })
+}
+
+fn plain_title(text: &str) -> String {
+    truncate_chars(text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim(), TITLE_CHARS).to_string()
+}
+
+#[derive(Debug, Deserialize)]
+struct Submit {
+    text: String,
+    title: String,
+    #[serde(default)]
+    kind: Option<Kind>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Report {
+    number: u64,
+    title: String,
+    url: String,
+    /// Sent from here; otherwise joined ("me too").
+    #[serde(default)]
+    mine: bool,
+    /// Unix seconds.
+    #[serde(default)]
+    at: u64,
+}
+
+fn submit(host: &dyn HostApi, submit: Submit) -> Result<Report> {
+    let text = truncate_chars(submit.text.trim(), TEXT_CHARS);
+    let title = if submit.title.trim().is_empty() { plain_title(&text) } else { submit.title.trim().to_string() };
+    let title = scrub(&title, &workdir());
+    let body = issue_body(&scrub(&text, &workdir()), submit.kind, &about());
+    let repo = spec();
+    let out = gh()?.run(&workdir(), &["issue", "create", "--repo", &repo, "--title", &title, "--body", &body])?;
+    let url = out.lines().rev().find(|l| l.starts_with("https://")).unwrap_or_default().to_string();
+    let number = issue_number(&url).ok_or_else(|| anyhow::anyhow!("gh printed no issue address: {out}"))?;
+    let report = Report { number, title, url, mine: true, at: now() };
+    remember(host, report.clone());
+    Ok(report)
+}
+
+/// The user's words first, as they wrote them; then what Duolo adds, in English for the maintainers.
+fn issue_body(text: &str, kind: Option<Kind>, about: &str) -> String {
+    let kind = match kind {
+        Some(Kind::Bug) => "Kind: bug\n",
+        Some(Kind::Feature) => "Kind: feature request\n",
+        None => "",
+    };
+    format!("{text}\n\n---\n{kind}{about}\nSent from Duolo\n")
+}
+
+fn issue_number(url: &str) -> Option<u64> {
+    url.trim_end_matches('/').rsplit('/').next()?.parse().ok()
+}
+
+/// "Me too": a 👍 on the issue from the user's account, and the issue joins "My feedback".
+fn join(host: &dyn HostApi, report: Report) -> Result<()> {
+    let path = format!("repos/{}/issues/{}/reactions", spec(), report.number);
+    gh()?.run(&workdir(), &["api", "--method", "POST", &path, "-f", "content=+1", "--silent"])?;
+    remember(host, Report { mine: false, at: now(), ..report });
+    Ok(())
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default()
+}
+
+/// Personal details that don't belong in a public issue: the home folder becomes `~`, addresses and things that
+/// look like keys or tokens become `[removed]`.
+fn scrub(text: &str, home: &std::path::Path) -> String {
+    let home = home.to_string_lossy();
+    let text = if home.len() > 1 { text.replace(home.as_ref(), "~") } else { text.to_string() };
+    let mut out = String::with_capacity(text.len());
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        out.push_str(if secret_like(word) { "[removed]" } else { word });
+        word.clear();
+    };
+    for c in text.chars() {
+        if c.is_whitespace() || "\"'`()[]{}<>,;=".contains(c) {
+            flush(&mut word, &mut out);
+            out.push(c);
+        } else {
+            word.push(c);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
+}
+
+fn secret_like(word: &str) -> bool {
+    let word = word.trim_end_matches(['.', ':', '!', '?']);
+    let email = word.split_once('@').is_some_and(|(user, domain)| {
+        !user.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
+    });
+    const PREFIXES: &[&str] = &["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "sk-", "xoxb-", "xoxp-", "AKIA"];
+    let prefixed = PREFIXES.iter().any(|p| word.starts_with(p) && word.len() >= p.len() + 12);
+    let long = word.len() >= 32
+        && word.chars().all(|c| c.is_ascii_alphanumeric() || "_-+/=".contains(c))
+        && word.chars().any(|c| c.is_ascii_digit())
+        && word.chars().any(|c| c.is_ascii_alphabetic());
+    email || prefixed || long
+}
+
+// ---- my feedback ----
+
+fn reports(host: &dyn HostApi) -> Vec<Report> {
+    let value = host.call_as::<StorageValue>(method::STORAGE_GET, StorageKey { key: REPORTS.into() });
+    value.ok().and_then(|v| serde_json::from_value(v.value).ok()).unwrap_or_default()
+}
+
+/// Keeps `report`, newest first; sending or joining an issue again keeps one entry (sent wins over joined).
+fn remember(host: &dyn HostApi, report: Report) {
+    let mut all = reports(host);
+    let mine = report.mine || all.iter().any(|r| r.number == report.number && r.mine);
+    all.retain(|r| r.number != report.number);
+    all.insert(0, Report { mine, ..report });
+    all.truncate(MINE);
+    let value = serde_json::to_value(all).unwrap_or_default();
+    let _ = host.call(method::STORAGE_SET, json!(StorageSetParams { key: REPORTS.into(), value }));
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct Mine {
+    #[serde(flatten)]
+    report: Report,
+    /// `open`, `done`, `declined` or `duplicate`; none when GitHub can't be asked.
+    state: Option<&'static str>,
+}
+
+/// The issues sent or joined from here with where each stands on GitHub, asked in one query.
+fn mine(host: &dyn HostApi) -> Result<Value, PluginError> {
+    let all = reports(host);
+    let states = if all.is_empty() { Default::default() } else { issue_states(&all).unwrap_or_default() };
+    let list: Vec<Mine> =
+        all.into_iter().map(|report| Mine { state: states.get(&report.number).copied(), report }).collect();
+    Ok(json!(list))
+}
+
+fn issue_states(all: &[Report]) -> Result<std::collections::BTreeMap<u64, &'static str>> {
+    let fields: String =
+        all.iter().map(|r| format!("i{0}: issue(number: {0}) {{ number state stateReason }} ", r.number)).collect();
+    let query = format!("query {{ repository(owner: \"{OWNER}\", name: \"{NAME}\") {{ {fields}}} }}");
+    let json = gh()?.run(&workdir(), &["api", "graphql", "-f", &format!("query={query}")])?;
+    Ok(parse_states(&json))
+}
+
+fn parse_states(json: &str) -> std::collections::BTreeMap<u64, &'static str> {
+    let value: Value = serde_json::from_str(json).unwrap_or_default();
+    let Some(issues) = value.pointer("/data/repository").and_then(Value::as_object) else { return Default::default() };
+    issues
+        .values()
+        .filter_map(|issue| {
+            let number = issue.get("number")?.as_u64()?;
+            let state = match (issue.get("state")?.as_str()?, issue.get("stateReason").and_then(Value::as_str)) {
+                ("OPEN", _) => "open",
+                (_, Some("NOT_PLANNED")) => "declined",
+                (_, Some("DUPLICATE")) => "duplicate",
+                _ => "done",
+            };
+            Some((number, state))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    #[test]
+    fn reads_the_agents_title() {
+        let draft = parse_draft("bug\nInput method drops characters in the terminal\n").unwrap();
+        assert_eq!(
+            draft,
+            Draft { title: "Input method drops characters in the terminal".into(), kind: Some(Kind::Bug) }
+        );
+        let quoted = parse_draft("`feature`\n\"Filter tasks by project\"").unwrap();
+        assert_eq!(quoted.title, "Filter tasks by project");
+        assert_eq!(quoted.kind, Some(Kind::Feature));
+        assert_eq!(parse_draft("Sure! Here is a title"), None);
+        assert_eq!(parse_draft("bug"), None);
+    }
+
+    #[test]
+    fn falls_back_to_the_first_line() {
+        assert_eq!(plain_title("\n  中文输入会丢字  \nmore"), "中文输入会丢字");
+        assert_eq!(plain_title(&"字".repeat(200)).chars().count(), TITLE_CHARS);
+    }
+
+    #[test]
+    fn the_body_starts_with_the_users_words() {
+        let body = issue_body("Typing drops characters", Some(Kind::Bug), "Duolo 0.9.2 (macos-aarch64) · macOS 15.3");
+        assert_eq!(
+            body,
+            "Typing drops characters\n\n---\nKind: bug\nDuolo 0.9.2 (macos-aarch64) · macOS 15.3\nSent from Duolo\n"
+        );
+        assert!(!issue_body("x", None, "about").contains("Kind:"));
+    }
+
+    #[test]
+    fn removes_personal_details() {
+        let home = Path::new("/Users/alice");
+        let text = "Crash in /Users/alice/code/app, mail me at alice@example.com, token ghp_abcdefghijklmnop123456.";
+        assert_eq!(scrub(text, home), "Crash in ~/code/app, mail me at [removed], token [removed]");
+        let key = "key=sk-proj-0123456789abcdef and 3f9a0c1e7b2d4a6f8e0c2b4d6a8f0e1c2b3d4e5f";
+        assert_eq!(scrub(key, home), "key=[removed] and [removed]");
+        assert_eq!(scrub("sk-proj-0123456789abcdef", home), "[removed]");
+        assert_eq!(scrub("Version 0.9.2 @ 3pm, see #482", home), "Version 0.9.2 @ 3pm, see #482");
+    }
+
+    #[test]
+    fn reads_the_issue_number() {
+        assert_eq!(issue_number("https://github.com/OtterMind/duolo/issues/493"), Some(493));
+        assert_eq!(issue_number("https://github.com/OtterMind/duolo/issues/493/"), Some(493));
+        assert_eq!(issue_number(""), None);
+    }
+
+    #[test]
+    fn similar_issues_open_first() {
+        let json = r#"[
+            {"number":1,"title":"Old","url":"u1","state":"CLOSED"},
+            {"number":2,"title":"Open one","url":"u2","state":"OPEN"},
+            {"number":3,"title":"Another","url":"u3","state":"OPEN"},
+            {"number":4,"title":"More","url":"u4","state":"OPEN"}
+        ]"#;
+        let found = parse_similar(json);
+        assert_eq!(found.iter().map(|s| s.number).collect::<Vec<_>>(), [2, 3, 4]);
+        assert_eq!(found[0].state, "open");
+        assert!(parse_similar("not json").is_empty());
+    }
+
+    #[test]
+    fn reads_issue_states() {
+        let json = r#"{"data":{"repository":{
+            "i1":{"number":1,"state":"OPEN","stateReason":null},
+            "i2":{"number":2,"state":"CLOSED","stateReason":"COMPLETED"},
+            "i3":{"number":3,"state":"CLOSED","stateReason":"NOT_PLANNED"},
+            "i4":{"number":4,"state":"CLOSED","stateReason":"DUPLICATE"},
+            "i5":null
+        }}}"#;
+        let states = parse_states(json);
+        assert_eq!(
+            states.into_iter().collect::<Vec<_>>(),
+            [(1, "open"), (2, "done"), (3, "declined"), (4, "duplicate")]
+        );
+    }
+
+    #[test]
+    fn reads_the_linux_name() {
+        assert_eq!(
+            os_release_name("NAME=Ubuntu\nPRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\n").as_deref(),
+            Some("Ubuntu 24.04.1 LTS")
+        );
+        assert_eq!(os_release_name("NAME=x\n"), None);
+    }
+
+    /// Keeps storage in memory and answers `agent/ask` with a fixed text.
+    #[derive(Default)]
+    struct Fake {
+        stored: Mutex<Value>,
+        answer: Option<&'static str>,
+    }
+
+    impl HostApi for Fake {
+        fn call(&self, method: &str, params: Value) -> Result<Value, PluginError> {
+            match method {
+                method::STORAGE_GET => Ok(json!({ "value": self.stored.lock().unwrap().clone() })),
+                method::STORAGE_SET => {
+                    *self.stored.lock().unwrap() = params["value"].clone();
+                    Ok(Value::Null)
+                }
+                method::AGENT_ASK => match self.answer {
+                    Some(text) => Ok(json!({ "text": text })),
+                    None => Err(PluginError::new(ErrorCode::CommandFailed, "no agent")),
+                },
+                other => panic!("unexpected {other}"),
+            }
+        }
+    }
+
+    #[test]
+    fn drafts_with_the_agent_or_without() {
+        let with = Fake { answer: Some("feature\nFilter tasks by project"), ..Default::default() };
+        assert_eq!(draft(&with, "能按项目筛选任务吗").kind, Some(Kind::Feature));
+        let without = Fake::default();
+        assert_eq!(draft(&without, "能按项目筛选任务吗"), Draft { title: "能按项目筛选任务吗".into(), kind: None });
+    }
+
+    #[test]
+    fn remembers_each_issue_once_newest_first() {
+        let host = Fake::default();
+        let report = |number, mine| Report { number, title: format!("#{number}"), url: String::new(), mine, at: 0 };
+        remember(&host, report(1, true));
+        remember(&host, report(2, false));
+        remember(&host, report(1, false));
+        let all = reports(&host);
+        assert_eq!(all.iter().map(|r| (r.number, r.mine)).collect::<Vec<_>>(), [(1, true), (2, false)]);
+        for n in 10..(10 + MINE as u64) {
+            remember(&host, report(n, true));
+        }
+        assert_eq!(reports(&host).len(), MINE);
+    }
+
+    #[test]
+    fn answers_only_its_commands() {
+        let mut plugin = Feedback::default();
+        let started = plugin.activate(Arc::new(Fake::default())).unwrap();
+        assert_eq!(started.commands, COMMANDS);
+        let unknown = CommandRunParams { command: "nope".into(), args: vec![], agent: None, task: None };
+        let job = plugin.command_job(&unknown).unwrap();
+        assert_eq!(job().unwrap_err().code, ErrorCode::UnknownMethod);
+    }
+}

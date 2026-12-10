@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "plugins/duolo.database", "plugins/duolo.naming", "plugins/duolo.notifications", "plugins/duolo.github-issues"]
+members = ["crates/*", "plugins/duolo.database", "plugins/duolo.naming", "plugins/duolo.notifications", "plugins/duolo.github-issues", "plugins/duolo.feedback"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,7 @@ repository = "https://github.com/OtterMind/duolo"
 duolo-naming = { path = "plugins/duolo.naming" }
 duolo-notifications = { path = "plugins/duolo.notifications" }
 duolo-github-issues = { path = "plugins/duolo.github-issues" }
+duolo-feedback = { path = "plugins/duolo.feedback" }
 duolo-automations = { path = "crates/duolo-automations" }
 duolo-core = { path = "crates/duolo-core" }
 duolo-db = { path = "plugins/duolo.database" }

@@ -1643,6 +1643,7 @@ version = "0.1.0"
 dependencies = [
  "duolo-core",
  "duolo-db",
+ "duolo-feedback",
  "duolo-github-issues",
  "duolo-naming",
  "duolo-notifications",
@@ -1749,6 +1750,17 @@ dependencies = [
  "ureq",
  "uuid",
  "vt100",
+]
+
+[[package]]
+name = "duolo-feedback"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "duolo-core",
+ "duolo-plugin-api",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

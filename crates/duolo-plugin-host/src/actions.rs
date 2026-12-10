@@ -147,6 +147,43 @@ pub fn project_actions(registry: &Registry) -> Vec<ProjectActionInfo> {
     out
 }
 
+/// A button at the bottom of the sidebar opening a window for the whole app. Mirrors `AppAction` in
+/// `app/src/lib/api.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AppActionInfo {
+    /// `<plugin id>:<item id>`.
+    pub id: String,
+    pub plugin: String,
+    /// The tooltip, in the current language.
+    pub title: String,
+    pub icon: String,
+    pub panel: PanelInfo,
+}
+
+/// The `app_actions` of the active built-in plugins (only they have the windows these open), by plugin id, each
+/// plugin's in manifest order.
+pub fn app_actions(registry: &Registry) -> Vec<AppActionInfo> {
+    let mut plugins: Vec<&Plugin> = registry.active().filter(|p| p.origin == Origin::Builtin).collect();
+    plugins.sort_by_key(|p| p.id());
+    let mut out = Vec::new();
+    for plugin in plugins {
+        let Some(manifest) = &plugin.manifest else { continue };
+        for item in &manifest.contributes.app_actions {
+            let Some(panel) = item.action.strip_prefix("panel:").and_then(|id| panel_info(plugin, id)) else {
+                continue;
+            };
+            out.push(AppActionInfo {
+                id: format!("{}:{}", plugin.id(), item.id),
+                plugin: plugin.id(),
+                title: plugin.text(&item.title),
+                icon: item.icon.clone(),
+                panel,
+            });
+        }
+    }
+    out
+}
+
 /// Buttons and menu items of the active plugins, by plugin id, each plugin's in manifest order.
 pub fn task_actions(registry: &Registry) -> Vec<TaskActionInfo> {
     let mut plugins: Vec<&Plugin> = registry.active().collect();
@@ -377,7 +414,7 @@ action = "panel:status"
         let none = tempfile::tempdir().unwrap();
         let registry = Registry::load_from(none.path(), PluginState::default(), &crate::registry::test_builtins());
         let drawn: Vec<(String, String)> = views(&registry).into_iter().map(|v| (v.view, v.plugin)).collect();
-        assert_eq!(drawn, [("database".to_string(), "duolo.database".to_string())]);
+        assert!(drawn.contains(&("database".to_string(), "duolo.database".to_string())));
         let items = project_actions(&registry);
         let database = items.iter().find(|a| a.id == "duolo.database:database").unwrap();
         assert_eq!(database.panel.native.as_deref(), Some("database"));
@@ -387,6 +424,22 @@ action = "panel:status"
         let registry = Registry::load_from(none.path(), off, &crate::registry::test_builtins());
         assert!(!views(&registry).iter().any(|v| v.view == "database"));
         assert!(project_actions(&registry).is_empty());
+    }
+
+    /// A sidebar button opens a window for the whole app while its built-in plugin is on.
+    #[test]
+    fn app_actions_follow_their_plugins() {
+        let none = tempfile::tempdir().unwrap();
+        let registry = Registry::load_from(none.path(), PluginState::default(), &crate::registry::test_builtins());
+        let feedback = app_actions(&registry).into_iter().find(|a| a.id == "duolo.feedback:feedback").unwrap();
+        assert_eq!((feedback.icon.as_str(), feedback.panel.native.as_deref()), ("lightbulb", Some("feedback")));
+        assert!(views(&registry).iter().any(|v| v.view == "feedback" && v.plugin == "duolo.feedback"));
+
+        let mut off = PluginState::default();
+        off.plugins.insert("duolo.feedback".into(), StateEntry { enabled: Some(false), ..Default::default() });
+        let registry = Registry::load_from(none.path(), off, &crate::registry::test_builtins());
+        assert!(app_actions(&registry).is_empty());
+        assert!(!views(&registry).iter().any(|v| v.view == "feedback"));
     }
 
     #[test]

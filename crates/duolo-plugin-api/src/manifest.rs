@@ -162,6 +162,7 @@ contributes! {
         bot_tools: BotToolSpec => Program,
         grants: GrantSpec => Program,
         project_menu: ProjectMenuSpec => Data,
+        app_actions: AppActionSpec => Data,
     }
     reserved {
         wallpapers, notifiers, mcp_servers, skills,
@@ -322,6 +323,24 @@ pub struct ProjectMenuSpec {
     pub title: String,
     pub action: String,
 }
+
+/// A button at the bottom of the sidebar that opens one of the plugin's windows for the whole app, not for a
+/// project: `action = "panel:<id>"`, a window the app draws (a built-in plugin's native panel in [`APP_VIEWS`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppActionSpec {
+    pub id: String,
+    /// A name from [`ICONS`].
+    pub icon: String,
+    /// The tooltip; `%key%` to translate.
+    pub title: String,
+    pub action: String,
+}
+
+/// Windows compiled into the app that a built-in plugin's native panel may be: opened for a project from its
+/// menu (`project_menu`), or for the whole app from a sidebar button (`app_actions`).
+pub const PROJECT_VIEWS: &[&str] = &["database"];
+pub const APP_VIEWS: &[&str] = &["feedback"];
 
 /// Resources of the plugin that the user lets tasks use, one level at a time (`read`, then `write`): set per
 /// project and per task with `grants/*`, handed to `tool/call`.
@@ -524,6 +543,7 @@ pub const ICONS: &[&str] = &[
     "git-pull-request",
     "globe",
     "heart",
+    "lightbulb",
     "link",
     "list-checks",
     "message-square",
@@ -848,7 +868,7 @@ impl Validator<'_> {
         self.unique("panels", c.panels.iter().map(|p| &p.id));
         for panel in &c.panels {
             if let Some(native) = &panel.native {
-                if native != "database" {
+                if !PROJECT_VIEWS.contains(&native.as_str()) && !APP_VIEWS.contains(&native.as_str()) {
                     self.error(Code::Value, &[("field", &"panels.native"), ("value", native)]);
                 }
             }
@@ -893,9 +913,17 @@ impl Validator<'_> {
         self.unique("project_menu", c.project_menu.iter().map(|m| &m.id));
         for item in &c.project_menu {
             // Only the windows the app draws for now (built-in plugins' native panels).
-            let panel = item.action.strip_prefix("panel:");
-            if !panel.is_some_and(|id| c.panels.iter().any(|p| p.id == id && p.native.as_deref() == Some("database"))) {
+            if !self.native_panel(item.action.strip_prefix("panel:"), PROJECT_VIEWS) {
                 self.error(Code::Action, &[("id", &item.id), ("action", &item.action)]);
+            }
+        }
+        self.unique("app_actions", c.app_actions.iter().map(|a| &a.id));
+        for item in &c.app_actions {
+            if !self.native_panel(item.action.strip_prefix("panel:"), APP_VIEWS) {
+                self.error(Code::Action, &[("id", &item.id), ("action", &item.action)]);
+            }
+            if !ICONS.contains(&item.icon.as_str()) {
+                self.error(Code::Icon, &[("id", &item.id), ("icon", &item.icon)]);
             }
         }
         self.unique("grants", c.grants.iter().map(|g| &g.kind));
@@ -961,6 +989,14 @@ impl Validator<'_> {
                 self.error(Code::Activation, &[("value", entry)]);
             }
         }
+    }
+
+    /// `panel` names one of the plugin's native panels drawn as one of `views`.
+    fn native_panel(&self, panel: Option<&str>, views: &[&str]) -> bool {
+        let c = &self.manifest.contributes;
+        panel.is_some_and(|id| {
+            c.panels.iter().any(|p| p.id == id && p.native.as_deref().is_some_and(|v| views.contains(&v)))
+        })
     }
 
     fn unique<'s>(&mut self, kind: &'static str, ids: impl Iterator<Item = &'s String>) {
@@ -1066,7 +1102,8 @@ impl Validator<'_> {
             .chain(c.widgets.iter().map(|w| &w.label))
             .chain(c.commands.iter().map(|t| &t.title))
             .chain(c.task_actions.iter().chain(&c.task_menu).map(|t| &t.title))
-            .chain(c.project_menu.iter().map(|m| &m.title));
+            .chain(c.project_menu.iter().map(|m| &m.title))
+            .chain(c.app_actions.iter().map(|a| &a.title));
         let keys: BTreeSet<&str> = texts
             .map(String::as_str)
             .chain(c.widgets.iter().flat_map(|w| w.blocks.iter().map(PanelBlock::text)))
@@ -1386,6 +1423,41 @@ execution = "data"
             let root = plugin("acme.stats", &text, &[]);
             let checked = check(&root.path().join("acme.stats"), false);
             assert_eq!(checked.problems.iter().find(|p| p.is_error()).map(|p| p.code), expected);
+        }
+    }
+
+    /// A sidebar button opens one of the app-wide windows, with an icon from the list; project windows and
+    /// unknown targets are refused.
+    #[test]
+    fn app_actions_open_app_windows() {
+        let manifest = r#"schema = 1
+id = "acme.feedback"
+name = "Feedback"
+version = "1.0.0"
+execution = "data"
+[[contributes.panels]]
+id = "feedback"
+title = "Feedback"
+native = "feedback"
+[[contributes.panels]]
+id = "database"
+title = "Databases"
+native = "database"
+[[contributes.app_actions]]
+id = "send"
+icon = "lightbulb"
+title = "Feedback"
+action = "panel:feedback"
+"#;
+        for (text, expected) in [
+            (manifest.to_string(), None),
+            (manifest.replace("panel:feedback", "panel:database"), Some(Code::Action)),
+            (manifest.replace("panel:feedback", "panel:missing"), Some(Code::Action)),
+            (manifest.replace("panel:feedback", "command:send"), Some(Code::Action)),
+            (manifest.replace("icon = \"lightbulb\"", "icon = \"unicorn\""), Some(Code::Icon)),
+        ] {
+            let checked = check_builtin(&text);
+            assert_eq!(checked.problems.iter().find(|p| p.is_error()).map(|p| p.code), expected, "{text}");
         }
     }
 

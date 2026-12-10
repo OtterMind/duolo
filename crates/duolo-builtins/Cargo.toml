@@ -15,6 +15,7 @@ duolo-db.workspace = true
 duolo-naming.workspace = true
 duolo-notifications.workspace = true
 duolo-github-issues.workspace = true
+duolo-feedback.workspace = true
 
 [dev-dependencies]
 duolo-core.workspace = true

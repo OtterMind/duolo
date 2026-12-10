@@ -227,6 +227,7 @@ pub async fn plugins(app: AppHandle) -> Res<view::PluginsView> {
             views: host.views(),
             natives: host.natives(),
             project_actions: host.project_actions(),
+            app_actions: host.app_actions(),
             safe: host.safe_mode(),
             dir,
             node,

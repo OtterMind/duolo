@@ -852,6 +852,11 @@ impl Host {
         crate::actions::project_actions(&self.state().registry)
     }
 
+    /// Buttons at the bottom of the sidebar from the active built-in plugins (`app_actions`).
+    pub fn app_actions(&self) -> Vec<crate::actions::AppActionInfo> {
+        crate::actions::app_actions(&self.state().registry)
+    }
+
     /// Toolbar buttons and "More" menu items of the active plugins.
     pub fn task_actions(&self) -> Vec<crate::actions::TaskActionInfo> {
         crate::actions::task_actions(&self.state().registry)

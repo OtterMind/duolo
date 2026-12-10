@@ -690,6 +690,8 @@ pub struct PluginsView {
     pub natives: Vec<duolo_plugin_host::actions::NativeInfo>,
     /// Items of the sidebar's project and task menus (`project_menu`).
     pub project_actions: Vec<duolo_plugin_host::actions::ProjectActionInfo>,
+    /// Buttons at the bottom of the sidebar opening a window for the whole app (`app_actions`).
+    pub app_actions: Vec<duolo_plugin_host::actions::AppActionInfo>,
     pub node: Option<duolo_plugin_host::NodeInfo>,
     pub safe: bool,
     pub dir: String,

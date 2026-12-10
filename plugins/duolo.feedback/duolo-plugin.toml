@@ -1,0 +1,19 @@
+schema = 1
+id = "duolo.feedback"
+name = "%feedback.title%"
+version = "1.0.0"
+execution = "program"
+# agent:ask turns the user's words into an issue title; storage keeps the issues sent or joined from this
+# computer. Issues go to GitHub through the user's own gh.
+capabilities = ["agent:ask", "storage:own", "net:api.github.com"]
+
+[[contributes.panels]]
+id = "feedback"
+title = "%feedback.title%"
+native = "feedback"
+
+[[contributes.app_actions]]
+id = "feedback"
+icon = "lightbulb"
+title = "%feedback.title%"
+action = "panel:feedback"

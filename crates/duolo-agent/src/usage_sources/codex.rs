@@ -47,6 +47,18 @@ impl UsageSource for ChatGpt {
         let body = serde_json::json!({ "redeem_request_id": request });
         Some(ResetQuery { url: CHATGPT_RESET, headers, body, parse: parse_reset })
     }
+
+    fn login(&self, at: &UsageLocation) -> Option<String> {
+        login_in(&at.dir().join("auth.json"), |auth| {
+            let tokens = auth.get("tokens")?;
+            // The workspace and who in it: members of one team workspace each have their own quota.
+            let workspace = tokens.get("account_id").and_then(Value::as_str).unwrap_or_default();
+            let claims = tokens.get("id_token").and_then(Value::as_str).and_then(jwt_claims)?;
+            let user =
+                claims.get("sub").or_else(|| claims.get("email")).and_then(Value::as_str).filter(|u| !u.is_empty())?;
+            Some(format!("{workspace}\n{user}"))
+        })
+    }
 }
 
 /// `{"code": "reset" | "nothing_to_reset" | "no_credit" | "already_redeemed", "windows_reset": n}`. Already redeemed is

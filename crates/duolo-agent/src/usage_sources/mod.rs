@@ -41,6 +41,29 @@ fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
+/// What `read` makes of the JSON file at `path`, read again only once the file changes: the account list asks for
+/// each account's login whenever it is listed, and Claude's profile runs to hundreds of KB.
+fn login_in(path: &Path, read: fn(&Value) -> Option<String>) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::SystemTime;
+    type Seen = HashMap<(std::path::PathBuf, usize), (SystemTime, u64, Option<String>)>;
+    static SEEN: OnceLock<Mutex<Seen>> = OnceLock::new();
+    let meta = std::fs::metadata(path).ok()?;
+    let stamp = (meta.modified().ok()?, meta.len());
+    // Keyed by the reader too: one file could be read for two things.
+    let key = (path.to_path_buf(), read as usize);
+    let seen = SEEN.get_or_init(Default::default);
+    if let Some((at, len, login)) = seen.lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
+        if (*at, *len) == stamp {
+            return login.clone();
+        }
+    }
+    let login = read_json(path).as_ref().and_then(read);
+    seen.lock().unwrap_or_else(|p| p.into_inner()).insert(key, (stamp.0, stamp.1, login.clone()));
+    login
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

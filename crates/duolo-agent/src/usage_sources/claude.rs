@@ -15,11 +15,7 @@ impl UsageSource for ClaudeOauth {
         if expires.is_some_and(|at| at <= now + EXPIRY_MARGIN) {
             return None;
         }
-        let profile = match &at.explicit {
-            Some(dir) => dir.join(".claude.json"),
-            None => duolo_core::process::home_dir().join(".claude.json"),
-        };
-        let email = read_json(&profile)
+        let email = read_json(&profile(at))
             .and_then(|v| v.pointer("/oauthAccount/emailAddress")?.as_str().map(str::to_string))
             .filter(|e| !e.is_empty());
         let text = |key: &str| oauth.get(key).and_then(Value::as_str).unwrap_or_default();
@@ -31,6 +27,24 @@ impl UsageSource for ClaudeOauth {
             renews_at: None,
             parse: parse_claude,
         })
+    }
+
+    fn login(&self, at: &UsageLocation) -> Option<String> {
+        login_in(&profile(at), |profile| {
+            let account = profile.get("oauthAccount")?;
+            let user = account.get("accountUuid")?.as_str().filter(|u| !u.is_empty())?;
+            // One person can be in several organizations, each with its own quota.
+            let organization = account.get("organizationUuid").and_then(Value::as_str).unwrap_or_default();
+            Some(format!("{user}\n{organization}"))
+        })
+    }
+}
+
+/// Claude's profile: who is signed in (`oauthAccount`), next to the default folder rather than in it.
+fn profile(at: &UsageLocation) -> std::path::PathBuf {
+    match &at.explicit {
+        Some(dir) => dir.join(".claude.json"),
+        None => duolo_core::process::home_dir().join(".claude.json"),
     }
 }
 

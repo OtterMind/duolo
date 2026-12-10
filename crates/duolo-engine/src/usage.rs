@@ -17,6 +17,8 @@ const REFRESH: Duration = Duration::from_secs(3 * 60);
 /// 一直查不到（断网、令牌过期）时，上一次的结果最多再显示多久（标明是什么时候的）。
 const KEEP_FOR: Duration = Duration::from_secs(6 * 60 * 60);
 const TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a provider that said "too many requests" without saying how long is left alone.
+const BUSY_FOR: Duration = REFRESH;
 
 /// 要查的账号：哪种 Agent、哪个账号。
 #[derive(Debug, Clone)]
@@ -181,6 +183,8 @@ struct Entry {
     flight: Option<Arc<OnceLock<()>>>,
     /// 最近一次没查到的原因；查到了就清掉。
     problem: Option<UsageProblem>,
+    /// The provider asked to be left alone until then (429): asking sooner, even by hand, only puts it off further.
+    busy_until: Option<Instant>,
 }
 
 #[derive(Debug, Clone)]
@@ -205,6 +209,9 @@ impl Entry {
     fn request(&mut self, mode: Read, now: Instant) -> (Option<Arc<OnceLock<()>>>, bool) {
         if let Some(flight) = &self.flight {
             return (Some(flight.clone()), false);
+        }
+        if self.busy_until.is_some_and(|until| now < until) {
+            return (None, false);
         }
         if mode != Read::Manual && self.tried.is_some_and(|at| now.duration_since(at) < REFRESH) {
             return (None, false);
@@ -336,8 +343,16 @@ impl UsageCache {
             Ok(fetched) => {
                 entry.last = Some(fetched);
                 entry.problem = None;
+                entry.busy_until = None;
             }
-            Err(problem) => entry.problem = Some(problem),
+            Err(failure) => {
+                // Once per change: a signed-out account fails the same way every few minutes.
+                if entry.problem != Some(failure.problem) || failure.busy_for.is_some() {
+                    eprintln!("usage of {}: {}", target.plugin.id(), failure.why);
+                }
+                entry.problem = Some(failure.problem);
+                entry.busy_until = failure.busy_for.map(|wait| Instant::now() + wait);
+            }
         }
     }
 
@@ -387,10 +402,32 @@ fn spend(target: &UsageTarget, at: &duolo_agent::UsageLocation, request: &str) -
     (query.parse)(&body).ok_or(ResetProblem::Failed)
 }
 
+/// Why a reading failed: for the account, and for the log (never with the token).
+#[derive(Debug)]
+struct Failure {
+    problem: UsageProblem,
+    why: String,
+    /// The provider said to wait this long before asking again.
+    busy_for: Option<Duration>,
+}
+
+impl Failure {
+    fn new(problem: UsageProblem, why: impl Into<String>) -> Self {
+        Self { problem, why: why.into(), busy_for: None }
+    }
+}
+
+/// How long a 429 says to wait: `Retry-After` in seconds (the form these providers use), an hour at most.
+fn busy_for(retry_after: Option<&str>) -> Duration {
+    let asked = retry_after.and_then(|v| v.trim().parse::<u64>().ok()).map(Duration::from_secs);
+    asked.unwrap_or(BUSY_FOR).min(Duration::from_secs(60 * 60))
+}
+
 /// 读凭据、问接口。不带令牌的错误原因。
-fn fetch(target: &UsageTarget) -> Result<Fetched, UsageProblem> {
-    let at = target.plugin.usage_location(&target.home, &target.account).ok_or(UsageProblem::SignedOut)?;
-    let query = target.source.query(&at, unix_now()).ok_or(UsageProblem::SignedOut)?;
+fn fetch(target: &UsageTarget) -> Result<Fetched, Failure> {
+    let signed_out = |why: &str| Failure::new(UsageProblem::SignedOut, why);
+    let at = target.plugin.usage_location(&target.home, &target.account).ok_or_else(|| signed_out("no folder"))?;
+    let query = target.source.query(&at, unix_now()).ok_or_else(|| signed_out("no token, or it has expired"))?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .max_redirects(0)
         .timeout_global(Some(TIMEOUT))
@@ -402,16 +439,23 @@ fn fetch(target: &UsageTarget) -> Result<Fetched, UsageProblem> {
     for (name, value) in query.headers() {
         request = request.header(name, value);
     }
-    let mut response = request.call().map_err(|_| UsageProblem::Failed)?;
+    let failed = |why: String| Failure::new(UsageProblem::Failed, why);
+    let mut response = request.call().map_err(|err| failed(format!("no answer: {err}")))?;
     match response.status().as_u16() {
-        401 | 403 => return Err(UsageProblem::SignedOut),
+        401 | 403 => return Err(signed_out("the token was refused")),
+        429 => {
+            let wait = busy_for(response.headers().get("retry-after").and_then(|v| v.to_str().ok()));
+            let why = format!("too many requests, waiting {}s", wait.as_secs());
+            return Err(Failure { busy_for: Some(wait), ..failed(why) });
+        }
         200..=299 => {}
-        _ => return Err(UsageProblem::Failed),
+        status => return Err(failed(format!("answered {status}"))),
     }
-    let body: serde_json::Value = response.body_mut().read_json().map_err(|_| UsageProblem::Failed)?;
+    let body: serde_json::Value =
+        response.body_mut().read_json().map_err(|err| failed(format!("unreadable answer: {err}")))?;
     let report = query.parse(&body);
     if report.windows.is_empty() {
-        return Err(UsageProblem::Failed);
+        return Err(failed("no usage windows in the answer".into()));
     }
     Ok(Fetched {
         email: query.email,
@@ -470,6 +514,20 @@ mod tests {
         let mut entry = Entry { tried: Some(now), problem: Some(UsageProblem::Failed), ..Entry::default() };
         assert!(entry.request(Read::Automatic, now).0.is_none());
         assert!(entry.request(Read::Manual, now).0.is_some());
+    }
+
+    #[test]
+    fn a_busy_provider_is_left_alone_even_by_hand_until_it_said() {
+        let now = Instant::now();
+        let mut entry =
+            Entry { busy_until: Some(now + REFRESH), problem: Some(UsageProblem::Failed), ..Entry::default() };
+        assert!(entry.request(Read::Manual, now).0.is_none());
+        assert!(entry.request(Read::Sidebar, now).0.is_none());
+        assert!(entry.request(Read::Manual, now + REFRESH).0.is_some());
+        assert_eq!(busy_for(Some("30")), Duration::from_secs(30));
+        assert_eq!(busy_for(Some("Wed, 21 Oct 2026 07:28:00 GMT")), BUSY_FOR);
+        assert_eq!(busy_for(None), BUSY_FOR);
+        assert_eq!(busy_for(Some("86400")), Duration::from_secs(60 * 60));
     }
 
     #[test]

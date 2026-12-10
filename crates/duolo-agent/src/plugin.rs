@@ -240,6 +240,15 @@ impl Plugin {
         // 同一个文件夹只算一次（例如导入的路径和自己的重了）。
         let mut seen = std::collections::HashSet::new();
         found.retain(|a| seen.insert(a.id()));
+        // The same login in another folder (the default one, signed in to again in Orca) is the same account with the
+        // same quota: listed once, as the first found (the default, then Duolo's, then other apps').
+        if let Some(source) = self.usage_source().and_then(crate::usage_source) {
+            let mut logins = std::collections::HashSet::new();
+            found.retain(|a| match self.usage_location(home, a).and_then(|at| source.login(&at)) {
+                Some(login) => logins.insert(login),
+                None => true,
+            });
+        }
         found
     }
 
@@ -1141,6 +1150,32 @@ mod tests {
         assert!(expand("~/Apps/Toy.app").starts_with(process::home_dir()));
         // 没写 [account] 的：不查登录，也不认客户端。
         assert!(plugin("").installed_app().is_none() && plugin("").account_status().is_none());
+    }
+
+    #[test]
+    fn the_same_login_in_two_folders_is_listed_once() {
+        use base64::Engine as _;
+        let dir = tempfile::tempdir().unwrap();
+        let sign_in = |folder: &Path, user: &str| {
+            std::fs::create_dir_all(folder).unwrap();
+            let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(format!("{{\"sub\":\"{user}\"}}"));
+            let auth = format!("{{\"tokens\":{{\"account_id\":\"team\",\"id_token\":\"x.{claims}.y\"}}}}");
+            std::fs::write(folder.join("auth.json"), auth).unwrap();
+        };
+        let own = dir.path().join("own");
+        sign_in(&dir.path().join("default"), "alice");
+        sign_in(&own.join("1"), "alice");
+        sign_in(&own.join("2"), "bob");
+        std::fs::create_dir_all(own.join("3")).unwrap();
+        std::env::set_var("DUOLO_TEST_LOGINS", dir.path());
+        let text =
+            "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[account]\nhome_env = \"DUOLO_TEST_NO_HOME\"\n\
+                    home = \"{DUOLO_TEST_LOGINS}/default\"\nusage = \"codex\"\n";
+        let p = Plugin::new(Manifest::parse(text).unwrap(), None);
+        let ids: Vec<String> = p.accounts(&own, &Home::User).iter().map(Account::id).collect();
+        // Alice's second folder goes; Bob's and the one not signed in stay.
+        let folder = |n: &str| own.join(n).display().to_string();
+        assert_eq!(ids, ["".to_string(), folder("2"), folder("3")]);
     }
 
     #[test]

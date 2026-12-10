@@ -87,6 +87,8 @@ interface Entry {
   hint: { left: number; top: number; height: number } | null;
   /** 最近发给 Agent 的几段输入，见 `recoverDroppedInput`。 */
   sent: { data: string; at: number }[];
+  /** An input method is composing: its unfinished text is drawn at the cursor, where the hint is. */
+  composing: boolean;
 }
 
 const pool = new Map<string, Entry>();
@@ -145,9 +147,38 @@ function recoverDroppedInput(entry: Entry, textarea: HTMLTextAreaElement) {
 }
 
 /**
+ * The input method's unfinished text (pinyin, say) is drawn over the input line at the cursor and reaches the agent
+ * only once chosen: while composing, the line still looks empty, so the hint is hidden by hand.
+ */
+function followComposition(entry: Entry, textarea: HTMLTextAreaElement) {
+  textarea.addEventListener("compositionstart", () => {
+    entry.composing = true;
+    hideHint(entry);
+  });
+  const end = () => {
+    if (!entry.composing) return;
+    entry.composing = false;
+    requestAnimationFrame(() => paintInputBlock(entry));
+  };
+  textarea.addEventListener("compositionend", end);
+  // Some input methods end without saying so when the terminal loses focus.
+  textarea.addEventListener("blur", end);
+}
+
+/** Hides the hint until the input line is drawn again (see `paintInputBlock`). */
+function hideHint(entry: Entry) {
+  if (!entry.hint) return;
+  entry.hint = null;
+  entry.blockListeners.forEach((listener) => listener());
+}
+
+/**
  * xterm 按下鼠标开始拖选，等 document 收到 mouseup 才结束。macOS 的 WebView 有时收不到这个 mouseup
- * （比如从别的应用点回来、在窗口外松开），xterm 就一直以为还在拖：之后鼠标一动、内容一滚，选区就跟着变大，
- * 鼠标移到终端上下边外面时还会自动滚动着往下选。这里在鼠标移动或滚动时看一眼：键其实已经松开了，就补一个 mouseup。
+ * （比如从别的应用点回来、在窗口外松开），xterm 就一直以为还在拖：之后鼠标一动，选区就跟着变大，
+ * 鼠标移到终端上下边外面时还会自动滚动着往下选。这里在鼠标移动时看一眼：键其实已经松开了，就补一个 mouseup。
+ *
+ * Only mouse moves tell: WebKit's wheel events always say no button is down (WebKit bug 201497), so judging by them
+ * ended every selection the moment the user scrolled to extend it.
  */
 let pressedInTerminal = false;
 const releaseIfUp = (e: MouseEvent) => {
@@ -156,8 +187,21 @@ const releaseIfUp = (e: MouseEvent) => {
   document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, clientX: e.clientX, clientY: e.clientY }));
 };
 window.addEventListener("mousemove", releaseIfUp, true);
-window.addEventListener("wheel", releaseIfUp, { capture: true, passive: true });
 window.addEventListener("mouseup", () => (pressedInTerminal = false), true);
+// Scrolling while dragging: the selection follows to where the pointer now is in the scrolled text, as in a browser.
+// xterm only moves the selection's end on a mouse move, so one is sent once the scroll is drawn.
+window.addEventListener(
+  "wheel",
+  (e) => {
+    if (!pressedInTerminal) return;
+    const { clientX, clientY } = e;
+    requestAnimationFrame(() => {
+      if (!pressedInTerminal) return;
+      document.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX, clientY, buttons: 1 }));
+    });
+  },
+  { capture: true, passive: true },
+);
 
 /** 用户在终端里的输入（发给 Agent 之前），App 用它给新任务起名。 */
 /**
@@ -319,10 +363,13 @@ function create(ref: AgentRef): Entry {
     }
     return true;
   });
-  const entry: Entry = { term, fit, el, input: { key: "", decorations: [] }, block, opened: false, attachment: null, webgl: null, follow: true, blockListeners: new Set(), shift: 0, hint: null, sent: [] };
+  const entry: Entry = { term, fit, el, input: { key: "", decorations: [] }, block, opened: false, attachment: null, webgl: null, follow: true, blockListeners: new Set(), shift: 0, hint: null, sent: [], composing: false };
   term.onData((data) => {
     entry.sent.push({ data, at: performance.now() });
     if (entry.sent.length > 8) entry.sent.shift();
+    // What was typed shows once the agent echoes it; until then the hint would sit under it. Escape sequences (keys
+    // that move, focus and mouse reports) put no text in the line.
+    if (!data.startsWith("\x1b")) hideHint(entry);
     inputListener?.(ref, data);
     void api.write(ref, data).catch(() => {});
   });
@@ -347,7 +394,10 @@ export function mount(ref: AgentRef, container: HTMLElement): () => void {
   if (!entry.opened) {
     entry.opened = true;
     term.open(entry.el);
-    if (term.textarea) recoverDroppedInput(entry, term.textarea);
+    if (term.textarea) {
+      recoverDroppedInput(entry, term.textarea);
+      followComposition(entry, term.textarea);
+    }
   }
   drawWithWebgl(entry);
   if (entry.follow) term.scrollToBottom();
@@ -458,7 +508,7 @@ function paintInputBlock(entry: Entry) {
     block.style.display = "block";
     block.style.top = `${screen.offsetTop + entry.shift + first * rowHeight - INPUT_PAD_Y}px`;
     block.style.height = `${rows * rowHeight + INPUT_PAD_Y * 2}px`;
-    entry.hint = emptyInput(term, top + 1, bottom - 1, screen, rowHeight, entry.shift);
+    entry.hint = entry.composing ? null : emptyInput(term, top + 1, bottom - 1, screen, rowHeight, entry.shift);
   } else {
     block.style.display = "none";
     entry.hint = null;

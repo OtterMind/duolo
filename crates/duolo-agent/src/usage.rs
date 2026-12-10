@@ -130,4 +130,10 @@ pub trait UsageSource: std::fmt::Debug + Send + Sync {
     fn reset(&self, _at: &UsageLocation, _now: u64, _request: &str) -> Option<ResetQuery> {
         None
     }
+
+    /// Who is signed in, read from the account's files without asking the provider (no token in it): two folders
+    /// signed in to the same login are one account, with one quota. None when signed out or it can't be told.
+    fn login(&self, _at: &UsageLocation) -> Option<String> {
+        None
+    }
 }

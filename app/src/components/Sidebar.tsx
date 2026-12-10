@@ -33,6 +33,7 @@ import { panelContext } from "../lib/pluginContext";
 import { ProjectSetupDialog } from "./ProjectSetupDialog";
 import { rememberSettingsTab } from "./SettingsDialog";
 import { ProviderUsageRows, UsageMeter } from "./UsageMeter";
+import { usePhoneEntry } from "./PhoneEntry";
 import { decideCount } from "./Bot";
 import { DuoloMark } from "./DuoloMark";
 import { isMac, kbd, modKey } from "../lib/platform";
@@ -200,6 +201,8 @@ export function Sidebar(props: Props) {
     search.current?.blur();
     command.run();
   };
+
+  const phone = usePhoneEntry({ onOpenSettings: props.onOpenSettings, onError: props.onError });
 
   return (
     <aside
@@ -383,6 +386,7 @@ export function Sidebar(props: Props) {
 
       <SidebarWidgets />
       {accountPlugins.meter && <ProviderUsageRows />}
+      {phone.card}
       <footer className="sidebar-foot">
         <span className="grow foot-stats">
           {snap && snap.running > 0 && (
@@ -421,6 +425,7 @@ export function Sidebar(props: Props) {
             <CircleArrowUp {...ICON} />
           </button>
         )}
+        {phone.button}
         <button className="icon-btn" title={`${t("settings.title")} (${kbd("⌘,")})`} onClick={props.onOpenSettings}>
           <Settings {...ICON} />
         </button>

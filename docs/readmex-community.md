@@ -4,99 +4,113 @@
 
 ## 目标
 
-Duolo 的用户不离开 Duolo 就能进 ReadmeX 上的社区聊天：看消息、发消息、@Readmex 问答，和 ReadmeX 网站、手机 App 里是同一个群。
+用户用 Duolo 干活时，**随时**能在社区里交流，体验尽量好：
 
-不做的：Duolo 自己的账号体系（身份就是 ReadmeX 账号）；在 Duolo 里重做 ReadmeX 的社区管理、项目任务这些功能。
+- 不离开当前任务：Agent 在跑、终端开着，聊天就在旁边，一个快捷键打开、再按一下收起。
+- 和 Duolo 是一个东西：Duolo 的样式、主题、14 种语言、快捷键，不像嵌了一个网页。
+- 有人回我、@我能及时知道；没事的时候不打扰。
+- 能把 Duolo 里的东西（终端里的一段报错、一段改动、任务的结论、截图）一键发到群里。
+- 和 ReadmeX 网站、ReadmeX 手机 App 是同一个群、同一个账号。
 
-## ReadmeX 那边已经有什么
+ReadmeX 的代码可以按需要改。不做：Duolo 自己的账号体系（身份就是 ReadmeX 账号）；在 Duolo 里做社区管理、发帖、项目任务这些 ReadmeX 的其他功能。
 
-ReadmeX 的任务 114（`/Users/chat2db/.duolo/wt/ReadmeX/114-add-readmex-to-community`，**还没提交**）正在做"社区聊天嵌入到别的网站"：
+## 方案：Duolo 做 ReadmeX 的一个原生客户端
 
-- 页面 `/embed/c/<slug>`：只有这个社区群的聊天（复用 `MessagesApp`，`pinnedOpen` 去掉会话列表），能发消息、加入社区。
-- 社区管理员在设置里打开嵌入、填允许嵌入的网站（最多 10 个），这些网站才能用 iframe 嵌（CSP `frame-ancestors`）。
-- 登录：iframe 里点"用 ReadmeX 登录"→ 弹出 ReadmeX 自己的窗口（第一方，已登录就直接"以 xx 继续"）→ 用一次性码 + PKCE
-  交回 iframe → iframe 存一个分区 Cookie（CHIPS，`__Host-readmex-embed`），只在这个产品网站下有效。
-- 链接点了在新窗口打开；未准入（邀请制）的人只看到登录卡片。
+比较过三种接法：
 
-另外 ReadmeX 还有给自己 iOS/Android 原生 App 用的登录（`/api/auth/native/*`，系统浏览器 + PKCE + `readmex://` 回调）和聊天接口
-（`/api/chat/*`、`/api/stream`）。
+| 接法 | 结论 |
+|---|---|
+| Duolo 界面里放 iframe，用 ReadmeX 任务 114 的嵌入代码 | 不行。Duolo 界面的来源是 `tauri://localhost` / `http://tauri.localhost`，进不了 ReadmeX 的嵌入允许名单；macOS、Linux 的 WebView 里第三方 Cookie 很可能存不住；弹窗登录在 Tauri 里也要特殊处理 |
+| Duolo 开一个 WebView 直接打开 ReadmeX 的嵌入页 | 能用，但就是"Duolo 里开了个网页"：样式、语言（ReadmeX 只有中英文）、快捷键、通知、把终端内容发到群里都做不好，Google 也不允许在内嵌 WebView 里登录 |
+| **Duolo 自己画聊天界面，调 ReadmeX 的接口** | **采用**。ReadmeX 的 iOS、Android 原生 App 就是这么做的，已经有一份版本化的接口约定（`mobile-app/native/shared/api-contract.md`）：系统浏览器 + PKCE 登录、App 内邮箱登录、聊天的房间/消息/已读/附件/@Readmex 接口、`/api/stream` 实时推送。Duolo 是第三个原生客户端 |
 
-## 三种接法
+ReadmeX 任务 114 的嵌入功能继续给别的网站用，Duolo 不依赖它。
 
-### A. Duolo 界面里放一个 iframe，直接用 ReadmeX 的嵌入代码
+## 用户看到的样子
 
-最省事，但在 Duolo 里基本走不通：
+### 入口
 
-- **来源对不上**：Duolo 界面的来源是 `tauri://localhost`（macOS、Linux）和 `http://tauri.localhost`（Windows）。
-  ReadmeX 的允许名单只收 `https://` 和本机 `http://localhost`，这两个都填不进去；放宽到自定义协议等于任何 Tauri 应用都能嵌。
-- **Cookie**：iframe 里是第三方 Cookie。macOS 的 WKWebView、Linux 的 WebKitGTK 对第三方 Cookie 和 CHIPS 的支持跟 Chrome 不一样，
-  顶层页面还是自定义协议，分区按什么算不确定，很可能登录存不住。
-- **弹窗登录**：Tauri 的 WebView 默认不处理 `window.open`，要 Duolo 接管新窗口，还得保住 `window.opener` 才能把码传回来。
+- 侧边栏底部一个"社区"图标，带未读数（@我、回复我的单独标红点）。
+- 全局快捷键打开/收起（键位实现时查冲突后定，按 macOS 写法定义）。
+- 打开后是**主窗口右侧的抽屉**，和当前任务并排，终端照常能用；宽度可拖，记住开关状态。可以弹出成单独窗口（放到另一块屏幕上）。
 
-### B. Duolo 开一个 WebView 直接打开 ReadmeX 的嵌入页（推荐先做这个）
+### 聊天
 
-不用 iframe，Duolo 自己建一个 WebView（主窗口里的子 WebView，或者单独一个窗口）直接加载
-`https://readmex.com/embed/c/<slug>`。对 ReadmeX 来说这就是用户在浏览器里直接打开它的页面：
+- 房间：P0 是 Duolo 官方社区群；P1 加上"当前项目在 ReadmeX 上的社区"（按项目的 GitHub 地址自动找到，切换项目时抽屉里跟着显示）和私信。
+- 消息：文字、Markdown 和代码块、图片（直接粘贴截图）、回复引用、@某人、@Readmex 问 AI、删除自己的、举报。
+- 历史往上翻自动加载；新消息实时到；断网时显示"正在重连"，恢复后补齐，不丢不重（ReadmeX 的推送本来就只是"有变化"的提示，客户端按序号拉取）。
+- 草稿按房间保存，关掉 Duolo 再开还在。
 
-- 第一方 Cookie，`frame-ancestors`、CHIPS、允许名单都用不上，三个平台行为一致。
-- 聊天的功能、样式、以后的更新都跟着 ReadmeX 走，Duolo 不用维护聊天界面。
-- WebView 的数据（Cookie）存在 Duolo 自己的数据目录里，关了 Duolo 再开还是登录状态。
+### 和 Duolo 结合（P1）
 
-要补的：
+- 终端里选中一段文字、改动面板里选中几行、任务的总结：右键"发到社区"，作为代码块带上项目名和分支放进输入框，用户确认后再发（不自动发，避免泄露代码）。
+- @我、回复我、私信：Duolo 不在前台时发系统通知（走现有的提醒插件和用户的提醒设置），点通知打开对应消息。
+- Agent 不碰社区：不给 Agent 开发消息的工具，避免 Agent 替用户在公开群里说话。
 
-**ReadmeX 这边（小改动）**
+### 登录
 
-1. 嵌入页判断自己不在 iframe 里（`window.top === window`）时，"用 ReadmeX 登录"直接跳到登录页、登录完回到嵌入页，
-   不走弹窗 + 一次性码（第一方页面用不着）。
-2. 嵌入页允许"不在 iframe 里打开"不受"社区有没有打开嵌入"限制，或者 Duolo 官方社区打开嵌入即可（见问题 3）。
-3. 语言：嵌入页支持 `?lang=`，Duolo 按自己的界面语言传；ReadmeX 只有英文、中文，其他 12 种语言 Duolo 传 `en`。
+- 抽屉里第一次打开是登录卡片：邮箱 + 密码 / 验证码直接在 Duolo 里填（ReadmeX 的"App 内邮箱登录"）；GitHub、Google 在系统浏览器里登录，完成后自动回到 Duolo。
+- 登录状态存在系统钥匙串里，不落普通文件。退出登录只退 Duolo 这一处。
+- 没有准入（ReadmeX 邀请制）时显示怎么获得准入，而不是一个看不懂的报错（见问题 3）。
 
-**Duolo 这边**
+### 语言
 
-1. 按"内核不认识内置插件"的规则，做成内置插件 `duolo.community`：在侧边栏加一个"社区"入口，点开是 ReadmeX 的聊天。
-   插件清单里写社区地址（`https://readmex.com/embed/c/duolo`）。
-2. 内核要新加一种视图："打开一个外部网站的 WebView"（插件声明网址和 `net:<域名>` 能力，宿主负责建 WebView、放在哪、什么时候销毁）。
-   这是插件接口的新能力，按 builtin-plugins.md 的流程加协议、能力说明和 14 种语言的文案。
-   - 主窗口里的子 WebView 要开 Tauri 的 `unstable` 特性（多 WebView）；不想开就先做成单独的窗口。
-   - 只允许在 ReadmeX 的域名内导航；别的链接（`window.open`、`target=_blank`）一律交给系统浏览器打开。
-   - 这个 WebView 不注入 Duolo 的任何接口（`__TAURI__` 之类），网页拿不到本机能力。
-3. **登录**：WebView 里用邮箱验证码、GitHub 登录都可以；**Google 不允许在内嵌 WebView 里登录**（会报 `disallowed_useragent`）。
-   两种处理：
-   - P0：WebView 里登录，Google 登录的按钮在 Duolo 里隐藏或提示"用其他方式登录"。
-   - P1：用 ReadmeX 原生 App 那套登录——Duolo 在系统浏览器里打开 ReadmeX 授权页，回调到 Duolo（本机回环端口或 `duolo://`），
-     换到会话后写进 WebView 的 Cookie。ReadmeX 要给 Duolo 加一个回调地址；Tauri 设置 WebView Cookie 的接口要先确认。
-4. 新消息提醒（P1）：侧边栏"社区"上的未读数。WebView 页面通过受限的 `postMessage` 或 Duolo 用 ReadmeX 的接口查未读数，
-   放到后面定。
+- Duolo 自己的界面文字走 `locales/*.json`，14 种语言。
+- ReadmeX 返回的报错按 `code` 在 Duolo 这边翻译（`error.readmex.*`），不认识的码显示通用报错，不显示原文英文句子。
+- 用户发的消息原样显示。@Readmex 的回答按用户的 Duolo 语言回答（ReadmeX 要支持 14 种语言的 `lang`，见下）。
 
-### C. Duolo 自己画聊天界面，调 ReadmeX 的接口（和 ReadmeX 的原生 App 一样）
+## ReadmeX 要改的
 
-体验最好：和 Duolo 风格一致、Duolo 的 14 种语言、手机端也能做、可以和任务联动（把任务、改动、审阅结果一键发到群里）。
-但工作量最大：消息列表、输入框、表情、图片、@Readmex、实时推送都要重做一遍，还要跟着 ReadmeX 改；ReadmeX 的接口要当成对外稳定的协议来维护；
-ReadmeX 服务端的报错只有中英文。
+1. **桌面客户端登录**：`/native-auth` 支持 `platform=desktop`，回调用本机回环地址（`http://127.0.0.1:<端口>/callback`，RFC 8252 的做法，三个平台都不用注册 URL 协议）；授权页写"Duolo 请求登录"；账号的登录设备列表里显示"Duolo（macOS）"。
+2. **语言**：`lang` 接受 Duolo 的 14 种语言。ReadmeX 自己的文案没有的语言回落英文；AI 回答按请求的语言写。所有会到 Duolo 的报错都有稳定的 `code` 和参数。
+3. **Duolo 的启动数据**：一个接口一次给齐抽屉要的东西——当前用户、准入状态、Duolo 官方社区的房间、是否已加入、未读数和 @我 数、上传限制。省得 Duolo 拼好几个请求。
+4. **按仓库找社区**（P1）：给一个 GitHub 仓库地址，返回对应的公开项目社区和它的群（没有就返回空）。
+5. **准入**（看问题 3 怎么定）：例如"从 Duolo 登录的用户自动准入 Duolo 官方社区"，或者 Duolo 内置一个邀请渠道。
+6. 发给 Duolo 的消息、未读变化，沿用现在的 `/api/stream` 用户频道；确认一个人同时开着网站、手机、Duolo 时推送和"已在线不推"的规则正确。
 
-建议先做 B，用起来以后看哪些地方需要和 Duolo 深度结合，再决定要不要局部做 C（比如"把这个任务发到社区"只需要一个发消息接口，不用整个聊天界面）。
+这些都写进 ReadmeX 的接口约定，加测试；先部署 ReadmeX，再发 Duolo。
 
-## 推荐方案的步骤
+## Duolo 这边怎么做
+
+按"内核不认识内置插件"的规则，社区是一个内置插件 `duolo.community`：
+
+- Rust 部分（`plugins/duolo.community/`）：只依赖 `duolo-plugin-api` 和 `duolo-core`。负责 ReadmeX 的接口、登录、会话存钥匙串（`secrets:own`）、维持一条实时推送连接并在断线时退避重连、未读数。联网声明 `net:readmex.ai`。
+- 界面部分（`app/src/plugins/community/`）：只用注入的插件上下文和公共 UI 组件，不 import `lib/api.ts`。
+
+内核要新加的通用扩展点（别的插件以后也能用）：
+
+| 扩展点 | 用途 |
+|---|---|
+| 应用级停靠面板（右侧抽屉，可弹出成窗口） | 现在的 `panels` 是跟着任务的；社区是全局的 |
+| 侧边栏入口的角标 | 未读数、@我 |
+| 插件向界面推送事件 | 实时消息到了通知界面刷新（现在插件是一问一答） |
+| 插件的后台连接 | 长连接推送不能占住插件处理调用的线程，要像 `Job` 一样单独跑、随插件停用结束 |
+| 系统浏览器登录助手 | 宿主开回环端口、打开浏览器、拿到回调交给插件；GitHub 之类以后也能用 |
+| 终端/改动面板的"发到…"菜单项 | P1 的"发到社区" |
+
+每个扩展点按 builtin-plugins.md 的流程加：协议、能力、文案、边界测试；停用 `duolo.community` 时入口、快捷键、抽屉、通知全部消失。
+
+## 分步
 
 | 步 | 内容 | 仓库 |
 |---|---|---|
-| 1 | 嵌入页支持顶层打开：直接跳转登录、`?lang=`、链接新窗口 | ReadmeX（接在任务 114 后面） |
-| 2 | 插件接口新增"外部网站视图"能力，宿主实现子 WebView（或单独窗口）、导航限制、外链交系统浏览器 | Duolo |
-| 3 | 内置插件 `duolo.community`：侧边栏入口 + 打开 Duolo 官方社区；14 种语言的入口文案和提示 | Duolo |
-| 4 | 三个平台实测：登录（邮箱、GitHub）、重开 Duolo 后仍登录、发消息、外链、切换语言 | 两边 |
-| 5（P1） | 系统浏览器登录（支持 Google）、未读数、"把任务发到社区" | 两边 |
+| 1 | 桌面登录（回环回调）、14 种语言的 `lang`、Duolo 启动数据接口、准入规则；更新接口约定和测试，部署 | ReadmeX |
+| 2 | 内核扩展点：停靠抽屉、角标、插件推送事件、后台连接、浏览器登录助手 | Duolo |
+| 3 | `duolo.community` P0：登录、官方社区群、历史/实时/发送/图片/回复/@/@Readmex、未读、快捷键、14 种语言 | Duolo |
+| 4 | 三个平台实测：登录（邮箱、GitHub、Google）、重开仍登录、断网重连、和网站/手机同时在线 | 两边 |
+| 5（P1） | 项目社区、私信、@我的系统通知、"发到社区"、弹出窗口 | 两边 |
+| 6（P2） | Duolo 手机端也能进社区；消息翻译 | 两边 |
 
 ## 风险
 
-- ReadmeX 是邀请制的话，没有邀请的 Duolo 用户进不了群，只能看到登录卡片（见问题 4）。
-- 多 WebView 是 Tauri 的 `unstable` 特性，升级 Tauri 时可能要改；单独窗口则没有这个问题。
-- ReadmeX 页面里出错、加载慢，Duolo 只能显示"加载失败，重试"，没法细说原因。
+- 聊天界面要在 Duolo 里重新做一遍，ReadmeX 以后加的聊天功能（表情、新卡片类型）Duolo 要跟进；不认识的消息类型统一显示"在 ReadmeX 里查看"并给链接，不会显示错乱。
+- ReadmeX 的接口变成三个客户端共用的协议，改动要兼容旧的 Duolo（只增不改，按 `apiVersion` 判断）。
+- 公开群的内容审核、举报由 ReadmeX 负责，Duolo 不另做。
 
 ## 需要你确认的
 
-1. **接法**：先做 B（Duolo 开 WebView 加载 ReadmeX 嵌入页），C 以后按需局部做。可以吗？
-2. **接哪个社区**：只接 Duolo 官方社区（固定一个，比如 `readmex.com/c/duolo`），还是也支持"当前项目在 ReadmeX 上的社区"
-   （按项目的 GitHub 仓库地址匹配 ReadmeX 的项目社区，找到就在项目菜单里多一个入口）？官方社区的 slug 是什么，已经建好了吗？
-3. **放在哪**：主窗口里的一个视图（侧边栏点"社区"，右边整块显示聊天；要开 Tauri 多 WebView）还是单独一个窗口？
-4. **准入**：ReadmeX 现在是邀请制的话，Duolo 用户是否自动准入，或者只放开 Duolo 官方社区？这是 ReadmeX 的策略，需要你定。
-5. **ReadmeX 的改动**：接在任务 114 里一起做，还是等 114 合并后单开一个任务？
+1. **方案**：Duolo 做原生客户端（自己画界面、调 ReadmeX 接口），按上面的分步做。可以吗？
+2. **官方社区**：ReadmeX 上 Duolo 的官方社区建好了吗，slug 是什么？用户第一次在 Duolo 里登录时，是自动加入，还是点"加入"？
+3. **准入**：ReadmeX 是邀请制的话，Duolo 用户怎么进？建议"从 Duolo 登录即准入 Duolo 官方社区（只限这个群）"，还是直接全站准入，或者仍要邀请码？
+4. **P0 范围**：先只做官方社区群（上面第 3 步），项目社区、私信、通知、"发到社区"放 P1。可以吗？
+5. **ReadmeX 的改动**：在 ReadmeX 单开一个任务做（和任务 114 的嵌入功能互不依赖）。可以吗？

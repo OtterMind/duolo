@@ -132,10 +132,11 @@ pub async fn create_task(
     issue: Option<IssueView>,
     permission: Option<Permission>,
     images: Option<Vec<Image>>,
+    account: Option<String>,
 ) -> Res<u64> {
     blocking(app, move |state| {
         host::create_task(
-            state, project, prompt, repo, base, branch, writer, reviewer, surface, issue, permission, images,
+            state, project, prompt, repo, base, branch, writer, reviewer, surface, issue, permission, images, account,
         )
     })
     .await
@@ -558,8 +559,13 @@ pub async fn setup_preview(app: AppHandle, project: String) -> Res<SetupPreview>
 }
 
 #[tauri::command]
-pub async fn branches(app: AppHandle, repo: String) -> Res<Vec<String>> {
+pub async fn branches(app: AppHandle, repo: String) -> Res<Vec<host::BranchView>> {
     blocking(app, move |state| host::branches(&state.host, repo)).await
+}
+
+#[tauri::command]
+pub async fn fetch_branches(app: AppHandle, repo: String) -> Res<Vec<host::BranchView>> {
+    blocking(app, move |state| host::fetch_branches(&state.host, repo)).await
 }
 
 #[tauri::command]
@@ -719,6 +725,16 @@ pub async fn switch_writer(app: AppHandle, task: u64, kind: String, request: Opt
 #[tauri::command]
 pub fn resume_earlier_session(state: State<'_, AppState>, task: u64) -> Res<u32> {
     Ok(host::resume_earlier_session(&state.host, task)?)
+}
+
+#[tauri::command]
+pub fn restart_agent(state: State<'_, AppState>, task: u64) -> Res<()> {
+    Ok(host::restart_agent(&state.host, task)?)
+}
+
+#[tauri::command]
+pub fn set_task_account(state: State<'_, AppState>, task: u64, account: Option<String>, restart: bool) -> Res<()> {
+    Ok(host::set_task_account(&state.host, task, account, restart)?)
 }
 
 #[tauri::command]

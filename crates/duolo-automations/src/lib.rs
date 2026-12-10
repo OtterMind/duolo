@@ -126,6 +126,7 @@ mod tests {
 
     fn automation(cron: &str, next: u64) -> Automation {
         Automation {
+            account: None,
             id: AutomationId(1),
             name: "Nightly".into(),
             project: ProjectId("shop".into()),

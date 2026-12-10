@@ -169,6 +169,8 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
     var base by rememberSaveable { mutableStateOf<String?>(null) }
     var writer by rememberSaveable { mutableStateOf<String?>(null) }
     var reviewer by rememberSaveable { mutableStateOf<String?>(null) }
+    /** The writer's own account ([AccountOverview.id]); null: the one chosen for the agent. Not remembered. */
+    var account by rememberSaveable { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
     /** Images that go with the request. */
     var images by remember { mutableStateOf(emptyList<io.duolo.app.core.MessageImage>()) }
@@ -180,6 +182,11 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
     val selectedReviewer = reviewer?.takeIf { kind -> overview?.agents?.any { it.kind == kind } == true }
     val writerKind = selectedWriter ?: overview?.writer.orEmpty()
     val reviewerKind = selectedReviewer ?: overview?.reviewer.orEmpty()
+    // The writer's accounts to pick from: on this computer (a remote host's are its own), when it knows how and there
+    // is more than one.
+    val accounts = model.accounts?.agents?.firstOrNull { it.agent.kind == writerKind }?.accounts.orEmpty()
+        .takeIf { it.size > 1 && chosen?.host == null && model.availability(Feature.TASK_ACCOUNT).isAvailable }
+    LaunchedEffect(Unit) { model.loadAccounts() }
     // Words or images alone: a screenshot is a request too.
     val ready = (prompt.isNotBlank() || images.isNotEmpty()) && !sending && chosen != null && writerKind.isNotEmpty() && model.preparingImages == 0
 
@@ -190,7 +197,7 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
             Box(
                 Modifier.defaultMinSize(minHeight = 44.dp).clip(RoundedCornerShape(22.dp)).background(palette.green).clickable(ready, role = Role.Button) {
                     sending = true
-                    model.submit(Command.CreateTask(chosen!!.id, prompt.trim(), base = base, writer = selectedWriter, reviewer = selectedReviewer.takeUnless { overview?.reviewsDisabled == true }, images = images)) { ok ->
+                    model.submit(Command.CreateTask(chosen!!.id, prompt.trim(), base = base, writer = selectedWriter, reviewer = selectedReviewer.takeUnless { overview?.reviewsDisabled == true }, images = images, account = account.takeIf { accounts != null })) { ok ->
                         sending = false
                         if (ok) {
                             // 只看一个项目时换到新任务的项目，看全部时不动。
@@ -237,7 +244,18 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
                     base = null
                 }
                 Choice(t("newTask.baseBranch"), base ?: chosen?.branch.orEmpty(), chosen?.branches.orEmpty().map { it to it }) { base = it }
-                Choice(t("newTask.writerTitle"), model.agentName(writerKind), agents) { writer = it }
+                Choice(t("newTask.writerTitle"), model.agentName(writerKind), agents) {
+                    if (it != writerKind) account = null
+                    writer = it
+                }
+                if (accounts != null) {
+                    val at = accounts.indexOfFirst { it.id == account }
+                    val names = accounts.mapIndexed { i, a -> a.id to model.accountName(a, i) }
+                    Choice(t("accountPick.title"), if (at < 0) t("accountPick.auto") else names[at].second, listOf(AUTO to t("accountPick.auto")) + names) {
+                        account = it.takeUnless { it == AUTO }
+                    }
+                    if (account != null) Label(t("accountPick.hint"), Modifier.padding(bottom = 8.dp), size = 13.sp, color = palette.muted)
+                }
                 if (overview?.reviewsDisabled != true) {
                     Choice(t("newTask.reviewerTitle"), model.agentName(reviewerKind), agents) { reviewer = it }
                 }
@@ -246,6 +264,9 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
         }
     }
 }
+
+/** "Auto" in the account picker: no account is the empty id (the default account's). */
+private const val AUTO = "\u0000auto"
 
 /** 一行：左边名字，右边当前的值，点开选。 */
 @Composable

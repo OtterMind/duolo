@@ -291,6 +291,8 @@ data class TaskOverview(
     val resumable: List<String> = emptyList(),
     /** The account its writer uses ([AccountOverview.id]); null when its agent has no accounts to pick from. */
     val account: String? = null,
+    /** [account] was chosen for this task: only it is used, waiting when it runs out. False from old computers. */
+    val accountPinned: Boolean = false,
     /** How many times its writer was given work since the computer's Duolo started; a relay names the one the user saw. */
     val turn: Long = 0,
     /** What it waits on the user for, one key per thing with its version (a push's [Notice.keys]); empty from old computers. */
@@ -516,6 +518,15 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
         /** 换账号时上下文太大，开了新会话接着做：原来会话的上下文和模型窗口（token）。 */
         data class FreshSession(val tokens: Long, val window: Long) : Kind
 
+        /**
+         * An account ran out and the agent went on with [to] (tokens, "" is the default account); [from] == [to] when it
+         * waited for that account's usage. [fresh]: in a new session. [resumed]: false when it couldn't start.
+         */
+        data class AccountSwitched(val from: String, val to: String, val fresh: Boolean, val resumed: Boolean) : Kind
+
+        /** Every account ran out: it waits for usage and goes on by itself. [resetsAt]: Unix ms, when known. */
+        data class NoAccountLeft(val resetsAt: Long?) : Kind
+
         /** Duolo Bot started over in a new conversation: what came before is an earlier one. */
         data object ConversationStarted : Kind
 
@@ -550,6 +561,13 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
                 "review_started" -> Kind.ReviewStarted(text("reviewer"))
                 "writer_changed" -> Kind.WriterChanged
                 "fresh_session" -> Kind.FreshSession(o.getValue("tokens").jsonPrimitive.long, o.getValue("window").jsonPrimitive.long)
+                "account_switched" -> Kind.AccountSwitched(
+                    text("from"),
+                    text("to"),
+                    o["fresh"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    o["resumed"]?.jsonPrimitive?.booleanOrNull ?: true,
+                )
+                "no_account_left" -> Kind.NoAccountLeft(o["resets_at"]?.takeIf { it != JsonNull }?.jsonPrimitive?.long)
                 "review_finished" -> Kind.ReviewFinished(
                     o.getValue("ok").jsonPrimitive.content.toBooleanStrict(),
                     text("verdict"),
@@ -626,6 +644,8 @@ sealed interface Command {
         @EncodeDefault val reviewer: String? = null,
         /** Need [Feature.IMAGES], like those of [SendMessage]. */
         @EncodeDefault(EncodeDefault.Mode.NEVER) override val images: List<MessageImage> = emptyList(),
+        /** The writer's own account ([AccountOverview.id]), only that one; needs [Feature.TASK_ACCOUNT]. */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val account: String? = null,
     ) : Command
 
     /** The text may be empty when images go with it; those need [Feature.IMAGES]. */
@@ -779,6 +799,22 @@ sealed interface Command {
     @SerialName("reset_usage_limit")
     data class ResetUsageLimit(val agent: String, val account: String) : Command
 
+    /** The account the task's writer uses ([AccountOverview.id]; null: the one chosen for the agent), from its next
+     *  start or now ([restart]). Needs [Feature.TASK_ACCOUNT]. */
+    @Serializable
+    @SerialName("set_task_account")
+    data class SetTaskAccount(
+        override val task: Long,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val account: String? = null,
+        val restart: Boolean = false,
+    ) : Command
+
+    /** The task's agent waiting for usage, or that couldn't start after switching accounts, goes on now. Needs
+     *  [Feature.RESTART_AGENT]. */
+    @Serializable
+    @SerialName("restart_agent")
+    data class RestartAgent(override val task: Long) : Command
+
     val task: Long? get() = null
 
     /** The computer feature it needs ([Overview.features]); null for what every computer knows. */
@@ -792,8 +828,10 @@ sealed interface Command {
             is ResetUsageLimit -> Feature.RESET_LIMITS
             is DecideFindingSeen -> Feature.DECIDE_SEEN
             is FindingsLooked -> Feature.FINDINGS_LOOKED
+            is SetTaskAccount -> Feature.TASK_ACCOUNT
+            is RestartAgent -> Feature.RESTART_AGENT
             is SendMessage -> Feature.IMAGES.takeIf { images.isNotEmpty() }
-            is CreateTask -> Feature.IMAGES.takeIf { images.isNotEmpty() }
+            is CreateTask -> if (account != null) Feature.TASK_ACCOUNT else Feature.IMAGES.takeIf { images.isNotEmpty() }
             else -> null
         }
 

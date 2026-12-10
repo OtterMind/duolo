@@ -1214,6 +1214,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let now = now_ms();
         let create = Command::CreateTask {
+            account: None,
             project: "p".into(),
             prompt: "x".into(),
             repo: None,

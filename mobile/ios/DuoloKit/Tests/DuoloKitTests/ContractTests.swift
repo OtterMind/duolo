@@ -487,6 +487,11 @@ extension JSONValue {
                         "kind": .string("fresh"), "seq": .int(seq), "tokens": .int(tokens), "window": .int(window),
                         "current": .bool(current),
                     ])
+                case .account(let seq, let note, let resetsAt):
+                    .object([
+                        "kind": .string("account"), "seq": .int(seq), "note": .string(note),
+                        "resetsAt": resetsAt.map { .int($0) } ?? .null,
+                    ])
                 }
             }
             let items = t.items.map(json)

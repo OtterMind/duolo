@@ -16,6 +16,8 @@ import {
   type Preset,
 } from "../lib/schedule";
 import { AgentIcon } from "./AgentIcon";
+import { AccountPicker } from "./AccountPicker";
+import { projectOn, taskOn } from "../lib/hosts";
 
 const ICON = { size: 14, strokeWidth: 1.75 };
 
@@ -39,6 +41,10 @@ const TEMPLATES: { id: "audit" | "tests" | "weekly" | "todos"; preset: Preset }[
 type Place = { kind: "none" } | { kind: "project"; project: string } | { kind: "task"; task: number };
 
 const placeValue = (p: Place) => (p.kind === "none" ? "none" : p.kind === "project" ? `p:${p.project}` : `t:${p.task}`);
+
+/** The host of the place's project or task, "" for this computer. */
+const placeHost = (p: Place) =>
+  p.kind === "project" ? (projectOn(p.project)?.host ?? "") : p.kind === "task" ? (taskOn(p.task)?.host ?? "") : "";
 
 function parsePlace(value: string): Place {
   if (value.startsWith("p:")) return { kind: "project", project: value.slice(2) };
@@ -337,6 +343,7 @@ function Editor({
           : { kind: "project", project: automation.project },
   );
   const [agent, setAgent] = useState<string | null>(automation?.agent ?? null);
+  const [account, setAccount] = useState<string | null>(automation?.account ?? null);
   const [preset, setPreset] = useState<Preset>(() =>
     automation ? fromCron(automation.cron) : { kind: "weekdays", hour: 9, minute: 0 },
   );
@@ -344,9 +351,17 @@ function Editor({
   const [saving, setSaving] = useState(false);
   const promptBox = useRef<HTMLTextAreaElement>(null);
   const cron = toCron(preset);
+  // Where it is saved and runs, "" for this computer: an existing one stays on its host (saving goes there by its
+  // number), so only that host's projects and tasks are offered; a new one goes to its place's. Its account is a
+  // folder on that host.
+  const home = automation ? (taskOn(automation.id)?.host ?? "") : null;
+  const hostOf = (p: Place) => home ?? placeHost(p);
+  const offered = (p: Place) => home == null || placeHost(p) === home;
   const installed = agents.filter((a) => a.installed);
-  const projects = userProjects(snap).filter((p) => p.id !== scratch);
-  const tasks = userProjects(snap).flatMap((p) => p.tasks.filter((x) => !x.untitled).map((task) => ({ task, project: p })));
+  const projects = userProjects(snap).filter((p) => p.id !== scratch && offered({ kind: "project", project: p.id }));
+  const tasks = userProjects(snap).flatMap((p) =>
+    p.tasks.filter((x) => !x.untitled && offered({ kind: "task", task: x.id })).map((task) => ({ task, project: p })),
+  );
 
   useEffect(() => promptBox.current?.focus(), []);
 
@@ -379,6 +394,8 @@ function Editor({
         agent: place.kind === "task" ? null : agent,
         base: place.kind === "project" && automation?.project === place.project ? automation.base : null,
         cron,
+        // Kept as it is (the command line can give one to the default agent) until the user picks another.
+        account: place.kind === "task" ? null : account,
       });
       onDone();
     } catch (err) {
@@ -440,7 +457,16 @@ function Editor({
 
       <label className="handoff-field">
         <span className="handoff-label">{t("automation.where")}</span>
-        <select className="text-input" value={placeValue(place)} onChange={(e) => setPlace(parsePlace(e.target.value))}>
+        <select
+          className="text-input"
+          value={placeValue(place)}
+          onChange={(e) => {
+            const next = parsePlace(e.target.value);
+            // Saved on another host: the account is a folder on this one, not one of its.
+            if (hostOf(next) !== hostOf(place)) setAccount(null);
+            setPlace(next);
+          }}
+        >
           <option value="none">{t("automation.noProject")}</option>
           {projects.length > 0 && (
             <optgroup label={t("automation.whereNewTask")}>
@@ -486,7 +512,15 @@ function Editor({
         <div className="handoff-field">
           <span className="handoff-label">{t("automation.agent")}</span>
           <div className="handoff-agents">
-            <button className={`chip ${agent == null ? "is-open" : ""}`} aria-pressed={agent == null} onClick={() => setAgent(null)}>
+            <button
+              className={`chip ${agent == null ? "is-open" : ""}`}
+              aria-pressed={agent == null}
+              onClick={() => {
+                // Another kind of agent than before: its account isn't one of the new agent's.
+                if (agent != null) setAccount(null);
+                setAgent(null);
+              }}
+            >
               {t("automation.defaultAgent")}
             </button>
             {installed.map((a) => (
@@ -494,13 +528,20 @@ function Editor({
                 key={a.id}
                 className={`chip ${a.id === agent ? "is-open" : ""}`}
                 aria-pressed={a.id === agent}
-                onClick={() => setAgent(a.id)}
+                onClick={() => {
+                  if (a.id !== agent) setAccount(null);
+                  setAgent(a.id);
+                }}
               >
                 <AgentIcon kind={a.id} size={13} />
                 {a.name}
               </button>
             ))}
           </div>
+          {/* The agent's accounts, once one is picked (an account belongs to a kind of agent). */}
+          {agent != null && hostOf(place) === "" && (
+            <AccountPicker agent={agent} value={account} onPick={setAccount} />
+          )}
         </div>
       )}
 

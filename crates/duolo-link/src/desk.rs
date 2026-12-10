@@ -577,6 +577,7 @@ mod tests {
         let mut saved = Saved::default();
         let none = HashSet::new();
         let create = Command::CreateTask {
+            account: None,
             project: "p".into(),
             prompt: "x".into(),
             repo: None,

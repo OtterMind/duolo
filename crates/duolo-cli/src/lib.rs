@@ -63,6 +63,8 @@ enum Cmd {
         writer: Option<String>,
         #[arg(short, long)]
         reviewer: Option<String>,
+        #[arg(long)]
+        account: Option<String>,
     },
     Switch {
         task: u64,
@@ -260,6 +262,8 @@ enum AutomationCmd {
         agent: Option<String>,
         #[arg(short, long)]
         name: Option<String>,
+        #[arg(long, conflicts_with = "here")]
+        account: Option<String>,
     },
     Edit {
         id: u64,
@@ -275,6 +279,10 @@ enum AutomationCmd {
         project: Option<String>,
         #[arg(long)]
         no_project: bool,
+        #[arg(long)]
+        account: Option<String>,
+        #[arg(long, conflicts_with = "account")]
+        no_account: bool,
     },
     Show {
         id: u64,
@@ -413,6 +421,7 @@ fn localized_command() -> clap::Command {
                 .mut_arg("issue", |a| a.help(t("cli.help.issue")))
                 .mut_arg("writer", |a| a.help(t("cli.help.writer")))
                 .mut_arg("reviewer", |a| a.help(t("cli.help.reviewer")))
+                .mut_arg("account", |a| a.help(t("cli.help.account")))
         })
         .mut_subcommand("switch", |c| {
             c.about(t("cli.help.switch"))
@@ -535,6 +544,7 @@ fn localized_command() -> clap::Command {
                         .mut_arg("no_project", |a| a.help(t("cli.help.automationNoProject")))
                         .mut_arg("agent", |a| a.help(t("cli.help.automationAgent")))
                         .mut_arg("name", |a| a.help(t("cli.help.automationName")))
+                        .mut_arg("account", |a| a.help(t("cli.help.account")))
                 })
                 .mut_subcommand("edit", |c| {
                     id(c.about(t("cli.help.automationEdit")))
@@ -544,6 +554,8 @@ fn localized_command() -> clap::Command {
                         .mut_arg("prompt", |a| a.help(t("cli.help.automationEditPrompt")))
                         .mut_arg("project", |a| a.help(t("cli.help.automationProject")))
                         .mut_arg("no_project", |a| a.help(t("cli.help.automationNoProject")))
+                        .mut_arg("account", |a| a.help(t("cli.help.account")))
+                        .mut_arg("no_account", |a| a.help(t("cli.help.noAccount")))
                 })
                 .mut_subcommand("show", |c| {
                     id(c.about(t("cli.help.automationShow"))).mut_arg("json", |a| a.help(t("cli.help.json")))
@@ -577,7 +589,29 @@ fn localize_chrome(mut cmd: clap::Command) -> clap::Command {
     cmd
 }
 
-/// 用户给的项目编号，没有这个项目时报错。
+/// The account `--account` names among the writer's (`agent`, the default writer when None): `default`, its number
+/// as Settings → AI accounts shows it ("Account 2" is 2), or its email (each account's sign-in is read: a few seconds).
+fn account_named(engine: &Engine, agent: Option<&AgentKind>, given: &str) -> Result<String> {
+    let kind = agent.cloned().unwrap_or_else(|| engine.default_writer());
+    let accounts = engine.accounts_of(&kind)?;
+    let given = given.trim();
+    let found = if given.eq_ignore_ascii_case("default") {
+        accounts.first().map(duolo_engine::Account::id)
+    } else if let Ok(n) = given.parse::<usize>() {
+        accounts.get(n).map(duolo_engine::Account::id)
+    } else {
+        accounts
+            .iter()
+            .find(|a| {
+                let email = duolo_engine::account_status(engine.agents(), &kind, a).email;
+                email.is_some_and(|e| e.eq_ignore_ascii_case(given))
+            })
+            .map(duolo_engine::Account::id)
+    };
+    Ok(found.ok_or(UserError::AccountNotFound)?)
+}
+
+/// The project the user gave by its number; an error when there is no such project.
 fn known_project(engine: &Engine, id: String) -> Result<ProjectId> {
     let id = ProjectId(id);
     if engine.state().project(&id).is_none() {
@@ -748,14 +782,15 @@ fn run(cli: Cli) -> Result<()> {
             println!("{}", tf("cli.projectAdded", &[("id", &id)]));
             Ok(())
         }
-        Some(Cmd::New { prompt, project, issue, writer, reviewer }) => {
+        Some(Cmd::New { prompt, project, issue, writer, reviewer, account }) => {
             let mut engine = open_engine(paths)?;
             let project = match project {
                 Some(id) => known_project(&engine, id)?,
                 None => current_project(&mut engine, &cwd)?,
             };
-            let mut opts =
-                TaskOptions { writer: writer.map(AgentKind), reviewer: reviewer.map(AgentKind), ..Default::default() };
+            let writer = writer.map(AgentKind);
+            let account = account.map(|given| account_named(&engine, writer.as_ref(), &given)).transpose()?;
+            let mut opts = TaskOptions { writer, reviewer: reviewer.map(AgentKind), account, ..Default::default() };
             let mut prompt = prompt.join(" ");
             if let Some(input) = issue {
                 // 从 issue 建：issue 的内容是需求，命令行上另外写的话接在后面。
@@ -1177,7 +1212,7 @@ fn automation(paths: Paths, cwd: &Path, cmd: AutomationCmd) -> Result<()> {
                 }
             }
         }
-        AutomationCmd::Add { prompt, cron, project, here, no_project, agent, name } => {
+        AutomationCmd::Add { prompt, cron, project, here, no_project, agent, name, account } => {
             refuse_bot(&engine, cwd)?;
             let task = if here {
                 Some(current_task(&engine, cwd).ok_or_else(|| Plain(t("cli.automationNotInTask")))?)
@@ -1189,12 +1224,15 @@ fn automation(paths: Paths, cwd: &Path, cmd: AutomationCmd) -> Result<()> {
                 (None, true) => None,
                 (None, false) => Some(current_project(&mut engine, cwd)?),
             };
+            let agent = agent.map(AgentKind);
+            let account = account.map(|given| account_named(&engine, agent.as_ref(), &given)).transpose()?;
             let draft = duolo_engine::AutomationDraft {
+                account,
                 name: name.unwrap_or_default(),
                 project,
                 task,
                 prompt: prompt.join(" "),
-                agent: agent.map(AgentKind),
+                agent,
                 base: None,
                 cron,
             };
@@ -1206,7 +1244,7 @@ fn automation(paths: Paths, cwd: &Path, cmd: AutomationCmd) -> Result<()> {
             );
             println!("  {}", t("automation.note"));
         }
-        AutomationCmd::Edit { id, cron, name, agent, prompt, project, no_project } => {
+        AutomationCmd::Edit { id, cron, name, agent, prompt, project, no_project, account, no_account } => {
             let a = engine.state().automation(AutomationId(id)).ok_or(UserError::AutomationNotFound)?.clone();
             let project = match (project, no_project) {
                 (Some(p), _) => Some(known_project(&engine, p)?),
@@ -1215,12 +1253,22 @@ fn automation(paths: Paths, cwd: &Path, cmd: AutomationCmd) -> Result<()> {
                     Some(a.project.clone()).filter(|p| engine.state().automations_project.as_ref() != Some(p))
                 }
             };
+            let writer = |agent: Option<&AgentKind>| agent.cloned().unwrap_or_else(|| engine.default_writer());
+            let old_kind = writer(a.agent.as_ref());
+            let agent = agent.map(AgentKind).or(a.agent);
+            let same_kind = writer(agent.as_ref()) == old_kind;
+            let account = match account {
+                Some(given) => Some(account_named(&engine, agent.as_ref(), &given)?),
+                // Another kind of agent: the old account isn't one of its.
+                None => a.account.filter(|_| !no_account && same_kind),
+            };
             let draft = duolo_engine::AutomationDraft {
+                account,
                 name: name.unwrap_or(a.name),
                 project,
                 task: a.task,
                 prompt: prompt.unwrap_or(a.prompt),
-                agent: agent.map(AgentKind).or(a.agent),
+                agent,
                 base: a.base,
                 cron: cron.unwrap_or(a.cron),
             };

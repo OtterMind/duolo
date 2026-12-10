@@ -6,24 +6,6 @@ import { canSetUp, type AgentOption } from "../lib/agents";
 import { requestSetup } from "../lib/setup";
 import { AgentIcon } from "./AgentIcon";
 
-/** 选谁写或谁审：一个下拉框，里面一组 Agent。 */
-export function AgentMenu({
-  onClose,
-  ...list
-}: {
-  title: string;
-  agents: AgentOption[];
-  selected: string;
-  onPick(id: string): void;
-  onClose(): void;
-}) {
-  return (
-    <Popover onClose={onClose}>
-      <AgentList {...list} />
-    </Popover>
-  );
-}
-
 /** 列出所有 Agent，没装的不能选，给出安装命令。 */
 export function AgentList({
   title,

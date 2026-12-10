@@ -12,6 +12,8 @@ struct NewTaskView: View {
     @State private var base: String?
     @State private var writer: String?
     @State private var reviewer: String?
+    /// The writer's own account (`AccountOverview.id`); nil: the one chosen for the agent. Not remembered.
+    @State private var account: String?
     @State private var sending = false
     /// Images that go with the request.
     @State private var images: [MessageImage] = []
@@ -34,6 +36,16 @@ struct NewTaskView: View {
     private var empty: Bool { text.isEmpty && images.isEmpty }
 
     private func name(_ kind: String) -> String { overview?.agents.first { $0.kind == kind }?.name ?? kind.capitalized }
+
+    /// "Auto" in the account picker: no account is the empty id (the default account's).
+    private static let auto = "\u{0}auto"
+    /// The writer's accounts to pick from: on this computer (a remote host's are its own), when it knows how and there
+    /// is more than one.
+    private var accounts: [AccountOverview]? {
+        guard chosen?.host == nil, model.availability(Feature.taskAccount).isAvailable else { return nil }
+        let list = model.accounts?.agents.first { $0.agent.kind == writerKind }?.accounts ?? []
+        return list.count > 1 ? list : nil
+    }
 
     var body: some View {
         let t = model.t
@@ -91,11 +103,26 @@ struct NewTaskView: View {
                 base = nil
             }
             picker(t("newTask.baseBranch"), base ?? chosen?.branch ?? "", (chosen?.branches ?? []).map { ($0, $0) }) { base = $0 }
-            picker(t("newTask.writerTitle"), name(writerKind), agents.map { ($0.kind, $0.name) }) { writer = $0 }
+            picker(t("newTask.writerTitle"), name(writerKind), agents.map { ($0.kind, $0.name) }) {
+                if $0 != writerKind { account = nil }
+                writer = $0
+            }
+            if let list = accounts {
+                let at = account.flatMap { id in list.firstIndex { $0.id == id } }
+                picker(
+                    t("accountPick.title"), at.map { model.accountName(list[$0], index: $0) } ?? t("accountPick.auto"),
+                    [(Self.auto, t("accountPick.auto"))] + list.enumerated().map { ($1.id, model.accountName($1, index: $0)) }
+                ) { account = $0 == Self.auto ? nil : $0 }
+                if account != nil {
+                    Text(t("accountPick.hint")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+                }
+            }
             if overview?.reviewsDisabled != true {
                 picker(t("newTask.reviewerTitle"), name(reviewerKind), agents.map { ($0.kind, $0.name) }) { reviewer = $0 }
             }
         }
+        .task { await model.loadAccounts() }
     }
 
     private func picker(_ label: String, _ value: String, _ items: [(String, String)], choose: @escaping (String) -> Void) -> some View {
@@ -117,7 +144,7 @@ struct NewTaskView: View {
         guard let chosen else { return }
         sending = true
         Task {
-            let ok = await model.submit(.createTask(project: chosen.id, prompt: text, base: base, writer: selectedAgent(writer), reviewer: overview?.reviewsDisabled == true ? nil : selectedAgent(reviewer), images: images))
+            let ok = await model.submit(.createTask(project: chosen.id, prompt: text, base: base, writer: selectedAgent(writer), reviewer: overview?.reviewsDisabled == true ? nil : selectedAgent(reviewer), images: images, account: accounts == nil ? nil : account))
             sending = false
             if ok {
                 // 只看一个项目时换到新任务的项目，看全部时不动。

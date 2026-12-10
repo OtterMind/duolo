@@ -20,7 +20,8 @@ import {
 
 import { useT } from "../i18n";
 import { api, type AppUpdate, type Diff, type NativeView, type ProjectAction, type Snapshot, type Task } from "../lib/api";
-import { reviewState, userProjects, writerOf } from "../lib/format";
+import { findTask, reviewState, userProjects, writerOf } from "../lib/format";
+import type { ConfirmSpec } from "./Confirm";
 import type { View } from "../App";
 import { AgentIcon } from "./AgentIcon";
 import { RunningIcon, StateIcon, StatusIcon, stateTone, useStateLabel } from "./StatusIcon";
@@ -42,6 +43,8 @@ import { onWindowsDrive, useHosts } from "../lib/hosts";
 
 interface Props {
   snap: Snapshot | null;
+  /** Asks the user first (changing a running task's account now). */
+  onConfirm(spec: ConfirmSpec): void;
   /** 打开设置。 */
   onOpenSettings(): void;
   /** 能直接安装的 Duolo 新版本：齿轮旁边多一个"更新并重启"的小图标。 */
@@ -394,6 +397,13 @@ export function Sidebar(props: Props) {
           <UsageMeter
             key={accountPlugins.revision}
             task={view.kind === "task" ? view.task : null}
+            taskAccount={(view.kind === "task" && findTask(snap, view.task)?.task.account) || null}
+            running={(() => {
+              const writer = view.kind === "task" ? findTask(snap, view.task)?.task : undefined;
+              const status = writer && writerOf(writer)?.status;
+              return status === "running" || status === "needs_input" || status === "idle";
+            })()}
+            onConfirm={props.onConfirm}
             onManage={() => {
               rememberSettingsTab("accounts");
               props.onOpenSettings();

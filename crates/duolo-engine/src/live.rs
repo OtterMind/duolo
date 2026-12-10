@@ -247,6 +247,23 @@ pub struct Digest {
     pub statuses: BTreeMap<u32, (String, u64)>,
     /// 最近一次换账号时开了新会话（[`EventKind::FreshSession`]），之后没再换过写代码的 Agent。
     pub fresh: Option<FreshSession>,
+    /// The last time an agent's account ran out and it went on with another ([`EventKind::AccountSwitched`]), since the
+    /// writer last changed.
+    pub switched: Option<Switched>,
+}
+
+/// An agent that went on with another account: the event's number, the agent, the accounts (tokens, see
+/// `account_token`), whether in a new session and whether it started.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Switched {
+    pub seq: u64,
+    pub agent: u32,
+    pub from: String,
+    pub to: String,
+    pub fresh: bool,
+    pub resumed: bool,
+    /// The user has said something to it since.
+    pub spoken: bool,
 }
 
 /// 换账号时开的新会话：事件的编号和时间（Unix 毫秒），换下来的、接手的 Agent，原来会话的上下文和窗口大小。
@@ -270,6 +287,11 @@ impl Digest {
             EventKind::Message { speaker, text, agent, .. } => {
                 if let Some(fresh) = self.fresh.as_mut().filter(|f| *speaker == Speaker::User && f.to == *agent) {
                     fresh.spoken = true;
+                }
+                if let Some(switched) =
+                    self.switched.as_mut().filter(|s| *speaker == Speaker::User && s.agent == *agent)
+                {
+                    switched.spoken = true;
                 }
                 self.last.clone_from(text);
                 self.last_at = event.at;
@@ -299,7 +321,21 @@ impl Digest {
                     spoken: false,
                 });
             }
-            EventKind::WriterChanged { .. } => self.fresh = None,
+            EventKind::AccountSwitched { agent, from, to, fresh, resumed } => {
+                self.switched = Some(Switched {
+                    seq: event.seq,
+                    agent: *agent,
+                    from: from.clone(),
+                    to: to.clone(),
+                    fresh: *fresh,
+                    resumed: *resumed,
+                    spoken: false,
+                });
+            }
+            EventKind::WriterChanged { .. } => {
+                self.fresh = None;
+                self.switched = None;
+            }
             // A new conversation has nothing said in it yet (and no question of the bot's left to answer).
             EventKind::ConversationStarted => {
                 self.last.clear();
@@ -740,6 +776,10 @@ impl Engine {
     pub(crate) fn user_typed(&mut self, key: AgentKey, bytes: &[u8]) {
         let newline = self.plugin_of(key).map(|p| p.keys().newline.clone()).unwrap_or_default();
         let keys = keystrokes(bytes, newline.as_bytes());
+        // Typed into its terminal: the user took it over, it no longer goes on by itself after a usage limit.
+        if keys != Keystrokes::Other {
+            self.user_took_over(key);
+        }
         if keys == Keystrokes::Other || self.agent_status(key) == AgentStatus::NeedsInput {
             return;
         }
@@ -950,8 +990,13 @@ impl Engine {
         self.note_turn(key);
         // 聊天模式下没有对话框会被回车选中：正在干活时排在后面，这一轮结束再发。
         if let Some(chat) = self.chats.get_mut(&key) {
-            match chat.status() {
-                duolo_chat::Status::Exited { .. } => return Err(UserError::AgentNotRunning.into()),
+            let status = chat.status();
+            if matches!(status, duolo_chat::Status::Exited { .. }) {
+                return Err(UserError::AgentNotRunning.into());
+            }
+            // Spoken to: it no longer goes on by itself after a usage limit. Not when the message can't get there.
+            self.user_took_over(key);
+            match status {
                 // Kept here until the chat has picked its session up, and after what was kept before (see
                 // `Engine::chat_ready`).
                 duolo_chat::Status::Starting => self.live.pending.entry(key).or_default().push(message),
@@ -970,9 +1015,12 @@ impl Engine {
         // Behind messages already waiting: they go first.
         let waiting = self.live.pending.get(&key).is_some_and(|q| !q.is_empty());
         if !waiting && self.accepts_message(key) {
-            return self.type_message(key, &message);
+            self.type_message(key, &message)?;
+        } else {
+            self.queue_message(key, message);
         }
-        self.queue_message(key, message);
+        // Once it got there (or waits its turn): typing it failing leaves the wait as it was.
+        self.user_took_over(key);
         Ok(())
     }
 
@@ -1298,6 +1346,7 @@ impl Engine {
         self.live.settled.retain(|k| k.task != task);
         self.live.diff.remove(&task);
         self.launch_env.retain(|k, _| k.task != task);
+        self.forget_quota_waits(task);
     }
 }
 
@@ -1509,6 +1558,7 @@ mod tests {
         let result = execute(
             &engine,
             Command::CreateTask {
+                account: None,
                 project: project.0.clone(),
                 prompt: "Run the tests".into(),
                 repo: None,
@@ -2641,6 +2691,17 @@ mod tests {
         assert!(screen(&engine, key).contains("--resume zz-1"), "接着原来的会话：{}", screen(&engine, key));
         wait_screen(&mut engine, key, "usage limit");
         assert_eq!(engine.chosen_account(&claude).dir.as_deref(), Some(second.as_path()), "之后都用新账号");
+        // Said in the task, by the accounts' tokens.
+        let second_id = second.display().to_string();
+        let events = engine.events_since(task, 0).unwrap();
+        let switched = events.iter().find_map(|e| match &e.kind {
+            EventKind::AccountSwitched { from, to, fresh, resumed, .. } => {
+                Some((from.clone(), to.clone(), *fresh, *resumed))
+            }
+            _ => None,
+        });
+        assert_eq!(switched, Some((String::new(), crate::accounts::account_token(&second_id), false, true)));
+        assert_eq!(engine.digest(task).switched.map(|s| s.resumed), Some(true));
 
         // Limit observations also work when automatic switching is disabled.
         assert!(!engine.take_quota_limits().is_empty());
@@ -2653,6 +2714,170 @@ mod tests {
         assert_eq!(limits.len(), 1);
         assert_eq!(limits[0].0, claude.0);
         assert_eq!(engine.chosen_account(&claude).dir.as_deref(), Some(second.as_path()));
+        engine.close_task(task).unwrap();
+    }
+
+    /// Every account ran out: the agent waits for usage to come back, the task waits for the user, and it goes on
+    /// when the host says usage is back; running out again right away makes the next wait longer. Speaking to it
+    /// ends the wait.
+    #[cfg(unix)]
+    #[test]
+    fn waits_for_usage_when_every_account_ran_out() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let hook = dir.path().join("hook.sh");
+        std::fs::write(
+            &hook,
+            "f=\"$DUOLO_HOOK_DIR/$(date +%s)$$-$1.json\"; cat > \"$f.tmp\" && mv \"$f.tmp\" \"$f\"\n",
+        )
+        .unwrap();
+        // Only the default account, and it always runs out.
+        let script = format!(
+            "echo \"started args:$*\"; \
+             printf '%s' '{{\"hook_event_name\":\"SessionStart\",\"session_id\":\"zz-1\"}}' | sh {hook} 1; \
+             printf '%s' '{{\"hook_event_name\":\"StopFailure\",\"error\":\"rate_limit\"}}' | sh {hook} 2; cat",
+            hook = hook.display(),
+        );
+        let config = format!(
+            "[agents.claude]\ncommand = \"sh\"\nargs = [\"-c\", {script:?}, \"agent\"]\nsession_id_args = []\n"
+        );
+        std::fs::write(dir.path().join("home/config.toml"), config).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        duolo_core::process::remember("sh", &["--version".to_string()], "2.1.300 (Claude Code)");
+        engine.set_hook_program(hook.clone());
+
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let events = wait_for(&mut engine, "the wait", |events| {
+            events.iter().any(|e| matches!(e.kind, EventKind::NoAccountLeft { .. }))
+        });
+        let seq = events.iter().find(|e| matches!(e.kind, EventKind::NoAccountLeft { .. })).unwrap().seq;
+        assert_eq!(engine.quota_wait(task).map(|w| (w.seq, w.until)), Some((seq, None)));
+        let waits = engine.quota_waits();
+        assert_eq!((waits.len(), waits[0].tries, waits[0].accounts.len()), (1, 0, 1));
+        // Reported again meanwhile: still the one wait.
+        engine.agent_failed(key, "rate_limit");
+        assert_eq!(engine.quota_waits().len(), 1);
+
+        // What was read for an earlier wait (it went on and ran out again meanwhile) changes nothing.
+        engine.set_quota_until(key, seq - 1, Some(1));
+        engine.end_quota_wait(key, seq - 1, None);
+        assert_eq!(engine.quota_wait(task).map(|w| (w.seq, w.until)), Some((seq, None)));
+        // The host read when it's back; then usage is back.
+        engine.set_quota_until(key, seq, Some(4_000_000_000));
+        assert_eq!(engine.quota_wait(task).map(|w| (w.seq, w.until)), Some((seq, Some(4_000_000_000))));
+        engine.end_quota_wait(key, seq, None);
+        assert!(engine.quota_wait(task).is_none());
+        let events = wait_for(&mut engine, "going on and waiting again", |events| {
+            events.iter().any(|e| matches!(e.kind, EventKind::AccountSwitched { .. }))
+                && events.iter().any(|e| matches!(e.kind, EventKind::NoAccountLeft { .. }))
+        });
+        assert!(events.iter().any(|e| matches!(&e.kind, EventKind::AccountSwitched { from, to, resumed: true, .. } if from.is_empty() && to.is_empty())));
+        assert_eq!(engine.quota_waits()[0].tries, 1, "ran out again right away");
+        // Back on the same account: told only to go on, not that it was switched.
+        wait_screen(&mut engine, key, "on the same account");
+
+        // Spending a usage-limit reset on its account: it goes on at once.
+        let seq = engine.quota_wait(task).unwrap().seq;
+        engine.limit_reset(&duolo_core::AgentKind("claude".into()), "");
+        assert!(engine.quota_wait(task).is_none());
+        let events = wait_for(&mut engine, "going on after the reset and waiting again", |events| {
+            events.iter().any(|e| e.seq > seq && matches!(e.kind, EventKind::NoAccountLeft { .. }))
+        });
+        assert!(events.iter().any(|e| e.seq > seq && matches!(e.kind, EventKind::AccountSwitched { .. })));
+        // Woken by the user with another account meanwhile: a reset leaves it to go on with that one at the next check.
+        engine.wake_quota_wait(key);
+        engine.limit_reset(&duolo_core::AgentKind("claude".into()), "");
+        assert!(engine.quota_wait(task).is_some_and(|w| w.now));
+
+        // Typing into its terminal is taking it over: it no longer goes on by itself.
+        engine.user_typed(key, b"x");
+        assert!(engine.quota_wait(task).is_none());
+        // "Try now" from before it went on (or the user took it over) doesn't stop what runs.
+        let running = engine.session_id(key);
+        let err = engine.restart_agent(task).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::TaskChanged));
+        assert_eq!(engine.session_id(key), running);
+        engine.close_task(task).unwrap();
+    }
+
+    /// An account chosen for the task: the writer starts with it whatever is chosen for its kind, and when it runs out
+    /// the task waits for it rather than using up the other accounts. Going back to the one chosen for the kind goes
+    /// on at once with it.
+    #[cfg(unix)]
+    #[test]
+    fn a_task_with_its_own_account_waits_for_it() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let hook = dir.path().join("hook.sh");
+        std::fs::write(
+            &hook,
+            "f=\"$DUOLO_HOOK_DIR/$(date +%s)$$-$1.json\"; cat > \"$f.tmp\" && mv \"$f.tmp\" \"$f\"\n",
+        )
+        .unwrap();
+        let second = dir.path().join("home/accounts/claude/000000000000001");
+        std::fs::create_dir_all(&second).unwrap();
+        // The second account runs out; the default one works.
+        let script = format!(
+            "echo \"started home:${{CLAUDE_CONFIG_DIR:-none}}\"; \
+             if [ \"$CLAUDE_CONFIG_DIR\" = {second:?} ]; then \
+               printf '%s' '{{\"hook_event_name\":\"SessionStart\",\"session_id\":\"zz-1\"}}' | sh {hook} 1; \
+               printf '%s' '{{\"hook_event_name\":\"StopFailure\",\"error\":\"rate_limit\"}}' | sh {hook} 2; \
+             fi; cat",
+            hook = hook.display(),
+            second = second.display().to_string()
+        );
+        let config = format!(
+            "[agents.claude]\ncommand = \"sh\"\nargs = [\"-c\", {script:?}, \"agent\"]\nsession_id_args = []\n"
+        );
+        std::fs::write(dir.path().join("home/config.toml"), config).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        duolo_core::process::remember("sh", &["--version".to_string()], "2.1.300 (Claude Code)");
+        engine.set_hook_program(hook.clone());
+        let claude = duolo_core::AgentKind("claude".into());
+        let second_id = second.display().to_string();
+
+        let gone = crate::TaskOptions { account: Some("/no/such/account".into()), ..Default::default() };
+        let err = engine.create_task_with(&project, "Export orders", &gone).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::AccountNotFound));
+        let opts = crate::TaskOptions { account: Some(second_id.clone()), ..Default::default() };
+        let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();
+        assert_eq!(engine.chosen_task_account(task), Some(second_id.clone()));
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, &format!("home:{}", second.display()));
+        wait_for(&mut engine, "the wait", |events| {
+            events.iter().any(|e| matches!(e.kind, EventKind::NoAccountLeft { .. }))
+        });
+        let waits = engine.quota_waits();
+        assert_eq!(waits[0].accounts.iter().map(|a| a.id()).collect::<Vec<_>>(), vec![second_id.clone()]);
+        assert_eq!(engine.chosen_account(&claude).id(), "", "the other accounts are left alone");
+        // Choosing an account for the kind doesn't wake a task with its own.
+        engine.choose_account(&claude, "").unwrap();
+        assert!(!engine.quota_waits()[0].now);
+        // Another account for the task meanwhile wins over what the wait read: it goes on with the new choice.
+        engine.set_task_account(task, Some(""), false).unwrap();
+        assert!(engine.quota_waits()[0].now, "its next start is now");
+        engine.set_task_account(task, Some(&second_id), false).unwrap();
+
+        // Back to the one chosen for the kind, now.
+        engine.set_task_account(task, None, true).unwrap();
+        assert_eq!(engine.chosen_task_account(task), None);
+        assert!(engine.quota_wait(task).is_none());
+        wait_screen(&mut engine, key, "continue where you left off");
+        assert!(!screen(&engine, key).contains(&second_id), "{}", screen(&engine, key));
+        let events = engine.events_since(task, 0).unwrap();
+        assert!(events.iter().any(|e| matches!(&e.kind, EventKind::AccountSwitched { to, .. } if to.is_empty())));
+
+        // Switched by the user with usage left: told so, and nothing in the task says an account ran out.
+        let last = events.last().map_or(0, |e| e.seq);
+        engine.set_task_account(task, Some(&second_id), true).unwrap();
+        wait_screen(&mut engine, key, "I switched you to another account");
+        let events = engine.events_since(task, last).unwrap();
+        assert!(!events.iter().any(|e| matches!(e.kind, EventKind::AccountSwitched { .. })), "{events:#?}");
         engine.close_task(task).unwrap();
     }
 

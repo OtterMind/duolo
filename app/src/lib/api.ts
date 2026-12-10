@@ -129,7 +129,21 @@ export interface Task {
   waiting: Waiting | null;
   /** 额度用完换账号时上下文太大，现在写代码的是新开的会话：顶部提示一句，可以改为接回原会话。 */
   freshSession: FreshSession | null;
+  /** How its agent fares with its accounts, said at the top of the task (docs/design/task-accounts.md). */
+  accountNote: AccountNote | null;
+  /** The account chosen for this task's writer (`AgentAccount.id`): only it is used. null: the one chosen for the agent. */
+  account: string | null;
 }
+
+/**
+ * The task's agent and its accounts, as `view.rs` `AccountNoteView` says it: waiting for usage to come back (`until`:
+ * Unix ms when known), couldn't start after switching, or went on with another account. Agents by plugin id,
+ * accounts by folder (empty for the default one).
+ */
+export type AccountNote =
+  | { kind: "waiting"; seq: number; agent: string; until: number | null }
+  | { kind: "failed"; seq: number; agent: string; to: string }
+  | { kind: "switched"; seq: number; agent: string; from: string; to: string };
 
 /** 换账号时开的新会话：事件编号（关掉提示时按它记住）、原来会话的上下文和模型窗口（token）。 */
 export interface FreshSession {
@@ -386,6 +400,8 @@ export interface Automation {
   base: string | null;
   /** 5 段 cron，按这台电脑的时区。 */
   cron: string;
+  /** The account its tasks' writers use (`AgentAccount.id`); null: the one chosen for the agent. */
+  account: string | null;
   enabled: boolean;
   /** 连续失败好几次被自动暂停的。 */
   autoPaused: boolean;
@@ -428,6 +444,8 @@ export interface AutomationInput {
   agent: string | null;
   base: string | null;
   cron: string;
+  /** The account its tasks' writers use (`AgentAccount.id`); null: the one chosen for the agent. */
+  account: string | null;
 }
 
 /** Toolbar buttons the user hid, and the order they put the movable ones in, by button id
@@ -1029,6 +1047,13 @@ export interface Image {
   sha256?: string;
 }
 
+/** A branch a task can start from, as `commands.rs` `BranchView` says it: `remote` for `origin/topic` with no local
+ *  `topic` (a local branch tracking it is made when the task starts). */
+export interface BaseBranch {
+  name: string;
+  remote: boolean;
+}
+
 export interface NewTaskOptions {
   /** 项目里的哪个仓库（路径）。 */
   repo?: string | null;
@@ -1046,6 +1071,8 @@ export interface NewTaskOptions {
   permission?: Permission | null;
   /** Images that go with the request (`api.saveImage`). */
   images?: Image[];
+  /** The account the writer uses, only that one (`AgentAccount.id`); none: the one chosen for the agent. */
+  account?: string | null;
 }
 
 export interface VoiceStatus {
@@ -1133,6 +1160,7 @@ export const api = {
       issue: opts.issue ?? null,
       permission: opts.permission ?? null,
       images: opts.images?.length ? opts.images : null,
+      account: opts.account ?? null,
     }),
   taskEvents: (task: number, after: number) => invoke<TaskEvent[]>("task_events", { task, after }),
   execute: (command: RemoteCommand) => invoke<CommandResult>("execute", { command }),
@@ -1183,7 +1211,11 @@ export const api = {
   setSound: (volume: number, muted: boolean) => invoke<void>("set_sound", { volume, muted }),
   agentDefaults: () => invoke<{ writer: string; reviewer: string; surface: Surface }>("agent_defaults"),
   renameTask: (task: number, title: string) => invoke<void>("rename_task", { task, title }),
-  branches: (repo: string) => invoke<string[]>("branches", { repo }),
+  /** The branches a task can start from: local ones (the current one first), then remote ones with no local twin.
+   *  `project` is the repository's project: a remote host's repository is read on that host. */
+  branches: (repo: string, project: string) => invoke<BaseBranch[]>("branches", { repo, project }),
+  /** `branches` after fetching the remotes (seconds; the earlier fetch's when it fails). */
+  fetchBranches: (repo: string, project: string) => invoke<BaseBranch[]>("fetch_branches", { repo, project }),
   /** 仓库（origin 在 GitHub 上）打开着的 issue，用 gh 取，要联网。 */
   /** 读一个 issue（编号、#123 或链接），拼好需求。 */
   githubIssue: (repo: string, issue: string) => invoke<IssueDraft>("github_issue", { repo, issue }),
@@ -1213,6 +1245,11 @@ export const api = {
     invoke<number>("switch_writer", { task, kind, request }),
   /** 换账号时开了新会话后，改为接回原来的会话；返回接回的 Agent 的编号。 */
   resumeEarlierSession: (task: number) => invoke<number>("resume_earlier_session", { task }),
+  /** The task's agent waiting for usage, or that failed to start after switching accounts, goes on now. */
+  restartAgent: (task: number) => invoke<void>("restart_agent", { task }),
+  /** The account the task's writer uses (null: the one chosen for the agent), from its next start, or now (`restart`). */
+  setTaskAccount: (task: number, account: string | null, restart: boolean) =>
+    invoke<void>("set_task_account", { task, account, restart }),
   /** 在任务里开一个终端（用户自己的 shell，在任务的工作目录里）。返回它的编号。 */
   openShell: (task: number) => invoke<number>("open_shell", { task }),
   /** A shell in the task with the agent's start command typed, not run; returns the shell. */

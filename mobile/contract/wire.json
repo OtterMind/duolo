@@ -3,7 +3,7 @@
   "commands": {
     "comment": "命令分两类（docs/design/mobile-architecture-rules.md 规则 1）。queued 是意图：晚点执行也是用户想要的，电脑离线时进离线信箱，按编号重发到有结果。live 是决定：针对用户此刻看到的东西，电脑在线才发、等结果，晚到 5 分钟不执行。新命令默认是决定。",
     "queued": ["create_task", "send_message", "close_task", "open_bot", "new_bot_conversation"],
-    "live": ["answer", "press_keys", "interrupt", "start_review", "switch_writer", "resume_session", "set_reviewer", "approve_plan", "discard_plan", "cancel_wake", "set_automation_enabled", "run_automation", "decide_finding", "review_with", "cancel_review", "send_findings", "handoff", "choose_account", "set_auto_switch_account", "decide_finding_seen", "change_account", "reset_usage_limit", "findings_looked"]
+    "live": ["answer", "press_keys", "interrupt", "start_review", "switch_writer", "resume_session", "set_reviewer", "approve_plan", "discard_plan", "cancel_wake", "set_automation_enabled", "run_automation", "decide_finding", "review_with", "cancel_review", "send_findings", "handoff", "choose_account", "set_auto_switch_account", "decide_finding_seen", "change_account", "reset_usage_limit", "findings_looked", "set_task_account", "restart_agent"]
   },
   "phone": [
     { "name": "sync", "json": { "v": 1, "type": "sync" } },
@@ -71,6 +71,10 @@
     { "name": "run automation now", "json": {"v": 1, "type": "command", "id": "c-12", "at": 1795370000000, "command": {"type": "run_automation", "automation": 3}} },
     { "name": "decide seen finding", "json": { "v": 1, "type": "command", "id": "c-seen", "at": 1, "command": { "type": "decide_finding_seen", "task": 4, "item": 2, "decision": "accepted", "round": 2, "revision": 3 } } },
     { "name": "findings looked at", "json": { "v": 1, "type": "command", "id": "c-look", "at": 1, "command": { "type": "findings_looked", "task": 4, "round": 2, "items": [{ "item": 2, "revision": 3 }] } } },
+    { "name": "create a task with its own account", "json": { "v": 1, "type": "command", "id": "c-own", "at": 1, "command": { "type": "create_task", "project": "shop", "prompt": "Fix login", "repo": null, "base": null, "branch": null, "writer": null, "reviewer": null, "account": "ab12cd34ef56ab78" } } },
+    { "name": "a task's own account, now", "json": { "v": 1, "type": "command", "id": "c-pin", "at": 1, "command": { "type": "set_task_account", "task": 4, "account": "ab12cd34ef56ab78", "restart": true } } },
+    { "name": "a task back to the chosen account", "json": { "v": 1, "type": "command", "id": "c-unpin", "at": 1, "command": { "type": "set_task_account", "task": 4, "restart": false } } },
+    { "name": "go on now after running out", "json": { "v": 1, "type": "command", "id": "c-go", "at": 1, "command": { "type": "restart_agent", "task": 4 } } },
     { "name": "conditionally change account", "json": { "v": 1, "type": "command", "id": "c-undo", "at": 1, "command": { "type": "change_account", "agent": "test", "account": "", "previous": "a", "version": "new", "expected": "prior" } } },
     { "name": "decide finding", "json": {"v": 1, "type": "command", "id": "c-10", "at": 1795370000000, "command": {"type": "decide_finding", "task": 4, "item": 2, "decision": "accepted"}} },
     {

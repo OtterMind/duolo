@@ -241,6 +241,8 @@ carry over, so you get this handoff instead."
         let worktree = self.paths().worktrees().join(&parent.project.0).join(format!("{new_id}-{}", slug(&title)));
         let prompt = with_request(handoff.map(|text| self.deliver_handoff(new_id, text)), request);
         let writer = AgentSpec { prompt, surface, ..AgentSpec::new(0, kind, AgentRole::Writer) };
+        // The account chosen for the task goes with it, while the same kind of agent writes.
+        let account = parent.account.clone().filter(|a| a.agent == writer.kind);
         let task = Task {
             id: new_id,
             project: parent.project,
@@ -269,6 +271,7 @@ carry over, so you get this handoff instead."
             images: parent.images,
             inbox: Vec::new(),
             answers: Vec::new(),
+            account,
         };
         Ok(NewTask { task, repo, like: Some(parent.worktree) })
     }

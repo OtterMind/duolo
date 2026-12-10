@@ -118,30 +118,68 @@ pub fn review_with(
     engine.start_review_with(task, reason, focus)
 }
 
-/// Run creation hooks before preparing the checkout, outside the engine lock.
+/// Checks what creating the task checks ([`Engine::check_task`]), with the branch it will have; then a remote branch
+/// picked as the base (`origin/topic`) is fetched, and the local branch tracking it (made now, or moved forward when
+/// behind) becomes the base (`duolo_git::track_remote_branch`). Checked first: a task that can't be made leaves the
+/// user's branches as they were. Fetching takes seconds: without the engine's lock.
+fn local_base(engine: &Mutex<Engine>, project: &ProjectId, opts: &TaskOptions) -> Result<TaskOptions> {
+    let repo = lock(engine).check_task(project, opts)?;
+    let Some(base) = opts.base.as_deref().map(str::trim).filter(|b| !b.is_empty() && !b.starts_with('-')) else {
+        return Ok(opts.clone());
+    };
+    let Some(repo) = repo.filter(|r| duolo_git::has_commits(r)) else { return Ok(opts.clone()) };
+    // The local branch that will track the base is made only when the task's branch can be made next to it, as git
+    // sees it (`topic` keeps `topic/fix` from being made, `main` keeps `MAIN` where file names ignore case). A name the
+    // user chose is theirs to change; a clash with the names Duolo gives (a remote's `duolo`) would keep every later
+    // task from being named, so then none is made and the task starts from the base itself, as when git can't make it.
+    let local = duolo_git::tracking_name(&repo, base).filter(|local| !duolo_git::branch_exists(&repo, local));
+    if let Some(local) = local {
+        let chosen = opts.branch.as_deref().map(str::trim).filter(|b| !b.is_empty());
+        let named = format!("{}0", crate::engine::AUTO_BRANCH_PREFIX);
+        if !duolo_git::branches_can_be_made(&repo, &[&local, chosen.unwrap_or(&named)]) {
+            return match chosen {
+                Some(name) => Err(UserError::BranchBesideBase { name: name.into(), base: local }.into()),
+                None => Ok(opts.clone()),
+            };
+        }
+    }
+    match duolo_git::track_remote_branch(&repo, base)? {
+        Some(local) => Ok(TaskOptions { base: Some(local), ..opts.clone() }),
+        None => Ok(opts.clone()),
+    }
+}
+
+/// Run creation hooks first, outside the engine lock: the task is checked, and its base moved, with the branch they
+/// give it. Then the checkout is prepared.
 pub fn create_task(engine: &Mutex<Engine>, project: &ProjectId, prompt: &str, opts: &TaskOptions) -> Result<TaskId> {
     let hooks = lock(engine).prompt_hooks().filter(|_| !from_plugin(opts.origin.as_deref()));
-    let new = if let Some(hooks) = hooks {
-        let draft = hooks.task_create(crate::hooks::TaskDraft {
-            project: project.0.clone(),
-            prompt: prompt.into(),
-            title: opts.title.clone(),
-            branch: opts.branch.clone(),
-        });
-        let hooked = TaskOptions { title: draft.title, branch: draft.branch, ..opts.clone() };
-        // Bound first: a guard in the `match` head would live through the arms, which lock again.
-        let prepared = lock(engine).prepare_task(project, &draft.prompt, &hooked);
-        match prepared {
-            // A branch name from a hook that git refuses or that exists: the hook failing must not keep the
-            // user from creating the task, so it goes ahead with the branch the user asked for.
-            Err(err) if hooked.branch != opts.branch && branch_refused(&err) => {
-                let opts = TaskOptions { branch: opts.branch.clone(), ..hooked };
-                lock(engine).prepare_task(project, &draft.prompt, &opts)?
-            }
-            other => other?,
+    let (prompt, hooked) = match hooks {
+        Some(hooks) => {
+            let draft = hooks.task_create(crate::hooks::TaskDraft {
+                project: project.0.clone(),
+                prompt: prompt.into(),
+                title: opts.title.clone(),
+                branch: opts.branch.clone(),
+            });
+            (draft.prompt, TaskOptions { title: draft.title, branch: draft.branch, ..opts.clone() })
         }
-    } else {
-        lock(engine).prepare_task(project, prompt, opts)?
+        None => (prompt.to_string(), opts.clone()),
+    };
+    // A branch name from a hook that git refuses or that exists: the hook failing must not keep the user from creating
+    // the task, so it goes ahead with the branch the user asked for. Also when made meanwhile (while the base was
+    // fetched), then with the base already resolved.
+    let own = |opts_now: &TaskOptions| TaskOptions { branch: opts.branch.clone(), ..opts_now.clone() };
+    let ready = match local_base(engine, project, &hooked) {
+        Err(err) if hooked.branch != opts.branch && branch_refused(&err) => local_base(engine, project, &own(&hooked))?,
+        other => other?,
+    };
+    // Bound first: a guard in the `match` head would live through the arms, which lock again.
+    let prepared = lock(engine).prepare_task(project, &prompt, &ready);
+    let new = match prepared {
+        Err(err) if ready.branch != opts.branch && branch_refused(&err) => {
+            lock(engine).prepare_task(project, &prompt, &own(&ready))?
+        }
+        other => other?,
     };
     make(engine, new)
 }
@@ -242,7 +280,10 @@ fn unchanged(engine: &Engine, task: TaskId, seen: Option<&HandoffSeen>) -> Resul
 }
 
 fn branch_refused(err: &anyhow::Error) -> bool {
-    matches!(err.downcast_ref(), Some(UserError::InvalidBranch { .. } | UserError::BranchExists { .. }))
+    matches!(
+        err.downcast_ref(),
+        Some(UserError::InvalidBranch { .. } | UserError::BranchExists { .. } | UserError::BranchBesideBase { .. })
+    )
 }
 
 /// A command a plugin sent (its id is `plugin:<plugin>:<id>`). Hooks don't run for those: a plugin answering a
@@ -453,27 +494,40 @@ fn reset_usage_limit(engine: &Mutex<Engine>, kind: &AgentKind, token: &str) -> R
 
 pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Command) -> CommandResult {
     let result = match command {
-        Command::CreateTask { project, prompt, repo, base, branch, writer, reviewer, images } => {
-            let opts = TaskOptions {
-                repo: repo.map(PathBuf::from),
-                base,
-                branch,
-                title: None,
-                writer: writer.map(AgentKind),
-                reviewer: reviewer.map(AgentKind),
-                surface: None,
-                issue: None,
-                permission: None,
-                origin: origin.map(str::to_string),
-                images,
-            };
-            // Before the task is made: one without the images it was asked with is not what the user sent.
-            let images = lock(engine).image_files(&opts.images).map(|_| ());
-            images.and_then(|()| create_task(engine, &ProjectId(project), &prompt, &opts)).and_then(|id| {
-                match start_unattended(engine, id) {
-                    Ok(()) => Ok(Some(id)),
-                    Err(err) => Err(Started { task: id, err }.into()),
+        Command::CreateTask { project, prompt, repo, base, branch, writer, reviewer, images, account } => {
+            let writer = writer.map(AgentKind);
+            // Phones name the account by its token: found among the writer's accounts before the task is made.
+            let account = match account {
+                Some(token) => {
+                    let engine = lock(engine);
+                    let kind = writer.clone().unwrap_or_else(|| engine.default_writer());
+                    engine.account_by_token(&kind, &token).map(Some).ok_or_else(|| UserError::AccountNotFound.into())
                 }
+                None => Ok(None),
+            };
+            account.and_then(|account| {
+                let opts = TaskOptions {
+                    repo: repo.map(PathBuf::from),
+                    base,
+                    branch,
+                    title: None,
+                    writer,
+                    reviewer: reviewer.map(AgentKind),
+                    surface: None,
+                    issue: None,
+                    permission: None,
+                    origin: origin.map(str::to_string),
+                    images,
+                    account,
+                };
+                // Before the task is made: one without the images it was asked with is not what the user sent.
+                let images = lock(engine).image_files(&opts.images).map(|_| ());
+                images.and_then(|()| create_task(engine, &ProjectId(project), &prompt, &opts)).and_then(|id| {
+                    match start_unattended(engine, id) {
+                        Ok(()) => Ok(Some(id)),
+                        Err(err) => Err(Started { task: id, err }.into()),
+                    }
+                })
             })
         }
         Command::SendMessage { task, text, images } => {
@@ -490,6 +544,22 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
                 .map(|()| None)
         }
         Command::ResumeSession { task } => lock(engine).resume_earlier_session(task).map(|_| None),
+        Command::SetTaskAccount { task, account, restart } => {
+            let mut engine = lock(engine);
+            let id = match account {
+                Some(token) => engine
+                    .writer_kind(task)
+                    .and_then(|kind| engine.account_by_token(&kind, &token))
+                    .ok_or_else(|| UserError::AccountNotFound.into())
+                    .map(Some),
+                None => Ok(None),
+            };
+            id.and_then(|id| engine.set_task_account(task, id.as_deref(), restart)).map(|()| None)
+        }
+        Command::RestartAgent { task } => {
+            duolo_core::process::await_shell_env();
+            lock(engine).restart_agent(task).map(|()| None)
+        }
         Command::SetReviewer { task, agent } => lock(engine).set_reviewer(task, AgentKind(agent)).map(|()| None),
         Command::CloseTask { task } => close_task(engine, task).map(|_| None),
         Command::OpenBot => lock(engine).open_bot().map(Some),
@@ -667,6 +737,94 @@ mod tests {
 
     fn branch_of(engine: &Mutex<Engine>, task: TaskId) -> String {
         lock(engine).state().task(task).unwrap().branch.clone()
+    }
+
+    /// A repository outside the project is refused before its remote branch is fetched or tracked: nothing in it
+    /// changes. One inside, given a remote branch, starts from a local branch tracking it.
+    #[test]
+    fn a_remote_base_is_tracked_only_in_the_projects_repository() {
+        let (dir, engine, project) = crate::engine::tests::engine_with_repo();
+        let engine = Mutex::new(engine);
+        let root = lock(&engine).state().project(&project).unwrap().root.clone();
+        let upstream = dir.path().join("upstream.git");
+        git(dir.path(), &["clone", "-q", "--bare", &root.to_string_lossy(), &upstream.to_string_lossy()]);
+        let other = dir.path().join("other");
+        git(dir.path(), &["clone", "-q", &upstream.to_string_lossy(), &other.to_string_lossy()]);
+        git(&root, &["remote", "add", "origin", &upstream.to_string_lossy()]);
+        git(&root, &["branch", "topic"]);
+        git(&root, &["push", "-q", "origin", "topic"]);
+        git(&root, &["branch", "-D", "topic"]);
+        git(&other, &["fetch", "-q"]);
+
+        let outside =
+            TaskOptions { repo: Some(other.clone()), base: Some("origin/topic".into()), ..Default::default() };
+        let err = create_task(&engine, &project, "Fix login", &outside).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::NoRepository));
+        assert!(!duolo_git::branch_exists(&other, "topic"), "nothing made in the other repository");
+
+        // A task that can't be made (its branch exists) is refused before the local branch is made.
+        let taken = duolo_git::current_branch(&root).unwrap();
+        let refused =
+            TaskOptions { base: Some("origin/topic".into()), branch: Some(taken.clone()), ..Default::default() };
+        let err = create_task(&engine, &project, "Fix login", &refused).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::BranchExists { name: taken }));
+        assert!(!duolo_git::branch_exists(&root, "topic"), "nothing made");
+        // Nor when the task's own branch can't be made next to the one that will track its base (the same name, or
+        // one under it).
+        for name in ["topic", "topic/fix"] {
+            let beside =
+                TaskOptions { base: Some("origin/topic".into()), branch: Some(name.into()), ..Default::default() };
+            let err = create_task(&engine, &project, "Fix login", &beside).unwrap_err();
+            let clash = UserError::BranchBesideBase { name: name.into(), base: "topic".into() };
+            assert_eq!(err.downcast_ref::<UserError>(), Some(&clash));
+            assert!(!duolo_git::branch_exists(&root, "topic"), "nothing made");
+        }
+        // A remote's `duolo` would keep the branches Duolo names from being made: none tracks it, the task starts from
+        // it as it is.
+        git(&root, &["push", "-q", "origin", "HEAD:duolo"]);
+        git(&root, &["fetch", "-q", "origin"]);
+        let named = TaskOptions { base: Some("origin/duolo".into()), ..Default::default() };
+        let task = create_task(&engine, &project, "Fix login", &named).unwrap();
+        assert_eq!(lock(&engine).state().task(task).unwrap().base, "origin/duolo");
+        assert!(!duolo_git::branch_exists(&root, "duolo"));
+
+        let inside = TaskOptions { base: Some("origin/topic".into()), ..Default::default() };
+        let task = create_task(&engine, &project, "Fix login", &inside).unwrap();
+        assert_eq!(lock(&engine).state().task(task).unwrap().base, "topic");
+        assert!(duolo_git::branch_exists(&root, "topic"));
+
+        // Pushed since: refused, the local topic isn't moved; made, it is moved forward first.
+        let at = |branch: &str| {
+            let out = std::process::Command::new("git").arg("-C").arg(&root).args(["rev-parse", branch]).output();
+            String::from_utf8_lossy(&out.unwrap().stdout).trim().to_string()
+        };
+        let before = at("topic");
+        git(&other, &["checkout", "-q", "topic"]);
+        git(
+            &other,
+            &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"],
+        );
+        git(&other, &["push", "-q", "origin", "topic"]);
+        let err = create_task(&engine, &project, "Fix login", &refused).unwrap_err();
+        assert!(matches!(err.downcast_ref::<UserError>(), Some(UserError::BranchExists { .. })));
+        assert_eq!(at("topic"), before, "not moved for a task that wasn't made");
+        create_task(&engine, &project, "Fix login", &inside).unwrap();
+        assert_ne!(at("topic"), before);
+    }
+
+    /// The branch a hook gives the task is the one checked, whether or not a base is given: the user's own, taken, is
+    /// replaced by the hook's either way.
+    #[test]
+    fn the_hooks_branch_is_checked_with_or_without_a_base() {
+        for with_base in [false, true] {
+            let (_dir, engine, project, _) = hooked("free");
+            let root = lock(&engine).state().project(&project).unwrap().root.clone();
+            let current = duolo_git::current_branch(&root).unwrap();
+            let base = with_base.then(|| current.clone());
+            let taken = TaskOptions { branch: Some(current), base, ..Default::default() };
+            let task = create_task(&engine, &project, "Fix login", &taken).unwrap();
+            assert_eq!(branch_of(&engine, task), "free", "with a base: {with_base}");
+        }
     }
 
     /// A hook's branch that exists or that git refuses must not keep the user from creating the task.
@@ -960,6 +1118,7 @@ mod tests {
         let project = opened.add_project(&repo).unwrap();
         let engine = Mutex::new(opened);
         let create = Command::CreateTask {
+            account: None,
             project: project.0.clone(),
             prompt: "Export orders".into(),
             repo: None,

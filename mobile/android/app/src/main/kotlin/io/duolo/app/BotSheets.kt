@@ -54,6 +54,7 @@ import io.duolo.app.core.Command
 import io.duolo.app.core.Pending
 import io.duolo.app.core.PlanOverview
 import io.duolo.app.core.PlanProgress
+import io.duolo.app.core.Localizer
 import io.duolo.app.core.TaskOverview
 
 // Duolo Bot on the phone (docs/mobile-bot.md): the chat stays a plain chat. What waits for you opens from the entry above its
@@ -351,11 +352,12 @@ private fun AskForm(ask: BotAskOverview, back: () -> Unit) {
 private fun ChoiceForm(task: TaskOverview, back: () -> Unit, openTask: (Long) -> Unit) {
     val model = LocalModel.current
     val t = model.t
-    val prompt = task.prompt ?: return
+    // No question to answer here (its screen, or its usage it waits for): what it waits on, and the task to act in.
+    val prompt = task.prompt
     var picked by remember(task.id) { mutableStateOf<Int?>(null) }
     var busy by remember(task.id) { mutableStateOf(false) }
     SheetTitle("#${task.id}", back) {
-        Label(
+        if (prompt != null) Label(
             t("mobile.send"),
             Modifier.clip(CircleShape).clickable(!busy && picked != null, role = Role.Button) {
                 val option = picked ?: return@clickable
@@ -370,13 +372,13 @@ private fun ChoiceForm(task: TaskOverview, back: () -> Unit, openTask: (Long) ->
     }
     FormHero(
         Pending.Choice(task), "#${task.id} ${model.title(task)} · ${task.writer.name}",
-        prompt.question.ifEmpty { t("bot.pendingChoice") },
+        prompt?.question?.ifEmpty { null } ?: waitsFor(task, t),
     )
-    if (prompt.detail.isNotEmpty()) {
+    if (prompt != null && prompt.detail.isNotEmpty()) {
         Group { Text(prompt.detail, Modifier.padding(14.dp), color = palette.text, fontSize = 13.sp, fontFamily = FontFamily.Monospace, maxLines = 10) }
     }
-    SectionTitle(t("bot.pickOne"))
-    Group {
+    if (prompt != null) SectionTitle(t("bot.pickOne"))
+    if (prompt != null) Group {
         prompt.options.forEachIndexed { i, option ->
             if (i > 0) HorizontalDivider(Modifier.padding(start = 14.dp), color = palette.line)
             Row(
@@ -391,6 +393,13 @@ private fun ChoiceForm(task: TaskOverview, back: () -> Unit, openTask: (Long) ->
     }
     Spacer(Modifier.heightIn(min = 16.dp))
     Group { SheetButton(t("bot.openTask")) { openTask(task.id) } }
+}
+
+/** What a task waiting for you waits on, when it has no question: its usage, a start that failed, or a choice. */
+private fun waitsFor(task: TaskOverview, t: Localizer): String = when {
+    task.waiting.any { it.startsWith("quota-") } -> t("accountNote.lineWaiting")
+    task.waiting.any { it.startsWith("restart-") } -> t("accountNote.lineFailed")
+    else -> t("bot.pendingChoice")
 }
 
 /** A review waiting for your decision: the review's page has the findings and their buttons. */

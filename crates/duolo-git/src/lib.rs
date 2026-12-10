@@ -76,6 +76,180 @@ pub fn branches(root: &Path) -> Result<Vec<String>> {
     Ok(list)
 }
 
+/// A branch a task can start from: a local one, or a remote-tracking one (`origin/topic`) with no local branch of the
+/// same name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseBranch {
+    pub name: String,
+    pub remote: bool,
+}
+
+/// The branches a task can start from: the local ones (the current one first, then by the last commit), then the
+/// remote-tracking ones no local branch stands for (by the last commit): one a local branch tracks, or one whose name a
+/// local branch tracking nothing has, is that local branch. Remote `HEAD`s are left out.
+pub fn base_branches(root: &Path) -> Result<Vec<BaseBranch>> {
+    let local = branches(root)?;
+    let upstreams = local_upstreams(root)?;
+    let out = git(root, &["for-each-ref", "--sort=-committerdate", "--format=%(refname)%09%(symref)", "refs/remotes"])?;
+    let remotes: Vec<String> = git(root, &["remote"])?.lines().map(String::from).collect();
+    let mut list: Vec<BaseBranch> = local.iter().map(|name| BaseBranch { name: name.clone(), remote: false }).collect();
+    for line in out.lines() {
+        let (refname, symref) = line.split_once('\t').unwrap_or((line, ""));
+        let Some(name) = refname.strip_prefix("refs/remotes/") else { continue };
+        // `origin/HEAD` points at the default branch, which is listed itself.
+        if !symref.is_empty() {
+            continue;
+        }
+        let tracked = upstreams.iter().any(|(_, upstream)| upstream == refname);
+        let twin = split_remote(name, &remotes).is_some_and(|(_, branch)| {
+            upstreams.iter().any(|(local, upstream)| local == branch && upstream.is_empty())
+        });
+        if !tracked && !twin {
+            list.push(BaseBranch { name: name.to_string(), remote: true });
+        }
+    }
+    Ok(list)
+}
+
+/// Each local branch and the ref it tracks (`refs/remotes/origin/topic`), empty when it tracks none.
+fn local_upstreams(root: &Path) -> Result<Vec<(String, String)>> {
+    let out = git(root, &["for-each-ref", "--format=%(refname:short)%09%(upstream)", "refs/heads"])?;
+    Ok(out
+        .lines()
+        .map(|line| line.split_once('\t').unwrap_or((line, "")))
+        .map(|(name, upstream)| (name.to_string(), upstream.to_string()))
+        .collect())
+}
+
+/// `origin/topic` as its remote and branch, by the remotes there are (a remote's name may itself have a `/`).
+fn split_remote<'a>(name: &'a str, remotes: &[String]) -> Option<(&'a str, &'a str)> {
+    let mut remotes: Vec<&String> = remotes.iter().collect();
+    remotes.sort_by_key(|r| std::cmp::Reverse(r.len()));
+    remotes.into_iter().find_map(|remote| {
+        let branch = name.strip_prefix(remote.as_str())?.strip_prefix('/')?;
+        (!branch.is_empty()).then(|| (&name[..remote.len()], branch))
+    })
+}
+
+/// How long fetching from a remote may take before it is given up (a server that doesn't answer, a dead connection).
+const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Fetches the remotes' branches (`git fetch --all --prune`), never asking for a password. Takes seconds and needs the
+/// network: never while holding the engine's lock. Given up after [`FETCH_TIMEOUT`].
+pub fn fetch_branches(root: &Path) -> Result<()> {
+    git_within(root, &["fetch", "--quiet", "--all", "--prune", "--no-tags"], FETCH_TIMEOUT)
+}
+
+/// The local branch to start a task from when `base` is a remote-tracking branch (`origin/topic`); None for any other
+/// base. The remote's branch is fetched first, so the task starts from what is on the remote now (when that fails, from
+/// what was fetched before), then a local branch tracking it is made: the task's base is that local branch, so its
+/// diffs and pull request go against `topic`, not `origin/topic`. A local `topic` that already tracks it is that
+/// branch, first moved forward to the remote's when it is behind ([`merge::fast_forward`]); one with commits of its
+/// own, or that can't be moved without touching the user's changes, is the base as it is. One tracking something else
+/// (another remote's `topic`), or a name git can't make (a local `feat` keeps `feat/x` from being made), is left
+/// alone, and the task starts from `base` itself. Takes seconds: never while holding the engine's lock.
+pub fn track_remote_branch(root: &Path, base: &str) -> Result<Option<String>> {
+    let Some(branch) = tracking_name(root, base) else { return Ok(None) };
+    let branch = branch.as_str();
+    let remote = &base[..base.len() - branch.len() - 1];
+    let remote_ref = format!("refs/remotes/{base}");
+    let refspec = format!("+refs/heads/{branch}:{remote_ref}");
+    if let Err(err) = git_within(root, &["fetch", "--quiet", "--no-tags", remote, &refspec], FETCH_TIMEOUT) {
+        eprintln!("fetching {base} before starting a task from it: {err:#}");
+    }
+    if !branch_exists(root, branch) {
+        return Ok(match git(root, &["branch", "--quiet", "--track", branch, &remote_ref]) {
+            Ok(_) => Some(branch.to_string()),
+            Err(err) => {
+                eprintln!("starting a task from {base} itself, as no local {branch} could be made: {err:#}");
+                None
+            }
+        });
+    }
+    // Made meanwhile (another task from the same remote branch) is the base; another remote's isn't.
+    let tracks = local_upstreams(root)?.into_iter().any(|(local, upstream)| local == branch && upstream == remote_ref);
+    if !tracks {
+        return Ok(None);
+    }
+    if let Err(err) = merge::fast_forward(root, branch, &remote_ref) {
+        eprintln!("starting a task from {branch} as it is, not moved to {base}: {err:#}");
+    }
+    Ok(Some(branch.to_string()))
+}
+
+/// The local branch a remote-tracking `base` (`origin/topic`) is tracked by when a task starts from it (`topic`); None
+/// for any other base (a local branch, even one named like a remote's).
+pub fn tracking_name(root: &Path, base: &str) -> Option<String> {
+    if branch_exists(root, base)
+        || git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/{base}")]).is_err()
+    {
+        return None;
+    }
+    let remotes: Vec<String> = git(root, &["remote"]).ok()?.lines().map(String::from).collect();
+    split_remote(base, &remotes).map(|(_, branch)| branch.to_string())
+}
+
+/// Whether the local branches `names` can all be made in `root` as things are: none of them exists, and git can keep
+/// them side by side (not `topic` with `topic/fix`, nor `main` with `MAIN` where file names ignore case). Git itself
+/// answers, by preparing a ref transaction that makes them and dropping it: nothing is made.
+pub fn branches_can_be_made(root: &Path, names: &[&str]) -> bool {
+    let Ok(head) = git(root, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) else { return false };
+    let mut input = String::from("start\n");
+    for name in names {
+        input.push_str(&format!("create refs/heads/{name} {head}\n"));
+    }
+    input.push_str("prepare\nabort\n");
+    let mut cmd = duolo_core::process::command("git");
+    cmd.arg("-C").arg(root).args(["update-ref", "--stdin"]);
+    for var in REPO_VARS {
+        cmd.env_remove(var);
+    }
+    cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let Ok(mut child) = cmd.spawn() else { return false };
+    if let Some(mut stdin) = child.stdin.take() {
+        // Refused part-way, git stops reading: the status says so.
+        let _ = std::io::Write::write_all(&mut stdin, input.as_bytes());
+    }
+    child.wait().is_ok_and(|status| status.success())
+}
+
+/// Runs git that talks to a remote: never asking for a password, and ended with all it started after `timeout`.
+fn git_within(dir: &Path, args: &[&str], timeout: std::time::Duration) -> Result<()> {
+    let mut cmd = duolo_core::process::command("git");
+    cmd.arg("-C").arg(dir).args(args);
+    for var in REPO_VARS {
+        cmd.env_remove(var);
+    }
+    cmd.env("GIT_TERMINAL_PROMPT", "0").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
+    cmd.stderr(std::process::Stdio::piped());
+    let (mut child, tree) = duolo_core::process::spawn_tree(&mut cmd).map_err(|_| UserError::GitMissing)?;
+    let mut stderr = child.stderr.take();
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(stderr) = stderr.as_mut() {
+            let _ = std::io::Read::read_to_string(stderr, &mut text);
+        }
+        text
+    });
+    let deadline = std::time::Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait()? {
+            Some(status) => break Some(status),
+            None if std::time::Instant::now() >= deadline => break None,
+            None => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    };
+    tree.kill(None, std::time::Duration::from_secs(2));
+    let _ = child.kill();
+    let _ = child.wait();
+    let detail = reader.join().unwrap_or_default().trim().to_string();
+    match status {
+        Some(status) if status.success() => Ok(()),
+        Some(_) => Err(UserError::GitFailed { command: args.join(" "), detail }.into()),
+        None => Err(UserError::GitFailed { command: args.join(" "), detail: "timed out".into() }.into()),
+    }
+}
+
 /// `name` 能不能当作新分支名（`git check-ref-format --branch`）。
 pub fn is_valid_branch_name(dir: &Path, name: &str) -> bool {
     !name.is_empty() && !name.starts_with('-') && git(dir, &["check-ref-format", "--branch", name]).is_ok()
@@ -846,6 +1020,190 @@ fn parse_shortstat(text: &str) -> DiffStat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Remote branches with no local twin are listed after the local ones; `origin/HEAD` and remote twins of local
+    /// branches aren't. Picking one fetches what was pushed since and makes a local branch tracking it.
+    #[test]
+    fn remote_branches_can_be_picked_and_are_fetched_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::write(first.join("a.txt"), "a\n").unwrap();
+        init_repo(&first).unwrap();
+        let commit = |repo: &Path, msg: &str| {
+            git(
+                repo,
+                &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", msg],
+            )
+            .unwrap()
+        };
+        // A commit on `branch` without checking it out.
+        let commit_on = |repo: &Path, branch: &str, msg: &str| {
+            let tree = git(repo, &["rev-parse", &format!("{branch}^{{tree}}")]).unwrap();
+            let args =
+                ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit-tree", &tree, "-p", branch, "-m", msg];
+            let new = git(repo, &args).unwrap();
+            git(repo, &["update-ref", &format!("refs/heads/{branch}"), &new]).unwrap();
+        };
+        git(&first, &["branch", "topic"]).unwrap();
+        git(&first, &["branch", "shared"]).unwrap();
+        let upstream = dir.path().join("upstream.git");
+        git(dir.path(), &["clone", "-q", "--bare", &first.to_string_lossy(), &upstream.to_string_lossy()]).unwrap();
+        let mine = dir.path().join("mine");
+        git(dir.path(), &["clone", "-q", &upstream.to_string_lossy(), &mine.to_string_lossy()]).unwrap();
+        git(&mine, &["branch", "shared", "origin/shared"]).unwrap();
+
+        let list = base_branches(&mine).unwrap();
+        let current = current_branch(&mine).unwrap();
+        assert_eq!(list[0], BaseBranch { name: current.clone(), remote: false });
+        assert!(list.contains(&BaseBranch { name: "shared".into(), remote: false }));
+        assert!(list.contains(&BaseBranch { name: "origin/topic".into(), remote: true }));
+        assert!(!list.iter().any(|b| b.name == "origin/HEAD" || b.name == "origin/shared"), "{list:?}");
+        assert!(!list.iter().any(|b| b.name == format!("origin/{current}")), "{list:?}");
+
+        // Someone pushes to the remote branch after the last fetch.
+        let other = dir.path().join("other");
+        git(dir.path(), &["clone", "-q", &upstream.to_string_lossy(), &other.to_string_lossy()]).unwrap();
+        git(&other, &["checkout", "-q", "topic"]).unwrap();
+        commit(&other, "pushed later");
+        git(&other, &["push", "-q", "origin", "topic"]).unwrap();
+        let pushed = git(&other, &["rev-parse", "HEAD"]).unwrap();
+
+        assert_eq!(track_remote_branch(&mine, "origin/topic").unwrap().as_deref(), Some("topic"));
+        assert_eq!(git(&mine, &["rev-parse", "topic"]).unwrap(), pushed, "starts from what is on the remote now");
+        assert_eq!(git(&mine, &["config", "branch.topic.merge"]).unwrap(), "refs/heads/topic");
+        // Local branches, and what isn't a remote branch, are left as they are.
+        assert_eq!(track_remote_branch(&mine, "shared").unwrap(), None);
+        assert_eq!(track_remote_branch(&mine, "origin/nope").unwrap(), None);
+        assert!(!base_branches(&mine).unwrap().iter().any(|b| b.name == "origin/topic"), "now local");
+
+        // Another remote's `topic`, at another commit: listed, and picked as itself, not as the local `topic`.
+        git(&mine, &["remote", "add", "fork", &other.to_string_lossy()]).unwrap();
+        commit(&other, "only on the fork");
+        git(&mine, &["fetch", "-q", "fork"]).unwrap();
+        assert!(base_branches(&mine).unwrap().contains(&BaseBranch { name: "fork/topic".into(), remote: true }));
+        assert_eq!(track_remote_branch(&mine, "fork/topic").unwrap(), None);
+        assert_eq!(git(&mine, &["rev-parse", "topic"]).unwrap(), pushed, "the local topic is left alone");
+        assert_eq!(track_remote_branch(&mine, "origin/topic").unwrap().as_deref(), Some("topic"));
+
+        // Pushed again: the local topic is behind, and is moved forward to what is on the remote now.
+        git(&other, &["checkout", "-q", "-b", "next", "origin/topic"]).unwrap();
+        commit(&other, "pushed again");
+        git(&other, &["push", "-q", "origin", "next:topic"]).unwrap();
+        let again = git(&other, &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(track_remote_branch(&mine, "origin/topic").unwrap().as_deref(), Some("topic"));
+        assert_eq!(git(&mine, &["rev-parse", "topic"]).unwrap(), again);
+        // A local topic with commits of its own is the base as it is.
+        commit_on(&mine, "topic", "only mine");
+        let own = git(&mine, &["rev-parse", "topic"]).unwrap();
+        assert_eq!(track_remote_branch(&mine, "origin/topic").unwrap().as_deref(), Some("topic"));
+        assert_eq!(git(&mine, &["rev-parse", "topic"]).unwrap(), own, "its commits are kept");
+
+        // The branch checked out in the user's folder is moved forward there, files and all; not over their changes.
+        git(&other, &["checkout", "-q", &current]).unwrap();
+        std::fs::write(other.join("a.txt"), "pushed\n").unwrap();
+        git(&other, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "a"]).unwrap();
+        git(&other, &["push", "-q", "origin", &current]).unwrap();
+        let remote = format!("origin/{current}");
+        assert_eq!(track_remote_branch(&mine, &remote).unwrap().as_deref(), Some(current.as_str()));
+        assert_eq!(std::fs::read_to_string(mine.join("a.txt")).unwrap(), "pushed\n");
+        std::fs::write(other.join("a.txt"), "pushed again\n").unwrap();
+        git(&other, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "a"]).unwrap();
+        git(&other, &["push", "-q", "origin", &current]).unwrap();
+        std::fs::write(mine.join("a.txt"), "mine\n").unwrap();
+        let before = git(&mine, &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(track_remote_branch(&mine, &remote).unwrap().as_deref(), Some(current.as_str()));
+        assert_eq!(git(&mine, &["rev-parse", "HEAD"]).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(mine.join("a.txt")).unwrap(), "mine\n");
+
+        // An ignored file of the user's where the remote adds a folder: kept, and the branch is the base as it is.
+        git(&mine, &["checkout", "--", "a.txt"]).unwrap();
+        std::fs::write(mine.join(".git/info/exclude"), "cache\n").unwrap();
+        std::fs::write(mine.join("cache"), "precious\n").unwrap();
+        std::fs::create_dir(other.join("cache")).unwrap();
+        std::fs::write(other.join("cache/item"), "item\n").unwrap();
+        git(&other, &["add", "cache/item"]).unwrap();
+        git(&other, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "cache"]).unwrap();
+        git(&other, &["push", "-q", "origin", &current]).unwrap();
+        assert_eq!(track_remote_branch(&mine, &remote).unwrap().as_deref(), Some(current.as_str()));
+        assert_eq!(git(&mine, &["rev-parse", "HEAD"]).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(mine.join("cache")).unwrap(), "precious\n");
+
+        // Being rebased in the user's folder (its HEAD detached meanwhile): not moved under the rebase.
+        std::fs::remove_file(mine.join("cache")).unwrap();
+        let rebase =
+            ["-c", "user.name=t", "-c", "user.email=t@example.com", "rebase", "-q", "--exec", "false", "HEAD~1"];
+        assert!(git(&mine, &rebase).is_err(), "stops at the failing step");
+        assert!(git(&mine, &["symbolic-ref", "-q", "HEAD"]).is_err(), "detached");
+        assert_eq!(track_remote_branch(&mine, &remote).unwrap().as_deref(), Some(current.as_str()));
+        assert_eq!(git(&mine, &["rev-parse", &format!("refs/heads/{current}")]).unwrap(), before);
+        git(&mine, &["rebase", "--abort"]).unwrap();
+
+        // Updated along the way by a rebase of another branch (`--update-refs`): not moved under it either.
+        git(&other, &["push", "-q", "origin", &format!("{current}:upd")]).unwrap();
+        git(&mine, &["fetch", "-q", "origin"]).unwrap();
+        assert_eq!(track_remote_branch(&mine, "origin/upd").unwrap().as_deref(), Some("upd"));
+        let upd = git(&mine, &["rev-parse", "upd"]).unwrap();
+        let side = dir.path().join("side");
+        git(&mine, &["worktree", "add", "-q", "-b", "feat2", &side.to_string_lossy(), "upd"]).unwrap();
+        commit(&side, "on feat2");
+        let rebase = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "rebase",
+            "-q",
+            "--update-refs",
+            "--exec",
+            "false",
+            "upd~1",
+        ];
+        let _ = git(&side, &rebase);
+        // Git before 2.38 has no `--update-refs`: nothing to check there.
+        if git(&side, &["symbolic-ref", "-q", "HEAD"]).is_err() {
+            commit(&other, "pushed to upd");
+            git(&other, &["push", "-q", "origin", "HEAD:upd"]).unwrap();
+            assert_eq!(track_remote_branch(&mine, "origin/upd").unwrap().as_deref(), Some("upd"));
+            assert_eq!(git(&mine, &["rev-parse", "upd"]).unwrap(), upd, "not moved under the rebase");
+            git(&side, &["rebase", "--abort"]).unwrap();
+        }
+
+        // A local `feat` keeps git from making `feat/x`: the task starts from `origin/feat/x` itself.
+        git(&other, &["push", "-q", "origin", "next:feat/x"]).unwrap();
+        git(&mine, &["branch", "feat"]).unwrap();
+        git(&mine, &["fetch", "-q", "origin"]).unwrap();
+        assert_eq!(track_remote_branch(&mine, "origin/feat/x").unwrap(), None);
+    }
+
+    /// Git says which branches can be made side by side; asking makes none.
+    #[test]
+    fn branches_that_git_cant_keep_side_by_side() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+        init_repo(dir.path()).unwrap();
+        git(dir.path(), &["branch", "feat"]).unwrap();
+        let can = |names: &[&str]| branches_can_be_made(dir.path(), names);
+        assert!(can(&["topic", "fix"]));
+        assert!(!can(&["topic", "topic/fix"]));
+        assert!(!can(&["duolo", "duolo/0"]));
+        assert!(!can(&["feat/x"]), "a local feat is in the way");
+        assert!(!can(&["feat"]), "exists");
+        if git(dir.path(), &["config", "core.ignorecase"]).is_ok_and(|v| v == "true") {
+            assert!(!can(&["zed", "ZED"]));
+        }
+        let made = git(dir.path(), &["for-each-ref", "--format=%(refname:short)", "refs/heads"]).unwrap();
+        assert_eq!(made.lines().filter(|b| !["feat", "main", "master"].contains(b)).count(), 0, "{made}");
+    }
+
+    #[test]
+    fn remote_names_may_have_a_slash() {
+        let remotes = vec!["origin".to_string(), "team/fork".to_string()];
+        assert_eq!(split_remote("team/fork/feat/x", &remotes), Some(("team/fork", "feat/x")));
+        assert_eq!(split_remote("origin/feat", &remotes), Some(("origin", "feat")));
+        assert_eq!(split_remote("origin/", &remotes), None);
+        assert_eq!(split_remote("upstream/feat", &remotes), None);
+    }
 
     #[test]
     fn clone_at_checks_out_the_asked_revision() {

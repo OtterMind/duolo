@@ -163,6 +163,26 @@ pub enum EventKind {
         tokens: u64,
         window: u64,
     },
+    /// Agent `agent`'s account ran out and it went on with account `to`; `from` == `to` when it waited for that
+    /// account's usage to come back. Accounts are named by their token (`account_token` in duolo-engine, empty for
+    /// the default account), never their folder or email. `fresh`: it went on in a new session
+    /// ([`EventKind::FreshSession`] follows). `resumed`: false when it couldn't be started again.
+    AccountSwitched {
+        agent: u32,
+        from: String,
+        to: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fresh: bool,
+        #[serde(default = "yes")]
+        resumed: bool,
+    },
+    /// Agent `agent`'s account ran out and no account could go on: it waits for usage to come back and then goes on by
+    /// itself. `resets_at` (Unix milliseconds): the earliest any of them is back, when known.
+    NoAccountLeft {
+        agent: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resets_at: Option<u64>,
+    },
     /// 换了审阅的 Agent（插件 id）。
     ReviewerChanged {
         reviewer: String,
@@ -226,6 +246,10 @@ pub enum Command {
         /// Images that go with the request ([`crate::wire::feature::IMAGES`]).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<Image>,
+        /// The account the writer uses (`AccountOverview::id`, the token), only that one
+        /// ([`crate::wire::feature::TASK_ACCOUNT`]); absent: the one chosen for its kind of agent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
     },
     /// 给任务的 Agent 发一句话（Agent 没在运行时先接着上次的会话启动）。
     SendMessage {
@@ -382,6 +406,20 @@ pub enum Command {
     SetAutoSwitchAccount {
         on: bool,
     },
+    /// The account the task's writer uses (`AccountOverview::id`; absent: the one chosen for its kind of agent), from
+    /// its next start, or now when `restart` ([`crate::wire::feature::TASK_ACCOUNT`]).
+    SetTaskAccount {
+        task: TaskId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        #[serde(default)]
+        restart: bool,
+    },
+    /// The task's agent waiting for usage to come back, or that couldn't start after switching accounts, goes on now
+    /// ([`crate::wire::feature::RESTART_AGENT`]).
+    RestartAgent {
+        task: TaskId,
+    },
     /// Spends one of the account's usage-limit resets (`AccountOverview::id`); needs
     /// [`crate::wire::feature::RESET_LIMITS`]. Nothing to reset now and none left come back as their errors
     /// (`usageResetNothing`, `usageResetNoCredit`): no reset was spent.
@@ -414,6 +452,10 @@ pub struct HandoffSeen {
     pub since: u64,
     #[serde(default)]
     pub turn: u64,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// 照着画面按键时能按的键（[`Command::PressKeys`]）和发给终端的字节：数字选项、方向键、回车、Esc、Tab。

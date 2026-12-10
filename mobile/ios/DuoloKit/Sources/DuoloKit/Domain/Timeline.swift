@@ -19,6 +19,9 @@ public struct Timeline: Hashable, Sendable {
         case review(seq: Int64, reviewer: String, ok: Bool, verdict: String, issues: Int, summary: String)
         /// 换账号时上下文太大，开了新会话接着做。`current`：之后没再换过写代码的 Agent，还能改为接回原会话。
         case fresh(seq: Int64, tokens: Int64, window: Int64, current: Bool)
+        /// How the agent went on after running out of usage: `note` is `switched`, `back`, `failed` or `waiting`
+        /// (`resetsAt`: Unix ms, when known). A switch to a new session is said by `fresh`.
+        case account(seq: Int64, note: String, resetsAt: Int64?)
         /// What Duolo told Duolo Bot on its own, back to back, with the bot's answers until the user spoke: one item,
         /// folded, so the conversation stays the user's (mobile/contract/behavior.json `timeline`).
         case notices(NoticeGroup)
@@ -27,7 +30,8 @@ public struct Timeline: Hashable, Sendable {
 
         public var id: Int64 {
             switch self {
-            case .user(let seq, _), .agent(let seq, _), .review(let seq, _, _, _, _, _), .fresh(let seq, _, _, _), .notice(let seq, _): seq
+            case .user(let seq, _), .agent(let seq, _), .review(let seq, _, _, _, _, _), .fresh(let seq, _, _, _), .notice(let seq, _),
+                .account(let seq, _, _): seq
             case .steps(let steps): steps.first?.seq ?? 0
             case .notices(let group): group.seq
             }
@@ -134,13 +138,20 @@ public struct Timeline: Hashable, Sendable {
             settleFresh()
             items.append(.fresh(seq: event.seq, tokens: tokens, window: window, current: true))
             times[event.seq] = event.at
+        // A new session that started is said by `fresh`; one that didn't is said here.
+        case .accountSwitched(let from, let to, let fresh, let resumed) where !fresh || !resumed:
+            items.append(.account(seq: event.seq, note: !resumed ? "failed" : from == to ? "back" : "switched", resetsAt: nil))
+            times[event.seq] = event.at
+        case .noAccountLeft(let resetsAt):
+            items.append(.account(seq: event.seq, note: "waiting", resetsAt: resetsAt))
+            times[event.seq] = event.at
         case .taskClosed:
             closed = true
         case .conversationStarted:
             earlier += items
             items = []
             activity = nil
-        case .taskCreated, .taskRenamed, .status, .prompt, .unknown:
+        case .taskCreated, .taskRenamed, .status, .prompt, .accountSwitched, .unknown:
             break
         }
     }

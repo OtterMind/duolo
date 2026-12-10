@@ -201,9 +201,20 @@ host_commands! {
         Ok(preview)
     }
 
-    /// The repository's local branches, the current one first.
-    fn branches(_host, repo: String) -> Vec<String> {
-        duolo_git::branches(&PathBuf::from(repo))
+    /// The branches a task can start from: the local ones (the current one first), then the remote ones with no
+    /// local branch of the same name.
+    fn branches(_host, repo: String) -> Vec<BranchView> {
+        Ok(duolo_git::base_branches(&PathBuf::from(repo))?.into_iter().map(BranchView::from).collect())
+    }
+
+    /// [`branches`] after fetching the remotes' branches, which takes seconds and the network; when that fails, the
+    /// ones fetched before.
+    fn fetch_branches(_host, repo: String) -> Vec<BranchView> {
+        let repo = PathBuf::from(repo);
+        if let Err(err) = duolo_git::fetch_branches(&repo) {
+            eprintln!("fetching branches: {err:#}");
+        }
+        Ok(duolo_git::base_branches(&repo)?.into_iter().map(BranchView::from).collect())
     }
 
     /// Git repositories in the usual code folders on this computer that aren't projects yet.
@@ -437,6 +448,20 @@ host_commands! {
         Ok(host.engine().resume_earlier_session(TaskId(task))?.agent)
     }
 
+    /// The task's agent waiting for usage to come back, or that failed to start after switching accounts, goes on
+    /// now (docs/design/task-accounts.md).
+    fn restart_agent(host, task: u64) -> () {
+        launches();
+        host.engine().restart_agent(TaskId(task))
+    }
+
+    /// The account the task's writer uses (an account's folder; none: the one chosen for the agent), from its next
+    /// start, or now when `restart` (docs/design/task-accounts.md).
+    fn set_task_account(host, task: u64, account: Option<String>, restart: bool) -> () {
+        launches();
+        host.engine().set_task_account(TaskId(task), account.as_deref(), restart)
+    }
+
     /// Forks a new task: a new worktree from the current code, where `kind` continues with the handoff notes and
     /// `request`; the original task keeps going. Returns the new task.
     /// A new task as the desktop's new-task panel asks for it (on a remote host too). Returns its number.
@@ -454,9 +479,11 @@ host_commands! {
         issue: Option<view::IssueView>,
         permission: Option<Permission>,
         images: Option<Vec<duolo_core::Image>>,
+        account: Option<String>,
     ) -> u64 {
         launches();
         let opts = duolo_engine::TaskOptions {
+            account,
             repo: repo.map(PathBuf::from),
             base,
             branch,
@@ -613,6 +640,19 @@ host_commands! {
     }
 }
 
+/// A branch to start a task from: `remote` for a remote one (`origin/topic`) with no local branch of that name.
+#[derive(Debug, Serialize)]
+pub struct BranchView {
+    name: String,
+    remote: bool,
+}
+
+impl From<duolo_git::BaseBranch> for BranchView {
+    fn from(branch: duolo_git::BaseBranch) -> Self {
+        Self { name: branch.name, remote: branch.remote }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct RepoView {
     name: String,
@@ -652,11 +692,15 @@ pub struct AutomationInput {
     agent: Option<String>,
     base: Option<String>,
     cron: String,
+    /// The account its tasks' writers use ([`view::AccountView::id`]); none: the one chosen for the agent.
+    #[serde(default)]
+    account: Option<String>,
 }
 
 impl From<AutomationInput> for AutomationDraft {
     fn from(input: AutomationInput) -> Self {
         Self {
+            account: input.account,
             name: input.name,
             project: input.project.map(ProjectId),
             task: input.task.map(TaskId),

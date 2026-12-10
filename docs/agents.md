@@ -215,6 +215,24 @@ Agent 报告额度用完（`[account].limit_errors`），设置里又开着自�
 - **读不出上下文大小**（会话记录的格式不支持，或者还没回复过）时接回原会话，和以前一样。
 - 设置 → AI 账号里的「对话很长时开新会话」（`settings.json` 的 `fresh_session_on_switch`，默认开着）关掉后，总是接回原会话。
 
+换号的结果记一条 `account_switched { agent, from, to, fresh, resumed }`（账号用匿名编号 `account_token`）：桌面任务顶部、
+手机对话里都说一句"已换到 X 接着做"。重新启动失败时 5 秒后再试一次（`Engine::retry_restarts`），还不行就记
+`resumed: false`，任务算"等你处理"（等待项 `restart-<事件>`，推送原因 `crashed`），桌面上有「重试」。
+
+**都用完了**（没开自动换，或者所有账号一小时内都用完过）时不再停在那里：记 `no_account_left { agent, resets_at }`，
+任务算"等你处理"（等待项 `quota-<事件>`，推送原因 `quota`，不算紧急），说明"额度恢复后会自动接着做"
+（`crates/duolo-engine/src/quota_wait.rs`）。主机在定时任务的循环里读这些账号的用量（`crates/duolo-host/src/quota_wait.rs`，
+不拿着引擎的锁）：满了的窗口什么时候重新计算，就是什么时候恢复（显示给用户，换号时也按它跳过还没恢复的账号，而不是一律一小时）；
+等待开始之后读到某个账号低于所有上限，就用它接着做，最短等 5 分钟（每次接着做又马上用完就翻倍，最多 1 小时）；
+读不到用量的 Agent 等 1 小时再试。用户这期间换了账号就马上接着做；自己发了消息、点了「现在就试」、关了任务就不再等。
+这些只在内存里，Duolo 重启后不再自动接着做（最坏是用户再发一句话）。
+
+**任务指定账号**（`Task.account`，带着 Agent 种类，因为默认账号的 id 对每种 Agent 都是空字符串）：新建任务、定时任务、
+`duolo new --account`、手机新建任务（`CreateTask.account`，用匿名编号）时选，已有任务用 `Engine::set_task_account`
+（手机 `SetTaskAccount`）改。写代码的 Agent 启动时先用它（`account_to_use`：这一次的备用 > 任务的 > 这种 Agent 选的），
+账号被删了就退回这种 Agent 选的。指定了账号的任务用完时**不换号**，只等这一个恢复，其他账号照样被自动换号跳过；
+对话里有「这次换用其他账号」（改回自动并马上换号接着做）。分出的任务带着它（同一种 Agent 时），换成别的种类就不再用。
+
 上下文大小取自 Agent 自己写的会话记录里最近一次的用量（`transcript::Format::context`），只读会话文件末尾的 1 MB：
 Claude 是一条回复的 `usage`（输入、写缓存、读缓存、输出四项加起来），Codex 是 `token_count` 事件的 `last_token_usage`，
 窗口大小 `model_context_window` 也在里面。记录里没有窗口大小时，按那条回复的模型查 `[transcript].context_windows`

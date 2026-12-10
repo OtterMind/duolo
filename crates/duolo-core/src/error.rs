@@ -162,6 +162,10 @@ pub enum UserError {
     BranchExists { name: String },
     #[error("\"{name}\" can't be this task's base branch")]
     BaseNotUsable { name: String },
+    /// The task's branch can't be made next to the local branch that tracks its remote base (`topic/fix` next to
+    /// `topic`, or `MAIN` next to `main` where file names ignore case).
+    #[error("branch \"{name}\" can't be made next to \"{base}\", the local branch that tracks the base")]
+    BranchBesideBase { name: String, base: String },
     #[error("{path} is a separate git repository inside the task and cannot be saved automatically")]
     NestedRepo { path: String },
     #[error("files in {path} are still being changed, so the task was kept")]
@@ -369,6 +373,7 @@ impl UserError {
             Self::InvalidBranch { .. } => "invalidBranch",
             Self::BranchExists { .. } => "branchExists",
             Self::BaseNotUsable { .. } => "baseNotUsable",
+            Self::BranchBesideBase { .. } => "branchBesideBase",
             Self::NestedRepo { .. } => "nestedRepo",
             Self::StillChanging { .. } => "stillChanging",
             Self::FolderInUse { .. } => "folderInUse",
@@ -518,6 +523,10 @@ impl UserError {
             }
             Self::NotAFolder { path } => {
                 params.insert("path", path.clone());
+            }
+            Self::BranchBesideBase { name, base } => {
+                params.insert("name", name.clone());
+                params.insert("base", base.clone());
             }
             Self::InvalidBranch { name } | Self::BranchExists { name } | Self::BaseNotUsable { name } => {
                 params.insert("name", name.clone());
@@ -691,6 +700,7 @@ mod tests {
             UserError::InvalidBranch { name: "n".into() },
             UserError::BranchExists { name: "n".into() },
             UserError::BaseNotUsable { name: "n".into() },
+            UserError::BranchBesideBase { name: "n".into(), base: "b".into() },
             UserError::NestedRepo { path: "/x".into() },
             UserError::StillChanging { path: "/x".into() },
             UserError::FolderInUse { path: "/x".into() },

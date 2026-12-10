@@ -3,8 +3,8 @@ import {
   ArrowRight,
   ArrowUp,
   Check,
+  ChevronDown,
   CircleDot,
-  Ellipsis,
   Folder,
   FolderGit2,
   FolderPlus,
@@ -30,6 +30,7 @@ import { panelContext } from "../lib/pluginContext";
 import { looksLikeIssue, IssueMenu } from "../plugins/views";
 import {
   api,
+  type BaseBranch,
   type Check as EnvCheck,
   type IssueDraft,
   type NewTaskOptions,
@@ -52,12 +53,14 @@ import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
 import { useModalFocus } from "../lib/modal";
 import { agentEnabled, pluginName, pluginOf } from "../lib/plugins";
 import { AgentIcon } from "./AgentIcon";
-import { AgentMenu, CopyCommand, Popover } from "./AgentMenu";
+import { AgentList, CopyCommand, Popover } from "./AgentMenu";
 import { BranchMenu } from "./BranchMenu";
 import { onSetupReady, requestSetup } from "../lib/setup";
 import { Waveform } from "./VoiceBar";
 import { useTalkKey } from "../lib/voiceSwitch";
 import { userProjects } from "../lib/format";
+import { projectOn } from "../lib/hosts";
+import { AccountPicker } from "./AccountPicker";
 
 interface Props {
   snap: Snapshot;
@@ -164,6 +167,9 @@ export function NewTaskPanel(props: Props) {
     pickedAgents.current = true;
     setChoice((c) => ({ ...c, writer: id }));
   };
+  // The account is for one kind of agent, and chosen each time: not remembered, so one choice doesn't pin every task.
+  const [account, setAccount] = useState<string | null>(null);
+  useEffect(() => setAccount(null), [choice.writer, project]);
   // 一键装好、登录好的 Agent 顺手选上。
   useEffect(() => onSetupReady(pickWriter), []);
   /** 在输入框里按 ⇥ / ⇧⇥ 轮换写代码的 Agent（只在装了的里面换）。 */
@@ -240,6 +246,8 @@ export function NewTaskPanel(props: Props) {
         surface: chosen,
         issue: issuesEnabled ? issue?.issue ?? null : null,
         permission: shell ? null : permission,
+        // A remote host's accounts are its own: this computer's folder means nothing there.
+        account: shell || projectOn(project) ? null : account,
         // Taken off the draft: the panel closing doesn't delete them.
         images: shell ? [] : pics.take(),
       });
@@ -410,11 +418,12 @@ export function NewTaskPanel(props: Props) {
                   onClick={() => setOpen(open === "base" ? null : "base")}
                 >
                   <GitBranch size={12} strokeWidth={1.75} />
-                  <BranchName repo={repo} base={base} />
+                  <BranchName repo={repo} project={project} base={base} />
                 </button>
                 {open === "base" && (
                   <RepoBranchMenu
                     repo={repo}
+                    project={project}
                     selected={base}
                     onPick={(b) => {
                       setBase(b);
@@ -476,6 +485,17 @@ export function NewTaskPanel(props: Props) {
               settings={launchSettings}
               onPick={(p) => {
                 setPermission(p);
+                refocus();
+              }}
+            />
+          )}
+          {/* A remote host's accounts are its own: picked there. */}
+          {!shell && project && !projectOn(project) && (
+            <AccountPicker
+              agent={choice.writer}
+              value={account}
+              onPick={(id) => {
+                setAccount(id);
                 refocus();
               }}
             />
@@ -806,33 +826,57 @@ function RepoMenu({
 }
 
 /** 当前选的基准分支；没选时显示仓库当前分支。 */
-function BranchName({ repo, base }: { repo: string; base: string | null }) {
+function BranchName({ repo, project, base }: { repo: string; project: string; base: string | null }) {
   const [current, setCurrent] = useState<string | null>(null);
   useEffect(() => {
     setCurrent(null);
-    api.branches(repo).then((list) => setCurrent(list[0] ?? null), () => {});
-  }, [repo]);
+    api.branches(repo, project).then((list) => setCurrent(list[0]?.name ?? null), () => {});
+  }, [repo, project]);
   return <span className="ellipsis">{base ?? current ?? "…"}</span>;
 }
 
 /** 新任务从哪个本地分支开始。 */
 function RepoBranchMenu({
   repo,
+  project,
   selected,
   onPick,
   onClose,
 }: {
   repo: string;
+  /** The repository's project: a remote host's repository is read and fetched there. */
+  project: string;
   selected: string | null;
   onPick(branch: string): void;
   onClose(): void;
 }) {
   const t = useT();
-  const [branches, setBranches] = useState<string[] | null>(null);
+  const [branches, setBranches] = useState<BaseBranch[] | null>(null);
+  const [fetching, setFetching] = useState(true);
+  // What is known at once; then again once the remotes are fetched, so a branch just pushed by someone else shows up.
   useEffect(() => {
-    api.branches(repo).then(setBranches, () => setBranches([]));
-  }, [repo]);
-  return <BranchMenu title={t("newTask.baseBranch")} branches={branches} selected={selected} onPick={onPick} onClose={onClose} />;
+    let live = true;
+    setFetching(true);
+    api.branches(repo, project).then((list) => live && setBranches((had) => had ?? list), () => live && setBranches((had) => had ?? []));
+    api
+      .fetchBranches(repo, project)
+      .then((list) => live && setBranches(list), () => {})
+      .finally(() => live && setFetching(false));
+    return () => {
+      live = false;
+    };
+  }, [repo, project]);
+  return (
+    <BranchMenu
+      title={t("newTask.baseBranch")}
+      branches={branches?.map((b) => b.name) ?? null}
+      remote={new Set(branches?.filter((b) => b.remote).map((b) => b.name))}
+      fetching={fetching}
+      selected={selected}
+      onPick={onPick}
+      onClose={onClose}
+    />
+  );
 }
 
 /** 本机一个 Agent 都没装：说明要装什么，给出可以复制的安装命令。 */
@@ -930,8 +974,8 @@ function writeDismissed(ids: string[]) {
 }
 
 /**
- * 谁来写：装了的 Agent 一字排开，点一下就换，选中的那个显示名字；在输入框里按 ⇥ / ⇧⇥ 也能换。
- * 没装的（和太旧的）放在最后的"更多"里，带安装命令。
+ * Who writes: a dropdown with the chosen agent; installed agents come first, the rest show how to install them, and
+ * "Terminal" (no AI) is last. ⇥ / ⇧⇥ in the request box switches between the installed ones.
  */
 export function AgentPicker({
   agents,
@@ -947,91 +991,38 @@ export function AgentPicker({
   onPick(id: string): void;
 }) {
   const t = useT();
-  const installed = agents.filter((a) => a.installed);
-  const others = agents.length > installed.length;
-  // With many agents the row scrolls sideways instead of pushing the send button out of the panel;
-  // the cut-off ends fade so it's clear there's more.
-  const strip = useRef<HTMLDivElement>(null);
-  const [cut, setCut] = useState({ start: false, end: false });
-  const measure = () => {
-    const el = strip.current;
-    if (!el) return;
-    const start = el.scrollLeft > 1;
-    const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
-    setCut((c) => (c.start === start && c.end === end ? c : { start, end }));
+  const shell = selected === "shell";
+  const name = shell ? t("agent.shell") : (agents.find((a) => a.id === selected)?.name ?? pluginName(selected));
+  const sorted = [...agents.filter((a) => a.installed), ...agents.filter((a) => !a.installed)];
+  const pick = (id: string) => {
+    onPick(id);
+    onMenu(false);
   };
-  useEffect(() => {
-    const el = strip.current;
-    if (!el) return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  // Keep the chosen agent in view, also when ⇥ cycles to one that's scrolled away.
-  useLayoutEffect(() => {
-    const el = strip.current;
-    const pill = el?.querySelector<HTMLElement>(".agent-pill.is-on");
-    if (!el || !pill) return;
-    const left = pill.getBoundingClientRect().left - el.getBoundingClientRect().left + el.scrollLeft;
-    if (left < el.scrollLeft) el.scrollLeft = left;
-    else if (left + pill.offsetWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = left + pill.offsetWidth - el.clientWidth;
-    measure();
-  }, [selected, installed.length]);
   return (
-    <div className="agent-picker" role="radiogroup" aria-label={t("newTask.writerTitle")} title={t("newTask.writerHint")}>
-      <div
-        ref={strip}
-        className={`agent-pills ${cut.start ? "cut-start" : ""} ${cut.end ? "cut-end" : ""}`}
-        onScroll={measure}
-        onWheel={(e) => {
-          // A plain mouse wheel only scrolls vertically; turn it sideways here.
-          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
-        }}
+    <div className="dropdown-anchor agent-picker">
+      <button
+        className={`chip ${menuOpen ? "is-open" : ""}`}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        title={t("newTask.writerHint")}
+        onClick={() => onMenu(!menuOpen)}
       >
-        {installed.map((a) => (
-          <button
-            key={a.id}
-            role="radio"
-            aria-checked={a.id === selected}
-            className={`agent-pill ${a.id === selected ? "is-on" : ""}`}
-            title={t("newTask.writer", { agent: a.name })}
-            onClick={() => onPick(a.id)}
-          >
-            <AgentIcon kind={a.id} size={14} />
-            {a.id === selected && <span>{a.name}</span>}
+        <AgentIcon kind={selected} size={14} />
+        <span className="ellipsis">{name}</span>
+        <ChevronDown size={12} strokeWidth={1.75} className="dim" />
+      </button>
+      {menuOpen && (
+        <Popover onClose={() => onMenu(false)}>
+          <AgentList title={t("newTask.writerTitle")} agents={sorted} selected={selected} onPick={pick} />
+          <div className="menu-sep" />
+          {/* 不用 AI：在任务的工作目录里运行一条命令，或者只开一个终端。 */}
+          <button className="menu-item" title={t("newTask.shell")} onClick={() => pick("shell")}>
+            <AgentIcon kind="shell" size={14} />
+            <span>{t("agent.shell")}</span>
+            <span className="grow" />
+            {shell && <Check size={13} strokeWidth={2} />}
           </button>
-        ))}
-        {/* 不用 AI：在任务的工作目录里运行一条命令，或者只开一个终端。 */}
-        <button
-          role="radio"
-          aria-checked={selected === "shell"}
-          className={`agent-pill ${selected === "shell" ? "is-on" : ""}`}
-          title={t("newTask.shell")}
-          onClick={() => onPick("shell")}
-        >
-          <AgentIcon kind="shell" size={14} />
-          {selected === "shell" && <span>{t("agent.shell")}</span>}
-        </button>
-      </div>
-      {others && (
-        <div className="dropdown-anchor">
-          <button
-            className={`icon-btn agent-more ${menuOpen ? "is-open" : ""}`}
-            title={t("newTask.moreAgents")}
-            onClick={() => onMenu(!menuOpen)}
-          >
-            <Ellipsis {...ICON} />
-          </button>
-          {menuOpen && (
-            <AgentMenu
-              title={t("newTask.writerTitle")}
-              agents={agents}
-              selected={selected}
-              onPick={onPick}
-              onClose={() => onMenu(false)}
-            />
-          )}
-        </div>
+        </Popover>
       )}
     </div>
   );

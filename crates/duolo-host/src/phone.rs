@@ -49,8 +49,16 @@ struct BranchCache(Arc<Mutex<HashMap<String, Branches>>>);
 /// 读一个项目的当前分支和所有分支。
 type ReadBranches = fn(&Path) -> (String, Vec<String>);
 
+/// The most branches a project lists to phones: the overview has to stay small, and phones search what they get.
+const PHONE_BRANCHES: usize = 200;
+
+/// The local branches, then the remote ones with no local branch of the same name (`duolo_git::base_branches`).
 fn read_branches(root: &Path) -> (String, Vec<String>) {
-    (duolo_git::current_branch(root).unwrap_or_default(), duolo_git::branches(root).unwrap_or_default())
+    let list = duolo_git::base_branches(root).unwrap_or_default();
+    (
+        duolo_git::current_branch(root).unwrap_or_default(),
+        list.into_iter().take(PHONE_BRANCHES).map(|b| b.name).collect(),
+    )
 }
 
 impl BranchCache {
@@ -173,7 +181,10 @@ impl PhoneView {
                 let since = writer.and_then(|a| engine.status_since(model.key(a.id))).unwrap_or(0);
                 let turn = writer.map_or(0, |a| engine.turn(model.key(a.id)));
                 let reviewer = AgentKind(task.reviewer.kind.clone());
-                let account = match writer.and_then(|a| engine.started_account(model.key(a.id))) {
+                // Running: the one it started with. Otherwise the one it starts with next: its task's own, else the
+                // one chosen for its kind.
+                let own = engine.chosen_task_account(id).and_then(|_| engine.next_writer_account(id));
+                let account = match writer.and_then(|a| engine.started_account(model.key(a.id))).or(own) {
                     Some(id) => Some(id),
                     None => chosen
                         .entry(writer_kind.clone())
@@ -226,6 +237,7 @@ impl PhoneView {
                     in_place: task.in_place,
                     resumable: task.resumable.clone(),
                     account: account.map(|id| duolo_engine::account_token(&id)),
+                    account_pinned: engine.chosen_task_account(id).is_some(),
                     waiting: crate::reminders::waiting(snapshot, task),
                     replies_unseen: !engine.reads_conversation(id),
                 });

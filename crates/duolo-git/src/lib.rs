@@ -1106,7 +1106,9 @@ mod tests {
         git(&other, &["push", "-q", "origin", &current]).unwrap();
         let remote = format!("origin/{current}");
         assert_eq!(track_remote_branch(&mine, &remote).unwrap().as_deref(), Some(current.as_str()));
-        assert_eq!(std::fs::read_to_string(mine.join("a.txt")).unwrap(), "pushed\n");
+        // Git on Windows may check the file out with CRLF line endings (core.autocrlf).
+        let checked_out = std::fs::read_to_string(mine.join("a.txt")).unwrap().replace("\r\n", "\n");
+        assert_eq!(checked_out, "pushed\n");
         std::fs::write(other.join("a.txt"), "pushed again\n").unwrap();
         git(&other, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "a"]).unwrap();
         git(&other, &["push", "-q", "origin", &current]).unwrap();

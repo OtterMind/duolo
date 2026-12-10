@@ -132,13 +132,15 @@ export function Onboarding({
         </nav>
 
         <section className="onboard-main">
-          <div className="onboard-count">{t("onboard.count", { n: index + 1, total: STEPS.length })}</div>
-          {step === "agent" && (
-            <AgentStep agents={agents} env={env} writer={writer} reviewer={reviewer} setWriter={setWriter} setReviewer={setReviewer} onError={onError} />
-          )}
-          {step === "project" && <ProjectStep snap={snap} dragging={dragging} adder={adder} />}
-          {step === "bot" && <BotStep autonomy={autonomy} setAutonomy={setAutonomy} patrols={patrols} setPatrols={setPatrols} onError={onError} />}
-          {step === "phone" && <PhoneStep onPaired={setPaired} onError={onError} />}
+          <div className="onboard-scroll">
+            <div className="onboard-count">{t("onboard.count", { n: index + 1, total: STEPS.length })}</div>
+            {step === "agent" && (
+              <AgentStep agents={agents} env={env} writer={writer} reviewer={reviewer} setWriter={setWriter} setReviewer={setReviewer} onError={onError} />
+            )}
+            {step === "project" && <ProjectStep snap={snap} dragging={dragging} adder={adder} />}
+            {step === "bot" && <BotStep autonomy={autonomy} setAutonomy={setAutonomy} patrols={patrols} setPatrols={setPatrols} onError={onError} />}
+            {step === "phone" && <PhoneStep onPaired={setPaired} onError={onError} />}
+          </div>
 
           <div className="onboard-foot">
             {index > 0 && (

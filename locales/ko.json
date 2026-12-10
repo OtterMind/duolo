@@ -474,7 +474,7 @@
   "onboard.phoneScan": "앱에서 코드를 스캔해 페어링",
   "onboard.phonePaired": "{name}와(과) 페어링됨",
   "onboard.phoneOff": "이 컴퓨터에는 아직 휴대폰 연결이 설정되어 있지 않습니다. 이 단계는 건너뛸 수 있습니다.",
-  "onboard.phoneLater": "건너뛰면 나중에 설정 → 휴대폰에서 페어링하세요.",
+  "onboard.phoneLater": "건너뛰면 나중에 사이드바 아래쪽의 휴대폰 버튼이나 설정 → 휴대폰에서 페어링하세요.",
   "addProject.title": "프로젝트 추가",
   "addProject.open": "폴더 열기…",
   "addProject.create": "새 폴더…",

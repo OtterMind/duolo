@@ -474,7 +474,7 @@
   "onboard.phoneScan": "In der App den Code scannen, um zu koppeln",
   "onboard.phonePaired": "Gekoppelt mit {name}",
   "onboard.phoneOff": "Der Telefonzugang ist auf diesem Computer noch nicht eingerichtet. Du kannst diesen Schritt überspringen.",
-  "onboard.phoneLater": "Wenn du ihn überspringst, koppelst du später unter Einstellungen → Telefon.",
+  "onboard.phoneLater": "Wenn du ihn überspringst, koppelst du später über die Telefon-Schaltfläche unten in der Seitenleiste oder unter Einstellungen → Telefon.",
   "addProject.title": "Projekt hinzufügen",
   "addProject.open": "Ordner öffnen…",
   "addProject.create": "Neuer Ordner…",

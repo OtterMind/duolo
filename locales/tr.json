@@ -474,7 +474,7 @@
   "onboard.phoneScan": "Eşlemek için uygulamada kodu tara",
   "onboard.phonePaired": "{name} ile eşlendi",
   "onboard.phoneOff": "Bu bilgisayarda telefon erişimi henüz ayarlanmadı. Bu adımı atlayabilirsin.",
-  "onboard.phoneLater": "Atlarsan daha sonra Ayarlar → Telefon'dan eşle.",
+  "onboard.phoneLater": "Atlarsan daha sonra kenar çubuğunun altındaki telefon düğmesinden ya da Ayarlar → Telefon'dan eşle.",
   "addProject.title": "Proje ekle",
   "addProject.open": "Klasör aç…",
   "addProject.create": "Yeni klasör…",

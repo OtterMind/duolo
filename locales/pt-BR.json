@@ -474,7 +474,7 @@
   "onboard.phoneScan": "No app, escaneie o código para parear",
   "onboard.phonePaired": "Pareado com {name}",
   "onboard.phoneOff": "O acesso pelo celular ainda não está configurado neste computador. Você pode pular esta etapa.",
-  "onboard.phoneLater": "Se pular, pareie depois em Configurações → Celular.",
+  "onboard.phoneLater": "Se pular, pareie depois pelo botão do celular na parte de baixo da barra lateral, ou em Configurações → Celular.",
   "addProject.title": "Adicionar projeto",
   "addProject.open": "Abrir pasta…",
   "addProject.create": "Nova pasta…",

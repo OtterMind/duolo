@@ -474,7 +474,7 @@
   "onboard.phoneScan": "在 App 裡掃碼配對",
   "onboard.phonePaired": "已和 {name} 配對",
   "onboard.phoneOff": "這台電腦還沒設定手機連線，可以先跳過。",
-  "onboard.phoneLater": "跳過的話，之後在 設定 → 手機 裡配對。",
+  "onboard.phoneLater": "跳過的話，之後點側欄底部的手機按鈕，或在 設定 → 手機 裡配對。",
   "addProject.title": "新增專案",
   "addProject.open": "開啟檔案夾…",
   "addProject.create": "新增檔案夾…",

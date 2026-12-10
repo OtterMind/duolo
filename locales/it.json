@@ -474,7 +474,7 @@
   "onboard.phoneScan": "Nell'app, scansiona il codice per associare",
   "onboard.phonePaired": "Associato a {name}",
   "onboard.phoneOff": "L'accesso dal telefono non è ancora configurato su questo computer. Puoi saltare questo passaggio.",
-  "onboard.phoneLater": "Se lo salti, associa più tardi in Impostazioni → Telefono.",
+  "onboard.phoneLater": "Se lo salti, associa più tardi con il pulsante del telefono in fondo alla barra laterale, o in Impostazioni → Telefono.",
   "addProject.title": "Aggiungi progetto",
   "addProject.open": "Apri cartella…",
   "addProject.create": "Nuova cartella…",

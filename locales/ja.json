@@ -474,7 +474,7 @@
   "onboard.phoneScan": "アプリでコードをスキャンしてペアリング",
   "onboard.phonePaired": "{name} とペアリングしました",
   "onboard.phoneOff": "このコンピューターではスマートフォン接続がまだ設定されていません。このステップはスキップできます。",
-  "onboard.phoneLater": "スキップした場合は、あとで 設定 → スマートフォン からペアリングできます。",
+  "onboard.phoneLater": "スキップした場合は、あとでサイドバー下部のスマートフォンボタンか 設定 → スマートフォン からペアリングできます。",
   "addProject.title": "プロジェクトを追加",
   "addProject.open": "フォルダを開く…",
   "addProject.create": "新規フォルダ…",

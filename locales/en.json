@@ -474,7 +474,7 @@
   "onboard.phoneScan": "In the app, scan the code to pair",
   "onboard.phonePaired": "Paired with {name}",
   "onboard.phoneOff": "Phone access isn't set up on this computer yet. You can skip this step.",
-  "onboard.phoneLater": "If you skip it, pair later in Settings → Phone.",
+  "onboard.phoneLater": "If you skip it, pair later from the phone button at the bottom of the sidebar, or in Settings → Phone.",
   "addProject.title": "Add Project",
   "addProject.open": "Open Folder…",
   "addProject.create": "New Folder…",

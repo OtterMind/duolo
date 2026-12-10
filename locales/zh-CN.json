@@ -474,7 +474,7 @@
   "onboard.phoneScan": "在 App 里扫码配对",
   "onboard.phonePaired": "已和 {name} 配对",
   "onboard.phoneOff": "这台电脑还没设置手机连接，可以先跳过。",
-  "onboard.phoneLater": "跳过的话，以后在 设置 → 手机 里配对。",
+  "onboard.phoneLater": "跳过的话，以后点侧栏底部的手机按钮，或在 设置 → 手机 里配对。",
   "addProject.title": "添加项目",
   "addProject.open": "打开文件夹…",
   "addProject.create": "新建文件夹…",

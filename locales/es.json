@@ -474,7 +474,7 @@
   "onboard.phoneScan": "En la app, escanea el código para vincular",
   "onboard.phonePaired": "Vinculado con {name}",
   "onboard.phoneOff": "El acceso desde el teléfono aún no está configurado en este ordenador. Puedes omitir este paso.",
-  "onboard.phoneLater": "Si lo omites, vincúlalo más tarde en Ajustes → Teléfono.",
+  "onboard.phoneLater": "Si lo omites, vincúlalo más tarde con el botón del teléfono en la parte inferior de la barra lateral, o en Ajustes → Teléfono.",
   "addProject.title": "Añadir proyecto",
   "addProject.open": "Abrir carpeta…",
   "addProject.create": "Nueva carpeta…",

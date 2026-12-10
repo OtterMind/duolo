@@ -474,7 +474,7 @@
   "onboard.phoneScan": "Di aplikasi, pindai kode untuk memasangkan",
   "onboard.phonePaired": "Terpasang dengan {name}",
   "onboard.phoneOff": "Akses ponsel belum disiapkan di komputer ini. Anda bisa melewati langkah ini.",
-  "onboard.phoneLater": "Jika dilewati, pasangkan nanti di Pengaturan → Ponsel.",
+  "onboard.phoneLater": "Jika dilewati, pasangkan nanti lewat tombol ponsel di bagian bawah bilah samping, atau di Pengaturan → Ponsel.",
   "addProject.title": "Tambah proyek",
   "addProject.open": "Buka folder…",
   "addProject.create": "Folder baru…",

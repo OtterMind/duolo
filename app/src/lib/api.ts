@@ -97,6 +97,8 @@ export interface Task {
   repo: string;
   /** 正在后台审阅时的开始时间（Unix 秒）。 */
   reviewingSince: number | null;
+  /** The base branch the running review compares with; the task's base may have changed since it started. */
+  reviewingBase: string | null;
   /** What the running review's reviewer did lately (what it said, the files it read), oldest first. */
   reviewProgress: string[];
   review: Review | null;

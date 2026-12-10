@@ -20,6 +20,7 @@ const task = {
   agents: [{ id: 1, kind: "writer-agent", name: "Writer", role: "writer" }],
   reviewer: { kind: "reviewer-a", name: "Reviewer A" },
   reviewingSince: null,
+  reviewingBase: null,
   review: null,
   earlierReviews: [],
 } as unknown as Task;

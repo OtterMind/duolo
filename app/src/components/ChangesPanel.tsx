@@ -66,9 +66,16 @@ export function ChangesPanel({
 
   // Only the latest load counts: one for the old base may answer after the new one.
   const latest = useRef(0);
+  // The base the shown list was loaded for: after a base change it goes, so the new load's state or error shows.
+  const loadedFor = useRef(task.base);
   const load = () => {
     const call = ++latest.current;
     const current = () => call === latest.current;
+    if (loadedFor.current !== task.base) {
+      loadedFor.current = task.base;
+      setChanges(null);
+      setFailure(null);
+    }
     setLoading(true);
     api
       .taskChanges(task.id)
@@ -108,7 +115,8 @@ export function ChangesPanel({
     }
   };
 
-  const nothing = changes != null && changes.files.length === 0 && changes.commits === 0;
+  // Merging or opening a pull request waits for the list of what it would bring.
+  const nothing = changes == null || (changes.files.length === 0 && changes.commits === 0);
   return (
     <aside className="changes-panel" style={{ width }}>
       <div className="review-head">

@@ -793,6 +793,11 @@ impl Task {
         }
     }
 
+    /// The latest round, current or not: one that compared with an earlier base went to `earlier_reviews` at once.
+    pub fn last_review(&self) -> Option<&Review> {
+        self.review.iter().chain(&self.earlier_reviews).max_by_key(|r| r.round.max(1))
+    }
+
     /// The base changed: the current round, about another range, goes to `earlier_reviews` (still there to read).
     /// Rounds from before `Review::base` was recorded are marked with the base they had.
     pub fn retire_review(&mut self) {

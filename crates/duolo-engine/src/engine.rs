@@ -962,18 +962,18 @@ impl Engine {
     /// Changes the branch the task is based on: its changes are counted against it, and review, merge and pull
     /// requests target it. [`crate::ops::set_base`] checks first, without the lock, that it is a local branch.
     pub(crate) fn set_base(&mut self, id: TaskId, base: &str) -> Result<()> {
-        let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
-        if base == task.base {
-            return Ok(());
-        }
-        if task.in_place {
-            return Err(UserError::NeedsGit.into());
-        }
-        if base == task.branch {
-            return Err(UserError::BaseNotUsable { name: base.into() }.into());
-        }
+        // Decided on the latest saved task: another Duolo may have changed the base and reviewed it since.
         self.update(|state| {
             let task = state.task_mut(id).ok_or(UserError::TaskNotFound)?;
+            if base == task.base {
+                return Ok(());
+            }
+            if task.in_place {
+                return Err(UserError::NeedsGit.into());
+            }
+            if base == task.branch {
+                return Err(UserError::BaseNotUsable { name: base.into() }.into());
+            }
             task.retire_review();
             task.base = base.to_string();
             Ok(())
@@ -1438,10 +1438,10 @@ impl Engine {
             // 没存上（例如磁盘满了）：至少这次运行里能看到结论。
             put(&mut self.state);
         }
-        let done: Vec<TaskId> = results.into_iter().map(|(id, _)| id).collect();
-        for id in &done {
+        let done: Vec<TaskId> = results.iter().map(|(id, _)| *id).collect();
+        // From the round that just finished: when the base changed while it ran, it is not the current one.
+        for (id, review) in &results {
             self.reviews.remove(id);
-            let Some(review) = self.state.task(*id).and_then(|t| t.review.clone()) else { continue };
             let verdict = review.verdict();
             let kind = EventKind::ReviewFinished {
                 ok: review.ok,
@@ -1452,6 +1452,11 @@ impl Engine {
             self.record(*id, kind);
         }
         done
+    }
+
+    /// The base branch the running review compares with (the task's base when it started).
+    pub fn review_base(&self, id: TaskId) -> Option<String> {
+        self.reviews.get(&id).and_then(|job| job.base.clone())
     }
 
     // ---- Agent 进程 ----
@@ -3018,6 +3023,28 @@ fi"#;
         // A merge confirmed for the old base (in another window) merges nothing.
         let err = crate::ops::merge_task(&engine, id, "Export", false, Some("main")).unwrap_err();
         assert!(matches!(err.downcast_ref(), Some(UserError::BaseChanged { base }) if base == "dev"), "{err}");
+    }
+
+    /// Another Duolo changed the base and saved a review for it: setting the same base from a stale state keeps it.
+    #[test]
+    fn a_base_set_elsewhere_keeps_its_review() {
+        let (dir, mut stale, project) = engine_with_repo();
+        let root = stale.state().project(&project).unwrap().root.clone();
+        git(&root, &["branch", "dev"]);
+        let id = stale.create_task(&project, "Export orders as CSV").unwrap();
+        let mut other = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        other.set_base(id, "dev").unwrap();
+        other
+            .update(|state| {
+                let mut review = Review::new(0, true, "[PASS] fine".into());
+                review.base = Some("dev".into());
+                state.task_mut(id).unwrap().push_review(review);
+                Ok(())
+            })
+            .unwrap();
+
+        stale.set_base(id, "dev").unwrap();
+        assert!(stale.state().task(id).unwrap().review.is_some(), "the review for dev stays current");
     }
 
     #[test]

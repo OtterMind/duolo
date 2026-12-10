@@ -17,6 +17,7 @@ const task = {
   agents: [{ id: 1, kind: "writer-agent", name: "Writer", role: "writer" }],
   reviewer: { kind: "reviewer-a", name: "Reviewer A" },
   reviewingSince: null,
+  reviewingBase: null,
   review: {
     finishedAt: 1_700_000_000,
     ok: true,

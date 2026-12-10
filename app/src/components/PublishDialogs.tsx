@@ -71,18 +71,19 @@ export function MergeDialog({
   const [message, setMessage] = useState(() => defaultMessage(task));
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [needsMergeCommit, setNeedsMergeCommit] = useState(false);
+  /** The base that couldn't be fast-forwarded: a merge commit is asked for into that one only. */
+  const [needsMergeCommit, setNeedsMergeCommit] = useState<string | null>(null);
   /** What was merged where, as the merge reported it: the task's base may change afterwards. */
   const [merged, setMerged] = useState<{ base: string; branch: string; folder: string | null } | null>(null);
 
-  const run = async (mergeCommit: boolean) => {
+  const run = async (mergeCommit: boolean, base: string) => {
     setRunning(true);
     setError(null);
     try {
-      const result = await api.mergeTask(task.id, message.trim() || defaultMessage(task), mergeCommit, task.base);
+      const result = await api.mergeTask(task.id, message.trim() || defaultMessage(task), mergeCommit, base);
       setMerged({ base: result.base, branch: task.branch, folder: result.worktree });
     } catch (err) {
-      if (err && typeof err === "object" && (err as { code?: string }).code === "mergeNotFastForward") setNeedsMergeCommit(true);
+      if (err && typeof err === "object" && (err as { code?: string }).code === "mergeNotFastForward") setNeedsMergeCommit(base);
       else setError(errorMessage(t, err));
     } finally {
       setRunning(false);
@@ -112,16 +113,18 @@ export function MergeDialog({
       </Dialog>
     );
   }
-  if (needsMergeCommit) {
+  // The base changed (from another window) since: back to the plain confirmation, for the new base.
+  if (needsMergeCommit != null && needsMergeCommit === task.base) {
+    const base = needsMergeCommit;
     return (
-      <Dialog title={t("changes.notFastForwardTitle", { base: task.base })} onDone={onDone}>
-        <p>{t("changes.notFastForwardBody", { base: task.base })}</p>
+      <Dialog title={t("changes.notFastForwardTitle", { base })} onDone={onDone}>
+        <p>{t("changes.notFastForwardBody", { base })}</p>
         {error && <p className="changes-error selectable">{error}</p>}
         <div className="dialog-actions">
           <button className="btn" onClick={onDone}>
             {t("common.cancel")}
           </button>
-          <button className="btn primary" disabled={running} onClick={() => void run(true)}>
+          <button className="btn primary" disabled={running} onClick={() => void run(true, base)}>
             {running ? t("common.pleaseWait") : t("changes.mergeCommitAction")}
           </button>
         </div>
@@ -137,7 +140,7 @@ export function MergeDialog({
         <button className="btn" onClick={onDone}>
           {t("common.cancel")}
         </button>
-        <button className="btn primary" disabled={running} onClick={() => void run(false)}>
+        <button className="btn primary" disabled={running} onClick={() => void run(false, task.base)}>
           {running ? t("common.pleaseWait") : t("changes.mergeAction")}
         </button>
       </div>

@@ -88,7 +88,7 @@ export function ReviewPanel({
         {running && (
           <p className="review-note">{t("review.runningNote", {
               branch: task.branch,
-              base: task.base,
+              base: task.reviewingBase ?? task.base,
               reviewer: task.reviewer.name,
               writer: writerName,
             })}</p>

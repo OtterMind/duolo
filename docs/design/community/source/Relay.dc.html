@@ -2,116 +2,52 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>卡片详情和接力</title>
+<title>接力</title>
 <script src="./support.js"></script>
 </head>
 <body>
 <x-dc>
 <helmet>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap">
 <style>
+@font-face{font-family:Hack;src:url(/_blob/95895e8c13aaba41e6b84bcdd98a844c) format('woff2');font-weight:400}
 body{margin:0;background:#161616}
 a{color:#8fb2f7}a:hover{color:#c9d8fb}
-.win{font-family:'Roboto',-apple-system,'PingFang SC','Hiragino Sans GB',sans-serif;color:#e4e4e4}
-.mono{font-family:'JetBrains Mono',ui-monospace,Menlo,monospace}
-.av{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:#161616;flex:none;position:relative}
-.av.run::after{content:'';position:absolute;inset:-4px;border-radius:50%;border:2px solid transparent;border-top-color:#4493f8;border-right-color:#4493f8;animation:spin 1.1s linear infinite}
-.spin{animation:spin 1s linear infinite}
-@keyframes spin{to{transform:rotate(360deg)}}
-@keyframes grow{from{width:0}}
-.bar{animation:grow 1.2s ease-out}
-.ico{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.win{font:13px/1.5 Roboto,-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Hiragino Sans','Microsoft YaHei',sans-serif;color:#e4e4e4;-webkit-font-smoothing:antialiased}
+.mono{font-family:Hack,'SF Mono',Menlo,Monaco,Consolas,monospace}
+.ico{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
 </style>
 </helmet>
 <div class="win" style="width: 1280px; height: 800px; background: #161616; display: flex; flex-direction: column; overflow: hidden">
-  <div style="height: 38px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid #2a2a2a; background: #1b1b1b">
+  <div style="height: 38px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: #1b1b1b">
     <span style="width: 12px; height: 12px; border-radius: 50%; background: #ff5f57"></span>
     <span style="width: 12px; height: 12px; border-radius: 50%; background: #febc2e"></span>
     <span style="width: 12px; height: 12px; border-radius: 50%; background: #28c840"></span>
   </div>
   <div style="flex: 1; display: flex; min-height: 0">
-    <main style="flex: 1; min-width: 0; padding: 24px 32px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; overflow: hidden">
-      <div style="font-size: 12.5px; color: #8b8b8b">大厅 › 阿杰的任务卡片</div>
-      <div>
-        <div style="display: flex; align-items: center; gap: 10px">
-          <svg class="ico" viewBox="0 0 24 24" style="color: #d97757; width: 20px; height: 20px" aria-hidden="true"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"></path></svg>
-          <h1 style="margin: 0; font-size: 24px; font-weight: 700; color: #f2f2f2">给迁移加回滚检查</h1>
-        </div>
-        <div style="font-size: 12.5px; color: #a3a3a3; margin-top: 6px">阿杰 · Claude 写 · Codex 审 2 轮 · 9 分钟 · <span class="mono"><span style="color: #3fb950">+86</span> <span style="color: #f85149">−12</span></span> · 已合并</div>
+    <aside style="width: 232px; flex: none; background: #1b1b1b; border-right: 1px solid #2a2a2a; padding: 4px 10px 10px; box-sizing: border-box">
+      <div style="display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 4px; color: #a3a3a3">
+        <svg class="ico" viewBox="0 0 24 24" style="width: 14px; height: 14px" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
+        <span>shop</span>
       </div>
-      <div class="mono" style="font-size: 12.5px; line-height: 20px; color: #cfcfcf; background: #1e1e1e; border: 1px solid #2a2a2a; border-radius: 10px; padding: 12px 14px">每个迁移都要能回滚。在测试库里跑一遍 up → down → up，对比前后每张表的行数和校验和，确认数据一行不丢。写不出 down 的迁移，在文件头写明原因并让我确认。</div>
-
-      <section aria-label="接力结果" style="display: flex; flex-direction: column; gap: 10px">
-        <div style="display: flex; align-items: baseline; gap: 10px">
-          <h2 style="margin: 0; font-size: 14px; font-weight: 600; color: #f2f2f2">谁跑得好</h2>
-          <span style="font-size: 12px; color: #8b8b8b">14 人接力 · 结果自动汇总</span>
-        </div>
-        <div style="display: grid; grid-template-columns: 90px minmax(0, 1fr) 120px; align-items: center; gap: 10px 14px; font-size: 13px">
-          <span style="display: flex; align-items: center; gap: 6px"><svg class="ico" viewBox="0 0 24 24" style="color: #d97757" aria-hidden="true"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"></path></svg>Claude</span>
-          <div style="height: 10px; background: #2a2a2a; border-radius: 5px; overflow: hidden"><div class="bar" style="width: 78%; height: 100%; background: #d97757; border-radius: 5px"></div></div>
-          <span style="color: #a3a3a3">9 人 · <span style="color: #f2f2f2; font-weight: 600">7 个合并</span></span>
-          <span style="display: flex; align-items: center; gap: 6px"><svg class="ico" viewBox="0 0 24 24" style="color: #cfcfcf" aria-hidden="true"><path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z"></path></svg>Codex</span>
-          <div style="height: 10px; background: #2a2a2a; border-radius: 5px; overflow: hidden"><div class="bar" style="width: 60%; height: 100%; background: #8fb2f7; border-radius: 5px"></div></div>
-          <span style="color: #a3a3a3">5 人 · <span style="color: #f2f2f2; font-weight: 600">3 个合并</span></span>
-        </div>
-      </section>
-
-      <section aria-label="接力记录" style="display: flex; flex-direction: column; gap: 4px; margin-top: 4px">
-        <div style="display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px">
-          <div class="av run" style="background: #e8c08a">林</div>
-          <div style="flex: 1; min-width: 0"><div style="font-size: 13.5px"><span style="font-weight: 600; color: #f2f2f2">林小雨</span> 用 Codex 接力</div><div style="font-size: 12px; color: #8b8b8b">2 分钟前</div></div>
-          <span style="display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: #8fb2f7"><svg class="ico spin" viewBox="0 0 24 24" style="width: 13px; height: 13px" aria-hidden="true"><path d="M12 3a9 9 0 1 1-9 9"></path></svg>正在跑</span>
-        </div>
-        <div style="display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px; background: #1e1e1e">
-          <div class="av" style="background: #ab7df8">Q</div>
-          <div style="flex: 1; min-width: 0">
-            <div style="font-size: 13.5px"><span style="font-weight: 600; color: #f2f2f2">小 Q</span> 用 Claude 接力，改了指令</div>
-            <div style="font-size: 12px; color: #a3a3a3; margin-top: 2px">加了一句 <span class="mono" style="color: #3fb950; background: #16251a; border-radius: 4px; padding: 1px 5px">+ 超过 1 万行的表先分批</span> · <span style="color: #e3b341">6 人跟着用了这个改法</span></div>
-          </div>
-          <span style="font-size: 12.5px; color: #3fb950">已合并 <span class="mono">+72 −9</span></span>
-        </div>
-        <div style="display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px">
-          <div class="av" style="background: #f0a36b">苏</div>
-          <div style="flex: 1; min-width: 0"><div style="font-size: 13.5px"><span style="font-weight: 600; color: #f2f2f2">苏打</span> 用 Claude 接力</div><div style="font-size: 12px; color: #8b8b8b">1 小时前</div></div>
-          <span style="font-size: 12.5px; color: #3fb950">已合并 <span class="mono">+91 −14</span></span>
-        </div>
-        <div style="display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px">
-          <div class="av" style="background: #7ee2a8">M</div>
-          <div style="flex: 1; min-width: 0"><div style="font-size: 13.5px"><span style="font-weight: 600; color: #f2f2f2">Mike</span> 用 Codex 接力</div><div style="font-size: 12px; color: #8b8b8b">“老表没有主键，down 写不出来”· 3 小时前</div></div>
-          <span style="font-size: 12.5px; color: #a3a3a3">放弃了</span>
-        </div>
-      </section>
-    </main>
-
-    <aside aria-label="接力到你的项目" style="width: 440px; flex: none; background: #1b1b1b; border-left: 1px solid #2a2a2a; padding: 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px">
-      <div>
-        <h2 style="margin: 0; font-size: 18px; font-weight: 700; color: #f2f2f2">接力到你的项目</h2>
-        <p style="margin: 6px 0 0; font-size: 12.5px; line-height: 19px; color: #a3a3a3">用你自己的项目、你自己的 Agent 跑。阿杰的代码不会下载到你这里。</p>
+      <div style="margin-left: 11px; border-left: 1px solid #2a2a2a; padding-left: 6px; display: flex; flex-direction: column; gap: 2px">
+        <div style="padding: 6px 6px 6px 8px; border-radius: 7px; background: #2e2e2e; color: #f2f2f2">新任务</div>
+        <div style="padding: 6px 6px 6px 8px; border-radius: 7px"><div>Stripe 支付</div><div class="mono" style="font-size: 11.5px; color: #8b8b8b">feat/stripe-billing</div></div>
+        <div style="padding: 6px 6px 6px 8px; border-radius: 7px"><div>导出订单 CSV</div><div class="mono" style="font-size: 11.5px; color: #8b8b8b">feat/order-csv</div></div>
       </div>
-      <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #a3a3a3">项目
-        <select style="height: 36px; border-radius: 8px; border: 1px solid #343434; background: #232323; color: #e4e4e4; font: inherit; font-size: 13px; padding: 0 10px">
-          <option>shop</option>
-          <option>docs</option>
-        </select>
-      </label>
-      <div style="display: flex; flex-direction: column; gap: 6px">
-        <span style="font-size: 12px; color: #a3a3a3">谁写、谁审</span>
-        <div style="display: flex; gap: 8px">
-          <button style="flex: 1; height: 36px; border: 1px solid #d97757; background: #2b1d17; color: #f2f2f2; font: inherit; font-size: 13px; border-radius: 8px; cursor: pointer">Claude 写</button>
-          <button style="flex: 1; height: 36px; border: 1px solid #8fb2f7; background: #1c2a40; color: #f2f2f2; font: inherit; font-size: 13px; border-radius: 8px; cursor: pointer">Codex 审</button>
-        </div>
-      </div>
-      <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #a3a3a3">指令（可以先改）
-        <textarea class="mono" style="height: 176px; resize: none; border-radius: 8px; border: 1px solid #343434; background: #1e1e1e; color: #e4e4e4; font-size: 12.5px; line-height: 19px; padding: 10px 12px; box-sizing: border-box">每个迁移都要能回滚。在测试库里跑一遍 up → down → up，对比前后每张表的行数和校验和，确认数据一行不丢。超过 1 万行的表先分批。写不出 down 的迁移，在文件头写明原因并让我确认。</textarea>
-      </label>
-      <div style="font-size: 12px; color: #a3a3a3; display: flex; align-items: center; gap: 6px"><svg class="ico" viewBox="0 0 24 24" style="width: 13px; height: 13px; color: #e3b341" aria-hidden="true"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"></path></svg>已带上小 Q 的改法（最多人用）</div>
-      <label style="display: flex; align-items: flex-start; gap: 10px; font-size: 13px; line-height: 19px; color: #cfcfcf; cursor: pointer">
-        <input type="checkbox" checked style="margin: 2px 0 0; width: 16px; height: 16px; accent-color: #1f6feb">
-        <span>跑完把结果回到这张卡片下（只带成没成和改动统计）</span>
-      </label>
-      <div style="flex: 1"></div>
-      <button style="height: 42px; border: 0; background: #e4e4e4; color: #161616; font: inherit; font-size: 14px; font-weight: 600; border-radius: 9px; cursor: pointer">开始任务</button>
     </aside>
+
+    <main style="flex: 1; min-width: 0; display: flex; justify-content: center; padding-top: 160px">
+      <div style="width: 600px; display: flex; flex-direction: column; gap: 12px">
+        <div style="font-size: 12px; color: #8b8b8b">接力自 阿杰 · 给迁移加回滚检查</div>
+        <div class="mono" style="min-height: 120px; border-radius: 8px; background: #1e1e1e; border: 1px solid #343434; padding: 12px 14px; font-size: 12.5px; line-height: 21px; color: #e4e4e4; box-sizing: border-box">每个迁移都要能回滚。在测试库里跑一遍 up → down → up，确认数据一行不丢。</div>
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span style="font-size: 12px; color: #a3a3a3">Claude 写 · Codex 审</span>
+          <div style="flex: 1"></div>
+          <button style="height: 32px; border: 0; background: #e4e4e4; color: #161616; font: inherit; font-weight: 500; border-radius: 7px; padding: 0 16px; cursor: pointer">开始</button>
+        </div>
+      </div>
+    </main>
   </div>
 </div>
 </x-dc>

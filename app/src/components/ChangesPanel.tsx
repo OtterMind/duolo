@@ -1,9 +1,11 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import {
+  ChevronDown,
   FileMinus2,
   FilePen,
   FilePlus2,
   FileSymlink,
+  GitBranch,
   GitMerge,
   GitPullRequest,
   Plus,
@@ -15,6 +17,7 @@ import {
 import { errorMessage, useT } from "../i18n";
 import { api, type Changes, type DiffLine, type FileChange, type FileDiff, type LineComment, type Task } from "../lib/api";
 import { writerOf } from "../lib/format";
+import { BranchMenu } from "./BranchMenu";
 import { MergeDialog, PrDialog } from "./PublishDialogs";
 import { matches } from "../lib/platform";
 
@@ -109,6 +112,7 @@ export function ChangesPanel({
           {changes && changes.files.length > 0 && <span className="meta"> · {t("changes.files", { count: changes.files.length + changes.more })}</span>}
           {changes?.uncommitted && <span className="meta"> · {t("changes.uncommitted")}</span>}
         </span>
+        <BasePicker task={task} onChanged={load} onError={onError} />
         <button className="icon-btn" title={t("changes.refresh")} onClick={load} disabled={loading}>
           <RefreshCw size={13} strokeWidth={1.75} className={loading ? "spin" : ""} />
         </button>
@@ -197,6 +201,49 @@ export function ChangesPanel({
         />
       )}
     </aside>
+  );
+}
+
+/** The branch the task is based on, and a menu to base it on another local branch. */
+function BasePicker({ task, onChanged, onError }: { task: Task; onChanged(): void; onError(err: unknown): void }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [branches, setBranches] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    setBranches(null);
+    api.branches(task.worktree).then(
+      (list) => setBranches(list.filter((b) => b !== task.branch)),
+      () => setBranches([]),
+    );
+  }, [open, task.worktree, task.branch]);
+  const pick = (base: string) => {
+    setOpen(false);
+    if (base === task.base) return;
+    api.setBase(task.id, base).then(onChanged, onError);
+  };
+  return (
+    <div className="dropdown-anchor changes-base">
+      <button
+        className={`chip mono ${open ? "is-open" : ""}`}
+        title={t("changes.base", { base: task.base })}
+        onClick={() => setOpen(!open)}
+      >
+        <GitBranch size={12} strokeWidth={1.75} />
+        <span className="ellipsis">{task.base}</span>
+        <ChevronDown size={12} strokeWidth={1.75} className="dim" />
+      </button>
+      {open && (
+        <BranchMenu
+          title={t("newTask.baseBranch")}
+          branches={branches}
+          selected={task.base}
+          style={{ left: "auto", right: 0 }}
+          onPick={pick}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </div>
   );
 }
 

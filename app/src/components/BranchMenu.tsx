@@ -8,12 +8,15 @@ export function BranchMenu({
   title,
   branches,
   selected,
+  style,
   onPick,
   onClose,
 }: {
   title: string;
   branches: string[] | null;
   selected: string | null;
+  /** Passed to the popover, e.g. to open it towards the left. */
+  style?: React.CSSProperties;
   onPick(branch: string): void;
   onClose(): void;
 }) {
@@ -23,7 +26,7 @@ export function BranchMenu({
   const list = (branches ?? []).filter((b) => !q || b.toLowerCase().includes(q)).slice(0, 50);
   const active = selected ?? branches?.[0];
   return (
-    <Popover onClose={onClose}>
+    <Popover style={style} onClose={onClose}>
       <div className="menu-title">{title}</div>
       <div className="menu-search">
         <Search size={14} strokeWidth={1.75} />

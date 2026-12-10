@@ -518,6 +518,11 @@ pub async fn suggest_branch(app: AppHandle, prompt: String) -> Res<Option<String
 }
 
 #[tauri::command]
+pub async fn set_base(state: State<'_, AppState>, task: u64, base: String) -> Res<()> {
+    Ok(host::set_base(&state.host, task, base)?)
+}
+
+#[tauri::command]
 pub async fn rename_branch(state: State<'_, AppState>, task: u64, branch: String) -> Res<()> {
     Ok(host::rename_branch(&state.host, task, branch)?)
 }

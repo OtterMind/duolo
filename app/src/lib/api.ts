@@ -1138,6 +1138,7 @@ export const api = {
   discardImage: (id: string) => void invokeLocal<void>("discard_image", { id }).catch(() => {}),
   suggestBranch: (prompt: string) => invoke<string | null>("suggest_branch", { prompt }),
   renameBranch: (task: number, branch: string) => invoke<void>("rename_branch", { task, branch }),
+  setBase: (task: number, base: string) => invoke<void>("set_base", { task, base }),
   projectRepos: (project: string) => invoke<Repo[]>("project_repos", { project }),
   addRepo: (project: string, name: string | null) => invoke<string>("add_repo", { project, name }),
   /** 设置新任务的初始化命令，null 就是不运行。 */

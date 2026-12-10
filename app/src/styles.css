@@ -4229,6 +4229,14 @@ body.is-dragging-pane * {
 .plugin-task-content pre {
   white-space: pre-wrap;
 }
+.changes-base {
+  flex: none;
+  margin-right: 4px;
+}
+.changes-base .chip {
+  height: 24px;
+  max-width: 160px;
+}
 .changes-body {
   flex: 1;
   min-height: 0;

@@ -160,6 +160,8 @@ pub enum UserError {
     InvalidBranch { name: String },
     #[error("branch \"{name}\" already exists")]
     BranchExists { name: String },
+    #[error("\"{name}\" can't be this task's base branch")]
+    BaseNotUsable { name: String },
     #[error("{path} is a separate git repository inside the task and cannot be saved automatically")]
     NestedRepo { path: String },
     #[error("files in {path} are still being changed, so the task was kept")]
@@ -364,6 +366,7 @@ impl UserError {
             Self::NeedsGit => "needsGit",
             Self::InvalidBranch { .. } => "invalidBranch",
             Self::BranchExists { .. } => "branchExists",
+            Self::BaseNotUsable { .. } => "baseNotUsable",
             Self::NestedRepo { .. } => "nestedRepo",
             Self::StillChanging { .. } => "stillChanging",
             Self::FolderInUse { .. } => "folderInUse",
@@ -513,7 +516,7 @@ impl UserError {
             Self::NotAFolder { path } => {
                 params.insert("path", path.clone());
             }
-            Self::InvalidBranch { name } | Self::BranchExists { name } => {
+            Self::InvalidBranch { name } | Self::BranchExists { name } | Self::BaseNotUsable { name } => {
                 params.insert("name", name.clone());
             }
             Self::NothingToMerge { base }
@@ -683,6 +686,7 @@ mod tests {
             UserError::NeedsGit,
             UserError::InvalidBranch { name: "n".into() },
             UserError::BranchExists { name: "n".into() },
+            UserError::BaseNotUsable { name: "n".into() },
             UserError::NestedRepo { path: "/x".into() },
             UserError::StillChanging { path: "/x".into() },
             UserError::FolderInUse { path: "/x".into() },

@@ -149,6 +149,10 @@ host_commands! {
         host.engine().rename_branch(TaskId(task), &branch)
     }
 
+    fn set_base(host, task: u64, base: String) -> () {
+        host.engine().set_base(TaskId(task), &base)
+    }
+
     fn rename_task(host, task: u64, title: String) -> () {
         host.engine().rename_task(TaskId(task), &title)
     }

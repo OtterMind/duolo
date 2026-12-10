@@ -959,6 +959,29 @@ impl Engine {
         Ok(())
     }
 
+    /// Changes the branch the task is based on: its changes are counted against it, and review, merge and pull
+    /// requests target it. It has to be another local branch of the task's repository.
+    pub fn set_base(&mut self, id: TaskId, base: &str) -> Result<()> {
+        let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
+        let base = base.trim();
+        if base == task.base {
+            return Ok(());
+        }
+        if task.in_place {
+            return Err(UserError::NeedsGit.into());
+        }
+        if base == task.branch || !duolo_git::branch_exists(&task.worktree, base) {
+            return Err(UserError::BaseNotUsable { name: base.into() }.into());
+        }
+        self.update(|state| {
+            state.task_mut(id).ok_or(UserError::TaskNotFound)?.base = base.to_string();
+            Ok(())
+        })?;
+        // The last count was against the old base.
+        self.diffs.remove(id);
+        Ok(())
+    }
+
     /// 修改任务标题。分支名不变，避免影响正在运行的 Agent。
     pub fn rename_task(&mut self, id: TaskId, title: &str) -> Result<()> {
         let title = title.trim();
@@ -2942,5 +2965,24 @@ fi"#;
         let task = engine.state().task(id).unwrap();
         assert_eq!(task.title, "Export CSV and Excel");
         assert_eq!(task.branch, "duolo/1-export-orders-as-csv", "renaming keeps the branch");
+    }
+
+    #[test]
+    fn the_base_can_be_another_local_branch() {
+        let (_dir, mut engine, project) = engine_with_repo();
+        let root = engine.state().project(&project).unwrap().root.clone();
+        git(&root, &["branch", "dev"]);
+        let id = engine.create_task(&project, "Export orders as CSV").unwrap();
+        assert_eq!(engine.state().task(id).unwrap().base, "main");
+
+        engine.set_base(id, " dev ").unwrap();
+        assert_eq!(engine.state().task(id).unwrap().base, "dev");
+
+        let own = engine.state().task(id).unwrap().branch.clone();
+        for wrong in [own.as_str(), "gone"] {
+            let err = engine.set_base(id, wrong).unwrap_err();
+            assert!(matches!(err.downcast_ref(), Some(UserError::BaseNotUsable { .. })), "{wrong}: {err}");
+        }
+        assert_eq!(engine.state().task(id).unwrap().base, "dev");
     }
 }

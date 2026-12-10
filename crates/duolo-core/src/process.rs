@@ -293,29 +293,38 @@ impl FeatureGate {
         if let Some(found) = cache.lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
             return found.clone();
         }
-        // Only a program that ran and said no is asked feature by feature; one that timed out or didn't start is
-        // run as before, with all of them.
-        match takes(program, &with(&names)) {
-            Some(true) | None => return names,
-            Some(false) => {}
-        }
-        // Halves that pass are kept whole, so finding the one or two refused takes a few runs, not one per feature.
-        fn split(names: &[String], ok: &dyn Fn(&[String]) -> bool) -> Vec<String> {
-            if ok(names) {
-                return names.to_vec();
+        let kept = match takes(program, &with(&names)) {
+            Some(true) => return names,
+            // Didn't finish: run as before, with all of them, and don't wait for it again on every run.
+            None => names,
+            Some(false) => {
+                Self::refusing(program, names, &|part: &[String]| takes(program, &with(part)) != Some(false))
             }
+        };
+        cache.lock().unwrap_or_else(|p| p.into_inner()).insert(key, kept.clone());
+        kept
+    }
+
+    /// `names` without the ones `ok` refuses, the whole set having been refused already: halves that pass are kept
+    /// whole, so finding the one or two refused takes a few runs, not one per feature. When every one is refused the
+    /// check itself is what fails (a broken config, a listing that won't take settings), so all of them stay in and
+    /// the run fails as it would have, rather than start with everything on.
+    fn refusing(program: &str, names: Vec<String>, ok: &dyn Fn(&[String]) -> bool) -> Vec<String> {
+        fn split(names: &[String], ok: &dyn Fn(&[String]) -> bool) -> Vec<String> {
             if names.len() == 1 {
                 return Vec::new();
             }
             let (a, b) = names.split_at(names.len() / 2);
-            [split(a, ok), split(b, ok)].concat()
+            let keep = |part: &[String]| if ok(part) { part.to_vec() } else { split(part, ok) };
+            [keep(a), keep(b)].concat()
         }
-        let kept = split(&names, &|part: &[String]| takes(program, &with(part)) != Some(false));
-        let refused: Vec<String> = names.iter().filter(|name| !kept.contains(name)).cloned().collect();
-        if !refused.is_empty() {
-            eprintln!("{program} won't let these be turned off, leaving them as they are: {}", refused.join(", "));
+        let kept = split(&names, ok);
+        if kept.is_empty() && names.len() > 1 {
+            eprintln!("{program} refused every setting to turn features off; turning them off anyway");
+            return names;
         }
-        cache.lock().unwrap_or_else(|p| p.into_inner()).insert(key, kept.clone());
+        let refused: Vec<&str> = names.iter().filter(|name| !kept.contains(name)).map(String::as_str).collect();
+        eprintln!("{program} won't let these be turned off, leaving them as they are: {}", refused.join(", "));
         kept
     }
 }
@@ -876,6 +885,28 @@ mod tests {
         assert_eq!(args.join(" "), "-c features.apps=false -c features.hooks=false");
         // Asked again (as on the next run), the answer is the same.
         assert_eq!(gate.disable_args("sh", &OneShot::default(), None), args);
+    }
+
+    /// A listing that fails with any setting at all (a broken config) says nothing about the features: they are all
+    /// still turned off, so the run fails as before rather than start with them on.
+    #[cfg(unix)]
+    #[test]
+    fn a_check_that_refuses_everything_turns_everything_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let prog = dir.path().join("agent.sh");
+        let script = "case \"$*\" in *-c*) echo 'bad config' >&2; exit 1;; esac\n\
+                      printf 'apps x true\\nhooks x true\\n'\n";
+        std::fs::write(&prog, script).unwrap();
+        let gate = FeatureGate {
+            list: vec![prog.display().to_string(), "features".into(), "list".into()],
+            allow: Vec::new(),
+            disable: vec!["-c".into(), "features.{feature}=false".into()],
+            fresh: false,
+        };
+        assert_eq!(
+            gate.disable_args("sh", &OneShot::default(), None).join(" "),
+            "-c features.apps=false -c features.hooks=false"
+        );
     }
 
     /// MCP servers the user added run outside the sandbox: listed as JSON each time, the ones on are turned off.

@@ -149,12 +149,10 @@ pub fn fetch_branches(root: &Path) -> Result<()> {
 /// (another remote's `topic`), or a name git can't make (a local `feat` keeps `feat/x` from being made), is left
 /// alone, and the task starts from `base` itself. Takes seconds: never while holding the engine's lock.
 pub fn track_remote_branch(root: &Path, base: &str) -> Result<Option<String>> {
+    let Some(branch) = tracking_name(root, base) else { return Ok(None) };
+    let branch = branch.as_str();
+    let remote = &base[..base.len() - branch.len() - 1];
     let remote_ref = format!("refs/remotes/{base}");
-    if branch_exists(root, base) || git(root, &["rev-parse", "--verify", "--quiet", &remote_ref]).is_err() {
-        return Ok(None);
-    }
-    let remotes: Vec<String> = git(root, &["remote"])?.lines().map(String::from).collect();
-    let Some((remote, branch)) = split_remote(base, &remotes) else { return Ok(None) };
     let refspec = format!("+refs/heads/{branch}:{remote_ref}");
     if let Err(err) = git_within(root, &["fetch", "--quiet", "--no-tags", remote, &refspec], FETCH_TIMEOUT) {
         eprintln!("fetching {base} before starting a task from it: {err:#}");
@@ -177,6 +175,18 @@ pub fn track_remote_branch(root: &Path, base: &str) -> Result<Option<String>> {
         eprintln!("starting a task from {branch} as it is, not moved to {base}: {err:#}");
     }
     Ok(Some(branch.to_string()))
+}
+
+/// The local branch a remote-tracking `base` (`origin/topic`) is tracked by when a task starts from it (`topic`); None
+/// for any other base (a local branch, even one named like a remote's).
+pub fn tracking_name(root: &Path, base: &str) -> Option<String> {
+    if branch_exists(root, base)
+        || git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/{base}")]).is_err()
+    {
+        return None;
+    }
+    let remotes: Vec<String> = git(root, &["remote"]).ok()?.lines().map(String::from).collect();
+    split_remote(base, &remotes).map(|(_, branch)| branch.to_string())
 }
 
 /// Runs git that talks to a remote: never asking for a password, and ended with all it started after `timeout`.
@@ -1125,6 +1135,36 @@ mod tests {
         assert_eq!(track_remote_branch(&mine, &remote).unwrap().as_deref(), Some(current.as_str()));
         assert_eq!(git(&mine, &["rev-parse", &format!("refs/heads/{current}")]).unwrap(), before);
         git(&mine, &["rebase", "--abort"]).unwrap();
+
+        // Updated along the way by a rebase of another branch (`--update-refs`): not moved under it either.
+        git(&other, &["push", "-q", "origin", &format!("{current}:upd")]).unwrap();
+        git(&mine, &["fetch", "-q", "origin"]).unwrap();
+        assert_eq!(track_remote_branch(&mine, "origin/upd").unwrap().as_deref(), Some("upd"));
+        let upd = git(&mine, &["rev-parse", "upd"]).unwrap();
+        let side = dir.path().join("side");
+        git(&mine, &["worktree", "add", "-q", "-b", "feat2", &side.to_string_lossy(), "upd"]).unwrap();
+        commit(&side, "on feat2");
+        let rebase = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "rebase",
+            "-q",
+            "--update-refs",
+            "--exec",
+            "false",
+            "upd~1",
+        ];
+        let _ = git(&side, &rebase);
+        // Git before 2.38 has no `--update-refs`: nothing to check there.
+        if git(&side, &["symbolic-ref", "-q", "HEAD"]).is_err() {
+            commit(&other, "pushed to upd");
+            git(&other, &["push", "-q", "origin", "HEAD:upd"]).unwrap();
+            assert_eq!(track_remote_branch(&mine, "origin/upd").unwrap().as_deref(), Some("upd"));
+            assert_eq!(git(&mine, &["rev-parse", "upd"]).unwrap(), upd, "not moved under the rebase");
+            git(&side, &["rebase", "--abort"]).unwrap();
+        }
 
         // A local `feat` keeps git from making `feat/x`: the task starts from `origin/feat/x` itself.
         git(&other, &["push", "-q", "origin", "next:feat/x"]).unwrap();

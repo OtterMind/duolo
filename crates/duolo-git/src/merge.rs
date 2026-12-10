@@ -58,20 +58,22 @@ fn git_status(dir: &Path, args: &[&str]) -> Result<(Option<i32>, String)> {
 }
 
 /// The working folder (`git worktree list --porcelain`) that has `branch` checked out, or is rebasing it: its HEAD is
-/// detached meanwhile, and the rebase moves the branch when it ends.
+/// detached meanwhile, and the rebase moves the branch when it ends, the one it rebases (`head-name`) and those it
+/// updates along the way (`--update-refs`), each only from the commit it was at.
 fn checked_out_at(dir: &Path, branch: &str) -> Result<Option<PathBuf>> {
     let wanted = format!("branch refs/heads/{branch}");
+    let full = format!("refs/heads/{branch}");
     let list = git(dir, &["worktree", "list", "--porcelain"])?;
     Ok(list.split("\n\n").find_map(|record| {
         let mut lines = record.lines();
         let path = duolo_core::paths::native(PathBuf::from(lines.next()?.strip_prefix("worktree ")?));
         let rest: Vec<&str> = lines.collect();
         let rebasing = || {
-            ["rebase-merge/head-name", "rebase-apply/head-name"].iter().any(|name| {
+            ["rebase-merge/head-name", "rebase-apply/head-name", "rebase-merge/update-refs"].iter().any(|name| {
                 git(&path, &["rev-parse", "--git-path", name])
                     .ok()
                     .and_then(|at| std::fs::read_to_string(path.join(at)).ok())
-                    .is_some_and(|head| head.trim() == format!("refs/heads/{branch}"))
+                    .is_some_and(|text| text.lines().any(|line| line.trim() == full))
             })
         };
         (rest.contains(&wanted.as_str()) || (rest.contains(&"detached") && rebasing())).then_some(path)

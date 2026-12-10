@@ -117,48 +117,53 @@ pub fn review_with(
     engine.start_review_with(task, reason, focus)
 }
 
-/// A remote branch picked as the base (`origin/topic`): fetched, and the local branch tracking it (made now, or moved
-/// forward when behind) becomes the base (`duolo_git::track_remote_branch`). Fetching takes seconds: without the
-/// engine's lock.
+/// Checks what creating the task checks ([`Engine::check_task`]), with the branch it will have; then a remote branch
+/// picked as the base (`origin/topic`) is fetched, and the local branch tracking it (made now, or moved forward when
+/// behind) becomes the base (`duolo_git::track_remote_branch`). Checked first: a task that can't be made leaves the
+/// user's branches as they were. Fetching takes seconds: without the engine's lock.
 fn local_base(engine: &Mutex<Engine>, project: &ProjectId, opts: &TaskOptions) -> Result<TaskOptions> {
+    let repo = lock(engine).check_task(project, opts)?;
     let Some(base) = opts.base.as_deref().map(str::trim).filter(|b| !b.is_empty() && !b.starts_with('-')) else {
         return Ok(opts.clone());
     };
-    // Checked first, as creating the task would: a task that can't be made leaves the user's branches as they were.
-    let repo = lock(engine).check_task(project, opts)?;
     let Some(repo) = repo.filter(|r| duolo_git::has_commits(r)) else { return Ok(opts.clone()) };
+    // The task's own branch can't be the one that will track its base.
+    if let Some(name) = opts.branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+        if duolo_git::tracking_name(&repo, base).as_deref() == Some(name) {
+            return Err(UserError::BranchExists { name: name.into() }.into());
+        }
+    }
     match duolo_git::track_remote_branch(&repo, base)? {
         Some(local) => Ok(TaskOptions { base: Some(local), ..opts.clone() }),
         None => Ok(opts.clone()),
     }
 }
 
-/// Run creation hooks before preparing the checkout, outside the engine lock.
+/// Run creation hooks first, outside the engine lock: the task is checked, and its base moved, with the branch they
+/// give it. Then the checkout is prepared.
 pub fn create_task(engine: &Mutex<Engine>, project: &ProjectId, prompt: &str, opts: &TaskOptions) -> Result<TaskId> {
-    let opts = &local_base(engine, project, opts)?;
     let hooks = lock(engine).prompt_hooks().filter(|_| !from_plugin(opts.origin.as_deref()));
-    let new = if let Some(hooks) = hooks {
-        let draft = hooks.task_create(crate::hooks::TaskDraft {
-            project: project.0.clone(),
-            prompt: prompt.into(),
-            title: opts.title.clone(),
-            branch: opts.branch.clone(),
-        });
-        let hooked = TaskOptions { title: draft.title, branch: draft.branch, ..opts.clone() };
-        // Bound first: a guard in the `match` head would live through the arms, which lock again.
-        let prepared = lock(engine).prepare_task(project, &draft.prompt, &hooked);
-        match prepared {
-            // A branch name from a hook that git refuses or that exists: the hook failing must not keep the
-            // user from creating the task, so it goes ahead with the branch the user asked for.
-            Err(err) if hooked.branch != opts.branch && branch_refused(&err) => {
-                let opts = TaskOptions { branch: opts.branch.clone(), ..hooked };
-                lock(engine).prepare_task(project, &draft.prompt, &opts)?
-            }
-            other => other?,
+    let (prompt, hooked) = match hooks {
+        Some(hooks) => {
+            let draft = hooks.task_create(crate::hooks::TaskDraft {
+                project: project.0.clone(),
+                prompt: prompt.into(),
+                title: opts.title.clone(),
+                branch: opts.branch.clone(),
+            });
+            (draft.prompt, TaskOptions { title: draft.title, branch: draft.branch, ..opts.clone() })
         }
-    } else {
-        lock(engine).prepare_task(project, prompt, opts)?
+        None => (prompt.to_string(), opts.clone()),
     };
+    let ready = match local_base(engine, project, &hooked) {
+        // A branch name from a hook that git refuses or that exists: the hook failing must not keep the user from
+        // creating the task, so it goes ahead with the branch the user asked for.
+        Err(err) if hooked.branch != opts.branch && branch_refused(&err) => {
+            local_base(engine, project, &TaskOptions { branch: opts.branch.clone(), ..hooked })?
+        }
+        other => other?,
+    };
+    let new = lock(engine).prepare_task(project, &prompt, &ready)?;
     make(engine, new)
 }
 
@@ -744,6 +749,12 @@ mod tests {
         let err = create_task(&engine, &project, "Fix login", &refused).unwrap_err();
         assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::BranchExists { name: taken }));
         assert!(!duolo_git::branch_exists(&root, "topic"), "nothing made");
+        // Nor when the task's own branch would be the one tracking its base.
+        let same =
+            TaskOptions { base: Some("origin/topic".into()), branch: Some("topic".into()), ..Default::default() };
+        let err = create_task(&engine, &project, "Fix login", &same).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::BranchExists { name: "topic".into() }));
+        assert!(!duolo_git::branch_exists(&root, "topic"), "nothing made");
 
         let inside = TaskOptions { base: Some("origin/topic".into()), ..Default::default() };
         let task = create_task(&engine, &project, "Fix login", &inside).unwrap();
@@ -767,6 +778,21 @@ mod tests {
         assert_eq!(at("topic"), before, "not moved for a task that wasn't made");
         create_task(&engine, &project, "Fix login", &inside).unwrap();
         assert_ne!(at("topic"), before);
+    }
+
+    /// The branch a hook gives the task is the one checked, whether or not a base is given: the user's own, taken, is
+    /// replaced by the hook's either way.
+    #[test]
+    fn the_hooks_branch_is_checked_with_or_without_a_base() {
+        for with_base in [false, true] {
+            let (_dir, engine, project, _) = hooked("free");
+            let root = lock(&engine).state().project(&project).unwrap().root.clone();
+            let current = duolo_git::current_branch(&root).unwrap();
+            let base = with_base.then(|| current.clone());
+            let taken = TaskOptions { branch: Some(current), base, ..Default::default() };
+            let task = create_task(&engine, &project, "Fix login", &taken).unwrap();
+            assert_eq!(branch_of(&engine, task), "free", "with a base: {with_base}");
+        }
     }
 
     /// A hook's branch that exists or that git refuses must not keep the user from creating the task.

@@ -189,6 +189,30 @@ pub fn tracking_name(root: &Path, base: &str) -> Option<String> {
     split_remote(base, &remotes).map(|(_, branch)| branch.to_string())
 }
 
+/// Whether the local branches `names` can all be made in `root` as things are: none of them exists, and git can keep
+/// them side by side (not `topic` with `topic/fix`, nor `main` with `MAIN` where file names ignore case). Git itself
+/// answers, by preparing a ref transaction that makes them and dropping it: nothing is made.
+pub fn branches_can_be_made(root: &Path, names: &[&str]) -> bool {
+    let Ok(head) = git(root, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) else { return false };
+    let mut input = String::from("start\n");
+    for name in names {
+        input.push_str(&format!("create refs/heads/{name} {head}\n"));
+    }
+    input.push_str("prepare\nabort\n");
+    let mut cmd = duolo_core::process::command("git");
+    cmd.arg("-C").arg(root).args(["update-ref", "--stdin"]);
+    for var in REPO_VARS {
+        cmd.env_remove(var);
+    }
+    cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let Ok(mut child) = cmd.spawn() else { return false };
+    if let Some(mut stdin) = child.stdin.take() {
+        // Refused part-way, git stops reading: the status says so.
+        let _ = std::io::Write::write_all(&mut stdin, input.as_bytes());
+    }
+    child.wait().is_ok_and(|status| status.success())
+}
+
 /// Runs git that talks to a remote: never asking for a password, and ended with all it started after `timeout`.
 fn git_within(dir: &Path, args: &[&str], timeout: std::time::Duration) -> Result<()> {
     let mut cmd = duolo_core::process::command("git");
@@ -1171,6 +1195,26 @@ mod tests {
         git(&mine, &["branch", "feat"]).unwrap();
         git(&mine, &["fetch", "-q", "origin"]).unwrap();
         assert_eq!(track_remote_branch(&mine, "origin/feat/x").unwrap(), None);
+    }
+
+    /// Git says which branches can be made side by side; asking makes none.
+    #[test]
+    fn branches_that_git_cant_keep_side_by_side() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+        init_repo(dir.path()).unwrap();
+        git(dir.path(), &["branch", "feat"]).unwrap();
+        let can = |names: &[&str]| branches_can_be_made(dir.path(), names);
+        assert!(can(&["topic", "fix"]));
+        assert!(!can(&["topic", "topic/fix"]));
+        assert!(!can(&["duolo", "duolo/0"]));
+        assert!(!can(&["feat/x"]), "a local feat is in the way");
+        assert!(!can(&["feat"]), "exists");
+        if git(dir.path(), &["config", "core.ignorecase"]).is_ok_and(|v| v == "true") {
+            assert!(!can(&["zed", "ZED"]));
+        }
+        let made = git(dir.path(), &["for-each-ref", "--format=%(refname:short)", "refs/heads"]).unwrap();
+        assert_eq!(made.lines().filter(|b| !["feat", "main", "master"].contains(b)).count(), 0, "{made}");
     }
 
     #[test]

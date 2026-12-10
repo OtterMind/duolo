@@ -176,6 +176,7 @@
   "error.cannotStart": "Impossibile avviare Duolo: {detail}",
   "error.invalidBranch": "«{name}» non può essere un nome di branch. Usa lettere, numeri, - e /, senza spazi.",
   "error.branchExists": "Il branch «{name}» esiste già. Scegli un altro nome.",
+  "error.branchBesideBase": "«{name}» non può essere il branch dell'attività accanto a «{base}», il branch locale che segue la base scelta: git non può tenerli entrambi. Scegli un altro nome.",
   "error.promptChanged": "L’agente non aspetta più questa risposta. Guarda cosa chiede ora.",
   "error.commandExpired": "È arrivato troppo tardi sul computer, quindi non è stato eseguito.",
   "error.computerTooOld": "Duolo sul tuo computer è troppo vecchio per questo. Aggiorna Duolo sul computer e riprova.",

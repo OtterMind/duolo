@@ -176,6 +176,7 @@
   "error.cannotStart": "Duolo를 시작할 수 없습니다: {detail}",
   "error.invalidBranch": "“{name}”은(는) 브랜치 이름으로 쓸 수 없습니다. 영문자, 숫자, -, /만 쓰고 공백은 빼세요.",
   "error.branchExists": "브랜치 “{name}”이(가) 이미 있습니다. 다른 이름을 고르세요.",
+  "error.branchBesideBase": "“{name}”은(는) 선택한 기준을 추적하는 로컬 브랜치 “{base}”와 git에서 함께 둘 수 없어 작업 브랜치로 쓸 수 없습니다. 다른 이름을 고르세요.",
   "error.promptChanged": "에이전트가 더 이상 이 답변을 기다리지 않습니다. 지금 무엇을 묻는지 확인하세요.",
   "error.commandExpired": "컴퓨터에 너무 늦게 도착해 실행되지 않았습니다.",
   "error.computerTooOld": "컴퓨터의 Duolo 버전이 너무 오래돼서 할 수 없어요. 컴퓨터의 Duolo를 업데이트한 뒤 다시 시도하세요.",

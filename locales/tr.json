@@ -176,6 +176,7 @@
   "error.cannotStart": "Duolo başlatılamıyor: {detail}",
   "error.invalidBranch": "“{name}” dal adı olamaz. Boşluksuz harf, rakam, - ve / kullanın.",
   "error.branchExists": "“{name}” dalı zaten var. Başka bir ad seçin.",
+  "error.branchBesideBase": "“{name}”, seçtiğin tabanı izleyen yerel dal “{base}” ile birlikte görevin dalı olamaz: git ikisini birden tutamaz. Başka bir ad seç.",
   "error.promptChanged": "Ajan artık bu yanıtı beklemiyor. Şimdi ne sorduğuna bakın.",
   "error.commandExpired": "Bilgisayarınıza çok geç ulaştığı için çalıştırılmadı.",
   "error.computerTooOld": "Bilgisayarındaki Duolo bunun için fazla eski. Bilgisayardaki Duolo’yu güncelle ve tekrar dene.",

@@ -176,6 +176,7 @@
   "error.cannotStart": "Duolo tidak bisa dimulai: {detail}",
   "error.invalidBranch": "“{name}” tidak bisa jadi nama branch. Pakai huruf, angka, - dan /, tanpa spasi.",
   "error.branchExists": "Branch “{name}” sudah ada. Pilih nama lain.",
+  "error.branchBesideBase": "“{name}” tidak bisa menjadi branch tugas di samping “{base}”, branch lokal yang melacak basis yang kamu pilih: git tidak bisa menyimpan keduanya. Pilih nama lain.",
   "error.promptChanged": "Agen tidak lagi menunggu jawaban ini. Lihat apa yang ditanyakannya sekarang.",
   "error.commandExpired": "Perintah ini terlambat sampai di komputer, jadi tidak dijalankan.",
   "error.computerTooOld": "Duolo di komputermu terlalu lama untuk ini. Perbarui Duolo di komputer, lalu coba lagi.",

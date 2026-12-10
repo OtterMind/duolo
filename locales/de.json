@@ -176,6 +176,7 @@
   "error.cannotStart": "Duolo kann nicht starten: {detail}",
   "error.invalidBranch": "„{name}“ ist kein gültiger Branch-Name. Nutze Buchstaben, Zahlen, - und / ohne Leerzeichen.",
   "error.branchExists": "Der Branch „{name}“ existiert bereits. Wähle einen anderen Namen.",
+  "error.branchBesideBase": "„{name}“ kann nicht neben „{base}“, dem lokalen Branch für die gewählte Basis, der Branch der Aufgabe sein: Git kann nicht beide behalten. Wähle einen anderen Namen.",
   "error.promptChanged": "Der Agent wartet nicht mehr auf diese Antwort. Sieh nach, was er jetzt fragt.",
   "error.commandExpired": "Der Befehl kam zu spät auf deinem Computer an und wurde nicht ausgeführt.",
   "error.computerTooOld": "Duolo auf deinem Computer ist dafür zu alt. Aktualisiere Duolo auf dem Computer und versuche es dann noch einmal.",

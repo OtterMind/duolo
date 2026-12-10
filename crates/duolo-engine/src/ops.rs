@@ -127,10 +127,19 @@ fn local_base(engine: &Mutex<Engine>, project: &ProjectId, opts: &TaskOptions) -
         return Ok(opts.clone());
     };
     let Some(repo) = repo.filter(|r| duolo_git::has_commits(r)) else { return Ok(opts.clone()) };
-    // The task's own branch can't be the one that will track its base.
-    if let Some(name) = opts.branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-        if duolo_git::tracking_name(&repo, base).as_deref() == Some(name) {
-            return Err(UserError::BranchExists { name: name.into() }.into());
+    // The local branch that will track the base is made only when the task's branch can be made next to it, as git
+    // sees it (`topic` keeps `topic/fix` from being made, `main` keeps `MAIN` where file names ignore case). A name the
+    // user chose is theirs to change; a clash with the names Duolo gives (a remote's `duolo`) would keep every later
+    // task from being named, so then none is made and the task starts from the base itself, as when git can't make it.
+    let local = duolo_git::tracking_name(&repo, base).filter(|local| !duolo_git::branch_exists(&repo, local));
+    if let Some(local) = local {
+        let chosen = opts.branch.as_deref().map(str::trim).filter(|b| !b.is_empty());
+        let named = format!("{}0", crate::engine::AUTO_BRANCH_PREFIX);
+        if !duolo_git::branches_can_be_made(&repo, &[&local, chosen.unwrap_or(&named)]) {
+            return match chosen {
+                Some(name) => Err(UserError::BranchBesideBase { name: name.into(), base: local }.into()),
+                None => Ok(opts.clone()),
+            };
         }
     }
     match duolo_git::track_remote_branch(&repo, base)? {
@@ -155,15 +164,22 @@ pub fn create_task(engine: &Mutex<Engine>, project: &ProjectId, prompt: &str, op
         }
         None => (prompt.to_string(), opts.clone()),
     };
+    // A branch name from a hook that git refuses or that exists: the hook failing must not keep the user from creating
+    // the task, so it goes ahead with the branch the user asked for. Also when made meanwhile (while the base was
+    // fetched), then with the base already resolved.
+    let own = |opts_now: &TaskOptions| TaskOptions { branch: opts.branch.clone(), ..opts_now.clone() };
     let ready = match local_base(engine, project, &hooked) {
-        // A branch name from a hook that git refuses or that exists: the hook failing must not keep the user from
-        // creating the task, so it goes ahead with the branch the user asked for.
-        Err(err) if hooked.branch != opts.branch && branch_refused(&err) => {
-            local_base(engine, project, &TaskOptions { branch: opts.branch.clone(), ..hooked })?
+        Err(err) if hooked.branch != opts.branch && branch_refused(&err) => local_base(engine, project, &own(&hooked))?,
+        other => other?,
+    };
+    // Bound first: a guard in the `match` head would live through the arms, which lock again.
+    let prepared = lock(engine).prepare_task(project, &prompt, &ready);
+    let new = match prepared {
+        Err(err) if ready.branch != opts.branch && branch_refused(&err) => {
+            lock(engine).prepare_task(project, &prompt, &own(&ready))?
         }
         other => other?,
     };
-    let new = lock(engine).prepare_task(project, &prompt, &ready)?;
     make(engine, new)
 }
 
@@ -263,7 +279,10 @@ fn unchanged(engine: &Engine, task: TaskId, seen: Option<&HandoffSeen>) -> Resul
 }
 
 fn branch_refused(err: &anyhow::Error) -> bool {
-    matches!(err.downcast_ref(), Some(UserError::InvalidBranch { .. } | UserError::BranchExists { .. }))
+    matches!(
+        err.downcast_ref(),
+        Some(UserError::InvalidBranch { .. } | UserError::BranchExists { .. } | UserError::BranchBesideBase { .. })
+    )
 }
 
 /// A command a plugin sent (its id is `plugin:<plugin>:<id>`). Hooks don't run for those: a plugin answering a
@@ -749,12 +768,24 @@ mod tests {
         let err = create_task(&engine, &project, "Fix login", &refused).unwrap_err();
         assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::BranchExists { name: taken }));
         assert!(!duolo_git::branch_exists(&root, "topic"), "nothing made");
-        // Nor when the task's own branch would be the one tracking its base.
-        let same =
-            TaskOptions { base: Some("origin/topic".into()), branch: Some("topic".into()), ..Default::default() };
-        let err = create_task(&engine, &project, "Fix login", &same).unwrap_err();
-        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::BranchExists { name: "topic".into() }));
-        assert!(!duolo_git::branch_exists(&root, "topic"), "nothing made");
+        // Nor when the task's own branch can't be made next to the one that will track its base (the same name, or
+        // one under it).
+        for name in ["topic", "topic/fix"] {
+            let beside =
+                TaskOptions { base: Some("origin/topic".into()), branch: Some(name.into()), ..Default::default() };
+            let err = create_task(&engine, &project, "Fix login", &beside).unwrap_err();
+            let clash = UserError::BranchBesideBase { name: name.into(), base: "topic".into() };
+            assert_eq!(err.downcast_ref::<UserError>(), Some(&clash));
+            assert!(!duolo_git::branch_exists(&root, "topic"), "nothing made");
+        }
+        // A remote's `duolo` would keep the branches Duolo names from being made: none tracks it, the task starts from
+        // it as it is.
+        git(&root, &["push", "-q", "origin", "HEAD:duolo"]);
+        git(&root, &["fetch", "-q", "origin"]);
+        let named = TaskOptions { base: Some("origin/duolo".into()), ..Default::default() };
+        let task = create_task(&engine, &project, "Fix login", &named).unwrap();
+        assert_eq!(lock(&engine).state().task(task).unwrap().base, "origin/duolo");
+        assert!(!duolo_git::branch_exists(&root, "duolo"));
 
         let inside = TaskOptions { base: Some("origin/topic".into()), ..Default::default() };
         let task = create_task(&engine, &project, "Fix login", &inside).unwrap();

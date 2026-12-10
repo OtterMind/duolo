@@ -291,6 +291,9 @@ impl std::fmt::Debug for Engine {
     }
 }
 
+/// How the branches Duolo names for tasks begin (`duolo/12-export-orders`).
+pub(crate) const AUTO_BRANCH_PREFIX: &str = "duolo/";
+
 impl Engine {
     /// 读取配置和状态。
     pub fn open(paths: Paths) -> Result<Self> {
@@ -800,7 +803,7 @@ impl Engine {
         };
         let branch = match chosen {
             Some(name) => name.to_string(),
-            None => duolo_git::unique_branch(&repo, &format!("duolo/{id}-{auto}")),
+            None => duolo_git::unique_branch(&repo, &format!("{AUTO_BRANCH_PREFIX}{id}-{auto}")),
         };
         // 工作目录名：自己定了分支名时取分支名的最后一段，否则和自动起的分支名一样。
         let label = match chosen {

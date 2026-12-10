@@ -176,6 +176,7 @@
   "error.cannotStart": "Duolo 無法啟動：{detail}",
   "error.invalidBranch": "「{name}」不能作為分支名稱。請用字母、數字、- 和 /，不要有空格。",
   "error.branchExists": "分支「{name}」已經存在，請換一個名稱。",
+  "error.branchBesideBase": "「{name}」不能當任務的分支：它和「{base}」（追蹤你選的基準分支的本機分支）在 git 裡不能同時存在。請換一個名字。",
   "error.promptChanged": "Agent 已經不在等這個回答了，看看它現在在問什麼。",
   "error.commandExpired": "這條指令送到電腦時已經太晚，沒有執行。",
   "error.computerTooOld": "電腦上的 Duolo 版本太舊，做不了這件事。更新電腦上的 Duolo 後再試。",

@@ -176,6 +176,7 @@
   "error.cannotStart": "Duolo không thể khởi động: {detail}",
   "error.invalidBranch": "“{name}” không dùng được làm tên nhánh. Hãy dùng chữ, số, - và /, không có dấu cách.",
   "error.branchExists": "Nhánh “{name}” đã tồn tại. Hãy chọn tên khác.",
+  "error.branchBesideBase": "“{name}” không thể là nhánh của tác vụ cạnh “{base}”, nhánh cục bộ theo dõi nhánh gốc bạn chọn: git không giữ được cả hai. Hãy chọn tên khác.",
   "error.promptChanged": "Agent không còn chờ câu trả lời này nữa. Hãy xem nó đang hỏi gì.",
   "error.commandExpired": "Lệnh đến máy tính quá muộn nên không được thực hiện.",
   "error.computerTooOld": "Duolo trên máy tính đã quá cũ để làm việc này. Hãy cập nhật Duolo trên máy tính rồi thử lại.",

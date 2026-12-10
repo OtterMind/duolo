@@ -176,6 +176,7 @@
   "error.cannotStart": "Duolo を起動できません：{detail}",
   "error.invalidBranch": "「{name}」はブランチ名に使えません。英数字、-、/ を使い、空白は入れないでください。",
   "error.branchExists": "ブランチ「{name}」はすでにあります。別の名前にしてください。",
+  "error.branchBesideBase": "「{name}」は、選んだベースを追跡するローカルブランチ「{base}」と git で共存できないため、タスクのブランチにできません。別の名前にしてください。",
   "error.promptChanged": "エージェントはもうこの回答を待っていません。今の質問を確認してください。",
   "error.commandExpired": "コンピュータに届くのが遅すぎたため、実行されませんでした。",
   "error.computerTooOld": "パソコンの Duolo が古いため、この操作はできません。パソコンの Duolo を更新してからもう一度お試しください。",

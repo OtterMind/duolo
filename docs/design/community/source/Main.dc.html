@@ -83,6 +83,7 @@ a{color:#8fb2f7}a:hover{color:#c9d8fb}
       <div style="height: 44px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 16px; border-bottom: 1px solid #2a2a2a">
         <button style="border: 0; background: transparent; color: #f2f2f2; font: inherit; font-weight: 500; padding: 0; display: flex; align-items: center; gap: 4px; cursor: pointer">大厅<svg class="ico" viewBox="0 0 24 24" style="width: 14px; height: 14px; color: #8b8b8b" aria-hidden="true"><path d="M7 10l5 5 5-5"></path></svg></button>
         <div style="flex: 1"></div>
+        <button class="ibtn" aria-label="提需求或 bug"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.8V16h5v-.3c0-.7.4-1.4 1-1.8A6 6 0 0 0 12 3z"></path></svg></button>
         <button class="ibtn" aria-label="在新窗口打开"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-7 7M10 6H6v12h12v-4"></path></svg></button>
         <button class="ibtn" aria-label="收起 ⌘⇧L" onClick="{{ toggle }}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"></path></svg></button>
       </div>
@@ -97,25 +98,16 @@ a{color:#8fb2f7}a:hover{color:#c9d8fb}
         </div>
         <div style="display: flex; gap: 10px">
           <div class="av" style="background: #8fb2f7">杰</div>
-          <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px">
-            <div>
-              <div style="font-weight: 500; color: #f2f2f2">阿杰</div>
-              <div>试试我这个：</div>
-            </div>
-            <div style="border: 1px solid #2e2e2e; border-radius: 8px; padding: 10px 12px; display: flex; align-items: center; gap: 12px">
-              <div style="flex: 1; min-width: 0">
-                <div style="font-weight: 500; color: #f2f2f2">给迁移加回滚检查</div>
-                <div style="font-size: 12px; color: #8b8b8b">Claude 写 · Codex 审</div>
-              </div>
-              <button style="border: 0; background: #2e2e2e; color: #f2f2f2; font: inherit; border-radius: 7px; padding: 5px 12px; cursor: pointer">接力</button>
-            </div>
+          <div style="flex: 1; min-width: 0">
+            <div style="font-weight: 500; color: #f2f2f2">阿杰</div>
+            <div>审阅指令里加一句“只看会不会丢数据”。</div>
           </div>
         </div>
         <div style="display: flex; gap: 10px">
           <div class="av run" style="background: #f0a36b">苏</div>
           <div style="flex: 1; min-width: 0">
             <div style="font-weight: 500; color: #f2f2f2">苏打</div>
-            <div><span style="color: #e3b341">@你</span> 导出 CSV 那个能分享一下吗？</div>
+            <div><span style="color: #e3b341">@你</span> 你那边中文输入也会丢字吗？</div>
           </div>
         </div>
       </div>
@@ -123,7 +115,7 @@ a{color:#8fb2f7}a:hover{color:#c9d8fb}
       <div style="flex: none; padding: 0 12px 12px">
         <div style="height: 40px; border-radius: 8px; background: #232323; display: flex; align-items: center; gap: 2px; padding: 0 4px 0 12px">
           <span style="flex: 1; color: #6f6f6f">发消息</span>
-          <button class="ibtn" aria-label="分享任务"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4M5 13v6h14v-6"></path></svg></button>
+          <button class="ibtn" aria-label="发图片"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"></rect><circle cx="9" cy="10" r="1.5"></circle><path d="M20 16l-5-5-8 8"></path></svg></button>
         </div>
       </div>
     </section>

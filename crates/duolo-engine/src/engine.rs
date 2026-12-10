@@ -723,12 +723,14 @@ impl Engine {
 
     /// 新建任务的第一步：检查选择、定好名字、占住编号。之后用 [`NewTask::check_out`] 建 worktree（大仓库要好几秒，
     /// 不用拿着引擎），再用 [`Engine::finish_task`] 登记。
-    pub fn prepare_task(&mut self, project: &ProjectId, prompt: &str, opts: &TaskOptions) -> Result<NewTask> {
-        let prompt = prompt.trim();
+    /// What creating a task checks before anything is made, so a task that can't be made touches nothing (a remote
+    /// base moves the local branch tracking it first, `ops::local_base`): its agents, its account, its repository and,
+    /// when that has commits, the branch name the user chose and the base. The repository the task is made in; None
+    /// when the project has none (git is optional: without a repository, or one without commits to branch from, the
+    /// task runs in the folder itself).
+    pub(crate) fn check_task(&self, project: &ProjectId, opts: &TaskOptions) -> Result<Option<PathBuf>> {
         let writer = opts.writer.clone().unwrap_or_else(|| self.default_writer());
-        // 审阅者只在明确选了时记在任务上；没选的用时再定（上次叫的、配置的默认），见 `reviewer_of`。
-        let reviewer = opts.reviewer.clone();
-        for kind in std::iter::once(&writer).chain(reviewer.as_ref()) {
+        for kind in std::iter::once(&writer).chain(opts.reviewer.as_ref()) {
             self.available_agent(kind)?;
         }
         if let Some(id) = &opts.account {
@@ -736,15 +738,40 @@ impl Engine {
                 return Err(UserError::AccountNotFound.into());
             }
         }
-        // git 是可选的：项目里没有仓库、或者仓库还没有提交（建不了分支）时，直接在那个文件夹里运行。
         let repo = match &opts.repo {
             Some(repo) => Some(repo.clone()),
             None => self.repos_of(project)?.into_iter().next(),
         };
-        let project = self.state.project(project).cloned().ok_or(UserError::ProjectNotFound)?;
+        let root = &self.state.project(project).ok_or(UserError::ProjectNotFound)?.root;
         if let Some(repo) = &repo {
-            check_repo_in(&project.root, repo)?;
+            check_repo_in(root, repo)?;
         }
+        if let Some(repo) = repo.as_ref().filter(|r| duolo_git::has_commits(r)) {
+            // The name the user chose: one git refuses, or that exists, is said at once.
+            if let Some(name) = opts.branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+                if !duolo_git::is_valid_branch_name(repo, name) {
+                    return Err(UserError::InvalidBranch { name: name.into() }.into());
+                }
+                if duolo_git::branch_exists(repo, name) {
+                    return Err(UserError::BranchExists { name: name.into() }.into());
+                }
+            }
+            // The base goes to git's command line as it is: one starting with `-` would be taken for an option.
+            if let Some(base) = opts.base.as_deref().map(str::trim).filter(|b| b.starts_with('-')) {
+                return Err(UserError::InvalidBranch { name: base.into() }.into());
+            }
+        }
+        Ok(repo)
+    }
+
+    pub fn prepare_task(&mut self, project: &ProjectId, prompt: &str, opts: &TaskOptions) -> Result<NewTask> {
+        let prompt = prompt.trim();
+        let writer = opts.writer.clone().unwrap_or_else(|| self.default_writer());
+        // The reviewer is kept on the task only when one was chosen; otherwise it is decided when needed (the one
+        // called last time, the configured default), see `reviewer_of`.
+        let reviewer = opts.reviewer.clone();
+        let repo = self.check_task(project, opts)?;
+        let project = self.state.project(project).cloned().ok_or(UserError::ProjectNotFound)?;
         let repo = match repo {
             Some(repo) if duolo_git::has_commits(&repo) => repo,
             folder => {
@@ -758,19 +785,8 @@ impl Engine {
                 )
             }
         };
-        // 用户自己定的名字：不合法或已存在都直接告诉用户。
         let chosen = opts.branch.as_deref().map(str::trim).filter(|b| !b.is_empty());
-        if let Some(name) = chosen {
-            if !duolo_git::is_valid_branch_name(&repo, name) {
-                return Err(UserError::InvalidBranch { name: name.into() }.into());
-            }
-            if duolo_git::branch_exists(&repo, name) {
-                return Err(UserError::BranchExists { name: name.into() }.into());
-            }
-        }
         let base = match opts.base.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-            // 基准分支原样交给 git 的命令行，`-` 开头的会被当成选项。
-            Some(base) if base.starts_with('-') => return Err(UserError::InvalidBranch { name: base.into() }.into()),
             Some(base) => base.to_string(),
             None => duolo_git::current_branch(&repo)?,
         };

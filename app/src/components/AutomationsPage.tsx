@@ -352,11 +352,16 @@ function Editor({
   const promptBox = useRef<HTMLTextAreaElement>(null);
   const cron = toCron(preset);
   // Where it is saved and runs, "" for this computer: an existing one stays on its host (saving goes there by its
-  // number), a new one goes to its place's. Its account is a folder on that host.
-  const hostOf = (p: Place) => (automation ? (taskOn(automation.id)?.host ?? "") : placeHost(p));
+  // number), so only that host's projects and tasks are offered; a new one goes to its place's. Its account is a
+  // folder on that host.
+  const home = automation ? (taskOn(automation.id)?.host ?? "") : null;
+  const hostOf = (p: Place) => home ?? placeHost(p);
+  const offered = (p: Place) => home == null || placeHost(p) === home;
   const installed = agents.filter((a) => a.installed);
-  const projects = userProjects(snap).filter((p) => p.id !== scratch);
-  const tasks = userProjects(snap).flatMap((p) => p.tasks.filter((x) => !x.untitled).map((task) => ({ task, project: p })));
+  const projects = userProjects(snap).filter((p) => p.id !== scratch && offered({ kind: "project", project: p.id }));
+  const tasks = userProjects(snap).flatMap((p) =>
+    p.tasks.filter((x) => !x.untitled && offered({ kind: "task", task: x.id })).map((task) => ({ task, project: p })),
+  );
 
   useEffect(() => promptBox.current?.focus(), []);
 

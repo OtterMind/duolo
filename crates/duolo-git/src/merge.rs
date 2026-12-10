@@ -57,14 +57,24 @@ fn git_status(dir: &Path, args: &[&str]) -> Result<(Option<i32>, String)> {
     Ok((code, String::from_utf8_lossy(&output.stdout).into_owned()))
 }
 
-/// `git worktree list --porcelain` 里检出着 `branch` 的那个工作目录。
+/// The working folder (`git worktree list --porcelain`) that has `branch` checked out, or is rebasing it: its HEAD is
+/// detached meanwhile, and the rebase moves the branch when it ends.
 fn checked_out_at(dir: &Path, branch: &str) -> Result<Option<PathBuf>> {
     let wanted = format!("branch refs/heads/{branch}");
     let list = git(dir, &["worktree", "list", "--porcelain"])?;
     Ok(list.split("\n\n").find_map(|record| {
         let mut lines = record.lines();
-        let path = lines.next()?.strip_prefix("worktree ")?;
-        lines.any(|l| l == wanted).then(|| duolo_core::paths::native(PathBuf::from(path)))
+        let path = duolo_core::paths::native(PathBuf::from(lines.next()?.strip_prefix("worktree ")?));
+        let rest: Vec<&str> = lines.collect();
+        let rebasing = || {
+            ["rebase-merge/head-name", "rebase-apply/head-name"].iter().any(|name| {
+                git(&path, &["rev-parse", "--git-path", name])
+                    .ok()
+                    .and_then(|at| std::fs::read_to_string(path.join(at)).ok())
+                    .is_some_and(|head| head.trim() == format!("refs/heads/{branch}"))
+            })
+        };
+        (rest.contains(&wanted.as_str()) || (rest.contains(&"detached") && rebasing())).then_some(path)
     }))
 }
 
@@ -99,7 +109,7 @@ pub(crate) fn fast_forward(root: &Path, branch: &str, to: &str) -> Result<()> {
     match checked_out_at(root, branch)? {
         Some(target) => {
             check_target(&target, &old, &new)?;
-            git(&target, &["merge", "--ff-only", "-q", &new])?;
+            git(&target, &["merge", "--ff-only", "--no-overwrite-ignore", "-q", &new])?;
         }
         None => {
             let message = format!("fast-forward to {to}");
@@ -186,9 +196,9 @@ pub fn merge_into_base(worktree: &Path, base: &str, merge_commit: bool) -> Resul
             check_target(target, &old, &head)?;
             let mut args = identity(target);
             if fast_forward {
-                args.extend(["merge", "--ff-only", "--no-edit", "-q", &head]);
+                args.extend(["merge", "--ff-only", "--no-overwrite-ignore", "--no-edit", "-q", &head]);
             } else {
-                args.extend(["merge", "--no-ff", "--no-edit", "-q", "-m", &message, &head]);
+                args.extend(["merge", "--no-ff", "--no-overwrite-ignore", "--no-edit", "-q", "-m", &message, &head]);
             }
             if let Err(err) = git(target, &args) {
                 // 前面查过工作目录是干净的，退回去不会丢东西。

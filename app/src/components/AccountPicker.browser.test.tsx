@@ -4,7 +4,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "../styles.css";
-import { api, type AgentAccount } from "../lib/api";
+import { api, type AccountUsage, type AgentAccount } from "../lib/api";
 import { AccountPicker } from "./AccountPicker";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -80,6 +80,37 @@ describe("AccountPicker", () => {
     act(() => document.querySelector<HTMLButtonElement>(".account-picker .chip")!.click());
     act(() => document.querySelectorAll<HTMLButtonElement>(".account-picker .menu-item")[2].click());
     expect(picks).toEqual(["/acc/beta/2"]);
+  });
+
+  it("shows none of the previous agent's usage next to the new one's accounts", async () => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+    const used = (agent: string, percent: number): AccountUsage => ({
+      agent,
+      account: "",
+      source: "default",
+      email: "",
+      plan: null,
+      renewsAt: null,
+      windows: [{ minutes: 300, model: null, percent, resetsAt: null, level: "normal", runsOutAt: null }],
+      extra: null,
+      resetCredits: null,
+      checkedAt: 1,
+      problem: null,
+    });
+    vi.spyOn(api, "agentAccounts").mockResolvedValue([account("", "a@x.dev", true), account("/acc/2", "b@x.dev")]);
+    let answer: (rows: AccountUsage[]) => void = () => {};
+    vi.spyOn(api, "agentUsage").mockImplementation((agent) =>
+      agent === "alpha" ? Promise.resolve([used("alpha", 97)]) : new Promise((resolve) => (answer = resolve)),
+    );
+    const show = (agent: string) => root!.render(<AccountPicker agent={agent} value={null} onPick={() => {}} />);
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => show("alpha"));
+    await act(async () => show("beta"));
+    act(() => document.querySelector<HTMLButtonElement>(".account-picker .chip")!.click());
+    const menu = () => document.querySelector(".account-picker .menu-list")!.textContent;
+    expect(menu()).not.toContain("97%");
+    await act(async () => answer([used("beta", 3)]));
+    expect(menu()).toContain("3%");
   });
 
   it("names the chosen account", async () => {

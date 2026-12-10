@@ -124,15 +124,8 @@ fn local_base(engine: &Mutex<Engine>, project: &ProjectId, opts: &TaskOptions) -
     let Some(base) = opts.base.as_deref().map(str::trim).filter(|b| !b.is_empty() && !b.starts_with('-')) else {
         return Ok(opts.clone());
     };
-    let repo = match &opts.repo {
-        // Checked before anything is fetched or made in it, as creating the task would.
-        Some(repo) => {
-            let root = lock(engine).state().project(project).ok_or(UserError::ProjectNotFound)?.root.clone();
-            crate::engine::check_repo_in(&root, repo)?;
-            Some(repo.clone())
-        }
-        None => lock(engine).repos_of(project)?.into_iter().next(),
-    };
+    // Checked first, as creating the task would: a task that can't be made leaves the user's branches as they were.
+    let repo = lock(engine).check_task(project, opts)?;
     let Some(repo) = repo.filter(|r| duolo_git::has_commits(r)) else { return Ok(opts.clone()) };
     match duolo_git::track_remote_branch(&repo, base)? {
         Some(local) => Ok(TaskOptions { base: Some(local), ..opts.clone() }),
@@ -744,10 +737,36 @@ mod tests {
         assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::NoRepository));
         assert!(!duolo_git::branch_exists(&other, "topic"), "nothing made in the other repository");
 
+        // A task that can't be made (its branch exists) is refused before the local branch is made.
+        let taken = duolo_git::current_branch(&root).unwrap();
+        let refused =
+            TaskOptions { base: Some("origin/topic".into()), branch: Some(taken.clone()), ..Default::default() };
+        let err = create_task(&engine, &project, "Fix login", &refused).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::BranchExists { name: taken }));
+        assert!(!duolo_git::branch_exists(&root, "topic"), "nothing made");
+
         let inside = TaskOptions { base: Some("origin/topic".into()), ..Default::default() };
         let task = create_task(&engine, &project, "Fix login", &inside).unwrap();
         assert_eq!(lock(&engine).state().task(task).unwrap().base, "topic");
         assert!(duolo_git::branch_exists(&root, "topic"));
+
+        // Pushed since: refused, the local topic isn't moved; made, it is moved forward first.
+        let at = |branch: &str| {
+            let out = std::process::Command::new("git").arg("-C").arg(&root).args(["rev-parse", branch]).output();
+            String::from_utf8_lossy(&out.unwrap().stdout).trim().to_string()
+        };
+        let before = at("topic");
+        git(&other, &["checkout", "-q", "topic"]);
+        git(
+            &other,
+            &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"],
+        );
+        git(&other, &["push", "-q", "origin", "topic"]);
+        let err = create_task(&engine, &project, "Fix login", &refused).unwrap_err();
+        assert!(matches!(err.downcast_ref::<UserError>(), Some(UserError::BranchExists { .. })));
+        assert_eq!(at("topic"), before, "not moved for a task that wasn't made");
+        create_task(&engine, &project, "Fix login", &inside).unwrap();
+        assert_ne!(at("topic"), before);
     }
 
     /// A hook's branch that exists or that git refuses must not keep the user from creating the task.

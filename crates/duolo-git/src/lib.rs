@@ -1103,6 +1103,29 @@ mod tests {
         assert_eq!(git(&mine, &["rev-parse", "HEAD"]).unwrap(), before);
         assert_eq!(std::fs::read_to_string(mine.join("a.txt")).unwrap(), "mine\n");
 
+        // An ignored file of the user's where the remote adds a folder: kept, and the branch is the base as it is.
+        git(&mine, &["checkout", "--", "a.txt"]).unwrap();
+        std::fs::write(mine.join(".git/info/exclude"), "cache\n").unwrap();
+        std::fs::write(mine.join("cache"), "precious\n").unwrap();
+        std::fs::create_dir(other.join("cache")).unwrap();
+        std::fs::write(other.join("cache/item"), "item\n").unwrap();
+        git(&other, &["add", "cache/item"]).unwrap();
+        git(&other, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "cache"]).unwrap();
+        git(&other, &["push", "-q", "origin", &current]).unwrap();
+        assert_eq!(track_remote_branch(&mine, &remote).unwrap().as_deref(), Some(current.as_str()));
+        assert_eq!(git(&mine, &["rev-parse", "HEAD"]).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(mine.join("cache")).unwrap(), "precious\n");
+
+        // Being rebased in the user's folder (its HEAD detached meanwhile): not moved under the rebase.
+        std::fs::remove_file(mine.join("cache")).unwrap();
+        let rebase =
+            ["-c", "user.name=t", "-c", "user.email=t@example.com", "rebase", "-q", "--exec", "false", "HEAD~1"];
+        assert!(git(&mine, &rebase).is_err(), "stops at the failing step");
+        assert!(git(&mine, &["symbolic-ref", "-q", "HEAD"]).is_err(), "detached");
+        assert_eq!(track_remote_branch(&mine, &remote).unwrap().as_deref(), Some(current.as_str()));
+        assert_eq!(git(&mine, &["rev-parse", &format!("refs/heads/{current}")]).unwrap(), before);
+        git(&mine, &["rebase", "--abort"]).unwrap();
+
         // A local `feat` keeps git from making `feat/x`: the task starts from `origin/feat/x` itself.
         git(&other, &["push", "-q", "origin", "next:feat/x"]).unwrap();
         git(&mine, &["branch", "feat"]).unwrap();

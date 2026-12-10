@@ -143,7 +143,8 @@ impl Engine {
     }
 
     /// Usage is back: the waiting agent goes on, with `account` when given (one of [`QuotaWait::accounts`]),
-    /// otherwise the one it uses now. A task's own account, chosen meanwhile, wins over what was read for the wait.
+    /// otherwise the one it uses now. An account the user chose meanwhile (the task's own, or one that woke it:
+    /// [`QuotaWait::now`]) wins over what was read for the wait, however long ago the read started.
     /// Only the wait that started with event `seq`: what was read for it says nothing about one that started since.
     pub fn end_quota_wait(&mut self, key: AgentKey, seq: u64, account: Option<Account>) {
         if self.accounts.waits.waiting.get(&key).is_none_or(|w| w.seq != seq) {
@@ -151,8 +152,8 @@ impl Engine {
         }
         let Some(wait) = self.accounts.waits.waiting.remove(&key) else { return };
         self.accounts.waits.tries.insert(key, (wait.tries + 1, Instant::now()));
-        let own = self.task_account(key).is_some();
-        if let Some(account) = account.filter(|a| !own && *a != self.chosen_account(&wait.kind)) {
+        let chosen = wait.now || self.task_account(key).is_some();
+        if let Some(account) = account.filter(|a| !chosen && *a != self.chosen_account(&wait.kind)) {
             self.accounts.restart_account = Some((key.task, account));
         }
         let from = self.accounts.used.get(&key).map(Account::id).unwrap_or_default();

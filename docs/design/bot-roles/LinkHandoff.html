@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>交给 Bot</title>
+<link rel="stylesheet" href="linkage.css">
+</head>
+<body>
+<div class="win" style="width:900px;height:640px;align-items:center;justify-content:center;background:#0f0f0f">
+  <div style="position:absolute;left:24px;top:20px;font-size:13px" class="dim">任务 #19 菜单 › 交给 Bot（你自己开的任务，也可以从侧栏右键）</div>
+  <div style="width:520px;background:#222;border:1px solid #383838;border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,.55);padding:22px 24px">
+    <div style="display:flex;align-items:center;gap:12px">
+      <svg width="36" height="36" viewBox="0 0 100 100"><rect width="100" height="100" rx="26" fill="#1e1e1e"></rect><rect x="1" y="1" width="98" height="98" rx="25" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2"></rect><circle cx="56.6" cy="50" r="20.8" fill="#ededed"></circle><circle cx="56.6" cy="50" r="16" fill="#1e1e1e"></circle><circle cx="43.4" cy="50" r="20.8" fill="#ededed"></circle></svg>
+      <div><div class="strong" style="font-size:17px;font-weight:500">交给 Duolo Bot 跟到底</div><div class="sub">#19 导出 CSV 时中文乱码 · web-app</div></div>
+    </div>
+
+    <p class="h">做到哪一步算完</p>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <span class="chip">测试通过就行</span><span class="chip">开 PR 等人审</span><span class="chip on">合进 main</span><span class="chip">我自己写…</span>
+    </div>
+
+    <p class="h">期间</p>
+    <div class="card" style="background:#1b1b1b">
+      <div class="rowi"><div style="flex:1"><div class="nm">任务问选项时，Bot 先答</div><div class="sub">按目标和它的记忆能定的就答，拿不准的进"待你确认"</div></div><span class="sw on"></span></div>
+      <div class="rowi"><div style="flex:1"><div class="nm">开了 PR 就盯着</div><div class="sub">检查失败、有人评论时发回这个任务</div></div><span class="sw on"></span></div>
+      <div class="rowi"><div style="flex:1"><div class="nm">做完请 Codex 审一遍</div><div class="sub">审过了才开 PR</div></div><span class="sw on"></span></div>
+    </div>
+
+    <p class="h">截止（可选）</p>
+    <div style="display:flex;gap:6px"><span class="chip">今天</span><span class="chip on">周五</span><span class="chip">不限</span></div>
+
+    <p style="margin:16px 2px 0;font-size:12px;line-height:1.6" class="dim">你直接在任务里说话照旧优先。任务菜单里"不用 Bot 跟了"能收回。合并还是要你点。</p>
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px"><span class="btn">取消</span><span class="btn primary">交给 Bot</span></div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>联动流程</title>
+<link rel="stylesheet" href="linkage.css">
+<style>
+.lane{display:flex;align-items:stretch;gap:0}
+.st{width:150px;flex:none;background:#1f1f1f;border:1px solid #2a2a2a;border-radius:10px;padding:10px 11px;display:flex;flex-direction:column;gap:6px}
+.st .t{font-size:13px;color:#f2f2f2;line-height:1.45}
+.st .w{font-size:11.5px;color:#8a8a8a;line-height:1.45}
+.ar{width:22px;flex:none;display:flex;align-items:center;justify-content:center;color:#555;font-size:16px}
+.mini{flex:1;background:#1b1b1b;border:1px solid #2a2a2a;border-radius:12px;padding:14px 16px}
+.mini .row{display:flex;align-items:center;gap:8px;font-size:13px;color:#cfcfcf;margin-top:8px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<div class="win" style="width:1440px;height:500px;flex-direction:column;padding:30px 34px">
+  <div class="strong" style="font-size:20px;font-weight:700">一条需求从头到尾：谁触发、发回哪里</div>
+  <div style="display:flex;gap:10px;margin-top:10px;font-size:12px" class="muted">
+    <span class="tag t-you">你叫它</span><span class="tag t-event">有事发生</span><span class="tag t-watch">盯 PR</span><span class="tag t-time">到点</span>
+    <span style="margin-left:8px">同一个任务 #15 从头做到尾，上下文一直在</span>
+  </div>
+
+  <div class="lane" style="margin-top:16px">
+    <div class="st"><span class="tag t-you" style="align-self:flex-start">你叫它</span><div class="t">issue #88 上点"交给 Bot"</div><div class="w">建需求，目标"合进 main"</div></div>
+    <div class="ar">→</div>
+    <div class="st"><span class="tag t-you" style="align-self:flex-start">Bot 派活</span><div class="t">新建任务 #15</div><div class="w">挂在需求下，带 issue</div></div>
+    <div class="ar">→</div>
+    <div class="st"><span class="tag" style="background:#2a2a2a;color:#cfcfcf;align-self:flex-start">任务里</span><div class="t">复现、找原因，问"修吗"</div><div class="w">Bot 按目标替你答</div></div>
+    <div class="ar">→</div>
+    <div class="st"><span class="tag" style="background:#2a2a2a;color:#cfcfcf;align-self:flex-start">任务里</span><div class="t">修好、Codex 审、开 PR #231</div><div class="w">记 Task.pr，自动盯着</div></div>
+    <div class="ar">→</div>
+    <div class="st"><span class="tag t-watch" style="align-self:flex-start">盯 PR</span><div class="t">typecheck 失败</div><div class="w">日志摘要发回 #15，接着改</div></div>
+    <div class="ar">→</div>
+    <div class="st"><span class="tag t-watch" style="align-self:flex-start">盯 PR</span><div class="t">同事留了 2 条意见</div><div class="w">发回 #15；改完回一句</div></div>
+    <div class="ar">→</div>
+    <div class="st"><span class="tag t-watch" style="align-self:flex-start">盯 PR</span><div class="t">审过了</div><div class="w">待你确认"合并 #231？"</div></div>
+    <div class="ar">→</div>
+    <div class="st" style="border-color:#2f5d3a"><span class="tag" style="background:#173b22;color:#6fdc8c;align-self:flex-start">做完</span><div class="t">合并</div><div class="w">归档 #15、关 #88、需求做完，Bot 说一句</div></div>
+  </div>
+
+  <div class="strong" style="font-size:17px;font-weight:500;margin-top:34px">职责每次运行的三种去处</div>
+  <div style="display:flex;gap:14px;margin-top:12px">
+    <div class="mini">
+      <div style="display:flex;align-items:center;gap:10px"><span class="nm">只汇报</span><span class="dim" style="font-size:12px">不建看得见的任务</span></div>
+      <div class="row"><span class="tag t-time">到点</span><span class="ri s" style="background:#30B0C7"></span>站会 9:00 <span class="dim">→</span> 一段话给 Bot <span class="dim">→</span> 你打开 Bot 就看到</div>
+      <div class="row"><span class="tag t-event">有事发生</span><span class="ri s" style="background:#BF5AF2"></span>请你审 #212 <span class="dim">→</span> 审完要点给 Bot <span class="dim">→</span> 你说"发到 PR 上"才发</div>
+      <div class="row"><span class="tag t-event">有事发生</span><span class="ri s" style="background:#0A84FF"></span>新 issue <span class="dim">→</span> 建议标签和重复</div>
+    </div>
+    <div class="mini">
+      <div style="display:flex;align-items:center;gap:10px"><span class="nm">交回原来的任务</span><span class="dim" style="font-size:12px">按 PR 的分支找</span></div>
+      <div class="row"><span class="tag t-event">有事发生</span><span class="ri s" style="background:#E5484D"></span>别人推到 #17 分支的检查挂了 <span class="dim">→</span> 发回 #17</div>
+      <div class="row"><span class="tag t-event">有事发生</span><span class="ri s" style="background:#E5484D"></span>找不到对应任务 <span class="dim">→</span> 问你"新建一个修？"</div>
+      <div class="row dim" style="font-size:12px">Duolo 任务自己开的 PR 走"盯 PR"，不经过职责</div>
+    </div>
+    <div class="mini">
+      <div style="display:flex;align-items:center;gap:10px"><span class="nm">新建任务</span><span class="dim" style="font-size:12px">挂在一条需求下</span></div>
+      <div class="row"><span class="tag t-time">到点</span><span class="ri s" style="background:#A2845E"></span>每周一依赖升级 <span class="dim">→</span> 列清单 <span class="dim">→</span> 你勾 2 组</div>
+      <div class="row"><span class="dim">→</span> 需求"升级依赖 12 月" <span class="dim">→</span> #20、#21 各一组，各自盯 PR</div>
+      <div class="row"><span class="tag t-time">到点</span><span class="ri s" style="background:#5E5CE6"></span>文档同步 <span class="dim">→</span> 你勾页面 <span class="dim">→</span> 一个任务改完</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

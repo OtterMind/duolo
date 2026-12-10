@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>职责详情</title>
+<link rel="stylesheet" href="linkage.css">
+</head>
+<body>
+<div class="win" style="width:1280px;height:800px">
+  <div class="side">
+    <div class="lights"><span style="background:#ff5f57"></span><span style="background:#febc2e"></span><span style="background:#28c840"></span></div>
+    <div style="padding:4px 8px 0;display:flex;flex-direction:column;gap:2px">
+      <div class="trow on" style="padding-left:10px">
+        <svg width="20" height="20" viewBox="0 0 100 100"><rect width="100" height="100" rx="26" fill="#1e1e1e"></rect><rect x="1" y="1" width="98" height="98" rx="25" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2"></rect><circle cx="56.6" cy="50" r="20.8" fill="#ededed"></circle><circle cx="56.6" cy="50" r="16" fill="#1e1e1e"></circle><circle cx="43.4" cy="50" r="20.8" fill="#ededed"></circle></svg>
+        <span>Duolo Bot</span>
+      </div>
+      <div class="proj">web-app</div>
+      <div class="trow"><span class="dot" style="background:#4493f8"></span><span style="flex:1">#15 修 Safari 点击</span></div>
+      <div class="trow"><span class="dot" style="background:#4493f8"></span><span style="flex:1">#17 登录改成 token</span></div>
+      <div class="proj">api-server</div>
+      <div class="trow"><span class="dot" style="background:#ab7df8"></span><span style="flex:1">#16 限流中间件</span></div>
+    </div>
+  </div>
+
+  <div style="flex:1;display:flex;flex-direction:column;min-width:0;opacity:.45">
+    <div style="height:46px;display:flex;align-items:center;padding:0 20px;border-bottom:1px solid #222;font-size:14px" class="strong">Duolo Bot</div>
+    <div style="padding:24px 28px;font-size:14px;line-height:1.7">CI 失败刚看了 api-server 的 #240：<code>auth.test.ts</code> 超时，这周第 4 次，像是偶发，已记进清单，没动代码。</div>
+  </div>
+
+  <div style="width:480px;background:#1b1b1b;border-left:1px solid #2a2a2a;padding:18px 20px;display:flex;flex-direction:column;flex:none;overflow:hidden">
+    <div style="display:flex;align-items:center;gap:8px;font-size:13px" class="muted">
+      <span>队伍</span><span>›</span><span class="strong">CI 失败</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:14px;margin-top:14px">
+      <span class="ri l" style="background:#E5484D"><svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg></span>
+      <div style="flex:1"><div class="strong" style="font-size:18px;font-weight:500">CI 失败</div><div class="sub">分真失败、偶发、环境问题；真失败交回原来的任务修</div></div>
+      <span class="sw on"></span>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:14px"><span class="btn">现在跑一次</span><span class="btn">改说明</span><span class="btn" style="margin-left:auto;color:#a3a3a3">在 Bot 里 @CI失败</span></div>
+
+    <p class="h">什么时候跑</p>
+    <div class="card">
+      <div class="rowi"><span class="tag t-event">有事发生</span><div style="flex:1" class="nm">我的 PR 检查失败</div><span class="dim" style="font-size:12px">不含 Duolo 任务的 PR（它们自己盯着）</span></div>
+      <div class="rowi"><span class="tag t-time">到点</span><div style="flex:1" class="nm">每周一 9:00 · 偶发检查清单</div><span class="dim" style="font-size:12px">预检查：上周有失败才跑</span></div>
+    </div>
+
+    <p class="h">管哪些项目</p>
+    <div style="display:flex;gap:6px;flex-wrap:wrap"><span class="chip">全部</span><span class="chip on">web-app</span><span class="chip on">api-server</span><span class="chip">notes</span></div>
+
+    <p class="h">真失败时</p>
+    <div class="seg">
+      <div><div class="segt">只汇报</div><div class="segd">告诉 Bot，你决定</div></div>
+      <div class="on"><div class="segt">交回原来的任务</div><div class="segd">按分支找；找不到就新建</div></div>
+      <div><div class="segt">新建任务</div><div class="segd">每次一个新任务</div></div>
+    </div>
+    <div class="sub" style="margin-top:8px">交回之前按自主程度决定问不问你。偶发和环境问题只记清单，不动代码。</div>
+
+    <p class="h">最近运行</p>
+    <div class="card">
+      <div class="rowi"><span class="dim" style="font-size:12px;width:62px">10:42</span><div style="flex:1"><div class="nm">api-server #240</div><div class="sub">偶发 · auth.test.ts 超时，记进清单</div></div><span class="dim" style="font-size:12px">只汇报</span></div>
+      <div class="rowi"><span class="dim" style="font-size:12px;width:62px">昨天</span><div style="flex:1"><div class="nm">web-app #229</div><div class="sub">真失败 · 新建了 #18 修类型错误</div></div><span style="font-size:12px;color:#8fb2f7">#18 ›</span></div>
+      <div class="rowi"><span class="dim" style="font-size:12px;width:62px">周一</span><div style="flex:1"><div class="nm">偶发检查清单</div><div class="sub">3 个不稳：auth.test.ts 4/30 …</div></div><span class="dim" style="font-size:12px">打开 ›</span></div>
+    </div>
+    <p style="margin:12px 2px 0;font-size:12px" class="dim">权限上限：只读，交回任务也是让任务里的 Agent 改；不往 GitHub 上发评论。</p>
+  </div>
+</div>
+</body>
+</html>

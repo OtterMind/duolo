@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>侧栏里的关联</title>
+<link rel="stylesheet" href="linkage.css">
+<style>.legend .rowi > span:first-child{width:90px;flex:none;display:flex;align-items:center;gap:4px}</style>
+</head>
+<body>
+<div class="win" style="width:820px;height:800px">
+  <div class="side" style="width:300px">
+    <div class="lights"><span style="background:#ff5f57"></span><span style="background:#febc2e"></span><span style="background:#28c840"></span></div>
+    <div style="padding:4px 8px 0;display:flex;flex-direction:column;gap:2px">
+      <div class="trow" style="padding-left:10px">
+        <svg width="20" height="20" viewBox="0 0 100 100"><rect width="100" height="100" rx="26" fill="#1e1e1e"></rect><rect x="1" y="1" width="98" height="98" rx="25" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2"></rect><circle cx="56.6" cy="50" r="20.8" fill="#ededed"></circle><circle cx="56.6" cy="50" r="16" fill="#1e1e1e"></circle><circle cx="43.4" cy="50" r="20.8" fill="#ededed"></circle></svg>
+        <div style="flex:1"><div class="strong">Duolo Bot</div><div style="font-size:11px" class="dim">1 件等你 · 2 个职责今天跑过</div></div>
+      </div>
+
+      <div class="proj" style="justify-content:space-between"><span>web-app</span>
+        <span style="display:flex;align-items:center;gap:3px">
+          <span class="ri s" style="background:#BF5AF2"><svg width="10" height="10" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"></circle><circle cx="6" cy="6" r="3"></circle><path d="M6 9v12"></path></svg></span>
+          <span class="ri s" style="background:#E5484D"><svg width="10" height="10" viewBox="0 0 24 24"><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg></span>
+          <span class="ri s" style="background:#5E5CE6"><svg width="10" height="10" viewBox="0 0 24 24"><path d="M12 7v14"></path></svg></span>
+        </span>
+      </div>
+      <div style="font-size:11px;padding:6px 10px 2px 14px" class="dim">Safari 登录点了没反应</div>
+      <div class="trow" style="padding-left:22px"><span class="dot" style="background:#d29922"></span><span style="flex:1">#15 修 Safari 点击</span>
+        <span style="font-size:11px;color:#3fb950">#231 ✓</span>
+        <svg width="13" height="13" viewBox="0 0 24 24" class="ic" style="stroke:#c9a7f5"><path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"></path><circle cx="12" cy="12" r="3"></circle></svg>
+      </div>
+      <div class="trow"><span class="dot" style="background:#4493f8"></span><span style="flex:1">#17 登录改成 token</span>
+        <svg width="14" height="14" viewBox="0 0 100 100"><rect width="100" height="100" rx="26" fill="#2a2a2a"></rect><circle cx="56.6" cy="50" r="20.8" fill="#bdbdbd"></circle><circle cx="56.6" cy="50" r="16" fill="#2a2a2a"></circle><circle cx="43.4" cy="50" r="20.8" fill="#bdbdbd"></circle></svg>
+      </div>
+      <div class="trow"><span class="dot" style="background:#4493f8"></span><span style="flex:1">#18 修类型错误</span>
+        <span class="ri s" style="background:#E5484D"><svg width="10" height="10" viewBox="0 0 24 24"><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg></span>
+      </div>
+      <div class="trow"><span class="dot" style="background:#9198a1"></span><span style="flex:1">#19 CSV 中文乱码</span></div>
+
+      <div class="proj" style="justify-content:space-between"><span>api-server</span>
+        <span class="ri s" style="background:#A2845E"><svg width="10" height="10" viewBox="0 0 24 24"><path d="M12 22V12"></path><path d="m3.3 7 8.7 5 8.7-5"></path></svg></span>
+      </div>
+      <div class="trow"><span class="dot" style="background:#ab7df8"></span><span style="flex:1">#16 限流中间件</span></div>
+      <div class="trow"><span class="dot" style="background:#4493f8"></span><span style="flex:1">#20 升级 fastify 5</span>
+        <span class="ri s" style="background:#A2845E"><svg width="10" height="10" viewBox="0 0 24 24"><path d="M12 22V12"></path><path d="m3.3 7 8.7 5 8.7-5"></path></svg></span>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:6px;margin:14px 10px 2px;font-size:12px" class="dim">
+        <svg width="12" height="12" viewBox="0 0 24 24" class="ic"><path d="m9 18 6-6-6-6"></path></svg>在等 PR · 2
+      </div>
+    </div>
+  </div>
+
+  <div style="flex:1;padding:36px 34px;display:flex;flex-direction:column;gap:18px">
+    <div class="strong" style="font-size:20px;font-weight:700">侧栏怎么看出关联</div>
+    <div class="card legend">
+      <div class="rowi"><span style="font-size:11px;width:90px" class="dim">需求小标题</span><div class="sub" style="margin:0">同一条需求的任务排在一起，上面一行灰字是需求（现在按方案分组，往上一层）</div></div>
+      <div class="rowi"><span style="width:90px;display:flex;gap:6px;align-items:center"><span style="font-size:11px;color:#3fb950">#231 ✓</span></span><div class="sub" style="margin:0">PR 编号和检查状态：✓ 通过、✗ 失败、● 在跑</div></div>
+      <div class="rowi"><span style="width:90px"><svg width="13" height="13" viewBox="0 0 24 24" class="ic" style="stroke:#c9a7f5"><path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"></path><circle cx="12" cy="12" r="3"></circle></svg></span><div class="sub" style="margin:0">盯着 PR：有变化会叫醒这个任务</div></div>
+      <div class="rowi"><span style="width:90px"><svg width="14" height="14" viewBox="0 0 100 100"><rect width="100" height="100" rx="26" fill="#2a2a2a"></rect><circle cx="56.6" cy="50" r="20.8" fill="#bdbdbd"></circle><circle cx="56.6" cy="50" r="16" fill="#2a2a2a"></circle><circle cx="43.4" cy="50" r="20.8" fill="#bdbdbd"></circle></svg></span><div class="sub" style="margin:0">Bot 在跟（你交给它的，或者它派的）</div></div>
+      <div class="rowi"><span style="width:90px"><span class="ri s" style="background:#E5484D"><svg width="10" height="10" viewBox="0 0 24 24"><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg></span></span><div class="sub" style="margin:0">职责建的任务：小图标是哪个职责</div></div>
+      <div class="rowi"><span style="width:90px;display:flex;gap:3px"><span class="ri s" style="background:#BF5AF2"></span><span class="ri s" style="background:#E5484D"></span></span><div class="sub" style="margin:0">项目行右边：管着这个项目的职责，点了看列表（和现在的定时任务按钮合并）</div></div>
+      <div class="rowi"><span style="font-size:11px;width:90px" class="dim">在等 PR</span><div class="sub" style="margin:0">PR 开着、检查在跑或等人审的任务收进这里，有变化再回到上面（学 T3 Code 的 Working）</div></div>
+    </div>
+    <div class="sub" style="font-size:13px">职责"只汇报"的运行不进侧栏，在职责详情的"最近运行"里看。</div>
+  </div>
+</div>
+</body>
+</html>

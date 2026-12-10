@@ -211,16 +211,86 @@ Bot 第一次打开（或者新装后第一次对话）时，先只读地看一�
 - 新职责的第一次运行只汇报，不动手（Orca 的"先汇报、再动手"）。
 - "停下"只停后面的，已经做了的不撤回，界面上说清楚。
 
-## 六、以后
+## 六、怎么用：三种触发、和项目任务怎么连
+
+设计稿：浏览器打开 [design/bot-roles/index.html](design/bot-roles/index.html) 的最后一排"和任务、项目的关联"。
+
+### 对比：Orca、T3 Code 怎么做
+
+读的是 Orca 1.4.301 安装包（`orca automations --help`、`bot` 系列命令、界面文案）和 T3 Code 的 `main`
+（2026-12-10，`dab02f3`，`docs/user/project-settings.md`、`workflows.md`、`source-control.md`、`thread-sidebar.md`）。
+
+| | Orca | T3 Code | Duolo（方案） |
+|---|---|---|---|
+| 长期的事放在哪 | bot 的 automation：每个 bot 下面挂几条 | 定时任务（一句话 + 时间表或 webhook）；多步的用 Workflows（TypeScript 脚本，带"问你"和检查点） | 职责（定时任务长大），挂在唯一的 Bot 下面 |
+| 定时 | 预设（每小时 / 每天 / 工作日 / 每周）、cron、RRULE；一次性（`--once --by`） | 固定时间、一次性（离线时重连后补跑） | cron、预设；一次性的用已有的"叫醒" |
+| 事件 | `--on github.review_requested`、`ci_failed`、`pr_merged`、`issue_opened`、Linear、Slack、日历、webhook，可加过滤（谁、哪个频道、含什么字） | webhook（过滤、去重、合并 120 秒内的重复）；Workflows 能在新 issue / PR 时触发（每分钟轮询） | 插件报事件，先做 GitHub（`gh` 轮询），过滤：哪些仓库、是不是我的 |
+| 省 token | `--precheck <命令>`：定时运行前先跑一条命令，没事就跳过，记"跳过" | Workflow 里的代码步骤不花 token | 同 Orca：定时职责可以带一个免费的检查，没东西就跳过 |
+| 跑在哪 | bot 的：每次新对话 / 接着 bot 的对话 / 接着某个对话；项目的：每次新 worktree / 某个现有 worktree（可接着上次的会话） | 每次新线程 / 一直用一个线程接着聊 / 一个线程但每次新会话 | 只汇报不建任务 / 接着某个任务 / 每次新建任务 |
+| 结果去哪 | 对话、事件所在的 Slack 线程、某个频道、Linear issue、不发 | 它跑的那个线程；Workflow 的"Needs you" | 交给 Bot 用一句话说；记进需求；没事就安静 |
+| 和项目 | bot 可选绑一个项目（用它的密钥、MCP）；项目 automation 必须选仓库或工作区 | 定时任务选项目或线程；设置能按项目覆盖；Linear 团队按项目绑 | 职责的范围：全部项目，或选几个 |
+| 和任务 | Item 链接 worker、PR、网址；"交给 bot"把工作区连同 Agent 挪到 bot 名下；`watch-pr` 盯一个 PR 到下一步 | 线程的"Linked items"（PR、issue）；**盯 PR**：每 2 分钟看一次，检查失败、有新评论、冲突、合并都叫醒同一个线程；"Work on PR"从 PR 开线程 | 任务的"关联"（需求、PR、issue、职责）；**盯 PR** 默认开；交给 Bot；从 PR / issue 开任务 |
+| 看进度 | Items（Needs you、Waiting）、bot 行上"在等什么事件" | 侧栏"Working"一节（在跑、在等 PR、在等子 Agent）；Needs you | 队伍（需求 + 职责）、待你确认；侧栏任务行带职责小图标 |
+
+**学 T3 Code 的**：盯 PR 挂在任务上、叫醒同一个任务（上下文都在，Duolo 的任务和分支本来一一对应，最合适）；
+"跑在哪"三选一讲得清楚；侧栏把"在等 PR"的任务收起来。**学 Orca 的**：免费的预检查、一次性等待带截止时间、
+事件过滤、Item 链接到 PR 和运行。**都不学的**：Orca 的多 bot、T3 的 TypeScript 工作流（对用户太重，我们的"需求 + 方案分几步"够用）。
+
+### 三种触发
+
+| 触发 | 是什么 | 哪些场景 | 你怎么用 |
+|---|---|---|---|
+| **你叫它** | 你说一句或点一下，跑一次 | 修 bug、发布说明、"发布还差什么"、按需审一个 PR、交给 Bot | 和 Bot 说；任务菜单"交给 Bot"；issue 列表"交给 Bot"；职责上"现在跑一次"；输入框里 `@PR审阅 看下 #212` |
+| **到点** | 定时，带可选的免费预检查 | 站会、每日巡检、文档同步、依赖升级、每周安全检查、每周一偶发检查清单 | 在"能做什么"里开；Bot 问清楚时间和范围；可以随时"现在跑一次"（不走预检查） |
+| **有事发生** | 插件报事件 | PR 审阅（请我审阅）、CI 失败（不是 Duolo 开的 PR）、issue 分诊（新 issue、指派给我）、合并后的安全检查 | 开的时候选仓库；之后不用管，结果交给 Bot |
+
+另外还有两种**一次性**的，不算职责，挂在任务上：
+
+- **盯 PR**：任务开了 PR 就自动盯着（任务详情里有个眼睛，能关），检查失败、有人审阅或评论、冲突、合并时叫醒。
+  默认交给 Bot 判断：检查失败、改动意见发回**同一个任务**接着改（`Engine::submit`）；审过了问你合并不合并；合并了归档任务、
+  需求标做完。合并、关闭、任务归档时自动停；只有评论的叫醒连续多次后停（防止来回刷）。
+- **等一件事**：已有的 `duolo wake --after <任务>`，再加 `--pr <链接>` 和截止时间（"等 #212 的检查跑完，最晚 2 小时"）。
+
+### 和项目、任务怎么连
+
+```
+Bot ─┬─ 需求（你要的一件事）── 方案 ── 任务 ── 分支 ── PR（盯着）
+     │                                   └─ issue（从它建的）
+     └─ 职责（长期的事）── 每次运行 ──┬─ 只汇报：不建任务，结论给 Bot
+                                     ├─ 接着某个任务：发进去接着做
+                                     └─ 新建任务：挂到一条需求下
+```
+
+- **职责和项目**：职责属于 Bot，范围是"全部项目"或"选几个"。站会、巡检默认全部；PR 审阅、CI、分诊、文档、依赖按仓库选。
+  项目行上的定时任务按钮（已有）里也列出管着这个项目的职责。
+- **职责的一次运行和任务**：开职责时定"跑在哪"，三选一：
+  1. **只汇报**（站会、巡检、分诊、偶发清单、PR 审阅）：不建看得见的任务。运行时照样是一个任务（Agent 都在任务里跑），
+     但标成职责的运行，不进侧栏，从职责详情的"最近运行"打开（T3 Code 的 Workflow 也是这样，Agent 步骤是隐藏的线程）。
+  2. **接着某个任务**（CI 失败、审阅意见）：按 PR 的分支找到任务，发进去。找不到才新建。
+  3. **新建任务**（依赖升级一组一个、改过时的文档、你说"修吧"之后的修 bug）：正常的任务，挂到一条需求下，侧栏任务行带职责小图标。
+- **任务和需求**：一个任务最多属于一条需求（`Task.plan` 已经把同一份方案的任务放在一起，需求再往上一层）。
+  任务详情多一块"关联"：需求、PR（状态、盯着没有）、issue、来自哪个职责、是不是 Bot 在跟。
+- **任务和 PR**：Duolo 开的 PR 记在任务上（新字段 `Task.pr`）；不是 Duolo 开的按分支找。从 PR 列表、通知里能"在这个 PR 上开任务"
+  （T3 Code 的 Work on PR）：检出 PR 的分支建任务，自动盯着。
+- **任务和 issue**：已有（`Task.issue`，`duolo.github-issues` 插件）。issue 关了、PR 合了，需求才算做完。
+
+### 数据上要加的
+
+- `Task.pr`（链接、编号、仓库）、`Task.watch`（盯着没有、上次看到的状态）、`Task.need`、`Task.role_run`（哪个职责的哪次运行，有它就不进侧栏）。
+- 职责（`Automation` 上加）：`trigger`（cron / 事件 / 只手动）、`projects`（空＝全部）、`runs_in`（只汇报 / 接着任务 / 新建任务）、
+  `precheck`、`guide`、`notes`、`limit`（权限上限）、`icon`、`color`。都带 `#[serde(default)]`，旧数据照读。
+- 盯 PR 的轮询放进 `duolo.github-issues` 插件（和职责的 GitHub 事件同一套），内核只认"这个任务的 PR 有了什么变化"。
+
+## 七、以后
 
 - **聊天工具**（飞书优先）：插件提供"在群里 @ 它 → 发给 Bot → 回到原来那条消息下"。要能收外面的消息，等常驻服务和服务端转发。
 - **webhook 触发**（部署回调）：同上。
 - **教一遍记成职责**：你带 Bot 做完一件事后，它提议"以后每周自己做？"，起草一个职责等你确认。
 - **多个 bot**：只在团队版需要各自身份时再做。
 
-## 七、分几步做
+## 八、分几步做
 
-1. **需求（A）+ 交给 Bot（E）**：数据、命令、队伍标签、手机契约。场景 1 跑通。
+1. **需求（A）+ 交给 Bot（E）+ 任务的关联和盯 PR**：数据、命令、队伍标签、任务详情的"关联"、手机契约。场景 1 跑通。
 2. **职责（B）+ GitHub 事件（C）**：定时任务加触发、说明、笔记、权限上限；`triggers` 贡献点；`github-issues` 插件轮询；
    第一批模板：PR 审阅、CI 失败、站会。场景 2、3、4 跑通。
 3. **巡检加两项 + 第一次见面（F）+ 记忆整理（D）**。场景 5。
@@ -231,7 +301,7 @@ Bot 第一次打开（或者新装后第一次对话）时，先只读地看一�
 ## 参考
 
 - Orca 1.4.301 安装包（`shared/bots/`、`cli/specs/bot*.js`）；文档 https://orca.dev/docs/bots 、https://orca.dev/docs/bots/use-cases ；
-  需求讨论见 https://github.com/stablyai/orca/issues （按讨论数排）、PR #52492、#49561。
+  需求讨论见 https://github.com/stablyai/orca/issues ；T3 Code：https://github.com/pingdotgg/t3code 的 `docs/user/` （按讨论数排）、PR #52492、#49561。
 - Meta Muse：https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/
 - Grok Bot：https://venturebeat.com/orchestration/spacexais-grok-bot-turns-agents-into-persistent-digital-coworkers-that-can-operate-your-apps-for-120-per-month
 - OpenClaw：https://docs.openclaw.ai/concepts/multi-agent

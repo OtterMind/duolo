@@ -199,9 +199,11 @@ function Mine({ api, via, onBack }: { api: ReturnType<typeof feedbackApi>; via: 
             <li key={item.number}>
               <button className="feedback-item" onClick={() => void api.open(item.url).catch(() => {})}>
                 <span className="feedback-item-title">{item.title}</span>
-                <span className={`feedback-state ${item.state ?? ""}`}>
+                <span className={`feedback-state ${item.fixedIn ? "done" : (item.state ?? "")}`}>
                   #{item.number}
-                  {item.state && ` · ${t(STATE_TEXT[item.state])}`}
+                  {item.fixedIn
+                    ? ` · ${t("feedback.state.fixed", { version: item.fixedIn })}`
+                    : item.state && ` · ${t(STATE_TEXT[item.state])}`}
                   {!item.mine && ` · ${t("feedback.metoo")}`}
                 </span>
               </button>

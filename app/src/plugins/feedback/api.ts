@@ -17,7 +17,8 @@ export interface FeedbackDraft { title: string; kind: "bug" | "feature" | null }
 /** An issue sent (`mine`) or joined from this computer. */
 export interface FeedbackReport { number: number; title: string; url: string; mine: boolean; at: number }
 export type FeedbackState = "open" | "done" | "declined" | "duplicate";
-export interface FeedbackMine extends FeedbackReport { state: FeedbackState | null }
+/** `fixedIn`: the release that fixed it, when one has. */
+export interface FeedbackMine extends FeedbackReport { state: FeedbackState | null; fixedIn: string | null }
 
 export type FeedbackApi = ReturnType<typeof feedbackApi>;
 

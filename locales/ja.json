@@ -2063,5 +2063,11 @@
   "feedback.error.notFound": "その Issue は GitHub 上にもうありません。",
   "feedback.error.unavailable": "今は Duolo が代わりに送信できません。GitHub CLI（gh）をインストールしてサインインすれば、自分のアカウントで送信できます。",
   "feedback.error.offline": "Duolo のフィードバックサービスに接続できません。接続を確認してもう一度お試しください。",
-  "feedback.error.failed": "GitHub に受け付けられませんでした。少ししてからもう一度お試しください。"
+  "feedback.error.failed": "GitHub に受け付けられませんでした。少ししてからもう一度お試しください。",
+  "feedback.state.fixed": "{version} で修正済み",
+  "feedback.notify.title": "報告に進展がありました",
+  "feedback.notify.fixed": "「{title}」は {version} で修正されました。Duolo を更新すると使えます。",
+  "feedback.notify.fixedHere": "「{title}」は {version} で修正されました。今お使いのバージョンです。",
+  "feedback.notify.declined": "「{title}」は今のところ予定されていません。理由は GitHub で確認できます。",
+  "feedback.notify.duplicate": "「{title}」は重複として閉じられました。元の報告は GitHub にあります。"
 }

@@ -2063,5 +2063,11 @@
   "feedback.error.notFound": "Issue đó không còn trên GitHub.",
   "feedback.error.unavailable": "Hiện Duolo không gửi giúp bạn được. Cài GitHub CLI (gh) và đăng nhập để tự gửi.",
   "feedback.error.offline": "Không kết nối được dịch vụ phản hồi của Duolo. Kiểm tra kết nối rồi thử lại.",
-  "feedback.error.failed": "GitHub không nhận. Hãy thử lại sau giây lát."
+  "feedback.error.failed": "GitHub không nhận. Hãy thử lại sau giây lát.",
+  "feedback.state.fixed": "Đã sửa trong {version}",
+  "feedback.notify.title": "Phản hồi của bạn có tiến triển",
+  "feedback.notify.fixed": "“{title}” đã được sửa trong {version}. Cập nhật Duolo để dùng bản sửa.",
+  "feedback.notify.fixedHere": "“{title}” đã được sửa trong {version}, chính là phiên bản bạn đang dùng.",
+  "feedback.notify.declined": "“{title}” hiện chưa có kế hoạch. Xem lý do trên GitHub.",
+  "feedback.notify.duplicate": "“{title}” đã đóng vì trùng lặp. Bản gốc ở trên GitHub."
 }

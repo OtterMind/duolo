@@ -8,6 +8,7 @@ pub const PLUGIN_ID: &str = "duolo.feedback";
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -15,8 +16,8 @@ use anyhow::Result;
 use duolo_core::github::Gh;
 use duolo_core::text::truncate_chars;
 use duolo_plugin_api::protocol::{
-    method, AgentAskParams, AgentAskResult, CommandRunParams, ErrorCode, InitializeResult, StorageKey,
-    StorageSetParams, StorageValue,
+    method, AgentAskParams, AgentAskResult, CommandRunParams, ErrorCode, InitializeResult, NotifyParams,
+    ScheduleFireParams, StorageKey, StorageSetParams, StorageValue,
 };
 use duolo_plugin_api::{HostApi, HostApiExt, Job, NativeEntry, NativePlugin, PluginError};
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,10 @@ const SERVICE_TIMEOUT: Duration = GH_TIMEOUT;
 const REPORTS: &str = "reports";
 /// The storage key of this installation's random id, which the service counts "me too"s and limits by.
 const INSTALL: &str = "install";
+/// The storage key of what the user was last told about each issue (`fixed:0.9.3`, `declined`, `duplicate`).
+const TOLD: &str = "told";
+/// Which issues each release fixed, kept with the latest release (`scripts/ci/fixed-issues.mjs`).
+const FIXED_URL: &str = "https://github.com/OtterMind/duolo/releases/latest/download/fixed-issues.json";
 /// How many similar issues the window offers.
 const SIMILAR: usize = 3;
 /// How many issues "My feedback" shows, newest first.
@@ -56,6 +61,8 @@ pub fn entry() -> NativeEntry {
 #[derive(Default)]
 struct Feedback {
     host: Option<Arc<dyn HostApi>>,
+    /// A check for fixed issues is running; the next one waits for its turn.
+    checking: Arc<AtomicBool>,
 }
 
 impl NativePlugin for Feedback {
@@ -78,6 +85,21 @@ impl NativePlugin for Feedback {
                 serde_json::from_str(&args).map_err(|e| PluginError::new(ErrorCode::InvalidParams, e.to_string()))?;
             run(host.as_ref(), &command, args)
         }))
+    }
+
+    /// Every few hours: tell the user about issues of theirs a release fixed or that were closed. It waits on GitHub,
+    /// so it runs on a thread of its own and the plugin answers its calls meanwhile.
+    fn schedule(&mut self, _params: ScheduleFireParams) -> Result<(), PluginError> {
+        let Some(host) = self.host.clone() else { return Ok(()) };
+        if self.checking.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        let checking = self.checking.clone();
+        std::thread::spawn(move || {
+            tell(host.as_ref(), &fixed_versions(), &any_states(&reports(host.as_ref())));
+            checking.store(false, Ordering::SeqCst);
+        });
+        Ok(())
     }
 }
 
@@ -408,11 +430,14 @@ fn remember(host: &dyn HostApi, report: Report) {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Mine {
     #[serde(flatten)]
     report: Report,
     /// `open`, `done`, `declined` or `duplicate`; none when GitHub can't be asked.
     state: Option<&'static str>,
+    /// The release that fixed it, when one has.
+    fixed_in: Option<String>,
 }
 
 /// The issues sent or joined from here with where each stands on GitHub.
@@ -423,9 +448,84 @@ fn mine(host: &dyn HostApi, via: Via) -> Value {
         Via::Gh => issue_states(&all).unwrap_or_default(),
         Via::Duolo => service_states(&all).unwrap_or_default(),
     };
-    let list: Vec<Mine> =
-        all.into_iter().map(|report| Mine { state: states.get(&report.number).copied(), report }).collect();
+    let fixed = fixed_versions();
+    let list: Vec<Mine> = all
+        .into_iter()
+        .map(|report| Mine {
+            state: states.get(&report.number).copied(),
+            fixed_in: fixed.get(&report.number).cloned(),
+            report,
+        })
+        .collect();
     json!(list)
+}
+
+// ---- telling the user ----
+
+/// Which release fixed each issue, from the latest release (or `DUOLO_FEEDBACK_FIXED_URL`); none when it can't be had.
+fn fixed_versions() -> BTreeMap<u64, String> {
+    let url = std::env::var("DUOLO_FEEDBACK_FIXED_URL").ok().filter(|u| !u.is_empty());
+    let response = agent().get(url.as_deref().unwrap_or(FIXED_URL)).call();
+    let body = response.ok().filter(|r| r.status().is_success()).and_then(|mut r| r.body_mut().read_to_string().ok());
+    body.map(|text| parse_fixed(&text)).unwrap_or_default()
+}
+
+fn parse_fixed(text: &str) -> BTreeMap<u64, String> {
+    let value: Value = serde_json::from_str(text).unwrap_or_default();
+    let fixed = value["fixed"].as_object().cloned().unwrap_or_default();
+    fixed.into_iter().filter_map(|(n, v)| Some((n.parse().ok()?, v.as_str()?.to_string()))).collect()
+}
+
+/// Where the issues stand, asked with `gh` when it works, else of the service.
+fn any_states(all: &[Report]) -> BTreeMap<u64, &'static str> {
+    if all.is_empty() {
+        return BTreeMap::new();
+    }
+    issue_states(all).ok().filter(|s| !s.is_empty()).or_else(|| service_states(all).ok()).unwrap_or_default()
+}
+
+/// What to tell about an issue now: fixed in a release, or closed without a fix; nothing while it is open or only
+/// closed as done (the fix may not be released yet).
+fn outcome(number: u64, fixed: &BTreeMap<u64, String>, states: &BTreeMap<u64, &'static str>) -> Option<String> {
+    if let Some(version) = fixed.get(&number) {
+        return Some(format!("fixed:{version}"));
+    }
+    states.get(&number).filter(|s| matches!(**s, "declined" | "duplicate")).map(|s| s.to_string())
+}
+
+/// The notice for `outcome` of the issue titled `title`, in the user's language.
+fn notice(title: &str, outcome: &str) -> String {
+    let title: &dyn std::fmt::Display = &title;
+    match outcome.strip_prefix("fixed:") {
+        Some(fixed) if duolo_core::text::is_older(version(), fixed) => {
+            duolo_core::tf("feedback.notify.fixed", &[("title", title), ("version", &fixed)])
+        }
+        Some(fixed) => duolo_core::tf("feedback.notify.fixedHere", &[("title", title), ("version", &fixed)]),
+        None if outcome == "declined" => duolo_core::tf("feedback.notify.declined", &[("title", title)]),
+        None => duolo_core::tf("feedback.notify.duplicate", &[("title", title)]),
+    }
+}
+
+/// Tells the user once about each issue whose outcome changed since they were last told.
+fn tell(host: &dyn HostApi, fixed: &BTreeMap<u64, String>, states: &BTreeMap<u64, &'static str>) {
+    let saved = host.call_as::<StorageValue>(method::STORAGE_GET, StorageKey { key: TOLD.into() });
+    let mut told: BTreeMap<u64, String> =
+        saved.ok().and_then(|v| serde_json::from_value(v.value).ok()).unwrap_or_default();
+    let mut changed = false;
+    for report in reports(host) {
+        let Some(now) = outcome(report.number, fixed, states) else { continue };
+        if told.get(&report.number) == Some(&now) {
+            continue;
+        }
+        let body = notice(&report.title, &now);
+        let _ = host.notify(NotifyParams { title: duolo_core::t("feedback.notify.title"), body, task: None });
+        told.insert(report.number, now);
+        changed = true;
+    }
+    if changed {
+        let set = StorageSetParams { key: TOLD.into(), value: json!(told) };
+        let _ = host.call(method::STORAGE_SET, json!(set));
+    }
 }
 
 fn service_states(all: &[Report]) -> Result<BTreeMap<u64, &'static str>> {
@@ -712,7 +812,9 @@ mod tests {
         SERVICE.get_or_init(|| {
             use std::io::{BufRead, BufReader, Read, Write};
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            std::env::set_var("DUOLO_FEEDBACK_SERVER", format!("http://{}", listener.local_addr().unwrap()));
+            let address = listener.local_addr().unwrap();
+            std::env::set_var("DUOLO_FEEDBACK_SERVER", format!("http://{address}"));
+            std::env::set_var("DUOLO_FEEDBACK_FIXED_URL", format!("http://{address}/fixed-issues.json"));
             let received = Arc::new(Mutex::new(Vec::new()));
             let log = received.clone();
             std::thread::spawn(move || {
@@ -741,6 +843,7 @@ mod tests {
                         "/v1/feedback/7/plus-one" => ("200 OK", json!({ "count": 3 })),
                         "/v1/feedback/8/plus-one" => ("429 Too Many Requests", json!({ "error": "rateLimited" })),
                         "/v1/feedback/states" => ("200 OK", json!({ "states": { "7": "done", "120": "open", "9": "odd" } })),
+                        "/fixed-issues.json" => ("200 OK", json!({ "version": 1, "fixed": { "7": "0.9.3" } })),
                         _ => ("503 Service Unavailable", json!({ "error": "feedbackUnavailable" })),
                     };
                     let text = answer.to_string();
@@ -781,6 +884,8 @@ mod tests {
         let states: Vec<(u64, Value)> =
             list.as_array().unwrap().iter().map(|m| (m["number"].as_u64().unwrap(), m["state"].clone())).collect();
         assert_eq!(states, [(7, json!("done")), (120, json!("open"))]);
+        let fixed_in: Vec<Value> = list.as_array().unwrap().iter().map(|m| m["fixedIn"].clone()).collect();
+        assert_eq!(fixed_in, [json!("0.9.3"), Value::Null]);
     }
 
     #[test]
@@ -795,6 +900,57 @@ mod tests {
         assert_eq!(user_error(unknown).message, duolo_core::t("feedback.error.unavailable"));
         assert_eq!(Refused("offline".into()).shown(), duolo_core::t("feedback.error.offline"));
         assert_eq!(Refused("feedbackFailed".into()).shown(), duolo_core::t("feedback.error.failed"));
+    }
+
+    #[test]
+    fn reads_which_release_fixed_what() {
+        let fixed = parse_fixed(r#"{"version":1,"fixed":{"12":"0.9.3","x":"1.0.0","13":7}}"#);
+        assert_eq!(fixed.into_iter().collect::<Vec<_>>(), [(12, "0.9.3".to_string())]);
+        assert!(parse_fixed("<html>Not Found</html>").is_empty());
+    }
+
+    #[test]
+    fn tells_each_outcome_once() {
+        duolo_core::i18n::set_locale("en");
+        /// Also records notices.
+        #[derive(Default)]
+        struct Telling {
+            store: Fake,
+            notices: Mutex<Vec<String>>,
+        }
+        impl HostApi for Telling {
+            fn call(&self, method: &str, params: Value) -> Result<Value, PluginError> {
+                if method == method::NOTIFY {
+                    self.notices.lock().unwrap().push(params["body"].as_str().unwrap().to_string());
+                    return Ok(Value::Null);
+                }
+                self.store.call(method, params)
+            }
+        }
+        let host = Telling::default();
+        let report =
+            |number, title: &str| Report { number, title: title.into(), url: String::new(), mine: true, at: 0 };
+        remember(&host, report(1, "Input drops characters"));
+        remember(&host, report(2, "Split terminals"));
+        remember(&host, report(3, "Filter by project"));
+        let states: BTreeMap<u64, &str> = [(1, "done"), (2, "declined"), (3, "done")].into();
+        let fixed: BTreeMap<u64, String> = [(1, "999.0.0".to_string())].into();
+
+        tell(&host, &fixed, &states);
+        let notices = host.notices.lock().unwrap().clone();
+        assert_eq!(notices.len(), 2, "issue 3 is done but in no release yet: {notices:?}");
+        assert!(notices.iter().any(|n| n.contains("Input drops characters") && n.contains("999.0.0")));
+        assert!(notices.iter().any(|n| n.contains("Split terminals")));
+
+        tell(&host, &fixed, &states);
+        assert_eq!(host.notices.lock().unwrap().len(), 2, "nothing new, nothing told");
+
+        let fixed: BTreeMap<u64, String> = [(1, "999.0.0".to_string()), (3, "0.0.1".to_string())].into();
+        tell(&host, &fixed, &states);
+        let notices = host.notices.lock().unwrap().clone();
+        assert_eq!(notices.len(), 3);
+        assert_eq!(notices[2], notice("Filter by project", "fixed:0.0.1"));
+        assert_ne!(notice("x", "fixed:0.0.1"), notice("x", "fixed:999.0.0"), "already have it, or update to get it");
     }
 
     #[test]

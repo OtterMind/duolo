@@ -1,6 +1,6 @@
 # 提需求和 bug（设计）
 
-状态：**在做**。第 1～3 步已完成（见文末"进度"）。社区聊天放在后面做，见 [readmex-community.md](readmex-community.md)；两件事互不依赖，反馈不经过 ReadmeX。
+状态：**第 1～4 步都已完成**（见文末"进度"），还没在真的 GitHub 上走过一遍。社区聊天放在后面做，见 [readmex-community.md](readmex-community.md)；两件事互不依赖，反馈不经过 ReadmeX。
 
 设计稿：[docs/design/community/](design/community/README.md) 里的 Feedback、Fixed 两张。
 
@@ -8,7 +8,7 @@
 
 - 一句话就能给 Duolo 提需求或 bug，不填表。
 - 提上去就是 [OtterMind/duolo](https://github.com/OtterMind/duolo) 的 GitHub issue，开发者在 GitHub 上照常处理。
-- 修好了，Duolo 告诉用户在哪个版本修好的，可以直接重启更新。
+- 修好了，Duolo 告诉用户在哪个版本修好的。
 
 ## 用户看到的样子
 
@@ -26,8 +26,10 @@
    | 已在 0.9.3 修好 | 发布的版本里包含它 |
    | 暂不做 / 重复 | 关闭为"不计划做"或"重复"，点开看 GitHub 上的说明 |
 
-7. **修好了通知**：某条变成"已在 X 修好"、并且用户能用上 X 时（已经是 X 或更新的版本，或者 X 已经在后台下载好），发一次提醒：
-   "你反馈的『…』已在 0.9.3 修好"，已下载好就带"重启更新"按钮。每条只提醒一次。"暂不做/重复"也提醒一次；"已做好，下个版本带上"只在列表里显示，不打扰。
+7. **修好了通知**：某条出现在最新发布的修复清单里时，发一次系统通知："『…』已在 0.9.3 修好，更新 Duolo 就能用上"
+   （已经是这个版本或更新的，说"你现在用的就是这个版本"）。新版本 Duolo 自己会在后台下载，侧边栏的更新按钮负责重启，
+   所以插件不需要知道下载状态，通知里也不放按钮。"暂不做/重复"也通知一次；"已做好，下个版本带上"只在列表里显示，不打扰。
+   每条每种结果只通知一次（记在插件存储的 `told` 里）。
 
 ## 怎么提交
 
@@ -92,7 +94,6 @@ GitHub 上 issue 关闭时并不知道会进哪个版本，靠发版流程补上
 |---|---|
 | 应用级的按钮和菜单项 | 侧边栏底部按钮，打开插件自己的窗口：已做，`app_actions`（清单里写 `icon`、`title`、`action = "panel:<id>"`，窗口是 `APP_VIEWS` 里的原生视图）。"帮助"菜单里的项之后加 |
 | 插件窗口打开网页 | 已做，插件上下文多了 `openUrl`（只许 `https://`） |
-| 读更新状态 | 当前版本、后台已下载好的版本、"重启更新"动作；现在只在 `duolo-app/src/updater.rs` 里 |
 | 定时 | 跟着更新检查的节奏（6 小时）跑一次；已有 `schedule` 的话直接用 |
 
 服务端（`server/src/feedback.ts`）加四个接口，不需要登录，按地址和电脑的随机编号限频（每个地址、每台电脑每天最多 10 条，整个服务每天最多 300 条）：
@@ -117,7 +118,7 @@ GitHub 上 issue 关闭时并不知道会进哪个版本，靠发版流程补上
 
 | 步 | 内容 |
 |---|---|
-| 1 | 内核：应用级按钮和菜单项、插件读更新状态 |
+| 1 | 内核：应用级按钮、插件窗口打开网页 |
 | 2 | `duolo.feedback`：对话框、正文和去隐私、用 `gh` 提交、查重、我的反馈、14 种语言 |
 | 3 | 服务端三个接口和限频；插件在没有 `gh` 时改走服务端 |
 | 4 | 发版流程：`fixed-issues.json`、发布后在 issue 下回复、发布说明"修复了"；插件读它、发"修好了"提醒 |
@@ -127,10 +128,14 @@ GitHub 上 issue 关闭时并不知道会进哪个版本，靠发版流程补上
 
 ## 进度
 
-- 第 1 步：`app_actions` 和插件上下文的 `openUrl` 已做。读更新状态放到第 4 步一起做。
+- 第 1 步：`app_actions` 和插件上下文的 `openUrl` 已做。原来想加的"读更新状态"不需要了（见上面第 7 条）。
 - 第 2 步：`duolo.feedback` 已做。命令 `status`、`search`、`draft`、`submit`、`join`、`mine`，都在后台跑（`Job`）；
   "我的反馈"一次 GraphQL 查全部状态，有一条查不到（删了、转走了）就逐条查、跳过它。
 - 第 3 步：服务端四个接口已做（`server/test/feedback.test.ts` 用假的 GitHub 测）。插件的 `status` 先看 `gh`，没有就问服务端在不在，
   把走哪条路（`via`：`gh` / `duolo`）交给窗口，之后的命令都带着它；两条都不通时提交按钮不可用，提示装好并登录 `gh`。
   上线前要在生产环境配 `FEEDBACK_GITHUB_TOKEN`（`deploy/.env.production.example`）。
-
+- 第 4 步：发版流程（`scripts/ci/fixed-issues.mjs`，测试在同目录）：
+  - 打标签时 `release.yml` 的 `fixed-issues` 任务找出上一个 `v*` 标签以来合并的 PR 关闭的 issue（还有提交说明里写了 `Fixes #12` 的），
+    加到上一个版本的清单上，作为 `fixed-issues.json` 放进草稿 Release。
+  - 正式发布后 `release-published.yml` 的 `fixed-issues` 任务在这些 issue 下回 "Fixed in v0.9.3"，发布说明末尾加 "Fixed" 一节；重跑不会重复。
+  - 插件每 6 小时（`schedules`，`17 */6 * * *`）读 `releases/latest/download/fixed-issues.json` 和 issue 状态，发通知；"我的反馈"里显示"已在 X 修好"。

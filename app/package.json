@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && node scripts/check-i18n.mjs && node scripts/check-colors.mjs && node ../sdk/typescript/generate.mjs --check && vite build",
     "check": "tsc --noEmit && node scripts/check-i18n.mjs && node scripts/check-colors.mjs",
-    "test": "vitest run && node --test ../sdk/typescript/sdk.test.mjs ../sdk/runner/runner.test.mjs",
+    "test": "vitest run && node --test ../sdk/typescript/sdk.test.mjs ../sdk/runner/runner.test.mjs ../scripts/ci/fixed-issues.test.mjs",
     "tauri": "cd ../crates/duolo-app && tauri"
   },
   "dependencies": {

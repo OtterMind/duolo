@@ -2063,5 +2063,11 @@
   "feedback.error.notFound": "Issue itu sudah tidak ada di GitHub.",
   "feedback.error.unavailable": "Saat ini Duolo tidak bisa mengirimkannya untuk Anda. Pasang GitHub CLI (gh) lalu masuk untuk mengirim sendiri.",
   "feedback.error.offline": "Tidak dapat menghubungi layanan masukan Duolo. Periksa koneksi Anda lalu coba lagi.",
-  "feedback.error.failed": "GitHub tidak menerimanya. Coba lagi sebentar lagi."
+  "feedback.error.failed": "GitHub tidak menerimanya. Coba lagi sebentar lagi.",
+  "feedback.state.fixed": "Diperbaiki di {version}",
+  "feedback.notify.title": "Ada kabar soal masukan Anda",
+  "feedback.notify.fixed": "“{title}” sudah diperbaiki di {version}. Perbarui Duolo untuk mendapatkannya.",
+  "feedback.notify.fixedHere": "“{title}” sudah diperbaiki di {version}, versi yang Anda pakai.",
+  "feedback.notify.declined": "“{title}” belum direncanakan untuk saat ini. Lihat alasannya di GitHub.",
+  "feedback.notify.duplicate": "“{title}” ditutup sebagai duplikat. Yang asli ada di GitHub."
 }

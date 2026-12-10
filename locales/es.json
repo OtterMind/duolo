@@ -2063,5 +2063,11 @@
   "feedback.error.notFound": "Ese issue ya no existe en GitHub.",
   "feedback.error.unavailable": "Ahora Duolo no puede enviarlo por ti. Instala GitHub CLI (gh) e inicia sesión para enviarlo tú.",
   "feedback.error.offline": "No se pudo conectar con el servicio de comentarios de Duolo. Revisa tu conexión e inténtalo de nuevo.",
-  "feedback.error.failed": "GitHub no lo aceptó. Inténtalo de nuevo en un momento."
+  "feedback.error.failed": "GitHub no lo aceptó. Inténtalo de nuevo en un momento.",
+  "feedback.state.fixed": "Corregido en {version}",
+  "feedback.notify.title": "Novedades de tus comentarios",
+  "feedback.notify.fixed": "«{title}» está corregido en {version}. Actualiza Duolo para tenerlo.",
+  "feedback.notify.fixedHere": "«{title}» está corregido en {version}, la versión que tienes.",
+  "feedback.notify.declined": "«{title}» no está previsto por ahora. Mira el motivo en GitHub.",
+  "feedback.notify.duplicate": "«{title}» se cerró como duplicado. El original está en GitHub."
 }

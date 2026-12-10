@@ -4,7 +4,8 @@ name: Release published
 # - attaches install.sh / install.ps1 from the tag, so releases/latest/download/install.sh works independently of the website;
 # - puts the install commands at the top of the release notes;
 # - asks the Homebrew tap to pick it up now (it also checks every two hours on its own);
-# - submits the new version to winget.
+# - submits the new version to winget;
+# - says "Fixed in …" under the issues it fixed and lists them in the notes (scripts/ci/fixed-issues.mjs).
 # The Homebrew and winget steps need tokens (docs/install-channels.md) and are skipped without them.
 on:
   release:
@@ -82,6 +83,24 @@ jobs:
             cat notes.md
           } > new-notes.md
           gh release edit "$TAG" --notes-file new-notes.md
+
+  fixed-issues:
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'v') && !github.event.release.prerelease
+    # After the install commands, which also rewrite the notes.
+    needs: installers
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Tell the issues this version fixed
+        run: node scripts/ci/fixed-issues.mjs publish "$TAG"
 
   homebrew:
     if: startsWith(github.event.release.tag_name || inputs.tag, 'v') && !github.event.release.prerelease

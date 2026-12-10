@@ -2063,5 +2063,11 @@
   "feedback.error.notFound": "Dieses Issue gibt es auf GitHub nicht mehr.",
   "feedback.error.unavailable": "Duolo kann gerade nicht für dich senden. Installiere die GitHub CLI (gh) und melde dich an, um selbst zu senden.",
   "feedback.error.offline": "Duolos Feedback-Dienst ist nicht erreichbar. Prüfe deine Verbindung und versuch es noch einmal.",
-  "feedback.error.failed": "GitHub hat es nicht angenommen. Versuch es gleich noch einmal."
+  "feedback.error.failed": "GitHub hat es nicht angenommen. Versuch es gleich noch einmal.",
+  "feedback.state.fixed": "Behoben in {version}",
+  "feedback.notify.title": "Neues zu deinem Feedback",
+  "feedback.notify.fixed": "„{title}“ ist in {version} behoben. Aktualisiere Duolo, um es zu bekommen.",
+  "feedback.notify.fixedHere": "„{title}“ ist in {version} behoben, der Version, die du hast.",
+  "feedback.notify.declined": "„{title}“ ist vorerst nicht geplant. Den Grund findest du auf GitHub.",
+  "feedback.notify.duplicate": "„{title}“ wurde als Duplikat geschlossen. Das Original ist auf GitHub."
 }

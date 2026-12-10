@@ -2063,5 +2063,11 @@
   "feedback.error.notFound": "這個 issue 在 GitHub 上已經不存在了。",
   "feedback.error.unavailable": "Duolo 現在無法代你送出。安裝 GitHub CLI（gh）並登入後，可以用自己的帳號送出。",
   "feedback.error.offline": "連不上 Duolo 的回饋服務。檢查一下網路再試。",
-  "feedback.error.failed": "GitHub 沒有收下，稍後再試。"
+  "feedback.error.failed": "GitHub 沒有收下，稍後再試。",
+  "feedback.state.fixed": "已在 {version} 修好",
+  "feedback.notify.title": "你的回饋有進展了",
+  "feedback.notify.fixed": "「{title}」已在 {version} 修好，更新 Duolo 就能用上。",
+  "feedback.notify.fixedHere": "「{title}」已在 {version} 修好，你現在用的就是這個版本。",
+  "feedback.notify.declined": "「{title}」暫時不處理，原因可以在 GitHub 上查看。",
+  "feedback.notify.duplicate": "「{title}」和既有的回饋重複，已關閉，原本那則在 GitHub 上。"
 }

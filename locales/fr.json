@@ -2063,5 +2063,11 @@
   "feedback.error.notFound": "Cet issue n'existe plus sur GitHub.",
   "feedback.error.unavailable": "Duolo ne peut pas l'envoyer pour vous pour le moment. Installez GitHub CLI (gh) et connectez-vous pour l'envoyer vous-même.",
   "feedback.error.offline": "Impossible de joindre le service de retours de Duolo. Vérifiez votre connexion et réessayez.",
-  "feedback.error.failed": "GitHub ne l'a pas accepté. Réessayez dans un instant."
+  "feedback.error.failed": "GitHub ne l'a pas accepté. Réessayez dans un instant.",
+  "feedback.state.fixed": "Corrigé dans {version}",
+  "feedback.notify.title": "Du nouveau sur vos retours",
+  "feedback.notify.fixed": "« {title} » est corrigé dans {version}. Mettez Duolo à jour pour en profiter.",
+  "feedback.notify.fixedHere": "« {title} » est corrigé dans {version}, la version que vous avez.",
+  "feedback.notify.declined": "« {title} » n'est pas prévu pour l'instant. Voir pourquoi sur GitHub.",
+  "feedback.notify.duplicate": "« {title} » a été fermé comme doublon. L'original est sur GitHub."
 }

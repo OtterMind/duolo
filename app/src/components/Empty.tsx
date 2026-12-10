@@ -75,12 +75,17 @@ function Welcome({
   );
 }
 
-/** 环境检查：git、Agent CLI、语音。缺少 Agent 时提示安装。 */
+/**
+ * The environment checks: git, the agent CLIs, voice. Agents that aren't installed are left out once one is; with
+ * none installed they are all listed, with how to install them. One installed but too old still shows.
+ */
 function EnvLine({ env }: { env: Check[] | null }) {
   const t = useT();
   const voiceEnabled = useVoiceEnabled();
   if (!env || env.length === 0) return null;
-  env = env.filter((c) => voiceEnabled || c.kind !== "voice");
+  const anyAgent = env.some((c) => c.kind === "agent" && c.ok);
+  const shown = (c: Check) => (c.kind === "voice" ? voiceEnabled : c.kind !== "agent" || c.ok || c.minimum || !anyAgent);
+  env = env.filter(shown);
   const missing = env.filter((c) => !c.ok && c.kind !== "voice");
   return (
     <p className="env">

@@ -357,7 +357,7 @@
           {
             "agent": { "kind": "codex", "name": "Codex", "reviews": true },
             "usage": true,
-            "accounts": [{ "id": "", "source": "default", "chosen": true, "plan": "Plus", "extra": { "kind": "credits", "balance": 3.75, "unlimited": false }, "resetCredits": 2 }]
+            "accounts": [{ "id": "", "source": "default", "chosen": true, "plan": "Plus", "extra": { "kind": "credits", "balance": 3.75, "unlimited": false }, "resetCredits": 2, "problem": "expired" }]
           }
         ]
       }

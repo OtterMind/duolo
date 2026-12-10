@@ -229,6 +229,8 @@ private fun AccountCard(agent: AgentAccounts, account: AccountOverview, index: I
         }
         val problem = when {
             account.signedIn == false || account.problem == "signedOut" -> t("usage.signedOut")
+            // Updates by itself the next time the agent runs with this account: no need to sign in again.
+            account.problem == "expired" -> t("usage.expired", "agent" to agent.agent.name)
             account.problem == "failed" -> t("usage.failed")
             else -> null
         }

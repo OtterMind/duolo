@@ -1114,6 +1114,8 @@
   "usage.signIn": "重新登入",
   "usage.failed": "查不到額度",
   "usage.stale": "這次沒查到，顯示的是{time}的資料",
+  "usage.expired": "登入權杖過期了，下次執行 {agent} 時會自動更新",
+  "usage.expiredStale": "登入權杖過期了，顯示的是{time}的資料；下次執行 {agent} 時會自動更新",
   "usage.noData": "還沒有資料",
   "usage.paceFast": "照現在的速度，約 {time} 用完",
   "usage.paceSteady": "節奏正常，重置前用不完",

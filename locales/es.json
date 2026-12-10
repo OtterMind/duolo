@@ -1114,6 +1114,8 @@
   "usage.signIn": "Volver a iniciar sesión",
   "usage.failed": "No se pudo comprobar el uso",
   "usage.stale": "No se pudo actualizar: datos de {time}",
+  "usage.expired": "La sesión caducó: el uso se actualizará la próxima vez que se ejecute {agent}",
+  "usage.expiredStale": "La sesión caducó: datos de {time}; se actualizará la próxima vez que se ejecute {agent}",
   "usage.noData": "Aún no hay datos",
   "usage.paceFast": "A este ritmo se agotará hacia las {time}",
   "usage.paceSteady": "Buen ritmo: no se agotará antes del reinicio",

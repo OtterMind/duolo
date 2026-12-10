@@ -110,7 +110,7 @@ extension JSONValue {
                 #expect(claude[1].inUse == 2 && claude[1].windows[0].percent == 82.5 && claude[1].windows[0].runsOutAt == 1_795_370_900_000)
                 #expect(claude[2].signedIn == false && claude[2].problem == "signedOut" && claude[2].email.isEmpty && claude[2].checkedAt == nil)
                 let codex = a.agents[1].accounts[0]
-                #expect(codex.extra == .credits(balance: 3.75, unlimited: false) && codex.resetCredits == 2 && codex.windows.isEmpty)
+                #expect(codex.extra == .credits(balance: 3.75, unlimited: false) && codex.resetCredits == 2 && codex.windows.isEmpty && codex.problem == "expired")
             case .overview(let o):
                 kinds.append("overview")
                 #expect(o.dispatchDisabled && o.reviewsDisabled && o.automationsDisabled)

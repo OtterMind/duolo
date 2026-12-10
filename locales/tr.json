@@ -1114,6 +1114,8 @@
   "usage.signIn": "Yeniden giriş yap",
   "usage.failed": "Kullanım kontrol edilemedi",
   "usage.stale": "Yenilenemedi — {time} tarihli veriler gösteriliyor",
+  "usage.expired": "Oturum süresi doldu — kullanım, {agent} bir sonraki çalıştığında güncellenir",
+  "usage.expiredStale": "Oturum süresi doldu — {time} tarihli veriler gösteriliyor; {agent} bir sonraki çalıştığında güncellenir",
   "usage.noData": "Henüz veri yok",
   "usage.paceFast": "Bu hızla yaklaşık {time} tükenir",
   "usage.paceSteady": "Hız normal — sıfırlanmadan önce tükenmez",

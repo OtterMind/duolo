@@ -1114,6 +1114,8 @@
   "usage.signIn": "Accedi di nuovo",
   "usage.failed": "Impossibile verificare l'utilizzo",
   "usage.stale": "Aggiornamento non riuscito — dati di {time}",
+  "usage.expired": "Accesso scaduto: l'utilizzo si aggiornerà al prossimo avvio di {agent}",
+  "usage.expiredStale": "Accesso scaduto: dati di {time}; si aggiornerà al prossimo avvio di {agent}",
   "usage.noData": "Nessun dato per ora",
   "usage.paceFast": "Di questo passo finirà verso le {time}",
   "usage.paceSteady": "Ritmo regolare — non finirà prima dell'azzeramento",

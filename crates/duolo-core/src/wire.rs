@@ -351,7 +351,8 @@ pub struct AccountOverview {
     /// When the usage shown was read (Unix milliseconds); absent while it is being checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked_at: Option<u64>,
-    /// Why the last check failed: `signedOut` or `failed`.
+    /// Why the last check failed: `signedOut`, `expired` (updates the next time the agent runs) or `failed`. Phones
+    /// show nothing for one they don't know.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
 }

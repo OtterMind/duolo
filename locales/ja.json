@@ -1114,6 +1114,8 @@
   "usage.signIn": "もう一度サインイン",
   "usage.failed": "使用量を取得できませんでした",
   "usage.stale": "更新できませんでした — {time}のデータを表示中",
+  "usage.expired": "サインインの期限が切れました — 次に {agent} を実行したときに更新されます",
+  "usage.expiredStale": "サインインの期限が切れました — {time}のデータを表示中。次に {agent} を実行したときに更新されます",
   "usage.noData": "まだデータがありません",
   "usage.paceFast": "このペースだと {time} ごろに使い切ります",
   "usage.paceSteady": "ペースは順調です — リセットまでに使い切りません",

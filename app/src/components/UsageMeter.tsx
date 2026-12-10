@@ -335,7 +335,9 @@ function UsagePanel({
                         .join(" · ")
                     : o.problem === "signedOut"
                       ? t("usage.signedOut")
-                      : t("usage.noData")}
+                      : o.problem === "expired"
+                        ? t("usage.expired", { agent: pluginName(o.agent) })
+                        : t("usage.noData")}
                 </div>
               </div>
               {chosen === o.account ? (
@@ -376,7 +378,8 @@ function UsagePanel({
   );
 }
 
-/** 没查到：没登录给"重新登录"；查询失败、有旧数据时说明是什么时候的。 */
+/** Not checked: signed out offers signing in again; an expired token waits for the agent to renew it; otherwise how
+ *  old the data shown is. */
 function Problem({ usage, now }: { usage: AccountUsage; now: number }) {
   const { t, locale } = useI18n();
   if (usage.problem === "signedOut") {
@@ -387,6 +390,16 @@ function Problem({ usage, now }: { usage: AccountUsage; now: number }) {
           <LogIn size={12} strokeWidth={2} />
           {t("usage.signIn")}
         </button>
+      </div>
+    );
+  }
+  if (usage.problem === "expired") {
+    const agent = pluginName(usage.agent);
+    return (
+      <div className="usage-note usage-problem">
+        {usage.checkedAt != null
+          ? t("usage.expiredStale", { agent, time: ago(usage.checkedAt, locale, now) })
+          : t("usage.expired", { agent })}
       </div>
     );
   }

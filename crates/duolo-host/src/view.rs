@@ -1220,7 +1220,7 @@ pub struct UsageView {
     pub reset_credits: Option<u32>,
     /// 显示的数据是什么时候查到的（Unix 秒）。
     pub checked_at: Option<u64>,
-    /// 最近一次没查到的原因：`signedOut`、`failed`。
+    /// Why the latest check failed: `signedOut`, `expired` (updates the next time the agent runs) or `failed`.
     pub problem: Option<&'static str>,
 }
 
@@ -1294,6 +1294,7 @@ impl UsageView {
             checked_at: usage.checked_at,
             problem: usage.problem.map(|p| match p {
                 UsageProblem::SignedOut => "signedOut",
+                UsageProblem::Expired => "expired",
                 UsageProblem::Failed => "failed",
             }),
         }

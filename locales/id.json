@@ -1114,6 +1114,8 @@
   "usage.signIn": "Masuk lagi",
   "usage.failed": "Tidak bisa memeriksa kuota",
   "usage.stale": "Gagal memperbarui — menampilkan data dari {time}",
+  "usage.expired": "Sesi kedaluwarsa — penggunaan diperbarui saat {agent} dijalankan lagi",
+  "usage.expiredStale": "Sesi kedaluwarsa — menampilkan data dari {time}; diperbarui saat {agent} dijalankan lagi",
   "usage.noData": "Belum ada data",
   "usage.paceFast": "Dengan laju ini akan habis sekitar {time}",
   "usage.paceSteady": "Laju aman — tidak habis sebelum direset",

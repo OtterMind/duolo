@@ -1114,6 +1114,8 @@
   "usage.signIn": "Erneut anmelden",
   "usage.failed": "Nutzung konnte nicht abgerufen werden",
   "usage.stale": "Aktualisierung fehlgeschlagen – Daten von {time}",
+  "usage.expired": "Anmeldung abgelaufen – die Nutzung wird beim nächsten Start von {agent} aktualisiert",
+  "usage.expiredStale": "Anmeldung abgelaufen – Daten von {time}; wird beim nächsten Start von {agent} aktualisiert",
   "usage.noData": "Noch keine Daten",
   "usage.paceFast": "Bei diesem Tempo aufgebraucht gegen {time}",
   "usage.paceSteady": "Im Plan – vor dem Zurücksetzen nicht aufgebraucht",

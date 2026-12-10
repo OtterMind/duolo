@@ -603,8 +603,8 @@ export interface AccountUsage {
   resetCredits: number | null;
   /** 显示的数据是什么时候查到的（Unix 秒）。 */
   checkedAt: number | null;
-  /** 最近一次没查到的原因。 */
-  problem: "signedOut" | "failed" | null;
+  /** Why the latest check failed; `expired` updates the next time the agent runs with this account. */
+  problem: "signedOut" | "expired" | "failed" | null;
 }
 
 export interface ProviderUsage {

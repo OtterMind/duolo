@@ -465,7 +465,7 @@ pub struct AccountOverview {
     pub reset_credits: Option<u32>,
     #[serde(default)]
     pub checked_at: Option<u64>,
-    /// `signedOut`, `failed`.
+    /// `signedOut`, `expired`, `failed`.
     #[serde(default)]
     pub problem: Option<String>,
 }
@@ -522,7 +522,7 @@ SetAutoSwitchAccount { on: bool },
 - **页面**（iOS `AccountsView.swift`，Android `AccountsScreen.kt`）：最上面是"用完自动换账号"的开关；然后每种 Agent 一组，
   每个账号一张卡片：名字（邮箱，没有时用 `account.default` / `account.unnamed`）、来源、套餐、"在用 N 个"，每个窗口一条进度条
   （颜色按 `level`，和桌面一致），下面一行"x 小时后恢复"或者"照这个速度大约 15:20 用完"，最后是"x 分钟前更新"。
-  选中的账号带勾；其他账号右边是"切换"。查不到时显示 `usage.signedOut` / `usage.failed`，并提示在电脑上重新登录。
+  选中的账号带勾；其他账号右边是"切换"。查不到时显示 `usage.signedOut` / `usage.failed`，并提示在电脑上重新登录；令牌过期（`expired`）显示 `usage.expired`：下次运行这个 Agent 时自动更新，不用重新登录。
   下拉刷新发 `force: true`。
 - 手机上算剩余时间、颜色、节奏的规则，和桌面用同一组样例（`behavior.json` 加 `usage` 段落）。
 - 文案尽量用现有的 `usage.*`、`account.*`，新增 `mobile.accounts.*`（"在电脑上添加账号"、"切换后，之后启动的 Agent 用它"等）。

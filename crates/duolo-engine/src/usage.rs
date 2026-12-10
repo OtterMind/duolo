@@ -36,11 +36,14 @@ impl UsageTarget {
     }
 }
 
-/// 最近一次没查到的原因。
+/// Why the latest reading failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UsageProblem {
-    /// 没登录、令牌过期或者被拒绝：要重新登录（或者等 Agent 自己刷新令牌）。
+    /// Signed out, or a token refused with nothing to renew it: sign in again.
     SignedOut,
+    /// The token expired or was refused, and the agent renews it the next time it runs with this account (Duolo never
+    /// does, see [`duolo_agent::NoQuery::Expired`]): the last reading stays until then.
+    Expired,
     /// 网络或接口出错。
     Failed,
 }
@@ -427,7 +430,10 @@ fn busy_for(retry_after: Option<&str>) -> Duration {
 fn fetch(target: &UsageTarget) -> Result<Fetched, Failure> {
     let signed_out = |why: &str| Failure::new(UsageProblem::SignedOut, why);
     let at = target.plugin.usage_location(&target.home, &target.account).ok_or_else(|| signed_out("no folder"))?;
-    let query = target.source.query(&at, unix_now()).ok_or_else(|| signed_out("no token, or it has expired"))?;
+    let query = target.source.query(&at, unix_now()).map_err(|why| match why {
+        duolo_agent::NoQuery::SignedOut => signed_out("no token"),
+        duolo_agent::NoQuery::Expired => Failure::new(UsageProblem::Expired, "the token has expired"),
+    })?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .max_redirects(0)
         .timeout_global(Some(TIMEOUT))
@@ -442,6 +448,7 @@ fn fetch(target: &UsageTarget) -> Result<Fetched, Failure> {
     let failed = |why: String| Failure::new(UsageProblem::Failed, why);
     let mut response = request.call().map_err(|err| failed(format!("no answer: {err}")))?;
     match response.status().as_u16() {
+        401 | 403 if query.renewable => return Err(Failure::new(UsageProblem::Expired, "the token was refused")),
         401 | 403 => return Err(signed_out("the token was refused")),
         429 => {
             let wait = busy_for(response.headers().get("retry-after").and_then(|v| v.to_str().ok()));

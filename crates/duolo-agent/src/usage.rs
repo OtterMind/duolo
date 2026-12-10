@@ -49,7 +49,20 @@ pub struct UsageQuery {
     pub plan: Option<String>,
     /// 订阅续到什么时候（Unix 秒），知道时才有。
     pub renews_at: Option<u64>,
+    /// The agent holds what renews the token: refused, it is renewed the next time the agent runs with this account,
+    /// rather than signed out.
+    pub renewable: bool,
     pub parse: fn(&Value) -> UsageReport,
+}
+
+/// Why there is no request to send for an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoQuery {
+    /// No credentials, or none that can be renewed: sign in again.
+    SignedOut,
+    /// The token has expired and the agent renews it the next time it runs with this account. Nobody else does: a
+    /// renewal spends the old refresh token, so renewing it here could sign out the agent using it.
+    Expired,
 }
 
 impl UsageQuery {
@@ -117,8 +130,8 @@ pub enum ResetOutcome {
 
 /// A compiled provider for an account usage source. Times are Unix seconds.
 pub trait UsageSource: std::fmt::Debug + Send + Sync {
-    /// Prepare a request outside the engine lock. Return None for missing or expired credentials.
-    fn query(&self, at: &UsageLocation, now: u64) -> Option<UsageQuery>;
+    /// Prepare a request outside the engine lock; why not, for missing or expired credentials.
+    fn query(&self, at: &UsageLocation, now: u64) -> Result<UsageQuery, NoQuery>;
 
     /// Whether the provider has usage-limit resets to spend ([`UsageSource::reset`]).
     fn offers_reset(&self) -> bool {

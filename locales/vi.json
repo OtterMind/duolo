@@ -1114,6 +1114,8 @@
   "usage.signIn": "Đăng nhập lại",
   "usage.failed": "Không kiểm tra được hạn mức",
   "usage.stale": "Không làm mới được — đang hiển thị dữ liệu từ {time}",
+  "usage.expired": "Phiên đăng nhập đã hết hạn — mức dùng sẽ cập nhật vào lần chạy {agent} tiếp theo",
+  "usage.expiredStale": "Phiên đăng nhập đã hết hạn — đang hiển thị dữ liệu từ {time}; sẽ cập nhật vào lần chạy {agent} tiếp theo",
   "usage.noData": "Chưa có dữ liệu",
   "usage.paceFast": "Với tốc độ này sẽ hết vào khoảng {time}",
   "usage.paceSteady": "Tốc độ ổn — sẽ không hết trước khi đặt lại",

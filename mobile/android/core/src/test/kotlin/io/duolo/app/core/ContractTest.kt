@@ -192,7 +192,7 @@ class WireContractTest {
                     assertTrue(claude[2].signedIn == false && claude[2].problem == "signedOut" && claude[2].email.isEmpty() && claude[2].checkedAt == null)
                     val codex = a.agents[1].accounts[0]
                     assertEquals(ExtraUsageOverview("credits", balance = 3.75), codex.extra)
-                    assertTrue(codex.resetCredits == 2 && codex.windows.isEmpty() && codex.plan == "Plus")
+                    assertTrue(codex.resetCredits == 2 && codex.windows.isEmpty() && codex.plan == "Plus" && codex.problem == "expired")
                 }
                 is DesktopMessage.Changes -> "changes".also {
                     val changes = m.changes

@@ -7,23 +7,32 @@ const CHATGPT_USAGE: &str = "https://chatgpt.com/backend-api/wham/usage";
 /// Spends one usage-limit reset, as the Codex CLI does (`/wham/rate-limit-reset-credits/consume`).
 const CHATGPT_RESET: &str = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume";
 
-/// The account's tokens and the headers that carry them; None when signed out or the token has expired.
-fn signed_in(at: &UsageLocation, now: u64) -> Option<(Value, Vec<(&'static str, String)>)> {
-    let auth = read_json(&at.dir().join("auth.json"))?;
-    let tokens = auth.get("tokens")?.clone();
-    let token = tokens.get("access_token")?.as_str().filter(|t| !t.is_empty())?;
+/// Headers that carry the account's token.
+type Headers = Vec<(&'static str, String)>;
+
+/// The account's tokens and the headers that carry them; why not when signed out or the token has expired.
+fn signed_in(at: &UsageLocation, now: u64) -> Result<(Value, Headers), NoQuery> {
+    let auth = read_json(&at.dir().join("auth.json")).ok_or(NoQuery::SignedOut)?;
+    let tokens = auth.get("tokens").filter(|t| t.is_object()).ok_or(NoQuery::SignedOut)?.clone();
+    let token = tokens.get("access_token").and_then(Value::as_str).filter(|t| !t.is_empty());
+    let token = token.ok_or(NoQuery::SignedOut)?;
     if jwt_claims(token).and_then(|c| c.get("exp")?.as_u64()).is_some_and(|exp| exp <= now + EXPIRY_MARGIN) {
-        return None;
+        return Err(if renewable(&tokens) { NoQuery::Expired } else { NoQuery::SignedOut });
     }
     let mut headers = vec![("Authorization", format!("Bearer {token}"))];
     if let Some(account) = tokens.get("account_id").and_then(Value::as_str).filter(|a| !a.is_empty()) {
         headers.push(("chatgpt-account-id", account.to_string()));
     }
-    Some((tokens, headers))
+    Ok((tokens, headers))
+}
+
+/// Codex holds a refresh token, and renews the access token with it the next time it runs.
+fn renewable(tokens: &Value) -> bool {
+    tokens.get("refresh_token").and_then(Value::as_str).is_some_and(|t| !t.is_empty())
 }
 
 impl UsageSource for ChatGpt {
-    fn query(&self, at: &UsageLocation, now: u64) -> Option<UsageQuery> {
+    fn query(&self, at: &UsageLocation, now: u64) -> Result<UsageQuery, NoQuery> {
         let (tokens, headers) = signed_in(at, now)?;
         let claims = tokens.get("id_token").and_then(Value::as_str).and_then(jwt_claims).unwrap_or_default();
         let email = claims.get("email").and_then(Value::as_str).filter(|e| !e.is_empty()).map(String::from);
@@ -34,7 +43,8 @@ impl UsageSource for ChatGpt {
             Value::Number(n) => n.as_u64(),
             _ => None,
         });
-        Some(UsageQuery { url: CHATGPT_USAGE, headers, email, plan, renews_at, parse: parse_chatgpt })
+        let renewable = renewable(&tokens);
+        Ok(UsageQuery { url: CHATGPT_USAGE, headers, email, plan, renews_at, renewable, parse: parse_chatgpt })
     }
 
     fn offers_reset(&self) -> bool {
@@ -42,7 +52,7 @@ impl UsageSource for ChatGpt {
     }
 
     fn reset(&self, at: &UsageLocation, now: u64, request: &str) -> Option<ResetQuery> {
-        let (_, mut headers) = signed_in(at, now)?;
+        let (_, mut headers) = signed_in(at, now).ok()?;
         headers.push(("Content-Type", "application/json".to_string()));
         let body = serde_json::json!({ "redeem_request_id": request });
         Some(ResetQuery { url: CHATGPT_RESET, headers, body, parse: parse_reset })
@@ -200,7 +210,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let at = place(dir);
-        assert!(ChatGpt.query(&at, NOW).is_none());
+        assert_eq!(ChatGpt.query(&at, NOW).err(), Some(NoQuery::SignedOut));
         let write = |exp: u64| {
             let auth = json!({
                 "auth_mode": "chatgpt",
@@ -209,7 +219,8 @@ mod tests {
                     "id_token": jwt(&json!({"email": "me@example.com", "https://api.openai.com/auth": {
                         "chatgpt_plan_type": "plus", "chatgpt_subscription_active_until": "2026-12-20T08:00:00+00:00"
                     }})),
-                    "account_id": "acc-1"
+                    "account_id": "acc-1",
+                    "refresh_token": "r"
                 }
             });
             std::fs::write(dir.join("auth.json"), auth.to_string()).unwrap();
@@ -221,10 +232,11 @@ mod tests {
         assert_eq!(query.renews_at, Some(1_797_753_600));
         let names: Vec<_> = query.headers().map(|(k, _)| k).collect();
         assert_eq!(names, ["Authorization", "chatgpt-account-id"]);
+        assert!(query.renewable);
         write(NOW - 1);
-        assert!(ChatGpt.query(&at, NOW).is_none());
+        assert_eq!(ChatGpt.query(&at, NOW).err(), Some(NoQuery::Expired), "Codex renews it when it next runs");
         std::fs::write(dir.join("auth.json"), r#"{"auth_mode":"apikey","OPENAI_API_KEY":"sk-x","tokens":null}"#)
             .unwrap();
-        assert!(ChatGpt.query(&at, NOW).is_none());
+        assert_eq!(ChatGpt.query(&at, NOW).err(), Some(NoQuery::SignedOut));
     }
 }

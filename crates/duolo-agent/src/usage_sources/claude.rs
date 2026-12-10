@@ -7,24 +7,27 @@ pub(crate) struct ClaudeOauth;
 const CLAUDE_USAGE: &str = "https://api.anthropic.com/api/oauth/usage";
 
 impl UsageSource for ClaudeOauth {
-    fn query(&self, at: &UsageLocation, now: u64) -> Option<UsageQuery> {
-        let credentials = claude_credentials(at)?;
-        let oauth = credentials.get("claudeAiOauth")?;
-        let token = oauth.get("accessToken")?.as_str().filter(|t| !t.is_empty())?;
+    fn query(&self, at: &UsageLocation, now: u64) -> Result<UsageQuery, NoQuery> {
+        let credentials = claude_credentials(at).ok_or(NoQuery::SignedOut)?;
+        let oauth = credentials.get("claudeAiOauth").ok_or(NoQuery::SignedOut)?;
+        let token = oauth.get("accessToken").and_then(Value::as_str).filter(|t| !t.is_empty());
+        let token = token.ok_or(NoQuery::SignedOut)?;
+        let renewable = oauth.get("refreshToken").and_then(Value::as_str).is_some_and(|t| !t.is_empty());
         let expires = oauth.get("expiresAt").and_then(Value::as_u64).map(|ms| ms / 1000);
         if expires.is_some_and(|at| at <= now + EXPIRY_MARGIN) {
-            return None;
+            return Err(if renewable { NoQuery::Expired } else { NoQuery::SignedOut });
         }
         let email = read_json(&profile(at))
             .and_then(|v| v.pointer("/oauthAccount/emailAddress")?.as_str().map(str::to_string))
             .filter(|e| !e.is_empty());
         let text = |key: &str| oauth.get(key).and_then(Value::as_str).unwrap_or_default();
-        Some(UsageQuery {
+        Ok(UsageQuery {
             url: CLAUDE_USAGE,
             headers: vec![("Authorization", format!("Bearer {token}")), ("anthropic-beta", "oauth-2025-04-20".into())],
             email,
             plan: claude_plan(text("subscriptionType"), text("rateLimitTier")),
             renews_at: None,
+            renewable,
             parse: parse_claude,
         })
     }
@@ -232,14 +235,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let at = place(dir);
-        assert!(ClaudeOauth.query(&at, NOW).is_none());
-        let write = |expires_ms: u64| {
+        assert_eq!(ClaudeOauth.query(&at, NOW).err(), Some(NoQuery::SignedOut));
+        let write_with = |expires_ms: u64, refresh: &str| {
             let creds = json!({"claudeAiOauth": {
-                "accessToken": "tok", "refreshToken": "r", "expiresAt": expires_ms,
+                "accessToken": "tok", "refreshToken": refresh, "expiresAt": expires_ms,
                 "subscriptionType": "max", "rateLimitTier": "default_claude_max_20x"
             }});
             std::fs::write(dir.join(".credentials.json"), creds.to_string()).unwrap();
         };
+        let write = |expires_ms: u64| write_with(expires_ms, "r");
         write((NOW + 3600) * 1000);
         std::fs::write(dir.join(".claude.json"), r#"{"oauthAccount":{"emailAddress":"me@example.com"}}"#).unwrap();
         let query = ClaudeOauth.query(&at, NOW).unwrap();
@@ -249,7 +253,10 @@ mod tests {
         let headers: Vec<_> = query.headers().collect();
         assert_eq!(headers, [("Authorization", "Bearer tok"), ("anthropic-beta", "oauth-2025-04-20")]);
         assert!(!format!("{query:?}").contains("tok"), "debug output redacts tokens");
+        assert!(query.renewable);
         write((NOW + 10) * 1000);
-        assert!(ClaudeOauth.query(&at, NOW).is_none());
+        assert_eq!(ClaudeOauth.query(&at, NOW).err(), Some(NoQuery::Expired), "Claude renews it when it next runs");
+        write_with((NOW + 10) * 1000, "");
+        assert_eq!(ClaudeOauth.query(&at, NOW).err(), Some(NoQuery::SignedOut), "nothing to renew it with");
     }
 }

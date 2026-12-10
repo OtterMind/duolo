@@ -134,7 +134,7 @@ struct AccountsView: View {
                         .disabled(model.choosingAccount)
                 }
             }
-            if let problem = problem(account) {
+            if let problem = problem(agent, account) {
                 Text(problem).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.wait)
             }
             if let exhausted = account.exhaustedAt, exhausted / 1000 + 3600 > Int64(Date.now.timeIntervalSince1970) {
@@ -228,9 +228,11 @@ struct AccountsView: View {
         }
     }
 
-    private func problem(_ account: AccountOverview) -> String? {
+    private func problem(_ agent: AgentAccounts, _ account: AccountOverview) -> String? {
         let t = model.t
         if account.signedIn == false || account.problem == "signedOut" { return t("usage.signedOut") }
+        // Updates by itself the next time the agent runs with this account: no need to sign in again.
+        if account.problem == "expired" { return t("usage.expired", ["agent": agent.agent.name]) }
         return account.problem == "failed" ? t("usage.failed") : nil
     }
 

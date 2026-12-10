@@ -273,9 +273,9 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
                     {t("usage.signIn")}
                   </button>
                 </span>
-              ) : u?.problem === "failed" && u.windows.length === 0 && columns.length > 0 ? (
+              ) : u?.problem && u.problem !== "signedOut" && u.windows.length === 0 && columns.length > 0 ? (
                 <span className="account-cell meta" style={{ gridColumn: `span ${columns.length}` }}>
-                  {t("usage.failed")}
+                  {u.problem === "expired" ? t("usage.expired", { agent: name }) : t("usage.failed")}
                 </span>
               ) : (
                 columns.map((c) => <WindowCell key={windowKey(c)} window={u?.windows.find((w) => windowKey(w) === windowKey(c))} />)

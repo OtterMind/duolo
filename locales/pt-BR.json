@@ -1114,6 +1114,8 @@
   "usage.signIn": "Entrar de novo",
   "usage.failed": "Não foi possível verificar o uso",
   "usage.stale": "Não foi possível atualizar — dados de {time}",
+  "usage.expired": "O login expirou — o uso será atualizado na próxima vez que o {agent} for executado",
+  "usage.expiredStale": "O login expirou — dados de {time}; será atualizado na próxima vez que o {agent} for executado",
   "usage.noData": "Ainda sem dados",
   "usage.paceFast": "Nesse ritmo, acaba por volta de {time}",
   "usage.paceSteady": "Ritmo tranquilo — não acaba antes de reiniciar",

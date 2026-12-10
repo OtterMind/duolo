@@ -1114,6 +1114,8 @@
   "usage.signIn": "Sign in again",
   "usage.failed": "Couldn't check usage",
   "usage.stale": "Couldn't refresh — showing data from {time}",
+  "usage.expired": "Sign-in expired — usage updates the next time {agent} runs",
+  "usage.expiredStale": "Sign-in expired — showing data from {time}; updates the next time {agent} runs",
   "usage.noData": "No data yet",
   "usage.paceFast": "At this pace you'll run out around {time}",
   "usage.paceSteady": "On pace — won't run out before it resets",

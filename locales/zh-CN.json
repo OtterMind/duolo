@@ -1114,6 +1114,8 @@
   "usage.signIn": "重新登录",
   "usage.failed": "没查到额度",
   "usage.stale": "这次没查到，显示的是{time}的数据",
+  "usage.expired": "登录令牌过期了，下次运行 {agent} 时会自动更新",
+  "usage.expiredStale": "登录令牌过期了，显示的是{time}的数据；下次运行 {agent} 时会自动更新",
   "usage.noData": "还没有数据",
   "usage.paceFast": "照现在的速度，约 {time} 用完",
   "usage.paceSteady": "节奏正常，重置前用不完",

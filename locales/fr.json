@@ -1114,6 +1114,8 @@
   "usage.signIn": "Se reconnecter",
   "usage.failed": "Impossible de vérifier l'utilisation",
   "usage.stale": "Échec de l'actualisation — données de {time}",
+  "usage.expired": "Connexion expirée — l'utilisation sera mise à jour au prochain lancement de {agent}",
+  "usage.expiredStale": "Connexion expirée — données de {time} ; mise à jour au prochain lancement de {agent}",
   "usage.noData": "Pas encore de données",
   "usage.paceFast": "À ce rythme, épuisé vers {time}",
   "usage.paceSteady": "Bon rythme — pas épuisé avant la réinitialisation",

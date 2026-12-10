@@ -28,6 +28,8 @@ ReadmeX 任务 114 的嵌入功能继续给别的网站用，Duolo 不依赖它�
 
 ## 用户看到的样子
 
+设计稿：[docs/design/community/](design/community/README.md)。
+
 ### 入口
 
 - 侧边栏底部一个"社区"图标，带未读数（@我、回复我的单独标红点）。

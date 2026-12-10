@@ -1,0 +1,21 @@
+{
+  "v": 3,
+  "createdOnFiles": {"v": 1, "at": "2026-12-10T10:00:00Z"},
+  "title": "Duolo 社区设计稿",
+  "launch": {"view": "canvas"},
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {"x": 0, "y": 0, "w": 1280, "h": 800, "title": "1 · 等 Agent 时，社区就在旁边", "is_interactive": true},
+    "Rail.dc.html": {"x": 1360, "y": 0, "w": 1280, "h": 800, "title": "2 · Agent 需要你时，聊天让开"},
+    "SignIn.dc.html": {"x": 2720, "y": 0, "w": 420, "h": 800, "title": "3 · 第一次打开"},
+    "Share.dc.html": {"x": 0, "y": 1200, "w": 1280, "h": 800, "title": "4 · 分享任务卡片", "is_interactive": true},
+    "Relay.dc.html": {"x": 1360, "y": 1200, "w": 1280, "h": 800, "title": "5 · 卡片详情：接力"},
+    "Showcase.dc.html": {"x": 2720, "y": 1200, "w": 1280, "h": 800, "title": "6 · 作品墙（第二期）"}
+  },
+  "order": ["Main.dc.html", "Rail.dc.html", "SignIn.dc.html", "Share.dc.html", "Relay.dc.html", "Showcase.dc.html"],
+  "notes": {
+    "row1": {"x": 0, "y": -300, "text": "随时在社区里：等 Agent 的时候聊，Agent 叫你时让开", "kind": "title1", "maxW": 3140},
+    "row2": {"x": 0, "y": 900, "text": "任务卡片：分享怎么指挥 AI，别人一键接力", "kind": "title1", "maxW": 4000}
+  },
+  "designSystems": []
+}

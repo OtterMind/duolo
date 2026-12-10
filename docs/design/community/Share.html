@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>分享任务卡片</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#161616}
+a{color:#8fb2f7}a:hover{color:#c9d8fb}
+.win{font-family:'Roboto',-apple-system,'PingFang SC','Hiragino Sans GB',sans-serif;color:#e4e4e4}
+.mono{font-family:'JetBrains Mono',ui-monospace,Menlo,monospace}
+.ico{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.opt{display:flex;align-items:center;gap:10px;width:100%;height:36px;border:0;background:transparent;color:#e4e4e4;font:inherit;font-size:13.5px;text-align:left;padding:0 8px;border-radius:8px;cursor:pointer}
+.opt:hover{background:#2a2a2a}
+</style>
+<style>.dest{background:transparent;color:#a3a3a3}.dest.on{background:#383838;color:#f2f2f2}.box{width:18px;height:18px;border-radius:5px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;flex:none;color:#fff;border:1.5px solid #5a5a5a}.box svg{visibility:hidden}.opt[aria-pressed=true] .box{background:#1f6feb;border:0}.opt[aria-pressed=true] .box svg{visibility:visible}[data-show].off{display:none!important}</style>
+</head>
+<body>
+<div class="win" style="width: 1280px; height: 800px; background: #161616; display: flex; flex-direction: column; overflow: hidden; position: relative">
+  <div style="height: 38px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid #2a2a2a; background: #1b1b1b">
+    <span style="width: 12px; height: 12px; border-radius: 50%; background: #ff5f57"></span>
+    <span style="width: 12px; height: 12px; border-radius: 50%; background: #febc2e"></span>
+    <span style="width: 12px; height: 12px; border-radius: 50%; background: #28c840"></span>
+  </div>
+  <div aria-hidden="true" style="flex: 1; display: flex">
+    <div style="width: 240px; background: #1b1b1b; border-right: 1px solid #2a2a2a"></div>
+    <div class="mono" style="flex: 1; padding: 74px 24px; font-size: 13px; line-height: 22px; color: #cfcfcf">
+      <div><span style="color: #d97757">●</span> 订单页加了“导出”按钮，后端加了 GET /orders.csv。</div>
+      <div><span style="color: #d97757">●</span> Ran pnpm test: 42 passed.</div>
+    </div>
+  </div>
+  <div style="position: absolute; inset: 0; background: rgba(0,0,0,.58)"></div>
+
+  <div role="dialog" aria-label="分享到社区" style="position: absolute; left: 200px; top: 110px; width: 880px; height: 600px; background: #222222; border: 1px solid #383838; border-radius: 14px; box-shadow: 0 24px 60px rgba(0,0,0,.5); display: flex; flex-direction: column; overflow: hidden">
+    <div style="flex: 1; display: flex; min-height: 0">
+      <div style="width: 380px; flex: none; padding: 22px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; align-items: center; gap: 10px">
+          <h2 style="margin: 0; font-size: 18px; font-weight: 700; color: #f2f2f2; flex: 1">分享到社区</h2>
+          <span style="font-size: 12px; color: #e3b341; background: #3a2e12; border-radius: 999px; padding: 3px 9px">回复 @苏打</span>
+        </div>
+
+        <div style="font-size: 12px; color: #a3a3a3; margin-top: 4px">发到</div>
+        <div style="display: flex; gap: 4px; background: #1b1b1b; border-radius: 9px; padding: 3px">
+          <button class="dest" data-dest="lobby" data-label="大厅" onclick="pick(this)" style="flex: 1; height: 30px; border: 0; border-radius: 7px; font: inherit; font-size: 13px; cursor: pointer">大厅</button><button class="dest" data-dest="shop" data-label="shop 项目社区" onclick="pick(this)" style="flex: 1; height: 30px; border: 0; border-radius: 7px; font: inherit; font-size: 13px; cursor: pointer">shop 项目社区</button>
+        </div>
+
+        <div style="font-size: 12px; color: #a3a3a3; margin-top: 4px">带上</div>
+        <div style="display: flex; flex-direction: column; gap: 0; margin: 0 -8px">
+          <button class="opt" data-opt="prompt" aria-pressed="true" onclick="flip(this)"><span class="box"><svg class="ico" viewBox="0 0 24 24" style="width: 12px; height: 12px; stroke-width: 3" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg></span><span style="flex: 1">指令</span><span style="font-size: 11.5px; color: #8b8b8b">最有用的部分</span></button><button class="opt" data-opt="stats" aria-pressed="true" onclick="flip(this)"><span class="box"><svg class="ico" viewBox="0 0 24 24" style="width: 12px; height: 12px; stroke-width: 3" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg></span><span style="flex: 1">用时和改动统计</span><span style="font-size: 11.5px; color: #8b8b8b"></span></button><button class="opt" data-opt="review" aria-pressed="true" onclick="flip(this)"><span class="box"><svg class="ico" viewBox="0 0 24 24" style="width: 12px; height: 12px; stroke-width: 3" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg></span><span style="flex: 1">审阅结论</span><span style="font-size: 11.5px; color: #8b8b8b"></span></button><button class="opt" data-opt="code" aria-pressed="false" onclick="flip(this)"><span class="box"><svg class="ico" viewBox="0 0 24 24" style="width: 12px; height: 12px; stroke-width: 3" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg></span><span style="flex: 1">代码片段</span><span style="font-size: 11.5px; color: #8b8b8b">你自己挑</span></button><button class="opt" data-opt="project" aria-pressed="false" onclick="flip(this)"><span class="box"><svg class="ico" viewBox="0 0 24 24" style="width: 12px; height: 12px; stroke-width: 3" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg></span><span style="flex: 1">项目名和分支</span><span style="font-size: 11.5px; color: #8b8b8b"></span></button>
+        </div>
+
+        <div style="flex: 1"></div>
+        <div style="display: flex; gap: 10px; background: #1c2a40; border-radius: 10px; padding: 10px 12px; font-size: 12.5px; line-height: 19px; color: #c9d8fb">
+          <svg class="ico" viewBox="0 0 24 24" style="margin-top: 2px" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"></path><path d="M9 12l2 2 4-4"></path></svg>
+          <span>指令里有 1 处像密钥的内容，已换成 <span class="mono">••••</span>。路径和代码默认不带。</span>
+        </div>
+      </div>
+
+      <div style="flex: 1; min-width: 0; background: #1b1b1b; border-left: 1px solid #2e2e2e; padding: 22px 28px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
+        <div style="font-size: 12px; color: #a3a3a3">大家会看到</div>
+        <div style="border: 1px solid #343434; border-radius: 12px; background: #222222; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; align-items: center; gap: 8px">
+            <svg class="ico" viewBox="0 0 24 24" style="color: #d97757" aria-hidden="true"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"></path></svg>
+            <span style="font-size: 15px; font-weight: 600; color: #f2f2f2; flex: 1">导出订单 CSV</span>
+            <span style="font-size: 11.5px; color: #3fb950">已合并</span>
+          </div>
+          <div data-show="stats" style="display: contents">
+            <div style="font-size: 12px; color: #a3a3a3">Claude 写 · Codex 审 1 轮 · 6 分钟 · <span class="mono"><span style="color: #3fb950">+48</span> <span style="color: #f85149">−6</span></span></div>
+          </div>
+          <div data-show="project" style="display: contents">
+            <div class="mono" style="font-size: 11.5px; color: #a3a3a3">shop · feat/order-csv</div>
+          </div>
+          <div data-show="prompt" style="display: contents">
+            <div class="mono" style="font-size: 12px; line-height: 18px; color: #cfcfcf; background: #1a1a1a; border-radius: 7px; padding: 9px 11px">订单页加一个“导出”按钮。后端 GET /orders.csv 用游标分页，一页 500 条边查边写；金额用整数分，日期在服务端过滤。测试用的 key 是 ••••</div>
+          </div>
+          <div data-show="review" style="display: contents">
+            <div style="display: flex; gap: 8px; font-size: 12.5px; line-height: 19px; color: #cfcfcf; background: #16251a; border: 1px solid #23462b; border-radius: 7px; padding: 9px 11px">
+              <svg class="ico" viewBox="0 0 24 24" style="color: #3fb950; margin-top: 2px" aria-hidden="true"><path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z"></path></svg>
+              <span><span style="color: #3fb950; font-weight: 600">Codex 审阅 · 没发现问题。</span>金额用整数分、日期在服务端过滤，可以合并。</span>
+            </div>
+          </div>
+          <div data-show="code" style="display: contents">
+            <div class="mono" style="font-size: 11.5px; line-height: 17px; background: #1a1a1a; border-radius: 7px; padding: 9px 11px; white-space: pre; color: #cfcfcf; overflow: hidden">for await (const page of orders.pages({ size: 500 })) {
+  for (const o of page) res.write(toCsvRow(o));
+}</div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px">
+            <span style="border-radius: 7px; background: #e4e4e4; color: #161616; font-size: 12.5px; font-weight: 600; padding: 6px 10px">接力：用这个指令开任务</span>
+            <div style="flex: 1"></div>
+            <span style="font-size: 11.5px; color: #8b8b8b">来自你 · 刚刚</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div style="height: 64px; flex: none; border-top: 1px solid #2e2e2e; display: flex; align-items: center; gap: 10px; padding: 0 20px">
+      <span style="font-size: 12px; color: #8b8b8b; flex: 1">发出后可以撤回；别人接力时用的是他自己的项目，看不到你的代码。</span>
+      <button style="height: 36px; border: 1px solid #4a4a4a; background: transparent; color: #e4e4e4; font: inherit; font-size: 13px; border-radius: 8px; padding: 0 14px; cursor: pointer">取消</button>
+      <button style="height: 36px; border: 0; background: #1f6feb; color: #ffffff; font: inherit; font-size: 13px; font-weight: 600; border-radius: 8px; padding: 0 16px; cursor: pointer">发到<span id="dest-name">大厅</span></button>
+    </div>
+  </div>
+</div>
+<script>function sync(){document.querySelectorAll('.opt').forEach(b=>{const on=b.getAttribute('aria-pressed')==='true';document.querySelectorAll('[data-show="'+b.dataset.opt+'"]').forEach(e=>e.classList.toggle('off',!on))})}function flip(b){b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')==='true'?'false':'true');sync()}function pick(b){document.querySelectorAll('.dest').forEach(x=>x.classList.toggle('on',x===b));document.getElementById('dest-name').textContent=b.dataset.dest==='lobby'?'大厅':' shop 项目社区'}pick(document.querySelector('.dest'));sync()</script>
+</body>
+</html>

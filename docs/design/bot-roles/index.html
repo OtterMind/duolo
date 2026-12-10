@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Duolo 职责图标、首次引导、手机入口</title>
+<style>
+body{margin:0;padding:40px;background:#0e0e0e;color:#e4e4e4;font-family:-apple-system,"PingFang SC",sans-serif}
+h1{font-size:28px;margin:0 0 8px}h2{font-size:22px;margin:48px 0 16px}
+.row{display:flex;flex-wrap:wrap;gap:40px;align-items:flex-start}
+figure{margin:0}figcaption{font-size:13px;margin-bottom:8px}a{color:#8fb2f7}
+iframe{border:0;display:block;border-radius:12px;background:#161616}
+.note{white-space:pre-wrap;font:13px/1.6 -apple-system,"PingFang SC",sans-serif;background:#2a2615;color:#e8d9a0;padding:12px 16px;border-radius:8px;max-width:760px}
+</style>
+</head>
+<body>
+<h1>Duolo 职责图标、首次引导、手机入口</h1>
+<p style="color:#a3a3a3">方案见 docs/bot-roles.md。点标题单独打开一张。</p>
+<h2>职责图标</h2>
+<div class="row">
+<figure><figcaption><a href="Main.html">职责图标：给事，不给人</a></figcaption><iframe src="Main.html" width="1440" height="900" loading="lazy"></iframe></figure>
+<figure><figcaption><a href="CanDo.html">能做什么：让它长期做</a></figcaption><iframe src="CanDo.html" width="420" height="900" loading="lazy"></iframe></figure>
+</div>
+<h2>第一次打开：四步引导和设置</h2>
+<pre class="note">引导规则
+· 四步都能跳过，左下角写清以后在哪改
+· 已经做好的步骤自动打勾（检测到已装、已登录、已有项目）
+· 只问会影响第一天体验的：用哪个 Agent、哪个仓库、Bot 多自主、要不要手机
+· 职责默认只开「每日巡检」（不花 token），其余你勾才开
+· 完成后进入 Bot 对话，Bot 先只读看一圈给 2–3 条建议</pre>
+<div class="row">
+<figure><figcaption><a href="Onboard1Agent.html">引导 1 · Agent</a></figcaption><iframe src="Onboard1Agent.html" width="1200" height="760" loading="lazy"></iframe></figure>
+<figure><figcaption><a href="Onboard2Project.html">引导 2 · 项目</a></figcaption><iframe src="Onboard2Project.html" width="1200" height="760" loading="lazy"></iframe></figure>
+<figure><figcaption><a href="Onboard3Bot.html">引导 3 · Duolo Bot</a></figcaption><iframe src="Onboard3Bot.html" width="1200" height="760" loading="lazy"></iframe></figure>
+<figure><figcaption><a href="Onboard4Phone.html">引导 4 · 手机</a></figcaption><iframe src="Onboard4Phone.html" width="1200" height="760" loading="lazy"></iframe></figure>
+</div>
+<h2>侧栏的手机入口</h2>
+<pre class="note">手机入口规则
+· 侧栏底部一个手机图标，点开是浮层，不进设置
+· 小圆点：绿＝有手机在线，灰＝配了但不在线，没有点＝还没配
+· 没配对时侧栏底部多一张可关掉的小卡片，关掉后只剩图标
+· 浮层里先下载、再配对；配对码点了才显示（扫了就能操作这台电脑）
+· 有任务等你、电脑要离开时（合上盖子前）可以提示一次「用手机接着看」</pre>
+<div class="row">
+<figure><figcaption><a href="SidebarUnpaired.html">侧栏手机入口 · 还没配对</a></figcaption><iframe src="SidebarUnpaired.html" width="1280" height="800" loading="lazy"></iframe></figure>
+<figure><figcaption><a href="SidebarPaired.html">侧栏手机入口 · 已配对，队伍里的职责</a></figcaption><iframe src="SidebarPaired.html" width="1280" height="800" loading="lazy"></iframe></figure>
+</div>
+</body>
+</html>

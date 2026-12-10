@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>侧栏手机入口：已配对</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+.ic{fill:none;stroke:#a3a3a3;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.trow{display:flex;align-items:center;gap:9px;padding:6px 10px 6px 14px;font-size:13px;color:#cfcfcf;border-radius:6px}
+.dot{width:8px;height:8px;border-radius:50%;flex:none}
+.proj{display:flex;align-items:center;gap:8px;padding:10px 10px 4px;font-size:12px;color:#767676;font-weight:500}
+.ri{display:flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;border-radius:7px;position:relative}
+.ri svg{fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.badge{position:absolute;right:-3px;bottom:-3px;width:10px;height:10px;border-radius:50%;border:2px solid #1b1b1b}
+.role{display:flex;align-items:center;gap:11px;padding:9px 4px}
+.nm{font-size:13px;color:#f2f2f2}
+.sub{font-size:12px;color:#8a8a8a;margin-top:2px}
+.sec{font-size:12px;color:#767676;margin:16px 4px 6px;font-weight:500}
+.ph{display:flex;align-items:center;gap:10px;padding:9px 0}
+</style>
+<style>html,body{background:#0e0e0e}</style>
+</head>
+<body>
+<div style="width:1280px;height:800px;display:flex;background:#161616;color:#e4e4e4;font-family:Roboto,-apple-system,'PingFang SC',sans-serif;border-radius:12px;overflow:hidden;border:1px solid #2a2a2a;box-sizing:border-box;position:relative">
+  <div style="width:264px;background:#1b1b1b;border-right:1px solid #2a2a2a;display:flex;flex-direction:column;box-sizing:border-box">
+    <div style="display:flex;gap:8px;padding:16px 16px 12px"><span style="width:12px;height:12px;border-radius:50%;background:#ff5f57"></span><span style="width:12px;height:12px;border-radius:50%;background:#febc2e"></span><span style="width:12px;height:12px;border-radius:50%;background:#28c840"></span></div>
+    <div style="display:flex;gap:6px;padding:0 10px">
+      <div style="flex:1;display:flex;align-items:center;gap:7px;background:#232323;border:1px solid #303030;border-radius:7px;padding:5px 8px;font-size:12px;color:#6f6f6f"><svg width="13" height="13" viewBox="0 0 24 24" class="ic"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>搜索任务和命令<span style="margin-left:auto;font-size:11px;color:#555">⌘K</span></div>
+      <span style="width:28px;height:28px;border-radius:7px;background:#232323;display:flex;align-items:center;justify-content:center"><svg width="14" height="14" viewBox="0 0 24 24" class="ic"><circle cx="12" cy="13" r="8"></circle><path d="M12 9v4l2 2"></path><path d="M5 3 2 6"></path><path d="m22 6-3-3"></path></svg></span>
+      <span style="width:28px;height:28px;border-radius:7px;background:#232323;display:flex;align-items:center;justify-content:center"><svg width="14" height="14" viewBox="0 0 24 24" class="ic"><path d="M12 10v6"></path><path d="M9 13h6"></path><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg></span>
+    </div>
+    <div style="padding:10px 8px 0;display:flex;flex-direction:column;gap:2px">
+      <div style="display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:7px;background:#2e2e2e">
+        <svg width="22" height="22" viewBox="0 0 100 100"><rect width="100" height="100" rx="26" fill="#1e1e1e"></rect><rect x="1" y="1" width="98" height="98" rx="25" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2"></rect><circle cx="56.6" cy="50" r="20.8" fill="#ededed"></circle><circle cx="56.6" cy="50" r="16" fill="#1e1e1e"></circle><circle cx="43.4" cy="50" r="20.8" fill="#ededed"></circle></svg>
+        <div><div style="font-size:13px;color:#f2f2f2">Duolo Bot</div><div style="font-size:11px;color:#767676">3 个任务在做 · 1 件等你</div></div>
+      </div>
+      <div class="proj"><svg width="13" height="13" viewBox="0 0 24 24" class="ic"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg>web-app</div>
+      <div class="trow"><span class="dot" style="background:#4493f8"></span><span style="flex:1">#17 登录改成 token</span></div>
+      <div class="trow"><span class="dot" style="background:#d29922"></span><span style="flex:1">#15 修 Safari 点击</span></div>
+      <div class="proj"><svg width="13" height="13" viewBox="0 0 24 24" class="ic"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg>api-server</div>
+      <div class="trow"><span class="dot" style="background:#ab7df8"></span><span style="flex:1">#16 限流中间件</span></div>
+    </div>
+
+    <div style="margin-top:auto;display:flex;align-items:center;gap:4px;padding:8px 10px;border-top:1px solid #2a2a2a">
+      <span style="flex:1;font-size:12px;color:#767676">3 个运行中</span>
+      <span style="width:28px;height:28px;border-radius:7px;background:#2e2e2e;display:flex;align-items:center;justify-content:center;position:relative"><svg width="15" height="15" viewBox="0 0 24 24" style="fill:none;stroke:#f2f2f2;stroke-width:1.75;stroke-linecap:round"><rect width="14" height="20" x="5" y="2" rx="2"></rect><path d="M12 18h.01"></path></svg><span style="position:absolute;right:4px;top:4px;width:7px;height:7px;border-radius:50%;background:#3fb950;border:1.5px solid #2e2e2e"></span></span>
+      <span style="width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center"><svg width="15" height="15" viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="3"></circle><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path></svg></span>
+    </div>
+  </div>
+
+  <div style="flex:1;display:flex;flex-direction:column;min-width:0">
+    <div style="height:46px;display:flex;align-items:center;padding:0 22px;border-bottom:1px solid #222;font-size:14px;color:#f2f2f2;font-weight:500">Duolo Bot</div>
+    <div style="flex:1;padding:26px 36px;display:flex;flex-direction:column;gap:16px">
+      <div style="align-self:flex-end;max-width:420px;background:#2a2a2a;border-radius:14px;padding:9px 14px;font-size:14px;color:#e4e4e4">#212 审完了吗？</div>
+      <div style="font-size:14px;line-height:1.7;color:#e4e4e4">PR 审阅刚审完 #212：两处要注意。<br>1. <code style="color:#e8c08a;font-family:Hack,Menlo,monospace;font-size:13px">retry.ts:48</code> 重试计数没清零，第二次断线就不再重试。<br>2. 新的超时分支没有测试。<br>我没在 GitHub 上留言。要我把这两条发到 PR 上吗？</div>
+      <div style="font-size:14px;line-height:1.7;color:#a3a3a3">另外 CI 失败在问你 #15 的检查要不要交回去修，在右边"待你确认"里。</div>
+    </div>
+    <div style="padding:0 36px 22px">
+      <div style="display:flex;align-items:center;gap:10px;background:#1e1e1e;border:1px solid #303030;border-radius:12px;padding:12px 14px;font-size:14px;color:#6f6f6f">
+        <svg width="16" height="16" viewBox="0 0 24 24" class="ic"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
+        告诉 Duolo Bot 要做什么，@ 一个职责直接说给它
+      </div>
+    </div>
+  </div>
+
+  <div style="width:340px;background:#1b1b1b;border-left:1px solid #2a2a2a;padding:14px 16px;box-sizing:border-box;display:flex;flex-direction:column">
+    <div style="display:flex;gap:4px;background:#161616;border-radius:8px;padding:3px">
+      <span style="flex:1;text-align:center;font-size:13px;color:#a3a3a3;padding:6px 0">待你确认 · 1</span>
+      <span style="flex:1;text-align:center;font-size:13px;color:#f2f2f2;padding:6px 0;background:#2e2e2e;border-radius:6px">队伍</span>
+      <span style="flex:1;text-align:center;font-size:13px;color:#a3a3a3;padding:6px 0">能做什么</span>
+    </div>
+    <p class="sec">需求</p>
+    <div style="background:#222;border:1px solid #2e2e2e;border-radius:10px;padding:10px 12px">
+      <div class="nm">登录改成 token</div>
+      <div class="sub">在做 · #17 Claude 写，第 2 步 / 共 3 步</div>
+      <div style="height:4px;border-radius:2px;background:#2e2e2e;margin-top:8px"><div style="width:55%;height:4px;border-radius:2px;background:#4493f8"></div></div>
+    </div>
+    <div style="background:#222;border:1px solid #2e2e2e;border-radius:10px;padding:10px 12px;margin-top:8px">
+      <div class="nm">Safari 登录点了没反应</div>
+      <div class="sub" style="color:#e3b341">等你 · 原因找到了，要修吗？</div>
+    </div>
+
+    <p class="sec">职责</p>
+    <div class="role">
+      <div class="ri" style="background:#BF5AF2"><svg width="16" height="16" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"></circle><circle cx="6" cy="6" r="3"></circle><path d="M13 6h3a2 2 0 0 1 2 2v7"></path><path d="M6 9v12"></path></svg><span class="badge" style="background:#3fb950"></span></div>
+      <div style="flex:1"><div class="nm">PR 审阅</div><div class="sub">刚审完 #212 · 2 处要注意</div></div>
+    </div>
+    <div class="role">
+      <div class="ri" style="background:#E5484D"><svg width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg><span class="badge" style="background:#d29922"></span></div>
+      <div style="flex:1"><div class="nm">CI 失败</div><div class="sub" style="color:#e3b341">等你 · #15 交回去修？</div></div>
+    </div>
+    <div class="role">
+      <div class="ri" style="background:#30B0C7"><svg width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="M2 12h2"></path><path d="M20 12h2"></path></svg></div>
+      <div style="flex:1"><div class="nm">站会</div><div class="sub">明天 9:00</div></div>
+    </div>
+    <div class="role">
+      <div class="ri" style="background:#FFD60A"><svg width="16" height="16" viewBox="0 0 24 24" style="stroke:#3a2f00"><path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"></path><circle cx="12" cy="12" r="3"></circle></svg></div>
+      <div style="flex:1"><div class="nm">每日巡检</div><div class="sub">今早没发现要处理的</div></div>
+    </div>
+  </div>
+
+  <div style="position:absolute;left:272px;bottom:10px;width:300px;background:#262626;border:1px solid #383838;border-radius:12px;box-shadow:0 18px 48px rgba(0,0,0,.5);padding:14px 16px">
+    <div style="display:flex;align-items:center;justify-content:space-between">
+      <span style="font-size:14px;color:#f2f2f2;font-weight:500">手机</span>
+      <span style="font-size:12px;color:#3fb950;display:flex;align-items:center;gap:5px"><span style="width:7px;height:7px;border-radius:50%;background:#3fb950"></span>已连上</span>
+    </div>
+    <div style="margin-top:6px">
+      <div class="ph" style="border-bottom:1px solid #333">
+        <svg width="16" height="16" viewBox="0 0 24 24" class="ic"><rect width="14" height="20" x="5" y="2" rx="2"></rect><path d="M12 18h.01"></path></svg>
+        <span style="flex:1;font-size:13px;color:#e4e4e4">iPhone</span>
+        <span style="font-size:12px;color:#3fb950">在线</span>
+      </div>
+      <div class="ph">
+        <svg width="16" height="16" viewBox="0 0 24 24" class="ic"><rect width="14" height="20" x="5" y="2" rx="2"></rect><path d="M12 18h.01"></path></svg>
+        <span style="flex:1;font-size:13px;color:#e4e4e4">Pixel</span>
+        <span style="font-size:12px;color:#767676">2 小时前</span>
+      </div>
+    </div>
+    <div style="margin-top:8px;padding-top:10px;border-top:1px solid #333;display:flex;justify-content:space-between;font-size:12px">
+      <span style="color:#e4e4e4">再配一台</span>
+      <span style="color:#767676">手机设置…</span>
+    </div>
+  </div>
+</div>
+</body>
+</html>

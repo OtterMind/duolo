@@ -2,6 +2,7 @@
 
 这份是方案，还没开始写代码。现在的 Bot（方案、动作、巡检、叫醒、记忆、插件）见 [dispatch-bot.md](dispatch-bot.md)，
 对话和待你确认见 [mobile-bot.md](mobile-bot.md)。
+设计稿（职责图标、首次引导、侧栏手机入口）：浏览器打开 [design/bot-roles/index.html](design/bot-roles/index.html)。
 
 目标：把 Orca Bots 里用得最多的那些场景，在 Duolo 里用**一个 Bot** 做出来。
 

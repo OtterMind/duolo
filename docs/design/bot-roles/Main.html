@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>职责图标</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#8fb2f7}a:hover{color:#c9d8fb}
+.ri{display:flex;align-items:center;justify-content:center;flex:none}
+.ri svg{fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tile{display:flex;gap:14px;align-items:flex-start;padding:14px;border-radius:12px;background:#1f1f1f;border:1px solid #2a2a2a}
+.tname{font-size:15px;font-weight:500;color:#f2f2f2}
+.tline{font-size:13px;color:#a3a3a3;margin-top:3px;line-height:1.45}
+.ttrig{font-size:12px;color:#767676;margin-top:6px}
+.h2{font-size:13px;font-weight:500;color:#a3a3a3;letter-spacing:.02em;margin:0 0 12px}
+</style>
+<style>html,body{background:#0e0e0e}</style>
+</head>
+<body>
+<div style="width:1440px;height:900px;box-sizing:border-box;padding:48px 56px;background:#161616;color:#e4e4e4;font-family:Roboto,-apple-system,'PingFang SC',sans-serif;display:flex;gap:48px">
+
+<div style="width:860px;display:flex;flex-direction:column;gap:28px">
+  <div>
+    <h1 style="margin:0;font-size:30px;font-weight:700;color:#f2f2f2">职责有图标，Bot 只有一个</h1>
+    <p style="margin:10px 0 0;font-size:15px;line-height:1.6;color:#a3a3a3;max-width:760px">Orca、Grok Bot 给每个 bot 画吉祥物、起名字，你要记住"谁是谁"。我们只给<b style="color:#e4e4e4">事</b>配图标：一眼看出是审阅、CI 还是站会。图标跟着职责走：队伍、能做什么、待你确认、手机推送都用同一个。</p>
+  </div>
+
+  <div>
+    <p class="h2">第一批和第二批的职责</p>
+    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
+      <div class="tile">
+        <div class="ri" style="width:44px;height:44px;border-radius:11px;background:#FF6B35"><svg width="22" height="22" viewBox="0 0 24 24"><path d="m8 2 1.88 1.88"></path><path d="M14.12 3.88 16 2"></path><path d="M9 7.13v-1a3 3 0 1 1 6 0v1"></path><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"></path><path d="M12 20v-9"></path><path d="M6 13H2"></path><path d="M22 13h-4"></path></svg></div>
+        <div><div class="tname">修 bug</div><div class="tline">从一句话或一个 issue 到 PR：先复现、找原因，改之前问你</div><div class="ttrig">你说，或 issue 里点"交给 Bot"</div></div>
+      </div>
+      <div class="tile">
+        <div class="ri" style="width:44px;height:44px;border-radius:11px;background:#BF5AF2"><svg width="22" height="22" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"></circle><circle cx="6" cy="6" r="3"></circle><path d="M13 6h3a2 2 0 0 1 2 2v7"></path><path d="M6 9v12"></path></svg></div>
+        <div><div class="tname">PR 审阅</div><div class="tline">有人请你审阅时先审一遍，带文件和行号；不往 GitHub 上发</div><div class="ttrig">事件：请我审阅</div></div>
+      </div>
+      <div class="tile">
+        <div class="ri" style="width:44px;height:44px;border-radius:11px;background:#E5484D"><svg width="22" height="22" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg></div>
+        <div><div class="tname">CI 失败</div><div class="tline">分真失败、偶发、环境问题；真失败交回原来的任务修</div><div class="ttrig">事件：我的 PR 检查失败 · 每周一偶发清单</div></div>
+      </div>
+      <div class="tile">
+        <div class="ri" style="width:44px;height:44px;border-radius:11px;background:#30B0C7"><svg width="22" height="22" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path></svg></div>
+        <div><div class="tname">站会</div><div class="tline">昨天你和 Agent 做了什么、今天接着什么、什么在等你</div><div class="ttrig">工作日 9:00</div></div>
+      </div>
+      <div class="tile">
+        <div class="ri" style="width:44px;height:44px;border-radius:11px;background:#FFD60A"><svg width="22" height="22" viewBox="0 0 24 24" style="stroke:#3a2f00"><path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"></path><circle cx="12" cy="12" r="3"></circle></svg></div>
+        <div><div class="tname">每日巡检</div><div class="tline">做完没人看、Agent 卡住、磁盘能腾出多少；不花 token</div><div class="ttrig">每天 9:00 · 默认开着</div></div>
+      </div>
+      <div class="tile">
+        <div class="ri" style="width:44px;height:44px;border-radius:11px;background:#30D158"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M12.59 2.59A2 2 0 0 0 11.17 2H4a2 2 0 0 0-2 2v7.17a2 2 0 0 0 .59 1.42l8.7 8.7a2.43 2.43 0 0 0 3.42 0l6.58-6.58a2.43 2.43 0 0 0 0-3.42z"></path><circle cx="7.5" cy="7.5" r="1"></circle></svg></div>
+        <div><div class="tname">发布</div><div class="tline">还差什么能发；从上个 tag 起写发布说明草稿</div><div class="ttrig">你问 · 可选工作日早上</div></div>
+      </div>
+      <div class="tile">
+        <div class="ri" style="width:44px;height:44px;border-radius:11px;background:#0A84FF"><svg width="22" height="22" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="1.5"></circle></svg></div>
+        <div><div class="tname">issue 分诊</div><div class="tline">建议标签、找重复、起草追问；都要你点了才发</div><div class="ttrig">事件：新 issue、指派给我</div></div>
+      </div>
+      <div class="tile">
+        <div class="ri" style="width:44px;height:44px;border-radius:11px;background:#5E5CE6"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M12 7v14"></path><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path></svg></div>
+        <div><div class="tname">文档同步</div><div class="tline">列出和这周改动对不上的文档页，你勾了再改</div><div class="ttrig">每周三</div></div>
+      </div>
+      <div class="tile">
+        <div class="ri" style="width:44px;height:44px;border-radius:11px;background:#A2845E"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"></path><path d="M12 22V12"></path><path d="m3.3 7 7.7 4.73a2 2 0 0 0 2 0L20.7 7"></path></svg></div>
+        <div><div class="tname">依赖升级</div><div class="tline">过时和有漏洞的包，最急的在前；一组一个任务</div><div class="ttrig">每周一</div></div>
+      </div>
+      <div class="tile">
+        <div class="ri" style="width:44px;height:44px;border-radius:11px;background:#64748B"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"></path><path d="m9 12 2 2 4-4"></path></svg></div>
+        <div><div class="tname">安全检查</div><div class="tline">合进去的改动里有没有密钥、危险写法</div><div class="ttrig">事件：PR 合并 · 每周</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div style="flex:1;display:flex;flex-direction:column;gap:30px;padding-top:4px">
+  <div>
+    <p class="h2">Bot 只有一个形象</p>
+    <div style="display:flex;align-items:center;gap:14px;padding:14px;border-radius:12px;background:#1f1f1f;border:1px solid #2a2a2a">
+      <svg width="44" height="44" viewBox="0 0 100 100"><rect width="100" height="100" rx="26" fill="#1e1e1e"></rect><rect x="1" y="1" width="98" height="98" rx="25" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2"></rect><circle cx="56.6" cy="50" r="20.8" fill="#ededed"></circle><circle cx="56.6" cy="50" r="16" fill="#1e1e1e"></circle><circle cx="43.4" cy="50" r="20.8" fill="#ededed"></circle></svg>
+      <div><div class="tname">Duolo Bot</div><div class="tline">唯一说话的。职责不开口，结果交给它转述</div></div>
+    </div>
+    <p style="margin:10px 2px 0;font-size:13px;color:#767676;line-height:1.5">不做：每个职责一个吉祥物、名字、单独的对话。</p>
+  </div>
+
+  <div>
+    <p class="h2">三种尺寸和状态角标</p>
+    <div style="display:flex;align-items:flex-end;gap:16px;padding:18px 14px;border-radius:12px;background:#1f1f1f;border:1px solid #2a2a2a">
+      <div style="display:flex;flex-direction:column;align-items:center;gap:8px">
+        <div class="ri" style="width:56px;height:56px;border-radius:14px;background:#BF5AF2"><svg width="28" height="28" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"></circle><circle cx="6" cy="6" r="3"></circle><path d="M13 6h3a2 2 0 0 1 2 2v7"></path><path d="M6 9v12"></path></svg></div>
+        <span style="font-size:12px;color:#767676">56 表单顶部</span>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:center;gap:8px">
+        <div style="position:relative">
+          <div class="ri" style="width:28px;height:28px;border-radius:7px;background:#E5484D"><svg width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg></div>
+          <span style="position:absolute;right:-3px;bottom:-3px;width:10px;height:10px;border-radius:50%;background:#d29922;border:2px solid #1f1f1f"></span>
+        </div>
+        <span style="font-size:12px;color:#767676">28 列表 · 等你</span>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:center;gap:8px">
+        <div style="position:relative">
+          <div class="ri" style="width:28px;height:28px;border-radius:7px;background:#30B0C7"><svg width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="M2 12h2"></path><path d="M20 12h2"></path></svg></div>
+          <span style="position:absolute;right:-3px;bottom:-3px;width:10px;height:10px;border-radius:50%;background:#4493f8;border:2px solid #1f1f1f"></span>
+        </div>
+        <span style="font-size:12px;color:#767676">在跑</span>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:center;gap:8px">
+        <div class="ri" style="width:20px;height:20px;border-radius:5px;background:#5E5CE6;opacity:.45"><svg width="12" height="12" viewBox="0 0 24 24"><path d="M12 7v14"></path><path d="M3 18V4h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5v14h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path></svg></div>
+        <span style="font-size:12px;color:#767676">20 侧栏 · 暂停变淡</span>
+      </div>
+    </div>
+  </div>
+
+  <div>
+    <p class="h2">自己建的职责：挑一个图标和颜色</p>
+    <div style="padding:16px;border-radius:12px;background:#1f1f1f;border:1px solid #2a2a2a;display:flex;flex-direction:column;gap:14px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <span style="width:26px;height:26px;border-radius:50%;background:#FF6B35"></span>
+        <span style="width:26px;height:26px;border-radius:50%;background:#E5484D"></span>
+        <span style="width:26px;height:26px;border-radius:50%;background:#FFD60A"></span>
+        <span style="width:26px;height:26px;border-radius:50%;background:#30D158;box-shadow:0 0 0 2px #1f1f1f,0 0 0 4px #e4e4e4"></span>
+        <span style="width:26px;height:26px;border-radius:50%;background:#30B0C7"></span>
+        <span style="width:26px;height:26px;border-radius:50%;background:#0A84FF"></span>
+        <span style="width:26px;height:26px;border-radius:50%;background:#5E5CE6"></span>
+        <span style="width:26px;height:26px;border-radius:50%;background:#BF5AF2"></span>
+        <span style="width:26px;height:26px;border-radius:50%;background:#A2845E"></span>
+        <span style="width:26px;height:26px;border-radius:50%;background:#64748B"></span>
+      </div>
+      <p style="margin:0;font-size:13px;color:#767676;line-height:1.5">图标从 Lucide 里挑（和桌面端一致），手机端换成同名的 Octicons。没挑时 Bot 按职责的说明自己选一个。</p>
+    </div>
+  </div>
+
+  <div>
+    <p class="h2">手机推送也用职责图标</p>
+    <div style="display:flex;gap:12px;align-items:center;padding:12px 14px;border-radius:18px;background:rgba(60,60,64,0.9)">
+      <div class="ri" style="width:38px;height:38px;border-radius:9px;background:#E5484D"><svg width="20" height="20" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg></div>
+      <div style="flex:1;min-width:0">
+        <div style="display:flex;justify-content:space-between;font-size:13px"><b style="color:#fff">CI 失败 · web-app</b><span style="color:#a3a3a3">刚刚</span></div>
+        <div style="font-size:13px;color:#e4e4e4;margin-top:2px">#15 的 typecheck 是真失败：改名后漏了两处。交回 #15 修？</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+</div>
+</body>
+</html>

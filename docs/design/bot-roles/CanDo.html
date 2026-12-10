@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>能做什么</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+.ri{display:flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;border-radius:7px}
+.ri svg{fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.row{display:flex;align-items:center;gap:12px;padding:9px 12px}
+.row + .row{border-top:1px solid #2a2a2a}
+.nm{font-size:14px;color:#f2f2f2}
+.ln{font-size:12px;color:#8a8a8a;margin-top:2px}
+.sec{font-size:12px;color:#767676;margin:18px 4px 8px;font-weight:500}
+.card{background:#222;border:1px solid #2e2e2e;border-radius:10px;overflow:hidden}
+.on{font-size:12px;color:#a3a3a3;white-space:nowrap}
+.add{font-size:12px;color:#e4e4e4;background:#2e2e2e;border-radius:6px;padding:4px 10px;white-space:nowrap}
+</style>
+<style>html,body{background:#0e0e0e}</style>
+</head>
+<body>
+<div style="width:420px;height:900px;box-sizing:border-box;background:#1b1b1b;border-left:1px solid #2a2a2a;color:#e4e4e4;font-family:Roboto,-apple-system,'PingFang SC',sans-serif;padding:14px 16px;display:flex;flex-direction:column">
+  <div style="display:flex;gap:4px;background:#161616;border-radius:8px;padding:3px">
+    <span style="flex:1;text-align:center;font-size:13px;color:#a3a3a3;padding:6px 0">待你确认</span>
+    <span style="flex:1;text-align:center;font-size:13px;color:#a3a3a3;padding:6px 0">队伍</span>
+    <span style="flex:1;text-align:center;font-size:13px;color:#f2f2f2;padding:6px 0;background:#2e2e2e;border-radius:6px">能做什么</span>
+  </div>
+  <div style="margin-top:12px;display:flex;align-items:center;gap:8px;background:#232323;border:1px solid #303030;border-radius:8px;padding:7px 10px;font-size:13px;color:#6f6f6f">
+    <svg width="14" height="14" viewBox="0 0 24 24" style="fill:none;stroke:#767676;stroke-width:2"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+    搜索能做的事
+  </div>
+
+  <p class="sec">让它长期做</p>
+  <div class="card">
+    <div class="row">
+      <div class="ri" style="background:#FFD60A"><svg width="16" height="16" viewBox="0 0 24 24" style="stroke:#3a2f00"><path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"></path><circle cx="12" cy="12" r="3"></circle></svg></div>
+      <div style="flex:1;min-width:0"><div class="nm">每日巡检</div><div class="ln">不花 token · 有事才告诉 Bot</div></div>
+      <span class="on">已开 · 明天 9:00</span>
+    </div>
+    <div class="row">
+      <div class="ri" style="background:#30B0C7"><svg width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="M2 12h2"></path><path d="M20 12h2"></path></svg></div>
+      <div style="flex:1;min-width:0"><div class="nm">站会</div><div class="ln">工作日早上，昨天做了什么、今天接着什么</div></div>
+      <span class="on">已开 · 明天 9:00</span>
+    </div>
+    <div class="row">
+      <div class="ri" style="background:#BF5AF2"><svg width="16" height="16" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"></circle><circle cx="6" cy="6" r="3"></circle><path d="M13 6h3a2 2 0 0 1 2 2v7"></path><path d="M6 9v12"></path></svg></div>
+      <div style="flex:1;min-width:0"><div class="nm">PR 审阅</div><div class="ln">有人请你审阅时先审一遍 · 要 GitHub</div></div>
+      <span class="add">开启</span>
+    </div>
+    <div class="row">
+      <div class="ri" style="background:#E5484D"><svg width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg></div>
+      <div style="flex:1;min-width:0"><div class="nm">CI 失败</div><div class="ln">真失败交回原来的任务修 · 要 GitHub</div></div>
+      <span class="add">开启</span>
+    </div>
+    <div class="row">
+      <div class="ri" style="background:#30D158"><svg width="16" height="16" viewBox="0 0 24 24"><path d="M12.59 2.59A2 2 0 0 0 11.17 2H4a2 2 0 0 0-2 2v7.17a2 2 0 0 0 .59 1.42l8.7 8.7a2.43 2.43 0 0 0 3.42 0l6.58-6.58a2.43 2.43 0 0 0 0-3.42z"></path></svg></div>
+      <div style="flex:1;min-width:0"><div class="nm">发布</div><div class="ln">还差什么、发布说明草稿</div></div>
+      <span class="add">开启</span>
+    </div>
+    <div class="row">
+      <div class="ri" style="background:#0A84FF"><svg width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="1.5"></circle></svg></div>
+      <div style="flex:1;min-width:0"><div class="nm">issue 分诊</div><div class="ln">标签、重复、追问，都是建议</div></div>
+      <span class="add">开启</span>
+    </div>
+    <div class="row">
+      <div class="ri" style="background:#5E5CE6"><svg width="16" height="16" viewBox="0 0 24 24"><path d="M12 7v14"></path><path d="M3 18V4h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5v14h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path></svg></div>
+      <div style="flex:1;min-width:0"><div class="nm">文档同步</div><div class="ln">每周列出过时的文档页</div></div>
+      <span class="add">开启</span>
+    </div>
+    <div class="row">
+      <div class="ri" style="background:#A2845E"><svg width="16" height="16" viewBox="0 0 24 24"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"></path><path d="M12 22V12"></path></svg></div>
+      <div style="flex:1;min-width:0"><div class="nm">依赖升级</div><div class="ln">过时和有漏洞的包</div></div>
+      <span class="add">开启</span>
+    </div>
+    <div class="row">
+      <div class="ri" style="background:#64748B"><svg width="16" height="16" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"></path><path d="m9 12 2 2 4-4"></path></svg></div>
+      <div style="flex:1;min-width:0"><div class="nm">安全检查</div><div class="ln">合进去的改动里有没有密钥</div></div>
+      <span class="add">开启</span>
+    </div>
+  </div>
+  <div style="margin-top:8px;display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px dashed #3a3a3a;border-radius:10px;font-size:13px;color:#a3a3a3">
+    <svg width="16" height="16" viewBox="0 0 24 24" style="fill:none;stroke:#a3a3a3;stroke-width:2;stroke-linecap:round"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
+    说一件要反复做的事，Bot 帮你写成职责
+  </div>
+
+  <p class="sec">快捷入口</p>
+  <div style="display:flex;flex-wrap:wrap;gap:6px">
+    <span style="font-size:13px;padding:6px 10px;border-radius:999px;background:#262626;color:#dcdcdc">问进度</span>
+    <span style="font-size:13px;padding:6px 10px;border-radius:999px;background:#262626;color:#dcdcdc">清理磁盘</span>
+    <span style="font-size:13px;padding:6px 10px;border-radius:999px;background:#262626;color:#dcdcdc">找插件</span>
+    <span style="font-size:13px;padding:6px 10px;border-radius:999px;background:#262626;color:#dcdcdc">做一个插件</span>
+  </div>
+  <p style="margin:auto 4px 0;font-size:12px;color:#5f5f5f;line-height:1.5">"开启"不直接开：Bot 先问清楚看哪个仓库、几点，第一次只汇报不动手。</p>
+</div>
+</body>
+</html>

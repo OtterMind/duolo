@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>引导 3：Duolo Bot</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+.step{display:flex;align-items:center;gap:10px;font-size:14px;padding:8px 10px;border-radius:8px}
+.num{width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;flex:none}
+.ri{display:flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;border-radius:7px}
+.ri svg{fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.role{display:flex;align-items:center;gap:12px;padding:11px 14px}
+.role + .role{border-top:1px solid #2a2a2a}
+.cb{width:18px;height:18px;border-radius:5px;flex:none;display:flex;align-items:center;justify-content:center}
+.seg{flex:1;padding:12px 14px;border-radius:10px;border:1px solid #2e2e2e;background:#1f1f1f}
+.seg.on{border-color:#e4e4e4;background:#262626}
+.segt{font-size:14px;color:#f2f2f2;font-weight:500}
+.segd{font-size:12px;color:#8a8a8a;margin-top:4px;line-height:1.45}
+</style>
+<style>html,body{background:#0e0e0e}</style>
+</head>
+<body>
+<div style="width:1200px;height:760px;display:flex;background:#161616;color:#e4e4e4;font-family:Roboto,-apple-system,'PingFang SC',sans-serif;border-radius:12px;overflow:hidden;border:1px solid #2a2a2a;box-sizing:border-box">
+  <div style="width:260px;background:#1b1b1b;border-right:1px solid #2a2a2a;padding:18px 16px;display:flex;flex-direction:column;box-sizing:border-box">
+    <div style="display:flex;gap:8px"><span style="width:12px;height:12px;border-radius:50%;background:#ff5f57"></span><span style="width:12px;height:12px;border-radius:50%;background:#febc2e"></span><span style="width:12px;height:12px;border-radius:50%;background:#28c840"></span></div>
+    <div style="display:flex;align-items:center;gap:10px;margin:30px 10px 26px">
+      <svg width="30" height="30" viewBox="0 0 100 100"><rect width="100" height="100" rx="26" fill="#1e1e1e"></rect><rect x="1" y="1" width="98" height="98" rx="25" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2"></rect><circle cx="56.6" cy="50" r="20.8" fill="#ededed"></circle><circle cx="56.6" cy="50" r="16" fill="#1e1e1e"></circle><circle cx="43.4" cy="50" r="20.8" fill="#ededed"></circle></svg>
+      <span style="font-size:17px;font-weight:500;color:#f2f2f2">欢迎使用 Duolo</span>
+    </div>
+    <div class="step" style="color:#a3a3a3"><span class="num" style="background:#3fb950;color:#0d1117">✓</span>Agent<span style="margin-left:auto;font-size:12px;color:#767676">Claude 写 · Codex 审</span></div>
+    <div class="step" style="color:#a3a3a3"><span class="num" style="background:#3fb950;color:#0d1117">✓</span>项目<span style="margin-left:auto;font-size:12px;color:#767676">2 个</span></div>
+    <div class="step" style="background:#262626;color:#f2f2f2"><span class="num" style="border:1.5px solid #e4e4e4">3</span>Duolo Bot</div>
+    <div class="step" style="color:#767676"><span class="num" style="border:1.5px solid #454545">4</span>手机</div>
+    <div style="margin-top:auto;padding:0 10px"><span style="font-size:12px;color:#767676;line-height:1.5">每一步都能跳过，以后在设置里改。</span></div>
+  </div>
+
+  <div style="flex:1;display:flex;flex-direction:column;padding:48px 72px 28px;box-sizing:border-box">
+    <span style="font-size:13px;color:#767676">第 3 步，共 4 步</span>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px">
+      <h1 style="margin:0;font-size:28px;font-weight:700;color:#f2f2f2">要一个帮你派活、跟进的 Bot 吗？</h1>
+      <span style="width:42px;height:24px;border-radius:12px;background:#3fb950;position:relative;flex:none"><span style="position:absolute;right:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff"></span></span>
+    </div>
+    <p style="margin:10px 0 0;font-size:15px;color:#a3a3a3;line-height:1.6">你说一句要做什么，它拆成任务、派给 Agent、跟到做完。它自己不写代码，用的是你的 Agent 额度。</p>
+
+    <p style="margin:24px 2px 10px;font-size:12px;color:#767676;font-weight:500">它能自己做多少</p>
+    <div style="display:flex;gap:10px">
+      <div class="seg"><div class="segt">每次都问</div><div class="segd">派活、清理、归档都等你批准</div></div>
+      <div class="seg on"><div class="segt">自主 · 推荐</div><div class="segd">听懂了就派活；大方案、难撤销的、对外的才问</div></div>
+      <div class="seg"><div class="segt">放开</div><div class="segd">除了合并、推送、开 PR，都直接做</div></div>
+    </div>
+
+    <p style="margin:24px 2px 10px;font-size:12px;color:#767676;font-weight:500">让它长期做（以后在"能做什么"里加）</p>
+    <div style="background:#1f1f1f;border:1px solid #2a2a2a;border-radius:12px">
+      <div class="role">
+        <span class="cb" style="background:#e4e4e4"><svg width="12" height="12" viewBox="0 0 24 24" style="fill:none;stroke:#161616;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round"><path d="M20 6 9 17l-5-5"></path></svg></span>
+        <div class="ri" style="background:#FFD60A"><svg width="16" height="16" viewBox="0 0 24 24" style="stroke:#3a2f00"><path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"></path><circle cx="12" cy="12" r="3"></circle></svg></div>
+        <div style="flex:1"><span style="font-size:14px;color:#f2f2f2">每日巡检</span><span style="font-size:12px;color:#8a8a8a;margin-left:10px">做完没人看、Agent 卡住、磁盘 · 不花 token</span></div>
+        <span style="font-size:12px;color:#a3a3a3">每天 9:00</span>
+      </div>
+      <div class="role">
+        <span class="cb" style="background:#e4e4e4"><svg width="12" height="12" viewBox="0 0 24 24" style="fill:none;stroke:#161616;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round"><path d="M20 6 9 17l-5-5"></path></svg></span>
+        <div class="ri" style="background:#30B0C7"><svg width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="M2 12h2"></path><path d="M20 12h2"></path></svg></div>
+        <div style="flex:1"><span style="font-size:14px;color:#f2f2f2">站会</span><span style="font-size:12px;color:#8a8a8a;margin-left:10px">昨天做了什么、今天接着什么</span></div>
+        <span style="font-size:12px;color:#a3a3a3">工作日 9:00</span>
+      </div>
+      <div class="role">
+        <span class="cb" style="border:1.5px solid #454545"></span>
+        <div class="ri" style="background:#BF5AF2"><svg width="16" height="16" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"></circle><circle cx="6" cy="6" r="3"></circle><path d="M13 6h3a2 2 0 0 1 2 2v7"></path><path d="M6 9v12"></path></svg></div>
+        <div style="flex:1"><span style="font-size:14px;color:#f2f2f2">PR 审阅</span><span style="font-size:12px;color:#8a8a8a;margin-left:10px">有人请你审阅时先审一遍</span></div>
+        <span style="font-size:12px;color:#a3a3a3">有请求时</span>
+      </div>
+      <div class="role">
+        <span class="cb" style="border:1.5px solid #454545"></span>
+        <div class="ri" style="background:#E5484D"><svg width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg></div>
+        <div style="flex:1"><span style="font-size:14px;color:#f2f2f2">CI 失败</span><span style="font-size:12px;color:#8a8a8a;margin-left:10px">真失败交回原来的任务修</span></div>
+        <span style="font-size:12px;color:#a3a3a3">检查失败时</span>
+      </div>
+    </div>
+    <p style="margin:10px 2px 0;font-size:13px;color:#767676">勾了的第一次只汇报不动手。PR 审阅和 CI 失败要 GitHub（上一步已连接）。</p>
+
+    <div style="margin-top:auto;display:flex;align-items:center;justify-content:space-between">
+      <span style="font-size:14px;color:#a3a3a3">上一步</span>
+      <div style="display:flex;gap:18px;align-items:center">
+        <span style="font-size:14px;color:#a3a3a3">跳过</span>
+        <span style="font-size:14px;font-weight:500;padding:9px 22px;border-radius:8px;background:#e4e4e4;color:#161616">继续</span>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

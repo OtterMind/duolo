@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>引导 2：项目</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+.step{display:flex;align-items:center;gap:10px;font-size:14px;padding:8px 10px;border-radius:8px}
+.num{width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;flex:none}
+.repo{display:flex;align-items:center;gap:14px;padding:12px 16px}
+.repo + .repo{border-top:1px solid #2a2a2a}
+.cb{width:18px;height:18px;border-radius:5px;flex:none;display:flex;align-items:center;justify-content:center}
+.path{font-size:12px;color:#767676;margin-top:2px;font-family:Hack,'SF Mono',Menlo,monospace}
+</style>
+<style>html,body{background:#0e0e0e}</style>
+</head>
+<body>
+<div style="width:1200px;height:760px;display:flex;background:#161616;color:#e4e4e4;font-family:Roboto,-apple-system,'PingFang SC',sans-serif;border-radius:12px;overflow:hidden;border:1px solid #2a2a2a;box-sizing:border-box">
+  <div style="width:260px;background:#1b1b1b;border-right:1px solid #2a2a2a;padding:18px 16px;display:flex;flex-direction:column;box-sizing:border-box">
+    <div style="display:flex;gap:8px"><span style="width:12px;height:12px;border-radius:50%;background:#ff5f57"></span><span style="width:12px;height:12px;border-radius:50%;background:#febc2e"></span><span style="width:12px;height:12px;border-radius:50%;background:#28c840"></span></div>
+    <div style="display:flex;align-items:center;gap:10px;margin:30px 10px 26px">
+      <svg width="30" height="30" viewBox="0 0 100 100"><rect width="100" height="100" rx="26" fill="#1e1e1e"></rect><rect x="1" y="1" width="98" height="98" rx="25" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2"></rect><circle cx="56.6" cy="50" r="20.8" fill="#ededed"></circle><circle cx="56.6" cy="50" r="16" fill="#1e1e1e"></circle><circle cx="43.4" cy="50" r="20.8" fill="#ededed"></circle></svg>
+      <span style="font-size:17px;font-weight:500;color:#f2f2f2">欢迎使用 Duolo</span>
+    </div>
+    <div class="step" style="color:#a3a3a3"><span class="num" style="background:#3fb950;color:#0d1117">✓</span>Agent<span style="margin-left:auto;font-size:12px;color:#767676">Claude 写 · Codex 审</span></div>
+    <div class="step" style="background:#262626;color:#f2f2f2"><span class="num" style="border:1.5px solid #e4e4e4">2</span>项目</div>
+    <div class="step" style="color:#767676"><span class="num" style="border:1.5px solid #454545">3</span>Duolo Bot</div>
+    <div class="step" style="color:#767676"><span class="num" style="border:1.5px solid #454545">4</span>手机</div>
+    <div style="margin-top:auto;padding:0 10px"><span style="font-size:12px;color:#767676;line-height:1.5">每一步都能跳过，以后在设置里改。</span></div>
+  </div>
+
+  <div style="flex:1;display:flex;flex-direction:column;padding:56px 72px 28px;box-sizing:border-box">
+    <span style="font-size:13px;color:#767676">第 2 步，共 4 步</span>
+    <h1 style="margin:8px 0 0;font-size:28px;font-weight:700;color:#f2f2f2">从哪个仓库开始？</h1>
+    <p style="margin:10px 0 0;font-size:15px;color:#a3a3a3;line-height:1.6">每个任务有自己的分支和工作目录，不会碰你正在用的那份代码。可以选好几个。</p>
+
+    <p style="margin:26px 2px 8px;font-size:12px;color:#767676;font-weight:500">在这台电脑上找到的 Git 仓库（最近用过的在前）</p>
+    <div style="background:#1f1f1f;border:1px solid #2a2a2a;border-radius:12px">
+      <div class="repo">
+        <span class="cb" style="background:#e4e4e4"><svg width="12" height="12" viewBox="0 0 24 24" style="fill:none;stroke:#161616;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round"><path d="M20 6 9 17l-5-5"></path></svg></span>
+        <div style="flex:1"><div style="font-size:15px;color:#f2f2f2">web-app</div><div class="path">~/code/web-app · main · 今天改过</div></div>
+        <span style="font-size:12px;color:#a3a3a3">GitHub</span>
+      </div>
+      <div class="repo">
+        <span class="cb" style="background:#e4e4e4"><svg width="12" height="12" viewBox="0 0 24 24" style="fill:none;stroke:#161616;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round"><path d="M20 6 9 17l-5-5"></path></svg></span>
+        <div style="flex:1"><div style="font-size:15px;color:#f2f2f2">api-server</div><div class="path">~/code/api-server · main · 2 天前</div></div>
+        <span style="font-size:12px;color:#a3a3a3">GitHub</span>
+      </div>
+      <div class="repo">
+        <span class="cb" style="border:1.5px solid #454545"></span>
+        <div style="flex:1"><div style="font-size:15px;color:#f2f2f2">notes</div><div class="path">~/notes · master · 3 周前</div></div>
+        <span style="font-size:12px;color:#767676">只在本机</span>
+      </div>
+    </div>
+    <div style="margin-top:10px;display:flex;gap:10px">
+      <div style="flex:1;border:1px dashed #3a3a3a;border-radius:10px;padding:14px;font-size:13px;color:#a3a3a3;text-align:center">把文件夹拖到这里，或 <span style="color:#e4e4e4">选别的文件夹…</span></div>
+      <div style="border:1px dashed #3a3a3a;border-radius:10px;padding:14px 18px;font-size:13px;color:#a3a3a3">新建空项目</div>
+    </div>
+
+    <div style="margin-top:20px;display:flex;align-items:center;gap:12px;padding:12px 16px;background:#1f1f1f;border:1px solid #2a2a2a;border-radius:12px">
+      <svg width="18" height="18" viewBox="0 0 24 24" style="fill:none;stroke:#3fb950;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></svg>
+      <div style="flex:1"><div style="font-size:14px;color:#f2f2f2">GitHub 已连接</div><div style="font-size:12px;color:#767676;margin-top:2px">用这台电脑上 gh 的登录。开 PR、看 CI、审阅请求都靠它。</div></div>
+      <span style="font-size:12px;color:#a3a3a3">换账号</span>
+    </div>
+
+    <div style="margin-top:auto;display:flex;align-items:center;justify-content:space-between">
+      <span style="font-size:14px;color:#a3a3a3">上一步</span>
+      <div style="display:flex;gap:18px;align-items:center">
+        <span style="font-size:14px;color:#a3a3a3">跳过</span>
+        <span style="font-size:14px;font-weight:500;padding:9px 22px;border-radius:8px;background:#e4e4e4;color:#161616">添加 2 个，继续</span>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

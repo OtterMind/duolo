@@ -2069,5 +2069,7 @@
   "feedback.notify.fixed": "“{title}” sudah diperbaiki di {version}. Perbarui Duolo untuk mendapatkannya.",
   "feedback.notify.fixedHere": "“{title}” sudah diperbaiki di {version}, dan Anda sudah memilikinya.",
   "feedback.notify.declined": "“{title}” belum direncanakan untuk saat ini. Lihat alasannya di GitHub.",
-  "feedback.notify.duplicate": "“{title}” ditutup sebagai duplikat. Yang asli ada di GitHub."
+  "feedback.notify.duplicate": "“{title}” ditutup sebagai duplikat. Yang asli ada di GitHub.",
+  "feedback.tooLong": "Maksimal {max} karakter (sekarang {count}).",
+  "feedback.error.pending": "Masih dikirim. Tunggu sebentar lalu coba lagi."
 }

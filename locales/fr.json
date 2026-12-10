@@ -2069,5 +2069,7 @@
   "feedback.notify.fixed": "« {title} » est corrigé dans {version}. Mettez Duolo à jour pour en profiter.",
   "feedback.notify.fixedHere": "« {title} » est corrigé dans {version}, et vous l'avez déjà.",
   "feedback.notify.declined": "« {title} » n'est pas prévu pour l'instant. Voir pourquoi sur GitHub.",
-  "feedback.notify.duplicate": "« {title} » a été fermé comme doublon. L'original est sur GitHub."
+  "feedback.notify.duplicate": "« {title} » a été fermé comme doublon. L'original est sur GitHub.",
+  "feedback.tooLong": "{max} caractères au maximum ({count} actuellement).",
+  "feedback.error.pending": "L'envoi est en cours. Patientez un instant et réessayez."
 }

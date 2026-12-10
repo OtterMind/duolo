@@ -2069,5 +2069,7 @@
   "feedback.notify.fixed": "«{title}» исправлено в {version}. Обновите Duolo, чтобы получить исправление.",
   "feedback.notify.fixedHere": "«{title}» исправлено в {version}, и у вас это исправление уже есть.",
   "feedback.notify.declined": "«{title}» пока не планируется. Причина — на GitHub.",
-  "feedback.notify.duplicate": "«{title}» закрыто как дубликат. Исходная задача — на GitHub."
+  "feedback.notify.duplicate": "«{title}» закрыто как дубликат. Исходная задача — на GitHub.",
+  "feedback.tooLong": "Не больше {max} символов (сейчас {count}).",
+  "feedback.error.pending": "Отправка ещё идёт. Подождите немного и попробуйте снова."
 }

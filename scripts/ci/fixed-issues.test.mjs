@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { closedInMessage, commentFor, earlierReleases, fixedIn, isRelease, merge, withFixedSection } from "./fixed-issues.mjs";
+import {
+  closedInMessage,
+  commentFor,
+  earlierReleases,
+  fixedIn,
+  isRelease,
+  merge,
+  publishedBefore,
+  stillFixed,
+  withFixedSection,
+} from "./fixed-issues.mjs";
 
 test("reads the issues a commit message closes", () => {
   assert.deepEqual(closedInMessage("fix(app): keep the draft\n\nFixes #12"), [12]);
@@ -33,4 +43,35 @@ test("builds on earlier releases only, newest first", () => {
   assert.deepEqual(earlierReleases(tags, "v0.1.0"), []);
   assert.equal(isRelease("v1.2.3"), true);
   assert.equal(isRelease("v1.2.3-rc.1"), false);
+});
+
+test("keeps this version's fixes when the list is full, dropping the oldest versions'", () => {
+  const fixed = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [1000 + i, i < 500 ? "0.9.1" : "0.9.2"]));
+  const after = merge({ version: 1, fixed }, [12], "0.9.10");
+  assert.equal(Object.keys(after.fixed).length, 1000);
+  assert.deepEqual(fixedIn(after, "0.9.10"), [12]);
+  assert.equal(Object.values(after.fixed).filter((v) => v === "0.9.2").length, 500);
+});
+
+test("builds only on published releases in this tag's history", () => {
+  const tags = ["v1.0.0", "v1.1.0", "v1.0.1", "v1.2.0"];
+  const releases = [
+    { tagName: "v1.0.0", isDraft: false, isPrerelease: false },
+    { tagName: "v1.0.1", isDraft: false, isPrerelease: false },
+    { tagName: "v1.1.0", isDraft: true, isPrerelease: false },
+  ];
+  const inHistory = (t) => t !== "v1.0.1";
+  assert.deepEqual(publishedBefore(tags, "v1.2.0", releases, inHistory), ["v1.0.0"]);
+});
+
+test("takes back what a revert undid, and gives it back when the revert is reverted", () => {
+  const fix = { sha: "aaa1111", message: "Fixes #12", issues: [] };
+  const fixByPull = { sha: "ddd4444", message: "Export orders (#30)", issues: [13] };
+  const revert = { sha: "bbb2222", message: 'Revert "Fixes #12"\n\nThis reverts commit aaa1111.', issues: [] };
+  assert.deepEqual(stillFixed([fix, fixByPull]), [12, 13]);
+  assert.deepEqual(stillFixed([fix, revert, fixByPull]), [13]);
+  const reapply = { sha: "ccc3333", message: 'Reapply "Fixes #12"\n\nThis reverts commit bbb2222.', issues: [] };
+  assert.deepEqual(stillFixed([fix, revert, reapply]), [12]);
+  const fixedAgain = { sha: "eee5555", message: "Fix #12 another way\n\nFixes #12", issues: [] };
+  assert.deepEqual(stillFixed([fix, revert, fixedAgain]), [12]);
 });

@@ -2069,5 +2069,7 @@
   "feedback.notify.fixed": "„{title}“ ist in {version} behoben. Aktualisiere Duolo, um es zu bekommen.",
   "feedback.notify.fixedHere": "„{title}“ ist in {version} behoben, und du hast es schon.",
   "feedback.notify.declined": "„{title}“ ist vorerst nicht geplant. Den Grund findest du auf GitHub.",
-  "feedback.notify.duplicate": "„{title}“ wurde als Duplikat geschlossen. Das Original ist auf GitHub."
+  "feedback.notify.duplicate": "„{title}“ wurde als Duplikat geschlossen. Das Original ist auf GitHub.",
+  "feedback.tooLong": "Höchstens {max} Zeichen (jetzt {count}).",
+  "feedback.error.pending": "Wird noch gesendet. Warte kurz und versuch es noch einmal."
 }

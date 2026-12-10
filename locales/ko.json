@@ -2069,5 +2069,7 @@
   "feedback.notify.fixed": "'{title}'이(가) {version}에서 수정됐어요. Duolo를 업데이트하면 쓸 수 있어요.",
   "feedback.notify.fixedHere": "'{title}'이(가) {version}에서 수정됐어요. 이미 쓰고 있는 버전에 들어 있어요.",
   "feedback.notify.declined": "'{title}'은(는) 당분간 계획이 없어요. 이유는 GitHub에서 볼 수 있어요.",
-  "feedback.notify.duplicate": "'{title}'은(는) 중복으로 닫혔어요. 원래 이슈는 GitHub에 있어요."
+  "feedback.notify.duplicate": "'{title}'은(는) 중복으로 닫혔어요. 원래 이슈는 GitHub에 있어요.",
+  "feedback.tooLong": "{max}자 이내로 써 주세요(지금 {count}자).",
+  "feedback.error.pending": "아직 보내는 중이에요. 잠시 후 다시 시도해 주세요."
 }

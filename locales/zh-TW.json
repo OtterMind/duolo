@@ -2069,5 +2069,7 @@
   "feedback.notify.fixed": "「{title}」已在 {version} 修好，更新 Duolo 就能用上。",
   "feedback.notify.fixedHere": "「{title}」已在 {version} 修好，你已經用上了。",
   "feedback.notify.declined": "「{title}」暫時不處理，原因可以在 GitHub 上查看。",
-  "feedback.notify.duplicate": "「{title}」和既有的回饋重複，已關閉，原本那則在 GitHub 上。"
+  "feedback.notify.duplicate": "「{title}」和既有的回饋重複，已關閉，原本那則在 GitHub 上。",
+  "feedback.tooLong": "最多 {max} 字（現在 {count} 字）。",
+  "feedback.error.pending": "還在送出中，稍等一下再試。"
 }

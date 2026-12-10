@@ -3,7 +3,9 @@
 // the server (`FEEDBACK_GITHUB_TOKEN`, a fine-grained token with read and write access to the repository's
 // issues). No sign-in: requests are limited per address and per installation, and in total per day.
 //
-//   POST /v1/feedback                      { title, body, kind?, install } → { number, url }   files an issue
+//   POST /v1/feedback                      { title, body, kind?, install, key? } → { number, url }   files an issue;
+//                                          the same key again answers with the same issue (`feedbackPending` while
+//                                          the first try is still at GitHub)
 //   POST /v1/feedback/:number/plus-one     { install } → { count }    "me too": one count per installation, kept
 //                                                                     in a single comment the bot keeps up to date
 //   GET  /v1/feedback/search?q=            → { issues: [{ number, title, url, state }] }     similar issues
@@ -60,6 +62,21 @@ create table if not exists feedback_comment (
   comment_id bigint not null
 );
 alter table feedback_comment add column if not exists shown integer not null default 0;
+-- Issues filed today per sender (address, installation) and in all: shared by every instance, taken before GitHub
+-- is asked and given back when it fails, so two requests at once can't both use the last one.
+create table if not exists feedback_quota (
+  key text not null,
+  day date not null,
+  used integer not null,
+  primary key (key, day)
+);
+-- One issue per submission: a retry with the same key gets the issue the first try filed (or is still filing).
+create table if not exists feedback_filed (
+  key text primary key,
+  number integer,
+  url text,
+  created_at timestamptz not null default now()
+);
 `;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -83,7 +100,12 @@ const FileInput = z.object({
   body: z.string().trim().min(1).max(6000),
   kind: z.enum(["bug", "feature"]).nullish(),
   install: Install,
+  key: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).nullish(),
 });
+/** A submission still filing after this long was dropped (its instance stopped): a retry may take it over. */
+const PENDING_FOR = "2 minutes";
+/** How long a submission's issue is remembered for retries. */
+const FILED_FOR = "7 days";
 
 export type IssueState = "open" | "done" | "declined" | "duplicate";
 export interface Similar {
@@ -209,8 +231,6 @@ export function countComment(count: number) {
 
 export function registerFeedback(app: FastifyInstance, pool: Pool, config: FeedbackConfig, fetcher: typeof fetch = fetch) {
   const github = new GitHub(config, fetcher);
-  const perSender = new RateLimiter(config.dailyPerSender, DAY_MS);
-  const total = new RateLimiter(config.dailyTotal, DAY_MS);
   const plusOnes = new RateLimiter(PLUS_ONE_DAILY, DAY_MS);
   const lookups = new RateLimiter(LOOKUP_LIMIT, LOOKUP_WINDOW_MS);
   const searches = new Cache<Similar[]>();
@@ -223,23 +243,83 @@ export function registerFeedback(app: FastifyInstance, pool: Pool, config: Feedb
     if (!available()) return reply.status(503).send({ error: "feedbackUnavailable" });
     const input = FileInput.safeParse(request.body);
     if (!input.success) return reply.status(400).send({ error: "badRequest" });
-    const { title, body, kind, install } = input.data;
-    // Every limit has to have room before any of them counts, and only an issue actually filed counts.
-    const senders = [`ip:${request.ip}`, `install:${install}`];
-    if (!senders.every((key) => perSender.wouldAllow(key)) || !total.wouldAllow("all")) {
+    const { title, body, kind, install, key } = input.data;
+    if (key) {
+      const earlier = await claim(key);
+      if (earlier === "pending") return reply.status(409).send({ error: "feedbackPending" });
+      if (earlier) return earlier;
+    }
+    const quota: [string, number][] = [
+      [`${config.repo}:ip:${request.ip}`, config.dailyPerSender],
+      [`${config.repo}:install:${install}`, config.dailyPerSender],
+      [`${config.repo}:all`, config.dailyTotal],
+    ];
+    if (!(await take(quota))) {
+      if (key) await pool.query("delete from feedback_filed where key = $1 and number is null", [key]);
       return reply.status(429).send({ error: "rateLimited" });
     }
     try {
       const labels = kind === "bug" ? ["bug"] : kind === "feature" ? ["enhancement"] : [];
       const filed = await github.createIssue(title, body, labels);
-      senders.forEach((key) => perSender.record(key));
-      total.record("all");
+      if (key) await pool.query("update feedback_filed set number = $2, url = $3 where key = $1", [key, filed.number, filed.url]);
       return filed;
     } catch (err) {
       request.log.warn({ err }, "feedback: filing the issue failed");
+      await giveBack(quota.map(([k]) => k));
+      if (key) await pool.query("delete from feedback_filed where key = $1 and number is null", [key]);
       return reply.status(502).send({ error: "feedbackFailed" });
     }
   });
+
+  /**
+   * Starts filing submission `key`: null when this request files it, the issue when an earlier try filed it, or
+   * `pending` while an earlier try is still at GitHub. A try that stopped long ago is taken over.
+   */
+  async function claim(key: string): Promise<{ number: number; url: string } | "pending" | null> {
+    await pool.query(`delete from feedback_filed where created_at < now() - interval '${FILED_FOR}'`);
+    const mine = await pool.query(
+      `insert into feedback_filed (key) values ($1)
+       on conflict (key) do update set created_at = now()
+         where feedback_filed.number is null and feedback_filed.created_at < now() - interval '${PENDING_FOR}'
+       returning key`,
+      [key],
+    );
+    if (mine.rowCount) return null;
+    const { rows } = await pool.query("select number, url from feedback_filed where key = $1", [key]);
+    return rows[0]?.number ? { number: rows[0].number as number, url: rows[0].url as string } : "pending";
+  }
+
+  /** Takes one from each of today's limits at once, or none when any is used up. */
+  async function take(quota: [string, number][]) {
+    if (quota.some(([, limit]) => limit <= 0)) return false;
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
+      for (const [key, limit] of quota) {
+        const taken = await client.query(
+          `insert into feedback_quota (key, day, used) values ($1, current_date, 1)
+           on conflict (key, day) do update set used = feedback_quota.used + 1 where feedback_quota.used < $2
+           returning used`,
+          [key, limit],
+        );
+        if (!taken.rowCount) {
+          await client.query("rollback");
+          return false;
+        }
+      }
+      await client.query("commit");
+      return true;
+    } catch (err) {
+      await client.query("rollback").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async function giveBack(keys: string[]) {
+    await pool.query("update feedback_quota set used = used - 1 where key = any($1) and day = current_date and used > 0", [keys]);
+  }
 
   app.post<{ Params: { number: string } }>("/v1/feedback/:number/plus-one", async (request, reply) => {
     if (!available()) return reply.status(503).send({ error: "feedbackUnavailable" });

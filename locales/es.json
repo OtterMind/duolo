@@ -2069,5 +2069,7 @@
   "feedback.notify.fixed": "«{title}» está corregido en {version}. Actualiza Duolo para tenerlo.",
   "feedback.notify.fixedHere": "«{title}» está corregido en {version} y ya lo tienes.",
   "feedback.notify.declined": "«{title}» no está previsto por ahora. Mira el motivo en GitHub.",
-  "feedback.notify.duplicate": "«{title}» se cerró como duplicado. El original está en GitHub."
+  "feedback.notify.duplicate": "«{title}» se cerró como duplicado. El original está en GitHub.",
+  "feedback.tooLong": "Máximo {max} caracteres (ahora {count}).",
+  "feedback.error.pending": "Todavía se está enviando. Espera un momento e inténtalo de nuevo."
 }

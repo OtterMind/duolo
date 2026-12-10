@@ -14,6 +14,8 @@ import {
 
 /** How long typing has to pause before looking for similar issues. */
 const SEARCH_DELAY_MS = 600;
+/** The longest feedback the plugin takes (`TEXT_CHARS` in plugins/duolo.feedback/src/lib.rs). */
+const MAX_CHARS = 4000;
 
 type Done = { number: number; url: string; joined: boolean };
 
@@ -39,6 +41,12 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
   const [done, setDone] = useState<Done | null>(null);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  // Closing the window (Cancel, Esc, a click outside) while the title is being written sends nothing.
+  const closed = useRef(false);
+  useEffect(() => () => void (closed.current = true), []);
+  // One key for every try of this submission: a retry after a timeout doesn't file it twice.
+  const submission = useRef(crypto.randomUUID());
+  const chars = [...text].length;
   useModalFocus(input);
 
   useEffect(() => {
@@ -83,7 +91,8 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
     setError(null);
     try {
       const draft = await api.draft(text);
-      const sent = await api.submit(status.via, text, draft);
+      if (closed.current) return;
+      const sent = await api.submit(status.via, text, draft, submission.current);
       setDone({ number: sent.number, url: sent.url, joined: false });
     } catch (e) {
       setError(errorMessage(t, e));
@@ -148,6 +157,7 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
               </div>
             )}
             {status && <p className="feedback-note selectable">{t("feedback.attached", { about: status.about })}</p>}
+            {chars > MAX_CHARS && <p className="feedback-warn">{t("feedback.tooLong", { max: MAX_CHARS, count: chars })}</p>}
             {status && !status.via && status.problem && <p className="feedback-warn">{status.problem}</p>}
             {error && <p className="feedback-warn">{error}</p>}
             <div className="dialog-actions">
@@ -156,7 +166,11 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
                 {status?.via === "duolo" && t("feedback.viaDuolo")}
               </span>
               <button className="btn" onClick={onDone}>{t("common.cancel")}</button>
-              <button className="btn primary" disabled={busy || !status?.via || !text.trim()} onClick={() => void send()}>
+              <button
+                className="btn primary"
+                disabled={busy || !status?.via || !text.trim() || chars > MAX_CHARS}
+                onClick={() => void send()}
+              >
                 {busy ? t("feedback.sending") : t("feedback.send")}
               </button>
             </div>

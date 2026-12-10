@@ -28,6 +28,8 @@ class FakeGitHub {
   comments = new Map<number, string>();
   /** The next request of this kind fails with a 502. */
   failNext: "issue" | "comment" | null = null;
+  /** How long filing an issue takes, in milliseconds. */
+  fileDelay = 0;
 
   fetch: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
@@ -36,13 +38,15 @@ class FakeGitHub {
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
     const { method, body } = call;
     const path = url.pathname;
-    if (method === "POST" && path === "/repos/OtterMind/duolo/issues") {
+    const filing = path.match(/^\/repos\/OtterMind\/([^/]+)\/issues$/);
+    if (method === "POST" && filing) {
+      if (this.fileDelay) await new Promise((resolve) => setTimeout(resolve, this.fileDelay));
       if (this.failNext === "issue") {
         this.failNext = null;
         return json(502, { message: "Bad Gateway" });
       }
       const number = this.nextIssue++;
-      return json(201, { number, html_url: `https://github.com/OtterMind/duolo/issues/${number}` });
+      return json(201, { number, html_url: `https://github.com/OtterMind/${filing[1]}/issues/${number}` });
     }
     const issue = path.match(/^\/repos\/OtterMind\/duolo\/issues\/(\d+)$/);
     if (method === "GET" && issue) {
@@ -97,6 +101,8 @@ const github = new FakeGitHub();
 let pool: pg.Pool;
 let base = "";
 let offBase = "";
+/** Starts another instance on the same database with other settings. */
+let startWith: (env: Record<string, string>) => Promise<string>;
 const closers: (() => Promise<void>)[] = [];
 
 async function start(config: Config) {
@@ -118,6 +124,10 @@ beforeAll(async () => {
   await migrate(pool, authOptions(withDb, pool, new MemoryMailer()));
   base = await start(withDb);
   offBase = await start({ ...withDb, feedback: { ...withDb.feedback, token: "" } });
+  startWith = async (env) => {
+    const feedback = loadConfig({ NODE_ENV: "test", FEEDBACK_GITHUB_TOKEN: "bot-token", ...env }).feedback;
+    return start({ ...withDb, feedback });
+  };
 });
 
 afterAll(async () => {
@@ -223,5 +233,43 @@ describe("feedback", () => {
     expect(github.calls.filter((c) => c.path === "/graphql").length).toBe(1);
     const many = Array.from({ length: 51 }, (_, i) => i + 1).join(",");
     expect((await fetch(`${base}/v1/feedback/states?numbers=${many}`)).status).toBe(400);
+  });
+});
+
+describe("feedback limits and retries", () => {
+  const issue = (install: string, key?: string) => ({ title: "Crash", body: "It crashes\n\n---\nSent from Duolo", install, key });
+  const filedTo = (repo: string) => github.calls.filter((c) => c.method === "POST" && c.path === `/repos/OtterMind/${repo}/issues`).length;
+
+  it("lets two requests at once use the last issue of the day only once, across instances", async () => {
+    const env = { FEEDBACK_REPO: "OtterMind/quota", FEEDBACK_DAILY_TOTAL: "1" };
+    const [one, two] = [await startWith(env), await startWith(env)];
+    github.fileDelay = 50;
+    const answers = await Promise.all([post(`${one}/v1/feedback`, issue("install-q1")), post(`${two}/v1/feedback`, issue("install-q2"))]);
+    github.fileDelay = 0;
+    expect(answers.map((r) => r.status).sort()).toEqual([200, 429]);
+    expect(filedTo("quota")).toBe(1);
+  });
+
+  it("files one issue per submission, however often it is tried", async () => {
+    const base = await startWith({ FEEDBACK_REPO: "OtterMind/keys" });
+    // The first try is still at GitHub when the desktop gives up and tries again.
+    github.fileDelay = 150;
+    const first = post(`${base}/v1/feedback`, issue("install-k1", "submission-a"));
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const early = await post(`${base}/v1/feedback`, issue("install-k1", "submission-a"));
+    expect(early.status).toBe(409);
+    expect(await early.json()).toEqual({ error: "feedbackPending" });
+    const filed = await (await first).json();
+    github.fileDelay = 0;
+    const again = await post(`${base}/v1/feedback`, issue("install-k1", "submission-a"));
+    expect(await again.json()).toEqual(filed);
+    expect(filedTo("keys")).toBe(1);
+
+    // GitHub fails: the submission and the day's quota are free again, so the same submission can be tried again.
+    github.failNext = "issue";
+    expect((await post(`${base}/v1/feedback`, issue("install-k1", "submission-b"))).status).toBe(502);
+    const retried = await post(`${base}/v1/feedback`, issue("install-k1", "submission-b"));
+    expect(retried.status).toBe(200);
+    expect(filedTo("keys")).toBe(3);
   });
 });

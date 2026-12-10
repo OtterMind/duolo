@@ -27,8 +27,9 @@ export function feedbackApi(ctx: PanelContext) {
     status: () => ctx.command<FeedbackStatus>("status"),
     search: (via: FeedbackVia, text: string) => ctx.command<FeedbackSimilar[]>("search", { via, text }),
     draft: (text: string) => ctx.command<FeedbackDraft>("draft", { text }),
-    submit: (via: FeedbackVia, text: string, draft: FeedbackDraft) =>
-      ctx.command<FeedbackReport>("submit", { via, text, ...draft }),
+    /** `key` is the same for every try of one submission, so it is filed once. */
+    submit: (via: FeedbackVia, text: string, draft: FeedbackDraft, key: string) =>
+      ctx.command<FeedbackReport>("submit", { via, text, ...draft, key }),
     join: (via: FeedbackVia, issue: FeedbackSimilar) =>
       ctx.command<object>("join", { via, number: issue.number, title: issue.title, url: issue.url }),
     mine: (via: FeedbackVia) => ctx.command<FeedbackMine[]>("mine", { via }),

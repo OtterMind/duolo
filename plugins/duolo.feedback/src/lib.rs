@@ -33,6 +33,8 @@ const GH_TIMEOUT: Duration = Duration::from_secs(20);
 const QUICK: Duration = Duration::from_secs(10);
 /// The service's requests.
 const SERVICE_TIMEOUT: Duration = QUICK;
+/// Filing through the service: longer than the service waits on GitHub (15 seconds), within the host's 30.
+const FILE_TIMEOUT: Duration = Duration::from_secs(25);
 /// How long "My feedback" may take in all.
 const MINE_BUDGET: Duration = Duration::from_secs(25);
 /// The storage key of the issues sent or joined from this computer.
@@ -48,6 +50,8 @@ const SIMILAR: usize = 3;
 /// How many issues "My feedback" shows, newest first.
 const MINE: usize = 50;
 const TITLE_CHARS: usize = 80;
+/// What personal details are replaced with.
+const REMOVED: &str = "[removed]";
 const TEXT_CHARS: usize = 4000;
 
 const TITLE_PROMPT: &str = "A user of Duolo, a desktop app for running AI coding agents, wrote the feedback below. \
@@ -139,9 +143,10 @@ fn text_arg(args: &Value) -> String {
 
 /// The reason in the user's language: the window shows it as it is.
 fn user_error(err: anyhow::Error) -> PluginError {
-    let shown = match err.downcast_ref::<Refused>() {
-        Some(refused) => refused.shown(),
-        None => duolo_core::error::describe(&err),
+    let shown = match (err.downcast_ref::<Refused>(), err.downcast_ref::<Said>()) {
+        (Some(refused), _) => refused.shown(),
+        (_, Some(said)) => said.0.clone(),
+        _ => duolo_core::error::describe(&err),
     };
     PluginError::new(ErrorCode::CommandFailed, shown)
 }
@@ -226,8 +231,10 @@ struct Similar {
 }
 
 /// Issues that may be the same, open ones first; none when searching fails (the window just doesn't offer any).
+/// Only the scrubbed first line leaves this computer, before anything is sent.
 fn search(text: &str, via: Via) -> Vec<Similar> {
-    let query = truncate_chars(text.lines().next().unwrap_or_default(), 120);
+    let first = scrub(text.lines().next().unwrap_or_default(), &workdir()).replace(REMOVED, " ");
+    let query = truncate_chars(first.trim(), 120);
     if query.trim().chars().count() < 4 {
         return Vec::new();
     }
@@ -268,8 +275,10 @@ struct Draft {
     kind: Option<Kind>,
 }
 
-/// A title and kind for the user's words: the agent's, or the first line of the words when it can't.
+/// A title and kind for the user's words: the agent's, or the first line of the words when it can't. The agent
+/// sees them scrubbed, as the issue will.
 fn draft(host: &dyn HostApi, text: &str) -> Draft {
+    let text = &scrub(text, &workdir());
     let asked = host.call_as::<AgentAskResult>(
         method::AGENT_ASK,
         AgentAskParams { prompt: format!("{TITLE_PROMPT}{}", truncate_chars(text, TEXT_CHARS)) },
@@ -299,6 +308,9 @@ fn plain_title(text: &str) -> String {
 struct Submit {
     text: String,
     title: String,
+    /// The same for every try of one submission, so the service files it once.
+    #[serde(default)]
+    key: Option<String>,
     #[serde(default)]
     kind: Option<Kind>,
 }
@@ -320,7 +332,13 @@ struct Report {
 }
 
 fn submit(host: &dyn HostApi, submit: Submit, via: Via) -> Result<Report> {
-    let text = truncate_chars(submit.text.trim(), TEXT_CHARS);
+    let text = submit.text.trim().to_string();
+    let count = text.chars().count();
+    if count > TEXT_CHARS {
+        // The window stops this first; never cut what the user wrote without telling them.
+        let shown = duolo_core::tf("feedback.tooLong", &[("max", &TEXT_CHARS), ("count", &count)]);
+        return Err(Said(shown).into());
+    }
     let title = if submit.title.trim().is_empty() { plain_title(&text) } else { submit.title.trim().to_string() };
     let title = scrub(&title, &workdir());
     let body = issue_body(&scrub(&text, &workdir()), submit.kind, &about());
@@ -333,9 +351,10 @@ fn submit(host: &dyn HostApi, submit: Submit, via: Via) -> Result<Report> {
             (issue_number(&url).ok_or_else(|| anyhow::anyhow!("gh printed no issue address: {out}"))?, url)
         }
         Via::Duolo => {
-            let filed = service_post(
+            let filed = service_post_within(
                 "/v1/feedback",
-                json!({ "title": title, "body": body, "kind": submit.kind, "install": install(host) }),
+                json!({ "title": title, "body": body, "kind": submit.kind, "install": install(host), "key": submit.key }),
+                FILE_TIMEOUT,
             )?;
             let number = filed["number"].as_u64().ok_or_else(|| anyhow::anyhow!("no issue number: {filed}"))?;
             (number, filed["url"].as_str().unwrap_or_default().to_string())
@@ -391,7 +410,7 @@ fn scrub(text: &str, home: &std::path::Path) -> String {
         // Punctuation that ends the sentence stays.
         let core = word.trim_end_matches(['.', ':', '!', '?']);
         if secret_like(core) {
-            out.push_str("[removed]");
+            out.push_str(REMOVED);
             out.push_str(&word[core.len()..]);
         } else {
             out.push_str(word);
@@ -399,7 +418,8 @@ fn scrub(text: &str, home: &std::path::Path) -> String {
         word.clear();
     };
     for c in text.chars() {
-        if c.is_whitespace() || "\"'`()[]{}<>,;=".contains(c) {
+        // Addresses and keys are ASCII: anything else (CJK text, full-width punctuation) ends a word.
+        if c.is_whitespace() || !c.is_ascii() || "\"'`()[]{}<>,;=".contains(c) {
             flush(&mut word, &mut out);
             out.push(c);
         } else {
@@ -530,11 +550,47 @@ fn outcome(number: u64, fixed: &BTreeMap<u64, String>, states: &BTreeMap<u64, &'
     states.get(&number).filter(|s| matches!(**s, "declined" | "duplicate")).map(|s| s.to_string())
 }
 
+/// `a` is an earlier version than `b`, with SemVer's prereleases: `1.2.0-rc.1` comes before `1.2.0`. Versions that
+/// can't be read are not older.
+fn older(a: &str, b: &str) -> bool {
+    use std::cmp::Ordering::*;
+    let pre = |v: &str| v.trim().split_once('-').map(|(_, p)| p.split('+').next().unwrap_or_default().to_string());
+    let (Some(x), Some(y)) = (duolo_core::text::parse_version(a), duolo_core::text::parse_version(b)) else {
+        return false;
+    };
+    match x.cmp(&y) {
+        Less => true,
+        Greater => false,
+        Equal => match (pre(a), pre(b)) {
+            (Some(p), Some(q)) => prerelease_older(&p, &q),
+            (Some(_), None) => true,
+            _ => false,
+        },
+    }
+}
+
+/// SemVer's order of prerelease labels: dot-separated, numbers numerically and before words.
+fn prerelease_older(a: &str, b: &str) -> bool {
+    use std::cmp::Ordering::*;
+    for (x, y) in a.split('.').zip(b.split('.')) {
+        let order = match (x.parse::<u64>(), y.parse::<u64>()) {
+            (Ok(m), Ok(n)) => m.cmp(&n),
+            (Ok(_), Err(_)) => Less,
+            (Err(_), Ok(_)) => Greater,
+            _ => x.cmp(y),
+        };
+        if order != Equal {
+            return order == Less;
+        }
+    }
+    a.split('.').count() < b.split('.').count()
+}
+
 /// The notice for `outcome` of the issue titled `title`, in the user's language: get the version, or you have it.
 fn notice(title: &str, outcome: &str) -> String {
     let title: &dyn std::fmt::Display = &title;
     match outcome.strip_prefix("fixed:") {
-        Some(fixed) if duolo_core::text::is_older(version(), fixed) => {
+        Some(fixed) if older(version(), fixed) => {
             duolo_core::tf("feedback.notify.fixed", &[("title", title), ("version", &fixed)])
         }
         Some(fixed) => duolo_core::tf("feedback.notify.fixedHere", &[("title", title), ("version", &fixed)]),
@@ -556,9 +612,8 @@ fn tell(host: &dyn HostApi, fixed: &BTreeMap<u64, String>, states: &BTreeMap<u64
             continue;
         }
         // Sent or joined on a version that already had the fix: the user still runs into it, so "fixed" is no news.
-        let known = now
-            .strip_prefix("fixed:")
-            .is_some_and(|v| !report.version.is_empty() && !duolo_core::text::is_older(&report.version, v));
+        let known =
+            now.strip_prefix("fixed:").is_some_and(|v| !report.version.is_empty() && !older(&report.version, v));
         if !known {
             let body = notice(&report.title, &now);
             let _ = host.notify(NotifyParams { title: duolo_core::t("feedback.notify.title"), body, task: None });
@@ -599,6 +654,18 @@ fn install(host: &dyn HostApi) -> String {
     id
 }
 
+/// A reason already in the user's language.
+#[derive(Debug)]
+struct Said(String);
+
+impl std::fmt::Display for Said {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Said {}
+
 // ---- Duolo's feedback service ----
 
 /// The feedback service said no: its error code (`server/src/feedback.ts`), or `offline` when it can't be reached.
@@ -611,6 +678,7 @@ impl Refused {
             "rateLimited" => "feedback.error.rateLimited",
             "notFound" => "feedback.error.notFound",
             "feedbackUnavailable" => "feedback.error.unavailable",
+            "feedbackPending" => "feedback.error.pending",
             "offline" => "feedback.error.offline",
             _ => "feedback.error.failed",
         })
@@ -632,7 +700,11 @@ fn service_url(path: &str) -> String {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(SERVICE_TIMEOUT)).http_status_as_error(false).build().into()
+    agent_within(SERVICE_TIMEOUT)
+}
+
+fn agent_within(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder().timeout_global(Some(timeout)).http_status_as_error(false).build().into()
 }
 
 fn answer(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Value> {
@@ -654,7 +726,11 @@ fn service_get(path: &str, query: &[(&str, &str)]) -> Result<Value> {
 }
 
 fn service_post(path: &str, body: Value) -> Result<Value> {
-    answer(agent().post(&service_url(path)).send_json(body))
+    service_post_within(path, body, SERVICE_TIMEOUT)
+}
+
+fn service_post_within(path: &str, body: Value, timeout: Duration) -> Result<Value> {
+    answer(agent_within(timeout).post(&service_url(path)).send_json(body))
 }
 
 /// Each issue's state, in one query. One issue that can't be had (deleted, moved) fails the whole query, so then
@@ -754,6 +830,11 @@ mod tests {
         let kept = "fails with codex@0.175.0 and react@18.3.1 from git@github.com:me/repo.git";
         assert_eq!(scrub(kept, home), kept);
         assert_eq!(scrub("write to dev.team+duolo@mail.example.co.uk.", home), "write to [removed].");
+        // Chinese punctuation ends a word, so the address in it goes.
+        assert_eq!(
+            scrub("邮箱：dev@example.com。令牌 ghp_abcdefghijklmnop123456，谢谢", home),
+            "邮箱：[removed]。令牌 [removed]，谢谢"
+        );
     }
 
     #[test]
@@ -836,6 +917,53 @@ mod tests {
         assert_eq!(draft(&with, "能按项目筛选任务吗").kind, Some(Kind::Feature));
         let without = Fake::default();
         assert_eq!(draft(&without, "能按项目筛选任务吗"), Draft { title: "能按项目筛选任务吗".into(), kind: None });
+        assert_eq!(draft(&without, "mail dev@example.com").title, "mail [removed]", "the fallback is scrubbed too");
+    }
+
+    /// The agent and the search see the words scrubbed, before the user sends anything.
+    #[test]
+    fn nothing_personal_leaves_before_sending() {
+        /// Remembers the prompt the agent was asked.
+        #[derive(Default)]
+        struct Asked(Mutex<String>);
+        impl HostApi for Asked {
+            fn call(&self, _: &str, params: Value) -> Result<Value, PluginError> {
+                *self.0.lock().unwrap() = params["prompt"].as_str().unwrap_or_default().to_string();
+                Ok(json!({ "text": "bug\nCrash" }))
+            }
+        }
+        let host = Asked::default();
+        draft(&host, "Crash, mail me at dev@example.com");
+        let prompt = host.0.lock().unwrap().clone();
+        assert!(prompt.contains("mail me at [removed]") && !prompt.contains("example.com"), "{prompt}");
+
+        let service = service();
+        search("邮箱：dev@example.com。打字会丢字", Via::Duolo);
+        let received = service.received.lock().unwrap().clone();
+        let (target, _) = received.iter().find(|(target, _)| target.starts_with("/v1/feedback/search?")).unwrap();
+        assert!(!target.contains("example.com") && !target.contains("dev%40"), "{target}");
+    }
+
+    #[test]
+    fn says_when_the_words_are_too_long() {
+        duolo_core::i18n::set_locale("en");
+        let text = format!("{}END-MARK", "x".repeat(TEXT_CHARS));
+        let count = text.chars().count();
+        let sent = Submit { text, title: "Long".into(), kind: None, key: None };
+        let err = user_error(submit(&Fake::default(), sent, Via::Duolo).unwrap_err());
+        assert_eq!(err.message, duolo_core::tf("feedback.tooLong", &[("max", &TEXT_CHARS), ("count", &count)]));
+    }
+
+    #[test]
+    fn prereleases_come_before_their_release() {
+        assert!(older("1.2.0-rc.1", "1.2.0"));
+        assert!(older("1.2.0-rc.1", "1.2.0-rc.2"));
+        assert!(older("1.2.0-rc.2", "1.2.0-rc.10"));
+        assert!(older("1.2.0-alpha", "1.2.0-alpha.1"));
+        assert!(older("1.1.9", "1.2.0-rc.1"));
+        assert!(!older("1.2.0", "1.2.0-rc.1"));
+        assert!(!older("1.2.0", "1.2.0"));
+        assert!(!older("unknown", "1.2.0"));
     }
 
     #[test]
@@ -922,6 +1050,7 @@ mod tests {
             text: "Typing drops characters".into(),
             title: "Input drops characters".into(),
             kind: Some(Kind::Bug),
+            key: Some("submission-1".into()),
         };
         let report = submit(&host, sent, Via::Duolo).unwrap();
         assert_eq!((report.number, report.mine), (120, true));
@@ -933,6 +1062,7 @@ mod tests {
         let (_, filed) = received.iter().find(|(target, _)| target == "/v1/feedback").unwrap();
         assert_eq!(filed["title"], "Input drops characters");
         assert_eq!(filed["kind"], "bug");
+        assert_eq!(filed["key"], "submission-1", "one key for every try of a submission");
         assert!(filed["body"].as_str().unwrap().starts_with("Typing drops characters\n\n---\nKind: bug\n"));
         let install = filed["install"].as_str().unwrap().to_string();
         assert!(install.len() >= 8);
@@ -1018,12 +1148,17 @@ mod tests {
         assert_eq!(notices[2], notice("Filter by project", "fixed:0.0.1"));
         assert_ne!(notice("x", "fixed:0.0.1"), notice("x", "fixed:999.0.0"), "already have it, or update to get it");
 
+        // Reported on a prerelease, fixed in its release: that is news.
+        remember(&host, Report { version: "998.0.0-rc.1".into(), ..report(5, "Fixed in the release") });
+        tell(&host, &[(5, "998.0.0".to_string())].into(), &states);
+        assert_eq!(host.notices.lock().unwrap().len(), 4);
+
         // Joined on a version that already had the fix (the user still runs into it): "fixed" is no news.
         let joined = Report { version: "1.2.0".into(), ..report(4, "Still broken") };
         remember(&host, joined);
         let fixed: BTreeMap<u64, String> = [(4, "1.0.0".to_string())].into();
         tell(&host, &fixed, &states);
-        assert_eq!(host.notices.lock().unwrap().len(), 3);
+        assert_eq!(host.notices.lock().unwrap().len(), 4);
     }
 
     /// Storage changes from commands running at once take turns: none is lost.

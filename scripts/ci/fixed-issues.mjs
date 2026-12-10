@@ -30,12 +30,62 @@ export function closedInMessage(message) {
   return [...found];
 }
 
-/** `previous` with `issues` fixed in `version` added; an issue keeps the version that fixed it first. */
+/** `previous` with `issues` fixed in `version` added; an issue keeps the version that fixed it first. Past `keep`,
+ *  the fixes of the oldest versions go, so this version's always stay. */
 export function merge(previous, issues, version, keep = KEEP) {
   const fixed = { ...(previous?.fixed ?? {}) };
   for (const issue of issues) fixed[issue] ??= version;
-  const numbers = Object.keys(fixed).map(Number).sort((a, b) => b - a).slice(0, keep);
-  return { version: 1, fixed: Object.fromEntries(numbers.map((n) => [n, fixed[n]])) };
+  const kept = Object.entries(fixed)
+    .sort(([a, x], [b, y]) => compareVersions(y, x) || Number(b) - Number(a))
+    .slice(0, keep);
+  return { version: 1, fixed: Object.fromEntries(kept) };
+}
+
+/** Negative when version `a` (`1.2.3`) comes before `b`. */
+export function compareVersions(a, b) {
+  const [x, y] = [a, b].map((v) => v.split(/[-+]/)[0].split(".").map(Number));
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+/** The issues the `commits` (oldest first: `{ sha, message, issues }`, `issues` from their pull requests) fixed and
+ *  that are still fixed at the end: a revert takes back what the reverted commit fixed, and reverting the revert
+ *  gives it back. A revert's own message, which quotes the reverted one, fixes nothing. */
+export function stillFixed(commits) {
+  const reverted = (message) => message.match(/This reverts commit ([0-9a-f]{7,40})/)?.[1];
+  const find = (sha) => commits.find((c) => c.sha.startsWith(sha) || sha.startsWith(c.sha));
+  const active = new Map();
+  const undoes = new Map();
+  for (const commit of commits) {
+    const target = reverted(commit.message);
+    if (target) {
+      const undone = find(target);
+      if (undone) {
+        active.set(undone.sha, false);
+        undoes.set(commit.sha, undone.sha);
+        const restored = undoes.get(undone.sha);
+        if (restored) active.set(restored, true);
+      }
+      continue;
+    }
+    active.set(commit.sha, true);
+  }
+  const issues = new Set();
+  for (const commit of commits) {
+    if (!active.get(commit.sha)) continue;
+    for (const n of [...closedInMessage(commit.message), ...commit.issues]) issues.add(n);
+  }
+  return [...issues].sort((a, b) => a - b);
+}
+
+/** Of the `releases` (`{ tagName, isDraft, isPrerelease }`), the published, final ones among `tags` that came
+ *  before `tag` in its history (`inHistory`), newest first. */
+export function publishedBefore(tags, tag, releases, inHistory) {
+  const published = new Set(releases.filter((r) => !r.isDraft && !r.isPrerelease).map((r) => r.tagName));
+  return earlierReleases(tags, tag).filter((t) => published.has(t) && inHistory(t));
 }
 
 /** A release's tag, not a prerelease's: `v1.2.3`. */
@@ -96,7 +146,16 @@ const LOOK_BACK = 20;
  *  ones has one (the first release with this script), the previous release and an empty list. */
 function base(tag) {
   const tags = run("git", ["tag", "--list", "v*"]).split("\n").filter(Boolean);
-  const earlier = earlierReleases(tags, tag);
+  const releases = JSON.parse(gh("release", "list", "--limit", "500", "--json", "tagName,isDraft,isPrerelease"));
+  const inHistory = (earlier) => {
+    try {
+      execFileSync("git", ["merge-base", "--is-ancestor", earlier, tag]);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const earlier = publishedBefore(tags, tag, releases, inHistory);
   for (const release of earlier.slice(0, LOOK_BACK)) {
     const file = releaseFile(release);
     if (file) return { tag: release, file };
@@ -104,31 +163,36 @@ function base(tag) {
   return { tag: earlier[0] ?? null, file: null };
 }
 
-/** Issues of this repository closed by the pull requests that brought in `commits`, and those the commits name. */
+/** Issues of this repository closed by the pull requests that brought in `commits` (oldest first) and those the
+ *  commits name, less what was reverted later on. */
 function closedBy(commits) {
   const [owner, name] = repo().split("/");
-  const issues = new Set();
-  const pulls = new Set();
-  for (const sha of commits) {
-    for (const n of closedInMessage(run("git", ["log", "-1", "--format=%B", sha]))) issues.add(n);
-    const found = JSON.parse(gh("api", `repos/${owner}/${name}/commits/${sha}/pulls`));
-    for (const pull of found) if (pull.merged_at) pulls.add(pull.number);
-  }
-  for (const pull of pulls) {
+  const byPull = new Map();
+  const closing = (pull) => {
+    if (byPull.has(pull)) return byPull.get(pull);
     const query = `query($owner: String!, $name: String!, $pull: Int!) { repository(owner: $owner, name: $name) {
       pullRequest(number: $pull) { closingIssuesReferences(first: 50) { nodes { number repository { nameWithOwner } } } } } }`;
     const answer = JSON.parse(gh("api", "graphql", "-f", `query=${query}`, "-F", `owner=${owner}`, "-F", `name=${name}`, "-F", `pull=${pull}`));
-    for (const issue of answer.data.repository.pullRequest?.closingIssuesReferences.nodes ?? []) {
-      if (issue.repository.nameWithOwner.toLowerCase() === `${owner}/${name}`.toLowerCase()) issues.add(issue.number);
-    }
-  }
-  return [...issues];
+    const nodes = answer.data.repository.pullRequest?.closingIssuesReferences.nodes ?? [];
+    const issues = nodes.filter((i) => i.repository.nameWithOwner.toLowerCase() === `${owner}/${name}`.toLowerCase()).map((i) => i.number);
+    byPull.set(pull, issues);
+    return issues;
+  };
+  return stillFixed(
+    commits.map((sha) => {
+      const message = run("git", ["log", "-1", "--format=%B", sha]);
+      const pulls = JSON.parse(gh("api", `repos/${owner}/${name}/commits/${sha}/pulls`)).filter((p) => p.merged_at);
+      // A revert's pull request still names the issues of what it reverts.
+      const issues = /This reverts commit/.test(message) ? [] : pulls.flatMap((p) => closing(p.number));
+      return { sha, message, issues };
+    }),
+  );
 }
 
 function collect(tag, out) {
   const version = tag.replace(/^v/, "");
   const { tag: before, file: earlier } = base(tag);
-  const commits = run("git", ["rev-list", before ? `${before}..${tag}` : tag]).split("\n").filter(Boolean);
+  const commits = run("git", ["rev-list", "--reverse", before ? `${before}..${tag}` : tag]).split("\n").filter(Boolean);
   const issues = closedBy(commits);
   const file = merge(earlier, issues, version);
   writeFileSync(out, `${JSON.stringify(file, null, 2)}\n`);
@@ -137,6 +201,11 @@ function collect(tag, out) {
 
 function publish(tag) {
   const version = tag.replace(/^v/, "");
+  const release = JSON.parse(gh("release", "view", tag, "--json", "isDraft,isPrerelease"));
+  if (!isRelease(tag) || release.isDraft || release.isPrerelease) {
+    console.log(`${tag} isn't a published release: nothing to tell`);
+    return;
+  }
   const file = releaseFile(tag);
   if (!file) {
     console.log(`${tag} has no fixed-issues.json`);

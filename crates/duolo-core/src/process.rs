@@ -263,14 +263,83 @@ impl FeatureGate {
         if listing.is_none() {
             eprintln!("cannot list what to turn off with {program} {}: running it as it is", self.list.join(" "));
         }
-        listing
+        let names: Vec<String> = listing
             .map(|out| parse_enabled(&out))
             .unwrap_or_default()
             .into_iter()
             .filter(|name| !self.allow.contains(name))
-            .flat_map(|name| self.disable.iter().map(move |arg| arg.replace("{feature}", &name)))
-            .collect()
+            .collect();
+        // What a fresh listing names (the user's MCP servers) can always be turned off; a program's own list may name
+        // features it won't take a setting for (Codex 0.175 lists `pets`), which would fail the whole run.
+        let names = if self.fresh { names } else { self.accepted(program, names) };
+        names.iter().flat_map(|name| self.args_for(name)).collect()
     }
+
+    fn args_for(&self, name: &str) -> Vec<String> {
+        self.disable.iter().map(|arg| arg.replace("{feature}", name)).collect()
+    }
+
+    /// The features in `names` the program lets these arguments turn off: the listing is run again with all of them
+    /// after it, and when that fails, with halves of them until the refused ones are found. Remembered per version of the program, like the listing.
+    fn accepted(&self, program: &str, names: Vec<String>) -> Vec<String> {
+        let with = |names: &[String]| -> Vec<String> {
+            self.list.iter().cloned().chain(names.iter().flat_map(|name| self.args_for(name))).collect()
+        };
+        if names.is_empty() || probed(program, &with(&names)).is_some() {
+            return names;
+        }
+        let key = probe_key(program, &with(&names));
+        let cache = accepted_cache();
+        if let Some(found) = cache.lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
+            return found.clone();
+        }
+        // Only a program that ran and said no is asked feature by feature; one that timed out or didn't start is
+        // run as before, with all of them.
+        match takes(program, &with(&names)) {
+            Some(true) | None => return names,
+            Some(false) => {}
+        }
+        // Halves that pass are kept whole, so finding the one or two refused takes a few runs, not one per feature.
+        fn split(names: &[String], ok: &dyn Fn(&[String]) -> bool) -> Vec<String> {
+            if ok(names) {
+                return names.to_vec();
+            }
+            if names.len() == 1 {
+                return Vec::new();
+            }
+            let (a, b) = names.split_at(names.len() / 2);
+            [split(a, ok), split(b, ok)].concat()
+        }
+        let kept = split(&names, &|part: &[String]| takes(program, &with(part)) != Some(false));
+        let refused: Vec<String> = names.iter().filter(|name| !kept.contains(name)).cloned().collect();
+        if !refused.is_empty() {
+            eprintln!("{program} won't let these be turned off, leaving them as they are: {}", refused.join(", "));
+        }
+        cache.lock().unwrap_or_else(|p| p.into_inner()).insert(key, kept.clone());
+        kept
+    }
+}
+
+/// Whether `program args` runs and succeeds (remembered like [`probe`] when it does); None when it didn't finish.
+fn takes(program: &str, args: &[String]) -> Option<bool> {
+    if probed(program, args).is_some() {
+        return Some(true);
+    }
+    let argv: Vec<String> = std::iter::once(program.to_string()).chain(args.iter().cloned()).collect();
+    let (status, out) = output_within(Prompted::new(&OneShot::from(argv), None)?, PROBE_TIMEOUT).ok()?;
+    if status.success() {
+        remember(program, args, &out);
+    }
+    Some(status.success())
+}
+
+/// [`FeatureGate::accepted`]'s answers when some feature was refused, by program version and arguments.
+type AcceptedCache =
+    std::sync::Mutex<std::collections::HashMap<(PathBuf, Option<std::time::SystemTime>, Vec<String>), Vec<String>>>;
+
+fn accepted_cache() -> &'static AcceptedCache {
+    static CACHE: std::sync::OnceLock<AcceptedCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
 }
 
 /// Like [`probe`], without remembering: asked again every time, with `run`'s environment and in `dir`.
@@ -785,6 +854,28 @@ mod tests {
         let (child, _tree) = prompted.spawn().unwrap();
         let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
         assert_eq!(out.trim(), "exec -c features.apps=false go", "新功能默认关掉，允许的留着");
+    }
+
+    /// A program may list a feature it won't take a setting for (Codex 0.175 lists `pets` but refuses
+    /// `-c features.pets=false`): that one stays on and the run still starts with the others turned off.
+    #[cfg(unix)]
+    #[test]
+    fn features_the_program_refuses_to_turn_off_are_left_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let prog = dir.path().join("agent.sh");
+        let script = "case \"$*\" in *features.pets=false*) echo 'unknown field' >&2; exit 1;; esac\n\
+                      if [ \"$1\" = features ]; then printf 'apps x true\\npets x true\\nhooks x true\\n'; else echo \"$*\"; fi\n";
+        std::fs::write(&prog, script).unwrap();
+        let gate = FeatureGate {
+            list: vec![prog.display().to_string(), "features".into(), "list".into()],
+            allow: Vec::new(),
+            disable: vec!["-c".into(), "features.{feature}=false".into()],
+            fresh: false,
+        };
+        let args = gate.disable_args("sh", &OneShot::default(), None);
+        assert_eq!(args.join(" "), "-c features.apps=false -c features.hooks=false");
+        // Asked again (as on the next run), the answer is the same.
+        assert_eq!(gate.disable_args("sh", &OneShot::default(), None), args);
     }
 
     /// MCP servers the user added run outside the sandbox: listed as JSON each time, the ones on are turned off.

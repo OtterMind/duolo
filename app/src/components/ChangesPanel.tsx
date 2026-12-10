@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   FileMinus2,
@@ -64,21 +64,26 @@ export function ChangesPanel({
     setCommentsState(list);
   };
 
+  // Only the latest load counts: one for the old base may answer after the new one.
+  const latest = useRef(0);
   const load = () => {
+    const call = ++latest.current;
+    const current = () => call === latest.current;
     setLoading(true);
     api
       .taskChanges(task.id)
       .then((c) => {
+        if (!current()) return;
         setFailure(null);
         setChanges(c);
         // Keep the selected file if it still exists.
         setPicked((p) => (p && c.files.some((f) => f.path === p) ? p : (c.files[0]?.path ?? null)));
       })
       // Show the error instead of leaving the panel in its loading state.
-      .catch((err) => setFailure(errorMessage(t, err)))
-      .finally(() => setLoading(false));
+      .catch((err) => current() && setFailure(errorMessage(t, err)))
+      .finally(() => current() && setLoading(false));
   };
-  useEffect(load, [task.id, stamp]);
+  useEffect(load, [task.id, task.base, stamp]);
 
   const file = changes?.files.find((f) => f.path === picked) ?? null;
   useEffect(() => {

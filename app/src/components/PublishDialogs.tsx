@@ -72,14 +72,15 @@ export function MergeDialog({
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [needsMergeCommit, setNeedsMergeCommit] = useState(false);
-  const [merged, setMerged] = useState<{ folder: string | null } | null>(null);
+  /** What was merged where, as the merge reported it: the task's base may change afterwards. */
+  const [merged, setMerged] = useState<{ base: string; branch: string; folder: string | null } | null>(null);
 
   const run = async (mergeCommit: boolean) => {
     setRunning(true);
     setError(null);
     try {
       const result = await api.mergeTask(task.id, message.trim() || defaultMessage(task), mergeCommit, task.base);
-      setMerged({ folder: result.worktree });
+      setMerged({ base: result.base, branch: task.branch, folder: result.worktree });
     } catch (err) {
       if (err && typeof err === "object" && (err as { code?: string }).code === "mergeNotFastForward") setNeedsMergeCommit(true);
       else setError(errorMessage(t, err));
@@ -90,8 +91,8 @@ export function MergeDialog({
 
   if (merged) {
     return (
-      <Dialog title={t("changes.mergedTitle", { base: task.base })} onDone={onDone}>
-        <p>{t("changes.mergedBody", { branch: task.branch, base: task.base })}</p>
+      <Dialog title={t("changes.mergedTitle", { base: merged.base })} onDone={onDone}>
+        <p>{t("changes.mergedBody", { branch: merged.branch, base: merged.base })}</p>
         {merged.folder && <p className="selectable">{t("changes.mergedFolder", { path: merged.folder })}</p>}
         <p>{t("changes.closeTaskHint")}</p>
         <div className="dialog-actions">

@@ -973,7 +973,9 @@ impl Engine {
             return Err(UserError::BaseNotUsable { name: base.into() }.into());
         }
         self.update(|state| {
-            state.task_mut(id).ok_or(UserError::TaskNotFound)?.base = base.to_string();
+            let task = state.task_mut(id).ok_or(UserError::TaskNotFound)?;
+            task.retire_review();
+            task.base = base.to_string();
             Ok(())
         })
     }
@@ -2992,6 +2994,26 @@ fi"#;
             assert!(matches!(err.downcast_ref(), Some(UserError::BaseNotUsable { .. })), "{wrong}: {err}");
         }
         assert_eq!(base(), "dev");
+
+        // A review from before the change (old data: no base recorded) is kept but no longer followed up.
+        {
+            let mut engine = engine.lock().unwrap();
+            engine
+                .update(|state| {
+                    let task = state.task_mut(id).unwrap();
+                    task.push_review(Review::new(0, true, "1. [P1] src/a.rs:3 — reads the wrong file".into()));
+                    Ok(())
+                })
+                .unwrap();
+        }
+        crate::ops::set_base(&engine, id, "main").unwrap();
+        {
+            let engine = engine.lock().unwrap();
+            let task = engine.state().task(id).unwrap();
+            assert!(task.review.is_none() && follow_up(task).is_none());
+            assert_eq!(task.earlier_reviews.last().unwrap().base.as_deref(), Some("dev"));
+        }
+        crate::ops::set_base(&engine, id, "dev").unwrap();
 
         // A merge confirmed for the old base (in another window) merges nothing.
         let err = crate::ops::merge_task(&engine, id, "Export", false, Some("main")).unwrap_err();

@@ -95,3 +95,37 @@ export const FALLBACK_ICON: LucideIcon = Puzzle;
 export function pluginIcon(name: string | null): LucideIcon {
   return (name != null && PLUGIN_ICONS[name]) || FALLBACK_ICON;
 }
+
+/** Theme colors an icon tile may take, so plugin themes recolor them too. */
+const TONES = ["--write", "--review", "--pass", "--need", "--orange", "--danger", "--link", "--code", "--brand", "--review-soft"] as const;
+
+/** Icons whose meaning suggests a color; the others get one from their name. */
+const ICON_TONES: Readonly<Record<string, (typeof TONES)[number]>> = {
+  "git-branch": "--write",
+  "git-pull-request": "--review",
+  eye: "--review",
+  activity: "--pass",
+  check: "--pass",
+  "list-checks": "--pass",
+  "book-open": "--need",
+  bell: "--need",
+  clock: "--link",
+  search: "--brand",
+  sparkles: "--code",
+  bug: "--danger",
+  x: "--danger",
+  code: "--review-soft",
+  terminal: "--review-soft",
+  zap: "--orange",
+  rocket: "--orange",
+  wrench: "--code",
+  database: "--write",
+};
+
+/** The color of an icon's tile: a CSS variable, the same for the same icon wherever it shows. */
+export function iconTone(name: string | null): string {
+  if (name && ICON_TONES[name]) return `var(${ICON_TONES[name]})`;
+  let hash = 0;
+  for (const c of name ?? "") hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
+  return `var(${TONES[hash % TONES.length]})`;
+}

@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { AlarmClock, ArrowRight, Check, Eye, RefreshCw, Sparkles, X } from "lucide-react";
 
 import { useI18n, useT } from "../i18n";
 import { api, type BotAsk, type BotHome as BotHomeData, type BotHomeEntry, type Plan, type Task } from "../lib/api";
 import { pendingItems } from "../lib/pending";
-import { pluginIcon } from "../lib/pluginIcons";
+import { iconTone, pluginIcon } from "../lib/pluginIcons";
 import { formatWhen } from "../lib/schedule";
 import { DuoloMark } from "./DuoloMark";
 import { RunningIcon } from "./StatusIcon";
@@ -143,8 +143,8 @@ export function BotHome({
           .map((entry) => {
             const Icon = pluginIcon(entry.icon);
             return (
-              <button className="chip bot-home-chip" key={entry.id} title={entry.body} onClick={() => use(entry)}>
-                <Icon size={13} strokeWidth={1.75} />
+              <button className="chip bot-home-chip" key={entry.id} title={entry.body} style={tone(entry.icon)} onClick={() => use(entry)}>
+                <Icon size={13} strokeWidth={2} className="bot-home-chip-icon" />
                 {entry.title}
               </button>
             );
@@ -152,28 +152,28 @@ export function BotHome({
       </div>
 
       <div className="bot-home-section">{t("home.can")}</div>
-      <div className="bot-home-groups">
-        {home.groups.map((group) => (
-          <div className="bot-home-group" key={group.id}>
-            <div className="bot-home-group-title">{group.title}</div>
+      {home.groups.map((group) => (
+        <div className="bot-home-group" key={group.id}>
+          <div className="bot-home-group-title">{group.title}</div>
+          <div className="bot-home-cards">
             {group.entries.map((entry) => {
               const Icon = pluginIcon(entry.icon);
               return (
-                <button className="bot-home-entry" key={entry.id} onClick={() => use(entry)}>
-                  <span className="bot-can-icon">
-                    <Icon size={15} strokeWidth={1.75} />
+                <button className="bot-home-entry" key={entry.id} style={tone(entry.icon)} onClick={() => use(entry)}>
+                  <span className="cap-tile">
+                    <Icon size={16} strokeWidth={1.9} />
                   </span>
                   <span className="grow">
                     <span className="bot-can-title">{entry.title}</span>
                     <span className="bot-can-body">{entry.body}</span>
                   </span>
-                  <ArrowRight size={13} strokeWidth={2} className="dim" />
+                  <ArrowRight size={13} strokeWidth={2} className="bot-home-entry-go" />
                 </button>
               );
             })}
           </div>
-        ))}
-      </div>
+        </div>
+      ))}
 
       {home.wakes.length > 0 && (
         <>
@@ -204,6 +204,9 @@ export function BotHome({
       <div className="bot-home-patrols">
         {home.patrols.map((p) => (
           <label className="bot-home-patrol" key={p.id}>
+            <span className="cap-tile is-small" style={tone("eye")}>
+              <Eye size={13} strokeWidth={1.9} />
+            </span>
             <span className="grow">
               <span className="bot-can-title">{p.title}</span>
               <span className="bot-can-body">{p.enabled && p.summary ? p.summary : p.body}</span>
@@ -225,6 +228,9 @@ export function BotHome({
     </div>
   );
 }
+
+/** Gives an icon tile its color (`--tone`), the same for the same icon wherever it shows. */
+const tone = (icon: string | null) => ({ "--tone": iconTone(icon) }) as CSSProperties;
 
 /** A plan's state in the request list: a dot while it waits for approval, a spinner in progress, a tick when done, a cross when cancelled. */
 export function PlanMark({ plan, finished }: { plan: Plan; finished: boolean }) {

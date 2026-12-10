@@ -27,6 +27,7 @@ import { agentOptions, type AgentChoice } from "./lib/agents";
 import { useEnvironment } from "./lib/useEnvironment";
 import { Sidebar, type SearchCommand } from "./components/Sidebar";
 import { Empty } from "./components/Empty";
+import { Onboarding } from "./components/Onboarding";
 import { TaskView } from "./components/TaskView";
 import { Confirm, type ConfirmSpec } from "./components/Confirm";
 import { DesktopPrompts } from "./components/DesktopPrompts";
@@ -320,6 +321,10 @@ export function App() {
   );
 
   const adder = useProjectAdder(refresh, fail);
+  /** The first-run guide is open (no projects at startup); projects added meanwhile open when it ends. */
+  const [onboarding, setOnboarding] = useState(false);
+  const onboardingRef = useRef(onboarding);
+  onboardingRef.current = onboarding;
 
   /**
    * 添加了项目（`known` 是添加之前已有的项目）：
@@ -327,6 +332,7 @@ export function App() {
    */
   const projectAdded = useCallback(
     (id: string, known: string[]) => {
+      if (onboardingRef.current) return;
       const tasks = snapRef.current?.projects.find((p) => p.id === id)?.tasks ?? [];
       const latest = [...tasks].sort((a, b) => b.createdAt - a.createdAt)[0];
       if (known.includes(id) && latest) openTask(latest.id);
@@ -496,6 +502,7 @@ export function App() {
         const restored = last.grid.filter((id) => findTask(s, id));
         if (restored.length >= 2 && restored.includes(first)) setGrid(restored);
       } else if (userProjects(s).length > 0) await createTask(userProjects(s)[0].id, "");
+      else setOnboarding(true);
     })();
   }, [refresh, addProject, openTask, createTask]);
 
@@ -1025,6 +1032,19 @@ export function App() {
             agents={agentOptions(env)}
             onFilter={(project) => setView({ ...view, project })}
             onOpenTask={openTask}
+            onError={fail}
+          />
+        ) : onboarding && snap ? (
+          <Onboarding
+            snap={snap}
+            env={env}
+            dragging={dragging}
+            adder={adder}
+            onDone={(project) => {
+              setOnboarding(false);
+              onboardingRef.current = false;
+              if (project) projectAdded(project, []);
+            }}
             onError={fail}
           />
         ) : (

@@ -517,6 +517,9 @@ pub struct Review {
     /// since. Older data has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
+    /// The base branch this round compared with. Older data has none (taken as the task's base).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 /// 审阅提出的一条问题，以及之后的处理。
@@ -731,7 +734,18 @@ impl Review {
     /// 刚结束的一次审阅：读出逐条问题，轮次由 [`Task::push_review`] 定。
     pub fn new(finished_at: u64, ok: bool, output: String) -> Self {
         let findings = if ok { parse_findings(&output) } else { Vec::new() };
-        Self { finished_at, ok, output, round: 0, reviewer: None, reason: None, focus: None, findings, commit: None }
+        Self {
+            finished_at,
+            ok,
+            output,
+            round: 0,
+            reviewer: None,
+            reason: None,
+            focus: None,
+            findings,
+            commit: None,
+            base: None,
+        }
     }
 
     /// 带判断标记的那一行；有的 Agent 在结论前先说一句"我先看看"，所以不只看第一行。没有标记时取第一行。

@@ -16,6 +16,8 @@ const REST_FACTOR: u32 = 5;
 
 #[derive(Debug, Default)]
 struct Slot {
+    /// The base branch it counts against; a count for another base is dropped.
+    base: String,
     stat: Option<DiffStat>,
     /// 上次算完的时间；还没算过为 None。
     done: Option<Instant>,
@@ -35,6 +37,10 @@ impl Diffs {
     pub(crate) fn get(&self, id: TaskId, worktree: &Path, base: &str) -> Option<DiffStat> {
         let mut slots = self.lock();
         let slot = slots.entry(id).or_default();
+        if slot.base != base {
+            // The base changed: a count against the old one still running doesn't count.
+            *slot = Slot { base: base.to_string(), ..Slot::default() };
+        }
         let rest = REFRESH.max(slot.took * REST_FACTOR);
         if !slot.running && slot.done.is_none_or(|at| at.elapsed() >= rest) {
             slot.running = true;
@@ -42,9 +48,9 @@ impl Diffs {
             thread::spawn(move || {
                 let started = Instant::now();
                 let stat = duolo_git::diff_stat(&worktree, &base).ok();
-                // 算的时候任务可能已经关了，那就不用记了。
-                if let Some(slot) = diffs.lock().get_mut(&id) {
-                    *slot = Slot { stat, done: Some(Instant::now()), took: started.elapsed(), running: false };
+                // The task may have closed meanwhile, or its base changed: then this count is not kept.
+                if let Some(slot) = diffs.lock().get_mut(&id).filter(|slot| slot.base == base) {
+                    *slot = Slot { base, stat, done: Some(Instant::now()), took: started.elapsed(), running: false };
                 }
             });
         }

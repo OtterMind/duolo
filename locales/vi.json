@@ -1059,6 +1059,7 @@
   "error.prNoCommits": "Không có gì để mở pull request: {base} trên kho từ xa đã có tất cả commit của tác vụ này.",
   "error.mergeUncommitted": "Tác vụ này vẫn còn thay đổi chưa commit. Hãy commit trước rồi gộp lại.",
   "error.mergeBaseMissing": "“{base}” không phải nhánh cục bộ nên Duolo không thể gộp vào. Hãy tạo nhánh đó hoặc dùng pull request.",
+  "error.baseChanged": "Nhánh gốc của tác vụ này giờ là “{base}”, nên chưa hợp nhất gì. Hãy kiểm tra nhánh đích rồi hợp nhất lại.",
   "error.mergeNotFastForward": "{base} có commit mới từ khi tác vụ này bắt đầu. Cần một merge commit để gộp.",
   "error.mergeConflict": "Gộp vào {base} sẽ xung đột ở {files}, nên chưa thay đổi gì. Hãy nhờ agent gộp {base} vào tác vụ và giải quyết xung đột, rồi thử lại.",
   "error.mergeBaseDirty": "{path} có thay đổi chưa commit nên chưa gộp gì. Hãy commit hoặc stash ở đó rồi thử lại.",

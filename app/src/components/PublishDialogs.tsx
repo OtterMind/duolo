@@ -78,7 +78,7 @@ export function MergeDialog({
     setRunning(true);
     setError(null);
     try {
-      const result = await api.mergeTask(task.id, message.trim() || defaultMessage(task), mergeCommit);
+      const result = await api.mergeTask(task.id, message.trim() || defaultMessage(task), mergeCommit, task.base);
       setMerged({ folder: result.worktree });
     } catch (err) {
       if (err && typeof err === "object" && (err as { code?: string }).code === "mergeNotFastForward") setNeedsMergeCommit(true);

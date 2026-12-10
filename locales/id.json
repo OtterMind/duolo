@@ -1059,6 +1059,7 @@
   "error.prNoCommits": "Tidak ada yang bisa dibuat pull request: {base} di remote sudah berisi semua commit tugas ini.",
   "error.mergeUncommitted": "Tugas ini masih punya perubahan yang belum di-commit. Commit dulu, lalu merge lagi.",
   "error.mergeBaseMissing": "“{base}” bukan branch lokal, jadi Duolo tidak bisa merge ke sana. Buat branch-nya atau gunakan pull request.",
+  "error.baseChanged": "Branch dasar tugas ini sekarang “{base}”, jadi tidak ada yang di-merge. Periksa tujuannya lalu merge lagi.",
   "error.mergeNotFastForward": "{base} punya commit baru sejak tugas ini dimulai. Merge membutuhkan merge commit.",
   "error.mergeConflict": "Merge ke {base} akan konflik di {files}, jadi tidak ada yang diubah. Minta agen me-merge {base} ke tugas dan menyelesaikan konfliknya, lalu coba lagi.",
   "error.mergeBaseDirty": "{path} punya perubahan yang belum di-commit, jadi tidak ada yang di-merge. Commit atau stash di sana, lalu coba lagi.",

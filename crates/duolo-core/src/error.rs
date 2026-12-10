@@ -200,6 +200,8 @@ pub enum UserError {
     MergeUncommitted,
     #[error("{base} is not a local branch")]
     MergeBaseMissing { base: String },
+    #[error("the task's base branch is now {base}")]
+    BaseChanged { base: String },
     #[error("{base} has new commits; a merge commit is needed")]
     MergeNotFastForward { base: String },
     #[error("merging into {base} conflicts in {files}")]
@@ -386,6 +388,7 @@ impl UserError {
             Self::PrNoCommits { .. } => "prNoCommits",
             Self::MergeUncommitted => "mergeUncommitted",
             Self::MergeBaseMissing { .. } => "mergeBaseMissing",
+            Self::BaseChanged { .. } => "baseChanged",
             Self::MergeNotFastForward { .. } => "mergeNotFastForward",
             Self::MergeConflict { .. } => "mergeConflict",
             Self::MergeBaseDirty { .. } => "mergeBaseDirty",
@@ -521,6 +524,7 @@ impl UserError {
             }
             Self::NothingToMerge { base }
             | Self::MergeBaseMissing { base }
+            | Self::BaseChanged { base }
             | Self::MergeNotFastForward { base }
             | Self::PrBaseMissing { base }
             | Self::PrNoCommits { base } => {
@@ -706,6 +710,7 @@ mod tests {
             UserError::PrNoCommits { base: "b".into() },
             UserError::MergeUncommitted,
             UserError::MergeBaseMissing { base: "b".into() },
+            UserError::BaseChanged { base: "b".into() },
             UserError::MergeNotFastForward { base: "b".into() },
             UserError::MergeConflict { base: "b".into(), files: "f".into() },
             UserError::MergeBaseDirty { path: "/x".into() },

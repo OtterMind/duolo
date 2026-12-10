@@ -518,8 +518,13 @@ pub async fn suggest_branch(app: AppHandle, prompt: String) -> Res<Option<String
 }
 
 #[tauri::command]
-pub async fn set_base(state: State<'_, AppState>, task: u64, base: String) -> Res<()> {
-    Ok(host::set_base(&state.host, task, base)?)
+pub async fn set_base(app: AppHandle, task: u64, base: String) -> Res<()> {
+    blocking(app, move |state| host::set_base(&state.host, task, base)).await
+}
+
+#[tauri::command]
+pub async fn task_branches(app: AppHandle, task: u64) -> Res<Vec<String>> {
+    blocking(app, move |state| host::task_branches(&state.host, task)).await
 }
 
 #[tauri::command]
@@ -925,8 +930,14 @@ pub async fn send_comments(app: AppHandle, task: u64, comments: Vec<duolo_engine
 }
 
 #[tauri::command]
-pub async fn merge_task(app: AppHandle, task: u64, message: String, merge_commit: bool) -> Res<view::MergedView> {
-    blocking(app, move |state| host::merge_task(&state.host, task, message, merge_commit)).await
+pub async fn merge_task(
+    app: AppHandle,
+    task: u64,
+    message: String,
+    merge_commit: bool,
+    base: Option<String>,
+) -> Res<view::MergedView> {
+    blocking(app, move |state| host::merge_task(&state.host, task, message, merge_commit, base)).await
 }
 
 #[tauri::command]

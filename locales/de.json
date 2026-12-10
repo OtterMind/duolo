@@ -1059,6 +1059,7 @@
   "error.prNoCommits": "Es gibt nichts für einen Pull Request: {base} auf dem Remote enthält bereits alle Commits dieser Aufgabe.",
   "error.mergeUncommitted": "Diese Aufgabe hat noch nicht committete Änderungen. Committe sie zuerst und merge dann erneut.",
   "error.mergeBaseMissing": "„{base}“ ist kein lokaler Branch, daher kann Duolo nicht hineinmergen. Erstelle den Branch oder nutze einen Pull Request.",
+  "error.baseChanged": "Der Basis-Branch dieser Aufgabe ist jetzt „{base}“, daher wurde nichts gemergt. Prüfe das Ziel und merge erneut.",
   "error.mergeNotFastForward": "{base} hat seit Beginn dieser Aufgabe neue Commits. Zum Mergen ist ein Merge-Commit nötig.",
   "error.mergeConflict": "Ein Merge in {base} hätte Konflikte in {files}, daher wurde nichts geändert. Bitte den Agent, {base} in die Aufgabe zu mergen und die Konflikte zu lösen, und versuche es dann erneut.",
   "error.mergeBaseDirty": "{path} hat nicht committete Änderungen, daher wurde nichts gemerged. Committe oder stashe sie dort und versuche es erneut.",

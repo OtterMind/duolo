@@ -27,6 +27,25 @@ fn task_place(engine: &Mutex<Engine>, id: TaskId) -> Result<(PathBuf, String)> {
     Ok((task.worktree.clone(), task.base.clone()))
 }
 
+/// The local branches the task can be based on: its repository's, other than its own.
+pub fn task_branches(engine: &Mutex<Engine>, id: TaskId) -> Result<Vec<String>> {
+    let (worktree, _) = task_place(engine, id)?;
+    let own = lock(engine).state().task(id).map(|t| t.branch.clone());
+    let mut branches = duolo_git::branches(&worktree)?;
+    branches.retain(|b| Some(b) != own.as_ref());
+    Ok(branches)
+}
+
+/// Bases the task on another local branch of its repository (see [`Engine::set_base`]).
+pub fn set_base(engine: &Mutex<Engine>, id: TaskId, base: &str) -> Result<()> {
+    let base = base.trim();
+    let (worktree, _) = task_place(engine, id)?;
+    if !duolo_git::branch_exists(&worktree, base) {
+        return Err(UserError::BaseNotUsable { name: base.into() }.into());
+    }
+    lock(engine).set_base(id, base)
+}
+
 /// 任务改了哪些文件（包括没提交的改动和新文件）。
 pub fn task_changes(engine: &Mutex<Engine>, id: TaskId) -> Result<Changes> {
     let (worktree, base) = task_place(engine, id)?;
@@ -68,8 +87,19 @@ pub struct MergeResult {
 
 /// 先用 `message` 提交没提交的改动，再把任务的分支合并进基准分支（见 [`duolo_git::merge_into_base`]）。
 /// 不能快进时 `merge_commit` 为 true 才建合并提交。
-pub fn merge_task(engine: &Mutex<Engine>, id: TaskId, message: &str, merge_commit: bool) -> Result<MergeResult> {
+/// `confirmed` is the base the user saw when confirming the merge: when the task's base has changed since (from
+/// another window), nothing is merged and the user is asked again.
+pub fn merge_task(
+    engine: &Mutex<Engine>,
+    id: TaskId,
+    message: &str,
+    merge_commit: bool,
+    confirmed: Option<&str>,
+) -> Result<MergeResult> {
     let (worktree, base) = task_place(engine, id)?;
+    if confirmed.is_some_and(|confirmed| confirmed != base) {
+        return Err(UserError::BaseChanged { base }.into());
+    }
     let committed = duolo_git::commit_changes(&worktree, message)?;
     let merged = duolo_git::merge_into_base(&worktree, &base, merge_commit)?;
     Ok(MergeResult { merged, committed })

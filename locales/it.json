@@ -1059,6 +1059,7 @@
   "error.prNoCommits": "Non c’è niente per una pull request: {base} sul remoto ha già tutti i commit di questa attività.",
   "error.mergeUncommitted": "Questa attività ha ancora modifiche non committate. Esegui prima il commit, poi riprova il merge.",
   "error.mergeBaseMissing": "“{base}” non è un branch locale, quindi Duolo non può unirvi le modifiche. Crea il branch o usa una pull request.",
+  "error.baseChanged": "Il branch di base di questa attività ora è «{base}», quindi non è stato unito nulla. Controlla la destinazione e unisci di nuovo.",
   "error.mergeNotFastForward": "{base} ha nuovi commit dall'inizio di questa attività. Per unire serve un commit di merge.",
   "error.mergeConflict": "Il merge in {base} avrebbe conflitti in {files}, quindi non è stato cambiato nulla. Chiedi all'agente di unire {base} nell'attività e risolvere i conflitti, poi riprova.",
   "error.mergeBaseDirty": "{path} ha modifiche non committate, quindi non è stato unito nulla. Esegui il commit o lo stash lì, poi riprova.",

@@ -1059,6 +1059,7 @@
   "error.prNoCommits": "No hay nada para un pull request: {base} en el remoto ya tiene todos los commits de esta tarea.",
   "error.mergeUncommitted": "Esta tarea todavía tiene cambios sin confirmar. Confírmalos primero y vuelve a fusionar.",
   "error.mergeBaseMissing": "“{base}” no es una rama local, así que Duolo no puede fusionar en ella. Crea la rama o usa un pull request.",
+  "error.baseChanged": "La rama base de esta tarea ahora es «{base}», así que no se fusionó nada. Comprueba el destino y vuelve a fusionar.",
   "error.mergeNotFastForward": "{base} tiene commits nuevos desde que empezó esta tarea. Para fusionar hace falta un commit de fusión.",
   "error.mergeConflict": "Fusionar en {base} tendría conflictos en {files}, así que no se cambió nada. Pide al agente que fusione {base} en la tarea y resuelva los conflictos, y vuelve a intentarlo.",
   "error.mergeBaseDirty": "{path} tiene cambios sin confirmar, así que no se fusionó nada. Confírmalos o guárdalos con stash allí y vuelve a intentarlo.",

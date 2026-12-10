@@ -1059,6 +1059,7 @@
   "error.prNoCommits": "没有可以提 PR 的：远程的 {base} 里已经有这个任务的全部提交。",
   "error.mergeUncommitted": "这个任务还有未提交的改动。先提交，再合并。",
   "error.mergeBaseMissing": "“{base}”不是本地分支，Duolo 没法合并进去。先建这个分支，或者改用 pull request。",
+  "error.baseChanged": "这个任务的基准分支已经换成「{base}」，这次没有合并。请确认目标分支后再合并。",
   "error.mergeNotFastForward": "任务开始之后 {base} 有了新提交，合并需要建一个合并提交。",
   "error.mergeConflict": "合并到 {base} 会在 {files} 有冲突，所以什么都没改。让 Agent 把 {base} 合并进任务、解决冲突，再试一次。",
   "error.mergeBaseDirty": "{path} 有未提交的改动，所以没有合并。先在那里提交或暂存，再试一次。",

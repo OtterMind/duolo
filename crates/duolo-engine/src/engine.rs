@@ -960,26 +960,22 @@ impl Engine {
     }
 
     /// Changes the branch the task is based on: its changes are counted against it, and review, merge and pull
-    /// requests target it. It has to be another local branch of the task's repository.
-    pub fn set_base(&mut self, id: TaskId, base: &str) -> Result<()> {
+    /// requests target it. [`crate::ops::set_base`] checks first, without the lock, that it is a local branch.
+    pub(crate) fn set_base(&mut self, id: TaskId, base: &str) -> Result<()> {
         let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
-        let base = base.trim();
         if base == task.base {
             return Ok(());
         }
         if task.in_place {
             return Err(UserError::NeedsGit.into());
         }
-        if base == task.branch || !duolo_git::branch_exists(&task.worktree, base) {
+        if base == task.branch {
             return Err(UserError::BaseNotUsable { name: base.into() }.into());
         }
         self.update(|state| {
             state.task_mut(id).ok_or(UserError::TaskNotFound)?.base = base.to_string();
             Ok(())
-        })?;
-        // The last count was against the old base.
-        self.diffs.remove(id);
-        Ok(())
+        })
     }
 
     /// 修改任务标题。分支名不变，避免影响正在运行的 Agent。
@@ -1143,7 +1139,7 @@ impl Engine {
             prompt = format!("{prompt}\n\n{follow_up}");
         }
         // What the previous round reviewed, to tell this one what changed since.
-        let since = task.review.as_ref().filter(|r| r.ok).and_then(|r| r.commit.clone());
+        let since = task.review.as_ref().filter(|r| r.ok && same_base(task, r)).and_then(|r| r.commit.clone());
         let focus = focus.map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
         if let Some(focus) = &focus {
             prompt = format!("{prompt}\n\n{}", REVIEW_FOCUS.replace("{focus}", focus));
@@ -1165,6 +1161,7 @@ impl Engine {
         job.reviewer = Some(reviewer.clone());
         job.reason = reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
         job.focus = focus;
+        job.base = Some(task.base.clone());
         self.reviews.insert(id, job);
         let run = self.record(id, EventKind::ReviewStarted { reviewer: reviewer.0 });
         if let Some(job) = self.reviews.get_mut(&id) {
@@ -1406,6 +1403,7 @@ impl Engine {
                 review.reviewer = job.reviewer.clone();
                 review.reason = job.reason.clone();
                 review.focus = job.focus.clone();
+                review.base = job.base.clone();
                 results.push((id, review));
             }
         }
@@ -2108,8 +2106,17 @@ fn settled(f: &Finding) -> Option<&'static str> {
 
 /// What a follow-up review is told ([`REVIEW_FOLLOW_UP`]): the previous round's findings that went back to be fixed,
 /// with the replies, and what every round settled not to change. None for a first review.
+/// Whether `review` compared with the task's base. Once the base changes, the change covers code no round has seen,
+/// so the next round reviews all of it instead of following up.
+fn same_base(task: &Task, review: &Review) -> bool {
+    review.base.as_ref().is_none_or(|base| *base == task.base)
+}
+
 fn follow_up(task: &Task) -> Option<String> {
     let rounds: Vec<&Review> = task.earlier_reviews.iter().chain(&task.review).filter(|r| r.ok).collect();
+    if rounds.last().is_some_and(|r| !same_base(task, r)) {
+        return None;
+    }
     if rounds.iter().all(|r| r.findings.is_empty()) {
         return None;
     }
@@ -2974,15 +2981,34 @@ fi"#;
         git(&root, &["branch", "dev"]);
         let id = engine.create_task(&project, "Export orders as CSV").unwrap();
         assert_eq!(engine.state().task(id).unwrap().base, "main");
-
-        engine.set_base(id, " dev ").unwrap();
-        assert_eq!(engine.state().task(id).unwrap().base, "dev");
-
         let own = engine.state().task(id).unwrap().branch.clone();
+        let engine = std::sync::Mutex::new(engine);
+        let base = || engine.lock().unwrap().state().task(id).unwrap().base.clone();
+
+        crate::ops::set_base(&engine, id, " dev ").unwrap();
+        assert_eq!(base(), "dev");
         for wrong in [own.as_str(), "gone"] {
-            let err = engine.set_base(id, wrong).unwrap_err();
+            let err = crate::ops::set_base(&engine, id, wrong).unwrap_err();
             assert!(matches!(err.downcast_ref(), Some(UserError::BaseNotUsable { .. })), "{wrong}: {err}");
         }
-        assert_eq!(engine.state().task(id).unwrap().base, "dev");
+        assert_eq!(base(), "dev");
+
+        // A merge confirmed for the old base (in another window) merges nothing.
+        let err = crate::ops::merge_task(&engine, id, "Export", false, Some("main")).unwrap_err();
+        assert!(matches!(err.downcast_ref(), Some(UserError::BaseChanged { base }) if base == "dev"), "{err}");
+    }
+
+    #[test]
+    fn a_review_against_another_base_is_not_followed_up() {
+        let (_dir, mut engine, project) = engine_with_repo();
+        let id = engine.create_task(&project, "Export orders as CSV").unwrap();
+        let mut task = engine.state().task(id).unwrap().clone();
+        let mut review = Review::new(0, true, "1. [P1] src/a.rs:3 — reads the wrong file".into());
+        review.base = Some("main".into());
+        task.push_review(review);
+        assert!(follow_up(&task).is_some());
+
+        task.base = "dev".into();
+        assert!(follow_up(&task).is_none(), "the change now covers code no round has seen");
     }
 }

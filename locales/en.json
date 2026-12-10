@@ -1059,6 +1059,7 @@
   "error.prNoCommits": "There's nothing to open a pull request for: {base} on the remote already has all of this task's commits.",
   "error.mergeUncommitted": "This task still has uncommitted changes. Commit them first, then merge again.",
   "error.mergeBaseMissing": "“{base}” isn't a local branch, so Duolo can't merge into it. Create the branch or use a pull request instead.",
+  "error.baseChanged": "This task's base branch is now “{base}”, so nothing was merged. Check the target and merge again.",
   "error.mergeNotFastForward": "{base} has new commits since this task started. Merging needs a merge commit.",
   "error.mergeConflict": "Merging into {base} would conflict in {files}, so nothing was changed. Ask the agent to merge {base} into the task and resolve the conflicts, then try again.",
   "error.mergeBaseDirty": "{path} has uncommitted changes, so nothing was merged. Commit or stash them there, then try again.",

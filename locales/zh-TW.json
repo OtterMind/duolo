@@ -1059,6 +1059,7 @@
   "error.prNoCommits": "沒有可以建立 PR 的內容：遠端的 {base} 已經包含這個任務的全部提交。",
   "error.mergeUncommitted": "這個任務還有未提交的變更。先提交，再合併。",
   "error.mergeBaseMissing": "「{base}」不是本機分支，Duolo 沒辦法合併進去。先建立這個分支，或改用 pull request。",
+  "error.baseChanged": "這個任務的基準分支已經換成「{base}」，這次沒有合併。請確認目標分支後再合併。",
   "error.mergeNotFastForward": "任務開始之後 {base} 有了新提交，合併需要建立一個合併提交。",
   "error.mergeConflict": "合併到 {base} 會在 {files} 衝突，所以什麼都沒改。請 Agent 把 {base} 合併進任務、解決衝突，再試一次。",
   "error.mergeBaseDirty": "{path} 有未提交的變更，所以沒有合併。先在那裡提交或暫存，再試一次。",

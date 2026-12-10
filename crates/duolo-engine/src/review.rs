@@ -90,6 +90,8 @@ pub(crate) struct ReviewJob {
     pub(crate) reviewer: Option<AgentKind>,
     pub(crate) reason: Option<String>,
     pub(crate) focus: Option<String>,
+    /// The task's base branch when it started.
+    pub(crate) base: Option<String>,
     /// The number of its `review_started` event, which names this run to phones.
     pub(crate) run: Option<u64>,
     /// The account it runs as ([`duolo_agent::Account::id`]), to move on from when it runs out.
@@ -136,6 +138,7 @@ impl ReviewJob {
             reviewer: None,
             reason: None,
             focus: None,
+            base: None,
             run: None,
             account: None,
         };

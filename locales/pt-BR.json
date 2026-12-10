@@ -1059,6 +1059,7 @@
   "error.prNoCommits": "Não há nada para um pull request: {base} no remoto já tem todos os commits desta tarefa.",
   "error.mergeUncommitted": "Esta tarefa ainda tem alterações sem commit. Faça commit primeiro e tente o merge de novo.",
   "error.mergeBaseMissing": "“{base}” não é um branch local, então o Duolo não consegue fazer merge nele. Crie o branch ou use um pull request.",
+  "error.baseChanged": "O branch base desta tarefa agora é “{base}”, então nada foi mesclado. Confira o destino e mescle de novo.",
   "error.mergeNotFastForward": "{base} tem commits novos desde o início desta tarefa. O merge precisa de um commit de merge.",
   "error.mergeConflict": "O merge em {base} teria conflitos em {files}, então nada foi alterado. Peça ao agente para fazer merge de {base} na tarefa e resolver os conflitos, depois tente de novo.",
   "error.mergeBaseDirty": "{path} tem alterações sem commit, então nada foi mesclado. Faça commit ou stash delas lá e tente de novo.",

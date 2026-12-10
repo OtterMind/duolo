@@ -1139,6 +1139,7 @@ export const api = {
   suggestBranch: (prompt: string) => invoke<string | null>("suggest_branch", { prompt }),
   renameBranch: (task: number, branch: string) => invoke<void>("rename_branch", { task, branch }),
   setBase: (task: number, base: string) => invoke<void>("set_base", { task, base }),
+  taskBranches: (task: number) => invoke<string[]>("task_branches", { task }),
   projectRepos: (project: string) => invoke<Repo[]>("project_repos", { project }),
   addRepo: (project: string, name: string | null) => invoke<string>("add_repo", { project, name }),
   /** 设置新任务的初始化命令，null 就是不运行。 */
@@ -1260,8 +1261,9 @@ export const api = {
   /** 把 diff 上的留言组成一条消息发给写代码的 Agent。 */
   sendComments: (task: number, comments: LineComment[]) => invoke<void>("send_comments", { task, comments }),
   /** 提交没提交的改动，合并进基准分支。不能快进时 `mergeCommit` 为 true 才建合并提交。 */
-  mergeTask: (task: number, message: string, mergeCommit: boolean) =>
-    invoke<Merged>("merge_task", { task, message, mergeCommit }),
+  /** `base` is the branch the user confirmed merging into; the merge is refused if the task's base changed since. */
+  mergeTask: (task: number, message: string, mergeCommit: boolean, base: string) =>
+    invoke<Merged>("merge_task", { task, message, mergeCommit, base }),
   /** 提交没提交的改动，推送分支，用 gh 创建 PR。 */
   prTarget: (task: number) => invoke<PrTarget>("pr_target", { task }),
   createPr: (task: number, message: string, title: string, body: string, base: string) =>

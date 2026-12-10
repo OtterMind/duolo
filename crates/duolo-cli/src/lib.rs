@@ -1059,7 +1059,7 @@ fn run(cli: Cli) -> Result<()> {
                 Some(m) => m,
                 None => duolo_engine::changes::default_commit_message(&engine, id)?,
             };
-            let result = match duolo_engine::ops::merge_task(&engine, id, &message, merge_commit) {
+            let result = match duolo_engine::ops::merge_task(&engine, id, &message, merge_commit, None) {
                 Err(err) => match err.downcast_ref::<UserError>() {
                     Some(UserError::MergeNotFastForward { base }) => {
                         bail!(Plain(tf("cli.mergeNeedsFlag", &[("base", base)])))

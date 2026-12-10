@@ -352,6 +352,7 @@ fn main() {
             commands::suggest_branch,
             commands::rename_branch,
             commands::set_base,
+            commands::task_branches,
             commands::name_task,
             commands::close_task,
             commands::remove_project,

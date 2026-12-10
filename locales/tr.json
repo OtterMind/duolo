@@ -1059,6 +1059,7 @@
   "error.prNoCommits": "Pull request açılacak bir şey yok: uzaktaki {base} bu görevin tüm commit’lerini zaten içeriyor.",
   "error.mergeUncommitted": "Bu görevde hâlâ commit edilmemiş değişiklikler var. Önce commit et, sonra yeniden birleştir.",
   "error.mergeBaseMissing": "“{base}” yerel bir dal değil, bu yüzden Duolo ona birleştiremiyor. Dalı oluştur ya da pull request kullan.",
+  "error.baseChanged": "Bu görevin temel dalı artık “{base}”, bu yüzden hiçbir şey birleştirilmedi. Hedefi kontrol edip yeniden birleştirin.",
   "error.mergeNotFastForward": "Bu görev başladığından beri {base} dalında yeni commit'ler var. Birleştirmek için bir birleştirme commit'i gerekiyor.",
   "error.mergeConflict": "{base} dalına birleştirmek {files} içinde çakışma çıkarır, bu yüzden hiçbir şey değiştirilmedi. Ajandan {base} dalını göreve birleştirip çakışmaları çözmesini iste, sonra yeniden dene.",
   "error.mergeBaseDirty": "{path} içinde commit edilmemiş değişiklikler var, bu yüzden birleştirme yapılmadı. Onları orada commit et ya da stash'e al, sonra yeniden dene.",

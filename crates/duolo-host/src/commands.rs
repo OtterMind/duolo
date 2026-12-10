@@ -149,8 +149,14 @@ host_commands! {
         host.engine().rename_branch(TaskId(task), &branch)
     }
 
+    /// Bases the task on another local branch of its repository.
     fn set_base(host, task: u64, base: String) -> () {
-        host.engine().set_base(TaskId(task), &base)
+        ops::set_base(&host.engine, TaskId(task), &base)
+    }
+
+    /// The local branches the task can be based on.
+    fn task_branches(host, task: u64) -> Vec<String> {
+        ops::task_branches(&host.engine, TaskId(task))
     }
 
     fn rename_task(host, task: u64, title: String) -> () {
@@ -581,9 +587,9 @@ host_commands! {
     }
 
     /// Commits uncommitted changes and merges the task's branch into its base. When it can't fast-forward, creates
-    /// a merge commit only with `merge_commit`.
-    fn merge_task(host, task: u64, message: String, merge_commit: bool) -> view::MergedView {
-        let result = ops::merge_task(&host.engine, TaskId(task), &message, merge_commit)?;
+    /// a merge commit only with `merge_commit`. `base` is the branch the user confirmed merging into.
+    fn merge_task(host, task: u64, message: String, merge_commit: bool, base: Option<String>) -> view::MergedView {
+        let result = ops::merge_task(&host.engine, TaskId(task), &message, merge_commit, base.as_deref())?;
         Ok(view::MergedView {
             base: result.merged.base,
             commit: result.merged.commit,

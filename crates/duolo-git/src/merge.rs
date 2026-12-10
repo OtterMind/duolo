@@ -83,6 +83,32 @@ fn paths(out: &str) -> Vec<String> {
     out.split('\0').filter(|p| !p.is_empty()).map(String::from).collect()
 }
 
+/// Moves the local branch `branch` forward to `to` when it is behind it. Checked out somewhere, it is fast-forwarded
+/// there, only when nothing of the user's there would be lost ([`check_target`]); not checked out, only the branch
+/// moves (and only from where it was read). An error, with the branch left as it is, when it has commits `to` hasn't
+/// or can't be moved safely.
+pub(crate) fn fast_forward(root: &Path, branch: &str, to: &str) -> Result<()> {
+    let old = git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}^{{commit}}")])?;
+    let new = git(root, &["rev-parse", "--verify", "--quiet", &format!("{to}^{{commit}}")])?;
+    if old == new {
+        return Ok(());
+    }
+    if git(root, &["merge-base", "--is-ancestor", &old, &new]).is_err() {
+        anyhow::bail!("{branch} has commits of its own");
+    }
+    match checked_out_at(root, branch)? {
+        Some(target) => {
+            check_target(&target, &old, &new)?;
+            git(&target, &["merge", "--ff-only", "-q", &new])?;
+        }
+        None => {
+            let message = format!("fast-forward to {to}");
+            git(root, &["update-ref", "-m", &message, &format!("refs/heads/{branch}"), &new, &old])?;
+        }
+    }
+    Ok(())
+}
+
 /// 合并前在检出着基准分支的工作目录里查一遍，有会弄丢用户东西的情况就报错。
 /// `old` 是基准分支现在的提交，`head` 是要合并进来的。
 fn check_target(target: &Path, old: &str, head: &str) -> Result<()> {

@@ -117,8 +117,9 @@ pub fn review_with(
     engine.start_review_with(task, reason, focus)
 }
 
-/// A remote branch picked as the base (`origin/topic`, with no local `topic`): fetched and tracked by a local branch,
-/// which becomes the base (`duolo_git::track_remote_branch`). Fetching takes seconds: without the engine's lock.
+/// A remote branch picked as the base (`origin/topic`): fetched, and the local branch tracking it (made now, or moved
+/// forward when behind) becomes the base (`duolo_git::track_remote_branch`). Fetching takes seconds: without the
+/// engine's lock.
 fn local_base(engine: &Mutex<Engine>, project: &ProjectId, opts: &TaskOptions) -> Result<TaskOptions> {
     let Some(base) = opts.base.as_deref().map(str::trim).filter(|b| !b.is_empty() && !b.starts_with('-')) else {
         return Ok(opts.clone());

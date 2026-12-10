@@ -144,9 +144,10 @@ pub fn fetch_branches(root: &Path) -> Result<()> {
 /// base. The remote's branch is fetched first, so the task starts from what is on the remote now (when that fails, from
 /// what was fetched before), then a local branch tracking it is made: the task's base is that local branch, so its
 /// diffs and pull request go against `topic`, not `origin/topic`. A local `topic` that already tracks it is that
-/// branch only while it is at the same commit. One behind or ahead of it, one tracking something else (another
-/// remote's `topic`), or a name git can't make (a local `feat` keeps `feat/x` from being made) is left alone, and the
-/// task starts from `base` itself. Takes seconds: never while holding the engine's lock.
+/// branch, first moved forward to the remote's when it is behind ([`merge::fast_forward`]); one with commits of its
+/// own, or that can't be moved without touching the user's changes, is the base as it is. One tracking something else
+/// (another remote's `topic`), or a name git can't make (a local `feat` keeps `feat/x` from being made), is left
+/// alone, and the task starts from `base` itself. Takes seconds: never while holding the engine's lock.
 pub fn track_remote_branch(root: &Path, base: &str) -> Result<Option<String>> {
     let remote_ref = format!("refs/remotes/{base}");
     if branch_exists(root, base) || git(root, &["rev-parse", "--verify", "--quiet", &remote_ref]).is_err() {
@@ -169,9 +170,13 @@ pub fn track_remote_branch(root: &Path, base: &str) -> Result<Option<String>> {
     }
     // Made meanwhile (another task from the same remote branch) is the base; another remote's isn't.
     let tracks = local_upstreams(root)?.into_iter().any(|(local, upstream)| local == branch && upstream == remote_ref);
-    let at = |name: &str| git(root, &["rev-parse", "--verify", "--quiet", name]).ok();
-    let level = at(&format!("refs/heads/{branch}")) == at(&remote_ref);
-    Ok((tracks && level).then(|| branch.to_string()))
+    if !tracks {
+        return Ok(None);
+    }
+    if let Err(err) = merge::fast_forward(root, branch, &remote_ref) {
+        eprintln!("starting a task from {branch} as it is, not moved to {base}: {err:#}");
+    }
+    Ok(Some(branch.to_string()))
 }
 
 /// Runs git that talks to a remote: never asking for a password, and ended with all it started after `timeout`.
@@ -1019,6 +1024,14 @@ mod tests {
             )
             .unwrap()
         };
+        // A commit on `branch` without checking it out.
+        let commit_on = |repo: &Path, branch: &str, msg: &str| {
+            let tree = git(repo, &["rev-parse", &format!("{branch}^{{tree}}")]).unwrap();
+            let args =
+                ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit-tree", &tree, "-p", branch, "-m", msg];
+            let new = git(repo, &args).unwrap();
+            git(repo, &["update-ref", &format!("refs/heads/{branch}"), &new]).unwrap();
+        };
         git(&first, &["branch", "topic"]).unwrap();
         git(&first, &["branch", "shared"]).unwrap();
         let upstream = dir.path().join("upstream.git");
@@ -1060,12 +1073,35 @@ mod tests {
         assert_eq!(git(&mine, &["rev-parse", "topic"]).unwrap(), pushed, "the local topic is left alone");
         assert_eq!(track_remote_branch(&mine, "origin/topic").unwrap().as_deref(), Some("topic"));
 
-        // Pushed again: the local topic is behind, so the task starts from the remote's branch, not from it.
+        // Pushed again: the local topic is behind, and is moved forward to what is on the remote now.
         git(&other, &["checkout", "-q", "-b", "next", "origin/topic"]).unwrap();
         commit(&other, "pushed again");
         git(&other, &["push", "-q", "origin", "next:topic"]).unwrap();
-        assert_eq!(track_remote_branch(&mine, "origin/topic").unwrap(), None);
-        assert_eq!(git(&mine, &["rev-parse", "topic"]).unwrap(), pushed, "the user's topic isn't moved");
+        let again = git(&other, &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(track_remote_branch(&mine, "origin/topic").unwrap().as_deref(), Some("topic"));
+        assert_eq!(git(&mine, &["rev-parse", "topic"]).unwrap(), again);
+        // A local topic with commits of its own is the base as it is.
+        commit_on(&mine, "topic", "only mine");
+        let own = git(&mine, &["rev-parse", "topic"]).unwrap();
+        assert_eq!(track_remote_branch(&mine, "origin/topic").unwrap().as_deref(), Some("topic"));
+        assert_eq!(git(&mine, &["rev-parse", "topic"]).unwrap(), own, "its commits are kept");
+
+        // The branch checked out in the user's folder is moved forward there, files and all; not over their changes.
+        git(&other, &["checkout", "-q", &current]).unwrap();
+        std::fs::write(other.join("a.txt"), "pushed\n").unwrap();
+        git(&other, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "a"]).unwrap();
+        git(&other, &["push", "-q", "origin", &current]).unwrap();
+        let remote = format!("origin/{current}");
+        assert_eq!(track_remote_branch(&mine, &remote).unwrap().as_deref(), Some(current.as_str()));
+        assert_eq!(std::fs::read_to_string(mine.join("a.txt")).unwrap(), "pushed\n");
+        std::fs::write(other.join("a.txt"), "pushed again\n").unwrap();
+        git(&other, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "a"]).unwrap();
+        git(&other, &["push", "-q", "origin", &current]).unwrap();
+        std::fs::write(mine.join("a.txt"), "mine\n").unwrap();
+        let before = git(&mine, &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(track_remote_branch(&mine, &remote).unwrap().as_deref(), Some(current.as_str()));
+        assert_eq!(git(&mine, &["rev-parse", "HEAD"]).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(mine.join("a.txt")).unwrap(), "mine\n");
 
         // A local `feat` keeps git from making `feat/x`: the task starts from `origin/feat/x` itself.
         git(&other, &["push", "-q", "origin", "next:feat/x"]).unwrap();

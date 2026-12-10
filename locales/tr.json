@@ -1290,6 +1290,8 @@
   "review.metaReplied": "Yeniden incelemeye hazır",
   "review.metaSettled": "Hepsi ele alındı",
   "review.metaDone": "İncelendi",
+  "review.metaStale": "Temel değişti",
+  "review.staleNote": "Bu inceleme {base} ile karşılaştırıldı ve görevin temel dalı sonradan değişti, bu yüzden sonuç mevcut değişikliklerle ilgili değil. Yeniden inceleyin.",
   "review.round": "{n}. tur",
   "review.reason": "Neden: {reason}",
   "review.severity.critical": "P0 · Düzeltilmeli",

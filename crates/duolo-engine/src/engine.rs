@@ -974,7 +974,8 @@ impl Engine {
             if base == task.branch {
                 return Err(UserError::BaseNotUsable { name: base.into() }.into());
             }
-            task.retire_review();
+            // The review stays, marked as for the old base (see `Review::other_base`).
+            task.mark_review_bases();
             task.base = base.to_string();
             Ok(())
         })
@@ -2116,7 +2117,7 @@ fn settled(f: &Finding) -> Option<&'static str> {
 /// Whether `review` compared with the task's base. Once the base changes, the change covers code no round has seen,
 /// so the next round reviews all of it instead of following up.
 fn same_base(task: &Task, review: &Review) -> bool {
-    review.base.as_ref().is_none_or(|base| *base == task.base)
+    review.other_base(&task.base).is_none()
 }
 
 fn follow_up(task: &Task) -> Option<String> {
@@ -3000,7 +3001,8 @@ fi"#;
         }
         assert_eq!(base(), "dev");
 
-        // A review from before the change (old data: no base recorded) is kept but no longer followed up.
+        // A review from before the change (old data: no base recorded) stays, marked as for the old base, and is not
+        // followed up.
         {
             let mut engine = engine.lock().unwrap();
             engine
@@ -3015,8 +3017,8 @@ fi"#;
         {
             let engine = engine.lock().unwrap();
             let task = engine.state().task(id).unwrap();
-            assert!(task.review.is_none() && follow_up(task).is_none());
-            assert_eq!(task.earlier_reviews.last().unwrap().base.as_deref(), Some("dev"));
+            assert_eq!(task.review.as_ref().unwrap().other_base(&task.base), Some("dev"));
+            assert!(follow_up(task).is_none());
         }
         crate::ops::set_base(&engine, id, "dev").unwrap();
 

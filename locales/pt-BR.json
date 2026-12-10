@@ -1290,6 +1290,8 @@
   "review.metaReplied": "Pronto para revisar de novo",
   "review.metaSettled": "Tudo resolvido",
   "review.metaDone": "Revisado",
+  "review.metaStale": "Base alterada",
+  "review.staleNote": "Esta revisão comparou com {base}, e a tarefa mudou de branch base depois, então a conclusão não é sobre as alterações atuais. Revise de novo.",
   "review.round": "Rodada {n}",
   "review.reason": "Motivo: {reason}",
   "review.severity.critical": "P0 · Corrigir",

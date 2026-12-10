@@ -91,6 +91,9 @@ public struct ReviewOverview: Codable, Hashable, Sendable {
     /// Earlier rounds the computer still keeps, oldest first (`PhoneMessage.reviewRound`).
     public var truncated: Bool = false
     public var earlier: [Int]
+    /// The base branch this round compared with, when the task has been based on another since: its verdict is not
+    /// about the current change. Older computers don't send it.
+    public var staleBase: String?
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -106,6 +109,7 @@ public struct ReviewOverview: Codable, Hashable, Sendable {
         focus = try c.decodeIfPresent(String.self, forKey: .focus)
         truncated = try c.value(.truncated, or: false)
         earlier = try c.value(.earlier, or: [])
+        staleBase = try c.decodeIfPresent(String.self, forKey: .staleBase)
     }
 }
 

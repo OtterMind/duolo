@@ -94,6 +94,9 @@ export function ReviewPanel({
             })}</p>
         )}
         {running && task.reviewProgress.length > 0 && <ReviewProgress lines={task.reviewProgress} />}
+        {review?.staleBase != null && !running && (
+          <p className="review-note is-warning">{t("review.staleNote", { base: review.staleBase })}</p>
+        )}
         {review && rework && (
           <p className="review-note is-warning">{t("review.rework", { agent: review.reviewer?.name ?? task.reviewer.name })}</p>
         )}

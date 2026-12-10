@@ -748,6 +748,12 @@ impl Review {
         }
     }
 
+    /// The base this round compared with, when it is not `base` (the task's now). Older rounds without one count as
+    /// for the task's base.
+    pub fn other_base(&self, base: &str) -> Option<&str> {
+        self.base.as_deref().filter(|b| *b != base)
+    }
+
     /// 带判断标记的那一行；有的 Agent 在结论前先说一句"我先看看"，所以不只看第一行。没有标记时取第一行。
     fn first_line(&self) -> &str {
         let mut lines = self.output.lines().map(str::trim).filter(|l| !l.is_empty());
@@ -779,33 +785,21 @@ impl Task {
     /// 留几轮之前的审阅。
     pub const KEEP_REVIEWS: usize = 10;
 
-    /// Puts a new round in place; the one before goes to `earlier_reviews`. A round that compared with another base
-    /// than the task's (it was changed while the round ran) goes there straight away.
+    /// Puts a new round in place; the one before goes to `earlier_reviews`.
     pub fn push_review(&mut self, mut review: Review) {
-        let last_round = self.review.iter().chain(&self.earlier_reviews).map(|r| r.round.max(1)).max().unwrap_or(0);
+        let last_round = self.review.as_ref().map_or(0, |r| r.round.max(1));
         review.round = last_round + 1;
-        if review.base.as_ref().is_some_and(|base| *base != self.base) {
-            self.keep_earlier(review);
-            return;
-        }
-        if let Some(old) = self.review.replace(review) {
-            self.keep_earlier(old);
-        }
-    }
-
-    /// The latest round, current or not: one that compared with an earlier base went to `earlier_reviews` at once.
-    pub fn last_review(&self) -> Option<&Review> {
-        self.review.iter().chain(&self.earlier_reviews).max_by_key(|r| r.round.max(1))
-    }
-
-    /// The base changed: the current round, about another range, goes to `earlier_reviews` (still there to read).
-    /// Rounds from before `Review::base` was recorded are marked with the base they had.
-    pub fn retire_review(&mut self) {
-        for review in self.review.iter_mut().chain(&mut self.earlier_reviews) {
-            review.base.get_or_insert_with(|| self.base.clone());
-        }
         if let Some(old) = self.review.take() {
             self.keep_earlier(old);
+        }
+        self.review = Some(review);
+    }
+
+    /// Before the base changes: rounds from before `Review::base` was recorded get the base they had (the task's,
+    /// which couldn't change then), so they read as for another base afterwards.
+    pub fn mark_review_bases(&mut self) {
+        for review in self.review.iter_mut().chain(&mut self.earlier_reviews) {
+            review.base.get_or_insert_with(|| self.base.clone());
         }
     }
 
@@ -1113,28 +1107,18 @@ mod tests {
         assert_eq!(task.review.as_ref().unwrap().round, 22);
     }
 
-    /// A review from before the base changed is kept to read but is no longer the current one, nor is a round that
-    /// started before the change and ends after it. Rounds from before `base` was recorded get the base they had.
+    /// Before the base changes, rounds saved without a base are marked with the one they had, so they read as for
+    /// another base afterwards; the current round stays current.
     #[test]
-    fn a_change_of_base_retires_the_current_review() {
+    fn rounds_without_a_base_get_the_one_they_had() {
         let old = r#"{"id":1,"project":"shop","title":"t","prompt":"p","branch":"b","base":"main",
             "worktree":"/w","created_at":0,"agents":[],"review":{"finished_at":1,"ok":true,"output":"[PASS] x","round":1}}"#;
         let mut task: Task = serde_json::from_str(old).unwrap();
-        task.retire_review();
+        task.mark_review_bases();
         task.base = "release".into();
-        assert!(task.review.is_none());
-        assert_eq!(task.earlier_reviews[0].base.as_deref(), Some("main"));
-
-        let mut late = Review::new(2, true, "[PASS] y".into());
-        late.base = Some("main".into());
-        task.push_review(late);
-        assert!(task.review.is_none());
-        let mut current = Review::new(3, true, "[PASS] z".into());
-        current.base = Some("release".into());
-        task.push_review(current);
-        let rounds: Vec<u32> = task.earlier_reviews.iter().chain(&task.review).map(|r| r.round).collect();
-        assert_eq!(rounds, [1, 2, 3], "rounds keep counting up");
-        assert_eq!(task.review.as_ref().unwrap().round, 3);
+        let review = task.review.as_ref().unwrap();
+        assert_eq!(review.other_base(&task.base), Some("main"));
+        assert_eq!(review.other_base("main"), None);
     }
 
     #[test]

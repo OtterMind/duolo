@@ -28,6 +28,7 @@ const task = {
     round: 1,
     reviewer: { kind: "reviewer-a", name: "Reviewer A" },
     reason: null,
+    staleBase: null,
     findings: [
       {
         id: 1,
@@ -206,6 +207,13 @@ describe("Re-review", () => {
     expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
     const items = [...menu.querySelectorAll<HTMLElement>(".menu-item")];
     clickItem(menu, items[items.length - 1]);
+  });
+
+  it("says a round compared with another base is not about the current change", () => {
+    const moved = { ...task, base: "release", review: { ...task.review!, staleBase: "main" } } as Task;
+    renderPanel(many, "done", null, moved);
+    const note = document.querySelector(".review-note.is-warning")!;
+    expect(note.textContent).toContain("main");
   });
 
   it("says no agent can review once the check found none", () => {

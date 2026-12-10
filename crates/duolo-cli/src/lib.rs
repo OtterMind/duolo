@@ -636,7 +636,7 @@ fn review_and_print(engine: &mut Engine, id: TaskId, reason: Option<String>) -> 
     while !engine.poll_reviews().contains(&id) {
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
-    let review = engine.state().task(id).and_then(|t| t.last_review().cloned()).ok_or(UserError::TaskNotFound)?;
+    let review = engine.state().task(id).and_then(|t| t.review.clone()).ok_or(UserError::TaskNotFound)?;
     if !review.ok {
         bail!(Plain(review.output));
     }

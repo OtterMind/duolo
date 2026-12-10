@@ -522,7 +522,9 @@ function ReviewButton({
         title={t("review.resultTitle")}
       >
         <ReviewIcon review={task.review} />
-        <span className="ellipsis">{task.review.ok ? task.review.summary : t("review.failed")}</span>
+        <span className="ellipsis">
+          {task.review.staleBase != null ? t("review.metaStale") : task.review.ok ? task.review.summary : t("review.failed")}
+        </span>
       </button>
     );
   }

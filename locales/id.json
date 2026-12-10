@@ -1290,6 +1290,8 @@
   "review.metaReplied": "Siap ditinjau ulang",
   "review.metaSettled": "Semua sudah ditangani",
   "review.metaDone": "Sudah ditinjau",
+  "review.metaStale": "Basis diganti",
+  "review.staleNote": "Tinjauan ini dibandingkan dengan {base}, dan sejak itu tugas berganti branch dasar, jadi kesimpulannya bukan tentang perubahan saat ini. Tinjau lagi.",
   "review.round": "Putaran {n}",
   "review.reason": "Alasan: {reason}",
   "review.severity.critical": "P0 · Wajib diperbaiki",

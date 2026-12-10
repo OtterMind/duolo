@@ -1290,6 +1290,8 @@
   "review.metaReplied": "再レビュー可能",
   "review.metaSettled": "すべて対応済み",
   "review.metaDone": "レビュー済み",
+  "review.metaStale": "ベースが変更済み",
+  "review.staleNote": "このレビューは {base} と比べたもので、その後タスクのベースブランチが変わったため、結論は今の変更についてのものではありません。もう一度レビューしてください。",
   "review.round": "第 {n} 回",
   "review.reason": "理由：{reason}",
   "review.severity.critical": "P0 · 要修正",

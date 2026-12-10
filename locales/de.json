@@ -1290,6 +1290,8 @@
   "review.metaReplied": "Bereit zur erneuten Prüfung",
   "review.metaSettled": "Alles erledigt",
   "review.metaDone": "Geprüft",
+  "review.metaStale": "Basis geändert",
+  "review.staleNote": "Dieses Review hat mit {base} verglichen, und die Aufgabe hat seitdem einen anderen Basis-Branch. Das Ergebnis betrifft also nicht die aktuellen Änderungen. Prüfe erneut.",
   "review.round": "Runde {n}",
   "review.reason": "Grund: {reason}",
   "review.severity.critical": "P0 · Muss behoben werden",

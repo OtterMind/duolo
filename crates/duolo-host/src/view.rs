@@ -317,6 +317,9 @@ pub struct ReviewView {
     pub focus: Option<String>,
     /// 逐条问题；结论没照格式写时为空，只显示整段结论。
     pub findings: Vec<FindingView>,
+    /// The base branch this round compared with, when the task has been based on another since: its verdict is
+    /// not about the current change.
+    pub stale_base: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1071,8 +1074,10 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             (AgentStatus::NotStarted, Some(key)) => engine.resting_status(key).unwrap_or((status.code(), since)),
             _ => (status.code(), since),
         };
-        let verdict = task.review.as_ref().map(|r| (r.ok, r.verdict()));
-        let review = task.review.as_ref().zip(verdict).map(|(r, (ok, verdict))| ReviewFacts {
+        // A review that compared with another base says nothing about this one.
+        let current = task.review.as_ref().filter(|r| r.other_base(&task.base).is_none());
+        let verdict = current.map(|r| (r.ok, r.verdict()));
+        let review = current.zip(verdict).map(|(r, (ok, verdict))| ReviewFacts {
             ok,
             verdict: verdict.code(),
             finished_at: r.finished_at * 1000,
@@ -1124,13 +1129,15 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             .filter(|f| !f.spoken)
             .map(|f| FreshSessionView { seq: f.seq, tokens: f.tokens, window: f.window }),
         grants: engine.grant_counts(task.id),
-        review: task.review.as_ref().map(|r| review_view(engine, r)),
-        earlier_reviews: task.earlier_reviews.iter().rev().map(|r| review_view(engine, r)).collect(),
+        review: task.review.as_ref().map(|r| review_view(engine, r, &task.base)),
+        earlier_reviews: task.earlier_reviews.iter().rev().map(|r| review_view(engine, r, &task.base)).collect(),
     }
 }
 
-pub(crate) fn review_view(engine: &Engine, r: &Review) -> ReviewView {
+/// `base` is the task's base now: a round that compared with another names it in `stale_base`.
+pub(crate) fn review_view(engine: &Engine, r: &Review, base: &str) -> ReviewView {
     ReviewView {
+        stale_base: r.other_base(base).map(String::from),
         finished_at: r.finished_at,
         ok: r.ok,
         verdict: r.verdict().code(),

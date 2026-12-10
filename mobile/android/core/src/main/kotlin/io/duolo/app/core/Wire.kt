@@ -93,6 +93,11 @@ data class ReviewOverview(
     val focus: String? = null,
     /** Earlier rounds the computer still keeps, oldest first ([PhoneMessage.ReviewRound]). */
     val earlier: List<Int> = emptyList(),
+    /**
+     * The base branch this round compared with, when the task has been based on another since: its verdict is not
+     * about the current change. Older computers don't send it.
+     */
+    val staleBase: String? = null,
 )
 
 /** A review finding as the user saw it: its number and revision. */

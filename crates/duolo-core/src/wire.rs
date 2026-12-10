@@ -981,6 +981,10 @@ pub struct ReviewOverview {
     /// The earlier rounds the computer still keeps, oldest first; read one with [`PhoneMessage::ReviewRound`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier: Vec<u32>,
+    /// The base branch this round compared with, when the task has been based on another since: its verdict is not
+    /// about the current change, and the task's state doesn't come from it. Older computers don't send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_base: Option<String>,
 }
 
 fn is_zero(n: &u32) -> bool {

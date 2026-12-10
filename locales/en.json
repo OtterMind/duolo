@@ -1290,6 +1290,8 @@
   "review.metaReplied": "Ready to re-review",
   "review.metaSettled": "All handled",
   "review.metaDone": "Reviewed",
+  "review.metaStale": "Base changed",
+  "review.staleNote": "This review compared with {base}, and the task has been based on another branch since, so its verdict isn't about the current changes. Review again.",
   "review.round": "Round {n}",
   "review.reason": "Why: {reason}",
   "review.severity.critical": "P0 · Must fix",

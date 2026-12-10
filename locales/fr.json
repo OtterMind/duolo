@@ -1290,6 +1290,8 @@
   "review.metaReplied": "Prêt pour une nouvelle relecture",
   "review.metaSettled": "Tout est traité",
   "review.metaDone": "Relu",
+  "review.metaStale": "Base changée",
+  "review.staleNote": "Cette revue comparait avec {base}, et la tâche a changé de branche de base depuis : son verdict ne porte pas sur les modifications actuelles. Relancez une revue.",
   "review.round": "Tour {n}",
   "review.reason": "Pourquoi : {reason}",
   "review.severity.critical": "P0 · À corriger",

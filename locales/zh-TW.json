@@ -1290,6 +1290,8 @@
   "review.metaReplied": "可以複審",
   "review.metaSettled": "都處理了",
   "review.metaDone": "已審閱",
+  "review.metaStale": "基準已換",
+  "review.staleNote": "這次審閱是和 {base} 比的，之後任務換了基準分支，結論不針對現在的變更，請重新審閱。",
   "review.round": "第 {n} 輪",
   "review.reason": "原因：{reason}",
   "review.severity.critical": "P0 · 必須修",

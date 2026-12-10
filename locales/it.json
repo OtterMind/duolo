@@ -1290,6 +1290,8 @@
   "review.metaReplied": "Pronto per una nuova revisione",
   "review.metaSettled": "Tutto gestito",
   "review.metaDone": "Revisionato",
+  "review.metaStale": "Base cambiata",
+  "review.staleNote": "Questa revisione confrontava con {base} e da allora l'attività ha cambiato branch di base, quindi l'esito non riguarda le modifiche attuali. Rivedi di nuovo.",
   "review.round": "Turno {n}",
   "review.reason": "Motivo: {reason}",
   "review.severity.critical": "P0 · Da correggere",

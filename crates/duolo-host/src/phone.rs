@@ -577,6 +577,7 @@ pub fn review_overview(r: &ReviewView) -> ReviewOverview {
             .collect(),
         focus: r.focus.clone(),
         earlier: Vec::new(),
+        stale_base: r.stale_base.clone(),
     }
 }
 
@@ -584,7 +585,7 @@ pub fn review_overview(r: &ReviewView) -> ReviewOverview {
 pub fn review_round(engine: &Engine, task: TaskId, round: u32) -> Option<(ReviewOverview, String)> {
     let model = engine.state().task(task)?;
     let review = model.review.iter().chain(&model.earlier_reviews).find(|r| r.round.max(1) == round.max(1))?;
-    let view = crate::view::review_view(engine, review);
+    let view = crate::view::review_view(engine, review, &model.base);
     Some((review_overview(&view), review.output.clone()))
 }
 

@@ -667,7 +667,13 @@ function ReviewableState({ task, onOpen }: { task: Task; onOpen(): void }) {
   const t = useT();
   const running = task.reviewingSince != null;
   if (!running && !task.review) return <StateIcon task={task} />;
-  const label = running ? t("sidebar.reviewRunning") : task.review?.ok ? task.review.summary : t("sidebar.reviewFailed");
+  const label = running
+    ? t("sidebar.reviewRunning")
+    : task.review?.staleBase != null
+      ? t("review.metaStale")
+      : task.review?.ok
+        ? task.review.summary
+        : t("sidebar.reviewFailed");
   return (
     <button
       className="state-button"

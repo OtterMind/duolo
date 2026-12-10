@@ -63,6 +63,7 @@ export function reviewState(task: Task): ReviewState | null {
   if (task.reviewingSince != null) return { key: "review.metaRunning", n: 0, tone: "review" };
   const r: Review | null = task.review;
   if (!r) return null;
+  if (r.staleBase != null) return { key: "review.metaStale", n: 0, tone: "dim" };
   if (!r.ok) return { key: "review.metaFailed", n: 0, tone: "bad" };
   if (r.findings.length === 0) {
     if (r.verdict === "pass") return { key: "review.metaPass", n: 0, tone: "pass" };

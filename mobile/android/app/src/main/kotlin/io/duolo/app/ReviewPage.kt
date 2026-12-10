@@ -85,6 +85,9 @@ private fun ReviewContent(row: TaskRow) {
     val model = LocalModel.current
     val t = model.t
     val review = row.task.review
+    review?.staleBase?.takeIf { row.state != TaskRow.State.Reviewing }?.let { base ->
+        Label(t("review.staleNote", "base" to base), size = 14.sp, color = palette.wait)
+    }
     when {
         row.state == TaskRow.State.Reviewing -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             StatusBadge(statusStyle(TaskRow.State.Reviewing, t), 16.dp)
@@ -118,8 +121,9 @@ private fun ReviewContent(row: TaskRow) {
     }
 }
 
-/** How a review went, as the chat's line for it says. */
+/** How a review went, as the chat's line for it says. A round for another base shows no verdict. */
 fun reviewState(review: ReviewOverview): TaskRow.State = when {
+    review.staleBase != null -> TaskRow.State.Reviewed
     !review.ok -> TaskRow.State.ReviewFailed
     review.verdict == "issues" -> TaskRow.State.Issues(review.issues)
     review.verdict == "pass" -> TaskRow.State.Passed

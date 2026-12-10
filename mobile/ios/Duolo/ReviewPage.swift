@@ -50,8 +50,15 @@ struct ReviewPage: View {
             }
             .font(.app(14, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
         } else if let review = row.task.review {
+            if let base = review.staleBase {
+                Text(t("review.staleNote", ["base": base])).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.wait)
+            }
             if review.findings.isEmpty {
-                ReviewLine(reviewer: review.reviewer ?? row.task.reviewer.kind, ok: review.ok, verdict: review.verdict, issues: review.issues)
+                // A round for another base shows no verdict: it isn't about the current change.
+                let stale = review.staleBase != nil
+                ReviewLine(
+                    reviewer: review.reviewer ?? row.task.reviewer.kind, ok: review.ok || stale, verdict: stale ? "unknown" : review.verdict,
+                    issues: review.issues)
                 if let output = model.opened?.review { reviewText(row, review, output) }
             } else {
                 FindingsSection(task: row.task, review: review)
@@ -94,7 +101,9 @@ struct ReviewMark: View {
         if row.state == .reviewing || review != nil {
             let state: TaskRow.State =
                 if row.state == .reviewing { .reviewing } else if let review {
-                    !review.ok ? .reviewFailed : review.verdict == "issues" ? .issues(review.issues) : review.verdict == "pass" ? .passed : .reviewed
+                    review.staleBase != nil
+                        ? .reviewed
+                        : !review.ok ? .reviewFailed : review.verdict == "issues" ? .issues(review.issues) : review.verdict == "pass" ? .passed : .reviewed
                 } else { .reviewed }
             let style = StatusStyle(state, t)
             let waiting = row.state == .reviewing ? 0 : review?.findings.filter(\.awaitsYou).count ?? 0

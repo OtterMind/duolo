@@ -1290,6 +1290,8 @@
   "review.metaReplied": "Sẵn sàng xem xét lại",
   "review.metaSettled": "Đã xử lý hết",
   "review.metaDone": "Đã xem xét",
+  "review.metaStale": "Đã đổi nhánh gốc",
+  "review.staleNote": "Lần duyệt này so với {base}, và sau đó tác vụ đã đổi nhánh gốc, nên kết luận không nói về các thay đổi hiện tại. Hãy duyệt lại.",
   "review.round": "Vòng {n}",
   "review.reason": "Lý do: {reason}",
   "review.severity.critical": "P0 · Phải sửa",

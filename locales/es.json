@@ -1290,6 +1290,8 @@
   "review.metaReplied": "Listo para revisar de nuevo",
   "review.metaSettled": "Todo resuelto",
   "review.metaDone": "Revisado",
+  "review.metaStale": "Base cambiada",
+  "review.staleNote": "Esta revisión comparaba con {base} y la tarea cambió de rama base después, así que su conclusión no trata de los cambios actuales. Vuelve a revisar.",
   "review.round": "Ronda {n}",
   "review.reason": "Motivo: {reason}",
   "review.severity.critical": "P0 · Hay que corregir",

@@ -191,6 +191,9 @@ export interface Review {
   focus: string | null;
   /** 逐条问题；结论没照格式写时为空，只看整段结论。 */
   findings: Finding[];
+  /** The base branch this round compared with, when the task has been based on another since: its verdict is not
+   * about the current change. */
+  staleBase: string | null;
 }
 
 /** 调度 bot 拆出来、等你批准的方案。 */

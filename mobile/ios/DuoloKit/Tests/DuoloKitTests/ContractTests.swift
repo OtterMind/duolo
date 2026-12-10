@@ -159,6 +159,7 @@ extension JSONValue {
                 kinds.append("reviewRound")
                 #expect(task == 4 && round == 1)
                 #expect(review == nil ? output.isEmpty : review?.findings.count == 1 && output.hasPrefix("[ISSUES 2]"))
+                #expect(review == nil || review?.staleBase == "release")
                 #expect(unavailable == c["name"].string.contains("couldn't"))
             case .changes(let task, let changes?, nil):
                 kinds.append("changes")

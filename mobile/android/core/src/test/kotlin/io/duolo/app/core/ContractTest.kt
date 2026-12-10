@@ -168,6 +168,7 @@ class WireContractTest {
                 is DesktopMessage.ReviewRound -> "reviewRound".also {
                     assertTrue(m.task == 4L && m.round == 1)
                     if (m.review == null) assertTrue(m.output.isEmpty()) else assertTrue(m.review!!.findings.size == 1 && m.output.startsWith("[ISSUES 2]"))
+                    assertTrue(m.review == null || m.review!!.staleBase == "release")
                     assertEquals(c.at("name").jsonPrimitive.content, "couldn't" in c.at("name").jsonPrimitive.content, m.unavailable)
                 }
                 is DesktopMessage.Accounts -> "accounts".also {

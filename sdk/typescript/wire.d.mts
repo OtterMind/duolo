@@ -95,7 +95,7 @@ export type QuotaEvent = { account: number; agent: string; at: number; minutes?:
 
 export type QuotaKind = "quota_changed" | "quota_warning" | "quota_limit" | "quota_reset";
 
-export type ReviewOverview = { earlier?: Array<number>; findings?: Array<FindingOverview>; finishedAt: number; focus?: string | null; issues?: number; ok: boolean; reason?: string | null; reviewer?: string | null; round?: number; summary?: string; truncated?: boolean; verdict: string };
+export type ReviewOverview = { earlier?: Array<number>; findings?: Array<FindingOverview>; finishedAt: number; focus?: string | null; issues?: number; ok: boolean; reason?: string | null; reviewer?: string | null; round?: number; staleBase?: string | null; summary?: string; truncated?: boolean; verdict: string };
 
 export type ScheduleFireParams = { run: number; schedule: string };
 

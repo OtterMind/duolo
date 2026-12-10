@@ -104,7 +104,17 @@ export function StatusIcon({ status, size = 14 }: { status: Status; size?: numbe
 /** 审阅结论的图标，和手机端时间线里审阅那一行同一套。 */
 export function ReviewIcon({ review, size = 12 }: { review: Review; size?: number }) {
   const t = useT();
-  const state: TaskState = !review.ok ? "review_failed" : review.verdict === "issues" ? "issues" : review.verdict === "pass" ? "passed" : "reviewed";
+  // A round for another base shows no verdict: it isn't about the current change.
+  const state: TaskState =
+    review.staleBase != null
+      ? "reviewed"
+      : !review.ok
+        ? "review_failed"
+        : review.verdict === "issues"
+          ? "issues"
+          : review.verdict === "pass"
+            ? "passed"
+            : "reviewed";
   const [tone, glyph] = LOOK[state];
   return <Badge tone={tone} glyph={glyph} label={t(`state.${state}` as MessageKey, { count: review.issues })} size={size} count={review.issues} />;
 }

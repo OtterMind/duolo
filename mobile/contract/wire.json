@@ -306,6 +306,7 @@
           "summary": "2 critical issues",
           "round": 1,
           "reviewer": "codex",
+          "staleBase": "release",
           "findings": [
             { "id": 1, "severity": "critical", "location": "src/order.rs:42", "text": "Amounts use floats", "fixed": true, "note": "Use integer cents", "decision": null, "open": false }
           ]

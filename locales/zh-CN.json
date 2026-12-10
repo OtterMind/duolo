@@ -1290,6 +1290,8 @@
   "review.metaReplied": "可以复审",
   "review.metaSettled": "都处理了",
   "review.metaDone": "已审阅",
+  "review.metaStale": "基准已换",
+  "review.staleNote": "这次审阅是和 {base} 比的，之后任务换了基准分支，结论不针对现在的改动，请重新审阅。",
   "review.round": "第 {n} 轮",
   "review.reason": "原因：{reason}",
   "review.severity.critical": "P0 · 必须修",

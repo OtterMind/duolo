@@ -1290,6 +1290,8 @@
   "review.metaReplied": "Можно проверить снова",
   "review.metaSettled": "Всё обработано",
   "review.metaDone": "Проверено",
+  "review.metaStale": "База изменена",
+  "review.staleNote": "Это ревью сравнивало с {base}, а потом у задачи сменилась базовая ветка, поэтому вывод не относится к текущим изменениям. Проведите ревью снова.",
   "review.round": "Раунд {n}",
   "review.reason": "Причина: {reason}",
   "review.severity.critical": "P0 · Исправить обязательно",

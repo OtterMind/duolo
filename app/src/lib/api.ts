@@ -820,6 +820,8 @@ export interface PluginsView {
   natives: { point: "task_sources" | "naming_providers"; native: string; plugin: string }[];
   /** Items of the sidebar's project and task menus (`project_menu`). */
   projectActions: ProjectAction[];
+  /** Buttons at the bottom of the sidebar opening a window for the whole app (`app_actions`). */
+  appActions: AppAction[];
   plugins: PluginInfo[];
   node: PluginNode | null;
   /** Safe mode: only built-in plugins are loaded. */
@@ -829,7 +831,7 @@ export interface PluginsView {
 }
 
 /** Views compiled into the app that built-in plugins draw (`plugins/views.tsx`). */
-export type NativeView = "database";
+export type NativeView = "database" | "feedback";
 
 /** An item of a project's menu in the sidebar, also on its tasks' menus (`ProjectActionInfo`). */
 export interface ProjectAction {
@@ -837,6 +839,18 @@ export interface ProjectAction {
   id: string;
   plugin: string;
   title: string;
+  panel: TaskPanel;
+}
+
+/** A button at the bottom of the sidebar that opens a built-in plugin's window for the whole app (`AppActionInfo`). */
+export interface AppAction {
+  /** `<plugin id>:<item id>`. */
+  id: string;
+  plugin: string;
+  /** The tooltip, in the current language. */
+  title: string;
+  /** A name from the manifest's allowed icons. */
+  icon: string;
   panel: TaskPanel;
 }
 

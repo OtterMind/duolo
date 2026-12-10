@@ -1,12 +1,13 @@
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
-import { api, type NativeView, type PluginWidget, type ProjectAction } from "./api";
+import { api, type AppAction, type NativeView, type PluginWidget, type ProjectAction } from "./api";
 
 let enabled: ReadonlySet<string> = new Set();
 let widgets: PluginWidget[] = [];
 /** Native view → the plugin drawing it. */
 let views: ReadonlyMap<NativeView, string> = new Map();
 let projectActions: ProjectAction[] = [];
+let appActions: AppAction[] = [];
 /** `<point>:<native>` of the native contributions that a plugin which is on offers now → that plugin. */
 let natives: ReadonlyMap<string, string> = new Map();
 let revision = 0;
@@ -23,6 +24,7 @@ async function refresh() {
   const nextViews = new Map((result.views ?? []).map((v) => [v.view, v.plugin] as const));
   if (nextViews.size !== views.size || [...nextViews].some(([view, plugin]) => views.get(view) !== plugin)) views = nextViews;
   if (JSON.stringify(result.projectActions ?? []) !== JSON.stringify(projectActions)) projectActions = result.projectActions ?? [];
+  if (JSON.stringify(result.appActions ?? []) !== JSON.stringify(appActions)) appActions = result.appActions ?? [];
   const nextNatives = new Map((result.natives ?? []).map((n) => [`${n.point}:${n.native}`, n.plugin] as const));
   if (nextNatives.size !== natives.size || [...nextNatives].some(([n, plugin]) => natives.get(n) !== plugin)) natives = nextNatives;
   listeners.forEach((notify) => notify());
@@ -60,6 +62,11 @@ export function useViews(): ReadonlyMap<NativeView, string> {
 /** Items the active plugins add to the sidebar's project and task menus. */
 export function useProjectActions(): ProjectAction[] {
   return useSyncExternalStore(subscribe, () => projectActions);
+}
+
+/** Buttons the active built-in plugins add to the bottom of the sidebar. */
+export function useAppActions(): AppAction[] {
+  return useSyncExternalStore(subscribe, () => appActions);
 }
 
 export function useBundledPlugins() {

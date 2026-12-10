@@ -10,4 +10,6 @@ export interface PanelContext {
   command<T = unknown>(name: string, args?: unknown): Promise<T>;
   /** One of the plugin's own commands with its arguments as they are, for commands that take plain strings. */
   run<T = unknown>(name: string, args: string[]): Promise<T>;
+  /** Opens a web address (`https://` only) in the user's browser. */
+  openUrl(url: string): Promise<void>;
 }

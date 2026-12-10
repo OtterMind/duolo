@@ -26,9 +26,10 @@ import type { View } from "../App";
 import { AgentIcon } from "./AgentIcon";
 import { RunningIcon, StateIcon, StatusIcon, stateTone, useStateLabel } from "./StatusIcon";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
-import { WINDOWS } from "../plugins/views";
+import { APP_WINDOWS, WINDOWS } from "../plugins/views";
 import { SidebarWidgets, WidgetLauncher } from "./Widgets";
-import { useProjectActions, useViews } from "../lib/bundledPlugins";
+import { useAppActions, useProjectActions, useViews } from "../lib/bundledPlugins";
+import { pluginIcon } from "../lib/pluginIcons";
 import { panelContext } from "../lib/pluginContext";
 import { ProjectSetupDialog } from "./ProjectSetupDialog";
 import { rememberSettingsTab } from "./SettingsDialog";
@@ -117,6 +118,8 @@ export function Sidebar(props: Props) {
   const [opened, setOpened] = useState<{ view: NativeView; project: string; task: number | null } | null>(null);
   // Plugins' items for a project's menu, and a task's: the ones opening a window this app draws.
   const windowActions = useProjectActions().filter((a) => a.panel.native && WINDOWS[a.panel.native]);
+  const appActions = useAppActions().filter((a) => a.panel.native && APP_WINDOWS[a.panel.native]);
+  const [appWindow, setAppWindow] = useState<NativeView | null>(null);
   const openWindow = (action: ProjectAction, project: string, task: number | null) =>
     setOpened({ view: action.panel.native!, project, task });
   const projectEntries = (project: { id: string; name: string; root: string; tasks: Task[]; host?: string }): MenuEntry[] => [
@@ -426,11 +429,29 @@ export function Sidebar(props: Props) {
           </button>
         )}
         {phone.button}
+        {appActions.map((action) => {
+          const Icon = pluginIcon(action.icon);
+          return (
+            <button
+              key={action.id}
+              className="icon-btn"
+              title={action.title}
+              aria-label={action.title}
+              onClick={() => setAppWindow(action.panel.native!)}
+            >
+              <Icon {...ICON} />
+            </button>
+          );
+        })}
         <button className="icon-btn" title={`${t("settings.title")} (${kbd("⌘,")})`} onClick={props.onOpenSettings}>
           <Settings {...ICON} />
         </button>
       </footer>
       <div className="sidebar-resizer" onMouseDown={startResize} onDoubleClick={() => startResize(null)} />
+      {appWindow && views.has(appWindow) && APP_WINDOWS[appWindow] && (() => {
+        const Window = APP_WINDOWS[appWindow]!;
+        return <Window ctx={panelContext(views.get(appWindow)!)} onDone={() => setAppWindow(null)} />;
+      })()}
       {opened && views.has(opened.view) && projects.filter((p) => p.id === opened.project).map((project) => {
         const Window = WINDOWS[opened.view]!;
         const ctx = panelContext(views.get(opened.view)!);

@@ -31,6 +31,8 @@ const REPORTS: &str = "reports";
 const SIMILAR: usize = 3;
 /// How many issues "My feedback" shows, newest first.
 const MINE: usize = 50;
+/// How long "My feedback" may spend asking for issues one by one.
+const ONE_BY_ONE: Duration = Duration::from_secs(15);
 const TITLE_CHARS: usize = 80;
 const TEXT_CHARS: usize = 4000;
 
@@ -371,12 +373,32 @@ fn mine(host: &dyn HostApi) -> Result<Value, PluginError> {
     Ok(json!(list))
 }
 
+/// Each issue's state, in one query. One issue that can't be had (deleted, moved) fails the whole query, so then
+/// each is asked alone, skipping those, for as long as a call may take.
 fn issue_states(all: &[Report]) -> Result<std::collections::BTreeMap<u64, &'static str>> {
-    let fields: String =
-        all.iter().map(|r| format!("i{0}: issue(number: {0}) {{ number state stateReason }} ", r.number)).collect();
-    let query = format!("query {{ repository(owner: \"{OWNER}\", name: \"{NAME}\") {{ {fields}}} }}");
-    let json = gh()?.run(&workdir(), &["api", "graphql", "-f", &format!("query={query}")])?;
-    Ok(parse_states(&json))
+    let gh = gh()?;
+    let ask = |reports: &[Report]| -> Result<_> {
+        let fields: String = reports
+            .iter()
+            .map(|r| format!("i{0}: issue(number: {0}) {{ number state stateReason }} ", r.number))
+            .collect();
+        let query = format!("query {{ repository(owner: \"{OWNER}\", name: \"{NAME}\") {{ {fields}}} }}");
+        Ok(parse_states(&gh.run(&workdir(), &["api", "graphql", "-f", &format!("query={query}")])?))
+    };
+    if let Ok(states) = ask(all) {
+        return Ok(states);
+    }
+    let started = std::time::Instant::now();
+    let mut states = std::collections::BTreeMap::new();
+    for report in all {
+        if started.elapsed() > ONE_BY_ONE {
+            break;
+        }
+        if let Ok(found) = ask(std::slice::from_ref(report)) {
+            states.extend(found);
+        }
+    }
+    Ok(states)
 }
 
 fn parse_states(json: &str) -> std::collections::BTreeMap<u64, &'static str> {

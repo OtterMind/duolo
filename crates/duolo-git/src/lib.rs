@@ -733,40 +733,19 @@ impl DiffStat {
     }
 }
 
-/// 任务从 `base` 分出来的那个提交：任务的改动都相对它算。`base` 之后的新提交是别人的，不算进来；
-/// 任务合并过 `base`（或它的远程分支）的话，是最近一次合并的位置。
+/// The commit the task forked from `base` at, or where it last merged `base`: its changes count from here, which is
+/// what merging it into `base` brings. Commits `base` got after are someone else's.
 ///
-/// 仓库的默认分支（main）也算上：从功能分支建的任务后来合进了 main 的话，合进来的是别人已经合到 main 的改动，
-/// 不是任务自己的，提 PR 到 main 时也不在里面。几个分支里取离任务最近的分叉点。
+/// Only `base` and its upstream count, not the repository's default branch: a task based on a branch behind main that
+/// merged main would bring main's commits into that branch, so they are shown. To count only what a pull request to
+/// main would bring, base the task on main.
 pub fn fork_point(worktree: &Path, base: &str) -> Result<String> {
     let base = base_ref(worktree, base);
-    // 任务合并的往往是远程的 main，本地的 main 可能还是旧的，两个都要看。
+    // The task often merged the remote branch while the local one is behind: both count.
     let upstream = git(worktree, &["rev-parse", "--verify", "--quiet", &format!("{base}@{{upstream}}")]).ok();
-    let mut refs = vec![base];
-    refs.extend(upstream);
-    for name in default_branches(worktree) {
-        if !refs.contains(&name) {
-            refs.push(name);
-        }
-    }
-    let mut args = vec!["merge-base", "HEAD"];
-    args.extend(refs.iter().map(String::as_str));
+    let mut args = vec!["merge-base", "HEAD", base.as_str()];
+    args.extend(upstream.as_deref());
     git(worktree, &args)
-}
-
-/// 仓库的默认分支：本地的和远程的（`origin/HEAD` 指的，或者 main / master）里存在的那些。
-fn default_branches(worktree: &Path) -> Vec<String> {
-    let remote = git(worktree, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).ok();
-    let local = remote.as_deref().and_then(|r| r.strip_prefix("origin/")).map(String::from);
-    let mut names: Vec<String> = Vec::new();
-    for name in
-        remote.into_iter().chain(local).chain(["main", "master", "origin/main", "origin/master"].map(String::from))
-    {
-        if !names.contains(&name) && ref_exists(worktree, &name) {
-            names.push(name);
-        }
-    }
-    names
 }
 
 fn ref_exists(worktree: &Path, name: &str) -> bool {
@@ -1297,25 +1276,27 @@ mod tests {
         assert_eq!(diff_stat(&wt, &main).unwrap().files, 4);
     }
 
-    /// 从功能分支建的任务后来合进了 main：main 上别人的改动不算，只算任务自己的（和提 PR 到 main 时一样）。
+    /// The changes are what merging into the base brings: a task based on a feature branch that merged main shows
+    /// main's commits too, as merging into the feature branch would bring them; based on main, only its own.
     #[test]
-    fn diff_ignores_main_merged_into_a_task_from_a_feature_branch() {
+    fn diff_is_what_merging_into_the_base_brings() {
         let (dir, repo, _) = repo_with_worktree();
         let main = current_branch(&repo).unwrap();
         git(&repo, &["branch", "feature"]).unwrap();
         let wt = dir.path().join("wt2");
         add_worktree(&repo, &wt, "task", "feature").unwrap();
-        // 之后 main 上有了别人的改动，任务把 main 合了进来。
+        // Then main gets someone else's changes, and the task merges main.
         for name in ["x", "y", "z"] {
             std::fs::write(repo.join(name), "1\n").unwrap();
         }
         commit_all(&repo, "others").unwrap();
         git(&wt, &["-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", &main]).unwrap();
-        assert!(diff_stat(&wt, "feature").unwrap().is_empty(), "{:?}", diff_stat(&wt, "feature"));
         std::fs::write(wt.join("mine.txt"), "1\n2\n").unwrap();
         commit_all(&wt, "mine").unwrap();
-        assert_eq!(diff_stat(&wt, "feature").unwrap(), DiffStat { files: 1, insertions: 2, deletions: 0 });
-        assert_eq!(changed_files(&wt, "feature").unwrap().files.len(), 1);
+        assert_eq!(diff_stat(&wt, "feature").unwrap().files, 4);
+        assert_eq!(changed_files(&wt, "feature").unwrap().files.len(), 4);
+        assert_eq!(diff_stat(&wt, &main).unwrap(), DiffStat { files: 1, insertions: 2, deletions: 0 });
+        assert_eq!(changed_files(&wt, &main).unwrap().files.len(), 1);
     }
 
     /// 任务列表上的统计和改动列表一样：改名还没 `git add` 时也认得出是改名，不算成删一个、加一个。

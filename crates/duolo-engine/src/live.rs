@@ -988,11 +988,15 @@ impl Engine {
         let message = message.into();
         self.require_task_plugin(key.task)?;
         self.note_turn(key);
-        self.user_took_over(key);
         // 聊天模式下没有对话框会被回车选中：正在干活时排在后面，这一轮结束再发。
         if let Some(chat) = self.chats.get_mut(&key) {
-            match chat.status() {
-                duolo_chat::Status::Exited { .. } => return Err(UserError::AgentNotRunning.into()),
+            let status = chat.status();
+            if matches!(status, duolo_chat::Status::Exited { .. }) {
+                return Err(UserError::AgentNotRunning.into());
+            }
+            // Spoken to: it no longer goes on by itself after a usage limit. Not when the message can't get there.
+            self.user_took_over(key);
+            match status {
                 // Kept here until the chat has picked its session up, and after what was kept before (see
                 // `Engine::chat_ready`).
                 duolo_chat::Status::Starting => self.live.pending.entry(key).or_default().push(message),
@@ -1008,6 +1012,7 @@ impl Engine {
         if self.session_mut(key).ok_or(UserError::AgentNotRunning)?.poll_exit().is_some() {
             return Err(UserError::AgentNotRunning.into());
         }
+        self.user_took_over(key);
         // Behind messages already waiting: they go first.
         let waiting = self.live.pending.get(&key).is_some_and(|q| !q.is_empty());
         if !waiting && self.accepts_message(key) {
@@ -2747,28 +2752,43 @@ mod tests {
             events.iter().any(|e| matches!(e.kind, EventKind::NoAccountLeft { .. }))
         });
         let seq = events.iter().find(|e| matches!(e.kind, EventKind::NoAccountLeft { .. })).unwrap().seq;
-        assert_eq!(engine.quota_wait(task), Some((seq, None)));
+        assert_eq!(engine.quota_wait(task).map(|w| (w.seq, w.until)), Some((seq, None)));
         let waits = engine.quota_waits();
         assert_eq!((waits.len(), waits[0].tries, waits[0].accounts.len()), (1, 0, 1));
         // Reported again meanwhile: still the one wait.
         engine.agent_failed(key, "rate_limit");
         assert_eq!(engine.quota_waits().len(), 1);
 
+        // What was read for an earlier wait (it went on and ran out again meanwhile) changes nothing.
+        engine.set_quota_until(key, seq - 1, Some(1));
+        engine.end_quota_wait(key, seq - 1, None);
+        assert_eq!(engine.quota_wait(task).map(|w| (w.seq, w.until)), Some((seq, None)));
         // The host read when it's back; then usage is back.
-        engine.set_quota_until(key, Some(4_000_000_000));
-        assert_eq!(engine.quota_wait(task), Some((seq, Some(4_000_000_000))));
-        engine.end_quota_wait(key, None);
-        assert_eq!(engine.quota_wait(task), None);
+        engine.set_quota_until(key, seq, Some(4_000_000_000));
+        assert_eq!(engine.quota_wait(task).map(|w| (w.seq, w.until)), Some((seq, Some(4_000_000_000))));
+        engine.end_quota_wait(key, seq, None);
+        assert!(engine.quota_wait(task).is_none());
         let events = wait_for(&mut engine, "going on and waiting again", |events| {
             events.iter().any(|e| matches!(e.kind, EventKind::AccountSwitched { .. }))
                 && events.iter().any(|e| matches!(e.kind, EventKind::NoAccountLeft { .. }))
         });
         assert!(events.iter().any(|e| matches!(&e.kind, EventKind::AccountSwitched { from, to, resumed: true, .. } if from.is_empty() && to.is_empty())));
         assert_eq!(engine.quota_waits()[0].tries, 1, "ran out again right away");
+        // Back on the same account: told only to go on, not that it was switched.
+        wait_screen(&mut engine, key, "on the same account");
+
+        // Spending a usage-limit reset on its account: it goes on at once.
+        let seq = engine.quota_wait(task).unwrap().seq;
+        engine.limit_reset(&duolo_core::AgentKind("claude".into()), "");
+        assert!(engine.quota_wait(task).is_none());
+        let events = wait_for(&mut engine, "going on after the reset and waiting again", |events| {
+            events.iter().any(|e| e.seq > seq && matches!(e.kind, EventKind::NoAccountLeft { .. }))
+        });
+        assert!(events.iter().any(|e| e.seq > seq && matches!(e.kind, EventKind::AccountSwitched { .. })));
 
         // Typing into its terminal is taking it over: it no longer goes on by itself.
         engine.user_typed(key, b"x");
-        assert_eq!(engine.quota_wait(task), None);
+        assert!(engine.quota_wait(task).is_none());
         // "Try now" from before it went on (or the user took it over) doesn't stop what runs.
         let running = engine.session_id(key);
         let err = engine.restart_agent(task).unwrap_err();
@@ -2840,7 +2860,7 @@ mod tests {
         // Back to the one chosen for the kind, now.
         engine.set_task_account(task, None, true).unwrap();
         assert_eq!(engine.chosen_task_account(task), None);
-        assert_eq!(engine.quota_wait(task), None);
+        assert!(engine.quota_wait(task).is_none());
         wait_screen(&mut engine, key, "continue where you left off");
         assert!(!screen(&engine, key).contains(&second_id), "{}", screen(&engine, key));
         let events = engine.events_since(task, 0).unwrap();

@@ -63,12 +63,18 @@ pub(crate) fn step(wait: &QuotaWait, reads: &[(Account, Option<AccountUsage>)], 
 pub fn resume_due(host: &HostState) {
     let waits = host.engine().quota_waits();
     for wait in waits {
-        let targets: Vec<_> = {
-            let engine = host.engine();
-            wait.accounts.iter().map(|a| (a.clone(), engine.account_usage_target(&wait.kind, a.clone()))).collect()
+        // The user chose to go on: nothing to read.
+        let reads: Vec<(Account, Option<AccountUsage>)> = if wait.now {
+            Vec::new()
+        } else {
+            let targets: Vec<_> = {
+                let engine = host.engine();
+                wait.accounts.iter().map(|a| (a.clone(), engine.account_usage_target(&wait.kind, a.clone()))).collect()
+            };
+            let read: Vec<_> = targets.iter().filter_map(|(_, target)| target.clone()).collect();
+            let mut usages = host.usage.all(&read, false).into_iter();
+            targets.into_iter().map(|(account, target)| (account, target.and_then(|_| usages.next()))).collect()
         };
-        let reads: Vec<(Account, Option<AccountUsage>)> =
-            targets.into_iter().map(|(account, target)| (account, target.map(|t| host.usage.get(&t)))).collect();
         let next = step(&wait, &reads, duolo_core::text::now_secs());
         let mut engine = host.engine();
         for (account, usage) in &reads {
@@ -76,10 +82,11 @@ pub fn resume_due(host: &HostState) {
                 engine.note_exhausted_until(&wait.kind, &account.id(), back);
             }
         }
+        // By its `seq`: a wait that started while usage was read (it went on and ran out again) is left for the next check.
         match next {
-            Step::Wait { until } if until != wait.until => engine.set_quota_until(wait.key, until),
+            Step::Wait { until } if until != wait.until => engine.set_quota_until(wait.key, wait.seq, until),
             Step::Wait { .. } => {}
-            Step::GoOn(account) => engine.end_quota_wait(wait.key, account),
+            Step::GoOn(account) => engine.end_quota_wait(wait.key, wait.seq, account),
         }
     }
 }

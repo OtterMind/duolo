@@ -80,6 +80,9 @@ export function AccountNoteBar({ task, onError }: { task: Task; onError(err: unk
     icon = <TriangleAlert size={14} strokeWidth={1.75} className="dim" />;
     text = t("accountNote.failed", { agent: who, account: name(note.to) });
     action = { label: t("accountNote.tryAgain"), run: restart };
+  } else if (note.from === note.to) {
+    // Went on with the same account after waiting: usage is back, nothing was switched.
+    text = t("accountNote.lineBack");
   } else {
     text = t("accountNote.switched", { agent: who, from: name(note.from), to: name(note.to) });
   }

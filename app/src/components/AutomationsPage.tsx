@@ -42,6 +42,9 @@ type Place = { kind: "none" } | { kind: "project"; project: string } | { kind: "
 
 const placeValue = (p: Place) => (p.kind === "none" ? "none" : p.kind === "project" ? `p:${p.project}` : `t:${p.task}`);
 
+/** The host a new task of the place runs on, "" for this computer: an account is a folder on that host. */
+const placeHost = (p: Place) => (p.kind === "project" ? (projectOn(p.project)?.host ?? "") : "");
+
 function parsePlace(value: string): Place {
   if (value.startsWith("p:")) return { kind: "project", project: value.slice(2) };
   if (value.startsWith("t:")) return { kind: "task", task: Number(value.slice(2)) };
@@ -445,7 +448,16 @@ function Editor({
 
       <label className="handoff-field">
         <span className="handoff-label">{t("automation.where")}</span>
-        <select className="text-input" value={placeValue(place)} onChange={(e) => setPlace(parsePlace(e.target.value))}>
+        <select
+          className="text-input"
+          value={placeValue(place)}
+          onChange={(e) => {
+            const next = parsePlace(e.target.value);
+            // On another host: the account is a folder on this one, not one of its.
+            if (placeHost(next) !== placeHost(place)) setAccount(null);
+            setPlace(next);
+          }}
+        >
           <option value="none">{t("automation.noProject")}</option>
           {projects.length > 0 && (
             <optgroup label={t("automation.whereNewTask")}>

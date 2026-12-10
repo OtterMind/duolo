@@ -4,8 +4,8 @@ import { useT } from "../i18n";
 import { Popover } from "./AgentMenu";
 
 /**
- * 选分支的下拉菜单：上面能搜（搜全部），列出前 50 个。`branches` 为 null 时还在读。`remote`: the ones only on a remote,
- * marked; `fetching`: the remotes are being fetched, the list may still grow.
+ * The menu to pick a branch: searched at the top (all of them), the first 50 listed. `branches`: null while still being
+ * read. `remote`: the ones only on a remote, marked; `fetching`: the remotes are being fetched, the list may still grow.
  */
 export function BranchMenu({
   title,

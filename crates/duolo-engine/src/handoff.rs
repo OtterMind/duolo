@@ -38,7 +38,7 @@ pub(crate) const REQUEST_INTRO: &str = "\n\nWhat the user wants you to do now:\n
 fn said_by_duolo(text: &str) -> bool {
     let text = text.trim();
     [TAKEOVER_INTRO, FRESH_INTRO, WELCOME_INTRO, POINTER_INTRO].iter().any(|intro| text.starts_with(intro))
-        || text == t("account.continue").trim()
+        || ["account.continue", "account.moved", "account.resume"].iter().any(|key| text == t(key).trim())
 }
 
 /// The user's own words in a message read back from an agent's transcript: the text as it is, except for what
@@ -396,6 +396,7 @@ mod tests {
         assert_eq!(user_words(&format!("  {FRESH_INTRO}. An earlier session …")), None);
         assert_eq!(user_words(&format!("{POINTER_INTRO}: /x.md")), None);
         assert_eq!(user_words(&t("account.continue")), None);
+        assert_eq!(user_words(&t("account.resume")), None);
         assert_eq!(user_words("You are taking too long"), Some("You are taking too long"));
         // The request passed on with a note is the user's.
         let note = format!("{WELCOME_INTRO}. …\n\n[#3 User] Old ask{REQUEST_INTRO} Add a total row \n");

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use duolo_agent::{Account, Context, Home, Registry};
 use duolo_core::process::{output_within, OneShot, Prompted};
-use duolo_core::{t, AgentKey, AgentKind, AgentRole, Settings, TaskId, UserError};
+use duolo_core::{AgentKey, AgentKind, AgentRole, Settings, TaskId, UserError};
 
 use crate::engine::Engine;
 
@@ -90,10 +90,12 @@ impl Engine {
         Ok(())
     }
 
-    /// One of the account's usage-limit resets was spent: it no longer counts as run out when switching.
+    /// One of the account's usage-limit resets was spent: it no longer counts as run out when switching, and what
+    /// waits for it goes on now.
     pub fn limit_reset(&mut self, kind: &AgentKind, id: &str) {
         self.accounts.exhausted.remove(&(kind.clone(), id.to_string()));
         self.accounts.exhausted_until.remove(&(kind.clone(), id.to_string()));
+        self.reset_quota_waits(kind, id);
     }
 
     /// The host read from a run-out account's usage when it is back (Unix seconds).
@@ -389,12 +391,17 @@ impl Engine {
         if self.accounts.waits.busy(key) {
             return;
         }
-        // An account chosen for the task: only that one, so it waits rather than using up the others.
-        if let Some(account) = self.task_account(key).filter(|a| a.id() == used) {
+        // An account chosen for the task: only that one, so it waits rather than using up the others. Chosen while it
+        // ran with another, it goes on with the task's own, leaving the one chosen for its kind as it is.
+        if let Some(account) = self.task_account(key) {
             self.note_limit(&kind, &used);
             self.accounts.exhausted.insert((kind.clone(), used.clone()), Instant::now());
             self.accounts.exhausted_until.remove(&(kind.clone(), used.clone()));
-            self.wait_for_quota(key, &kind, &used, Some(account));
+            if account.id() == used {
+                self.wait_for_quota(key, &kind, &used, Some(account));
+            } else {
+                self.restart_after_limit(key, &used);
+            }
             return;
         }
         let Some((next, saved)) = self.ran_out(&kind, &used) else {
@@ -488,7 +495,7 @@ impl Engine {
         }
         let to = self.account_to_use(key).map(|a| a.id()).unwrap_or_default();
         if self.spawn(key, false).is_ok() {
-            self.queue_message(key, t("account.continue"));
+            self.queue_message(key, crate::quota_wait::continue_message(from, &to, true));
             self.switched(key, from, &to, false, true);
         } else {
             self.accounts.waits.retry_later(key, from, false, target);

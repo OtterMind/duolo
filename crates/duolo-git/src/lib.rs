@@ -143,9 +143,10 @@ pub fn fetch_branches(root: &Path) -> Result<()> {
 /// The local branch to start a task from when `base` is a remote-tracking branch (`origin/topic`); None for any other
 /// base. The remote's branch is fetched first, so the task starts from what is on the remote now (when that fails, from
 /// what was fetched before), then a local branch tracking it is made: the task's base is that local branch, so its
-/// diffs and pull request go against `topic`, not `origin/topic`. A local `topic` tracking it is that branch; one
-/// tracking something else (another remote's `topic`) is left alone, and the task starts from `base` itself. Takes
-/// seconds: never while holding the engine's lock.
+/// diffs and pull request go against `topic`, not `origin/topic`. A local `topic` that already tracks it is that
+/// branch only while it is at the same commit. One behind or ahead of it, one tracking something else (another
+/// remote's `topic`), or a name git can't make (a local `feat` keeps `feat/x` from being made) is left alone, and the
+/// task starts from `base` itself. Takes seconds: never while holding the engine's lock.
 pub fn track_remote_branch(root: &Path, base: &str) -> Result<Option<String>> {
     let remote_ref = format!("refs/remotes/{base}");
     if branch_exists(root, base) || git(root, &["rev-parse", "--verify", "--quiet", &remote_ref]).is_err() {
@@ -158,12 +159,19 @@ pub fn track_remote_branch(root: &Path, base: &str) -> Result<Option<String>> {
         eprintln!("fetching {base} before starting a task from it: {err:#}");
     }
     if !branch_exists(root, branch) {
-        git(root, &["branch", "--quiet", "--track", branch, &remote_ref])?;
-        return Ok(Some(branch.to_string()));
+        return Ok(match git(root, &["branch", "--quiet", "--track", branch, &remote_ref]) {
+            Ok(_) => Some(branch.to_string()),
+            Err(err) => {
+                eprintln!("starting a task from {base} itself, as no local {branch} could be made: {err:#}");
+                None
+            }
+        });
     }
     // Made meanwhile (another task from the same remote branch) is the base; another remote's isn't.
     let tracks = local_upstreams(root)?.into_iter().any(|(local, upstream)| local == branch && upstream == remote_ref);
-    Ok(tracks.then(|| branch.to_string()))
+    let at = |name: &str| git(root, &["rev-parse", "--verify", "--quiet", name]).ok();
+    let level = at(&format!("refs/heads/{branch}")) == at(&remote_ref);
+    Ok((tracks && level).then(|| branch.to_string()))
 }
 
 /// Runs git that talks to a remote: never asking for a password, and ended with all it started after `timeout`.
@@ -1051,6 +1059,19 @@ mod tests {
         assert_eq!(track_remote_branch(&mine, "fork/topic").unwrap(), None);
         assert_eq!(git(&mine, &["rev-parse", "topic"]).unwrap(), pushed, "the local topic is left alone");
         assert_eq!(track_remote_branch(&mine, "origin/topic").unwrap().as_deref(), Some("topic"));
+
+        // Pushed again: the local topic is behind, so the task starts from the remote's branch, not from it.
+        git(&other, &["checkout", "-q", "-b", "next", "origin/topic"]).unwrap();
+        commit(&other, "pushed again");
+        git(&other, &["push", "-q", "origin", "next:topic"]).unwrap();
+        assert_eq!(track_remote_branch(&mine, "origin/topic").unwrap(), None);
+        assert_eq!(git(&mine, &["rev-parse", "topic"]).unwrap(), pushed, "the user's topic isn't moved");
+
+        // A local `feat` keeps git from making `feat/x`: the task starts from `origin/feat/x` itself.
+        git(&other, &["push", "-q", "origin", "next:feat/x"]).unwrap();
+        git(&mine, &["branch", "feat"]).unwrap();
+        git(&mine, &["fetch", "-q", "origin"]).unwrap();
+        assert_eq!(track_remote_branch(&mine, "origin/feat/x").unwrap(), None);
     }
 
     #[test]

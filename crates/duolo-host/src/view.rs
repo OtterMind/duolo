@@ -1175,13 +1175,9 @@ fn account_note(
             .find(|id| duolo_engine::account_token(id) == token)
             .unwrap_or_default()
     };
-    if let Some((seq, until)) = engine.quota_wait(task.id) {
-        let agent = digest
-            .switched
-            .as_ref()
-            .and_then(|s| kind_of(s.agent))
-            .or_else(|| task.agent_with_role(AgentRole::Writer).map(|w| w.kind.clone()))?;
-        return Some(AccountNoteView::Waiting { seq, agent: agent.0, until: until.map(|s| s * 1000) });
+    if let Some(wait) = engine.quota_wait(task.id) {
+        let until = wait.until.map(|s| s * 1000);
+        return Some(AccountNoteView::Waiting { seq: wait.seq, agent: wait.kind.0.clone(), until });
     }
     let switched = digest.switched.as_ref()?;
     let kind = kind_of(switched.agent)?;

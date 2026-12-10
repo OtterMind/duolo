@@ -281,6 +281,8 @@ enum AutomationCmd {
         no_project: bool,
         #[arg(long)]
         account: Option<String>,
+        #[arg(long, conflicts_with = "account")]
+        no_account: bool,
     },
     Show {
         id: u64,
@@ -553,6 +555,7 @@ fn localized_command() -> clap::Command {
                         .mut_arg("project", |a| a.help(t("cli.help.automationProject")))
                         .mut_arg("no_project", |a| a.help(t("cli.help.automationNoProject")))
                         .mut_arg("account", |a| a.help(t("cli.help.account")))
+                        .mut_arg("no_account", |a| a.help(t("cli.help.noAccount")))
                 })
                 .mut_subcommand("show", |c| {
                     id(c.about(t("cli.help.automationShow"))).mut_arg("json", |a| a.help(t("cli.help.json")))
@@ -586,7 +589,6 @@ fn localize_chrome(mut cmd: clap::Command) -> clap::Command {
     cmd
 }
 
-/// 用户给的项目编号，没有这个项目时报错。
 /// The account `--account` names among the writer's (`agent`, the default writer when None): `default`, its number
 /// as Settings → AI accounts shows it ("Account 2" is 2), or its email (each account's sign-in is read: a few seconds).
 fn account_named(engine: &Engine, agent: Option<&AgentKind>, given: &str) -> Result<String> {
@@ -609,6 +611,7 @@ fn account_named(engine: &Engine, agent: Option<&AgentKind>, given: &str) -> Res
     Ok(found.ok_or(UserError::AccountNotFound)?)
 }
 
+/// The project the user gave by its number; an error when there is no such project.
 fn known_project(engine: &Engine, id: String) -> Result<ProjectId> {
     let id = ProjectId(id);
     if engine.state().project(&id).is_none() {
@@ -1241,7 +1244,7 @@ fn automation(paths: Paths, cwd: &Path, cmd: AutomationCmd) -> Result<()> {
             );
             println!("  {}", t("automation.note"));
         }
-        AutomationCmd::Edit { id, cron, name, agent, prompt, project, no_project, account } => {
+        AutomationCmd::Edit { id, cron, name, agent, prompt, project, no_project, account, no_account } => {
             let a = engine.state().automation(AutomationId(id)).ok_or(UserError::AutomationNotFound)?.clone();
             let project = match (project, no_project) {
                 (Some(p), _) => Some(known_project(&engine, p)?),
@@ -1250,10 +1253,14 @@ fn automation(paths: Paths, cwd: &Path, cmd: AutomationCmd) -> Result<()> {
                     Some(a.project.clone()).filter(|p| engine.state().automations_project.as_ref() != Some(p))
                 }
             };
+            let writer = |agent: Option<&AgentKind>| agent.cloned().unwrap_or_else(|| engine.default_writer());
+            let old_kind = writer(a.agent.as_ref());
             let agent = agent.map(AgentKind).or(a.agent);
+            let same_kind = writer(agent.as_ref()) == old_kind;
             let account = match account {
                 Some(given) => Some(account_named(&engine, agent.as_ref(), &given)?),
-                None => a.account,
+                // Another kind of agent: the old account isn't one of its.
+                None => a.account.filter(|_| !no_account && same_kind),
             };
             let draft = duolo_engine::AutomationDraft {
                 account,

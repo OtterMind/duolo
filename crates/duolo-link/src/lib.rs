@@ -157,9 +157,9 @@ struct Shared {
     /// 最近一次广播的总览，内容变了才加 `rev`。
     overview: Option<Overview>,
     rev: u64,
-    /// How many reviews' findings the last whole overview sent left out to fit ([`desk::fit_overview`]), logged when
-    /// it changes.
-    left_out: usize,
+    /// How many reviews' findings and how many tasks the last whole overview sent left out to fit
+    /// ([`desk::fit_overview`]), logged when it changes.
+    left_out: (usize, usize),
     /// The window a phone has and its rows' versions, as its `sync` said, while this computer doesn't know what it
     /// sent it: the next overview for it is only what differs ([`window::resume`]).
     resume: HashMap<String, (u64, Vec<duolo_core::wire::RowVersion>)>,
@@ -210,7 +210,7 @@ impl Link {
             watching: HashMap::new(),
             overview: None,
             rev: now_ms(),
-            left_out: 0,
+            left_out: (0, 0),
             resume: HashMap::new(),
             busy: HashSet::new(),
             pushed: HashMap::new(),
@@ -452,7 +452,8 @@ impl Link {
         let left_out = desk::fit_overview(&mut shown);
         let told = std::mem::replace(&mut self.shared().left_out, left_out);
         if left_out != told {
-            self.log(&format!("overview too large: left out the findings of {left_out} reviews"));
+            let (reviews, tasks) = left_out;
+            self.log(&format!("overview too large: left out the findings of {reviews} reviews and {tasks} tasks"));
         }
         shown
     }
@@ -1163,7 +1164,9 @@ mod tests {
         assert!(window.tasks.iter().all(|t| !t.v.is_empty() && t.last == "Done."));
         link.sync("old", None, vec![feature::phone::OVERVIEW_PATCH.into()], None, vec![], true);
         let got = written(&link, "old", at(1));
-        assert!(matches!(got.as_slice(), [DesktopMessage::Overview(o)] if o.tasks.len() == 300 && o.older.is_none()));
+        // All of it, as much as fits a message: the newest kept.
+        let [DesktopMessage::Overview(whole)] = got.as_slice() else { panic!("{got:?}") };
+        assert!(whole.older.is_none() && whole.tasks.len() < 300 && whole.tasks.iter().any(|t| t.id.0 == 300));
 
         // Task 300 deleted, 299 changed: 300 is gone from the computer, 240 only older now.
         let mut next = tasks.clone();

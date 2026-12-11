@@ -163,7 +163,7 @@ pub fn row(task: &TaskOverview) -> TaskOverview {
 }
 
 /// Needs the user, or is at work: always in the window, whatever its age.
-fn active(task: &TaskOverview) -> bool {
+pub(crate) fn active(task: &TaskOverview) -> bool {
     matches!(
         task.state,
         TaskState::NeedsYou

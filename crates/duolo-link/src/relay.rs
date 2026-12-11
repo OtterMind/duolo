@@ -707,8 +707,11 @@ fn set_read_timeout(socket: &Socket, timeout: Option<Duration>) -> Result<()> {
         MaybeTlsStream::Rustls(s) => &s.sock,
         _ => bail!("unexpected stream"),
     };
-    tcp.set_read_timeout(timeout)?;
-    Ok(())
+    // macOS refuses it (EINVAL) on a connection the other end has already closed: say that, not "invalid argument".
+    tcp.set_read_timeout(timeout).map_err(|err| match err.raw_os_error() {
+        Some(22) => anyhow::anyhow!("the server closed the connection"),
+        _ => err.into(),
+    })
 }
 
 /// 读超时：Unix 上是 WouldBlock，Windows 上是 TimedOut。

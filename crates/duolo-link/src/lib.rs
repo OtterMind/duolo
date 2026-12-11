@@ -399,9 +399,19 @@ impl Link {
         rows: Vec<duolo_core::wire::RowVersion>,
         was_live: bool,
     ) {
-        self.set_phone_features(phone, features);
+        let reads_otherwise = self.set_phone_features(phone, features);
         {
             let mut shared = self.shared();
+            // An updated app reads the overview otherwise (a window, say) than the one it has was made for: it gets one
+            // made its way, under a newer rev, as one with the rev it has would be taken for what it has.
+            if reads_otherwise && shared.overview.is_some() {
+                shared.rev = (shared.rev + 1).max(now_ms());
+                let rev = shared.rev;
+                if let Some(overview) = shared.overview.as_mut() {
+                    overview.rev = rev;
+                }
+                shared.sent.remove(phone);
+            }
             match watching {
                 Some(tasks) => shared.watching.insert(phone.to_string(), tasks.into_iter().collect()),
                 None => shared.watching.remove(phone),
@@ -761,7 +771,8 @@ impl Link {
     }
 
     /// What a phone said it can read, from its sync; saved when it changed.
-    pub(crate) fn set_phone_features(&self, phone: &str, features: Vec<String>) {
+    /// Records what a phone reads; true when that changed (an updated app).
+    pub(crate) fn set_phone_features(&self, phone: &str, features: Vec<String>) -> bool {
         let changed = {
             let mut shared = self.shared();
             match shared.saved.phones.iter_mut().find(|p| p.id == phone) {
@@ -777,6 +788,7 @@ impl Link {
                 eprintln!("link: cannot save the phone's features: {err:#}");
             }
         }
+        changed
     }
 
     /// 配好对的手机。
@@ -1192,6 +1204,48 @@ mod tests {
         // Older ones in pages, after the window.
         let DesktopMessage::TaskPage { tasks: page, more: true, .. } = link.task_page(None, None, 10) else { panic!() };
         assert_eq!(page.iter().map(|t| t.id.0).collect::<Vec<_>>(), (230..=239).rev().collect::<Vec<_>>());
+    }
+
+    /// An app updated to read windows says so with the rev of the whole overview it has: it gets a window, whole, under
+    /// a newer rev (one with the rev it has would be taken for what it has).
+    #[test]
+    fn an_updated_app_gets_the_overview_made_its_way() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = offline_link(dir.path());
+        {
+            let mut shared = link.shared();
+            shared.connected = true;
+            shared.saved.device = "desktop".into();
+            shared.saved.phones.push(PhoneRecord { id: "phone".into(), ..PhoneRecord::default() });
+            shared.channels.insert("phone".into(), Channel { to_phone: [1; 32], from_phone: [2; 32] });
+            shared.online.insert("phone".into());
+            shared.heard.insert("phone".into(), Instant::now());
+        }
+        let task = |id: u64| -> duolo_core::wire::TaskOverview {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "project": "shop", "title": "t", "status": "idle", "state": "written",
+                "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": id
+            }))
+            .unwrap()
+        };
+        let start = Instant::now();
+        let at = |n: u32| start + Duration::from_millis(1500) * n;
+        link.publish(Overview { tasks: (1..=100).map(task).collect(), ..Overview::default() }, &[]);
+        let old = vec![feature::phone::OVERVIEW_PATCH.to_string()];
+        link.sync("phone", None, old, None, vec![], true);
+        let got = written(&link, "phone", at(0));
+        let [DesktopMessage::Overview(whole)] = got.as_slice() else { panic!("{got:?}") };
+        assert!(whole.older.is_none() && whole.tasks.len() == 100);
+
+        let new = vec![
+            feature::phone::OVERVIEW_PATCH.to_string(),
+            feature::phone::OVERVIEW_WINDOW.to_string(),
+            feature::phone::DEFLATE.to_string(),
+        ];
+        link.sync("phone", Some(whole.rev), new, None, vec![], true);
+        let got = written(&link, "phone", at(1));
+        let [DesktopMessage::Overview(window)] = got.as_slice() else { panic!("{got:?}") };
+        assert!(window.rev > whole.rev && window.older.is_some() && window.tasks.len() == window::WINDOW_ROWS);
     }
 
     #[test]

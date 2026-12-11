@@ -100,6 +100,14 @@ class SyncEngine(
         data class Changes(val task: Long, val changes: ChangesOverview?, val error: String?) : Change
         /** A file's diff, or why it couldn't be read ([requestFileDiff]). */
         data class FileDiff(val task: Long, val path: String, val to: String, val diff: FileDiffOverview?, val error: String?) : Change
+        /** A page of tasks older than the window came ([loadOlderTasks]); [more] when there are older ones still. */
+        data class OlderTasks(val project: String?, val more: Boolean) : Change
+        /** A whole window came: the older tasks read before are gone and read again from its end. */
+        data object OlderReset : Change
+        /** Plans left out of the window ([requestPlanHistory]). */
+        data class PlanHistory(val plans: List<PlanOverview>, val more: Boolean) : Change
+        /** A project's branches ([requestBranches]). */
+        data class Branches(val project: String, val branch: String, val branches: List<String>) : Change
     }
 
     /** `ping`、`silence`：心跳间隔，和多久没收到任何消息就算断了。网络悄悄断掉时（换网络、进电梯）半分钟左右发现，不让列表停在旧状态。 */
@@ -122,6 +130,11 @@ class SyncEngine(
 
     private val linkState = MutableStateFlow<Link>(Link.Connecting)
     val link: StateFlow<Link> get() = linkState
+
+    /** Why the last connection to the server ended (the error, or the code it was closed with), for the log. Set before
+     *  [link] turns to [Link.Waiting]. */
+    @Volatile var lastDrop: String? = null
+        private set
     private val changeFlow = MutableSharedFlow<Change>(extraBufferCapacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val changes: SharedFlow<Change> get() = changeFlow
 
@@ -161,6 +174,10 @@ class SyncEngine(
     private val liveTransmitted = mutableSetOf<String>()
     /** Earlier review rounds asked for and not answered yet, by task and round: asked again once the computer is back. */
     private val wantedRounds = mutableSetOf<Pair<Long, Int>>()
+    /** Findings a window left out, asked for: the round and the version they are for ([hydrate]). */
+    private val hydrating = mutableMapOf<Long, Pair<Int, String>>()
+    /** Where the next page of older tasks starts, by project ("" for all of them). */
+    private val pageCursors = mutableMapOf<String, TaskCursor>()
 
     /** Images sealed onto the server already (their ids) and when, so a message sent again doesn't send them again while
      *  the server still keeps them ([UPLOAD_KEPT_MS]). */
@@ -276,8 +293,10 @@ class SyncEngine(
     } catch (e: CancellationException) {
         throw e
     } catch (e: RelayClosed) {
+        lastDrop = "closed ${e.code}"
         e.code
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        lastDrop = e.toString()
         0
     }
 
@@ -365,7 +384,25 @@ class SyncEngine(
 
     /** Tells the computer the overview this phone has, what it reads and the tasks it watches. */
     private fun sync(rev: Long? = store.overviewRevision(computer.id)) {
-        request(PhoneMessage.Sync(rev, PhoneFeature.ALL, watching()))
+        // With the rows it has, a computer that doesn't know what it sent sends only what differs.
+        val rows = if (rev == null) emptyList() else store.windowRows(computer.id)
+        request(PhoneMessage.Sync(rev, PhoneFeature.ALL, watching(), rows))
+    }
+
+    /** Asks for the findings a window left out, for the tasks that show them: those with findings waiting for a decision
+     *  (the pending sheet shows them) and the one open. Again when they change. */
+    private fun hydrate() {
+        if (linkState.value != Link.Connected(true)) return
+        val overview = store.overview(computer.id)?.takeIf { it.older != null } ?: return
+        val have = store.fullReviewVersions(computer.id)
+        for (task in overview.tasks) {
+            val review = task.review ?: continue
+            if ((review.brief?.findings ?: 0) == 0 || (review.waitingCount == 0 && task.id != focus)) continue
+            val v = review.findingsVersion(task)
+            if (have[task.id] == v || hydrating[task.id]?.second == v) continue
+            hydrating[task.id] = review.round to v
+            request(PhoneMessage.ReviewRound(task.id, review.round))
+        }
     }
 
     /** A watched task the overview says has events this phone hasn't: the push of the last ones went missing (dropped as
@@ -418,16 +455,31 @@ class SyncEngine(
             is DesktopMessage.OverviewChanged -> {
                 resyncing = false
                 if (store.save(message.overview, computer.id)) {
+                    if (message.overview.older != null) {
+                        // The pages read before go on from where this window ends now: read them again.
+                        store.clearOlder(computer.id)
+                        pageCursors.clear()
+                        emit(Change.OlderReset)
+                    }
                     emit(Change.Overview)
                     warmUp()
                     fetchMissing()
+                    hydrate()
                 }
             }
             is DesktopMessage.OverviewPatched -> when (val patched = store.apply(message.patch, computer.id)) {
                 LocalStore.Patched.Applied -> {
+                    store.forget(message.patch.deleted, computer.id)
+                    if (message.patch.whole) {
+                        // From a computer that doesn't know what it sent: what was read in pages may be stale.
+                        store.clearOlder(computer.id)
+                        pageCursors.clear()
+                        emit(Change.OlderReset)
+                    }
                     emit(Change.Overview)
                     warmUp()
                     fetchMissing()
+                    hydrate()
                 }
                 LocalStore.Patched.Stale -> Unit
                 // A patch went missing: the computer sends the whole overview for the one this phone has.
@@ -494,6 +546,14 @@ class SyncEngine(
             }
             is DesktopMessage.ReviewRound -> {
                 wantedRounds.remove(message.task to message.round)
+                val asked = hydrating[message.task]
+                if (asked != null && asked.first == message.round) {
+                    hydrating.remove(message.task)
+                    if (message.review != null && !message.unavailable) {
+                        store.saveFullReview(message.review, asked.second, message.task, computer.id)
+                        emit(Change.Overview)
+                    }
+                }
                 if (message.unavailable) {
                     emit(Change.RoundUnavailable(message.task, message.round))
                 } else {
@@ -504,6 +564,19 @@ class SyncEngine(
             is DesktopMessage.Accounts -> emit(Change.Accounts(message.accounts))
             is DesktopMessage.Changes -> emit(Change.Changes(message.task, message.changes, message.error))
             is DesktopMessage.FileDiff -> emit(Change.FileDiff(message.task, message.path, message.to, message.diff, message.error))
+            is DesktopMessage.TaskPage -> {
+                store.saveOlder(message.tasks, computer.id)
+                message.tasks.lastOrNull()?.let { pageCursors[message.project ?: ""] = TaskCursor(it.updatedAt, it.id) }
+                emit(Change.OlderTasks(message.project, message.more))
+                emit(Change.Overview)
+            }
+            is DesktopMessage.PlanHistory -> {
+                // Their tasks, for how far each plan got: kept as rows read in pages.
+                store.saveOlder(message.tasks, computer.id)
+                emit(Change.PlanHistory(message.plans, message.more))
+                if (message.tasks.isNotEmpty()) emit(Change.Overview)
+            }
+            is DesktopMessage.Branches -> emit(Change.Branches(message.project, message.branch, message.branches))
             // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
             is DesktopMessage.Notify, DesktopMessage.Unknown -> Unit
         }
@@ -514,6 +587,8 @@ class SyncEngine(
     /** 电脑在线了：要最新的总览，接着补打开着的任务。 */
     private fun catchUp() {
         resyncing = false
+        // Asked before and maybe lost with the connection: asked again as needed.
+        hydrating.clear()
         sync()
         focus?.let(::fetch)
         for ((task, round) in wantedRounds) request(PhoneMessage.ReviewRound(task, round))
@@ -549,6 +624,30 @@ class SyncEngine(
         if (linkState.value != Link.Connected(true)) return@withContext
         if (changed) sync()
         if (task != null) fetch(task)
+        if (changed) hydrate()
+    }
+
+    /** Asks for the next page of tasks older than the window, [project]'s only when given (they arrive as
+     *  [Change.OlderTasks] and in the overview). False while the computer is away. */
+    suspend fun loadOlderTasks(project: String?): Boolean = withContext(confined) {
+        if (linkState.value != Link.Connected(true)) return@withContext false
+        request(PhoneMessage.TaskPage(project, pageCursors[project ?: ""]))
+        true
+    }
+
+    /** Asks for plans left out of the window, older than [before] (the oldest this phone has: by createdAt, then id); they
+     *  arrive as [Change.PlanHistory]. False while the computer is away. */
+    suspend fun requestPlanHistory(before: PlanOverview?): Boolean = withContext(confined) {
+        if (linkState.value != Link.Connected(true)) return@withContext false
+        request(PhoneMessage.PlanHistory(before?.createdAt, before?.id))
+        true
+    }
+
+    /** Asks for a project's branches (they arrive as [Change.Branches]). False while the computer is away. */
+    suspend fun requestBranches(project: String): Boolean = withContext(confined) {
+        if (linkState.value != Link.Connected(true)) return@withContext false
+        request(PhoneMessage.Branches(project))
+        true
     }
 
     /** Asks for an earlier round of a task's review (it arrives as a [Change.Task]); nothing while the computer is away. */

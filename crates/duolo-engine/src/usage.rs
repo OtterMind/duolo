@@ -355,7 +355,10 @@ impl UsageCache {
             Err(failure) => {
                 // Once per change: a signed-out account fails the same way every few minutes.
                 if entry.problem != Some(failure.problem) || failure.busy_for.is_some() {
-                    eprintln!("usage of {}: {}", target.plugin.id(), failure.why);
+                    // Which account: each fails on its own, and several look like one failing again otherwise.
+                    let account = target.account.dir.as_deref().and_then(|d| d.file_name());
+                    let account = account.map_or("default".into(), |name| name.to_string_lossy());
+                    eprintln!("usage of {} ({account}): {}", target.plugin.id(), failure.why);
                 }
                 entry.problem = Some(failure.problem);
                 entry.busy_until = failure.busy_for.map(|wait| Instant::now() + wait);

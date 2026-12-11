@@ -53,6 +53,9 @@ pub mod feature {
     pub const TASK_ACCOUNT: &str = "task_account";
     /// [`crate::Command::RestartAgent`].
     pub const RESTART_AGENT: &str = "restart_agent";
+    /// Answers [`super::PhoneMessage::TaskPage`], [`super::PhoneMessage::PlanHistory`] and
+    /// [`super::PhoneMessage::Branches`]: what phones reading [`phone::OVERVIEW_WINDOW`] leave out of the overview.
+    pub const OVERVIEW_WINDOW: &str = "overview_window";
 
     /// Everything this version can do, in the overview.
     pub const ALL: &[&str] = &[
@@ -70,6 +73,7 @@ pub mod feature {
         FINDINGS_LOOKED,
         TASK_ACCOUNT,
         RESTART_AGENT,
+        OVERVIEW_WINDOW,
     ];
 
     /// What phones say they can read (`PhoneMessage::Sync::features`).
@@ -78,6 +82,11 @@ pub mod feature {
         pub const SUMMARY: &str = "summary";
         /// [`super::super::DesktopMessage::OverviewPatch`]: only what changed in the overview.
         pub const OVERVIEW_PATCH: &str = "overview_patch";
+        /// An overview of a bounded window of tasks, each cut to what the list shows (docs/design/overview-size.md):
+        /// the rest is asked for ([`super::super::PhoneMessage::TaskPage`] and the like).
+        pub const OVERVIEW_WINDOW: &str = "overview_window";
+        /// Messages past a few KB deflated before they are sealed (a body starting with 2, not 1).
+        pub const DEFLATE: &str = "deflate";
     }
 }
 
@@ -116,6 +125,11 @@ pub enum PhoneMessage {
         /// leaves one. Old phones don't send it and get every task's.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         watching: Option<Vec<TaskId>>,
+        /// The version of each task in the overview this phone has ([`TaskOverview::v`]): when the computer no longer
+        /// knows what it last sent (it restarted, or the phone was away), it sends only the rows that differ. Only
+        /// phones reading [`feature::phone::OVERVIEW_WINDOW`] send it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        rows: Vec<RowVersion>,
     },
     /// 要任务第 `after` 条之后的事件（打开任务、发现中间缺了几条时）。
     Fetch { task: TaskId, after: u64 },
@@ -136,6 +150,30 @@ pub enum PhoneMessage {
     /// The files a task changed, answered with [`DesktopMessage::Changes`]. Only sent to computers with
     /// [`feature::CHANGES`].
     Changes { task: TaskId },
+    /// Tasks left out of the overview's window, newest first, after `before` (the oldest the phone has); `project`
+    /// only that project's. Answered with [`DesktopMessage::TaskPage`]. Only sent to computers with
+    /// [`feature::OVERVIEW_WINDOW`].
+    TaskPage {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<TaskCursor>,
+        #[serde(default)]
+        limit: u32,
+    },
+    /// Plans left out of the overview, newest first, created before `before` (the oldest the phone has; with
+    /// `before_id`, its id: plans made in the same millisecond come by their ids). Answered with
+    /// [`DesktopMessage::PlanHistory`].
+    PlanHistory {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before_id: Option<u64>,
+        #[serde(default)]
+        limit: u32,
+    },
+    /// A project's branches, for a new task's base. Answered with [`DesktopMessage::Branches`].
+    Branches { project: String },
     /// One file's diff, answered with [`DesktopMessage::FileDiff`]; `from` and `to` are the [`ChangesOverview`]'s.
     FileDiff {
         task: TaskId,
@@ -199,6 +237,48 @@ pub enum DesktopMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// Tasks left out of the overview's window ([`PhoneMessage::TaskPage`]), cut as the window's are; `more` when
+    /// there are older ones still.
+    TaskPage {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        #[serde(default)]
+        tasks: Vec<TaskOverview>,
+        #[serde(default)]
+        more: bool,
+    },
+    /// Plans left out of the overview ([`PhoneMessage::PlanHistory`]); `more` when there are older ones still. `tasks`
+    /// are their tasks not in the window, cut as its rows are, so phones tell how far each plan got.
+    PlanHistory {
+        #[serde(default)]
+        plans: Vec<PlanOverview>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tasks: Vec<TaskOverview>,
+        #[serde(default)]
+        more: bool,
+    },
+    /// A project's branches ([`PhoneMessage::Branches`]); none when the project is gone.
+    Branches {
+        project: String,
+        #[serde(default)]
+        branch: String,
+        #[serde(default)]
+        branches: Vec<String>,
+    },
+}
+
+/// A task in the overview a phone has, and its version there ([`TaskOverview::v`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowVersion {
+    pub id: TaskId,
+    pub v: String,
+}
+
+/// Where a page of older tasks starts: after the task `id` last updated at `at`, in the order newest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskCursor {
+    pub at: u64,
+    pub id: TaskId,
 }
 
 /// The files a task changed against where it branched off, uncommitted changes and new files included. Shaped like the
@@ -566,6 +646,13 @@ pub struct Overview {
     /// Source time of the waiting keys and task states used to withdraw notifications.
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub notice_at: u64,
+    /// A window ([`feature::phone::OVERVIEW_WINDOW`]): how many tasks of each project (by id) were left out of it,
+    /// read with [`PhoneMessage::TaskPage`]. Absent in a whole overview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub older: Option<std::collections::BTreeMap<String, u32>>,
+    /// A window: how many plans were left out of it, read with [`PhoneMessage::PlanHistory`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub older_plans: u32,
 }
 
 /// The bot's home for the phone: capabilities by group (already translated), shortcuts, follow-ups.
@@ -950,6 +1037,10 @@ pub struct TaskOverview {
     /// conversation has only what was sent to it, and phones say so. Old computers don't send it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replies_unseen: bool,
+    /// The row's version in a window ([`feature::phone::OVERVIEW_WINDOW`]): a hash of the task as the computer has it,
+    /// whatever was cut from the row, so it changes when what was left out does. Absent in a whole overview.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub v: String,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1000,6 +1091,32 @@ pub struct ReviewOverview {
     /// about the current change, and the task's state doesn't come from it. Older computers don't send it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale_base: Option<String>,
+    /// In a window the findings are left out and only counted here; phones read them with
+    /// [`PhoneMessage::ReviewRound`] for [`Self::round`] when they show them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<ReviewBrief>,
+}
+
+/// The findings a window's review left out, counted.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewBrief {
+    /// How many there are.
+    pub findings: u32,
+    /// The writer declined to fix them and the user hasn't decided (`awaitsYou` on phones).
+    #[serde(default)]
+    pub waiting: u32,
+    /// Of `waiting`, the ones the user hasn't looked at as they are now.
+    #[serde(default)]
+    pub unlooked: u32,
+    /// The writer answered some: reviewing again is a recheck.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answered: bool,
+    /// The version of the findings left out: changes when any of them does, and only then (phones keep the ones they
+    /// read for it).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub v: String,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -1196,6 +1313,18 @@ pub struct OverviewPatch {
     pub order: Option<Vec<TaskId>>,
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
     pub set: serde_json::Map<String, serde_json::Value>,
+    /// Tasks gone from the computer, in the window or not. In a window a task in `removed` only left it (it is older
+    /// now); phones drop what they keep of a task (its events, reviews, a page's row) only for these.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deleted: Vec<TaskId>,
+    /// `set` holds every field but the tasks: the ones not in it go (a computer that doesn't know what the phone has
+    /// sends this, with the rows that differ from the versions the phone gave). Phones read the pages again after it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
+    /// In a window: tasks outside it that changed, cut as its rows are. Phones that have one from a page put it in place
+    /// of theirs, and leave out the others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub older_tasks: Vec<TaskOverview>,
 }
 
 impl OverviewPatch {
@@ -1244,7 +1373,17 @@ impl OverviewPatch {
                 set.insert(key.clone(), Value::Null);
             }
         }
-        Self { rev: next.rev, base: base.rev, tasks: changed, removed, order, set }
+        Self {
+            rev: next.rev,
+            base: base.rev,
+            tasks: changed,
+            removed,
+            order,
+            set,
+            deleted: Vec::new(),
+            whole: false,
+            older_tasks: Vec::new(),
+        }
     }
 
     /// The overview this makes of `base` (the JSON of an overview with [`Self::base`] as its `rev`). Phones do the same,
@@ -1252,6 +1391,9 @@ impl OverviewPatch {
     pub fn apply(&self, base: &mut serde_json::Value) {
         use serde_json::Value;
         let Some(map) = base.as_object_mut() else { return };
+        if self.whole {
+            map.retain(|key, _| key == "tasks");
+        }
         for (key, value) in &self.set {
             if value.is_null() {
                 map.remove(key);

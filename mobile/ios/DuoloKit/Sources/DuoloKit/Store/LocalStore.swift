@@ -101,6 +101,20 @@ public final class LocalStore: @unchecked Sendable {
                   task integer not null, round integer not null, json text, output text not null, primary key (computer, task, round))
                 """
             ],
+            [
+                // Tasks read in pages, left out of the overview's window (docs/design/overview-size.md).
+                """
+                create table older_task (
+                  computer text not null references computer(id) on delete cascade,
+                  task integer not null, json text not null, primary key (computer, task))
+                """,
+                // A window's review findings, read for the version `v` they were asked for (`findingsVersion`).
+                """
+                create table review_full (
+                  computer text not null references computer(id) on delete cascade,
+                  task integer not null, v text not null, json text not null, primary key (computer, task))
+                """,
+            ],
         ]
         for (i, statements) in steps.enumerated() where db.version <= Int64(i) {
             try db.transaction {
@@ -159,10 +173,92 @@ public final class LocalStore: @unchecked Sendable {
 
     func overviewRevision(_ computer: String) throws -> Int64? { try read { try storedRevision(computer, in: $0) } }
 
+    /// The overview as the list shows it: in a window, with the older tasks read in pages after it and the findings read
+    /// for its reviews filled in.
     public func overview(_ computer: String) throws -> Overview? {
         try read { db in
-            try db.query("select json from overview where computer = ?", .text(computer)) { $0.text(0) }.first
-                .flatMap { try? JSONDecoder().decode(Overview.self, from: Data($0.utf8)) }
+            let decoder = JSONDecoder()
+            guard
+                var overview = try db.query("select json from overview where computer = ?", .text(computer)) { $0.text(0) }.first
+                    .flatMap({ try? decoder.decode(Overview.self, from: Data($0.utf8)) })
+            else { return nil }
+            guard overview.older != nil else { return overview }
+            let shown = Set(overview.tasks.map(\.id))
+            let older = try db.query("select json from older_task where computer = ?", .text(computer)) { $0.text(0) }
+            overview.tasks += older.compactMap { try? decoder.decode(TaskOverview.self, from: Data($0.utf8)) }.filter { !shown.contains($0.id) }
+            let full = try db.query("select task, json from review_full where computer = ?", .text(computer)) { ($0.int(0), $0.text(1)) }
+            let kept = Dictionary(
+                full.compactMap { task, json in (try? decoder.decode(ReviewOverview.self, from: Data(json.utf8))).map { (task, $0) } },
+                uniquingKeysWith: { a, _ in a })
+            // The round's findings, even when some changed since (read again meanwhile): shown as they were till then.
+            for i in overview.tasks.indices {
+                guard let review = overview.tasks[i].review, review.findingsLeftOut, let read = kept[overview.tasks[i].id],
+                    read.round == review.round
+                else { continue }
+                overview.tasks[i].review?.findings = read.findings
+            }
+            return overview
+        }
+    }
+
+    /// The tasks in the window this phone has and their versions, for `PhoneMessage.sync`; none outside a window.
+    public func windowRows(_ computer: String) throws -> [RowVersion] {
+        try read { db in
+            guard
+                let overview = try db.query("select json from overview where computer = ?", .text(computer)) { $0.text(0) }.first
+                    .flatMap({ try? JSONDecoder().decode(Overview.self, from: Data($0.utf8)) }),
+                overview.older != nil
+            else { return [] }
+            return overview.tasks.filter { !$0.v.isEmpty }.map { RowVersion(id: $0.id, v: $0.v) }
+        }
+    }
+
+    /// Keeps tasks read in a page (older than the window).
+    public func saveOlder(_ tasks: [TaskOverview], for computer: String) throws {
+        let rows = try tasks.map { ($0.id, try Self.encode($0)) }
+        try sync {
+            try db.transaction {
+                for (task, json) in rows {
+                    try db.run("insert or replace into older_task (computer, task, json) values (?, ?, ?)", .text(computer), .int(task), .text(json))
+                }
+            }
+        }
+    }
+
+    /// Drops the tasks read in pages: a whole window came, and the pages are read again from its end.
+    public func clearOlder(for computer: String) throws {
+        try sync { try db.run("delete from older_task where computer = ?", .text(computer)) }
+    }
+
+    /// Keeps a review's findings, read for their version `v` (a window left them out).
+    public func saveFullReview(_ review: ReviewOverview, v: String, task: Int64, for computer: String) throws {
+        let json = try Self.encode(review)
+        try sync {
+            try db.run(
+                "insert or replace into review_full (computer, task, v, json) values (?, ?, ?, ?)", .text(computer), .int(task), .text(v),
+                .text(json))
+        }
+    }
+
+    /// The version each task's findings were read for.
+    public func fullReviewVersions(_ computer: String) throws -> [Int64: String] {
+        try read { db in
+            Dictionary(
+                try db.query("select task, v from review_full where computer = ?", .text(computer)) { ($0.int(0), $0.text(1)) },
+                uniquingKeysWith: { a, _ in a })
+        }
+    }
+
+    /// Drops what is kept of tasks gone from the computer.
+    public func forget(_ tasks: [Int64], for computer: String) throws {
+        guard !tasks.isEmpty else { return }
+        let list = tasks.map(String.init).joined(separator: ",")
+        try sync {
+            try db.transaction {
+                for table in ["event", "review", "review_round", "older_task", "review_full"] {
+                    try db.run("delete from \(table) where computer = ? and task in (\(list))", .text(computer))
+                }
+            }
         }
     }
 
@@ -198,6 +294,22 @@ public final class LocalStore: @unchecked Sendable {
                 let decoder = JSONDecoder()
                 let base = try decoder.decode(JSONValue.self, from: Data(json.utf8))
                 let overview = try decoder.decode(Overview.self, from: JSONEncoder().encode(patch.apply(to: base)))
+                // A task that only left the window stays in the list as a page's row, as last sent: the pages read go
+                // on from older ones, and would never bring it back.
+                let left = Set(patch.removed).subtracting(patch.deleted)
+                if overview.older != nil, !left.isEmpty {
+                    for task in try decoder.decode(Overview.self, from: Data(json.utf8)).tasks where left.contains(task.id) {
+                        try db.run(
+                            "insert or replace into older_task (computer, task, json) values (?, ?, ?)", .text(computer), .int(task.id),
+                            .text(try Self.encode(task)))
+                    }
+                }
+                // Tasks outside the window that changed: in place of the rows read in pages, the others left out.
+                for task in patch.olderTasks {
+                    try db.run(
+                        "update older_task set json = ? where computer = ? and task = ?", .text(try Self.encode(task)), .text(computer),
+                        .int(task.id))
+                }
                 try replace(overview, json: try Self.encode(overview), for: computer)
                 return .applied
             }
@@ -207,9 +319,10 @@ public final class LocalStore: @unchecked Sendable {
     /// Stores `overview` in place of the one there, inside a transaction on `queue`.
     private func replace(_ overview: Overview, json: String, for computer: String) throws {
         try db.run("insert or replace into overview (computer, rev, json) values (?, ?, ?)", .text(computer), .int(overview.rev), .text(json))
-        // Most overviews have the same tasks as the one before: nothing to clean up after.
+        // Most overviews have the same tasks as the one before: nothing to clean up after. A window's tasks aren't all
+        // there are: what is kept of the others goes only when the computer says they are gone (`forget`).
         let tasks = Set(overview.tasks.map(\.id))
-        if kept[computer] != tasks {
+        if kept[computer] != tasks, overview.older == nil {
             let keep = tasks.map(String.init).joined(separator: ",")
             for table in ["event", "review", "review_round"] {
                 try db.run("delete from \(table) where computer = ? and task not in (\(keep))", .text(computer))

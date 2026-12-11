@@ -218,6 +218,20 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     var diffs by mutableStateOf<Map<DiffKey, Loaded<FileDiffOverview>>>(emptyMap())
         private set
 
+    /** Whether tasks older than the window may still be read, by project ("" for all); unknown until a page says. */
+    var olderMore by mutableStateOf<Map<String, Boolean>>(emptyMap())
+        private set
+    var loadingOlder by mutableStateOf(false)
+        private set
+
+    /** Plans left out of the window, read for the request history. */
+    var historyPlans by mutableStateOf<List<PlanOverview>>(emptyList())
+        private set
+
+    /** Each project's branches, read for a new task's base. */
+    var branchLists by mutableStateOf<Map<String, List<String>>>(emptyMap())
+        private set
+
     init {
         computers = store.computers()
         select(computers.firstOrNull { it.id == prefs.getString("computer", null) } ?: computers.firstOrNull())
@@ -284,6 +298,9 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         accountsRefresh = null
         changes = emptyMap()
         diffs = emptyMap()
+        olderMore = emptyMap()
+        historyPlans = emptyList()
+        branchLists = emptyMap()
         link = SyncEngine.Link.Connecting
         prefs.edit { putString("computer", computer?.id) }
         // Paired again or another computer: the kept voice connection may have the old server or token.
@@ -305,7 +322,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         listener = scope.launch {
             launch {
                 next.link.collect {
-                    if (it != link) Log.i(LOG, "link $it")
+                    if (it != link) Log.i(LOG, "link $it" + if (it == SyncEngine.Link.Waiting) ": ${next.lastDrop}" else "")
                     link = it
                     computers = store.computers()
                     current = computers.firstOrNull { c -> c.id == computer.id } ?: current
@@ -335,8 +352,77 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
                 changes = changes + (change.task to (change.changes?.let { Loaded.Ready(it) } ?: Loaded.Failed(change.error ?: "internal")))
             is SyncEngine.Change.FileDiff ->
                 diffs = diffs + (DiffKey(change.task, change.path, change.to) to (change.diff?.let { Loaded.Ready(it) } ?: Loaded.Failed(change.error ?: "internal")))
+            is SyncEngine.Change.OlderTasks -> {
+                olderMore = olderMore + ((change.project ?: "") to change.more)
+                loadingOlder = false
+            }
+            SyncEngine.Change.OlderReset -> {
+                olderMore = emptyMap()
+                // Their tasks went with the pages: read again.
+                if (historyPlans.isNotEmpty()) {
+                    historyPlans = emptyList()
+                    loadPlanHistory()
+                }
+            }
+            is SyncEngine.Change.PlanHistory -> {
+                val known = historyPlans.map { it.id }.toSet()
+                historyPlans = historyPlans + change.plans.filter { it.id !in known }
+                // A few pages at most (the computer keeps a page within bounds): the rest come right after.
+                val oldest = oldest(change.plans)
+                if (change.more && oldest != null) engine?.let { scope.launch { it.requestPlanHistory(oldest) } }
+            }
+            is SyncEngine.Change.Branches -> branchLists = branchLists + (change.project to change.branches)
         }
     }
+
+    /** The list can go further back: the computer left tasks of the project picked (or of all) out of the window. */
+    val hasOlderTasks: Boolean
+        get() {
+            val older = overview?.older ?: return false
+            val scope = currentProject?.id
+            val left = if (scope != null) older[scope] ?: 0 else older.values.sum()
+            return left > 0 && olderMore[scope ?: ""] != false
+        }
+
+    /** Reads the next page of older tasks of the project picked (or of all). */
+    fun loadOlderTasks() {
+        val engine = engine ?: return
+        if (loadingOlder) return
+        val project = currentProject?.id
+        // Before asking: the page may come before the ask returns.
+        loadingOlder = true
+        val asked = ++olderAsked
+        scope.launch {
+            if (!engine.loadOlderTasks(project)) {
+                loadingOlder = false
+                return@launch
+            }
+            delay(ANSWER_WITHIN)
+            if (olderAsked == asked) loadingOlder = false
+        }
+    }
+
+    /** Counts the pages asked for, so the wait for one doesn't end another's. */
+    private var olderAsked = 0
+
+    /** Reads the plans left out of the window (the request history), all pages. */
+    fun loadPlanHistory() {
+        val engine = engine ?: return
+        if ((overview?.olderPlans ?: 0) <= historyPlans.size) return
+        scope.launch { engine.requestPlanHistory(oldest(historyPlans)) }
+    }
+
+    /** The oldest of [plans], by when they were made and then their ids, as the computer pages them. */
+    private fun oldest(plans: List<PlanOverview>): PlanOverview? = plans.minWithOrNull(compareBy({ it.createdAt }, { it.id }))
+
+    /** Reads a project's branches; the overview of a window doesn't carry them. */
+    fun loadBranches(project: String) {
+        val engine = engine ?: return
+        scope.launch { engine.requestBranches(project) }
+    }
+
+    /** A project's branches: as read, else as the overview has them (a whole one does). */
+    fun branches(of: ProjectOverview): List<String> = branchLists[of.id] ?: of.branches
 
     suspend fun pair(link: PairingLink) {
         val name = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
@@ -624,6 +710,13 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** bot 的方案，按提出的先后；在对话里按时间插进去。 */
     val botPlans: List<PlanOverview>
         get() = overview?.plans.orEmpty()
+
+    /** Every plan for the request history: the window's and those read for it. */
+    val allBotPlans: List<PlanOverview>
+        get() {
+            val shown = botPlans.map { it.id }.toSet()
+            return (botPlans + historyPlans.filter { it.id !in shown }).sortedBy { it.createdAt }
+        }
 
     /** 你所有项目里的任务（不含 bot 自己），方案的进度按它们算。 */
     val botTasks: List<TaskOverview>

@@ -379,11 +379,33 @@ public struct CommandResult: Codable, Hashable, Sendable {
     public var error: String?
 }
 
+/// A task in the window this phone has, and its version there (`TaskOverview.v`).
+public struct RowVersion: Codable, Hashable, Sendable {
+    public var id: Int64
+    public var v: String
+    public init(id: Int64, v: String) {
+        self.id = id
+        self.v = v
+    }
+}
+
+/// Where a page of older tasks starts: after the task `id` last updated at `at`, newest first.
+public struct TaskCursor: Codable, Hashable, Sendable {
+    public var at: Int64
+    public var id: Int64
+    public init(at: Int64, id: Int64) {
+        self.at = at
+        self.id = id
+    }
+}
+
 /// 手机发给电脑的。
 public enum PhoneMessage: Codable, Hashable, Sendable {
     /// `features`: what this phone can read (`PhoneFeature.all`); old computers ignore it. `watching`: the tasks whose new
     /// events this phone wants pushed (docs/design/realtime-sync.md, A3b); without it, every task's come.
-    case sync(rev: Int64? = nil, features: [String] = [], watching: [Int64]? = nil)
+    /// `rows`: the version of each task in the window this phone has (`TaskOverview.v`), so a computer that doesn't know
+    /// what it sent can send only what differs.
+    case sync(rev: Int64? = nil, features: [String] = [], watching: [Int64]? = nil, rows: [RowVersion] = [])
     case fetch(task: Int64, after: Int64)
     case command(id: String, at: Int64, command: Command)
     /// An earlier round of a task's review (`ReviewOverview.earlier`). Needs `Feature.reviewRounds`.
@@ -395,8 +417,19 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
     case changes(task: Int64)
     /// One file's diff; `from` and `to` are the `ChangesOverview`'s. Needs `Feature.changes`.
     case fileDiff(task: Int64, from: String, to: String, path: String, oldPath: String? = nil)
+    /// Tasks left out of the overview's window, newest first, after `before` (the oldest this phone has); only
+    /// `project`'s when given. Only to computers that send windows (`Overview.older`).
+    case taskPage(project: String? = nil, before: TaskCursor? = nil, limit: Int = 0)
+    /// Plans left out of the window, newest first, created before `before` (and with an id below `beforeId` when created
+    /// then: plans made in the same millisecond).
+    case planHistory(before: Int64? = nil, beforeId: Int64? = nil, limit: Int = 0)
+    /// A project's branches, for a new task's base.
+    case branches(project: String)
 
-    private enum Keys: String, CodingKey { case v, type, task, after, id, at, command, rev, features, watching, round, force, request, from, to, path, oldPath }
+    private enum Keys: String, CodingKey {
+        case v, type, task, after, id, at, command, rev, features, watching, round, force, request, from, to, path, oldPath, rows, project
+        case before, beforeId, limit
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -404,12 +437,21 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
         case "sync":
             self = .sync(
                 rev: try c.decodeIfPresent(Int64.self, forKey: .rev), features: try c.decodeIfPresent([String].self, forKey: .features) ?? [],
-                watching: try c.decodeIfPresent([Int64].self, forKey: .watching))
+                watching: try c.decodeIfPresent([Int64].self, forKey: .watching), rows: try c.decodeIfPresent([RowVersion].self, forKey: .rows) ?? [])
         case "fetch": self = .fetch(task: try c.decode(Int64.self, forKey: .task), after: try c.decode(Int64.self, forKey: .after))
         case "review_round": self = .reviewRound(task: try c.decode(Int64.self, forKey: .task), round: try c.decode(Int.self, forKey: .round))
         case "accounts":
             self = .accounts(force: try c.decodeIfPresent(Bool.self, forKey: .force) ?? false, request: try c.decodeIfPresent(String.self, forKey: .request))
         case "changes": self = .changes(task: try c.decode(Int64.self, forKey: .task))
+        case "task_page":
+            self = .taskPage(
+                project: try c.decodeIfPresent(String.self, forKey: .project), before: try c.decodeIfPresent(TaskCursor.self, forKey: .before),
+                limit: try c.decodeIfPresent(Int.self, forKey: .limit) ?? 0)
+        case "plan_history":
+            self = .planHistory(
+                before: try c.decodeIfPresent(Int64.self, forKey: .before), beforeId: try c.decodeIfPresent(Int64.self, forKey: .beforeId),
+                limit: try c.decodeIfPresent(Int.self, forKey: .limit) ?? 0)
+        case "branches": self = .branches(project: try c.decode(String.self, forKey: .project))
         case "file_diff":
             self = .fileDiff(
                 task: try c.decode(Int64.self, forKey: .task), from: try c.decode(String.self, forKey: .from),
@@ -428,11 +470,25 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
         var c = encoder.container(keyedBy: Keys.self)
         try c.encode(wireVersion, forKey: .v)
         switch self {
-        case .sync(let rev, let features, let watching):
+        case .sync(let rev, let features, let watching, let rows):
             try c.encode("sync", forKey: .type)
             try c.encodeIfPresent(rev, forKey: .rev)
             if !features.isEmpty { try c.encode(features, forKey: .features) }
             try c.encodeIfPresent(watching, forKey: .watching)
+            if !rows.isEmpty { try c.encode(rows, forKey: .rows) }
+        case .taskPage(let project, let before, let limit):
+            try c.encode("task_page", forKey: .type)
+            try c.encodeIfPresent(project, forKey: .project)
+            try c.encodeIfPresent(before, forKey: .before)
+            try c.encode(limit, forKey: .limit)
+        case .planHistory(let before, let beforeId, let limit):
+            try c.encode("plan_history", forKey: .type)
+            try c.encodeIfPresent(before, forKey: .before)
+            try c.encodeIfPresent(beforeId, forKey: .beforeId)
+            try c.encode(limit, forKey: .limit)
+        case .branches(let project):
+            try c.encode("branches", forKey: .type)
+            try c.encode(project, forKey: .project)
         case .reviewRound(let task, let round):
             try c.encode("review_round", forKey: .type)
             try c.encode(task, forKey: .task)
@@ -483,10 +539,19 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
     case changes(task: Int64, changes: ChangesOverview?, error: String?)
     /// One file's diff (`path` and `to` as asked), or the error code saying why it couldn't be read.
     case fileDiff(task: Int64, path: String, to: String, diff: FileDiffOverview?, error: String?)
+    /// Tasks left out of the window (`PhoneMessage.taskPage`); `more` when there are older ones still.
+    case taskPage(project: String?, tasks: [TaskOverview], more: Bool)
+    /// Plans left out of the window (`PhoneMessage.planHistory`), and their tasks the window left out (cut as its rows).
+    case planHistory(plans: [PlanOverview], tasks: [TaskOverview], more: Bool)
+    /// A project's branches (`PhoneMessage.branches`).
+    case branches(project: String, branch: String, branches: [String])
     /// 这个版本还不认识的消息，忽略。
     case unknown
 
-    private enum Keys: String, CodingKey { case type, task, events, latest, finishedAt, output, id, result, round, review, unavailable, changes, error, path, to, diff }
+    private enum Keys: String, CodingKey {
+        case type, task, events, latest, finishedAt, output, id, result, round, review, unavailable, changes, error, path, to, diff
+        case project, tasks, more, plans, branch, branches
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -518,6 +583,18 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
                 task: try c.decode(Int64.self, forKey: .task), path: try c.decode(String.self, forKey: .path),
                 to: try c.decode(String.self, forKey: .to), diff: try c.decodeIfPresent(FileDiffOverview.self, forKey: .diff),
                 error: try c.decodeIfPresent(String.self, forKey: .error))
+        case "task_page":
+            self = .taskPage(
+                project: try c.decodeIfPresent(String.self, forKey: .project), tasks: try c.decodeIfPresent([TaskOverview].self, forKey: .tasks) ?? [],
+                more: try c.decodeIfPresent(Bool.self, forKey: .more) ?? false)
+        case "plan_history":
+            self = .planHistory(
+                plans: try c.decodeIfPresent([PlanOverview].self, forKey: .plans) ?? [],
+                tasks: try c.decodeIfPresent([TaskOverview].self, forKey: .tasks) ?? [], more: try c.decodeIfPresent(Bool.self, forKey: .more) ?? false)
+        case "branches":
+            self = .branches(
+                project: try c.decode(String.self, forKey: .project), branch: try c.decodeIfPresent(String.self, forKey: .branch) ?? "",
+                branches: try c.decodeIfPresent([String].self, forKey: .branches) ?? [])
         default: self = .unknown
         }
     }
@@ -545,8 +622,15 @@ public struct OverviewPatch: Codable, Hashable, Sendable {
     public var order: [Int64]?
     /// The other fields that changed, each whole; null when it went back to its default.
     public var set: [String: JSONValue]
+    /// Tasks gone from the computer, in the window or not. In a window a task in `removed` only left it; what is kept of a
+    /// task (its events, reviews, a page's row) goes for these only.
+    public var deleted: [Int64] = []
+    /// `set` holds every field but the tasks: the ones not in it go. The pages are read again after it.
+    public var whole: Bool = false
+    /// In a window: tasks outside it that changed, for the rows read in pages.
+    public var olderTasks: [TaskOverview] = []
 
-    private enum Keys: String, CodingKey { case rev, base, tasks, removed, order, set }
+    private enum Keys: String, CodingKey { case rev, base, tasks, removed, order, set, deleted, whole, olderTasks }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -556,11 +640,15 @@ public struct OverviewPatch: Codable, Hashable, Sendable {
         removed = try c.value(.removed, or: [])
         order = try c.decodeIfPresent([Int64].self, forKey: .order)
         set = try c.value(.set, or: [:])
+        deleted = try c.value(.deleted, or: [])
+        whole = try c.value(.whole, or: false)
+        olderTasks = try c.value(.olderTasks, or: [])
     }
 
     /// The overview this makes of `overview`, the JSON of the one with `base`.
     public func apply(to overview: JSONValue) -> JSONValue {
         guard case .object(var fields) = overview else { return overview }
+        if whole { fields = fields.filter { $0.key == "tasks" } }
         for (key, value) in set {
             fields[key] = value == .null ? nil : value
         }

@@ -22,6 +22,11 @@ class SecureChannel(privateKey: ByteArray, desktopKey: ByteArray, secret: ByteAr
     class BadKey : Exception()
     class BadMessage : Exception()
 
+    private companion object {
+        /** The most a deflated body may open to: a message is far smaller. */
+        const val MAX_INFLATED = 64 * 1024 * 1024
+    }
+
     private val sendKey: ByteArray
     private val receiveKey: ByteArray
     private val random = SecureRandom()
@@ -54,12 +59,33 @@ class SecureChannel(privateKey: ByteArray, desktopKey: ByteArray, secret: ByteAr
     internal fun seal(plaintext: ByteArray, id: String, from: String, to: String, nonce: ByteArray): String =
         Base64.getEncoder().encodeToString(byteArrayOf(1) + nonce + run(true, sendKey, nonce, plaintext, header(id, from, to)))
 
+    /** Opens a body; one starting with 2 was deflated (raw DEFLATE) before it was sealed ([PhoneFeature.DEFLATE]). */
     fun open(body: String, id: String, from: String, to: String): ByteArray = try {
         val data = Base64.getDecoder().decode(body)
-        if (data.size < 29 || data[0] != 1.toByte()) throw BadMessage()
-        run(false, receiveKey, data.copyOfRange(1, 13), data.copyOfRange(13, data.size), header(id, from, to))
+        if (data.size < 29 || (data[0] != 1.toByte() && data[0] != 2.toByte())) throw BadMessage()
+        val plaintext = run(false, receiveKey, data.copyOfRange(1, 13), data.copyOfRange(13, data.size), header(id, from, to))
+        if (data[0] == 2.toByte()) inflate(plaintext) else plaintext
     } catch (_: Exception) {
         throw BadMessage()
+    }
+
+    /** Raw DEFLATE (RFC 1951), as the computer deflates; past [MAX_INFLATED] it isn't one of ours. */
+    private fun inflate(deflated: ByteArray): ByteArray {
+        val inflater = java.util.zip.Inflater(true)
+        try {
+            inflater.setInput(deflated)
+            val out = java.io.ByteArrayOutputStream(deflated.size * 4)
+            val buffer = ByteArray(64 * 1024)
+            while (!inflater.finished()) {
+                val n = inflater.inflate(buffer)
+                if (n == 0 && (inflater.needsInput() || inflater.needsDictionary())) break
+                out.write(buffer, 0, n)
+                if (out.size() > MAX_INFLATED) throw BadMessage()
+            }
+            return out.toByteArray()
+        } finally {
+            inflater.end()
+        }
     }
 
     /** 编号和收发双方一起校验：服务器不能把一条消息改个编号或换个对象再送一次。 */

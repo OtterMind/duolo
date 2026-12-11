@@ -32,7 +32,12 @@ public enum PhoneFeature {
     public static let summary = "summary"
     /// Only what changed in the overview (`DesktopMessage.overviewPatch`).
     public static let overviewPatch = "overview_patch"
-    public static let all = [summary, overviewPatch]
+    /// A bounded window of the overview, each row cut to what the list shows; the rest is asked for
+    /// (docs/design/overview-size.md).
+    public static let overviewWindow = "overview_window"
+    /// Messages past a few KB deflated before they are sealed (a body starting with 2).
+    public static let deflate = "deflate"
+    public static let all = [summary, overviewPatch, overviewWindow, deflate]
 }
 
 /// Whether something can be done on a task, and if not, why (mobile/contract/behavior.json `features`).

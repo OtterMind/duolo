@@ -106,7 +106,7 @@ struct ReviewMark: View {
                         : !review.ok ? .reviewFailed : review.verdict == "issues" ? .issues(review.issues) : review.verdict == "pass" ? .passed : .reviewed
                 } else { .reviewed }
             let style = StatusStyle(state, t)
-            let waiting = row.state == .reviewing ? 0 : review?.findings.filter(\.awaitsYou).count ?? 0
+            let waiting = row.state == .reviewing ? 0 : review?.waitingCount ?? 0
             let name = model.overview?.agents.first { $0.kind == review?.reviewer }?.name ?? row.task.reviewer.name
             Button(action: open) {
                 StatusBadge(style: style, size: 20)

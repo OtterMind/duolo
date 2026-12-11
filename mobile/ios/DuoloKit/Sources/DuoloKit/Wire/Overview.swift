@@ -94,6 +94,9 @@ public struct ReviewOverview: Codable, Hashable, Sendable {
     /// The base branch this round compared with, when the task has been based on another since: its verdict is not
     /// about the current change. Older computers don't send it.
     public var staleBase: String?
+    /// In a window the findings are left out and only counted here; they are read with `PhoneMessage.reviewRound`
+    /// for `round` (`SyncEngine` fills them in).
+    public var brief: ReviewBrief?
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -110,6 +113,26 @@ public struct ReviewOverview: Codable, Hashable, Sendable {
         truncated = try c.value(.truncated, or: false)
         earlier = try c.value(.earlier, or: [])
         staleBase = try c.decodeIfPresent(String.self, forKey: .staleBase)
+        brief = try c.decodeIfPresent(ReviewBrief.self, forKey: .brief)
+    }
+}
+
+/// The findings a window's review left out, counted.
+public struct ReviewBrief: Codable, Hashable, Sendable {
+    public var findings: Int
+    /// The writer declined to fix them and the user hasn't decided (`awaitsYou`).
+    public var waiting: Int
+    /// Of `waiting`, the ones not looked at as they are now.
+    public var unlooked: Int
+    /// The writer answered some: reviewing again is a recheck.
+    public var answered: Bool
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        findings = try c.value(.findings, or: 0)
+        waiting = try c.value(.waiting, or: 0)
+        unlooked = try c.value(.unlooked, or: 0)
+        answered = try c.value(.answered, or: false)
     }
 }
 
@@ -160,6 +183,17 @@ public struct FindingOverview: Codable, Hashable, Sendable, Identifiable {
 }
 
 extension ReviewOverview {
+    /// Findings waiting for the user's decision, whether they are here or only counted (`brief`).
+    public var waitingCount: Int { findings.isEmpty ? brief?.waiting ?? 0 : findings.filter(\.awaitsYou).count }
+    /// Of those, the ones not looked at as they are now.
+    public var unlookedCount: Int {
+        findings.isEmpty ? brief?.unlooked ?? 0 : findings.filter { $0.awaitsYou && !$0.looked }.count
+    }
+    /// The writer answered some findings: reviewing again is a recheck.
+    public var answered: Bool { findings.isEmpty ? brief?.answered ?? false : findings.contains { $0.fixed != nil } }
+    /// Its findings were left out of the overview and aren't here yet.
+    public var findingsLeftOut: Bool { findings.isEmpty && (brief?.findings ?? 0) > 0 }
+
     /// What goes back to be fixed unless the user picks otherwise: the P0 ones and unverified possible blockers not
     /// sent yet; none when the reviewer says the approach itself needs rethinking (mobile/contract/behavior.json
     /// `findingPicks`).
@@ -406,6 +440,9 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
     /// The computer can't read what its writer says (an agent in the terminal whose record it doesn't read): the
     /// conversation has only what was sent to it. False from old computers.
     public var repliesUnseen: Bool = false
+    /// Its version in a window: changes whenever anything of the task does, what was cut from the row included. Empty
+    /// in a whole overview.
+    public var v: String = ""
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -438,6 +475,7 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
         turn = try c.value(.turn, or: 0)
         waiting = try c.value(.waiting, or: [])
         repliesUnseen = try c.value(.repliesUnseen, or: false)
+        v = try c.value(.v, or: "")
     }
 }
 
@@ -472,6 +510,11 @@ public struct Overview: Codable, Hashable, Sendable {
     public var badge: Int? = nil
     public var noticeAt: Int64 = 0
     public var badgeAt: Int64 = 0
+    /// A window (`PhoneFeature.overviewWindow`): how many tasks of each project (by id) were left out of it, read with
+    /// `PhoneMessage.taskPage`. Nil in a whole overview.
+    public var older: [String: Int]? = nil
+    /// A window: how many plans were left out of it, read with `PhoneMessage.planHistory`.
+    public var olderPlans: Int = 0
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -495,6 +538,8 @@ public struct Overview: Codable, Hashable, Sendable {
         badge = try c.decodeIfPresent(Int.self, forKey: .badge)
         noticeAt = try c.value(.noticeAt, or: 0)
         badgeAt = try c.value(.badgeAt, or: 0)
+        older = try? c.decodeIfPresent([String: Int].self, forKey: .older)
+        olderPlans = try c.value(.olderPlans, or: 0)
     }
 }
 

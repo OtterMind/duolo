@@ -443,7 +443,15 @@ fn on_phone_message(
     relayed: Option<u64>,
 ) -> Result<()> {
     match message {
-        PhoneMessage::Sync { rev, features, watching } => link.sync(phone, rev, features, watching, was_live),
+        PhoneMessage::Sync { rev, features, watching, rows } => {
+            link.sync(phone, rev, features, watching, rows, was_live)
+        }
+        // Worked out from the overview this computer has: quick, answered here.
+        PhoneMessage::TaskPage { project, before, limit } => {
+            link.send_to(phone, link.task_page(project, before, limit))
+        }
+        PhoneMessage::PlanHistory { before, limit } => link.send_to(phone, link.plan_history(before, limit)),
+        PhoneMessage::Branches { project } => link.send_to(phone, link.branches(project)),
         PhoneMessage::Fetch { task, after } => {
             // Reading a long task's events takes a while: off the receiving thread (docs/design/realtime-sync.md, A6).
             let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));

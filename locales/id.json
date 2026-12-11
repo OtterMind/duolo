@@ -535,6 +535,7 @@
   "mobile.closing": "Menutup…",
   "mobile.closeQueued": "Ditutup saat komputer terhubung lagi",
   "mobile.earlier": "Tampilkan pesan sebelumnya",
+  "mobile.olderTasks": "Tampilkan tugas sebelumnya",
   "mobile.notDelivered": "Tidak terkirim",
   "mobile.repliesUnseen": "Duolo tidak bisa membaca apa yang dikatakan {agent} di terminal, jadi di sini hanya pesanmu yang tampil. Untuk melihat apa yang dikerjakannya, buka tugas ini di komputer.",
   "mobile.sentWaiting": "Terkirim · menunggu {agent} menerimanya",

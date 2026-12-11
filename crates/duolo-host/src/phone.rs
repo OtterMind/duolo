@@ -259,6 +259,7 @@ impl PhoneView {
                     account_pinned: engine.chosen_task_account(id).is_some(),
                     waiting: crate::reminders::waiting(snapshot, task),
                     replies_unseen: !engine.reads_conversation(id),
+                    v: String::new(),
                 });
             }
         }
@@ -275,6 +276,9 @@ impl PhoneView {
             badge: None,
             badge_at: 0,
             notice_at: 0,
+            // Phones that read windows get them cut from this whole one (`duolo_link::window`).
+            older: None,
+            older_plans: 0,
             projects,
             tasks,
             agents,
@@ -609,6 +613,7 @@ pub fn review_overview(r: &ReviewView) -> ReviewOverview {
         focus: r.focus.clone(),
         earlier: Vec::new(),
         stale_base: r.stale_base.clone(),
+        brief: None,
     }
 }
 

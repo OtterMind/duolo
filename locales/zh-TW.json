@@ -535,6 +535,7 @@
   "mobile.closing": "正在關閉…",
   "mobile.closeQueued": "電腦連上後關閉",
   "mobile.earlier": "顯示更早的對話",
+  "mobile.olderTasks": "顯示更早的任務",
   "mobile.notDelivered": "未送達",
   "mobile.repliesUnseen": "Duolo 讀不到 {agent} 在終端機裡說的話，這裡只顯示你傳的訊息。要看它在做什麼，請在電腦上打開這個任務。",
   "mobile.sentWaiting": "已送達 · 等 {agent} 接收",

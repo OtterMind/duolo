@@ -102,7 +102,9 @@ struct NewTaskView: View {
                 project = $0
                 base = nil
             }
-            picker(t("newTask.baseBranch"), base ?? chosen?.branch ?? "", (chosen?.branches ?? []).map { ($0, $0) }) { base = $0 }
+            picker(t("newTask.baseBranch"), base ?? chosen?.branch ?? "", (chosen.map(model.branches(of:)) ?? []).map { ($0, $0) }) { base = $0 }
+                // A window's overview doesn't carry them: read for the project picked.
+                .task(id: chosen?.id) { if let id = chosen?.id { await model.loadBranches(id) } }
             picker(t("newTask.writerTitle"), name(writerKind), agents.map { ($0.kind, $0.name) }) {
                 if $0 != writerKind { account = nil }
                 writer = $0

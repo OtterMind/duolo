@@ -199,6 +199,9 @@ final class AppModel {
         accountsRefresh = nil
         changes = [:]
         diffs = [:]
+        olderMore = [:]
+        historyPlans = []
+        branchLists = [:]
         link = .connecting
         defaults.set(computer?.id, forKey: "computer")
         // Paired again or another computer: the kept voice connection may have the old server or token.
@@ -249,7 +252,60 @@ final class AppModel {
             changes[task] = found.map(Loaded.loaded) ?? .failed(error ?? "internal")
         case .fileDiff(let task, let path, let to, let found, let error):
             diffs[DiffKey(task: task, path: path, to: to)] = found.map(Loaded.loaded) ?? .failed(error ?? "internal")
+        case .olderTasks(let project, let more):
+            olderMore[project ?? ""] = more
+            loadingOlder = false
+        case .olderReset:
+            olderMore = [:]
+        case .planHistory(let plans, let more):
+            for plan in plans where !historyPlans.contains(where: { $0.id == plan.id }) { historyPlans.append(plan) }
+            // A few pages at most (the computer keeps a page within bounds): the rest come right after.
+            if more, let oldest = plans.map(\.createdAt).min(), let engine { Task { await engine.requestPlanHistory(before: oldest) } }
+        case .branches(let project, _, let list):
+            branchLists[project] = list
         }
+    }
+
+    // MARK: Older tasks, plans and branches (left out of the overview's window)
+
+    /// Whether tasks older than the window may still be read, by project ("" for all); unknown until a page says.
+    private(set) var olderMore: [String: Bool] = [:]
+    private(set) var loadingOlder = false
+    /// Plans left out of the window, read for the request history.
+    private(set) var historyPlans: [PlanOverview] = []
+    /// Each project's branches, read for a new task's base.
+    private(set) var branchLists: [String: [String]] = [:]
+
+    /// The list can go further back: the computer left tasks of the project picked (or of all) out of the window.
+    var hasOlderTasks: Bool {
+        guard let older = overview?.older else { return false }
+        let scope = currentProject?.id
+        let left = scope.map { older[$0] ?? 0 } ?? older.values.reduce(0, +)
+        return left > 0 && olderMore[scope ?? ""] != false
+    }
+
+    /// Reads the next page of older tasks of the project picked (or of all).
+    func loadOlderTasks() async {
+        guard let engine, !loadingOlder else { return }
+        loadingOlder = await engine.loadOlderTasks(project: currentProject?.id)
+        try? await Task.sleep(for: Self.answerWithin)
+        loadingOlder = false
+    }
+
+    /// Reads the plans left out of the window (the request history), all pages.
+    func loadPlanHistory() async {
+        guard let engine, overview?.olderPlans ?? 0 > historyPlans.count else { return }
+        await engine.requestPlanHistory(before: historyPlans.map(\.createdAt).min())
+    }
+
+    /// Reads a project's branches; the overview of a window doesn't carry them.
+    func loadBranches(_ project: String) async {
+        await engine?.requestBranches(project: project)
+    }
+
+    /// A project's branches: as read, else as the overview has them (a whole one does).
+    func branches(of project: ProjectOverview) -> [String] {
+        branchLists[project.id] ?? project.branches
     }
 
     func pair(_ link: PairingLink) async throws {
@@ -947,6 +1003,11 @@ final class AppModel {
 
     /// bot 的方案，按提出的先后；在对话里按时间插进去。
     var botPlans: [PlanOverview] { (overview?.plans ?? []).sorted { $0.createdAt < $1.createdAt } }
+    /// Every plan for the request history: the window's and those read for it.
+    var allBotPlans: [PlanOverview] {
+        let shown = Set(botPlans.map(\.id))
+        return (botPlans + historyPlans.filter { !shown.contains($0.id) }).sorted { $0.createdAt < $1.createdAt }
+    }
 
     /// 你所有项目里的任务（不含 bot 自己），方案的进度按它们算。
     var botTasks: [TaskOverview] { rows.map(\.task) }

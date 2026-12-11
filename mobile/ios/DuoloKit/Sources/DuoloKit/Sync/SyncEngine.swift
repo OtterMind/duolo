@@ -37,6 +37,14 @@ public actor SyncEngine {
         case changes(task: Int64, changes: ChangesOverview?, error: String?)
         /// A file's diff, or why it couldn't be read (`requestFileDiff`).
         case fileDiff(task: Int64, path: String, to: String, diff: FileDiffOverview?, error: String?)
+        /// A page of tasks older than the window came (`loadOlderTasks`); `more` when there are older ones still.
+        case olderTasks(project: String?, more: Bool)
+        /// A whole window came: the older tasks read before are gone and read again from its end.
+        case olderReset
+        /// Plans left out of the window (`requestPlanHistory`).
+        case planHistory(plans: [PlanOverview], more: Bool)
+        /// A project's branches (`requestBranches`).
+        case branches(project: String, branch: String, branches: [String])
     }
 
     public struct Timing: Sendable {
@@ -105,6 +113,10 @@ public actor SyncEngine {
         let task: Int64
         let round: Int
     }
+    /// Findings a window left out, asked for: the round and the task's version they are for (`hydrate`).
+    private var hydrating: [Int64: (round: Int, v: String)] = [:]
+    /// Where the next page of older tasks starts, by project ("" for all of them).
+    private var pageCursors: [String: TaskCursor] = [:]
     private var observers: [UUID: AsyncStream<Change>.Continuation] = [:]
     /// The images this phone sends (`ImageStore`); none in tests that send no images.
     private let images: ImageStore?
@@ -285,7 +297,23 @@ public actor SyncEngine {
     /// Tells the computer the overview this phone has, what it reads and the tasks it watches.
     private func sync(rev: Int64?? = nil) async {
         let rev = rev ?? (try? store.overviewRevision(computer.id))
-        await request(.sync(rev: rev, features: PhoneFeature.all, watching: watching()))
+        // With the rows it has, a computer that doesn't know what it sent sends only what differs.
+        let rows = rev == nil ? [] : (try? store.windowRows(computer.id)) ?? []
+        await request(.sync(rev: rev, features: PhoneFeature.all, watching: watching(), rows: rows))
+    }
+
+    /// Asks for the findings a window left out, for the tasks that show them: those with findings waiting for a
+    /// decision (the list and the pending sheet count and show them) and the one open. Again when the task changes.
+    private func hydrate() async {
+        guard link == .connected(computerOnline: true), let overview = try? store.overview(computer.id), overview.older != nil else { return }
+        let have = (try? store.fullReviewVersions(computer.id)) ?? [:]
+        for task in overview.tasks {
+            guard let review = task.review, review.findingsLeftOut, review.waitingCount > 0 || task.id == focus,
+                have[task.id] != task.v, hydrating[task.id]?.v != task.v
+            else { continue }
+            hydrating[task.id] = (review.round, task.v)
+            await request(.reviewRound(task: task.id, round: review.round))
+        }
     }
 
     /// A watched task the overview says has events this phone hasn't: the push of the last ones went missing (dropped as
@@ -405,16 +433,25 @@ public actor SyncEngine {
         case .overview(let overview):
             resyncing = false
             if try store.save(overview, for: computer.id) {
+                if overview.older != nil {
+                    // The pages read before go on from where this window ends now: read them again.
+                    try store.clearOlder(for: computer.id)
+                    pageCursors = [:]
+                    emit(.olderReset)
+                }
                 emit(.overview)
                 await warmUp()
                 await fetchMissing()
+                await hydrate()
             }
         case .overviewPatch(let patch):
             switch try store.apply(patch, for: computer.id) {
             case .applied:
+                try store.forget(patch.deleted, for: computer.id)
                 emit(.overview)
                 await warmUp()
                 await fetchMissing()
+                await hydrate()
             case .stale:
                 break
             case .missing(let rev):
@@ -468,6 +505,13 @@ public actor SyncEngine {
             emit(.outbox)
         case .reviewRound(let task, let round, let review, let output, let unavailable):
             wantedRounds.remove(RoundKey(task: task, round: round))
+            if let asked = hydrating[task], asked.round == round {
+                hydrating[task] = nil
+                if let review, !unavailable {
+                    try store.saveFullReview(review, v: asked.v, task: task, for: computer.id)
+                    emit(.overview)
+                }
+            }
             if unavailable {
                 emit(.roundUnavailable(task: task, round: round))
             } else {
@@ -480,6 +524,15 @@ public actor SyncEngine {
             emit(.changes(task: task, changes: changes, error: error))
         case .fileDiff(let task, let path, let to, let diff, let error):
             emit(.fileDiff(task: task, path: path, to: to, diff: diff, error: error))
+        case .taskPage(let project, let tasks, let more):
+            try store.saveOlder(tasks, for: computer.id)
+            if let oldest = tasks.last { pageCursors[project ?? ""] = TaskCursor(at: oldest.updatedAt, id: oldest.id) }
+            emit(.olderTasks(project: project, more: more))
+            emit(.overview)
+        case .planHistory(let plans, let more):
+            emit(.planHistory(plans: plans, more: more))
+        case .branches(let project, let branch, let branches):
+            emit(.branches(project: project, branch: branch, branches: branches))
         case .notify, .unknown:
             // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
             break
@@ -491,6 +544,8 @@ public actor SyncEngine {
     /// 电脑在线了：要最新的总览，接着补打开着的任务。
     private func catchUp() async {
         resyncing = false
+        // Asked before and maybe lost with the connection: asked again as needed.
+        hydrating = [:]
         await sync()
         if let focus { await fetch(focus) }
         for wanted in wantedRounds { await request(.reviewRound(task: wanted.task, round: wanted.round)) }
@@ -526,6 +581,33 @@ public actor SyncEngine {
         guard link == .connected(computerOnline: true) else { return }
         if changed { await sync() }
         if let task { await fetch(task) }
+        if changed { await hydrate() }
+    }
+
+    /// Asks for the next page of tasks older than the window, `project`'s only when given (they arrive as
+    /// `.olderTasks` and in the overview). False while the computer is away.
+    @discardableResult
+    public func loadOlderTasks(project: String?) async -> Bool {
+        guard link == .connected(computerOnline: true) else { return false }
+        await request(.taskPage(project: project, before: pageCursors[project ?? ""]))
+        return true
+    }
+
+    /// Asks for plans left out of the window, created before `before` (they arrive as `.planHistory`). False while the
+    /// computer is away.
+    @discardableResult
+    public func requestPlanHistory(before: Int64?) async -> Bool {
+        guard link == .connected(computerOnline: true) else { return false }
+        await request(.planHistory(before: before))
+        return true
+    }
+
+    /// Asks for a project's branches (they arrive as `.branches`). False while the computer is away.
+    @discardableResult
+    public func requestBranches(project: String) async -> Bool {
+        guard link == .connected(computerOnline: true) else { return false }
+        await request(.branches(project: project))
+        return true
     }
 
     /// Asks for an earlier round of a task's review (it arrives as a `.task` change, or `.roundUnavailable`); while the

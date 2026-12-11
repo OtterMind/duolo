@@ -67,7 +67,7 @@ public enum Pending: Identifiable, Sendable {
         let proposed = plans.filter { $0.status == "proposed" && !$0.direct }.sorted { $0.createdAt < $1.createdAt }
         let waiting = tasks.filter { $0.state == "needs_you" }
         let deciding = tasks.filter { task in
-            task.state != "needs_you" && (task.review?.findings.contains { $0.awaitsYou && !$0.looked } ?? false)
+            task.state != "needs_you" && (task.review?.unlookedCount ?? 0) > 0
         }
         return proposed.map(Pending.plan) + (ask.map { [Pending.ask($0)] } ?? []) + waiting.map(Pending.choice) + deciding.map(Pending.review)
     }

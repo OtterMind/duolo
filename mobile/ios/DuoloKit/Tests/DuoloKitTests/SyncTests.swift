@@ -167,6 +167,51 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SyncTests {
+    /// A window of the overview (docs/design/overview-size.md): a task that only left it keeps its conversation, a
+    /// deleted one doesn't; findings waiting for a decision are read and filled in; older tasks come in pages; a sync
+    /// says which rows the phone has.
+    @Test func keepsAWindowOfTheOverview() async throws {
+        let rig = try Rig()
+        func task(_ id: Int, v: String, state: String = "written", review: String = "") -> String {
+            #"{"id":\#(id),"project":"shop","title":"T\#(id)","status":"idle","state":"\#(state)","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"updatedAt":\#(id),"seq":2,"v":"\#(v)"\#(review)}"#
+        }
+        let brief = #","review":{"finishedAt":1,"ok":false,"verdict":"issues","round":2,"brief":{"findings":2,"waiting":1,"unlooked":1}}"#
+        let window = #"{"v":1,"type":"overview","rev":1,"older":{"shop":1},"tasks":[\#(task(5, v: "a")),\#(task(6, v: "b")),\#(task(7, v: "c", state: "issues", review: brief))]}"#
+        for id: Int64 in [5, 6] {
+            _ = try rig.store.append([try JSONDecoder().decode(TaskEvent.self, from: Data(#"{"task":\#(id),"seq":1,"at":1,"type":"message","speaker":"agent","agent":0,"text":"m"}"#.utf8))], task: id, latest: 1, for: "mac")
+        }
+        try await rig.online()
+        rig.desktop(window, id: "w1")
+        // Findings waiting for a decision are read for the round the window counted them in.
+        try await until("findings asked") { rig.received.contains { $0["type"].string == "review_round" && $0["task"].int == 7 && $0["round"].int == 2 } }
+        let finding = #"{"id":1,"severity":"critical","text":"Amounts use floats","fixed":false,"open":true}"#
+        rig.desktop(#"{"v":1,"type":"review_round","task":7,"round":2,"review":{"finishedAt":1,"ok":false,"verdict":"issues","round":2,"findings":[\#(finding)]},"output":"x"}"#)
+        try await until("filled in") { try rig.store.overview("mac")?.tasks.first { $0.id == 7 }?.review?.findings.count == 1 }
+        #expect(try rig.store.overview("mac")?.tasks.first { $0.id == 7 }?.review?.waitingCount == 1)
+
+        // 5 is older now, 6 is gone from the computer.
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":2,"base":1,"removed":[5,6],"deleted":[6]}"#, id: "p2")
+        try await until("patched") { try rig.store.overview("mac")?.rev == 2 }
+        #expect(try rig.store.lastSeq("mac", 5) == 1 && rig.store.lastSeq("mac", 6) == 0)
+
+        // Older tasks in pages, after the window's.
+        #expect(await rig.engine.loadOlderTasks(project: nil))
+        try await until("page asked") { rig.received.contains { $0["type"].string == "task_page" } }
+        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(2, v: "d"))],"more":true}"#)
+        try await until("page kept") { try rig.store.overview("mac")?.tasks.contains { $0.id == 2 } == true }
+        #expect(await rig.engine.loadOlderTasks(project: nil))
+        try await until("next page") { rig.received.last { $0["type"].string == "task_page" }?["before"]["id"].int == 2 }
+
+        // Back again: the phone says which rows it has.
+        await rig.engine.refresh()
+        try await until("rows") { rig.received.last { $0["type"].string == "sync" }?["rows"].array.map { $0["id"].int } == [7] }
+
+        // A whole window drops the pages read before: they go on from where it ends now.
+        rig.desktop(#"{"v":1,"type":"overview","rev":3,"older":{"shop":2},"tasks":[\#(task(7, v: "c"))]}"#)
+        try await until("window") { try rig.store.overview("mac")?.rev == 3 }
+        #expect(try rig.store.overview("mac")?.tasks.map(\.id) == [7])
+    }
+
     @Test func asksForAnOverviewWhenTheComputerIsOnline() async throws {
         let rig = try Rig()
         try await rig.online()

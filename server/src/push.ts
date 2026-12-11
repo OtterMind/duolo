@@ -144,6 +144,7 @@ export class ApnsSender implements PushSender {
     private readonly config: ApnsConfig,
     /** 测试时换成本机的假服务器。 */
     private readonly hosts = { production: "https://api.push.apple.com", sandbox: "https://api.sandbox.push.apple.com" },
+    private readonly timeoutMs = TIMEOUT_MS,
   ) {
     this.key = createPrivateKey(config.key);
   }
@@ -196,15 +197,16 @@ export class ApnsSender implements PushSender {
   }
 
   /** A connection kept from an earlier push may have been dropped while idle (by APNs, or a NAT on the way): the first
-   * request on it then fails before any answer, and the push would be lost. It goes once more on a new connection (a
-   * push sent twice shows once when it has a collapse id). */
+   * request on it then fails before any answer, and the push would be lost. It goes once more on a new connection. Not
+   * one that timed out: APNs may have taken it and only been slow to say, and a push without a collapse id sent twice
+   * shows twice. */
   private async post(origin: string, deviceToken: string, payload: string, collapse?: string) {
     const kept = this.sessions.get(origin);
     const reused = !!kept && !kept.closed && !kept.destroyed;
     try {
       return await this.request(origin, deviceToken, payload, collapse);
     } catch (err) {
-      if (!reused) throw err;
+      if (!reused || (err as { timedOut?: boolean }).timedOut) throw err;
       console.error("[push] apns: the kept connection failed, sending again on a new one:", (err as Error).message);
       this.sessions.get(origin)?.destroy();
       this.sessions.delete(origin);
@@ -227,14 +229,19 @@ export class ApnsSender implements PushSender {
       });
       let status = 0;
       let body = "";
+      let timedOut = false;
+      const failed = () => Object.assign(new Error(timedOut ? "APNs didn't answer in time" : "no response from APNs"), { timedOut });
       req.setEncoding("utf8");
-      req.setTimeout(TIMEOUT_MS, () => req.close(http2.constants.NGHTTP2_CANCEL));
+      req.setTimeout(this.timeoutMs, () => {
+        timedOut = true;
+        req.close(http2.constants.NGHTTP2_CANCEL);
+      });
       req.on("response", (headers) => (status = Number(headers[":status"] ?? 0)));
       req.on("data", (chunk: string) => (body += chunk));
-      req.on("end", () => (status ? resolve({ status, body }) : reject(new Error("no response from APNs"))));
-      req.on("error", reject);
+      req.on("end", () => (status ? resolve({ status, body }) : reject(failed())));
+      req.on("error", (err) => reject(Object.assign(err, { timedOut })));
       // Closed with the connection, neither ended nor failed: not left waiting for the timeout.
-      req.on("close", () => reject(new Error("no response from APNs")));
+      req.on("close", () => reject(failed()));
       req.end(payload);
     });
   }

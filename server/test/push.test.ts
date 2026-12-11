@@ -100,6 +100,8 @@ describe("APNs", () => {
       requests.push({ headers, body: JSON.parse(body) });
       const token = String(headers[":path"]).split("/").pop()!;
       if (token === "flaky" && flaky++ === 0) return stream.session?.socket.destroy();
+      // Taken, but answered too late.
+      if (token === "slow") return;
       const [status, reply] = answers[token] ?? [400, { reason: "BadDeviceToken" }];
       stream.respond({ ":status": status, "content-type": "application/json" });
       stream.end(reply ? JSON.stringify(reply) : "");
@@ -147,6 +149,21 @@ describe("APNs", () => {
     const before = requests.length;
     expect(await sender.send(target("flaky"), message)).toBe("sent");
     expect(requests.length - before).toBe(2);
+  });
+
+  it("doesn't send again a push that timed out: APNs may have taken it", async () => {
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const key = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const impatient = new ApnsSender(
+      { key, keyId: "KEY123", teamId: "TEAM123", topic: "io.duolo.app" },
+      { production: origin, sandbox: origin },
+      200,
+    );
+    expect(await impatient.send(target("good"), message)).toBe("sent");
+    const before = requests.length;
+    await expect(impatient.send(target("slow"), message)).rejects.toThrow();
+    expect(requests.length - before).toBe(1);
+    impatient.close();
   });
 
   it("reports dead tokens so the server can forget them", async () => {

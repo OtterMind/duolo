@@ -450,7 +450,9 @@ fn on_phone_message(
         PhoneMessage::TaskPage { project, before, limit } => {
             link.send_to(phone, link.task_page(project, before, limit))
         }
-        PhoneMessage::PlanHistory { before, limit } => link.send_to(phone, link.plan_history(before, limit)),
+        PhoneMessage::PlanHistory { before, before_id, limit } => {
+            link.send_to(phone, link.plan_history(before.map(|at| (at, before_id)), limit))
+        }
         PhoneMessage::Branches { project } => link.send_to(phone, link.branches(project)),
         PhoneMessage::Fetch { task, after } => {
             // Reading a long task's events takes a while: off the receiving thread (docs/design/realtime-sync.md, A6).
@@ -708,8 +710,8 @@ fn set_read_timeout(socket: &Socket, timeout: Option<Duration>) -> Result<()> {
         _ => bail!("unexpected stream"),
     };
     // macOS refuses it (EINVAL) on a connection the other end has already closed: say that, not "invalid argument".
-    tcp.set_read_timeout(timeout).map_err(|err| match err.raw_os_error() {
-        Some(22) => anyhow::anyhow!("the server closed the connection"),
+    tcp.set_read_timeout(timeout).map_err(|err| match err.kind() {
+        ErrorKind::InvalidInput if cfg!(unix) => anyhow::anyhow!("the server closed the connection"),
         _ => err.into(),
     })
 }

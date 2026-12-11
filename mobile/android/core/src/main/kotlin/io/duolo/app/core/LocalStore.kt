@@ -92,6 +92,13 @@ class LocalStore(private val db: Db) {
                   computer text not null, task integer not null, round integer not null, json text, output text not null,
                   primary key (computer, task, round))""",
             ),
+            // Tasks read in pages, left out of the overview's window, and a window's review findings read for the task's
+            // version `v` they were asked for (docs/design/overview-size.md).
+            listOf(
+                "create table older_task (computer text not null, task integer not null, json text not null, primary key (computer, task))",
+                """create table review_full (
+                  computer text not null, task integer not null, v text not null, json text not null, primary key (computer, task))""",
+            ),
         )
         steps.forEachIndexed { i, statements ->
             val version = db.query("pragma user_version") { it.long(0) }.firstOrNull() ?: 0
@@ -138,7 +145,9 @@ class LocalStore(private val db: Db) {
 
     fun remove(computer: String) = locked {
         db.transaction {
-            for (table in listOf("overview", "event", "review", "review_round", "outbox")) db.run("delete from $table where computer = ?", computer)
+            for (table in listOf("overview", "event", "review", "review_round", "outbox", "older_task", "review_full")) {
+                db.run("delete from $table where computer = ?", computer)
+            }
             db.run("delete from computer where id = ?", computer)
         }
     }
@@ -150,9 +159,70 @@ class LocalStore(private val db: Db) {
 
     internal fun overviewRevision(computer: String): Long? = reading { storedRevision(computer) }
 
-    fun overview(computer: String): Overview? = reading {
+    private fun storedOverview(computer: String): Overview? =
         db.query("select json from overview where computer = ?", computer) { it.text(0) }.firstOrNull()
             ?.let { runCatching { WireJson.decodeFromString<Overview>(it) }.getOrNull() }
+
+    /** The overview as the list shows it: in a window, with the older tasks read in pages after it and the findings read
+     *  for its reviews filled in. */
+    fun overview(computer: String): Overview? = reading {
+        val overview = storedOverview(computer) ?: return@reading null
+        if (overview.older == null) return@reading overview
+        val shown = overview.tasks.map { it.id }.toSet()
+        val older = db.query("select json from older_task where computer = ?", computer) { it.text(0) }
+            .mapNotNull { runCatching { WireJson.decodeFromString<TaskOverview>(it) }.getOrNull() }.filter { it.id !in shown }
+        val findings = db.query("select task, v, json from review_full where computer = ?", computer) { Triple(it.long(0), it.text(1), it.text(2)) }
+            .mapNotNull { (task, v, json) -> runCatching { WireJson.decodeFromString<ReviewOverview>(json) }.getOrNull()?.let { task to (v to it.findings) } }
+            .toMap()
+        val tasks = (overview.tasks + older).map { task ->
+            val review = task.review
+            val (v, list) = findings[task.id] ?: return@map task
+            if (review == null || !review.findingsLeftOut || v != task.v) task else task.copy(review = review.copy(findings = list))
+        }
+        overview.copy(tasks = tasks)
+    }
+
+    /** The tasks in the window this phone has and their versions, for [PhoneMessage.Sync]; none outside a window. */
+    fun windowRows(computer: String): List<RowVersion> = reading {
+        val overview = storedOverview(computer)?.takeIf { it.older != null } ?: return@reading emptyList()
+        overview.tasks.filter { it.v.isNotEmpty() }.map { RowVersion(it.id, it.v) }
+    }
+
+    /** Keeps tasks read in a page (older than the window). */
+    fun saveOlder(tasks: List<TaskOverview>, computer: String) = locked {
+        db.transaction {
+            for (task in tasks) {
+                db.run("insert or replace into older_task (computer, task, json) values (?, ?, ?)", computer, task.id, WireJson.encodeToString(task))
+            }
+        }
+    }
+
+    /** Drops the tasks read in pages: a whole window came, and the pages are read again from its end. */
+    fun clearOlder(computer: String) = locked { db.run("delete from older_task where computer = ?", computer) }
+
+    /** Keeps a review's findings, read for the task's version [v] (a window left them out). */
+    fun saveFullReview(review: ReviewOverview, v: String, task: Long, computer: String) = locked {
+        db.run(
+            "insert or replace into review_full (computer, task, v, json) values (?, ?, ?, ?)", computer, task, v, WireJson.encodeToString(review),
+        )
+    }
+
+    /** The version each task's findings were read for. */
+    fun fullReviewVersions(computer: String): Map<Long, String> = reading {
+        db.query("select task, v from review_full where computer = ?", computer) { it.long(0) to it.text(1) }.toMap()
+    }
+
+    /** Drops what is kept of tasks gone from the computer. */
+    fun forget(tasks: List<Long>, computer: String) {
+        if (tasks.isEmpty()) return
+        val list = tasks.joinToString(",")
+        locked {
+            db.transaction {
+                for (table in listOf("event", "review", "review_round", "older_task", "review_full")) {
+                    db.run("delete from $table where computer = ? and task in ($list)", computer)
+                }
+            }
+        }
     }
 
     /** 换成新的总览；比现有的旧就不动，返回 false。已经没有的任务，它的事件一起清掉。 */
@@ -195,9 +265,10 @@ class LocalStore(private val db: Db) {
     /** Stores [overview] in place of the one there, inside a transaction under [lock]. */
     private fun replace(overview: Overview, json: String, computer: String) {
         db.run("insert or replace into overview (computer, rev, json) values (?, ?, ?)", computer, overview.rev, json)
-        // Most overviews have the same tasks as the one before: nothing to clean up after.
+        // Most overviews have the same tasks as the one before: nothing to clean up after. A window's tasks aren't all
+        // there are: what is kept of the others goes only when the computer says they are gone ([forget]).
         val tasks = overview.tasks.map { it.id }.toSet()
-        if (kept[computer] != tasks) {
+        if (kept[computer] != tasks && overview.older == null) {
             val keep = tasks.joinToString(",")
             for (table in listOf("event", "review", "review_round")) db.run("delete from $table where computer = ? and task not in ($keep)", computer)
         }

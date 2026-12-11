@@ -142,7 +142,7 @@ fun ReviewMark(row: TaskRow, open: () -> Unit) {
     val reviewing = row.state == TaskRow.State.Reviewing
     if (!reviewing && review == null) return
     val style = statusStyle(if (reviewing || review == null) TaskRow.State.Reviewing else reviewState(review), t)
-    val waiting = if (reviewing) 0 else review?.findings?.count { it.awaitsYou } ?: 0
+    val waiting = if (reviewing) 0 else review?.waitingCount ?: 0
     val name = review?.reviewer?.let(model::agentName) ?: row.task.reviewer.name
     val label = if (waiting > 0) t("mobile.review.entryWaiting", "n" to waiting) else "$name · ${style.label}"
     Box(

@@ -49,7 +49,7 @@ import io.duolo.app.core.reviewBody
 /** "Start Review", "Review Again", or "Re-review" once the writer answered some findings (the desktop's wording). */
 fun reviewTitle(task: TaskOverview): String {
     val review = task.review ?: return "review.start"
-    return if (review.findings.any { it.fixed != null }) "review.recheck" else "review.rerun"
+    return if (review.answered) "review.recheck" else "review.rerun"
 }
 
 /**

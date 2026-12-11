@@ -36,7 +36,14 @@ object PhoneFeature {
 
     /** Only what changed in the overview ([DesktopMessage.OverviewPatched]). */
     const val OVERVIEW_PATCH = "overview_patch"
-    val ALL = listOf(SUMMARY, OVERVIEW_PATCH)
+
+    /** A bounded window of the overview, each row cut to what the list shows; the rest is asked for
+     *  (docs/design/overview-size.md). */
+    const val OVERVIEW_WINDOW = "overview_window"
+
+    /** Messages past a few KB deflated before they are sealed (a body starting with 2). */
+    const val DEFLATE = "deflate"
+    val ALL = listOf(SUMMARY, OVERVIEW_PATCH, OVERVIEW_WINDOW, DEFLATE)
 }
 
 /** Whether something can be done on a task, and if not, why. */

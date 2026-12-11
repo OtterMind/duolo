@@ -161,11 +161,14 @@ pub enum PhoneMessage {
         #[serde(default)]
         limit: u32,
     },
-    /// Plans left out of the overview, newest first, created before `before`. Answered with
+    /// Plans left out of the overview, newest first, created before `before` (the oldest the phone has; with
+    /// `before_id`, its id: plans made in the same millisecond come by their ids). Answered with
     /// [`DesktopMessage::PlanHistory`].
     PlanHistory {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         before: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before_id: Option<u64>,
         #[serde(default)]
         limit: u32,
     },
@@ -244,10 +247,13 @@ pub enum DesktopMessage {
         #[serde(default)]
         more: bool,
     },
-    /// Plans left out of the overview ([`PhoneMessage::PlanHistory`]); `more` when there are older ones still.
+    /// Plans left out of the overview ([`PhoneMessage::PlanHistory`]); `more` when there are older ones still. `tasks`
+    /// are their tasks not in the window, cut as its rows are, so phones tell how far each plan got.
     PlanHistory {
         #[serde(default)]
         plans: Vec<PlanOverview>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tasks: Vec<TaskOverview>,
         #[serde(default)]
         more: bool,
     },
@@ -1107,6 +1113,10 @@ pub struct ReviewBrief {
     /// The writer answered some: reviewing again is a recheck.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub answered: bool,
+    /// The version of the findings left out: changes when any of them does, and only then (phones keep the ones they
+    /// read for it).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub v: String,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -1303,14 +1313,18 @@ pub struct OverviewPatch {
     pub order: Option<Vec<TaskId>>,
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
     pub set: serde_json::Map<String, serde_json::Value>,
-    /// Tasks gone from the computer. In a window a task in `removed` only left it (it is older now); phones drop
-    /// what they keep of a task (its events, reviews, a page's row) only for these.
+    /// Tasks gone from the computer, in the window or not. In a window a task in `removed` only left it (it is older
+    /// now); phones drop what they keep of a task (its events, reviews, a page's row) only for these.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deleted: Vec<TaskId>,
     /// `set` holds every field but the tasks: the ones not in it go (a computer that doesn't know what the phone has
-    /// sends this, with the rows that differ from the versions the phone gave).
+    /// sends this, with the rows that differ from the versions the phone gave). Phones read the pages again after it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
+    /// In a window: tasks outside it that changed, cut as its rows are. Phones that have one from a page put it in place
+    /// of theirs, and leave out the others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub older_tasks: Vec<TaskOverview>,
 }
 
 impl OverviewPatch {
@@ -1359,7 +1373,17 @@ impl OverviewPatch {
                 set.insert(key.clone(), Value::Null);
             }
         }
-        Self { rev: next.rev, base: base.rev, tasks: changed, removed, order, set, deleted: Vec::new(), whole: false }
+        Self {
+            rev: next.rev,
+            base: base.rev,
+            tasks: changed,
+            removed,
+            order,
+            set,
+            deleted: Vec::new(),
+            whole: false,
+            older_tasks: Vec::new(),
+        }
     }
 
     /// The overview this makes of `base` (the JSON of an overview with [`Self::base`] as its `rev`). Phones do the same,

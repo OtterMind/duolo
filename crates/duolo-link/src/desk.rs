@@ -1,6 +1,8 @@
 //! 电脑这边怎么回应手机（约定见 docs/mobile.md「电脑端要遵守的」）。不碰网络，方便测试。
 
-use duolo_core::wire::{ChangesOverview, DesktopMessage, FileDiffOverview, Overview, Packet, PhoneMessage};
+use duolo_core::wire::{
+    ChangesOverview, DesktopMessage, FileDiffOverview, Overview, Packet, PhoneMessage, TaskOverview,
+};
 use std::collections::HashSet;
 
 use duolo_core::{Command, CommandResult, EventKind, TaskEvent, TaskId, UserError};
@@ -104,20 +106,10 @@ pub fn fit_overview(overview: &mut Overview) -> (usize, usize) {
             break;
         }
     }
-    let mut tasks_left_out = 0;
-    let mut over = size(overview).saturating_sub(MAX_PLAIN);
-    while over > 0 {
-        let bot = overview.bot;
-        let Some(i) = (0..overview.tasks.len())
-            .filter(|&i| Some(overview.tasks[i].id) != bot && !crate::window::active(&overview.tasks[i]))
-            .min_by_key(|&i| (overview.tasks[i].updated_at, overview.tasks[i].id.0))
-        else {
-            break;
-        };
-        let task = overview.tasks.remove(i);
-        over = over.saturating_sub(serde_json::to_vec(&task).map_or(0, |b| b.len()));
-        tasks_left_out += 1;
-    }
+    let over = size(overview).saturating_sub(MAX_PLAIN);
+    let bot = overview.bot;
+    let spared = |t: &TaskOverview| Some(t.id) == bot || crate::window::active(t);
+    let tasks_left_out = crate::window::drop_oldest(&mut overview.tasks, over, spared).len();
     (left_out, tasks_left_out)
 }
 

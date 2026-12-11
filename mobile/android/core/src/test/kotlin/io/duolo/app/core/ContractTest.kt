@@ -67,6 +67,7 @@ class WireContractTest {
                     val review = o.tasks[1].review!!
                     assertTrue(o.tasks[1].v == "pT4n0cW2aRkH" && o.tasks[0].v.isEmpty() && review.findingsLeftOut)
                     assertTrue(review.waitingCount == 1 && review.unlookedCount == 1 && review.answered)
+                    assertEquals("Qm9vRkluZGlu", review.findingsVersion(o.tasks[1]))
                 }
                 is DesktopMessage.OverviewChanged if m.overview.bot != null -> {
                     val o = m.overview
@@ -235,12 +236,15 @@ class WireContractTest {
                 is DesktopMessage.OverviewPatched if m.patch.whole -> "overviewPatch".also {
                     val p = m.patch
                     assertTrue(p.rev == 22L && p.removed == listOf(5L, 6L) && p.deleted == listOf(6L))
+                    assertEquals(listOf(3L), p.olderTasks.map { it.id })
                     assertEquals("2", p.set["badge"].toString())
                 }
                 is DesktopMessage.TaskPage -> "taskPage".also {
                     assertTrue(m.project == "shop" && m.more && m.tasks.size == 1 && m.tasks[0].v == "Kx8b2m0aZq1L")
                 }
-                is DesktopMessage.PlanHistory -> "planHistory".also { assertTrue(!m.more && m.plans.map { it.id } == listOf(3L)) }
+                is DesktopMessage.PlanHistory -> "planHistory".also {
+                    assertTrue(!m.more && m.plans.map { it.id } == listOf(3L) && m.tasks.map { it.id } == listOf(3L))
+                }
                 is DesktopMessage.Branches -> "branches".also {
                     assertTrue(m.project == "shop" && m.branch == "main" && m.branches == listOf("main", "develop", "release/1.2"))
                 }

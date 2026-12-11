@@ -356,12 +356,19 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
                 olderMore = olderMore + ((change.project ?: "") to change.more)
                 loadingOlder = false
             }
-            SyncEngine.Change.OlderReset -> olderMore = emptyMap()
+            SyncEngine.Change.OlderReset -> {
+                olderMore = emptyMap()
+                // Their tasks went with the pages: read again.
+                if (historyPlans.isNotEmpty()) {
+                    historyPlans = emptyList()
+                    loadPlanHistory()
+                }
+            }
             is SyncEngine.Change.PlanHistory -> {
                 val known = historyPlans.map { it.id }.toSet()
                 historyPlans = historyPlans + change.plans.filter { it.id !in known }
                 // A few pages at most (the computer keeps a page within bounds): the rest come right after.
-                val oldest = change.plans.minOfOrNull { it.createdAt }
+                val oldest = oldest(change.plans)
                 if (change.more && oldest != null) engine?.let { scope.launch { it.requestPlanHistory(oldest) } }
             }
             is SyncEngine.Change.Branches -> branchLists = branchLists + (change.project to change.branches)
@@ -382,19 +389,31 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         val engine = engine ?: return
         if (loadingOlder) return
         val project = currentProject?.id
+        // Before asking: the page may come before the ask returns.
+        loadingOlder = true
+        val asked = ++olderAsked
         scope.launch {
-            loadingOlder = engine.loadOlderTasks(project)
+            if (!engine.loadOlderTasks(project)) {
+                loadingOlder = false
+                return@launch
+            }
             delay(ANSWER_WITHIN)
-            loadingOlder = false
+            if (olderAsked == asked) loadingOlder = false
         }
     }
+
+    /** Counts the pages asked for, so the wait for one doesn't end another's. */
+    private var olderAsked = 0
 
     /** Reads the plans left out of the window (the request history), all pages. */
     fun loadPlanHistory() {
         val engine = engine ?: return
         if ((overview?.olderPlans ?: 0) <= historyPlans.size) return
-        scope.launch { engine.requestPlanHistory(historyPlans.minOfOrNull { it.createdAt }) }
+        scope.launch { engine.requestPlanHistory(oldest(historyPlans)) }
     }
+
+    /** The oldest of [plans], by when they were made and then their ids, as the computer pages them. */
+    private fun oldest(plans: List<PlanOverview>): PlanOverview? = plans.minWithOrNull(compareBy({ it.createdAt }, { it.id }))
 
     /** Reads a project's branches; the overview of a window doesn't carry them. */
     fun loadBranches(project: String) {

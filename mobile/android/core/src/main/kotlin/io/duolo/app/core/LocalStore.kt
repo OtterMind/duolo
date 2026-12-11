@@ -171,13 +171,14 @@ class LocalStore(private val db: Db) {
         val shown = overview.tasks.map { it.id }.toSet()
         val older = db.query("select json from older_task where computer = ?", computer) { it.text(0) }
             .mapNotNull { runCatching { WireJson.decodeFromString<TaskOverview>(it) }.getOrNull() }.filter { it.id !in shown }
-        val findings = db.query("select task, v, json from review_full where computer = ?", computer) { Triple(it.long(0), it.text(1), it.text(2)) }
-            .mapNotNull { (task, v, json) -> runCatching { WireJson.decodeFromString<ReviewOverview>(json) }.getOrNull()?.let { task to (v to it.findings) } }
+        val kept = db.query("select task, json from review_full where computer = ?", computer) { it.long(0) to it.text(1) }
+            .mapNotNull { (task, json) -> runCatching { WireJson.decodeFromString<ReviewOverview>(json) }.getOrNull()?.let { task to it } }
             .toMap()
+        // The round's findings, even when some changed since (read again meanwhile): shown as they were till then.
         val tasks = (overview.tasks + older).map { task ->
             val review = task.review
-            val (v, list) = findings[task.id] ?: return@map task
-            if (review == null || !review.findingsLeftOut || v != task.v) task else task.copy(review = review.copy(findings = list))
+            val read = kept[task.id] ?: return@map task
+            if (review == null || !review.findingsLeftOut || read.round != review.round) task else task.copy(review = review.copy(findings = read.findings))
         }
         overview.copy(tasks = tasks)
     }
@@ -200,7 +201,7 @@ class LocalStore(private val db: Db) {
     /** Drops the tasks read in pages: a whole window came, and the pages are read again from its end. */
     fun clearOlder(computer: String) = locked { db.run("delete from older_task where computer = ?", computer) }
 
-    /** Keeps a review's findings, read for the task's version [v] (a window left them out). */
+    /** Keeps a review's findings, read for their version [v] (a window left them out). */
     fun saveFullReview(review: ReviewOverview, v: String, task: Long, computer: String) = locked {
         db.run(
             "insert or replace into review_full (computer, task, v, json) values (?, ?, ?, ?)", computer, task, v, WireJson.encodeToString(review),
@@ -265,6 +266,10 @@ class LocalStore(private val db: Db) {
                     if (task.id !in left) continue
                     db.run("insert or replace into older_task (computer, task, json) values (?, ?, ?)", computer, task.id, WireJson.encodeToString(task))
                 }
+            }
+            // Tasks outside the window that changed: in place of the rows read in pages, the others left out.
+            for (task in patch.olderTasks) {
+                db.run("update older_task set json = ? where computer = ? and task = ?", WireJson.encodeToString(task), computer, task.id)
             }
             replace(overview, WireJson.encodeToString(overview), computer)
             Patched.Applied

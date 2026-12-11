@@ -174,7 +174,7 @@ class SyncEngine(
     private val liveTransmitted = mutableSetOf<String>()
     /** Earlier review rounds asked for and not answered yet, by task and round: asked again once the computer is back. */
     private val wantedRounds = mutableSetOf<Pair<Long, Int>>()
-    /** Findings a window left out, asked for: the round and the task's version they are for ([hydrate]). */
+    /** Findings a window left out, asked for: the round and the version they are for ([hydrate]). */
     private val hydrating = mutableMapOf<Long, Pair<Int, String>>()
     /** Where the next page of older tasks starts, by project ("" for all of them). */
     private val pageCursors = mutableMapOf<String, TaskCursor>()
@@ -390,16 +390,17 @@ class SyncEngine(
     }
 
     /** Asks for the findings a window left out, for the tasks that show them: those with findings waiting for a decision
-     *  (the list and the pending sheet count and show them) and the one open. Again when the task changes. */
+     *  (the pending sheet shows them) and the one open. Again when they change. */
     private fun hydrate() {
         if (linkState.value != Link.Connected(true)) return
         val overview = store.overview(computer.id)?.takeIf { it.older != null } ?: return
         val have = store.fullReviewVersions(computer.id)
         for (task in overview.tasks) {
             val review = task.review ?: continue
-            if (!review.findingsLeftOut || (review.waitingCount == 0 && task.id != focus)) continue
-            if (have[task.id] == task.v || hydrating[task.id]?.second == task.v) continue
-            hydrating[task.id] = review.round to task.v
+            if ((review.brief?.findings ?: 0) == 0 || (review.waitingCount == 0 && task.id != focus)) continue
+            val v = review.findingsVersion(task)
+            if (have[task.id] == v || hydrating[task.id]?.second == v) continue
+            hydrating[task.id] = review.round to v
             request(PhoneMessage.ReviewRound(task.id, review.round))
         }
     }
@@ -469,6 +470,12 @@ class SyncEngine(
             is DesktopMessage.OverviewPatched -> when (val patched = store.apply(message.patch, computer.id)) {
                 LocalStore.Patched.Applied -> {
                     store.forget(message.patch.deleted, computer.id)
+                    if (message.patch.whole) {
+                        // From a computer that doesn't know what it sent: what was read in pages may be stale.
+                        store.clearOlder(computer.id)
+                        pageCursors.clear()
+                        emit(Change.OlderReset)
+                    }
                     emit(Change.Overview)
                     warmUp()
                     fetchMissing()
@@ -563,7 +570,12 @@ class SyncEngine(
                 emit(Change.OlderTasks(message.project, message.more))
                 emit(Change.Overview)
             }
-            is DesktopMessage.PlanHistory -> emit(Change.PlanHistory(message.plans, message.more))
+            is DesktopMessage.PlanHistory -> {
+                // Their tasks, for how far each plan got: kept as rows read in pages.
+                store.saveOlder(message.tasks, computer.id)
+                emit(Change.PlanHistory(message.plans, message.more))
+                if (message.tasks.isNotEmpty()) emit(Change.Overview)
+            }
             is DesktopMessage.Branches -> emit(Change.Branches(message.project, message.branch, message.branches))
             // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
             is DesktopMessage.Notify, DesktopMessage.Unknown -> Unit
@@ -623,11 +635,11 @@ class SyncEngine(
         true
     }
 
-    /** Asks for plans left out of the window, created before [before] (they arrive as [Change.PlanHistory]). False while
-     *  the computer is away. */
-    suspend fun requestPlanHistory(before: Long?): Boolean = withContext(confined) {
+    /** Asks for plans left out of the window, older than [before] (the oldest this phone has: by createdAt, then id); they
+     *  arrive as [Change.PlanHistory]. False while the computer is away. */
+    suspend fun requestPlanHistory(before: PlanOverview?): Boolean = withContext(confined) {
         if (linkState.value != Link.Connected(true)) return@withContext false
-        request(PhoneMessage.PlanHistory(before))
+        request(PhoneMessage.PlanHistory(before?.createdAt, before?.id))
         true
     }
 

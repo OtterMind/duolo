@@ -67,6 +67,7 @@ extension JSONValue {
                 let review = o.tasks[1].review!
                 #expect(o.tasks[1].v == "pT4n0cW2aRkH" && o.tasks[0].v.isEmpty && review.findingsLeftOut)
                 #expect(review.waitingCount == 1 && review.unlookedCount == 1 && review.answered)
+                #expect(review.findingsVersion(of: o.tasks[1]) == "Qm9vRkluZGlu")
             case .overview(let o) where o.bot != nil:
                 #expect(!o.dispatchDisabled && !o.reviewsDisabled && !o.automationsDisabled)
                 #expect(o.theme == nil)
@@ -196,6 +197,7 @@ extension JSONValue {
             case .overviewPatch(let p) where p.whole:
                 kinds.append("overviewPatch")
                 #expect(p.rev == 22 && p.removed == [5, 6] && p.deleted == [6] && p.set["badge"] == .int(2))
+                #expect(p.olderTasks.map(\.id) == [3])
             case .overviewPatch(let p):
                 kinds.append("overviewPatch")
                 #expect(!p.whole && p.deleted.isEmpty)
@@ -204,9 +206,9 @@ extension JSONValue {
             case .taskPage(let project, let tasks, let more):
                 kinds.append("taskPage")
                 #expect(project == "shop" && more && tasks.count == 1 && tasks[0].v == "Kx8b2m0aZq1L")
-            case .planHistory(let plans, let more):
+            case .planHistory(let plans, let tasks, let more):
                 kinds.append("planHistory")
-                #expect(!more && plans.map(\.id) == [3])
+                #expect(!more && plans.map(\.id) == [3] && tasks.map(\.id) == [3])
             case .branches(let project, let branch, let branches):
                 kinds.append("branches")
                 #expect(project == "shop" && branch == "main" && branches == ["main", "develop", "release/1.2"])

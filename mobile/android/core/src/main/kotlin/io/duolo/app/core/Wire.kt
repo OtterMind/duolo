@@ -102,14 +102,18 @@ data class ReviewOverview(
      *  [round] ([SyncEngine] fills them in). */
     val brief: ReviewBrief? = null,
 ) {
-    /** Findings waiting for the user's decision, whether they are here or only counted ([brief]). */
-    val waitingCount: Int get() = if (findings.isEmpty()) brief?.waiting ?: 0 else findings.count { it.awaitsYou }
+    /** Findings waiting for the user's decision, as counted in a window ([brief]: the findings read for it may be a little
+     *  behind), else as they are here. */
+    val waitingCount: Int get() = brief?.waiting ?: findings.count { it.awaitsYou }
 
     /** Of those, the ones not looked at as they are now. */
-    val unlookedCount: Int get() = if (findings.isEmpty()) brief?.unlooked ?: 0 else findings.count { it.awaitsYou && !it.looked }
+    val unlookedCount: Int get() = brief?.unlooked ?: findings.count { it.awaitsYou && !it.looked }
 
     /** The writer answered some findings: reviewing again is a recheck. */
-    val answered: Boolean get() = if (findings.isEmpty()) brief?.answered ?: false else findings.any { it.fixed != null }
+    val answered: Boolean get() = brief?.answered ?: findings.any { it.fixed != null }
+
+    /** The version of the findings a window left out, the task's `v` from a computer that doesn't give one. */
+    fun findingsVersion(task: TaskOverview): String = brief?.v?.takeIf { it.isNotEmpty() } ?: task.v
 
     /** Its findings were left out of the overview and aren't here yet. */
     val findingsLeftOut: Boolean get() = findings.isEmpty() && (brief?.findings ?: 0) > 0
@@ -125,6 +129,8 @@ data class ReviewBrief(
     val unlooked: Int = 0,
     /** The writer answered some: reviewing again is a recheck. */
     val answered: Boolean = false,
+    /** The findings' version: changes when any of them does, and only then. */
+    val v: String = "",
 )
 
 /** A review finding as the user saw it: its number and revision. */
@@ -942,12 +948,14 @@ sealed interface PhoneMessage {
         @EncodeDefault(EncodeDefault.Mode.ALWAYS) val limit: Int = 0,
     ) : PhoneMessage
 
-    /** Plans left out of the window, newest first, created before [before]. */
+    /** Plans left out of the window, newest first, created before [before] (and with an id below [beforeId] when created
+     *  then: plans made in the same millisecond). */
     @Serializable
     @SerialName("plan_history")
     @OptIn(ExperimentalSerializationApi::class)
     data class PlanHistory(
         @EncodeDefault(EncodeDefault.Mode.NEVER) val before: Long? = null,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val beforeId: Long? = null,
         @EncodeDefault(EncodeDefault.Mode.ALWAYS) val limit: Int = 0,
     ) : PhoneMessage
 
@@ -1034,8 +1042,8 @@ sealed interface DesktopMessage {
     /** Tasks left out of the window ([PhoneMessage.TaskPage]); [more] when there are older ones still. */
     data class TaskPage(val project: String?, val tasks: List<TaskOverview>, val more: Boolean) : DesktopMessage
 
-    /** Plans left out of the window ([PhoneMessage.PlanHistory]). */
-    data class PlanHistory(val plans: List<PlanOverview>, val more: Boolean) : DesktopMessage
+    /** Plans left out of the window ([PhoneMessage.PlanHistory]), and their tasks the window left out (cut as its rows). */
+    data class PlanHistory(val plans: List<PlanOverview>, val tasks: List<TaskOverview>, val more: Boolean) : DesktopMessage
 
     /** A project's branches ([PhoneMessage.Branches]). */
     data class Branches(val project: String, val branch: String, val branches: List<String>) : DesktopMessage
@@ -1078,6 +1086,7 @@ sealed interface DesktopMessage {
                 )
                 "plan_history" -> PlanHistory(
                     (o["plans"] as? JsonArray).orEmpty().map { WireJson.decodeFromJsonElement<PlanOverview>(it) },
+                    (o["tasks"] as? JsonArray).orEmpty().map { WireJson.decodeFromJsonElement<TaskOverview>(it) },
                     (o["more"] as? JsonPrimitive)?.booleanOrNull ?: false,
                 )
                 "branches" -> Branches(
@@ -1102,11 +1111,13 @@ data class OverviewPatch(
     val order: List<Long>? = null,
     /** The other fields that changed, each whole; null when it went back to its default. */
     val set: JsonObject = JsonObject(emptyMap()),
-    /** Tasks gone from the computer. In a window a task in [removed] only left it; what is kept of a task (its events,
-     *  reviews, a page's row) goes for these only. */
+    /** Tasks gone from the computer, in the window or not. In a window a task in [removed] only left it; what is kept of
+     *  a task (its events, reviews, a page's row) goes for these only. */
     val deleted: List<Long> = emptyList(),
-    /** [set] holds every field but the tasks: the ones not in it go. */
+    /** [set] holds every field but the tasks: the ones not in it go. The pages are read again after it. */
     val whole: Boolean = false,
+    /** In a window: tasks outside it that changed, for the rows read in pages. */
+    val olderTasks: List<TaskOverview> = emptyList(),
 ) {
     /** The overview this makes of [overview], the JSON of the one with [base]. */
     fun apply(overview: JsonObject): JsonObject {
@@ -1135,6 +1146,7 @@ data class OverviewPatch(
             set = o["set"] as? JsonObject ?: JsonObject(emptyMap()),
             deleted = (o["deleted"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.longOrNull },
             whole = (o["whole"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            olderTasks = (o["olderTasks"] as? JsonArray).orEmpty().map { WireJson.decodeFromJsonElement<TaskOverview>(it) },
         )
     }
 }

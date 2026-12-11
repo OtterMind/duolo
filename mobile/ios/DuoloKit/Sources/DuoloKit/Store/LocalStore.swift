@@ -108,7 +108,7 @@ public final class LocalStore: @unchecked Sendable {
                   computer text not null references computer(id) on delete cascade,
                   task integer not null, json text not null, primary key (computer, task))
                 """,
-                // A window's review findings, read for the task's version `v` they were asked for.
+                // A window's review findings, read for the version `v` they were asked for (`findingsVersion`).
                 """
                 create table review_full (
                   computer text not null references computer(id) on delete cascade,
@@ -186,16 +186,16 @@ public final class LocalStore: @unchecked Sendable {
             let shown = Set(overview.tasks.map(\.id))
             let older = try db.query("select json from older_task where computer = ?", .text(computer)) { $0.text(0) }
             overview.tasks += older.compactMap { try? decoder.decode(TaskOverview.self, from: Data($0.utf8)) }.filter { !shown.contains($0.id) }
-            let full = try db.query("select task, v, json from review_full where computer = ?", .text(computer)) { ($0.int(0), $0.text(1), $0.text(2)) }
-            let findings = Dictionary(
-                full.compactMap { task, v, json in
-                    (try? decoder.decode(ReviewOverview.self, from: Data(json.utf8))).map { (task, (v, $0.findings)) }
-                }, uniquingKeysWith: { a, _ in a })
+            let full = try db.query("select task, json from review_full where computer = ?", .text(computer)) { ($0.int(0), $0.text(1)) }
+            let kept = Dictionary(
+                full.compactMap { task, json in (try? decoder.decode(ReviewOverview.self, from: Data(json.utf8))).map { (task, $0) } },
+                uniquingKeysWith: { a, _ in a })
+            // The round's findings, even when some changed since (read again meanwhile): shown as they were till then.
             for i in overview.tasks.indices {
-                guard overview.tasks[i].review?.findingsLeftOut == true, let (v, list) = findings[overview.tasks[i].id],
-                    v == overview.tasks[i].v
+                guard let review = overview.tasks[i].review, review.findingsLeftOut, let read = kept[overview.tasks[i].id],
+                    read.round == review.round
                 else { continue }
-                overview.tasks[i].review?.findings = list
+                overview.tasks[i].review?.findings = read.findings
             }
             return overview
         }
@@ -230,7 +230,7 @@ public final class LocalStore: @unchecked Sendable {
         try sync { try db.run("delete from older_task where computer = ?", .text(computer)) }
     }
 
-    /// Keeps a review's findings, read for the task's version `v` (a window left them out).
+    /// Keeps a review's findings, read for their version `v` (a window left them out).
     public func saveFullReview(_ review: ReviewOverview, v: String, task: Int64, for computer: String) throws {
         let json = try Self.encode(review)
         try sync {
@@ -303,6 +303,12 @@ public final class LocalStore: @unchecked Sendable {
                             "insert or replace into older_task (computer, task, json) values (?, ?, ?)", .text(computer), .int(task.id),
                             .text(try Self.encode(task)))
                     }
+                }
+                // Tasks outside the window that changed: in place of the rows read in pages, the others left out.
+                for task in patch.olderTasks {
+                    try db.run(
+                        "update older_task set json = ? where computer = ? and task = ?", .text(try Self.encode(task)), .text(computer),
+                        .int(task.id))
                 }
                 try replace(overview, json: try Self.encode(overview), for: computer)
                 return .applied

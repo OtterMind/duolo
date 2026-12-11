@@ -113,7 +113,7 @@ public actor SyncEngine {
         let task: Int64
         let round: Int
     }
-    /// Findings a window left out, asked for: the round and the task's version they are for (`hydrate`).
+    /// Findings a window left out, asked for: the round and the version they are for (`hydrate`).
     private var hydrating: [Int64: (round: Int, v: String)] = [:]
     /// Where the next page of older tasks starts, by project ("" for all of them).
     private var pageCursors: [String: TaskCursor] = [:]
@@ -303,15 +303,15 @@ public actor SyncEngine {
     }
 
     /// Asks for the findings a window left out, for the tasks that show them: those with findings waiting for a
-    /// decision (the list and the pending sheet count and show them) and the one open. Again when the task changes.
+    /// decision (the pending sheet shows them) and the one open. Again when they change.
     private func hydrate() async {
         guard link == .connected(computerOnline: true), let overview = try? store.overview(computer.id), overview.older != nil else { return }
         let have = (try? store.fullReviewVersions(computer.id)) ?? [:]
         for task in overview.tasks {
-            guard let review = task.review, review.findingsLeftOut, review.waitingCount > 0 || task.id == focus,
-                have[task.id] != task.v, hydrating[task.id]?.v != task.v
-            else { continue }
-            hydrating[task.id] = (review.round, task.v)
+            guard let review = task.review, (review.brief?.findings ?? 0) > 0, review.waitingCount > 0 || task.id == focus else { continue }
+            let v = review.findingsVersion(of: task)
+            guard have[task.id] != v, hydrating[task.id]?.v != v else { continue }
+            hydrating[task.id] = (review.round, v)
             await request(.reviewRound(task: task.id, round: review.round))
         }
     }
@@ -448,6 +448,12 @@ public actor SyncEngine {
             switch try store.apply(patch, for: computer.id) {
             case .applied:
                 try store.forget(patch.deleted, for: computer.id)
+                if patch.whole {
+                    // From a computer that doesn't know what it sent: what was read in pages may be stale.
+                    try store.clearOlder(for: computer.id)
+                    pageCursors = [:]
+                    emit(.olderReset)
+                }
                 emit(.overview)
                 await warmUp()
                 await fetchMissing()
@@ -529,8 +535,11 @@ public actor SyncEngine {
             if let oldest = tasks.last { pageCursors[project ?? ""] = TaskCursor(at: oldest.updatedAt, id: oldest.id) }
             emit(.olderTasks(project: project, more: more))
             emit(.overview)
-        case .planHistory(let plans, let more):
+        case .planHistory(let plans, let tasks, let more):
+            // Their tasks, for how far each plan got: kept as rows read in pages.
+            try store.saveOlder(tasks, for: computer.id)
             emit(.planHistory(plans: plans, more: more))
+            if !tasks.isEmpty { emit(.overview) }
         case .branches(let project, let branch, let branches):
             emit(.branches(project: project, branch: branch, branches: branches))
         case .notify, .unknown:
@@ -593,12 +602,12 @@ public actor SyncEngine {
         return true
     }
 
-    /// Asks for plans left out of the window, created before `before` (they arrive as `.planHistory`). False while the
-    /// computer is away.
+    /// Asks for plans left out of the window, older than `before` (the oldest this phone has: (createdAt, id)); they
+    /// arrive as `.planHistory`. False while the computer is away.
     @discardableResult
-    public func requestPlanHistory(before: Int64?) async -> Bool {
+    public func requestPlanHistory(before: PlanOverview?) async -> Bool {
         guard link == .connected(computerOnline: true) else { return false }
-        await request(.planHistory(before: before))
+        await request(.planHistory(before: before?.createdAt, beforeId: before?.id))
         return true
     }
 

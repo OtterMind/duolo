@@ -2,7 +2,9 @@
 //! the overview, each row cut to what the list shows, and the rest in pages they ask for. Everything here is worked
 //! out from the whole overview, so every such phone gets the same window of it.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hasher};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
@@ -34,6 +36,9 @@ const VIEW_BYTES: usize = crate::desk::MAX_PLAIN;
 const EXCERPT_CHARS: usize = 120;
 /// What is kept of a last message whose first sentence is empty (only code), so it isn't taken for none.
 const NO_EXCERPT_CHARS: usize = 200;
+/// The tasks outside the window that changed, in a patch at most, serialized: past it, the rest stay as phones have
+/// them until a whole window.
+const OLDER_BYTES: usize = 32 * 1024;
 
 /// Whether the phone reads windows.
 pub fn reads_windows(features: &[String]) -> bool {
@@ -43,7 +48,11 @@ pub fn reads_windows(features: &[String]) -> bool {
 /// A task's version: a hash of it as the computer has it, so it changes whenever anything of it does, the parts cut
 /// from its row included.
 pub fn row_version(task: &TaskOverview) -> String {
-    let json = serde_json::to_vec(task).unwrap_or_default();
+    version(task)
+}
+
+fn version(value: &impl serde::Serialize) -> String {
+    let json = serde_json::to_vec(value).unwrap_or_default();
     URL_SAFE_NO_PAD.encode(&Sha256::digest(&json)[..9])
 }
 
@@ -156,6 +165,7 @@ pub fn row(task: &TaskOverview) -> TaskOverview {
             waiting: waiting.clone().count() as u32,
             unlooked: waiting.filter(|f| !f.looked).count() as u32,
             answered: review.findings.iter().any(|f| f.fixed.is_some()),
+            v: version(&review.findings),
         });
         review.findings.clear();
     }
@@ -189,13 +199,18 @@ fn window_plans(overview: &Overview) -> Vec<&PlanOverview> {
     overview.plans.iter().filter(|p| p.status == "proposed" || kept.contains(&p.id)).collect()
 }
 
-/// The tasks in the window, by their place in the overview.
-fn window_tasks(overview: &Overview) -> Vec<usize> {
+/// The tasks a plan's progress is read from.
+fn plan_tasks(plan: &PlanOverview) -> impl Iterator<Item = TaskId> + '_ {
+    plan.items.iter().flat_map(|i| i.task.into_iter().chain(i.created))
+}
+
+/// The tasks in the window as its rows, by their place in the overview.
+fn window_tasks(overview: &Overview) -> Vec<(usize, TaskOverview)> {
     let plans = window_plans(overview);
     // A plan's progress and an automation's last runs are read from their tasks.
     let mut wanted: HashSet<TaskId> = overview.bot.into_iter().collect();
     for plan in &plans {
-        wanted.extend(plan.items.iter().flat_map(|i| i.task.into_iter().chain(i.created)));
+        wanted.extend(plan_tasks(plan));
     }
     for automation in &overview.automations {
         wanted.extend(automation.task);
@@ -205,31 +220,33 @@ fn window_tasks(overview: &Overview) -> Vec<usize> {
     let needed = |i: usize| active(&tasks[i]) || wanted.contains(&tasks[i].id);
     let mut chosen: Vec<usize> = (0..tasks.len()).filter(|&i| needed(i)).collect();
     let mut latest: Vec<usize> = (0..tasks.len()).filter(|&i| !needed(i)).collect();
-    latest.sort_by_key(|&i| std::cmp::Reverse((tasks[i].updated_at, tasks[i].id.0)));
+    latest.sort_by_key(|&i| Reverse((tasks[i].updated_at, tasks[i].id.0)));
     chosen.extend(latest.into_iter().take(WINDOW_ROWS.saturating_sub(chosen.len())));
+    let mut rows: Vec<(usize, TaskOverview, usize)> = chosen
+        .into_iter()
+        .map(|i| {
+            let row = row(&tasks[i]);
+            let size = serialized(&row);
+            (i, row, size)
+        })
+        .collect();
     // Too big still: the oldest go first, the bot last of all.
-    let mut bytes: usize = chosen.iter().map(|&i| serialized(&row(&tasks[i]))).sum();
+    let mut bytes: usize = rows.iter().map(|r| r.2).sum();
     if bytes > WINDOW_BYTES {
-        chosen.sort_by_key(|&i| (Some(tasks[i].id) == overview.bot, needed(i), tasks[i].updated_at));
-        let mut keep = chosen.len();
-        for &i in &chosen {
-            if bytes <= WINDOW_BYTES || keep == 1 {
-                break;
-            }
-            bytes -= serialized(&row(&tasks[i]));
-            keep -= 1;
+        rows.sort_by_key(|&(i, _, _)| Reverse((Some(tasks[i].id) == overview.bot, needed(i), tasks[i].updated_at)));
+        while bytes > WINDOW_BYTES && rows.len() > 1 {
+            bytes -= rows.pop().map_or(0, |r| r.2);
         }
-        chosen.drain(..chosen.len() - keep);
     }
-    chosen.sort_unstable();
-    chosen
+    rows.sort_unstable_by_key(|r| r.0);
+    rows.into_iter().map(|(i, row, _)| (i, row)).collect()
 }
 
 /// The window of the whole overview.
 pub fn view(overview: &Overview) -> Overview {
     let chosen = window_tasks(overview);
     let mut older: BTreeMap<String, u32> = BTreeMap::new();
-    let picked: HashSet<usize> = chosen.iter().copied().collect();
+    let picked: HashSet<usize> = chosen.iter().map(|c| c.0).collect();
     for (i, task) in overview.tasks.iter().enumerate() {
         if !picked.contains(&i) {
             *older.entry(task.project.clone()).or_default() += 1;
@@ -237,7 +254,7 @@ pub fn view(overview: &Overview) -> Overview {
     }
     let plans: Vec<PlanOverview> = window_plans(overview).into_iter().cloned().collect();
     let mut view = Overview {
-        tasks: chosen.iter().map(|&i| row(&overview.tasks[i])).collect(),
+        tasks: chosen.into_iter().map(|c| c.1).collect(),
         older_plans: (overview.plans.len() - plans.len()) as u32,
         plans,
         older: Some(older),
@@ -258,26 +275,100 @@ pub fn view(overview: &Overview) -> Overview {
 }
 
 /// Keeps the window within [`VIEW_BYTES`] whatever else it holds: the plans not waiting for approval go first (they are
-/// read with the history), then the latest tasks that don't need the user, oldest first.
+/// read with the history), then the latest tasks that don't need the user, oldest first, but for those the plans left
+/// are read from.
 fn fit_view(view: &mut Overview, bot: Option<TaskId>) {
-    if serialized(view) <= VIEW_BYTES {
+    let over = serialized(view).saturating_sub(VIEW_BYTES);
+    if over == 0 {
         return;
     }
     let before = view.plans.len();
     view.plans.retain(|p| p.status == "proposed");
     view.older_plans += (before - view.plans.len()) as u32;
-    let mut size = serialized(view);
-    while size > VIEW_BYTES {
-        let Some(i) = (0..view.tasks.len())
-            .filter(|&i| Some(view.tasks[i].id) != bot && !active(&view.tasks[i]))
-            .min_by_key(|&i| (view.tasks[i].updated_at, view.tasks[i].id.0))
-        else {
-            break;
-        };
-        let task = view.tasks.remove(i);
-        size -= serialized(&task);
+    let over = serialized(view).saturating_sub(VIEW_BYTES);
+    let planned: HashSet<TaskId> = view.plans.iter().flat_map(plan_tasks).collect();
+    let spared = |t: &TaskOverview| Some(t.id) == bot || active(t) || planned.contains(&t.id);
+    for task in drop_oldest(&mut view.tasks, over, spared) {
         *view.older.get_or_insert_with(BTreeMap::new).entry(task.project).or_default() += 1;
     }
+}
+
+/// Takes tasks out of `tasks`, the least recently touched first and none `spared` says to keep, until they come to
+/// `over` bytes serialized or none is left to take; returns them.
+pub(crate) fn drop_oldest(
+    tasks: &mut Vec<TaskOverview>,
+    mut over: usize,
+    spared: impl Fn(&TaskOverview) -> bool,
+) -> Vec<TaskOverview> {
+    if over == 0 {
+        return Vec::new();
+    }
+    let mut oldest: Vec<usize> = (0..tasks.len()).filter(|&i| !spared(&tasks[i])).collect();
+    oldest.sort_by_key(|&i| (tasks[i].updated_at, tasks[i].id.0));
+    let mut going = HashSet::new();
+    for i in oldest {
+        if over == 0 {
+            break;
+        }
+        over = over.saturating_sub(serialized(&tasks[i]));
+        going.insert(i);
+    }
+    let mut dropped = Vec::new();
+    let mut kept = Vec::with_capacity(tasks.len() - going.len());
+    for (i, task) in std::mem::take(tasks).into_iter().enumerate() {
+        if going.contains(&i) {
+            dropped.push(task);
+        } else {
+            kept.push(task);
+        }
+    }
+    *tasks = kept;
+    dropped
+}
+
+/// The window of an overview, and a mark of each of its tasks, to tell which changed from one to the next. Worked out
+/// once for every phone that reads windows.
+#[derive(Debug)]
+pub struct Window {
+    pub view: Overview,
+    marks: HashMap<TaskId, u64>,
+}
+
+impl Window {
+    pub fn of(whole: &Overview) -> Self {
+        let mark = |task: &TaskOverview| {
+            let mut hasher = DefaultHasher::new();
+            hasher.write(&serde_json::to_vec(task).unwrap_or_default());
+            hasher.finish()
+        };
+        Self { view: view(whole), marks: whole.tasks.iter().map(|t| (t.id, mark(t))).collect() }
+    }
+}
+
+/// What a phone that has the window `sent` needs to have `now` (of `whole`): what changed in it, every task gone from
+/// the computer (some the phone read in pages), and the tasks outside it that changed, the latest first within
+/// [`OLDER_BYTES`], for the phone to put in place of those it read in pages.
+pub fn patch(sent: &Window, now: &Window, whole: &Overview) -> OverviewPatch {
+    let mut patch = OverviewPatch::between(&sent.view, &now.view);
+    patch.deleted = sent.marks.keys().filter(|id| !now.marks.contains_key(id)).copied().collect();
+    patch.deleted.sort_unstable();
+    let shown: HashSet<TaskId> = now.view.tasks.iter().map(|t| t.id).collect();
+    let mut changed: Vec<&TaskOverview> = whole
+        .tasks
+        .iter()
+        .filter(|t| !shown.contains(&t.id) && sent.marks.get(&t.id).is_some_and(|m| Some(m) != now.marks.get(&t.id)))
+        .collect();
+    changed.sort_by_key(|t| Reverse((t.updated_at, t.id.0)));
+    let mut bytes = 0;
+    for task in changed {
+        let row = row(task);
+        bytes += serialized(&row);
+        if bytes > OLDER_BYTES {
+            break;
+        }
+        patch.older_tasks.push(row);
+    }
+    patch
 }
 
 /// Tasks left out of the window, newest first, after `before`; `project` only that project's. A page holds
@@ -285,12 +376,13 @@ fn fit_view(view: &mut Overview, bot: Option<TaskId>) {
 /// and whether there are more.
 pub fn task_page(
     overview: &Overview,
+    view: &Overview,
     project: Option<&str>,
     before: Option<TaskCursor>,
     limit: u32,
 ) -> (Vec<TaskOverview>, bool) {
     // What the window sent left out, whatever left it out.
-    let window: HashSet<TaskId> = view(overview).tasks.iter().map(|t| t.id).collect();
+    let window: HashSet<TaskId> = view.tasks.iter().map(|t| t.id).collect();
     let mut left: Vec<&TaskOverview> = overview
         .tasks
         .iter()
@@ -298,7 +390,7 @@ pub fn task_page(
         .filter(|t| project.is_none_or(|p| t.project == p))
         .filter(|t| before.is_none_or(|b| (t.updated_at, t.id.0) < (b.at, b.id.0)))
         .collect();
-    left.sort_by_key(|t| std::cmp::Reverse((t.updated_at, t.id.0)));
+    left.sort_by_key(|t| Reverse((t.updated_at, t.id.0)));
     let limit = if limit == 0 { PAGE_ROWS } else { (limit as usize).min(MAX_PAGE_ROWS) };
     let mut rows = Vec::new();
     let mut bytes = 0;
@@ -315,25 +407,45 @@ pub fn task_page(
     (rows, more)
 }
 
-/// Plans left out of the window, newest first, created before `before`; paged as [`task_page`].
-pub fn plan_page(overview: &Overview, before: Option<u64>, limit: u32) -> (Vec<PlanOverview>, bool) {
-    let kept: HashSet<u64> = view(overview).plans.iter().map(|p| p.id).collect();
-    let mut left: Vec<&PlanOverview> =
-        overview.plans.iter().filter(|p| !kept.contains(&p.id) && before.is_none_or(|b| p.created_at < b)).collect();
-    left.sort_by_key(|p| std::cmp::Reverse((p.created_at, p.id)));
+/// Plans left out of the window `view`, newest first, before `before` (created then, and with a lower id when it has
+/// one), with their tasks not in the window as its rows; paged as [`task_page`], the tasks counted in the bytes.
+pub fn plan_page(
+    overview: &Overview,
+    view: &Overview,
+    before: Option<(u64, Option<u64>)>,
+    limit: u32,
+) -> (Vec<PlanOverview>, Vec<TaskOverview>, bool) {
+    let kept: HashSet<u64> = view.plans.iter().map(|p| p.id).collect();
+    let earlier = |p: &PlanOverview| match before {
+        None => true,
+        Some((at, None)) => p.created_at < at,
+        Some((at, Some(id))) => (p.created_at, p.id) < (at, id),
+    };
+    let mut left: Vec<&PlanOverview> = overview.plans.iter().filter(|p| !kept.contains(&p.id) && earlier(p)).collect();
+    left.sort_by_key(|p| Reverse((p.created_at, p.id)));
     let limit = if limit == 0 { PAGE_ROWS } else { (limit as usize).min(MAX_PAGE_ROWS) };
+    let mut seen: HashSet<TaskId> = view.tasks.iter().map(|t| t.id).collect();
+    let by_id: HashMap<TaskId, &TaskOverview> = overview.tasks.iter().map(|t| (t.id, t)).collect();
     let mut plans = Vec::new();
+    let mut tasks = Vec::new();
     let mut bytes = 0;
     for plan in &left {
-        let size = serialized(plan);
+        let rows: Vec<TaskOverview> =
+            plan_tasks(plan).filter(|id| !seen.contains(id)).filter_map(|id| by_id.get(&id)).map(|t| row(t)).collect();
+        let size = serialized(plan) + rows.iter().map(serialized).sum::<usize>();
         if plans.len() == limit || (!plans.is_empty() && bytes + size > PAGE_BYTES) {
             break;
         }
         bytes += size;
         plans.push((*plan).clone());
+        for row in rows {
+            if seen.insert(row.id) {
+                tasks.push(row);
+            }
+        }
     }
     let more = plans.len() < left.len();
-    (plans, more)
+    (plans, tasks, more)
 }
 
 /// A project's base branch and branches, as the whole overview has them.
@@ -346,9 +458,8 @@ pub fn branches(overview: &Overview, project: &str) -> (String, Vec<String>) {
         .unwrap_or_default()
 }
 
-/// The tasks that went from one window to the next and are gone from the computer too (`whole`): phones drop what
-/// they keep of these only.
-pub fn deleted(removed: &[TaskId], whole: &Overview) -> Vec<TaskId> {
+/// The tasks of `removed` gone from the computer too (`whole`): phones drop what they keep of these only.
+fn deleted(removed: &[TaskId], whole: &Overview) -> Vec<TaskId> {
     let present: HashSet<TaskId> = whole.tasks.iter().map(|t| t.id).collect();
     removed.iter().filter(|id| !present.contains(id)).copied().collect()
 }
@@ -380,6 +491,7 @@ pub fn resume(view: &Overview, whole: &Overview, base: u64, rows: &[RowVersion])
         order: Some(view.tasks.iter().map(|t| t.id).collect()),
         set,
         whole: true,
+        older_tasks: Vec::new(),
     }
 }
 
@@ -445,11 +557,26 @@ mod tests {
         assert_eq!(cut.last, "Did the work on task 1.");
         let review = cut.review.as_ref().unwrap();
         assert!(review.findings.is_empty());
-        assert_eq!(review.brief, Some(ReviewBrief { findings: 3, waiting: 2, unlooked: 1, answered: true }));
+        let brief = review.brief.clone().unwrap();
+        assert_eq!(
+            brief,
+            ReviewBrief {
+                findings: 3,
+                waiting: 2,
+                unlooked: 1,
+                answered: true,
+                v: version(&full.review.as_ref().unwrap().findings)
+            }
+        );
         assert!(serialized(&cut) < 600, "{}", serialized(&cut));
         let mut decided = full.clone();
         decided.review.as_mut().unwrap().findings[0].decision = Some("accepted".into());
         assert_ne!(row(&decided).v, cut.v, "a change to a finding changes the row");
+        assert_ne!(row(&decided).review.unwrap().brief.unwrap().v, brief.v, "and the findings' version");
+        let mut talked = full.clone();
+        talked.last = "Something else.".into();
+        assert_ne!(row(&talked).v, cut.v);
+        assert_eq!(row(&talked).review.unwrap().brief.unwrap().v, brief.v, "the findings' version stays");
         let code = TaskOverview { last: "```\nonly code\n```".into(), ..task(2, "written", 1) };
         assert!(!row(&code).last.is_empty(), "a last message isn't taken for none");
     }
@@ -472,7 +599,7 @@ mod tests {
         let mut seen = HashSet::new();
         let mut before = None;
         loop {
-            let (page, more) = task_page(&whole, None, before, 0);
+            let (page, more) = task_page(&whole, &window, None, before, 0);
             assert!(!page.is_empty() && page.len() <= PAGE_ROWS);
             assert!(serialized(&page) <= PAGE_BYTES);
             assert!(page.windows(2).all(|w| w[0].updated_at > w[1].updated_at), "newest first");
@@ -486,7 +613,7 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), 940);
-        let (odd, _) = task_page(&whole, Some("odd"), None, 500);
+        let (odd, _) = task_page(&whole, &window, Some("odd"), None, 500);
         assert_eq!(odd.len(), MAX_PAGE_ROWS);
         assert!(odd.iter().all(|t| t.project == "odd"));
     }
@@ -546,10 +673,86 @@ mod tests {
         assert_eq!(runs, [5, 4, 3], "the newest three");
         let left = 60 - window.tasks.len() as u32;
         assert!(left > 0 && window.older.as_ref().unwrap().values().sum::<u32>() == left);
-        let (page, _) = task_page(&whole, None, None, 100);
+        let (page, _) = task_page(&whole, &window, None, None, 100);
         assert_eq!(page.len() as u32, left, "what the window left out is in the pages");
-        let (plans, more) = plan_page(&whole, None, 0);
+        let (plans, _, more) = plan_page(&whole, &window, None, 0);
         assert!(plans.len() == 9 && !more);
+    }
+
+    fn plan(id: u64, created_at: u64, status: &str, tasks: &[u64]) -> PlanOverview {
+        let agent = serde_json::json!({ "kind": "claude", "name": "Claude" });
+        let items: Vec<serde_json::Value> = tasks
+            .iter()
+            .map(|t| serde_json::json!({ "title": "x", "writer": agent, "reviewer": agent, "created": t }))
+            .collect();
+        serde_json::from_value(serde_json::json!({
+            "id": id, "title": format!("Plan {id}"), "createdAt": created_at, "items": items, "status": status
+        }))
+        .unwrap()
+    }
+
+    /// From one window to the next, phones hear of every task gone from the computer and of the ones outside the window
+    /// that changed (to put in place of those they read in pages), the latest first and within bytes.
+    #[test]
+    fn a_patch_tells_of_tasks_outside_the_window() {
+        let tasks: Vec<TaskOverview> = (1..=100).map(|i| task(i, "written", i)).collect();
+        let before = Window::of(&overview(tasks.clone()));
+        let mut after_tasks = tasks.clone();
+        after_tasks[4].title = "renamed".into();
+        after_tasks[7].title = "renamed too".into();
+        after_tasks.retain(|t| t.id.0 != 6 && t.id.0 != 100);
+        let whole = Overview { rev: 6, ..overview(after_tasks) };
+        let after = Window::of(&whole);
+        let patch = patch(&before, &after, &whole);
+        assert_eq!(patch.deleted, [TaskId(6), TaskId(100)]);
+        let older: Vec<u64> = patch.older_tasks.iter().map(|t| t.id.0).collect();
+        assert_eq!(older, [8, 5], "the latest first");
+        assert_eq!(patch.older_tasks[1].last, "Did the work on task 5.", "cut as the window's rows");
+        assert_eq!(patch.removed, [TaskId(100)]);
+        assert!(patch.tasks.iter().any(|t| t["id"] == 40), "40 came into the window");
+
+        let mut many = tasks.clone();
+        for t in &mut many[..40] {
+            t.title = "t".repeat(2_000);
+        }
+        let whole = Overview { rev: 7, ..overview(many) };
+        let patch = super::patch(&before, &Window::of(&whole), &whole);
+        assert!(!patch.older_tasks.is_empty() && serialized(&patch.older_tasks) <= OLDER_BYTES);
+        assert_eq!(patch.older_tasks[0].id.0, 40);
+    }
+
+    /// The history goes past plans made in the same millisecond, and has their tasks the window left out; the window
+    /// keeps the tasks of the plans it has whatever it leaves out to fit.
+    #[test]
+    fn plans_and_their_tasks() {
+        let mut whole = overview((1..=200).map(|i| task(i, "written", i)).collect());
+        whole.plans = (1..=20).map(|i| plan(i, 100 + i / 2, "approved", &[i, 200])).collect();
+        let window = view(&whole);
+        let mut seen = Vec::new();
+        let mut tasks = Vec::new();
+        let mut before = None;
+        loop {
+            let (plans, page_tasks, more) = plan_page(&whole, &window, before, 1);
+            let last = plans.last().unwrap();
+            before = Some((last.created_at, Some(last.id)));
+            seen.extend(plans.iter().map(|p| p.id));
+            tasks.extend(page_tasks.into_iter().map(|t| t.id.0));
+            if !more {
+                break;
+            }
+        }
+        assert_eq!(seen, (1..=10).rev().collect::<Vec<_>>(), "each of the ten left out, none skipped");
+        assert_eq!(tasks, (1..=10).rev().collect::<Vec<_>>(), "task 200 is in the window, not again");
+        let (old_way, _, more) = plan_page(&whole, &window, Some((105, None)), 0);
+        assert!(!more && old_way.iter().all(|p| p.created_at < 105), "a phone without the id as before");
+
+        let mut big = overview((1..=60).map(|i| task(i, "written", i)).collect());
+        big.plans = vec![plan(1, 1, "proposed", &[2])];
+        big.plans[0].title = "t".repeat(170_000);
+        let window = view(&big);
+        assert!(serialized(&window) <= VIEW_BYTES);
+        assert!(window.tasks.len() < 60, "{}", window.tasks.len());
+        assert!(window.tasks.iter().any(|t| t.id.0 == 2), "the plan's task stays");
     }
 
     /// A phone back with an older window gets the rows that differ, the ones to go (and which of those are gone from

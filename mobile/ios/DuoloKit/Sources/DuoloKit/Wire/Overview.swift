@@ -126,6 +126,8 @@ public struct ReviewBrief: Codable, Hashable, Sendable {
     public var unlooked: Int
     /// The writer answered some: reviewing again is a recheck.
     public var answered: Bool
+    /// The findings' version: changes when any of them does, and only then.
+    public var v: String
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -133,6 +135,7 @@ public struct ReviewBrief: Codable, Hashable, Sendable {
         waiting = try c.value(.waiting, or: 0)
         unlooked = try c.value(.unlooked, or: 0)
         answered = try c.value(.answered, or: false)
+        v = try c.value(.v, or: "")
     }
 }
 
@@ -183,14 +186,15 @@ public struct FindingOverview: Codable, Hashable, Sendable, Identifiable {
 }
 
 extension ReviewOverview {
-    /// Findings waiting for the user's decision, whether they are here or only counted (`brief`).
-    public var waitingCount: Int { findings.isEmpty ? brief?.waiting ?? 0 : findings.filter(\.awaitsYou).count }
+    /// Findings waiting for the user's decision, as counted in a window (`brief`: the findings read for it may be a little
+    /// behind), else as they are here.
+    public var waitingCount: Int { brief?.waiting ?? findings.filter(\.awaitsYou).count }
     /// Of those, the ones not looked at as they are now.
-    public var unlookedCount: Int {
-        findings.isEmpty ? brief?.unlooked ?? 0 : findings.filter { $0.awaitsYou && !$0.looked }.count
-    }
+    public var unlookedCount: Int { brief?.unlooked ?? findings.filter { $0.awaitsYou && !$0.looked }.count }
     /// The writer answered some findings: reviewing again is a recheck.
-    public var answered: Bool { findings.isEmpty ? brief?.answered ?? false : findings.contains { $0.fixed != nil } }
+    public var answered: Bool { brief?.answered ?? findings.contains { $0.fixed != nil } }
+    /// The version of the findings a window left out, the task's `v` from a computer that doesn't give one.
+    public func findingsVersion(of task: TaskOverview) -> String { brief.map(\.v).flatMap { $0.isEmpty ? nil : $0 } ?? task.v }
     /// Its findings were left out of the overview and aren't here yet.
     public var findingsLeftOut: Bool { findings.isEmpty && (brief?.findings ?? 0) > 0 }
 

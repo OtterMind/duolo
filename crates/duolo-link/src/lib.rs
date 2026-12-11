@@ -151,7 +151,10 @@ struct Shared {
     /// Connected to the server: frames go through [`Inner::outbox`].
     connected: bool,
     /// The overview last sent to each phone, to send only what changed next (docs/design/realtime-sync.md, B1).
-    sent: HashMap<String, Overview>,
+    sent: HashMap<String, Shown>,
+    /// The latest overview cut as phones read it, worked out once for all of them ([`Link::shown`]).
+    window: Option<Arc<window::Window>>,
+    fitted: Option<Arc<Overview>>,
     /// The tasks whose new events each phone wants pushed; a phone not in it (an old one) gets every task's.
     watching: HashMap<String, HashSet<duolo_core::TaskId>>,
     /// 最近一次广播的总览，内容变了才加 `rev`。
@@ -167,6 +170,23 @@ struct Shared {
     busy: HashSet<String>,
     /// Each phone's recent pushes and the reminders held to be summed up (`notify::for_phone`).
     pushed: HashMap<String, notify::Burst>,
+}
+
+/// The overview as a phone gets it ([`Link::shown`]).
+#[derive(Clone)]
+enum Shown {
+    Window(Arc<window::Window>),
+    /// All of it, cut to fit a message.
+    Whole(Arc<Overview>),
+}
+
+impl Shown {
+    fn overview(&self) -> &Overview {
+        match self {
+            Self::Window(window) => &window.view,
+            Self::Whole(overview) => overview,
+        }
+    }
 }
 
 impl Shared {
@@ -207,6 +227,8 @@ impl Link {
             status,
             connected: false,
             sent: HashMap::new(),
+            window: None,
+            fitted: None,
             watching: HashMap::new(),
             overview: None,
             rev: now_ms(),
@@ -418,7 +440,7 @@ impl Link {
             };
             // It doesn't have what was last sent to it (it missed some, or this computer restarted): all of it next,
             // or only the rows that differ from what it says it has.
-            if shared.sent.get(phone).map(|o| o.rev) != rev {
+            if shared.sent.get(phone).map(|o| o.overview().rev) != rev {
                 shared.sent.remove(phone);
             }
             match rev {
@@ -454,18 +476,47 @@ impl Link {
     }
 
     /// The overview as `phone` gets it: a window of it when it reads them, else all of it cut to fit a message.
-    fn shown(&self, phone: &str, whole: &Overview) -> Overview {
+    fn shown(&self, phone: &str, whole: &Overview) -> Shown {
         if self.reads(phone, feature::phone::OVERVIEW_WINDOW) {
-            return window::view(whole);
+            Shown::Window(self.window(whole))
+        } else {
+            Shown::Whole(self.fitted(whole))
         }
-        let mut shown = whole.clone();
-        let left_out = desk::fit_overview(&mut shown);
-        let told = std::mem::replace(&mut self.shared().left_out, left_out);
+    }
+
+    /// The window of `whole`, worked out once for every phone.
+    fn window(&self, whole: &Overview) -> Arc<window::Window> {
+        if let Some(window) = self.shared().window.clone().filter(|w| w.view.rev == whole.rev) {
+            return window;
+        }
+        // Off the lock: a long list takes a while.
+        let window = Arc::new(window::Window::of(whole));
+        let mut shared = self.shared();
+        if shared.window.as_ref().is_none_or(|w| w.view.rev < whole.rev) {
+            shared.window = Some(Arc::clone(&window));
+        }
+        window
+    }
+
+    /// All of `whole` cut to fit a message, worked out once for every phone that doesn't read windows.
+    fn fitted(&self, whole: &Overview) -> Arc<Overview> {
+        if let Some(fitted) = self.shared().fitted.clone().filter(|o| o.rev == whole.rev) {
+            return fitted;
+        }
+        let mut fitted = whole.clone();
+        let left_out = desk::fit_overview(&mut fitted);
+        let fitted = Arc::new(fitted);
+        let mut shared = self.shared();
+        if shared.fitted.as_ref().is_none_or(|o| o.rev < whole.rev) {
+            shared.fitted = Some(Arc::clone(&fitted));
+        }
+        let told = std::mem::replace(&mut shared.left_out, left_out);
+        drop(shared);
         if left_out != told {
             let (reviews, tasks) = left_out;
             self.log(&format!("overview too large: left out the findings of {reviews} reviews and {tasks} tasks"));
         }
-        shown
+        fitted
     }
 
     /// The overview for a phone as it goes out, sealed: only what changed since the one last sent to it when it reads
@@ -476,31 +527,30 @@ impl Link {
         // Taken out while the patch is worked out off the lock (a long list takes a while).
         let (sent, resume) = {
             let mut shared = self.shared();
-            if shared.sent.get(phone).is_some_and(|sent| sent.rev == whole.rev) {
+            if shared.sent.get(phone).is_some_and(|sent| sent.overview().rev == whole.rev) {
                 return None;
             }
             (shared.sent.remove(phone), shared.resume.remove(phone))
         };
         let current = self.shown(phone, &whole);
-        let windows = self.reads(phone, feature::phone::OVERVIEW_WINDOW);
-        let mut message = match (&sent, resume) {
-            (Some(sent), _) if self.reads(phone, feature::phone::OVERVIEW_PATCH) => {
-                let mut patch = OverviewPatch::between(sent, &current);
-                if windows {
-                    patch.deleted = window::deleted(&patch.removed, &whole);
-                }
-                DesktopMessage::OverviewPatch(Box::new(patch))
+        let patches = self.reads(phone, feature::phone::OVERVIEW_PATCH);
+        let mut message = match (&sent, resume, &current) {
+            (Some(Shown::Window(sent)), _, Shown::Window(now)) if patches => {
+                DesktopMessage::OverviewPatch(Box::new(window::patch(sent, now, &whole)))
             }
-            (None, Some((base, rows))) if windows => {
-                DesktopMessage::OverviewPatch(Box::new(window::resume(&current, &whole, base, &rows)))
+            (Some(Shown::Whole(sent)), _, Shown::Whole(now)) if patches => {
+                DesktopMessage::OverviewPatch(Box::new(OverviewPatch::between(sent, now)))
             }
-            _ => DesktopMessage::Overview(Box::new(current.clone())),
+            (None, Some((base, rows)), Shown::Window(now)) => {
+                DesktopMessage::OverviewPatch(Box::new(window::resume(&now.view, &whole, base, &rows)))
+            }
+            _ => DesktopMessage::Overview(Box::new(current.overview().clone())),
         };
         {
             let mut shared = self.shared();
             // A sync meanwhile recorded what the phone has: all of it is sure to fit.
             if shared.sent.contains_key(phone) {
-                message = DesktopMessage::Overview(Box::new(current.clone()));
+                message = DesktopMessage::Overview(Box::new(current.overview().clone()));
             }
             shared.sent.insert(phone.to_string(), current);
         }
@@ -515,15 +565,17 @@ impl Link {
         limit: u32,
     ) -> DesktopMessage {
         let whole = self.current_overview(None).unwrap_or_default();
-        let (tasks, more) = window::task_page(&whole, project.as_deref(), before, limit);
+        let window = self.window(&whole);
+        let (tasks, more) = window::task_page(&whole, &window.view, project.as_deref(), before, limit);
         DesktopMessage::TaskPage { project, tasks, more }
     }
 
-    /// Plans left out of the window ([`duolo_core::wire::PhoneMessage::PlanHistory`]).
-    pub(crate) fn plan_history(&self, before: Option<u64>, limit: u32) -> DesktopMessage {
+    /// Plans left out of the window ([`duolo_core::wire::PhoneMessage::PlanHistory`]), before a time and maybe an id.
+    pub(crate) fn plan_history(&self, before: Option<(u64, Option<u64>)>, limit: u32) -> DesktopMessage {
         let whole = self.current_overview(None).unwrap_or_default();
-        let (plans, more) = window::plan_page(&whole, before, limit);
-        DesktopMessage::PlanHistory { plans, more }
+        let window = self.window(&whole);
+        let (plans, tasks, more) = window::plan_page(&whole, &window.view, before, limit);
+        DesktopMessage::PlanHistory { plans, tasks, more }
     }
 
     /// A project's branches ([`duolo_core::wire::PhoneMessage::Branches`]).

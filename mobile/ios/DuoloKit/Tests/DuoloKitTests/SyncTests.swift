@@ -175,7 +175,7 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         func task(_ id: Int, v: String, state: String = "written", review: String = "") -> String {
             #"{"id":\#(id),"project":"shop","title":"T\#(id)","status":"idle","state":"\#(state)","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"updatedAt":\#(id),"seq":2,"v":"\#(v)"\#(review)}"#
         }
-        let brief = #","review":{"finishedAt":1,"ok":false,"verdict":"issues","round":2,"brief":{"findings":2,"waiting":1,"unlooked":1}}"#
+        let brief = #","review":{"finishedAt":1,"ok":false,"verdict":"issues","round":2,"brief":{"findings":2,"waiting":1,"unlooked":1,"v":"f1"}}"#
         let window = #"{"v":1,"type":"overview","rev":1,"older":{"shop":1},"tasks":[\#(task(5, v: "a")),\#(task(6, v: "b")),\#(task(7, v: "c", state: "issues", review: brief))]}"#
         for id: Int64 in [5, 6] {
             _ = try rig.store.append([try JSONDecoder().decode(TaskEvent.self, from: Data(#"{"task":\#(id),"seq":1,"at":1,"type":"message","speaker":"agent","agent":0,"text":"m"}"#.utf8))], task: id, latest: 1, for: "mac")
@@ -188,10 +188,16 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         rig.desktop(#"{"v":1,"type":"review_round","task":7,"round":2,"review":{"finishedAt":1,"ok":false,"verdict":"issues","round":2,"findings":[\#(finding)]},"output":"x"}"#)
         try await until("filled in") { try rig.store.overview("mac")?.tasks.first { $0.id == 7 }?.review?.findings.count == 1 }
         #expect(try rig.store.overview("mac")?.tasks.first { $0.id == 7 }?.review?.waitingCount == 1)
+        // The task changes, its findings don't: they stay, and aren't asked for again.
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":2,"base":1,"tasks":[\#(task(7, v: "c2", state: "issues", review: brief))]}"#)
+        try await until("task changed") { try rig.store.overview("mac")?.rev == 2 }
+        await rig.engine.refresh()
+        #expect(try rig.store.overview("mac")?.tasks.first { $0.id == 7 }?.review?.findings.count == 1)
+        #expect(rig.received.filter { $0["type"].string == "review_round" }.count == 1)
 
         // 5 is older now, 6 is gone from the computer.
-        rig.desktop(#"{"v":1,"type":"overview_patch","rev":2,"base":1,"removed":[5,6],"deleted":[6]}"#, id: "p2")
-        try await until("patched") { try rig.store.overview("mac")?.rev == 2 }
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":3,"base":2,"removed":[5,6],"deleted":[6]}"#, id: "p2")
+        try await until("patched") { try rig.store.overview("mac")?.rev == 3 }
         #expect(try rig.store.lastSeq("mac", 5) == 1 && rig.store.lastSeq("mac", 6) == 0)
         // The one that left is still listed, as a page's row: the pages go on from older ones.
         #expect(try rig.store.overview("mac")?.tasks.map(\.id) == [7, 5])
@@ -204,13 +210,31 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         #expect(await rig.engine.loadOlderTasks(project: nil))
         try await until("next page") { rig.received.last { $0["type"].string == "task_page" }?["before"]["id"].int == 2 }
 
+        // Tasks outside the window: 2 renamed, 5 gone from the computer; 9 was never read, and stays out.
+        let renamed = task(2, v: "d2").replacingOccurrences(of: #""T2""#, with: #""Renamed""#)
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":4,"base":3,"deleted":[5],"olderTasks":[\#(renamed),\#(task(9, v: "e"))]}"#)
+        try await until("older patched") { try rig.store.overview("mac")?.rev == 4 }
+        #expect(try rig.store.overview("mac")?.tasks.map(\.id) == [7, 2])
+        #expect(try rig.store.overview("mac")?.tasks.last?.title == "Renamed")
+
         // Back again: the phone says which rows it has.
         await rig.engine.refresh()
         try await until("rows") { rig.received.last { $0["type"].string == "sync" }?["rows"].array.map { $0["id"].int } == [7] }
 
-        // A whole window drops the pages read before: they go on from where it ends now.
-        rig.desktop(#"{"v":1,"type":"overview","rev":3,"older":{"shop":2},"tasks":[\#(task(7, v: "c"))]}"#)
-        try await until("window") { try rig.store.overview("mac")?.rev == 3 }
+        // A computer that doesn't know what it sent: the pages read before may be stale, and are read again.
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":5,"base":4,"set":{"older":{"shop":2}},"whole":true}"#)
+        try await until("whole patch") { try rig.store.overview("mac")?.rev == 5 }
+        #expect(try rig.store.overview("mac")?.tasks.map(\.id) == [7])
+        #expect(await rig.engine.loadOlderTasks(project: nil))
+        try await until("from the window's end") {
+            rig.received.last { $0["type"].string == "task_page" }.map { $0["before"] == .null } == true
+        }
+
+        // So does a whole window: they go on from where it ends now.
+        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(2, v: "d2"))],"more":true}"#)
+        try await until("page kept again") { try rig.store.overview("mac")?.tasks.contains { $0.id == 2 } == true }
+        rig.desktop(#"{"v":1,"type":"overview","rev":6,"older":{"shop":2},"tasks":[\#(task(7, v: "c"))]}"#)
+        try await until("window") { try rig.store.overview("mac")?.rev == 6 }
         #expect(try rig.store.overview("mac")?.tasks.map(\.id) == [7])
     }
 

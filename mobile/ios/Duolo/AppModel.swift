@@ -257,10 +257,15 @@ final class AppModel {
             loadingOlder = false
         case .olderReset:
             olderMore = [:]
+            // Their tasks went with the pages: read again.
+            if !historyPlans.isEmpty {
+                historyPlans = []
+                Task { await loadPlanHistory() }
+            }
         case .planHistory(let plans, let more):
             for plan in plans where !historyPlans.contains(where: { $0.id == plan.id }) { historyPlans.append(plan) }
             // A few pages at most (the computer keeps a page within bounds): the rest come right after.
-            if more, let oldest = plans.map(\.createdAt).min(), let engine { Task { await engine.requestPlanHistory(before: oldest) } }
+            if more, let oldest = Self.oldest(plans), let engine { Task { await engine.requestPlanHistory(before: oldest) } }
         case .branches(let project, _, let list):
             branchLists[project] = list
         }
@@ -271,6 +276,8 @@ final class AppModel {
     /// Whether tasks older than the window may still be read, by project ("" for all); unknown until a page says.
     private(set) var olderMore: [String: Bool] = [:]
     private(set) var loadingOlder = false
+    /// Counts the pages asked for, so the wait for one doesn't end another's.
+    private var olderAsked = 0
     /// Plans left out of the window, read for the request history.
     private(set) var historyPlans: [PlanOverview] = []
     /// Each project's branches, read for a new task's base.
@@ -287,15 +294,27 @@ final class AppModel {
     /// Reads the next page of older tasks of the project picked (or of all).
     func loadOlderTasks() async {
         guard let engine, !loadingOlder else { return }
-        loadingOlder = await engine.loadOlderTasks(project: currentProject?.id)
+        // Before asking: the page may come before the ask returns.
+        loadingOlder = true
+        olderAsked += 1
+        let asked = olderAsked
+        guard await engine.loadOlderTasks(project: currentProject?.id) else {
+            loadingOlder = false
+            return
+        }
         try? await Task.sleep(for: Self.answerWithin)
-        loadingOlder = false
+        if olderAsked == asked { loadingOlder = false }
     }
 
     /// Reads the plans left out of the window (the request history), all pages.
     func loadPlanHistory() async {
         guard let engine, overview?.olderPlans ?? 0 > historyPlans.count else { return }
-        await engine.requestPlanHistory(before: historyPlans.map(\.createdAt).min())
+        await engine.requestPlanHistory(before: Self.oldest(historyPlans))
+    }
+
+    /// The oldest of `plans`, by when they were made and then their ids, as the computer pages them.
+    private static func oldest(_ plans: [PlanOverview]) -> PlanOverview? {
+        plans.min { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
     }
 
     /// Reads a project's branches; the overview of a window doesn't carry them.

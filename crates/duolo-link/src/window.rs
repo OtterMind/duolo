@@ -23,8 +23,13 @@ pub const MAX_PAGE_ROWS: usize = 100;
 pub const PAGE_BYTES: usize = 64 * 1024;
 /// Plans in the window besides those waiting for approval: the latest.
 const WINDOW_PLANS: usize = 10;
-/// An automation's runs in the window: the phone shows the last three.
+/// An automation's runs in the window (newest first): the phone shows three.
 const WINDOW_RUNS: usize = 3;
+/// An automation's prompt in the window: phones don't show it, so a little is enough to tell it by.
+const AUTOMATION_PROMPT_CHARS: usize = 200;
+/// The whole window at most, serialized: past it (many plans or automations), only the plans waiting for approval
+/// stay, then the latest tasks go, oldest first, until it fits.
+const VIEW_BYTES: usize = crate::desk::MAX_PLAIN;
 /// A task's last message, or a run's summary, in the window: its first sentence, at most this long.
 const EXCERPT_CHARS: usize = 120;
 /// What is kept of a last message whose first sentence is empty (only code), so it isn't taken for none.
@@ -194,7 +199,7 @@ fn window_tasks(overview: &Overview) -> Vec<usize> {
     }
     for automation in &overview.automations {
         wanted.extend(automation.task);
-        wanted.extend(automation.runs.iter().rev().take(WINDOW_RUNS).filter_map(|r| r.task));
+        wanted.extend(automation.runs.iter().take(WINDOW_RUNS).filter_map(|r| r.task));
     }
     let tasks = &overview.tasks;
     let needed = |i: usize| active(&tasks[i]) || wanted.contains(&tasks[i].id);
@@ -242,13 +247,37 @@ pub fn view(overview: &Overview) -> Overview {
         project.branches.clear();
     }
     for automation in &mut view.automations {
-        let skip = automation.runs.len().saturating_sub(WINDOW_RUNS);
-        automation.runs.drain(..skip);
+        automation.runs.truncate(WINDOW_RUNS);
+        automation.prompt = cut(&automation.prompt, AUTOMATION_PROMPT_CHARS);
         for run in &mut automation.runs {
             run.summary = cut(&excerpt(&run.summary), EXCERPT_CHARS);
         }
     }
+    fit_view(&mut view, overview.bot);
     view
+}
+
+/// Keeps the window within [`VIEW_BYTES`] whatever else it holds: the plans not waiting for approval go first (they are
+/// read with the history), then the latest tasks that don't need the user, oldest first.
+fn fit_view(view: &mut Overview, bot: Option<TaskId>) {
+    if serialized(view) <= VIEW_BYTES {
+        return;
+    }
+    let before = view.plans.len();
+    view.plans.retain(|p| p.status == "proposed");
+    view.older_plans += (before - view.plans.len()) as u32;
+    let mut size = serialized(view);
+    while size > VIEW_BYTES {
+        let Some(i) = (0..view.tasks.len())
+            .filter(|&i| Some(view.tasks[i].id) != bot && !active(&view.tasks[i]))
+            .min_by_key(|&i| (view.tasks[i].updated_at, view.tasks[i].id.0))
+        else {
+            break;
+        };
+        let task = view.tasks.remove(i);
+        size -= serialized(&task);
+        *view.older.get_or_insert_with(BTreeMap::new).entry(task.project).or_default() += 1;
+    }
 }
 
 /// Tasks left out of the window, newest first, after `before`; `project` only that project's. A page holds
@@ -260,10 +289,12 @@ pub fn task_page(
     before: Option<TaskCursor>,
     limit: u32,
 ) -> (Vec<TaskOverview>, bool) {
-    let window: HashSet<usize> = window_tasks(overview).into_iter().collect();
-    let mut left: Vec<&TaskOverview> = (0..overview.tasks.len())
-        .filter(|i| !window.contains(i))
-        .map(|i| &overview.tasks[i])
+    // What the window sent left out, whatever left it out.
+    let window: HashSet<TaskId> = view(overview).tasks.iter().map(|t| t.id).collect();
+    let mut left: Vec<&TaskOverview> = overview
+        .tasks
+        .iter()
+        .filter(|t| !window.contains(&t.id))
         .filter(|t| project.is_none_or(|p| t.project == p))
         .filter(|t| before.is_none_or(|b| (t.updated_at, t.id.0) < (b.at, b.id.0)))
         .collect();
@@ -286,7 +317,7 @@ pub fn task_page(
 
 /// Plans left out of the window, newest first, created before `before`; paged as [`task_page`].
 pub fn plan_page(overview: &Overview, before: Option<u64>, limit: u32) -> (Vec<PlanOverview>, bool) {
-    let kept: HashSet<u64> = window_plans(overview).iter().map(|p| p.id).collect();
+    let kept: HashSet<u64> = view(overview).plans.iter().map(|p| p.id).collect();
     let mut left: Vec<&PlanOverview> =
         overview.plans.iter().filter(|p| !kept.contains(&p.id) && before.is_none_or(|b| p.created_at < b)).collect();
     left.sort_by_key(|p| std::cmp::Reverse((p.created_at, p.id)));
@@ -472,6 +503,53 @@ mod tests {
         assert!(serialized(&window.tasks) <= WINDOW_BYTES);
         assert!(window.tasks.len() < 60 && window.tasks.iter().any(|t| t.id.0 == 1));
         assert!(window.tasks.iter().any(|t| t.id.0 == 60) && !window.tasks.iter().any(|t| t.id.0 == 2));
+    }
+
+    /// Whatever else the window holds, it fits: plans not waiting for approval go to the history, then the latest tasks
+    /// to the pages. An automation keeps its newest three runs.
+    #[test]
+    fn a_window_fits_whatever_else_it_holds() {
+        use duolo_core::wire::{AutomationOverview, AutomationRunOverview};
+        let run = |n: u64| AutomationRunOverview {
+            at: n,
+            task: Some(TaskId(n)),
+            status: "ok".into(),
+            reason: None,
+            summary: format!("Run {n}. {}", "x".repeat(500)),
+        };
+        let automation = |id: u64| AutomationOverview {
+            id,
+            name: format!("Job {id}"),
+            cron: "0 9 * * *".into(),
+            enabled: true,
+            auto_paused: false,
+            next_run_at: None,
+            project: None,
+            task: None,
+            prompt: "p".repeat(5_000),
+            runs: (1..=5).rev().map(run).collect(),
+        };
+        let plan = |id: u64, status: &str| -> PlanOverview {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "title": "t".repeat(3_000), "createdAt": id, "items": [], "status": status
+            }))
+            .unwrap()
+        };
+        let mut whole = overview((1..=60).map(|i| task(i, "written", i)).collect());
+        whole.automations = (1..=320).map(automation).collect();
+        whole.plans = (1..=10).map(|i| plan(i, if i == 1 { "proposed" } else { "approved" })).collect();
+        let window = view(&whole);
+        assert!(serialized(&window) <= VIEW_BYTES, "{}", serialized(&window));
+        assert_eq!(window.plans.iter().map(|p| p.id).collect::<Vec<_>>(), [1], "only the plan waiting for approval");
+        assert_eq!(window.older_plans, 9);
+        let runs: Vec<u64> = window.automations[0].runs.iter().map(|r| r.at).collect();
+        assert_eq!(runs, [5, 4, 3], "the newest three");
+        let left = 60 - window.tasks.len() as u32;
+        assert!(left > 0 && window.older.as_ref().unwrap().values().sum::<u32>() == left);
+        let (page, _) = task_page(&whole, None, None, 100);
+        assert_eq!(page.len() as u32, left, "what the window left out is in the pages");
+        let (plans, more) = plan_page(&whole, None, 0);
+        assert!(plans.len() == 9 && !more);
     }
 
     /// A phone back with an older window gets the rows that differ, the ones to go (and which of those are gone from

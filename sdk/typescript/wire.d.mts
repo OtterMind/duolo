@@ -69,7 +69,7 @@ export type LogParams = { level: LogLevel; message: string };
 
 export type NotifyParams = { body: string; task?: number | null; title: string };
 
-export type Overview = { agents?: Array<AgentOption>; automations?: Array<AutomationOverview>; automationsDisabled?: boolean; badge?: number | null; badgeAt?: number; bot?: number | null; botAsk?: (BotAskOverview | null); botHome?: (BotHomeOverview | null); dispatchDisabled?: boolean; features?: Array<string>; noticeAt?: number; plans?: Array<PlanOverview>; projects?: Array<ProjectOverview>; rev: number; reviewer?: string; reviewsDisabled?: boolean; tasks?: Array<TaskOverview>; theme?: (PhoneTheme | null); voice?: VoiceOverview; writer?: string };
+export type Overview = { agents?: Array<AgentOption>; automations?: Array<AutomationOverview>; automationsDisabled?: boolean; badge?: number | null; badgeAt?: number; bot?: number | null; botAsk?: (BotAskOverview | null); botHome?: (BotHomeOverview | null); dispatchDisabled?: boolean; features?: Array<string>; noticeAt?: number; older?: Record<string, number> | null; olderPlans?: number; plans?: Array<PlanOverview>; projects?: Array<ProjectOverview>; rev: number; reviewer?: string; reviewsDisabled?: boolean; tasks?: Array<TaskOverview>; theme?: (PhoneTheme | null); voice?: VoiceOverview; writer?: string };
 
 export type PhoneTheme = { dark?: Record<string, string>; light?: Record<string, string> };
 
@@ -95,7 +95,9 @@ export type QuotaEvent = { account: number; agent: string; at: number; minutes?:
 
 export type QuotaKind = "quota_changed" | "quota_warning" | "quota_limit" | "quota_reset";
 
-export type ReviewOverview = { earlier?: Array<number>; findings?: Array<FindingOverview>; finishedAt: number; focus?: string | null; issues?: number; ok: boolean; reason?: string | null; reviewer?: string | null; round?: number; staleBase?: string | null; summary?: string; truncated?: boolean; verdict: string };
+export type ReviewBrief = { answered?: boolean; findings: number; unlooked?: number; waiting?: number };
+
+export type ReviewOverview = { brief?: (ReviewBrief | null); earlier?: Array<number>; findings?: Array<FindingOverview>; finishedAt: number; focus?: string | null; issues?: number; ok: boolean; reason?: string | null; reviewer?: string | null; round?: number; staleBase?: string | null; summary?: string; truncated?: boolean; verdict: string };
 
 export type ScheduleFireParams = { run: number; schedule: string };
 
@@ -119,7 +121,7 @@ export type TaskEvent = { at: number; seq: number; task: number } & ({ branch: s
 
 export type TaskGrants = { grants: Record<string, string | null>; task: number };
 
-export type TaskOverview = { account?: string | null; accountPinned?: boolean; automation?: string | null; branch?: string; diff?: (DiffOverview | null); host?: string | null; id: number; inPlace?: boolean; last?: string; project: string; prompt?: (PromptOverview | null); repliesUnseen?: boolean; repo?: string; resumable?: Array<string>; review?: (ReviewOverview | null); reviewRun?: number | null; reviewer: AgentOption; reviewingSince?: number | null; screen?: string | null; seq?: number; since?: number; state?: TaskState; status: string; title: string; turn?: number; untitled?: boolean; updatedAt: number; waiting?: Array<string>; writer: AgentOption };
+export type TaskOverview = { account?: string | null; accountPinned?: boolean; automation?: string | null; branch?: string; diff?: (DiffOverview | null); host?: string | null; id: number; inPlace?: boolean; last?: string; project: string; prompt?: (PromptOverview | null); repliesUnseen?: boolean; repo?: string; resumable?: Array<string>; review?: (ReviewOverview | null); reviewRun?: number | null; reviewer: AgentOption; reviewingSince?: number | null; screen?: string | null; seq?: number; since?: number; state?: TaskState; status: string; title: string; turn?: number; untitled?: boolean; updatedAt: number; v?: string; waiting?: Array<string>; writer: AgentOption };
 
 export type TaskState = ("review_failed" | "writing" | "reviewing" | "passed" | "ended" | "not_started" | "needs_you" | "issues" | "crashed" | "reviewed" | "written");
 

@@ -263,8 +263,8 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await until("round 2 filled in") { try findings() == 1 }
     }
 
-    /// A page read before a patch doesn't undo it: a task the patch had gone stays gone, one it changed stays as it
-    /// had it. One read after is kept.
+    /// A page read before a patch doesn't undo it: a task the patch had gone stays gone, one it changed is as it had it
+    /// (read before or not). One read after is kept; ones read before a whole window aren't.
     @Test func aPageReadBeforeAPatchDoesNotUndoIt() async throws {
         let rig = try Rig()
         try await rig.online()
@@ -272,16 +272,29 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await until("window") { try rig.store.overview("mac")?.rev == 10 }
         rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(5, v: "b")),\#(task(4, v: "c"))],"more":true,"rev":10}"#)
         try await until("page") { try rig.store.overview("mac")?.tasks.count == 3 }
-        // 5 gone, 4 renamed; then plans read before that, with both.
+        // 5 gone, 4 and 6 (not read yet) renamed; then plans read before that, with all three.
         let renamed = task(4, v: "c2").replacingOccurrences(of: #""T4""#, with: #""Renamed""#)
-        rig.desktop(#"{"v":1,"type":"overview_patch","rev":12,"base":10,"deleted":[5],"olderTasks":[\#(renamed)]}"#)
+        let six = task(6, v: "f2").replacingOccurrences(of: #""T6""#, with: #""Six""#)
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":12,"base":10,"deleted":[5],"olderTasks":[\#(renamed),\#(six)]}"#)
         try await until("patched") { try rig.store.overview("mac")?.rev == 12 }
         let plan = #"{"id":1,"title":"P","createdAt":1,"items":[{"title":"x","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"created":5},{"title":"y","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"created":4}],"status":"approved"}"#
-        rig.desktop(#"{"v":1,"type":"plan_history","plans":[\#(plan)],"tasks":[\#(task(5, v: "b")),\#(task(4, v: "c"))],"more":false,"rev":11}"#)
+        rig.desktop(#"{"v":1,"type":"plan_history","plans":[\#(plan)],"tasks":[\#(task(5, v: "b")),\#(task(4, v: "c")),\#(task(6, v: "f"))],"more":false,"rev":11}"#)
         rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(3, v: "d"))],"more":false,"rev":12}"#)
         try await until("later page") { try rig.store.overview("mac")?.tasks.contains { $0.id == 3 } == true }
-        #expect(try Set(rig.store.overview("mac")?.tasks.map(\.id) ?? []) == [7, 4, 3])
+        #expect(try Set(rig.store.overview("mac")?.tasks.map(\.id) ?? []) == [7, 4, 6, 3])
         #expect(try rig.store.overview("mac")?.tasks.first { $0.id == 4 }?.title == "Renamed")
+        #expect(try rig.store.overview("mac")?.tasks.first { $0.id == 6 }?.title == "Six")
+
+        // A whole window: answers read before it are dropped, and the pages go on from its end.
+        rig.desktop(#"{"v":1,"type":"overview","rev":20,"older":{"shop":3},"tasks":[\#(task(7, v: "a"))]}"#)
+        try await until("whole window") { try rig.store.overview("mac")?.rev == 20 }
+        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(2, v: "g"))],"more":false,"rev":12}"#)
+        rig.desktop(#"{"v":1,"type":"plan_history","plans":[\#(plan)],"tasks":[\#(task(8, v: "h"))],"more":false,"rev":12}"#)
+        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(1, v: "i"))],"more":true,"rev":20}"#)
+        try await until("page after it") { try rig.store.overview("mac")?.tasks.contains { $0.id == 1 } == true }
+        #expect(try Set(rig.store.overview("mac")?.tasks.map(\.id) ?? []) == [7, 1])
+        #expect(await rig.engine.loadOlderTasks(project: nil))
+        try await until("from the page after it") { rig.received.last { $0["type"].string == "task_page" }?["before"]["id"].int == 1 }
     }
 
     @Test func asksForAnOverviewWhenTheComputerIsOnline() async throws {

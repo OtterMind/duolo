@@ -438,8 +438,8 @@ class SyncTest {
         rig.engine.stop()
     }
 
-    /** A page read before a patch doesn't undo it: a task the patch had gone stays gone, one it changed stays as it had
-     *  it. One read after is kept. The same as on iOS. */
+    /** A page read before a patch doesn't undo it: a task the patch had gone stays gone, one it changed is as it had it
+     *  (read before or not). One read after is kept; ones read before a whole window aren't. The same as on iOS. */
     @Test
     fun aPageReadBeforeAPatchDoesNotUndoIt() = test {
         val rig = Rig()
@@ -448,18 +448,33 @@ class SyncTest {
         until("window") { rig.store.overview("mac")?.rev == 10L }
         rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(5, "b")},${task(4, "c")}],"more":true,"rev":10}""")
         until("page") { rig.store.overview("mac")?.tasks?.size == 3 }
-        // 5 gone, 4 renamed; then plans read before that, with both.
+        // 5 gone, 4 and 6 (not read yet) renamed; then plans read before that, with all three.
         val renamed = task(4, "c2").replace("\"T4\"", "\"Renamed\"")
-        rig.desktop("""{"v":1,"type":"overview_patch","rev":12,"base":10,"deleted":[5],"olderTasks":[$renamed]}""")
+        val six = task(6, "f2").replace("\"T6\"", "\"Six\"")
+        rig.desktop("""{"v":1,"type":"overview_patch","rev":12,"base":10,"deleted":[5],"olderTasks":[$renamed,$six]}""")
         until("patched") { rig.store.overview("mac")?.rev == 12L }
         val agent = """{"kind":"claude","name":"Claude"}"""
         val plan = """{"id":1,"title":"P","createdAt":1,"items":[{"title":"x","writer":$agent,"reviewer":$agent,"created":5},""" +
             """{"title":"y","writer":$agent,"reviewer":$agent,"created":4}],"status":"approved"}"""
-        rig.desktop("""{"v":1,"type":"plan_history","plans":[$plan],"tasks":[${task(5, "b")},${task(4, "c")}],"more":false,"rev":11}""")
+        rig.desktop("""{"v":1,"type":"plan_history","plans":[$plan],"tasks":[${task(5, "b")},${task(4, "c")},${task(6, "f")}],"more":false,"rev":11}""")
         rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(3, "d")}],"more":false,"rev":12}""")
         until("later page") { rig.store.overview("mac")?.tasks?.any { it.id == 3L } == true }
-        assertEquals(setOf(7L, 4L, 3L), rig.store.overview("mac")?.tasks?.map { it.id }?.toSet())
+        assertEquals(setOf(7L, 4L, 6L, 3L), rig.store.overview("mac")?.tasks?.map { it.id }?.toSet())
         assertEquals("Renamed", rig.store.overview("mac")?.tasks?.firstOrNull { it.id == 4L }?.title)
+        assertEquals("Six", rig.store.overview("mac")?.tasks?.firstOrNull { it.id == 6L }?.title)
+
+        // A whole window: answers read before it are dropped, and the pages go on from its end.
+        rig.desktop("""{"v":1,"type":"overview","rev":20,"older":{"shop":3},"tasks":[${task(7, "a")}]}""")
+        until("whole window") { rig.store.overview("mac")?.rev == 20L }
+        rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(2, "g")}],"more":false,"rev":12}""")
+        rig.desktop("""{"v":1,"type":"plan_history","plans":[$plan],"tasks":[${task(8, "h")}],"more":false,"rev":12}""")
+        rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(1, "i")}],"more":true,"rev":20}""")
+        until("page after it") { rig.store.overview("mac")?.tasks?.any { it.id == 1L } == true }
+        assertEquals(setOf(7L, 1L), rig.store.overview("mac")?.tasks?.map { it.id }?.toSet())
+        assertTrue(rig.engine.loadOlderTasks(null))
+        until("from the page after it") {
+            rig.received.lastOrNull { it.text("type") == "task_page" }?.get("before")?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull == 1L
+        }
         rig.engine.stop()
     }
 

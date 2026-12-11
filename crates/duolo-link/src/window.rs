@@ -36,7 +36,8 @@ const VIEW_BYTES: usize = crate::desk::MAX_PLAIN;
 const EXCERPT_CHARS: usize = 120;
 /// What is kept of a last message whose first sentence is empty (only code), so it isn't taken for none.
 const NO_EXCERPT_CHARS: usize = 200;
-/// The tasks outside the window that changed, in a patch at most, serialized: past it, the rest go in the next one.
+/// The tasks outside the window that changed, in a patch at most, serialized: past it, the rest go in the next one (the
+/// first goes whatever its size, so each patch has one).
 const OLDER_BYTES: usize = 32 * 1024;
 
 /// Whether the phone reads windows.
@@ -374,7 +375,7 @@ pub fn patch(
         }
         let row = row(task);
         bytes += serialized(&row);
-        if bytes > OLDER_BYTES {
+        if bytes > OLDER_BYTES && !patch.older_tasks.is_empty() {
             left.insert(task.id);
             continue;
         }
@@ -750,6 +751,19 @@ mod tests {
             owed = left;
         }
         assert_eq!(sent, (1..=40).collect());
+
+        // A row past the bytes on its own still goes, first in a patch.
+        let mut big = tasks.clone();
+        big[0].title = "t".repeat(40_000);
+        let whole = Overview { rev: 8, ..overview(big) };
+        let now = Window::of(&whole);
+        let owed: HashSet<TaskId> = [TaskId(1), TaskId(2)].into();
+        let (first, left) = super::patch(&now, &now, &whole, &owed);
+        let (second, left) = super::patch(&now, &now, &whole, &left);
+        assert!(left.is_empty());
+        let mut sent: Vec<u64> = first.older_tasks.iter().chain(&second.older_tasks).map(|t| t.id.0).collect();
+        sent.sort_unstable();
+        assert_eq!(sent, [1, 2]);
     }
 
     /// The history goes past plans made in the same millisecond, and has their tasks the window left out; the window

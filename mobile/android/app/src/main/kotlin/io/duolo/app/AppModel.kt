@@ -226,6 +226,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     /** Plans left out of the window, read for the request history. */
     var historyPlans by mutableStateOf<List<PlanOverview>>(emptyList())
+    /** The request history was read for this computer: read again when the pages start over. */
+    private var historyAsked = false
         private set
 
     /** Each project's branches, read for a new task's base. */
@@ -300,6 +302,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         diffs = emptyMap()
         olderMore = emptyMap()
         historyPlans = emptyList()
+        historyAsked = false
         branchLists = emptyMap()
         link = SyncEngine.Link.Connecting
         prefs.edit { putString("computer", computer?.id) }
@@ -358,8 +361,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             }
             SyncEngine.Change.OlderReset -> {
                 olderMore = emptyMap()
-                // Their tasks went with the pages: read again.
-                if (historyPlans.isNotEmpty()) {
+                // Their tasks went with the pages (and an answer on its way is dropped): read again.
+                if (historyAsked) {
                     historyPlans = emptyList()
                     loadPlanHistory()
                 }
@@ -409,6 +412,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     fun loadPlanHistory() {
         val engine = engine ?: return
         if ((overview?.olderPlans ?: 0) <= historyPlans.size) return
+        historyAsked = true
         scope.launch { engine.requestPlanHistory(oldest(historyPlans)) }
     }
 

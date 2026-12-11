@@ -201,6 +201,7 @@ final class AppModel {
         diffs = [:]
         olderMore = [:]
         historyPlans = []
+        historyAsked = false
         branchLists = [:]
         link = .connecting
         defaults.set(computer?.id, forKey: "computer")
@@ -257,8 +258,8 @@ final class AppModel {
             loadingOlder = false
         case .olderReset:
             olderMore = [:]
-            // Their tasks went with the pages: read again.
-            if !historyPlans.isEmpty {
+            // Their tasks went with the pages (and an answer on its way is dropped): read again.
+            if historyAsked {
                 historyPlans = []
                 Task { await loadPlanHistory() }
             }
@@ -280,6 +281,8 @@ final class AppModel {
     private var olderAsked = 0
     /// Plans left out of the window, read for the request history.
     private(set) var historyPlans: [PlanOverview] = []
+    /// The request history was read for this computer: read again when the pages start over.
+    private var historyAsked = false
     /// Each project's branches, read for a new task's base.
     private(set) var branchLists: [String: [String]] = [:]
 
@@ -309,6 +312,7 @@ final class AppModel {
     /// Reads the plans left out of the window (the request history), all pages.
     func loadPlanHistory() async {
         guard let engine, overview?.olderPlans ?? 0 > historyPlans.count else { return }
+        historyAsked = true
         await engine.requestPlanHistory(before: Self.oldest(historyPlans))
     }
 

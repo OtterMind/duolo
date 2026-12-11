@@ -117,9 +117,9 @@ public actor SyncEngine {
     private var hydrating: [Int64: ReadFindings] = [:]
     /// Where the next page of older tasks starts, by project ("" for all of them).
     private var pageCursors: [String: TaskCursor] = [:]
-    /// The overview's rev when a patch last had a task outside the window (gone, changed, or out of it): a page read
-    /// before has it older (`fresh`).
-    private var olderAt: [Int64: Int64] = [:]
+    /// The overview's rev when a patch last had a task outside the window, and its row there (none when gone, or out of
+    /// the window and kept already): a page read before has it older (`fresh`).
+    private var olderAt: [Int64: (rev: Int64, row: TaskOverview?)] = [:]
     /// The rev of the whole window the pages are read again from: a page read before is stale.
     private var olderSince: Int64 = 0
     private var observers: [UUID: AsyncStream<Change>.Continuation] = [:]
@@ -307,12 +307,17 @@ public actor SyncEngine {
         await request(.sync(rev: rev, features: PhoneFeature.all, watching: watching(), rows: rows))
     }
 
-    /// The tasks of a page read at `rev` that no patch since had otherwise (gone, or newer); all of them from a
-    /// computer that doesn't say when it read them.
+    /// A page read before the whole window the pages are read again from: none of it holds.
+    private func stale(_ rev: Int64) -> Bool { rev != 0 && rev < olderSince }
+
+    /// The tasks of a page read at `rev`, as a patch since had them (gone, or a newer row); all of them as they are from
+    /// a computer that doesn't say when it read them.
     private func fresh(_ tasks: [TaskOverview], _ rev: Int64) -> [TaskOverview] {
         guard rev != 0 else { return tasks }
-        guard rev >= olderSince else { return [] }
-        return tasks.filter { (olderAt[$0.id] ?? 0) <= rev }
+        return tasks.compactMap { task in
+            guard let later = olderAt[task.id], later.rev > rev else { return task }
+            return later.row
+        }
     }
 
     /// Asks for the findings a window left out, for the tasks that show them: those with findings waiting for a
@@ -451,6 +456,7 @@ public actor SyncEngine {
                     try store.clearOlder(for: computer.id)
                     pageCursors = [:]
                     olderSince = overview.rev
+                    olderAt = [:]
                     emit(.olderReset)
                 }
                 emit(.overview)
@@ -462,12 +468,14 @@ public actor SyncEngine {
             switch try store.apply(patch, for: computer.id) {
             case .applied:
                 try store.forget(patch.deleted, for: computer.id)
-                for task in patch.deleted + patch.removed + patch.olderTasks.map(\.id) { olderAt[task] = patch.rev }
+                for task in patch.deleted + patch.removed { olderAt[task] = (patch.rev, nil) }
+                for row in patch.olderTasks { olderAt[row.id] = (patch.rev, row) }
                 if patch.whole {
                     // From a computer that doesn't know what it sent: what was read in pages may be stale.
                     try store.clearOlder(for: computer.id)
                     pageCursors = [:]
                     olderSince = patch.rev
+                    olderAt = [:]
                     emit(.olderReset)
                 }
                 emit(.overview)
@@ -547,13 +555,18 @@ public actor SyncEngine {
         case .fileDiff(let task, let path, let to, let diff, let error):
             emit(.fileDiff(task: task, path: path, to: to, diff: diff, error: error))
         case .taskPage(let project, let tasks, let more, let rev):
-            try store.saveOlder(fresh(tasks, rev), for: computer.id)
-            if let oldest = tasks.last, rev == 0 || rev >= olderSince {
-                pageCursors[project ?? ""] = TaskCursor(at: oldest.updatedAt, id: oldest.id)
+            // The pages start over from the new window's end: there are more to read.
+            guard !stale(rev) else {
+                emit(.olderTasks(project: project, more: true))
+                break
             }
+            try store.saveOlder(fresh(tasks, rev), for: computer.id)
+            if let oldest = tasks.last { pageCursors[project ?? ""] = TaskCursor(at: oldest.updatedAt, id: oldest.id) }
             emit(.olderTasks(project: project, more: more))
             emit(.overview)
         case .planHistory(let plans, let tasks, let more, let rev):
+            // Asked for again, as the history is once the pages start over (`Change.olderReset`).
+            guard !stale(rev) else { break }
             // Their tasks, for how far each plan got: kept as rows read in pages.
             try store.saveOlder(fresh(tasks, rev), for: computer.id)
             emit(.planHistory(plans: plans, more: more))

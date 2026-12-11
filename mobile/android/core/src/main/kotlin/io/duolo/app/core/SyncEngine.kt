@@ -178,9 +178,9 @@ class SyncEngine(
     private val hydrating = mutableMapOf<Long, Pair<Int, String>>()
     /** Where the next page of older tasks starts, by project ("" for all of them). */
     private val pageCursors = mutableMapOf<String, TaskCursor>()
-    /** The overview's rev when a patch last had a task outside the window (gone, changed, or out of it): a page read
-     *  before has it older ([fresh]). */
-    private val olderAt = mutableMapOf<Long, Long>()
+    /** The overview's rev when a patch last had a task outside the window, and its row there (none when gone, or out of
+     *  the window and kept already): a page read before has it older ([fresh]). */
+    private val olderAt = mutableMapOf<Long, Pair<Long, TaskOverview?>>()
     /** The rev of the whole window the pages are read again from: a page read before is stale. */
     private var olderSince = 0L
 
@@ -394,13 +394,20 @@ class SyncEngine(
         request(PhoneMessage.Sync(rev, PhoneFeature.ALL, watching(), rows))
     }
 
-    /** The tasks of a page read at [rev] that no patch since had otherwise (gone, or newer); all of them from a computer
-     *  that doesn't say when it read them. */
-    private fun fresh(tasks: List<TaskOverview>, rev: Long): List<TaskOverview> = when {
-        rev == 0L -> tasks
-        rev < olderSince -> emptyList()
-        else -> tasks.filter { (olderAt[it.id] ?: 0) <= rev }
-    }
+    /** A page read before the whole window the pages are read again from: none of it holds. */
+    private fun stale(rev: Long) = rev != 0L && rev < olderSince
+
+    /** The tasks of a page read at [rev], as a patch since had them (gone, or a newer row); all of them as they are from a
+     *  computer that doesn't say when it read them. */
+    private fun fresh(tasks: List<TaskOverview>, rev: Long): List<TaskOverview> =
+        if (rev == 0L) {
+            tasks
+        } else {
+            tasks.mapNotNull { task ->
+                val later = olderAt[task.id]
+                if (later == null || later.first <= rev) task else later.second
+            }
+        }
 
     /** Asks for the findings a window left out, for the tasks that show them: those with findings waiting for a decision
      *  (the pending sheet shows them) and the one open. Again when they change. */
@@ -473,6 +480,7 @@ class SyncEngine(
                         store.clearOlder(computer.id)
                         pageCursors.clear()
                         olderSince = message.overview.rev
+                        olderAt.clear()
                         emit(Change.OlderReset)
                     }
                     emit(Change.Overview)
@@ -485,12 +493,14 @@ class SyncEngine(
                 LocalStore.Patched.Applied -> {
                     val patch = message.patch
                     store.forget(patch.deleted, computer.id)
-                    for (task in patch.deleted + patch.removed + patch.olderTasks.map { it.id }) olderAt[task] = patch.rev
+                    for (task in patch.deleted + patch.removed) olderAt[task] = patch.rev to null
+                    for (row in patch.olderTasks) olderAt[row.id] = patch.rev to row
                     if (patch.whole) {
                         // From a computer that doesn't know what it sent: what was read in pages may be stale.
                         store.clearOlder(computer.id)
                         pageCursors.clear()
                         olderSince = patch.rev
+                        olderAt.clear()
                         emit(Change.OlderReset)
                     }
                     emit(Change.Overview)
@@ -581,15 +591,17 @@ class SyncEngine(
             is DesktopMessage.Accounts -> emit(Change.Accounts(message.accounts))
             is DesktopMessage.Changes -> emit(Change.Changes(message.task, message.changes, message.error))
             is DesktopMessage.FileDiff -> emit(Change.FileDiff(message.task, message.path, message.to, message.diff, message.error))
-            is DesktopMessage.TaskPage -> {
+            // The pages start over from the new window's end: there are more to read.
+            is DesktopMessage.TaskPage -> if (stale(message.rev)) {
+                emit(Change.OlderTasks(message.project, true))
+            } else {
                 store.saveOlder(fresh(message.tasks, message.rev), computer.id)
-                if (message.rev == 0L || message.rev >= olderSince) {
-                    message.tasks.lastOrNull()?.let { pageCursors[message.project ?: ""] = TaskCursor(it.updatedAt, it.id) }
-                }
+                message.tasks.lastOrNull()?.let { pageCursors[message.project ?: ""] = TaskCursor(it.updatedAt, it.id) }
                 emit(Change.OlderTasks(message.project, message.more))
                 emit(Change.Overview)
             }
-            is DesktopMessage.PlanHistory -> {
+            // Asked for again, as the history is once the pages start over (Change.OlderReset).
+            is DesktopMessage.PlanHistory -> if (!stale(message.rev)) {
                 // Their tasks, for how far each plan got: kept as rows read in pages.
                 store.saveOlder(fresh(message.tasks, message.rev), computer.id)
                 emit(Change.PlanHistory(message.plans, message.more))

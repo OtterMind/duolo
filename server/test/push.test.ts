@@ -99,7 +99,7 @@ describe("APNs", () => {
     stream.on("end", () => {
       requests.push({ headers, body: JSON.parse(body) });
       const token = String(headers[":path"]).split("/").pop()!;
-      if (token === "flaky" && flaky++ === 0) return stream.session?.socket.destroy();
+      if (token === "flaky" && flaky++ === 0) return stream.session?.destroy();
       // Taken, but answered too late.
       if (token === "slow") return;
       const [status, reply] = answers[token] ?? [400, { reason: "BadDeviceToken" }];

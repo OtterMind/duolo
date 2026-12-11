@@ -36,8 +36,7 @@ const VIEW_BYTES: usize = crate::desk::MAX_PLAIN;
 const EXCERPT_CHARS: usize = 120;
 /// What is kept of a last message whose first sentence is empty (only code), so it isn't taken for none.
 const NO_EXCERPT_CHARS: usize = 200;
-/// The tasks outside the window that changed, in a patch at most, serialized: past it, the rest stay as phones have
-/// them until a whole window.
+/// The tasks outside the window that changed, in a patch at most, serialized: past it, the rest go in the next one.
 const OLDER_BYTES: usize = 32 * 1024;
 
 /// Whether the phone reads windows.
@@ -346,9 +345,15 @@ impl Window {
 }
 
 /// What a phone that has the window `sent` needs to have `now` (of `whole`): what changed in it, every task gone from
-/// the computer (some the phone read in pages), and the tasks outside it that changed, the latest first within
-/// [`OLDER_BYTES`], for the phone to put in place of those it read in pages.
-pub fn patch(sent: &Window, now: &Window, whole: &Overview) -> OverviewPatch {
+/// the computer (some the phone read in pages), and the tasks outside it that changed or that an earlier patch had no
+/// room for (`owed`), the latest first within [`OLDER_BYTES`], for the phone to put in place of those it read in
+/// pages. Returns it and the tasks it had no room for.
+pub fn patch(
+    sent: &Window,
+    now: &Window,
+    whole: &Overview,
+    owed: &HashSet<TaskId>,
+) -> (OverviewPatch, HashSet<TaskId>) {
     let mut patch = OverviewPatch::between(&sent.view, &now.view);
     patch.deleted = sent.marks.keys().filter(|id| !now.marks.contains_key(id)).copied().collect();
     patch.deleted.sort_unstable();
@@ -356,19 +361,26 @@ pub fn patch(sent: &Window, now: &Window, whole: &Overview) -> OverviewPatch {
     let mut changed: Vec<&TaskOverview> = whole
         .tasks
         .iter()
-        .filter(|t| !shown.contains(&t.id) && sent.marks.get(&t.id).is_some_and(|m| Some(m) != now.marks.get(&t.id)))
+        .filter(|t| !shown.contains(&t.id))
+        .filter(|t| owed.contains(&t.id) || sent.marks.get(&t.id).is_some_and(|m| Some(m) != now.marks.get(&t.id)))
         .collect();
     changed.sort_by_key(|t| Reverse((t.updated_at, t.id.0)));
     let mut bytes = 0;
+    let mut left = HashSet::new();
     for task in changed {
+        if bytes > OLDER_BYTES {
+            left.insert(task.id);
+            continue;
+        }
         let row = row(task);
         bytes += serialized(&row);
         if bytes > OLDER_BYTES {
-            break;
+            left.insert(task.id);
+            continue;
         }
         patch.older_tasks.push(row);
     }
-    patch
+    (patch, left)
 }
 
 /// Tasks left out of the window, newest first, after `before`; `project` only that project's. A page holds
@@ -408,7 +420,8 @@ pub fn task_page(
 }
 
 /// Plans left out of the window `view`, newest first, before `before` (created then, and with a lower id when it has
-/// one), with their tasks not in the window as its rows; paged as [`task_page`], the tasks counted in the bytes.
+/// one), with their tasks not in the window as its rows; paged as [`task_page`], the tasks counted in the bytes. A plan
+/// whose tasks don't fit goes to the next page, or, first on its page, has those that fit.
 pub fn plan_page(
     overview: &Overview,
     view: &Overview,
@@ -436,10 +449,15 @@ pub fn plan_page(
         if plans.len() == limit || (!plans.is_empty() && bytes + size > PAGE_BYTES) {
             break;
         }
-        bytes += size;
+        bytes += serialized(plan);
         plans.push((*plan).clone());
         for row in rows {
+            let size = serialized(&row);
+            if bytes + size > PAGE_BYTES {
+                break;
+            }
             if seen.insert(row.id) {
+                bytes += size;
                 tasks.push(row);
             }
         }
@@ -703,7 +721,8 @@ mod tests {
         after_tasks.retain(|t| t.id.0 != 6 && t.id.0 != 100);
         let whole = Overview { rev: 6, ..overview(after_tasks) };
         let after = Window::of(&whole);
-        let patch = patch(&before, &after, &whole);
+        let (patch, left) = patch(&before, &after, &whole, &HashSet::new());
+        assert!(left.is_empty());
         assert_eq!(patch.deleted, [TaskId(6), TaskId(100)]);
         let older: Vec<u64> = patch.older_tasks.iter().map(|t| t.id.0).collect();
         assert_eq!(older, [8, 5], "the latest first");
@@ -716,9 +735,21 @@ mod tests {
             t.title = "t".repeat(2_000);
         }
         let whole = Overview { rev: 7, ..overview(many) };
-        let patch = super::patch(&before, &Window::of(&whole), &whole);
+        let now = Window::of(&whole);
+        let (patch, left) = super::patch(&before, &now, &whole, &HashSet::new());
         assert!(!patch.older_tasks.is_empty() && serialized(&patch.older_tasks) <= OLDER_BYTES);
         assert_eq!(patch.older_tasks[0].id.0, 40);
+        // What had no room goes in the next patches, though nothing changed since.
+        let mut sent: HashSet<u64> = patch.older_tasks.iter().map(|t| t.id.0).collect();
+        let mut owed = left;
+        assert_eq!(sent.len() + owed.len(), 40);
+        while !owed.is_empty() {
+            let (next, left) = super::patch(&now, &now, &whole, &owed);
+            assert!(!next.older_tasks.is_empty());
+            sent.extend(next.older_tasks.iter().map(|t| t.id.0));
+            owed = left;
+        }
+        assert_eq!(sent, (1..=40).collect());
     }
 
     /// The history goes past plans made in the same millisecond, and has their tasks the window left out; the window
@@ -745,6 +776,25 @@ mod tests {
         assert_eq!(tasks, (1..=10).rev().collect::<Vec<_>>(), "task 200 is in the window, not again");
         let (old_way, _, more) = plan_page(&whole, &window, Some((105, None)), 0);
         assert!(!more && old_way.iter().all(|p| p.created_at < 105), "a phone without the id as before");
+
+        // A plan with more tasks than a page holds: those that fit; the next plan on a page of its own.
+        let mut huge = overview((1..=300).map(|i| task(i, "written", i)).collect());
+        for t in &mut huge.tasks {
+            t.title = "t".repeat(2_000);
+        }
+        let planned: Vec<u64> = (1..=150).collect();
+        huge.plans = (1..=12)
+            .map(|i| match i {
+                1 => plan(i, i, "approved", &[151]),
+                2 => plan(i, i, "approved", &planned),
+                _ => plan(i, i, "approved", &[]),
+            })
+            .collect();
+        let window = view(&huge);
+        let (plans, tasks, more) = plan_page(&huge, &window, None, 0);
+        assert_eq!(plans.iter().map(|p| p.id).collect::<Vec<_>>(), [2], "1 has a page of its own");
+        assert!(more && !tasks.is_empty() && tasks.len() < 150);
+        assert!(serialized(&plans) + serialized(&tasks) <= PAGE_BYTES);
 
         let mut big = overview((1..=60).map(|i| task(i, "written", i)).collect());
         big.plans = vec![plan(1, 1, "proposed", &[2])];

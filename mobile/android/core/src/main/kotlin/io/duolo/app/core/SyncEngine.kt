@@ -178,6 +178,11 @@ class SyncEngine(
     private val hydrating = mutableMapOf<Long, Pair<Int, String>>()
     /** Where the next page of older tasks starts, by project ("" for all of them). */
     private val pageCursors = mutableMapOf<String, TaskCursor>()
+    /** The overview's rev when a patch last had a task outside the window (gone, changed, or out of it): a page read
+     *  before has it older ([fresh]). */
+    private val olderAt = mutableMapOf<Long, Long>()
+    /** The rev of the whole window the pages are read again from: a page read before is stale. */
+    private var olderSince = 0L
 
     /** Images sealed onto the server already (their ids) and when, so a message sent again doesn't send them again while
      *  the server still keeps them ([UPLOAD_KEPT_MS]). */
@@ -389,6 +394,14 @@ class SyncEngine(
         request(PhoneMessage.Sync(rev, PhoneFeature.ALL, watching(), rows))
     }
 
+    /** The tasks of a page read at [rev] that no patch since had otherwise (gone, or newer); all of them from a computer
+     *  that doesn't say when it read them. */
+    private fun fresh(tasks: List<TaskOverview>, rev: Long): List<TaskOverview> = when {
+        rev == 0L -> tasks
+        rev < olderSince -> emptyList()
+        else -> tasks.filter { (olderAt[it.id] ?: 0) <= rev }
+    }
+
     /** Asks for the findings a window left out, for the tasks that show them: those with findings waiting for a decision
      *  (the pending sheet shows them) and the one open. Again when they change. */
     private fun hydrate() {
@@ -398,9 +411,9 @@ class SyncEngine(
         for (task in overview.tasks) {
             val review = task.review ?: continue
             if ((review.brief?.findings ?: 0) == 0 || (review.waitingCount == 0 && task.id != focus)) continue
-            val v = review.findingsVersion(task)
-            if (have[task.id] == v || hydrating[task.id]?.second == v) continue
-            hydrating[task.id] = review.round to v
+            val want = review.round to review.findingsVersion(task)
+            if (have[task.id] == want || hydrating[task.id] == want) continue
+            hydrating[task.id] = want
             request(PhoneMessage.ReviewRound(task.id, review.round))
         }
     }
@@ -459,6 +472,7 @@ class SyncEngine(
                         // The pages read before go on from where this window ends now: read them again.
                         store.clearOlder(computer.id)
                         pageCursors.clear()
+                        olderSince = message.overview.rev
                         emit(Change.OlderReset)
                     }
                     emit(Change.Overview)
@@ -469,11 +483,14 @@ class SyncEngine(
             }
             is DesktopMessage.OverviewPatched -> when (val patched = store.apply(message.patch, computer.id)) {
                 LocalStore.Patched.Applied -> {
-                    store.forget(message.patch.deleted, computer.id)
-                    if (message.patch.whole) {
+                    val patch = message.patch
+                    store.forget(patch.deleted, computer.id)
+                    for (task in patch.deleted + patch.removed + patch.olderTasks.map { it.id }) olderAt[task] = patch.rev
+                    if (patch.whole) {
                         // From a computer that doesn't know what it sent: what was read in pages may be stale.
                         store.clearOlder(computer.id)
                         pageCursors.clear()
+                        olderSince = patch.rev
                         emit(Change.OlderReset)
                     }
                     emit(Change.Overview)
@@ -565,14 +582,16 @@ class SyncEngine(
             is DesktopMessage.Changes -> emit(Change.Changes(message.task, message.changes, message.error))
             is DesktopMessage.FileDiff -> emit(Change.FileDiff(message.task, message.path, message.to, message.diff, message.error))
             is DesktopMessage.TaskPage -> {
-                store.saveOlder(message.tasks, computer.id)
-                message.tasks.lastOrNull()?.let { pageCursors[message.project ?: ""] = TaskCursor(it.updatedAt, it.id) }
+                store.saveOlder(fresh(message.tasks, message.rev), computer.id)
+                if (message.rev == 0L || message.rev >= olderSince) {
+                    message.tasks.lastOrNull()?.let { pageCursors[message.project ?: ""] = TaskCursor(it.updatedAt, it.id) }
+                }
                 emit(Change.OlderTasks(message.project, message.more))
                 emit(Change.Overview)
             }
             is DesktopMessage.PlanHistory -> {
                 // Their tasks, for how far each plan got: kept as rows read in pages.
-                store.saveOlder(message.tasks, computer.id)
+                store.saveOlder(fresh(message.tasks, message.rev), computer.id)
                 emit(Change.PlanHistory(message.plans, message.more))
                 if (message.tasks.isNotEmpty()) emit(Change.Overview)
             }

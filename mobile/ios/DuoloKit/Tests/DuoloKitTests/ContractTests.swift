@@ -203,12 +203,14 @@ extension JSONValue {
                 #expect(!p.whole && p.deleted.isEmpty)
                 #expect(p.rev == 21 && p.base == 20 && p.removed == [5] && p.order == [3, 4] && p.tasks.count == 1)
                 #expect(p.set["badge"] == .int(2) && p.set["theme"] == .null)
-            case .taskPage(let project, let tasks, let more):
+            case .taskPage(let project, let tasks, let more, let rev):
                 kinds.append("taskPage")
-                #expect(project == "shop" && more && tasks.count == 1 && tasks[0].v == "Kx8b2m0aZq1L")
-            case .planHistory(let plans, let tasks, let more):
+                #expect(project == "shop" && more && tasks.count == 1 && tasks[0].v == "Kx8b2m0aZq1L" && rev == 1795370000000)
+            case .planHistory(let plans, let tasks, let more, let rev):
                 kinds.append("planHistory")
-                #expect(!more && plans.map(\.id) == [3] && tasks.map(\.id) == [3])
+                #expect(!more && plans.map(\.id) == [3] && rev == 1795370000000)
+                // The tasks are the ones the plan made.
+                #expect(tasks.map(\.id) == plans[0].items.compactMap(\.created))
             case .branches(let project, let branch, let branches):
                 kinds.append("branches")
                 #expect(project == "shop" && branch == "main" && branches == ["main", "develop", "release/1.2"])

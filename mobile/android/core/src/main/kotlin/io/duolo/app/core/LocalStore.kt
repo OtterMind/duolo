@@ -208,9 +208,13 @@ class LocalStore(private val db: Db) {
         )
     }
 
-    /** The version each task's findings were read for. */
-    fun fullReviewVersions(computer: String): Map<Long, String> = reading {
-        db.query("select task, v from review_full where computer = ?", computer) { it.long(0) to it.text(1) }.toMap()
+    /** The round and version each task's findings were read for (two rounds may find the same). */
+    fun fullReviewVersions(computer: String): Map<Long, Pair<Int, String>> = reading {
+        db.query("select task, v, json from review_full where computer = ?", computer) { Triple(it.long(0), it.text(1), it.text(2)) }
+            .mapNotNull { (task, v, json) ->
+                runCatching { WireJson.decodeFromString<ReviewOverview>(json) }.getOrNull()?.let { task to (it.round to v) }
+            }
+            .toMap()
     }
 
     /** Drops what is kept of tasks gone from the computer. */

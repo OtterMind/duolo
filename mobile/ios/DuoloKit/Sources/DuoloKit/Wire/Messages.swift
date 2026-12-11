@@ -539,10 +539,12 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
     case changes(task: Int64, changes: ChangesOverview?, error: String?)
     /// One file's diff (`path` and `to` as asked), or the error code saying why it couldn't be read.
     case fileDiff(task: Int64, path: String, to: String, diff: FileDiffOverview?, error: String?)
-    /// Tasks left out of the window (`PhoneMessage.taskPage`); `more` when there are older ones still.
-    case taskPage(project: String?, tasks: [TaskOverview], more: Bool)
-    /// Plans left out of the window (`PhoneMessage.planHistory`), and their tasks the window left out (cut as its rows).
-    case planHistory(plans: [PlanOverview], tasks: [TaskOverview], more: Bool)
+    /// Tasks left out of the window (`PhoneMessage.taskPage`); `more` when there are older ones still. `rev` is the
+    /// overview's they were read from (0 from an older computer): a later patch's word on a task stands over this.
+    case taskPage(project: String?, tasks: [TaskOverview], more: Bool, rev: Int64)
+    /// Plans left out of the window (`PhoneMessage.planHistory`), and their tasks the window left out (cut as its rows);
+    /// `rev` as `taskPage`'s.
+    case planHistory(plans: [PlanOverview], tasks: [TaskOverview], more: Bool, rev: Int64)
     /// A project's branches (`PhoneMessage.branches`).
     case branches(project: String, branch: String, branches: [String])
     /// 这个版本还不认识的消息，忽略。
@@ -550,7 +552,7 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
 
     private enum Keys: String, CodingKey {
         case type, task, events, latest, finishedAt, output, id, result, round, review, unavailable, changes, error, path, to, diff
-        case project, tasks, more, plans, branch, branches
+        case project, tasks, more, plans, branch, branches, rev
     }
 
     public init(from decoder: Decoder) throws {
@@ -586,11 +588,12 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
         case "task_page":
             self = .taskPage(
                 project: try c.decodeIfPresent(String.self, forKey: .project), tasks: try c.decodeIfPresent([TaskOverview].self, forKey: .tasks) ?? [],
-                more: try c.decodeIfPresent(Bool.self, forKey: .more) ?? false)
+                more: try c.decodeIfPresent(Bool.self, forKey: .more) ?? false, rev: try c.decodeIfPresent(Int64.self, forKey: .rev) ?? 0)
         case "plan_history":
             self = .planHistory(
                 plans: try c.decodeIfPresent([PlanOverview].self, forKey: .plans) ?? [],
-                tasks: try c.decodeIfPresent([TaskOverview].self, forKey: .tasks) ?? [], more: try c.decodeIfPresent(Bool.self, forKey: .more) ?? false)
+                tasks: try c.decodeIfPresent([TaskOverview].self, forKey: .tasks) ?? [], more: try c.decodeIfPresent(Bool.self, forKey: .more) ?? false,
+                rev: try c.decodeIfPresent(Int64.self, forKey: .rev) ?? 0)
         case "branches":
             self = .branches(
                 project: try c.decode(String.self, forKey: .project), branch: try c.decodeIfPresent(String.self, forKey: .branch) ?? "",

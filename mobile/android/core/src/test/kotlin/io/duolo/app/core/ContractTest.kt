@@ -240,10 +240,12 @@ class WireContractTest {
                     assertEquals("2", p.set["badge"].toString())
                 }
                 is DesktopMessage.TaskPage -> "taskPage".also {
-                    assertTrue(m.project == "shop" && m.more && m.tasks.size == 1 && m.tasks[0].v == "Kx8b2m0aZq1L")
+                    assertTrue(m.project == "shop" && m.more && m.tasks.size == 1 && m.tasks[0].v == "Kx8b2m0aZq1L" && m.rev == 1795370000000L)
                 }
                 is DesktopMessage.PlanHistory -> "planHistory".also {
-                    assertTrue(!m.more && m.plans.map { it.id } == listOf(3L) && m.tasks.map { it.id } == listOf(3L))
+                    assertTrue(!m.more && m.plans.map { it.id } == listOf(3L) && m.rev == 1795370000000L)
+                    // The tasks are the ones the plan made.
+                    assertEquals(m.plans[0].items.mapNotNull { it.created }, m.tasks.map { it.id })
                 }
                 is DesktopMessage.Branches -> "branches".also {
                     assertTrue(m.project == "shop" && m.branch == "main" && m.branches == listOf("main", "develop", "release/1.2"))

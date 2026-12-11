@@ -238,7 +238,8 @@ pub enum DesktopMessage {
         error: Option<String>,
     },
     /// Tasks left out of the overview's window ([`PhoneMessage::TaskPage`]), cut as the window's are; `more` when
-    /// there are older ones still.
+    /// there are older ones still. `rev` is the overview's they were read from: phones keep a task as a later patch
+    /// had it (or gone) over this.
     TaskPage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<String>,
@@ -246,9 +247,12 @@ pub enum DesktopMessage {
         tasks: Vec<TaskOverview>,
         #[serde(default)]
         more: bool,
+        #[serde(default, skip_serializing_if = "is_zero_u64")]
+        rev: u64,
     },
     /// Plans left out of the overview ([`PhoneMessage::PlanHistory`]); `more` when there are older ones still. `tasks`
-    /// are their tasks not in the window, cut as its rows are, so phones tell how far each plan got.
+    /// are their tasks not in the window, cut as its rows are, so phones tell how far each plan got; `rev` as
+    /// [`DesktopMessage::TaskPage`]'s.
     PlanHistory {
         #[serde(default)]
         plans: Vec<PlanOverview>,
@@ -256,6 +260,8 @@ pub enum DesktopMessage {
         tasks: Vec<TaskOverview>,
         #[serde(default)]
         more: bool,
+        #[serde(default, skip_serializing_if = "is_zero_u64")]
+        rev: u64,
     },
     /// A project's branches ([`PhoneMessage::Branches`]); none when the project is gone.
     Branches {

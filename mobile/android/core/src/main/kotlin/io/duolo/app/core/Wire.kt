@@ -1039,11 +1039,13 @@ sealed interface DesktopMessage {
     /** One file's diff ([path] and [to] as asked), or the error code saying why it couldn't be read. */
     data class FileDiff(val task: Long, val path: String, val to: String, val diff: FileDiffOverview?, val error: String?) : DesktopMessage
 
-    /** Tasks left out of the window ([PhoneMessage.TaskPage]); [more] when there are older ones still. */
-    data class TaskPage(val project: String?, val tasks: List<TaskOverview>, val more: Boolean) : DesktopMessage
+    /** Tasks left out of the window ([PhoneMessage.TaskPage]); [more] when there are older ones still. [rev] is the
+     *  overview's they were read from (0 from an older computer): a later patch's word on a task stands over this. */
+    data class TaskPage(val project: String?, val tasks: List<TaskOverview>, val more: Boolean, val rev: Long = 0) : DesktopMessage
 
-    /** Plans left out of the window ([PhoneMessage.PlanHistory]), and their tasks the window left out (cut as its rows). */
-    data class PlanHistory(val plans: List<PlanOverview>, val tasks: List<TaskOverview>, val more: Boolean) : DesktopMessage
+    /** Plans left out of the window ([PhoneMessage.PlanHistory]), and their tasks the window left out (cut as its rows);
+     *  [rev] as [TaskPage]'s. */
+    data class PlanHistory(val plans: List<PlanOverview>, val tasks: List<TaskOverview>, val more: Boolean, val rev: Long = 0) : DesktopMessage
 
     /** A project's branches ([PhoneMessage.Branches]). */
     data class Branches(val project: String, val branch: String, val branches: List<String>) : DesktopMessage
@@ -1083,11 +1085,13 @@ sealed interface DesktopMessage {
                     (o["project"] as? JsonPrimitive)?.contentOrNull,
                     (o["tasks"] as? JsonArray).orEmpty().map { WireJson.decodeFromJsonElement<TaskOverview>(it) },
                     (o["more"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                    (o["rev"] as? JsonPrimitive)?.longOrNull ?: 0,
                 )
                 "plan_history" -> PlanHistory(
                     (o["plans"] as? JsonArray).orEmpty().map { WireJson.decodeFromJsonElement<PlanOverview>(it) },
                     (o["tasks"] as? JsonArray).orEmpty().map { WireJson.decodeFromJsonElement<TaskOverview>(it) },
                     (o["more"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                    (o["rev"] as? JsonPrimitive)?.longOrNull ?: 0,
                 )
                 "branches" -> Branches(
                     text("project"), (o["branch"] as? JsonPrimitive)?.contentOrNull ?: "",

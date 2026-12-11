@@ -337,15 +337,17 @@ class SyncTest {
         rig.engine.stop()
     }
 
+    /** A window's row. */
+    private fun task(id: Int, v: String, state: String = "written", review: String = "") =
+        """{"id":$id,"project":"shop","title":"T$id","status":"idle","state":"$state","writer":{"kind":"claude","name":"Claude"},""" +
+            """"reviewer":{"kind":"codex","name":"Codex"},"updatedAt":$id,"seq":2,"v":"$v"$review}"""
+
     /** A window of the overview (docs/design/overview-size.md): a task that only left it keeps its conversation, a deleted
      *  one doesn't; findings waiting for a decision are read and filled in; older tasks come in pages; a sync says which
      *  rows the phone has. The same as on iOS. */
     @Test
     fun keepsAWindowOfTheOverview() = test {
         val rig = Rig()
-        fun task(id: Int, v: String, state: String = "written", review: String = "") =
-            """{"id":$id,"project":"shop","title":"T$id","status":"idle","state":"$state","writer":{"kind":"claude","name":"Claude"},""" +
-                """"reviewer":{"kind":"codex","name":"Codex"},"updatedAt":$id,"seq":2,"v":"$v"$review}"""
         val brief = ""","review":{"finishedAt":1,"ok":false,"verdict":"issues","round":2,"brief":{"findings":2,"waiting":1,"unlooked":1,"v":"f1"}}"""
         val window = """{"v":1,"type":"overview","rev":1,"older":{"shop":1},"tasks":[${task(5, "a")},${task(6, "b")},${task(7, "c", "issues", brief)}]}"""
         for (id in listOf(5L, 6L)) {
@@ -408,6 +410,56 @@ class SyncTest {
         rig.desktop("""{"v":1,"type":"overview","rev":6,"older":{"shop":2},"tasks":[${task(7, "c")}]}""")
         until("window") { rig.store.overview("mac")?.rev == 6L }
         assertEquals(listOf(7L), rig.store.overview("mac")?.tasks?.map { it.id })
+        rig.engine.stop()
+    }
+
+    /** A round that finds what the last one did has findings of the same version: they are read for it all the same. The
+     *  same as on iOS. */
+    @Test
+    fun aRoundThatFindsTheSameIsReadForItself() = test {
+        val rig = Rig()
+        fun brief(round: Int) =
+            ""","review":{"finishedAt":1,"ok":false,"verdict":"issues","round":$round,"brief":{"findings":1,"waiting":1,"unlooked":1,"v":"f1"}}"""
+        fun answer(round: Int): String {
+            val finding = """{"id":1,"severity":"critical","text":"Amounts use floats","fixed":false,"open":true}"""
+            return """{"v":1,"type":"review_round","task":7,"round":$round,"review":{"finishedAt":1,"ok":false,"verdict":"issues","round":$round,"findings":[$finding]},"output":"x"}"""
+        }
+        fun asked(round: Int) = rig.received.any { it.text("type") == "review_round" && it["round"]?.jsonPrimitive?.longOrNull == round.toLong() }
+        fun findings() = rig.store.overview("mac")?.tasks?.firstOrNull { it.id == 7L }?.review?.findings?.size
+        rig.online()
+        rig.desktop("""{"v":1,"type":"overview","rev":1,"older":{},"tasks":[${task(7, "a", "issues", brief(1))}]}""")
+        until("round 1 asked") { asked(1) }
+        rig.desktop(answer(1))
+        until("round 1 filled in") { findings() == 1 }
+        rig.desktop("""{"v":1,"type":"overview_patch","rev":2,"base":1,"tasks":[${task(7, "b", "issues", brief(2))}]}""")
+        until("round 2 asked") { asked(2) }
+        rig.desktop(answer(2))
+        until("round 2 filled in") { findings() == 1 }
+        rig.engine.stop()
+    }
+
+    /** A page read before a patch doesn't undo it: a task the patch had gone stays gone, one it changed stays as it had
+     *  it. One read after is kept. The same as on iOS. */
+    @Test
+    fun aPageReadBeforeAPatchDoesNotUndoIt() = test {
+        val rig = Rig()
+        rig.online()
+        rig.desktop("""{"v":1,"type":"overview","rev":10,"older":{"shop":3},"tasks":[${task(7, "a")}]}""")
+        until("window") { rig.store.overview("mac")?.rev == 10L }
+        rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(5, "b")},${task(4, "c")}],"more":true,"rev":10}""")
+        until("page") { rig.store.overview("mac")?.tasks?.size == 3 }
+        // 5 gone, 4 renamed; then plans read before that, with both.
+        val renamed = task(4, "c2").replace("\"T4\"", "\"Renamed\"")
+        rig.desktop("""{"v":1,"type":"overview_patch","rev":12,"base":10,"deleted":[5],"olderTasks":[$renamed]}""")
+        until("patched") { rig.store.overview("mac")?.rev == 12L }
+        val agent = """{"kind":"claude","name":"Claude"}"""
+        val plan = """{"id":1,"title":"P","createdAt":1,"items":[{"title":"x","writer":$agent,"reviewer":$agent,"created":5},""" +
+            """{"title":"y","writer":$agent,"reviewer":$agent,"created":4}],"status":"approved"}"""
+        rig.desktop("""{"v":1,"type":"plan_history","plans":[$plan],"tasks":[${task(5, "b")},${task(4, "c")}],"more":false,"rev":11}""")
+        rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(3, "d")}],"more":false,"rev":12}""")
+        until("later page") { rig.store.overview("mac")?.tasks?.any { it.id == 3L } == true }
+        assertEquals(setOf(7L, 4L, 3L), rig.store.overview("mac")?.tasks?.map { it.id }?.toSet())
+        assertEquals("Renamed", rig.store.overview("mac")?.tasks?.firstOrNull { it.id == 4L }?.title)
         rig.engine.stop()
     }
 

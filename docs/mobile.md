@@ -81,18 +81,18 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `accounts { at, autoSwitch, agents, request?, checked? }` | AI 账号和额度，回 `accounts` 各两次：先马上回已知的，查完再回一次（带 `checked`）；手机按 `at` 留新的，下拉刷新以带着自己 `request` 的 `checked` 那份为准（旧电脑不带这两项）。账号的 `id` 是电脑上账号目录的哈希（默认账号为空），手机用它发 `choose_account`，不知道路径。邮箱只在这里，不进推送 |
 | `changes { task, changes?, error? }` | 改了哪些文件，或者读不了的错误码（如 `needsGit`、`hostNotResponding`）。放不进一条消息的文件记在 `more` 里 |
 | `file_diff { task, path, to, diff?, error? }` | 一个文件的 diff。太长的从后面截掉、标 `truncated`，一行超过 1000 字节的截短；`path`、`to` 是手机问的，用来对上 |
-| `task_page { project?, tasks, more }`、`plan_history { plans, tasks, more }`、`branches { project, branch, branches }` | 上面三种请求的回答，每页有行数和字节上限。`plan_history` 的 `tasks` 是这些计划里窗口外的任务，手机存成翻页取到的行，用来算计划进度 |
+| `task_page { project?, tasks, more, rev }`、`plan_history { plans, tasks, more, rev }`、`branches { project, branch, branches }` | 上面三种请求的回答，每页有行数和字节上限。`plan_history` 的 `tasks` 是这些计划里窗口外的任务，手机存成翻页取到的行，用来算计划进度；一个计划的任务一页放不下时只带放得下的。`rev` 是读取时的总览版本（旧电脑不带）：之后的补丁删掉或带来新行的任务，手机不拿这一页的旧行覆盖；比上一次整份窗口早的，整页的行都不存 |
 
 **总览的窗口**（docs/design/overview-size.md）：手机在 `sync` 的 `features` 里带 `overview_window` 时，总览只是一个有上限的窗口——
 等你、在干活的任务都在，再按最近更新补到 60 行（任务行合计 64 KB、整份 180 KB 以内）；窗口外各项目还有多少个记在 `older`，
 用 `task_page` 一页页取。每行只带列表要的：`last` 是第一句；审阅的问题不带全文，只在 `brief` 里计数（等你决定的、还没看过的），
-手机对等你决定的和打开着的任务用 `review_round` 取当前这一轮的全文填回去，`brief.v`（问题的版本号）变了才重新取，重新取到之前照旧显示
-同一轮已有的；分支、较早的计划按需取。每行带版本号 `v`（任务在电脑上
+手机对等你决定的和打开着的任务用 `review_round` 取当前这一轮的全文填回去，轮次或 `brief.v`（问题的版本号，只看问题内容，两轮
+找出一样的问题时相同）变了才重新取，重新取到之前照旧显示同一轮已有的；分支、较早的计划按需取。每行带版本号 `v`（任务在电脑上
 任何一处变了它就变），手机在 `sync` 里带上窗口里每行的 `{ id, v }`：电脑不知道上次发了什么时（重启过），只回不一样的行
 （补丁带 `whole`：顶层字段整份替换；手机收到后丢掉翻页取到的行，从窗口末尾重新翻）。窗口的补丁里 `removed` 只表示离开了窗口，**任务真被删了才在 `deleted` 里**，手机只为这些清掉
 存着的对话和审阅；只是离开窗口的任务，手机把最后收到的那一行存成翻页取到的行，照样显示（翻页从已有最旧的一条往后接，
 不存就再也取不回来）。窗口外的任务被删了也在 `deleted` 里；窗口外的任务有变化时，补丁的 `olderTasks` 带上它的新行，手机只替换
-自己存着的那些。`features` 里带 `deflate` 的手机，电脑把超过 4 KB 的消息先 raw DEFLATE 再加密，密文第一个字节是 2。
+自己存着的那些（一次最多 32 KB，放不下的电脑紧接着再发一个补丁）。`features` 里带 `deflate` 的手机，电脑把超过 4 KB 的消息先 raw DEFLATE 再加密，密文第一个字节是 2。
 不带这两项的旧手机照旧收完整总览（放不下时从最久没动的任务开始去掉审阅问题的全文）。
 | `notify { task, project, title, untitled, state, issues, text }` | 推送通知的内容，只放在推送里，不走转发的连接（见「推送通知」） |
 

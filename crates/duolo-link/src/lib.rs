@@ -152,6 +152,8 @@ struct Shared {
     connected: bool,
     /// The overview last sent to each phone, to send only what changed next (docs/design/realtime-sync.md, B1).
     sent: HashMap<String, Shown>,
+    /// The tasks outside the window that changed and that the last patch to each phone had no room for: in the next.
+    owed: HashMap<String, HashSet<duolo_core::TaskId>>,
     /// The latest overview cut as phones read it, worked out once for all of them ([`Link::shown`]).
     window: Option<Arc<window::Window>>,
     fitted: Option<Arc<Overview>>,
@@ -190,6 +192,19 @@ impl Shown {
 }
 
 impl Shared {
+    /// Gives the overview a newer rev though it is the same: phones that have it get it again (as a patch, or made
+    /// their way).
+    fn renew(&mut self) {
+        if self.overview.is_none() {
+            return;
+        }
+        self.rev = (self.rev + 1).max(now_ms());
+        let rev = self.rev;
+        if let Some(overview) = self.overview.as_mut() {
+            overview.rev = rev;
+        }
+    }
+
     /// Online by the server's word and heard from within [`QUIET`].
     fn live(&self, phone: &str) -> bool {
         self.online.contains(phone) && self.heard.get(phone).is_some_and(|at| at.elapsed() < QUIET)
@@ -227,6 +242,7 @@ impl Link {
             status,
             connected: false,
             sent: HashMap::new(),
+            owed: HashMap::new(),
             window: None,
             fitted: None,
             watching: HashMap::new(),
@@ -427,11 +443,7 @@ impl Link {
             // An updated app reads the overview otherwise (a window, say) than the one it has was made for: it gets one
             // made its way, under a newer rev, as one with the rev it has would be taken for what it has.
             if reads_otherwise && shared.overview.is_some() {
-                shared.rev = (shared.rev + 1).max(now_ms());
-                let rev = shared.rev;
-                if let Some(overview) = shared.overview.as_mut() {
-                    overview.rev = rev;
-                }
+                shared.renew();
                 shared.sent.remove(phone);
             }
             match watching {
@@ -525,18 +537,21 @@ impl Link {
     pub(crate) fn overview_frame(&self, phone: &str) -> Option<String> {
         let whole = self.current_overview(None)?;
         // Taken out while the patch is worked out off the lock (a long list takes a while).
-        let (sent, resume) = {
+        let (sent, resume, owed) = {
             let mut shared = self.shared();
             if shared.sent.get(phone).is_some_and(|sent| sent.overview().rev == whole.rev) {
                 return None;
             }
-            (shared.sent.remove(phone), shared.resume.remove(phone))
+            (shared.sent.remove(phone), shared.resume.remove(phone), shared.owed.remove(phone).unwrap_or_default())
         };
         let current = self.shown(phone, &whole);
         let patches = self.reads(phone, feature::phone::OVERVIEW_PATCH);
+        let mut owing = HashSet::new();
         let mut message = match (&sent, resume, &current) {
             (Some(Shown::Window(sent)), _, Shown::Window(now)) if patches => {
-                DesktopMessage::OverviewPatch(Box::new(window::patch(sent, now, &whole)))
+                let (patch, left) = window::patch(sent, now, &whole, &owed);
+                owing = left;
+                DesktopMessage::OverviewPatch(Box::new(patch))
             }
             (Some(Shown::Whole(sent)), _, Shown::Whole(now)) if patches => {
                 DesktopMessage::OverviewPatch(Box::new(OverviewPatch::between(sent, now)))
@@ -548,13 +563,23 @@ impl Link {
         };
         {
             let mut shared = self.shared();
-            // A sync meanwhile recorded what the phone has: all of it is sure to fit.
+            // A sync meanwhile recorded what the phone has: all of it is sure to fit (and it reads the pages again).
             if shared.sent.contains_key(phone) {
                 message = DesktopMessage::Overview(Box::new(current.overview().clone()));
+                owing.clear();
             }
             shared.sent.insert(phone.to_string(), current);
+            // What had no room goes in a patch right after this one.
+            if !owing.is_empty() {
+                shared.owed.insert(phone.to_string(), owing);
+                shared.renew();
+            }
         }
-        self.seal(phone, &desk::encode(message), true)
+        let sealed = self.seal(phone, &desk::encode(message), true);
+        if self.shared().owed.contains_key(phone) {
+            self.inner.outbox.push_overview(phone);
+        }
+        sealed
     }
 
     /// Tasks left out of the window, for a phone's [`duolo_core::wire::PhoneMessage::TaskPage`].
@@ -567,7 +592,7 @@ impl Link {
         let whole = self.current_overview(None).unwrap_or_default();
         let window = self.window(&whole);
         let (tasks, more) = window::task_page(&whole, &window.view, project.as_deref(), before, limit);
-        DesktopMessage::TaskPage { project, tasks, more }
+        DesktopMessage::TaskPage { project, tasks, more, rev: whole.rev }
     }
 
     /// Plans left out of the window ([`duolo_core::wire::PhoneMessage::PlanHistory`]), before a time and maybe an id.
@@ -575,7 +600,7 @@ impl Link {
         let whole = self.current_overview(None).unwrap_or_default();
         let window = self.window(&whole);
         let (plans, tasks, more) = window::plan_page(&whole, &window.view, before, limit);
-        DesktopMessage::PlanHistory { plans, tasks, more }
+        DesktopMessage::PlanHistory { plans, tasks, more, rev: whole.rev }
     }
 
     /// A project's branches ([`duolo_core::wire::PhoneMessage::Branches`]).

@@ -167,14 +167,16 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SyncTests {
+    /// A window's row.
+    func task(_ id: Int, v: String, state: String = "written", review: String = "") -> String {
+        #"{"id":\#(id),"project":"shop","title":"T\#(id)","status":"idle","state":"\#(state)","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"updatedAt":\#(id),"seq":2,"v":"\#(v)"\#(review)}"#
+    }
+
     /// A window of the overview (docs/design/overview-size.md): a task that only left it keeps its conversation, a
     /// deleted one doesn't; findings waiting for a decision are read and filled in; older tasks come in pages; a sync
     /// says which rows the phone has.
     @Test func keepsAWindowOfTheOverview() async throws {
         let rig = try Rig()
-        func task(_ id: Int, v: String, state: String = "written", review: String = "") -> String {
-            #"{"id":\#(id),"project":"shop","title":"T\#(id)","status":"idle","state":"\#(state)","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"updatedAt":\#(id),"seq":2,"v":"\#(v)"\#(review)}"#
-        }
         let brief = #","review":{"finishedAt":1,"ok":false,"verdict":"issues","round":2,"brief":{"findings":2,"waiting":1,"unlooked":1,"v":"f1"}}"#
         let window = #"{"v":1,"type":"overview","rev":1,"older":{"shop":1},"tasks":[\#(task(5, v: "a")),\#(task(6, v: "b")),\#(task(7, v: "c", state: "issues", review: brief))]}"#
         for id: Int64 in [5, 6] {
@@ -236,6 +238,50 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         rig.desktop(#"{"v":1,"type":"overview","rev":6,"older":{"shop":2},"tasks":[\#(task(7, v: "c"))]}"#)
         try await until("window") { try rig.store.overview("mac")?.rev == 6 }
         #expect(try rig.store.overview("mac")?.tasks.map(\.id) == [7])
+    }
+
+    /// A round that finds what the last one did has findings of the same version: they are read for it all the same.
+    @Test func aRoundThatFindsTheSameIsReadForItself() async throws {
+        let rig = try Rig()
+        func brief(_ round: Int) -> String {
+            #","review":{"finishedAt":1,"ok":false,"verdict":"issues","round":\#(round),"brief":{"findings":1,"waiting":1,"unlooked":1,"v":"f1"}}"#
+        }
+        func answer(_ round: Int) -> String {
+            let finding = #"{"id":1,"severity":"critical","text":"Amounts use floats","fixed":false,"open":true}"#
+            return #"{"v":1,"type":"review_round","task":7,"round":\#(round),"review":{"finishedAt":1,"ok":false,"verdict":"issues","round":\#(round),"findings":[\#(finding)]},"output":"x"}"#
+        }
+        func asked(_ round: Int64) -> Bool { rig.received.contains { $0["type"].string == "review_round" && $0["round"].int == round } }
+        func findings() throws -> Int? { try rig.store.overview("mac")?.tasks.first { $0.id == 7 }?.review?.findings.count }
+        try await rig.online()
+        rig.desktop(#"{"v":1,"type":"overview","rev":1,"older":{},"tasks":[\#(task(7, v: "a", state: "issues", review: brief(1)))]}"#)
+        try await until("round 1 asked") { asked(1) }
+        rig.desktop(answer(1))
+        try await until("round 1 filled in") { try findings() == 1 }
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":2,"base":1,"tasks":[\#(task(7, v: "b", state: "issues", review: brief(2)))]}"#)
+        try await until("round 2 asked") { asked(2) }
+        rig.desktop(answer(2))
+        try await until("round 2 filled in") { try findings() == 1 }
+    }
+
+    /// A page read before a patch doesn't undo it: a task the patch had gone stays gone, one it changed stays as it
+    /// had it. One read after is kept.
+    @Test func aPageReadBeforeAPatchDoesNotUndoIt() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        rig.desktop(#"{"v":1,"type":"overview","rev":10,"older":{"shop":3},"tasks":[\#(task(7, v: "a"))]}"#)
+        try await until("window") { try rig.store.overview("mac")?.rev == 10 }
+        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(5, v: "b")),\#(task(4, v: "c"))],"more":true,"rev":10}"#)
+        try await until("page") { try rig.store.overview("mac")?.tasks.count == 3 }
+        // 5 gone, 4 renamed; then plans read before that, with both.
+        let renamed = task(4, v: "c2").replacingOccurrences(of: #""T4""#, with: #""Renamed""#)
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":12,"base":10,"deleted":[5],"olderTasks":[\#(renamed)]}"#)
+        try await until("patched") { try rig.store.overview("mac")?.rev == 12 }
+        let plan = #"{"id":1,"title":"P","createdAt":1,"items":[{"title":"x","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"created":5},{"title":"y","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"created":4}],"status":"approved"}"#
+        rig.desktop(#"{"v":1,"type":"plan_history","plans":[\#(plan)],"tasks":[\#(task(5, v: "b")),\#(task(4, v: "c"))],"more":false,"rev":11}"#)
+        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(3, v: "d"))],"more":false,"rev":12}"#)
+        try await until("later page") { try rig.store.overview("mac")?.tasks.contains { $0.id == 3 } == true }
+        #expect(try Set(rig.store.overview("mac")?.tasks.map(\.id) ?? []) == [7, 4, 3])
+        #expect(try rig.store.overview("mac")?.tasks.first { $0.id == 4 }?.title == "Renamed")
     }
 
     @Test func asksForAnOverviewWhenTheComputerIsOnline() async throws {

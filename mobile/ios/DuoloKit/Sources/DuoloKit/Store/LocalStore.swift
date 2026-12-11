@@ -43,6 +43,12 @@ extension OutboxItem {
     }
 }
 
+/// The findings a window left out, read for a review's round and their version.
+public struct ReadFindings: Hashable, Sendable {
+    public let round: Int
+    public let v: String
+}
+
 /// What the phone keeps. Writes go one at a time, each in a transaction: all of it or none. Reads go on a connection of
 /// their own and don't wait behind writes (WAL lets them run side by side, docs/design/realtime-sync.md, D2).
 public final class LocalStore: @unchecked Sendable {
@@ -240,11 +246,17 @@ public final class LocalStore: @unchecked Sendable {
         }
     }
 
-    /// The version each task's findings were read for.
-    public func fullReviewVersions(_ computer: String) throws -> [Int64: String] {
+    /// The round and version each task's findings were read for (two rounds may find the same).
+    public func fullReviewVersions(_ computer: String) throws -> [Int64: ReadFindings] {
         try read { db in
-            Dictionary(
-                try db.query("select task, v from review_full where computer = ?", .text(computer)) { ($0.int(0), $0.text(1)) },
+            let decoder = JSONDecoder()
+            let rows = try db.query("select task, v, json from review_full where computer = ?", .text(computer)) {
+                ($0.int(0), $0.text(1), $0.text(2))
+            }
+            return Dictionary(
+                rows.compactMap { task, v, json in
+                    (try? decoder.decode(ReviewOverview.self, from: Data(json.utf8))).map { (task, ReadFindings(round: $0.round, v: v)) }
+                },
                 uniquingKeysWith: { a, _ in a })
         }
     }

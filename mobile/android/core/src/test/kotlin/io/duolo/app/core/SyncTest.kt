@@ -365,6 +365,8 @@ class SyncTest {
         rig.desktop("""{"v":1,"type":"overview_patch","rev":2,"base":1,"removed":[5,6],"deleted":[6]}""", "p2")
         until("patched") { rig.store.overview("mac")?.rev == 2L }
         assertTrue(rig.store.lastSeq("mac", 5) == 1L && rig.store.lastSeq("mac", 6) == 0L)
+        // The one that left is still listed, as a page's row: the pages go on from older ones.
+        assertEquals(listOf(7L, 5L), rig.store.overview("mac")?.tasks?.map { it.id })
 
         // Older tasks in pages, after the window's.
         assertTrue(rig.engine.loadOlderTasks(null))

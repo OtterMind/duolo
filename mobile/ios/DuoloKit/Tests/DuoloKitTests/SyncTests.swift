@@ -193,6 +193,8 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         rig.desktop(#"{"v":1,"type":"overview_patch","rev":2,"base":1,"removed":[5,6],"deleted":[6]}"#, id: "p2")
         try await until("patched") { try rig.store.overview("mac")?.rev == 2 }
         #expect(try rig.store.lastSeq("mac", 5) == 1 && rig.store.lastSeq("mac", 6) == 0)
+        // The one that left is still listed, as a page's row: the pages go on from older ones.
+        #expect(try rig.store.overview("mac")?.tasks.map(\.id) == [7, 5])
 
         // Older tasks in pages, after the window's.
         #expect(await rig.engine.loadOlderTasks(project: nil))

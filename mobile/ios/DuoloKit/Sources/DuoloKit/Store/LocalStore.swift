@@ -294,6 +294,16 @@ public final class LocalStore: @unchecked Sendable {
                 let decoder = JSONDecoder()
                 let base = try decoder.decode(JSONValue.self, from: Data(json.utf8))
                 let overview = try decoder.decode(Overview.self, from: JSONEncoder().encode(patch.apply(to: base)))
+                // A task that only left the window stays in the list as a page's row, as last sent: the pages read go
+                // on from older ones, and would never bring it back.
+                let left = Set(patch.removed).subtracting(patch.deleted)
+                if overview.older != nil, !left.isEmpty {
+                    for task in try decoder.decode(Overview.self, from: Data(json.utf8)).tasks where left.contains(task.id) {
+                        try db.run(
+                            "insert or replace into older_task (computer, task, json) values (?, ?, ?)", .text(computer), .int(task.id),
+                            .text(try Self.encode(task)))
+                    }
+                }
                 try replace(overview, json: try Self.encode(overview), for: computer)
                 return .applied
             }

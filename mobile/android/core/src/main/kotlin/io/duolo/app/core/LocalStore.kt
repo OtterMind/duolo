@@ -257,6 +257,15 @@ class LocalStore(private val db: Db) {
             if (rev >= patch.rev) return@transaction Patched.Stale
             if (rev != patch.base) return@transaction Patched.Missing(rev)
             val overview = WireJson.decodeFromJsonElement<Overview>(patch.apply(WireJson.parseToJsonElement(json).jsonObject))
+            // A task that only left the window stays in the list as a page's row, as last sent: the pages read go on
+            // from older ones, and would never bring it back.
+            val left = patch.removed.toSet() - patch.deleted.toSet()
+            if (overview.older != null && left.isNotEmpty()) {
+                for (task in WireJson.decodeFromString<Overview>(json).tasks) {
+                    if (task.id !in left) continue
+                    db.run("insert or replace into older_task (computer, task, json) values (?, ?, ?)", computer, task.id, WireJson.encodeToString(task))
+                }
+            }
             replace(overview, WireJson.encodeToString(overview), computer)
             Patched.Applied
         }

@@ -225,7 +225,10 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient,
             recorder.startRecording()
             while (isActive) {
                 val n = recorder.read(buffer, 0, buffer.size)
-                if (n <= 0) continue
+                // An error (the microphone taken away, the recorder gone) comes back at once every time: not read again
+                // in a loop that keeps a core busy.
+                if (n < 0) break
+                if (n == 0) continue
                 pcm.trySend(buffer.copyOf(n))
                 val loud = rms(buffer, n)
                 launch(Dispatchers.Main) { level = loud }

@@ -230,6 +230,7 @@ final class AppModel {
             if next != link { log.notice("link \(String(describing: next), privacy: .public)") }
             link = next
             reloadComputers()
+        case .dropped(let why): log.notice("link dropped: \(why, privacy: .public)")
         case .overview: reloadOverview(fresh: true)
         case .task(let id): if opened?.id == id { reloadTask() }
         case .outbox:

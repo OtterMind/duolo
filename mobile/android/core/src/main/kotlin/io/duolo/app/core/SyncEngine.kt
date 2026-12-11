@@ -122,6 +122,11 @@ class SyncEngine(
 
     private val linkState = MutableStateFlow<Link>(Link.Connecting)
     val link: StateFlow<Link> get() = linkState
+
+    /** Why the last connection to the server ended (the error, or the code it was closed with), for the log. Set before
+     *  [link] turns to [Link.Waiting]. */
+    @Volatile var lastDrop: String? = null
+        private set
     private val changeFlow = MutableSharedFlow<Change>(extraBufferCapacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val changes: SharedFlow<Change> get() = changeFlow
 
@@ -276,8 +281,10 @@ class SyncEngine(
     } catch (e: CancellationException) {
         throw e
     } catch (e: RelayClosed) {
+        lastDrop = "closed ${e.code}"
         e.code
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        lastDrop = e.toString()
         0
     }
 

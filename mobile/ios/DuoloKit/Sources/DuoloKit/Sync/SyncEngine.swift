@@ -20,6 +20,9 @@ public actor SyncEngine {
 
     public enum Change: Equatable, Sendable {
         case link(Link)
+        /// Why the connection to the server ended (the error, or the code it was closed with), for the log. Comes
+        /// before the link turns to `waiting`.
+        case dropped(String)
         case overview
         case task(Int64)
         case outbox
@@ -244,8 +247,10 @@ public actor SyncEngine {
             }
             return 0
         } catch let closed as RelayClosed {
+            emit(.dropped("closed \(closed.code)"))
             return closed.code
         } catch {
+            emit(.dropped(String(describing: error)))
             return 0
         }
     }

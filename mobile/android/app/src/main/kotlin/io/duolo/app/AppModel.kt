@@ -305,7 +305,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         listener = scope.launch {
             launch {
                 next.link.collect {
-                    if (it != link) Log.i(LOG, "link $it")
+                    if (it != link) Log.i(LOG, "link $it" + if (it == SyncEngine.Link.Waiting) ": ${next.lastDrop}" else "")
                     link = it
                     computers = store.computers()
                     current = computers.firstOrNull { c -> c.id == computer.id } ?: current

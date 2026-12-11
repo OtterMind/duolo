@@ -27,7 +27,7 @@ use crate::HostState;
 
 const PLAN_PROMPT_CHARS: usize = 2_000;
 /// How much of a task's last message phones get: they show its first sentence, so a long report needn't go whole.
-const LAST_CHARS: usize = 400;
+const LAST_CHARS: usize = 200;
 /// 手机上每个定时任务带最近几次执行。
 const AUTOMATION_RUNS: usize = 5;
 

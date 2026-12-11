@@ -178,7 +178,7 @@ export class ApnsSender implements PushSender {
       duolo: message,
     };
     const origin = target.sandbox ? this.hosts.sandbox : this.hosts.production;
-    const { status, body } = await this.request(origin, target.token, JSON.stringify(payload), options.collapse);
+    const { status, body } = await this.post(origin, target.token, JSON.stringify(payload), options.collapse);
     if (status === 200) return "sent";
     const reason = (() => {
       try {
@@ -193,6 +193,23 @@ export class ApnsSender implements PushSender {
     if (reason === "ExpiredProviderToken" || reason === "InvalidProviderToken") this.jwt = null;
     console.error(`[push] apns answered ${status} ${reason}`);
     return "failed";
+  }
+
+  /** A connection kept from an earlier push may have been dropped while idle (by APNs, or a NAT on the way): the first
+   * request on it then fails before any answer, and the push would be lost. It goes once more on a new connection (a
+   * push sent twice shows once when it has a collapse id). */
+  private async post(origin: string, deviceToken: string, payload: string, collapse?: string) {
+    const kept = this.sessions.get(origin);
+    const reused = !!kept && !kept.closed && !kept.destroyed;
+    try {
+      return await this.request(origin, deviceToken, payload, collapse);
+    } catch (err) {
+      if (!reused) throw err;
+      console.error("[push] apns: the kept connection failed, sending again on a new one:", (err as Error).message);
+      this.sessions.get(origin)?.destroy();
+      this.sessions.delete(origin);
+      return this.request(origin, deviceToken, payload, collapse);
+    }
   }
 
   private request(origin: string, deviceToken: string, payload: string, collapse?: string) {
@@ -216,6 +233,8 @@ export class ApnsSender implements PushSender {
       req.on("data", (chunk: string) => (body += chunk));
       req.on("end", () => (status ? resolve({ status, body }) : reject(new Error("no response from APNs"))));
       req.on("error", reject);
+      // Closed with the connection, neither ended nor failed: not left waiting for the timeout.
+      req.on("close", () => reject(new Error("no response from APNs")));
       req.end(payload);
     });
   }

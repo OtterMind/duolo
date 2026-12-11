@@ -84,11 +84,14 @@ describe("APNs", () => {
   /** 按令牌决定怎么回答。 */
   const answers: Record<string, [number, object?]> = {
     good: [200],
+    flaky: [200],
     gone: [410, { reason: "Unregistered" }],
     bad: [400, { reason: "BadDeviceToken" }],
     busy: [503, { reason: "ServiceUnavailable" }],
   };
   const server = http2.createServer();
+  // The first push to "flaky" finds its connection gone.
+  let flaky = 0;
   server.on("stream", (stream, headers) => {
     let body = "";
     stream.setEncoding("utf8");
@@ -96,6 +99,7 @@ describe("APNs", () => {
     stream.on("end", () => {
       requests.push({ headers, body: JSON.parse(body) });
       const token = String(headers[":path"]).split("/").pop()!;
+      if (token === "flaky" && flaky++ === 0) return stream.session?.socket.destroy();
       const [status, reply] = answers[token] ?? [400, { reason: "BadDeviceToken" }];
       stream.respond({ ":status": status, "content-type": "application/json" });
       stream.end(reply ? JSON.stringify(reply) : "");
@@ -136,6 +140,13 @@ describe("APNs", () => {
     expect(requests.at(-1)!.headers["apns-collapse-id"]).toBe("Zm9vYmFyYmF6cXV4cXV1eA");
     expect(await sender.send(target("good"), message)).toBe("sent");
     expect(requests.at(-1)!.headers["apns-collapse-id"]).toBeUndefined();
+  });
+
+  it("sends again on a new connection when the kept one was dropped while idle", async () => {
+    expect(await sender.send(target("good"), message)).toBe("sent");
+    const before = requests.length;
+    expect(await sender.send(target("flaky"), message)).toBe("sent");
+    expect(requests.length - before).toBe(2);
   });
 
   it("reports dead tokens so the server can forget them", async () => {

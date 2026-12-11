@@ -16,7 +16,8 @@
 //   { type: "message", id, from, body, at }
 //   { type: "sent", id }              服务器已经收下（对方可能还离线，上线后补发）。
 //   { type: "presence", device, online }
-//   { type: "pong" } / { type: "error", code, id? }
+//   { type: "pong", at } / { type: "error", code, id? }
+//     `at` in a pong: the server's time (Unix ms), for a device to tell how far its own clock is off.
 //
 // 可靠送达：每条消息都先存进离线信箱，对方在线就立刻推，收到 ack 才删；对方上线时补发没确认的
 // （一次最多 BACKLOG_PAGE 条，确认得差不多了再发下一批）。一台设备的信箱最多 MAILBOX_LIMIT 条，满了回
@@ -310,7 +311,7 @@ export class Hub {
       conn.alive = true;
       const text = data.toString();
       // Answered at once, not after what came before it: a ping says whether the connection works, whatever waits.
-      if (isPing(text)) return send(socket, { type: "pong" });
+      if (isPing(text)) return send(socket, { type: "pong", at: Date.now() });
       handled = handled.then(() => this.onMessage(device, text)).catch((err) => this.fail(socket, err));
     };
     socket.on("message", handle);
@@ -452,7 +453,7 @@ export class Hub {
     switch (parsed.type) {
       case "ping":
         // Answered on arrival (`connect`); one that got here anyway.
-        return send(socket, { type: "pong" });
+        return send(socket, { type: "pong", at: Date.now() });
       case "ack": {
         await this.store.ack(device.id, parsed.ids);
         for (const id of parsed.ids) conn.sent.delete(id);

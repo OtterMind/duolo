@@ -145,7 +145,8 @@ export async function buildApp({
     return device;
   }
 
-  app.get("/health", async () => ({ ok: true }));
+  // Asked every few seconds by the gateway's health checks: not logged, or it would be nearly all of the log.
+  app.get("/health", { logLevel: "silent" }, async () => ({ ok: true }));
   registerSite(app, config.publicUrl, registerDemo(app, config.publicUrl));
 
   // ---- 设备 ----

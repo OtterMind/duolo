@@ -276,7 +276,7 @@ struct TaskView: View {
                 .scrollDismissesKeyboard(.interactively)
                 // A tap on the conversation puts the keyboard away (on the home screen, the tab bar comes back with it).
                 .simultaneousGesture(TapGesture().onEnded { composing = false })
-                .onPreferenceChange(BottomEdge.self) { edge in atBottom = edge <= box.size.height + 80 }
+                .modifier(FollowsBottom(atBottom: $atBottom, height: box.size.height))
                 .onChange(of: tail) {
                     if atBottom { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.end, anchor: .bottom) } }
                 }
@@ -345,7 +345,11 @@ struct TaskView: View {
             ForEach(sent) { EchoBubble(echo: $0, agent: row.task.writer.name) }
             ForEach(model.pending(for: id)) { PendingBubble(item: $0) }
             Color.clear.frame(height: 1).id(Self.end)
-                .background(GeometryReader { g in Color.clear.preference(key: BottomEdge.self, value: g.frame(in: .named(Self.viewport)).maxY) })
+                .background {
+                    if #unavailable(iOS 18) {
+                        GeometryReader { g in Color.clear.preference(key: BottomEdge.self, value: g.frame(in: .named(Self.viewport)).maxY) }
+                    }
+                }
         }
         .padding(.horizontal, 24).padding(.vertical, 12)
     }
@@ -688,7 +692,25 @@ private struct EchoBubble: View {
     }
 }
 
-/// 对话最底下那一点在对话框里的位置，用来判断是不是停在底部。
+/// Whether the conversation is scrolled to (near) its end. From the scroll view's geometry, told only when that
+/// changes (iOS 18); before, from where the end is laid out ([`BottomEdge`]), which changes many times a frame while
+/// scrolling.
+private struct FollowsBottom: ViewModifier {
+    @Binding var atBottom: Bool
+    let height: CGFloat
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.onScrollGeometryChange(for: Bool.self) { g in g.visibleRect.maxY >= g.contentSize.height - 80 } action: { _, now in
+                atBottom = now
+            }
+        } else {
+            content.onPreferenceChange(BottomEdge.self) { edge in atBottom = edge <= height + 80 }
+        }
+    }
+}
+
+/// Where the very end of the conversation is in its viewport, to tell whether it is scrolled to the bottom (iOS 17).
 private struct BottomEdge: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }

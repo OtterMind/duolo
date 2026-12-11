@@ -62,6 +62,8 @@ final class VoiceInput {
         }
         let (pcm, feed) = AsyncStream<Data>.makeStream()
         do {
+            try await Self.activate()
+            guard generation == sessionGeneration, phase == .starting else { return }
             try listen(feed)
         } catch {
             reset()
@@ -139,13 +141,33 @@ final class VoiceInput {
         }
     }
 
-    private func listen(_ feed: AsyncStream<Data>.Continuation) throws {
-        let session = AVAudioSession.sharedInstance()
-        // 戴着蓝牙耳机时用耳机的麦克风。
-        let bluetooth: AVAudioSession.CategoryOptions = if #available(iOS 26, *) { .allowBluetoothHFP } else { .allowBluetooth }
-        try session.setCategory(.record, mode: .measurement, options: [.duckOthers, bluetooth])
-        try session.setActive(true, options: .notifyOthersOnDeactivation)
+    /// Setting the audio session up and letting it go can block a while (not on the main thread, Apple says); they go in
+    /// order on their own queue, so letting go after one recording never lands after the next one set it up.
+    private nonisolated static let audioSession = DispatchQueue(label: "io.duolo.voice.session")
 
+    private nonisolated static func activate() async throws {
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            audioSession.async {
+                do {
+                    let session = AVAudioSession.sharedInstance()
+                    // With Bluetooth headphones on, their microphone.
+                    let bluetooth: AVAudioSession.CategoryOptions =
+                        if #available(iOS 26, *) { .allowBluetoothHFP } else { .allowBluetooth }
+                    try session.setCategory(.record, mode: .measurement, options: [.duckOthers, bluetooth])
+                    try session.setActive(true, options: .notifyOthersOnDeactivation)
+                    done.resume()
+                } catch {
+                    done.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private nonisolated static func deactivate() {
+        audioSession.async { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+    }
+
+    private func listen(_ feed: AsyncStream<Data>.Continuation) throws {
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
@@ -246,7 +268,7 @@ final class VoiceInput {
         phase = .idle
         level = 0
         slow = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        Self.deactivate()
     }
 }
 

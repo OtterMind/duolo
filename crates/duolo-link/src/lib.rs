@@ -153,6 +153,8 @@ struct Shared {
     /// 最近一次广播的总览，内容变了才加 `rev`。
     overview: Option<Overview>,
     rev: u64,
+    /// How many reviews' findings the last overview left out to fit ([`desk::fit_overview`]), logged when it changes.
+    left_out: usize,
     /// 这个进程里正在执行的命令编号。
     busy: HashSet<String>,
     /// Each phone's recent pushes and the reminders held to be summed up (`notify::for_phone`).
@@ -200,6 +202,7 @@ impl Link {
             watching: HashMap::new(),
             overview: None,
             rev: now_ms(),
+            left_out: 0,
             busy: HashSet::new(),
             pushed: HashMap::new(),
         };
@@ -448,8 +451,11 @@ impl Link {
         self.seal(phone, &desk::encode(message), true)
     }
 
-    /// 给总览填上 `rev`：和上次发的不一样才加（重启后从当前时间接着往上走）。变了时返回它。
+    /// Gives the overview its `rev`, a higher one only when it differs from the last (after a restart it goes on from
+    /// the current time); returns it when it changed. It is cut to fit a message first, so what is compared, stored
+    /// and sent is the same.
     fn stamp(&self, mut overview: Overview) -> Option<Overview> {
+        let left_out = desk::fit_overview(&mut overview);
         let mut shared = self.shared();
         overview.rev = shared.rev;
         if shared.overview.as_ref() == Some(&overview) {
@@ -458,6 +464,11 @@ impl Link {
         shared.rev = (shared.rev + 1).max(now_ms());
         overview.rev = shared.rev;
         shared.overview = Some(overview.clone());
+        let told = std::mem::replace(&mut shared.left_out, left_out);
+        drop(shared);
+        if left_out != told {
+            self.log(&format!("overview too large: left out the findings of {left_out} reviews"));
+        }
         Some(overview)
     }
 
@@ -472,7 +483,8 @@ impl Link {
         };
         // 首次广播之前也能回应配对。读取引擎期间若已有广播，优先用那份；
         // 否则使用初始版本，下一次广播必定带上更高的版本。
-        let initial = Overview { rev: initial_rev, ..self.inner.host.overview() };
+        let mut initial = Overview { rev: initial_rev, ..self.inner.host.overview() };
+        desk::fit_overview(&mut initial);
         let shared = self.shared();
         let latest = shared.overview.as_ref().unwrap_or(&initial);
         (known != Some(latest.rev)).then(|| latest.clone())

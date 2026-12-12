@@ -430,9 +430,8 @@ export function Sidebar(props: Props) {
         )}
         {phone.button}
         {footerEntries.map((entry) => {
+          // Only built-in plugins open windows from here, and they have no folder for an icon of their own.
           const Icon = pluginIcon(entry.icon);
-          // An SVG from the plugin folder is a mask, as on the task toolbar: it follows the text color.
-          const mask = entry.iconSvg && `url("data:image/svg+xml,${encodeURIComponent(entry.iconSvg)}") center / contain no-repeat`;
           return (
             <button
               key={entry.id}
@@ -441,7 +440,7 @@ export function Sidebar(props: Props) {
               aria-label={entry.title}
               onClick={() => openWindow(entry, null, null)}
             >
-              {mask ? <span className="plugin-action-mask" style={{ mask, WebkitMask: mask }} /> : <Icon {...ICON} />}
+              <Icon {...ICON} />
             </button>
           );
         })}
@@ -455,7 +454,9 @@ export function Sidebar(props: Props) {
         const project = opened.project === null ? undefined : projects.find((p) => p.id === opened.project);
         if (!Window || (opened.project !== null && !project)) return null;
         const ctx = panelContext(views.get(opened.view)!);
-        return <Window key={opened.project ?? ""} ctx={ctx} project={project} task={opened.task} onDone={() => setOpened(null)} />;
+        // A new window for another view, project or task: the database's starts on the task it was opened for.
+        const key = `${opened.view}:${opened.project ?? ""}:${opened.task ?? ""}`;
+        return <Window key={key} ctx={ctx} project={project} task={opened.task} onDone={() => setOpened(null)} />;
       })()}
       {(() => {
         const project = projects.find((p) => p.id === setupOf);

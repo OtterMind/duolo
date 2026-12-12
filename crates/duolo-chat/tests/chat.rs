@@ -142,6 +142,25 @@ fn claude_turn_with_permission() {
     );
 }
 
+#[test]
+fn claude_reports_a_resumable_session_only_after_the_first_message() {
+    let mut c = chat("claude-empty.txt", Spec { protocol: Protocol::Claude, ..Spec::default() });
+    let updates = until(&mut c, "the empty chat", |c, _| c.status() == Status::Idle);
+    assert!(updates.is_empty(), "{updates:?}");
+    c.send("Hello");
+    let updates = until(&mut c, "the reply", |c, u| {
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    });
+    let sessions: Vec<_> = updates
+        .iter()
+        .filter_map(|u| match u {
+            Update::Session(id) => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sessions, ["empty"]);
+}
+
 /// 都不问：Claude 和 Codex 设上权限，问能不能做时直接允许，照样做完。
 #[test]
 fn full_access_on_claude_and_codex() {

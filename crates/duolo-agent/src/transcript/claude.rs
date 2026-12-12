@@ -21,9 +21,8 @@ impl Format for Claude {
         path.file_stem().map(|s| s.to_string_lossy().into_owned())
     }
 
-    fn find(&self, data: &Path, worktree: &Path, id: &str) -> Option<PathBuf> {
-        let path = data.join("projects").join(dir_name(worktree)).join(format!("{id}.jsonl"));
-        path.is_file().then_some(path)
+    fn session_path(&self, data: &Path, worktree: &Path, id: &str) -> Option<PathBuf> {
+        Some(data.join("projects").join(dir_name(worktree)).join(format!("{id}.jsonl")))
     }
 
     fn parse(&self, v: &Value) -> Vec<Entry> {

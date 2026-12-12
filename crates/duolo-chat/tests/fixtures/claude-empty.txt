@@ -1,0 +1,8 @@
+>> {"type":"control_request","request_id":"duolo-1","request":{"subtype":"initialize"}}
+<< {"type":"system","subtype":"status","status":null,"permissionMode":"default","session_id":"empty"}
+<< {"type":"control_response","response":{"subtype":"success","request_id":"duolo-1","response":{}}}
+>> {"type":"user","message":{"role":"user","content":[{"type":"text","text":"Hello"}]}}
+<< {"type":"system","subtype":"init","session_id":"empty"}
+<< {"type":"assistant","parent_tool_use_id":"nested","session_id":"child","message":{"content":[]}}
+<< {"type":"assistant","session_id":"empty","message":{"content":[{"type":"text","text":"Hi"}]}}
+<< {"type":"result","subtype":"success","is_error":false,"session_id":"empty","result":"Hi"}

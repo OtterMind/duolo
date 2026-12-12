@@ -157,24 +157,36 @@ impl Engine {
             launch.args.extend(plugin.chat_instructions_args(&text));
         }
         launch.args.extend(self.tool_args(key, plugin));
-        let resumed = !fresh && agent.launched;
+        let prefs = self.launch_prefs(key);
+        let env: Vec<_> = [("DUOLO_TASK_ID".to_string(), task.id.to_string())]
+            .into_iter()
+            .chain(self.cli_path_var())
+            .chain(launch.env)
+            .chain(prefs.env)
+            .chain(self.account_vars(key))
+            .collect();
         // The first message, sent only in a new session.
         let prompt = agent.prompt.clone().or_else(|| Self::has_request(task).then(|| task.prompt.clone()));
+        // Older versions saved ids from startup notifications, before a conversation
+        // existed. Only discard one if both the transcript and the current turn history are empty.
+        let empty_session = !fresh
+            && agent.launched
+            && prompt.is_none()
+            && agent.resume_note.is_none()
+            && agent.session.as_deref().is_some_and(|id| {
+                let home = self.live.home.with_vars(env.iter().cloned());
+                plugin.session_file_missing(&task.worktree, &home, id)
+            })
+            && self.chat_never_started(key.task);
+        let resumed = !fresh && agent.launched && !empty_session;
         let protocol = Protocol::from_name(&launch.protocol).ok_or(UserError::ChatUnsupported)?;
-        let prefs = self.launch_prefs(key);
         let mut spec = Spec {
             protocol,
             program: launch.program,
             args: launch.args,
             resume_session_args: launch.resume_session_args,
             resume_args: launch.resume_args,
-            env: [("DUOLO_TASK_ID".to_string(), task.id.to_string())]
-                .into_iter()
-                .chain(self.cli_path_var())
-                .chain(launch.env)
-                .chain(prefs.env)
-                .chain(self.account_vars(key))
-                .collect(),
+            env,
             env_remove: self.agents.env_remove(),
             cwd: task.worktree.clone(),
             session: agent.session.clone().filter(|_| resumed),
@@ -211,6 +223,14 @@ impl Engine {
             })?;
         }
         Ok(())
+    }
+
+    fn chat_never_started(&self, task: TaskId) -> bool {
+        let Ok(events) = self.live.log.since(task, 0) else { return false };
+        matches!(
+            events.iter().rev().map(|e| &e.kind).find(|kind| !matches!(kind, EventKind::Status { .. })),
+            Some(EventKind::TaskCreated { .. } | EventKind::ConversationStarted)
+        )
     }
 
     /// A chat that has picked its session up (or made a new one): the handover note and the messages kept until now
@@ -390,6 +410,14 @@ mod tests {
 
     /// 一个仓库，加一个支持聊天模式的插件 `fake`：命令是这个测试程序自己，照着 `fixture` 回答。
     fn engine(fixture: &str) -> (tempfile::TempDir, Engine, duolo_core::ProjectId) {
+        engine_with_protocol(fixture, "acp", "")
+    }
+
+    fn engine_with_protocol(
+        fixture: &str,
+        protocol: &str,
+        transcript: &str,
+    ) -> (tempfile::TempDir, Engine, duolo_core::ProjectId) {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("shop");
         std::fs::create_dir(&repo).unwrap();
@@ -401,8 +429,8 @@ mod tests {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../duolo-chat/tests/fixtures").join(fixture);
         let manifest = format!(
             "schema = 1\nid = \"fake\"\nname = \"Fake\"\ncommand = {:?}\n\
-             [chat]\nprotocol = \"acp\"\nargs = [\"chat::tests::fake_agent\", \"--exact\", \"--nocapture\", \"--test-threads=1\"]\n\
-             env = {{ {} = {:?} }}\n",
+             [chat]\nprotocol = {protocol:?}\nargs = [\"chat::tests::fake_agent\", \"--exact\", \"--nocapture\", \"--test-threads=1\"]\n\
+             env = {{ {} = {:?} }}\n{transcript}",
             exe.display().to_string(),
             duolo_chat::testing::FIXTURE_ENV,
             fixture.display().to_string(),
@@ -432,6 +460,49 @@ mod tests {
         events
             .iter()
             .any(|e| matches!(&e.kind, EventKind::Message { speaker: s, text: t, .. } if *s == speaker && t == text))
+    }
+
+    #[test]
+    fn a_saved_startup_id_without_a_transcript_recovers_only_an_empty_chat() {
+        let (dir, mut engine, project) =
+            engine_with_protocol("claude-empty.txt", "claude", "[transcript]\nformat = \"claude\"\nhome = \".fake\"\n");
+        let opts = crate::TaskOptions {
+            writer: Some(AgentKind("fake".into())),
+            surface: Some(Surface::Chat),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.chat_session(key, "startup".into());
+        for status in ["idle", "failed"] {
+            engine.record(task, EventKind::Status { agent: key.agent, status: status.into() });
+        }
+        drop(engine);
+        let reopen = || {
+            let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+            engine.set_agent_home(dir.path().join("user-home"));
+            engine
+        };
+        let mut engine = reopen();
+        engine.start_agent(key).unwrap();
+        let writer = engine.state().task(task).unwrap().agent(key.agent).unwrap();
+        assert!(!writer.launched && writer.session.is_none());
+        engine.queue_message(key, "Hello");
+        let engine = Mutex::new(engine);
+        let events = wait_for(&engine, "first reply", |e| message(e, Speaker::Agent, "Hi"));
+        assert!(message(&events, Speaker::User, "Hello"));
+        engine.lock().unwrap().shutdown();
+        drop(engine);
+
+        // Even with no transcript, an exchange recorded by Duolo must not be discarded.
+        let mut engine = reopen();
+        engine.start_agent(key).unwrap();
+        let writer = engine.state().task(task).unwrap().agent(key.agent).unwrap();
+        assert_eq!(writer.session.as_deref(), Some("empty"));
+        assert!(!engine.chat_never_started(task));
+        engine.record(task, EventKind::ConversationStarted);
+        assert!(engine.chat_never_started(task));
+        engine.shutdown();
     }
 
     #[test]

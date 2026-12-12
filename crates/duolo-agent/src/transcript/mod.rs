@@ -49,8 +49,14 @@ pub(crate) trait Format: std::fmt::Debug + Send + Sync {
     /// 会话文件里记着的会话编号，恢复会话时用。
     fn session_id(&self, path: &Path) -> Option<String>;
 
-    /// 按编号找 `worktree` 里的会话文件（恢复会话时用）。
-    fn find(&self, data: &Path, worktree: &Path, id: &str) -> Option<PathBuf>;
+    /// The exact file required to resume a session, when its path is known without a search.
+    fn session_path(&self, _data: &Path, _worktree: &Path, _id: &str) -> Option<PathBuf> {
+        None
+    }
+
+    fn find(&self, data: &Path, worktree: &Path, id: &str) -> Option<PathBuf> {
+        self.session_path(data, worktree, id).filter(|path| path.is_file())
+    }
 
     /// 一行记录里的内容，不关心的返回空。
     fn parse(&self, line: &Value) -> Vec<Entry>;

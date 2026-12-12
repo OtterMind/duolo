@@ -626,6 +626,18 @@ impl Plugin {
         Some((spec, trust::store(&spec.format, spec.key.as_deref())?))
     }
 
+    /// A missing record can explain an id reported before the first turn. An unknown
+    /// location or a filesystem error is inconclusive, so keep the id in those cases.
+    pub fn session_file_missing(&self, worktree: &Path, home: &Home, session: &str) -> bool {
+        let Some(spec) = &self.manifest.transcript else { return false };
+        let Some(format) = transcript::format(&spec.format) else { return false };
+        let data = home.data_dir(&spec.home, &transcript_envs(spec), worktree);
+        let missing = |path: &Path| {
+            format.session_path(&data, path, session).is_some_and(|file| matches!(file.try_exists(), Ok(false)))
+        };
+        missing(worktree) && worktree.canonicalize().is_ok_and(|real| real == worktree || missing(&real))
+    }
+
     /// How large session `session`'s context is now. A window the record doesn't say is the declared one: by the model
     /// that answered (`context_windows`, at most `context_window` while the agent's `context_window_cap_env` is on),
     /// else `context_window`. None when the usage or the window can't be read, and when the context is past a declared
@@ -727,6 +739,25 @@ fn trust_file(spec: &TrustSpec, home: &Home, worktree: &Path) -> std::path::Path
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_session_requires_a_known_path_and_a_missing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = crate::Registry::builtin();
+        let claude = registry.get(&AgentKind("claude".into())).unwrap();
+        let home = Home::At(dir.path().join("home"));
+        let worktree = dir.path().join("shop");
+        std::fs::create_dir(&worktree).unwrap();
+        assert!(claude.session_file_missing(&worktree, &home, "empty"));
+        let name = crate::transcript::format("claude")
+            .unwrap()
+            .session_path(&dir.path().join("home/.claude"), &worktree.canonicalize().unwrap(), "empty")
+            .unwrap();
+        std::fs::create_dir_all(name.parent().unwrap()).unwrap();
+        std::fs::write(name, "{}\n").unwrap();
+        assert!(!claude.session_file_missing(&worktree, &home, "empty"));
+        assert!(!registry.get(&AgentKind("codex".into())).unwrap().session_file_missing(&worktree, &home, "unknown"));
+    }
 
     /// Claude's record names the model, not its window: the window is the model's, the declared one for a model
     /// not listed, and not known once the context is past it.

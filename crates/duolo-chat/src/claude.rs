@@ -24,12 +24,20 @@ impl Driver for Claude {
     fn incoming(&self, link: &Link, message: Incoming) {
         match message {
             Incoming::Notification { method, params } => {
-                if let Some(id) = params["session_id"].as_str() {
-                    link.set_session(id);
-                }
-                // 子任务（Task 工具）里的消息不算在对话里。
+                // A child task cannot change the parent's session.
                 if !params["parent_tool_use_id"].is_null() {
                     return;
+                }
+                // Permission changes emit system/status with an id even before the first
+                // message. Claude has no conversation to resume until a turn starts.
+                let in_turn = match method.as_str() {
+                    "system" => params["subtype"] == "init",
+                    "user" | "assistant" | "stream_event" => true,
+                    "result" => params["is_error"] == false,
+                    _ => false,
+                };
+                if let Some(id) = params["session_id"].as_str().filter(|_| in_turn) {
+                    link.set_session(id);
                 }
                 // 出错的回复带着错误类型（`rate_limit`、`authentication_failed`……）。
                 if let Some(error) = params["error"].as_str().filter(|_| method == "assistant") {

@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The window shown while the app starts is dark, like the app by default (AppModel.appearance). -->
 <resources>
-    <color name="window">#FFFFFF</color>
+    <color name="window">#161616</color>
     <color name="icon_background">#0A0A0A</color>
-    <style name="Theme.Duolo" parent="android:Theme.Material.Light.NoActionBar">
+    <style name="Theme.Duolo" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/window</item>
     </style>
 </resources>

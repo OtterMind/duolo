@@ -164,8 +164,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     var language by mutableStateOf(prefs.getString("language", "auto") ?: "auto")
         private set
 
-    /** `auto`、`light`、`dark`。 */
-    var appearance by mutableStateOf(prefs.getString("appearance", "auto") ?: "auto")
+    /** `auto` (follow the system), `light` or `dark`; dark until the user picks. */
+    var appearance by mutableStateOf(prefs.getString("appearance", "dark") ?: "dark")
         private set
 
     /** Use the colors of the theme picked on the computer (on by default). */

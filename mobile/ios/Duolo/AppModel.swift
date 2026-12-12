@@ -66,7 +66,7 @@ final class AppModel {
             refreshPush()
         }
     }
-    /// `auto`、`light`、`dark`。
+    /// `auto` (follow the system), `light` or `dark`; dark until the user picks.
     var appearance: String { didSet { defaults.set(appearance, forKey: "appearance") } }
     /// Use the colors of the theme picked on the computer (on by default).
     var followTheme: Bool {
@@ -111,7 +111,7 @@ final class AppModel {
     init() {
         store = Self.openStore()
         language = UserDefaults.standard.string(forKey: "language") ?? "auto"
-        appearance = UserDefaults.standard.string(forKey: "appearance") ?? "auto"
+        appearance = UserDefaults.standard.string(forKey: "appearance") ?? "dark"
         followTheme = UserDefaults.standard.object(forKey: "followTheme") as? Bool ?? true
         t = Self.localizer(UserDefaults.standard.string(forKey: "language") ?? "auto")
         reloadComputers()

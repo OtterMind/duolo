@@ -2052,5 +2052,6 @@
   "feedback.follow": "修好後 GitHub 會通知你。",
   "feedback.openGithub": "在 GitHub 查看",
   "feedback.done": "好",
+  "feedback.earlier": "先前的一次傳送已經提交了它，不含你後來改的內容。改過的內容留在視窗裡，請到 GitHub 上補充。",
   "feedback.tooLongForBrowser": "太長了，無法在 GitHub 頁面開啟。請刪短一些，或登入 gh 後原樣送出。"
 }

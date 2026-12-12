@@ -33,9 +33,10 @@ export function closedInMessage(message) {
 const revertedBy = (message) => [...message.matchAll(/This reverts commit ([0-9a-f]{7,40})/g)].map((m) => m[1]);
 const sameCommit = (a, b) => a.startsWith(b) || b.startsWith(a);
 /** The issues a commit message itself says it closes. A revert's title quotes the commit it reverts
- *  (`Revert "Fixes #12"`, `Reapply "…"`), in its subject, a merge's body or a squash's list: those are that commit's
- *  words, not this one's; what follows the quote, and other lines, are. */
-const ownClosed = (message) => closedInMessage(message.replace(/\b(?:Revert|Reapply) ".*"/g, ""));
+ *  (`Revert "Fixes #12"`), in its subject, a merge's body or a squash's list: what it undoes isn't what it fixes;
+ *  what follows the quote, and other lines, are. A reapply (`Reapply "Fixes #12"`) brings its fix back, so it counts,
+ *  as when the fix and its revert came out in an earlier release. */
+const ownClosed = (message) => closedInMessage(message.replace(/\bRevert ".*"/g, ""));
 
 /** Those of `items` that still stand: one stands unless one that stands reverts it (`reverts(a, b)`: a reverts b),
  *  so a revert of a revert gives back what it took, however deep. */
@@ -96,18 +97,19 @@ export function earlierReleases(tags, tag) {
     .sort((a, b) => (older(a, b) ? 1 : older(b, a) ? -1 : 0));
 }
 
-/** The release notes with a "Fixed" section listing `issues` and those it lists already; the rest as it is. */
+/** The section as it writes it: the list, and the end mark (which a hand edit may have taken out). */
+const SECTION = /<!-- fixed -->\n## Fixed\n\n((?:- #\d+\n)*)(?:<!-- \/fixed -->\n?)?/;
+
+/** The release notes with a "Fixed" section listing `issues` and those it lists already; the rest as it is. A
+ *  section edited by hand is left alone. */
 export function withFixedSection(notes, issues) {
-  const start = notes.indexOf(NOTES_MARK);
-  const end = start < 0 ? -1 : notes.indexOf(NOTES_END, start);
-  const section = start < 0 ? "" : notes.slice(start, end < 0 ? undefined : end);
-  const listed = [...section.matchAll(/^- #(\d+)$/gm)].map((m) => Number(m[1]));
+  const found = notes.match(SECTION);
+  if (!found && notes.includes(NOTES_MARK)) return notes;
+  const listed = [...(found?.[1] ?? "").matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
   const all = [...new Set([...listed, ...issues])].sort((a, b) => a - b);
   if (!all.length) return notes;
   const next = `${NOTES_MARK}\n## Fixed\n\n${all.map((n) => `- #${n}`).join("\n")}\n${NOTES_END}\n`;
-  if (start < 0) return `${notes.trimEnd()}\n\n${next}`;
-  const after = end < 0 ? "" : notes.slice(end + NOTES_END.length).replace(/^\n/, "");
-  return notes.slice(0, start) + next + after;
+  return found ? notes.replace(SECTION, () => next) : `${notes.trimEnd()}\n\n${next}`;
 }
 
 export function commentFor(tag, url) {

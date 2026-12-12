@@ -2052,5 +2052,6 @@
   "feedback.follow": "O GitHub vai avisar você quando for corrigido.",
   "feedback.openGithub": "Ver no GitHub",
   "feedback.done": "Pronto",
+  "feedback.earlier": "Uma tentativa anterior já enviou isto, sem suas últimas alterações. Elas ficam na janela; adicione-as no GitHub.",
   "feedback.tooLongForBrowser": "Longo demais para abrir no GitHub. Encurte ou entre no gh para enviar como está."
 }

@@ -9,7 +9,8 @@ import "./feedback.css";
 
 /** What was written and not sent yet, kept when the window closes. `key` names its submission, the same for every
  *  try until it is filed, so it is filed once: once tried (`tried`), it may be filed although the answer didn't come
- *  back, and words changed after that are still the same submission. */
+ *  back, and words changed after that are still the same submission; when an earlier try did file it, the window
+ *  says so and keeps the changed words. */
 let draft = blank();
 /** A submission still going, kept when the window closes: the window opened again waits on it. */
 let sending: Promise<FeedbackSent> | null = null;
@@ -32,7 +33,8 @@ function submit(api: ReturnType<typeof feedbackApi>, issue: Issue, account: stri
   sending = api
     .submit(issue, { account, key: draft.key, again })
     .then((filed) => {
-      draft = blank();
+      // Words the issue doesn't have stay, for the user to add on GitHub.
+      draft = filed.changed ? { ...blank(), text: draft.text } : blank();
       unseen = filed;
       return filed;
     })
@@ -148,6 +150,7 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
             <CircleCheck className="feedback-done-icon" size={22} strokeWidth={1.75} aria-hidden />
             <h2 id="feedback-title">{t("feedback.sent", { number: sent.number })}</h2>
             <p>{t("feedback.follow")}</p>
+            {sent.changed && <p className="feedback-warn">{t("feedback.earlier")}</p>}
             {error && <p className="feedback-warn">{error}</p>}
             <div className="dialog-actions">
               <button className="btn" onClick={() => void openSent(sent.url)}>{t("feedback.openGithub")}</button>

@@ -200,3 +200,26 @@ it("says what was filed while the window was away, and waits on a send still goi
   await show(slow);
   await expect.poll(() => (document.querySelector("textarea") as HTMLTextAreaElement | null)?.value).toBe("");
 });
+
+it("says when an earlier try filed it without the latest words, and keeps them", async () => {
+  const { ctx } = plugin("alice");
+  const earlier: PanelContext = {
+    ...ctx,
+    command: async (name: string, args?: unknown) =>
+      name === "submit"
+        ? ({ number: 14, url: "https://github.com/OtterMind/duolo/issues/14", changed: true } as never)
+        : ctx.command(name, args),
+  };
+  await show(earlier);
+  await expect.poll(() => document.body.textContent).toContain("alice");
+  await userEvent.fill(page.getByRole("textbox"), "Crash on open, and here is how");
+  await userEvent.click(page.getByRole("button", { name: "Send" }));
+  await expect.poll(() => document.body.textContent).toContain("An earlier try already sent this");
+  await userEvent.click(page.getByRole("button", { name: "Done" }));
+  await userEvent.click(page.getByRole("button", { name: "Feedback" }));
+  await expect.poll(() => (document.querySelector("textarea") as HTMLTextAreaElement | null)?.value).toBe(
+    "Crash on open, and here is how",
+  );
+  // Gone again, for the next test.
+  await userEvent.fill(page.getByRole("textbox"), "");
+});

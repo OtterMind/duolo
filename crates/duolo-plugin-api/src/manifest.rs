@@ -337,6 +337,7 @@ pub mod slot {
     pub const PROJECT_MENU: &str = "project.menu";
     /// A button at the bottom of the sidebar. Its window is for the whole app.
     pub const SIDEBAR_FOOTER: &str = "sidebar.footer";
+    /// Every slot. A new one also needs its check in the manifest validator; a test goes through these.
     pub const ALL: &[&str] = &[TASK_TOOLBAR, TASK_MORE, PROJECT_MENU, SIDEBAR_FOOTER];
 }
 
@@ -409,9 +410,10 @@ impl EntrySpec {
 
     /// The task slots share ids (the toolbar's settings keep them); the others each have their own.
     fn id_space(&self) -> &str {
-        match self.slot.as_str() {
-            slot::TASK_TOOLBAR | slot::TASK_MORE => "task",
-            other => other,
+        if self.on_task() {
+            "task"
+        } else {
+            &self.slot
         }
     }
 
@@ -423,13 +425,15 @@ impl EntrySpec {
     }
 }
 
-/// Each id space with the points its entries may come from, as duplicate ids are reported: an author who wrote
+/// The points an id space's entries may come from, as duplicate ids are reported: an author who wrote
 /// `task_actions` finds the clash under that name.
-const ID_SPACES: &[(&str, &str)] = &[
-    ("task", "task_actions, task_menu and entries"),
-    (slot::PROJECT_MENU, "project_menu and entries"),
-    (slot::SIDEBAR_FOOTER, "entries"),
-];
+fn id_space_points(space: &str) -> &'static str {
+    match space {
+        "task" => "task_actions, task_menu and entries",
+        slot::PROJECT_MENU => "project_menu and entries",
+        _ => "entries",
+    }
+}
 
 impl EntrySpec {
     /// On a task: its toolbar or its "More" menu.
@@ -1080,8 +1084,9 @@ impl Validator<'_> {
 
     fn entries(&mut self, commands: &BTreeSet<&str>) {
         let entries = self.manifest.contributes.all_entries();
-        for (space, points) in ID_SPACES {
-            self.unique(points, entries.iter().filter(|e| e.id_space() == *space).map(|e| &e.id));
+        let spaces: BTreeSet<&str> = entries.iter().map(EntrySpec::id_space).collect();
+        for space in spaces {
+            self.unique(id_space_points(space), entries.iter().filter(|e| e.id_space() == space).map(|e| &e.id));
         }
         for entry in &entries {
             match entry.slot.as_str() {
@@ -1592,6 +1597,21 @@ action = "panel:feedback"
         ] {
             let checked = check_builtin(&text);
             assert_eq!(checked.problems.iter().find(|p| p.is_error()).map(|p| p.code), expected, "{text}");
+        }
+    }
+
+    /// Every slot there is can be used: one added to `slot::ALL` without its check fails here.
+    #[test]
+    fn every_slot_is_checked() {
+        for name in slot::ALL {
+            let manifest = format!(
+                "schema = 1\nid = \"acme.slots\"\nname = \"Slots\"\nversion = \"1.0.0\"\nexecution = \"data\"\n\
+                 [[contributes.panels]]\nid = \"main\"\ntitle = \"Main\"\nnative = \"main\"\n\
+                 [[contributes.entries]]\nid = \"open\"\nslot = \"{name}\"\nicon = \"code\"\ntitle = \"Open\"\n\
+                 action = \"panel:main\"\n"
+            );
+            let checked = check_builtin(&manifest);
+            assert!(checked.ok(), "{name}: {:?}", checked.problems);
         }
     }
 

@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 fn main() {
     let here = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let plugins = here.join("../../plugins").canonicalize().unwrap();
+    // The whole folder: Cargo can't watch just its list, and a new plugin without code changes nothing else. Its
+    // manifests are in it; editing a plugin's code reruns this too, which takes no time.
     println!("cargo:rerun-if-changed={}", plugins.display());
     println!("cargo:rerun-if-changed=Cargo.toml");
     let ours = std::fs::read_to_string(here.join("Cargo.toml")).unwrap();
@@ -23,7 +25,6 @@ fn main() {
     let mut natives = Vec::new();
     for folder in &folders {
         let manifest = folder.join("duolo-plugin.toml");
-        println!("cargo:rerun-if-changed={}", manifest.display());
         manifests.push(format!("include_str!({:?})", manifest.display().to_string()));
         if let Some(name) = crate_name(&folder.join("Cargo.toml")) {
             let path = format!("../../plugins/{}", folder.file_name().unwrap().to_string_lossy());

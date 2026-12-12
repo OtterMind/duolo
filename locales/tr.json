@@ -2052,5 +2052,6 @@
   "feedback.follow": "Düzeltildiğinde GitHub size haber verecek.",
   "feedback.openGithub": "GitHub'da görüntüle",
   "feedback.done": "Tamam",
+  "feedback.earlier": "Önceki bir deneme bunu son değişikliklerin olmadan zaten gönderdi. Değişiklikler pencerede duruyor; GitHub'da ekleyin.",
   "feedback.tooLongForBrowser": "GitHub'da açmak için çok uzun. Kısaltın ya da olduğu gibi göndermek için gh'ye giriş yapın."
 }

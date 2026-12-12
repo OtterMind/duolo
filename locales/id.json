@@ -2052,5 +2052,6 @@
   "feedback.follow": "GitHub akan memberi tahu Anda saat sudah diperbaiki.",
   "feedback.openGithub": "Lihat di GitHub",
   "feedback.done": "Selesai",
+  "feedback.earlier": "Percobaan sebelumnya sudah mengirim ini, tanpa perubahan terakhir Anda. Perubahan itu tetap ada di jendela; tambahkan di GitHub.",
   "feedback.tooLongForBrowser": "Terlalu panjang untuk dibuka di GitHub. Persingkat, atau masuk ke gh untuk mengirimnya apa adanya."
 }

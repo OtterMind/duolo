@@ -2052,5 +2052,6 @@
   "feedback.follow": "GitHub benachrichtigt dich, sobald es behoben ist.",
   "feedback.openGithub": "Auf GitHub ansehen",
   "feedback.done": "Fertig",
+  "feedback.earlier": "Ein früherer Versuch hat dies bereits gesendet, ohne deine letzten Änderungen. Sie bleiben im Fenster; ergänze sie auf GitHub.",
   "feedback.tooLongForBrowser": "Zu lang, um es auf GitHub zu öffnen. Kürze es oder melde dich bei gh an, um es unverändert zu senden."
 }

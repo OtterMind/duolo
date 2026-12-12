@@ -163,6 +163,7 @@ contributes! {
         grants: GrantSpec => Program,
         project_menu: ProjectMenuSpec => Data,
         app_actions: AppActionSpec => Data,
+        entries: EntrySpec => Data,
     }
     reserved {
         wallpapers, notifiers, mcp_servers, skills,
@@ -315,7 +316,8 @@ impl BotToolSpec {
 }
 
 /// An item in a project's menu in the sidebar (and a task's, for that task) that opens one of the plugin's
-/// panels: `action = "panel:<id>"`. For now only a window the app draws (a built-in plugin's native panel).
+/// panels: `action = "panel:<id>"`, a window the app draws (a built-in plugin's native panel). The same as an
+/// [`EntrySpec`] in [`slot::PROJECT_MENU`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectMenuSpec {
@@ -325,7 +327,8 @@ pub struct ProjectMenuSpec {
 }
 
 /// A button at the bottom of the sidebar that opens one of the plugin's windows for the whole app, not for a
-/// project: `action = "panel:<id>"`, a window the app draws (a built-in plugin's native panel in [`APP_VIEWS`]).
+/// project: `action = "panel:<id>"`, a window the app draws (a built-in plugin's native panel). The same as an
+/// [`EntrySpec`] in [`slot::SIDEBAR_FOOTER`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppActionSpec {
@@ -337,10 +340,111 @@ pub struct AppActionSpec {
     pub action: String,
 }
 
-/// Windows compiled into the app that a built-in plugin's native panel may be: opened for a project from its
-/// menu (`project_menu`), or for the whole app from a sidebar button (`app_actions`).
-pub const PROJECT_VIEWS: &[&str] = &["database"];
-pub const APP_VIEWS: &[&str] = &["feedback"];
+/// Where in Duolo's interface an [`EntrySpec`] goes. Each is drawn by Duolo the same way for every plugin; a
+/// new feature picks one of these, and only a new place needs a change in Duolo. Additive-only.
+pub mod slot {
+    /// A button on a task's toolbar (also `task_actions`).
+    pub const TASK_TOOLBAR: &str = "task.toolbar";
+    /// An item in a task's "More" menu (also `task_menu`).
+    pub const TASK_MORE: &str = "task.more";
+    /// An item in a project's menu in the sidebar, and its tasks' (also `project_menu`). Its window gets the
+    /// project, and the task when opened from one.
+    pub const PROJECT_MENU: &str = "project.menu";
+    /// A button at the bottom of the sidebar (also `app_actions`). Its window is for the whole app.
+    pub const SIDEBAR_FOOTER: &str = "sidebar.footer";
+    pub const ALL: &[&str] = &[TASK_TOOLBAR, TASK_MORE, PROJECT_MENU, SIDEBAR_FOOTER];
+}
+
+/// One thing a plugin puts in Duolo's interface: where ([`slot`]), with what icon and title, and what a click
+/// does (`panel:<id>`, `command:<id>`, `widget:<id>`). `when`, `group`, `order` and `shortcut` are for the task
+/// slots, as in [`ActionSpec`]. [`Contributes::all_entries`] adds the older points, each a fixed slot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EntrySpec {
+    pub id: String,
+    pub slot: String,
+    /// A name from [`ICONS`], or a monochrome `.svg` in the plugin folder. Menu items may leave it out.
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// The tooltip or menu text; `%key%` to translate.
+    pub title: String,
+    #[serde(default)]
+    pub when: Option<String>,
+    #[serde(default = "default_group")]
+    pub group: String,
+    #[serde(default = "default_order")]
+    pub order: i32,
+    pub action: String,
+    #[serde(default)]
+    pub shortcut: Option<String>,
+}
+
+impl EntrySpec {
+    fn from_action(spec: &ActionSpec, slot: &'static str) -> Self {
+        Self {
+            id: spec.id.clone(),
+            slot: slot.into(),
+            icon: spec.icon.clone(),
+            title: spec.title.clone(),
+            when: spec.when.clone(),
+            group: spec.group.clone(),
+            order: spec.order,
+            action: spec.action.clone(),
+            shortcut: spec.shortcut.clone(),
+        }
+    }
+
+    fn opening(id: &str, slot: &'static str, icon: Option<&str>, title: &str, action: &str) -> Self {
+        Self {
+            id: id.into(),
+            slot: slot.into(),
+            icon: icon.map(Into::into),
+            title: title.into(),
+            when: None,
+            group: default_group(),
+            order: default_order(),
+            action: action.into(),
+            shortcut: None,
+        }
+    }
+
+    /// As a task toolbar button or "More" item.
+    pub fn action_spec(&self) -> ActionSpec {
+        ActionSpec {
+            id: self.id.clone(),
+            icon: self.icon.clone(),
+            title: self.title.clone(),
+            when: self.when.clone(),
+            group: self.group.clone(),
+            order: self.order,
+            action: self.action.clone(),
+            shortcut: self.shortcut.clone(),
+        }
+    }
+
+    /// The task slots share ids (the toolbar's settings keep them); the others each have their own.
+    fn id_space(&self) -> &str {
+        match self.slot.as_str() {
+            slot::TASK_TOOLBAR | slot::TASK_MORE => "task",
+            other => other,
+        }
+    }
+}
+
+impl Contributes {
+    /// Every entry, the older points as the slots they stand for first, in manifest order.
+    pub fn all_entries(&self) -> Vec<EntrySpec> {
+        let toolbar = self.task_actions.iter().map(|a| EntrySpec::from_action(a, slot::TASK_TOOLBAR));
+        let more = self.task_menu.iter().map(|a| EntrySpec::from_action(a, slot::TASK_MORE));
+        let project =
+            self.project_menu.iter().map(|m| EntrySpec::opening(&m.id, slot::PROJECT_MENU, None, &m.title, &m.action));
+        let footer = self
+            .app_actions
+            .iter()
+            .map(|a| EntrySpec::opening(&a.id, slot::SIDEBAR_FOOTER, Some(&a.icon), &a.title, &a.action));
+        toolbar.chain(more).chain(project).chain(footer).chain(self.entries.iter().cloned()).collect()
+    }
+}
 
 /// Resources of the plugin that the user lets tasks use, one level at a time (`read`, then `write`): set per
 /// project and per task with `grants/*`, handed to `tool/call`.
@@ -764,13 +868,13 @@ impl Validator<'_> {
             if self.dir.is_some() && native {
                 self.error(Code::Reserved, &[("point", &point)]);
             }
-            let actions = match point {
-                "task_actions" => &m.contributes.task_actions[..],
-                "task_menu" => &m.contributes.task_menu[..],
-                _ => &[],
+            let runs_commands = match point {
+                "task_actions" => m.contributes.task_actions.iter().any(|a| a.action.starts_with("command:")),
+                "task_menu" => m.contributes.task_menu.iter().any(|a| a.action.starts_with("command:")),
+                "entries" => m.contributes.entries.iter().any(|e| e.action.starts_with("command:")),
+                _ => false,
             };
-            let needed =
-                if actions.iter().any(|a| a.action.starts_with("command:")) { Execution::Program } else { needed };
+            let needed = if runs_commands { Execution::Program } else { needed };
             if needed > m.execution {
                 self.error(
                     Code::Execution,
@@ -867,10 +971,9 @@ impl Validator<'_> {
         }
         self.unique("panels", c.panels.iter().map(|p| &p.id));
         for panel in &c.panels {
-            if let Some(native) = &panel.native {
-                if !PROJECT_VIEWS.contains(&native.as_str()) && !APP_VIEWS.contains(&native.as_str()) {
-                    self.error(Code::Value, &[("field", &"panels.native"), ("value", native)]);
-                }
+            // The window of that name comes with the plugin's UI (`app/src/plugins/<folder>/index.tsx`).
+            if let Some(native) = panel.native.as_ref().filter(|n| !valid_id(n)) {
+                self.error(Code::Value, &[("field", &"panels.native"), ("value", native)]);
             }
             if panel.native.is_some() && self.dir.is_some() {
                 self.error(Code::Reserved, &[("point", &"panels.native")]);
@@ -910,22 +1013,6 @@ impl Validator<'_> {
                 self.error(Code::Icon, &[("id", &tool.name), ("icon", icon)]);
             }
         }
-        self.unique("project_menu", c.project_menu.iter().map(|m| &m.id));
-        for item in &c.project_menu {
-            // Only the windows the app draws for now (built-in plugins' native panels).
-            if !self.native_panel(item.action.strip_prefix("panel:"), PROJECT_VIEWS) {
-                self.error(Code::Action, &[("id", &item.id), ("action", &item.action)]);
-            }
-        }
-        self.unique("app_actions", c.app_actions.iter().map(|a| &a.id));
-        for item in &c.app_actions {
-            if !self.native_panel(item.action.strip_prefix("panel:"), APP_VIEWS) {
-                self.error(Code::Action, &[("id", &item.id), ("action", &item.action)]);
-            }
-            if !ICONS.contains(&item.icon.as_str()) {
-                self.error(Code::Icon, &[("id", &item.id), ("icon", &item.icon)]);
-            }
-        }
         self.unique("grants", c.grants.iter().map(|g| &g.kind));
         for grant in &c.grants {
             if grant.levels.is_empty() {
@@ -937,7 +1024,6 @@ impl Validator<'_> {
         self.unique("terminal_themes", c.terminal_themes.iter().map(|t| &t.id));
         self.unique("commands", c.commands.iter().map(|t| &t.id));
         self.unique("schedules", c.schedules.iter().map(|t| &t.id));
-        self.unique("task_actions", c.task_actions.iter().chain(&c.task_menu).map(|t| &t.id));
 
         for spec in &c.themes {
             self.problems.extend(theme::check_colors(&spec.id, &spec.colors, &spec.terminal));
@@ -965,9 +1051,7 @@ impl Validator<'_> {
             }
         }
         let commands: BTreeSet<&str> = c.commands.iter().map(|c| c.id.as_str()).collect();
-        for (spec, menu) in c.task_actions.iter().map(|a| (a, false)).chain(c.task_menu.iter().map(|a| (a, true))) {
-            self.action(spec, menu, &commands);
-        }
+        self.entries(&commands);
         let schedules: BTreeSet<&str> = c.schedules.iter().map(|s| s.id.as_str()).collect();
         for entry in &m.activation {
             let known = match entry.split_once(':') {
@@ -991,12 +1075,43 @@ impl Validator<'_> {
         }
     }
 
-    /// `panel` names one of the plugin's native panels drawn as one of `views`.
-    fn native_panel(&self, panel: Option<&str>, views: &[&str]) -> bool {
+    fn entries(&mut self, commands: &BTreeSet<&str>) {
+        let entries = self.manifest.contributes.all_entries();
+        for space in ["task", slot::PROJECT_MENU, slot::SIDEBAR_FOOTER] {
+            self.unique("entries", entries.iter().filter(|e| e.id_space() == space).map(|e| &e.id));
+        }
+        for entry in &entries {
+            match entry.slot.as_str() {
+                slot::TASK_TOOLBAR | slot::TASK_MORE => {
+                    self.action(&entry.action_spec(), entry.slot == slot::TASK_MORE, commands)
+                }
+                // Windows the app draws: a built-in plugin's native panels.
+                slot::PROJECT_MENU | slot::SIDEBAR_FOOTER => {
+                    if !self.native_panel(entry.action.strip_prefix("panel:")) {
+                        self.error(Code::Action, &[("id", &entry.id), ("action", &entry.action)]);
+                    }
+                    if entry.slot == slot::SIDEBAR_FOOTER {
+                        self.icon(&entry.id, entry.icon.as_deref());
+                    }
+                }
+                other => self.error(Code::Value, &[("field", &"entries.slot"), ("value", &other)]),
+            }
+        }
+    }
+
+    /// A button's icon: a name from [`ICONS`], or a `.svg` in the plugin folder.
+    fn icon(&mut self, id: &str, icon: Option<&str>) {
+        match icon {
+            Some(file) if file.ends_with(".svg") => self.asset(file, Asset::Icon),
+            Some(name) if ICONS.contains(&name) => {}
+            other => self.error(Code::Icon, &[("id", &id), ("icon", &other.unwrap_or_default())]),
+        }
+    }
+
+    /// `panel` names one of the plugin's native panels.
+    fn native_panel(&self, panel: Option<&str>) -> bool {
         let c = &self.manifest.contributes;
-        panel.is_some_and(|id| {
-            c.panels.iter().any(|p| p.id == id && p.native.as_deref().is_some_and(|v| views.contains(&v)))
-        })
+        panel.is_some_and(|id| c.panels.iter().any(|p| p.id == id && p.native.is_some()))
     }
 
     fn unique<'s>(&mut self, kind: &'static str, ids: impl Iterator<Item = &'s String>) {
@@ -1094,6 +1209,7 @@ impl Validator<'_> {
     fn texts(&mut self) {
         let m = self.manifest;
         let c = &m.contributes;
+        let entries = c.all_entries();
         let texts = std::iter::once(&m.name)
             .chain(m.description.iter())
             .chain(c.themes.iter().map(|t| &t.label))
@@ -1101,9 +1217,7 @@ impl Validator<'_> {
             .chain(c.panels.iter().map(|p| &p.title))
             .chain(c.widgets.iter().map(|w| &w.label))
             .chain(c.commands.iter().map(|t| &t.title))
-            .chain(c.task_actions.iter().chain(&c.task_menu).map(|t| &t.title))
-            .chain(c.project_menu.iter().map(|m| &m.title))
-            .chain(c.app_actions.iter().map(|a| &a.title));
+            .chain(entries.iter().map(|e| &e.title));
         let keys: BTreeSet<&str> = texts
             .map(String::as_str)
             .chain(c.widgets.iter().flat_map(|w| w.blocks.iter().map(PanelBlock::text)))
@@ -1417,7 +1531,7 @@ execution = "data"
             ),
             (
                 manifest.replace("blocks = [{ type = \"text\", text = \"Ready\" }]", "native = \"terminal\""),
-                Some(Code::Value),
+                Some(Code::Reserved),
             ),
         ] {
             let root = plugin("acme.stats", &text, &[]);
@@ -1426,10 +1540,10 @@ execution = "data"
         }
     }
 
-    /// A sidebar button opens one of the app-wide windows, with an icon from the list; project windows and
-    /// unknown targets are refused.
+    /// Entries go to a known slot; the sidebar and project menu ones open a window the app draws, sidebar buttons
+    /// have an icon; ids are unique within the task slots and within each other slot.
     #[test]
-    fn app_actions_open_app_windows() {
+    fn entries_go_to_known_slots() {
         let manifest = r#"schema = 1
 id = "acme.feedback"
 name = "Feedback"
@@ -1440,25 +1554,77 @@ id = "feedback"
 title = "Feedback"
 native = "feedback"
 [[contributes.panels]]
-id = "database"
-title = "Databases"
-native = "database"
+id = "notes"
+title = "Notes"
+blocks = [{ type = "text", text = "Ready" }]
+[[contributes.entries]]
+id = "send"
+slot = "sidebar.footer"
+icon = "lightbulb"
+title = "Feedback"
+action = "panel:feedback"
+[[contributes.entries]]
+id = "send"
+slot = "project.menu"
+title = "Feedback about this project"
+action = "panel:feedback"
+"#;
+        for (text, expected) in [
+            (manifest.to_string(), None),
+            (manifest.replacen("panel:feedback", "panel:notes", 1), Some(Code::Action)),
+            (manifest.replacen("panel:feedback", "panel:missing", 1), Some(Code::Action)),
+            (manifest.replacen("icon = \"lightbulb\"", "icon = \"unicorn\"", 1), Some(Code::Icon)),
+            (manifest.replacen("icon = \"lightbulb\"\n", "", 1), Some(Code::Icon)),
+            (manifest.replacen("sidebar.footer", "chat.header", 1), Some(Code::Value)),
+            (manifest.replacen("project.menu", "sidebar.footer", 1), Some(Code::Duplicate)),
+        ] {
+            let checked = check_builtin(&text);
+            assert_eq!(checked.problems.iter().find(|p| p.is_error()).map(|p| p.code), expected, "{text}");
+        }
+    }
+
+    /// The older points are entries with a fixed slot: checked the same, and listed before the new ones.
+    #[test]
+    fn older_points_are_entries() {
+        let manifest = r#"schema = 1
+id = "acme.feedback"
+name = "Feedback"
+version = "1.0.0"
+execution = "data"
+[[contributes.panels]]
+id = "feedback"
+title = "Feedback"
+native = "feedback"
 [[contributes.app_actions]]
 id = "send"
 icon = "lightbulb"
 title = "Feedback"
 action = "panel:feedback"
+[[contributes.project_menu]]
+id = "send"
+title = "Feedback"
+action = "panel:feedback"
+[[contributes.task_menu]]
+id = "open"
+title = "Feedback"
+action = "panel:feedback"
+[[contributes.entries]]
+id = "open"
+slot = "task.toolbar"
+icon = "lightbulb"
+title = "Feedback"
+action = "panel:feedback"
 "#;
-        for (text, expected) in [
-            (manifest.to_string(), None),
-            (manifest.replace("panel:feedback", "panel:database"), Some(Code::Action)),
-            (manifest.replace("panel:feedback", "panel:missing"), Some(Code::Action)),
-            (manifest.replace("panel:feedback", "command:send"), Some(Code::Action)),
-            (manifest.replace("icon = \"lightbulb\"", "icon = \"unicorn\""), Some(Code::Icon)),
-        ] {
-            let checked = check_builtin(&text);
-            assert_eq!(checked.problems.iter().find(|p| p.is_error()).map(|p| p.code), expected, "{text}");
-        }
+        let checked = check_builtin(manifest);
+        // `open` is in both task slots, which share ids.
+        assert_eq!(checked.problems.iter().find(|p| p.is_error()).map(|p| p.code), Some(Code::Duplicate));
+        let entries = checked.manifest.unwrap().contributes.all_entries();
+        let slots: Vec<(&str, &str)> = entries.iter().map(|e| (e.slot.as_str(), e.id.as_str())).collect();
+        assert_eq!(
+            slots,
+            [("task.more", "open"), ("project.menu", "send"), ("sidebar.footer", "send"), ("task.toolbar", "open")]
+        );
+        assert_eq!(entries[2].icon.as_deref(), Some("lightbulb"));
     }
 
     #[test]

@@ -1,15 +1,17 @@
-// The UI of built-in plugins compiled into the app: the windows they draw (`native` panels in their manifests)
-// and the issue menu. Duolo's own UI imports plugin code from here only (checked by
-// crates/duolo-plugin-host/tests/boundary.rs), and shows a window only while the plugin offering it is on,
-// calling it as that plugin.
-import type { NativeView } from "../lib/api";
-import { DatabaseDialog } from "./database/DatabaseDialog";
-import { FeedbackDialog } from "./feedback/FeedbackDialog";
+// The one place Duolo's own UI reaches the UI of built-in plugins (docs/builtin-plugins.md). Each plugin's folder
+// has an `index.tsx` exporting the windows it draws (`views`), by the names its manifest gives its native panels;
+// they are found here, not listed, so a new plugin needs no change in Duolo's UI.
+import type { ComponentType } from "react";
+import type { PluginWindowProps } from "../ui";
 
 export { IssueMenu, looksLikeIssue } from "./github-issues/IssueMenu";
 
-/** Views that open as a window over the app for a project (with a task first, when opened from one). */
-export const WINDOWS: Partial<Record<NativeView, typeof DatabaseDialog>> = { database: DatabaseDialog };
+type PluginUi = { views?: Record<string, ComponentType<PluginWindowProps>> };
 
-/** Views that open as a window over the app for no project in particular, from a sidebar button. */
-export const APP_WINDOWS: Partial<Record<NativeView, typeof FeedbackDialog>> = { feedback: FeedbackDialog };
+const found = import.meta.glob<PluginUi>("./*/index.tsx", { eager: true });
+
+/** Windows over the app, by view name: for a project (and maybe a task), or for the whole app. */
+export const WINDOWS: Readonly<Record<string, ComponentType<PluginWindowProps> | undefined>> = Object.assign(
+  {},
+  ...Object.values(found).map((ui) => ui.views ?? {}),
+);

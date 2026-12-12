@@ -1,13 +1,15 @@
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
-import { api, type AppAction, type NativeView, type PluginWidget, type ProjectAction } from "./api";
+import { api, type NativeView, type PluginEntry, type PluginWidget } from "./api";
 
 let enabled: ReadonlySet<string> = new Set();
 let widgets: PluginWidget[] = [];
 /** Native view → the plugin drawing it. */
 let views: ReadonlyMap<NativeView, string> = new Map();
-let projectActions: ProjectAction[] = [];
-let appActions: AppAction[] = [];
+/** Slot → what the active plugins put there. */
+let entries: ReadonlyMap<string, PluginEntry[]> = new Map();
+let entriesJson = "[]";
+const NO_ENTRIES: PluginEntry[] = [];
 /** `<point>:<native>` of the native contributions that a plugin which is on offers now → that plugin. */
 let natives: ReadonlyMap<string, string> = new Map();
 let revision = 0;
@@ -23,8 +25,13 @@ async function refresh() {
   widgets = result.widgets ?? [];
   const nextViews = new Map((result.views ?? []).map((v) => [v.view, v.plugin] as const));
   if (nextViews.size !== views.size || [...nextViews].some(([view, plugin]) => views.get(view) !== plugin)) views = nextViews;
-  if (JSON.stringify(result.projectActions ?? []) !== JSON.stringify(projectActions)) projectActions = result.projectActions ?? [];
-  if (JSON.stringify(result.appActions ?? []) !== JSON.stringify(appActions)) appActions = result.appActions ?? [];
+  const nextEntries = JSON.stringify(result.entries ?? []);
+  if (nextEntries !== entriesJson) {
+    entriesJson = nextEntries;
+    const bySlot = new Map<string, PluginEntry[]>();
+    for (const entry of result.entries ?? []) bySlot.set(entry.slot, [...(bySlot.get(entry.slot) ?? []), entry]);
+    entries = bySlot;
+  }
   const nextNatives = new Map((result.natives ?? []).map((n) => [`${n.point}:${n.native}`, n.plugin] as const));
   if (nextNatives.size !== natives.size || [...nextNatives].some(([n, plugin]) => natives.get(n) !== plugin)) natives = nextNatives;
   listeners.forEach((notify) => notify());
@@ -59,14 +66,9 @@ export function useViews(): ReadonlyMap<NativeView, string> {
   return useSyncExternalStore(subscribe, () => views);
 }
 
-/** Items the active plugins add to the sidebar's project and task menus. */
-export function useProjectActions(): ProjectAction[] {
-  return useSyncExternalStore(subscribe, () => projectActions);
-}
-
-/** Buttons the active built-in plugins add to the bottom of the sidebar. */
-export function useAppActions(): AppAction[] {
-  return useSyncExternalStore(subscribe, () => appActions);
+/** What the active plugins put in one slot (`project.menu`, `sidebar.footer`, …). */
+export function useEntries(slot: string): PluginEntry[] {
+  return useSyncExternalStore(subscribe, () => entries.get(slot) ?? NO_ENTRIES);
 }
 
 export function useBundledPlugins() {

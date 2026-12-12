@@ -45,8 +45,7 @@ fn offered(host: &Host) -> BTreeSet<String> {
     let mut all = BTreeSet::new();
     all.extend(host.views().into_iter().map(|v| format!("view  {}  {}", v.view, v.plugin)));
     all.extend(host.natives().into_iter().map(|n| format!("native  {}:{}  {}", n.point, n.native, n.plugin)));
-    all.extend(host.project_actions().into_iter().map(|a| format!("project menu  {}  {}", a.id, a.plugin)));
-    all.extend(host.app_actions().into_iter().map(|a| format!("app action  {}  {}", a.id, a.plugin)));
+    all.extend(host.entries().into_iter().map(|e| format!("entry  {}  {}  {}", e.slot, e.id, e.plugin)));
     all.extend(host.task_actions().into_iter().map(|a| format!("task action  {}  {}", a.id, a.plugin)));
     all.extend(host.tool_plugins().into_iter().map(|p| format!("agent tools  -  {p}")));
     all.extend(host.widgets().into_iter().map(|w| format!("widget  {}  -", w.id)));

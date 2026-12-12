@@ -847,14 +847,10 @@ impl Host {
         crate::actions::natives(&self.state().registry)
     }
 
-    /// Items of a project's menu from the active plugins (`project_menu`).
-    pub fn project_actions(&self) -> Vec<crate::actions::ProjectActionInfo> {
-        crate::actions::project_actions(&self.state().registry)
-    }
-
-    /// Buttons at the bottom of the sidebar from the active built-in plugins (`app_actions`).
-    pub fn app_actions(&self) -> Vec<crate::actions::AppActionInfo> {
-        crate::actions::app_actions(&self.state().registry)
+    /// What the active plugins put in the interface outside the task toolbar (`entries`): project menu items,
+    /// sidebar buttons.
+    pub fn entries(&self) -> Vec<crate::actions::EntryInfo> {
+        crate::actions::entries(&self.state().registry)
     }
 
     /// Toolbar buttons and "More" menu items of the active plugins.

@@ -12,8 +12,9 @@ id = "database"
 title = "%db.title%"
 native = "database"
 
-[[contributes.task_actions]]
+[[contributes.entries]]
 id = "database"
+slot = "task.toolbar"
 title = "%db.title%"
 icon = "database"
 group = "agent"
@@ -45,7 +46,8 @@ name = "db_execute"
 description = "Execute one SQL statement with write access granted by the user."
 input_schema = { type = "object", properties = { connection = { type = "string" }, sql = { type = "string" }, params = { type = "array", items = {} } }, required = ["connection", "sql"] }
 
-[[contributes.project_menu]]
+[[contributes.entries]]
 id = "database"
+slot = "project.menu"
 title = "%db.title%"
 action = "panel:database"

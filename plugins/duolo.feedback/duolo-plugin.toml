@@ -10,8 +10,9 @@ id = "feedback"
 title = "%feedback.title%"
 native = "feedback"
 
-[[contributes.app_actions]]
+[[contributes.entries]]
 id = "feedback"
+slot = "sidebar.footer"
 icon = "lightbulb"
 title = "%feedback.title%"
 action = "panel:feedback"

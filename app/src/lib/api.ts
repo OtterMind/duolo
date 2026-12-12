@@ -818,10 +818,9 @@ export interface PluginsView {
   views: { view: NativeView; plugin: string }[];
   /** Native contributions and the plugin offering each (`NativeInfo` in crates/duolo-plugin-host/src/actions.rs). */
   natives: { point: "task_sources" | "naming_providers"; native: string; plugin: string }[];
-  /** Items of the sidebar's project and task menus (`project_menu`). */
-  projectActions: ProjectAction[];
-  /** Buttons at the bottom of the sidebar opening a window for the whole app (`app_actions`). */
-  appActions: AppAction[];
+  /** What plugins put in the interface outside the task toolbar, by slot (`EntryInfo` in
+   *  crates/duolo-plugin-host/src/actions.rs). */
+  entries: PluginEntry[];
   plugins: PluginInfo[];
   node: PluginNode | null;
   /** Safe mode: only built-in plugins are loaded. */
@@ -830,27 +829,24 @@ export interface PluginsView {
   dir: string;
 }
 
-/** Views compiled into the app that built-in plugins draw (`plugins/views.tsx`). */
-export type NativeView = "database" | "feedback";
+/** A window compiled into the app that a built-in plugin draws, by the name its manifest gives the panel
+ *  (`native = "…"`); the windows come with the plugins' UI (`plugins/views.tsx`). */
+export type NativeView = string;
 
-/** An item of a project's menu in the sidebar, also on its tasks' menus (`ProjectActionInfo`). */
-export interface ProjectAction {
-  /** `<plugin id>:<item id>`. */
+/** What a plugin puts in one slot of the interface outside the task toolbar (`EntryInfo`): `project.menu` (the
+ *  sidebar's project and task menus), `sidebar.footer` (a button at the bottom of the sidebar), and slots added
+ *  later (`slot` in crates/duolo-plugin-api/src/manifest.rs). It opens one of the plugin's windows. */
+export interface PluginEntry {
+  /** `<plugin id>:<entry id>`. */
   id: string;
   plugin: string;
-  title: string;
-  panel: TaskPanel;
-}
-
-/** A button at the bottom of the sidebar that opens a built-in plugin's window for the whole app (`AppActionInfo`). */
-export interface AppAction {
-  /** `<plugin id>:<item id>`. */
-  id: string;
-  plugin: string;
-  /** The tooltip, in the current language. */
+  slot: string;
+  /** The tooltip or menu text, in the current language. */
   title: string;
   /** A name from the manifest's allowed icons. */
-  icon: string;
+  icon: string | null;
+  /** A monochrome SVG from the plugin folder, drawn as a mask. */
+  iconSvg: string | null;
   panel: TaskPanel;
 }
 

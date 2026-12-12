@@ -6,7 +6,7 @@
 
 | | 后台 | 顺序 |
 |---|---|---|
-| 提需求和 bug | 直接对接 GitHub（用户的 `gh`，没有就由 Duolo 服务端代发），不经过 ReadmeX | **先做**，见 [feedback.md](feedback.md) |
+| 提需求和 bug | 直接对接 GitHub（用户的 `gh`，没有就在浏览器里打开填好的 GitHub 页面），不经过 ReadmeX | **先做**，见 [feedback.md](feedback.md) |
 | 社区聊天 | ReadmeX（账号、消息、实时推送、审核、@Readmex 都现成）；界面在 Duolo 里自己画 | 后做，就是这份文档 |
 
 ## 目标

@@ -80,8 +80,6 @@ def check(path, fix):
         print("warning: no APNS_* set: iPhones get no notifications", file=sys.stderr)
     if not values.get("FCM_SERVICE_ACCOUNT_JSON"):
         print("warning: no FCM_SERVICE_ACCOUNT_JSON: Android phones get no notifications", file=sys.stderr)
-    if not values.get("FEEDBACK_GITHUB_TOKEN"):
-        print("warning: no FEEDBACK_GITHUB_TOKEN: users without gh can't send feedback", file=sys.stderr)
     return 1 if errors else 0
 
 

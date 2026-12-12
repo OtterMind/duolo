@@ -7,14 +7,11 @@
   "boards": {
     "Main.dc.html": {"x": 0, "y": 0, "w": 1280, "h": 800, "title": "1 · 聊天", "is_interactive": true},
     "Rail.dc.html": {"x": 1360, "y": 0, "w": 1280, "h": 800, "title": "2 · Agent 叫你时，聊天收起"},
-    "SignIn.dc.html": {"x": 2720, "y": 0, "w": 360, "h": 800, "title": "3 · 登录"},
-    "Feedback.dc.html": {"x": 0, "y": 1200, "w": 1280, "h": 800, "title": "4 · 提需求或 bug", "is_interactive": true},
-    "Fixed.dc.html": {"x": 1360, "y": 1200, "w": 1280, "h": 800, "title": "5 · 修好了通知你"}
+    "SignIn.dc.html": {"x": 2720, "y": 0, "w": 360, "h": 800, "title": "3 · 登录"}
   },
-  "order": ["Main.dc.html", "Rail.dc.html", "SignIn.dc.html", "Feedback.dc.html", "Fixed.dc.html"],
+  "order": ["Main.dc.html", "Rail.dc.html", "SignIn.dc.html"],
   "notes": {
-    "row1": {"x": 0, "y": -300, "text": "随时聊，Agent 叫你时收起", "kind": "title1", "maxW": 3080},
-    "row2": {"x": 0, "y": 900, "text": "一句话提需求或 bug，修好了通知你", "kind": "title1", "maxW": 2640}
+    "row1": {"x": 0, "y": -300, "text": "随时聊，Agent 叫你时收起", "kind": "title1", "maxW": 3080}
   },
   "designSystems": []
 }

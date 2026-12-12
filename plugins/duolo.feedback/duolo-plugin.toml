@@ -3,19 +3,12 @@ id = "duolo.feedback"
 name = "%feedback.title%"
 version = "1.0.0"
 execution = "program"
-# agent:ask turns the user's words into an issue title; storage keeps the issues sent or joined from this
-# computer. Issues go to GitHub through the user's own gh, or through Duolo's server. Every few hours (schedule) it
-# looks which of them a release fixed and tells the user (notify).
-capabilities = ["agent:ask", "storage:own", "schedule", "notify", "net:api.github.com", "net:github.com"]
+# Issues go to GitHub through the user's own gh, or the user sends them from GitHub's page in the browser.
 
 [[contributes.panels]]
 id = "feedback"
 title = "%feedback.title%"
 native = "feedback"
-
-[[contributes.schedules]]
-id = "fixed"
-cron = "17 */6 * * *"
 
 [[contributes.app_actions]]
 id = "feedback"

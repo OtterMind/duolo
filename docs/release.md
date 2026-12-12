@@ -10,10 +10,9 @@
 
 ## 修好了哪些 issue
 
-推标签时 `fixed-issues` 任务（`scripts/ci/fixed-issues.mjs collect`）找出上一个 `v*` 标签以来合并的 PR 关闭的 issue，
-加到上一个版本的 `fixed-issues.json` 上，放进草稿 Release。草稿正式发布后，**Release published** 在这些 issue 下回复"Fixed in vX"，
-并在发布说明末尾加 "Fixed" 一节。已装的 Duolo 读 `releases/latest/download/fixed-issues.json`，告诉提过这些 issue 的人修好了
-（docs/feedback.md）。要让 issue 进清单，修复的 PR 说明里写 `Fixes #12`。
+正式版发布后，**Release published** 的 `fixed-issues` 任务（`scripts/ci/fixed-issues.mjs`）找出上一个正式版以来合并的 PR
+关闭的 issue（以及提交说明里写了 `Fixes #12` 的），在这些 issue 下回复"Fixed in vX"，并在发布说明末尾加 "Fixed" 一节。
+GitHub 会通知关注这些 issue 的人，包括在 Duolo 里提反馈的人（docs/feedback.md）。要让 issue 算进去，修复的 PR 说明里写 `Fixes #12`。
 
 ## 安装脚本依赖的文件
 

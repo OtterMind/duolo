@@ -1,6 +1,5 @@
 // 服务端配置，全部来自环境变量。开发时的默认值能直接配合 docker-compose.yml 里的数据库跑起来。
 
-import { feedbackConfigFromEnv, type FeedbackConfig } from "./feedback.js";
 import { pushConfigFromEnv, type PushConfig } from "./push.js";
 import type { VoiceConfig } from "./voice.js";
 
@@ -32,8 +31,6 @@ export interface Config {
   voice: VoiceConfig;
   /** 推送通知的凭据（APNs、FCM），见 push.ts。没配置的不发。 */
   push: PushConfig;
-  /** Feedback from users without a signed-in GitHub CLI, filed by a bot (see feedback.ts). Off without a token. */
-  feedback: FeedbackConfig;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -68,6 +65,5 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       },
     },
     push: pushConfigFromEnv(env),
-    feedback: feedbackConfigFromEnv(env),
   };
 }

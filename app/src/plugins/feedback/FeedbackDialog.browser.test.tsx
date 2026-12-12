@@ -17,28 +17,24 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-/** The plugin's side: answers each command, `draft` when the test lets it; records what was asked. */
-function plugin() {
+/** The plugin's side, with `gh` signed in as `account` or not at all; records what was asked and opened. */
+function plugin(account: string | null) {
   const asked: string[] = [];
-  let finishDraft: () => void = () => {};
+  const opened: string[] = [];
   const ctx: PanelContext = {
     plugin: "duolo.feedback",
     call: async () => undefined as never,
     run: async () => undefined as never,
-    openUrl: async () => {},
+    openUrl: async (url: string) => void opened.push(url),
     command: async (name: string) => {
       asked.push(name);
-      if (name === "status") return { via: "duolo", account: null, problem: null, about: "Duolo 1.0.0" } as never;
-      if (name === "search") return [] as never;
-      if (name === "draft") {
-        await new Promise<void>((resolve) => (finishDraft = resolve));
-        return { title: "Crash", kind: "bug" } as never;
-      }
-      if (name === "submit") return { number: 1, title: "Crash", url: "", mine: true, at: 0 } as never;
-      return [] as never;
+      if (name === "status") return { account, about: "Duolo 1.0.0" } as never;
+      if (name === "submit") return { number: 12, url: "https://github.com/OtterMind/duolo/issues/12" } as never;
+      if (name === "link") return { url: "https://github.com/OtterMind/duolo/issues/new?title=Crash" } as never;
+      return undefined as never;
     },
   };
-  return { ctx, asked, finishDraft: () => finishDraft() };
+  return { ctx, asked, opened };
 }
 
 /** The dialog as the sidebar shows it: gone once it says it is done. */
@@ -52,20 +48,28 @@ async function show(ctx: PanelContext) {
   await act(async () => root!.render(<Host ctx={ctx} />));
 }
 
-it("sends nothing when closed while the title is being written", async () => {
-  const { ctx, asked, finishDraft } = plugin();
+it("sends with the user's gh and says the issue's number", async () => {
+  const { ctx, asked } = plugin("alice");
   await show(ctx);
+  await expect.poll(() => document.body.textContent).toContain("alice");
   await userEvent.fill(page.getByRole("textbox"), "It crashes when I open a project");
   await userEvent.click(page.getByRole("button", { name: "Send" }));
-  await expect.poll(() => asked).toContain("draft");
-  await userEvent.click(page.getByRole("button", { name: "Cancel" }));
-  await act(async () => finishDraft());
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await expect.poll(() => document.body.textContent).toContain("Sent as #12");
+  expect(asked).toContain("submit");
+});
+
+it("without gh, opens GitHub's page filled in and closes", async () => {
+  const { ctx, asked, opened } = plugin(null);
+  await show(ctx);
+  await userEvent.fill(page.getByRole("textbox"), "It crashes when I open a project");
+  await userEvent.click(page.getByRole("button", { name: "Continue on GitHub" }));
+  await expect.poll(() => opened).toEqual(["https://github.com/OtterMind/duolo/issues/new?title=Crash"]);
   expect(asked).not.toContain("submit");
+  await expect.poll(() => document.querySelector(".feedback-dialog")).toBeNull();
 });
 
 it("says how long feedback may be, and keeps it unsent", async () => {
-  const { ctx } = plugin();
+  const { ctx } = plugin("alice");
   await show(ctx);
   await userEvent.fill(page.getByRole("textbox"), "x".repeat(4001));
   await expect.poll(() => document.body.textContent).toContain("Keep it to 4000 characters (4001 now).");

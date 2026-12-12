@@ -227,7 +227,8 @@ fn find_filed(json: &str, marker: &str, body: &str) -> Result<Option<Value>> {
     else {
         return Ok(None);
     };
-    let changed = !filed.replace("\r\n", "\n").contains(body.trim());
+    // The whole body, less the marker: words taken out are a change too.
+    let changed = filed.replace(marker, "").replace("\r\n", "\n").trim() != body.trim();
     match (issue["number"].as_u64(), issue["html_url"].as_str()) {
         (Some(number), Some(url)) => Ok(Some(json!({ "number": number, "url": url, "changed": changed }))),
         _ => Err(unreadable().into()),
@@ -286,6 +287,8 @@ mod tests {
             find_filed(issues, &marker("k1"), more).unwrap(),
             Some(json!({ "number": 39, "url": url, "changed": true }))
         );
+        let less = "Sent from Duolo";
+        assert_eq!(find_filed(issues, &marker("k1"), less).unwrap().unwrap()["changed"], json!(true));
         assert_eq!(find_filed(issues, &marker("k2"), body).unwrap(), None);
         // Not knowing isn't knowing it's not there: the submission isn't sent again.
         assert!(find_filed("not json", &marker("k1"), body).is_err());

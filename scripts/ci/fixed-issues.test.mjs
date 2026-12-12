@@ -170,6 +170,34 @@ test("keeps what follows a Fixed section whose end mark was taken out, and leave
   assert.equal(withFixedSection(edited, [4]), edited);
 });
 
+test("a reapply counts on its own only when the revert it undoes isn't in the range", () => {
+  const fix = one("aaa1111", "Fixes #12");
+  // A branch that took the fix back and put it back, then the fix reverted again on the main line.
+  const branch = {
+    commits: [
+      { sha: "e000007", message: "Merge pull request #34 from me/try" },
+      { sha: "b000012", message: 'Reapply "Fixes #12"\n\nThis reverts commit b000011.' },
+      { sha: "b000011", message: 'Revert "Fixes #12"\n\nThis reverts commit aaa1111.' },
+    ],
+    issues: [],
+  };
+  const revertAgain = one("f000007", 'Revert "Fixes #12"\n\nThis reverts commit aaa1111.');
+  assert.deepEqual(stillFixed([fix, branch, revertAgain]), []);
+  // The same branch squashed: its own revert isn't in the range any more.
+  const squashed = one(
+    "f000008",
+    'Try (#35)\n\n* Revert "Fixes #12"\n\nThis reverts commit aaa1111.\n\n* Reapply "Fixes #12"\n\nThis reverts commit b000011.',
+  );
+  assert.deepEqual(stillFixed([fix, squashed]), [12]);
+});
+
+test("leaves a list edited by hand as it is", () => {
+  const edited = "Notes\n\n<!-- fixed -->\n## Fixed\n\n- #3 (crash)\n- #4\n<!-- /fixed -->\n";
+  assert.equal(withFixedSection(edited, [5]), edited);
+  const partly = "Notes\n\n<!-- fixed -->\n## Fixed\n\n- #3\n- #4 (crash)\n";
+  assert.equal(withFixedSection(partly, [5]), partly);
+});
+
 test("marks the comment with its release, so a later fix is told again", () => {
   assert.match(commentFor("v1.2.0", "https://example.com"), /<!-- duolo-fixed-in v1\.2\.0 -->/);
   assert.doesNotMatch(commentFor("v1.2.0", "https://example.com"), /duolo-fixed-in v1\.0\.0/);

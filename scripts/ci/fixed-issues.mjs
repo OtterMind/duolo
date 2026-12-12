@@ -34,9 +34,13 @@ const revertedBy = (message) => [...message.matchAll(/This reverts commit ([0-9a
 const sameCommit = (a, b) => a.startsWith(b) || b.startsWith(a);
 /** The issues a commit message itself says it closes. A revert's title quotes the commit it reverts
  *  (`Revert "Fixes #12"`), in its subject, a merge's body or a squash's list: what it undoes isn't what it fixes;
- *  what follows the quote, and other lines, are. A reapply (`Reapply "Fixes #12"`) brings its fix back, so it counts,
- *  as when the fix and its revert came out in an earlier release. */
-const ownClosed = (message) => closedInMessage(message.replace(/\bRevert ".*"/g, ""));
+ *  what follows the quote, and other lines, are. A reapply (`Reapply "Fixes #12"`) brings back a fix: when the
+ *  revert it undoes is in the range (`inRange`), the fix is counted where it is, by what stands; when it isn't (the
+ *  fix and its revert came out in an earlier release, or were squashed into this commit), its title is the fix. */
+function ownClosed(message, inRange) {
+  const reapplies = revertedBy(message).some((sha) => !inRange(sha));
+  return closedInMessage(message.replace(reapplies ? /\bRevert ".*"/g : /\b(?:Revert|Reapply) ".*"/g, ""));
+}
 
 /** Those of `items` that still stand: one stands unless one that stands reverts it (`reverts(a, b)`: a reverts b),
  *  so a revert of a revert gives back what it took, however deep. */
@@ -64,9 +68,11 @@ export function stillFixed(merges) {
   // What each merge's branch still holds: a revert it took back itself reverts nothing.
   const kept = new Map(merges.map((m) => [m, standing(m.commits, revertsCommit)]));
   const reverts = (a, b) => kept.get(a).some((c) => b.commits.some((d) => revertsCommit(c, d)));
+  const inRange = (sha) => merges.some((m) => m.commits.some((c) => sameCommit(c.sha, sha)));
   const issues = new Set();
   for (const merge of standing(merges, reverts)) {
-    for (const n of [...kept.get(merge).flatMap((c) => ownClosed(c.message)), ...merge.issues]) issues.add(n);
+    const closed = kept.get(merge).flatMap((c) => ownClosed(c.message, inRange));
+    for (const n of [...closed, ...merge.issues]) issues.add(n);
   }
   return [...issues].sort((a, b) => a - b);
 }
@@ -97,8 +103,9 @@ export function earlierReleases(tags, tag) {
     .sort((a, b) => (older(a, b) ? 1 : older(b, a) ? -1 : 0));
 }
 
-/** The section as it writes it: the list, and the end mark (which a hand edit may have taken out). */
-const SECTION = /<!-- fixed -->\n## Fixed\n\n((?:- #\d+\n)*)(?:<!-- \/fixed -->\n?)?/;
+/** The section as it writes it: the list, then the end mark, or (a hand edit took it out) a blank line or the end.
+ *  Anything else in it is a hand edit. */
+const SECTION = /<!-- fixed -->\n## Fixed\n\n((?:- #\d+\n)+)(?:<!-- \/fixed -->\n?|(?=\n|$))/;
 
 /** The release notes with a "Fixed" section listing `issues` and those it lists already; the rest as it is. A
  *  section edited by hand is left alone. */

@@ -635,19 +635,22 @@ fn a_plugin_whose_hooks_keep_timing_out_is_stopped_as_hung() {
     shutdown(&host);
 }
 
+/// In either form: an `entries` button on the toolbar, or the older `task_actions`.
 #[test]
 fn plugins_set_the_state_of_their_own_buttons_only() {
-    let root = tempfile::tempdir().unwrap();
-    let paths = Paths::at(root.path());
-    let button =
-        "[[contributes.task_actions]]\nid = \"count\"\nicon = \"bell\"\ntitle = \"Count\"\naction = \"command:ping\"\n";
-    install_with(&paths, "acme.echo", r#"["ui:actions"]"#, button);
-    let desk = Arc::new(FakeDesk::default());
-    let host = Host::start(paths, desk.clone(), quick());
-    host.enable("acme.echo").unwrap();
-    assert!(info(&host, "acme.echo").problems.is_empty(), "{:?}", info(&host, "acme.echo").problems);
-    assert_eq!(run(&host, "acme.echo", "badges"), Ok(json!(["ok", "invalidParams", "invalidParams"])));
-    shutdown(&host);
+    for point in ["[[contributes.entries]]\nslot = \"task.toolbar\"", "[[contributes.task_actions]]"] {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::at(root.path());
+        let button =
+            format!("{point}\nid = \"count\"\nicon = \"bell\"\ntitle = \"Count\"\naction = \"command:ping\"\n");
+        install_with(&paths, "acme.echo", r#"["ui:actions"]"#, &button);
+        let desk = Arc::new(FakeDesk::default());
+        let host = Host::start(paths, desk.clone(), quick());
+        host.enable("acme.echo").unwrap();
+        assert!(info(&host, "acme.echo").problems.is_empty(), "{:?}", info(&host, "acme.echo").problems);
+        assert_eq!(run(&host, "acme.echo", "badges"), Ok(json!(["ok", "invalidParams", "invalidParams"])), "{point}");
+        shutdown(&host);
+    }
 }
 
 #[test]

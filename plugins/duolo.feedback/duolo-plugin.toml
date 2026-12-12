@@ -1,0 +1,20 @@
+schema = 1
+id = "duolo.feedback"
+name = "%feedback.title%"
+version = "1.0.0"
+execution = "program"
+# Issues go to GitHub through the user's own gh, or the user sends them from GitHub's page in the browser
+# (url:open).
+capabilities = ["url:open"]
+
+[[contributes.panels]]
+id = "feedback"
+title = "%feedback.title%"
+native = "feedback"
+
+[[contributes.entries]]
+id = "feedback"
+slot = "sidebar.footer"
+icon = "lightbulb"
+title = "%feedback.title%"
+action = "panel:feedback"

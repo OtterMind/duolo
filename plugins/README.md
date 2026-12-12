@@ -4,9 +4,43 @@ Plugins that ship inside Duolo. They are compiled into the program (see `crates/
 and use the same manifest format as any other plugin (docs/plugin-p0.md), with two differences: their ids start
 with `duolo.`, and `%key%` texts come from Duolo's own `locales/*.json`.
 
-To add one, create `<id>/duolo-plugin.toml` here and list the id in the `manifests!` macro of
-`crates/duolo-builtins/src/lib.rs`; a plugin with code also adds its `entry()` to `natives()` there. Nothing
-else in Duolo names it.
+To add one, create `<id>/duolo-plugin.toml` here; `crates/duolo-builtins` finds it by itself. A plugin with
+code is a crate in the same folder exporting `entry()`, and adds one line to `crates/duolo-builtins/Cargo.toml`
+(the build says which). Its UI goes in `app/src/plugins/<folder>/`: an `index.tsx` exporting the windows it
+draws (`views`, by the names its manifest gives its native panels), its components, and its own `.css`
+(theme variables only). Its texts go in `locales/*.json`. Nothing else in Duolo names it
+(docs/builtin-plugins.md, "新功能不改内核").
+
+### Where things go: entries
+
+What a plugin puts in Duolo's interface is an entry with a slot. Duolo draws every slot the same way for every
+plugin; a new feature picks one of these, and only a new place needs a change in Duolo.
+
+| Slot | Where | Click |
+|---|---|---|
+| `task.toolbar` | A button on a task's toolbar | `command:`, `panel:` or `widget:` |
+| `task.more` | An item in a task's "More" menu | the same |
+| `project.menu` | An item in a project's menu in the sidebar, and its tasks' | `panel:<native panel>`; the window gets the project |
+| `sidebar.footer` | A button at the bottom of the sidebar (needs an icon) | `panel:<native panel>`; a window for the whole app |
+
+```toml
+[[contributes.panels]]
+id = "feedback"
+title = "%feedback.title%"
+native = "feedback"
+
+[[contributes.entries]]
+id = "feedback"
+slot = "sidebar.footer"
+icon = "lightbulb"
+title = "%feedback.title%"
+action = "panel:feedback"
+```
+
+`task_actions`, `task_menu` and `project_menu` still work: they are entries in `task.toolbar`, `task.more` and
+`project.menu`. Icons are names from the toolbar icon list; an installed plugin
+may also use a monochrome `.svg` from its folder. A window opens web pages with
+`ctx.call("url/open", { url })` (`https` only, capability `url:open`).
 
 ### Widgets and task panels
 

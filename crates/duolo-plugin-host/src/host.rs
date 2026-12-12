@@ -26,7 +26,7 @@ use duolo_plugin_api::protocol::{
     hook, method, ActionStateParams, AgentPromptBefore, CommandRunParams, ErrorCode, EventsSinceParams, ExecuteParams,
     GrantInheritParams, GrantSetParams, GrantsGetParams, InitializeParams, InitializeResult, LegacySecretParams,
     LogParams, NotifyParams, ScheduleFireParams, SecretSetParams, SecretValue, StorageKey, StorageKeys,
-    StorageSetParams, StorageValue, TaskCreateBefore, ToolCallParams,
+    StorageSetParams, StorageValue, TaskCreateBefore, ToolCallParams, UrlOpenParams,
 };
 use duolo_plugin_api::{Capability, Execution, NativeEntry, TaskEvent, API_VERSION, DUOLO_VERSION};
 use serde::Serialize;
@@ -550,6 +550,14 @@ impl Host {
         if method::TASK_CALLS.contains(&name) {
             return self.inner.desk.task_call(name, params);
         }
+        if name == method::URL_OPEN {
+            let p: UrlOpenParams = serde_json::from_value(params)?;
+            if !p.url.to_ascii_lowercase().starts_with("https://") {
+                return Err(ui_refusal(plugin, ErrorCode::InvalidParams, String::new()).into());
+            }
+            self.inner.desk.open_url(&p.url).map_err(|detail| ui_refusal(plugin, ErrorCode::CommandFailed, detail))?;
+            return Ok(Value::Null);
+        }
         let handler = PluginHandler {
             actions,
             levels,
@@ -847,9 +855,10 @@ impl Host {
         crate::actions::natives(&self.state().registry)
     }
 
-    /// Items of a project's menu from the active plugins (`project_menu`).
-    pub fn project_actions(&self) -> Vec<crate::actions::ProjectActionInfo> {
-        crate::actions::project_actions(&self.state().registry)
+    /// What the active plugins put in the interface outside the task toolbar (`entries`): project menu items,
+    /// sidebar buttons.
+    pub fn entries(&self) -> Vec<crate::actions::EntryInfo> {
+        crate::actions::entries(&self.state().registry)
     }
 
     /// Toolbar buttons and "More" menu items of the active plugins.
@@ -1451,10 +1460,13 @@ fn info(registry: &Registry, plugin: &Plugin, slot: Option<&Slot>, now: Instant)
 }
 
 /// Answers what one plugin sends.
-/// Ids of a plugin's task actions and menu items.
+/// Ids of a plugin's task toolbar buttons and "More" menu items, in either form (`entries` or the older points).
 fn action_ids(plugin: &Plugin) -> Vec<String> {
     let Some(m) = &plugin.manifest else { return Vec::new() };
-    m.contributes.task_actions.iter().chain(&m.contributes.task_menu).map(|a| a.id.clone()).collect()
+    // Asked on every call from a window: the ids only, not every entry rebuilt.
+    let c = &m.contributes;
+    let older = c.task_actions.iter().chain(&c.task_menu).map(|a| &a.id);
+    older.chain(c.entries.iter().filter(|e| e.on_task()).map(|e| &e.id)).cloned().collect()
 }
 
 /// The grant levels a plugin's manifest declares (`grants`).
@@ -1609,6 +1621,8 @@ impl PluginHandler {
                 self.desk.badge(&self.id, Some(p.count));
                 Ok(Value::Null)
             }
+            // A page opens when the user clicks in the plugin's window (`Host::ui_call`), never on its own.
+            method::URL_OPEN => Err((ErrorCode::CapabilityDenied, "only from the plugin's window".into())),
             method::AGENT_ASK => {
                 let p: duolo_plugin_api::protocol::AgentAskParams = params(value)?;
                 let text = self.desk.ask_agent(&p.prompt).map_err(|err| (ErrorCode::CommandFailed, err))?;

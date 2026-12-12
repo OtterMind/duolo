@@ -356,3 +356,119 @@ review 之后修掉的：方法级的高风险能力检查、原生插件"忙"�
 - 旧密码经宿主的 `legacy/secret` 读、删（只给内置插件；只限 Duolo 自己的旧服务 `io.duolo.*`，不含插件的服务）。数据库插件
   不再依赖 `keyring`，边界测试第 3 条拦插件 crate 依赖 `keyring`。
 - 原生插件在 Duolo 进程里运行、权限等于 Duolo：能力检查和边界测试管的是"约定"，不是安全边界。
+
+## 新功能不改内核（已做完，`feat/plugin-entries` 分支）
+
+### 为什么要做
+
+做"提需求和 bug"（[feedback.md](feedback.md)，内置插件 `duolo.feedback`）时，功能本身只在 `plugins/duolo.feedback/` 和
+`app/src/plugins/feedback/` 里，但为了一个侧边栏按钮、一个窗口、打开一个网址，内核改了这些地方：
+
+| 改了什么 | 原因 |
+|---|---|
+| 新贡献点 `app_actions`：`duolo-plugin-api` 的清单和检查、`duolo-plugin-host` 的 `actions.rs`、`view.rs`、`commands.rs`、`api.ts`、`bundledPlugins.ts`、`Sidebar.tsx` | 入口位置是一个个单独的贡献点（`task_actions`、`task_menu`、`project_menu`），侧边栏底部没有，只能新加一套 |
+| `NativeView` 类型、`PROJECT_VIEWS` / `APP_VIEWS`、`plugins/views.tsx` 里加 `"feedback"` | 编进应用的窗口靠手写的名单，不会自动发现 |
+| `PanelContext` 加 `openUrl` 字段 | 插件界面能用的能力是写死在上下文结构里的 |
+| `Cargo.toml` 的成员和依赖、`duolo-builtins` 的两个列表、图标名单 `ICONS` 加 `lightbulb`、全局 `styles.css` | 列表都是手写的；样式只能放在全局文件 |
+
+目标：**新增一个内置插件，只要入口放在已有的位置、用已有的能力，就只改 `plugins/<id>/`、`app/src/plugins/<id>/`
+和 `locales/*.json` 里自己的文案。** 内核只在两种时候改：新增一种界面位置，或新增一种插件能力；加一次，所有插件都能用。
+
+### 一、插件窗口自动发现（小）
+
+- 每个内置插件的界面目录有一个 `index.tsx`，导出它画的窗口：`export const views = { feedback: FeedbackDialog }`。
+- `app/src/plugins/views.tsx` 用 `import.meta.glob("./*/index.tsx", { eager: true })` 收集，不再手写每个插件；它仍是
+  Duolo 的界面引用插件界面的唯一入口（边界检查第 5 条不变）。
+- 去掉 `NativeView` 联合类型（改成 `string`）和 `PROJECT_VIEWS`、`APP_VIEWS`。清单检查改成：`panels.native` 只许内置插件
+  声明；名字是否真有对应的窗口，由一个测试对照 `index.tsx` 导出的名字检查，不在清单检查里点名。
+- 窗口是"整个应用的"还是"某个项目的"，由打开它的位置决定（见三），不再由名单区分。
+
+### 二、内置插件自动登记（小）
+
+- 工作区 `members` 改成 `plugins/*` 通配；插件 crate 的依赖由 `duolo-builtins` 的 `build.rs` 扫描 `plugins/*/duolo-plugin.toml`
+  生成 `manifests!` 列表和 `natives()`（有 `Cargo.toml` 的才算有代码）。现在"`plugins/` 下每个文件夹都列上了"的检查随之去掉。
+- `duolo-builtins` 本来就是规定的"内置插件列表"，内核别处仍不依赖插件 crate，边界规则第 1 条不变。
+
+### 三、统一的界面位置（中，收益最大）
+
+把 `task_actions`、`task_menu`、`project_menu`、`app_actions` 合成一种贡献 `entries`：放在哪个位置、图标、标题、点了做什么。
+
+```toml
+[[contributes.entries]]
+id = "feedback"
+slot = "sidebar.footer"
+icon = "lightbulb"            # ICONS 里的名字，或插件目录里的单色 .svg（和现在的工具栏按钮一样）
+title = "%feedback.title%"
+action = "panel:feedback"     # panel:<id> 打开面板或窗口；command:<id> 运行命令
+when = "…"                    # 可选，同现在的 `when`
+order = 50                    # 可选
+```
+
+- **初始的位置**就是现在已有的四个：`task.toolbar`（任务工具栏，原 `task_actions`）、`task.more`（任务的"更多"菜单，原 `task_menu`）、
+  `project.menu`（侧边栏项目菜单和它的任务的菜单，原 `project_menu`）、`sidebar.footer`（侧边栏底部按钮，原 `app_actions`）。
+  以后要的位置（社区抽屉顶部、原生菜单、命令面板）每个加一次。
+- 宿主只提供一个列表（`Host::entries()`：位置、插件、标题、图标、动作），界面每个位置用同一个组件按位置取、按 `order` 排，
+  不认识是哪个插件。`turn_off_each` 改成检查 `entries`。
+- 位置决定窗口的上下文：`project.menu` 打开的窗口拿到项目（和任务），`sidebar.footer` 打开的拿不到。
+- 兼容：四个旧贡献点名字保留为别名，读清单时换算成 `entries`，第三方插件不用改；清单格式只增不改。
+- 图标：`sidebar.footer` 也允许插件自带 `.svg`，`ICONS` 不用为一个插件加名字。
+
+### 四、插件能力走宿主的方法（小～中）
+
+- 打开网址这类能力不再是 `PanelContext` 的字段，而是宿主的方法，经 `ctx.call(method, params)` 调用，宿主按清单里申请的能力
+  检查（例如 `app/openUrl`，能力 `open:url`，只许 `https://`）。`PanelContext` 只剩 `call`、`command`、`run`，结构不再变。
+- 公共的界面能力（打开网址、复制到剪贴板、选文件）放进一组 `app/*` 方法，内置插件和以后的第三方插件用同一套。
+
+### 五、样式跟着插件走（小）
+
+- 插件的样式放在自己目录的 `.css` 里，由它的组件 `import`，不再改全局 `styles.css`。颜色检查（`check-colors.mjs`）
+  照样覆盖插件目录：只能用主题变量。
+
+### 不做的
+
+- **第三方插件画窗口**（[plugin-design.md](plugin-design.md) 里的 iframe 网页界面或组件树）：要沙箱、`duolo-plugin://` 协议、
+  postMessage 版的上下文、主题和多语言，工作量以周计；内置插件用不着，等真有第三方要做界面时再做。到那时第三方用同样的
+  `entries` 位置和 `app/*` 方法，`plugin_call` 里的插件身份改由宿主按来源绑定（见上文"组件化做到哪里"第 1 条）。
+- **插件自带语言包**：文案仍在 `locales/*.json`，由 `pnpm build` 的检查保证 14 种语言齐全。
+
+### 顺序和工作量
+
+1. 一、二、五（1～2 天）：之后新加的内置插件，入口用现有位置时不用改内核。
+2. 三、四（3～5 天）：入口放哪、用哪些常用能力，都在清单里声明。建议在社区聊天开工前做，聊天抽屉的入口和把反馈入口挪进抽屉
+   都会用到"位置"，不用再为聊天加一个专用贡献点。
+3. 做完后把 `duolo.feedback` 改成用 `entries` 和 `app/openUrl`，`app_actions`、`openUrl` 字段随之去掉，作为验收：
+   这一步只应改插件自己的两个目录。
+
+### 已确认（都按建议）
+
+1. 初始位置就是上面四个，原生菜单以后要时再加。
+2. 旧的贡献点保留为别名（`task_actions`、`task_menu`、`project_menu`）。`app_actions` 只在反馈分支上有过、从没进过 main，
+   合并前删掉，不留别名。
+3. 单独的分支 `feat/plugin-entries`，先于社区聊天。反馈和插件机制一起从这个分支合进去（反馈分支不单独合，免得
+   `app_actions` 进 main）。
+
+### 实际做成的样子
+
+- **自动登记**：`duolo-builtins` 的 `build.rs` 扫描 `plugins/*/duolo-plugin.toml`，生成 `manifests()` 和 `natives()`。
+  和设计不同的一点：Cargo 要求依赖写明，所以有代码的插件仍要在 `crates/duolo-builtins/Cargo.toml` 加一行路径依赖；漏了的话
+  构建会报错并说要加哪一行。工作区 `members` 只剩 `crates/*`，插件 crate 经这行依赖自动成为工作区成员（`cargo test --workspace`
+  照样跑它们的测试）。
+- **窗口自动发现**：`app/src/plugins/<folder>/index.tsx` 导出 `views`，`plugins/views.tsx` 用 `import.meta.glob` 收集。
+  窗口拿到 `PluginWindowProps`（`app/src/ui/context.ts`）：上下文，加上从项目菜单或任务打开时的项目和任务。`NativeView` 改成
+  `string`，`PROJECT_VIEWS`、`APP_VIEWS` 删掉；`panels.native` 仍只许内置插件声明。
+- **`entries`**：清单里的 `[[contributes.entries]]`（`EntrySpec`，位置在 `manifest::slot`）。三个旧贡献点在
+  `Contributes::all_entries` 里换算成对应位置，检查和显示都只看 `all_entries`。工具栏和"更多"菜单两个位置共用一套 id
+  （工具栏的设置存着它们），其余位置各自一套。宿主给界面一个列表 `Host::entries()`（`EntryInfo`，带 `slot`），任务的两个位置
+  仍走 `task_actions()`，形状不变，用户自定义的工具栏不受影响。界面按位置取（`useEntries(slot)`）。数据库和反馈插件改用 `entries`。
+- **`url:open`**：插件窗口用 `ctx.call("url/open", { url })` 打开网页，只许 `https://`，宿主检查能力后经 `Desk::open_url` →
+  `Ui::open_url` 交给桌面应用。只接受插件窗口发来的调用（`Host::ui_call`），插件程序自己调会被拒，免得后台插件随时弹网页。
+  插件接口升到 1.3。`PanelContext` 去掉了 `openUrl`，只剩 `call`、`command`、`run`。
+- **样式**：数据库和反馈的样式挪到各自目录的 `database.css`、`feedback.css`；`check-colors.mjs` 也检查插件目录里的 `.css`。
+- **图标**：内置插件没有自己的文件夹，用不了自带的 `.svg`，仍用 `ICONS` 里的名字；要新图标时往这个名单加一个名字（数据，不是逻辑）。
+- **验收**：`duolo.feedback` 在内核的非测试代码里已经不出现，只剩 `duolo-builtins/Cargo.toml` 的一行依赖和 `ICONS` 里的
+  `lightbulb`。
+- **review 后补的**：用 `entries` 声明的工具栏按钮也能设角标和状态（`action_ids` 按 `all_entries` 取）；重复 id 的报错写出
+  这组 id 可能来自的贡献点（"task_actions, task_menu and entries"）；项目菜单项写了图标要在名单里，写 `when`、`shortcut`
+  报错。窗口名不再查名单，改由 `app/src/plugins/views.test.ts` 检查：内置清单里的每个原生窗口名都有窗口、名字不重复、
+  不会有两个插件导出同名窗口。窗口的 key 带上窗口名和任务，从另一个任务打开数据库时窗口重新打开。
+

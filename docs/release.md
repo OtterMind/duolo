@@ -8,6 +8,12 @@
 - **手动运行**（Actions → Release → Run workflow）：只打勾上的，安装包在这次运行的 Artifacts 里，不建 Release、不写更新清单；
   勾上 TestFlight 时 iPhone 版直接传到 App Store Connect。
 
+## 修好了哪些 issue
+
+正式版发布后，**Release published** 的 `fixed-issues` 任务（`scripts/ci/fixed-issues.mjs`）找出上一个正式版以来合并的 PR
+关闭的 issue（以及提交说明里写了 `Fixes #12` 的），在这些 issue 下回复"Fixed in vX"，并在发布说明末尾加 "Fixed" 一节。
+GitHub 会通知关注这些 issue 的人，包括在 Duolo 里提反馈的人（docs/feedback.md）。要让 issue 算进去，修复的 PR 说明里写 `Fixes #12`。
+
 ## 安装脚本依赖的文件
 
 部署站点上的一行安装（`server/site/install.sh`、`install.ps1`，见 [install-channels.md](install-channels.md)）从 Release 里下载

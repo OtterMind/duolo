@@ -23,6 +23,10 @@ impl Desk for FakeDesk {
         CommandResult { ok: true, task: None, error: None }
     }
     fn notify(&self, _: &str, _: &str, _: Option<TaskId>) {}
+    fn open_url(&self, url: &str) -> Result<(), String> {
+        self.calls.lock().unwrap().push(("url/open".into(), json!(url)));
+        Ok(())
+    }
     fn task_call(&self, method: &str, params: Value) -> anyhow::Result<Value> {
         self.calls.lock().unwrap().push((method.into(), params));
         if method == "review/cancel" {
@@ -32,12 +36,17 @@ impl Desk for FakeDesk {
     }
 }
 
-/// Two plugins in development (which get what they ask for): one reads diffs and starts reviews, one only
-/// opens terminals.
+/// Three plugins in development (which get what they ask for): one reads diffs and starts reviews, one only
+/// opens terminals, one opens web pages.
 fn host() -> (tempfile::TempDir, Arc<FakeDesk>, Host) {
     let root = tempfile::tempdir().unwrap();
     let paths = Paths::at(root.path());
-    for (id, capabilities) in [("acme.diff", r#"["git:read", "task:write"]"#), ("acme.shell", r#"["terminal:open"]"#)] {
+    let plugins = [
+        ("acme.diff", r#"["git:read", "task:write"]"#),
+        ("acme.shell", r#"["terminal:open"]"#),
+        ("acme.links", r#"["url:open"]"#),
+    ];
+    for (id, capabilities) in plugins {
         let dir = root.path().join(id);
         std::fs::create_dir_all(&dir).unwrap();
         let manifest = format!(
@@ -72,5 +81,20 @@ fn errors_from_the_app_keep_their_code() {
     let (_root, _desk, host) = host();
     let err = host.ui_call("acme.diff", "review/cancel", json!({ "task": 3 })).unwrap_err();
     assert_eq!(err.downcast_ref::<duolo_core::UserError>(), Some(&duolo_core::UserError::NoRemote));
+    host.shutdown();
+}
+
+#[test]
+fn panels_open_web_pages_with_url_open() {
+    let (_root, desk, host) = host();
+    let page = json!({ "url": "https://github.com/OtterMind/duolo/issues/new" });
+    assert_eq!(host.ui_call("acme.links", "url/open", page.clone()).unwrap(), Value::Null);
+    assert_eq!(desk.calls.lock().unwrap()[..], [("url/open".to_string(), page["url"].clone())]);
+    // Without the capability, and anything but https: refused before reaching the app.
+    assert!(host.ui_call("acme.shell", "url/open", page).is_err());
+    for url in ["http://example.com", "file:///etc/passwd", "javascript:alert(1)"] {
+        assert!(host.ui_call("acme.links", "url/open", json!({ "url": url })).is_err(), "{url}");
+    }
+    assert_eq!(desk.calls.lock().unwrap().len(), 1);
     host.shutdown();
 }

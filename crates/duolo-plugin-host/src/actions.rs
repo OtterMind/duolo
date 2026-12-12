@@ -1,8 +1,9 @@
-//! Toolbar buttons and "More" menu items of the active plugins (docs/plugin-p0.md, "Task toolbar"), in the
-//! shape the desktop app draws them. The manifest check has already validated icons, groups, `when`
-//! expressions and local targets. This resolves localized titles, icons and panel content.
+//! What the active plugins put in Duolo's interface (`entries`, docs/builtin-plugins.md), in the shape the desktop
+//! app draws it: task toolbar buttons and "More" menu items (docs/plugin-p0.md, "Task toolbar"), and the entries
+//! of every other slot. The manifest check has already validated slots, icons, groups, `when` expressions and
+//! local targets. This resolves localized titles, icons and panel content.
 
-use duolo_plugin_api::manifest::{ActionSpec, PanelBlock};
+use duolo_plugin_api::manifest::{slot, ActionSpec, EntrySpec, PanelBlock};
 use serde::Serialize;
 
 use crate::registry::{Origin, Plugin, Registry};
@@ -115,36 +116,57 @@ pub fn natives(registry: &Registry) -> Vec<NativeInfo> {
         .collect()
 }
 
-/// An item of a project's (and a task's) menu in the sidebar. Mirrors `ProjectAction` in `app/src/lib/api.ts`.
+/// An entry outside the task toolbar and its "More" menu: a project menu item, a sidebar button, and those of
+/// slots added later. Mirrors `PluginEntry` in `app/src/lib/api.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ProjectActionInfo {
-    /// `<plugin id>:<item id>`.
+#[serde(rename_all = "camelCase")]
+pub struct EntryInfo {
+    /// `<plugin id>:<entry id>`.
     pub id: String,
     pub plugin: String,
+    /// One of `duolo_plugin_api::manifest::slot`.
+    pub slot: String,
+    /// The tooltip or menu text, in the current language.
     pub title: String,
+    /// A name from `duolo_plugin_api::manifest::ICONS`.
+    pub icon: Option<String>,
+    /// The content of a monochrome SVG icon from the plugin folder, used as a mask.
+    pub icon_svg: Option<String>,
+    /// The window it opens.
     pub panel: PanelInfo,
 }
 
-/// The `project_menu` items of the active plugins, by plugin id, each plugin's in manifest order.
-pub fn project_actions(registry: &Registry) -> Vec<ProjectActionInfo> {
+/// The entries of the active plugins outside the task slots, by `order`; those alike by plugin id, each plugin's in
+/// manifest order.
+pub fn entries(registry: &Registry) -> Vec<EntryInfo> {
     let mut plugins: Vec<&Plugin> = registry.active().collect();
     plugins.sort_by_key(|p| p.id());
     let mut out = Vec::new();
     for plugin in plugins {
         let Some(manifest) = &plugin.manifest else { continue };
-        for item in &manifest.contributes.project_menu {
-            let Some(panel) = item.action.strip_prefix("panel:").and_then(|id| panel_info(plugin, id)) else {
+        for spec in manifest.contributes.all_entries() {
+            if spec.on_task() {
+                continue;
+            }
+            let Some(panel) = spec.action.strip_prefix("panel:").and_then(|id| panel_info(plugin, id)) else {
                 continue;
             };
-            out.push(ProjectActionInfo {
-                id: format!("{}:{}", plugin.id(), item.id),
+            let (icon, icon_svg) = icon(plugin, &spec.icon);
+            let info = EntryInfo {
+                id: format!("{}:{}", plugin.id(), spec.id),
                 plugin: plugin.id(),
-                title: plugin.text(&item.title),
+                slot: spec.slot,
+                title: plugin.text(&spec.title),
+                icon,
+                icon_svg,
                 panel,
-            });
+            };
+            out.push((spec.order, info));
         }
     }
-    out
+    // A stable sort: ties keep the order above.
+    out.sort_by_key(|(order, _)| *order);
+    out.into_iter().map(|(_, info)| info).collect()
 }
 
 /// Buttons and menu items of the active plugins, by plugin id, each plugin's in manifest order.
@@ -154,9 +176,8 @@ pub fn task_actions(registry: &Registry) -> Vec<TaskActionInfo> {
     let mut out = Vec::new();
     for plugin in plugins {
         let Some(manifest) = &plugin.manifest else { continue };
-        let c = &manifest.contributes;
-        let specs = c.task_actions.iter().map(|a| (a, false)).chain(c.task_menu.iter().map(|a| (a, true)));
-        out.extend(specs.filter_map(|(spec, menu)| entry(plugin, &manifest.name, spec, menu)));
+        let specs = manifest.contributes.all_entries().into_iter().filter(EntrySpec::on_task);
+        out.extend(specs.filter_map(|e| entry(plugin, &manifest.name, &e.action_spec(), e.slot == slot::TASK_MORE)));
     }
     out
 }
@@ -169,10 +190,7 @@ fn entry(plugin: &Plugin, name: &str, spec: &ActionSpec, menu: bool) -> Option<T
         _ => return None,
     };
     let id = plugin.id();
-    let (icon, icon_svg) = match &spec.icon {
-        Some(file) if file.ends_with(".svg") => (None, plugin.dir.as_deref().and_then(|dir| read_svg(&dir.join(file)))),
-        other => (other.clone(), None),
-    };
+    let (icon, icon_svg) = icon(plugin, &spec.icon);
     // The database button predates plugins. Its existing preference key stays valid.
     let legacy = plugin.origin == Origin::Builtin
         && !menu
@@ -195,6 +213,14 @@ fn entry(plugin: &Plugin, name: &str, spec: &ActionSpec, menu: bool) -> Option<T
         order: spec.order,
         menu,
     })
+}
+
+/// An icon's name, or the content of the plugin's `.svg` it names.
+fn icon(plugin: &Plugin, icon: &Option<String>) -> (Option<String>, Option<String>) {
+    match icon {
+        Some(file) if file.ends_with(".svg") => (None, plugin.dir.as_deref().and_then(|dir| read_svg(&dir.join(file)))),
+        other => (other.clone(), None),
+    }
 }
 
 fn read_svg(path: &std::path::Path) -> Option<String> {
@@ -371,22 +397,65 @@ action = "panel:status"
     }
 
     /// The app draws a view only while the built-in plugin offering it is on, and opens windows from the
-    /// sidebar's menus through `project_menu`.
+    /// entries in the sidebar: the database's in the project menu, feedback's at the bottom.
     #[test]
-    fn views_and_project_menus_follow_their_plugins() {
+    fn views_and_entries_follow_their_plugins() {
         let none = tempfile::tempdir().unwrap();
         let registry = Registry::load_from(none.path(), PluginState::default(), &crate::registry::test_builtins());
         let drawn: Vec<(String, String)> = views(&registry).into_iter().map(|v| (v.view, v.plugin)).collect();
-        assert_eq!(drawn, [("database".to_string(), "duolo.database".to_string())]);
-        let items = project_actions(&registry);
-        let database = items.iter().find(|a| a.id == "duolo.database:database").unwrap();
-        assert_eq!(database.panel.native.as_deref(), Some("database"));
+        assert!(drawn.contains(&("database".to_string(), "duolo.database".to_string())));
+        assert!(drawn.contains(&("feedback".to_string(), "duolo.feedback".to_string())));
+        let items = entries(&registry);
+        let database = items.iter().find(|e| e.id == "duolo.database:database").unwrap();
+        assert_eq!((database.slot.as_str(), database.panel.native.as_deref()), ("project.menu", Some("database")));
+        let feedback = items.iter().find(|e| e.id == "duolo.feedback:feedback").unwrap();
+        assert_eq!(
+            (feedback.slot.as_str(), feedback.icon.as_deref(), feedback.panel.native.as_deref()),
+            ("sidebar.footer", Some("lightbulb"), Some("feedback"))
+        );
+        assert!(task_actions(&registry).iter().all(|a| a.plugin != "duolo.feedback"));
 
         let mut off = PluginState::default();
-        off.plugins.insert("duolo.database".into(), StateEntry { enabled: Some(false), ..Default::default() });
+        for id in ["duolo.database", "duolo.feedback"] {
+            off.plugins.insert(id.into(), StateEntry { enabled: Some(false), ..Default::default() });
+        }
         let registry = Registry::load_from(none.path(), off, &crate::registry::test_builtins());
-        assert!(!views(&registry).iter().any(|v| v.view == "database"));
-        assert!(project_actions(&registry).is_empty());
+        assert!(!views(&registry).iter().any(|v| v.view == "database" || v.view == "feedback"));
+        assert!(entries(&registry).is_empty());
+    }
+
+    #[test]
+    fn entries_go_by_their_order() {
+        // Project menu items open a built-in plugin's native panel.
+        const ZZ: &str = r##"
+schema = 1
+id = "duolo.zz"
+name = "Last by id"
+version = "1.0.0"
+execution = "data"
+[[contributes.panels]]
+id = "zz"
+title = "Zz"
+native = "zz"
+[[contributes.entries]]
+id = "late"
+slot = "project.menu"
+title = "Late"
+order = 200
+action = "panel:zz"
+[[contributes.entries]]
+id = "early"
+slot = "project.menu"
+title = "Early"
+order = 10
+action = "panel:zz"
+"##;
+        let none = tempfile::tempdir().unwrap();
+        let builtins = crate::registry::Builtins::new(duolo_builtins::manifests().into_iter().chain([ZZ]));
+        let registry = Registry::load_from(none.path(), PluginState::default(), &builtins);
+        let ids: Vec<String> =
+            entries(&registry).into_iter().filter(|e| e.slot == "project.menu").map(|e| e.id).collect();
+        assert_eq!(ids, ["duolo.zz:early", "duolo.database:database", "duolo.zz:late"]);
     }
 
     #[test]

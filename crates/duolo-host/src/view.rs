@@ -691,8 +691,9 @@ pub struct PluginsView {
     pub views: Vec<duolo_plugin_host::actions::ViewInfo>,
     /// Native contributions (`task_sources`, `naming_providers`) and the plugin offering each.
     pub natives: Vec<duolo_plugin_host::actions::NativeInfo>,
-    /// Items of the sidebar's project and task menus (`project_menu`).
-    pub project_actions: Vec<duolo_plugin_host::actions::ProjectActionInfo>,
+    /// What plugins put in the interface outside the task toolbar (`entries`): project menu items, sidebar
+    /// buttons, by slot.
+    pub entries: Vec<duolo_plugin_host::actions::EntryInfo>,
     pub node: Option<duolo_plugin_host::NodeInfo>,
     pub safe: bool,
     pub dir: String,

@@ -5,4 +5,4 @@ export { AgentIcon } from "../components/AgentIcon";
 export { AgentList, Popover } from "../components/AgentMenu";
 export { StatusIcon } from "../components/StatusIcon";
 export { useNow } from "../lib/time";
-export type { PanelContext } from "./context";
+export type { PanelContext, PluginWindowProps } from "./context";

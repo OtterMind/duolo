@@ -43,3 +43,10 @@ pub use model::{
 pub use paths::Paths;
 pub use settings::{Settings, TaskToolbar};
 pub use store::{Loaded, Stamp, Store};
+
+/// The build this program is: the release version when the release workflow sets `DUOLO_VERSION` (the tag, such as
+/// `v1.2.3`), without the `v`.
+pub fn build() -> &'static str {
+    let version = option_env!("DUOLO_VERSION").filter(|v| !v.is_empty()).unwrap_or(env!("CARGO_PKG_VERSION"));
+    version.strip_prefix('v').unwrap_or(version)
+}

@@ -11,10 +11,12 @@ workspace = true
 
 [dependencies]
 duolo-plugin-api.workspace = true
-duolo-db.workspace = true
-duolo-naming.workspace = true
-duolo-notifications.workspace = true
-duolo-github-issues.workspace = true
+# The built-in plugins with code, one line each (Cargo needs them listed); build.rs finds the rest in plugins/.
+duolo-db = { path = "../../plugins/duolo.database" }
+duolo-feedback = { path = "../../plugins/duolo.feedback" }
+duolo-github-issues = { path = "../../plugins/duolo.github-issues" }
+duolo-naming = { path = "../../plugins/duolo.naming" }
+duolo-notifications = { path = "../../plugins/duolo.notifications" }
 
 [dev-dependencies]
 duolo-core.workspace = true

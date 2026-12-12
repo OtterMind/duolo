@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 
 import { useT } from "../i18n";
-import { api, type AppUpdate, type Diff, type NativeView, type ProjectAction, type Snapshot, type Task } from "../lib/api";
+import { api, type AppUpdate, type Diff, type NativeView, type PluginEntry, type Snapshot, type Task } from "../lib/api";
 import { findTask, reviewState, userProjects, writerOf } from "../lib/format";
 import type { ConfirmSpec } from "./Confirm";
 import type { View } from "../App";
@@ -28,7 +28,8 @@ import { RunningIcon, StateIcon, StatusIcon, stateTone, useStateLabel } from "./
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { WINDOWS } from "../plugins/views";
 import { SidebarWidgets, WidgetLauncher } from "./Widgets";
-import { useProjectActions, useViews } from "../lib/bundledPlugins";
+import { useEntries, useViews } from "../lib/bundledPlugins";
+import { pluginIcon } from "../lib/pluginIcons";
 import { panelContext } from "../lib/pluginContext";
 import { ProjectSetupDialog } from "./ProjectSetupDialog";
 import { rememberSettingsTab } from "./SettingsDialog";
@@ -112,13 +113,15 @@ export function Sidebar(props: Props) {
   const [projectMenu, setProjectMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   /** 正在设置"新任务的准备"的项目。 */
   const [setupOf, setSetupOf] = useState<string | null>(null);
-  // A plugin's window over the app (the database's), for a project and maybe one of its tasks.
+  // A plugin's window over the app: for a project and maybe one of its tasks, or for the whole app (no project).
   const views = useViews();
-  const [opened, setOpened] = useState<{ view: NativeView; project: string; task: number | null } | null>(null);
-  // Plugins' items for a project's menu, and a task's: the ones opening a window this app draws.
-  const windowActions = useProjectActions().filter((a) => a.panel.native && WINDOWS[a.panel.native]);
-  const openWindow = (action: ProjectAction, project: string, task: number | null) =>
-    setOpened({ view: action.panel.native!, project, task });
+  const [opened, setOpened] = useState<{ view: NativeView; project: string | null; task: number | null } | null>(null);
+  // What plugins put in the project and task menus, and at the bottom: the entries opening a window this app draws.
+  const drawn = (entry: PluginEntry) => !!entry.panel.native && WINDOWS.has(entry.panel.native);
+  const windowActions = useEntries("project.menu").filter(drawn);
+  const footerEntries = useEntries("sidebar.footer").filter(drawn);
+  const openWindow = (entry: PluginEntry, project: string | null, task: number | null) =>
+    setOpened({ view: entry.panel.native!, project, task });
   const projectEntries = (project: { id: string; name: string; root: string; tasks: Task[]; host?: string }): MenuEntry[] => [
     { label: t("sidebar.newTaskIn", { project: project.name }), kbd: "⌘N", run: () => onNewTask(project.id) },
     ...(project.tasks.length >= 2 ? [{ label: t("sidebar.showProject"), run: () => props.onShowProject(project.id) }] : []),
@@ -187,7 +190,7 @@ export function Sidebar(props: Props) {
     () =>
       onViewRequest((view, task) => {
         const project = allProjects?.find((p) => p.tasks.some((t) => t.id === task));
-        if (project && WINDOWS[view]) setOpened({ view, project: project.id, task });
+        if (project && WINDOWS.has(view)) setOpened({ view, project: project.id, task });
       }),
     [allProjects],
   );
@@ -426,16 +429,35 @@ export function Sidebar(props: Props) {
           </button>
         )}
         {phone.button}
+        {footerEntries.map((entry) => {
+          // Only built-in plugins open windows from here, and they have no folder for an icon of their own.
+          const Icon = pluginIcon(entry.icon);
+          return (
+            <button
+              key={entry.id}
+              className="icon-btn"
+              title={entry.title}
+              aria-label={entry.title}
+              onClick={() => openWindow(entry, null, null)}
+            >
+              <Icon {...ICON} />
+            </button>
+          );
+        })}
         <button className="icon-btn" title={`${t("settings.title")} (${kbd("⌘,")})`} onClick={props.onOpenSettings}>
           <Settings {...ICON} />
         </button>
       </footer>
       <div className="sidebar-resizer" onMouseDown={startResize} onDoubleClick={() => startResize(null)} />
-      {opened && views.has(opened.view) && projects.filter((p) => p.id === opened.project).map((project) => {
-        const Window = WINDOWS[opened.view]!;
+      {opened && views.has(opened.view) && (() => {
+        const Window = WINDOWS.get(opened.view);
+        const project = opened.project === null ? undefined : projects.find((p) => p.id === opened.project);
+        if (!Window || (opened.project !== null && !project)) return null;
         const ctx = panelContext(views.get(opened.view)!);
-        return <Window key={project.id} ctx={ctx} project={project} initialTask={opened.task} onDone={() => setOpened(null)} />;
-      })}
+        // A new window for another view, project or task: the database's starts on the task it was opened for.
+        const key = `${opened.view}:${opened.project ?? ""}:${opened.task ?? ""}`;
+        return <Window key={key} ctx={ctx} project={project} task={opened.task} onDone={() => setOpened(null)} />;
+      })()}
       {(() => {
         const project = projects.find((p) => p.id === setupOf);
         return (

@@ -3,6 +3,10 @@ import ReactDOM from "react-dom/client";
 // 字体参考 Warp：界面用 Roboto，终端和代码用 Hack，都随应用打包，三个系统看起来一样。
 import "@fontsource-variable/roboto";
 import "hack-font/build/web/hack.css";
+// Stylesheets apply in import order: the terminal's, then Duolo's, which restyles it, then each plugin window's,
+// imported with App, so a plugin's rule wins a tie with a global one.
+import "@xterm/xterm/css/xterm.css";
+import "./styles.css";
 
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./lib/api";
@@ -17,7 +21,6 @@ import { loadBundledPlugins } from "./lib/bundledPlugins";
 import { loadVoiceSwitch } from "./lib/voiceSwitch";
 import { loadAccountPlugins } from "./lib/accountPlugins";
 import { applyCachedTheme, loadAppearance } from "./lib/theme";
-import "./styles.css";
 
 // Last run's theme first, so the window doesn't show the default dark colors before the real theme loads.
 applyCachedTheme();

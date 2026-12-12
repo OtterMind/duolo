@@ -15,8 +15,8 @@ export default defineWorkspace([
     test: {
       name: "browser",
       include: [BROWSER],
-      // Without this vitest hands the tests an empty stylesheet.
-      css: { include: [/styles\.css/] },
+      // Without this vitest hands the tests an empty stylesheet: Duolo's, and the built-in plugins' own.
+      css: { include: [/styles\.css/, /src\/plugins\/[^/]+\/[^/]+\.css/] },
       browser: { enabled: true, provider: "playwright", name: "webkit", headless: true, viewport: { width: 1280, height: 800 } },
     },
   },

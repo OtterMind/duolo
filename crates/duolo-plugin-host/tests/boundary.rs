@@ -7,7 +7,8 @@
 //!    around the host ([`HOST_ONLY`]: passwords go through `secrets/*`);
 //! 4. the UI of built-in plugins (`app/src/plugins/`) imports only the public UI modules ([`PUBLIC_UI`]) and a few
 //!    packages ([`UI_PACKAGES`]): what it does goes through the context Duolo hands it, never `lib/api`, the
-//!    app's components, or another plugin's context. Type-only imports are fine.
+//!    app's components, or another plugin's context. Type-only imports are fine, and so are tests
+//!    (`*.test.*`, `*.spec.*`), which don't ship with the plugin.
 //!
 //! What breaks these rules today is listed in `boundary-allowlist.txt`. The list may only shrink: a new
 //! violation fails, and so does a fixed one that is still listed (remove its line). To see the current list,
@@ -147,6 +148,12 @@ fn plugin_ui_import(file: &str, from: &str) -> Option<String> {
     (!target.starts_with("plugins/") && !PUBLIC_UI.contains(&target.as_str())).then_some(target)
 }
 
+/// A test of UI code (`x.test.tsx`, `x.browser.test.tsx`, `x.spec.ts`): it runs in the test runner only.
+fn is_test(file: &Path) -> bool {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    name.contains(".test.") || name.contains(".spec.")
+}
+
 /// The plugin UI a line of Duolo's own UI imports, other than through `plugins/views`.
 fn app_imports_plugin_ui(line: &str) -> Option<&str> {
     let from = line.rsplit("from ").next().filter(|_| line.contains(" from \""))?;
@@ -220,7 +227,7 @@ fn violations() -> BTreeMap<String, usize> {
     // 4: the UI of built-in plugins.
     let mut ui = Vec::new();
     files(&root.join("app/src/plugins"), &[".ts", ".tsx"], &mut ui);
-    for file in ui {
+    for file in ui.into_iter().filter(|f| !is_test(f)) {
         let rel = relative(&file);
         // `from "…"` ends every import, also one spread over several lines. Type-only imports (`import type`)
         // call nothing at run time, so they are fine: data types are part of what plugins and Duolo share.

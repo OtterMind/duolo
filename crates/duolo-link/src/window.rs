@@ -84,7 +84,7 @@ impl Has {
         match self {
             Self::Row(v) => v != now,
             Self::State(state, issues) => *state != task.state || *issues != plan_issues(task),
-            Self::StateOrRow(state, issues, v) => Self::State(*state, *issues).differs(task, now) || v != now,
+            Self::StateOrRow(state, issues, v) => *state != task.state || *issues != plan_issues(task) || v != now,
         }
     }
 }
@@ -107,39 +107,35 @@ impl Kept {
     /// only the state of, beside that state, as it has either. A row it says it has goes over what it was given: it is
     /// either the row given or one from before it, which differs from the task now as well.
     pub fn reported(rows: &[RowVersion], states: &[(TaskId, TaskState, u32)], rev: u64, before: Option<&Kept>) -> Self {
-        let mut said = Self::default();
+        let mut kept = Self::default();
         for (task, state, issues) in states {
-            said.put(*task, Has::State(*state, *issues), rev, None);
+            kept.put(*task, Has::State(*state, *issues), rev, None);
         }
         for row in rows.iter().take(KEPT).rev() {
-            said.put(row.id, Has::Row(row.v.clone()), rev, None);
+            kept.put(row.id, Has::Row(row.v.clone()), rev, None);
         }
-        let mut kept = Self::default();
-        if let Some(before) = before {
-            let room = KEPT.saturating_sub(said.has.len());
-            let mut unsaid = Vec::new();
-            for task in before.order.iter().rev() {
-                let Some((has, at, Some(given))) = before.has.get(task) else { continue };
-                if given.elapsed() >= UNSAID {
-                    continue;
+        let Some(before) = before else { return kept };
+        let room = KEPT.saturating_sub(kept.has.len());
+        let mut unsaid = 0;
+        for task in before.order.iter().rev() {
+            let Some((has, at, Some(given))) = before.has.get(task) else { continue };
+            if given.elapsed() >= UNSAID {
+                continue;
+            }
+            match kept.has.get_mut(task) {
+                None if unsaid < room => {
+                    unsaid += 1;
+                    kept.order.push_front(*task);
+                    kept.has.insert(*task, (has.clone(), *at, Some(*given)));
                 }
-                match said.has.get_mut(task) {
-                    None if unsaid.len() < room => unsaid.push((*task, (has.clone(), *at, Some(*given)))),
-                    None => {}
-                    Some(entry) => {
-                        if let (Has::State(state, issues), Has::Row(v) | Has::StateOrRow(.., v)) = (&entry.0, has) {
-                            *entry = (Has::StateOrRow(*state, *issues, v.clone()), *at, Some(*given));
-                        }
+                None => {}
+                Some(entry) => {
+                    if let (Has::State(state, issues), Has::Row(v) | Has::StateOrRow(.., v)) = (&entry.0, has) {
+                        *entry = (Has::StateOrRow(*state, *issues, v.clone()), *at, Some(*given));
                     }
                 }
             }
-            for (task, entry) in unsaid.into_iter().rev() {
-                kept.order.push_back(task);
-                kept.has.insert(task, entry);
-            }
         }
-        kept.order.extend(said.order);
-        kept.has.extend(said.has);
         kept
     }
 
@@ -1252,7 +1248,7 @@ mod tests {
         assert!(!next.contains(&TaskId(2)) && !next.contains(&TaskId(4)), "what it said before and not now it let go");
         let mut long_ago = before.clone();
         for (_, (_, _, given)) in long_ago.has.iter_mut() {
-            *given = given.map(|at| at - UNSAID);
+            *given = given.and_then(|at| at.checked_sub(UNSAID));
         }
         let next = Kept::reported(&said(&[3], &[]), &[], 6, Some(&long_ago));
         assert!(!next.contains(&TaskId(20)), "lost with a connection: it says what it has next time");

@@ -123,3 +123,37 @@ it("sends a retry as the same submission, so it is filed once", async () => {
   expect(sent.map((s) => s.again)).toEqual([false, true]);
   expect(sent[1].key).toBe(sent[0].key);
 });
+
+it("can't be changed while sending, so what is cleared is what was sent", async () => {
+  const { ctx } = plugin("alice");
+  let answer: (sent: unknown) => void = () => {};
+  const slow: PanelContext = {
+    ...ctx,
+    command: (name: string, args?: unknown) =>
+      name === "submit" ? new Promise<never>((resolve) => (answer = resolve as typeof answer)) : ctx.command(name, args),
+  };
+  await show(slow);
+  await expect.poll(() => document.body.textContent).toContain("alice");
+  await userEvent.fill(page.getByRole("textbox"), "Tabs lose their order");
+  await userEvent.click(page.getByRole("button", { name: "Send" }));
+  await expect.poll(() => (document.querySelector("textarea") as HTMLTextAreaElement).readOnly).toBe(true);
+  await act(async () => answer({ number: 12, url: "https://github.com/OtterMind/duolo/issues/12" }));
+  await expect.poll(() => document.body.textContent).toContain("Sent as #12");
+});
+
+it("says why the sent issue couldn't be opened", async () => {
+  const { ctx } = plugin("alice");
+  const noBrowser: PanelContext = {
+    ...ctx,
+    call: async () => {
+      throw new Error("no browser here");
+    },
+  };
+  await show(noBrowser);
+  await expect.poll(() => document.body.textContent).toContain("alice");
+  await userEvent.fill(page.getByRole("textbox"), "Search is slow");
+  await userEvent.click(page.getByRole("button", { name: "Send" }));
+  await expect.poll(() => document.body.textContent).toContain("Sent as #12");
+  await userEvent.click(page.getByRole("button", { name: "View on GitHub" }));
+  await expect.poll(() => document.body.textContent).toContain("no browser here");
+});

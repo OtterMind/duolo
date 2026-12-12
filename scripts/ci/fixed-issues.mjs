@@ -31,36 +31,39 @@ export function closedInMessage(message) {
 /** What reverting commits say they revert. */
 const revertedBy = (message) => [...message.matchAll(/This reverts commit ([0-9a-f]{7,40})/g)].map((m) => m[1]);
 const sameCommit = (a, b) => a.startsWith(b) || b.startsWith(a);
+/** The issues a commit message itself says it closes: a revert's subject quotes the commit it reverts
+ *  (`Revert "Fixes #12"`, `Reapply "…"`), which are that commit's words, not its own. */
+const ownClosed = (message) => closedInMessage(message.replace(/^(?:Revert|Reapply) ".*/, ""));
+
+/** Those of `items` that still stand: one stands unless one that stands reverts it (`reverts(a, b)`: a reverts b),
+ *  so a revert of a revert gives back what it took, however deep. */
+function standing(items, reverts) {
+  const stands = new Map();
+  const standsNow = (item) => {
+    if (!stands.has(item)) {
+      // A loop (sha prefixes alike) leaves things standing.
+      stands.set(item, true);
+      stands.set(item, !items.some((other) => other !== item && reverts(other, item) && standsNow(other)));
+    }
+    return stands.get(item);
+  };
+  return items.filter(standsNow);
+}
 
 /** The issues the `merges` fixed and that are still fixed at the end. A merge is a commit on the release's first-parent
  *  line, oldest first: `{ commits: [{ sha, message }], issues }`, with the commits it brought in (the commit itself
  *  first; a pull request's branch for a merge commit) and the issues its pull request closes. Reverting any of a
- *  merge's commits takes back all it fixed, and reverting the revert gives it back; a merge that reverts fixes nothing
- *  itself. "This reverts commit" naming a commit not in the range (a branch's own revert, squashed) is just words. */
+ *  merge's commits takes back all it fixed, and reverting the revert gives it back, at any depth; within a branch the
+ *  same goes for its commits. "This reverts commit" naming a commit not in the range (one in an earlier release, or a
+ *  branch's own revert, squashed) is just words. */
 export function stillFixed(merges) {
-  const mergeOf = (sha) => merges.find((m) => m.commits.some((c) => sameCommit(c.sha, sha)));
-  const active = new Map();
-  const undoes = new Map();
-  for (const merge of merges) {
-    const targets = merge.commits.flatMap((c) => revertedBy(c.message)).map(mergeOf).filter((m) => m && m !== merge);
-    if (!targets.length) {
-      active.set(merge, true);
-      continue;
-    }
-    undoes.set(merge, targets);
-    for (const target of targets) {
-      active.set(target, false);
-      for (const restored of undoes.get(target) ?? []) active.set(restored, true);
-    }
-  }
+  const reverts = (a, b) =>
+    a.commits.some((c) => revertedBy(c.message).some((sha) => b.commits.some((d) => sameCommit(d.sha, sha))));
+  const revertsCommit = (a, b) => revertedBy(a.message).some((sha) => sameCommit(b.sha, sha));
   const issues = new Set();
-  for (const merge of merges.filter((m) => active.get(m))) {
-    // Within a branch, a commit and its revert cancel out.
-    const inside = (sha) => merge.commits.some((c) => sameCommit(c.sha, sha));
-    const undoing = (c) => revertedBy(c.message).filter(inside);
-    const undone = merge.commits.flatMap(undoing);
-    const kept = merge.commits.filter((c) => !undoing(c).length && !undone.some((sha) => sameCommit(c.sha, sha)));
-    for (const n of [...kept.flatMap((c) => closedInMessage(c.message)), ...merge.issues]) issues.add(n);
+  for (const merge of standing(merges, reverts)) {
+    const kept = standing(merge.commits, revertsCommit);
+    for (const n of [...kept.flatMap((c) => ownClosed(c.message)), ...merge.issues]) issues.add(n);
   }
   return [...issues].sort((a, b) => a - b);
 }

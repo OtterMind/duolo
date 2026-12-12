@@ -155,10 +155,11 @@ struct Submission {
 
 /// Files the issue, as the window wrote it, from the user's account: `{ number, url }`. Filed once per submission:
 /// its key goes in the body, and before sending it again, or when `gh` gave up waiting on GitHub (which may have
-/// filed it all the same), the user's latest issues are searched for it.
+/// filed it all the same), the user's latest issues are searched for it. When that search fails before sending it
+/// again, it isn't sent: it may be filed already, and the window keeps the submission to try later.
 fn submit(title: &str, body: &str, submission: &Submission) -> Result<Value> {
     if submission.again {
-        if let Some(filed) = filed(submission) {
+        if let Some(filed) = filed(submission)? {
             return Ok(filed);
         }
     }
@@ -170,7 +171,7 @@ fn submit(title: &str, body: &str, submission: &Submission) -> Result<Value> {
     let _ = std::fs::remove_file(&file);
     let out = match out {
         Ok(out) => out,
-        Err(err) => return filed(submission).ok_or(err),
+        Err(err) => return filed(submission).ok().flatten().ok_or(err),
     };
     let url = out.lines().rev().find(|l| l.starts_with("https://")).unwrap_or_default().to_string();
     let Some(number) = issue_number(&url) else {
@@ -195,24 +196,31 @@ fn marker(key: &str) -> String {
     format!("<!-- duolo-feedback {key} -->")
 }
 
-/// The issue this submission filed, among the user's latest; None when there's none, or it can't be told.
-fn filed(submission: &Submission) -> Option<Value> {
+/// The issue this submission filed, among the user's latest; None when there's none, and an error when GitHub
+/// couldn't be asked.
+fn filed(submission: &Submission) -> Result<Option<Value>> {
     if submission.key.is_empty() || submission.account.is_empty() {
-        return None;
+        return Ok(None);
     }
     let path = format!(
         "repos/{}/issues?creator={}&state=all&sort=created&direction=desc&per_page=10",
         repo(),
         submission.account
     );
-    let out = gh().ok()?.within(LOOKUP).run(&workdir(), &["api", &path]).ok()?;
+    let out = gh()?.within(LOOKUP).run(&workdir(), &["api", &path])?;
     find_filed(&out, &marker(&submission.key))
 }
 
-fn find_filed(json: &str, marker: &str) -> Option<Value> {
-    let issues: Vec<Value> = serde_json::from_str(json).ok()?;
-    let issue = issues.iter().find(|i| i["body"].as_str().is_some_and(|body| body.contains(marker)))?;
-    Some(json!({ "number": issue["number"].as_u64()?, "url": issue["html_url"].as_str()? }))
+fn find_filed(json: &str, marker: &str) -> Result<Option<Value>> {
+    let unreadable = || duolo_core::UserError::GhFailed { detail: json.lines().next().unwrap_or_default().to_string() };
+    let issues: Vec<Value> = serde_json::from_str(json).map_err(|_| unreadable())?;
+    let Some(issue) = issues.iter().find(|i| i["body"].as_str().is_some_and(|body| body.contains(marker))) else {
+        return Ok(None);
+    };
+    match (issue["number"].as_u64(), issue["html_url"].as_str()) {
+        (Some(number), Some(url)) => Ok(Some(json!({ "number": number, "url": url }))),
+        _ => Err(unreadable().into()),
+    }
 }
 
 fn issue_number(url: &str) -> Option<u64> {
@@ -263,11 +271,12 @@ mod tests {
              "body": "Crash\n\n---\nDuolo 1.0.0\nSent from Duolo\n\n<!-- duolo-feedback k1 -->\n"}
         ]"#;
         assert_eq!(
-            find_filed(issues, &marker("k1")),
+            find_filed(issues, &marker("k1")).unwrap(),
             Some(json!({ "number": 39, "url": "https://github.com/OtterMind/duolo/issues/39" }))
         );
-        assert_eq!(find_filed(issues, &marker("k2")), None);
-        assert_eq!(find_filed("not json", &marker("k1")), None);
+        assert_eq!(find_filed(issues, &marker("k2")).unwrap(), None);
+        // Not knowing isn't knowing it's not there: the submission isn't sent again.
+        assert!(find_filed("not json", &marker("k1")).is_err());
     }
 
     #[test]

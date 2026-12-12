@@ -97,6 +97,34 @@ test("a revert of something outside the range, or within the same branch, is jus
   assert.deepEqual(stillFixed([branch]), [18]);
 });
 
+test("a revert of a fix in an earlier release fixes nothing, but what it says it fixes itself counts", () => {
+  assert.deepEqual(stillFixed([one("bbb2222", 'Revert "Fixes #12"\n\nThis reverts commit aaa1111.')]), []);
+  assert.deepEqual(stillFixed([one("bbb2223", 'Revert "Fixes #12" (#31)\n\nThis reverts commit aaa1111.')]), []);
+  const own = one("bbb2224", 'Revert "Fixes #12"\n\nThis reverts commit aaa1111.\n\nFixes #20');
+  assert.deepEqual(stillFixed([own]), [20]);
+});
+
+test("reverts of reverts count at any depth, in a branch too", () => {
+  const fix = one("aaa1111", "Fixes #12");
+  const revert = one("bbb2222", 'Revert "Fixes #12"\n\nThis reverts commit aaa1111.');
+  const reapply = one("ccc3333", 'Reapply "Fixes #12"\n\nThis reverts commit bbb2222.');
+  const again = one("ddd4444", 'Revert "Reapply "Fixes #12""\n\nThis reverts commit ccc3333.');
+  const back = one("eee5555", 'Reapply "Revert "Reapply "Fixes #12"""\n\nThis reverts commit ddd4444.');
+  assert.deepEqual(stillFixed([fix, revert, reapply, again]), []);
+  assert.deepEqual(stillFixed([fix, revert, reapply, again, back]), [12]);
+  // As `git log` lists a branch: newest first.
+  const branch = {
+    commits: [
+      { sha: "e000004", message: "Merge pull request #42 from me/fix" },
+      { sha: "b000008", message: 'Reapply "Try a fix"\n\nThis reverts commit b000007.' },
+      { sha: "b000007", message: 'Revert "Try a fix"\n\nThis reverts commit b000006.' },
+      { sha: "b000006", message: "Try a fix\n\nFixes #19" },
+    ],
+    issues: [],
+  };
+  assert.deepEqual(stillFixed([branch]), [19]);
+});
+
 test("marks the comment with its release, so a later fix is told again", () => {
   assert.match(commentFor("v1.2.0", "https://example.com"), /<!-- duolo-fixed-in v1\.2\.0 -->/);
   assert.doesNotMatch(commentFor("v1.2.0", "https://example.com"), /duolo-fixed-in v1\.0\.0/);

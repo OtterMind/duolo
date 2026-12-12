@@ -9,7 +9,12 @@ import "./feedback.css";
 
 /** What was written and not sent yet, kept when the window closes; `key` is the same for every try of sending it,
  *  so it is filed once (`tried`: sent before, and maybe filed although the answer didn't come back). */
-let draft = { text: "", key: crypto.randomUUID(), tried: false };
+let draft = { text: "", key: newKey(), tried: false };
+
+/** A random key: `crypto.randomUUID` is newer than the WebKit of the oldest macOS Duolo runs on. */
+function newKey() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 /** Feature requests and bug reports (docs/feedback.md): what the user writes becomes an issue on Duolo's GitHub
  *  repository, sent with their own `gh`, or from GitHub's page in the browser without one. */
@@ -26,10 +31,10 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
   const write = (value: string) => {
     setText(value);
     // Different words are a different issue.
-    draft = value.trim() === draft.text.trim() ? { ...draft, text: value } : { text: value, key: crypto.randomUUID(), tried: false };
+    draft = value.trim() === draft.text.trim() ? { ...draft, text: value } : { text: value, key: newKey(), tried: false };
   };
   const sentAll = () => {
-    draft = { text: "", key: crypto.randomUUID(), tried: false };
+    draft = { text: "", key: newKey(), tried: false };
   };
 
   const issue = status && text.trim() ? issueFor(text, status.about) : null;
@@ -80,6 +85,15 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
     }
   };
 
+  const openSent = async (url: string) => {
+    setError(null);
+    try {
+      await api.open(url);
+    } catch (e) {
+      setError(errorMessage(t, e));
+    }
+  };
+
   return createPortal(
     <div className="scrim">
       <div className="dialog feedback-dialog" role="dialog" aria-modal="true" aria-labelledby="feedback-title">
@@ -88,8 +102,9 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
             <CircleCheck className="feedback-done-icon" size={22} strokeWidth={1.75} aria-hidden />
             <h2 id="feedback-title">{t("feedback.sent", { number: sent.number })}</h2>
             <p>{t("feedback.follow")}</p>
+            {error && <p className="feedback-warn">{error}</p>}
             <div className="dialog-actions">
-              <button className="btn" onClick={() => void api.open(sent.url).catch(() => {})}>{t("feedback.openGithub")}</button>
+              <button className="btn" onClick={() => void openSent(sent.url)}>{t("feedback.openGithub")}</button>
               <button className="btn primary" onClick={onDone}>{t("feedback.done")}</button>
             </div>
           </>
@@ -100,6 +115,8 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
               ref={input}
               className="text-input feedback-text"
               value={text}
+              // What is being sent is what was written: words added meanwhile would be lost with the sent draft.
+              readOnly={busy}
               placeholder={t("feedback.placeholder")}
               aria-label={t("feedback.title")}
               onChange={(e) => write(e.target.value)}

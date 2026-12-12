@@ -1,8 +1,8 @@
 //! Feature requests and bug reports from inside Duolo (docs/feedback.md): a built-in plugin. The user writes a
 //! sentence; with a signed-in `gh` it becomes an issue on Duolo's GitHub repository from the user's own account,
-//! and otherwise GitHub's new-issue page opens in the browser with it filled in. Whoever follows the issue hears
-//! from GitHub when a release fixes it (`scripts/ci/fixed-issues.mjs`). Its window (`app/src/plugins/feedback/`)
-//! calls the commands below; each runs as a job, as `gh` waits on GitHub.
+//! and otherwise its window (`app/src/plugins/feedback/`) opens GitHub's new-issue page in the browser with it
+//! filled in. Whoever follows the issue hears from GitHub when a release fixes it (`scripts/ci/fixed-issues.mjs`).
+//! The commands below run as jobs, as `gh` waits on GitHub.
 
 pub const PLUGIN_ID: &str = "duolo.feedback";
 
@@ -12,7 +12,6 @@ use std::time::Duration;
 
 use anyhow::Result;
 use duolo_core::github::Gh;
-use duolo_core::text::{percent_encode, truncate_chars};
 use duolo_plugin_api::protocol::{CommandRunParams, ErrorCode, InitializeResult};
 use duolo_plugin_api::{HostApi, Job, NativeEntry, NativePlugin, PluginError};
 use serde_json::{json, Value};
@@ -24,12 +23,8 @@ const NAME: &str = "duolo";
 const GH_TIMEOUT: Duration = Duration::from_secs(20);
 /// Who `gh` is signed in as: the window waits on it before it can send.
 const QUICK: Duration = Duration::from_secs(10);
-const TITLE_CHARS: usize = 80;
-const TEXT_CHARS: usize = 4000;
-/// The longest new-issue address GitHub opens.
-const LINK_BYTES: usize = 8000;
 
-const COMMANDS: &[&str] = &["status", "submit", "link"];
+const COMMANDS: &[&str] = &["status", "submit"];
 
 /// The plugin's code, for the host.
 pub fn entry() -> NativeEntry {
@@ -53,44 +48,28 @@ impl NativePlugin for Feedback {
         Some(Box::new(move || {
             let args: Value =
                 serde_json::from_str(&args).map_err(|e| PluginError::new(ErrorCode::InvalidParams, e.to_string()))?;
-            run(&command, &text_arg(&args))
+            run(&command, &args)
         }))
     }
 }
 
-fn run(command: &str, text: &str) -> Result<Value, PluginError> {
+fn run(command: &str, args: &Value) -> Result<Value, PluginError> {
+    let arg = |name: &str| args.get(name).and_then(Value::as_str).unwrap_or_default().trim().to_string();
     match command {
         "status" => Ok(status()),
-        "submit" => submit(text).map_err(user_error),
-        "link" => link(text, &about()).map(|url| json!({ "url": url })).map_err(user_error),
+        "submit" => submit(&arg("title"), &arg("body")).map_err(user_error),
         other => Err(PluginError::new(ErrorCode::UnknownMethod, other)),
     }
 }
 
-fn text_arg(args: &Value) -> String {
-    args.get("text").and_then(Value::as_str).unwrap_or_default().trim().to_string()
-}
-
 /// The reason in the user's language: the window shows it as it is.
 fn user_error(err: anyhow::Error) -> PluginError {
-    let shown = match err.downcast_ref::<Said>() {
-        Some(said) => said.0.clone(),
-        None => duolo_core::error::describe(&err),
-    };
-    PluginError::new(ErrorCode::CommandFailed, shown)
+    PluginError::new(ErrorCode::CommandFailed, duolo_core::error::describe(&err))
 }
 
-/// Already in the user's language.
-#[derive(Debug)]
-struct Said(String);
-
-impl std::fmt::Display for Said {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
+fn repo() -> String {
+    format!("{OWNER}/{NAME}")
 }
-
-impl std::error::Error for Said {}
 
 fn gh() -> Result<Gh> {
     Ok(Gh::find()?.within(GH_TIMEOUT))
@@ -101,14 +80,14 @@ fn workdir() -> PathBuf {
     duolo_core::process::home_dir()
 }
 
-/// `{ account, about }`: the GitHub login of a signed-in `gh` (null without one: the window opens GitHub in the
-/// browser instead), and what every issue carries about this computer.
+/// `{ repo, account, about }`: where feedback goes (`owner/name`), the GitHub login of a signed-in `gh` (null
+/// without one: the window opens GitHub in the browser instead), and what every issue carries about this computer.
 fn status() -> Value {
     let account = gh()
         .and_then(|gh| gh.within(QUICK).run(&workdir(), &["api", "user", "--jq", ".login"]))
         .ok()
         .filter(|login| !login.is_empty());
-    json!({ "account": account, "about": about() })
+    json!({ "repo": repo(), "account": account, "about": about() })
 }
 
 /// What every issue carries about this computer: Duolo's version and build, and the system.
@@ -144,31 +123,10 @@ fn os_release_name(text: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
-/// The issue's title: the first line the user wrote.
-fn title(text: &str) -> String {
-    truncate_chars(text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim(), TITLE_CHARS)
-}
-
-/// The user's words first, as they wrote them; then what Duolo adds, in English for the maintainers.
-fn issue_body(text: &str, about: &str) -> String {
-    format!("{text}\n\n---\n{about}\nSent from Duolo\n")
-}
-
-/// The window stops this first; never cut what the user wrote without telling them.
-fn within_limit(text: &str) -> Result<()> {
-    let count = text.chars().count();
-    if count > TEXT_CHARS {
-        return Err(Said(duolo_core::tf("feedback.tooLong", &[("max", &TEXT_CHARS), ("count", &count)])).into());
-    }
-    Ok(())
-}
-
-/// Files the issue from the user's account: `{ number, url }`.
-fn submit(text: &str) -> Result<Value> {
-    within_limit(text)?;
-    let repo = format!("{OWNER}/{NAME}");
-    let body = issue_body(text, &about());
-    let out = gh()?.run(&workdir(), &["issue", "create", "--repo", &repo, "--title", &title(text), "--body", &body])?;
+/// Files the issue, as the window wrote it, from the user's account: `{ number, url }`.
+fn submit(title: &str, body: &str) -> Result<Value> {
+    anyhow::ensure!(!title.is_empty(), "an issue needs a title");
+    let out = gh()?.run(&workdir(), &["issue", "create", "--repo", &repo(), "--title", title, "--body", body])?;
     let url = out.lines().rev().find(|l| l.starts_with("https://")).unwrap_or_default().to_string();
     let number = issue_number(&url).ok_or_else(|| anyhow::anyhow!("gh printed no issue address: {out}"))?;
     Ok(json!({ "number": number, "url": url }))
@@ -178,35 +136,9 @@ fn issue_number(url: &str) -> Option<u64> {
     url.trim_end_matches('/').rsplit('/').next()?.parse().ok()
 }
 
-/// GitHub's new-issue page with the title and body filled in, for the user to send from the browser.
-fn link(text: &str, about: &str) -> Result<String> {
-    within_limit(text)?;
-    let url = format!(
-        "https://github.com/{OWNER}/{NAME}/issues/new?title={}&body={}",
-        percent_encode(&title(text)),
-        percent_encode(&issue_body(text, about))
-    );
-    if url.len() > LINK_BYTES {
-        return Err(Said(duolo_core::t("feedback.tooLongForBrowser")).into());
-    }
-    Ok(url)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_title_is_the_first_line() {
-        assert_eq!(title("\n  中文输入会丢字  \nmore"), "中文输入会丢字");
-        assert_eq!(title(&"字".repeat(200)).chars().count(), TITLE_CHARS);
-    }
-
-    #[test]
-    fn the_body_starts_with_the_users_words() {
-        let body = issue_body("Typing drops characters", "Duolo 0.9.2 (macos-aarch64) · macOS 15.3");
-        assert_eq!(body, "Typing drops characters\n\n---\nDuolo 0.9.2 (macos-aarch64) · macOS 15.3\nSent from Duolo\n");
-    }
 
     #[test]
     fn reads_the_issue_number() {
@@ -222,26 +154,6 @@ mod tests {
             Some("Ubuntu 24.04.1 LTS")
         );
         assert_eq!(os_release_name("NAME=x\n"), None);
-    }
-
-    #[test]
-    fn links_to_a_filled_in_issue() {
-        let url = link("Export fails\nwith & in the name", "Duolo 1.0.0").unwrap();
-        assert_eq!(
-            url,
-            "https://github.com/OtterMind/duolo/issues/new?title=Export%20fails\
-             &body=Export%20fails%0Awith%20%26%20in%20the%20name%0A%0A---%0ADuolo%201.0.0%0ASent%20from%20Duolo%0A"
-        );
-    }
-
-    #[test]
-    fn says_when_the_words_are_too_long() {
-        let shown = |err: anyhow::Error| user_error(err).message;
-        assert!(shown(within_limit(&"x".repeat(TEXT_CHARS + 1)).unwrap_err()).contains(&(TEXT_CHARS + 1).to_string()));
-        assert!(within_limit(&"字".repeat(TEXT_CHARS)).is_ok());
-        // Fine for `gh`, too long for a browser address once encoded (9 bytes a character).
-        assert!(link(&"字".repeat(TEXT_CHARS), "about").is_err());
-        assert!(link(&"x".repeat(3000), "about").is_ok());
     }
 
     struct NoHost;

@@ -28,7 +28,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use duolo_core::text::percent_encode;
 use duolo_core::wire::{feature, DesktopMessage, Notice, Overview, OverviewPatch};
 use duolo_core::{Account, Command, Paths, TaskEvent};
 use serde::Serialize;
@@ -1311,6 +1310,17 @@ fn pairing_link(server: &str, code: &str, public: &[u8; 32], secret: &[u8]) -> S
         crypto::base64url(public),
         crypto::base64url(secret)
     )
+}
+
+fn percent_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 fn qr_svg(text: &str) -> Result<String> {

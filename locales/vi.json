@@ -2050,6 +2050,5 @@
   "feedback.follow": "GitHub sẽ báo cho bạn khi lỗi được sửa.",
   "feedback.openGithub": "Xem trên GitHub",
   "feedback.done": "Xong",
-  "feedback.tooLong": "Tối đa {max} ký tự (hiện có {count}).",
   "feedback.tooLongForBrowser": "Quá dài để mở trên GitHub. Hãy rút ngắn, hoặc đăng nhập gh để gửi nguyên văn."
 }

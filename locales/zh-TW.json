@@ -2050,6 +2050,5 @@
   "feedback.follow": "修好後 GitHub 會通知你。",
   "feedback.openGithub": "在 GitHub 查看",
   "feedback.done": "好",
-  "feedback.tooLong": "最多 {max} 字（現在 {count} 字）。",
   "feedback.tooLongForBrowser": "太長了，無法在 GitHub 頁面開啟。請刪短一些，或登入 gh 後原樣送出。"
 }

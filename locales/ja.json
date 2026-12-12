@@ -2050,6 +2050,5 @@
   "feedback.follow": "修正されたら GitHub からお知らせが届きます。",
   "feedback.openGithub": "GitHub で見る",
   "feedback.done": "完了",
-  "feedback.tooLong": "{max} 文字以内にしてください（現在 {count} 文字）。",
   "feedback.tooLongForBrowser": "長すぎて GitHub のページで開けません。短くするか、gh にサインインしてそのまま送信してください。"
 }

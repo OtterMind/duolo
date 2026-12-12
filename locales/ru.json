@@ -2050,6 +2050,5 @@
   "feedback.follow": "GitHub сообщит вам, когда это исправят.",
   "feedback.openGithub": "Открыть на GitHub",
   "feedback.done": "Готово",
-  "feedback.tooLong": "Не больше {max} символов (сейчас {count}).",
   "feedback.tooLongForBrowser": "Слишком длинно, чтобы открыть на GitHub. Сократите текст или войдите в gh, чтобы отправить его как есть."
 }

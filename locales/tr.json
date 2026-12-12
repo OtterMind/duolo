@@ -2050,6 +2050,5 @@
   "feedback.follow": "Düzeltildiğinde GitHub size haber verecek.",
   "feedback.openGithub": "GitHub'da görüntüle",
   "feedback.done": "Tamam",
-  "feedback.tooLong": "En fazla {max} karakter (şu an {count}).",
   "feedback.tooLongForBrowser": "GitHub'da açmak için çok uzun. Kısaltın ya da olduğu gibi göndermek için gh'ye giriş yapın."
 }

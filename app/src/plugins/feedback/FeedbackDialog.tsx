@@ -3,10 +3,7 @@ import { CircleCheck } from "lucide-react";
 import { errorMessage, useT } from "../../i18n";
 import { useModalFocus } from "../../lib/modal";
 import type { PanelContext } from "../../ui";
-import { feedbackApi, type FeedbackSent, type FeedbackStatus } from "./api";
-
-/** The longest feedback the plugin takes (`TEXT_CHARS` in plugins/duolo.feedback/src/lib.rs). */
-const MAX_CHARS = 4000;
+import { feedbackApi, issueFor, newIssueLink, type FeedbackSent, type FeedbackStatus } from "./api";
 
 /** Feature requests and bug reports (docs/feedback.md): what the user writes becomes an issue on Duolo's GitHub
  *  repository, sent with their own `gh`, or from GitHub's page in the browser without one. */
@@ -19,8 +16,13 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
   const [sent, setSent] = useState<FeedbackSent | null>(null);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const chars = [...text].length;
   useModalFocus(input);
+
+  const issue = status && text.trim() ? issueFor(text, status.about) : null;
+  // Without `gh`, the issue goes in the address of GitHub's page.
+  const browser = status !== null && !status.account;
+  const link = browser && issue ? newIssueLink(status.repo, issue) : null;
+  const tooLong = browser && issue !== null && link === null;
 
   useEffect(() => {
     let live = true;
@@ -42,15 +44,15 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
   }, [onDone]);
 
   const send = async () => {
-    if (!status) return;
+    if (!issue) return;
     setBusy(true);
     setError(null);
     try {
-      if (status.account) {
-        setSent(await api.submit(text));
-      } else {
-        await api.open((await api.link(text)).url);
+      if (link) {
+        await api.open(link);
         onDone();
+      } else {
+        setSent(await api.submit(issue));
       }
     } catch (e) {
       setError(errorMessage(t, e));
@@ -84,19 +86,15 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
               onChange={(e) => setText(e.target.value)}
             />
             {status && <p className="feedback-note selectable">{t("feedback.attached", { about: status.about })}</p>}
-            {chars > MAX_CHARS && <p className="feedback-warn">{t("feedback.tooLong", { max: MAX_CHARS, count: chars })}</p>}
+            {tooLong && <p className="feedback-warn">{t("feedback.tooLongForBrowser")}</p>}
             {error && <p className="feedback-warn">{error}</p>}
             <div className="dialog-actions">
               <span className="grow feedback-note">
                 {status && (status.account ? t("feedback.via", { login: status.account }) : t("feedback.viaBrowser"))}
               </span>
               <button className="btn" onClick={onDone}>{t("common.cancel")}</button>
-              <button
-                className="btn primary"
-                disabled={busy || !status || !text.trim() || chars > MAX_CHARS}
-                onClick={() => void send()}
-              >
-                {busy ? t("feedback.sending") : status && !status.account ? t("feedback.continue") : t("feedback.send")}
+              <button className="btn primary" disabled={busy || !issue || tooLong} onClick={() => void send()}>
+                {busy ? t("feedback.sending") : browser ? t("feedback.continue") : t("feedback.send")}
               </button>
             </div>
           </>

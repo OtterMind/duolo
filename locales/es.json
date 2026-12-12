@@ -2050,6 +2050,5 @@
   "feedback.follow": "GitHub te avisará cuando esté corregido.",
   "feedback.openGithub": "Ver en GitHub",
   "feedback.done": "Listo",
-  "feedback.tooLong": "Máximo {max} caracteres (ahora {count}).",
   "feedback.tooLongForBrowser": "Es demasiado largo para abrirlo en GitHub. Acórtalo o inicia sesión en gh para enviarlo tal cual."
 }

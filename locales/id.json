@@ -2050,6 +2050,5 @@
   "feedback.follow": "GitHub akan memberi tahu Anda saat sudah diperbaiki.",
   "feedback.openGithub": "Lihat di GitHub",
   "feedback.done": "Selesai",
-  "feedback.tooLong": "Maksimal {max} karakter (sekarang {count}).",
   "feedback.tooLongForBrowser": "Terlalu panjang untuk dibuka di GitHub. Persingkat, atau masuk ke gh untuk mengirimnya apa adanya."
 }

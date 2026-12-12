@@ -1,6 +1,6 @@
 # 提需求和 bug
 
-状态：**已完成，轻量版**，还没在真的 GitHub 上走过一遍。社区聊天放在后面做，见 [readmex-community.md](readmex-community.md)；
+状态：**已完成，轻量版**，还没在真的 GitHub 上走过一遍。社区聊天放在后面另做（设计在 `docs/readmex-community` 分支）；
 两件事互不依赖，反馈不经过 ReadmeX。
 
 ## 目标
@@ -14,7 +14,7 @@
 ## 用户看到的样子
 
 1. **入口**：侧边栏底部的灯泡按钮。社区抽屉做好以后，抽屉顶部也放一个。
-2. **写一句话**：一个输入框，下面一行写明会附上什么（Duolo 版本、平台、系统版本）。最多 4000 字，超过时提示并且不能发送。
+2. **写一句话**：一个输入框，下面一行写明会附上什么（Duolo 版本、平台、系统版本）。
 3. **发送**：
    - 本机 `gh` 已登录：左下角写"用你的 GitHub 账号 xxx 提交"，点"发送"后直接建 issue，显示"已提交 #493，修好后 GitHub 会通知你"，可以点开 GitHub 看。
    - 没有 `gh` 或没登录：左下角写"将在浏览器里的 GitHub 页面提交"，按钮是"去 GitHub 提交"。点了在浏览器里打开填好标题和正文的新建 issue 页面，用户自己点提交，窗口关闭。
@@ -32,13 +32,14 @@ Sent from Duolo
 
 | 部分 | 位置 |
 |---|---|
-| 插件 | `plugins/duolo.feedback/`：命令 `status`（`gh` 登录的账号、附带的信息）、`submit`（`gh issue create`）、`link`（预填好的新建 issue 地址） |
-| 窗口 | `app/src/plugins/feedback/` |
+| 插件 | `plugins/duolo.feedback/`：命令 `status`（仓库、`gh` 登录的账号、附带的信息）、`submit`（`gh issue create`） |
+| 窗口 | `app/src/plugins/feedback/`：标题、正文和浏览器里的新建 issue 地址都在这里生成，两条路发出去的一样 |
 | 侧边栏按钮 | 插件贡献点 `app_actions`（`duolo-plugin-api` 的 manifest），按钮打开插件的全局窗口 |
 | 修好了回复 | `scripts/ci/fixed-issues.mjs`，在 `release-published.yml` 里运行，见 [release.md](release.md) "修好了哪些 issue" |
 
 - 内置插件只通过 `duolo-plugin-api` 和内核打交道，内核不认识这个插件。
-- 浏览器地址超过 8000 字节时（大约 2500 个中文字），GitHub 打不开，插件提示删短一些或登录 `gh`；不悄悄截断用户的话。
+- 用 `gh` 提交没有字数限制（GitHub 允许 65536 字）。浏览器地址超过 8000 字节时（大约 800 个中文字或 7000 个英文字符），
+  GitHub 打不开，窗口提示删短一些或登录 `gh`，按钮不能点；不悄悄截断用户的话。
 - 修好的 issue 怎么认：上一个正式版到这一版之间合并的 PR 关闭的 issue，加上提交说明里写了 `Fixes #12` 的；之后被回滚的不算。
   草稿和预发布不回复。重复运行不会重复回复。
 

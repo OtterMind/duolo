@@ -6,8 +6,9 @@
 
 pub const PLUGIN_ID: &str = "duolo.feedback";
 
+use std::io::Write;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -101,9 +102,16 @@ fn status() -> Value {
     json!({ "repo": repo(), "account": account, "about": about() })
 }
 
-/// What every issue carries about this computer: Duolo's version and build, and the system.
+/// What every issue carries about this computer: Duolo's version and build, and the system. Read once: it doesn't
+/// change while Duolo runs.
 fn about() -> String {
-    format!("Duolo {} ({}-{}) · {}", duolo_core::build(), std::env::consts::OS, std::env::consts::ARCH, system())
+    static ABOUT: OnceLock<String> = OnceLock::new();
+    ABOUT
+        .get_or_init(|| {
+            let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+            format!("Duolo {} ({os}-{arch}) · {}", duolo_core::build(), system())
+        })
+        .clone()
 }
 
 /// The system's name and version, such as `macOS 15.3`; just the platform when it can't be read.
@@ -155,42 +163,39 @@ struct Submission {
     again: bool,
 }
 
-/// Files the issue, as the window wrote it, from the user's account: `{ number, url }`. Filed once per submission:
-/// its key goes in the body, and before sending it again, or when `gh` gave up waiting on GitHub (which may have
-/// filed it all the same), the user's latest issues are searched for it. When that search fails before sending it
-/// again, it isn't sent: it may be filed already, and the window keeps the submission to try later.
+/// Files the issue, as the window wrote it, from the user's account: `{ number, url, changed }`. Filed once per
+/// submission: its key goes in the body, and before sending it again, or when `gh` gave up waiting on GitHub (which
+/// may have filed it all the same), the user's latest issues are searched for it; `changed` says the issue found
+/// has other words than these, filed by an earlier try. When that search fails before sending it again, it isn't
+/// sent: it may be filed already, and the window keeps the submission to try later.
 fn submit(title: &str, body: &str, submission: &Submission) -> Result<Value> {
     if submission.again {
-        if let Some(filed) = filed(submission)? {
+        if let Some(filed) = filed(submission, body)? {
             return Ok(filed);
         }
     }
     // The body goes in a file: a long report would not fit on a command line (about 32,000 characters on Windows).
-    let file = std::env::temp_dir().join(format!("duolo-feedback-{}.md", file_key(&submission.key)));
-    std::fs::write(&file, format!("{body}\n{}\n", marker(&submission.key)))?;
-    let args = ["issue", "create", "--repo", &repo(), "--title", title, "--body-file", &file.to_string_lossy()];
-    let out = gh().and_then(|gh| gh.run(&workdir(), &args));
-    let _ = std::fs::remove_file(&file);
-    let out = match out {
+    // A private one, gone when this returns: it holds the user's words.
+    let mut file = tempfile::Builder::new().prefix("duolo-feedback-").suffix(".md").tempfile()?;
+    file.write_all(format!("{body}\n{}\n", marker(&submission.key)).as_bytes())?;
+    let path = file.path().to_string_lossy().into_owned();
+    let args = ["issue", "create", "--repo", &repo(), "--title", title, "--body-file", &path];
+    let out = match gh().and_then(|gh| gh.run(&workdir(), &args)) {
         Ok(out) => out,
-        Err(err) => return filed(submission).ok().flatten().ok_or(err),
+        // Only a `gh` that gave up waiting may have filed it; other failures come before anything is sent.
+        Err(err) if timed_out(&err) => return filed(submission, body).ok().flatten().ok_or(err),
+        Err(err) => return Err(err),
     };
     let url = out.lines().rev().find(|l| l.starts_with("https://")).unwrap_or_default().to_string();
     let Some(number) = issue_number(&url) else {
         let detail = out.lines().next().unwrap_or_default().to_string();
         return Err(duolo_core::UserError::GhFailed { detail }.into());
     };
-    Ok(json!({ "number": number, "url": url }))
+    Ok(json!({ "number": number, "url": url, "changed": false }))
 }
 
-/// A file name part from the submission's key (letters, digits and dashes), or this process's id without one.
-fn file_key(key: &str) -> String {
-    let safe: String = key.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(64).collect();
-    if safe.is_empty() {
-        std::process::id().to_string()
-    } else {
-        safe
-    }
+fn timed_out(err: &anyhow::Error) -> bool {
+    matches!(err.downcast_ref::<duolo_core::UserError>(), Some(duolo_core::UserError::GhTimedOut { .. }))
 }
 
 /// Where the body says which submission it is; GitHub doesn't show it.
@@ -200,7 +205,7 @@ fn marker(key: &str) -> String {
 
 /// The issue this submission filed, among the user's latest; None when there's none, and an error when GitHub
 /// couldn't be asked.
-fn filed(submission: &Submission) -> Result<Option<Value>> {
+fn filed(submission: &Submission, body: &str) -> Result<Option<Value>> {
     if submission.key.is_empty() || submission.account.is_empty() {
         return Ok(None);
     }
@@ -210,17 +215,21 @@ fn filed(submission: &Submission) -> Result<Option<Value>> {
         submission.account
     );
     let out = gh()?.within(LOOKUP).run(&workdir(), &["api", &path])?;
-    find_filed(&out, &marker(&submission.key))
+    find_filed(&out, &marker(&submission.key), body)
 }
 
-fn find_filed(json: &str, marker: &str) -> Result<Option<Value>> {
+/// Of the issues in `json`, the one whose body has `marker`, and whether its words differ from `body`.
+fn find_filed(json: &str, marker: &str, body: &str) -> Result<Option<Value>> {
     let unreadable = || duolo_core::UserError::GhFailed { detail: json.lines().next().unwrap_or_default().to_string() };
     let issues: Vec<Value> = serde_json::from_str(json).map_err(|_| unreadable())?;
-    let Some(issue) = issues.iter().find(|i| i["body"].as_str().is_some_and(|body| body.contains(marker))) else {
+    let Some((issue, filed)) =
+        issues.iter().find_map(|i| Some((i, i["body"].as_str().filter(|b| b.contains(marker))?)))
+    else {
         return Ok(None);
     };
+    let changed = !filed.replace("\r\n", "\n").contains(body.trim());
     match (issue["number"].as_u64(), issue["html_url"].as_str()) {
-        (Some(number), Some(url)) => Ok(Some(json!({ "number": number, "url": url }))),
+        (Some(number), Some(url)) => Ok(Some(json!({ "number": number, "url": url, "changed": changed }))),
         _ => Err(unreadable().into()),
     }
 }
@@ -232,13 +241,6 @@ fn issue_number(url: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn names_the_body_file_after_the_key() {
-        assert_eq!(file_key("3f2b-9c1d"), "3f2b-9c1d");
-        assert_eq!(file_key("../../etc/passwd"), "etcpasswd");
-        assert_eq!(file_key(""), std::process::id().to_string());
-    }
 
     #[test]
     fn a_submission_needs_a_title() {
@@ -272,13 +274,21 @@ mod tests {
             {"number": 39, "html_url": "https://github.com/OtterMind/duolo/issues/39",
              "body": "Crash\n\n---\nDuolo 1.0.0\nSent from Duolo\n\n<!-- duolo-feedback k1 -->\n"}
         ]"#;
+        let body = "Crash\n\n---\nDuolo 1.0.0\nSent from Duolo";
+        let url = "https://github.com/OtterMind/duolo/issues/39";
         assert_eq!(
-            find_filed(issues, &marker("k1")).unwrap(),
-            Some(json!({ "number": 39, "url": "https://github.com/OtterMind/duolo/issues/39" }))
+            find_filed(issues, &marker("k1"), body).unwrap(),
+            Some(json!({ "number": 39, "url": url, "changed": false }))
         );
-        assert_eq!(find_filed(issues, &marker("k2")).unwrap(), None);
+        // Words changed after a try that filed it: the issue has the earlier ones.
+        let more = "Crash when I open a project\n\n---\nDuolo 1.0.0\nSent from Duolo";
+        assert_eq!(
+            find_filed(issues, &marker("k1"), more).unwrap(),
+            Some(json!({ "number": 39, "url": url, "changed": true }))
+        );
+        assert_eq!(find_filed(issues, &marker("k2"), body).unwrap(), None);
         // Not knowing isn't knowing it's not there: the submission isn't sent again.
-        assert!(find_filed("not json", &marker("k1")).is_err());
+        assert!(find_filed("not json", &marker("k1"), body).is_err());
     }
 
     #[test]

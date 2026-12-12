@@ -159,6 +159,17 @@ test("a branch that reverts a fix and then puts it back reverts nothing", () => 
   assert.deepEqual(stillFixed([fix, branch]), [12]);
 });
 
+test("a reapply of a fix taken back in an earlier release fixes it again", () => {
+  assert.deepEqual(stillFixed([one("ccc3333", 'Reapply "Fixes #12"\n\nThis reverts commit bbb2222.')]), [12]);
+});
+
+test("keeps what follows a Fixed section whose end mark was taken out, and leaves one edited by hand", () => {
+  const noEnd = "Notes\n\n<!-- fixed -->\n## Fixed\n\n- #3\n\nThanks!\n";
+  assert.equal(withFixedSection(noEnd, [4]), "Notes\n\n<!-- fixed -->\n## Fixed\n\n- #3\n- #4\n<!-- /fixed -->\n\nThanks!\n");
+  const edited = "Notes\n\n<!-- fixed -->\n## Fixed in this release\n\n- #3 (crash)\n";
+  assert.equal(withFixedSection(edited, [4]), edited);
+});
+
 test("marks the comment with its release, so a later fix is told again", () => {
   assert.match(commentFor("v1.2.0", "https://example.com"), /<!-- duolo-fixed-in v1\.2\.0 -->/);
   assert.doesNotMatch(commentFor("v1.2.0", "https://example.com"), /duolo-fixed-in v1\.0\.0/);

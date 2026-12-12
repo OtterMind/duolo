@@ -2049,5 +2049,6 @@
   "feedback.follow": "GitHub sẽ báo cho bạn khi lỗi được sửa.",
   "feedback.openGithub": "Xem trên GitHub",
   "feedback.done": "Xong",
+  "feedback.earlier": "Một lần gửi trước đã gửi nội dung này, chưa có những thay đổi sau đó của bạn. Chúng vẫn còn trong cửa sổ; hãy bổ sung trên GitHub.",
   "feedback.tooLongForBrowser": "Quá dài để mở trên GitHub. Hãy rút ngắn, hoặc đăng nhập gh để gửi nguyên văn."
 }

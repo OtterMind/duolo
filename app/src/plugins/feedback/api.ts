@@ -6,7 +6,8 @@ import type { PanelContext } from "../../ui";
  *  issue; without one the user sends it from GitHub's page in the browser. `about` is what every issue carries
  *  about this computer. */
 export interface FeedbackStatus { repo: string; account: string | null; about: string }
-export interface FeedbackSent { number: number; url: string }
+/** `changed`: found filed by an earlier try of the submission, with the words as they were then. */
+export interface FeedbackSent { number: number; url: string; changed: boolean }
 export interface Issue { title: string; body: string }
 
 const TITLE_CHARS = 80;

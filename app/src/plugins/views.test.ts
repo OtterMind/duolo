@@ -34,7 +34,7 @@ it("draws every native panel the built-in plugins name, each name once", () => {
   expect([...panels.keys()].sort()).toEqual(expect.arrayContaining(["database", "feedback"]));
   for (const [name, folders] of panels) {
     expect(folders, `"${name}" is named by more than one plugin`).toHaveLength(1);
-    expect(WINDOWS[name], `"${name}" (${folders[0]}) has no window in its index.tsx`).toBeTypeOf("function");
+    expect(WINDOWS.get(name), `"${name}" (${folders[0]}) has no window in its index.tsx`).toBeTypeOf("function");
   }
 });
 

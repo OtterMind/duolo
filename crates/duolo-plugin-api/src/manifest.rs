@@ -1152,13 +1152,9 @@ impl Validator<'_> {
     }
 
     fn action(&mut self, spec: &ActionSpec, menu: bool, commands: &BTreeSet<&str>) {
-        match &spec.icon {
-            Some(icon) if icon.ends_with(".svg") => self.asset(icon, Asset::Icon),
-            Some(icon) if !ICONS.contains(&icon.as_str()) => {
-                self.error(Code::Icon, &[("id", &spec.id), ("icon", icon)])
-            }
-            None if !menu => self.error(Code::Icon, &[("id", &spec.id), ("icon", &"")]),
-            _ => {}
+        // A button needs its icon; a menu item may name one, which must exist.
+        if !menu || spec.icon.is_some() {
+            self.icon(&spec.id, spec.icon.as_deref());
         }
         if let Some(when) = &spec.when {
             if let Err(err) = When::parse(when) {

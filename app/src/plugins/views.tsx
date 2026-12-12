@@ -10,8 +10,8 @@ type PluginUi = { views?: Record<string, ComponentType<PluginWindowProps>> };
 
 const found = import.meta.glob<PluginUi>("./*/index.tsx", { eager: true });
 
-/** Windows over the app, by view name: for a project (and maybe a task), or for the whole app. */
-export const WINDOWS: Readonly<Record<string, ComponentType<PluginWindowProps> | undefined>> = Object.assign(
-  {},
-  ...Object.values(found).map((ui) => ui.views ?? {}),
+/** Windows over the app, by view name: for a project (and maybe a task), or for the whole app. A map, so no name
+ *  (`constructor`) finds something that isn't a window. */
+export const WINDOWS: ReadonlyMap<string, ComponentType<PluginWindowProps>> = new Map(
+  Object.values(found).flatMap((ui) => Object.entries(ui.views ?? {})),
 );

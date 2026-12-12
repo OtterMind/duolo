@@ -17,11 +17,17 @@ test("reads the issues a commit message closes", () => {
   assert.deepEqual(closedInMessage("See #7; fixed-width fonts #8"), []);
 });
 
-test("puts a Fixed section in the notes once", () => {
+test("puts a Fixed section in the notes once, and adds to it when run again", () => {
   const notes = withFixedSection("## What's Changed\n* thing\n", [3, 4]);
-  assert.equal(notes, "## What's Changed\n* thing\n\n<!-- fixed -->\n## Fixed\n\n- #3\n- #4\n");
+  assert.equal(notes, "## What's Changed\n* thing\n\n<!-- fixed -->\n## Fixed\n\n- #3\n- #4\n<!-- /fixed -->\n");
   assert.equal(withFixedSection(notes, [3, 4]), notes);
   assert.equal(withFixedSection("notes", []), "notes");
+  // A run that couldn't tell #5, run again; and notes written below the section stay.
+  const edited = `${notes}\nThanks to everyone who reported these.\n`;
+  assert.equal(
+    withFixedSection(edited, [4, 5]),
+    "## What's Changed\n* thing\n\n<!-- fixed -->\n## Fixed\n\n- #3\n- #4\n- #5\n<!-- /fixed -->\n\nThanks to everyone who reported these.\n",
+  );
   assert.match(commentFor("v0.9.3", "https://github.com/OtterMind/duolo/releases/tag/v0.9.3"), /Fixed in \[v0\.9\.3\]/);
 });
 

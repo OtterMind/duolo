@@ -19,13 +19,15 @@ use serde_json::{json, Value};
 /// Where feedback goes.
 const OWNER: &str = "OtterMind";
 const NAME: &str = "duolo";
-/// Filing an issue: with a look for it before and after ([`LOOKUP`]), less than the host's 30 seconds for a call,
-/// so a stuck network is the user's error (`ghTimedOut`).
-const GH_TIMEOUT: Duration = Duration::from_secs(18);
+/// Filing an issue. With a look for it before and after ([`LOOKUP`]) and starting `gh` three times, a retry stays
+/// well under the host's 30 seconds for a call (5 + 15 + 5), so a stuck network is the user's error (`ghTimedOut`).
+const GH_TIMEOUT: Duration = Duration::from_secs(15);
 /// Who `gh` is signed in as: the window waits on it before it can send.
 const QUICK: Duration = Duration::from_secs(10);
 /// Looking for an issue this submission filed already.
 const LOOKUP: Duration = Duration::from_secs(5);
+// Five seconds or more left for starting `gh` and the rest.
+const _: () = assert!(LOOKUP.as_secs() * 2 + GH_TIMEOUT.as_secs() <= 25);
 
 const COMMANDS: &[&str] = &["status", "submit"];
 

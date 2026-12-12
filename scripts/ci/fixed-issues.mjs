@@ -5,8 +5,8 @@
 //       Once the release is published (release-published.yml): the issues closed by the pull requests (and the
 //       commits saying "Fixes #12") since the previous published release get "Fixed in v0.9.3" under them, and the
 //       release notes a "Fixed" section. GitHub notifies whoever follows the issue. Only releases (vX.Y.Z) count: a
-//       fix that went into a prerelease (v0.3.0-rc.1) is the release's. Both are skipped when already there, so
-//       running it again changes nothing. An issue it can't comment on (locked, gone) is reported at the end; the
+//       fix that went into a prerelease (v0.3.0-rc.1) is the release's. Running it again comments only where it
+//       hasn't yet and adds those to the section, so a run that failed partway can be finished. An issue it can't comment on (locked, gone) is reported at the end; the
 //       others are told all the same.
 //
 // Needs `git` with the history and tags fetched, and `gh` with GH_REPO and GH_TOKEN.
@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 /** Marks the comment for one release, so an issue fixed again in a later one is told again. */
 const commentMark = (tag) => `<!-- duolo-fixed-in ${tag} -->`;
 const NOTES_MARK = "<!-- fixed -->";
+const NOTES_END = "<!-- /fixed -->";
 
 /** Issue numbers a commit message says it closes (`Fixes #12`, `closes: #3`, `Resolves #4, #5`). */
 export function closedInMessage(message) {
@@ -94,11 +95,18 @@ export function earlierReleases(tags, tag) {
     .sort((a, b) => (older(a, b) ? 1 : older(b, a) ? -1 : 0));
 }
 
-/** The release notes with a "Fixed" section listing `issues`, or as they are when it is there already. */
+/** The release notes with a "Fixed" section listing `issues` and those it lists already; the rest as it is. */
 export function withFixedSection(notes, issues) {
-  if (!issues.length || notes.includes(NOTES_MARK)) return notes;
-  const list = issues.map((n) => `- #${n}`).join("\n");
-  return `${notes.trimEnd()}\n\n${NOTES_MARK}\n## Fixed\n\n${list}\n`;
+  const start = notes.indexOf(NOTES_MARK);
+  const end = start < 0 ? -1 : notes.indexOf(NOTES_END, start);
+  const section = start < 0 ? "" : notes.slice(start, end < 0 ? undefined : end);
+  const listed = [...section.matchAll(/^- #(\d+)$/gm)].map((m) => Number(m[1]));
+  const all = [...new Set([...listed, ...issues])].sort((a, b) => a - b);
+  if (!all.length) return notes;
+  const next = `${NOTES_MARK}\n## Fixed\n\n${all.map((n) => `- #${n}`).join("\n")}\n${NOTES_END}\n`;
+  if (start < 0) return `${notes.trimEnd()}\n\n${next}`;
+  const after = end < 0 ? "" : notes.slice(end + NOTES_END.length).replace(/^\n/, "");
+  return notes.slice(0, start) + next + after;
 }
 
 export function commentFor(tag, url) {

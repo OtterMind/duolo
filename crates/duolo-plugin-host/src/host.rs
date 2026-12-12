@@ -1463,7 +1463,10 @@ fn info(registry: &Registry, plugin: &Plugin, slot: Option<&Slot>, now: Instant)
 /// Ids of a plugin's task toolbar buttons and "More" menu items, in either form (`entries` or the older points).
 fn action_ids(plugin: &Plugin) -> Vec<String> {
     let Some(m) = &plugin.manifest else { return Vec::new() };
-    m.contributes.all_entries().into_iter().filter(|e| e.on_task()).map(|e| e.id).collect()
+    // Asked on every call from a window: the ids only, not every entry rebuilt.
+    let c = &m.contributes;
+    let older = c.task_actions.iter().chain(&c.task_menu).map(|a| &a.id);
+    older.chain(c.entries.iter().filter(|e| e.on_task()).map(|e| &e.id)).cloned().collect()
 }
 
 /// The grant levels a plugin's manifest declares (`grants`).

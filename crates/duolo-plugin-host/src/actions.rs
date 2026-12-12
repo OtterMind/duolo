@@ -136,7 +136,8 @@ pub struct EntryInfo {
     pub panel: PanelInfo,
 }
 
-/// The entries of the active plugins outside the task slots, by plugin id, each plugin's in manifest order.
+/// The entries of the active plugins outside the task slots, by `order`; those alike by plugin id, each plugin's in
+/// manifest order.
 pub fn entries(registry: &Registry) -> Vec<EntryInfo> {
     let mut plugins: Vec<&Plugin> = registry.active().collect();
     plugins.sort_by_key(|p| p.id());
@@ -151,7 +152,7 @@ pub fn entries(registry: &Registry) -> Vec<EntryInfo> {
                 continue;
             };
             let (icon, icon_svg) = icon(plugin, &spec.icon);
-            out.push(EntryInfo {
+            let info = EntryInfo {
                 id: format!("{}:{}", plugin.id(), spec.id),
                 plugin: plugin.id(),
                 slot: spec.slot,
@@ -159,10 +160,13 @@ pub fn entries(registry: &Registry) -> Vec<EntryInfo> {
                 icon,
                 icon_svg,
                 panel,
-            });
+            };
+            out.push((spec.order, info));
         }
     }
-    out
+    // A stable sort: ties keep the order above.
+    out.sort_by_key(|(order, _)| *order);
+    out.into_iter().map(|(_, info)| info).collect()
 }
 
 /// Buttons and menu items of the active plugins, by plugin id, each plugin's in manifest order.
@@ -418,6 +422,40 @@ action = "panel:status"
         let registry = Registry::load_from(none.path(), off, &crate::registry::test_builtins());
         assert!(!views(&registry).iter().any(|v| v.view == "database" || v.view == "feedback"));
         assert!(entries(&registry).is_empty());
+    }
+
+    #[test]
+    fn entries_go_by_their_order() {
+        // Project menu items open a built-in plugin's native panel.
+        const ZZ: &str = r##"
+schema = 1
+id = "duolo.zz"
+name = "Last by id"
+version = "1.0.0"
+execution = "data"
+[[contributes.panels]]
+id = "zz"
+title = "Zz"
+native = "zz"
+[[contributes.entries]]
+id = "late"
+slot = "project.menu"
+title = "Late"
+order = 200
+action = "panel:zz"
+[[contributes.entries]]
+id = "early"
+slot = "project.menu"
+title = "Early"
+order = 10
+action = "panel:zz"
+"##;
+        let none = tempfile::tempdir().unwrap();
+        let builtins = crate::registry::Builtins::new(duolo_builtins::manifests().into_iter().chain([ZZ]));
+        let registry = Registry::load_from(none.path(), PluginState::default(), &builtins);
+        let ids: Vec<String> =
+            entries(&registry).into_iter().filter(|e| e.slot == "project.menu").map(|e| e.id).collect();
+        assert_eq!(ids, ["duolo.zz:early", "duolo.database:database", "duolo.zz:late"]);
     }
 
     #[test]

@@ -157,3 +157,46 @@ it("says why the sent issue couldn't be opened", async () => {
   await userEvent.click(page.getByRole("button", { name: "View on GitHub" }));
   await expect.poll(() => document.body.textContent).toContain("no browser here");
 });
+
+it("after a send that may have filed it, changed words are still the same submission", async () => {
+  const { ctx, sent } = plugin("alice", 1);
+  await show(ctx);
+  await expect.poll(() => document.body.textContent).toContain("alice");
+  await userEvent.fill(page.getByRole("textbox"), "Sarch misses archived tasks");
+  await userEvent.click(page.getByRole("button", { name: "Send" }));
+  await expect.poll(() => document.body.textContent).toContain("gh timed out");
+  await userEvent.fill(page.getByRole("textbox"), "Search misses archived tasks");
+  await userEvent.click(page.getByRole("button", { name: "Send" }));
+  await expect.poll(() => document.body.textContent).toContain("Sent as #12");
+  expect(sent.map((s) => [s.title, s.again])).toEqual([
+    ["Sarch misses archived tasks", false],
+    ["Search misses archived tasks", true],
+  ]);
+  expect(sent[1].key).toBe(sent[0].key);
+});
+
+it("says what was filed while the window was away, and waits on a send still going", async () => {
+  const { ctx } = plugin("alice");
+  let answer: (sent: unknown) => void = () => {};
+  const slow: PanelContext = {
+    ...ctx,
+    command: (name: string, args?: unknown) =>
+      name === "submit" ? new Promise<never>((resolve) => (answer = resolve as typeof answer)) : ctx.command(name, args),
+  };
+  await show(slow);
+  await expect.poll(() => document.body.textContent).toContain("alice");
+  await userEvent.fill(page.getByRole("textbox"), "Logs scroll to the top");
+  await userEvent.click(page.getByRole("button", { name: "Send" }));
+  // Another window takes its place, and this one comes back while the send still goes.
+  act(() => root!.unmount());
+  await show(slow);
+  await expect.poll(() => (document.querySelector("textarea") as HTMLTextAreaElement).readOnly).toBe(true);
+  act(() => root!.unmount());
+  await act(async () => answer({ number: 13, url: "https://github.com/OtterMind/duolo/issues/13" }));
+  await show(slow);
+  await expect.poll(() => document.body.textContent).toContain("Sent as #13");
+  // Said once.
+  act(() => root!.unmount());
+  await show(slow);
+  await expect.poll(() => (document.querySelector("textarea") as HTMLTextAreaElement | null)?.value).toBe("");
+});

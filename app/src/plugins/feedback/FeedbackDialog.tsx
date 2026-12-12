@@ -4,16 +4,42 @@ import { CircleCheck } from "lucide-react";
 import { errorMessage, useT } from "../../i18n";
 import { useModalFocus } from "../../lib/modal";
 import type { PanelContext } from "../../ui";
-import { feedbackApi, issueFor, newIssueLink, type FeedbackSent, type FeedbackStatus } from "./api";
+import { feedbackApi, issueFor, newIssueLink, type FeedbackSent, type FeedbackStatus, type Issue } from "./api";
 import "./feedback.css";
 
-/** What was written and not sent yet, kept when the window closes; `key` is the same for every try of sending it,
- *  so it is filed once (`tried`: sent before, and maybe filed although the answer didn't come back). */
-let draft = { text: "", key: newKey(), tried: false };
+/** What was written and not sent yet, kept when the window closes. `key` names its submission, the same for every
+ *  try until it is filed, so it is filed once: once tried (`tried`), it may be filed although the answer didn't come
+ *  back, and words changed after that are still the same submission. */
+let draft = blank();
+/** A submission still going, kept when the window closes: the window opened again waits on it. */
+let sending: Promise<FeedbackSent> | null = null;
+/** Filed while the window was closed: the window opened again says so. */
+let unseen: FeedbackSent | null = null;
+
+function blank() {
+  return { text: "", key: newKey(), tried: false };
+}
 
 /** A random key: `crypto.randomUUID` is newer than the WebKit of the oldest macOS Duolo runs on. */
 function newKey() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Sends the draft as `issue` with the user's `gh`; what is filed is kept even if the window closes meanwhile. */
+function submit(api: ReturnType<typeof feedbackApi>, issue: Issue, account: string): Promise<FeedbackSent> {
+  const again = draft.tried;
+  draft = { ...draft, tried: true };
+  sending = api
+    .submit(issue, { account, key: draft.key, again })
+    .then((filed) => {
+      draft = blank();
+      unseen = filed;
+      return filed;
+    })
+    .finally(() => {
+      sending = null;
+    });
+  return sending;
 }
 
 /** Feature requests and bug reports (docs/feedback.md): what the user writes becomes an issue on Duolo's GitHub
@@ -23,19 +49,43 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
   const api = useMemo(() => feedbackApi(ctx), [ctx]);
   const [status, setStatus] = useState<FeedbackStatus | null>(null);
   const [text, setText] = useState(draft.text);
-  const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState<FeedbackSent | null>(null);
+  const [busy, setBusy] = useState(sending !== null);
+  const [sent, setSent] = useState<FeedbackSent | null>(unseen);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const live = useRef(true);
   useModalFocus(input);
   const write = (value: string) => {
     setText(value);
-    // Different words are a different issue.
-    draft = value.trim() === draft.text.trim() ? { ...draft, text: value } : { text: value, key: newKey(), tried: false };
+    draft = { ...draft, text: value };
   };
-  const sentAll = () => {
-    draft = { text: "", key: newKey(), tried: false };
+
+  /** Waits on a submission, and shows how it went while the window is open. */
+  const follow = async (submission: Promise<FeedbackSent>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const filed = await submission;
+      if (live.current) {
+        unseen = null;
+        setSent(filed);
+      }
+    } catch (e) {
+      if (live.current) setError(errorMessage(t, e));
+    } finally {
+      if (live.current) setBusy(false);
+    }
   };
+
+  useEffect(() => {
+    live.current = true;
+    unseen = null;
+    if (sending) void follow(sending);
+    return () => {
+      live.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the window opens
+  }, []);
 
   const issue = status && text.trim() ? issueFor(text, status.about) : null;
   // Without `gh`, the issue goes in the address of GitHub's page.
@@ -65,22 +115,18 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
 
   const send = async () => {
     if (!issue) return;
+    if (!link) {
+      if (status?.account) await follow(submit(api, issue, status.account));
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      if (link) {
-        await api.open(link);
-        sentAll();
-        onDone();
-      } else if (status?.account) {
-        const again = draft.tried;
-        draft = { ...draft, tried: true };
-        setSent(await api.submit(issue, { account: status.account, key: draft.key, again }));
-        sentAll();
-      }
+      await api.open(link);
+      draft = blank();
+      onDone();
     } catch (e) {
       setError(errorMessage(t, e));
-    } finally {
       setBusy(false);
     }
   };

@@ -117,7 +117,7 @@ export function Sidebar(props: Props) {
   const views = useViews();
   const [opened, setOpened] = useState<{ view: NativeView; project: string | null; task: number | null } | null>(null);
   // What plugins put in the project and task menus, and at the bottom: the entries opening a window this app draws.
-  const drawn = (entry: PluginEntry) => !!entry.panel.native && !!WINDOWS[entry.panel.native];
+  const drawn = (entry: PluginEntry) => !!entry.panel.native && WINDOWS.has(entry.panel.native);
   const windowActions = useEntries("project.menu").filter(drawn);
   const footerEntries = useEntries("sidebar.footer").filter(drawn);
   const openWindow = (entry: PluginEntry, project: string | null, task: number | null) =>
@@ -190,7 +190,7 @@ export function Sidebar(props: Props) {
     () =>
       onViewRequest((view, task) => {
         const project = allProjects?.find((p) => p.tasks.some((t) => t.id === task));
-        if (project && WINDOWS[view]) setOpened({ view, project: project.id, task });
+        if (project && WINDOWS.has(view)) setOpened({ view, project: project.id, task });
       }),
     [allProjects],
   );
@@ -450,7 +450,7 @@ export function Sidebar(props: Props) {
       </footer>
       <div className="sidebar-resizer" onMouseDown={startResize} onDoubleClick={() => startResize(null)} />
       {opened && views.has(opened.view) && (() => {
-        const Window = WINDOWS[opened.view];
+        const Window = WINDOWS.get(opened.view);
         const project = opened.project === null ? undefined : projects.find((p) => p.id === opened.project);
         if (!Window || (opened.project !== null && !project)) return null;
         const ctx = panelContext(views.get(opened.view)!);

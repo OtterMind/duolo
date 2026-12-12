@@ -268,6 +268,8 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         await rig.engine.refresh()
         try await until("said") { rig.received.last { $0["type"].string == "sync" }?["olderStates"]["5"].string == "issues" }
         #expect(rig.received.last { $0["type"].string == "sync" }?["olderStates"]["6"].string == "writing")
+        // With how many issues: a review again with as many found but other ones still says issues.
+        #expect(rig.received.last { $0["type"].string == "sync" }?["olderIssues"] == .object(["5": .int(3)]))
         rig.desktop(#"{"v":1,"type":"overview_patch","rev":11,"base":10,"deleted":[5],"olderTasks":[\#(task(6, v: "b", state: "passed"))]}"#)
         try await until("followed") { await seen.last == [:] }
         #expect(try rig.store.overview("mac")?.tasks.first { $0.id == 6 }?.state == "passed")

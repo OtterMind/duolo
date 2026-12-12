@@ -49,6 +49,10 @@ const HOLD_MS: u64 = 30_000;
 /// The tasks outside the window a phone keeps, at most this many: the least recently given are let go, and the phone
 /// may then keep one this computer no longer tells it of (T3 Code keeps as many).
 const KEPT: usize = 2048;
+/// What was given to a phone and not in the `sync` it sent next may be on its way still (a page's answer, say): it is
+/// taken to have it for this long after it was given, or till a `sync` says it has it. A live connection takes far less;
+/// past this it was lost with the connection, and taking it to have it costs a row it leaves out.
+const UNSAID: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// What a phone has of the tasks outside the window, as it said in its last `sync` (docs/design/push-pacing.md, P5) and
 /// as it was given them since (rows in pages, with plans and in patches; the window's rows as they left it; states with
@@ -57,7 +61,8 @@ const KEPT: usize = 2048;
 pub struct Kept {
     /// Least recently given first.
     order: std::collections::VecDeque<TaskId>,
-    has: HashMap<TaskId, (Has, u64)>,
+    /// What it has of each, of which overview rev, and when it was given it when no `sync` has said so since.
+    has: HashMap<TaskId, (Has, u64, Option<std::time::Instant>)>,
 }
 
 /// What a phone has of a task outside the window.
@@ -65,8 +70,9 @@ pub struct Kept {
 pub enum Has {
     /// Its row, of this version ([`TaskOverview::v`]).
     Row(String),
-    /// Only its state, from the plan history: the row goes once that changes.
-    State(TaskState),
+    /// Only its state and how many issues it found ([`plan_issues`]), from the plan history: the row goes once either
+    /// changes.
+    State(TaskState, u32),
 }
 
 impl Has {
@@ -74,21 +80,41 @@ impl Has {
     fn differs(&self, task: &TaskOverview, now: &str) -> bool {
         match self {
             Self::Row(v) => v != now,
-            Self::State(state) => *state != task.state,
+            Self::State(state, issues) => *state != task.state || *issues != plan_issues(task),
         }
+    }
+}
+
+/// How many issues a task found, as the plan history says it of one it gives only the state of: for one in
+/// [`TaskState::Issues`].
+pub fn plan_issues(task: &TaskOverview) -> u32 {
+    match task.state {
+        TaskState::Issues => task.review.as_ref().map_or(0, |r| r.issues),
+        _ => 0,
     }
 }
 
 impl Kept {
     /// What a phone says it keeps in a `sync` at `rev`: its rows' versions (the latest first) and the tasks it has only
-    /// the states of.
-    pub fn reported(rows: &[RowVersion], states: &[(TaskId, TaskState)], rev: u64) -> Self {
+    /// the states (and issues) of; with what it was given before (`before`) and may not have had yet, [`UNSAID`].
+    pub fn reported(rows: &[RowVersion], states: &[(TaskId, TaskState, u32)], rev: u64, before: Option<&Kept>) -> Self {
         let mut kept = Self::default();
-        for (task, state) in states {
-            kept.put(*task, Has::State(*state), rev);
+        if let Some(before) = before {
+            let said: HashSet<TaskId> = rows.iter().map(|r| r.id).chain(states.iter().map(|s| s.0)).collect();
+            for task in &before.order {
+                if let Some((has, at, Some(given))) = before.has.get(task) {
+                    if !said.contains(task) && given.elapsed() < UNSAID {
+                        kept.order.push_back(*task);
+                        kept.has.insert(*task, (has.clone(), *at, Some(*given)));
+                    }
+                }
+            }
+        }
+        for (task, state, issues) in states {
+            kept.put(*task, Has::State(*state, *issues), rev, None);
         }
         for row in rows.iter().take(KEPT).rev() {
-            kept.put(row.id, Has::Row(row.v.clone()), rev);
+            kept.put(row.id, Has::Row(row.v.clone()), rev, None);
         }
         kept
     }
@@ -96,26 +122,31 @@ impl Kept {
     /// A page (or a plan's) of the overview at `rev` gave the phone `task` as `v`: not over what a patch of a later rev
     /// gave it, which the phone keeps over the page (a page read before a patch is answered first).
     pub fn read(&mut self, task: TaskId, v: String, rev: u64) {
-        if self.has.get(&task).is_none_or(|(_, at)| *at <= rev) {
-            self.put(task, Has::Row(v), rev);
+        if self.has.get(&task).is_none_or(|(_, at, _)| *at <= rev) {
+            self.given(task, Has::Row(v), rev);
         }
     }
 
-    /// The plan history gave the phone only `task`'s state, of the overview at `rev`: what it has when it has nothing
-    /// else of the task; a row it has stays what it goes by.
-    pub fn read_state(&mut self, task: TaskId, state: TaskState, rev: u64) {
+    /// The plan history gave the phone only `task`'s state and `issues`, of the overview at `rev`: what it has when it
+    /// has nothing else of the task; a row it has stays what it goes by.
+    pub fn read_state(&mut self, task: TaskId, state: TaskState, issues: u32, rev: u64) {
         if !self.has.contains_key(&task) {
-            self.put(task, Has::State(state), rev);
+            self.given(task, Has::State(state, issues), rev);
         }
     }
 
     /// A patch of the overview at `rev` leaves the phone with `task` as `v`: it puts that in place of any it has.
     pub fn patched(&mut self, task: TaskId, v: String, rev: u64) {
-        self.put(task, Has::Row(v), rev);
+        self.given(task, Has::Row(v), rev);
     }
 
-    fn put(&mut self, task: TaskId, has: Has, rev: u64) {
-        if self.has.insert(task, (has, rev)).is_some() {
+    /// The phone is given `has` of `task` now: it may not have it yet when it next says what it keeps.
+    fn given(&mut self, task: TaskId, has: Has, rev: u64) {
+        self.put(task, has, rev, Some(std::time::Instant::now()));
+    }
+
+    fn put(&mut self, task: TaskId, has: Has, rev: u64, given: Option<std::time::Instant>) {
+        if self.has.insert(task, (has, rev, given)).is_some() {
             self.order.retain(|t| *t != task);
         }
         self.order.push_back(task);
@@ -141,7 +172,7 @@ impl Kept {
     }
 
     fn get(&self, task: &TaskId) -> Option<&Has> {
-        self.has.get(task).map(|(has, _)| has)
+        self.has.get(task).map(|(has, ..)| has)
     }
 
     fn ids(&self) -> impl Iterator<Item = TaskId> + '_ {
@@ -153,7 +184,7 @@ impl Kept {
     pub fn behind(&self, now: &Window, whole: &Overview) -> bool {
         let shown: HashSet<TaskId> = now.view.tasks.iter().map(|t| t.id).collect();
         let by_id: HashMap<TaskId, &TaskOverview> = whole.tasks.iter().map(|t| (t.id, t)).collect();
-        self.has.iter().any(|(id, (has, _))| match by_id.get(id) {
+        self.has.iter().any(|(id, (has, ..))| match by_id.get(id) {
             None => true,
             Some(task) => !shown.contains(id) && now.versions.get(id).is_some_and(|v| has.differs(task, v)),
         })
@@ -511,8 +542,8 @@ pub fn patch(
 }
 
 /// [`resume`] for a phone that said what it keeps outside the window (`kept`, [`Kept::reported`]): the window's rows
-/// that differ, and as [`patch`] has them, the tasks it has gone and the rows it keeps that differ; not whole, as the
-/// phone needn't read its pages again.
+/// that differ, all else in the overview, and as [`patch`] has them, the tasks it has gone and the rows it keeps that
+/// differ; it keeps its pages (`keep_older`).
 pub fn resume_kept(
     now: &Window,
     whole: &Overview,
@@ -521,7 +552,7 @@ pub fn resume_kept(
     kept: &Kept,
 ) -> (OverviewPatch, Vec<(TaskId, String)>, bool) {
     let mut patch = resume(&now.view, whole, base, rows);
-    patch.whole = false;
+    patch.keep_older = true;
     let window: Vec<(TaskId, String)> = rows.iter().map(|r| (r.id, r.v.clone())).collect();
     let (given, behind) = outside(&mut patch, &window, now, whole, kept);
     (patch, given, behind)
@@ -658,7 +689,7 @@ pub fn plan_page(overview: &Overview, view: &Overview, before: Option<(u64, Opti
                 // Past the page: only how far it got.
                 states.insert(row.id, row.state);
                 if row.state == TaskState::Issues {
-                    issues.insert(row.id, row.review.as_ref().map_or(0, |r| r.issues));
+                    issues.insert(row.id, plan_issues(&row));
                 }
                 continue;
             }
@@ -728,6 +759,7 @@ pub fn resume(view: &Overview, whole: &Overview, base: u64, rows: &[RowVersion])
         order: Some(view.tasks.iter().map(|t| t.id).collect()),
         set,
         whole: true,
+        keep_older: false,
         older_tasks: Vec::new(),
     }
 }
@@ -1110,10 +1142,10 @@ mod tests {
         assert_eq!(kept.get(&one), Some(&row("11")));
         kept.patched(one, "12".into(), 10);
         assert_eq!(kept.get(&one), Some(&row("12")), "the phone puts a patch's row in place of any");
-        kept.read_state(one, TaskState::Passed, 13);
+        kept.read_state(one, TaskState::Passed, 0, 13);
         assert_eq!(kept.get(&one), Some(&row("12")), "its row is what it goes by");
-        kept.read_state(TaskId(2), TaskState::Passed, 13);
-        assert_eq!(kept.get(&TaskId(2)), Some(&Has::State(TaskState::Passed)), "nothing else of it");
+        kept.read_state(TaskId(2), TaskState::Passed, 0, 13);
+        assert_eq!(kept.get(&TaskId(2)), Some(&Has::State(TaskState::Passed, 0)), "nothing else of it");
 
         let mut kept = Kept::default();
         for i in 1..=KEPT as u64 {
@@ -1126,7 +1158,8 @@ mod tests {
     }
 
     /// What a phone says it keeps is what it is patched by: the rows that differ, those gone, and a task it has only
-    /// the state of once that state changes; back after this computer forgot what it sent, the same, its pages kept.
+    /// the state of once that state or its issues change; back after this computer forgot what it sent, the same and
+    /// the rest of the overview whole, its pages kept. What it was given and didn't say it has may be on its way.
     #[test]
     fn what_a_phone_says_it_keeps() {
         let tasks: Vec<TaskOverview> = (1..=100).map(|i| task(i, "written", i)).collect();
@@ -1140,7 +1173,7 @@ mod tests {
                 })
                 .collect()
         };
-        let as_it_is = Kept::reported(&said(&[3, 2, 1], &[]), &[(TaskId(4), TaskState::Written)], 5);
+        let as_it_is = Kept::reported(&said(&[3, 2, 1], &[]), &[(TaskId(4), TaskState::Written, 0)], 5, None);
         assert!(!as_it_is.behind(&window, &whole), "as the computer has them");
         let (patch, _, _) = patch(&window, &window, &whole, &as_it_is);
         assert!(patch.older_tasks.is_empty() && patch.deleted.is_empty());
@@ -1150,25 +1183,55 @@ mod tests {
         now_tasks[3].state = TaskState::Passed;
         let now_whole = Overview { rev: 6, ..overview(now_tasks.clone()) };
         let now = Window::of(&now_whole);
-        let states = [(TaskId(4), TaskState::Written), (TaskId(9), TaskState::Written)];
-        let kept = Kept::reported(&said(&[3, 2, 1], &[2]), &states, 5);
-        let gone = Kept::reported(&[RowVersion { id: TaskId(500), v: "x".into() }], &[], 5);
+        let states = [(TaskId(4), TaskState::Written, 0), (TaskId(9), TaskState::Written, 0)];
+        let kept = Kept::reported(&said(&[3, 2, 1], &[2]), &states, 5, None);
+        let gone = Kept::reported(&[RowVersion { id: TaskId(500), v: "x".into() }], &[], 5, None);
         assert!(kept.behind(&window, &whole) && gone.behind(&window, &whole));
         let (patch, given, behind) = super::patch(&window, &now, &now_whole, &kept);
         assert!(!behind);
         let older: Vec<u64> = patch.older_tasks.iter().map(|t| t.id.0).collect();
         assert_eq!(older, [4, 2], "the latest first");
         assert_eq!(given.iter().map(|(id, _)| id.0).collect::<Vec<_>>(), [4, 2]);
+        // One with only its state, reviewed again: issues still, one found and not three (one the window left out to
+        // fit, as tasks with issues are in it otherwise).
+        let mut again = task(5, "issues", 5);
+        again.review = Some(
+            serde_json::from_value(serde_json::json!({"finishedAt": 1, "ok": false, "verdict": "issues", "issues": 1}))
+                .unwrap(),
+        );
+        assert!(
+            Has::State(TaskState::Issues, 3).differs(&again, "")
+                && !Has::State(TaskState::Issues, 1).differs(&again, "")
+        );
         let (patch, _, _) = super::patch(&window, &now, &now_whole, &gone);
         assert_eq!(patch.deleted, [TaskId(500)]);
 
-        // This computer doesn't know what it sent: the window's rows that differ, and the same outside it, not whole.
+        // This computer doesn't know what it sent: the window's rows that differ, and the same outside it; all else of
+        // the overview, so a field gone back to its default goes on the phone too, but its pages kept.
         let rows: Vec<RowVersion> = window.view.tasks.iter().map(|t| RowVersion { id: t.id, v: t.v.clone() }).collect();
         let (patch, given, behind) = resume_kept(&now, &now_whole, 5, &rows, &kept);
-        assert!(!patch.whole && !behind);
+        assert!(patch.whole && patch.keep_older && !behind);
         assert_eq!(patch.older_tasks.iter().map(|t| t.id.0).collect::<Vec<_>>(), [4, 2]);
         assert_eq!(given.len(), 2);
         assert!(patch.tasks.is_empty(), "the window is as it has it");
+        let mut had = serde_json::to_value(Overview { dispatch_disabled: true, ..window.view.clone() }).unwrap();
+        patch.apply(&mut had);
+        assert!(had.get("dispatchDisabled").is_none(), "{:?}", had.get("dispatchDisabled"));
+
+        // Given since, and not said in the next sync (a page's answer on its way): taken to be had still.
+        let mut before = kept.clone();
+        before.read(TaskId(20), "20".into(), 6);
+        before.read_state(TaskId(21), TaskState::Written, 0, 6);
+        let next = Kept::reported(&said(&[3], &[]), &[], 6, Some(&before));
+        assert_eq!(next.get(&TaskId(20)), Some(&Has::Row("20".into())));
+        assert_eq!(next.get(&TaskId(21)), Some(&Has::State(TaskState::Written, 0)));
+        assert!(!next.contains(&TaskId(2)) && !next.contains(&TaskId(4)), "what it said before and not now it let go");
+        let mut long_ago = before.clone();
+        for (_, (_, _, given)) in long_ago.has.iter_mut() {
+            *given = given.map(|at| at - UNSAID);
+        }
+        let next = Kept::reported(&said(&[3], &[]), &[], 6, Some(&long_ago));
+        assert!(!next.contains(&TaskId(20)), "lost with a connection: it says what it has next time");
     }
 
     /// Tasks let go all at once are all let go.

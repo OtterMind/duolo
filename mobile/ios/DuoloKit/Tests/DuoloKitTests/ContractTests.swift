@@ -196,7 +196,7 @@ extension JSONValue {
                 Issue.record("a diff with an error")
             case .overviewPatch(let p) where p.whole:
                 kinds.append("overviewPatch")
-                #expect(p.rev == 22 && p.removed == [5, 6] && p.deleted == [6] && p.set["badge"] == .int(2))
+                #expect(p.rev == 22 && p.removed == [5, 6] && p.deleted == [6] && p.set["badge"] == .int(2) && p.keepOlder)
                 #expect(p.olderTasks.map(\.id) == [3])
             case .overviewPatch(let p):
                 kinds.append("overviewPatch")

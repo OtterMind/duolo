@@ -41,6 +41,9 @@ const val WARM_TASKS = 3
 
 /** How long the server keeps a request for a computer that is away: by then the phone has asked again. */
 private const val REQUEST_TTL_MS = 30_000L
+/** The most tasks outside the window a `sync` says it keeps, rows and states together: as many as the computer keeps track
+ *  of, and a message the server takes. */
+private const val OLDER_SAID = 2048
 
 /** How long an intent may still run, from when it was queued: the computer's `COMMAND_TTL_MS`. */
 private const val COMMAND_TTL_MS = 7L * 24 * 3600 * 1000
@@ -411,9 +414,12 @@ class SyncEngine(
         // the one last sent ([DesktopMessage.SyncAgain], docs/design/push-pacing.md, P6), and the rows to one that doesn't.
         val light = beat && computerReads(Feature.SYNC_AGAIN)
         val rows = if (rev == null || light) emptyList() else store.windowRows(computer.id)
-        val kept = if (beat) null else if (rev == null) emptyList() else store.olderRows(computer.id)
-        val states = if (kept == null || rev == null) emptyMap() else planStates.map { (task, state) -> task.toString() to state.state }.toMap()
-        val message = PhoneMessage.Sync(rev, PhoneFeature.ALL, watching(), rows, kept, states)
+        val kept = if (beat) null else if (rev == null) emptyList() else store.olderRows(computer.id, OLDER_SAID)
+        // The states with the rows, as many as the computer keeps track of (the newest tasks first).
+        val said = if (kept == null || rev == null) emptyList() else planStates.entries.sortedByDescending { it.key }.take(OLDER_SAID - kept.size)
+        val states = said.associate { (task, state) -> task.toString() to state.state }
+        val issues = said.filter { it.value.issues > 0 }.associate { (task, state) -> task.toString() to state.issues }
+        val message = PhoneMessage.Sync(rev, PhoneFeature.ALL, watching(), rows, kept, states, issues)
         // The heartbeat's is of no use late: a computer back online is synced anew.
         if (beat) sendPlain(message.toJson(), UUID.randomUUID().toString(), transient = true) else request(message)
     }
@@ -553,7 +559,7 @@ class SyncEngine(
                         for (task in patch.deleted + patch.removed) olderAt[task] = patch.rev to null
                         for (row in patch.olderTasks) olderAt[row.id] = patch.rev to row
                     }
-                    if (patch.whole) {
+                    if (patch.whole && !patch.keepOlder) {
                         // From a computer that doesn't know what it sent: what was read in pages may be stale.
                         store.clearOlder(computer.id)
                         pageCursors.clear()

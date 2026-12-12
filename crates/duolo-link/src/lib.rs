@@ -184,7 +184,8 @@ struct Shared {
 pub(crate) struct Older {
     /// None when the phone didn't say this time (its heartbeat).
     pub rows: Option<Vec<duolo_core::wire::RowVersion>>,
-    pub states: Vec<(duolo_core::TaskId, duolo_core::wire::TaskState)>,
+    /// The tasks it has only the states of, and how many issues each found.
+    pub states: Vec<(duolo_core::TaskId, duolo_core::wire::TaskState, u32)>,
 }
 
 /// The overview as a phone gets it ([`Link::shown`]).
@@ -525,9 +526,10 @@ impl Link {
                 None => shared.watching.remove(phone),
             };
             // What it keeps outside the window, as it says: what this computer took it to have given it may have been
-            // lost on the way (docs/design/push-pacing.md, P5).
+            // lost on the way (docs/design/push-pacing.md, P5), or be on its way still.
             if let Some(rows) = older.rows.as_ref().filter(|_| reports) {
-                let kept = window::Kept::reported(rows, &older.states, rev.unwrap_or(0));
+                let before = rev.and(shared.kept.get(phone));
+                let kept = window::Kept::reported(rows, &older.states, rev.unwrap_or(0), before);
                 shared.kept.insert(phone.to_string(), kept);
             }
             // It doesn't have what was last sent to it (it missed some, or this computer restarted): all of it next,
@@ -741,7 +743,7 @@ impl Link {
             }
             match &message {
                 // What it has of the tasks outside the window now: the rows sent, and those that left the window.
-                DesktopMessage::OverviewPatch(patch) if !patch.whole => {
+                DesktopMessage::OverviewPatch(patch) if !patch.whole || patch.keep_older => {
                     let kept = shared.kept.entry(phone.to_string()).or_default();
                     kept.remove(&patch.deleted);
                     for (task, v) in given.drain(..) {
@@ -828,14 +830,17 @@ impl Link {
     fn keeps(&self, phone: &str, tasks: impl Iterator<Item = duolo_core::TaskId>, whole: &Overview, states: bool) {
         let by_id: HashMap<_, _> = whole.tasks.iter().map(|t| (t.id, t)).collect();
         let given: Vec<_> = tasks
-            .filter_map(|id| by_id.get(&id).map(|t| (id, t.state, (!states).then(|| window::row_version(t)))))
+            .filter_map(|id| {
+                let t = by_id.get(&id)?;
+                Some((id, t.state, window::plan_issues(t), (!states).then(|| window::row_version(t))))
+            })
             .collect();
         let mut shared = self.shared();
         let kept = shared.kept.entry(phone.to_string()).or_default();
-        for (task, state, v) in given {
+        for (task, state, issues, v) in given {
             match v {
                 Some(v) => kept.read(task, v, whole.rev),
-                None => kept.read_state(task, state, whole.rev),
+                None => kept.read_state(task, state, issues, whole.rev),
             }
         }
     }
@@ -1769,7 +1774,7 @@ mod tests {
                         self.older.clear();
                     }
                     DesktopMessage::OverviewPatch(p) => {
-                        assert!(!p.whole, "it keeps its pages");
+                        assert!(!p.whole || p.keep_older, "it keeps its pages");
                         assert_eq!(p.base, self.rev, "from what it has");
                         self.rev = p.rev;
                         for t in &p.older_tasks {
@@ -1861,6 +1866,21 @@ mod tests {
             phone.take(message);
         }
         assert_eq!(phone.current(&tasks), 100);
+
+        // A page's answer on its way when it syncs (it opened a task): what it brings is patched once it has it.
+        let last = page.last().unwrap();
+        let cursor = duolo_core::wire::TaskCursor { at: last.updated_at, id: last.id };
+        let DesktopMessage::TaskPage { tasks: next, .. } = link.task_page("p", None, Some(cursor), 20, None) else {
+            panic!()
+        };
+        assert_eq!(next.len(), 20);
+        sync(&phone);
+        get(&mut phone, at(32));
+        phone.older.extend(next.iter().map(|t| (t.id, t.v.clone())));
+        tasks[next[0].id.0 as usize - 1].title = "Renamed after its page".into();
+        link.publish(Overview { tasks: tasks.clone(), ..Overview::default() }, &[]);
+        get(&mut phone, at(34));
+        assert_eq!(phone.current(&tasks), 120);
     }
 
     /// A phone that says when it has an overview gets the next once it has the last (an older one it says it has
@@ -1971,7 +1991,7 @@ mod tests {
         link.sync("p", Some(first.rev), reads.clone(), None, rows.clone(), older(), true);
         let got = written(&link, "p", at(8));
         let [DesktopMessage::OverviewPatch(again)] = got.as_slice() else { panic!("{got:?}") };
-        assert!(again.base == first.rev && !again.whole && again.tasks.len() == 1, "{again:?}");
+        assert!(again.base == first.rev && again.keep_older && again.tasks.len() == 1, "{again:?}");
         assert!(again.rev >= lost.rev);
         beat("p", again.rev, &reads);
         assert!(written(&link, "p", at(10)).is_empty());

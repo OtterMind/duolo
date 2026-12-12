@@ -449,8 +449,11 @@ fn on_phone_message(
     relayed: Option<u64>,
 ) -> Result<()> {
     match message {
-        PhoneMessage::Sync { rev, features, watching, rows, older, older_states } => {
-            let states = older_states.into_iter().filter_map(|(id, state)| Some((TaskId(id.parse().ok()?), state)));
+        PhoneMessage::Sync { rev, features, watching, rows, older, older_states, older_issues } => {
+            let states = older_states.into_iter().filter_map(|(id, state)| {
+                let issues = older_issues.get(&id).copied().unwrap_or(0);
+                Some((TaskId(id.parse().ok()?), state, issues))
+            });
             link.sync(phone, rev, features, watching, rows, Older { rows: older, states: states.collect() }, was_live)
         }
         // Worked out from the overview this computer has: quick, answered here.

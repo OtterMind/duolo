@@ -941,6 +941,8 @@ sealed interface PhoneMessage {
         @EncodeDefault(EncodeDefault.Mode.NEVER) val older: List<RowVersion>? = null,
         /** The tasks the plan history gave this phone only the states of, by id. */
         @EncodeDefault(EncodeDefault.Mode.NEVER) val olderStates: Map<String, String> = emptyMap(),
+        /** How many issues those of them found, by id (those that found any). */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val olderIssues: Map<String, Int> = emptyMap(),
     ) : PhoneMessage
 
     /** Tasks left out of the overview's window, newest first, after [before] (the oldest this phone has); only
@@ -1155,8 +1157,12 @@ data class OverviewPatch(
     /** Tasks gone from the computer, in the window or not. In a window a task in [removed] only left it; what is kept of
      *  a task (its events, reviews, a page's row) goes for these only. */
     val deleted: List<Long> = emptyList(),
-    /** [set] holds every field but the tasks: the ones not in it go. The pages are read again after it. */
+    /** [set] holds every field but the tasks: the ones not in it go. The pages are read again after it, but for
+     *  [keepOlder]. */
     val whole: Boolean = false,
+    /** With [whole]: what the phone keeps outside the window and its pages stay, as it said what it keeps in its `sync`
+     *  (the rows of it that differ are in [olderTasks]). */
+    val keepOlder: Boolean = false,
     /** In a window: tasks outside it that changed, for the rows read in pages. */
     val olderTasks: List<TaskOverview> = emptyList(),
 ) {
@@ -1187,6 +1193,7 @@ data class OverviewPatch(
             set = o["set"] as? JsonObject ?: JsonObject(emptyMap()),
             deleted = (o["deleted"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.longOrNull },
             whole = (o["whole"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            keepOlder = (o["keepOlder"] as? JsonPrimitive)?.booleanOrNull ?: false,
             olderTasks = (o["olderTasks"] as? JsonArray).orEmpty().map { WireJson.decodeFromJsonElement<TaskOverview>(it) },
         )
     }

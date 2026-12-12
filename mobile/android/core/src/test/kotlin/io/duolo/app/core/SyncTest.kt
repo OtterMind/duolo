@@ -473,6 +473,8 @@ class SyncTest {
         rig.engine.refresh()
         until("said") { rig.received.lastOrNull { it.text("type") == "sync" }?.get("olderStates")?.jsonObject?.get("5")?.jsonPrimitive?.content == "issues" }
         assertEquals("writing", rig.received.last { it.text("type") == "sync" }.getValue("olderStates").jsonObject.getValue("6").jsonPrimitive.content)
+        // With how many issues: a review again with as many found but other ones still says issues.
+        assertEquals("""{"5":3}""", rig.received.last { it.text("type") == "sync" }["olderIssues"].toString())
         rig.desktop("""{"v":1,"type":"overview_patch","rev":11,"base":10,"deleted":[5],"olderTasks":[${task(6, "b", "passed")}]}""")
         until("followed") { last() == emptyMap<Long, PlanTaskState>() }
         assertEquals("passed", rig.store.overview("mac")?.tasks?.firstOrNull { it.id == 6L }?.state)

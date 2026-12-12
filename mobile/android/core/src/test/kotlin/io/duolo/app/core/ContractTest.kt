@@ -235,7 +235,7 @@ class WireContractTest {
                 }
                 is DesktopMessage.OverviewPatched if m.patch.whole -> "overviewPatch".also {
                     val p = m.patch
-                    assertTrue(p.rev == 22L && p.removed == listOf(5L, 6L) && p.deleted == listOf(6L))
+                    assertTrue(p.rev == 22L && p.removed == listOf(5L, 6L) && p.deleted == listOf(6L) && p.keepOlder)
                     assertEquals(listOf(3L), p.olderTasks.map { it.id })
                     assertEquals("2", p.set["badge"].toString())
                 }

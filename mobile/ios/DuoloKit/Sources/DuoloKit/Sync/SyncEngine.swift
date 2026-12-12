@@ -102,6 +102,9 @@ public actor SyncEngine {
     static let warmTasks = 3
     /// How long the server keeps a request for a computer that is away: by then the phone has asked again.
     static let requestTTL: Int64 = 30_000
+    /// The most tasks outside the window a `sync` says it keeps, rows and states together: as many as the computer keeps
+    /// track of, and a message the server takes.
+    static let olderSaid = 2048
     /// How long an intent may still run, from when it was queued: the computer's `COMMAND_TTL_MS`.
     static let commandTTL: Int64 = 7 * 24 * 3600 * 1000
     /// 在等结果的实时命令（回答、打断）。
@@ -320,10 +323,11 @@ public actor SyncEngine {
         // the one last sent (`syncAgain`, docs/design/push-pacing.md, P6), and the rows to one that doesn't.
         let light = beat && computerReads(Feature.syncAgain)
         let rows = rev == nil || light ? [] : (try? store.windowRows(computer.id)) ?? []
-        let kept = beat ? nil : rev == nil ? [] : (try? store.olderRows(computer.id)) ?? []
-        let message = PhoneMessage.sync(
-            rev: rev, features: PhoneFeature.all, watching: watching(), rows: rows, older: kept,
-            olderStates: kept == nil || rev == nil ? [:] : planStates.mapValues(\.state))
+        let kept = beat ? nil : rev == nil ? [] : (try? store.olderRows(computer.id, limit: Self.olderSaid)) ?? []
+        // The states with the rows, as many as the computer keeps track of (the newest tasks first).
+        let room = Self.olderSaid - (kept?.count ?? 0)
+        let states = kept == nil || rev == nil ? [:] : Dictionary(uniqueKeysWithValues: planStates.sorted { $0.key > $1.key }.prefix(room).map { ($0.key, $0.value) })
+        let message = PhoneMessage.sync(rev: rev, features: PhoneFeature.all, watching: watching(), rows: rows, older: kept, olderStates: states)
         // The heartbeat's is of no use late: a computer back online is synced anew.
         if beat {
             await send(message, id: UUID().uuidString.lowercased(), transient: true)
@@ -535,7 +539,7 @@ public actor SyncEngine {
                     for task in patch.deleted + patch.removed { olderAt[task] = (patch.rev, nil) }
                     for row in patch.olderTasks { olderAt[row.id] = (patch.rev, row) }
                 }
-                if patch.whole {
+                if patch.whole && !patch.keepOlder {
                     // From a computer that doesn't know what it sent: what was read in pages may be stale.
                     try store.clearOlder(for: computer.id)
                     pageCursors = [:]

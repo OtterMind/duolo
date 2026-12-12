@@ -411,7 +411,8 @@ mod tests {
                 watching: None,
                 rows: vec![],
                 older: None,
-                older_states: Default::default()
+                older_states: Default::default(),
+                older_issues: Default::default()
             })
         );
         assert_eq!(

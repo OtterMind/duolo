@@ -152,9 +152,13 @@ pub enum PhoneMessage {
         /// out of the heartbeat's syncs, which don't change what the computer takes it to keep.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         older: Option<Vec<RowVersion>>,
-        /// The tasks the plan history gave this phone only the state of ([`DesktopMessage::PlanHistory`]), by id.
+        /// The tasks the plan history gave this phone only the state of ([`DesktopMessage::PlanHistory`]), by id; with
+        /// the rows in `older`, 2048 at most.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         older_states: std::collections::BTreeMap<String, TaskState>,
+        /// How many issues those of them in [`TaskState::Issues`] found, as the plan history gave them, by id.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        older_issues: std::collections::BTreeMap<String, u32>,
     },
     /// 要任务第 `after` 条之后的事件（打开任务、发现中间缺了几条时）。
     Fetch { task: TaskId, after: u64 },
@@ -1376,6 +1380,11 @@ pub struct OverviewPatch {
     /// sends this, with the rows that differ from the versions the phone gave). Phones read the pages again after it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
+    /// With `whole`: the phone keeps what it has outside the window and its pages, as it said what it keeps
+    /// ([`PhoneMessage::Sync`]'s `older`): the rows of it that differ are in `older_tasks` (docs/design/push-pacing.md,
+    /// P5).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_older: bool,
     /// In a window: tasks outside it that changed, cut as its rows are. Phones that have one from a page put it in place
     /// of theirs, and leave out the others.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1437,6 +1446,7 @@ impl OverviewPatch {
             set,
             deleted: Vec::new(),
             whole: false,
+            keep_older: false,
             older_tasks: Vec::new(),
         }
     }

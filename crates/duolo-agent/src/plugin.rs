@@ -557,6 +557,21 @@ impl Plugin {
         }
     }
 
+    /// An overridden review command need not understand the plugin's native subcommand.
+    pub fn supports_self_review(&self) -> bool {
+        self.review_command.is_none() && self.manifest.review.as_ref().is_some_and(|s| !s.self_review_args.is_empty())
+    }
+
+    pub fn self_review(&self) -> Option<OneShot> {
+        if !self.supports_self_review() {
+            return None;
+        }
+        let spec = self.manifest.review.as_ref()?;
+        let mut command = self.headless(spec);
+        command.argv.extend(spec.self_review_args.iter().cloned());
+        Some(command)
+    }
+
     /// Reads its review's output as it goes, when it declares how (`[review] stream`); not for a review command of
     /// the user's own.
     pub fn review_stream(&self) -> Option<crate::Stream> {
@@ -1141,6 +1156,32 @@ mod tests {
             args: &[],
         };
         assert_eq!(p.launch_as(start, false).args, ["--settings", "/h/s.json", "go"]);
+    }
+
+    #[test]
+    fn native_review_keeps_the_sandbox_and_respects_a_custom_command() {
+        let text = r#"schema = 1
+id = "x"
+name = "X"
+command = "x"
+[review]
+args = ["run", "--read-only"]
+self_review_args = ["inspect"]
+stream = "codex"
+[review.features]
+list = ["list"]
+allow = []
+disable = ["--disable", "{feature}"]
+"#;
+        let base = Plugin::new(Manifest::parse(text).unwrap(), None);
+        let mut expected = base.review().unwrap();
+        expected.argv.push("inspect".to_owned());
+        assert!(expected.features.is_some());
+        assert_eq!(base.self_review(), Some(expected));
+        let custom = base.with(&AgentOverride { review_command: Some(vec!["other".into()]), ..Default::default() });
+        assert!(!custom.supports_self_review());
+        assert!(custom.self_review().is_none());
+        assert!(custom.review_stream().is_none());
     }
 
     #[test]

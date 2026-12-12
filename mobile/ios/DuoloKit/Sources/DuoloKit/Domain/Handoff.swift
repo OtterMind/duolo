@@ -2,11 +2,8 @@ import Foundation
 
 /// The phone's handoff sheet, worked out like the desktop's HandoffDialog (mobile/contract/behavior.json `handoff`).
 public enum Handoff {
-    /// Who a task goes to by default: its reviewer, unless that is the one writing or this computer lacks it; then the
-    /// first other agent.
     public static func defaultAgent(_ task: TaskOverview, agents: [AgentOption]) -> String {
         let writer = task.writer.kind
-        if task.reviewer.kind != writer, agents.contains(where: { $0.kind == task.reviewer.kind }) { return task.reviewer.kind }
         return agents.first { $0.kind != writer }?.kind ?? writer
     }
 

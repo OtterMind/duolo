@@ -430,12 +430,12 @@
     ]
   },
   "handoff": {
-    "comment": "手机上的转交面板（和桌面的 HandoffDialog 一样）：默认交给谁（上次的审阅者，不能是正在写的那个）；选了谁、做什么之后能不能交（blocked 是说明的文案键）、底部说明和按钮用哪句；接力时写代码的 Agent 自己正在干活或在等你（看它的 status，不看任务的 state：审阅时它也可能在写），先确认（confirm）。",
+    "comment": "Hand off to the first other agent regardless of the reviewer. Only relay and fork appear on the sheet. Confirm before stopping a busy writer, even during review. Review mode remains in the wire protocol for compatibility.",
     "agents": [{"kind": "claude", "name": "Claude", "reviews": true}, {"kind": "codex", "name": "Codex", "reviews": true}, {"kind": "aider", "name": "Aider", "reviews": false}],
     "defaults": [
-      {"name": "the reviewer", "writer": "claude", "reviewer": "codex", "out": "codex"},
+      {"name": "first available alternative", "writer": "claude", "reviewer": "codex", "out": "codex"},
       {"name": "not the one writing", "writer": "claude", "reviewer": "claude", "out": "codex"},
-      {"name": "a reviewer that can't review still takes over", "writer": "codex", "reviewer": "aider", "out": "aider"},
+      {"name": "changing reviewer does not change the handoff target", "writer": "codex", "reviewer": "aider", "out": "claude"},
       {"name": "a reviewer this computer doesn't have", "writer": "claude", "reviewer": "gemini", "out": "codex"}
     ],
     "cases": [

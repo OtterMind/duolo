@@ -49,8 +49,9 @@ const builtin: (Omit<ToolbarEntry, "source"> & { label: MessageKey })[] = [
     label: "toolbar.permission",
   },
   { id: "agent.surface", group: "agent", order: 50, when: "agent.chat", label: "toolbar.surface" },
+  { id: "handoff", group: "agent", order: 60, when: "!task.isBot", label: "handoff.button" },
   // Review, changes and the terminal were plugin buttons for a while; their ids (in saved preferences) stayed.
-  { id: "review", group: "git", order: 10, when: "!task.inPlace", label: "toolbar.review" },
+  { id: "review", group: "git", order: 10, when: "!task.inPlace", label: "menu.review" },
   { id: "changes", group: "git", order: 20, when: "!task.inPlace", label: "changes.title" },
   { id: "layout.split", group: "view", order: 10, when: "view.canSplit", fixed: true, label: "task.split" },
   { id: "shell", group: "view", order: 20, label: "shell.toggle" },

@@ -394,7 +394,7 @@ private fun TaskHeader(
                 }
                 item(t("mobile.steps.title"), action = showSteps)
                 item(t("mobile.localhost.open"), action = pickLocalhost)
-                if (row != null && row.state != TaskRow.State.Reviewing && model.overview?.reviewsDisabled != true) {
+                if (row != null && !row.task.inPlace && row.task.reviewingSince == null && model.overview?.reviewsDisabled != true) {
                     item(t(reviewTitle(row.task)), action = review)
                 }
                 if (row != null) {

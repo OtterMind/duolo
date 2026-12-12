@@ -520,6 +520,9 @@ pub struct Review {
     /// 谁审的。旧数据里没有。
     #[serde(default)]
     pub reviewer: Option<AgentKind>,
+    /// A native first pass by the writer. The next independent review still covers the whole task.
+    #[serde(default)]
+    pub self_review: bool,
     /// 为什么审（调度或命令行发起时说明的）；你在界面上点的没有。
     #[serde(default)]
     pub reason: Option<String>,
@@ -612,6 +615,11 @@ pub enum Decision {
 }
 
 impl Finding {
+    /// A newly reported issue has no replies or decisions yet.
+    pub fn new(id: u32, severity: Severity, location: Option<String>, text: String) -> Self {
+        Self { revision: 0, id, severity, location, text, reply: None, decision: None, sent_at: None, looked: None }
+    }
+
     /// 还要处理：没改、也没有被你同意不改。
     pub fn open(&self) -> bool {
         !matches!(
@@ -675,17 +683,7 @@ fn parse_finding(line: &str) -> Option<Finding> {
         }
         None => (None, rest),
     };
-    (!text.is_empty()).then(|| Finding {
-        revision: 0,
-        id,
-        severity,
-        location,
-        text: text.to_string(),
-        reply: None,
-        decision: None,
-        sent_at: None,
-        looked: None,
-    })
+    (!text.is_empty()).then(|| Finding::new(id, severity, location, text.to_string()))
 }
 
 /// The verdict marker a line starts with, and the summary after it. `[PASS]` and `[REWORK]` must be exact;
@@ -756,6 +754,7 @@ impl Review {
             output,
             round: 0,
             reviewer: None,
+            self_review: false,
             reason: None,
             focus: None,
             findings,

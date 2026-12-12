@@ -45,7 +45,7 @@ interface Props {
   /** Whether `agents` is the environment check's answer yet. */
   envStatus: EnvStatus;
   onReviewOpenChange(open: boolean): void;
-  /** 交给另一个 Agent：审阅、接力或分出新任务。 */
+  /** Change writers here or continue in a new task. */
   onHandoff(): void;
   /** 没并排时：在旁边再开一个任务（⌘\\）。 */
   onSplit?(): void;

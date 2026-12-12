@@ -141,6 +141,8 @@ class HandoffTest {
     @Test
     fun likeTheContract() {
         val agents = WireJson.decodeFromJsonElement<List<AgentOption>>(handoff.at("agents"))
+        val onlyWriter = task(handoff.at("defaults").jsonArray.first())
+        assertEquals(onlyWriter.writer.kind, Handoff.defaultAgent(onlyWriter, listOf(onlyWriter.writer)))
         for (c in handoff.at("defaults").jsonArray) {
             assertEquals(c.text("name"), c.text("out"), Handoff.defaultAgent(task(c), agents))
         }

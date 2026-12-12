@@ -768,6 +768,11 @@ pub async fn start_review(state: State<'_, AppState>, task: u64, reviewer: Optio
 }
 
 #[tauri::command]
+pub async fn start_self_review(state: State<'_, AppState>, task: u64, agent: u32) -> Res<()> {
+    Ok(host::start_self_review(&state.host, task, agent)?)
+}
+
+#[tauri::command]
 pub fn cancel_review(state: State<'_, AppState>, task: u64) {
     let _ = host::cancel_review(&state.host, task);
 }

@@ -5,7 +5,10 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use duolo_agent::{Account, Plugin, Registry, Start};
 use duolo_chat::Chat;
-use duolo_core::config::{CHANGES_IN_FILE, CHANGES_IN_GIT, REVIEW_FOCUS, REVIEW_FOLLOW_UP, REVIEW_SETTLED};
+use duolo_core::config::{
+    CHANGES_IN_FILE, CHANGES_IN_GIT, DEFAULT_REVIEW_PROMPT, REVIEW_AFTER_SELF, REVIEW_FOCUS, REVIEW_FOLLOW_UP,
+    REVIEW_PROGRESS, REVIEW_SETTLED,
+};
 use duolo_core::hook::HOOK_DIR_ENV;
 use duolo_core::process::OneShot;
 use duolo_core::text::{derive_title, now_secs, slug};
@@ -1148,25 +1151,46 @@ impl Engine {
     /// Like [`Engine::start_review_for`], and `focus` is what the user asks the reviewer to look at: added to its
     /// instructions as the user's words, and kept on the verdict.
     pub fn start_review_with(&mut self, id: TaskId, reason: Option<String>, focus: Option<String>) -> Result<()> {
-        self.start_review_as(id, reason, focus, None)
+        self.start_review_as(id, reason, focus, false, None)
+    }
+
+    /// Native review is opt-in per plugin. A configured command takes precedence over the plugin.
+    pub fn can_self_review(&self, kind: &AgentKind) -> bool {
+        self.config.review_command.is_empty() && self.available_agent(kind).is_ok_and(Plugin::supports_self_review)
+    }
+
+    /// Run the writer's native review in a copy without changing the preferred independent reviewer.
+    pub fn start_self_review(&mut self, writer: AgentKey) -> Result<()> {
+        if self.reviews.contains_key(&writer.task) {
+            return Err(UserError::ReviewChanged.into());
+        }
+        if self.writer_key(writer.task)? != writer {
+            return Err(UserError::TaskChanged.into());
+        }
+        let kind = self.plugin_of(writer)?.kind();
+        if !self.can_self_review(&kind) {
+            return Err(UserError::ReviewNotConfigured.into());
+        }
+        let account = self.task_account(writer).unwrap_or_else(|| self.account_of(writer, &kind));
+        self.start_review_as(writer.task, None, None, true, Some((kind, account)))
     }
 
     /// Like [`Engine::start_review_with`], the reviewer running as its kind's chosen account, as a session of its kind
-    /// would: a review is not left on an account other than the one picked. `again` runs a review again with the
-    /// reviewer it had, as another account of its kind (the user may have picked another reviewer meanwhile).
+    /// would. An explicit identity keeps the writer's account or retries the original reviewer on the next account.
     fn start_review_as(
         &mut self,
         id: TaskId,
         reason: Option<String>,
         focus: Option<String>,
-        again: Option<(AgentKind, Account)>,
+        self_review: bool,
+        identity: Option<(AgentKind, Account)>,
     ) -> Result<()> {
         if self.reviews.contains_key(&id) {
             return Ok(());
         }
         self.check_open(id)?;
         self.needs_git(id)?;
-        let (reviewer, account) = match again {
+        let (reviewer, account) = match identity {
             Some((kind, account)) => (kind, Some(account)),
             None => (self.reviewer_of(id)?, None),
         };
@@ -1178,7 +1202,11 @@ impl Engine {
             prompt = format!("{prompt}\n\n{follow_up}");
         }
         // What the previous round reviewed, to tell this one what changed since.
-        let since = task.review.as_ref().filter(|r| r.ok && same_base(task, r)).and_then(|r| r.commit.clone());
+        let since = task
+            .review
+            .as_ref()
+            .filter(|r| r.ok && !r.self_review && same_base(task, r))
+            .and_then(|r| r.commit.clone());
         let focus = focus.map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
         if let Some(focus) = &focus {
             prompt = format!("{prompt}\n\n{}", REVIEW_FOCUS.replace("{focus}", focus));
@@ -1188,16 +1216,31 @@ impl Engine {
             custom if !custom.is_empty() => (self.agents.clean(custom.clone().into()), None, None),
             _ => {
                 let account = account.unwrap_or_else(|| self.chosen_account(&reviewer));
-                (self.agents.review(&reviewer)?, self.agents.get(&reviewer)?.review_stream(), Some(account))
+                let plugin = self.agents.get(&reviewer)?;
+                let command = if self_review {
+                    self.agents.clean(plugin.self_review().ok_or(UserError::ReviewNotConfigured)?)
+                } else {
+                    self.agents.review(&reviewer)?
+                };
+                (command, plugin.review_stream(), Some(account))
             }
         };
         if let Some(account) = &account {
             command.env.extend(self.vars_for(&reviewer, account));
         }
+        if let Some(stream) = stream.filter(|_| self.config.review_prompt == DEFAULT_REVIEW_PROMPT) {
+            let instructions = if self_review {
+                stream.native_review_instructions().unwrap_or(REVIEW_PROGRESS)
+            } else {
+                REVIEW_PROGRESS
+            };
+            prompt = format!("{prompt}\n\n{instructions}");
+        }
         let copy = crate::review::copy_dir(&self.paths.reviews(), id.0);
         let mut job = ReviewJob::spawn(&command, stream, &prompt, task.worktree.clone(), copy, fork, since)?;
         job.account = account.map(|a| a.id());
         job.reviewer = Some(reviewer.clone());
+        job.self_review = self_review;
         job.reason = reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
         job.focus = focus;
         job.base = Some(task.base.clone());
@@ -1412,6 +1455,16 @@ impl Engine {
         self.reviews.get(&id).map(ReviewJob::progress).unwrap_or_default()
     }
 
+    /// Tentative findings belong to this run only and cannot be sent for repair.
+    pub fn review_preview(&self, id: TaskId) -> Vec<Finding> {
+        self.reviews.get(&id).map(ReviewJob::preview).unwrap_or_default()
+    }
+
+    /// The running job can be a self-review or the preference may have changed after launch.
+    pub fn running_reviewer(&self, id: TaskId) -> Option<&AgentKind> {
+        self.reviews.get(&id)?.reviewer.as_ref()
+    }
+
     /// 正在审阅时返回开始时间（Unix 秒）。
     pub fn review_started_at(&self, id: TaskId) -> Option<u64> {
         self.reviews.get(&id).map(ReviewJob::started_at)
@@ -1438,8 +1491,16 @@ impl Engine {
                     }
                 };
                 let mut review = Review::new(now_secs(), ok, output);
+                if ok && job.self_review && review.findings.is_empty() {
+                    if let Some(stream) =
+                        job.reviewer.as_ref().and_then(|k| self.agents.get(k).ok()).and_then(Plugin::review_stream)
+                    {
+                        review.findings = stream.native_findings(&review.output);
+                    }
+                }
                 review.commit = job.commit().filter(|_| ok);
                 review.reviewer = job.reviewer.clone();
+                review.self_review = job.self_review;
                 review.reason = job.reason.clone();
                 review.focus = job.focus.clone();
                 review.base = job.base.clone();
@@ -1452,7 +1513,7 @@ impl Engine {
         for (id, kind, used, _) in ran_out {
             let Some((next, _)) = self.ran_out(&kind, &used) else { continue };
             let Some(job) = self.reviews.remove(&id) else { continue };
-            match self.start_review_as(id, job.reason.clone(), job.focus.clone(), Some((kind, next))) {
+            match self.start_review_as(id, job.reason.clone(), job.focus.clone(), job.self_review, Some((kind, next))) {
                 Ok(()) => results.retain(|(task, _)| *task != id),
                 Err(err) => eprintln!("cannot run review {id} again on the next account: {err:#}"),
             }
@@ -2193,7 +2254,8 @@ fn follow_up(task: &Task) -> Option<String> {
         })
         .collect();
     let settled = if items.is_empty() { String::new() } else { REVIEW_SETTLED.replace("{items}", &items.join("\n")) };
-    Some(REVIEW_FOLLOW_UP.replace("{findings}", &handed).replace("{settled}", &settled))
+    let template = if rounds.last().is_some_and(|r| r.self_review) { REVIEW_AFTER_SELF } else { REVIEW_FOLLOW_UP };
+    Some(template.replace("{findings}", &handed).replace("{settled}", &settled))
 }
 
 /// The screen of an agent that exited right away says it does not take `option`: a line names it next to an
@@ -2765,7 +2827,79 @@ fi"#;
         assert_eq!(third.verdict(), duolo_core::Verdict::Pass, "{}", third.output);
     }
 
-    /// 叫谁来审阅随时选：记在任务上，也成为以后新任务的默认，重开引擎也记得。
+    #[cfg(unix)]
+    #[test]
+    fn native_first_pass_keeps_the_independent_reviewer_and_full_scope() {
+        let (dir, engine, project) = engine_with_repo();
+        drop(engine);
+        let home = dir.path().join("home");
+        for (kind, args, script) in [
+            (
+                "author",
+                "self_review_args = [\"native\"]",
+                r#"test "$1" = native && grep -q added.txt DUOLO_REVIEW.md && printf "[ISSUES 1] Missing check\n1. [P0] added.txt:1 — Missing check\n""#,
+            ),
+            (
+                "other",
+                "",
+                r#"case "$1" in *"follow-up review"*) exit 1;; esac; grep -q repaired DUOLO_REVIEW.md && echo "[PASS] Checked everything""#,
+            ),
+        ] {
+            let plugin = home.join("agents").join(kind);
+            std::fs::create_dir_all(&plugin).unwrap();
+            let manifest = format!(
+                "schema = 1\nid = \"{kind}\"\nname = \"{kind}\"\ncommand = \"sh\"\n[review]\nargs = ['-c', '{script}', 'review']\n{args}\n"
+            );
+            std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        }
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        let author = AgentKind("author".into());
+        let other = AgentKind("other".into());
+        assert!(engine.can_self_review(&author));
+        assert!(!engine.can_self_review(&other));
+        let opts = TaskOptions { writer: Some(author.clone()), reviewer: Some(other.clone()), ..Default::default() };
+        let id = engine.create_task_with(&project, "Check input", &opts).unwrap();
+        let key = engine.writer_key(id).unwrap();
+        let file = engine.state.task(id).unwrap().worktree.join("added.txt");
+        std::fs::write(&file, "unchecked").unwrap();
+        let default = engine.default_reviewer();
+        assert!(engine.start_self_review(AgentKey { agent: key.agent + 1, ..key }).is_err());
+        engine.start_self_review(key).unwrap();
+        assert!(engine.start_self_review(key).is_err());
+        assert_eq!(engine.running_reviewer(id), Some(&author));
+        let wait = |engine: &mut Engine| {
+            let until = Instant::now() + Duration::from_secs(10);
+            while engine.poll_reviews().is_empty() {
+                assert!(Instant::now() < until, "review timed out");
+                thread::sleep(Duration::from_millis(20));
+            }
+            let review = engine.state.task(id).unwrap().review.clone().unwrap();
+            assert!(review.ok, "{}", review.output);
+            review
+        };
+        let first = wait(&mut engine);
+        assert!(first.self_review);
+        assert_eq!(first.reviewer, Some(author));
+        assert_eq!(engine.default_reviewer(), default);
+        assert_eq!(engine.reviewer_of(id).unwrap(), other);
+        let (_, items) = engine.findings_to_send(id, first.round, None).unwrap();
+        assert_eq!(items, [1]);
+        engine.mark_findings_sent(id, first.round, &items).unwrap();
+        std::fs::write(&file, "repaired").unwrap();
+        engine.reply_finding(id, 1, true, "Checked input").unwrap();
+        let context = follow_up(engine.state.task(id).unwrap()).unwrap();
+        assert!(context.contains("full task independently") && context.contains("fixed: Checked input"));
+        drop(engine);
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        engine.start_review(id).unwrap();
+        let independent = wait(&mut engine);
+        assert!(!independent.self_review);
+        assert_eq!(independent.reviewer, Some(other));
+        assert_eq!(independent.round, 2);
+        assert!(engine.state.task(id).unwrap().earlier_reviews[0].self_review);
+    }
+
+    /// An explicit reviewer becomes the task and app default across restarts.
     #[cfg(unix)]
     #[test]
     fn review_with_remembers_the_choice() {
@@ -2830,11 +2964,22 @@ fi"#;
         let id = engine.create_task(&project, "Export orders as CSV").unwrap();
         drop(engine);
         let home = dir.path().join("home");
-        std::fs::write(home.join("config.toml"), "review_command = [\"sh\", \"-c\", \"sleep 30\"]\n").unwrap();
+        let script = "echo '2. [P0] From stderr' >&2; echo '1. [P1] Tentative'; sleep 30";
+        std::fs::write(home.join("config.toml"), format!("review_command = [\"sh\", \"-c\", {script:?}]\n")).unwrap();
         let mut engine = Engine::open(Paths::at(&home)).unwrap();
         engine.start_review(id).unwrap();
-        thread::sleep(Duration::from_millis(300));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while engine.review_preview(id).is_empty() || engine.review_progress(id).is_empty() {
+            assert!(Instant::now() < deadline, "expected a preview before the reviewer exited");
+            thread::sleep(Duration::from_millis(20));
+        }
+        let preview = engine.review_preview(id);
+        assert_eq!(preview.len(), 1);
+        assert_eq!(preview[0].text, "Tentative");
+        assert!(engine.poll_reviews().is_empty());
         engine.cancel_review(id);
+        assert!(engine.review_preview(id).is_empty());
+        assert!(engine.state.task(id).unwrap().review.is_none());
         let deadline = Instant::now() + Duration::from_secs(10);
         while std::fs::read_dir(home.join("review")).is_ok_and(|mut d| d.next().is_some()) {
             assert!(Instant::now() < deadline, "副本没有删掉");

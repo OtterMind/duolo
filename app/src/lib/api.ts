@@ -93,6 +93,7 @@ export interface Task {
   agents: Agent[];
   /** 审阅用的 Agent。 */
   reviewer: { kind: string; name: string };
+  canSelfReview?: boolean;
   /** 改的是项目里的哪个仓库（相对项目文件夹）；项目本身就是仓库时为空。 */
   repo: string;
   /** 正在后台审阅时的开始时间（Unix 秒）。 */
@@ -101,6 +102,7 @@ export interface Task {
   reviewingBase: string | null;
   /** What the running review's reviewer did lately (what it said, the files it read), oldest first. */
   reviewProgress: string[];
+  reviewPreview?: Finding[];
   review: Review | null;
   /** 之前几轮的审阅，新的在前。 */
   earlierReviews: Review[];
@@ -199,6 +201,7 @@ export interface Review {
   round: number;
   /** 谁审的；旧数据里没有。 */
   reviewer: { kind: string; name: string } | null;
+  selfReview?: boolean;
   /** 为什么审（调度或命令行发起时说明的）。 */
   reason: string | null;
   /** What the user asked the reviewer to look at (from a phone). */
@@ -1265,7 +1268,8 @@ export const api = {
   launchSettings: () => invoke<LaunchSettings>("launch_settings"),
   setLaunchSettings: (settings: LaunchSettings) => invoke<void>("set_launch_settings", { settings }),
   setReviewer: (task: number, kind: string) => invoke<void>("set_reviewer", { task, kind }),
-  /** 叫 `reviewer`（不给就是上次叫的）在后台审阅任务的改动。 */
+  /** Run the writer’s native first pass without changing the preferred reviewer. */
+  startSelfReview: (task: number, agent: number) => invoke<void>("start_self_review", { task, agent }),
   startReview: (task: number, reviewer?: string) => invoke<void>("start_review", { task, reviewer }),
   cancelReview: (task: number) => invoke<void>("cancel_review", { task }),
   /** Sends the writer review round `round`'s open findings (or only `items`), worded by the computer as for phones. */

@@ -82,15 +82,18 @@ pub(crate) trait Format: std::fmt::Debug + Send + Sync {
         true
     }
 
-    /// A one-shot run that reports as it goes, in these same lines on its standard output (`[review] stream`): its
-    /// answer when this is the last line, `Err` with what it said when it ended in an error.
-    fn answer(&self, _line: &Value) -> Option<Result<String, String>> {
+    /// Some native reviewers impose their own schema on the final answer.
+    fn native_review_instructions(&self) -> Option<&'static str> {
         None
     }
 
-    /// The error the agent reported on this line: one of its `account.limit_errors` when it ran out.
-    fn error(&self, _line: &Value) -> Option<String> {
-        None
+    fn native_findings(&self, _output: &str) -> Vec<duolo_core::Finding> {
+        Vec::new()
+    }
+
+    /// A one-shot run can use different records from those in its session files.
+    fn stream_line(&self, line: &Value) -> StreamLine {
+        StreamLine { entries: self.parse(line), ..StreamLine::default() }
     }
 }
 
@@ -102,6 +105,12 @@ pub struct Stream(&'static dyn Format);
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct StreamLine {
     pub entries: Vec<Entry>,
+    /// Incremental assistant text only, excluding tool arguments and reasoning.
+    pub delta: Option<String>,
+    /// The last complete assistant message becomes the answer when this event arrives.
+    pub confirm_last: bool,
+    /// This message can be shown as progress but cannot be a final answer.
+    pub progress_only: bool,
     pub answer: Option<Result<String, String>>,
     pub error: Option<String>,
 }
@@ -112,9 +121,17 @@ impl Stream {
         format(name).map(Self)
     }
 
+    pub fn native_review_instructions(&self) -> Option<&'static str> {
+        self.0.native_review_instructions()
+    }
+
+    pub fn native_findings(&self, output: &str) -> Vec<duolo_core::Finding> {
+        self.0.native_findings(output)
+    }
+
     pub fn read(&self, line: &str) -> StreamLine {
         let Ok(value) = serde_json::from_str::<Value>(line) else { return StreamLine::default() };
-        StreamLine { entries: self.0.parse(&value), answer: self.0.answer(&value), error: self.0.error(&value) }
+        self.0.stream_line(&value)
     }
 }
 

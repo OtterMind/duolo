@@ -1,7 +1,7 @@
 import DuoloKit
 import SwiftUI
 
-/// Hand the task to another agent, like the desktop's HandoffDialog: who, what (continue or review), where (take over here
+/// Hand the task to another agent, like the desktop's HandoffDialog: who, where (take over here
 /// or a new task) and a note. Stopping a writer that works or waits for you is confirmed first, for the task as it was
 /// when asked: a writer that moved on meanwhile isn't stopped (the computer answers `taskChanged`). Same as Android
 /// (HandoffSheet.kt); what it says is worked out by `Handoff`.
@@ -11,7 +11,6 @@ struct HandoffSheet: View {
     let task: TaskOverview
 
     @State private var to: String
-    @State private var reviewing = false
     @State private var fork = false
     @State private var request = ""
     @State private var sending = false
@@ -25,7 +24,7 @@ struct HandoffSheet: View {
 
     private var agents: [AgentOption] { model.overview?.agents(for: task) ?? [task.writer, task.reviewer] }
     private var picked: AgentOption { agents.first { $0.kind == to } ?? task.reviewer }
-    private var mode: HandoffMode { reviewing ? .review : fork ? .fork : .relay }
+    private var mode: HandoffMode { !task.inPlace && fork ? .fork : .relay }
     private var check: Handoff.Check { Handoff.check(task, to: picked, mode: mode) }
 
     var body: some View {
@@ -48,27 +47,21 @@ struct HandoffSheet: View {
                         }
                     }
                 }
-                section(t("handoff.what"))
-                HStack(spacing: 8) {
-                    option(t("handoff.continue"), t("handoff.continueNote"), chosen: !reviewing) { reviewing = false }
-                    option(t("handoff.review"), t("handoff.reviewNote"), chosen: reviewing) { reviewing = true }
-                }
-                if !reviewing {
+                if !task.inPlace {
                     section(t("handoff.where"))
                     HStack(spacing: 8) {
                         option(t("handoff.relay"), t("handoff.relayNote", ["agent": task.writer.name]), chosen: !fork) { fork = false }
                         option(t("handoff.fork"), t("handoff.forkNote", ["agent": task.writer.name]), chosen: fork) { fork = true }
-                            .opacity(task.inPlace ? 0.45 : 1)
                     }
                 }
                 TextField(
                     t("handoff.request"), text: $request,
-                    prompt: Text(t(reviewing ? "mobile.review.focusPlaceholder" : "handoff.requestPlaceholder")), axis: .vertical
+                    prompt: Text(t("handoff.requestPlaceholder")), axis: .vertical
                 )
                 .font(.app(16)).lineLimit(2...5)
                 .padding(12).background(Palette.raised, in: .rect(cornerRadius: 12))
-                .accessibilityLabel(t(reviewing ? "mobile.review.focus" : "handoff.request"))
-                if !reviewing { Text(t("handoff.carries")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted) }
+                .accessibilityLabel(t("handoff.request"))
+                Text(t("handoff.carries")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
                 Text(t(check.blocked ?? check.foot ?? "", names))
                     .font(.app(13, relativeTo: .footnote)).foregroundStyle(check.blocked == nil ? Palette.muted : Palette.wait)
                 Button(t(check.action, names)) {

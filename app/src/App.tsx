@@ -564,7 +564,7 @@ export function App() {
 
   // ---- 其他操作 ----
 
-  /** ⌘⇧R：有结论或正在审阅时开关面板，否则开始审阅。 */
+  /** Quick first pass, then toggle the progress or results. */
   const toggleReview = useCallback(
     (task: number) => {
       const found = findTask(snapRef.current, task);
@@ -573,8 +573,16 @@ export function App() {
         setReviewOpen((open) => (open === task ? null : task));
         return;
       }
-      setReviewOpen(task);
-      api.startReview(task).catch(fail);
+      const writer = writerOf(found.task);
+      if (writer && found.task.canSelfReview) {
+        setReviewOpen(task);
+        api.startSelfReview(task, writer.id).catch(fail);
+      } else if (writer?.kind === found.task.reviewer.kind) {
+        setReviewOpen((open) => (open === task ? null : task));
+      } else {
+        setReviewOpen(task);
+        api.startReview(task).catch(fail);
+      }
     },
     [fail],
   );
@@ -613,13 +621,9 @@ export function App() {
     [openBot],
   );
 
-  /** 交给另一个 Agent：审阅时打开审阅面板，分出新任务时打开新任务。 */
   const runHandoff = useCallback(
     async (task: number, h: Handoff) => {
-      if (h.kind === "review") {
-        setReviewOpen(task);
-        await api.startReview(task, h.agent);
-      } else if (h.kind === "relay") {
+      if (h.kind === "relay") {
         await api.switchWriter(task, h.agent, h.request);
       } else {
         const id = await api.forkTask(task, h.agent, h.request);

@@ -60,8 +60,11 @@ flags = ["--ask-for-approval", "--sandbox", "--full-auto", "--yolo"]
 # 功能只留下运行只读命令要用的，其余开着的一律关掉（连到云端应用、插件、浏览器、钩子……），以后新加的功能也默认关着。
 # Codex 升级后审阅读不了文件时，看看运行命令是不是换了功能名，补进 allow。
 [review]
+# Keep the same sandbox and gates. The custom instructions point to the full diff in the snapshot.
+self_review_args = ["review"]
+stream = "codex"
 args = [
-  "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--color", "never", "--ephemeral",
+  "exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check", "--color", "never", "--ephemeral",
   "-c", "mcp_servers={}",
   "-c", "web_search=disabled",
   "-c", "check_for_update_on_startup=false",
@@ -74,7 +77,8 @@ allow = [
   "shell_tool", "unified_exec", "unified_exec_tty", "shell_snapshot",
   "code_mode_host", "code_mode_host_grpc", "code_mode_host_output_truncation", "code_mode_interrupt",
 ]
-disable = ["-c", "features.{feature}=false"]
+# Only names reported by this CLI are passed here. Some have no matching config key.
+disable = ["--disable", "{feature}"]
 
 # `-c mcp_servers={}` above merges into the user's config instead of replacing it, so the servers they added still
 # start: list them each run and turn every one off.

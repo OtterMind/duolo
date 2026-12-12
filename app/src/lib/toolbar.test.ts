@@ -52,7 +52,7 @@ describe("built-in toolbar buttons", () => {
     for (const entry of BUILTIN) if (entry.when) expect(() => When.parse(entry.when!)).not.toThrow();
   });
 
-  it("keep the order they had before the toolbar became a slot", () => {
+  it("keeps the bot controls separate from handoff", () => {
     const everything = { ...NORMAL, "task.isBot": true, "view.inPane": true };
     expect(ids(visible(BUILTIN, everything, NO_PREFS, { "duolo.database": 2 }))).toEqual([
       "bot.home",
@@ -70,8 +70,14 @@ describe("built-in toolbar buttons", () => {
     ]);
   });
 
-  it("show under the same conditions as before", () => {
-    expect(shown({})).toEqual(["agent.permission", "agent.surface", "review", "changes", "layout.split", "shell"]);
+  it("lets users hide review and handoff independently, including in-place tasks", () => {
+    expect(shown({}, toggleHidden(NO_PREFS, "review"))).toContain("handoff");
+    expect(shown({}, toggleHidden(NO_PREFS, "handoff"))).toContain("review");
+    expect(shown({ "task.inPlace": true })).toContain("handoff");
+  });
+
+  it("shows the controls available for the current task", () => {
+    expect(shown({})).toEqual(["agent.permission", "agent.surface", "handoff", "review", "changes", "layout.split", "shell"]);
     // Bot buttons only on the bot; the database button only with databases.
     expect(shown({ "task.isBot": true })).toContain("bot.archive");
     // `task.grants` counts what the task may use of the button's own plugin.
@@ -93,6 +99,7 @@ describe("built-in toolbar buttons", () => {
     expect(shown({ "view.inPane": true, "view.canSplit": false })).toEqual([
       "agent.permission",
       "agent.surface",
+      "handoff",
       "review",
       "changes",
       "shell",
@@ -120,6 +127,7 @@ describe("ordering", () => {
     expect(ids(visible(entries, NORMAL, NO_PREFS))).toEqual([
       "agent.permission",
       "agent.surface",
+      "handoff",
       "review",
       "acme.tests",
       "changes",
@@ -137,7 +145,7 @@ describe("ordering", () => {
 describe("user preferences", () => {
   it("hide movable buttons but never Duolo's layout buttons", () => {
     const prefs = { hidden: ["changes", "layout.split", "shell"], order: [] };
-    expect(shown({}, prefs)).toEqual(["agent.permission", "agent.surface", "review", "layout.split"]);
+    expect(shown({}, prefs)).toEqual(["agent.permission", "agent.surface", "handoff", "review", "layout.split"]);
   });
 
   it("reorder movable buttons while fixed ones keep their places", () => {
@@ -212,6 +220,7 @@ describe("plugin buttons", () => {
     expect(ids(visible(entries, NORMAL, NO_PREFS))).toEqual([
       "agent.permission",
       "agent.surface",
+      "handoff",
       "review",
       TESTS,
       "changes",

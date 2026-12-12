@@ -60,7 +60,7 @@ fun ReviewPage(id: Long, close: () -> Unit) {
     DisposableEffect(id) { onDispose { model.lookedAt(id) } }
     DuoloSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp)) {
-            if (row != null && row.state != TaskRow.State.Reviewing && model.overview?.reviewsDisabled != true) {
+            if (row != null && !row.task.inPlace && row.task.reviewingSince == null && model.overview?.reviewsDisabled != true) {
                 HeaderButton(t(reviewTitle(row.task)), Modifier.align(Alignment.CenterStart)) { reviewAgain = true }
             }
             Label(t("mobile.review.title"), Modifier.align(Alignment.Center).semantics { heading() }, size = 17.sp, weight = FontWeight.SemiBold)

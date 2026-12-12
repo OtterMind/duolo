@@ -8,7 +8,7 @@ use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
 use super::theme;
-use crate::app::{App, HandoffForm, HandoffKind, Mode};
+use crate::app::{AgentAction, AgentPicker, App, Mode};
 
 /// 帮助的每一行：分组、按键、作用（当前语言）。
 fn help_rows(voice: bool) -> Vec<(String, String, String)> {
@@ -20,6 +20,7 @@ fn help_rows(voice: bool) -> Vec<(String, String, String)> {
         row("tui.help.sidebar", "↑↓  ↵".into(), "tui.help.selectOpen"),
         row("", "n  a".into(), "tui.help.newAdd"),
         row("", "r  x".into(), "tui.help.reviewClose"),
+        row("", "R".into(), "newTask.reviewerTitle"),
         row("", "t".into(), "tui.help.handoff"),
         row("", "1-9".into(), "tui.help.jump"),
         row("", "b  q".into(), "tui.help.hideQuit"),
@@ -37,9 +38,9 @@ fn help_rows(voice: bool) -> Vec<(String, String, String)> {
 }
 
 pub fn render(frame: &mut Frame, app: &App, area: Rect) {
-    if app.mode == Mode::Handoff {
-        if let Some(form) = &app.handoff {
-            render_handoff(frame, app, form, area);
+    if app.mode == Mode::PickAgent {
+        if let Some(form) = &app.picker {
+            render_picker(frame, app, form, area);
         }
         return;
     }
@@ -76,34 +77,31 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
-/// 「交给另一个 Agent」：谁来、做什么、补充一句，下面说明会发生什么。
-fn render_handoff(frame: &mut Frame, app: &App, form: &HandoffForm, area: Rect) {
-    let (kind, name, _) = &form.agents[form.agent];
+/// Review has its own picker. Only handoffs include a destination and a note.
+fn render_picker(frame: &mut Frame, app: &App, form: &AgentPicker, area: Rect) {
+    let (kind, name) = &form.agents[form.agent];
     let writer = app.engine.state().task(form.task).and_then(|t| t.agent_with_role(AgentRole::Writer));
     let writer_name = writer.map(|w| app.engine.agents().name(&w.kind)).unwrap_or_default();
     let writing = writer.is_some_and(|w| &w.kind == kind);
-    let cant_review = !app.engine.agents().get(kind).is_ok_and(|p| p.reviews_in_terminal());
-    let foot = match form.kind {
-        HandoffKind::Review if cant_review => tf("handoff.cantReview", &[("agent", name)]),
-        HandoffKind::Review => tf("handoff.reviewFoot", &[("agent", name)]),
-        HandoffKind::Relay if writing => tf("handoff.alreadyWriting", &[("agent", name)]),
-        HandoffKind::Relay => tf("handoff.relayFoot", &[("from", &writer_name), ("to", name)]),
-        HandoffKind::Fork => tf("handoff.forkFoot", &[("from", &writer_name)]),
+    let reviewing = form.action == AgentAction::Review;
+    let foot = match form.action {
+        AgentAction::Review => t("handoff.reviewNote"),
+        AgentAction::Relay if writing => tf("handoff.alreadyWriting", &[("agent", name)]),
+        AgentAction::Relay => tf("handoff.relayFoot", &[("from", &writer_name), ("to", name)]),
+        AgentAction::Fork => tf("handoff.forkFoot", &[("from", &writer_name)]),
     };
-    let labels = [t("handoff.who"), t("handoff.what"), t("handoff.request")];
+    let labels = [t("handoff.who"), t("handoff.where"), t("handoff.request")];
     let label_width = labels.iter().map(|l| l.width()).max().unwrap_or(0) + 2;
-    let mut lines = vec![
-        Line::from(vec![
-            Span::styled(format!(" {}", pad(&labels[0], label_width)), theme::faint()),
-            Span::raw(format!("‹ {name} ›")),
-        ]),
-        Line::from(vec![
+    let mut lines = vec![Line::from(vec![
+        Span::styled(format!(" {}", pad(&labels[0], label_width)), theme::faint()),
+        Span::raw(format!("‹ {name} ›")),
+    ])];
+    if !reviewing {
+        let destination = if form.action == AgentAction::Fork { t("handoff.fork") } else { t("handoff.relay") };
+        lines.push(Line::from(vec![
             Span::styled(format!(" {}", pad(&labels[1], label_width)), theme::faint()),
-            Span::raw(format!("‹ {} ›", form.kind.label())),
-        ]),
-    ];
-    let asks = form.kind != HandoffKind::Review;
-    if asks {
+            Span::raw(if form.in_place { destination } else { format!("‹ {destination} ›") }),
+        ]));
         let text = form.request.text();
         lines.push(Line::from(vec![
             Span::styled(format!(" {}", pad(&labels[2], label_width)), theme::faint()),
@@ -117,19 +115,25 @@ fn render_handoff(frame: &mut Frame, app: &App, form: &HandoffForm, area: Rect) 
     lines.push(Line::default());
     lines.push(Line::styled(format!(" {foot}"), theme::muted()));
     lines.push(Line::default());
-    lines.push(Line::styled(format!(" {}", t("tui.handoff.keys")), theme::faint()));
+    let keys = if reviewing {
+        format!("←→ {}  ↵ {}  Esc {}", t("handoff.who"), t("review.start"), t("common.cancel"))
+    } else {
+        t("tui.handoff.keys")
+    };
+    lines.push(Line::styled(format!(" {keys}"), theme::faint()));
 
-    let width = (lines.iter().map(|l| l.width()).max().unwrap_or(0) as u16 + 4).clamp(40, area.width.max(1));
+    let width = (lines.iter().map(|l| l.width()).max().unwrap_or(0) as u16 + 4).max(40).min(area.width);
     let height = (lines.len() as u16 + 2).min(area.height);
     let rect = Rect::new(area.x + (area.width - width) / 2, area.y + (area.height - height) / 2, width, height);
     frame.render_widget(Clear, Rect::new(area.x, rect.y, area.width, rect.height));
-    let block = Block::bordered()
-        .border_style(theme::faint())
-        .title(Span::styled(format!(" {} ", t("handoff.title")), theme::muted()));
+    let block = Block::bordered().border_style(theme::faint()).title(Span::styled(
+        format!(" {} ", t(if reviewing { "newTask.reviewerTitle" } else { "handoff.title" })),
+        theme::muted(),
+    ));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     frame.render_widget(Paragraph::new(lines), inner);
-    if asks {
+    if !reviewing {
         let x = inner.x + 1 + label_width as u16 + form.request.before_cursor().width() as u16;
         if x < inner.x + inner.width && inner.height > 2 {
             frame.set_cursor_position(Position::new(x, inner.y + 2));

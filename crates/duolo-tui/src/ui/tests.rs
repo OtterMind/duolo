@@ -181,3 +181,24 @@ fn help_overlay() {
     press(&mut fx.app, KeyCode::Char('z'));
     assert!(!draw(&mut fx.app).contains("Shortcuts"));
 }
+
+#[test]
+fn review_and_handoff_are_separate_choices() {
+    let mut fx = fixture();
+    type_text(&mut fx.app, "Export orders");
+    press(&mut fx.app, KeyCode::Enter);
+    ctrl(&mut fx.app, ']');
+    press(&mut fx.app, KeyCode::Char('t'));
+    for expected in ["New task", "Take over here", "New task"] {
+        let screen = draw(&mut fx.app);
+        assert!(screen.contains(&format!("‹ {expected} ›")), "{screen}");
+        assert!(screen.contains("Add a note"));
+        press(&mut fx.app, KeyCode::Down);
+    }
+    press(&mut fx.app, KeyCode::Esc);
+    press(&mut fx.app, KeyCode::Char('R'));
+    press(&mut fx.app, KeyCode::Up);
+    let screen = draw(&mut fx.app);
+    assert!(screen.contains("Who reviews"), "{screen}");
+    assert!(!screen.contains("Add a note"));
+}

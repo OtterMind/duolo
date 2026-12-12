@@ -480,6 +480,7 @@ function TaskRow({
       ? { label: t("task.unsplit"), run: () => onClosePane(task.id) }
       : { label: t("sidebar.openBeside"), kbd: "⌘\\", run: () => onOpenBeside(task.id) },
     { label: t("sidebar.rename"), run: () => setRenaming(true) },
+    ...(task.inPlace ? [] : [{ label: t("menu.review"), run: () => onOpenReview(task.id) }]),
     { label: t("sidebar.handoff"), run: () => onHandoff(task.id) },
     { sep: true },
     { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(task.worktree, task.host) },
@@ -668,7 +669,7 @@ function ReviewMeta({ task }: { task: Task }) {
   const t = useT();
   const state = reviewState(task);
   if (!state) return null;
-  const reviewer = task.review?.reviewer ?? (task.reviewingSince != null ? task.reviewer : null);
+  const reviewer = task.reviewingSince != null ? task.reviewer : task.review?.reviewer;
   return (
     <span className={`task-review tone-${state.tone}`} title={t("sidebar.reviewTitle", { agent: reviewer?.name ?? task.reviewer.name })}>
       {reviewer && <AgentIcon kind={reviewer.kind} size={11} />}
@@ -692,7 +693,7 @@ function ReviewableState({ task, onOpen }: { task: Task; onOpen(): void }) {
   return (
     <button
       className="state-button"
-      title={`${t("sidebar.reviewTitle", { agent: task.reviewer.name })} · ${label}`}
+      title={`${t("sidebar.reviewTitle", { agent: running ? task.reviewer.name : task.review?.reviewer?.name ?? task.reviewer.name })} · ${label}`}
       onClick={(e) => {
         e.stopPropagation();
         onOpen();

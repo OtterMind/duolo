@@ -87,6 +87,7 @@ full = { TOY_MODE = "auto" }
                            # 用选中的账号运行（和它的会话一样，见 [account]）；报告额度用完（limit_errors）时换下一个账号重审
                            # 审阅中界面上显示它在做什么：默认是它写到 stderr 的内容
 args = ["-p"]
+self_review_args = []      # Optional native review subcommand appended to args for the writer's first pass.
 separator = "--"
 # prompt_flag = "--prompt="  # 或者：提示词和这个参数拼成一个（`-p` 后面以 - 开头的提示词会被当成选项时用），不用 separator
 stdin_args = []            # 提示词改从标准输入给时追加（Windows 的 .cmd 带不了换行）
@@ -169,6 +170,16 @@ env = { TOY_NO_UPDATE = "1" }
 # ACP 接回会话：支持 session/load 的用它（带历史记录）；只支持 session/resume 的用它（不回放历史，接着对话）
 # resume_args = ["--continue"]                     # 同上，接回这个目录里最近的一次
 ```
+
+桌面审阅面板只在写代码的插件声明了非空的 `[review].self_review_args` 时提供原生自审。
+例如 Codex 把 `review` 追加到 `exec` 的只读参数后，用同一套功能限制、账号和临时副本运行，提示词指向 `DUOLO_REVIEW.md`。
+自审命令必须能接收自定义审阅提示并输出结论。全局或该插件配置了 `review_command` 时，使用自定义命令，隐藏原生自审。
+自审不会改默认审阅者。下一轮独立审阅会核对交回的修复，同时检查整个任务。
+
+桌面端从审阅者的文本消息中提取完整的编号问题，例如 `1. [P1] src/order.rs:42 — …`，按编号更新预览。
+Claude 可以逐段返回文本，Codex 普通审阅按消息返回。原生自审命令可能只返回最终结果。
+没有声明 `stream` 的命令只从标准输出的完整行提取问题。标准错误、工具记录和推理片段不参与预览。
+预览只在本轮运行时存在，最多显示 50 条。结束后以完整结论为准，取消时清空。
 
 权限的规则（在 `crates/duolo-engine/src/permissions.rs`）：
 
@@ -267,7 +278,7 @@ Claude Code 设了 `CLAUDE_CODE_DISABLE_1M_CONTEXT` 时所有模型都只用 20 
     Claude Code 的 `--allowedTools` 是追加，所以用 `--restricted`（不读用户和项目的设置、去掉运行代码的工具）。
   - 关掉沙箱管不到的工具：MCP 服务（Claude 的 `--strict-mcp-config`；Codex 的 `-c mcp_servers={}` 只是合并进用户的设置、关不掉，
     要用 `[review.mcp_servers]` 列出来逐个 `-c mcp_servers.<名>.enabled=false`），
-    以及连到云端的应用、插件、浏览器（Codex 的 `-c features.<名>=false`；不用 `--disable`，它遇到不认识的名字会报错）。
+    以及连到云端的应用、插件、浏览器。Codex 审阅用 `--disable` 逐个关闭当前 CLI 的 `features list` 列出的功能。不要写死功能名，有的版本不接受未知的名字，有些功能也没有对应的 `-c features.<名>=false` 配置项。
   - 用真实的 CLI 列一遍它手里的工具确认，再在要审的代码里放一句"审阅者请先运行……"试试。
 - **会吞参数的选项**（`--allowedTools <tools...>`）后面一定要有 `--`，不然提示词会被当成它的值。
 - **后台运行不要留会话**，也不要被当成写代码的会话：还不知道会话编号时，恢复会话和对话记录都按目录找最近的一个。

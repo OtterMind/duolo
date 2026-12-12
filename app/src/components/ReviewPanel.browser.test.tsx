@@ -145,6 +145,26 @@ function expectInside(menu: HTMLElement) {
   expect(r.bottom).toBeLessThanOrEqual(main.bottom);
 }
 
+describe("Live findings", () => {
+  it("shows only tentative, read-only findings during a new round and replaces them on completion", () => {
+    const first = { ...task.review!.findings[0], text: "Possible duplicate", reply: null, open: true };
+    const shown = { ...task, reviewingSince: 100, reviewProgress: ["Inspecting files"], reviewPreview: [first] };
+    renderPanel(many, "done", null, shown);
+    expect(document.querySelector(".review-preview .finding-text")?.textContent).toBe(first.text);
+    expect(document.querySelector(".review-progress")?.textContent).toBe("Inspecting files");
+    expect(document.querySelector(".finding-pick, .finding-actions, .review-round")).toBeNull();
+    const update = (next: Task) => act(() => root!.render(
+      <ReviewPanel task={next} agents={many} envStatus="done" onError={() => {}} onClose={() => {}} />,
+    ));
+    update({ ...shown, reviewPreview: [{ ...first, text: "Updated" }, { ...first, id: 2 }] });
+    expect(document.querySelectorAll(".finding")).toHaveLength(2);
+    expect(document.querySelector(".finding-text")?.textContent).toBe("Updated");
+    update({ ...shown, reviewingSince: null });
+    expect(document.querySelector(".review-preview")).toBeNull();
+    expect(document.querySelector(".finding-text")?.textContent).toBe("Check the total");
+  });
+});
+
 describe("Re-review", () => {
   it("opens a menu the first and the last reviewer can be picked from, above the footer", () => {
     const start = vi.spyOn(api, "startReview").mockResolvedValue();
@@ -307,5 +327,47 @@ describe("Sending findings", () => {
     expect(document.querySelector(".review-note.is-warning")?.textContent).toContain("approach itself needs rethinking");
     expect(sendButton().disabled).toBe(true);
     expect(sendButton().textContent).toBe("Send 0 to Writer");
+  });
+});
+
+describe("Self-review and independent review", () => {
+  const writer = reviewer("writer-agent", "Writer");
+  const other = reviewer("reviewer-a", "Other");
+  const first = { ...task, canSelfReview: true, review: null };
+
+  it("starts the native pass on the current writer without changing the independent reviewer", () => {
+    const native = vi.spyOn(api, "startSelfReview").mockResolvedValue();
+    const start = vi.spyOn(api, "startReview").mockResolvedValue();
+    renderPanel([writer, other], "done", null, first);
+    const button = document.querySelector<HTMLButtonElement>(".review-first button")!;
+    expect(button.textContent).toContain("Writer");
+    act(() => button.click());
+    expect(native).toHaveBeenCalledWith(task.id, task.agents[0].id);
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("can go straight to another reviewer (native support %s)", (canSelfReview) => {
+    const start = vi.spyOn(api, "startReview").mockResolvedValue();
+    renderPanel([writer, other, { ...other, id: "other-writer", reviews: false }], "done", null, { ...first, canSelfReview });
+    expect(!!document.querySelector(".review-first")).toBe(canSelfReview);
+    const choices = document.querySelectorAll<HTMLButtonElement>(".review-body .menu-item");
+    expect(choices).toHaveLength(1);
+    expect(reachable(choices[0])).toBe(true);
+    act(() => choices[0].click());
+    expect(start).toHaveBeenCalledWith(task.id, other.id);
+  });
+
+  it("waits for the user after fixes and offers a different reviewer", () => {
+    const start = vi.spyOn(api, "startReview").mockResolvedValue();
+    const review = { ...task.review!, selfReview: true, reviewer: { kind: writer.id, name: writer.name } };
+    renderPanel([writer, other], "done", null, { ...task, review });
+    expect(document.querySelector(".review-head")?.textContent).toContain(writer.name);
+    expect(start).not.toHaveBeenCalled();
+    act(() => document.querySelector<HTMLButtonElement>(".review-foot .btn")!.click());
+    const menu = document.querySelector<HTMLElement>(".review-foot .dropdown")!;
+    const choices = menu.querySelectorAll<HTMLElement>(".menu-item");
+    expect(choices).toHaveLength(1);
+    clickItem(menu, choices[0]);
+    expect(start).toHaveBeenCalledWith(task.id, other.id);
   });
 });

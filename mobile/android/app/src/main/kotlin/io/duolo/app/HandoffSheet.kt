@@ -45,7 +45,7 @@ import io.duolo.app.core.TaskOverview
 import io.duolo.app.core.agentsFor
 
 /**
- * Hand the task to another agent, like the desktop's HandoffDialog: who, what (continue or review), where (take over here or
+ * Hand the task to another agent, like the desktop's HandoffDialog: who, where (take over here or
  * a new task) and a note. Stopping a writer that works or waits for you is confirmed first, for the task as it was when
  * asked: a writer that moved on meanwhile isn't stopped (the computer answers `taskChanged`). Same as iOS (HandoffSheet.swift);
  * what it says is worked out by [Handoff].
@@ -57,14 +57,13 @@ fun HandoffSheet(task: TaskOverview, close: () -> Unit) {
     val t = model.t
     val agents = model.overview?.agentsFor(task) ?: listOf(task.writer, task.reviewer)
     var to by rememberSaveable(task.id) { mutableStateOf(Handoff.defaultAgent(task, agents)) }
-    var reviewing by rememberSaveable(task.id) { mutableStateOf(false) }
     var fork by rememberSaveable(task.id) { mutableStateOf(false) }
     var request by rememberSaveable(task.id) { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     // The task as it was when stopping its writer was asked about.
     var confirming by remember { mutableStateOf<TaskOverview?>(null) }
     val picked = agents.firstOrNull { it.kind == to } ?: task.reviewer
-    val mode = if (reviewing) HandoffMode.REVIEW else if (fork) HandoffMode.FORK else HandoffMode.RELAY
+    val mode = if (!task.inPlace && fork) HandoffMode.FORK else HandoffMode.RELAY
     val check = Handoff.check(task, picked, mode)
     val names = arrayOf("agent" to picked.name, "from" to task.writer.name, "to" to picked.name)
     // Hands over `seen`: the task as the user saw it when they decided.
@@ -100,21 +99,14 @@ fun HandoffSheet(task: TaskOverview, close: () -> Unit) {
                     }
                 }
             }
-            Label(t("handoff.what"), size = 14.sp, weight = FontWeight.Medium, color = palette.muted)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Option(t("handoff.continue"), t("handoff.continueNote"), !reviewing) { reviewing = false }
-                Option(t("handoff.review"), t("handoff.reviewNote"), reviewing) { reviewing = true }
-            }
-            if (!reviewing) {
+            if (!task.inPlace) {
                 Label(t("handoff.where"), size = 14.sp, weight = FontWeight.Medium, color = palette.muted)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Option(t("handoff.relay"), t("handoff.relayNote", "agent" to task.writer.name), !fork) { fork = false }
-                    Option(t("handoff.fork"), t("handoff.forkNote", "agent" to task.writer.name), fork, Modifier.alpha(if (task.inPlace) 0.45f else 1f)) {
-                        fork = true
-                    }
+                    Option(t("handoff.fork"), t("handoff.forkNote", "agent" to task.writer.name), fork) { fork = true }
                 }
             }
-            val label = t(if (reviewing) "mobile.review.focus" else "handoff.request")
+            val label = t("handoff.request")
             BasicTextField(
                 request, { request = it },
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(palette.raised).padding(12.dp)
@@ -122,10 +114,10 @@ fun HandoffSheet(task: TaskOverview, close: () -> Unit) {
                 textStyle = LocalTextStyle.current.copy(fontSize = 16.sp, lineHeight = 24.sp, color = palette.text),
                 cursorBrush = SolidColor(palette.green), minLines = 2, maxLines = 5,
             ) { field ->
-                if (request.isEmpty()) Label(t(if (reviewing) "mobile.review.focusPlaceholder" else "handoff.requestPlaceholder"), color = palette.muted)
+                if (request.isEmpty()) Label(t("handoff.requestPlaceholder"), color = palette.muted)
                 field()
             }
-            if (!reviewing) Label(t("handoff.carries"), size = 13.sp, color = palette.muted)
+            Label(t("handoff.carries"), size = 13.sp, color = palette.muted)
             Label(t(check.blocked ?: check.foot.orEmpty(), *names), size = 13.sp, color = if (check.blocked == null) palette.muted else palette.wait)
             BigButton(t(check.action, *names), enabled = check.blocked == null && !sending) {
                 if (check.confirm) confirming = task else send(task)

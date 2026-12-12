@@ -247,6 +247,8 @@ pub struct PermissionEnv {
 #[serde(default, deny_unknown_fields)]
 pub struct HeadlessSpec {
     pub args: Vec<String>,
+    /// Extra arguments selecting the native code review subcommand for the writer's first pass.
+    pub self_review_args: Vec<String>,
     /// 放在提示词前面的参数，同 [`StartSpec::separator`]。
     pub separator: Option<String>,
     /// The prompt as one argument joined to this flag, like [`StartSpec::prompt_flag`]; replaces `separator`.

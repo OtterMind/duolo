@@ -13,6 +13,7 @@ import {
   Columns2,
   Ellipsis,
   FileDiff,
+  FileSearch,
   Forward,
   Maximize2,
   MessagesSquare,
@@ -171,15 +172,14 @@ export function TaskToolbar(props: Props) {
         return <TerminalPermission task={task} agent={agent} onConfirm={props.onConfirm} onError={onError} />;
       case "agent.surface":
         return <SurfaceSwitch task={task} agent={agent} onConfirm={props.onConfirm} onError={onError} />;
-      case "review":
+      case "handoff":
         return (
-          <ReviewButton
-            task={task}
-            open={props.reviewOpen}
-            onHandoff={props.onHandoff}
-            onToggle={props.onReviewToggle}
-          />
+          <button className="icon-btn" onClick={props.onHandoff} title={t("handoff.title")} aria-label={t("handoff.button")}>
+            <Forward size={15} strokeWidth={1.75} aria-hidden="true" />
+          </button>
         );
+      case "review":
+        return <ReviewButton task={task} open={props.reviewOpen} onToggle={props.onReviewToggle} />;
       case "changes":
         return (
           <button className={`icon-btn ${props.changesOpen ? "is-on" : ""}`} title={t("changes.toggle")} onClick={props.onChangesToggle}>
@@ -489,26 +489,13 @@ function SurfaceSwitch({
   );
 }
 
-/**
- * The "Hand off…" entry: normally hands the task to another agent (review, take over, or a new task); while a
- * review runs it shows the time, and once there is a verdict its summary. Then a click toggles the review panel.
- */
-function ReviewButton({
-  task,
-  open,
-  onHandoff,
-  onToggle,
-}: {
-  task: Task;
-  open: boolean;
-  onHandoff(): void;
-  onToggle(): void;
-}) {
+/** The review panel remains available before, during and after a review. */
+function ReviewButton({ task, open, onToggle }: { task: Task; open: boolean; onToggle(): void }) {
   const t = useT();
   const now = useNow(task.reviewingSince != null);
   if (task.reviewingSince != null) {
     return (
-      <button className={`review-btn is-running ${open ? "is-open" : ""}`} onClick={onToggle} title={t("review.runningTitle", { agent: task.reviewer.name })}>
+      <button className={`review-btn is-running ${open ? "is-open" : ""}`} onClick={onToggle} aria-expanded={open} title={t("review.runningTitle", { agent: task.reviewer.name })}>
         <RunningIcon reviewing label={t("state.reviewing")} />
         {t("review.running", { time: elapsed(task.reviewingSince, now) })}
       </button>
@@ -519,6 +506,7 @@ function ReviewButton({
       <button
         className={`review-btn has-result ${task.review.ok ? "" : "is-failed"} ${open ? "is-open" : ""}`}
         onClick={onToggle}
+        aria-expanded={open}
         title={t("review.resultTitle")}
       >
         <ReviewIcon review={task.review} />
@@ -528,10 +516,15 @@ function ReviewButton({
       </button>
     );
   }
-  const title = t("handoff.buttonTitle", { agent: task.reviewer.name });
   return (
-    <button className="icon-btn" onClick={onHandoff} title={title} aria-label={t("handoff.button")}>
-      <Forward size={15} strokeWidth={1.75} aria-hidden="true" />
+    <button
+      className={`icon-btn ${open ? "is-on" : ""}`}
+      onClick={onToggle}
+      title={`${t("menu.review")} (${kbd("⌘⇧R")})`}
+      aria-label={t("menu.review")}
+      aria-expanded={open}
+    >
+      <FileSearch size={15} strokeWidth={1.75} aria-hidden="true" />
     </button>
   );
 }

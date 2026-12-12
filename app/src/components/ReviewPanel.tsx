@@ -30,6 +30,19 @@ export function ReviewPanel({
   const [showEarlier, setShowEarlier] = useState(false);
   const foot = useRef<HTMLDivElement>(null);
   const review = task.review;
+  const preview = running ? task.reviewPreview ?? [] : [];
+  const earlier = running && review ? [review, ...task.earlierReviews] : task.earlierReviews;
+  const self = !!review?.selfReview;
+  const offerSelf = task.canSelfReview && (!review || (self && !review.ok) || review.staleBase != null);
+  const reviewer = running ? task.reviewer : review?.reviewer ?? task.reviewer;
+  const reviewers = reviewersFirst(agents.filter((a) => a.reviews), task.reviewer.kind);
+  const others = reviewers.filter((a) => a.id !== writer?.kind && (!self || a.id !== review?.reviewer?.kind));
+  const independent = self || (!review && (task.canSelfReview || others.some((a) => a.installed)));
+  const choices = independent ? others : reviewers;
+  const start = (id: string) => {
+    setPicking(null);
+    void api.startReview(task.id, id).catch(onError);
+  };
   // What goes back to be fixed: P0 and unverified possible blockers by default, the rest when ticked; nothing by
   // default when the approach needs rethinking.
   const [picked, setPicked] = useState<Set<number>>(() => defaultPicks(review));
@@ -64,14 +77,14 @@ export function ReviewPanel({
     }).catch(onError);
   };
   // Send unstructured reviews in full and only unresolved items from structured reviews.
-  const canSend = !!review?.ok && (review.findings.length === 0 || sendable.length > 0);
+  const canSend = !!review?.ok && (review.findings.length === 0 ? review.verdict !== "pass" : sendable.length > 0);
   const anyFixed = !!review?.findings.some((f) => f.reply?.fixed);
   const rework = review?.ok && review.verdict === "rework";
   return (
     <aside className="review-panel">
       <div className="review-head">
         <span className="grow">
-          {t("review.panelTitle", { agent: task.reviewer.name })}
+          {!running && !review ? t("menu.review") : t("review.panelTitle", { agent: reviewer.name })}
           <span className="meta">
             {running
               ? ` · ${t("review.inProgress", { time: elapsed(task.reviewingSince!, now) })}`
@@ -93,33 +106,60 @@ export function ReviewPanel({
               writer: writerName,
             })}</p>
         )}
+        {preview.length > 0 && (
+          <section className="review-preview" aria-live="polite">
+            <p className="review-note">{t("review.preview", { n: preview.length })}</p>
+            <ol className="findings">
+              {preview.map((f) => <FindingItem key={f.id} finding={f} />)}
+            </ol>
+          </section>
+        )}
         {running && task.reviewProgress.length > 0 && <ReviewProgress lines={task.reviewProgress} />}
         {review?.staleBase != null && !running && (
           <p className="review-note is-warning">{t("review.staleNote", { base: review.staleBase })}</p>
         )}
-        {review && rework && (
+        {!running && review && rework && (
           <p className="review-note is-warning">{t("review.rework", { agent: review.reviewer?.name ?? task.reviewer.name })}</p>
         )}
-        {review && <ReviewRound review={review} now={now} onDecide={onDecide} picked={picked} onPick={onPick} />}
+        {!running && review && <ReviewRound review={review} now={now} onDecide={onDecide} picked={picked} onPick={onPick} />}
         {review && !running && review.round >= 2 && <p className="review-note">{t("review.manyRounds", { n: review.round + 1 })}</p>}
-        {!running && !review && <p className="review-note">{t("review.none")}</p>}
-        {task.earlierReviews.length > 0 && (
+        {!running && offerSelf && writer && (
+          <div className="review-first">
+            <button className="btn primary" onClick={() => void api.startSelfReview(task.id, writer.id).catch(onError)}>
+              <AgentIcon kind={writer.kind} size={14} />
+              {t("review.self", { agent: writerName })}
+            </button>
+            <p className="review-note">{t("review.selfNote")}</p>
+          </div>
+        )}
+        {!running && !review && (
+          <>
+            <AgentList
+              title={t(independent ? "review.independent" : "review.start")}
+              agents={choices}
+              selected={task.reviewer.kind}
+              onPick={start}
+            />
+            {choices.length === 0 && <p className="review-note">{t(EMPTY_NOTE[envStatus])}</p>}
+          </>
+        )}
+        {earlier.length > 0 && (
           <div className="review-earlier">
             <button className="review-toggle" onClick={() => setShowEarlier((v) => !v)}>
               {showEarlier ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-              {t("review.earlier", { n: task.earlierReviews.length })}
+              {t("review.earlier", { n: earlier.length })}
             </button>
             {showEarlier &&
-              task.earlierReviews.map((r) => <ReviewRound key={r.round + ":" + r.finishedAt} review={r} now={now} />)}
+              earlier.map((r) => <ReviewRound key={r.round + ":" + r.finishedAt} review={r} now={now} />)}
           </div>
         )}
       </div>
-      <div className="review-foot" ref={foot}>
+      <div className="review-foot" ref={foot} hidden={!review && !running}>
         {running ? (
           <button className="btn" onClick={() => void api.cancelReview(task.id).catch(onError)}>
             {t("review.stop")}
           </button>
-        ) : (
+        ) : review && (
           <>
             {canSend && (
               <div className="dropdown-anchor btn-split">
@@ -158,22 +198,19 @@ export function ReviewPanel({
             )}
             <div className="dropdown-anchor">
               <button
-                className={`btn ${!canSend && anyFixed ? "primary" : ""}`}
+                className={`btn ${!canSend && (self || anyFixed) ? "primary" : ""}`}
                 onClick={() => setPicking((p) => (p === "reviewer" ? null : "reviewer"))}
               >
-                {!review ? t("review.start") : anyFixed ? t("review.recheck") : t("review.rerun")}
+                {self ? t("review.independent") : anyFixed ? t("review.recheck") : t("review.rerun")}
               </button>
               {picking === "reviewer" && (
                 <FootPicker
                   title={t("newTask.reviewerTitle")}
-                  agents={reviewersFirst(agents.filter((a) => a.reviews), task.reviewer.kind)}
+                  agents={choices}
                   selected={task.reviewer.kind}
                   emptyNote={t(EMPTY_NOTE[envStatus])}
                   foot={foot}
-                  onPick={(id) => {
-                    setPicking(null);
-                    void api.startReview(task.id, id).catch(onError);
-                  }}
+                  onPick={start}
                   onClose={() => setPicking(null)}
                 />
               )}
@@ -242,6 +279,7 @@ function ReviewRound({
       <div className="review-round-head">
         {review.reviewer && <AgentIcon kind={review.reviewer.kind} size={12} title={review.reviewer.name} />}
         <span>{t("review.round", { n: review.round })}</span>
+        {review.selfReview && review.reviewer && <span>{t("review.self", { agent: review.reviewer.name })}</span>}
         {!onDecide && <span className="meta">· {t("common.ago", { time: elapsed(review.finishedAt, now) })}</span>}
       </div>
       {review.reason && <p className="review-note">{t("review.reason", { reason: review.reason })}</p>}

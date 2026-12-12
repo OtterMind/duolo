@@ -133,6 +133,8 @@ import Testing
 
     @Test func likeTheContract() throws {
         let agents = try behavior["handoff"]["agents"].decoded([AgentOption].self)
+        let onlyWriter = try task(["writer": .string(agents[0].kind)])
+        #expect(Handoff.defaultAgent(onlyWriter, agents: [agents[0]]) == agents[0].kind)
         for c in behavior["handoff"]["defaults"].array {
             #expect(Handoff.defaultAgent(try task(fields(c)), agents: agents) == c["out"].string, "\(c["name"].string)")
         }

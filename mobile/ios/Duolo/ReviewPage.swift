@@ -26,7 +26,7 @@ struct ReviewPage: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button(t("mobile.done")) { dismiss() } }
-                if let row, row.state != .reviewing, model.overview?.reviewsDisabled != true {
+                if let row, !row.task.inPlace, row.task.reviewingSince == nil, model.overview?.reviewsDisabled != true {
                     ToolbarItem(placement: .cancellationAction) { Button(t(ReviewSheet.title(row.task))) { reviewAgain = true } }
                 }
             }

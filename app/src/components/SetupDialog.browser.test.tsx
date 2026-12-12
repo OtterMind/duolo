@@ -109,12 +109,8 @@ describe("SetupDialog", () => {
     await settle();
 
     expect(environment.status).toBe("done");
-    const button = [...document.querySelectorAll<HTMLButtonElement>(".review-foot button")].find(
-      (b) => b.textContent === "Start Review",
-    );
-    act(() => button!.click());
-    const reviewers = [...document.querySelectorAll(".review-foot .menu-item")].map((item) => item.textContent ?? "");
-    expect(reviewers, "the reviewer the plugin brought is still there").toHaveLength(3);
+    const reviewers = [...document.querySelectorAll(".review-body .menu-item")].map((item) => item.textContent ?? "");
+    expect(reviewers, "both independent reviewers are available").toHaveLength(2);
     expect(reviewers.some((name) => name.includes("Reviewer B"))).toBe(true);
   });
 });

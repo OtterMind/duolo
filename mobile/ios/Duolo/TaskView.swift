@@ -237,7 +237,7 @@ struct TaskView: View {
                 }
                 Button(t("mobile.steps.title")) { showSteps = true }
                 Button(t("mobile.localhost.open")) { pickLocalhost = true }
-                if let row, row.state != .reviewing, model.overview?.reviewsDisabled != true {
+                if let row, !row.task.inPlace, row.task.reviewingSince == nil, model.overview?.reviewsDisabled != true {
                     Button(t(ReviewSheet.title(row.task))) { reviewing = true }
                 }
                 if let row, !isBot {

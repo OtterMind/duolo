@@ -149,6 +149,7 @@ pub struct TaskView {
     pub agents: Vec<AgentView>,
     /// 审阅用的 Agent。
     pub reviewer: ReviewerView,
+    pub can_self_review: bool,
     /// 改的是项目里的哪个仓库（相对项目文件夹的路径）；项目本身就是仓库时为空。
     pub repo: String,
     /// 正在后台审阅时的开始时间（Unix 秒）。
@@ -157,6 +158,7 @@ pub struct TaskView {
     pub reviewing_base: Option<String>,
     /// What the running review's reviewer did lately (what it said, the files it read), oldest first.
     pub review_progress: Vec<String>,
+    pub review_preview: Vec<FindingView>,
     pub review: Option<ReviewView>,
     /// 之前几轮的审阅，新的在前。
     pub earlier_reviews: Vec<ReviewView>,
@@ -333,6 +335,7 @@ pub struct ReviewView {
     pub round: u32,
     /// 谁审的；旧数据里没有时为 null。
     pub reviewer: Option<ReviewerView>,
+    pub self_review: bool,
     /// 为什么审（调度或命令行发起时说明的）。
     pub reason: Option<String>,
     /// What the user asked the reviewer to look at.
@@ -1126,7 +1129,11 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         created_at: task.created_at,
         agents,
         reviewer: {
-            let kind = engine.reviewer_of(task.id).unwrap_or_else(|_| engine.config().reviewer.clone());
+            let kind = engine
+                .running_reviewer(task.id)
+                .cloned()
+                .or_else(|| engine.reviewer_of(task.id).ok())
+                .unwrap_or_else(|| engine.config().reviewer.clone());
             ReviewerView { name: engine.agents().name(&kind), kind: kind.0 }
         },
         repo: task
@@ -1135,9 +1142,12 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             .and_then(|repo| repo.strip_prefix(project_root).ok())
             .map(|rel| rel.display().to_string())
             .unwrap_or_default(),
+        can_self_review: !task.in_place
+            && task.agent_with_role(AgentRole::Writer).is_some_and(|a| engine.can_self_review(&a.kind)),
         reviewing_since: engine.review_started_at(task.id),
         reviewing_base: engine.review_base(task.id),
         review_progress: engine.review_progress(task.id),
+        review_preview: engine.review_preview(task.id).iter().map(finding_view).collect(),
         state,
         resumable: engine.resumable_writers(task.id).into_iter().map(|kind| kind.0).collect(),
         forked_from: task.forked_from.map(|id| id.0),
@@ -1209,6 +1219,7 @@ fn account_note(
 pub(crate) fn review_view(engine: &Engine, r: &Review, base: &str) -> ReviewView {
     ReviewView {
         stale_base: r.other_base(base).map(String::from),
+        self_review: r.self_review,
         finished_at: r.finished_at,
         ok: r.ok,
         verdict: r.verdict().code(),

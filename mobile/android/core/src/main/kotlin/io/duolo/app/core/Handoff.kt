@@ -4,10 +4,8 @@ import kotlin.math.roundToInt
 
 /** The phone's handoff sheet, worked out like the desktop's HandoffDialog (contract `handoff`). Same as iOS (Handoff.swift). */
 object Handoff {
-    /** Who a task goes to by default: its reviewer, unless that is the one writing or this computer lacks it; then the first other agent. */
     fun defaultAgent(task: TaskOverview, agents: List<AgentOption>): String {
         val writer = task.writer.kind
-        if (task.reviewer.kind != writer && agents.any { it.kind == task.reviewer.kind }) return task.reviewer.kind
         return agents.firstOrNull { it.kind != writer }?.kind ?: writer
     }
 

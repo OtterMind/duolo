@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use serde_json::Value;
 
-use super::{first_lines, recent_sessions, tool_target, user_text, Context, Entry, Format};
+use super::{first_lines, recent_sessions, tool_target, user_text, Context, Entry, Format, StreamLine};
 
 #[derive(Debug)]
 pub(super) struct Claude;
@@ -74,19 +74,36 @@ impl Format for Claude {
         }
     }
 
-    /// `--output-format stream-json` ends with a `result` line; `is_error` when it couldn't answer.
-    fn answer(&self, v: &Value) -> Option<Result<String, String>> {
-        if v["type"] != "result" {
-            return None;
+    fn stream_line(&self, v: &Value) -> StreamLine {
+        let mut line = StreamLine::default();
+        if !v["parent_tool_use_id"].is_null() || v["isSidechain"] == true || v["isMeta"] == true {
+            return line;
         }
-        let text = v["result"].as_str().unwrap_or_default().trim().to_string();
-        Some(if v["is_error"].as_bool() == Some(true) { Err(text) } else { Ok(text) })
-    }
-
-    /// A reply Claude Code made up for an API error carries its type (`rate_limit` when the account ran out), the
-    /// same as the `StopFailure` hook.
-    fn error(&self, v: &Value) -> Option<String> {
-        (v["type"] == "assistant").then(|| v["error"].as_str().map(str::to_string)).flatten()
+        match v["type"].as_str() {
+            Some("stream_event") => {
+                let event = &v["event"];
+                match event["type"].as_str() {
+                    Some("content_block_delta") if event["delta"]["type"] == "text_delta" => {
+                        line.delta = event["delta"]["text"].as_str().map(str::to_owned);
+                    }
+                    Some("content_block_stop") => line.delta = Some("\n".into()),
+                    _ => {}
+                }
+            }
+            Some("result") => {
+                let text = v["result"].as_str().unwrap_or_default().trim().to_string();
+                line.answer = Some(if v["is_error"] == true { Err(text) } else { Ok(text) });
+            }
+            Some("assistant") => {
+                // Synthetic API errors carry the same error type as the StopFailure hook.
+                line.error = v["error"].as_str().map(str::to_owned);
+                if line.error.is_none() {
+                    line.entries = self.parse(v);
+                }
+            }
+            _ => line.entries = self.parse(v),
+        }
+        line
     }
 
     /// 一条回复的 `usage`：输入、写缓存、读缓存、输出加起来就是这时的上下文。子任务（sidechain）的不算；

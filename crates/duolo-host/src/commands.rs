@@ -530,11 +530,12 @@ host_commands! {
     /// the last one asked.
     fn start_review(host, task: u64, reviewer: Option<String>) -> () {
         launches();
-        let mut engine = host.engine();
-        match reviewer {
-            Some(kind) => engine.review_with(TaskId(task), AgentKind(kind)),
-            None => engine.start_review(TaskId(task)),
-        }
+        ops::review_with(&host.engine, TaskId(task), reviewer, None, None)
+    }
+
+    fn start_self_review(host, task: u64, agent: u32) -> () {
+        launches();
+        host.engine().start_self_review(key(task, agent))
     }
 
     fn cancel_review(host, task: u64) -> () {

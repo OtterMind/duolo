@@ -4,9 +4,12 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use duolo_core::{Finding, Severity};
 use serde_json::Value;
 
-use super::{first_lines, recent_sessions, short, sorted_dirs, tool_target, user_text, Context, Entry, Format};
+use super::{
+    first_lines, recent_sessions, short, sorted_dirs, tool_target, user_text, Context, Entry, Format, StreamLine,
+};
 
 #[derive(Debug)]
 pub(super) struct Codex;
@@ -49,6 +52,75 @@ impl Format for Codex {
     fn session_id(&self, path: &Path) -> Option<String> {
         let first: Value = serde_json::from_str(&first_lines(path).next()?).ok()?;
         first["payload"]["id"].as_str().map(str::to_string)
+    }
+
+    fn native_review_instructions(&self) -> Option<&'static str> {
+        Some(
+            "Keep the native review JSON schema. Put the requested verdict marker and summary at the start of \
+              overall_explanation. Put each issue in findings with its [P0], [P1] or [P2] title, body and location. \
+              Do not duplicate the list in overall_explanation.",
+        )
+    }
+
+    /// The command renders the review schema into one agent_message, dropping numeric priority and
+    /// overall_correctness. Preserve that message and extract only comments with a source range.
+    fn native_findings(&self, output: &str) -> Vec<Finding> {
+        let mut findings = Vec::new();
+        let mut lines = output.lines().peekable();
+        while let Some(line) = lines.next() {
+            let Some((title, location)) = line.strip_prefix("- ").and_then(|l| l.rsplit_once(" — ")) else {
+                continue;
+            };
+            let Some((path, range)) = location.rsplit_once(':') else { continue };
+            let (start, end) = range.split_once('-').unwrap_or((range, range));
+            if path.is_empty() || start.parse::<u32>().is_err() || end.parse::<u32>().is_err() {
+                continue;
+            }
+            let (severity, title) = match title.split_once(']') {
+                Some(("[P0", text)) => (Severity::Critical, text),
+                Some(("[P1", text)) => (Severity::Suggestion, text),
+                Some(("[P2" | "[P3", text)) => (Severity::Style, text),
+                _ => (Severity::Suggestion, title),
+            };
+            let mut text = title.trim().to_owned();
+            while let Some(body) = lines.next_if(|l| l.starts_with("  ")) {
+                text.push(' ');
+                text.push_str(body.trim());
+            }
+            let location = if start == end { format!("{path}:{start}") } else { location.to_owned() };
+            findings.push(Finding::new(findings.len() as u32 + 1, severity, Some(location), text));
+        }
+        findings
+    }
+
+    /// The JSON command reports complete messages, followed by a separate turn outcome.
+    fn stream_line(&self, v: &Value) -> StreamLine {
+        let mut line = StreamLine::default();
+        let item = &v["item"];
+        match v["type"].as_str() {
+            Some("item.started") if item["type"] == "command_execution" => {
+                line.entries.push(Entry::Tool {
+                    tool: "exec".into(),
+                    target: short(item["command"].as_str().unwrap_or_default()),
+                });
+            }
+            Some("item.completed") if item["type"] == "agent_message" => {
+                if let Some(text) = item["text"].as_str() {
+                    line.progress_only = item["phase"] == "commentary";
+                    line.entries.push(Entry::Agent(text.trim().to_owned()));
+                }
+            }
+            Some("turn.completed") => line.confirm_last = true,
+            // A connection error can be the last event. A retry's turn outcome supersedes it.
+            Some("error") => {
+                line.answer = v["message"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| Err(s.into()));
+            }
+            Some("turn.failed") => {
+                line.answer = Some(Err(v["error"]["message"].as_str().unwrap_or_default().into()));
+            }
+            _ => {}
+        }
+        line
     }
 
     fn parse(&self, v: &Value) -> Vec<Entry> {
@@ -110,6 +182,20 @@ fn matches(path: &Path, worktree: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_review_extracts_comments_without_requiring_an_english_heading() {
+        let output = "[ISSUES 1] A bug.\n\n- [P0] Check the total — /work/My Project/order.rs:4-4\n  It fails.\n  Fix it.\n\n- [P3] Rename — C:\\work\\order.rs:6-8\n  Unclear.";
+        let issues = Codex.native_findings(output);
+        assert_eq!(issues.len(), 2);
+        assert_eq!(issues[0].location.as_deref(), Some("/work/My Project/order.rs:4"));
+        assert_eq!(issues[0].text, "Check the total It fails. Fix it.");
+        assert!(issues[0].blocking());
+        assert_eq!(issues[1].id, 2);
+        assert_eq!(issues[1].severity.priority(), "P2");
+        assert_eq!(issues[1].location.as_deref(), Some("C:\\work\\order.rs:6-8"));
+        assert!(Codex.native_findings("No issues.\n- Summary — test").is_empty());
+    }
 
     #[test]
     fn context_comes_from_token_counts() {

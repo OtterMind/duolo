@@ -19,7 +19,7 @@ use duolo_agent::{Entry, Stream};
 use duolo_core::config::{REVIEW_FILE, SINCE_IN_FILE, SINCE_UNKNOWN};
 use duolo_core::process::{self, OneShot, Prompted};
 use duolo_core::proctree::ProcessTree;
-use duolo_core::{t, tf, AgentKind, UserError};
+use duolo_core::{t, tf, AgentKind, Finding, UserError};
 
 /// 审阅最长运行时间，超过就结束它。
 const TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -45,8 +45,37 @@ impl Failed {
     }
 }
 
-/// What the reviewer did lately, newest last.
-type Progress = Arc<Mutex<VecDeque<String>>>;
+/// Only the final answer gets persisted. Bound the live preview sent in every snapshot.
+const PREVIEW_LIMIT: usize = 50;
+const PREVIEW_LINE_BYTES: usize = 4096;
+
+#[derive(Debug, Default)]
+struct LiveReview {
+    lines: VecDeque<String>,
+    findings: Vec<Finding>,
+}
+
+type Progress = Arc<Mutex<LiveReview>>;
+
+fn relative(line: &str, prefixes: &[String]) -> String {
+    prefixes.iter().fold(line.to_string(), |line, prefix| line.replace(prefix, ""))
+}
+
+fn preview(progress: &Progress, line: &str, prefixes: &[String]) -> bool {
+    if line.len() > PREVIEW_LINE_BYTES {
+        return false;
+    }
+    let Some(finding) = duolo_core::model::parse_findings(&relative(line, prefixes)).pop() else {
+        return false;
+    };
+    let mut live = progress.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(existing) = live.findings.iter_mut().find(|f| f.id == finding.id) {
+        *existing = finding;
+    } else if live.findings.len() < PREVIEW_LIMIT {
+        live.findings.push(finding);
+    }
+    true
+}
 
 fn note(progress: &Progress, line: &str) {
     let line = line.trim();
@@ -57,7 +86,7 @@ fn note(progress: &Progress, line: &str) {
         Some((end, _)) => format!("{}…", &line[..end]),
         None => line.to_string(),
     };
-    let mut lines = progress.lock().unwrap_or_else(|p| p.into_inner());
+    let lines = &mut progress.lock().unwrap_or_else(|p| p.into_inner()).lines;
     if lines.len() == PROGRESS_LINES {
         lines.pop_front();
     }
@@ -88,6 +117,7 @@ pub(crate) struct ReviewJob {
     progress: Progress,
     /// 谁在审，为什么审：审完记在结论上。
     pub(crate) reviewer: Option<AgentKind>,
+    pub(crate) self_review: bool,
     pub(crate) reason: Option<String>,
     pub(crate) focus: Option<String>,
     /// The task's base branch when it started.
@@ -136,6 +166,7 @@ impl ReviewJob {
             commit: Arc::clone(&commit),
             progress: Arc::clone(&progress),
             reviewer: None,
+            self_review: false,
             reason: None,
             focus: None,
             base: None,
@@ -187,7 +218,11 @@ impl ReviewJob {
 
     /// What the reviewer did lately, oldest first.
     pub(crate) fn progress(&self) -> Vec<String> {
-        self.progress.lock().unwrap_or_else(|p| p.into_inner()).iter().cloned().collect()
+        self.progress.lock().unwrap_or_else(|p| p.into_inner()).lines.iter().cloned().collect()
+    }
+
+    pub(crate) fn preview(&self) -> Vec<Finding> {
+        self.progress.lock().unwrap_or_else(|p| p.into_inner()).findings.clone()
     }
 
     /// 结束审阅，等它的进程都消失（退出应用时用）。
@@ -271,26 +306,19 @@ fn run(
     *slot = Some(Running { child, tree });
     drop(slot);
 
-    // Paths read as in the repository, not the copy.
-    let noted = {
-        let progress = Arc::clone(progress);
-        move |line: &str| {
-            let line = prefixes.iter().fold(line.to_string(), |line, prefix| line.replace(prefix, ""));
-            note(&progress, &line);
-        }
-    };
     let out_reader = {
-        let noted = noted.clone();
-        thread::spawn(move || read_output(stdout, stream, &noted))
+        let progress = Arc::clone(progress);
+        let prefixes = prefixes.clone();
+        thread::spawn(move || read_output(stdout, stream, &progress, &prefixes))
     };
     let err_reader = {
-        // Without a stream, what the reviewer does goes to standard error.
-        let noted = stream.is_none().then_some(noted);
+        // Standard error may include echoed prompts or tool output. Never parse it as findings.
+        let progress = Arc::clone(progress);
         thread::spawn(move || {
             let mut all = String::new();
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                if let Some(noted) = &noted {
-                    noted(&line);
+                if stream.is_none() {
+                    note(&progress, &relative(&line, &prefixes));
                 }
                 all.push_str(&line);
                 all.push('\n');
@@ -354,30 +382,58 @@ fn run(
 /// The reviewer's standard output, read as it comes.
 #[derive(Debug, Default)]
 struct Output {
-    /// All of it.
+    /// Plain stdout only. Structured logs can contain whole files or partial reasoning.
     text: String,
     /// From a stream: its answer on the last line, and the error it reported on the way.
     answer: Option<Result<String, String>>,
     error: Option<String>,
 }
 
-fn read_output(stdout: impl Read, stream: Option<Stream>, noted: &impl Fn(&str)) -> Output {
+fn read_output(stdout: impl Read, stream: Option<Stream>, progress: &Progress, prefixes: &[String]) -> Output {
     let mut out = Output::default();
+    let mut partial = String::new();
+    let mut last_message = None;
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
         if let Some(stream) = stream {
             let read = stream.read(&line);
+            if let Some(delta) = read.delta {
+                for chunk in delta.split_inclusive('\n') {
+                    if partial.len() <= PREVIEW_LINE_BYTES {
+                        partial.push_str(chunk);
+                    }
+                    if chunk.ends_with('\n') {
+                        preview(progress, partial.trim_end_matches(['\r', '\n']), prefixes);
+                        partial.clear();
+                    }
+                }
+            }
             for entry in read.entries {
                 match entry {
-                    Entry::Agent(text) => noted(text.lines().find(|l| !l.trim().is_empty()).unwrap_or("")),
-                    Entry::Tool { tool, target } => noted(&format!("{tool} {target}")),
+                    Entry::Agent(text) => {
+                        partial.clear();
+                        let mut logged = false;
+                        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+                            if !preview(progress, line, prefixes) && !logged {
+                                note(progress, &relative(line, prefixes));
+                                logged = true;
+                            }
+                        }
+                        last_message = (!read.progress_only).then_some(text);
+                    }
+                    Entry::Tool { tool, target } => note(progress, &relative(&format!("{tool} {target}"), prefixes)),
                     Entry::User(_) => {}
                 }
             }
+            if read.confirm_last {
+                out.answer = last_message.take().map(Ok);
+            }
             out.answer = read.answer.or(out.answer);
             out.error = read.error.or(out.error);
+        } else {
+            preview(progress, &line, prefixes);
+            out.text.push_str(&line);
+            out.text.push('\n');
         }
-        out.text.push_str(&line);
-        out.text.push('\n');
     }
     out
 }
@@ -475,8 +531,97 @@ mod tests {
         let progress = Progress::default();
         let copy = std::env::temp_dir().join("duolo-review-copy");
         let result = run(review, stream, &progress, &copy, &Mutex::new(None), &AtomicBool::new(false));
-        let lines = progress.lock().unwrap().iter().cloned().collect();
+        let lines = progress.lock().unwrap().lines.iter().cloned().collect();
         (result, lines)
+    }
+
+    #[test]
+    fn live_findings_wait_for_complete_lines_and_replace_corrections_by_number() {
+        let progress = Progress::default();
+        let stream = Stream::named("claude");
+        let deltas = r#"
+{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"1. [P1] copy/src/order.rs:1 — Missing "}}}
+{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"check\n2. [P1] Partial"}}}
+{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","text":"\n3. [P1] Thought\n"}}}
+{"type":"stream_event","parent_tool_use_id":"child","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"\n4. [P1] Nested\n"}}}
+{"type":"user","message":{"content":"5. [P1] Example"}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"6. [P1] Example"}}]}}
+"#;
+        let out = read_output(deltas.as_bytes(), stream, &progress, &["copy/".into()]);
+        assert!(out.answer.is_none());
+        {
+            let live = progress.lock().unwrap();
+            assert_eq!(live.findings.len(), 1);
+            assert_eq!(live.findings[0].location.as_deref(), Some("src/order.rs:1"));
+            assert_eq!(live.findings[0].text, "Missing check");
+        }
+        let corrections = r#"
+{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"2. [P2] Rename"}}}
+{"type":"stream_event","event":{"type":"content_block_stop"}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"1. [P0] Verified\n2. [P2] Rename"}]}}
+{"type":"result","result":"[PASS] Withdrawn"}
+"#;
+        let out = read_output(corrections.as_bytes(), stream, &progress, &[]);
+        assert_eq!(out.answer, Some(Ok("[PASS] Withdrawn".into())));
+        let live = progress.lock().unwrap();
+        assert_eq!(live.findings.len(), 2);
+        assert_eq!(live.findings[0].text, "Verified");
+        assert_eq!(live.findings[0].severity.priority(), "P0");
+        assert!(live.lines.iter().all(|l| !l.contains("Verified")));
+    }
+
+    #[test]
+    fn only_a_completed_turn_confirms_the_last_message() {
+        let stream = Stream::named("codex");
+        let progress = Progress::default();
+        let events = r#"
+{"type":"item.completed","item":{"type":"reasoning","text":"1. [P0] Internal"}}
+{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"2. [P1] Example"}}
+{"type":"item.completed","item":{"type":"agent_message","phase":"commentary","text":"3. [P1] Initial"}}
+"#;
+        let out = read_output(events.as_bytes(), stream, &progress, &[]);
+        assert!(out.answer.is_none());
+        assert!(out.text.is_empty(), "raw events do not become a failure message");
+        let no_final = format!("{events}{}", r#"{"type":"turn.completed"}"#);
+        assert!(read_output(no_final.as_bytes(), stream, &progress, &[]).answer.is_none());
+        let end = r#"
+{"type":"item.completed","item":{"type":"agent_message","text":"[PASS] No issues"}}
+{"type":"turn.completed"}
+"#;
+        let out = read_output(format!("{events}{end}").as_bytes(), stream, &progress, &[]);
+        assert_eq!(out.answer, Some(Ok("[PASS] No issues".into())));
+        let failure = r#"{"type":"turn.failed","error":{"message":"Interrupted"}}"#;
+        let out = read_output(format!("{events}{failure}").as_bytes(), stream, &progress, &[]);
+        assert_eq!(out.answer, Some(Err("Interrupted".into())));
+        let live = progress.lock().unwrap();
+        assert_eq!(live.findings.len(), 1);
+        assert_eq!(live.findings[0].id, 3);
+    }
+
+    #[test]
+    fn a_stream_error_survives_an_early_exit_but_not_a_successful_retry() {
+        let error = r#"echo '{"type":"error","message":"Lost connection","detail":"private"}'"#;
+        let stream = Stream::named("codex");
+        let (result, _) = run_script(&format!("{error}; exit 1"), stream);
+        let failed = result.unwrap_err();
+        assert!(failed.text.contains("Lost connection"), "{}", failed.text);
+        assert!(!failed.text.contains("private"));
+
+        let retry = r#"
+            echo '{"type":"item.completed","item":{"type":"agent_message","text":"[PASS] Recovered"}}'
+            echo '{"type":"turn.completed"}'
+        "#;
+        let (result, _) = run_script(&format!("{error}\n{retry}"), stream);
+        assert_eq!(result.unwrap(), "[PASS] Recovered");
+    }
+
+    #[test]
+    fn plain_stdout_previews_are_bounded_without_truncating_the_answer() {
+        let progress = Progress::default();
+        let lines: String = (1..=PREVIEW_LIMIT + 1).map(|id| format!("{id}. [P1] Issue\n")).collect();
+        let out = read_output(lines.as_bytes(), None, &progress, &[]);
+        assert_eq!(out.text, lines);
+        assert_eq!(progress.lock().unwrap().findings.len(), PREVIEW_LIMIT);
     }
 
     /// A reviewer that reports as it goes: what it says and reads shows while it runs, its answer is the last line.

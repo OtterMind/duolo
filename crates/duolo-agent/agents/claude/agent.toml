@@ -95,7 +95,7 @@ args = [
   "--permission-mode", "dontAsk",
   "--tools", "Read,Grep,Glob",
   "--allowedTools", "Read,Grep,Glob",
-  "--output-format", "stream-json",
+  "--output-format", "stream-json", "--include-partial-messages",
   "--verbose",
 ]
 separator = "--"

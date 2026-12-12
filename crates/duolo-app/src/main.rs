@@ -378,6 +378,7 @@ fn main() {
             commands::set_launch_settings,
             commands::set_reviewer,
             commands::start_review,
+            commands::start_self_review,
             commands::cancel_review,
             commands::decide_finding,
             commands::send_findings,

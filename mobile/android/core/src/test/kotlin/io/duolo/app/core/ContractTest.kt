@@ -244,8 +244,11 @@ class WireContractTest {
                 }
                 is DesktopMessage.PlanHistory -> "planHistory".also {
                     assertTrue(!m.more && m.plans.map { it.id } == listOf(3L) && m.rev == 1795370000000L && m.request == "p8")
-                    // The tasks are the ones the plan made.
-                    assertEquals(m.plans[0].items.mapNotNull { it.created }, m.tasks.map { it.id })
+                    // Each task the plan made, as a row or only how far it got.
+                    assertEquals(listOf(3L), m.tasks.map { it.id })
+                    assertEquals(mapOf(5L to "writing"), m.states)
+                    assertEquals(m.plans[0].items.mapNotNull { it.created }.toSet(), (m.tasks.map { it.id } + m.states.keys).toSet())
+                    assertEquals(listOf("needs_you", "writing"), PlanProgress.of(m.plans[0], m.tasks, m.states).rows.map { it.state })
                 }
                 is DesktopMessage.Branches -> "branches".also {
                     assertTrue(m.project == "shop" && m.branch == "main" && m.branches == listOf("main", "develop", "release/1.2"))

@@ -154,6 +154,8 @@ struct Shared {
     sent: HashMap<String, Shown>,
     /// The tasks outside the window that changed and that the last patch to each phone had no room for: in the next.
     owed: HashMap<String, HashSet<duolo_core::TaskId>>,
+    /// The tasks outside the window each phone keeps: only these are patched or said to be gone.
+    kept: HashMap<String, window::Kept>,
     /// The latest overview cut as phones read it, worked out once for all of them ([`Link::shown`]).
     window: Option<Arc<window::Window>>,
     fitted: Option<Arc<Overview>>,
@@ -245,6 +247,7 @@ impl Link {
             connected: false,
             sent: HashMap::new(),
             owed: HashMap::new(),
+            kept: HashMap::new(),
             window: None,
             fitted: None,
             watching: HashMap::new(),
@@ -558,20 +561,54 @@ impl Link {
     pub(crate) fn overview_frame(&self, phone: &str) -> Option<String> {
         let whole = self.current_overview(None)?;
         // Taken out while the patch is worked out off the lock (a long list takes a while).
-        let (sent, resume, owed) = {
+        let (sent, resume, owed, kept) = {
             let mut shared = self.shared();
-            if shared.sent.get(phone).is_some_and(|sent| sent.overview().rev == whole.rev) {
+            // A rev past the overview's: a patch made for this phone only (rows owed it), with nothing new since.
+            let has = shared.sent.get(phone).is_some_and(|sent| sent.overview().rev >= whole.rev);
+            if has && !shared.owed.contains_key(phone) {
                 return None;
             }
-            (shared.sent.remove(phone), shared.resume.remove(phone), shared.owed.remove(phone).unwrap_or_default())
+            let kept = shared.kept.get(phone).map(|k| k.ids().clone()).unwrap_or_default();
+            (
+                shared.sent.remove(phone),
+                shared.resume.remove(phone),
+                shared.owed.remove(phone).unwrap_or_default(),
+                kept,
+            )
         };
-        let current = self.shown(phone, &whole);
+        let mut current = self.shown(phone, &whole);
         let patches = self.reads(phone, feature::phone::OVERVIEW_PATCH);
         let mut owing = HashSet::new();
         let mut message = match (&sent, resume, &current) {
             (Some(Shown::Window(sent)), _, Shown::Window(now)) if patches => {
-                let (patch, left) = window::patch(sent, now, &whole, &owed);
+                let (mut patch, left) = window::patch(sent, now, &whole, &owed, &kept);
+                // Nothing this phone shows changed: none sent, and the next goes from what it has.
+                let empty = patch.tasks.is_empty()
+                    && patch.removed.is_empty()
+                    && patch.order.is_none()
+                    && patch.set.is_empty()
+                    && patch.deleted.is_empty()
+                    && patch.older_tasks.is_empty()
+                    && left.is_empty();
+                if empty {
+                    let mut shared = self.shared();
+                    if !shared.sent.contains_key(phone) {
+                        shared.sent.insert(phone.to_string(), Shown::Window(Arc::clone(sent)));
+                    }
+                    return None;
+                }
                 owing = left;
+                // Only rows owed: under a rev of its own, past any so far, which the overview's next goes beyond. The
+                // window and the other phones stay as they are.
+                if patch.base >= patch.rev {
+                    let rev = {
+                        let mut shared = self.shared();
+                        shared.rev += 1;
+                        shared.rev
+                    };
+                    patch.rev = rev;
+                    current = Shown::Window(Arc::new(now.with_rev(rev)));
+                }
                 DesktopMessage::OverviewPatch(Box::new(patch))
             }
             (Some(Shown::Whole(sent)), _, Shown::Whole(now)) if patches => {
@@ -589,11 +626,22 @@ impl Link {
                 message = DesktopMessage::Overview(Box::new(current.overview().clone()));
                 owing.clear();
             }
+            match &message {
+                // It keeps what left the window, till it is gone.
+                DesktopMessage::OverviewPatch(patch) if !patch.whole => {
+                    let kept = shared.kept.entry(phone.to_string()).or_default();
+                    kept.add(patch.removed.iter().copied());
+                    kept.remove(&patch.deleted);
+                }
+                // Whole: it reads the pages again.
+                _ => {
+                    shared.kept.remove(phone);
+                }
+            }
             shared.sent.insert(phone.to_string(), current);
             // What had no room goes in a patch right after this one.
             if !owing.is_empty() {
                 shared.owed.insert(phone.to_string(), owing);
-                shared.renew();
             }
         }
         let sealed = self.seal(phone, &desk::encode(message), true);
@@ -617,6 +665,7 @@ impl Link {
     /// Tasks left out of the window, for a phone's [`duolo_core::wire::PhoneMessage::TaskPage`].
     pub(crate) fn task_page(
         &self,
+        phone: &str,
         project: Option<String>,
         before: Option<duolo_core::wire::TaskCursor>,
         limit: u32,
@@ -625,20 +674,29 @@ impl Link {
         let whole = self.current_overview(None).unwrap_or_default();
         let window = self.window(&whole);
         let (tasks, more) = window::task_page(&whole, &window.view, project.as_deref(), before, limit);
+        self.keeps(phone, &tasks);
         DesktopMessage::TaskPage { project, tasks, more, rev: whole.rev, request }
     }
 
     /// Plans left out of the window ([`duolo_core::wire::PhoneMessage::PlanHistory`]), before a time and maybe an id.
     pub(crate) fn plan_history(
         &self,
+        phone: &str,
         before: Option<(u64, Option<u64>)>,
         limit: u32,
         request: Option<String>,
     ) -> DesktopMessage {
         let whole = self.current_overview(None).unwrap_or_default();
         let window = self.window(&whole);
-        let (plans, tasks, more) = window::plan_page(&whole, &window.view, before, limit);
-        DesktopMessage::PlanHistory { plans, tasks, more, rev: whole.rev, request }
+        let window::PlanPage { plans, tasks, states, more } = window::plan_page(&whole, &window.view, before, limit);
+        let states = states.into_iter().map(|(task, state)| (task.0.to_string(), state)).collect();
+        self.keeps(phone, &tasks);
+        DesktopMessage::PlanHistory { plans, tasks, states, more, rev: whole.rev, request }
+    }
+
+    /// A phone keeps `tasks` from outside the window, read in a page: it is told when they change or go.
+    fn keeps(&self, phone: &str, tasks: &[duolo_core::wire::TaskOverview]) {
+        self.shared().kept.entry(phone.to_string()).or_default().add(tasks.iter().map(|t| t.id));
     }
 
     /// A project's branches ([`duolo_core::wire::PhoneMessage::Branches`]).
@@ -1232,7 +1290,15 @@ mod tests {
 
     /// [`written`], with each frame's size as it goes to the server.
     fn written_sized(link: &Link, phone: &str, at: Instant) -> Vec<(DesktopMessage, usize)> {
-        let channel = link.shared().channels[phone].clone();
+        written_all(link, at)
+            .into_iter()
+            .filter(|(to, ..)| to == phone)
+            .map(|(_, message, size)| (message, size))
+            .collect()
+    }
+
+    /// What the link would write next at `at`, to every phone, with each frame's size.
+    fn written_all(link: &Link, at: Instant) -> Vec<(String, DesktopMessage, usize)> {
         let mut out = Vec::new();
         while let Some(queued) = link.inner.outbox.next(at) {
             let frame = match queued.lane {
@@ -1244,13 +1310,12 @@ mod tests {
             };
             let size = frame.len();
             let frame: serde_json::Value = serde_json::from_str(&frame).unwrap();
-            if frame["to"] != phone {
-                continue;
-            }
-            let aad = crypto::header(frame["id"].as_str().unwrap(), &link.shared().saved.device, phone);
+            let phone = frame["to"].as_str().unwrap().to_string();
+            let channel = link.shared().channels[&phone].clone();
+            let aad = crypto::header(frame["id"].as_str().unwrap(), &link.shared().saved.device, &phone);
             let plain = crypto::open(&channel.to_phone, frame["body"].as_str().unwrap(), &aad).unwrap();
             let message = serde_json::from_slice::<duolo_core::wire::Packet<DesktopMessage>>(&plain).unwrap().message;
-            out.push((message, size));
+            out.push((phone, message, size));
         }
         out
     }
@@ -1324,7 +1389,8 @@ mod tests {
         assert_eq!(patch.tasks.len(), 2, "240 and 299 only");
 
         // Older ones in pages, after the window.
-        let DesktopMessage::TaskPage { tasks: page, more: true, .. } = link.task_page(None, None, 10, None) else {
+        let DesktopMessage::TaskPage { tasks: page, more: true, .. } = link.task_page("new", None, None, 10, None)
+        else {
             panic!()
         };
         assert_eq!(page.iter().map(|t| t.id.0).collect::<Vec<_>>(), (230..=239).rev().collect::<Vec<_>>());
@@ -1388,6 +1454,84 @@ mod tests {
         assert!(frames <= 16 && bytes <= 40_000, "{frames} frames, {bytes} bytes");
         let (frames, _) = busy_agents(Some(vec![duolo_core::TaskId(296)]));
         assert!(frames >= 100, "the open task's row each time it changes: {frames}");
+    }
+
+    /// Tasks outside the window go to the phone that read them in pages, not to one that didn't; what a patch has no room
+    /// for follows in patches of that phone's own, the overview's rev and the other phone left as they are.
+    #[test]
+    fn older_rows_go_to_the_phone_that_keeps_them() {
+        use duolo_core::wire::TaskOverview;
+        let dir = tempfile::tempdir().unwrap();
+        let link = offline_link(dir.path());
+        {
+            let mut shared = link.shared();
+            shared.connected = true;
+            shared.saved.device = "desktop".into();
+            for (id, key) in [("paged", 1), ("not", 3)] {
+                shared.saved.phones.push(PhoneRecord { id: id.into(), ..PhoneRecord::default() });
+                shared.channels.insert(id.into(), Channel { to_phone: [key; 32], from_phone: [key + 1; 32] });
+                shared.online.insert(id.into());
+                shared.heard.insert(id.into(), Instant::now());
+            }
+        }
+        let task = |id: u64, title: String| -> TaskOverview {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "project": "shop", "title": title, "status": "idle", "state": "written",
+                "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"},
+                "updatedAt": id
+            }))
+            .unwrap()
+        };
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let reads = [feature::phone::OVERVIEW_PATCH, feature::phone::OVERVIEW_WINDOW].map(String::from).to_vec();
+        let mut tasks: Vec<TaskOverview> = (1..=300).map(|id| task(id, format!("Task {id}"))).collect();
+        link.publish(Overview { tasks: tasks.clone(), ..Overview::default() }, &[]);
+        // Every phone's, as the link writes them.
+        let to = |at: Instant| {
+            let mut by: HashMap<String, Vec<DesktopMessage>> =
+                ["paged", "not"].into_iter().map(|p| (p.to_string(), Vec::new())).collect();
+            for (phone, message, _) in written_all(&link, at) {
+                by.get_mut(&phone).unwrap().push(message);
+            }
+            by
+        };
+        for phone in ["paged", "not"] {
+            link.sync(phone, None, reads.clone(), None, vec![], true);
+        }
+        assert!(to(at(0)).values().all(|got| got.len() == 1));
+        let DesktopMessage::TaskPage { tasks: page, .. } = link.task_page("paged", None, None, 100, None) else {
+            panic!()
+        };
+        assert_eq!(page.iter().map(|t| t.id.0).min(), Some(141), "older ones, 240 down to 141");
+        // The 100 it read renamed at once, past what one patch holds.
+        for t in &mut tasks[140..240] {
+            t.title = "t".repeat(1_000);
+        }
+        link.publish(Overview { tasks: tasks.clone(), ..Overview::default() }, &[]);
+        let rev = link.shared().overview.as_ref().unwrap().rev;
+        let mut renamed = HashSet::new();
+        let mut last = 0;
+        for s in 2..20 {
+            let mut got = to(at(s));
+            assert!(got["not"].is_empty(), "keeps none of them: {:?}", got["not"]);
+            for message in got.remove("paged").unwrap() {
+                let DesktopMessage::OverviewPatch(patch) = message else { panic!() };
+                assert!(patch.rev > last && patch.base == last.max(patch.base));
+                last = patch.rev;
+                renamed.extend(patch.older_tasks.iter().map(|t| t.id.0));
+            }
+        }
+        assert_eq!(renamed, (141..=240).collect());
+        assert_eq!(link.shared().overview.as_ref().unwrap().rev, rev, "the overview's rev stays");
+        // Gone from the computer: told only to the one that keeps it.
+        tasks.retain(|t| t.id.0 != 150);
+        link.publish(Overview { tasks: tasks.clone(), ..Overview::default() }, &[]);
+        let got = to(at(22));
+        let [DesktopMessage::OverviewPatch(patch)] = got["paged"].as_slice() else { panic!("{got:?}") };
+        assert_eq!(patch.deleted, [duolo_core::TaskId(150)]);
+        let [DesktopMessage::OverviewPatch(patch)] = got["not"].as_slice() else { panic!("{got:?}") };
+        assert!(patch.deleted.is_empty());
     }
 
     /// A phone that says when it has an overview gets the next once it has the last (an older one it says it has

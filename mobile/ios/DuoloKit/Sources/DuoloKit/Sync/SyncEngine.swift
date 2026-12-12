@@ -42,7 +42,7 @@ public actor SyncEngine {
         /// A whole window came: the older tasks read before are gone and read again from its end.
         case olderReset
         /// Plans left out of the window (`requestPlanHistory`).
-        case planHistory(plans: [PlanOverview], more: Bool)
+        case planHistory(plans: [PlanOverview], states: [Int64: String], more: Bool)
         /// A project's branches (`requestBranches`).
         case branches(project: String, branch: String, branches: [String])
     }
@@ -603,13 +603,13 @@ public actor SyncEngine {
             if let oldest = tasks.last { pageCursors[project ?? ""] = TaskCursor(at: oldest.updatedAt, id: oldest.id) }
             emit(.olderTasks(project: project, more: more))
             emit(.overview)
-        case .planHistory(let plans, let tasks, let more, let rev, let request):
+        case .planHistory(let plans, let tasks, let states, let more, let rev, let request):
             // Asked for again, as the history is once the pages start over (`Change.olderReset`).
             guard answered(request) else { break }
             // Their tasks, for how far each plan got: kept as rows read in pages.
             try store.saveOlder(fresh(tasks, rev), for: computer.id)
             settle()
-            emit(.planHistory(plans: plans, more: more))
+            emit(.planHistory(plans: plans, states: states, more: more))
             if !tasks.isEmpty { emit(.overview) }
         case .branches(let project, let branch, let branches):
             emit(.branches(project: project, branch: branch, branches: branches))

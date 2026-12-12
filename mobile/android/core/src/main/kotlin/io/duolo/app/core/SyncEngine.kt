@@ -107,7 +107,7 @@ class SyncEngine(
         /** A whole window came: the older tasks read before are gone and read again from its end. */
         data object OlderReset : Change
         /** Plans left out of the window ([requestPlanHistory]). */
-        data class PlanHistory(val plans: List<PlanOverview>, val more: Boolean) : Change
+        data class PlanHistory(val plans: List<PlanOverview>, val more: Boolean, val states: Map<Long, String> = emptyMap()) : Change
         /** A project's branches ([requestBranches]). */
         data class Branches(val project: String, val branch: String, val branches: List<String>) : Change
     }
@@ -641,7 +641,7 @@ class SyncEngine(
                 // Their tasks, for how far each plan got: kept as rows read in pages.
                 store.saveOlder(fresh(message.tasks, message.rev), computer.id)
                 settle()
-                emit(Change.PlanHistory(message.plans, message.more))
+                emit(Change.PlanHistory(message.plans, message.more, message.states))
                 if (message.tasks.isNotEmpty()) emit(Change.Overview)
             }
             is DesktopMessage.Branches -> emit(Change.Branches(message.project, message.branch, message.branches))

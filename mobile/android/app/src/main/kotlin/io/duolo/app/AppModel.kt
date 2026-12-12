@@ -227,6 +227,9 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** Plans left out of the window, read for the request history. */
     var historyPlans by mutableStateOf<List<PlanOverview>>(emptyList())
         private set
+    /** How far their tasks that didn't fit the history's pages got ([PlanProgress.of]'s `states`). */
+    var historyStates by mutableStateOf<Map<Long, String>>(emptyMap())
+        private set
     /** The request history was read for this computer: read again when the pages start over. */
     private var historyAsked = false
 
@@ -302,6 +305,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         diffs = emptyMap()
         olderMore = emptyMap()
         historyPlans = emptyList()
+        historyStates = emptyMap()
         historyAsked = false
         branchLists = emptyMap()
         link = SyncEngine.Link.Connecting
@@ -364,12 +368,14 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
                 // Their tasks went with the pages (and an answer on its way is dropped): read again.
                 if (historyAsked) {
                     historyPlans = emptyList()
+                    historyStates = emptyMap()
                     loadPlanHistory()
                 }
             }
             is SyncEngine.Change.PlanHistory -> {
                 val known = historyPlans.map { it.id }.toSet()
                 historyPlans = historyPlans + change.plans.filter { it.id !in known }
+                historyStates = historyStates + change.states
                 // A few pages at most (the computer keeps a page within bounds): the rest come right after.
                 val oldest = oldest(change.plans)
                 if (change.more && oldest != null) engine?.let { scope.launch { it.requestPlanHistory(oldest) } }

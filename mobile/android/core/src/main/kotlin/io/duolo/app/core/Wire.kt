@@ -1055,9 +1055,14 @@ sealed interface DesktopMessage {
     ) : DesktopMessage
 
     /** Plans left out of the window ([PhoneMessage.PlanHistory]), and their tasks the window left out (cut as its rows);
-     *  [rev] and [request] as [TaskPage]'s. */
+     *  [states] the states of those that didn't fit the page; [rev] and [request] as [TaskPage]'s. */
     data class PlanHistory(
-        val plans: List<PlanOverview>, val tasks: List<TaskOverview>, val more: Boolean, val rev: Long = 0, val request: String? = null,
+        val plans: List<PlanOverview>,
+        val tasks: List<TaskOverview>,
+        val more: Boolean,
+        val rev: Long = 0,
+        val request: String? = null,
+        val states: Map<Long, String> = emptyMap(),
     ) : DesktopMessage
 
     /** A project's branches ([PhoneMessage.Branches]). */
@@ -1107,6 +1112,9 @@ sealed interface DesktopMessage {
                     (o["more"] as? JsonPrimitive)?.booleanOrNull ?: false,
                     (o["rev"] as? JsonPrimitive)?.longOrNull ?: 0,
                     (o["request"] as? JsonPrimitive)?.contentOrNull,
+                    (o["states"] as? JsonObject).orEmpty().mapNotNull { (id, state) ->
+                        id.toLongOrNull()?.let { task -> (state as? JsonPrimitive)?.contentOrNull?.let { task to it } }
+                    }.toMap(),
                 )
                 "branches" -> Branches(
                     text("project"), (o["branch"] as? JsonPrimitive)?.contentOrNull ?: "",

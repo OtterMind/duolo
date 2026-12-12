@@ -554,8 +554,8 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
     /// `request` is the request's (none from an older computer).
     case taskPage(project: String?, tasks: [TaskOverview], more: Bool, rev: Int64, request: String?)
     /// Plans left out of the window (`PhoneMessage.planHistory`), and their tasks the window left out (cut as its rows);
-    /// `rev` and `request` as `taskPage`'s.
-    case planHistory(plans: [PlanOverview], tasks: [TaskOverview], more: Bool, rev: Int64, request: String?)
+    /// `states` the states of those that didn't fit the page; `rev` and `request` as `taskPage`'s.
+    case planHistory(plans: [PlanOverview], tasks: [TaskOverview], states: [Int64: String], more: Bool, rev: Int64, request: String?)
     /// A project's branches (`PhoneMessage.branches`).
     case branches(project: String, branch: String, branches: [String])
     /// 这个版本还不认识的消息，忽略。
@@ -563,7 +563,7 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
 
     private enum Keys: String, CodingKey {
         case type, task, events, latest, finishedAt, output, id, result, round, review, unavailable, changes, error, path, to, diff
-        case project, tasks, more, plans, branch, branches, rev, request
+        case project, tasks, more, plans, branch, branches, rev, request, states
     }
 
     public init(from decoder: Decoder) throws {
@@ -604,7 +604,11 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
         case "plan_history":
             self = .planHistory(
                 plans: try c.decodeIfPresent([PlanOverview].self, forKey: .plans) ?? [],
-                tasks: try c.decodeIfPresent([TaskOverview].self, forKey: .tasks) ?? [], more: try c.decodeIfPresent(Bool.self, forKey: .more) ?? false,
+                tasks: try c.decodeIfPresent([TaskOverview].self, forKey: .tasks) ?? [],
+                states: Dictionary(
+                    ((try? c.decodeIfPresent([String: String].self, forKey: .states)) ?? [:]).compactMap { id, state in Int64(id).map { ($0, state) } },
+                    uniquingKeysWith: { a, _ in a }),
+                more: try c.decodeIfPresent(Bool.self, forKey: .more) ?? false,
                 rev: try c.decodeIfPresent(Int64.self, forKey: .rev) ?? 0, request: try c.decodeIfPresent(String.self, forKey: .request))
         case "branches":
             self = .branches(

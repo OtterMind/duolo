@@ -6,23 +6,23 @@ package io.duolo.app.core
   * cancelled and fully done plans go under "Done" in the request history. [done] is finished task rows plus actions with an outcome, [total] is task rows plus actions not skipped.
  */
 data class PlanProgress(val rows: List<Row>, val done: Int, val total: Int, val finished: Boolean, val group: Group) {
-    /** 方案里一个建好的任务；[task] 为空时已经关闭。 */
-    data class Row(val id: Long, val title: String, val task: TaskOverview?, val review: Boolean, val done: Boolean) {
-        /** 任务的状态码，关闭了的是 `closed`。 */
-        val state: String get() = task?.state ?: "closed"
-    }
+    /** A task the plan made; [task] is null when its row isn't here (closed, or only its [state] is known). [state] is
+     *  its state code, `closed` for one closed. */
+    data class Row(val id: Long, val title: String, val task: TaskOverview?, val review: Boolean, val done: Boolean, val state: String)
 
     enum class Group { Active, Done }
 
     companion object {
-        fun of(plan: PlanOverview, tasks: List<TaskOverview>): PlanProgress {
+        /** [states]: those of tasks not among [tasks] that the computer told of with the plan history (they didn't fit its
+         *  page); a task in neither is closed. */
+        fun of(plan: PlanOverview, tasks: List<TaskOverview>, states: Map<Long, String> = emptyMap()): PlanProgress {
             val rows = plan.items.mapNotNull { item ->
                 val id = item.created ?: return@mapNotNull null
                 val task = tasks.firstOrNull { it.id == id }
-                val state = task?.state ?: "closed"
+                val state = task?.state ?: states[id] ?: "closed"
                 val done = state == "closed" || state == "passed" || state == "reviewed" ||
                     (!item.review && (state == "written" || state == "ended"))
-                Row(id, item.title, task, item.review, done)
+                Row(id, item.title, task, item.review, done, state)
             }
             val actions = plan.actions.filter { it.status != "skipped" }
             val done = rows.count { it.done } + actions.count { it.status != null }

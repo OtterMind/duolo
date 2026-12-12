@@ -537,7 +537,7 @@ private fun Records(back: () -> Unit, open: (Long) -> Unit) {
     val t = model.t
     // The overview's window holds the latest plans only: the rest are read for this list.
     LaunchedEffect(Unit) { model.loadPlanHistory() }
-    val rows = model.allBotPlans.reversed().map { it to PlanProgress.of(it, model.botTasks) }
+    val rows = model.allBotPlans.reversed().map { it to PlanProgress.of(it, model.botTasks, model.historyStates) }
     SheetTitle(t("bot.history"), back)
     if (rows.isEmpty()) Label(t("bot.historyEmpty"), Modifier.padding(20.dp), color = palette.muted)
     listOf(PlanProgress.Group.Active to "bot.historyActive", PlanProgress.Group.Done to "bot.historyDone").forEach { (group, key) ->

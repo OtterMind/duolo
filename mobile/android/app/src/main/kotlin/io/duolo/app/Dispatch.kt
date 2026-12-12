@@ -231,7 +231,7 @@ fun PlanCard(plan: PlanOverview, open: (Long) -> Unit, revise: () -> Unit, say: 
     val model = LocalModel.current
     val t = model.t
     val proposed = plan.status == "proposed"
-    val progress = PlanProgress.of(plan, model.botTasks)
+    val progress = PlanProgress.of(plan, model.botTasks, model.historyStates)
     val approved = plan.status == "approved" && progress.total > 0
     // 点开看需求全文的几项；只有一项时一开始就展开。
     var expanded by rememberSaveable(plan.id) { mutableStateOf(emptySet<Int>()) }

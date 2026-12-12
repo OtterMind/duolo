@@ -269,13 +269,16 @@ pub enum DesktopMessage {
         request: Option<String>,
     },
     /// Plans left out of the overview ([`PhoneMessage::PlanHistory`]); `more` when there are older ones still. `tasks`
-    /// are their tasks not in the window, cut as its rows are, so phones tell how far each plan got; `rev` as
-    /// [`DesktopMessage::TaskPage`]'s.
+    /// are their tasks not in the window, cut as its rows are, so phones tell how far each plan got; `states` the
+    /// states of those that didn't fit the page, by task id (one gone from the computer is in neither: closed); `rev`
+    /// as [`DesktopMessage::TaskPage`]'s.
     PlanHistory {
         #[serde(default)]
         plans: Vec<PlanOverview>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tasks: Vec<TaskOverview>,
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        states: std::collections::BTreeMap<String, TaskState>,
         #[serde(default)]
         more: bool,
         #[serde(default, skip_serializing_if = "is_zero_u64")]

@@ -11,8 +11,8 @@ public struct PlanProgress: Sendable {
         public var task: TaskOverview?
         public var review: Bool
         public var done: Bool
-        /// 任务的状态码，关闭了的是 `closed`。
-        public var state: String { task?.state ?? "closed" }
+        /// The task's state code; `closed` for one closed.
+        public var state: String
     }
 
     public enum Group: String, Sendable { case active, done }
@@ -25,13 +25,15 @@ public struct PlanProgress: Sendable {
     public var finished: Bool
     public var group: Group
 
-    public init(_ plan: PlanOverview, tasks: [TaskOverview]) {
+    /// `states`: those of tasks not among `tasks` that the computer told of with the plan history (they didn't fit its
+    /// page); a task in neither is closed.
+    public init(_ plan: PlanOverview, tasks: [TaskOverview], states: [Int64: String] = [:]) {
         rows = plan.items.compactMap { item in
             guard let id = item.created else { return nil }
             let task = tasks.first { $0.id == id }
-            let state = task?.state ?? "closed"
+            let state = task?.state ?? states[id] ?? "closed"
             let done = ["closed", "passed", "reviewed"].contains(state) || (!item.review && ["written", "ended"].contains(state))
-            return Row(id: id, title: item.title, task: task, review: item.review, done: done)
+            return Row(id: id, title: item.title, task: task, review: item.review, done: done, state: state)
         }
         let actions = plan.actions.filter { $0.status != "skipped" }
         done = rows.filter(\.done).count + actions.filter { $0.status != nil }.count

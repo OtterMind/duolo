@@ -201,6 +201,7 @@ final class AppModel {
         diffs = [:]
         olderMore = [:]
         historyPlans = []
+        historyStates = [:]
         historyAsked = false
         branchLists = [:]
         link = .connecting
@@ -261,10 +262,12 @@ final class AppModel {
             // Their tasks went with the pages (and an answer on its way is dropped): read again.
             if historyAsked {
                 historyPlans = []
+                historyStates = [:]
                 Task { await loadPlanHistory() }
             }
-        case .planHistory(let plans, let more):
+        case .planHistory(let plans, let states, let more):
             for plan in plans where !historyPlans.contains(where: { $0.id == plan.id }) { historyPlans.append(plan) }
+            historyStates.merge(states) { _, new in new }
             // A few pages at most (the computer keeps a page within bounds): the rest come right after.
             if more, let oldest = Self.oldest(plans), let engine { Task { await engine.requestPlanHistory(before: oldest) } }
         case .branches(let project, _, let list):
@@ -281,6 +284,8 @@ final class AppModel {
     private var olderAsked = 0
     /// Plans left out of the window, read for the request history.
     private(set) var historyPlans: [PlanOverview] = []
+    /// How far their tasks that didn't fit the history's pages got (`PlanProgress`'s `states`).
+    private(set) var historyStates: [Int64: String] = [:]
     /// The request history was read for this computer: read again when the pages start over.
     private var historyAsked = false
     /// Each project's branches, read for a new task's base.

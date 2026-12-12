@@ -284,7 +284,7 @@ struct PlanCardView: View {
     var body: some View {
         let t = model.t
         let proposed = plan.status == "proposed"
-        let progress = PlanProgress(plan, tasks: model.botTasks)
+        let progress = PlanProgress(plan, tasks: model.botTasks, states: model.historyStates)
         let approved = plan.status == "approved" && progress.total > 0
         let left = progress.rows.filter { $0.task != nil }.map { "#\($0.id)" }.joined(separator: " ")
         VStack(alignment: .leading, spacing: 0) {

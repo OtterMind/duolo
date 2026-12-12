@@ -22,6 +22,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -1055,14 +1056,15 @@ sealed interface DesktopMessage {
     ) : DesktopMessage
 
     /** Plans left out of the window ([PhoneMessage.PlanHistory]), and their tasks the window left out (cut as its rows);
-     *  [states] the states of those that didn't fit the page; [rev] and [request] as [TaskPage]'s. */
+     *  [states] the states of those that didn't fit the page (with how many issues, from `issues`); [rev] and [request]
+     *  as [TaskPage]'s. */
     data class PlanHistory(
         val plans: List<PlanOverview>,
         val tasks: List<TaskOverview>,
         val more: Boolean,
         val rev: Long = 0,
         val request: String? = null,
-        val states: Map<Long, String> = emptyMap(),
+        val states: Map<Long, PlanTaskState> = emptyMap(),
     ) : DesktopMessage
 
     /** A project's branches ([PhoneMessage.Branches]). */
@@ -1113,7 +1115,10 @@ sealed interface DesktopMessage {
                     (o["rev"] as? JsonPrimitive)?.longOrNull ?: 0,
                     (o["request"] as? JsonPrimitive)?.contentOrNull,
                     (o["states"] as? JsonObject).orEmpty().mapNotNull { (id, state) ->
-                        id.toLongOrNull()?.let { task -> (state as? JsonPrimitive)?.contentOrNull?.let { task to it } }
+                        val issues = ((o["issues"] as? JsonObject)?.get(id) as? JsonPrimitive)?.intOrNull ?: 0
+                        id.toLongOrNull()?.let { task ->
+                            (state as? JsonPrimitive)?.contentOrNull?.let { task to PlanTaskState(it, issues) }
+                        }
                     }.toMap(),
                 )
                 "branches" -> Branches(

@@ -244,8 +244,8 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
     /// with a new row is kept as that row.
     @Test func planStatesFollowPatches() async throws {
         actor Seen {
-            var last: [Int64: String]?
-            func add(_ states: [Int64: String]) { last = states }
+            var last: [Int64: PlanTaskState]?
+            func add(_ states: [Int64: PlanTaskState]) { last = states }
         }
         let rig = try Rig()
         let seen = Seen()
@@ -260,8 +260,8 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         let request = rig.received.last { $0["type"].string == "plan_history" }?["request"].string ?? ""
         let agent = #"{"kind":"claude","name":"Claude"}"#
         let plan = #"{"id":1,"title":"P","createdAt":1,"items":[{"title":"x","writer":\#(agent),"reviewer":\#(agent),"created":5},{"title":"y","writer":\#(agent),"reviewer":\#(agent),"created":6}],"status":"approved"}"#
-        rig.desktop(#"{"v":1,"type":"plan_history","plans":[\#(plan)],"states":{"5":"writing","6":"writing"},"more":false,"rev":10,"request":"\#(request)"}"#)
-        try await until("states") { await seen.last == [5: "writing", 6: "writing"] }
+        rig.desktop(#"{"v":1,"type":"plan_history","plans":[\#(plan)],"states":{"5":"issues","6":"writing"},"issues":{"5":3},"more":false,"rev":10,"request":"\#(request)"}"#)
+        try await until("states") { await seen.last == [5: PlanTaskState("issues", issues: 3), 6: PlanTaskState("writing")] }
         rig.desktop(#"{"v":1,"type":"overview_patch","rev":11,"base":10,"deleted":[5],"olderTasks":[\#(task(6, v: "b", state: "passed"))]}"#)
         try await until("followed") { await seen.last == [:] }
         #expect(try rig.store.overview("mac")?.tasks.first { $0.id == 6 }?.state == "passed")

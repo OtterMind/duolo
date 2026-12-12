@@ -111,7 +111,7 @@ class SyncEngine(
 
         /** How far the plan history's tasks it gave no rows for got, all of them ([PlanProgress.of]'s `states`): kept as
          *  patches have them, a task gone dropped. */
-        data class PlanStates(val states: Map<Long, String>) : Change
+        data class PlanStates(val states: Map<Long, PlanTaskState>) : Change
         /** A project's branches ([requestBranches]). */
         data class Branches(val project: String, val branch: String, val branches: List<String>) : Change
     }
@@ -193,7 +193,7 @@ class SyncEngine(
      *  the window and kept already): a page read before has it older ([fresh]). Only kept while pages are asked for. */
     private val olderAt = mutableMapOf<Long, Pair<Long, TaskOverview?>>()
     /** The states of tasks the plan history gave no rows for ([Change.PlanStates]). */
-    private val planStates = mutableMapOf<Long, String>()
+    private val planStates = mutableMapOf<Long, PlanTaskState>()
     /** The pages and plan histories asked for and not answered, by their `request`: an answer to none other is from
      *  before the pages started over. */
     private val pagesAsked = mutableSetOf<String>()

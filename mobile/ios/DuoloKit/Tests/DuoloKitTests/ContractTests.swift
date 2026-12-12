@@ -210,9 +210,10 @@ extension JSONValue {
                 kinds.append("planHistory")
                 #expect(!more && plans.map(\.id) == [3] && rev == 1795370000000 && request == "p8")
                 // Each task the plan made, as a row or only how far it got.
-                #expect(tasks.map(\.id) == [3] && states == [5: "writing"])
+                #expect(tasks.map(\.id) == [3] && states == [5: PlanTaskState("issues", issues: 3)])
                 #expect(Set(tasks.map(\.id) + states.keys) == Set(plans[0].items.compactMap(\.created)))
-                #expect(PlanProgress(plans[0], tasks: tasks, states: states).rows.map(\.state) == ["needs_you", "writing"])
+                let rows = PlanProgress(plans[0], tasks: tasks, states: states).rows
+                #expect(rows.map(\.state) == ["needs_you", "issues"] && rows.map(\.issues) == [0, 3])
             case .branches(let project, let branch, let branches):
                 kinds.append("branches")
                 #expect(project == "shop" && branch == "main" && branches == ["main", "develop", "release/1.2"])

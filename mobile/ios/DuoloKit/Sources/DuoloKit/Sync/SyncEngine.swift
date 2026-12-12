@@ -45,7 +45,7 @@ public actor SyncEngine {
         case planHistory(plans: [PlanOverview], more: Bool)
         /// How far the plan history's tasks it gave no rows for got, all of them (`PlanProgress`'s `states`): kept as
         /// patches have them, a task gone dropped.
-        case planStates([Int64: String])
+        case planStates([Int64: PlanTaskState])
         /// A project's branches (`requestBranches`).
         case branches(project: String, branch: String, branches: [String])
     }
@@ -128,7 +128,7 @@ public actor SyncEngine {
     /// the window and kept already): a page read before has it older (`fresh`). Only kept while pages are asked for.
     private var olderAt: [Int64: (rev: Int64, row: TaskOverview?)] = [:]
     /// The states of tasks the plan history gave no rows for (`Change.planStates`).
-    private var planStates: [Int64: String] = [:]
+    private var planStates: [Int64: PlanTaskState] = [:]
     /// The pages and plan histories asked for and not answered, by their `request`: an answer to none other is from
     /// before the pages started over.
     private var pagesAsked: Set<String> = []

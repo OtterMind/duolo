@@ -286,7 +286,7 @@ final class AppModel {
     /// Plans left out of the window, read for the request history.
     private(set) var historyPlans: [PlanOverview] = []
     /// How far their tasks that didn't fit the history's pages got (`PlanProgress`'s `states`).
-    private(set) var historyStates: [Int64: String] = [:]
+    private(set) var historyStates: [Int64: PlanTaskState] = [:]
     /// The request history was read for this computer: read again when the pages start over.
     private var historyAsked = false
     /// Each project's branches, read for a new task's base.

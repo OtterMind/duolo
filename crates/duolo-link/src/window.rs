@@ -47,65 +47,74 @@ const OLDER_ROW_BYTES: usize = crate::desk::MAX_PLAIN / 2;
 /// span, all such rows together, not once a second (Orca's 30 s; docs/design/push-pacing.md, P1).
 const HOLD_MS: u64 = 30_000;
 
-/// The tasks outside the window a phone keeps (read in pages, with plans, or left the window), at most this many: the
-/// oldest are let go, and a phone may then keep one this computer no longer tells it of (T3 Code keeps as many).
+/// The tasks outside the window a phone keeps, at most this many: the least recently given are let go, and the phone
+/// may then keep one this computer no longer tells it of (T3 Code keeps as many).
 const KEPT: usize = 2048;
 
-/// The tasks outside the window a phone keeps, oldest first: only these are patched or said to be gone.
+/// What a phone has of the tasks outside the window: the [`mark`] of the version it has of each and the overview rev
+/// that version is of, as it was given them (rows in pages, with plans and in patches; the window's rows as they left
+/// it; states with plans). Only these are patched or said to be gone.
 #[derive(Debug, Default, Clone)]
 pub struct Kept {
+    /// Least recently given first.
     order: std::collections::VecDeque<TaskId>,
-    /// Each, and for one read in a page the [`mark`] of what the page had and the overview's rev it was read at: the
-    /// phone has that, not what the last overview it was sent had.
-    given: HashMap<TaskId, Option<(u64, u64)>>,
+    has: HashMap<TaskId, (u64, u64)>,
 }
 
 impl Kept {
-    /// The phone keeps `tasks`, each as the window it was sent had it (no mark) or as a page gave it.
-    pub fn add(&mut self, tasks: impl IntoIterator<Item = (TaskId, Option<(u64, u64)>)>) {
-        for (task, given) in tasks {
-            if self.given.insert(task, given).is_none() {
-                self.order.push_back(task);
-            }
+    /// A page (or a plan's) of the overview at `rev` gave the phone `task` as `mark`: not over what a patch of a later
+    /// rev gave it, which the phone keeps over the page (a page read before a patch is answered first).
+    pub fn read(&mut self, task: TaskId, mark: u64, rev: u64) {
+        if self.has.get(&task).is_none_or(|(_, at)| *at <= rev) {
+            self.put(task, mark, rev);
         }
+    }
+
+    /// The plan history gave the phone only `task`'s state, of the overview at `rev`: what it has when it has nothing
+    /// else of the task; a row it has stays what it goes by.
+    pub fn read_state(&mut self, task: TaskId, mark: u64, rev: u64) {
+        if !self.has.contains_key(&task) {
+            self.put(task, mark, rev);
+        }
+    }
+
+    /// A patch of the overview at `rev` leaves the phone with `task` as `mark`: it puts that in place of any it has.
+    pub fn patched(&mut self, task: TaskId, mark: u64, rev: u64) {
+        self.put(task, mark, rev);
+    }
+
+    fn put(&mut self, task: TaskId, mark: u64, rev: u64) {
+        if self.has.insert(task, (mark, rev)).is_some() {
+            self.order.retain(|t| *t != task);
+        }
+        self.order.push_back(task);
         while self.order.len() > KEPT {
             if let Some(oldest) = self.order.pop_front() {
-                self.given.remove(&oldest);
+                self.has.remove(&oldest);
             }
         }
     }
 
     pub fn remove(&mut self, tasks: &[TaskId]) {
-        let before = self.given.len();
+        let before = self.has.len();
         for task in tasks {
-            self.given.remove(task);
+            self.has.remove(task);
         }
-        if self.given.len() != before {
-            self.order.retain(|t| self.given.contains_key(t));
-        }
-    }
-
-    /// The phone was sent the overview at `rev` with what changed in these since: they are as that has them, but for
-    /// those a page read later gave.
-    pub fn settle(&mut self, rev: u64) {
-        for given in self.given.values_mut() {
-            if given.is_some_and(|(_, at)| at <= rev) {
-                *given = None;
-            }
+        if self.has.len() != before {
+            self.order.retain(|t| self.has.contains_key(t));
         }
     }
 
     pub fn contains(&self, task: &TaskId) -> bool {
-        self.given.contains_key(task)
+        self.has.contains_key(task)
     }
 
-    /// What a page gave of `task`, when one did since.
     fn mark(&self, task: &TaskId) -> Option<u64> {
-        self.given.get(task).copied().flatten().map(|(mark, _)| mark)
+        self.has.get(task).map(|(mark, _)| *mark)
     }
 
     fn ids(&self) -> impl Iterator<Item = TaskId> + '_ {
-        self.given.keys().copied()
+        self.has.keys().copied()
     }
 }
 
@@ -448,17 +457,12 @@ pub fn mark(task: &TaskOverview) -> u64 {
     hasher.finish()
 }
 
-/// What a phone that has the window `sent` and keeps the tasks `kept` outside it needs to have `now` (of `whole`): what
-/// changed in the window, the tasks it has gone from the computer, and those of `kept` that changed or that an earlier
-/// patch had no room for (`owed`), the latest first within [`OLDER_BYTES`], for the phone to put in place of the ones it
-/// keeps. Returns it and the tasks it had no room for.
-pub fn patch(
-    sent: &Window,
-    now: &Window,
-    whole: &Overview,
-    owed: &HashSet<TaskId>,
-    kept: &Kept,
-) -> (OverviewPatch, HashSet<TaskId>) {
+/// What a phone that has the window `sent` and the tasks `kept` outside it needs to have `now` (of `whole`): what
+/// changed in the window, the tasks it has gone from the computer, and the rows of those it keeps (with those leaving
+/// the window now, as the window it has had them) that differ from what it has, the latest first within
+/// [`OLDER_BYTES`]. Returns it; what the phone then has of the tasks outside the window, as each task and the [`mark`]
+/// of its row, for [`Kept::patched`]; and whether some rows had no room (they go in the next patch).
+pub fn patch(sent: &Window, now: &Window, whole: &Overview, kept: &Kept) -> (OverviewPatch, Vec<(TaskId, u64)>, bool) {
     let mut patch = OverviewPatch::between(&sent.view, &now.view);
     let had: HashSet<TaskId> = sent.view.tasks.iter().map(|t| t.id).chain(kept.ids()).collect();
     patch.deleted = had.iter().filter(|id| !now.marks.contains_key(id)).copied().collect();
@@ -466,23 +470,33 @@ pub fn patch(
     let shown: HashSet<TaskId> = now.view.tasks.iter().map(|t| t.id).collect();
     // Those leaving the window it keeps too, as the window it has had them.
     let leaving: HashSet<TaskId> = sent.view.tasks.iter().map(|t| t.id).filter(|id| !shown.contains(id)).collect();
+    // What the phone has of each: one leaving it, the window's row (the phone puts that over any it read in a page).
+    let has = |id: &TaskId| {
+        if leaving.contains(id) {
+            sent.marks.get(id).copied()
+        } else {
+            kept.mark(id)
+        }
+    };
+    let mut given: Vec<(TaskId, u64)> = leaving
+        .iter()
+        .filter(|id| now.marks.contains_key(id))
+        .filter_map(|id| Some((*id, *sent.marks.get(id)?)))
+        .collect();
     let mut changed: Vec<&TaskOverview> = whole
         .tasks
         .iter()
-        .filter(|t| !shown.contains(&t.id) && (kept.contains(&t.id) || leaving.contains(&t.id)))
-        .filter(|t| {
-            let has = kept.mark(&t.id).or_else(|| sent.marks.get(&t.id).copied());
-            owed.contains(&t.id) || has.is_some_and(|m| Some(&m) != now.marks.get(&t.id))
-        })
+        .filter(|t| !shown.contains(&t.id) && (leaving.contains(&t.id) || kept.contains(&t.id)))
+        .filter(|t| has(&t.id).is_some_and(|m| Some(&m) != now.marks.get(&t.id)))
         .collect();
     changed.sort_by_key(|t| Reverse((t.updated_at, t.id.0)));
     // What the patch has room for besides what changed in the window, within what the server takes.
     let room = crate::desk::MAX_PLAIN.saturating_sub(serialized(&patch) + 1024);
     let mut bytes = 0;
-    let mut left = HashSet::new();
+    let mut behind = false;
     for task in changed {
         if bytes > OLDER_BYTES {
-            left.insert(task.id);
+            behind = true;
             continue;
         }
         let row = row(task);
@@ -492,12 +506,14 @@ pub fn patch(
         }
         bytes += size;
         if (bytes > OLDER_BYTES && !patch.older_tasks.is_empty()) || bytes > room {
-            left.insert(task.id);
+            behind = true;
             continue;
         }
+        given.retain(|(id, _)| *id != task.id);
+        given.push((task.id, now.marks[&task.id]));
         patch.older_tasks.push(row);
     }
-    (patch, left)
+    (patch, given, behind)
 }
 
 /// Tasks left out of the window, newest first, after `before`; `project` only that project's. A page holds
@@ -554,6 +570,7 @@ pub fn plan_page(overview: &Overview, view: &Overview, before: Option<(u64, Opti
     let mut plans = Vec::new();
     let mut tasks = Vec::new();
     let mut states = BTreeMap::new();
+    let mut issues = BTreeMap::new();
     let mut bytes = 0;
     for plan in &left {
         // Each task once, though the plan names it twice.
@@ -574,6 +591,9 @@ pub fn plan_page(overview: &Overview, view: &Overview, before: Option<(u64, Opti
             if bytes + size > PAGE_BYTES {
                 // Past the page: only how far it got.
                 states.insert(row.id, row.state);
+                if row.state == TaskState::Issues {
+                    issues.insert(row.id, row.review.as_ref().map_or(0, |r| r.issues));
+                }
                 continue;
             }
             seen.insert(row.id);
@@ -582,7 +602,7 @@ pub fn plan_page(overview: &Overview, view: &Overview, before: Option<(u64, Opti
         }
     }
     let more = plans.len() < left.len();
-    PlanPage { plans, tasks, states, more }
+    PlanPage { plans, tasks, states, issues, more }
 }
 
 /// A page of the plans left out of the window ([`plan_page`]).
@@ -593,6 +613,8 @@ pub struct PlanPage {
     pub tasks: Vec<TaskOverview>,
     /// The states of their tasks past the page's bytes.
     pub states: BTreeMap<TaskId, TaskState>,
+    /// How many issues each of those found, for those in [`TaskState::Issues`].
+    pub issues: BTreeMap<TaskId, u32>,
     /// There are older plans still.
     pub more: bool,
 }
@@ -876,14 +898,29 @@ mod tests {
         assert_eq!(watched[0].updated_at, 5, "open on a phone");
     }
 
+    /// What a phone keeps that read `tasks` in pages of the overview at `rev`.
+    fn kept_of(tasks: &[TaskOverview], rev: u64) -> Kept {
+        let mut kept = Kept::default();
+        for t in tasks {
+            kept.read(t.id, mark(t), rev);
+        }
+        kept
+    }
+
+    /// What a phone keeps once it has `given` by a patch of the overview at `rev` (as `Link` records it).
+    fn patched(kept: &mut Kept, given: &[(TaskId, u64)], rev: u64) {
+        for (task, mark) in given {
+            kept.patched(*task, *mark, rev);
+        }
+    }
+
     /// From one window to the next, phones hear of the tasks they have gone from the computer and of the ones they keep
-    /// outside the window that changed (to put in place of those), the latest first and within bytes; a phone that keeps
-    /// none hears only of its window.
+    /// outside the window that changed (to put in place of those), the latest first and within bytes; a phone that
+    /// keeps none hears only of its window.
     #[test]
     fn a_patch_tells_of_tasks_outside_the_window() {
         let tasks: Vec<TaskOverview> = (1..=100).map(|i| task(i, "written", i)).collect();
-        let mut all = Kept::default();
-        all.add(tasks.iter().map(|t| (t.id, None)));
+        let all = kept_of(&tasks, 5);
         let before = Window::of(&overview(tasks.clone()));
         let mut after_tasks = tasks.clone();
         after_tasks[4].title = "renamed".into();
@@ -891,12 +928,11 @@ mod tests {
         after_tasks.retain(|t| t.id.0 != 6 && t.id.0 != 100);
         let whole = Overview { rev: 6, ..overview(after_tasks) };
         let after = Window::of(&whole);
-        let none = HashSet::new();
-        let (only_window, _) = patch(&before, &after, &whole, &none, &Kept::default());
+        let (only_window, _, _) = patch(&before, &after, &whole, &Kept::default());
         assert_eq!(only_window.deleted, [TaskId(100)]);
         assert!(only_window.older_tasks.is_empty());
-        let (patch, left) = patch(&before, &after, &whole, &none, &all);
-        assert!(left.is_empty());
+        let (patch, _, behind) = patch(&before, &after, &whole, &all);
+        assert!(!behind);
         assert_eq!(patch.deleted, [TaskId(6), TaskId(100)]);
         let older: Vec<u64> = patch.older_tasks.iter().map(|t| t.id.0).collect();
         assert_eq!(older, [8, 5], "the latest first");
@@ -910,45 +946,54 @@ mod tests {
         }
         let whole = Overview { rev: 7, ..overview(many) };
         let now = Window::of(&whole);
-        let (patch, left) = super::patch(&before, &now, &whole, &HashSet::new(), &all);
+        let mut kept = all.clone();
+        let (patch, given, mut behind) = super::patch(&before, &now, &whole, &kept);
         assert!(!patch.older_tasks.is_empty() && serialized(&patch.older_tasks) <= OLDER_BYTES);
         assert_eq!(patch.older_tasks[0].id.0, 40);
+        assert!(behind);
         // What had no room goes in the next patches, though nothing changed since.
+        patched(&mut kept, &given, 7);
         let mut sent: HashSet<u64> = patch.older_tasks.iter().map(|t| t.id.0).collect();
-        let mut owed = left;
-        assert_eq!(sent.len() + owed.len(), 40);
-        while !owed.is_empty() {
-            let (next, left) = super::patch(&now, &now, &whole, &owed, &all);
+        while behind {
+            let (next, given, more) = super::patch(&now, &now, &whole, &kept);
             assert!(!next.older_tasks.is_empty());
             sent.extend(next.older_tasks.iter().map(|t| t.id.0));
-            owed = left;
+            patched(&mut kept, &given, 7);
+            behind = more;
         }
         assert_eq!(sent, (1..=40).collect());
+        let (last, _, _) = super::patch(&now, &now, &whole, &kept);
+        assert!(last.older_tasks.is_empty(), "each once");
 
         // A row past the bytes on its own still goes, first in a patch.
         let mut big = tasks.clone();
         big[0].title = "t".repeat(40_000);
+        big[1].title = "renamed".into();
         let whole = Overview { rev: 8, ..overview(big) };
         let now = Window::of(&whole);
-        let owed: HashSet<TaskId> = [TaskId(1), TaskId(2)].into();
-        let (first, left) = super::patch(&now, &now, &whole, &owed, &all);
-        let (second, left) = super::patch(&now, &now, &whole, &left, &all);
-        assert!(left.is_empty());
+        let mut kept = all.clone();
+        let (first, given, behind) = super::patch(&now, &now, &whole, &kept);
+        assert!(behind);
+        patched(&mut kept, &given, 8);
+        let (second, _, behind) = super::patch(&now, &now, &whole, &kept);
+        assert!(!behind);
         let mut sent: Vec<u64> = first.older_tasks.iter().chain(&second.older_tasks).map(|t| t.id.0).collect();
         sent.sort_unstable();
         assert_eq!(sent, [1, 2]);
-        // One past what any patch could hold isn't owed: phones keep what they have.
+        // One past what any patch could hold isn't behind on: phones keep what they have.
         let mut huge = tasks.clone();
         huge[0].title = "t".repeat(OLDER_ROW_BYTES);
+        huge[1].title = "renamed".into();
         let whole = Overview { rev: 9, ..overview(huge) };
         let now = Window::of(&whole);
-        let (patch, left) = super::patch(&now, &now, &whole, &owed, &all);
-        assert!(left.is_empty());
+        let (patch, _, behind) = super::patch(&now, &now, &whole, &all);
+        assert!(!behind);
         assert_eq!(patch.older_tasks.iter().map(|t| t.id.0).collect::<Vec<_>>(), [2]);
     }
 
-    /// A task that changed as it left the window goes with the patch, as the phone keeps the row it had; one a page gave
-    /// the phone goes when it differs from what the page had, though it is as the window last sent had it.
+    /// A task that changed as it left the window goes with the patch, as the phone puts the row it had in place of any;
+    /// one a page gave the phone goes when it differs from what the page had, though it is as the window last sent had
+    /// it.
     #[test]
     fn a_patch_has_what_left_the_window_and_what_pages_gave() {
         let tasks: Vec<TaskOverview> = (1..=61).map(|i| task(i, "written", i)).collect();
@@ -959,28 +1004,64 @@ mod tests {
         next.push(task(62, "written", 62));
         let whole = overview(next.clone());
         let after = Window::of(&whole);
-        let (patch, left) = patch(&before, &after, &whole, &HashSet::new(), &Kept::default());
-        assert!(left.is_empty() && patch.removed == [TaskId(2)]);
+        let (patch, given, behind) = patch(&before, &after, &whole, &Kept::default());
+        assert!(!behind && patch.removed == [TaskId(2)]);
         let older: Vec<(u64, TaskState)> = patch.older_tasks.iter().map(|t| (t.id.0, t.state)).collect();
         assert_eq!(older, [(2, TaskState::Passed)]);
+        assert_eq!(given, [(TaskId(2), mark(&next[1]))]);
+        // A page gave the phone the new state first: the window's row it puts in place of that goes back to it.
+        let page = kept_of(&next[1..2], 3);
+        let (patch, _, _) = super::patch(&before, &after, &whole, &page);
+        assert_eq!(patch.older_tasks.iter().map(|t| t.state).collect::<Vec<_>>(), [TaskState::Passed]);
+        // Unchanged as it left: the phone has it as the window had it.
+        let (patch, given, _) =
+            super::patch(&before, &Window::of(&overview(tasks.clone())), &overview(tasks.clone()), &page);
+        assert!(patch.older_tasks.is_empty());
+        assert!(given.is_empty(), "nothing left the window");
 
         // Task 1 went from A to B and back while the phone read B in a page.
         let mut b = tasks.clone();
         b[0].title = "B".into();
-        let mut kept = Kept::default();
-        kept.add([(TaskId(1), Some((mark(&b[0]), 9)))]);
-        let (patch, _) = super::patch(&before, &before, &overview(tasks.clone()), &HashSet::new(), &kept);
+        let mut kept = kept_of(&b[..1], 9);
+        let (patch, given, _) = super::patch(&before, &before, &overview(tasks.clone()), &kept);
         assert_eq!(patch.older_tasks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Task 1"]);
-        kept.settle(9);
-        let (patch, _) = super::patch(&before, &before, &overview(tasks), &HashSet::new(), &kept);
-        assert!(patch.older_tasks.is_empty(), "as the window had it, after an overview at that rev");
+        patched(&mut kept, &given, 9);
+        let (patch, _, _) = super::patch(&before, &before, &overview(tasks), &kept);
+        assert!(patch.older_tasks.is_empty(), "as the last patch had it");
+    }
+
+    /// What a phone has of a task: a page doesn't undo a patch of a later overview (the phone keeps the patch's row
+    /// over it), a state doesn't stand in for a row, and one given again is let go last.
+    #[test]
+    fn what_a_phone_keeps() {
+        let one = TaskId(1);
+        let mut kept = Kept::default();
+        kept.patched(one, 10, 10);
+        kept.read(one, 9, 9);
+        assert_eq!(kept.mark(&one), Some(10), "a page read before the patch");
+        kept.read(one, 11, 11);
+        assert_eq!(kept.mark(&one), Some(11));
+        kept.patched(one, 12, 10);
+        assert_eq!(kept.mark(&one), Some(12), "the phone puts a patch's row in place of any");
+        kept.read_state(one, 13, 13);
+        assert_eq!(kept.mark(&one), Some(12), "its row is what it goes by");
+        kept.read_state(TaskId(2), 13, 13);
+        assert_eq!(kept.mark(&TaskId(2)), Some(13), "nothing else of it");
+
+        let mut kept = Kept::default();
+        for i in 1..=KEPT as u64 {
+            kept.read(TaskId(i), i, 1);
+        }
+        kept.read(one, 1, 2);
+        kept.read(TaskId(KEPT as u64 + 1), 0, 2);
+        assert!(kept.contains(&one) && !kept.contains(&TaskId(2)), "the least recently given goes");
+        assert_eq!(kept.order.len(), KEPT);
     }
 
     /// Tasks let go all at once are all let go.
     #[test]
     fn kept_tasks_go_together() {
-        let mut kept = Kept::default();
-        kept.add((1..=3).map(|i| (TaskId(i), None)));
+        let mut kept = kept_of(&(1..=3).map(|i| task(i, "written", i)).collect::<Vec<_>>(), 1);
         kept.remove(&[TaskId(1), TaskId(2), TaskId(3)]);
         assert_eq!(kept.ids().count(), 0);
         assert!(kept.order.is_empty());
@@ -1026,7 +1107,7 @@ mod tests {
             })
             .collect();
         let window = view(&huge);
-        let PlanPage { plans, tasks, states, more } = plan_page(&huge, &window, None, 0);
+        let PlanPage { plans, tasks, states, more, .. } = plan_page(&huge, &window, None, 0);
         assert_eq!(plans.iter().map(|p| p.id).collect::<Vec<_>>(), [2], "1 has a page of its own");
         assert!(more && !tasks.is_empty() && tasks.len() < 150);
         assert!(serialized(&plans) + serialized(&tasks) <= PAGE_BYTES);
@@ -1037,6 +1118,15 @@ mod tests {
             "every task of it, one way or another"
         );
         assert!(states.values().all(|s| *s == TaskState::Written));
+        // One with issues found: how many, for the phone to say.
+        let last = huge.tasks.iter_mut().find(|t| t.id.0 == 150).unwrap();
+        last.state = TaskState::Issues;
+        last.review =
+            serde_json::from_value(serde_json::json!({"finishedAt": 1, "ok": true, "verdict": "issues", "issues": 3}))
+                .ok();
+        let PlanPage { states, issues, .. } = plan_page(&huge, &window, None, 0);
+        assert_eq!(states.get(&TaskId(150)), Some(&TaskState::Issues));
+        assert_eq!(issues, BTreeMap::from([(TaskId(150), 3)]));
 
         // A task the plan names twice is counted once: the next one still fits.
         let mut twice = overview((1..=100).map(|i| task(i, "written", i)).collect());

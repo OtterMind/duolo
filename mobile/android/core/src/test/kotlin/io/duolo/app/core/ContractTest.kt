@@ -246,9 +246,10 @@ class WireContractTest {
                     assertTrue(!m.more && m.plans.map { it.id } == listOf(3L) && m.rev == 1795370000000L && m.request == "p8")
                     // Each task the plan made, as a row or only how far it got.
                     assertEquals(listOf(3L), m.tasks.map { it.id })
-                    assertEquals(mapOf(5L to "writing"), m.states)
+                    assertEquals(mapOf(5L to PlanTaskState("issues", 3)), m.states)
                     assertEquals(m.plans[0].items.mapNotNull { it.created }.toSet(), (m.tasks.map { it.id } + m.states.keys).toSet())
-                    assertEquals(listOf("needs_you", "writing"), PlanProgress.of(m.plans[0], m.tasks, m.states).rows.map { it.state })
+                    val rows = PlanProgress.of(m.plans[0], m.tasks, m.states).rows
+                    assertEquals(listOf("needs_you" to 0, "issues" to 3), rows.map { it.state to it.issues })
                 }
                 is DesktopMessage.Branches -> "branches".also {
                     assertTrue(m.project == "shop" && m.branch == "main" && m.branches == listOf("main", "develop", "release/1.2"))

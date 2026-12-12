@@ -7,22 +7,31 @@ package io.duolo.app.core
  */
 data class PlanProgress(val rows: List<Row>, val done: Int, val total: Int, val finished: Boolean, val group: Group) {
     /** A task the plan made; [task] is null when its row isn't here (closed, or only its [state] is known). [state] is
-     *  its state code, `closed` for one closed. */
-    data class Row(val id: Long, val title: String, val task: TaskOverview?, val review: Boolean, val done: Boolean, val state: String)
+     *  its state code, `closed` for one closed; [issues] how many issues its review found, for `issues`. */
+    data class Row(
+        val id: Long,
+        val title: String,
+        val task: TaskOverview?,
+        val review: Boolean,
+        val done: Boolean,
+        val state: String,
+        val issues: Int = 0,
+    )
 
     enum class Group { Active, Done }
 
     companion object {
         /** [states]: those of tasks not among [tasks] that the computer told of with the plan history (they didn't fit its
          *  page); a task in neither is closed. */
-        fun of(plan: PlanOverview, tasks: List<TaskOverview>, states: Map<Long, String> = emptyMap()): PlanProgress {
+        fun of(plan: PlanOverview, tasks: List<TaskOverview>, states: Map<Long, PlanTaskState> = emptyMap()): PlanProgress {
             val rows = plan.items.mapNotNull { item ->
                 val id = item.created ?: return@mapNotNull null
                 val task = tasks.firstOrNull { it.id == id }
-                val state = task?.state ?: states[id] ?: "closed"
+                val state = task?.state ?: states[id]?.state ?: "closed"
+                val issues = if (task != null) task.review?.issues ?: 0 else states[id]?.issues ?: 0
                 val done = state == "closed" || state == "passed" || state == "reviewed" ||
                     (!item.review && (state == "written" || state == "ended"))
-                Row(id, item.title, task, item.review, done, state)
+                Row(id, item.title, task, item.review, done, state, issues)
             }
             val actions = plan.actions.filter { it.status != "skipped" }
             val done = rows.count { it.done } + actions.count { it.status != null }
@@ -33,6 +42,9 @@ data class PlanProgress(val rows: List<Row>, val done: Int, val total: Int, val 
         }
     }
 }
+
+/** A task's state as the plan history told of it, having no room for its row: the code, and how many issues for `issues`. */
+data class PlanTaskState(val state: String, val issues: Int = 0)
 
 /**
  * One thing waiting for you in Duolo Bot (the entry above its input): a plan to approve, a task the bot dispatched that

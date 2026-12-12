@@ -429,10 +429,10 @@ class SyncTest {
         val agent = """{"kind":"claude","name":"Claude"}"""
         val plan = """{"id":1,"title":"P","createdAt":1,"items":[{"title":"x","writer":$agent,"reviewer":$agent,"created":5},""" +
             """{"title":"y","writer":$agent,"reviewer":$agent,"created":6}],"status":"approved"}"""
-        rig.desktop("""{"v":1,"type":"plan_history","plans":[$plan],"states":{"5":"writing","6":"writing"},"more":false,"rev":10,"request":"$request"}""")
-        until("states") { last() == mapOf(5L to "writing", 6L to "writing") }
+        rig.desktop("""{"v":1,"type":"plan_history","plans":[$plan],"states":{"5":"issues","6":"writing"},"issues":{"5":3},"more":false,"rev":10,"request":"$request"}""")
+        until("states") { last() == mapOf(5L to PlanTaskState("issues", 3), 6L to PlanTaskState("writing")) }
         rig.desktop("""{"v":1,"type":"overview_patch","rev":11,"base":10,"deleted":[5],"olderTasks":[${task(6, "b", "passed")}]}""")
-        until("followed") { last() == emptyMap<Long, String>() }
+        until("followed") { last() == emptyMap<Long, PlanTaskState>() }
         assertEquals("passed", rig.store.overview("mac")?.tasks?.firstOrNull { it.id == 6L }?.state)
         watching.cancel()
         rig.engine.stop()

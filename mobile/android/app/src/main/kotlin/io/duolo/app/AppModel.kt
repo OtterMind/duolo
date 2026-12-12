@@ -18,6 +18,7 @@ import io.duolo.app.core.StoredRound
 import io.duolo.app.core.availability
 import io.duolo.app.core.Pending
 import io.duolo.app.core.PlanOverview
+import io.duolo.app.core.PlanTaskState
 import io.duolo.app.core.VoiceHints
 import io.duolo.app.core.VoiceOverview
 import io.duolo.app.core.VoiceWarmer
@@ -228,7 +229,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     var historyPlans by mutableStateOf<List<PlanOverview>>(emptyList())
         private set
     /** How far their tasks that didn't fit the history's pages got ([PlanProgress.of]'s `states`). */
-    var historyStates by mutableStateOf<Map<Long, String>>(emptyMap())
+    var historyStates by mutableStateOf<Map<Long, PlanTaskState>>(emptyMap())
         private set
     /** The request history was read for this computer: read again when the pages start over. */
     private var historyAsked = false

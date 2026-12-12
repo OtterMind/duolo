@@ -22,7 +22,7 @@ mod relay;
 mod saved;
 pub mod window;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -134,6 +134,8 @@ struct Inner {
     /// Each task's events pushed so far: how many times, and the last seq. Held while they are queued, so a fetch's
     /// answer queued after a push knows of it ([`Link::send_fetched`]).
     task_pushes: Mutex<HashMap<duolo_core::TaskId, (u64, u64)>>,
+    /// What phones were last given of each task ([`window::hold`]): a lock of its own, as it goes through every task.
+    held: Mutex<window::Held>,
 }
 
 struct Shared {
@@ -152,8 +154,8 @@ struct Shared {
     connected: bool,
     /// The overview last sent to each phone, to send only what changed next (docs/design/realtime-sync.md, B1).
     sent: HashMap<String, Shown>,
-    /// The tasks outside the window that changed and that the last patch to each phone had no room for: in the next.
-    owed: HashMap<String, HashSet<duolo_core::TaskId>>,
+    /// Phones the last patch had no room for all the changed rows outside the window: the rest in the next.
+    behind: HashSet<String>,
     /// The tasks outside the window each phone keeps: only these are patched or said to be gone.
     kept: HashMap<String, window::Kept>,
     /// The latest overview cut as phones read it, worked out once for all of them ([`Link::shown`]).
@@ -161,8 +163,6 @@ struct Shared {
     fitted: Option<Arc<Overview>>,
     /// The tasks whose new events each phone wants pushed; a phone not in it (an old one) gets every task's.
     watching: HashMap<String, HashSet<duolo_core::TaskId>>,
-    /// What phones were last given of each task ([`window::hold`]).
-    held: window::Held,
     /// 最近一次广播的总览，内容变了才加 `rev`。
     overview: Option<Overview>,
     rev: u64,
@@ -209,6 +209,20 @@ impl Shared {
         }
     }
 
+    /// What this computer keeps of a phone while linked: gone with it (unpaired), or from before it paired again.
+    fn forget_phone(&mut self, phone: &str) {
+        self.channels.remove(phone);
+        self.online.remove(phone);
+        self.heard.remove(phone);
+        self.quiet.remove(phone);
+        self.sent.remove(phone);
+        self.resume.remove(phone);
+        self.kept.remove(phone);
+        self.behind.remove(phone);
+        self.watching.remove(phone);
+        self.pushed.remove(phone);
+    }
+
     /// Online by the server's word and heard from within [`QUIET`].
     fn live(&self, phone: &str) -> bool {
         self.online.contains(phone) && self.heard.get(phone).is_some_and(|at| at.elapsed() < QUIET)
@@ -246,12 +260,11 @@ impl Link {
             status,
             connected: false,
             sent: HashMap::new(),
-            owed: HashMap::new(),
+            behind: HashSet::new(),
             kept: HashMap::new(),
             window: None,
             fitted: None,
             watching: HashMap::new(),
-            held: window::Held::new(),
             overview: None,
             rev: now_ms(),
             left_out: (0, 0),
@@ -272,6 +285,7 @@ impl Link {
                 lanes: Arc::default(),
                 outbox: Outbox::default(),
                 task_pushes: Mutex::default(),
+                held: Mutex::default(),
             }),
         };
         if let Err(err) = link.save() {
@@ -387,16 +401,18 @@ impl Link {
     /// [`Link::publish`] at `now` (Unix ms). What moves with every bit of an agent's work changes for phones once a
     /// while ([`window::hold`]), but in the tasks a phone here has open.
     fn publish_at(&self, mut overview: Overview, events: &[TaskEvent], now: u64) {
-        {
-            let mut shared = self.shared();
-            let open: HashSet<duolo_core::TaskId> = shared
+        let open: HashSet<duolo_core::TaskId> = {
+            let shared = self.shared();
+            shared
                 .watching
                 .iter()
                 .filter(|(phone, _)| shared.live(phone))
                 .flat_map(|(_, tasks)| tasks.iter().copied())
-                .collect();
-            window::hold(&mut shared.held, &mut overview.tasks, now, &open);
-        }
+                .collect()
+        };
+        let mut held = self.inner.held.lock().unwrap_or_else(|e| e.into_inner());
+        window::hold(&mut held, &mut overview.tasks, now, &open);
+        drop(held);
         let changed = self.stamp(overview).is_some();
         let mut by_task: Vec<(duolo_core::TaskId, Vec<TaskEvent>)> = Vec::new();
         for event in events {
@@ -460,6 +476,7 @@ impl Link {
         was_live: bool,
     ) {
         let reads_otherwise = self.set_phone_features(phone, features);
+        let mut missed = false;
         // It asks for the current state: what it has of the last overview doesn't matter any more.
         self.inner.outbox.acked(phone);
         {
@@ -477,7 +494,7 @@ impl Link {
             // It doesn't have what was last sent to it (it missed some, or this computer restarted): all of it next,
             // or only the rows that differ from what it says it has.
             if shared.sent.get(phone).map(|o| o.overview().rev) != rev {
-                shared.sent.remove(phone);
+                missed = shared.sent.remove(phone).is_some();
             }
             match rev {
                 Some(rev) if !rows.is_empty() => shared.resume.insert(phone.to_string(), (rev, rows)),
@@ -492,6 +509,23 @@ impl Link {
         match self.current_overview(rev) {
             Some(_) => self.inner.outbox.push_overview(phone),
             None => {
+                let shared = self.shared();
+                // It missed one made for it alone (rows outside the window): those it keeps may be older than this
+                // computer takes them for, so it gets the window again under a rev of its own, and reads the pages
+                // again.
+                if missed && shared.kept.contains_key(phone) && shared.resume.contains_key(phone) {
+                    drop(shared);
+                    self.inner.outbox.push_overview(phone);
+                    return;
+                }
+                // Its rows outside the window that the last patch had no room for: the rest, as the pushes queued were
+                // dropped while it was away.
+                if shared.behind.contains(phone) {
+                    drop(shared);
+                    self.inner.outbox.push_overview(phone);
+                    return;
+                }
+                drop(shared);
                 // It has the current one: what changes next goes as a patch. Recorded only while that is still the one
                 // it said it has: one published since goes to it as usual.
                 let whole = self.shared().overview.clone().filter(|o| Some(o.rev) == rev);
@@ -561,27 +595,25 @@ impl Link {
     pub(crate) fn overview_frame(&self, phone: &str) -> Option<String> {
         let whole = self.current_overview(None)?;
         // Taken out while the patch is worked out off the lock (a long list takes a while).
-        let (sent, resume, owed, kept) = {
+        let (sent, resume, kept, was_behind) = {
             let mut shared = self.shared();
-            // A rev past the overview's: a patch made for this phone only (rows owed it), with nothing new since.
+            // A rev past the overview's: a patch made for this phone only (rows it was behind on), nothing new since.
             let has = shared.sent.get(phone).is_some_and(|sent| sent.overview().rev >= whole.rev);
-            if has && !shared.owed.contains_key(phone) {
+            if has && !shared.behind.contains(phone) {
                 return None;
             }
             let kept = shared.kept.get(phone).cloned().unwrap_or_default();
-            (
-                shared.sent.remove(phone),
-                shared.resume.remove(phone),
-                shared.owed.remove(phone).unwrap_or_default(),
-                kept,
-            )
+            (shared.sent.remove(phone), shared.resume.remove(phone), kept, shared.behind.remove(phone))
         };
         let mut current = self.shown(phone, &whole);
         let patches = self.reads(phone, feature::phone::OVERVIEW_PATCH);
-        let mut owing = HashSet::new();
+        let mut given = Vec::new();
+        let mut behind = false;
+        // What this goes from, when it is a patch.
+        let base = sent.as_ref().map(|s| s.overview().rev).or(resume.as_ref().map(|(base, _)| *base));
         let mut message = match (&sent, resume, &current) {
             (Some(Shown::Window(sent)), _, Shown::Window(now)) if patches => {
-                let (mut patch, left) = window::patch(sent, now, &whole, &owed, &kept);
+                let (mut patch, older, more) = window::patch(sent, now, &whole, &kept);
                 // Nothing this phone shows changed: none sent, and the next goes from what it has.
                 let empty = patch.tasks.is_empty()
                     && patch.removed.is_empty()
@@ -589,7 +621,7 @@ impl Link {
                     && patch.set.is_empty()
                     && patch.deleted.is_empty()
                     && patch.older_tasks.is_empty()
-                    && left.is_empty();
+                    && !more;
                 if empty {
                     let mut shared = self.shared();
                     if !shared.sent.contains_key(phone) {
@@ -597,9 +629,9 @@ impl Link {
                     }
                     return None;
                 }
-                owing = left;
-                // Only rows owed: under a rev of its own, past any so far, which the overview's next goes beyond. The
-                // window and the other phones stay as they are.
+                (given, behind) = (older, more);
+                // Only rows it was behind on: under a rev of its own, past any so far, which the overview's next goes
+                // beyond. The window and the other phones stay as they are.
                 if patch.base >= patch.rev {
                     let rev = {
                         let mut shared = self.shared();
@@ -615,24 +647,49 @@ impl Link {
                 DesktopMessage::OverviewPatch(Box::new(OverviewPatch::between(sent, now)))
             }
             (None, Some((base, rows)), Shown::Window(now)) => {
-                DesktopMessage::OverviewPatch(Box::new(window::resume(&now.view, &whole, base, &rows)))
+                let mut patch = window::resume(&now.view, &whole, base, &rows);
+                // It has this window but missed one made for it alone: under a rev of its own, as such patches have.
+                if base >= patch.rev {
+                    let rev = {
+                        let mut shared = self.shared();
+                        shared.rev += 1;
+                        shared.rev
+                    };
+                    patch.rev = rev;
+                    current = Shown::Window(Arc::new(now.with_rev(rev)));
+                }
+                DesktopMessage::OverviewPatch(Box::new(patch))
             }
             _ => DesktopMessage::Overview(Box::new(current.overview().clone())),
         };
         {
             let mut shared = self.shared();
-            // A sync meanwhile recorded what the phone has: all of it is sure to fit (and it reads the pages again).
-            if shared.sent.contains_key(phone) {
-                message = DesktopMessage::Overview(Box::new(current.overview().clone()));
-                owing.clear();
+            // A sync meanwhile recorded what the phone has. This one: nothing to send, and what it keeps stays. Another
+            // than this goes from: all of this, sure to fit, under which it reads the pages again.
+            if let Some(has) = shared.sent.get(phone).map(|s| s.overview().rev) {
+                let patched = matches!(message, DesktopMessage::OverviewPatch(_)) && base == Some(has);
+                if has == current.overview().rev {
+                    // Rows outside the window this would have given it: worked out again.
+                    if was_behind || behind || !given.is_empty() {
+                        shared.behind.insert(phone.to_string());
+                        drop(shared);
+                        self.inner.outbox.push_overview(phone);
+                    }
+                    return None;
+                }
+                if !patched {
+                    message = DesktopMessage::Overview(Box::new(current.overview().clone()));
+                    (given, behind) = (Vec::new(), false);
+                }
             }
             match &message {
-                // It keeps what left the window, till it is gone.
+                // What it has of the tasks outside the window now: the rows sent, and those that left the window.
                 DesktopMessage::OverviewPatch(patch) if !patch.whole => {
                     let kept = shared.kept.entry(phone.to_string()).or_default();
-                    kept.add(patch.removed.iter().map(|task| (*task, None)));
                     kept.remove(&patch.deleted);
-                    kept.settle(whole.rev);
+                    for (task, mark) in &given {
+                        kept.patched(*task, *mark, whole.rev);
+                    }
                 }
                 // Whole: it reads the pages again.
                 _ => {
@@ -641,8 +698,8 @@ impl Link {
             }
             shared.sent.insert(phone.to_string(), current);
             // What had no room goes in a patch right after this one.
-            if !owing.is_empty() {
-                shared.owed.insert(phone.to_string(), owing);
+            if behind {
+                shared.behind.insert(phone.to_string());
             }
         }
         let sealed = self.seal(phone, &desk::encode(message), true);
@@ -651,7 +708,7 @@ impl Link {
         if sealed.is_some() && waits && self.reads(phone, feature::phone::OVERVIEW_ACK) {
             self.inner.outbox.await_ack(phone);
         }
-        if self.shared().owed.contains_key(phone) {
+        if behind {
             self.inner.outbox.push_overview(phone);
         }
         sealed
@@ -677,7 +734,7 @@ impl Link {
         let whole = self.current_overview(None).unwrap_or_default();
         let window = self.window(&whole);
         let (tasks, more) = window::task_page(&whole, &window.view, project.as_deref(), before, limit);
-        self.keeps(phone, tasks.iter().map(|t| t.id), &whole);
+        self.keeps(phone, tasks.iter().map(|t| t.id), &whole, false);
         DesktopMessage::TaskPage { project, tasks, more, rev: whole.rev, request }
     }
 
@@ -691,19 +748,38 @@ impl Link {
     ) -> DesktopMessage {
         let whole = self.current_overview(None).unwrap_or_default();
         let window = self.window(&whole);
-        let window::PlanPage { plans, tasks, states, more } = window::plan_page(&whole, &window.view, before, limit);
-        self.keeps(phone, tasks.iter().map(|t| t.id).chain(states.keys().copied()), &whole);
-        let states = states.into_iter().map(|(task, state)| (task.0.to_string(), state)).collect();
-        DesktopMessage::PlanHistory { plans, tasks, states, more, rev: whole.rev, request }
+        let window::PlanPage { plans, tasks, states, issues, more } =
+            window::plan_page(&whole, &window.view, before, limit);
+        self.keeps(phone, tasks.iter().map(|t| t.id), &whole, false);
+        self.keeps(phone, states.keys().copied(), &whole, true);
+        fn by_id<V>(map: BTreeMap<duolo_core::TaskId, V>) -> BTreeMap<String, V> {
+            map.into_iter().map(|(task, v)| (task.0.to_string(), v)).collect()
+        }
+        DesktopMessage::PlanHistory {
+            plans,
+            tasks,
+            states: by_id(states),
+            issues: by_id(issues),
+            more,
+            rev: whole.rev,
+            request,
+        }
     }
 
-    /// A phone keeps `tasks` from outside the window, read in a page of `whole`: it is told when they change from what
-    /// the page had, or go.
-    fn keeps(&self, phone: &str, tasks: impl Iterator<Item = duolo_core::TaskId>, whole: &Overview) {
+    /// A phone keeps `tasks` from outside the window, read in a page of `whole` (only their states when `states`): it
+    /// is told when they change from what the page had, or go.
+    fn keeps(&self, phone: &str, tasks: impl Iterator<Item = duolo_core::TaskId>, whole: &Overview, states: bool) {
         let by_id: HashMap<_, _> = whole.tasks.iter().map(|t| (t.id, t)).collect();
-        let given: Vec<_> =
-            tasks.filter_map(|id| by_id.get(&id).map(|t| (id, Some((window::mark(t), whole.rev))))).collect();
-        self.shared().kept.entry(phone.to_string()).or_default().add(given);
+        let marks: Vec<_> = tasks.filter_map(|id| by_id.get(&id).map(|t| (id, window::mark(t)))).collect();
+        let mut shared = self.shared();
+        let kept = shared.kept.entry(phone.to_string()).or_default();
+        for (task, mark) in marks {
+            if states {
+                kept.read_state(task, mark, whole.rev);
+            } else {
+                kept.read(task, mark, whole.rev);
+            }
+        }
     }
 
     /// A project's branches ([`duolo_core::wire::PhoneMessage::Branches`]).
@@ -1013,10 +1089,9 @@ impl Link {
         {
             let mut shared = self.shared();
             shared.saved.phones.retain(|p| p.id != id);
-            shared.channels.remove(id);
-            shared.pushed.remove(id);
-            shared.online.remove(id);
+            shared.forget_phone(id);
         }
+        self.inner.outbox.forget_pushes(id);
         self.save()
     }
 
@@ -1126,6 +1201,7 @@ impl Link {
         shared.saved.pairings.retain(|p| p.secret != secret);
         let first_phone = !std::mem::replace(&mut shared.saved.ever_paired, true);
         shared.saved.phones.retain(|p| p.id != from);
+        shared.forget_phone(from);
         shared.saved.phones.push(PhoneRecord {
             id: device.id.clone(),
             name: device.name,
@@ -1543,6 +1619,48 @@ mod tests {
         assert_eq!(patch.deleted, [duolo_core::TaskId(150)]);
         let [DesktopMessage::OverviewPatch(patch)] = got["not"].as_slice() else { panic!("{got:?}") };
         assert!(patch.deleted.is_empty());
+
+        // Away after the first of them: the rest once it is back, though it has the overview's rev.
+        for t in &mut tasks[140..239] {
+            t.title = "u".repeat(1_000);
+        }
+        link.publish(Overview { tasks: tasks.clone(), ..Overview::default() }, &[]);
+        let rev = link.shared().overview.as_ref().unwrap().rev;
+        let got = to(at(24));
+        let [DesktopMessage::OverviewPatch(first)] = got["paged"].as_slice() else { panic!("{got:?}") };
+        assert_eq!(first.rev, rev);
+        let mut renamed: HashSet<u64> = first.older_tasks.iter().map(|t| t.id.0).collect();
+        link.inner.outbox.forget_pushes("paged");
+        link.sync("paged", Some(rev), reads.clone(), None, vec![], true);
+        for s in 25..45 {
+            for message in to(at(s)).remove("paged").unwrap() {
+                let DesktopMessage::OverviewPatch(patch) = message else { panic!() };
+                renamed.extend(patch.older_tasks.iter().map(|t| t.id.0));
+            }
+        }
+        assert_eq!(renamed, (141..=240).filter(|id| *id != 150).collect());
+
+        // One made for it alone went missing: it has the overview's rev, and older rows than this computer takes it
+        // to have. It gets its window again under a rev past that one's, and reads the pages again.
+        for t in &mut tasks[140..190] {
+            t.title = "v".repeat(1_000);
+        }
+        link.publish(Overview { tasks: tasks.clone(), ..Overview::default() }, &[]);
+        let rev = link.shared().overview.as_ref().unwrap().rev;
+        assert_eq!(to(at(46))["paged"].len(), 1);
+        let got = to(at(47));
+        let [DesktopMessage::OverviewPatch(lost)] = got["paged"].as_slice() else { panic!("{got:?}") };
+        assert!(lost.rev > rev && !lost.older_tasks.is_empty());
+        assert!(!link.shared().behind.contains("paged"), "the last of them");
+        let window = link.shared().window.clone().unwrap();
+        let rows =
+            window.view.tasks.iter().map(|t| duolo_core::wire::RowVersion { id: t.id, v: t.v.clone() }).collect();
+        link.sync("paged", Some(rev), reads.clone(), None, rows, true);
+        let got = to(at(48));
+        let [DesktopMessage::OverviewPatch(again)] = got["paged"].as_slice() else { panic!("{got:?}") };
+        assert!(again.whole && again.base == rev && again.rev > lost.rev, "{again:?}");
+        assert!(!link.shared().kept.contains_key("paged"));
+        assert!(to(at(50))["paged"].is_empty());
     }
 
     /// A phone that says when it has an overview gets the next once it has the last (an older one it says it has

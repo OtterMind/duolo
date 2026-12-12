@@ -261,8 +261,8 @@ fn run(link: &Link, device: &str, socket: &mut Socket, poll: &mut Duration) -> R
             let writing = Instant::now();
             socket.send(Message::text(frame))?;
             last_active = Instant::now();
-            // Overviews wait for one another by design (one a second to each phone, the changes merged): late only past
-            // the longest that is meant to take.
+            // Overviews wait for one another by design (one a second to each phone, the one before to come, the changes
+            // merged): waiting counts from when one might go, and is late only past the longest that is meant to take.
             let meant = if matches!(lane, Lane::Overview) { crate::outbox::OVERVIEW_MAX_WAIT } else { Duration::ZERO };
             if waited > LATE + meant && late.due(Late::QUEUE) {
                 let (frames, queued_bytes) = link.inner.outbox.backlog();
@@ -381,9 +381,15 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket, late: &m
                 }
             }
             let phones: Vec<String> = shared.saved.phones.iter().map(|p| p.id.clone()).collect();
+            let gone: Vec<String> = shared.channels.keys().filter(|id| !phones.contains(id)).cloned().collect();
+            for phone in &gone {
+                shared.forget_phone(phone);
+            }
             shared.pushed.retain(|id, _| phones.contains(id));
-            shared.channels.retain(|id, _| phones.contains(id));
             drop(shared);
+            for phone in &gone {
+                link.inner.outbox.forget_pushes(phone);
+            }
             for peer in &peers {
                 link.set_online(&peer.id, peer.online);
             }

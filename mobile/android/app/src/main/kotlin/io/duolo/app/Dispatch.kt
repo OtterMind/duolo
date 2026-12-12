@@ -275,7 +275,7 @@ fun PlanCard(plan: PlanOverview, open: (Long) -> Unit, revise: () -> Unit, say: 
                     Label("#${row.id}", size = 13.sp, color = palette.muted, weight = FontWeight.Medium)
                     Label(row.title, Modifier.weight(1f), size = 15.sp, weight = FontWeight.Medium, maxLines = 1)
                     // A task the plan history gave only the state of shows that state.
-                    val state = row.task?.let { TaskRow(it).state } ?: row.state.takeIf { it != "closed" }?.let { TaskRow.State.of(it, 0) }
+                    val state = row.task?.let { TaskRow(it).state } ?: row.state.takeIf { it != "closed" }?.let { TaskRow.State.of(it, row.issues) }
                     if (state != null) {
                         val style = statusStyle(state, t)
                         StatusBadge(style, 16.dp)

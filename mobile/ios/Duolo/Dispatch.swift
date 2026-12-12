@@ -320,7 +320,7 @@ struct PlanCardView: View {
                             Text(row.title).font(.app(15, .medium)).foregroundStyle(Palette.text).lineLimit(1)
                             Spacer(minLength: 4)
                             // A task the plan history gave only the state of shows that state.
-                            if let state = row.task.map({ TaskRow($0).state }) ?? (row.state == "closed" ? nil : TaskRow.State(code: row.state, issues: 0)) {
+                            if let state = row.task.map({ TaskRow($0).state }) ?? (row.state == "closed" ? nil : TaskRow.State(code: row.state, issues: row.issues)) {
                                 let style = StatusStyle(state, t)
                                 StatusBadge(style: style, size: 16)
                                 Text(style.label).font(.app(13)).foregroundStyle(style.color).lineLimit(1)

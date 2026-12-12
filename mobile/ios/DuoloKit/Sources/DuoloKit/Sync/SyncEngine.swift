@@ -324,9 +324,11 @@ public actor SyncEngine {
         let light = beat && computerReads(Feature.syncAgain)
         let rows = rev == nil || light ? [] : (try? store.windowRows(computer.id)) ?? []
         let kept = beat ? nil : rev == nil ? [] : (try? store.olderRows(computer.id, limit: Self.olderSaid)) ?? []
-        // The states with the rows, as many as the computer keeps track of (the newest tasks first).
+        // The states of the tasks it has no row of, with the rows as many as the computer keeps track of (the newest first).
         let room = Self.olderSaid - (kept?.count ?? 0)
-        let states = kept == nil || rev == nil ? [:] : Dictionary(uniqueKeysWithValues: planStates.sorted { $0.key > $1.key }.prefix(room).map { ($0.key, $0.value) })
+        let withRows = Set((kept ?? []).map(\.id))
+        let states = kept == nil || rev == nil ? [:] : Dictionary(uniqueKeysWithValues: planStates.filter { !withRows.contains($0.key) }
+            .sorted { $0.key > $1.key }.prefix(room).map { ($0.key, $0.value) })
         let message = PhoneMessage.sync(rev: rev, features: PhoneFeature.all, watching: watching(), rows: rows, older: kept, olderStates: states)
         // The heartbeat's is of no use late: a computer back online is synced anew.
         if beat {

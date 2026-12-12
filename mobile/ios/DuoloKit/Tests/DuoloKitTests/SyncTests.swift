@@ -270,6 +270,14 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         #expect(rig.received.last { $0["type"].string == "sync" }?["olderStates"]["6"].string == "writing")
         // With how many issues: a review again with as many found but other ones still says issues.
         #expect(rig.received.last { $0["type"].string == "sync" }?["olderIssues"] == .object(["5": .int(3)]))
+        // A page gives 6's row: the sync says the row and not the state as well, so each task counts once.
+        #expect(await rig.engine.loadOlderTasks(project: nil))
+        try await until("page asked") { rig.received.contains { $0["type"].string == "task_page" } }
+        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(6, v: "w"))],"more":true}"#)
+        try await until("page kept") { try rig.store.overview("mac")?.tasks.contains { $0.id == 6 } == true }
+        await rig.engine.refresh()
+        try await until("row said") { rig.received.last { $0["type"].string == "sync" }?["older"].array.contains { $0["id"].int == 6 } == true }
+        #expect(rig.received.last { $0["type"].string == "sync" }?["olderStates"] == .object(["5": .string("issues")]))
         rig.desktop(#"{"v":1,"type":"overview_patch","rev":11,"base":10,"deleted":[5],"olderTasks":[\#(task(6, v: "b", state: "passed"))]}"#)
         try await until("followed") { await seen.last == [:] }
         #expect(try rig.store.overview("mac")?.tasks.first { $0.id == 6 }?.state == "passed")

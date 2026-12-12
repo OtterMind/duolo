@@ -475,6 +475,14 @@ class SyncTest {
         assertEquals("writing", rig.received.last { it.text("type") == "sync" }.getValue("olderStates").jsonObject.getValue("6").jsonPrimitive.content)
         // With how many issues: a review again with as many found but other ones still says issues.
         assertEquals("""{"5":3}""", rig.received.last { it.text("type") == "sync" }["olderIssues"].toString())
+        // A page gives 6's row: the sync says the row and not the state as well, so each task counts once.
+        assertTrue(rig.engine.loadOlderTasks(null))
+        until("page asked") { rig.asked("task_page") }
+        rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(6, "w")}],"more":true}""")
+        until("page kept") { rig.store.overview("mac")?.tasks?.any { it.id == 6L } == true }
+        rig.engine.refresh()
+        until("row said") { rig.received.lastOrNull { it.text("type") == "sync" }?.get("older")?.jsonArray?.any { it.jsonObject["id"]?.jsonPrimitive?.longOrNull == 6L } == true }
+        assertEquals(setOf("5"), rig.received.last { it.text("type") == "sync" }.getValue("olderStates").jsonObject.keys)
         rig.desktop("""{"v":1,"type":"overview_patch","rev":11,"base":10,"deleted":[5],"olderTasks":[${task(6, "b", "passed")}]}""")
         until("followed") { last() == emptyMap<Long, PlanTaskState>() }
         assertEquals("passed", rig.store.overview("mac")?.tasks?.firstOrNull { it.id == 6L }?.state)

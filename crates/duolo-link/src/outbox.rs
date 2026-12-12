@@ -147,6 +147,13 @@ impl Outbox {
         self.state().unacked.insert(phone.to_string());
     }
 
+    /// Whether an overview is on its way to a phone: sent less than [`ACK_WAIT`] ago and not said to have come.
+    pub(crate) fn in_flight(&self, phone: &str, now: Instant) -> bool {
+        let state = self.state();
+        state.unacked.contains(phone)
+            && state.overview_sent.get(phone).is_some_and(|sent| now.saturating_duration_since(*sent) < ACK_WAIT)
+    }
+
     /// The phone has the last overview, or asked for the current state (a `sync`): the next may go, a second after the
     /// last at the earliest.
     pub(crate) fn acked(&self, phone: &str) {

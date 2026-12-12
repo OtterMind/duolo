@@ -1075,6 +1075,9 @@ sealed interface DesktopMessage {
     /** A project's branches ([PhoneMessage.Branches]). */
     data class Branches(val project: String, val branch: String, val branches: List<String>) : DesktopMessage
 
+    /** The rev the heartbeat's `sync` said isn't the one last sent: sync again, with the rows ([Feature.SYNC_AGAIN]). */
+    data object SyncAgain : DesktopMessage
+
     /** 这个版本还不认识的消息，忽略。 */
     data object Unknown : DesktopMessage
 
@@ -1130,6 +1133,7 @@ sealed interface DesktopMessage {
                     text("project"), (o["branch"] as? JsonPrimitive)?.contentOrNull ?: "",
                     (o["branches"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
                 )
+                "sync_again" -> SyncAgain
                 else -> Unknown
             }
         }

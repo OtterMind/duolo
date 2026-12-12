@@ -182,9 +182,9 @@ class SyncEngine(
     private val wantedRounds = mutableSetOf<Pair<Long, Int>>()
     /** Findings a window left out, asked for: the round and the version they are for ([hydrate]). */
     private val hydrating = mutableMapOf<Long, Pair<Int, String>>()
-    /** Whether the computer waits for [PhoneMessage.OverviewAck]s, as its last overview said; read from the store the
-     *  first time. */
-    private var computerAcks: Boolean? = null
+    /** What the computer can do, as its last overview said ([Feature.OVERVIEW_ACK], [Feature.SYNC_AGAIN]); read from the
+     *  store the first time. */
+    private var computerFeatures: List<String>? = null
     /** What the store keeps of them, read once ([hydrate] runs on every patch). */
     private var readFindings: MutableMap<Long, Pair<Int, String>>? = null
     /** Where the next page of older tasks starts, by project ("" for all of them). */
@@ -294,8 +294,7 @@ class SyncEngine(
                         connection.close()
                     } else {
                         probe()
-                        // What it keeps outside the window is said on the other syncs: it doesn't change on its own.
-                        if (linkState.value == Link.Connected(true)) sync(older = false)
+                        if (linkState.value == Link.Connected(true)) sync(beat = true)
                     }
                 }
             }
@@ -403,15 +402,20 @@ class SyncEngine(
         }
     }
 
-    /** Tells the computer the overview this phone has, what it reads, the tasks it watches and, but for [older] false,
-     *  what it keeps outside the window. */
-    private fun sync(rev: Long? = store.overviewRevision(computer.id), older: Boolean = true) {
+    /** Tells the computer the overview this phone has, what it reads, the tasks it watches and, but for the heartbeat's
+     *  ([beat]), what it keeps outside the window. */
+    private fun sync(rev: Long? = store.overviewRevision(computer.id), beat: Boolean = false) {
         // With the rows it has, a computer that doesn't know what it sent sends only what differs; with those it keeps
         // outside the window, the computer patches them by what it has, not by what it took it to have been given.
-        val rows = if (rev == null) emptyList() else store.windowRows(computer.id)
-        val kept = if (!older) null else if (rev == null) emptyList() else store.olderRows(computer.id)
+        // Neither changes on its own: the heartbeat's says only the rev to a computer that asks for them when it isn't
+        // the one last sent ([DesktopMessage.SyncAgain], docs/design/push-pacing.md, P6), and the rows to one that doesn't.
+        val light = beat && computerReads(Feature.SYNC_AGAIN)
+        val rows = if (rev == null || light) emptyList() else store.windowRows(computer.id)
+        val kept = if (beat) null else if (rev == null) emptyList() else store.olderRows(computer.id)
         val states = if (kept == null || rev == null) emptyMap() else planStates.map { (task, state) -> task.toString() to state.state }.toMap()
-        request(PhoneMessage.Sync(rev, PhoneFeature.ALL, watching(), rows, kept, states))
+        val message = PhoneMessage.Sync(rev, PhoneFeature.ALL, watching(), rows, kept, states)
+        // The heartbeat's is of no use late: a computer back online is synced anew.
+        if (beat) sendPlain(message.toJson(), UUID.randomUUID().toString(), transient = true) else request(message)
     }
 
     /** Keeps the plan history's states as [patch] has their tasks: gone, or a new row (kept as a row read in a page). */
@@ -531,7 +535,7 @@ class SyncEngine(
                     planStates.clear()
                     emit(Change.OlderReset)
                 }
-                computerAcks = Feature.OVERVIEW_ACK in message.overview.features
+                computerFeatures = message.overview.features
                 ackOverview(message.overview.rev)
                 if (saved) {
                     emit(Change.Overview)
@@ -559,7 +563,7 @@ class SyncEngine(
                         emit(Change.OlderReset)
                     }
                     (patch.set["features"] as? JsonArray)?.let { features ->
-                        computerAcks = features.any { (it as? JsonPrimitive)?.contentOrNull == Feature.OVERVIEW_ACK }
+                        computerFeatures = features.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                     }
                     ackOverview(patch.rev)
                     emit(Change.Overview)
@@ -681,6 +685,8 @@ class SyncEngine(
                 if (message.tasks.isNotEmpty() || newer.isNotEmpty()) emit(Change.Overview)
             }
             is DesktopMessage.Branches -> emit(Change.Branches(message.project, message.branch, message.branches))
+            // The heartbeat said a rev other than the one last sent: the rows it has, for what it missed.
+            DesktopMessage.SyncAgain -> sync()
             // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
             is DesktopMessage.Notify, DesktopMessage.Unknown -> Unit
         }
@@ -985,8 +991,15 @@ class SyncEngine(
     /** Tells the computer this phone has the overview at [rev], when it waits for that (docs/design/push-pacing.md, P2):
      *  not kept on the server, as one late is no use. */
     private fun ackOverview(rev: Long) {
-        val acks = computerAcks ?: (Feature.OVERVIEW_ACK in store.overview(computer.id)?.features.orEmpty()).also { computerAcks = it }
-        if (acks) sendPlain(PhoneMessage.OverviewAck(rev).toJson(), UUID.randomUUID().toString(), transient = true)
+        if (computerReads(Feature.OVERVIEW_ACK)) {
+            sendPlain(PhoneMessage.OverviewAck(rev).toJson(), UUID.randomUUID().toString(), transient = true)
+        }
+    }
+
+    /** Whether the computer can do [feature], as its last overview said. */
+    private fun computerReads(feature: String): Boolean {
+        val features = computerFeatures ?: store.overview(computer.id)?.features.orEmpty().also { computerFeatures = it }
+        return feature in features
     }
 
     private fun request(message: PhoneMessage) {

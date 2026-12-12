@@ -571,6 +571,8 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
     case planHistory(plans: [PlanOverview], tasks: [TaskOverview], states: [Int64: PlanTaskState], more: Bool, rev: Int64, request: String?)
     /// A project's branches (`PhoneMessage.branches`).
     case branches(project: String, branch: String, branches: [String])
+    /// The rev the heartbeat's `sync` said isn't the one last sent: sync again, with the rows (`Feature.syncAgain`).
+    case syncAgain
     /// 这个版本还不认识的消息，忽略。
     case unknown
 
@@ -630,6 +632,7 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
             self = .branches(
                 project: try c.decode(String.self, forKey: .project), branch: try c.decodeIfPresent(String.self, forKey: .branch) ?? "",
                 branches: try c.decodeIfPresent([String].self, forKey: .branches) ?? [])
+        case "sync_again": self = .syncAgain
         default: self = .unknown
         }
     }

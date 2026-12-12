@@ -58,6 +58,8 @@ pub mod feature {
     pub const OVERVIEW_WINDOW: &str = "overview_window";
     /// Reads [`super::PhoneMessage::OverviewAck`]: the next overview waits for the phone to have the last one.
     pub const OVERVIEW_ACK: &str = "overview_ack";
+    /// Sends [`super::DesktopMessage::SyncAgain`] to a heartbeat's `sync` with no rows whose rev isn't the one last sent.
+    pub const SYNC_AGAIN: &str = "sync_again";
 
     /// Everything this version can do, in the overview.
     pub const ALL: &[&str] = &[
@@ -77,6 +79,7 @@ pub mod feature {
         RESTART_AGENT,
         OVERVIEW_WINDOW,
         OVERVIEW_ACK,
+        SYNC_AGAIN,
     ];
 
     /// What phones say they can read (`PhoneMessage::Sync::features`).
@@ -96,6 +99,9 @@ pub mod feature {
         /// Says in each `sync` the tasks it keeps outside the window and their versions
         /// ([`super::super::PhoneMessage::Sync`]'s `older`), all of them.
         pub const OLDER_VERSIONS: &str = "older_versions";
+        /// To a computer with [`super::SYNC_AGAIN`], the heartbeat's `sync` has only the rev (no `rows`): it syncs in
+        /// full when told to ([`super::super::DesktopMessage::SyncAgain`]).
+        pub const SYNC_AGAIN: &str = "sync_again";
     }
 }
 
@@ -136,7 +142,8 @@ pub enum PhoneMessage {
         watching: Option<Vec<TaskId>>,
         /// The version of each task in the overview this phone has ([`TaskOverview::v`]): when the computer no longer
         /// knows what it last sent (it restarted, or the phone was away), it sends only the rows that differ. Only
-        /// phones reading [`feature::phone::OVERVIEW_WINDOW`] send it.
+        /// phones reading [`feature::phone::OVERVIEW_WINDOW`] send it; left out of the heartbeat's syncs to a computer
+        /// with [`feature::SYNC_AGAIN`] (docs/design/push-pacing.md, P6).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         rows: Vec<RowVersion>,
         /// The version of each task this phone keeps outside the window, the latest 2048 at most: what the computer
@@ -310,6 +317,9 @@ pub enum DesktopMessage {
         #[serde(default)]
         branches: Vec<String>,
     },
+    /// The overview the phone said it has in a heartbeat's `sync` isn't the one last sent to it: it syncs again in full,
+    /// with its rows ([`feature::SYNC_AGAIN`]).
+    SyncAgain,
 }
 
 /// A task in the overview a phone has, and its version there ([`TaskOverview::v`]).

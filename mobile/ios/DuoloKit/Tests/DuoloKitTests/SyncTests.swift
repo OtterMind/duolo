@@ -410,6 +410,36 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         await rig.engine.stop()
     }
 
+    /// To a computer that asks again (docs/design/push-pacing.md, P6), the heartbeat's sync says only the rev and isn't
+    /// kept on the server; told to sync again, the phone says the rows it has and what it keeps. To one that doesn't,
+    /// the heartbeat's has the window's rows.
+    @Test func heartbeatSaysOnlyTheRevToAComputerThatAsksAgain() async throws {
+        let rig = try Rig { $0.ping = .milliseconds(25) }
+        try await rig.online()
+        rig.desktop(#"{"v":1,"type":"overview","rev":4,"older":{},"tasks":[\#(task(3, v: "a"))]}"#, id: "w")
+        try await until("a heartbeat's sync with the rows") {
+            rig.received.contains { $0["type"].string == "sync" && $0["rev"].int == 4 && $0["older"] == .null && $0["rows"].array.count == 1 }
+        }
+        let asks = #"{"v":1,"type":"overview","rev":5,"older":{},"features":["overview_ack","sync_again"],"tasks":[\#(task(3, v: "a"))]}"#
+        rig.desktop(asks, id: "o")
+        try await until("a heartbeat's sync") {
+            rig.received.contains { $0["type"].string == "sync" && $0["rev"].int == 5 && $0["older"] == .null }
+        }
+        let frames = rig.relay.sent.filter { $0["type"].string == "send" }
+        for (frame, message) in zip(frames, rig.received) where message["type"].string == "sync" && message["older"] == .null {
+            #expect(frame["transient"].bool && frame["ttl"] == .null)
+            if message["rev"].int == 5 { #expect(message["rows"] == .null) }
+        }
+        let before = rig.received.count
+        rig.desktop(#"{"v":1,"type":"sync_again"}"#, id: "again")
+        try await until("a sync in full") {
+            rig.received.dropFirst(before).contains { $0["type"].string == "sync" && $0["older"] == .array([]) }
+        }
+        let full = rig.received.dropFirst(before).first { $0["type"].string == "sync" && $0["older"] != .null }
+        #expect(full?["rows"].array.map { $0["v"].string } == ["a"])
+        await rig.engine.stop()
+    }
+
     @Test func olderOverviewsAreIgnored() async throws {
         let rig = try Rig()
         try await rig.online()

@@ -217,11 +217,13 @@ extension JSONValue {
             case .branches(let project, let branch, let branches):
                 kinds.append("branches")
                 #expect(project == "shop" && branch == "main" && branches == ["main", "develop", "release/1.2"])
+            case .syncAgain:
+                kinds.append("syncAgain")
             case .unknown:
                 Issue.record("\(c["name"].string) was not understood")
             }
         }
-        #expect(kinds == ["overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "planHistory", "branches"])
+        #expect(kinds == ["overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "planHistory", "branches", "syncAgain"])
     }
 
     @Test func newerDesktopsDoNotBreakOldPhones() throws {

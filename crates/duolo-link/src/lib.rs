@@ -489,6 +489,26 @@ impl Link {
     ) {
         let reads_otherwise = self.set_phone_features(phone, features);
         let reports = self.reads(phone, feature::phone::OLDER_VERSIONS);
+        // A heartbeat's, with only the rev: when it isn't the one last sent, the phone is told to sync again with its
+        // rows, unless one is on its way still (docs/design/push-pacing.md, P6).
+        let beat =
+            rev.is_some() && rows.is_empty() && older.rows.is_none() && self.reads(phone, feature::phone::SYNC_AGAIN);
+        if beat && !reads_otherwise && self.shared().sent.get(phone).map(|o| o.overview().rev) != rev {
+            let mut shared = self.shared();
+            match watching {
+                Some(tasks) => shared.watching.insert(phone.to_string(), tasks.into_iter().collect()),
+                None => shared.watching.remove(phone),
+            };
+            drop(shared);
+            if !self.inner.outbox.in_flight(phone, Instant::now()) {
+                self.log(&format!(
+                    "phone {} doesn't have the overview last sent: asked to sync again",
+                    log::short(phone)
+                ));
+                self.send_to(phone, DesktopMessage::SyncAgain);
+            }
+            return;
+        }
         let mut missed = false;
         // It asks for the current state: what it has of the last overview doesn't matter any more.
         self.inner.outbox.acked(phone);
@@ -1887,6 +1907,91 @@ mod tests {
         assert_eq!(written(&link, "p", at(6)).len(), 1);
         link.publish(Overview { writer: "e".into(), ..Overview::default() }, &[]);
         assert_eq!(written(&link, "p", at(8)).len(), 1, "not held for an answer that won't come");
+    }
+
+    /// A heartbeat's sync says only the rev: nothing when it is the one last sent; told to sync again in full when it
+    /// isn't, unless one is on its way still. Synced again, it gets what it missed from what it has.
+    #[test]
+    fn heartbeats_say_only_the_rev() {
+        use duolo_core::wire::{RowVersion, TaskOverview};
+        let dir = tempfile::tempdir().unwrap();
+        let link = offline_link(dir.path());
+        {
+            let mut shared = link.shared();
+            shared.connected = true;
+            shared.saved.device = "desktop".into();
+            for phone in ["p", "q"] {
+                shared.saved.phones.push(PhoneRecord { id: phone.into(), ..PhoneRecord::default() });
+                shared.channels.insert(phone.into(), Channel { to_phone: [1; 32], from_phone: [2; 32] });
+                shared.online.insert(phone.into());
+                shared.heard.insert(phone.into(), Instant::now());
+            }
+        }
+        let task = |id: u64, title: &str| -> TaskOverview {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "project": "shop", "title": title, "status": "idle", "state": "written",
+                "writer": {"kind": "agent", "name": "Agent"}, "reviewer": {"kind": "agent", "name": "Agent"},
+                "updatedAt": id
+            }))
+            .unwrap()
+        };
+        let features: Vec<String> = feature::ALL.iter().map(|f| f.to_string()).collect();
+        let mut tasks: Vec<TaskOverview> = (1..=100).map(|id| task(id, "Task")).collect();
+        let publish = |tasks: &[TaskOverview]| {
+            link.publish(Overview { tasks: tasks.to_vec(), features: features.clone(), ..Overview::default() }, &[]);
+        };
+        publish(&tasks);
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let reads = [
+            feature::phone::OVERVIEW_PATCH,
+            feature::phone::OVERVIEW_WINDOW,
+            feature::phone::OLDER_VERSIONS,
+            feature::phone::SYNC_AGAIN,
+        ]
+        .map(String::from)
+        .to_vec();
+        let older = || Older { rows: Some(Vec::new()), states: Vec::new() };
+        link.sync("p", None, reads.clone(), None, vec![], older(), true);
+        let got = written(&link, "p", at(0));
+        let [DesktopMessage::Overview(first)] = got.as_slice() else { panic!("{got:?}") };
+        let rows: Vec<RowVersion> = first.tasks.iter().map(|t| RowVersion { id: t.id, v: t.v.clone() }).collect();
+        let beat = |phone: &str, rev: u64, reads: &[String]| {
+            link.sync(phone, Some(rev), reads.to_vec(), None, vec![], Older::default(), true);
+        };
+        beat("p", first.rev, &reads);
+        assert!(written(&link, "p", at(2)).is_empty(), "it has the one last sent");
+        // The next is lost on its way.
+        tasks[99] = task(100, "Renamed");
+        publish(&tasks);
+        let got = written(&link, "p", at(4));
+        let [DesktopMessage::OverviewPatch(lost)] = got.as_slice() else { panic!("{got:?}") };
+        beat("p", first.rev, &reads);
+        assert_eq!(written(&link, "p", at(6)), vec![DesktopMessage::SyncAgain]);
+        link.sync("p", Some(first.rev), reads.clone(), None, rows.clone(), older(), true);
+        let got = written(&link, "p", at(8));
+        let [DesktopMessage::OverviewPatch(again)] = got.as_slice() else { panic!("{got:?}") };
+        assert!(again.base == first.rev && !again.whole && again.tasks.len() == 1, "{again:?}");
+        assert!(again.rev >= lost.rev);
+        beat("p", again.rev, &reads);
+        assert!(written(&link, "p", at(10)).is_empty());
+
+        // One that says when it has an overview, and hasn't yet: it may be on its way.
+        let reads: Vec<String> = reads.into_iter().chain([feature::phone::OVERVIEW_ACK.to_string()]).collect();
+        link.sync("q", None, reads.clone(), None, vec![], older(), true);
+        let got = written(&link, "q", at(12));
+        let [DesktopMessage::Overview(first)] = got.as_slice() else { panic!("{got:?}") };
+        link.overview_acked("q", first.rev);
+        tasks[98] = task(99, "Renamed");
+        publish(&tasks);
+        assert_eq!(written(&link, "q", at(14)).len(), 1);
+        beat("q", first.rev, &reads);
+        assert!(written(&link, "q", at(16)).is_empty(), "on its way still");
+        // One without the feature sends its rows: as before.
+        let old: Vec<String> = reads[..3].to_vec();
+        link.sync("q", Some(first.rev), old, None, vec![], Older::default(), true);
+        let got = written(&link, "q", at(30));
+        assert!(matches!(got.as_slice(), [DesktopMessage::Overview(_)]), "{got:?}");
     }
 
     /// An app updated to read windows says so with the rev of the whole overview it has: it gets a window, whole, under

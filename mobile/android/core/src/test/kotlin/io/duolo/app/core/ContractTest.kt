@@ -261,6 +261,7 @@ class WireContractTest {
                     assertEquals("2", p.set["badge"].toString())
                     assertEquals(JsonNull, p.set["theme"])
                 }
+                DesktopMessage.SyncAgain -> "syncAgain"
                 DesktopMessage.Unknown -> "unknown"
             }
         }
@@ -268,7 +269,7 @@ class WireContractTest {
             listOf(
                 "overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound",
                 "reviewRound", "accounts", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "planHistory",
-                "branches",
+                "branches", "syncAgain",
             ),
             kinds,
         )

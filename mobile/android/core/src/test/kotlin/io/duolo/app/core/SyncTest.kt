@@ -342,6 +342,36 @@ class SyncTest {
         rig.engine.stop()
     }
 
+    /** To a computer that asks again (docs/design/push-pacing.md, P6), the heartbeat's sync says only the rev and isn't
+     *  kept on the server; told to sync again, the phone says the rows it has and what it keeps. To one that doesn't,
+     *  the heartbeat's has the window's rows. The same as on iOS. */
+    @Test
+    fun heartbeatSaysOnlyTheRevToAComputerThatAsksAgain() = test {
+        val rig = Rig(SyncEngine.Timing(ping = 25))
+        rig.online()
+        fun rev(it: JsonObject) = it["rev"]?.jsonPrimitive?.longOrNull
+        fun rows(it: JsonObject) = (it["rows"] as? JsonArray)?.size ?: 0
+        rig.desktop("""{"v":1,"type":"overview","rev":4,"older":{},"tasks":[${task(3, "a")}]}""", "w")
+        until("a heartbeat's sync with the rows") {
+            rig.received.any { it.text("type") == "sync" && rev(it) == 4L && "older" !in it && rows(it) == 1 }
+        }
+        val asks = """{"v":1,"type":"overview","rev":5,"older":{},"features":["overview_ack","sync_again"],"tasks":[${task(3, "a")}]}"""
+        rig.desktop(asks, "o")
+        until("a heartbeat's sync") { rig.received.any { it.text("type") == "sync" && rev(it) == 5L && "older" !in it } }
+        val frames = rig.relay.sent.filter { it.text("type") == "send" }
+        for ((frame, message) in frames.zip(rig.received)) {
+            if (message.text("type") != "sync" || "older" in message) continue
+            assertTrue(frame.text("transient") == "true" && "ttl" !in frame)
+            if (rev(message) == 5L) assertTrue("rows" !in message)
+        }
+        val before = rig.received.size
+        rig.desktop("""{"v":1,"type":"sync_again"}""", "again")
+        until("a sync in full") { rig.received.drop(before).any { it.text("type") == "sync" && "older" in it } }
+        val full = rig.received.drop(before).first { it.text("type") == "sync" && "older" in it }
+        assertEquals(listOf("a"), (full["rows"] as JsonArray).map { it.jsonObject.text("v") })
+        rig.engine.stop()
+    }
+
     /** A window's row. */
     private fun task(id: Int, v: String, state: String = "written", review: String = "") =
         """{"id":$id,"project":"shop","title":"T$id","status":"idle","state":"$state","writer":{"kind":"claude","name":"Claude"},""" +

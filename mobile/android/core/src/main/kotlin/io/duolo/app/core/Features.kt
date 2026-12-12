@@ -30,6 +30,9 @@ object Feature {
 
     /** Waits for [PhoneMessage.OverviewAck] before the next overview. */
     const val OVERVIEW_ACK = "overview_ack"
+
+    /** Answers a heartbeat's `sync` with only the rev with [DesktopMessage.SyncAgain] when it isn't the one last sent. */
+    const val SYNC_AGAIN = "sync_again"
 }
 
 /** What this phone can read beyond the first version, told to the computer with every sync. */
@@ -53,7 +56,10 @@ object PhoneFeature {
     /** Says in each `sync` the tasks it keeps outside the window and their versions ([PhoneMessage.Sync.older]), all of
      *  them. */
     const val OLDER_VERSIONS = "older_versions"
-    val ALL = listOf(SUMMARY, OVERVIEW_PATCH, OVERVIEW_WINDOW, DEFLATE, OVERVIEW_ACK, OLDER_VERSIONS)
+
+    /** To a computer with [Feature.SYNC_AGAIN], the heartbeat's `sync` has only the rev; it syncs in full when told to. */
+    const val SYNC_AGAIN = "sync_again"
+    val ALL = listOf(SUMMARY, OVERVIEW_PATCH, OVERVIEW_WINDOW, DEFLATE, OVERVIEW_ACK, OLDER_VERSIONS, SYNC_AGAIN)
 }
 
 /** Whether something can be done on a task, and if not, why. */

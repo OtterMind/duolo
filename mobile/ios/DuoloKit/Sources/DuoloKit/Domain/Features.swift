@@ -26,6 +26,8 @@ public enum Feature {
     public static let restartAgent = "restart_agent"
     /// Waits for `PhoneMessage.overviewAck` before the next overview.
     public static let overviewAck = "overview_ack"
+    /// Answers a heartbeat's `sync` with only the rev with `DesktopMessage.syncAgain` when it isn't the one last sent.
+    public static let syncAgain = "sync_again"
 }
 
 /// What this phone can read beyond the first version, told to the computer with every sync.
@@ -44,7 +46,9 @@ public enum PhoneFeature {
     /// Says in each `sync` the tasks it keeps outside the window and their versions (`PhoneMessage.sync`'s `older`), all
     /// of them.
     public static let olderVersions = "older_versions"
-    public static let all = [summary, overviewPatch, overviewWindow, deflate, overviewAck, olderVersions]
+    /// To a computer with `Feature.syncAgain`, the heartbeat's `sync` has only the rev; it syncs in full when told to.
+    public static let syncAgain = "sync_again"
+    public static let all = [summary, overviewPatch, overviewWindow, deflate, overviewAck, olderVersions, syncAgain]
 }
 
 /// Whether something can be done on a task, and if not, why (mobile/contract/behavior.json `features`).

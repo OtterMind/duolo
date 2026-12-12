@@ -6073,3 +6073,18 @@ body.is-dragging-pane * {
     box-shadow: -12px 0 32px rgba(var(--shadow-rgb), 0.35);
   }
 }
+
+/* Pause only Duolo's looping indicators. Keep the current frame until the window returns. */
+html[data-page-hidden] :is(
+  .state-arc,
+  .icon-btn.is-recording,
+  .account-head .spinning,
+  .status-running,
+  .plugin-action.is-busy,
+  .rec-dot,
+  .draft-image.is-saving,
+  .clone-bar.is-waiting > span,
+  .spin
+) {
+  animation-play-state: paused;
+}

@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { Check, LogIn, RefreshCw } from "lucide-react";
 
 import { useI18n } from "../i18n";
+import { pollVisible } from "../lib/visibility";
 import { api, type ProviderUsage, type AccountUsage, type UsageWindow } from "../lib/api";
 import { pluginName } from "../lib/plugins";
 import { requestSetup } from "../lib/setup";
@@ -31,6 +32,7 @@ export function ProviderUsageRows() {
     let revision = 0;
     let mounted = true;
     const reload = () => {
+      if (!mounted || document.hidden) return;
       const version = ++revision;
       void api.reportedUsage().then((rows) => {
         if (mounted && version === revision) setReports(rows);
@@ -38,10 +40,10 @@ export function ProviderUsageRows() {
     };
     const listeners = Promise.all([listen("reported-usage-changed", reload), listen("plugins-changed", reload)]);
     void listeners.then(reload).catch(console.error);
-    const timer = window.setInterval(reload, POLL_MS);
+    const stopPolling = pollVisible(reload, POLL_MS, false);
     return () => {
       mounted = false;
-      window.clearInterval(timer);
+      stopPolling();
       void listeners.then((stops) => stops.forEach((stop) => stop())).catch(console.error);
     };
   }, []);
@@ -221,8 +223,7 @@ function UsagePanel({
 
   useEffect(() => {
     api.autoSwitchAccount().then(setAuto, () => {});
-    const timer = window.setInterval(() => tick((n) => n + 1), 60_000);
-    return () => window.clearInterval(timer);
+    return pollVisible(() => tick((n) => n + 1), POLL_MS, false);
   }, []);
 
   useEffect(() => {

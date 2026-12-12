@@ -32,13 +32,16 @@ description = "Run one read-only SQL statement. Use the connection ID and its na
 input_schema = "tools/db_query.json"    # JSON Schema 文件
 ```
 
-- Agent 启动时，宿主给每个写代码的进程一个**工具令牌**（见第 2 点），并按 Agent 声明里的 `mcp_server_args`
-  把 Duolo 的 MCP 桥（`duolo __cli tool mcp`）接上去。Claude、Codex 都支持；不支持 MCP 的 Agent 用命令行（见下）。
-- MCP 桥是个很薄的程序：`tools/list` 和 `tools/call` 带着令牌发给桌面应用，宿主认出是哪个任务、确认插件开着，
-  再调插件的 `tool/call`，参数里带上任务编号和这个任务的授权（第 3 点）。插件关了，它的工具就不出现、调用被拒。
+- 每个写代码的 Agent 进程都有独立的**工具令牌**（见第 2 点）。Claude 和 Codex 通过声明中的 `mcp_http_args`
+  直连桌面应用的 `http://127.0.0.1:<端口>/mcp/<插件 id>`，每个插件仍有独立的 MCP 服务名。令牌从环境变量读取，
+  每次请求通过 Authorization 请求头发送。所有任务共用工具端口和工作线程。
+- 只声明了 `mcp_server_args` 的 Agent 仍通过 stdio 桥（`duolo __cli tool mcp`）访问同一个端口。
+  如需兼容旧版客户端，可在启动桌面应用时设置 `DUOLO_MCP_STDIO=1` 使用 stdio 声明。
+- 桌面应用每次都验证令牌所属的运行中任务。执行工具时，宿主确认插件开着，调用插件的 `tool/call`，
+  参数里带上任务编号和当前授权（第 3 点）。插件关了，它的工具就不出现、调用被拒。
 - 命令行：`duolo tool ls`、`duolo tool call <工具> '<JSON 参数>'`，走同一条路。替代现在的 `duolo db ...`，
   给 Agent 的说明里改成提示这两个命令（说明由插件的工具描述生成，内核不再写死数据库）。
-- agent.toml 的 `database_args` 换成通用的 `mcp_server_args`（模板，占位符是 Duolo 程序路径）。
+- agent.toml 的 `database_args` 换成通用的 `mcp_http_args` 和 `mcp_server_args`。
   旧字段读到就忽略（只增不改，旧版本还能用）。
 
 **为什么不让插件自己带 MCP 服务**：自带的 MCP 服务是 Agent 启动的子进程，宿主管不到它连哪、用了什么授权；

@@ -14,6 +14,7 @@ import { api } from "./lib/api";
 import { App } from "./App";
 import { I18nProvider } from "./i18n";
 import { parkFocusOffInput } from "./lib/focus";
+import { onVisibility } from "./lib/visibility";
 import { isMac } from "./lib/platform";
 import { loadPlugins } from "./lib/plugins";
 import { listenForSounds } from "./lib/sounds";
@@ -28,6 +29,7 @@ applyCachedTheme();
 // 样式里按系统区分的地方（标题栏留白等）用 .mac / .pc。
 document.documentElement.classList.add(isMac ? "mac" : "pc");
 if (isMac) parkFocusOffInput();
+onVisibility((visible) => document.documentElement.toggleAttribute("data-page-hidden", !visible));
 
 // 界面报错转给后端写日志。
 const report = api.log;

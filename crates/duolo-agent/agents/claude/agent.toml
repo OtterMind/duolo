@@ -42,6 +42,7 @@ limit_errors = ["rate_limit"]
 usage = "claude"
 
 [start]
+mcp_http_args = ["--mcp-config", '{"mcpServers":{"{name}":{"type":"http","url":{url_json},"headers":{"Authorization":"Bearer ${DUOLO_TOOLS_SESSION}"}}}}']
 mcp_server_args = ["--mcp-config", '{"mcpServers":{"{name}":{"command":{exe_json},"args":["__cli","tool","mcp",{plugin_json}],"env":{"DUOLO_TOOLS_PORT":"${DUOLO_TOOLS_PORT}","DUOLO_TOOLS_SESSION":"${DUOLO_TOOLS_SESSION}"}}}}']
 prompt = "argument"
 separator = "--"

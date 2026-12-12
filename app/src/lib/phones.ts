@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, type LinkStatus, type Pairing, type PhoneView } from "./api";
+import { pollVisible } from "./visibility";
 
 export interface Phones {
   status: LinkStatus | null;
@@ -14,7 +15,7 @@ export interface Phones {
 
 let current: Phones = { status: null, phones: null };
 const watchers = new Map<symbol, { every: number; set(p: Phones): void }>();
-let timer: number | undefined;
+let stopPolling: (() => void) | undefined;
 let interval = Infinity;
 
 /** Asks now; what fails keeps its last answer. */
@@ -30,9 +31,9 @@ function poll() {
 function reschedule() {
   const every = Math.min(...[...watchers.values()].map((w) => w.every));
   if (every === interval) return;
-  window.clearInterval(timer);
+  stopPolling?.();
   interval = every;
-  timer = Number.isFinite(every) ? window.setInterval(poll, every) : undefined;
+  stopPolling = Number.isFinite(every) ? pollVisible(poll, every, false) : undefined;
 }
 
 /** The connection and the phones, asked at least every `every` milliseconds while this is mounted. */
@@ -42,7 +43,7 @@ export function usePhones(every: number): Phones & { refresh(): void } {
     const id = Symbol();
     watchers.set(id, { every, set: setPhones });
     reschedule();
-    poll();
+    if (!document.hidden) poll();
     return () => {
       watchers.delete(id);
       reschedule();

@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
+import { onVisibility } from "../lib/visibility";
 import type { Wallpaper } from "../lib/api";
 import { pluginFileUrl } from "../lib/platform";
 import { onAppearanceChange, shownTheme } from "../lib/theme";
@@ -34,15 +35,11 @@ export function WallpaperLayer({ region }: { region: "sidebar" | "terminal" }) {
 
 function Video({ url, style }: { url: string; style: CSSProperties }) {
   const ref = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const sync = () => {
-      const video = ref.current;
-      if (!video) return;
-      if (document.hidden) video.pause();
-      else void video.play().catch(() => {});
-    };
-    document.addEventListener("visibilitychange", sync);
-    return () => document.removeEventListener("visibilitychange", sync);
-  }, []);
-  return <video ref={ref} className="wallpaper is-video" aria-hidden src={url} style={style} muted loop autoPlay playsInline />;
+  useEffect(() => onVisibility((visible) => {
+    const video = ref.current;
+    if (!video) return;
+    if (visible) void video.play().catch(() => {});
+    else video.pause();
+  }), [url]);
+  return <video ref={ref} className="wallpaper is-video" aria-hidden src={url} style={style} muted loop playsInline />;
 }

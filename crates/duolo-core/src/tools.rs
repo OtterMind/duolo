@@ -1,6 +1,6 @@
-//! Tools that plugins give the agents Duolo starts (docs/plugin-database.md). An agent reaches them through
-//! Duolo's MCP bridge (`duolo __cli tool mcp <plugin>`) or `duolo tool`; both send a [`ToolRequest`] to the
-//! desktop app on a local port, with the token of the agent's process, and get a [`ToolReply`].
+//! Tools that plugins give the agents Duolo starts (docs/plugin-database.md). Direct HTTP MCP,
+//! the stdio bridge and `duolo tool` share a local port and a per-process token. The latter
+//! two send a [`ToolRequest`] and receive a [`ToolReply`].
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

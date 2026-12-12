@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, Info, Mic, Minus, Palette, Plus, Puzzle, Search, Server, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
 
 import { LOCALES, useI18n, type LanguagePref, type MessageKey } from "../i18n";
+import { pollVisible } from "../lib/visibility";
 import {
   api,
   AUTONOMY,
@@ -886,11 +887,10 @@ export function useVoiceKeyStatus() {
   useEffect(() => {
     let alive = true;
     const load = () => api.voiceKeyStatus().then((s) => alive && setStatus(s), () => {});
-    void load();
-    const id = window.setInterval(load, 2000);
+    const stop = pollVisible(load, 2000);
     return () => {
       alive = false;
-      window.clearInterval(id);
+      stop();
     };
   }, []);
   return status;

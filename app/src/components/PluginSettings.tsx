@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ChevronRight, FolderOpen, Puzzle, RefreshCw, Trash2 } from "lucide-react";
 
 import { useT } from "../i18n";
+import { pollVisible } from "../lib/visibility";
 import { api, type PluginInfo, type PluginsView } from "../lib/api";
 import { isMac } from "../lib/platform";
 import { CapabilityList } from "./PluginConsent";
@@ -32,12 +33,8 @@ export function PluginSettings({ onError }: { onError(err: unknown): void }) {
   /** Switches flipped and not yet confirmed: shown as flipped meanwhile, and not flippable again. */
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const load = useCallback(() => api.plugins().then(setView, onError), [onError]);
-  useEffect(() => void load(), [load]);
   // Running state and crashes change while the page is open.
-  useEffect(() => {
-    const timer = window.setInterval(() => void load(), 3000);
-    return () => window.clearInterval(timer);
-  }, [load]);
+  useEffect(() => pollVisible(load, 3000), [load]);
 
   const toggle = (plugin: PluginInfo, on: boolean) => {
     if (on && (needsConsent(plugin) || (plugin.needsNode && view?.node?.state !== "ready"))) {

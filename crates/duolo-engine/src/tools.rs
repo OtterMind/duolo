@@ -1,7 +1,7 @@
 //! Plugin tools for the agents Duolo starts, and grants of plugin resources (docs/plugin-database.md).
 //!
 //! Every process of a writing agent gets a token ([`duolo_core::tools::SESSION_ENV`]) and, for each plugin
-//! offering tools, Duolo's MCP bridge in its arguments (`mcp_server_args` of its agent declaration). Tool calls
+//! offering tools, an MCP server in its arguments (HTTP or stdio, per the agent declaration). Tool calls
 //! come back to the desktop app with the token; [`Engine::tool_task`] says which task is asking, and the
 //! plugin gets that task's grants ([`Engine::task_grants`]). The engine knows nothing of what the tools do.
 //!
@@ -63,13 +63,21 @@ impl Engine {
         agent.is_some_and(|a| a.role == AgentRole::Writer && !a.kind.is_shell())
     }
 
-    /// Arguments handing Duolo's MCP bridge to a writing agent, one server per plugin offering tools.
+    /// One MCP registration per plugin, all sharing the desktop's tool port.
     pub(crate) fn tool_args(&self, key: AgentKey, plugin: &duolo_agent::Plugin) -> Vec<String> {
         let Some(exe) = self.hook_program.as_deref() else { return vec![] };
-        if self.tools.port.is_none() || !self.is_writer(key) {
+        let Some(port) = self.tools.port else { return vec![] };
+        if !self.is_writer(key) {
             return vec![];
         }
-        self.tool_plugins().iter().flat_map(|id| plugin.mcp_server_args(exe, &server_name(id), id)).collect()
+        let http = std::env::var("DUOLO_MCP_STDIO").as_deref() != Ok("1");
+        self.tool_plugins()
+            .iter()
+            .flat_map(|id| {
+                let url = http.then(|| format!("http://127.0.0.1:{port}/mcp/{id}"));
+                plugin.mcp_server_args(exe, &server_name(id), id, url.as_deref())
+            })
+            .collect()
     }
 
     /// The port and a fresh token for a writing agent's process; the token dies with the process.

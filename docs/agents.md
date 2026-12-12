@@ -67,9 +67,10 @@ session_id_args = ["--session-id", "{session}"]  # 新开会话时由 Duolo 定�
 review_args = []           # 作为审阅者在终端里启动时追加
 review_env = { TOY_MODE = "read-only" }  # 作为审阅者启动时设置的环境变量（只读模式靠环境变量选的 Agent）
 instructions_args = ["--append-system-prompt", "{instructions}"]  # 写代码时追加到系统提示的说明（怎么用 duolo 命令），{instructions} 换成说明；没有"追加"这种参数的不写
-# 可选。把插件给 Agent 的工具作为 MCP 服务接上，每个提供工具的插件重复一次：{exe_json} 换成加了引号的桌面程序路径，
-# {name} 换成服务名，{plugin_json} 换成加了引号的插件 id。MCP 进程运行 <桌面程序> __cli tool mcp <插件 id>，
-# 继承 DUOLO_TOOLS_PORT 和 DUOLO_TOOLS_SESSION。没写的 Agent 也能在任务里用 duolo tool ls / duolo tool call。
+# Optional, once per tool plugin. Prefer HTTP when the agent can read the bearer token from its environment.
+# {name} is the server name and {url_json} is the quoted loopback URL. Never put the token value in arguments.
+mcp_http_args = ["--mcp-config", '{"mcpServers":{"{name}":{"type":"http","url":{url_json},"headers":{"Authorization":"Bearer ${DUOLO_TOOLS_SESSION}"}}}}']
+# Stdio fallback. {exe_json} and {plugin_json} are the quoted desktop executable and plugin id.
 mcp_server_args = ["--mcp-config", '{"mcpServers":{"{name}":{"command":{exe_json},"args":["__cli","tool","mcp",{plugin_json}],"env":{"DUOLO_TOOLS_PORT":"${DUOLO_TOOLS_PORT}","DUOLO_TOOLS_SESSION":"${DUOLO_TOOLS_SESSION}"}}}}']
 
 [permissions]              # 不问你能做多少事（设置 → Agent、每个任务都能选），每一种在终端里启动时加的参数。没写的那一种不能选

@@ -159,6 +159,8 @@ struct Shared {
     fitted: Option<Arc<Overview>>,
     /// The tasks whose new events each phone wants pushed; a phone not in it (an old one) gets every task's.
     watching: HashMap<String, HashSet<duolo_core::TaskId>>,
+    /// What phones were last given of each task ([`window::hold`]).
+    held: window::Held,
     /// 最近一次广播的总览，内容变了才加 `rev`。
     overview: Option<Overview>,
     rev: u64,
@@ -246,6 +248,7 @@ impl Link {
             window: None,
             fitted: None,
             watching: HashMap::new(),
+            held: window::Held::new(),
             overview: None,
             rev: now_ms(),
             left_out: (0, 0),
@@ -375,6 +378,22 @@ impl Link {
     /// Something changed on this computer: pushes the new overview and events to phones that are there. Events go only
     /// to phones watching their task; the overview is made for each phone when it goes ([`Link::overview_frame`]).
     pub fn publish(&self, overview: Overview, events: &[TaskEvent]) {
+        self.publish_at(overview, events, now_ms());
+    }
+
+    /// [`Link::publish`] at `now` (Unix ms). What moves with every bit of an agent's work changes for phones once a
+    /// while ([`window::hold`]), but in the tasks a phone here has open.
+    fn publish_at(&self, mut overview: Overview, events: &[TaskEvent], now: u64) {
+        {
+            let mut shared = self.shared();
+            let open: HashSet<duolo_core::TaskId> = shared
+                .watching
+                .iter()
+                .filter(|(phone, _)| shared.live(phone))
+                .flat_map(|(_, tasks)| tasks.iter().copied())
+                .collect();
+            window::hold(&mut shared.held, &mut overview.tasks, now, &open);
+        }
         let changed = self.stamp(overview).is_some();
         let mut by_task: Vec<(duolo_core::TaskId, Vec<TaskEvent>)> = Vec::new();
         for event in events {
@@ -1195,6 +1214,11 @@ mod tests {
     /// What the link would write next at `at`, opened as the phone opens it: overviews made as they go, the rest as
     /// queued.
     fn written(link: &Link, phone: &str, at: Instant) -> Vec<DesktopMessage> {
+        written_sized(link, phone, at).into_iter().map(|(message, _)| message).collect()
+    }
+
+    /// [`written`], with each frame's size as it goes to the server.
+    fn written_sized(link: &Link, phone: &str, at: Instant) -> Vec<(DesktopMessage, usize)> {
         let channel = link.shared().channels[phone].clone();
         let mut out = Vec::new();
         while let Some(queued) = link.inner.outbox.next(at) {
@@ -1205,13 +1229,15 @@ mod tests {
                 },
                 _ => queued.frame,
             };
+            let size = frame.len();
             let frame: serde_json::Value = serde_json::from_str(&frame).unwrap();
             if frame["to"] != phone {
                 continue;
             }
             let aad = crypto::header(frame["id"].as_str().unwrap(), &link.shared().saved.device, phone);
             let plain = crypto::open(&channel.to_phone, frame["body"].as_str().unwrap(), &aad).unwrap();
-            out.push(serde_json::from_slice::<duolo_core::wire::Packet<DesktopMessage>>(&plain).unwrap().message);
+            let message = serde_json::from_slice::<duolo_core::wire::Packet<DesktopMessage>>(&plain).unwrap().message;
+            out.push((message, size));
         }
         out
     }
@@ -1289,6 +1315,66 @@ mod tests {
             panic!()
         };
         assert_eq!(page.iter().map(|t| t.id.0).collect::<Vec<_>>(), (230..=239).rev().collect::<Vec<_>>());
+    }
+
+    /// What a phone on windows is sent while agents work (docs/design/push-pacing.md): 300 tasks, 5 of them working and
+    /// each saying something every 2.5 s, for 5 minutes, the snapshot loop publishing every 250 ms. Returns the overview
+    /// frames and their bytes after the first window.
+    fn busy_agents(watching: Option<Vec<duolo_core::TaskId>>) -> (usize, usize) {
+        use duolo_core::wire::TaskOverview;
+        let dir = tempfile::tempdir().unwrap();
+        let link = offline_link(dir.path());
+        {
+            let mut shared = link.shared();
+            shared.connected = true;
+            shared.saved.device = "desktop".into();
+            shared.saved.phones.push(PhoneRecord { id: "p".into(), ..PhoneRecord::default() });
+            shared.channels.insert("p".into(), Channel { to_phone: [1; 32], from_phone: [2; 32] });
+            shared.online.insert("p".into());
+        }
+        let task = |id: u64, state: &str, at: u64| -> TaskOverview {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "project": "shop", "title": format!("Task {id}"), "status": "idle", "state": state,
+                "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"},
+                "updatedAt": at, "last": format!("Did step {at} of task {id}."), "seq": at
+            }))
+            .unwrap()
+        };
+        let start = Instant::now();
+        let t0 = 1_800_000_000_000;
+        let mut tasks: Vec<TaskOverview> = (1..=300).map(|id| task(id, "written", id)).collect();
+        let reads = [feature::phone::OVERVIEW_PATCH, feature::phone::OVERVIEW_WINDOW, feature::phone::DEFLATE];
+        link.publish_at(Overview { tasks: tasks.clone(), ..Overview::default() }, &[], t0);
+        link.shared().heard.insert("p".into(), start);
+        link.sync("p", None, reads.iter().map(|f| f.to_string()).collect(), watching, vec![], true);
+        assert!(matches!(written(&link, "p", start).as_slice(), [DesktopMessage::Overview(_)]));
+        let (mut frames, mut bytes) = (0, 0);
+        for tick in 1..=1200u64 {
+            let ms = tick * 250;
+            // One of the five working says something every half second: each every 2.5 s.
+            if tick % 2 == 0 {
+                let id = 296 + (tick / 2) % 5;
+                tasks[id as usize - 1] = task(id, "writing", t0 + ms);
+            }
+            link.shared().heard.insert("p".into(), Instant::now());
+            link.publish_at(Overview { tasks: tasks.clone(), ..Overview::default() }, &[], t0 + ms);
+            for (message, size) in written_sized(&link, "p", start + Duration::from_millis(ms)) {
+                assert!(matches!(message, DesktopMessage::OverviewPatch(_)), "{message:?}");
+                frames += 1;
+                bytes += size;
+            }
+        }
+        (frames, bytes)
+    }
+
+    /// Before docs/design/push-pacing.md: 300 frames (one a second), 334 KB. The working rows go together once every
+    /// 30 s, after their states changed at once; the one a phone has open goes as it changes.
+    #[test]
+    fn busy_agents_push_little() {
+        let (frames, bytes) = busy_agents(None);
+        assert!(frames <= 16 && bytes <= 40_000, "{frames} frames, {bytes} bytes");
+        let (frames, _) = busy_agents(Some(vec![duolo_core::TaskId(296)]));
+        assert!(frames >= 100, "the open task's row each time it changes: {frames}");
     }
 
     /// An app updated to read windows says so with the rev of the whole overview it has: it gets a window, whole, under

@@ -42,6 +42,37 @@ const OLDER_BYTES: usize = 32 * 1024;
 /// A task outside the window this big as a row never goes in a patch (it might not fit any): phones keep the row they
 /// have till they read the pages again.
 const OLDER_ROW_BYTES: usize = crate::desk::MAX_PLAIN / 2;
+/// A task's fields that move with every bit of its agent's work (what it said last, when, its last event, the lines
+/// changed) keep, for phones, what they were at the start of a span this long: phones get a working agent's row once a
+/// span, all such rows together, not once a second (Orca's 30 s; docs/design/push-pacing.md, P1).
+const HOLD_MS: u64 = 30_000;
+
+/// What phones were last given of each task, and when its moving fields were taken (Unix ms): [`hold`].
+pub type Held = HashMap<TaskId, (TaskOverview, u64)>;
+
+/// Gives `tasks` the moving fields phones were given (`held`) while only those changed within the same [`HOLD_MS`]
+/// span; a task anything else changed in, or in `exact` (one a phone has open), goes as it is.
+pub fn hold(held: &mut Held, tasks: &mut [TaskOverview], now: u64, exact: &HashSet<TaskId>) {
+    let mut next = HashMap::with_capacity(tasks.len());
+    for task in tasks.iter_mut() {
+        if let Some((given, at)) = held.remove(&task.id) {
+            if !exact.contains(&task.id) && at / HOLD_MS == now / HOLD_MS {
+                let mut kept = task.clone();
+                kept.last.clone_from(&given.last);
+                kept.updated_at = given.updated_at;
+                kept.seq = given.seq;
+                kept.diff.clone_from(&given.diff);
+                if kept == given {
+                    *task = kept;
+                    next.insert(task.id, (given, at));
+                    continue;
+                }
+            }
+        }
+        next.insert(task.id, (task.clone(), now));
+    }
+    *held = next;
+}
 
 /// Whether the phone reads windows.
 pub fn reads_windows(features: &[String]) -> bool {
@@ -721,6 +752,42 @@ mod tests {
             "id": id, "title": format!("Plan {id}"), "createdAt": created_at, "items": items, "status": status
         }))
         .unwrap()
+    }
+
+    /// What moves with an agent's work changes once a span; anything else, a new span, or a task a phone has open, at
+    /// once.
+    #[test]
+    fn moving_fields_change_once_a_span() {
+        let mut held = Held::new();
+        let start = 1_800_000_010_000;
+        let open = HashSet::new();
+        let mut tasks = vec![task(1, "writing", 1)];
+        hold(&mut held, &mut tasks, start, &open);
+        let said = |at: u64| {
+            let mut t = task(1, "writing", at);
+            t.last = format!("Step {at}.");
+            t.seq = at;
+            vec![t]
+        };
+        let mut now = said(2);
+        hold(&mut held, &mut now, start + 5_000, &open);
+        assert_eq!(now[0].updated_at, 1, "held");
+        let mut stopped = said(3);
+        stopped[0].state = TaskState::NeedsYou;
+        hold(&mut held, &mut stopped, start + 6_000, &open);
+        assert_eq!((stopped[0].updated_at, stopped[0].seq), (3, 3), "the state changed: all of it");
+        let mut later = said(4);
+        later[0].state = TaskState::NeedsYou;
+        hold(&mut held, &mut later, start + 7_000, &open);
+        assert_eq!(later[0].updated_at, 3);
+        let mut next_span = said(4);
+        next_span[0].state = TaskState::NeedsYou;
+        hold(&mut held, &mut next_span, start + HOLD_MS, &open);
+        assert_eq!(next_span[0].updated_at, 4, "a new span");
+        let mut watched = said(5);
+        watched[0].state = TaskState::NeedsYou;
+        hold(&mut held, &mut watched, start + HOLD_MS + 1, &[TaskId(1)].into());
+        assert_eq!(watched[0].updated_at, 5, "open on a phone");
     }
 
     /// From one window to the next, phones hear of every task gone from the computer and of the ones outside the window

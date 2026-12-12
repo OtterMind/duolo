@@ -4,6 +4,7 @@ import { Check, ChevronRight, Copy, Database, Eye, EyeOff, FileSearch, Link2, Pe
 import { open } from "@tauri-apps/plugin-dialog";
 import { errorMessage, useI18n, useT } from "../../i18n";
 import type { Project } from "../../lib/api";
+import "./database.css";
 import {
   databaseApi,
   type DatabaseApi,

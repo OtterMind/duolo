@@ -5,6 +5,7 @@ import { errorMessage, useT } from "../../i18n";
 import { useModalFocus } from "../../lib/modal";
 import type { PanelContext } from "../../ui";
 import { feedbackApi, issueFor, newIssueLink, type FeedbackSent, type FeedbackStatus } from "./api";
+import "./feedback.css";
 
 /** What was written and not sent yet, kept when the window closes; `key` is the same for every try of sending it,
  *  so it is filed once (`tried`: sent before, and maybe filed although the answer didn't come back). */

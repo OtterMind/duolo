@@ -1,0 +1,35 @@
+/* Feature requests and bugs (the feedback plugin's window) */
+.dialog.feedback-dialog {
+  width: 480px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.feedback-dialog h2 {
+  margin: 0;
+}
+.feedback-text.text-input {
+  height: 96px;
+  padding: 8px 10px;
+  resize: none;
+  font: inherit;
+  line-height: 1.5;
+}
+.dialog p.feedback-note,
+.feedback-note {
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.dialog p.feedback-warn {
+  color: var(--danger-text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.feedback-dialog .dialog-actions {
+  align-items: center;
+  margin-top: 4px;
+}
+.feedback-done-icon {
+  color: var(--pass);
+}

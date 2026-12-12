@@ -3,7 +3,8 @@
 // Every color is a variable in the `:root` block at the top of styles.css; theme plugins replace those
 // (see docs/plugin-p0.md, "Appearance"):
 // 1. styles.css has no color literals (#fff, rgb(…), hsl(…)) outside `:root`; translucent colors are
-//    written as rgba(var(--x-rgb), 0.1);
+//    written as rgba(var(--x-rgb), 0.1). A built-in plugin's own stylesheet (plugins/<folder>/*.css) has none
+//    at all, and no `:root` of its own;
 // 2. TypeScript under app/src has no color strings; read a variable instead (cssColor in lib/terminals.ts).
 // Colors that must not follow the theme (the QR code's white background, the Duolo mark) carry a
 // `fixed:` note with the reason on the same line.
@@ -36,6 +37,20 @@ css.forEach((line, i) => {
   if (cssColor.test(line) && !line.includes("fixed:")) problem(`styles.css:${i + 1}: color literal, use a variable: ${line.trim()}`);
 });
 if (roots !== 1) problem(`styles.css: expected one :root block, found ${roots}`);
+
+const pluginsDir = join(src, "plugins");
+for (const folder of readdirSync(pluginsDir)) {
+  if (!statSync(join(pluginsDir, folder)).isDirectory()) continue;
+  for (const name of readdirSync(join(pluginsDir, folder)).filter((n) => n.endsWith(".css"))) {
+    const rel = `plugins/${folder}/${name}`;
+    readFileSync(join(pluginsDir, folder, name), "utf8")
+      .split("\n")
+      .forEach((line, i) => {
+        if (line.startsWith(":root")) problem(`${rel}:${i + 1}: theme variables belong in styles.css`);
+        if (cssColor.test(line) && !line.includes("fixed:")) problem(`${rel}:${i + 1}: color literal, use a variable: ${line.trim()}`);
+      });
+  }
+}
 
 const tsColor = /(["'])\s*(?:#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|(?:rgba?|hsla?)\(\s*\d[^"']*)\s*\1/;
 const comment = /^\s*(?:\/\/|\/?\*)/;

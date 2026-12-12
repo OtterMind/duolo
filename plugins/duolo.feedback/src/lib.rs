@@ -19,10 +19,13 @@ use serde_json::{json, Value};
 /// Where feedback goes.
 const OWNER: &str = "OtterMind";
 const NAME: &str = "duolo";
-/// Less than the host waits for a call, so a stuck network is the user's error (`ghTimedOut`).
-const GH_TIMEOUT: Duration = Duration::from_secs(20);
+/// Filing an issue: with a look for it before and after ([`LOOKUP`]), less than the host's 30 seconds for a call,
+/// so a stuck network is the user's error (`ghTimedOut`).
+const GH_TIMEOUT: Duration = Duration::from_secs(18);
 /// Who `gh` is signed in as: the window waits on it before it can send.
 const QUICK: Duration = Duration::from_secs(10);
+/// Looking for an issue this submission filed already.
+const LOOKUP: Duration = Duration::from_secs(5);
 
 const COMMANDS: &[&str] = &["status", "submit"];
 
@@ -55,9 +58,13 @@ impl NativePlugin for Feedback {
 
 fn run(command: &str, args: &Value) -> Result<Value, PluginError> {
     let arg = |name: &str| args.get(name).and_then(Value::as_str).unwrap_or_default().trim().to_string();
+    let again = args.get("again").and_then(Value::as_bool).unwrap_or(false);
     match command {
         "status" => Ok(status()),
-        "submit" => submit(&arg("title"), &arg("body")).map_err(user_error),
+        "submit" => {
+            let submission = Submission { account: arg("account"), key: arg("key"), again };
+            submit(&arg("title"), &arg("body"), &submission).map_err(user_error)
+        }
         other => Err(PluginError::new(ErrorCode::UnknownMethod, other)),
     }
 }
@@ -92,13 +99,7 @@ fn status() -> Value {
 
 /// What every issue carries about this computer: Duolo's version and build, and the system.
 fn about() -> String {
-    format!("Duolo {} ({}-{}) · {}", version(), std::env::consts::OS, std::env::consts::ARCH, system())
-}
-
-/// The release version when the release workflow sets `DUOLO_VERSION`, as `duolo_host::rpc::build` does.
-fn version() -> &'static str {
-    let version = option_env!("DUOLO_VERSION").filter(|v| !v.is_empty()).unwrap_or(env!("CARGO_PKG_VERSION"));
-    version.strip_prefix('v').unwrap_or(version)
+    format!("Duolo {} ({}-{}) · {}", duolo_core::build(), std::env::consts::OS, std::env::consts::ARCH, system())
 }
 
 /// The system's name and version, such as `macOS 15.3`; just the platform when it can't be read.
@@ -110,7 +111,9 @@ fn system() -> String {
     };
     let found = match std::env::consts::OS {
         "macos" => probe("sw_vers", &["-productVersion"]).map(|v| format!("macOS {v}")),
-        "windows" => probe("cmd", &["/C", "ver"]),
+        // `ver` speaks the system's language in its code page; the registry's values read the same everywhere.
+        "windows" => probe("reg", &["query", r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion"])
+            .and_then(|text| windows_name(&text)),
         "linux" => std::fs::read_to_string("/etc/os-release").ok().and_then(|text| os_release_name(&text)),
         _ => None,
     };
@@ -123,13 +126,75 @@ fn os_release_name(text: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
-/// Files the issue, as the window wrote it, from the user's account: `{ number, url }`.
-fn submit(title: &str, body: &str) -> Result<Value> {
+/// `Windows 11 23H2 (build 22631)` from `reg query` of `…\Windows NT\CurrentVersion`. Windows 11 still calls itself
+/// Windows 10 there; its builds start at 22000.
+fn windows_name(text: &str) -> Option<String> {
+    let value = |name: &str| {
+        text.lines().find_map(|line| {
+            let mut parts = line.split_whitespace();
+            (parts.next() == Some(name) && parts.next() == Some("REG_SZ")).then(|| parts.collect::<Vec<_>>().join(" "))
+        })
+    };
+    let build: u32 = value("CurrentBuildNumber")?.parse().ok()?;
+    let name = if build >= 22000 { "Windows 11" } else { "Windows 10" };
+    Some(match value("DisplayVersion").filter(|v| !v.is_empty()) {
+        Some(release) => format!("{name} {release} (build {build})"),
+        None => format!("{name} (build {build})"),
+    })
+}
+
+/// One submission from the window, which may be sent more than once (after a timeout, or from the window opened
+/// again): `key` is the same each time, and `again` says it was sent before.
+struct Submission {
+    account: String,
+    key: String,
+    again: bool,
+}
+
+/// Files the issue, as the window wrote it, from the user's account: `{ number, url }`. Filed once per submission:
+/// its key goes in the body, and before sending it again, or when `gh` gave up waiting on GitHub (which may have
+/// filed it all the same), the user's latest issues are searched for it.
+fn submit(title: &str, body: &str, submission: &Submission) -> Result<Value> {
     anyhow::ensure!(!title.is_empty(), "an issue needs a title");
-    let out = gh()?.run(&workdir(), &["issue", "create", "--repo", &repo(), "--title", title, "--body", body])?;
+    let marked = format!("{body}\n{}\n", marker(&submission.key));
+    if submission.again {
+        if let Some(filed) = filed(submission) {
+            return Ok(filed);
+        }
+    }
+    let out = gh()?.run(&workdir(), &["issue", "create", "--repo", &repo(), "--title", title, "--body", &marked]);
+    let out = match out {
+        Ok(out) => out,
+        Err(err) => return filed(submission).ok_or(err),
+    };
     let url = out.lines().rev().find(|l| l.starts_with("https://")).unwrap_or_default().to_string();
     let number = issue_number(&url).ok_or_else(|| anyhow::anyhow!("gh printed no issue address: {out}"))?;
     Ok(json!({ "number": number, "url": url }))
+}
+
+/// Where the body says which submission it is; GitHub doesn't show it.
+fn marker(key: &str) -> String {
+    format!("<!-- duolo-feedback {key} -->")
+}
+
+/// The issue this submission filed, among the user's latest; None when there's none, or it can't be told.
+fn filed(submission: &Submission) -> Option<Value> {
+    if submission.key.is_empty() || submission.account.is_empty() {
+        return None;
+    }
+    let path = format!(
+        "repos/{}/issues?creator={}&state=all&sort=created&direction=desc&per_page=10",
+        repo(),
+        submission.account
+    );
+    let out = gh().ok()?.within(LOOKUP).run(&workdir(), &["api", &path]).ok()?;
+    find_filed(&out, &marker(&submission.key))
+}
+
+fn find_filed(json: &str, marker: &str) -> Option<Value> {
+    let issues: Vec<Value> = serde_json::from_str(json).ok()?;
+    let issue = issues.iter().find(|i| i["body"].as_str().is_some_and(|body| body.contains(marker)))?;
+    Some(json!({ "number": issue["number"].as_u64()?, "url": issue["html_url"].as_str()? }))
 }
 
 fn issue_number(url: &str) -> Option<u64> {
@@ -145,6 +210,33 @@ mod tests {
         assert_eq!(issue_number("https://github.com/OtterMind/duolo/issues/493"), Some(493));
         assert_eq!(issue_number("https://github.com/OtterMind/duolo/issues/493/"), Some(493));
         assert_eq!(issue_number(""), None);
+    }
+
+    #[test]
+    fn reads_the_windows_name() {
+        let reg = "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    \
+                   CurrentBuildNumber    REG_SZ    22631\r\n    DisplayVersion    REG_SZ    23H2\r\n    \
+                   ProductName    REG_SZ    Windows 10 Pro\r\n";
+        assert_eq!(windows_name(reg).as_deref(), Some("Windows 11 23H2 (build 22631)"));
+        let old = "    CurrentBuildNumber    REG_SZ    17763\r\n";
+        assert_eq!(windows_name(old).as_deref(), Some("Windows 10 (build 17763)"));
+        assert_eq!(windows_name("nothing"), None);
+    }
+
+    #[test]
+    fn finds_what_a_submission_filed() {
+        let issues = r#"[
+            {"number": 41, "html_url": "https://github.com/OtterMind/duolo/issues/41", "body": "Other"},
+            {"number": 40, "html_url": "https://github.com/OtterMind/duolo/issues/40", "body": null},
+            {"number": 39, "html_url": "https://github.com/OtterMind/duolo/issues/39",
+             "body": "Crash\n\n---\nDuolo 1.0.0\nSent from Duolo\n\n<!-- duolo-feedback k1 -->\n"}
+        ]"#;
+        assert_eq!(
+            find_filed(issues, &marker("k1")),
+            Some(json!({ "number": 39, "url": "https://github.com/OtterMind/duolo/issues/39" }))
+        );
+        assert_eq!(find_filed(issues, &marker("k2")), None);
+        assert_eq!(find_filed("not json", &marker("k1")), None);
     }
 
     #[test]

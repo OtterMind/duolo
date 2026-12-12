@@ -6,7 +6,8 @@
 //       commits saying "Fixes #12") since the previous published release get "Fixed in v0.9.3" under them, and the
 //       release notes a "Fixed" section. GitHub notifies whoever follows the issue. Only releases (vX.Y.Z) count: a
 //       fix that went into a prerelease (v0.3.0-rc.1) is the release's. Both are skipped when already there, so
-//       running it again changes nothing.
+//       running it again changes nothing. An issue it can't comment on (locked, gone) is reported at the end; the
+//       others are told all the same.
 //
 // Needs `git` with the history and tags fetched, and `gh` with GH_REPO and GH_TOKEN.
 
@@ -14,7 +15,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-const COMMENT_MARK = "<!-- duolo-fixed-in -->";
+/** Marks the comment for one release, so an issue fixed again in a later one is told again. */
+const commentMark = (tag) => `<!-- duolo-fixed-in ${tag} -->`;
 const NOTES_MARK = "<!-- fixed -->";
 
 /** Issue numbers a commit message says it closes (`Fixes #12`, `closes: #3`, `Resolves #4, #5`). */
@@ -26,32 +28,39 @@ export function closedInMessage(message) {
   return [...found];
 }
 
-/** The issues the `commits` (oldest first: `{ sha, message, issues }`, `issues` from their pull requests) fixed and
- *  that are still fixed at the end: a revert takes back what the reverted commit fixed, and reverting the revert
- *  gives it back. A revert's own message, which quotes the reverted one, fixes nothing. */
-export function stillFixed(commits) {
-  const reverted = (message) => message.match(/This reverts commit ([0-9a-f]{7,40})/)?.[1];
-  const find = (sha) => commits.find((c) => c.sha.startsWith(sha) || sha.startsWith(c.sha));
+/** What reverting commits say they revert. */
+const revertedBy = (message) => [...message.matchAll(/This reverts commit ([0-9a-f]{7,40})/g)].map((m) => m[1]);
+const sameCommit = (a, b) => a.startsWith(b) || b.startsWith(a);
+
+/** The issues the `merges` fixed and that are still fixed at the end. A merge is a commit on the release's first-parent
+ *  line, oldest first: `{ commits: [{ sha, message }], issues }`, with the commits it brought in (the commit itself
+ *  first; a pull request's branch for a merge commit) and the issues its pull request closes. Reverting any of a
+ *  merge's commits takes back all it fixed, and reverting the revert gives it back; a merge that reverts fixes nothing
+ *  itself. "This reverts commit" naming a commit not in the range (a branch's own revert, squashed) is just words. */
+export function stillFixed(merges) {
+  const mergeOf = (sha) => merges.find((m) => m.commits.some((c) => sameCommit(c.sha, sha)));
   const active = new Map();
   const undoes = new Map();
-  for (const commit of commits) {
-    const target = reverted(commit.message);
-    if (target) {
-      const undone = find(target);
-      if (undone) {
-        active.set(undone.sha, false);
-        undoes.set(commit.sha, undone.sha);
-        const restored = undoes.get(undone.sha);
-        if (restored) active.set(restored, true);
-      }
+  for (const merge of merges) {
+    const targets = merge.commits.flatMap((c) => revertedBy(c.message)).map(mergeOf).filter((m) => m && m !== merge);
+    if (!targets.length) {
+      active.set(merge, true);
       continue;
     }
-    active.set(commit.sha, true);
+    undoes.set(merge, targets);
+    for (const target of targets) {
+      active.set(target, false);
+      for (const restored of undoes.get(target) ?? []) active.set(restored, true);
+    }
   }
   const issues = new Set();
-  for (const commit of commits) {
-    if (!active.get(commit.sha)) continue;
-    for (const n of [...closedInMessage(commit.message), ...commit.issues]) issues.add(n);
+  for (const merge of merges.filter((m) => active.get(m))) {
+    // Within a branch, a commit and its revert cancel out.
+    const inside = (sha) => merge.commits.some((c) => sameCommit(c.sha, sha));
+    const undoing = (c) => revertedBy(c.message).filter(inside);
+    const undone = merge.commits.flatMap(undoing);
+    const kept = merge.commits.filter((c) => !undoing(c).length && !undone.some((sha) => sameCommit(c.sha, sha)));
+    for (const n of [...kept.flatMap((c) => closedInMessage(c.message)), ...merge.issues]) issues.add(n);
   }
   return [...issues].sort((a, b) => a - b);
 }
@@ -90,7 +99,7 @@ export function withFixedSection(notes, issues) {
 }
 
 export function commentFor(tag, url) {
-  return `${COMMENT_MARK}\nFixed in [${tag}](${url}). Duolo updates itself; restart it to get the fix.`;
+  return `${commentMark(tag)}\nFixed in [${tag}](${url}). Duolo updates itself; restart it to get the fix.`;
 }
 
 const run = (program, args, options = {}) => execFileSync(program, args, { encoding: "utf8", ...options }).trim();
@@ -112,30 +121,42 @@ function previous(tag) {
   return publishedBefore(tags, tag, releases, inHistory)[0] ?? null;
 }
 
-/** Issues of this repository closed by the pull requests that brought in `commits` (oldest first) and those the
- *  commits name, less what was reverted later on. */
-function closedBy(commits) {
+/** The commits a first-parent commit brought in, itself first: a merge commit's branch too. */
+function brought(sha) {
+  const parents = run("git", ["rev-list", "--parents", "-n", "1", sha]).split(" ").slice(1);
+  const range = parents.length > 1 ? [`${sha}^1..${sha}`] : ["-1", sha];
+  return run("git", ["log", "--format=%H%x1f%B%x1e", ...range])
+    .split("\x1e")
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      const [commitSha, message = ""] = entry.split("\x1f");
+      return { sha: commitSha, message: message.trim() };
+    });
+}
+
+/** Issues of this repository closed by the pull requests merged as the first-parent `shas` (oldest first) and those
+ *  their commits name, less what was reverted later on. One lookup a pull request, not a commit. */
+function closedBy(shas) {
   const [owner, name] = repo().split("/");
-  const byPull = new Map();
   const closing = (pull) => {
-    if (byPull.has(pull)) return byPull.get(pull);
     const query = `query($owner: String!, $name: String!, $pull: Int!) { repository(owner: $owner, name: $name) {
       pullRequest(number: $pull) { closingIssuesReferences(first: 50) { nodes { number repository { nameWithOwner } } } } } }`;
     const answer = JSON.parse(gh("api", "graphql", "-f", `query=${query}`, "-F", `owner=${owner}`, "-F", `name=${name}`, "-F", `pull=${pull}`));
     const nodes = answer.data.repository.pullRequest?.closingIssuesReferences.nodes ?? [];
-    const issues = nodes.filter((i) => i.repository.nameWithOwner.toLowerCase() === `${owner}/${name}`.toLowerCase()).map((i) => i.number);
-    byPull.set(pull, issues);
-    return issues;
+    return nodes.filter((i) => i.repository.nameWithOwner.toLowerCase() === `${owner}/${name}`.toLowerCase()).map((i) => i.number);
   };
   return stillFixed(
-    commits.map((sha) => {
-      const message = run("git", ["log", "-1", "--format=%B", sha]);
+    shas.map((sha) => {
       const pulls = JSON.parse(gh("api", `repos/${owner}/${name}/commits/${sha}/pulls`)).filter((p) => p.merged_at);
-      // A revert's pull request still names the issues of what it reverts.
-      const issues = /This reverts commit/.test(message) ? [] : pulls.flatMap((p) => closing(p.number));
-      return { sha, message, issues };
+      return { commits: brought(sha), issues: pulls.flatMap((p) => closing(p.number)) };
     }),
   );
+}
+
+/** Whether `number` is an issue of this repository, not a pull request; throws when there's none. */
+function isIssue(number) {
+  return !JSON.parse(gh("api", `repos/${repo()}/issues/${number}`)).pull_request;
 }
 
 function tell(tag) {
@@ -145,12 +166,20 @@ function tell(tag) {
     return;
   }
   const before = previous(tag);
-  const commits = run("git", ["rev-list", "--reverse", before ? `${before}..${tag}` : tag]).split("\n").filter(Boolean);
-  const issues = closedBy(commits);
-  for (const issue of issues) {
-    const bodies = gh("api", `repos/${repo()}/issues/${issue}/comments`, "--paginate", "--jq", ".[].body");
-    if (bodies.includes(COMMENT_MARK)) continue;
-    gh("issue", "comment", String(issue), "--body", commentFor(tag, release.url));
+  const merges = run("git", ["rev-list", "--first-parent", "--reverse", before ? `${before}..${tag}` : tag]).split("\n").filter(Boolean);
+  const issues = [];
+  const failed = [];
+  for (const issue of closedBy(merges)) {
+    try {
+      if (!isIssue(issue)) continue;
+      issues.push(issue);
+      const bodies = gh("api", `repos/${repo()}/issues/${issue}/comments`, "--paginate", "--jq", ".[].body");
+      if (bodies.includes(commentMark(tag))) continue;
+      gh("issue", "comment", String(issue), "--body", commentFor(tag, release.url));
+    } catch (err) {
+      failed.push(issue);
+      console.error(`#${issue}: ${String(err.stderr || err.message).trim()}`);
+    }
   }
   const notes = gh("release", "view", tag, "--json", "body", "--jq", ".body");
   const next = withFixedSection(notes, issues);
@@ -158,7 +187,11 @@ function tell(tag) {
     writeFileSync("fixed-notes.md", next);
     gh("release", "edit", tag, "--notes-file", "fixed-notes.md");
   }
-  console.log(`${tag}: ${commits.length} commits since ${before ?? "the start"}, told ${issues.map((n) => `#${n}`).join(" ") || "nothing"}`);
+  console.log(`${tag}: ${merges.length} merges since ${before ?? "the start"}, told ${issues.map((n) => `#${n}`).join(" ") || "nothing"}`);
+  if (failed.length) {
+    console.error(`couldn't tell ${failed.map((n) => `#${n}`).join(" ")}`);
+    process.exitCode = 1;
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

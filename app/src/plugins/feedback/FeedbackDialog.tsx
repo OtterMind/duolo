@@ -1,9 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { CircleCheck } from "lucide-react";
 import { errorMessage, useT } from "../../i18n";
 import { useModalFocus } from "../../lib/modal";
 import type { PanelContext } from "../../ui";
 import { feedbackApi, issueFor, newIssueLink, type FeedbackSent, type FeedbackStatus } from "./api";
+
+/** What was written and not sent yet, kept when the window closes; `key` is the same for every try of sending it,
+ *  so it is filed once (`tried`: sent before, and maybe filed although the answer didn't come back). */
+let draft = { text: "", key: crypto.randomUUID(), tried: false };
 
 /** Feature requests and bug reports (docs/feedback.md): what the user writes becomes an issue on Duolo's GitHub
  *  repository, sent with their own `gh`, or from GitHub's page in the browser without one. */
@@ -11,12 +16,20 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
   const t = useT();
   const api = useMemo(() => feedbackApi(ctx), [ctx]);
   const [status, setStatus] = useState<FeedbackStatus | null>(null);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(draft.text);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<FeedbackSent | null>(null);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   useModalFocus(input);
+  const write = (value: string) => {
+    setText(value);
+    // Different words are a different issue.
+    draft = value.trim() === draft.text.trim() ? { ...draft, text: value } : { text: value, key: crypto.randomUUID(), tried: false };
+  };
+  const sentAll = () => {
+    draft = { text: "", key: crypto.randomUUID(), tried: false };
+  };
 
   const issue = status && text.trim() ? issueFor(text, status.about) : null;
   // Without `gh`, the issue goes in the address of GitHub's page.
@@ -35,13 +48,14 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      // Esc while composing with an input method only ends the composition; while sending, the window stays.
+      if (e.key !== "Escape" || e.isComposing) return;
       e.stopPropagation();
-      onDone();
+      if (!busy) onDone();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onDone]);
+  }, [onDone, busy]);
 
   const send = async () => {
     if (!issue) return;
@@ -50,9 +64,13 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
     try {
       if (link) {
         await api.open(link);
+        sentAll();
         onDone();
-      } else {
-        setSent(await api.submit(issue));
+      } else if (status?.account) {
+        const again = draft.tried;
+        draft = { ...draft, tried: true };
+        setSent(await api.submit(issue, { account: status.account, key: draft.key, again }));
+        sentAll();
       }
     } catch (e) {
       setError(errorMessage(t, e));
@@ -61,9 +79,9 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
     }
   };
 
-  return (
-    <div className="scrim" onMouseDown={onDone}>
-      <div className="dialog feedback-dialog" role="dialog" aria-labelledby="feedback-title" onMouseDown={(e) => e.stopPropagation()}>
+  return createPortal(
+    <div className="scrim">
+      <div className="dialog feedback-dialog" role="dialog" aria-modal="true" aria-labelledby="feedback-title">
         {sent ? (
           <>
             <CircleCheck className="feedback-done-icon" size={22} strokeWidth={1.75} aria-hidden />
@@ -83,7 +101,7 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
               value={text}
               placeholder={t("feedback.placeholder")}
               aria-label={t("feedback.title")}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => write(e.target.value)}
             />
             {status && <p className="feedback-note selectable">{t("feedback.attached", { about: status.about })}</p>}
             {tooLong && <p className="feedback-warn">{t("feedback.tooLongForBrowser")}</p>}
@@ -92,7 +110,7 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
               <span className="grow feedback-note">
                 {status && (status.account ? t("feedback.via", { login: status.account }) : t("feedback.viaBrowser"))}
               </span>
-              <button className="btn" onClick={onDone}>{t("common.cancel")}</button>
+              <button className="btn" disabled={busy} onClick={onDone}>{t("common.cancel")}</button>
               <button className="btn primary" disabled={busy || !issue || tooLong} onClick={() => void send()}>
                 {busy ? t("feedback.sending") : browser ? t("feedback.continue") : t("feedback.send")}
               </button>
@@ -100,6 +118,7 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
           </>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

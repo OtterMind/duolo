@@ -18,9 +18,10 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-/** The plugin's side, with `gh` signed in as `account` or not at all; records what was sent and opened. */
-function plugin(account: string | null) {
-  const sent: unknown[] = [];
+/** The plugin's side, with `gh` signed in as `account` or not at all; records what was sent and opened. The first
+ *  `failures` sends fail, as when `gh` gives up waiting on GitHub. */
+function plugin(account: string | null, failures = 0) {
+  const sent: Record<string, unknown>[] = [];
   const opened: string[] = [];
   const ctx: PanelContext = {
     plugin: "duolo.feedback",
@@ -30,7 +31,8 @@ function plugin(account: string | null) {
     command: async (name: string, args?: unknown) => {
       if (name === "status") return { repo: "OtterMind/duolo", account, about: "Duolo 1.0.0" } as never;
       if (name === "submit") {
-        sent.push(args);
+        sent.push(args as Record<string, unknown>);
+        if (sent.length <= failures) throw new Error("gh timed out");
         return { number: 12, url: "https://github.com/OtterMind/duolo/issues/12" } as never;
       }
       return undefined as never;
@@ -39,10 +41,10 @@ function plugin(account: string | null) {
   return { ctx, sent, opened };
 }
 
-/** The dialog as the sidebar shows it: gone once it says it is done. */
+/** The dialog as the sidebar shows it: gone once it says it is done, back with the button. */
 function Host({ ctx }: { ctx: PanelContext }) {
   const [open, setOpen] = useState(true);
-  return open ? <FeedbackDialog ctx={ctx} onDone={() => setOpen(false)} /> : null;
+  return open ? <FeedbackDialog ctx={ctx} onDone={() => setOpen(false)} /> : <button onClick={() => setOpen(true)}>Feedback</button>;
 }
 
 async function show(ctx: PanelContext) {
@@ -67,7 +69,8 @@ it("sends with the user's gh and says the issue's number", async () => {
   await userEvent.fill(page.getByRole("textbox"), "It crashes when I open a project");
   await userEvent.click(page.getByRole("button", { name: "Send" }));
   await expect.poll(() => document.body.textContent).toContain("Sent as #12");
-  expect(sent).toEqual([issueFor("It crashes when I open a project", "Duolo 1.0.0")]);
+  const { title, body } = issueFor("It crashes when I open a project", "Duolo 1.0.0");
+  expect(sent).toEqual([{ title, body, account: "alice", key: expect.any(String), again: false }]);
 });
 
 it("without gh, opens GitHub's page filled in and closes", async () => {
@@ -90,4 +93,31 @@ it("says when it is too long for GitHub's page, and keeps it unsent", async () =
   await userEvent.fill(page.getByRole("textbox"), "字".repeat(1000));
   await expect.poll(() => document.body.textContent).toContain("Too long to open on GitHub.");
   expect(page.getByRole("button", { name: "Continue on GitHub" }).element()).toHaveProperty("disabled", true);
+});
+
+it("keeps what was written when closed, and doesn't close while composing or on a click outside", async () => {
+  const { ctx } = plugin("alice");
+  await show(ctx);
+  await userEvent.fill(page.getByRole("textbox"), "Half a thought");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true }));
+  document.querySelector(".scrim")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(document.querySelector(".feedback-dialog")).not.toBeNull();
+  await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+  await expect.poll(() => document.querySelector(".feedback-dialog")).toBeNull();
+  await userEvent.click(page.getByRole("button", { name: "Feedback" }));
+  await expect.poll(() => (document.querySelector("textarea") as HTMLTextAreaElement | null)?.value).toBe("Half a thought");
+});
+
+it("sends a retry as the same submission, so it is filed once", async () => {
+  const { ctx, sent } = plugin("alice", 1);
+  await show(ctx);
+  await expect.poll(() => document.body.textContent).toContain("alice");
+  await userEvent.fill(page.getByRole("textbox"), "Search misses archived tasks");
+  await userEvent.click(page.getByRole("button", { name: "Send" }));
+  await expect.poll(() => document.body.textContent).toContain("gh timed out");
+  await userEvent.click(page.getByRole("button", { name: "Send" }));
+  await expect.poll(() => document.body.textContent).toContain("Sent as #12");
+  expect(sent.map((s) => s.again)).toEqual([false, true]);
+  expect(sent[1].key).toBe(sent[0].key);
 });

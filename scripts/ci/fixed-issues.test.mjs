@@ -45,14 +45,59 @@ test("counts only from published releases in this tag's history", () => {
   assert.deepEqual(publishedBefore(tags, "v1.2.0", releases, inHistory), ["v1.0.0"]);
 });
 
+/** A first-parent commit with no branch: a squash merge or a direct commit. */
+const one = (sha, message, issues = []) => ({ commits: [{ sha, message }], issues });
+
 test("takes back what a revert undid, and gives it back when the revert is reverted", () => {
-  const fix = { sha: "aaa1111", message: "Fixes #12", issues: [] };
-  const fixByPull = { sha: "ddd4444", message: "Export orders (#30)", issues: [13] };
-  const revert = { sha: "bbb2222", message: 'Revert "Fixes #12"\n\nThis reverts commit aaa1111.', issues: [] };
+  const fix = one("aaa1111", "Fixes #12");
+  const fixByPull = one("ddd4444", "Export orders (#30)", [13]);
+  const revert = one("bbb2222", 'Revert "Fixes #12"\n\nThis reverts commit aaa1111.');
   assert.deepEqual(stillFixed([fix, fixByPull]), [12, 13]);
   assert.deepEqual(stillFixed([fix, revert, fixByPull]), [13]);
-  const reapply = { sha: "ccc3333", message: 'Reapply "Fixes #12"\n\nThis reverts commit bbb2222.', issues: [] };
+  const reapply = one("ccc3333", 'Reapply "Fixes #12"\n\nThis reverts commit bbb2222.');
   assert.deepEqual(stillFixed([fix, revert, reapply]), [12]);
-  const fixedAgain = { sha: "eee5555", message: "Fix #12 another way\n\nFixes #12", issues: [] };
+  const fixedAgain = one("eee5555", "Fix #12 another way\n\nFixes #12");
   assert.deepEqual(stillFixed([fix, revert, fixedAgain]), [12]);
+});
+
+test("reverting a merged branch takes back what any of its commits fixed", () => {
+  const merged = {
+    commits: [
+      { sha: "e000001", message: "Merge pull request #30 from me/export" },
+      { sha: "b000001", message: "Export orders" },
+      { sha: "b000002", message: "Handle empty orders\n\nFixes #14" },
+    ],
+    issues: [12],
+  };
+  assert.deepEqual(stillFixed([merged]), [12, 14]);
+  // GitHub's Revert button: a branch whose commit reverts the merge commit.
+  const revertPull = {
+    commits: [
+      { sha: "e000002", message: "Merge pull request #31 from me/revert-30-export" },
+      { sha: "f000001", message: 'Revert "Merge pull request #30 from me/export"\n\nThis reverts commit e000001.' },
+    ],
+    issues: [],
+  };
+  assert.deepEqual(stillFixed([merged, revertPull]), []);
+  assert.deepEqual(stillFixed([merged, one("f000002", "This reverts commit b000002.")]), []);
+});
+
+test("a revert of something outside the range, or within the same branch, is just words", () => {
+  const squashed = one("d000001", "Fix export (#40)\n\n* Try a fix\n* Revert try\n\nThis reverts commit 1234567.\n\nFixes #15", [16]);
+  assert.deepEqual(stillFixed([squashed]), [15, 16]);
+  const branch = {
+    commits: [
+      { sha: "e000003", message: "Merge pull request #41 from me/fix" },
+      { sha: "b000003", message: "Try a fix\n\nFixes #17" },
+      { sha: "b000004", message: 'Revert "Try a fix"\n\nThis reverts commit b000003.' },
+      { sha: "b000005", message: "Fix it properly\n\nFixes #18" },
+    ],
+    issues: [],
+  };
+  assert.deepEqual(stillFixed([branch]), [18]);
+});
+
+test("marks the comment with its release, so a later fix is told again", () => {
+  assert.match(commentFor("v1.2.0", "https://example.com"), /<!-- duolo-fixed-in v1\.2\.0 -->/);
+  assert.doesNotMatch(commentFor("v1.2.0", "https://example.com"), /duolo-fixed-in v1\.0\.0/);
 });

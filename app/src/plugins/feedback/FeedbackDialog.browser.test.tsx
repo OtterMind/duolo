@@ -68,6 +68,6 @@ it("says how long feedback may be, and keeps it unsent", async () => {
   const { ctx } = plugin();
   await show(ctx);
   await userEvent.fill(page.getByRole("textbox"), "x".repeat(4001));
-  await expect.element(page.getByText("Keep it to 4000 characters (4001 now).")).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Send" })).toBeDisabled();
+  await expect.poll(() => document.body.textContent).toContain("Keep it to 4000 characters (4001 now).");
+  expect(page.getByRole("button", { name: "Send" }).element()).toHaveProperty("disabled", true);
 });

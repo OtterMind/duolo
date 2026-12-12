@@ -34,20 +34,9 @@ impl Host for SoakHost {
         self.overview.lock().unwrap().clone()
     }
     fn events_since(&self, task: TaskId, after: u64) -> Vec<TaskEvent> {
-        (after + 1..=CONVERSATION)
-            .map(|seq| {
-                let speaker = if seq % 2 == 1 { Speaker::User } else { Speaker::Agent };
-                let text = match speaker {
-                    Speaker::User => format!("Message {seq}: how is task {} going?", task.0),
-                    _ => format!(
-                        "Reply {seq}.\n\n{}",
-                        "A paragraph long enough to wrap over a few lines on a phone. ".repeat(3)
-                    ),
-                };
-                let kind = EventKind::Message { transform: None, speaker, agent: 1, text, images: Vec::new() };
-                TaskEvent { task, seq, at: 1_796_000_000_000 + seq * 60_000, kind }
-            })
-            .collect()
+        // As far as the task's overview says: an agent at work goes past the conversation.
+        let latest = self.overview.lock().unwrap().tasks.iter().find(|t| t.id == task).map_or(CONVERSATION, |t| t.seq);
+        (after + 1..=latest).map(|seq| event(task, seq)).collect()
     }
     fn review(&self, _task: TaskId) -> Option<(u64, String)> {
         Some((1_796_000_000, format!("## Review\n\nThe review's whole text.\n\n{}", "- A point it made.\n".repeat(30))))
@@ -65,6 +54,17 @@ impl Host for SoakHost {
     fn execute(&self, _id: &str, _command: Command) -> CommandResult {
         CommandResult { ok: true, task: None, error: None }
     }
+}
+
+/// The conversation's `seq`th message: the user's and the agent's in turn.
+fn event(task: TaskId, seq: u64) -> TaskEvent {
+    let speaker = if seq % 2 == 1 { Speaker::User } else { Speaker::Agent };
+    let text = match speaker {
+        Speaker::User => format!("Message {seq}: how is task {} going?", task.0),
+        _ => format!("Reply {seq}.\n\n{}", "A paragraph long enough to wrap over a few lines on a phone. ".repeat(3)),
+    };
+    let kind = EventKind::Message { transform: None, speaker, agent: 1, text, images: Vec::new() };
+    TaskEvent { task, seq, at: 1_796_000_000_000 + seq * 60_000, kind }
 }
 
 /// As the desktop sends it: from the first line of text, 200 characters at most.
@@ -93,6 +93,10 @@ fn soak() {
     let mut overview: Overview = serde_json::from_str(&text).unwrap();
     // What this computer can do, as a real one says (a phone's stored overview may be from an older one).
     overview.features = duolo_core::wire::feature::ALL.iter().map(|f| f.to_string()).collect();
+    // Each task's conversation is the one `events_since` makes.
+    for task in &mut overview.tasks {
+        task.seq = CONVERSATION;
+    }
     if env("SOAK_TRIM_LAST").is_some() {
         for task in &mut overview.tasks {
             task.last = trim_last(&task.last);
@@ -117,7 +121,7 @@ fn soak() {
     if env("SOAK_PLANS").is_some() {
         let mut oldest: Vec<_> = overview.tasks.iter().map(|t| (t.updated_at, t.id.0)).collect();
         oldest.sort_unstable();
-        let agent = serde_json::json!({ "kind": "claude", "name": "Claude" });
+        let agent = serde_json::json!({ "kind": "writer", "name": "Writer" });
         let newest = overview.tasks.iter().map(|t| t.updated_at).max().unwrap_or(0);
         for id in 1..=12u64 {
             let items: Vec<serde_json::Value> = match id {
@@ -189,6 +193,7 @@ fn soak() {
     while Instant::now() < end {
         std::thread::sleep(tick);
         n += 1;
+        let mut events = Vec::new();
         let overview = {
             let mut overview = host.overview.lock().unwrap();
             // A new task now and then pushes the window's oldest out of it.
@@ -253,6 +258,7 @@ fn soak() {
                     task.last = format!("Working on step {n} of task {}.", id.0);
                     task.updated_at = now;
                     task.seq += 1;
+                    events.push(event(id, task.seq));
                 }
                 if state_every.is_some_and(|j| n % j == 0) {
                     if let Some(task) = overview.tasks.iter_mut().find(|t| t.id == working[0]) {
@@ -264,7 +270,7 @@ fn soak() {
             }
             overview.clone()
         };
-        link.publish(overview, &[]);
+        link.publish(overview, &events);
         if n % 20 == 0 {
             println!("{}s {:?}", start.elapsed().as_secs(), link.status());
         }

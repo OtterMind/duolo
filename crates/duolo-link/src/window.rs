@@ -73,6 +73,9 @@ pub enum Has {
     /// Only its state and how many issues it found ([`plan_issues`]), from the plan history: the row goes once either
     /// changes.
     State(TaskState, u32),
+    /// The state (and issues) it said it has, and a row of this version given it since, which it may have had or not:
+    /// the row goes once either differs.
+    StateOrRow(TaskState, u32, String),
 }
 
 impl Has {
@@ -81,6 +84,7 @@ impl Has {
         match self {
             Self::Row(v) => v != now,
             Self::State(state, issues) => *state != task.state || *issues != plan_issues(task),
+            Self::StateOrRow(state, issues, v) => Self::State(*state, *issues).differs(task, now) || v != now,
         }
     }
 }
@@ -97,31 +101,45 @@ pub fn plan_issues(task: &TaskOverview) -> u32 {
 impl Kept {
     /// What a phone says it keeps in a `sync` at `rev`: its rows' versions (the latest first) and the tasks it has only
     /// the states (and issues) of; with what it was given before (`before`) and may not have had yet, [`UNSAID`].
+    ///
+    /// What it says it has goes first, all of it. What it was given since goes too, as it may have had it by now:
+    /// a task it says nothing of, as there is room (the latest given first, the first let go); a row of one it says
+    /// only the state of, beside that state, as it has either. A row it says it has goes over what it was given: it is
+    /// either the row given or one from before it, which differs from the task now as well.
     pub fn reported(rows: &[RowVersion], states: &[(TaskId, TaskState, u32)], rev: u64, before: Option<&Kept>) -> Self {
+        let mut said = Self::default();
+        for (task, state, issues) in states {
+            said.put(*task, Has::State(*state, *issues), rev, None);
+        }
+        for row in rows.iter().take(KEPT).rev() {
+            said.put(row.id, Has::Row(row.v.clone()), rev, None);
+        }
         let mut kept = Self::default();
         if let Some(before) = before {
-            let rows_said: HashSet<TaskId> = rows.iter().map(|r| r.id).collect();
-            let states_said: HashSet<TaskId> = states.iter().map(|s| s.0).collect();
-            for task in &before.order {
-                if let Some((has, at, Some(given))) = before.has.get(task) {
-                    // A row on its way goes over the state the phone says it has: it changes whenever the state does.
-                    let unsaid =
-                        !rows_said.contains(task) && (!states_said.contains(task) || matches!(has, Has::Row(_)));
-                    if unsaid && given.elapsed() < UNSAID {
-                        kept.order.push_back(*task);
-                        kept.has.insert(*task, (has.clone(), *at, Some(*given)));
+            let room = KEPT.saturating_sub(said.has.len());
+            let mut unsaid = Vec::new();
+            for task in before.order.iter().rev() {
+                let Some((has, at, Some(given))) = before.has.get(task) else { continue };
+                if given.elapsed() >= UNSAID {
+                    continue;
+                }
+                match said.has.get_mut(task) {
+                    None if unsaid.len() < room => unsaid.push((*task, (has.clone(), *at, Some(*given)))),
+                    None => {}
+                    Some(entry) => {
+                        if let (Has::State(state, issues), Has::Row(v) | Has::StateOrRow(.., v)) = (&entry.0, has) {
+                            *entry = (Has::StateOrRow(*state, *issues, v.clone()), *at, Some(*given));
+                        }
                     }
                 }
             }
-        }
-        for (task, state, issues) in states {
-            if !kept.has.contains_key(task) {
-                kept.put(*task, Has::State(*state, *issues), rev, None);
+            for (task, entry) in unsaid.into_iter().rev() {
+                kept.order.push_back(task);
+                kept.has.insert(task, entry);
             }
         }
-        for row in rows.iter().take(KEPT).rev() {
-            kept.put(row.id, Has::Row(row.v.clone()), rev, None);
-        }
+        kept.order.extend(said.order);
+        kept.has.extend(said.has);
         kept
     }
 
@@ -1239,21 +1257,53 @@ mod tests {
         let next = Kept::reported(&said(&[3], &[]), &[], 6, Some(&long_ago));
         assert!(!next.contains(&TaskId(20)), "lost with a connection: it says what it has next time");
 
-        // Task 4 it has only the state of, then a page gives its row: a sync before the page lands says the state, and
-        // the row on its way stays what it goes by, so a rename (the state as it was) still reaches it.
+        // Task 4 it has only the state of, then a page gives its row, and a sync before the page lands says the state:
+        // it has either by now, so a rename (the state as it was) reaches it ...
         let mut before = kept.clone();
         before.read(TaskId(4), row_version(&tasks[3]), 6);
         let next = Kept::reported(&said(&[3], &[]), &[(TaskId(4), TaskState::Written, 0)], 6, Some(&before));
-        assert_eq!(next.get(&TaskId(4)), Some(&Has::Row(row_version(&tasks[3]))));
+        assert_eq!(next.get(&TaskId(4)), Some(&Has::StateOrRow(TaskState::Written, 0, row_version(&tasks[3]))));
         let mut renamed = tasks.clone();
         renamed[3].title = "Renamed".into();
         let renamed_whole = Overview { rev: 7, ..overview(renamed) };
         assert!(next.behind(&Window::of(&renamed_whole), &renamed_whole));
+        // ... and so does the row of a patch it lost: 4 passed review, and the sync after the patch says the state it had.
+        let mut before = kept.clone();
+        before.patched(TaskId(4), row_version(&now_tasks[3]), 6);
+        let lost = Kept::reported(&said(&[3], &[]), &[(TaskId(4), TaskState::Written, 0)], 6, Some(&before));
+        assert!(lost.behind(&now, &now_whole));
+        let (patch, ..) = super::patch(&now, &now, &now_whole, &lost);
+        assert_eq!(patch.older_tasks.iter().map(|t| t.id.0).collect::<Vec<_>>(), [4]);
+        let again = Kept::reported(&said(&[3], &[]), &[(TaskId(4), TaskState::Written, 0)], 6, Some(&lost));
+        assert!(again.behind(&now, &now_whole), "said again before the row came: either still");
+        let had = Kept::reported(&[RowVersion { id: TaskId(4), v: row_version(&now_tasks[3]) }], &[], 6, Some(&lost));
+        assert!(!had.behind(&now, &now_whole), "once it says the row, the row is what it has");
         // Only a state on its way: what the phone says goes.
         let mut before = kept.clone();
         before.read_state(TaskId(30), TaskState::Written, 0, 6);
         let next = Kept::reported(&said(&[3], &[]), &[(TaskId(30), TaskState::Passed, 0)], 6, Some(&before));
         assert_eq!(next.get(&TaskId(30)), Some(&Has::State(TaskState::Passed, 0)));
+    }
+
+    /// All a phone says it keeps is kept, however much it was given since: what it may have had of that takes the room
+    /// left, and goes first when tasks are let go.
+    #[test]
+    fn what_a_phone_says_goes_first() {
+        let rows: Vec<RowVersion> =
+            (1..KEPT as u64).map(|id| RowVersion { id: TaskId(id), v: id.to_string() }).collect();
+        let (stated, other) = (TaskId(5000), TaskId(6000));
+        // A page with the row of one it says the state of, and another, lost before the sync.
+        let mut before = Kept::default();
+        before.read(stated, "s".into(), 1);
+        before.read(other, "o".into(), 1);
+        let kept = Kept::reported(&rows, &[(stated, TaskState::Written, 0)], 1, Some(&before));
+        assert_eq!((kept.has.len(), kept.order.len()), (KEPT, KEPT));
+        assert_eq!(kept.get(&stated), Some(&Has::StateOrRow(TaskState::Written, 0, "s".into())));
+        assert!(rows.iter().all(|r| kept.contains(&r.id)) && !kept.contains(&other));
+        let room = Kept::reported(&rows[..10], &[(stated, TaskState::Written, 0)], 1, Some(&before));
+        assert!(room.contains(&other));
+        assert_eq!(room.order.front(), Some(&other));
+        assert_eq!(room.order.len(), room.has.len());
     }
 
     /// Tasks let go all at once are all let go.

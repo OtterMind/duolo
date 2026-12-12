@@ -144,7 +144,7 @@ pub fn entries(registry: &Registry) -> Vec<EntryInfo> {
     for plugin in plugins {
         let Some(manifest) = &plugin.manifest else { continue };
         for spec in manifest.contributes.all_entries() {
-            if [slot::TASK_TOOLBAR, slot::TASK_MORE].contains(&spec.slot.as_str()) {
+            if spec.on_task() {
                 continue;
             }
             let Some(panel) = spec.action.strip_prefix("panel:").and_then(|id| panel_info(plugin, id)) else {
@@ -172,8 +172,7 @@ pub fn task_actions(registry: &Registry) -> Vec<TaskActionInfo> {
     let mut out = Vec::new();
     for plugin in plugins {
         let Some(manifest) = &plugin.manifest else { continue };
-        let task = |e: &EntrySpec| [slot::TASK_TOOLBAR, slot::TASK_MORE].contains(&e.slot.as_str());
-        let specs = manifest.contributes.all_entries().into_iter().filter(task);
+        let specs = manifest.contributes.all_entries().into_iter().filter(EntrySpec::on_task);
         out.extend(specs.filter_map(|e| entry(plugin, &manifest.name, &e.action_spec(), e.slot == slot::TASK_MORE)));
     }
     out

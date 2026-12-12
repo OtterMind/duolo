@@ -422,6 +422,11 @@ impl EntrySpec {
         }
     }
 
+    /// On a task: its toolbar or its "More" menu.
+    pub fn on_task(&self) -> bool {
+        [slot::TASK_TOOLBAR, slot::TASK_MORE].contains(&self.slot.as_str())
+    }
+
     /// The task slots share ids (the toolbar's settings keep them); the others each have their own.
     fn id_space(&self) -> &str {
         match self.slot.as_str() {

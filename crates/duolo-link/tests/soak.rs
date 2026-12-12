@@ -11,8 +11,10 @@
 //! SOAK_TALK=1 has every task with findings say something new each change (their findings stay as they are);
 //! SOAK_WORKING=k has the k latest tasks at work, one of them saying something each change, and no task renamed;
 //! SOAK_STATE_EVERY=j has the first of them stop for the user and go on, every j changes; SOAK_TICK_MS is how often
-//! something changes (default 5000); SOAK_SECS is how long it runs (default 600). The link keeps its pairing in
-//! SOAK_DIR between runs.
+//! something changes (default 5000); SOAK_RENAME_OLD=k renames one of the oldest tasks every k changes, in turn;
+//! SOAK_RENAME_ALL_AT=j renames every copy at change j; SOAK_PLANS=1 adds ten recent plans with no tasks and two old
+//! ones of 150 old tasks each (read with the request history); SOAK_SECS is how long it runs (default 600). The link
+//! keeps its pairing in SOAK_DIR between runs.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -111,6 +113,31 @@ fn soak() {
             overview.tasks.push(copy);
         }
     }
+    // Plans for the request history: the ten latest have no tasks; two old ones, each of the 150 oldest tasks.
+    if env("SOAK_PLANS").is_some() {
+        let mut oldest: Vec<_> = overview.tasks.iter().map(|t| (t.updated_at, t.id.0)).collect();
+        oldest.sort_unstable();
+        let agent = serde_json::json!({ "kind": "claude", "name": "Claude" });
+        let newest = overview.tasks.iter().map(|t| t.updated_at).max().unwrap_or(0);
+        for id in 1..=12u64 {
+            let items: Vec<serde_json::Value> = match id {
+                1 | 2 => oldest
+                    .iter()
+                    .take(150)
+                    .map(|(_, task)| {
+                        let title = format!("Step {task}");
+                        serde_json::json!({ "title": title, "writer": agent, "reviewer": agent, "created": task })
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let plan = serde_json::json!({
+                "id": 900 + id, "title": format!("Plan {id}"), "createdAt": newest - 1_000 * (13 - id),
+                "items": items, "status": "approved"
+            });
+            overview.plans.push(serde_json::from_value(plan).unwrap());
+        }
+    }
     // Agents at work: the latest tasks, writing.
     let working: Vec<TaskId> = match env("SOAK_WORKING").map(|k| k.parse::<usize>().unwrap()) {
         Some(k) => {
@@ -186,6 +213,23 @@ fn soak() {
                     overview.tasks.retain(|t| t.id != id);
                     println!("deleted task {}", id.0);
                 }
+            }
+            // Old tasks renamed, in turn, or all at once: outside the window, phones that read them in pages hear of
+            // it.
+            if let Some(k) = env("SOAK_RENAME_OLD").map(|k| k.parse::<usize>().unwrap()).filter(|k| n % k == 0) {
+                let mut oldest: Vec<_> = overview.tasks.iter().map(|t| (t.updated_at, t.id)).collect();
+                oldest.sort_unstable();
+                let id = oldest[(n / k) % oldest.len().min(100)].1;
+                if let Some(task) = overview.tasks.iter_mut().find(|t| t.id == id) {
+                    task.title = format!("Renamed at {n}");
+                    println!("renamed task {} at {n}", id.0);
+                }
+            }
+            if env("SOAK_RENAME_ALL_AT").is_some_and(|j| n == j.parse::<usize>().unwrap()) {
+                for task in overview.tasks.iter_mut().filter(|t| t.id.0 >= 10_000) {
+                    task.title = format!("{} (renamed)", task.title);
+                }
+                println!("renamed every copy at {n}");
             }
             // Writers at work on what the review found: the tasks change, their findings don't.
             if env("SOAK_TALK").is_some() {

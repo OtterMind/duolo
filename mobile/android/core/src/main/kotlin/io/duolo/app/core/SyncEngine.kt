@@ -176,13 +176,17 @@ class SyncEngine(
     private val wantedRounds = mutableSetOf<Pair<Long, Int>>()
     /** Findings a window left out, asked for: the round and the version they are for ([hydrate]). */
     private val hydrating = mutableMapOf<Long, Pair<Int, String>>()
+    /** What the store keeps of them, read once ([hydrate] runs on every patch). */
+    private var readFindings: MutableMap<Long, Pair<Int, String>>? = null
     /** Where the next page of older tasks starts, by project ("" for all of them). */
     private val pageCursors = mutableMapOf<String, TaskCursor>()
     /** The overview's rev when a patch last had a task outside the window, and its row there (none when gone, or out of
-     *  the window and kept already): a page read before has it older ([fresh]). */
+     *  the window and kept already): a page read before has it older ([fresh]). Only kept while pages are asked for. */
     private val olderAt = mutableMapOf<Long, Pair<Long, TaskOverview?>>()
-    /** The rev of the whole window the pages are read again from: a page read before is stale. */
-    private var olderSince = 0L
+    /** The pages and plan histories asked for and not answered, by their `request`: an answer to none other is from
+     *  before the pages started over. */
+    private val pagesAsked = mutableSetOf<String>()
+    private var pagesCount = 0
 
     /** Images sealed onto the server already (their ids) and when, so a message sent again doesn't send them again while
      *  the server still keeps them ([UPLOAD_KEPT_MS]). */
@@ -394,8 +398,24 @@ class SyncEngine(
         request(PhoneMessage.Sync(rev, PhoneFeature.ALL, watching(), rows))
     }
 
-    /** A page read before the whole window the pages are read again from: none of it holds. */
-    private fun stale(rev: Long) = rev != 0L && rev < olderSince
+    /** Names a page or plan history asked for. */
+    private fun askPages(): String = "p${++pagesCount}".also { pagesAsked += it }
+
+    /** Takes an answer to a page or plan history off what is asked for; false when it was asked before the pages started
+     *  over (none of it holds). An older computer doesn't name them: it answers in turn, all of them so far. Saved, an
+     *  answer then [settle]s. */
+    private fun answered(request: String?): Boolean {
+        if (request == null) {
+            pagesAsked.clear()
+            return true
+        }
+        return pagesAsked.remove(request)
+    }
+
+    /** Nothing asked for still: no page to come is older than a patch had. */
+    private fun settle() {
+        if (pagesAsked.isEmpty()) olderAt.clear()
+    }
 
     /** The tasks of a page read at [rev], as a patch since had them (gone, or a newer row); all of them as they are from a
      *  computer that doesn't say when it read them. */
@@ -414,7 +434,7 @@ class SyncEngine(
     private fun hydrate() {
         if (linkState.value != Link.Connected(true)) return
         val overview = store.overview(computer.id)?.takeIf { it.older != null } ?: return
-        val have = store.fullReviewVersions(computer.id)
+        val have = readFindings ?: store.fullReviewVersions(computer.id).toMutableMap().also { readFindings = it }
         for (task in overview.tasks) {
             val review = task.review ?: continue
             if ((review.brief?.findings ?: 0) == 0 || (review.waitingCount == 0 && task.id != focus)) continue
@@ -479,7 +499,7 @@ class SyncEngine(
                         // The pages read before go on from where this window ends now: read them again.
                         store.clearOlder(computer.id)
                         pageCursors.clear()
-                        olderSince = message.overview.rev
+                        pagesAsked.clear()
                         olderAt.clear()
                         emit(Change.OlderReset)
                     }
@@ -493,13 +513,15 @@ class SyncEngine(
                 LocalStore.Patched.Applied -> {
                     val patch = message.patch
                     store.forget(patch.deleted, computer.id)
-                    for (task in patch.deleted + patch.removed) olderAt[task] = patch.rev to null
-                    for (row in patch.olderTasks) olderAt[row.id] = patch.rev to row
+                    if (pagesAsked.isNotEmpty()) {
+                        for (task in patch.deleted + patch.removed) olderAt[task] = patch.rev to null
+                        for (row in patch.olderTasks) olderAt[row.id] = patch.rev to row
+                    }
                     if (patch.whole) {
                         // From a computer that doesn't know what it sent: what was read in pages may be stale.
                         store.clearOlder(computer.id)
                         pageCursors.clear()
-                        olderSince = patch.rev
+                        pagesAsked.clear()
                         olderAt.clear()
                         emit(Change.OlderReset)
                     }
@@ -578,6 +600,7 @@ class SyncEngine(
                     hydrating.remove(message.task)
                     if (message.review != null && !message.unavailable) {
                         store.saveFullReview(message.review, asked.second, message.task, computer.id)
+                        readFindings?.set(message.task, asked)
                         emit(Change.Overview)
                     }
                 }
@@ -592,18 +615,20 @@ class SyncEngine(
             is DesktopMessage.Changes -> emit(Change.Changes(message.task, message.changes, message.error))
             is DesktopMessage.FileDiff -> emit(Change.FileDiff(message.task, message.path, message.to, message.diff, message.error))
             // The pages start over from the new window's end: there are more to read.
-            is DesktopMessage.TaskPage -> if (stale(message.rev)) {
+            is DesktopMessage.TaskPage -> if (!answered(message.request)) {
                 emit(Change.OlderTasks(message.project, true))
             } else {
                 store.saveOlder(fresh(message.tasks, message.rev), computer.id)
+                settle()
                 message.tasks.lastOrNull()?.let { pageCursors[message.project ?: ""] = TaskCursor(it.updatedAt, it.id) }
                 emit(Change.OlderTasks(message.project, message.more))
                 emit(Change.Overview)
             }
             // Asked for again, as the history is once the pages start over (Change.OlderReset).
-            is DesktopMessage.PlanHistory -> if (!stale(message.rev)) {
+            is DesktopMessage.PlanHistory -> if (answered(message.request)) {
                 // Their tasks, for how far each plan got: kept as rows read in pages.
                 store.saveOlder(fresh(message.tasks, message.rev), computer.id)
+                settle()
                 emit(Change.PlanHistory(message.plans, message.more))
                 if (message.tasks.isNotEmpty()) emit(Change.Overview)
             }
@@ -662,7 +687,7 @@ class SyncEngine(
      *  [Change.OlderTasks] and in the overview). False while the computer is away. */
     suspend fun loadOlderTasks(project: String?): Boolean = withContext(confined) {
         if (linkState.value != Link.Connected(true)) return@withContext false
-        request(PhoneMessage.TaskPage(project, pageCursors[project ?: ""]))
+        request(PhoneMessage.TaskPage(project, pageCursors[project ?: ""], request = askPages()))
         true
     }
 
@@ -670,7 +695,7 @@ class SyncEngine(
      *  arrive as [Change.PlanHistory]. False while the computer is away. */
     suspend fun requestPlanHistory(before: PlanOverview?): Boolean = withContext(confined) {
         if (linkState.value != Link.Connected(true)) return@withContext false
-        request(PhoneMessage.PlanHistory(before?.createdAt, before?.id))
+        request(PhoneMessage.PlanHistory(before?.createdAt, before?.id, request = askPages()))
         true
     }
 

@@ -938,7 +938,7 @@ sealed interface PhoneMessage {
     ) : PhoneMessage
 
     /** Tasks left out of the overview's window, newest first, after [before] (the oldest this phone has); only
-     *  [project]'s when given. Only to computers that send windows ([Overview.older]). */
+     *  [project]'s when given. Only to computers that send windows ([Overview.older]). [request] names it for its answer. */
     @Serializable
     @SerialName("task_page")
     @OptIn(ExperimentalSerializationApi::class)
@@ -946,10 +946,11 @@ sealed interface PhoneMessage {
         @EncodeDefault(EncodeDefault.Mode.NEVER) val project: String? = null,
         @EncodeDefault(EncodeDefault.Mode.NEVER) val before: TaskCursor? = null,
         @EncodeDefault(EncodeDefault.Mode.ALWAYS) val limit: Int = 0,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val request: String? = null,
     ) : PhoneMessage
 
     /** Plans left out of the window, newest first, created before [before] (and with an id below [beforeId] when created
-     *  then: plans made in the same millisecond). */
+     *  then: plans made in the same millisecond); [request] as [TaskPage]'s. */
     @Serializable
     @SerialName("plan_history")
     @OptIn(ExperimentalSerializationApi::class)
@@ -957,6 +958,7 @@ sealed interface PhoneMessage {
         @EncodeDefault(EncodeDefault.Mode.NEVER) val before: Long? = null,
         @EncodeDefault(EncodeDefault.Mode.NEVER) val beforeId: Long? = null,
         @EncodeDefault(EncodeDefault.Mode.ALWAYS) val limit: Int = 0,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val request: String? = null,
     ) : PhoneMessage
 
     /** A project's branches, for a new task's base. */
@@ -1040,12 +1042,17 @@ sealed interface DesktopMessage {
     data class FileDiff(val task: Long, val path: String, val to: String, val diff: FileDiffOverview?, val error: String?) : DesktopMessage
 
     /** Tasks left out of the window ([PhoneMessage.TaskPage]); [more] when there are older ones still. [rev] is the
-     *  overview's they were read from (0 from an older computer): a later patch's word on a task stands over this. */
-    data class TaskPage(val project: String?, val tasks: List<TaskOverview>, val more: Boolean, val rev: Long = 0) : DesktopMessage
+     *  overview's they were read from (0 from an older computer): a later patch's word on a task stands over this.
+     *  [request] is the request's (null from an older computer). */
+    data class TaskPage(
+        val project: String?, val tasks: List<TaskOverview>, val more: Boolean, val rev: Long = 0, val request: String? = null,
+    ) : DesktopMessage
 
     /** Plans left out of the window ([PhoneMessage.PlanHistory]), and their tasks the window left out (cut as its rows);
-     *  [rev] as [TaskPage]'s. */
-    data class PlanHistory(val plans: List<PlanOverview>, val tasks: List<TaskOverview>, val more: Boolean, val rev: Long = 0) : DesktopMessage
+     *  [rev] and [request] as [TaskPage]'s. */
+    data class PlanHistory(
+        val plans: List<PlanOverview>, val tasks: List<TaskOverview>, val more: Boolean, val rev: Long = 0, val request: String? = null,
+    ) : DesktopMessage
 
     /** A project's branches ([PhoneMessage.Branches]). */
     data class Branches(val project: String, val branch: String, val branches: List<String>) : DesktopMessage
@@ -1086,12 +1093,14 @@ sealed interface DesktopMessage {
                     (o["tasks"] as? JsonArray).orEmpty().map { WireJson.decodeFromJsonElement<TaskOverview>(it) },
                     (o["more"] as? JsonPrimitive)?.booleanOrNull ?: false,
                     (o["rev"] as? JsonPrimitive)?.longOrNull ?: 0,
+                    (o["request"] as? JsonPrimitive)?.contentOrNull,
                 )
                 "plan_history" -> PlanHistory(
                     (o["plans"] as? JsonArray).orEmpty().map { WireJson.decodeFromJsonElement<PlanOverview>(it) },
                     (o["tasks"] as? JsonArray).orEmpty().map { WireJson.decodeFromJsonElement<TaskOverview>(it) },
                     (o["more"] as? JsonPrimitive)?.booleanOrNull ?: false,
                     (o["rev"] as? JsonPrimitive)?.longOrNull ?: 0,
+                    (o["request"] as? JsonPrimitive)?.contentOrNull,
                 )
                 "branches" -> Branches(
                     text("project"), (o["branch"] as? JsonPrimitive)?.contentOrNull ?: "",

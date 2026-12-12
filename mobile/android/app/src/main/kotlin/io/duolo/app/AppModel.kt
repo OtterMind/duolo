@@ -226,9 +226,9 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     /** Plans left out of the window, read for the request history. */
     var historyPlans by mutableStateOf<List<PlanOverview>>(emptyList())
+        private set
     /** The request history was read for this computer: read again when the pages start over. */
     private var historyAsked = false
-        private set
 
     /** Each project's branches, read for a new task's base. */
     var branchLists by mutableStateOf<Map<String, List<String>>>(emptyMap())

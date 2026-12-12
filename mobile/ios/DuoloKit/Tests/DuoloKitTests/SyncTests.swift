@@ -264,33 +264,56 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
     }
 
     /// A page read before a patch doesn't undo it: a task the patch had gone stays gone, one it changed is as it had it
-    /// (read before or not). One read after is kept; ones read before a whole window aren't.
+    /// (read before or not). One read after is kept; ones asked for before a whole window aren't, whenever read.
     @Test func aPageReadBeforeAPatchDoesNotUndoIt() async throws {
         let rig = try Rig()
+        var asked = 0
+        /// The name of the next page or plan history the phone asks for.
+        func ask(_ type: String) async throws -> String {
+            try await until("asked") { rig.received.filter { $0["type"].string == "task_page" || $0["type"].string == "plan_history" }.count > asked }
+            asked += 1
+            let request = rig.received.last { $0["type"].string == type }?["request"].string
+            #expect(request != nil)
+            return request ?? ""
+        }
         try await rig.online()
         rig.desktop(#"{"v":1,"type":"overview","rev":10,"older":{"shop":3},"tasks":[\#(task(7, v: "a"))]}"#)
         try await until("window") { try rig.store.overview("mac")?.rev == 10 }
-        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(5, v: "b")),\#(task(4, v: "c"))],"more":true,"rev":10}"#)
+        #expect(await rig.engine.loadOlderTasks(project: nil))
+        var request = try await ask("task_page")
+        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(5, v: "b")),\#(task(4, v: "c"))],"more":true,"rev":10,"request":"\#(request)"}"#)
         try await until("page") { try rig.store.overview("mac")?.tasks.count == 3 }
-        // 5 gone, 4 and 6 (not read yet) renamed; then plans read before that, with all three.
+        // Plans asked for; meanwhile 5 is gone, 4 and 6 (not read yet) renamed; then the plans, read before that.
+        #expect(await rig.engine.requestPlanHistory(before: nil))
+        request = try await ask("plan_history")
         let renamed = task(4, v: "c2").replacingOccurrences(of: #""T4""#, with: #""Renamed""#)
         let six = task(6, v: "f2").replacingOccurrences(of: #""T6""#, with: #""Six""#)
         rig.desktop(#"{"v":1,"type":"overview_patch","rev":12,"base":10,"deleted":[5],"olderTasks":[\#(renamed),\#(six)]}"#)
         try await until("patched") { try rig.store.overview("mac")?.rev == 12 }
         let plan = #"{"id":1,"title":"P","createdAt":1,"items":[{"title":"x","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"created":5},{"title":"y","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"created":4}],"status":"approved"}"#
-        rig.desktop(#"{"v":1,"type":"plan_history","plans":[\#(plan)],"tasks":[\#(task(5, v: "b")),\#(task(4, v: "c")),\#(task(6, v: "f"))],"more":false,"rev":11}"#)
-        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(3, v: "d"))],"more":false,"rev":12}"#)
+        rig.desktop(#"{"v":1,"type":"plan_history","plans":[\#(plan)],"tasks":[\#(task(5, v: "b")),\#(task(4, v: "c")),\#(task(6, v: "f"))],"more":false,"rev":11,"request":"\#(request)"}"#)
+        #expect(await rig.engine.loadOlderTasks(project: nil))
+        request = try await ask("task_page")
+        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(3, v: "d"))],"more":false,"rev":12,"request":"\#(request)"}"#)
         try await until("later page") { try rig.store.overview("mac")?.tasks.contains { $0.id == 3 } == true }
         #expect(try Set(rig.store.overview("mac")?.tasks.map(\.id) ?? []) == [7, 4, 6, 3])
         #expect(try rig.store.overview("mac")?.tasks.first { $0.id == 4 }?.title == "Renamed")
         #expect(try rig.store.overview("mac")?.tasks.first { $0.id == 6 }?.title == "Six")
 
-        // A whole window: answers read before it are dropped, and the pages go on from its end.
+        // Asked for, then a whole window: those answers are dropped, though read after it, and the pages go on from its
+        // end.
+        #expect(await rig.engine.loadOlderTasks(project: nil))
+        let page = try await ask("task_page")
+        #expect(await rig.engine.requestPlanHistory(before: nil))
+        let plans = try await ask("plan_history")
         rig.desktop(#"{"v":1,"type":"overview","rev":20,"older":{"shop":3},"tasks":[\#(task(7, v: "a"))]}"#)
         try await until("whole window") { try rig.store.overview("mac")?.rev == 20 }
-        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(2, v: "g"))],"more":false,"rev":12}"#)
-        rig.desktop(#"{"v":1,"type":"plan_history","plans":[\#(plan)],"tasks":[\#(task(8, v: "h"))],"more":false,"rev":12}"#)
-        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(1, v: "i"))],"more":true,"rev":20}"#)
+        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(2, v: "g"))],"more":false,"rev":21,"request":"\#(page)"}"#)
+        rig.desktop(#"{"v":1,"type":"plan_history","plans":[\#(plan)],"tasks":[\#(task(8, v: "h"))],"more":false,"rev":21,"request":"\#(plans)"}"#)
+        #expect(await rig.engine.loadOlderTasks(project: nil))
+        request = try await ask("task_page")
+        #expect(rig.received.last { $0["type"].string == "task_page" }?["before"] == .null)
+        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(1, v: "i"))],"more":true,"rev":21,"request":"\#(request)"}"#)
         try await until("page after it") { try rig.store.overview("mac")?.tasks.contains { $0.id == 1 } == true }
         #expect(try Set(rig.store.overview("mac")?.tasks.map(\.id) ?? []) == [7, 1])
         #expect(await rig.engine.loadOlderTasks(project: nil))

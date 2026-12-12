@@ -115,13 +115,17 @@ public actor SyncEngine {
     }
     /// Findings a window left out, asked for: the round and the version they are for (`hydrate`).
     private var hydrating: [Int64: ReadFindings] = [:]
+    /// What the store keeps of them, read once (`hydrate` runs on every patch).
+    private var readFindings: [Int64: ReadFindings]?
     /// Where the next page of older tasks starts, by project ("" for all of them).
     private var pageCursors: [String: TaskCursor] = [:]
     /// The overview's rev when a patch last had a task outside the window, and its row there (none when gone, or out of
-    /// the window and kept already): a page read before has it older (`fresh`).
+    /// the window and kept already): a page read before has it older (`fresh`). Only kept while pages are asked for.
     private var olderAt: [Int64: (rev: Int64, row: TaskOverview?)] = [:]
-    /// The rev of the whole window the pages are read again from: a page read before is stale.
-    private var olderSince: Int64 = 0
+    /// The pages and plan histories asked for and not answered, by their `request`: an answer to none other is from
+    /// before the pages started over.
+    private var pagesAsked: Set<String> = []
+    private var pagesCount = 0
     private var observers: [UUID: AsyncStream<Change>.Continuation] = [:]
     /// The images this phone sends (`ImageStore`); none in tests that send no images.
     private let images: ImageStore?
@@ -307,8 +311,29 @@ public actor SyncEngine {
         await request(.sync(rev: rev, features: PhoneFeature.all, watching: watching(), rows: rows))
     }
 
-    /// A page read before the whole window the pages are read again from: none of it holds.
-    private func stale(_ rev: Int64) -> Bool { rev != 0 && rev < olderSince }
+    /// Names a page or plan history asked for.
+    private func askPages() -> String {
+        pagesCount += 1
+        let request = "p\(pagesCount)"
+        pagesAsked.insert(request)
+        return request
+    }
+
+    /// Takes an answer to a page or plan history off what is asked for; false when it was asked before the pages started
+    /// over (none of it holds). An older computer doesn't name them: it answers in turn, all of them so far. Saved, an
+    /// answer then `settle`s.
+    private func answered(_ request: String?) -> Bool {
+        guard let request else {
+            pagesAsked = []
+            return true
+        }
+        return pagesAsked.remove(request) != nil
+    }
+
+    /// Nothing asked for still: no page to come is older than a patch had.
+    private func settle() {
+        if pagesAsked.isEmpty { olderAt = [:] }
+    }
 
     /// The tasks of a page read at `rev`, as a patch since had them (gone, or a newer row); all of them as they are from
     /// a computer that doesn't say when it read them.
@@ -324,7 +349,8 @@ public actor SyncEngine {
     /// decision (the pending sheet shows them) and the one open. Again when they change.
     private func hydrate() async {
         guard link == .connected(computerOnline: true), let overview = try? store.overview(computer.id), overview.older != nil else { return }
-        let have = (try? store.fullReviewVersions(computer.id)) ?? [:]
+        if readFindings == nil { readFindings = (try? store.fullReviewVersions(computer.id)) ?? [:] }
+        let have = readFindings ?? [:]
         for task in overview.tasks {
             guard let review = task.review, (review.brief?.findings ?? 0) > 0, review.waitingCount > 0 || task.id == focus else { continue }
             let want = ReadFindings(round: review.round, v: review.findingsVersion(of: task))
@@ -455,7 +481,7 @@ public actor SyncEngine {
                     // The pages read before go on from where this window ends now: read them again.
                     try store.clearOlder(for: computer.id)
                     pageCursors = [:]
-                    olderSince = overview.rev
+                    pagesAsked = []
                     olderAt = [:]
                     emit(.olderReset)
                 }
@@ -468,13 +494,15 @@ public actor SyncEngine {
             switch try store.apply(patch, for: computer.id) {
             case .applied:
                 try store.forget(patch.deleted, for: computer.id)
-                for task in patch.deleted + patch.removed { olderAt[task] = (patch.rev, nil) }
-                for row in patch.olderTasks { olderAt[row.id] = (patch.rev, row) }
+                if !pagesAsked.isEmpty {
+                    for task in patch.deleted + patch.removed { olderAt[task] = (patch.rev, nil) }
+                    for row in patch.olderTasks { olderAt[row.id] = (patch.rev, row) }
+                }
                 if patch.whole {
                     // From a computer that doesn't know what it sent: what was read in pages may be stale.
                     try store.clearOlder(for: computer.id)
                     pageCursors = [:]
-                    olderSince = patch.rev
+                    pagesAsked = []
                     olderAt = [:]
                     emit(.olderReset)
                 }
@@ -539,6 +567,7 @@ public actor SyncEngine {
                 hydrating[task] = nil
                 if let review, !unavailable {
                     try store.saveFullReview(review, v: asked.v, task: task, for: computer.id)
+                    readFindings?[task] = asked
                     emit(.overview)
                 }
             }
@@ -554,21 +583,23 @@ public actor SyncEngine {
             emit(.changes(task: task, changes: changes, error: error))
         case .fileDiff(let task, let path, let to, let diff, let error):
             emit(.fileDiff(task: task, path: path, to: to, diff: diff, error: error))
-        case .taskPage(let project, let tasks, let more, let rev):
+        case .taskPage(let project, let tasks, let more, let rev, let request):
             // The pages start over from the new window's end: there are more to read.
-            guard !stale(rev) else {
+            guard answered(request) else {
                 emit(.olderTasks(project: project, more: true))
                 break
             }
             try store.saveOlder(fresh(tasks, rev), for: computer.id)
+            settle()
             if let oldest = tasks.last { pageCursors[project ?? ""] = TaskCursor(at: oldest.updatedAt, id: oldest.id) }
             emit(.olderTasks(project: project, more: more))
             emit(.overview)
-        case .planHistory(let plans, let tasks, let more, let rev):
+        case .planHistory(let plans, let tasks, let more, let rev, let request):
             // Asked for again, as the history is once the pages start over (`Change.olderReset`).
-            guard !stale(rev) else { break }
+            guard answered(request) else { break }
             // Their tasks, for how far each plan got: kept as rows read in pages.
             try store.saveOlder(fresh(tasks, rev), for: computer.id)
+            settle()
             emit(.planHistory(plans: plans, more: more))
             if !tasks.isEmpty { emit(.overview) }
         case .branches(let project, let branch, let branches):
@@ -629,7 +660,7 @@ public actor SyncEngine {
     @discardableResult
     public func loadOlderTasks(project: String?) async -> Bool {
         guard link == .connected(computerOnline: true) else { return false }
-        await request(.taskPage(project: project, before: pageCursors[project ?? ""]))
+        await request(.taskPage(project: project, before: pageCursors[project ?? ""], request: askPages()))
         return true
     }
 
@@ -638,7 +669,7 @@ public actor SyncEngine {
     @discardableResult
     public func requestPlanHistory(before: PlanOverview?) async -> Bool {
         guard link == .connected(computerOnline: true) else { return false }
-        await request(.planHistory(before: before?.createdAt, beforeId: before?.id))
+        await request(.planHistory(before: before?.createdAt, beforeId: before?.id, request: askPages()))
         return true
     }
 

@@ -37,8 +37,11 @@ const EXCERPT_CHARS: usize = 120;
 /// What is kept of a last message whose first sentence is empty (only code), so it isn't taken for none.
 const NO_EXCERPT_CHARS: usize = 200;
 /// The tasks outside the window that changed, in a patch at most, serialized: past it, the rest go in the next one (the
-/// first goes whatever its size, so each patch has one).
+/// first goes whatever its size, so each patch has one, as the patch has room for it).
 const OLDER_BYTES: usize = 32 * 1024;
+/// A task outside the window this big as a row never goes in a patch (it might not fit any): phones keep the row they
+/// have till they read the pages again.
+const OLDER_ROW_BYTES: usize = crate::desk::MAX_PLAIN / 2;
 
 /// Whether the phone reads windows.
 pub fn reads_windows(features: &[String]) -> bool {
@@ -366,6 +369,8 @@ pub fn patch(
         .filter(|t| owed.contains(&t.id) || sent.marks.get(&t.id).is_some_and(|m| Some(m) != now.marks.get(&t.id)))
         .collect();
     changed.sort_by_key(|t| Reverse((t.updated_at, t.id.0)));
+    // What the patch has room for besides what changed in the window, within what the server takes.
+    let room = crate::desk::MAX_PLAIN.saturating_sub(serialized(&patch) + 1024);
     let mut bytes = 0;
     let mut left = HashSet::new();
     for task in changed {
@@ -374,8 +379,12 @@ pub fn patch(
             continue;
         }
         let row = row(task);
-        bytes += serialized(&row);
-        if bytes > OLDER_BYTES && !patch.older_tasks.is_empty() {
+        let size = serialized(&row);
+        if size > OLDER_ROW_BYTES {
+            continue;
+        }
+        bytes += size;
+        if (bytes > OLDER_BYTES && !patch.older_tasks.is_empty()) || bytes > room {
             left.insert(task.id);
             continue;
         }
@@ -444,8 +453,13 @@ pub fn plan_page(
     let mut tasks = Vec::new();
     let mut bytes = 0;
     for plan in &left {
-        let rows: Vec<TaskOverview> =
-            plan_tasks(plan).filter(|id| !seen.contains(id)).filter_map(|id| by_id.get(&id)).map(|t| row(t)).collect();
+        // Each task once, though the plan names it twice.
+        let mut ids = HashSet::new();
+        let rows: Vec<TaskOverview> = plan_tasks(plan)
+            .filter(|id| !seen.contains(id) && ids.insert(*id))
+            .filter_map(|id| by_id.get(&id))
+            .map(|t| row(t))
+            .collect();
         let size = serialized(plan) + rows.iter().map(serialized).sum::<usize>();
         if plans.len() == limit || (!plans.is_empty() && bytes + size > PAGE_BYTES) {
             break;
@@ -457,10 +471,9 @@ pub fn plan_page(
             if bytes + size > PAGE_BYTES {
                 break;
             }
-            if seen.insert(row.id) {
-                bytes += size;
-                tasks.push(row);
-            }
+            seen.insert(row.id);
+            bytes += size;
+            tasks.push(row);
         }
     }
     let more = plans.len() < left.len();
@@ -764,6 +777,14 @@ mod tests {
         let mut sent: Vec<u64> = first.older_tasks.iter().chain(&second.older_tasks).map(|t| t.id.0).collect();
         sent.sort_unstable();
         assert_eq!(sent, [1, 2]);
+        // One past what any patch could hold isn't owed: phones keep what they have.
+        let mut huge = tasks.clone();
+        huge[0].title = "t".repeat(OLDER_ROW_BYTES);
+        let whole = Overview { rev: 9, ..overview(huge) };
+        let now = Window::of(&whole);
+        let (patch, left) = super::patch(&now, &now, &whole, &owed);
+        assert!(left.is_empty());
+        assert_eq!(patch.older_tasks.iter().map(|t| t.id.0).collect::<Vec<_>>(), [2]);
     }
 
     /// The history goes past plans made in the same millisecond, and has their tasks the window left out; the window
@@ -809,6 +830,15 @@ mod tests {
         assert_eq!(plans.iter().map(|p| p.id).collect::<Vec<_>>(), [2], "1 has a page of its own");
         assert!(more && !tasks.is_empty() && tasks.len() < 150);
         assert!(serialized(&plans) + serialized(&tasks) <= PAGE_BYTES);
+
+        // A task the plan names twice is counted once: the next one still fits.
+        let mut twice = overview((1..=100).map(|i| task(i, "written", i)).collect());
+        twice.tasks[0].title = "t".repeat(40_000);
+        twice.tasks[1].title = "t".repeat(15_000);
+        twice.plans = (1..=12).map(|i| plan(i, i, "approved", if i == 1 { &[1, 1, 2] } else { &[] })).collect();
+        let window = view(&twice);
+        let (_, tasks, _) = plan_page(&twice, &window, Some((2, None)), 0);
+        assert_eq!(tasks.iter().map(|t| t.id.0).collect::<Vec<_>>(), [1, 2]);
 
         let mut big = overview((1..=60).map(|i| task(i, "written", i)).collect());
         big.plans = vec![plan(1, 1, "proposed", &[2])];

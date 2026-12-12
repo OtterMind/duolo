@@ -152,7 +152,8 @@ pub enum PhoneMessage {
     Changes { task: TaskId },
     /// Tasks left out of the overview's window, newest first, after `before` (the oldest the phone has); `project`
     /// only that project's. Answered with [`DesktopMessage::TaskPage`]. Only sent to computers with
-    /// [`feature::OVERVIEW_WINDOW`].
+    /// [`feature::OVERVIEW_WINDOW`]. `request` is the phone's name for it, given back on the answer: the phone drops
+    /// one asked before it started the pages over.
     TaskPage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<String>,
@@ -160,10 +161,12 @@ pub enum PhoneMessage {
         before: Option<TaskCursor>,
         #[serde(default)]
         limit: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// Plans left out of the overview, newest first, created before `before` (the oldest the phone has; with
     /// `before_id`, its id: plans made in the same millisecond come by their ids). Answered with
-    /// [`DesktopMessage::PlanHistory`].
+    /// [`DesktopMessage::PlanHistory`]; `request` as [`PhoneMessage::TaskPage`]'s.
     PlanHistory {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         before: Option<u64>,
@@ -171,6 +174,8 @@ pub enum PhoneMessage {
         before_id: Option<u64>,
         #[serde(default)]
         limit: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// A project's branches, for a new task's base. Answered with [`DesktopMessage::Branches`].
     Branches { project: String },
@@ -249,6 +254,9 @@ pub enum DesktopMessage {
         more: bool,
         #[serde(default, skip_serializing_if = "is_zero_u64")]
         rev: u64,
+        /// The request's `request`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// Plans left out of the overview ([`PhoneMessage::PlanHistory`]); `more` when there are older ones still. `tasks`
     /// are their tasks not in the window, cut as its rows are, so phones tell how far each plan got; `rev` as
@@ -262,6 +270,9 @@ pub enum DesktopMessage {
         more: bool,
         #[serde(default, skip_serializing_if = "is_zero_u64")]
         rev: u64,
+        /// The request's `request`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// A project's branches ([`PhoneMessage::Branches`]); none when the project is gone.
     Branches {

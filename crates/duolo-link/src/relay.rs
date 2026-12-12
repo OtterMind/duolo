@@ -447,11 +447,11 @@ fn on_phone_message(
             link.sync(phone, rev, features, watching, rows, was_live)
         }
         // Worked out from the overview this computer has: quick, answered here.
-        PhoneMessage::TaskPage { project, before, limit } => {
-            link.send_to(phone, link.task_page(project, before, limit))
+        PhoneMessage::TaskPage { project, before, limit, request } => {
+            link.send_to(phone, link.task_page(project, before, limit, request))
         }
-        PhoneMessage::PlanHistory { before, before_id, limit } => {
-            link.send_to(phone, link.plan_history(before.map(|at| (at, before_id)), limit))
+        PhoneMessage::PlanHistory { before, before_id, limit, request } => {
+            link.send_to(phone, link.plan_history(before.map(|at| (at, before_id)), limit, request))
         }
         PhoneMessage::Branches { project } => link.send_to(phone, link.branches(project)),
         PhoneMessage::Fetch { task, after } => {

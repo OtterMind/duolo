@@ -66,8 +66,8 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `accounts { force?, request? }` | 要 AI 账号和额度；`force` 要电脑重新向服务商查一次（下拉刷新）；`request` 是手机给这次请求起的名字，电脑在两次回复里原样带回 |
 | `changes { task }` | 要任务改了哪些文件（相对任务分出来的地方，含没提交的改动和新文件）。电脑带 `changes` 功能才发 |
 | `file_diff { task, from, to, path, oldPath? }` | 要一个文件的 diff；`from`、`to` 是 `changes` 回答里的原样交回 |
-| `task_page { project?, before?, limit }` | 窗口外更早的任务，从新到旧，接在 `before`（手机已有的最旧一条：`{ at, id }`）之后。电脑发的是窗口才发 |
-| `plan_history { before?, beforeId?, limit }` | 窗口外的计划（「请求记录」用），从新到旧，接在手机已有的最旧一个（创建时间 `before`、编号 `beforeId`）之后 |
+| `task_page { project?, before?, limit, request? }` | 窗口外更早的任务，从新到旧，接在 `before`（手机已有的最旧一条：`{ at, id }`）之后。电脑发的是窗口才发 |
+| `plan_history { before?, beforeId?, limit, request? }` | 窗口外的计划（「请求记录」用），从新到旧，接在手机已有的最旧一个（创建时间 `before`、编号 `beforeId`）之后 |
 | `branches { project }` | 一个项目的分支（新建任务选基础分支用） |
 
 电脑 → 手机：
@@ -81,7 +81,7 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `accounts { at, autoSwitch, agents, request?, checked? }` | AI 账号和额度，回 `accounts` 各两次：先马上回已知的，查完再回一次（带 `checked`）；手机按 `at` 留新的，下拉刷新以带着自己 `request` 的 `checked` 那份为准（旧电脑不带这两项）。账号的 `id` 是电脑上账号目录的哈希（默认账号为空），手机用它发 `choose_account`，不知道路径。邮箱只在这里，不进推送 |
 | `changes { task, changes?, error? }` | 改了哪些文件，或者读不了的错误码（如 `needsGit`、`hostNotResponding`）。放不进一条消息的文件记在 `more` 里 |
 | `file_diff { task, path, to, diff?, error? }` | 一个文件的 diff。太长的从后面截掉、标 `truncated`，一行超过 1000 字节的截短；`path`、`to` 是手机问的，用来对上 |
-| `task_page { project?, tasks, more, rev }`、`plan_history { plans, tasks, more, rev }`、`branches { project, branch, branches }` | 上面三种请求的回答，每页有行数和字节上限。`plan_history` 的 `tasks` 是这些计划里窗口外的任务，手机存成翻页取到的行，用来算计划进度；一个计划的任务一页放不下时只带放得下的。`rev` 是读取时的总览版本（旧电脑不带）：之后的补丁删掉的任务不存，补丁带来过新行的用补丁的那一行；比上一次整份窗口早的回答整个丢掉（任务页按"还有更多"处理，计划历史由界面重新取） |
+| `task_page { project?, tasks, more, rev, request? }`、`plan_history { plans, tasks, more, rev, request? }`、`branches { project, branch, branches }` | 上面三种请求的回答，每页有行数和字节上限。`plan_history` 的 `tasks` 是这些计划里窗口外的任务，手机存成翻页取到的行，用来算计划进度；一个计划的任务一页放不下时只带放得下的。`rev` 是读取时的总览版本（旧电脑不带）：之后的补丁删掉的任务不存，补丁带来过新行的用补丁的那一行。`request` 是手机给这次请求起的名字，电脑原样带回：手机只认还在等的请求，收到整份窗口时清空，之前发出的请求的回答整个丢掉（任务页按"还有更多"处理，计划历史由界面重新取） |
 
 **总览的窗口**（docs/design/overview-size.md）：手机在 `sync` 的 `features` 里带 `overview_window` 时，总览只是一个有上限的窗口——
 等你、在干活的任务都在，再按最近更新补到 60 行（任务行合计 64 KB、整份 180 KB 以内）；窗口外各项目还有多少个记在 `older`，
@@ -92,7 +92,7 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 （补丁带 `whole`：顶层字段整份替换；手机收到后丢掉翻页取到的行，从窗口末尾重新翻）。窗口的补丁里 `removed` 只表示离开了窗口，**任务真被删了才在 `deleted` 里**，手机只为这些清掉
 存着的对话和审阅；只是离开窗口的任务，手机把最后收到的那一行存成翻页取到的行，照样显示（翻页从已有最旧的一条往后接，
 不存就再也取不回来）。窗口外的任务被删了也在 `deleted` 里；窗口外的任务有变化时，补丁的 `olderTasks` 带上它的新行，手机只替换
-自己存着的那些（一次最多 32 KB，第一行不论大小都发；放不下的电脑紧接着再发一个补丁）。`features` 里带 `deflate` 的手机，电脑把超过 4 KB 的消息先 raw DEFLATE 再加密，密文第一个字节是 2。
+自己存着的那些（一次最多 32 KB，第一行不论大小都发，但整个补丁不超过单条消息上限；放不下的电脑紧接着再发一个补丁；单行超过上限一半的不发）。`features` 里带 `deflate` 的手机，电脑把超过 4 KB 的消息先 raw DEFLATE 再加密，密文第一个字节是 2。
 不带这两项的旧手机照旧收完整总览（放不下时从最久没动的任务开始去掉审阅问题的全文）。
 | `notify { task, project, title, untitled, state, issues, text }` | 推送通知的内容，只放在推送里，不走转发的连接（见「推送通知」） |
 

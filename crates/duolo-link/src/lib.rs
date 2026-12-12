@@ -588,19 +588,25 @@ impl Link {
         project: Option<String>,
         before: Option<duolo_core::wire::TaskCursor>,
         limit: u32,
+        request: Option<String>,
     ) -> DesktopMessage {
         let whole = self.current_overview(None).unwrap_or_default();
         let window = self.window(&whole);
         let (tasks, more) = window::task_page(&whole, &window.view, project.as_deref(), before, limit);
-        DesktopMessage::TaskPage { project, tasks, more, rev: whole.rev }
+        DesktopMessage::TaskPage { project, tasks, more, rev: whole.rev, request }
     }
 
     /// Plans left out of the window ([`duolo_core::wire::PhoneMessage::PlanHistory`]), before a time and maybe an id.
-    pub(crate) fn plan_history(&self, before: Option<(u64, Option<u64>)>, limit: u32) -> DesktopMessage {
+    pub(crate) fn plan_history(
+        &self,
+        before: Option<(u64, Option<u64>)>,
+        limit: u32,
+        request: Option<String>,
+    ) -> DesktopMessage {
         let whole = self.current_overview(None).unwrap_or_default();
         let window = self.window(&whole);
         let (plans, tasks, more) = window::plan_page(&whole, &window.view, before, limit);
-        DesktopMessage::PlanHistory { plans, tasks, more, rev: whole.rev }
+        DesktopMessage::PlanHistory { plans, tasks, more, rev: whole.rev, request }
     }
 
     /// A project's branches ([`duolo_core::wire::PhoneMessage::Branches`]).
@@ -1279,7 +1285,9 @@ mod tests {
         assert_eq!(patch.tasks.len(), 2, "240 and 299 only");
 
         // Older ones in pages, after the window.
-        let DesktopMessage::TaskPage { tasks: page, more: true, .. } = link.task_page(None, None, 10) else { panic!() };
+        let DesktopMessage::TaskPage { tasks: page, more: true, .. } = link.task_page(None, None, 10, None) else {
+            panic!()
+        };
         assert_eq!(page.iter().map(|t| t.id.0).collect::<Vec<_>>(), (230..=239).rev().collect::<Vec<_>>());
     }
 

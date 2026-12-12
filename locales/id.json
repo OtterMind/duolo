@@ -184,6 +184,7 @@
   "error.commandUnconfirmed": "Komputer berhenti sebelum sempat memastikan apakah perintah ini dijalankan. Periksa tugasnya sebelum mengirim lagi.",
   "error.noReply": "Komputer Anda tidak menjawab tepat waktu, jadi belum pasti ini sudah dilakukan. Periksa dulu sebelum mencoba lagi.",
   "error.badPairingLink": "Ini bukan kode penyandingan Duolo. Pindai kode yang tampil di komputer.",
+  "error.cantOpenUrl": "Tidak dapat membuka halaman di browser Anda.",
   "error.invalidPairingCode": "Kode ini kedaluwarsa atau sudah dipakai. Tampilkan kode baru di komputer.",
   "error.network": "Server tidak dapat dijangkau. Periksa koneksi lalu coba lagi.",
   "error.server": "Server bermasalah. Coba lagi sebentar lagi.",

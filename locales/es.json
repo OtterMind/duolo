@@ -184,6 +184,7 @@
   "error.commandUnconfirmed": "Tu ordenador se detuvo antes de confirmar si esto se ejecutó. Revisa la tarea antes de volver a enviarlo.",
   "error.noReply": "Tu ordenador no respondió a tiempo, así que no es seguro que se haya hecho. Compruébalo antes de volver a intentarlo.",
   "error.badPairingLink": "Este no es un código de vinculación de Duolo. Escanea el que aparece en tu ordenador.",
+  "error.cantOpenUrl": "No se pudo abrir la página en tu navegador.",
   "error.invalidPairingCode": "Este código ha caducado o ya se usó. Muestra uno nuevo en tu ordenador.",
   "error.network": "No se puede conectar con el servidor. Comprueba la conexión e inténtalo de nuevo.",
   "error.server": "El servidor ha tenido un problema. Inténtalo de nuevo en un momento.",

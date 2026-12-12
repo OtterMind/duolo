@@ -226,7 +226,7 @@ impl Desk for AppDesk {
     }
 
     fn open_url(&self, url: &str) -> Result<(), String> {
-        self.ui.upgrade().ok_or("Duolo is closing")?.open_url(url)
+        self.ui.upgrade().ok_or_else(|| duolo_core::t("error.cantOpenUrl"))?.open_url(url)
     }
 
     fn task_notice(&self, _plugin: &str, notice: TaskNoticeParams) {

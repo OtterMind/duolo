@@ -184,6 +184,7 @@
   "error.commandUnconfirmed": "Il computer si è fermato prima di confermare se è stato eseguito. Controlla l’attività prima di inviarlo di nuovo.",
   "error.noReply": "Il computer non ha risposto in tempo, quindi non è certo che sia stato fatto. Controlla prima di riprovare.",
   "error.badPairingLink": "Questo non è un codice di abbinamento Duolo. Scansiona quello mostrato sul computer.",
+  "error.cantOpenUrl": "Impossibile aprire la pagina nel browser.",
   "error.invalidPairingCode": "Questo codice è scaduto o già usato. Mostrane uno nuovo sul computer.",
   "error.network": "Impossibile raggiungere il server. Controlla la connessione e riprova.",
   "error.server": "Il server ha avuto un problema. Riprova tra poco.",

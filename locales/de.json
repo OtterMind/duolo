@@ -184,6 +184,7 @@
   "error.commandUnconfirmed": "Dein Computer wurde beendet, bevor er bestätigen konnte, ob dies ausgeführt wurde. Prüfe die Aufgabe, bevor du es erneut sendest.",
   "error.noReply": "Dein Computer hat nicht rechtzeitig geantwortet, daher ist unklar, ob es ausgeführt wurde. Prüfe es, bevor du es erneut versuchst.",
   "error.badPairingLink": "Das ist kein Duolo-Kopplungscode. Scanne den Code auf deinem Computer.",
+  "error.cantOpenUrl": "Die Seite konnte nicht im Browser geöffnet werden.",
   "error.invalidPairingCode": "Dieser Code ist abgelaufen oder wurde schon verwendet. Zeige auf deinem Computer einen neuen an.",
   "error.network": "Der Server ist nicht erreichbar. Prüfe die Verbindung und versuche es erneut.",
   "error.server": "Beim Server ist ein Problem aufgetreten. Versuche es gleich noch einmal.",

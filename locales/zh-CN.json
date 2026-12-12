@@ -184,6 +184,7 @@
   "error.commandUnconfirmed": "电脑还没确认这条指令有没有执行就停下了。请先看看任务的情况，再决定要不要重发。",
   "error.noReply": "电脑没有及时回复，不确定有没有做成。先看一下再决定要不要重试。",
   "error.badPairingLink": "这不是 Duolo 的配对码，请扫电脑上显示的那个。",
+  "error.cantOpenUrl": "没能在浏览器里打开这个网页。",
   "error.invalidPairingCode": "这个码已经过期或用过了，请在电脑上重新显示一个。",
   "error.network": "连不上服务器，检查网络后再试。",
   "error.server": "服务器出了问题，稍后再试。",

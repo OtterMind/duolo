@@ -184,6 +184,7 @@
   "error.commandUnconfirmed": "Votre ordinateur s’est arrêté avant de confirmer si cela a été exécuté. Vérifiez la tâche avant de l’envoyer à nouveau.",
   "error.noReply": "Votre ordinateur n'a pas répondu à temps : impossible de savoir si c'est fait. Vérifiez avant de réessayer.",
   "error.badPairingLink": "Ce n’est pas un code d’association Duolo. Scannez celui affiché sur votre ordinateur.",
+  "error.cantOpenUrl": "Impossible d'ouvrir la page dans votre navigateur.",
   "error.invalidPairingCode": "Ce code a expiré ou a déjà servi. Affichez-en un nouveau sur votre ordinateur.",
   "error.network": "Impossible de joindre le serveur. Vérifiez votre connexion et réessayez.",
   "error.server": "Le serveur a rencontré un problème. Réessayez dans un instant.",

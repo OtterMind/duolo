@@ -184,6 +184,7 @@
   "error.commandUnconfirmed": "Your computer stopped before it could confirm whether this was done. Check the task before sending it again.",
   "error.noReply": "Your computer didn't answer in time, so it isn't certain this was done. Check before trying again.",
   "error.badPairingLink": "This isn't a Duolo pairing code. Scan the one shown on your computer.",
+  "error.cantOpenUrl": "Couldn't open the page in your browser.",
   "error.invalidPairingCode": "This code has expired or was already used. Show a new one on your computer.",
   "error.network": "Can't reach the server. Check your connection and try again.",
   "error.server": "The server had a problem. Try again in a moment.",

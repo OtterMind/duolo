@@ -184,6 +184,7 @@
   "error.commandUnconfirmed": "Seu computador parou antes de confirmar se isso foi executado. Confira a tarefa antes de enviar de novo.",
   "error.noReply": "Seu computador não respondeu a tempo, então não é certo que isso foi feito. Verifique antes de tentar de novo.",
   "error.badPairingLink": "Este não é um código de pareamento do Duolo. Escaneie o que aparece no seu computador.",
+  "error.cantOpenUrl": "Não foi possível abrir a página no navegador.",
   "error.invalidPairingCode": "Este código expirou ou já foi usado. Mostre um novo no seu computador.",
   "error.network": "Não foi possível acessar o servidor. Verifique a conexão e tente de novo.",
   "error.server": "O servidor teve um problema. Tente de novo em instantes.",

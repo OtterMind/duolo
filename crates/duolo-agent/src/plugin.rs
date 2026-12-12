@@ -494,8 +494,13 @@ impl Plugin {
         args.iter().any(|a| known.contains(&a.split('=').next().unwrap_or(a)))
     }
 
-    /// [`crate::manifest::StartSpec::mcp_server_args`] for one plugin's tools.
-    pub fn mcp_server_args(&self, exe: &std::path::Path, name: &str, plugin: &str) -> Vec<String> {
+    /// Prefer direct HTTP for agents that declare it. Older declarations keep their stdio bridge.
+    pub fn mcp_server_args(&self, exe: &Path, name: &str, plugin: &str, http_url: Option<&str>) -> Vec<String> {
+        let http = &self.manifest.start.mcp_http_args;
+        if let Some(url) = http_url.filter(|_| !http.is_empty()) {
+            let url = serde_json::Value::from(url).to_string();
+            return http.iter().map(|arg| arg.replace("{name}", name).replace("{url_json}", &url)).collect();
+        }
         let exe = serde_json::Value::from(exe.to_string_lossy().as_ref()).to_string();
         let plugin = serde_json::Value::from(plugin).to_string();
         let args = self.manifest.start.mcp_server_args.iter();

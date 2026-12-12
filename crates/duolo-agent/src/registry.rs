@@ -262,14 +262,48 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (registry, _) = Registry::load(&Config::default(), &dir.path().join("none"));
         let exe = std::path::Path::new("/Apps/Duo \"lo\"/duolo");
-        let claude = registry.get(&AgentKind("claude".into())).unwrap().mcp_server_args(exe, "acme_x", "acme.x");
+        let claude = registry.get(&AgentKind("claude".into())).unwrap().mcp_server_args(exe, "acme_x", "acme.x", None);
         assert_eq!(claude[0], "--mcp-config");
         let config: serde_json::Value = serde_json::from_str(&claude[1]).unwrap();
         let server = &config["mcpServers"]["acme_x"];
         assert_eq!(server["command"], "/Apps/Duo \"lo\"/duolo");
         assert_eq!(server["args"], serde_json::json!(["__cli", "tool", "mcp", "acme.x"]));
-        let codex = registry.get(&AgentKind("codex".into())).unwrap().mcp_server_args(exe, "acme_x", "acme.x");
+        let codex = registry.get(&AgentKind("codex".into())).unwrap().mcp_server_args(exe, "acme_x", "acme.x", None);
         assert!(codex.contains(&r#"mcp_servers.acme_x.args=["__cli","tool","mcp","acme.x"]"#.to_string()), "{codex:?}");
+    }
+
+    #[test]
+    fn http_servers_reference_the_token_in_the_environment() {
+        let dir = tempfile::tempdir().unwrap();
+        install(dir.path(), "aider", &format!("{AIDER}[start]\nmcp_server_args = ['stdio', '{{name}}']\n"));
+        let (registry, _) = Registry::load(&Config::default(), dir.path());
+        let args = |id: &str| {
+            registry.get(&AgentKind(id.into())).unwrap().mcp_server_args(
+                dir.path(),
+                "acme_x",
+                "acme.x",
+                Some("http://127.0.0.1:1234/mcp/acme.x"),
+            )
+        };
+        let claude = args("claude");
+        let config: serde_json::Value = serde_json::from_str(&claude[1]).unwrap();
+        assert_eq!(
+            config["mcpServers"]["acme_x"],
+            serde_json::json!({
+                "type":"http", "url":"http://127.0.0.1:1234/mcp/acme.x",
+                "headers":{"Authorization":"Bearer ${DUOLO_TOOLS_SESSION}"}
+            })
+        );
+        assert_eq!(
+            args("codex"),
+            [
+                "-c",
+                r#"mcp_servers.acme_x.url="http://127.0.0.1:1234/mcp/acme.x""#,
+                "-c",
+                r#"mcp_servers.acme_x.bearer_token_env_var="DUOLO_TOOLS_SESSION""#
+            ]
+        );
+        assert_eq!(args("aider"), ["stdio", "acme_x"]);
     }
 
     #[test]

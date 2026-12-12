@@ -3,11 +3,8 @@ import { ChevronDown, CircleDot, Folder, GitBranch, GripVertical } from "lucide-
 
 import { useT } from "../i18n";
 
-import {
-  api,
-  type Diff,
-  type Task,
-} from "../lib/api";
+import { api, type Task } from "../lib/api";
+import { useDiff } from "../lib/useDiff";
 import type { AgentOption, EnvStatus } from "../lib/agents";
 import { writerOf } from "../lib/format";
 import * as terminals from "../lib/terminals";
@@ -70,7 +67,7 @@ export function TaskView(props: Props) {
   const agent = writerOf(task) ?? task.agents[0];
   const chat = agent.surface === "chat";
   const ref = { task: task.id, agent: agent.id };
-  const diff = useDiff(task.id);
+  const diff = useDiff(task.inPlace ? null : task.id);
   const [changesOpen, setChangesOpen] = useState(false);
   const [changesWidth, setChangesWidth] = useState(0.55);
   // In a narrow window opening one side panel closes the other, so the agent never gets squeezed out of sight.
@@ -85,7 +82,7 @@ export function TaskView(props: Props) {
   const { shells, shellOpen, setShellOpen, shellHeight, setShellHeight, shellPicked, setShellPicked, newShell } =
     useShellPanel(task, onError);
   const focusTerminal = () => {
-    if (!chat) terminals.terminalFor(ref).term.focus();
+    if (!chat) terminals.terminalFor(ref)?.term.focus();
   };
   const panel = useBotPanel();
   // Something new waits for you: the bot's panel opens on it by itself (closing it again is remembered per item).
@@ -258,22 +255,6 @@ export function TaskView(props: Props) {
       </div>
     </div>
   );
-}
-
-/** 每 3 秒刷新一次改动统计。 */
-function useDiff(task: number) {
-  const [diff, setDiff] = useState<Diff | null>(null);
-  useEffect(() => {
-    let alive = true;
-    const load = () => api.diffStat(task).then((d) => alive && setDiff(d), () => {});
-    void load();
-    const id = window.setInterval(load, 3000);
-    return () => {
-      alive = false;
-      window.clearInterval(id);
-    };
-  }, [task]);
-  return diff;
 }
 
 /** Duolo Bot 的副标题：等你拍板的、在跑的，或者管着几个项目。 */

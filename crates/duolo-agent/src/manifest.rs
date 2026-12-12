@@ -208,6 +208,9 @@ pub struct StartSpec {
     /// `{exe_json}` is the desktop program's path, JSON-escaped; `{name}` the server's name; `{plugin_json}`
     /// the plugin's id, JSON-escaped. The server reads `DUOLO_TOOLS_PORT` and `DUOLO_TOOLS_SESSION`.
     pub mcp_server_args: Vec<String>,
+    /// Streamable HTTP alternative. `{url_json}` is the quoted loopback endpoint. The agent
+    /// reads the bearer token from DUOLO_TOOLS_SESSION, never from the command line.
+    pub mcp_http_args: Vec<String>,
     /// 启动时设置的环境变量，例如关掉启动时的升级提示（在那个界面按回车会选"现在升级"）。
     pub env: std::collections::BTreeMap<String, String>,
 }

@@ -1797,6 +1797,7 @@ dependencies = [
  "duolo-link",
  "duolo-plugin-api",
  "duolo-plugin-host",
+ "httparse",
  "serde",
  "serde_json",
  "sha2 0.10.9",

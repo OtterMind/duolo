@@ -23,14 +23,11 @@ pub const BASE_LOCALE: &str = "en";
 
 type Catalog = HashMap<String, String>;
 
-fn catalogs() -> &'static HashMap<&'static str, Catalog> {
-    static CATALOGS: OnceLock<HashMap<&'static str, Catalog>> = OnceLock::new();
-    CATALOGS.get_or_init(|| {
-        LOCALES
-            .iter()
-            .map(|(code, json)| (*code, serde_json::from_str(json).expect("locales/*.json is valid JSON")))
-            .collect()
-    })
+/// A CLI or MCP process usually needs only one language. Cache each bundled catalog independently.
+fn catalog(locale: &str) -> Option<&'static Catalog> {
+    static CATALOGS: [OnceLock<Catalog>; LOCALES.len()] = [const { OnceLock::new() }; LOCALES.len()];
+    let index = LOCALES.iter().position(|(code, _)| *code == locale)?;
+    Some(CATALOGS[index].get_or_init(|| serde_json::from_str(LOCALES[index].1).expect("locales/*.json is valid JSON")))
 }
 
 static CURRENT: RwLock<Option<&'static str>> = RwLock::new(None);
@@ -158,11 +155,9 @@ fn plural_form<'a>(locale: &str, n: u64, forms: &[&'a str]) -> &'a str {
 /// 指定语言的文案，找不到时退回英文，再找不到时返回键名本身。
 /// 文案里的快捷键按 macOS 写（⌘N），在 Windows / Linux 上换成那边的写法（Ctrl+Shift+N）。
 pub fn translate(locale: &str, key: &str) -> String {
-    let all = catalogs();
-    let text = all
-        .get(locale)
+    let text = catalog(locale)
         .and_then(|c| c.get(key))
-        .or_else(|| all.get(BASE_LOCALE).and_then(|c| c.get(key)))
+        .or_else(|| catalog(BASE_LOCALE).and_then(|c| c.get(key)))
         .map_or(key, String::as_str);
     if cfg!(target_os = "macos") {
         text.to_string()
@@ -225,9 +220,9 @@ mod tests {
 
     #[test]
     fn every_locale_has_every_key() {
-        let base = &catalogs()[BASE_LOCALE];
+        let base = catalog(BASE_LOCALE).unwrap();
         for code in locales() {
-            let catalog = &catalogs()[code];
+            let catalog = catalog(code).unwrap();
             for key in base.keys() {
                 assert!(catalog.contains_key(key), "{code} is missing {key}");
             }
@@ -269,6 +264,7 @@ mod tests {
     #[test]
     fn translates_with_fallback() {
         assert_eq!(translate("ja", "no.such.key"), "no.such.key");
+        assert_eq!(translate("unknown", "common.cancel"), translate("en", "common.cancel"));
         assert_ne!(translate("zh-CN", "common.cancel"), translate("en", "common.cancel"));
         let text = translate("en", "sidebar.newTaskIn").replace("{project}", "shop");
         assert!(text.contains("shop"));

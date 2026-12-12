@@ -72,6 +72,7 @@ interface Entry {
   el: HTMLDivElement;
   /** xterm 要在元素挂到页面上之后才能初始化渲染（需要测量字符尺寸）。 */
   opened: boolean;
+  paintFrame: number | null;
   /** Only the current attachment may write into this terminal. */
   attachment: { session: number } | null;
   /** 只在显示时有：WebView 能同时用的 WebGL 有限（WebKit 大约 16 个），切走的终端要让出来（见 [`mount`]）。 */
@@ -91,6 +92,13 @@ interface Entry {
 }
 
 const pool = new Map<string, Entry>();
+// Shell ids are retired for the lifetime of the task. Old snapshots can outlive the terminal itself.
+const closedShells = new Map<number, Set<number>>();
+
+export function isClosedShell({ task, agent }: AgentRef) {
+  return closedShells.get(task)?.has(agent) ?? false;
+}
+
 let pluginFont: string | null = null;
 
 export const terminalFamily = () => pluginFont ? `${pluginFont}, ${FONT_FAMILY}` : FONT_FAMILY;
@@ -107,7 +115,7 @@ onTerminalFontSizeChange(() => {
   for (const entry of pool.values()) {
     entry.term.options.fontSize = terminalFontSize();
     entry.input = { key: "", decorations: entry.input.decorations };
-    paintInputBlock(entry);
+    schedulePaint(entry);
   }
 });
 
@@ -117,7 +125,7 @@ export function refreshTerminalColors() {
   for (const entry of pool.values()) {
     entry.term.options.theme = theme;
     entry.input = { key: "", decorations: entry.input.decorations };
-    paintInputBlock(entry);
+    schedulePaint(entry);
   }
 }
 
@@ -157,7 +165,7 @@ function followComposition(entry: Entry, textarea: HTMLTextAreaElement) {
   const end = () => {
     if (!entry.composing) return;
     entry.composing = false;
-    requestAnimationFrame(() => paintInputBlock(entry));
+    schedulePaint(entry);
   };
   textarea.addEventListener("compositionend", end);
   // Some input methods end without saying so when the terminal loses focus.
@@ -362,7 +370,11 @@ function create(ref: AgentRef): Entry {
     }
     return true;
   });
-  const entry: Entry = { term, fit, el, input: { key: "", decorations: [] }, block, opened: false, attachment: null, webgl: null, follow: true, blockListeners: new Set(), shift: 0, hint: null, sent: [], composing: false };
+  const entry: Entry = {
+    term, fit, el, input: { key: "", decorations: [] }, block, opened: false,
+    paintFrame: null, attachment: null, webgl: null, follow: true,
+    blockListeners: new Set(), shift: 0, hint: null, sent: [], composing: false,
+  };
   term.onData((data) => {
     entry.sent.push({ data, at: performance.now() });
     if (entry.sent.length > 8) entry.sent.shift();
@@ -372,13 +384,23 @@ function create(ref: AgentRef): Entry {
     inputListener?.(ref, data);
     void api.write(ref, data).catch(() => {});
   });
-  let frame = 0;
-  const schedule = () => {
-    if (!frame) frame = requestAnimationFrame(() => ((frame = 0), paintInputBlock(entry)));
-  };
-  term.onWriteParsed(schedule);
-  term.onResize(schedule);
+  term.onWriteParsed(() => schedulePaint(entry));
+  term.onResize(() => schedulePaint(entry));
   return entry;
+}
+
+// Keep parsing output for scrollback while hidden, but only scan lines and measure the visible terminal.
+function schedulePaint(entry: Entry) {
+  if (entry.paintFrame !== null || !entry.el.isConnected || document.hidden) return;
+  entry.paintFrame = requestAnimationFrame(() => {
+    entry.paintFrame = null;
+    if (entry.el.isConnected && !document.hidden) paintInputBlock(entry);
+  });
+}
+
+function cancelPaint(entry: Entry) {
+  if (entry.paintFrame !== null) cancelAnimationFrame(entry.paintFrame);
+  entry.paintFrame = null;
 }
 
 /**
@@ -388,6 +410,7 @@ function create(ref: AgentRef): Entry {
  */
 export function mount(ref: AgentRef, container: HTMLElement): () => void {
   const entry = terminalFor(ref);
+  if (!entry) return () => {};
   const { term } = entry;
   container.appendChild(entry.el);
   if (!entry.opened) {
@@ -399,13 +422,19 @@ export function mount(ref: AgentRef, container: HTMLElement): () => void {
     }
   }
   drawWithWebgl(entry);
+  const syncVisibility = () => document.hidden ? cancelPaint(entry) : schedulePaint(entry);
+  document.addEventListener("visibilitychange", syncVisibility);
+  syncVisibility();
   if (entry.follow) term.scrollToBottom();
   return () => {
     // 这时元素可能已经不在页面上了（React 先拿下元素再清理），所以看 xterm 自己的数据。
     entry.follow = atBottom(term);
+    document.removeEventListener("visibilitychange", syncVisibility);
+    cancelPaint(entry);
     entry.webgl?.dispose();
     entry.webgl = null;
     entry.el.remove();
+    if (isClosedShell(ref)) disposeTerminal(agentKey(ref), entry);
   };
 }
 
@@ -427,7 +456,8 @@ function drawWithWebgl(entry: Entry) {
 
 const atBottom = (term: Terminal) => term.buffer.active.viewportY >= term.buffer.active.baseY;
 
-export function terminalFor(ref: AgentRef): Entry {
+export function terminalFor(ref: AgentRef): Entry | null {
+  if (isClosedShell(ref)) return null;
   const key = agentKey(ref);
   let entry = pool.get(key);
   if (!entry) {
@@ -440,7 +470,7 @@ export function terminalFor(ref: AgentRef): Entry {
 /** Subscribe once per session and discard late messages from an earlier channel. */
 export async function attach(ref: AgentRef, session: number) {
   const entry = terminalFor(ref);
-  if (entry.attachment?.session === session) return;
+  if (!entry || entry.attachment?.session === session) return;
   const attachment = { session };
   entry.attachment = attachment;
   entry.term.reset();
@@ -458,7 +488,7 @@ export async function attach(ref: AgentRef, session: number) {
 /** 按容器大小调整列数和行数，返回新的尺寸。原来停在最新的输出上时，调整完还停在最新。 */
 export function fit(ref: AgentRef): { rows: number; cols: number } | null {
   const entry = pool.get(agentKey(ref));
-  if (!entry || !entry.opened || !entry.el.isConnected) return null;
+  if (!entry || isClosedShell(ref) || !entry.opened || !entry.el.isConnected) return null;
   const follow = atBottom(entry.term);
   entry.fit.fit();
   if (follow) entry.term.scrollToBottom();
@@ -611,18 +641,39 @@ export function inputBlock(
 
 /** 输入块出现、消失或移动时回调，返回取消函数。 */
 export function onInputBlockChange(ref: AgentRef, callback: () => void): () => void {
-  const listeners = terminalFor(ref).blockListeners;
+  const listeners = terminalFor(ref)?.blockListeners;
+  if (!listeners) return () => {};
   listeners.add(callback);
   return () => listeners.delete(callback);
 }
 
-/** Release the terminal and invalidate its output channel when its task closes. */
+function disposeTerminal(key: string, entry: Entry) {
+  if (pool.get(key) !== entry) return;
+  pool.delete(key);
+  entry.attachment = null;
+  cancelPaint(entry);
+  entry.term.dispose();
+}
+
+/** A closed shell cannot be reopened. The snapshot removing its tab may arrive after the reply. */
+export async function closeShell(task: number, agent: number) {
+  const closed = closedShells.get(task) ?? new Set<number>();
+  closedShells.set(task, closed);
+  await api.closeShell(task, agent);
+  // A late reply must not affect a task that has already been disposed.
+  if (closedShells.get(task) !== closed) return;
+  closed.add(agent);
+  const key = agentKey({ task, agent });
+  const entry = pool.get(key);
+  if (!entry) return;
+  entry.attachment = null;
+  if (!entry.el.parentElement) disposeTerminal(key, entry);
+}
+
+/** Release the terminals and invalidate their output channels when a task closes. */
 export function disposeTask(task: number) {
+  closedShells.delete(task);
   for (const [key, entry] of pool) {
-    if (key.startsWith(`${task}:`)) {
-      entry.attachment = null;
-      entry.term.dispose();
-      pool.delete(key);
-    }
+    if (key.startsWith(`${task}:`)) disposeTerminal(key, entry);
   }
 }

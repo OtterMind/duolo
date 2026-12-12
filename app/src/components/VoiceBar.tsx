@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowUp, Check, Mic, MicOff, Settings2, Trash2, Undo2, X } from "lucide-react";
 
 import { useT } from "../i18n";
+import { pollVisible } from "../lib/visibility";
 import { api, type AgentRef } from "../lib/api";
 import * as terminals from "../lib/terminals";
 import type { Voice } from "../lib/voice";
@@ -129,10 +130,7 @@ export function Waveform({ levels, silent }: { levels: number[]; silent?: boolea
 
 function Elapsed({ since }: { since: number }) {
   const [, tick] = useState(0);
-  useEffect(() => {
-    const id = window.setInterval(() => tick((n) => n + 1), 500);
-    return () => window.clearInterval(id);
-  }, []);
+  useEffect(() => pollVisible(() => tick((n) => n + 1), 500, false), []);
   const secs = Math.floor((Date.now() - since) / 1000);
   return (
     <span className="voice-time">

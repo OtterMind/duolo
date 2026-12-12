@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronDown, Plus, X } from "lucide-react";
 import { useT } from "../i18n";
+import { closeShell } from "../lib/terminals";
 import { api, type Agent, type Task } from "../lib/api";
 import { isLive } from "../lib/format";
 import { useShellRequests } from "../lib/shellPanel";
@@ -52,7 +53,7 @@ export function ShellPanel({
   const current = shells.find((s) => s.id === picked) ?? shells[shells.length - 1];
   const close = (shell: Agent) => {
     if (shells.length === 1) onHide();
-    api.closeShell(task.id, shell.id).catch(onError);
+    closeShell(task.id, shell.id).catch(onError);
   };
   return (
     <div className="shell-panel" style={{ flex: `${height} 1 0` }}>

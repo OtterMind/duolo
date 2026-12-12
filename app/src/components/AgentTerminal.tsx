@@ -33,7 +33,7 @@ export function AgentTerminal({ task, agent, onError }: { task: Task; agent: Age
   // Mount the persistent xterm instance and follow the pane size.
   useEffect(() => {
     const el = host.current;
-    if (!el) return;
+    if (!el || terminals.isClosedShell(ref)) return;
     const unmount = terminals.mount(ref, el);
     let last = "";
     const resize = () => {
@@ -46,7 +46,7 @@ export function AgentTerminal({ task, agent, onError }: { task: Task; agent: Age
       }
     };
     resize();
-    terminals.terminalFor(ref).term.focus();
+    terminals.terminalFor(ref)?.term.focus();
     // Resize once after a drag so repeated redraws do not corrupt the scrollback.
     let timer = 0;
     const observer = new ResizeObserver(() => {
@@ -68,11 +68,12 @@ export function AgentTerminal({ task, agent, onError }: { task: Task; agent: Age
   }, [task.id, agent.id]);
 
   const start = useCallback(async () => {
+    if (terminals.isClosedShell(ref)) return;
     setStarting(true);
     setFailure(null);
     try {
       await api.startAgent(ref);
-      terminals.terminalFor(ref).term.focus();
+      terminals.terminalFor(ref)?.term.focus();
     } catch (err) {
       setFailure(errorMessage(t, err));
     } finally {

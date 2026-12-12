@@ -19,7 +19,9 @@ import {
 } from "lucide-react";
 
 import { useT } from "../i18n";
-import { api, type AppUpdate, type Diff, type NativeView, type PluginEntry, type Snapshot, type Task } from "../lib/api";
+import { useDiff } from "../lib/useDiff";
+import { closeShell } from "../lib/terminals";
+import { api, type AppUpdate, type NativeView, type PluginEntry, type Snapshot, type Task } from "../lib/api";
 import { findTask, reviewState, userProjects, writerOf } from "../lib/format";
 import type { ConfirmSpec } from "./Confirm";
 import type { View } from "../App";
@@ -494,7 +496,7 @@ function TaskRow({
   const title = untitled ? t("task.untitled") : task.title;
   const [renaming, setRenaming] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const live = useDiff(current ? task.id : null);
+  const live = useDiff(current && !task.inPlace ? task.id : null);
   const stat = (current && live) || task.diff;
 
   const entries: MenuEntry[] = [
@@ -624,7 +626,7 @@ function TaskRow({
               title={t("shell.close")}
               onClick={(e) => {
                 e.stopPropagation();
-                api.closeShell(task.id, shell.id).catch(onError);
+                closeShell(task.id, shell.id).catch(onError);
               }}
             >
               <X {...ICON} />
@@ -750,24 +752,6 @@ function RenameInput({ initial, onDone }: { initial: string; onDone(next: string
       }}
     />
   );
-}
-
-/** 当前任务的改动统计，每 3 秒刷新。 */
-function useDiff(task: number | null) {
-  const [diff, setDiff] = useState<Diff | null>(null);
-  useEffect(() => {
-    setDiff(null);
-    if (task == null) return;
-    let alive = true;
-    const load = () => api.diffStat(task).then((d) => alive && setDiff(d), () => {});
-    void load();
-    const id = window.setInterval(load, 3000);
-    return () => {
-      alive = false;
-      window.clearInterval(id);
-    };
-  }, [task]);
-  return diff;
 }
 
 /** 有任务在做或在等你的项目是忙的，自动展开。 */

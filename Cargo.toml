@@ -27,6 +27,7 @@ duolo-plugin-host = { path = "crates/duolo-plugin-host" }
 duolo-builtins = { path = "crates/duolo-builtins" }
 
 anyhow = "1"
+httparse = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

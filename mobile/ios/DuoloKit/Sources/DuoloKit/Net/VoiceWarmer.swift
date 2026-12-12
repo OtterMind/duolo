@@ -5,7 +5,9 @@ import Foundation
 /// connections already open carry on; a connection made before the user speaks rides that out.
 ///
 /// Idle, the connection is pinged every 15 seconds and replaced after 10 minutes (the new one first, so there's
-/// always one); a failed connect is tried again after 2, 4 … 30 seconds. Rules shared with Android in `VoiceTiming`.
+/// always one); a failed connect is tried again after 2, 4 … 30 seconds. One the server refuses (voice not set up, the
+/// day's quota used, signed out) isn't: it is tried again once kept anew after a `release` (back in the foreground) or for
+/// another server or token, and pressing the microphone says why. Rules shared with Android in `VoiceTiming`.
 /// On the main actor so that turning it on and off follows the screen in order.
 @MainActor public final class VoiceWarmer {
     private struct Route: Equatable {
@@ -18,6 +20,8 @@ import Foundation
     private var ready: VoiceStream?
     private var openedAt = ContinuousClock.now
     private var loop: Task<Void, Never>?
+    /// The route the server refused: not tried again till kept anew.
+    private var refused: Route?
 
     public nonisolated init(session: URLSession = .shared) {
         self.session = session
@@ -26,7 +30,7 @@ import Foundation
     /// Keeps a connection to `server` ready; a different server or token replaces the one kept.
     public func keep(server: URL, token: String) {
         let next = Route(server: server, token: token)
-        guard next != route || loop == nil else { return }
+        guard next != route || (loop == nil && refused != next) else { return }
         release()
         route = next
         loop = Task { await run(next) }
@@ -39,6 +43,7 @@ import Foundation
         ready?.cancel()
         ready = nil
         route = nil
+        refused = nil
     }
 
     /// The ready connection, if there's one to `server` that's still open; a new one is made for next time.
@@ -76,6 +81,13 @@ import Foundation
                 openedAt = clock.now
                 pingedAt = clock.now
                 failures = 0
+            } catch let error as AppError where VoiceTiming.refusals.contains(error.code) {
+                // Tried again it would only be refused again.
+                if self.route == route {
+                    refused = route
+                    loop = nil
+                }
+                return
             } catch {
                 try? await Task.sleep(for: VoiceTiming.warmRetry(after: failures))
                 failures += 1
@@ -92,6 +104,9 @@ public enum VoiceTiming {
     public static let giveUpAfter: Duration = .seconds(30)
     /// Between connects while the user is talking; what they say is kept meanwhile.
     public static let retry: Duration = .seconds(1)
+
+    /// What the server says when it won't recognize for this account at all, now: the kept connection isn't tried again.
+    static let refusals: Set<String> = ["voiceUnavailable", "voiceQuotaExceeded", AppError.unauthorized.code]
 
     static let warmCheck: Duration = .seconds(1)
     static let warmPing: Duration = .seconds(15)

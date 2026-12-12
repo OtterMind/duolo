@@ -35,6 +35,23 @@ import Testing
         warmer.release()
     }
 
+    /// A server that refuses (the day's quota used) isn't asked again every 30 seconds: only once kept anew.
+    @MainActor @Test func aRefusalIsNotTriedAgain() async throws {
+        let server = try await FakeVoiceServer.start(answer: #"{"type":"error","error":"voiceQuotaExceeded"}"#)
+        defer { server.close() }
+        let warmer = VoiceWarmer()
+        warmer.keep(server: server.url, token: "t")
+        try await until { server.ready == 1 }
+        try await Task.sleep(for: .milliseconds(2500))
+        warmer.keep(server: server.url, token: "t")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(server.ready == 1, "past the first retry, and kept again on the same screen")
+        warmer.release()
+        warmer.keep(server: server.url, token: "t")
+        try await until { server.ready == 2 }
+        warmer.release()
+    }
+
     @MainActor private func until(_ done: @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(5)
         while !done() {
@@ -44,9 +61,11 @@ import Testing
     }
 }
 
-/// Answers every WebSocket with `{"type":"ready"}`, like the server's `/v1/voice`, and records the text it's sent.
+/// Answers every WebSocket with `{"type":"ready"}` (or `answer`), like the server's `/v1/voice`, and records the text
+/// it's sent.
 private final class FakeVoiceServer: @unchecked Sendable {
     private let listener: NWListener
+    private let answer: String
     private let lock = NSLock()
     private var _ready = 0
     private var _texts: [String] = []
@@ -55,12 +74,13 @@ private final class FakeVoiceServer: @unchecked Sendable {
     var ready: Int { lock.withLock { _ready } }
     var texts: [String] { lock.withLock { _texts } }
 
-    private init(listener: NWListener, port: UInt16) {
+    private init(listener: NWListener, port: UInt16, answer: String) {
         self.listener = listener
+        self.answer = answer
         url = URL(string: "http://127.0.0.1:\(port)")!
     }
 
-    static func start() async throws -> FakeVoiceServer {
+    static func start(answer: String = #"{"type":"ready"}"#) async throws -> FakeVoiceServer {
         let parameters = NWParameters.tcp
         let ws = NWProtocolWebSocket.Options()
         ws.autoReplyPing = true
@@ -77,7 +97,7 @@ private final class FakeVoiceServer: @unchecked Sendable {
             listener.newConnectionHandler = { _ in }
             listener.start(queue: .global())
         }
-        let server = FakeVoiceServer(listener: listener, port: port)
+        let server = FakeVoiceServer(listener: listener, port: port, answer: answer)
         listener.newConnectionHandler = { [server] in server.serve($0) }
         return server
     }
@@ -87,7 +107,7 @@ private final class FakeVoiceServer: @unchecked Sendable {
             guard case .ready = state else { return }
             let metadata = NWProtocolWebSocket.Metadata(opcode: .text)
             let context = NWConnection.ContentContext(identifier: "ready", metadata: [metadata])
-            connection.send(content: Data(#"{"type":"ready"}"#.utf8), contentContext: context, completion: .contentProcessed { _ in })
+            connection.send(content: Data(answer.utf8), contentContext: context, completion: .contentProcessed { _ in })
             lock.withLock { _ready += 1 }
             receive(connection)
         }

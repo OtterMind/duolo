@@ -15,7 +15,6 @@ export function panelContext(plugin: string): PanelContext {
       call,
       command: (name, args) => call("command/run", { command: name, args: [JSON.stringify(args ?? {})] }),
       run: (name, args) => call("command/run", { command: name, args }),
-      openUrl: (url) => (url.startsWith("https://") ? api.openUrl(url) : Promise.reject(new Error(`not a web address: ${url}`))),
     };
     contexts.set(plugin, ctx);
   }

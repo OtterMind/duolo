@@ -1588,6 +1588,7 @@
   "plugin.capability.gitRead": "读取任务里代码的改动",
   "plugin.capability.grantsOwn": "按你的设置，记下哪些任务能用它的资源",
   "plugin.capability.secretsOwn": "把密码存进系统的凭据库",
+  "plugin.capability.urlOpen": "在它的窗口里点击时，用浏览器打开网页",
   "plugin.capability.net": "连接 {domain}",
   "plugin.enableHonest": "这些只管它通过 Duolo 能做什么。这个程序本身和电脑上的其他程序一样，能读文件、能上网。",
   "plugin.noCapabilities": "不通过 Duolo 做任何事",

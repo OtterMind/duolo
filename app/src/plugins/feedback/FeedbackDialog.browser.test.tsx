@@ -25,9 +25,11 @@ function plugin(account: string | null, failures = 0) {
   const opened: string[] = [];
   const ctx: PanelContext = {
     plugin: "duolo.feedback",
-    call: async () => undefined as never,
+    call: async (method: string, params: unknown) => {
+      if (method === "url/open") opened.push((params as { url: string }).url);
+      return undefined as never;
+    },
     run: async () => undefined as never,
-    openUrl: async (url: string) => void opened.push(url),
     command: async (name: string, args?: unknown) => {
       if (name === "status") return { repo: "OtterMind/duolo", account, about: "Duolo 1.0.0" } as never;
       if (name === "submit") {

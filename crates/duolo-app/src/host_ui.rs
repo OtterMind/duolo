@@ -28,6 +28,9 @@ impl Ui for DesktopUi {
     fn notify(&self, title: &str, body: &str, task: Option<TaskId>) {
         crate::platform::notify(&self.0.config().identifier, task.map_or(0, |id| id.0), title, body);
     }
+    fn open_url(&self, url: &str) -> Result<(), String> {
+        crate::platform::open_url(url).map_err(|err| err.to_string())
+    }
     fn badge(&self, plugin: &str, count: Option<u32>) {
         self.0.state::<crate::AppState>().alerts.set_badge(&self.0, plugin, count);
     }

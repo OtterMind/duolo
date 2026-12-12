@@ -36,6 +36,10 @@ pub trait Desk: Send + Sync + 'static {
     fn task_notice(&self, _plugin: &str, _notice: TaskNoticeParams) {}
     /// The number a plugin puts on Duolo's icon; `None` clears it (the plugin stopped).
     fn badge(&self, _plugin: &str, _count: Option<u32>) {}
+    /// Opens a web page (`https://`, already checked) in the user's browser, for a click in a plugin's window.
+    fn open_url(&self, _url: &str) -> Result<(), String> {
+        Err("no browser here".into())
+    }
     /// Asks the user's quick AI agent a one-off question (`agent/ask`). Takes seconds; never called with a
     /// lock held.
     fn ask_agent(&self, _prompt: &str) -> Result<String, String> {

@@ -1588,6 +1588,7 @@
   "plugin.capability.gitRead": "작업 코드의 변경 사항 읽기",
   "plugin.capability.grantsOwn": "설정한 대로 어떤 작업이 리소스를 쓸 수 있는지 기록",
   "plugin.capability.secretsOwn": "비밀번호를 시스템 자격 증명 저장소에 저장",
+  "plugin.capability.urlOpen": "해당 창에서 클릭하면 브라우저에서 웹 페이지 열기",
   "plugin.capability.net": "{domain}와(과) 통신합니다",
   "plugin.enableHonest": "이것은 Duolo를 통해 할 수 있는 일만 제한합니다. 프로그램 자체는 컴퓨터의 다른 프로그램처럼 파일을 읽고 네트워크를 쓸 수 있습니다.",
   "plugin.noCapabilities": "Duolo를 통해서는 아무것도 하지 않습니다",

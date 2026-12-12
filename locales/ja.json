@@ -1588,6 +1588,7 @@
   "plugin.capability.gitRead": "タスクのコードの変更を読む",
   "plugin.capability.grantsOwn": "あなたの設定に従い、どのタスクがそのリソースを使えるかを記録する",
   "plugin.capability.secretsOwn": "パスワードをシステムの資格情報ストアに保存する",
+  "plugin.capability.urlOpen": "そのウィンドウでクリックしたときに、ブラウザでウェブページを開く",
   "plugin.capability.net": "{domain} と通信する",
   "plugin.enableHonest": "これは Duolo を通してできることだけを制限します。プログラム自体は、パソコン上のほかのプログラムと同じようにファイルを読んだりネットワークを使ったりできます。",
   "plugin.noCapabilities": "Duolo を通しては何もしません",

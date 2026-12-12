@@ -1588,6 +1588,7 @@
   "plugin.capability.gitRead": "Leggere le modifiche al codice delle tue attività",
   "plugin.capability.grantsOwn": "Ricordare quali attività possono usare le sue risorse, come le imposti",
   "plugin.capability.secretsOwn": "Salvare password nell'archivio credenziali del sistema",
+  "plugin.capability.urlOpen": "Aprire pagine web nel browser quando fai clic nella sua finestra",
   "plugin.capability.net": "Comunicare con {domain}",
   "plugin.enableHonest": "Questo limita solo ciò che fa tramite Duolo. Il programma stesso può leggere file e usare la rete come qualsiasi programma del computer.",
   "plugin.noCapabilities": "Niente tramite Duolo",

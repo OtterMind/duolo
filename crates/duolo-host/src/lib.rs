@@ -91,6 +91,10 @@ pub trait Ui: Send + Sync {
         notices: &[reminders::Notice],
     );
     fn notify(&self, title: &str, body: &str, task: Option<TaskId>);
+    /// A web page in the user's browser, for a plugin's window (`url/open`).
+    fn open_url(&self, _url: &str) -> Result<(), String> {
+        Err("no browser here".into())
+    }
     fn badge(&self, plugin: &str, count: Option<u32>);
     fn plugin_event(&self, event: plugins::UiEvent);
 }

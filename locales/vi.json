@@ -1588,6 +1588,7 @@
   "plugin.capability.gitRead": "Đọc các thay đổi trong mã của tác vụ",
   "plugin.capability.grantsOwn": "Ghi nhớ tác vụ nào được dùng tài nguyên của nó, theo cài đặt của bạn",
   "plugin.capability.secretsOwn": "Lưu mật khẩu vào kho thông tin đăng nhập của hệ thống",
+  "plugin.capability.urlOpen": "Mở trang web trong trình duyệt khi bạn bấm trong cửa sổ của nó",
   "plugin.capability.net": "Kết nối tới {domain}",
   "plugin.enableHonest": "Những điều này chỉ giới hạn việc nó làm qua Duolo. Bản thân chương trình vẫn đọc tệp và dùng mạng được như mọi chương trình trên máy bạn.",
   "plugin.noCapabilities": "Không làm gì qua Duolo",

@@ -71,6 +71,8 @@ pub mod method {
     /// A password Duolo kept before a built-in plugin took it over, under one of Duolo's own services in the
     /// system's credential store: read it, or delete it (`LegacySecretParams`).
     pub const LEGACY_SECRET: &str = "legacy/secret";
+    /// Opens a web page in the user's browser; from the plugin's window only (a click there), never its program.
+    pub const URL_OPEN: &str = "url/open";
     /// The task methods above, which the host hands to the desktop app as they are.
     pub const TASK_CALLS: &[&str] = &[
         GIT_CHANGES,
@@ -411,6 +413,13 @@ pub struct SourceDraft {
     pub title: String,
     /// The request: the item's content, then the user's note.
     pub prompt: String,
+}
+
+/// `url/open` (plugin window → host): the page to open, `https://` only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UrlOpenParams {
+    pub url: String,
 }
 
 /// `agent/ask` (plugin → host): a one-off question to the user's quick AI agent (the one Duolo uses for small
@@ -776,6 +785,7 @@ pub fn method_capability(name: &str) -> Option<Option<Capability>> {
         SHELL_OPEN | SHELL_CLOSE => Some(Capability::TerminalOpen),
         GRANTS_GET | GRANTS_SET | GRANTS_INHERIT => Some(Capability::GrantsOwn),
         SECRETS_GET | SECRETS_SET | SECRETS_DELETE => Some(Capability::SecretsOwn),
+        URL_OPEN => Some(Capability::UrlOpen),
         // Built-in plugins only (checked by the gate).
         LEGACY_STATE | LEGACY_SECRET => None,
         TERMINAL_OPEN | TERMINAL_WRITE => Some(Capability::TerminalOpen),

@@ -3,7 +3,9 @@ id = "duolo.feedback"
 name = "%feedback.title%"
 version = "1.0.0"
 execution = "program"
-# Issues go to GitHub through the user's own gh, or the user sends them from GitHub's page in the browser.
+# Issues go to GitHub through the user's own gh, or the user sends them from GitHub's page in the browser
+# (url:open).
+capabilities = ["url:open"]
 
 [[contributes.panels]]
 id = "feedback"

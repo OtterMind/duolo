@@ -26,7 +26,7 @@ use duolo_plugin_api::protocol::{
     hook, method, ActionStateParams, AgentPromptBefore, CommandRunParams, ErrorCode, EventsSinceParams, ExecuteParams,
     GrantInheritParams, GrantSetParams, GrantsGetParams, InitializeParams, InitializeResult, LegacySecretParams,
     LogParams, NotifyParams, ScheduleFireParams, SecretSetParams, SecretValue, StorageKey, StorageKeys,
-    StorageSetParams, StorageValue, TaskCreateBefore, ToolCallParams,
+    StorageSetParams, StorageValue, TaskCreateBefore, ToolCallParams, UrlOpenParams,
 };
 use duolo_plugin_api::{Capability, Execution, NativeEntry, TaskEvent, API_VERSION, DUOLO_VERSION};
 use serde::Serialize;
@@ -549,6 +549,14 @@ impl Host {
         }
         if method::TASK_CALLS.contains(&name) {
             return self.inner.desk.task_call(name, params);
+        }
+        if name == method::URL_OPEN {
+            let p: UrlOpenParams = serde_json::from_value(params)?;
+            if !p.url.to_ascii_lowercase().starts_with("https://") {
+                return Err(ui_refusal(plugin, ErrorCode::InvalidParams, String::new()).into());
+            }
+            self.inner.desk.open_url(&p.url).map_err(|detail| ui_refusal(plugin, ErrorCode::CommandFailed, detail))?;
+            return Ok(Value::Null);
         }
         let handler = PluginHandler {
             actions,
@@ -1610,6 +1618,8 @@ impl PluginHandler {
                 self.desk.badge(&self.id, Some(p.count));
                 Ok(Value::Null)
             }
+            // A page opens when the user clicks in the plugin's window (`Host::ui_call`), never on its own.
+            method::URL_OPEN => Err((ErrorCode::CapabilityDenied, "only from the plugin's window".into())),
             method::AGENT_ASK => {
                 let p: duolo_plugin_api::protocol::AgentAskParams = params(value)?;
                 let text = self.desk.ask_agent(&p.prompt).map_err(|err| (ErrorCode::CommandFailed, err))?;

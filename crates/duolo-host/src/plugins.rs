@@ -225,6 +225,10 @@ impl Desk for AppDesk {
         }
     }
 
+    fn open_url(&self, url: &str) -> Result<(), String> {
+        self.ui.upgrade().ok_or("Duolo is closing")?.open_url(url)
+    }
+
     fn task_notice(&self, _plugin: &str, notice: TaskNoticeParams) {
         let notice =
             crate::reminders::Notice { task: notice.task.0, state: notice.state, kind: notice.kind, keys: notice.keys };

@@ -1588,6 +1588,7 @@
   "plugin.capability.gitRead": "Membaca perubahan pada kode tugas Anda",
   "plugin.capability.grantsOwn": "Menyimpan tugas mana yang boleh memakai sumber dayanya, sesuai pengaturanmu",
   "plugin.capability.secretsOwn": "Menyimpan kata sandi di penyimpanan kredensial sistem",
+  "plugin.capability.urlOpen": "Membuka halaman web di browser saat Anda mengeklik di jendelanya",
   "plugin.capability.net": "Terhubung ke {domain}",
   "plugin.enableHonest": "Ini hanya membatasi apa yang dilakukannya melalui Duolo. Programnya sendiri bisa membaca file dan memakai jaringan seperti program lain di komputer Anda.",
   "plugin.noCapabilities": "Tidak ada lewat Duolo",

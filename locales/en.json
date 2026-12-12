@@ -1588,6 +1588,7 @@
   "plugin.capability.gitRead": "Read the changes in your tasks' code",
   "plugin.capability.grantsOwn": "Keep which tasks may use its resources, as you set them",
   "plugin.capability.secretsOwn": "Save passwords in your system's credential store",
+  "plugin.capability.urlOpen": "Open web pages in your browser when you click in its window",
   "plugin.capability.net": "Talk to {domain}",
   "plugin.enableHonest": "These only limit what it does through Duolo. The program itself can read files and use the network like any program on your computer.",
   "plugin.noCapabilities": "Nothing through Duolo",

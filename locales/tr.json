@@ -1588,6 +1588,7 @@
   "plugin.capability.gitRead": "Görevlerinizin kodundaki değişiklikleri okumak",
   "plugin.capability.grantsOwn": "Ayarladığın gibi, hangi görevlerin kaynaklarını kullanabileceğini sakla",
   "plugin.capability.secretsOwn": "Parolaları sistemin kimlik bilgisi deposuna kaydet",
+  "plugin.capability.urlOpen": "Penceresine tıkladığınızda web sayfalarını tarayıcınızda açmak",
   "plugin.capability.net": "{domain} ile iletişim kurmak",
   "plugin.enableHonest": "Bunlar yalnızca Duolo üzerinden yapabileceklerini sınırlar. Programın kendisi bilgisayarınızdaki her program gibi dosya okuyabilir ve ağı kullanabilir.",
   "plugin.noCapabilities": "Duolo üzerinden hiçbir şey",

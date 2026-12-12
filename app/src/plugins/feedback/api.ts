@@ -33,6 +33,7 @@ export function feedbackApi(ctx: PanelContext) {
     /** `submission` makes it filed once: `key` is the same for every try, `again` says it was sent before. */
     submit: (issue: Issue, submission: { account: string; key: string; again: boolean }) =>
       ctx.command<FeedbackSent>("submit", { ...issue, ...submission }),
-    open: (url: string) => ctx.openUrl(url),
+    /** In the user's browser (`url:open`). */
+    open: (url: string) => ctx.call<void>("url/open", { url }),
   };
 }

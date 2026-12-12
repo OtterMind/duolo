@@ -80,6 +80,8 @@ impl NativePlugin for Echo {
             }
             // Not in the manifest's capabilities: refused like a program's request.
             "store" => host.call("storage/set", json!({ "key": "k", "value": 1 })),
+            // Granted, but pages open from the plugin's window only.
+            "open" => host.call("url/open", json!({ "url": "https://example.com" })),
             // High risk, which a built-in plugin may use.
             "send" => {
                 let command = Command::SendMessage { task: TaskId(1), text: "hi".into(), images: Vec::new() };
@@ -104,7 +106,7 @@ id = "test.echo"
 name = "Echo"
 version = "1.0.0"
 execution = "program"
-capabilities = ["task:read", "notify", "agent:send"]
+capabilities = ["task:read", "notify", "agent:send", "url:open"]
 activation = ["event:status"]
 "#;
 
@@ -165,6 +167,8 @@ fn built_in_code_runs_like_a_program() {
 fn built_in_code_passes_the_same_capability_check() {
     let (_root, _desk, host, _) = host(HostOptions::default());
     let refused = run(&host, "store").unwrap_err();
+    assert!(format!("{refused:?}").contains("capabilityDenied"), "{refused:?}");
+    let refused = run(&host, "open").unwrap_err();
     assert!(format!("{refused:?}").contains("capabilityDenied"), "{refused:?}");
     host.shutdown();
 }

@@ -47,6 +47,8 @@ pub enum Capability {
     GrantsOwn,
     /// Keep passwords in the system's credential store (`secrets/*`), apart from other plugins.
     SecretsOwn,
+    /// Open a web page (`https://`) in the user's browser when they click in its window (`url/open`).
+    UrlOpen,
     /// Declares a site the plugin talks to. Enforced for web plugins (CSP); only disclosed for programs.
     Net(String),
 }
@@ -70,6 +72,7 @@ pub const FIXED: &[Capability] = &[
     Capability::GitRead,
     Capability::GrantsOwn,
     Capability::SecretsOwn,
+    Capability::UrlOpen,
 ];
 
 impl Capability {
@@ -92,6 +95,7 @@ impl Capability {
             Self::GitRead => "git:read".into(),
             Self::GrantsOwn => "grants:own".into(),
             Self::SecretsOwn => "secrets:own".into(),
+            Self::UrlOpen => "url:open".into(),
             Self::Net(domain) => format!("net:{domain}"),
         }
     }
@@ -115,7 +119,7 @@ impl Capability {
     pub fn least_risk(&self) -> duolo_core::Risk {
         use duolo_core::Risk;
         match self {
-            Self::Net(_) | Self::AgentSend | Self::AgentAsk | Self::TerminalOpen => Risk::External,
+            Self::Net(_) | Self::AgentSend | Self::AgentAsk | Self::TerminalOpen | Self::UrlOpen => Risk::External,
             Self::TaskCreate | Self::TaskWrite | Self::SecretsOwn | Self::GrantsOwn => Risk::Hard,
             Self::StorageOwn | Self::Schedule | Self::HooksTransform | Self::HooksPrompt | Self::UiActions => {
                 Risk::Reversible
@@ -129,6 +133,7 @@ impl Capability {
         match self {
             Self::TerminalOpen | Self::HooksPrompt | Self::AgentAsk | Self::GitRead => (1, 1),
             Self::GrantsOwn | Self::SecretsOwn => (1, 2),
+            Self::UrlOpen => (1, 3),
             _ => (1, 0),
         }
     }

@@ -32,9 +32,10 @@ export function closedInMessage(message) {
 /** What reverting commits say they revert. */
 const revertedBy = (message) => [...message.matchAll(/This reverts commit ([0-9a-f]{7,40})/g)].map((m) => m[1]);
 const sameCommit = (a, b) => a.startsWith(b) || b.startsWith(a);
-/** The issues a commit message itself says it closes: a revert's subject quotes the commit it reverts
- *  (`Revert "Fixes #12"`, `Reapply "…"`), which are that commit's words, not its own. */
-const ownClosed = (message) => closedInMessage(message.replace(/^(?:Revert|Reapply) ".*/, ""));
+/** The issues a commit message itself says it closes. A revert's title quotes the commit it reverts
+ *  (`Revert "Fixes #12"`, `Reapply "…"`), in its subject, a merge's body or a squash's list: those are that commit's
+ *  words, not this one's; what follows the quote, and other lines, are. */
+const ownClosed = (message) => closedInMessage(message.replace(/\b(?:Revert|Reapply) ".*"/g, ""));
 
 /** Those of `items` that still stand: one stands unless one that stands reverts it (`reverts(a, b)`: a reverts b),
  *  so a revert of a revert gives back what it took, however deep. */
@@ -58,13 +59,13 @@ function standing(items, reverts) {
  *  same goes for its commits. "This reverts commit" naming a commit not in the range (one in an earlier release, or a
  *  branch's own revert, squashed) is just words. */
 export function stillFixed(merges) {
-  const reverts = (a, b) =>
-    a.commits.some((c) => revertedBy(c.message).some((sha) => b.commits.some((d) => sameCommit(d.sha, sha))));
   const revertsCommit = (a, b) => revertedBy(a.message).some((sha) => sameCommit(b.sha, sha));
+  // What each merge's branch still holds: a revert it took back itself reverts nothing.
+  const kept = new Map(merges.map((m) => [m, standing(m.commits, revertsCommit)]));
+  const reverts = (a, b) => kept.get(a).some((c) => b.commits.some((d) => revertsCommit(c, d)));
   const issues = new Set();
   for (const merge of standing(merges, reverts)) {
-    const kept = standing(merge.commits, revertsCommit);
-    for (const n of [...kept.flatMap((c) => ownClosed(c.message)), ...merge.issues]) issues.add(n);
+    for (const n of [...kept.get(merge).flatMap((c) => ownClosed(c.message)), ...merge.issues]) issues.add(n);
   }
   return [...issues].sort((a, b) => a - b);
 }

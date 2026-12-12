@@ -131,6 +131,34 @@ test("reverts of reverts count at any depth, in a branch too", () => {
   assert.deepEqual(stillFixed([branch]), [19]);
 });
 
+test("a revert's title quoted in a merge's body or a squash's list isn't a fix", () => {
+  const fix = one("aaa1111", "Fixes #12");
+  const revertPull = {
+    commits: [
+      { sha: "e000005", message: 'Merge pull request #31 from me/revert-12\n\nRevert "Fixes #12"' },
+      { sha: "f000005", message: 'Revert "Fixes #12"\n\nThis reverts commit aaa1111.' },
+    ],
+    issues: [],
+  };
+  assert.deepEqual(stillFixed([fix, revertPull]), []);
+  const squashed = one("f000006", 'Undo the fix (#32)\n\n* Revert "Fixes #12"\n\nThis reverts commit aaa1111.\n\nFixes #20');
+  assert.deepEqual(stillFixed([fix, squashed]), [20]);
+  assert.deepEqual(stillFixed([squashed]), [20]);
+});
+
+test("a branch that reverts a fix and then puts it back reverts nothing", () => {
+  const fix = one("aaa1111", "Fixes #12");
+  const branch = {
+    commits: [
+      { sha: "e000006", message: "Merge pull request #33 from me/try" },
+      { sha: "b000010", message: 'Reapply "Fixes #12"\n\nThis reverts commit b000009.' },
+      { sha: "b000009", message: 'Revert "Fixes #12"\n\nThis reverts commit aaa1111.' },
+    ],
+    issues: [],
+  };
+  assert.deepEqual(stillFixed([fix, branch]), [12]);
+});
+
 test("marks the comment with its release, so a later fix is told again", () => {
   assert.match(commentFor("v1.2.0", "https://example.com"), /<!-- duolo-fixed-in v1\.2\.0 -->/);
   assert.doesNotMatch(commentFor("v1.2.0", "https://example.com"), /duolo-fixed-in v1\.0\.0/);

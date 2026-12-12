@@ -69,6 +69,7 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `task_page { project?, before?, limit, request? }` | 窗口外更早的任务，从新到旧，接在 `before`（手机已有的最旧一条：`{ at, id }`）之后。电脑发的是窗口才发 |
 | `plan_history { before?, beforeId?, limit, request? }` | 窗口外的计划（「请求记录」用），从新到旧，接在手机已有的最旧一个（创建时间 `before`、编号 `beforeId`）之后 |
 | `branches { project }` | 一个项目的分支（新建任务选基础分支用） |
+| `overview_ack { rev }` | 手机已经有了这个版本的总览（整份或补丁都回）。电脑的 `features` 里有 `overview_ack`、手机的 `features` 里也带着时才用：电脑等到确认才发下一份，最多等 10 秒（docs/design/push-pacing.md）。不进服务器的离线信箱 |
 
 电脑 → 手机：
 

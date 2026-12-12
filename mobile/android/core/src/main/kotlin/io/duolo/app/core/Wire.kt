@@ -966,6 +966,12 @@ sealed interface PhoneMessage {
     @SerialName("branches")
     data class Branches(val project: String) : PhoneMessage
 
+    /** This phone has the overview at [rev]: the computer sends the next one only then (docs/design/push-pacing.md, P2).
+     *  Only to computers with [Feature.OVERVIEW_ACK]. */
+    @Serializable
+    @SerialName("overview_ack")
+    data class OverviewAck(val rev: Long) : PhoneMessage
+
     @Serializable
     @SerialName("fetch")
     data class Fetch(val task: Long, val after: Long) : PhoneMessage

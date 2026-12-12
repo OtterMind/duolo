@@ -240,6 +240,23 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         #expect(try rig.store.overview("mac")?.tasks.map(\.id) == [7])
     }
 
+    /// To a computer that waits for it, the phone says it has each overview and patch (docs/design/push-pacing.md, P2);
+    /// to one that doesn't, it says nothing.
+    @Test func saysItHasEachOverview() async throws {
+        let rig = try Rig()
+        func acks() -> [Int64?] { rig.received.filter { $0["type"].string == "overview_ack" }.map { $0["rev"].int } }
+        try await rig.online()
+        rig.desktop(#"{"v":1,"type":"overview","rev":1,"features":["overview_ack"],"tasks":[\#(task(7, v: "a"))]}"#)
+        try await until("acked") { acks() == [1] }
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":2,"base":1,"tasks":[\#(task(7, v: "b"))]}"#)
+        try await until("patch acked") { acks() == [1, 2] }
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":3,"base":2,"set":{"features":[]}}"#)
+        try await until("patched") { try rig.store.overview("mac")?.rev == 3 }
+        rig.desktop(#"{"v":1,"type":"overview","rev":4,"tasks":[\#(task(7, v: "c"))]}"#)
+        try await until("saved") { try rig.store.overview("mac")?.rev == 4 }
+        #expect(acks() == [1, 2], "a computer that doesn't wait for them")
+    }
+
     /// A round that finds what the last one did has findings of the same version: they are read for it all the same.
     @Test func aRoundThatFindsTheSameIsReadForItself() async throws {
         let rig = try Rig()

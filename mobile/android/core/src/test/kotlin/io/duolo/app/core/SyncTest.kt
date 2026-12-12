@@ -414,6 +414,25 @@ class SyncTest {
         rig.engine.stop()
     }
 
+    /** To a computer that waits for it, the phone says it has each overview and patch (docs/design/push-pacing.md, P2);
+     *  to one that doesn't, it says nothing. The same as on iOS. */
+    @Test
+    fun saysItHasEachOverview() = test {
+        val rig = Rig()
+        fun acks() = rig.received.filter { it.text("type") == "overview_ack" }.map { it["rev"]?.jsonPrimitive?.longOrNull }
+        rig.online()
+        rig.desktop("""{"v":1,"type":"overview","rev":1,"features":["overview_ack"],"tasks":[${task(7, "a")}]}""")
+        until("acked") { acks() == listOf(1L) }
+        rig.desktop("""{"v":1,"type":"overview_patch","rev":2,"base":1,"tasks":[${task(7, "b")}]}""")
+        until("patch acked") { acks() == listOf(1L, 2L) }
+        rig.desktop("""{"v":1,"type":"overview_patch","rev":3,"base":2,"set":{"features":[]}}""")
+        until("patched") { rig.store.overview("mac")?.rev == 3L }
+        rig.desktop("""{"v":1,"type":"overview","rev":4,"tasks":[${task(7, "c")}]}""")
+        until("saved") { rig.store.overview("mac")?.rev == 4L }
+        assertEquals("a computer that doesn't wait for them", listOf(1L, 2L), acks())
+        rig.engine.stop()
+    }
+
     /** A round that finds what the last one did has findings of the same version: they are read for it all the same. The
      *  same as on iOS. */
     @Test

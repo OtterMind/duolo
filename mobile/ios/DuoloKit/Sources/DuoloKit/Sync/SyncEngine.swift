@@ -115,6 +115,8 @@ public actor SyncEngine {
     }
     /// Findings a window left out, asked for: the round and the version they are for (`hydrate`).
     private var hydrating: [Int64: ReadFindings] = [:]
+    /// Whether the computer waits for `overviewAck`s, as its last overview said; read from the store the first time.
+    private var computerAcks: Bool?
     /// What the store keeps of them, read once (`hydrate` runs on every patch).
     private var readFindings: [Int64: ReadFindings]?
     /// Where the next page of older tasks starts, by project ("" for all of them).
@@ -476,15 +478,18 @@ public actor SyncEngine {
         switch message {
         case .overview(let overview):
             resyncing = false
-            if try store.save(overview, for: computer.id) {
-                if overview.older != nil {
-                    // The pages read before go on from where this window ends now: read them again.
-                    try store.clearOlder(for: computer.id)
-                    pageCursors = [:]
-                    pagesAsked = []
-                    olderAt = [:]
-                    emit(.olderReset)
-                }
+            let saved = try store.save(overview, for: computer.id)
+            if saved, overview.older != nil {
+                // The pages read before go on from where this window ends now: read them again.
+                try store.clearOlder(for: computer.id)
+                pageCursors = [:]
+                pagesAsked = []
+                olderAt = [:]
+                emit(.olderReset)
+            }
+            computerAcks = overview.features.contains(Feature.overviewAck)
+            await ackOverview(overview.rev)
+            if saved {
                 emit(.overview)
                 await warmUp()
                 await fetchMissing()
@@ -506,12 +511,16 @@ public actor SyncEngine {
                     olderAt = [:]
                     emit(.olderReset)
                 }
+                if case .array(let features)? = patch.set["features"] {
+                    computerAcks = features.contains(.string(Feature.overviewAck))
+                }
+                await ackOverview(patch.rev)
                 emit(.overview)
                 await warmUp()
                 await fetchMissing()
                 await hydrate()
             case .stale:
-                break
+                await ackOverview(patch.rev)
             case .missing(let rev):
                 // A patch went missing: the computer sends the whole overview for the one this phone has.
                 guard !resyncing else { return }
@@ -904,6 +913,14 @@ public actor SyncEngine {
             }
         }
         return .ready
+    }
+
+    /// Tells the computer this phone has the overview at `rev`, when it waits for that (docs/design/push-pacing.md, P2):
+    /// not kept on the server, as one late is no use.
+    private func ackOverview(_ rev: Int64) async {
+        if computerAcks == nil { computerAcks = (try? store.overview(computer.id))?.features.contains(Feature.overviewAck) ?? false }
+        guard computerAcks == true else { return }
+        await send(.overviewAck(rev: rev), id: UUID().uuidString.lowercased(), transient: true)
     }
 
     private func request(_ message: PhoneMessage) async {

@@ -14,6 +14,7 @@
     { "name": "task page", "json": {"v": 1, "type": "task_page", "project": "shop", "before": {"at": 1795300000000, "id": 12}, "limit": 40, "request": "p7"} },
     {"name": "plan history", "json": {"v": 1, "type": "plan_history", "before": 1795300000000, "limit": 40, "beforeId": 3, "request": "p8"}},
     { "name": "branches", "json": {"v": 1, "type": "branches", "project": "shop"} },
+    { "name": "overview ack", "json": {"v": 1, "type": "overview_ack", "rev": 20} },
     { "name": "fetch", "json": { "v": 1, "type": "fetch", "task": 3, "after": 41 } },
     { "name": "earlier review round", "json": { "v": 1, "type": "review_round", "task": 4, "round": 1 } },
     {

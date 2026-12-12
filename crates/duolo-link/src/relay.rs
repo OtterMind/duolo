@@ -454,6 +454,7 @@ fn on_phone_message(
             link.send_to(phone, link.plan_history(before.map(|at| (at, before_id)), limit, request))
         }
         PhoneMessage::Branches { project } => link.send_to(phone, link.branches(project)),
+        PhoneMessage::OverviewAck { rev } => link.overview_acked(phone, rev),
         PhoneMessage::Fetch { task, after } => {
             // Reading a long task's events takes a while: off the receiving thread (docs/design/realtime-sync.md, A6).
             let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));

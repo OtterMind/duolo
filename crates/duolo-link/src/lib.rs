@@ -457,6 +457,8 @@ impl Link {
         was_live: bool,
     ) {
         let reads_otherwise = self.set_phone_features(phone, features);
+        // It asks for the current state: what it has of the last overview doesn't matter any more.
+        self.inner.outbox.acked(phone);
         {
             let mut shared = self.shared();
             // An updated app reads the overview otherwise (a window, say) than the one it has was made for: it gets one
@@ -595,10 +597,21 @@ impl Link {
             }
         }
         let sealed = self.seal(phone, &desk::encode(message), true);
+        if sealed.is_some() && self.reads(phone, feature::phone::OVERVIEW_ACK) {
+            self.inner.outbox.await_ack(phone);
+        }
         if self.shared().owed.contains_key(phone) {
             self.inner.outbox.push_overview(phone);
         }
         sealed
+    }
+
+    /// A phone has the overview at `rev` ([`duolo_core::wire::PhoneMessage::OverviewAck`]): its next may go. One for an
+    /// overview before the last it was sent is for one that was given up on, and changes nothing.
+    pub(crate) fn overview_acked(&self, phone: &str, rev: u64) {
+        if self.shared().sent.get(phone).is_some_and(|sent| sent.overview().rev == rev) {
+            self.inner.outbox.acked(phone);
+        }
     }
 
     /// Tasks left out of the window, for a phone's [`duolo_core::wire::PhoneMessage::TaskPage`].
@@ -1375,6 +1388,42 @@ mod tests {
         assert!(frames <= 16 && bytes <= 40_000, "{frames} frames, {bytes} bytes");
         let (frames, _) = busy_agents(Some(vec![duolo_core::TaskId(296)]));
         assert!(frames >= 100, "the open task's row each time it changes: {frames}");
+    }
+
+    /// A phone that says when it has an overview gets the next once it has the last (an older one it says it has
+    /// doesn't count), or once it asks for the current state.
+    #[test]
+    fn the_next_overview_waits_for_the_phone_to_have_the_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = offline_link(dir.path());
+        {
+            let mut shared = link.shared();
+            shared.connected = true;
+            shared.saved.device = "desktop".into();
+            shared.saved.phones.push(PhoneRecord { id: "p".into(), ..PhoneRecord::default() });
+            shared.channels.insert("p".into(), Channel { to_phone: [1; 32], from_phone: [2; 32] });
+            shared.online.insert("p".into());
+            shared.heard.insert("p".into(), Instant::now());
+        }
+        let titled = |title: &str| Overview { writer: title.into(), ..Overview::default() };
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let reads = [feature::phone::OVERVIEW_PATCH, feature::phone::OVERVIEW_ACK].map(String::from).to_vec();
+        link.publish(titled("a"), &[]);
+        link.sync("p", None, reads.clone(), None, vec![], true);
+        let got = written(&link, "p", at(0));
+        let [DesktopMessage::Overview(first)] = got.as_slice() else { panic!("{got:?}") };
+        link.publish(titled("b"), &[]);
+        assert!(written(&link, "p", at(2)).is_empty(), "waits for the first to come");
+        link.overview_acked("p", first.rev - 1);
+        assert!(written(&link, "p", at(2)).is_empty(), "an older one");
+        link.overview_acked("p", first.rev);
+        let got = written(&link, "p", at(2));
+        let [DesktopMessage::OverviewPatch(second)] = got.as_slice() else { panic!("{got:?}") };
+        link.publish(titled("c"), &[]);
+        assert!(written(&link, "p", at(4)).is_empty());
+        link.sync("p", Some(second.rev), reads, None, vec![], true);
+        assert_eq!(written(&link, "p", at(4)).len(), 1, "it asked for the current state");
     }
 
     /// An app updated to read windows says so with the rev of the whole overview it has: it gets a window, whole, under

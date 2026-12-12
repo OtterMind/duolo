@@ -19,7 +19,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -176,6 +178,9 @@ class SyncEngine(
     private val wantedRounds = mutableSetOf<Pair<Long, Int>>()
     /** Findings a window left out, asked for: the round and the version they are for ([hydrate]). */
     private val hydrating = mutableMapOf<Long, Pair<Int, String>>()
+    /** Whether the computer waits for [PhoneMessage.OverviewAck]s, as its last overview said; read from the store the
+     *  first time. */
+    private var computerAcks: Boolean? = null
     /** What the store keeps of them, read once ([hydrate] runs on every patch). */
     private var readFindings: MutableMap<Long, Pair<Int, String>>? = null
     /** Where the next page of older tasks starts, by project ("" for all of them). */
@@ -494,15 +499,18 @@ class SyncEngine(
         when (message) {
             is DesktopMessage.OverviewChanged -> {
                 resyncing = false
-                if (store.save(message.overview, computer.id)) {
-                    if (message.overview.older != null) {
-                        // The pages read before go on from where this window ends now: read them again.
-                        store.clearOlder(computer.id)
-                        pageCursors.clear()
-                        pagesAsked.clear()
-                        olderAt.clear()
-                        emit(Change.OlderReset)
-                    }
+                val saved = store.save(message.overview, computer.id)
+                if (saved && message.overview.older != null) {
+                    // The pages read before go on from where this window ends now: read them again.
+                    store.clearOlder(computer.id)
+                    pageCursors.clear()
+                    pagesAsked.clear()
+                    olderAt.clear()
+                    emit(Change.OlderReset)
+                }
+                computerAcks = Feature.OVERVIEW_ACK in message.overview.features
+                ackOverview(message.overview.rev)
+                if (saved) {
                     emit(Change.Overview)
                     warmUp()
                     fetchMissing()
@@ -525,12 +533,16 @@ class SyncEngine(
                         olderAt.clear()
                         emit(Change.OlderReset)
                     }
+                    (patch.set["features"] as? JsonArray)?.let { features ->
+                        computerAcks = features.any { (it as? JsonPrimitive)?.contentOrNull == Feature.OVERVIEW_ACK }
+                    }
+                    ackOverview(patch.rev)
                     emit(Change.Overview)
                     warmUp()
                     fetchMissing()
                     hydrate()
                 }
-                LocalStore.Patched.Stale -> Unit
+                LocalStore.Patched.Stale -> ackOverview(message.patch.rev)
                 // A patch went missing: the computer sends the whole overview for the one this phone has.
                 is LocalStore.Patched.Missing -> if (!resyncing) {
                     resyncing = true
@@ -932,6 +944,13 @@ class SyncEngine(
         } finally {
             progress(null)
         }
+    }
+
+    /** Tells the computer this phone has the overview at [rev], when it waits for that (docs/design/push-pacing.md, P2):
+     *  not kept on the server, as one late is no use. */
+    private fun ackOverview(rev: Long) {
+        val acks = computerAcks ?: (Feature.OVERVIEW_ACK in store.overview(computer.id)?.features.orEmpty()).also { computerAcks = it }
+        if (acks) sendPlain(PhoneMessage.OverviewAck(rev).toJson(), UUID.randomUUID().toString(), transient = true)
     }
 
     private fun request(message: PhoneMessage) {

@@ -426,6 +426,9 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
     case planHistory(before: Int64? = nil, beforeId: Int64? = nil, limit: Int = 0, request: String? = nil)
     /// A project's branches, for a new task's base.
     case branches(project: String)
+    /// This phone has the overview at `rev`: the computer sends the next one only then (docs/design/push-pacing.md, P2).
+    /// Only to computers with `Feature.overviewAck`.
+    case overviewAck(rev: Int64)
 
     private enum Keys: String, CodingKey {
         case v, type, task, after, id, at, command, rev, features, watching, round, force, request, from, to, path, oldPath, rows, project
@@ -453,6 +456,7 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
                 before: try c.decodeIfPresent(Int64.self, forKey: .before), beforeId: try c.decodeIfPresent(Int64.self, forKey: .beforeId),
                 limit: try c.decodeIfPresent(Int.self, forKey: .limit) ?? 0, request: try c.decodeIfPresent(String.self, forKey: .request))
         case "branches": self = .branches(project: try c.decode(String.self, forKey: .project))
+        case "overview_ack": self = .overviewAck(rev: try c.decode(Int64.self, forKey: .rev))
         case "file_diff":
             self = .fileDiff(
                 task: try c.decode(Int64.self, forKey: .task), from: try c.decode(String.self, forKey: .from),
@@ -492,6 +496,9 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
         case .branches(let project):
             try c.encode("branches", forKey: .type)
             try c.encode(project, forKey: .project)
+        case .overviewAck(let rev):
+            try c.encode("overview_ack", forKey: .type)
+            try c.encode(rev, forKey: .rev)
         case .reviewRound(let task, let round):
             try c.encode("review_round", forKey: .type)
             try c.encode(task, forKey: .task)

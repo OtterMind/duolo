@@ -56,6 +56,8 @@ pub mod feature {
     /// Answers [`super::PhoneMessage::TaskPage`], [`super::PhoneMessage::PlanHistory`] and
     /// [`super::PhoneMessage::Branches`]: what phones reading [`phone::OVERVIEW_WINDOW`] leave out of the overview.
     pub const OVERVIEW_WINDOW: &str = "overview_window";
+    /// Reads [`super::PhoneMessage::OverviewAck`]: the next overview waits for the phone to have the last one.
+    pub const OVERVIEW_ACK: &str = "overview_ack";
 
     /// Everything this version can do, in the overview.
     pub const ALL: &[&str] = &[
@@ -74,6 +76,7 @@ pub mod feature {
         TASK_ACCOUNT,
         RESTART_AGENT,
         OVERVIEW_WINDOW,
+        OVERVIEW_ACK,
     ];
 
     /// What phones say they can read (`PhoneMessage::Sync::features`).
@@ -87,6 +90,9 @@ pub mod feature {
         pub const OVERVIEW_WINDOW: &str = "overview_window";
         /// Messages past a few KB deflated before they are sealed (a body starting with 2, not 1).
         pub const DEFLATE: &str = "deflate";
+        /// Says it has each overview ([`super::super::PhoneMessage::OverviewAck`]) to a computer with
+        /// [`super::OVERVIEW_ACK`].
+        pub const OVERVIEW_ACK: &str = "overview_ack";
     }
 }
 
@@ -179,6 +185,10 @@ pub enum PhoneMessage {
     },
     /// A project's branches, for a new task's base. Answered with [`DesktopMessage::Branches`].
     Branches { project: String },
+    /// The phone has the overview at `rev` (whole or patched): the computer sends the next one only then, so a phone on
+    /// a slow network gets them as fast as it takes them (docs/design/push-pacing.md, P2). Only to computers with
+    /// [`feature::OVERVIEW_ACK`].
+    OverviewAck { rev: u64 },
     /// One file's diff, answered with [`DesktopMessage::FileDiff`]; `from` and `to` are the [`ChangesOverview`]'s.
     FileDiff {
         task: TaskId,

@@ -27,6 +27,9 @@ object Feature {
 
     /** Going on now after running out of usage ([Command.RestartAgent]). */
     const val RESTART_AGENT = "restart_agent"
+
+    /** Waits for [PhoneMessage.OverviewAck] before the next overview. */
+    const val OVERVIEW_ACK = "overview_ack"
 }
 
 /** What this phone can read beyond the first version, told to the computer with every sync. */
@@ -43,7 +46,10 @@ object PhoneFeature {
 
     /** Messages past a few KB deflated before they are sealed (a body starting with 2). */
     const val DEFLATE = "deflate"
-    val ALL = listOf(SUMMARY, OVERVIEW_PATCH, OVERVIEW_WINDOW, DEFLATE)
+
+    /** Says it has each overview ([PhoneMessage.OverviewAck]) to a computer with [Feature.OVERVIEW_ACK]. */
+    const val OVERVIEW_ACK = "overview_ack"
+    val ALL = listOf(SUMMARY, OVERVIEW_PATCH, OVERVIEW_WINDOW, DEFLATE, OVERVIEW_ACK)
 }
 
 /** Whether something can be done on a task, and if not, why. */

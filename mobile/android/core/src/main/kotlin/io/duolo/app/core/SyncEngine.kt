@@ -415,8 +415,13 @@ class SyncEngine(
         val light = beat && computerReads(Feature.SYNC_AGAIN)
         val rows = if (rev == null || light) emptyList() else store.windowRows(computer.id)
         val kept = if (beat) null else if (rev == null) emptyList() else store.olderRows(computer.id, OLDER_SAID)
-        // The states with the rows, as many as the computer keeps track of (the newest tasks first).
-        val said = if (kept == null || rev == null) emptyList() else planStates.entries.sortedByDescending { it.key }.take(OLDER_SAID - kept.size)
+        // The states of the tasks it has no row of, with the rows as many as the computer keeps track of (the newest first).
+        val said = if (kept == null || rev == null) {
+            emptyList()
+        } else {
+            val withRows = kept.mapTo(HashSet()) { it.id }
+            planStates.entries.filter { it.key !in withRows }.sortedByDescending { it.key }.take(OLDER_SAID - kept.size)
+        }
         val states = said.associate { (task, state) -> task.toString() to state.state }
         val issues = said.filter { it.value.issues > 0 }.associate { (task, state) -> task.toString() to state.issues }
         val message = PhoneMessage.Sync(rev, PhoneFeature.ALL, watching(), rows, kept, states, issues)

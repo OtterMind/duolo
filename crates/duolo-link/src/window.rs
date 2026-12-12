@@ -100,10 +100,14 @@ impl Kept {
     pub fn reported(rows: &[RowVersion], states: &[(TaskId, TaskState, u32)], rev: u64, before: Option<&Kept>) -> Self {
         let mut kept = Self::default();
         if let Some(before) = before {
-            let said: HashSet<TaskId> = rows.iter().map(|r| r.id).chain(states.iter().map(|s| s.0)).collect();
+            let rows_said: HashSet<TaskId> = rows.iter().map(|r| r.id).collect();
+            let states_said: HashSet<TaskId> = states.iter().map(|s| s.0).collect();
             for task in &before.order {
                 if let Some((has, at, Some(given))) = before.has.get(task) {
-                    if !said.contains(task) && given.elapsed() < UNSAID {
+                    // A row on its way goes over the state the phone says it has: it changes whenever the state does.
+                    let unsaid =
+                        !rows_said.contains(task) && (!states_said.contains(task) || matches!(has, Has::Row(_)));
+                    if unsaid && given.elapsed() < UNSAID {
                         kept.order.push_back(*task);
                         kept.has.insert(*task, (has.clone(), *at, Some(*given)));
                     }
@@ -111,7 +115,9 @@ impl Kept {
             }
         }
         for (task, state, issues) in states {
-            kept.put(*task, Has::State(*state, *issues), rev, None);
+            if !kept.has.contains_key(task) {
+                kept.put(*task, Has::State(*state, *issues), rev, None);
+            }
         }
         for row in rows.iter().take(KEPT).rev() {
             kept.put(row.id, Has::Row(row.v.clone()), rev, None);
@@ -1232,6 +1238,22 @@ mod tests {
         }
         let next = Kept::reported(&said(&[3], &[]), &[], 6, Some(&long_ago));
         assert!(!next.contains(&TaskId(20)), "lost with a connection: it says what it has next time");
+
+        // Task 4 it has only the state of, then a page gives its row: a sync before the page lands says the state, and
+        // the row on its way stays what it goes by, so a rename (the state as it was) still reaches it.
+        let mut before = kept.clone();
+        before.read(TaskId(4), row_version(&tasks[3]), 6);
+        let next = Kept::reported(&said(&[3], &[]), &[(TaskId(4), TaskState::Written, 0)], 6, Some(&before));
+        assert_eq!(next.get(&TaskId(4)), Some(&Has::Row(row_version(&tasks[3]))));
+        let mut renamed = tasks.clone();
+        renamed[3].title = "Renamed".into();
+        let renamed_whole = Overview { rev: 7, ..overview(renamed) };
+        assert!(next.behind(&Window::of(&renamed_whole), &renamed_whole));
+        // Only a state on its way: what the phone says goes.
+        let mut before = kept.clone();
+        before.read_state(TaskId(30), TaskState::Written, 0, 6);
+        let next = Kept::reported(&said(&[3], &[]), &[(TaskId(30), TaskState::Passed, 0)], 6, Some(&before));
+        assert_eq!(next.get(&TaskId(30)), Some(&Has::State(TaskState::Passed, 0)));
     }
 
     /// Tasks let go all at once are all let go.

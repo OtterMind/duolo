@@ -2049,5 +2049,6 @@
   "feedback.follow": "修正されたら GitHub からお知らせが届きます。",
   "feedback.openGithub": "GitHub で見る",
   "feedback.done": "完了",
+  "feedback.earlier": "以前の送信で既に提出されていますが、その後の変更は含まれていません。変更した内容はウィンドウに残っているので、GitHub で追記してください。",
   "feedback.tooLongForBrowser": "長すぎて GitHub のページで開けません。短くするか、gh にサインインしてそのまま送信してください。"
 }

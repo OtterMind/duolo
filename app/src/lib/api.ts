@@ -840,7 +840,7 @@ export type NativeView = string;
  *  sidebar's project and task menus), `sidebar.footer` (a button at the bottom of the sidebar), and slots added
  *  later (`slot` in crates/duolo-plugin-api/src/manifest.rs). It opens one of the plugin's windows. */
 export interface PluginEntry {
-  /** `<plugin id>:<entry id>`. */
+  /** `<plugin id>:<slot>:<entry id>`: an entry id is unique within its slot only. */
   id: string;
   plugin: string;
   slot: string;

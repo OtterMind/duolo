@@ -121,7 +121,7 @@ pub fn natives(registry: &Registry) -> Vec<NativeInfo> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntryInfo {
-    /// `<plugin id>:<entry id>`.
+    /// `<plugin id>:<slot>:<entry id>`: an entry id is unique within its slot only.
     pub id: String,
     pub plugin: String,
     /// One of `duolo_plugin_api::manifest::slot`.
@@ -153,7 +153,7 @@ pub fn entries(registry: &Registry) -> Vec<EntryInfo> {
             };
             let (icon, icon_svg) = icon(plugin, &spec.icon);
             let info = EntryInfo {
-                id: format!("{}:{}", plugin.id(), spec.id),
+                id: format!("{}:{}:{}", plugin.id(), spec.slot, spec.id),
                 plugin: plugin.id(),
                 slot: spec.slot,
                 title: plugin.text(&spec.title),
@@ -406,9 +406,9 @@ action = "panel:status"
         assert!(drawn.contains(&("database".to_string(), "duolo.database".to_string())));
         assert!(drawn.contains(&("feedback".to_string(), "duolo.feedback".to_string())));
         let items = entries(&registry);
-        let database = items.iter().find(|e| e.id == "duolo.database:database").unwrap();
+        let database = items.iter().find(|e| e.id == "duolo.database:project.menu:database").unwrap();
         assert_eq!((database.slot.as_str(), database.panel.native.as_deref()), ("project.menu", Some("database")));
-        let feedback = items.iter().find(|e| e.id == "duolo.feedback:feedback").unwrap();
+        let feedback = items.iter().find(|e| e.id == "duolo.feedback:sidebar.footer:feedback").unwrap();
         assert_eq!(
             (feedback.slot.as_str(), feedback.icon.as_deref(), feedback.panel.native.as_deref()),
             ("sidebar.footer", Some("lightbulb"), Some("feedback"))
@@ -455,7 +455,10 @@ action = "panel:zz"
         let registry = Registry::load_from(none.path(), PluginState::default(), &builtins);
         let ids: Vec<String> =
             entries(&registry).into_iter().filter(|e| e.slot == "project.menu").map(|e| e.id).collect();
-        assert_eq!(ids, ["duolo.zz:early", "duolo.database:database", "duolo.zz:late"]);
+        assert_eq!(
+            ids,
+            ["duolo.zz:project.menu:early", "duolo.database:project.menu:database", "duolo.zz:project.menu:late"]
+        );
     }
 
     #[test]

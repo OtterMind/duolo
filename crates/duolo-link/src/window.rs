@@ -1247,7 +1247,7 @@ mod tests {
         assert_eq!(next.get(&TaskId(21)), Some(&Has::State(TaskState::Written, 0)));
         assert!(!next.contains(&TaskId(2)) && !next.contains(&TaskId(4)), "what it said before and not now it let go");
         let mut long_ago = before.clone();
-        for (_, (_, _, given)) in long_ago.has.iter_mut() {
+        for (_, _, given) in long_ago.has.values_mut() {
             *given = given.and_then(|at| at.checked_sub(UNSAID));
         }
         let next = Kept::reported(&said(&[3], &[]), &[], 6, Some(&long_ago));

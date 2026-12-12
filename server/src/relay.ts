@@ -320,12 +320,12 @@ export class Hub {
       if (this.sockets.get(device.id)?.socket !== socket) return;
       this.sockets.delete(device.id);
       void this.store.touch(device.id);
-      void this.broadcastPresence(device, false);
+      void this.broadcastPresence(device, false, () => !this.sockets.has(device.id));
     });
     await this.store.touch(device.id);
     const peers = (await this.store.devicesOf(device.userId)).filter((d) => d.id !== device.id);
     send(socket, { type: "hello", device: this.peerView(device), peers: peers.map((p) => this.peerView(p)) });
-    await this.broadcastPresence(device, true);
+    await this.broadcastPresence(device, true, () => this.sockets.get(device.id)?.socket === socket);
     // What came while it was away; as fast as it reads, so not waited for here.
     void this.pump(conn).catch((err) => this.fail(socket, err));
   }
@@ -518,8 +518,12 @@ export class Hub {
     return state.full;
   }
 
-  private async broadcastPresence(device: Device, online: boolean) {
-    for (const peer of await this.store.devicesOf(device.userId)) {
+  /** Tells the device's peers it came or went, if that is `still` so once its peers are read: one that went and came
+   * back meanwhile (a phone moving to another network) isn't said to be gone after it was said to be back. */
+  private async broadcastPresence(device: Device, online: boolean, still: () => boolean) {
+    const peers = await this.store.devicesOf(device.userId);
+    if (!still()) return;
+    for (const peer of peers) {
       const conn = this.sockets.get(peer.id);
       if (conn && peer.id !== device.id) send(conn.socket, { type: "presence", device: device.id, online });
     }

@@ -56,6 +56,37 @@ describe("Hub", () => {
     expect(got).toEqual(["first", "second"]);
   });
 
+  it("doesn't say a device that came back meanwhile is gone (a phone moving to another network)", async () => {
+    let slow: (() => void) | undefined;
+    let held = false;
+    const store = {
+      touch: async () => {},
+      async devicesOf() {
+        // The peers read as the old connection closes come back last.
+        if (held) {
+          held = false;
+          await new Promise<void>((done) => (slow = done));
+        }
+        return [device("phone"), device("mac")];
+      },
+      pendingFor: async () => [],
+      device: async (id: string) => device(id),
+      pendingCount: async () => 0,
+    } as unknown as Store;
+    const hub = new Hub(store, 1_000_000);
+    const mac = new FakeSocket();
+    const old = new FakeSocket();
+    await hub.connect(mac as unknown as WebSocket, device("mac"));
+    await hub.connect(old as unknown as WebSocket, device("phone"));
+    held = true;
+    old.emit("close");
+    await hub.connect(new FakeSocket() as unknown as WebSocket, device("phone"));
+    slow?.();
+    await new Promise((done) => setTimeout(done, 20));
+    const said = mac.sent.filter((m) => m.type === "presence").map((m) => m.online);
+    expect(said).toEqual([true, true]);
+  });
+
   it("keeps what comes for a device that is behind, and sends it in order once it reads, without holding up the sender", async () => {
     const store = mailboxStore();
     const hub = new Hub(store, 1_000_000);

@@ -442,8 +442,10 @@ order = 50                    # 可选
 ### 已确认（都按建议）
 
 1. 初始位置就是上面四个，原生菜单以后要时再加。
-2. 旧的四个贡献点保留为别名。
-3. 单独的分支 `feat/plugin-entries`，先于社区聊天；`duolo.feedback` 所在分支先按 `app_actions` 合进去。
+2. 旧的贡献点保留为别名（`task_actions`、`task_menu`、`project_menu`）。`app_actions` 只在反馈分支上有过、从没进过 main，
+   合并前删掉，不留别名。
+3. 单独的分支 `feat/plugin-entries`，先于社区聊天。反馈和插件机制一起从这个分支合进去（反馈分支不单独合，免得
+   `app_actions` 进 main）。
 
 ### 实际做成的样子
 
@@ -454,7 +456,7 @@ order = 50                    # 可选
 - **窗口自动发现**：`app/src/plugins/<folder>/index.tsx` 导出 `views`，`plugins/views.tsx` 用 `import.meta.glob` 收集。
   窗口拿到 `PluginWindowProps`（`app/src/ui/context.ts`）：上下文，加上从项目菜单或任务打开时的项目和任务。`NativeView` 改成
   `string`，`PROJECT_VIEWS`、`APP_VIEWS` 删掉；`panels.native` 仍只许内置插件声明。
-- **`entries`**：清单里的 `[[contributes.entries]]`（`EntrySpec`，位置在 `manifest::slot`）。四个旧贡献点在
+- **`entries`**：清单里的 `[[contributes.entries]]`（`EntrySpec`，位置在 `manifest::slot`）。三个旧贡献点在
   `Contributes::all_entries` 里换算成对应位置，检查和显示都只看 `all_entries`。工具栏和"更多"菜单两个位置共用一套 id
   （工具栏的设置存着它们），其余位置各自一套。宿主给界面一个列表 `Host::entries()`（`EntryInfo`，带 `slot`），任务的两个位置
   仍走 `task_actions()`，形状不变，用户自定义的工具栏不受影响。界面按位置取（`useEntries(slot)`）。数据库和反馈插件改用 `entries`。
@@ -465,4 +467,8 @@ order = 50                    # 可选
 - **图标**：内置插件没有自己的文件夹，用不了自带的 `.svg`，仍用 `ICONS` 里的名字；要新图标时往这个名单加一个名字（数据，不是逻辑）。
 - **验收**：`duolo.feedback` 在内核的非测试代码里已经不出现，只剩 `duolo-builtins/Cargo.toml` 的一行依赖和 `ICONS` 里的
   `lightbulb`。
+- **review 后补的**：用 `entries` 声明的工具栏按钮也能设角标和状态（`action_ids` 按 `all_entries` 取）；重复 id 的报错写出
+  这组 id 可能来自的贡献点（"task_actions, task_menu and entries"）；项目菜单项写了图标要在名单里，写 `when`、`shortcut`
+  报错。窗口名不再查名单，改由 `app/src/plugins/views.test.ts` 检查：内置清单里的每个原生窗口名都有窗口、名字不重复、
+  不会有两个插件导出同名窗口。窗口的 key 带上窗口名和任务，从另一个任务打开数据库时窗口重新打开。
 

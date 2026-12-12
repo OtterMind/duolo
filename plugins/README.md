@@ -37,8 +37,8 @@ title = "%feedback.title%"
 action = "panel:feedback"
 ```
 
-`task_actions`, `task_menu`, `project_menu` and `app_actions` still work: they are entries in `task.toolbar`,
-`task.more`, `project.menu` and `sidebar.footer`. Icons are names from the toolbar icon list; an installed plugin
+`task_actions`, `task_menu` and `project_menu` still work: they are entries in `task.toolbar`, `task.more` and
+`project.menu`. Icons are names from the toolbar icon list; an installed plugin
 may also use a monochrome `.svg` from its folder. A window opens web pages with
 `ctx.call("url/open", { url })` (`https` only, capability `url:open`).
 

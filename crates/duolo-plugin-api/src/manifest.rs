@@ -162,7 +162,6 @@ contributes! {
         bot_tools: BotToolSpec => Program,
         grants: GrantSpec => Program,
         project_menu: ProjectMenuSpec => Data,
-        app_actions: AppActionSpec => Data,
         entries: EntrySpec => Data,
     }
     reserved {
@@ -326,20 +325,6 @@ pub struct ProjectMenuSpec {
     pub action: String,
 }
 
-/// A button at the bottom of the sidebar that opens one of the plugin's windows for the whole app, not for a
-/// project: `action = "panel:<id>"`, a window the app draws (a built-in plugin's native panel). The same as an
-/// [`EntrySpec`] in [`slot::SIDEBAR_FOOTER`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AppActionSpec {
-    pub id: String,
-    /// A name from [`ICONS`].
-    pub icon: String,
-    /// The tooltip; `%key%` to translate.
-    pub title: String,
-    pub action: String,
-}
-
 /// Where in Duolo's interface an [`EntrySpec`] goes. Each is drawn by Duolo the same way for every plugin; a
 /// new feature picks one of these, and only a new place needs a change in Duolo. Additive-only.
 pub mod slot {
@@ -350,7 +335,7 @@ pub mod slot {
     /// An item in a project's menu in the sidebar, and its tasks' (also `project_menu`). Its window gets the
     /// project, and the task when opened from one.
     pub const PROJECT_MENU: &str = "project.menu";
-    /// A button at the bottom of the sidebar (also `app_actions`). Its window is for the whole app.
+    /// A button at the bottom of the sidebar. Its window is for the whole app.
     pub const SIDEBAR_FOOTER: &str = "sidebar.footer";
     pub const ALL: &[&str] = &[TASK_TOOLBAR, TASK_MORE, PROJECT_MENU, SIDEBAR_FOOTER];
 }
@@ -394,11 +379,11 @@ impl EntrySpec {
         }
     }
 
-    fn opening(id: &str, slot: &'static str, icon: Option<&str>, title: &str, action: &str) -> Self {
+    fn opening(id: &str, slot: &'static str, title: &str, action: &str) -> Self {
         Self {
             id: id.into(),
             slot: slot.into(),
-            icon: icon.map(Into::into),
+            icon: None,
             title: title.into(),
             when: None,
             group: default_group(),
@@ -422,17 +407,34 @@ impl EntrySpec {
         }
     }
 
-    /// On a task: its toolbar or its "More" menu.
-    pub fn on_task(&self) -> bool {
-        [slot::TASK_TOOLBAR, slot::TASK_MORE].contains(&self.slot.as_str())
-    }
-
     /// The task slots share ids (the toolbar's settings keep them); the others each have their own.
     fn id_space(&self) -> &str {
         match self.slot.as_str() {
             slot::TASK_TOOLBAR | slot::TASK_MORE => "task",
             other => other,
         }
+    }
+
+    /// Fields that only mean something on a task slot, when set.
+    fn task_only_fields(&self) -> impl Iterator<Item = &'static str> + '_ {
+        [("entries.when", self.when.is_some()), ("entries.shortcut", self.shortcut.is_some())]
+            .into_iter()
+            .filter_map(|(field, set)| set.then_some(field))
+    }
+}
+
+/// Each id space with the points its entries may come from, as duplicate ids are reported: an author who wrote
+/// `task_actions` finds the clash under that name.
+const ID_SPACES: &[(&str, &str)] = &[
+    ("task", "task_actions, task_menu and entries"),
+    (slot::PROJECT_MENU, "project_menu and entries"),
+    (slot::SIDEBAR_FOOTER, "entries"),
+];
+
+impl EntrySpec {
+    /// On a task: its toolbar or its "More" menu.
+    pub fn on_task(&self) -> bool {
+        [slot::TASK_TOOLBAR, slot::TASK_MORE].contains(&self.slot.as_str())
     }
 }
 
@@ -442,12 +444,8 @@ impl Contributes {
         let toolbar = self.task_actions.iter().map(|a| EntrySpec::from_action(a, slot::TASK_TOOLBAR));
         let more = self.task_menu.iter().map(|a| EntrySpec::from_action(a, slot::TASK_MORE));
         let project =
-            self.project_menu.iter().map(|m| EntrySpec::opening(&m.id, slot::PROJECT_MENU, None, &m.title, &m.action));
-        let footer = self
-            .app_actions
-            .iter()
-            .map(|a| EntrySpec::opening(&a.id, slot::SIDEBAR_FOOTER, Some(&a.icon), &a.title, &a.action));
-        toolbar.chain(more).chain(project).chain(footer).chain(self.entries.iter().cloned()).collect()
+            self.project_menu.iter().map(|m| EntrySpec::opening(&m.id, slot::PROJECT_MENU, &m.title, &m.action));
+        toolbar.chain(more).chain(project).chain(self.entries.iter().cloned()).collect()
     }
 }
 
@@ -1082,8 +1080,8 @@ impl Validator<'_> {
 
     fn entries(&mut self, commands: &BTreeSet<&str>) {
         let entries = self.manifest.contributes.all_entries();
-        for space in ["task", slot::PROJECT_MENU, slot::SIDEBAR_FOOTER] {
-            self.unique("entries", entries.iter().filter(|e| e.id_space() == space).map(|e| &e.id));
+        for (space, points) in ID_SPACES {
+            self.unique(points, entries.iter().filter(|e| e.id_space() == *space).map(|e| &e.id));
         }
         for entry in &entries {
             match entry.slot.as_str() {
@@ -1095,8 +1093,12 @@ impl Validator<'_> {
                     if !self.native_panel(entry.action.strip_prefix("panel:")) {
                         self.error(Code::Action, &[("id", &entry.id), ("action", &entry.action)]);
                     }
-                    if entry.slot == slot::SIDEBAR_FOOTER {
+                    // A sidebar button needs its icon; a menu item may name one, which must exist.
+                    if entry.slot == slot::SIDEBAR_FOOTER || entry.icon.is_some() {
                         self.icon(&entry.id, entry.icon.as_deref());
+                    }
+                    for field in entry.task_only_fields() {
+                        self.error(Code::Value, &[("field", &field), ("value", &entry.id)]);
                     }
                 }
                 other => self.error(Code::Value, &[("field", &"entries.slot"), ("value", &other)]),
@@ -1582,6 +1584,15 @@ action = "panel:feedback"
             (manifest.replacen("icon = \"lightbulb\"\n", "", 1), Some(Code::Icon)),
             (manifest.replacen("sidebar.footer", "chat.header", 1), Some(Code::Value)),
             (manifest.replacen("project.menu", "sidebar.footer", 1), Some(Code::Duplicate)),
+            // On a menu item: an icon must exist; `when` and `shortcut` are for task buttons only.
+            (
+                manifest.replacen("slot = \"project.menu\"", "slot = \"project.menu\"\nicon = \"databse\"", 1),
+                Some(Code::Icon),
+            ),
+            (
+                manifest.replacen("slot = \"project.menu\"", "slot = \"project.menu\"\nwhen = \"task.inPlace\"", 1),
+                Some(Code::Value),
+            ),
         ] {
             let checked = check_builtin(&text);
             assert_eq!(checked.problems.iter().find(|p| p.is_error()).map(|p| p.code), expected, "{text}");
@@ -1600,11 +1611,6 @@ execution = "data"
 id = "feedback"
 title = "Feedback"
 native = "feedback"
-[[contributes.app_actions]]
-id = "send"
-icon = "lightbulb"
-title = "Feedback"
-action = "panel:feedback"
 [[contributes.project_menu]]
 id = "send"
 title = "Feedback"
@@ -1621,15 +1627,13 @@ title = "Feedback"
 action = "panel:feedback"
 "#;
         let checked = check_builtin(manifest);
-        // `open` is in both task slots, which share ids.
-        assert_eq!(checked.problems.iter().find(|p| p.is_error()).map(|p| p.code), Some(Code::Duplicate));
+        // `open` is in both task slots, which share ids; the error names the points it may come from.
+        let duplicate = checked.problems.iter().find(|p| p.is_error()).unwrap();
+        assert_eq!(duplicate.code, Code::Duplicate);
+        assert!(format!("{duplicate:?}").contains("task_actions, task_menu and entries"), "{duplicate:?}");
         let entries = checked.manifest.unwrap().contributes.all_entries();
         let slots: Vec<(&str, &str)> = entries.iter().map(|e| (e.slot.as_str(), e.id.as_str())).collect();
-        assert_eq!(
-            slots,
-            [("task.more", "open"), ("project.menu", "send"), ("sidebar.footer", "send"), ("task.toolbar", "open")]
-        );
-        assert_eq!(entries[2].icon.as_deref(), Some("lightbulb"));
+        assert_eq!(slots, [("task.more", "open"), ("project.menu", "send"), ("task.toolbar", "open")]);
     }
 
     #[test]

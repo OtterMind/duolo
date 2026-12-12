@@ -7,8 +7,11 @@
 //! SOAK_PAIR=n writes n pairing links to SOAK_DIR/pair-<i>.txt; SOAK_TRIM_LAST=1 cuts each task's last message as the
 //! desktop does; SOAK_TASKS=n makes n tasks of the overview's (copies with ids of their own, older and older);
 //! SOAK_NEW_EVERY=k adds a new task every k changes; SOAK_DELETE_EVERY=k deletes the oldest task every k changes;
-//! SOAK_TALK=1 has every task with findings say something new each change (their findings stay as they are); SOAK_SECS
-//! is how long it runs (default 600). The link keeps its pairing in SOAK_DIR between runs.
+//! SOAK_TALK=1 has every task with findings say something new each change (their findings stay as they are);
+//! SOAK_WORKING=k has the k latest tasks at work, one of them saying something each change, and no task renamed;
+//! SOAK_STATE_EVERY=j has the first of them stop for the user and go on, every j changes; SOAK_TICK_MS is how often
+//! something changes (default 5000); SOAK_SECS is how long it runs (default 600). The link keeps its pairing in
+//! SOAK_DIR between runs.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -85,6 +88,8 @@ fn soak() {
     let dir = std::path::PathBuf::from(env("SOAK_DIR").expect("set SOAK_DIR"));
     let text = std::fs::read_to_string(env("SOAK_OVERVIEW").expect("set SOAK_OVERVIEW")).unwrap();
     let mut overview: Overview = serde_json::from_str(&text).unwrap();
+    // What this computer can do, as a real one says (a phone's stored overview may be from an older one).
+    overview.features = duolo_core::wire::feature::ALL.iter().map(|f| f.to_string()).collect();
     if env("SOAK_TRIM_LAST").is_some() {
         for task in &mut overview.tasks {
             task.last = trim_last(&task.last);
@@ -105,6 +110,21 @@ fn soak() {
             overview.tasks.push(copy);
         }
     }
+    // Agents at work: the latest tasks, writing.
+    let working: Vec<TaskId> = match env("SOAK_WORKING").map(|k| k.parse::<usize>().unwrap()) {
+        Some(k) => {
+            let mut latest: Vec<_> = overview.tasks.iter().map(|t| (t.updated_at, t.id)).collect();
+            latest.sort_unstable_by(|a, b| b.cmp(a));
+            let ids: Vec<TaskId> = latest.into_iter().take(k).map(|(_, id)| id).collect();
+            for task in overview.tasks.iter_mut().filter(|t| ids.contains(&t.id)) {
+                task.state = duolo_core::wire::TaskState::Writing;
+                task.prompt = None;
+            }
+            println!("working: {:?}", ids.iter().map(|t| t.0).collect::<Vec<_>>());
+            ids
+        }
+        None => Vec::new(),
+    };
     let size = |o: &Overview| serde_json::to_vec(o).unwrap().len();
     let window = duolo_link::window::view(&overview);
     let plain = serde_json::to_vec(&window).unwrap();
@@ -133,10 +153,13 @@ fn soak() {
     }
     // Something changes every few seconds, as on a computer at work: phones get patches.
     let secs = env("SOAK_SECS").map_or(600, |s| s.parse().unwrap());
-    let end = Instant::now() + Duration::from_secs(secs);
+    let tick = Duration::from_millis(env("SOAK_TICK_MS").map_or(5000, |ms| ms.parse().unwrap()));
+    let state_every = env("SOAK_STATE_EVERY").map(|j| j.parse::<usize>().unwrap());
+    let start = Instant::now();
+    let end = start + Duration::from_secs(secs);
     let mut n = 0;
     while Instant::now() < end {
-        std::thread::sleep(Duration::from_secs(5));
+        std::thread::sleep(tick);
         n += 1;
         let overview = {
             let mut overview = host.overview.lock().unwrap();
@@ -171,14 +194,34 @@ fn soak() {
                     task.last = format!("Fixing what the review found, step {n}.");
                 }
             }
-            let count = overview.tasks.len();
-            if let Some(task) = overview.tasks.get_mut(n % count.max(1)) {
-                task.title = format!("{} ·{n}", task.title.split(" ·").next().unwrap_or_default());
-                task.updated_at += 1;
+            if working.is_empty() {
+                let count = overview.tasks.len();
+                if let Some(task) = overview.tasks.get_mut(n % count.max(1)) {
+                    task.title = format!("{} ·{n}", task.title.split(" ·").next().unwrap_or_default());
+                    task.updated_at += 1;
+                }
+            } else {
+                let id = working[n % working.len()];
+                let now =
+                    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+                if let Some(task) = overview.tasks.iter_mut().find(|t| t.id == id) {
+                    task.last = format!("Working on step {n} of task {}.", id.0);
+                    task.updated_at = now;
+                    task.seq += 1;
+                }
+                if state_every.is_some_and(|j| n % j == 0) {
+                    if let Some(task) = overview.tasks.iter_mut().find(|t| t.id == working[0]) {
+                        use duolo_core::wire::TaskState::{NeedsYou, Writing};
+                        task.state = if task.state == Writing { NeedsYou } else { Writing };
+                        println!("state {} -> {:?} at {now}", working[0].0, task.state);
+                    }
+                }
             }
             overview.clone()
         };
         link.publish(overview, &[]);
-        println!("{}s {:?}", n * 5, link.status());
+        if n % 20 == 0 {
+            println!("{}s {:?}", start.elapsed().as_secs(), link.status());
+        }
     }
 }

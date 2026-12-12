@@ -240,6 +240,33 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         #expect(try rig.store.overview("mac")?.tasks.map(\.id) == [7])
     }
 
+    /// The states the plan history gave of tasks it had no rows for follow the patches: one gone is dropped (closed), one
+    /// with a new row is kept as that row.
+    @Test func planStatesFollowPatches() async throws {
+        actor Seen {
+            var last: [Int64: String]?
+            func add(_ states: [Int64: String]) { last = states }
+        }
+        let rig = try Rig()
+        let seen = Seen()
+        let changes = await rig.engine.changes()
+        let collect = Task { for await change in changes { if case .planStates(let states) = change { await seen.add(states) } } }
+        defer { collect.cancel() }
+        try await rig.online()
+        rig.desktop(#"{"v":1,"type":"overview","rev":10,"older":{"shop":3},"tasks":[\#(task(7, v: "a"))]}"#)
+        try await until("window") { try rig.store.overview("mac")?.rev == 10 }
+        #expect(await rig.engine.requestPlanHistory(before: nil))
+        try await until("asked") { rig.received.contains { $0["type"].string == "plan_history" } }
+        let request = rig.received.last { $0["type"].string == "plan_history" }?["request"].string ?? ""
+        let agent = #"{"kind":"claude","name":"Claude"}"#
+        let plan = #"{"id":1,"title":"P","createdAt":1,"items":[{"title":"x","writer":\#(agent),"reviewer":\#(agent),"created":5},{"title":"y","writer":\#(agent),"reviewer":\#(agent),"created":6}],"status":"approved"}"#
+        rig.desktop(#"{"v":1,"type":"plan_history","plans":[\#(plan)],"states":{"5":"writing","6":"writing"},"more":false,"rev":10,"request":"\#(request)"}"#)
+        try await until("states") { await seen.last == [5: "writing", 6: "writing"] }
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":11,"base":10,"deleted":[5],"olderTasks":[\#(task(6, v: "b", state: "passed"))]}"#)
+        try await until("followed") { await seen.last == [:] }
+        #expect(try rig.store.overview("mac")?.tasks.first { $0.id == 6 }?.state == "passed")
+    }
+
     /// To a computer that waits for it, the phone says it has each overview and patch (docs/design/push-pacing.md, P2);
     /// to one that doesn't, it says nothing.
     @Test func saysItHasEachOverview() async throws {

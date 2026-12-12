@@ -286,7 +286,7 @@ struct PlanCardView: View {
         let proposed = plan.status == "proposed"
         let progress = PlanProgress(plan, tasks: model.botTasks, states: model.historyStates)
         let approved = plan.status == "approved" && progress.total > 0
-        let left = progress.rows.filter { $0.task != nil }.map { "#\($0.id)" }.joined(separator: " ")
+        let left = progress.rows.filter { $0.state != "closed" }.map { "#\($0.id)" }.joined(separator: " ")
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -319,8 +319,9 @@ struct PlanCardView: View {
                             Text("#\(row.id)").font(.app(13, .medium)).foregroundStyle(Palette.muted)
                             Text(row.title).font(.app(15, .medium)).foregroundStyle(Palette.text).lineLimit(1)
                             Spacer(minLength: 4)
-                            if let task = row.task {
-                                let style = StatusStyle(TaskRow(task).state, t)
+                            // A task the plan history gave only the state of shows that state.
+                            if let state = row.task.map({ TaskRow($0).state }) ?? (row.state == "closed" ? nil : TaskRow.State(code: row.state, issues: 0)) {
+                                let style = StatusStyle(state, t)
                                 StatusBadge(style: style, size: 16)
                                 Text(style.label).font(.app(13)).foregroundStyle(style.color).lineLimit(1)
                             } else {

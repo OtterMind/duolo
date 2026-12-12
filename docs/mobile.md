@@ -82,7 +82,7 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `accounts { at, autoSwitch, agents, request?, checked? }` | AI 账号和额度，回 `accounts` 各两次：先马上回已知的，查完再回一次（带 `checked`）；手机按 `at` 留新的，下拉刷新以带着自己 `request` 的 `checked` 那份为准（旧电脑不带这两项）。账号的 `id` 是电脑上账号目录的哈希（默认账号为空），手机用它发 `choose_account`，不知道路径。邮箱只在这里，不进推送 |
 | `changes { task, changes?, error? }` | 改了哪些文件，或者读不了的错误码（如 `needsGit`、`hostNotResponding`）。放不进一条消息的文件记在 `more` 里 |
 | `file_diff { task, path, to, diff?, error? }` | 一个文件的 diff。太长的从后面截掉、标 `truncated`，一行超过 1000 字节的截短；`path`、`to` 是手机问的，用来对上 |
-| `task_page { project?, tasks, more, rev, request? }`、`plan_history { plans, tasks, states?, more, rev, request? }`、`branches { project, branch, branches }` | 上面三种请求的回答，每页有行数和字节上限。`plan_history` 的 `tasks` 是这些计划里窗口外的任务，手机存成翻页取到的行，用来算计划进度；一个计划的任务一页放不下时只带放得下的行，其余的只在 `states`（任务编号 → 状态）里带状态，手机算进度时没有行就用它，两处都没有的算已关闭。`rev` 是读取时的总览版本（旧电脑不带）：之后的补丁删掉的任务不存，补丁带来过新行的用补丁的那一行。`request` 是手机给这次请求起的名字，电脑原样带回：手机只认还在等的请求，收到整份窗口时清空，之前发出的请求的回答整个丢掉（任务页按"还有更多"处理，计划历史由界面重新取） |
+| `task_page { project?, tasks, more, rev, request? }`、`plan_history { plans, tasks, states?, more, rev, request? }`、`branches { project, branch, branches }` | 上面三种请求的回答，每页有行数和字节上限。`plan_history` 的 `tasks` 是这些计划里窗口外的任务，手机存成翻页取到的行，用来算计划进度；一个计划的任务一页放不下时只带放得下的行，其余的只在 `states`（任务编号 → 状态）里带状态，手机算进度时没有行就用它，两处都没有的算已关闭。电脑把这些任务也记为这台手机存着的：之后的补丁说它删了，手机就去掉它的状态；补丁带来它的新行，手机就把它存成行。`rev` 是读取时的总览版本（旧电脑不带）：之后的补丁删掉的任务不存，补丁带来过新行的用补丁的那一行。`request` 是手机给这次请求起的名字，电脑原样带回：手机只认还在等的请求，收到整份窗口时清空，之前发出的请求的回答整个丢掉（任务页按"还有更多"处理，计划历史由界面重新取） |
 
 **总览的窗口**（docs/design/overview-size.md）：手机在 `sync` 的 `features` 里带 `overview_window` 时，总览只是一个有上限的窗口——
 等你、在干活的任务都在，再按最近更新补到 60 行（任务行合计 64 KB、整份 180 KB 以内）；窗口外各项目还有多少个记在 `older`，

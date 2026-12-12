@@ -42,7 +42,10 @@ public actor SyncEngine {
         /// A whole window came: the older tasks read before are gone and read again from its end.
         case olderReset
         /// Plans left out of the window (`requestPlanHistory`).
-        case planHistory(plans: [PlanOverview], states: [Int64: String], more: Bool)
+        case planHistory(plans: [PlanOverview], more: Bool)
+        /// How far the plan history's tasks it gave no rows for got, all of them (`PlanProgress`'s `states`): kept as
+        /// patches have them, a task gone dropped.
+        case planStates([Int64: String])
         /// A project's branches (`requestBranches`).
         case branches(project: String, branch: String, branches: [String])
     }
@@ -124,6 +127,8 @@ public actor SyncEngine {
     /// The overview's rev when a patch last had a task outside the window, and its row there (none when gone, or out of
     /// the window and kept already): a page read before has it older (`fresh`). Only kept while pages are asked for.
     private var olderAt: [Int64: (rev: Int64, row: TaskOverview?)] = [:]
+    /// The states of tasks the plan history gave no rows for (`Change.planStates`).
+    private var planStates: [Int64: String] = [:]
     /// The pages and plan histories asked for and not answered, by their `request`: an answer to none other is from
     /// before the pages started over.
     private var pagesAsked: Set<String> = []
@@ -313,6 +318,17 @@ public actor SyncEngine {
         await request(.sync(rev: rev, features: PhoneFeature.all, watching: watching(), rows: rows))
     }
 
+    /// Keeps the plan history's states as `patch` has their tasks: gone, or a new row (kept as a row read in a page).
+    private func keepPlanStates(_ patch: OverviewPatch) throws {
+        guard !planStates.isEmpty else { return }
+        let before = planStates
+        for task in patch.deleted { planStates[task] = nil }
+        let rows = patch.olderTasks.filter { planStates[$0.id] != nil }
+        try store.saveOlder(rows, for: computer.id)
+        for row in rows { planStates[row.id] = nil }
+        if planStates != before { emit(.planStates(planStates)) }
+    }
+
     /// Names a page or plan history asked for.
     private func askPages() -> String {
         pagesCount += 1
@@ -485,6 +501,7 @@ public actor SyncEngine {
                 pageCursors = [:]
                 pagesAsked = []
                 olderAt = [:]
+                planStates = [:]
                 emit(.olderReset)
             }
             computerAcks = overview.features.contains(Feature.overviewAck)
@@ -499,6 +516,7 @@ public actor SyncEngine {
             switch try store.apply(patch, for: computer.id) {
             case .applied:
                 try store.forget(patch.deleted, for: computer.id)
+                try keepPlanStates(patch)
                 if !pagesAsked.isEmpty {
                     for task in patch.deleted + patch.removed { olderAt[task] = (patch.rev, nil) }
                     for row in patch.olderTasks { olderAt[row.id] = (patch.rev, row) }
@@ -509,6 +527,7 @@ public actor SyncEngine {
                     pageCursors = [:]
                     pagesAsked = []
                     olderAt = [:]
+                    planStates = [:]
                     emit(.olderReset)
                 }
                 if case .array(let features)? = patch.set["features"] {
@@ -606,11 +625,21 @@ public actor SyncEngine {
         case .planHistory(let plans, let tasks, let states, let more, let rev, let request):
             // Asked for again, as the history is once the pages start over (`Change.olderReset`).
             guard answered(request) else { break }
-            // Their tasks, for how far each plan got: kept as rows read in pages.
-            try store.saveOlder(fresh(tasks, rev), for: computer.id)
+            // Their tasks, for how far each plan got: kept as rows read in pages; those it had no room for as their states,
+            // or as a patch since had them.
+            var newer: [TaskOverview] = []
+            for (task, state) in states {
+                if rev != 0, let later = olderAt[task], later.rev > rev {
+                    if let row = later.row { newer.append(row) }
+                } else {
+                    planStates[task] = state
+                }
+            }
+            try store.saveOlder(fresh(tasks, rev) + newer, for: computer.id)
             settle()
-            emit(.planHistory(plans: plans, states: states, more: more))
-            if !tasks.isEmpty { emit(.overview) }
+            emit(.planHistory(plans: plans, more: more))
+            if !states.isEmpty { emit(.planStates(planStates)) }
+            if !tasks.isEmpty || !newer.isEmpty { emit(.overview) }
         case .branches(let project, let branch, let branches):
             emit(.branches(project: project, branch: branch, branches: branches))
         case .notify, .unknown:

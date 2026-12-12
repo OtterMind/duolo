@@ -568,7 +568,7 @@ impl Link {
             if has && !shared.owed.contains_key(phone) {
                 return None;
             }
-            let kept = shared.kept.get(phone).map(|k| k.ids().clone()).unwrap_or_default();
+            let kept = shared.kept.get(phone).cloned().unwrap_or_default();
             (
                 shared.sent.remove(phone),
                 shared.resume.remove(phone),
@@ -630,8 +630,9 @@ impl Link {
                 // It keeps what left the window, till it is gone.
                 DesktopMessage::OverviewPatch(patch) if !patch.whole => {
                     let kept = shared.kept.entry(phone.to_string()).or_default();
-                    kept.add(patch.removed.iter().copied());
+                    kept.add(patch.removed.iter().map(|task| (*task, None)));
                     kept.remove(&patch.deleted);
+                    kept.settle(whole.rev);
                 }
                 // Whole: it reads the pages again.
                 _ => {
@@ -645,7 +646,9 @@ impl Link {
             }
         }
         let sealed = self.seal(phone, &desk::encode(message), true);
-        if sealed.is_some() && self.reads(phone, feature::phone::OVERVIEW_ACK) {
+        // Only when the overview says this computer waits: a phone says it has one only then.
+        let waits = whole.features.iter().any(|f| f == feature::OVERVIEW_ACK);
+        if sealed.is_some() && waits && self.reads(phone, feature::phone::OVERVIEW_ACK) {
             self.inner.outbox.await_ack(phone);
         }
         if self.shared().owed.contains_key(phone) {
@@ -674,7 +677,7 @@ impl Link {
         let whole = self.current_overview(None).unwrap_or_default();
         let window = self.window(&whole);
         let (tasks, more) = window::task_page(&whole, &window.view, project.as_deref(), before, limit);
-        self.keeps(phone, &tasks);
+        self.keeps(phone, tasks.iter().map(|t| t.id), &whole);
         DesktopMessage::TaskPage { project, tasks, more, rev: whole.rev, request }
     }
 
@@ -689,14 +692,18 @@ impl Link {
         let whole = self.current_overview(None).unwrap_or_default();
         let window = self.window(&whole);
         let window::PlanPage { plans, tasks, states, more } = window::plan_page(&whole, &window.view, before, limit);
+        self.keeps(phone, tasks.iter().map(|t| t.id).chain(states.keys().copied()), &whole);
         let states = states.into_iter().map(|(task, state)| (task.0.to_string(), state)).collect();
-        self.keeps(phone, &tasks);
         DesktopMessage::PlanHistory { plans, tasks, states, more, rev: whole.rev, request }
     }
 
-    /// A phone keeps `tasks` from outside the window, read in a page: it is told when they change or go.
-    fn keeps(&self, phone: &str, tasks: &[duolo_core::wire::TaskOverview]) {
-        self.shared().kept.entry(phone.to_string()).or_default().add(tasks.iter().map(|t| t.id));
+    /// A phone keeps `tasks` from outside the window, read in a page of `whole`: it is told when they change from what
+    /// the page had, or go.
+    fn keeps(&self, phone: &str, tasks: impl Iterator<Item = duolo_core::TaskId>, whole: &Overview) {
+        let by_id: HashMap<_, _> = whole.tasks.iter().map(|t| (t.id, t)).collect();
+        let given: Vec<_> =
+            tasks.filter_map(|id| by_id.get(&id).map(|t| (id, Some((window::mark(t), whole.rev))))).collect();
+        self.shared().kept.entry(phone.to_string()).or_default().add(given);
     }
 
     /// A project's branches ([`duolo_core::wire::PhoneMessage::Branches`]).
@@ -711,7 +718,8 @@ impl Link {
     /// ([`Link::overview_frame`]).
     fn stamp(&self, mut overview: Overview) -> Option<Overview> {
         let mut shared = self.shared();
-        overview.rev = shared.rev;
+        // Compared as the one kept, under its rev (a patch for one phone may have taken a rev past it since).
+        overview.rev = shared.overview.as_ref().map_or(shared.rev, |o| o.rev);
         if shared.overview.as_ref() == Some(&overview) {
             return None;
         }
@@ -1524,6 +1532,9 @@ mod tests {
         }
         assert_eq!(renamed, (141..=240).collect());
         assert_eq!(link.shared().overview.as_ref().unwrap().rev, rev, "the overview's rev stays");
+        // The same again isn't taken for a new one, for the revs the patches took.
+        link.publish(Overview { tasks: tasks.clone(), ..Overview::default() }, &[]);
+        assert_eq!(link.shared().overview.as_ref().unwrap().rev, rev);
         // Gone from the computer: told only to the one that keeps it.
         tasks.retain(|t| t.id.0 != 150);
         link.publish(Overview { tasks: tasks.clone(), ..Overview::default() }, &[]);
@@ -1549,7 +1560,8 @@ mod tests {
             shared.online.insert("p".into());
             shared.heard.insert("p".into(), Instant::now());
         }
-        let titled = |title: &str| Overview { writer: title.into(), ..Overview::default() };
+        let features: Vec<String> = feature::ALL.iter().map(|f| f.to_string()).collect();
+        let titled = |title: &str| Overview { writer: title.into(), features: features.clone(), ..Overview::default() };
         let start = Instant::now();
         let at = |s: u64| start + Duration::from_secs(s);
         let reads = [feature::phone::OVERVIEW_PATCH, feature::phone::OVERVIEW_ACK].map(String::from).to_vec();
@@ -1567,7 +1579,16 @@ mod tests {
         link.publish(titled("c"), &[]);
         assert!(written(&link, "p", at(4)).is_empty());
         link.sync("p", Some(second.rev), reads, None, vec![], true);
-        assert_eq!(written(&link, "p", at(4)).len(), 1, "it asked for the current state");
+        let got = written(&link, "p", at(4));
+        let [DesktopMessage::OverviewPatch(third)] = got.as_slice() else {
+            panic!("it asked for the current state: {got:?}")
+        };
+        link.overview_acked("p", third.rev);
+        // An overview that doesn't say this computer waits: the phone won't say it has it, and the next goes anyway.
+        link.publish(Overview { writer: "d".into(), ..Overview::default() }, &[]);
+        assert_eq!(written(&link, "p", at(6)).len(), 1);
+        link.publish(Overview { writer: "e".into(), ..Overview::default() }, &[]);
+        assert_eq!(written(&link, "p", at(8)).len(), 1, "not held for an answer that won't come");
     }
 
     /// An app updated to read windows says so with the rev of the whole overview it has: it gets a window, whole, under

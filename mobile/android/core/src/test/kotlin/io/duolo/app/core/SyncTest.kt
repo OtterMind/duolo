@@ -388,8 +388,8 @@ class SyncTest {
         // Tasks outside the window: 2 renamed, 5 gone from the computer; 9 was never read, and stays out.
         val renamed = task(2, "d2").replace("\"T2\"", "\"Renamed\"")
         rig.desktop("""{"v":1,"type":"overview_patch","rev":4,"base":3,"deleted":[5],"olderTasks":[$renamed,${task(9, "e")}]}""")
-        until("older patched") { rig.store.overview("mac")?.rev == 4L }
-        assertEquals(listOf(7L, 2L), rig.store.overview("mac")?.tasks?.map { it.id })
+        // Waited for as a whole: the engine applies the patch, then forgets what went.
+        until("older patched") { rig.store.overview("mac")?.let { it.rev == 4L && it.tasks.map { t -> t.id } == listOf(7L, 2L) } == true }
         assertEquals("Renamed", rig.store.overview("mac")?.tasks?.last()?.title)
 
         // Back again: the phone says which rows it has.
@@ -400,8 +400,7 @@ class SyncTest {
 
         // A computer that doesn't know what it sent: the pages read before may be stale, and are read again.
         rig.desktop("""{"v":1,"type":"overview_patch","rev":5,"base":4,"set":{"older":{"shop":2}},"whole":true}""")
-        until("whole patch") { rig.store.overview("mac")?.rev == 5L }
-        assertEquals(listOf(7L), rig.store.overview("mac")?.tasks?.map { it.id })
+        until("whole patch") { rig.store.overview("mac")?.let { it.rev == 5L && it.tasks.map { t -> t.id } == listOf(7L) } == true }
         assertTrue(rig.engine.loadOlderTasks(null))
         until("from the window's end") { rig.received.lastOrNull { it.text("type") == "task_page" }?.let { it["before"] == null } == true }
 
@@ -409,8 +408,33 @@ class SyncTest {
         rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(2, "d2")}],"more":true}""")
         until("page kept again") { rig.store.overview("mac")?.tasks?.any { it.id == 2L } == true }
         rig.desktop("""{"v":1,"type":"overview","rev":6,"older":{"shop":2},"tasks":[${task(7, "c")}]}""")
-        until("window") { rig.store.overview("mac")?.rev == 6L }
-        assertEquals(listOf(7L), rig.store.overview("mac")?.tasks?.map { it.id })
+        until("window") { rig.store.overview("mac")?.let { it.rev == 6L && it.tasks.map { t -> t.id } == listOf(7L) } == true }
+        rig.engine.stop()
+    }
+
+    /** The states the plan history gave of tasks it had no rows for follow the patches: one gone is dropped (closed), one
+     *  with a new row is kept as that row. The same as on iOS. */
+    @Test
+    fun planStatesFollowPatches() = test {
+        val rig = Rig()
+        val changes = mutableListOf<SyncEngine.Change>()
+        val watching = launch { rig.engine.changes.collect { changes += it } }
+        fun last() = changes.filterIsInstance<SyncEngine.Change.PlanStates>().lastOrNull()?.states
+        rig.online()
+        rig.desktop("""{"v":1,"type":"overview","rev":10,"older":{"shop":3},"tasks":[${task(7, "a")}]}""")
+        until("window") { rig.store.overview("mac")?.rev == 10L }
+        assertTrue(rig.engine.requestPlanHistory(null))
+        until("asked") { rig.asked("plan_history") }
+        val request = rig.received.last { it.text("type") == "plan_history" }.text("request")
+        val agent = """{"kind":"claude","name":"Claude"}"""
+        val plan = """{"id":1,"title":"P","createdAt":1,"items":[{"title":"x","writer":$agent,"reviewer":$agent,"created":5},""" +
+            """{"title":"y","writer":$agent,"reviewer":$agent,"created":6}],"status":"approved"}"""
+        rig.desktop("""{"v":1,"type":"plan_history","plans":[$plan],"states":{"5":"writing","6":"writing"},"more":false,"rev":10,"request":"$request"}""")
+        until("states") { last() == mapOf(5L to "writing", 6L to "writing") }
+        rig.desktop("""{"v":1,"type":"overview_patch","rev":11,"base":10,"deleted":[5],"olderTasks":[${task(6, "b", "passed")}]}""")
+        until("followed") { last() == emptyMap<Long, String>() }
+        assertEquals("passed", rig.store.overview("mac")?.tasks?.firstOrNull { it.id == 6L }?.state)
+        watching.cancel()
         rig.engine.stop()
     }
 

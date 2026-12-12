@@ -265,11 +265,12 @@ final class AppModel {
                 historyStates = [:]
                 Task { await loadPlanHistory() }
             }
-        case .planHistory(let plans, let states, let more):
+        case .planHistory(let plans, let more):
             for plan in plans where !historyPlans.contains(where: { $0.id == plan.id }) { historyPlans.append(plan) }
-            historyStates.merge(states) { _, new in new }
             // A few pages at most (the computer keeps a page within bounds): the rest come right after.
             if more, let oldest = Self.oldest(plans), let engine { Task { await engine.requestPlanHistory(before: oldest) } }
+        case .planStates(let states):
+            historyStates = states
         case .branches(let project, _, let list):
             branchLists[project] = list
         }

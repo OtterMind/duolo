@@ -375,11 +375,11 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             is SyncEngine.Change.PlanHistory -> {
                 val known = historyPlans.map { it.id }.toSet()
                 historyPlans = historyPlans + change.plans.filter { it.id !in known }
-                historyStates = historyStates + change.states
                 // A few pages at most (the computer keeps a page within bounds): the rest come right after.
                 val oldest = oldest(change.plans)
                 if (change.more && oldest != null) engine?.let { scope.launch { it.requestPlanHistory(oldest) } }
             }
+            is SyncEngine.Change.PlanStates -> historyStates = change.states
             is SyncEngine.Change.Branches -> branchLists = branchLists + (change.project to change.branches)
         }
     }

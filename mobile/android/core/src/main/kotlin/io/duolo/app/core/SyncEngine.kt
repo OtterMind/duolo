@@ -107,7 +107,11 @@ class SyncEngine(
         /** A whole window came: the older tasks read before are gone and read again from its end. */
         data object OlderReset : Change
         /** Plans left out of the window ([requestPlanHistory]). */
-        data class PlanHistory(val plans: List<PlanOverview>, val more: Boolean, val states: Map<Long, String> = emptyMap()) : Change
+        data class PlanHistory(val plans: List<PlanOverview>, val more: Boolean) : Change
+
+        /** How far the plan history's tasks it gave no rows for got, all of them ([PlanProgress.of]'s `states`): kept as
+         *  patches have them, a task gone dropped. */
+        data class PlanStates(val states: Map<Long, String>) : Change
         /** A project's branches ([requestBranches]). */
         data class Branches(val project: String, val branch: String, val branches: List<String>) : Change
     }
@@ -188,6 +192,8 @@ class SyncEngine(
     /** The overview's rev when a patch last had a task outside the window, and its row there (none when gone, or out of
      *  the window and kept already): a page read before has it older ([fresh]). Only kept while pages are asked for. */
     private val olderAt = mutableMapOf<Long, Pair<Long, TaskOverview?>>()
+    /** The states of tasks the plan history gave no rows for ([Change.PlanStates]). */
+    private val planStates = mutableMapOf<Long, String>()
     /** The pages and plan histories asked for and not answered, by their `request`: an answer to none other is from
      *  before the pages started over. */
     private val pagesAsked = mutableSetOf<String>()
@@ -403,6 +409,17 @@ class SyncEngine(
         request(PhoneMessage.Sync(rev, PhoneFeature.ALL, watching(), rows))
     }
 
+    /** Keeps the plan history's states as [patch] has their tasks: gone, or a new row (kept as a row read in a page). */
+    private fun keepPlanStates(patch: OverviewPatch) {
+        if (planStates.isEmpty()) return
+        val before = planStates.toMap()
+        patch.deleted.forEach { planStates.remove(it) }
+        val rows = patch.olderTasks.filter { it.id in planStates }
+        store.saveOlder(rows, computer.id)
+        rows.forEach { planStates.remove(it.id) }
+        if (planStates != before) emit(Change.PlanStates(planStates.toMap()))
+    }
+
     /** Names a page or plan history asked for. */
     private fun askPages(): String = "p${++pagesCount}".also { pagesAsked += it }
 
@@ -506,6 +523,7 @@ class SyncEngine(
                     pageCursors.clear()
                     pagesAsked.clear()
                     olderAt.clear()
+                    planStates.clear()
                     emit(Change.OlderReset)
                 }
                 computerAcks = Feature.OVERVIEW_ACK in message.overview.features
@@ -521,6 +539,7 @@ class SyncEngine(
                 LocalStore.Patched.Applied -> {
                     val patch = message.patch
                     store.forget(patch.deleted, computer.id)
+                    keepPlanStates(patch)
                     if (pagesAsked.isNotEmpty()) {
                         for (task in patch.deleted + patch.removed) olderAt[task] = patch.rev to null
                         for (row in patch.olderTasks) olderAt[row.id] = patch.rev to row
@@ -531,6 +550,7 @@ class SyncEngine(
                         pageCursors.clear()
                         pagesAsked.clear()
                         olderAt.clear()
+                        planStates.clear()
                         emit(Change.OlderReset)
                     }
                     (patch.set["features"] as? JsonArray)?.let { features ->
@@ -638,11 +658,22 @@ class SyncEngine(
             }
             // Asked for again, as the history is once the pages start over (Change.OlderReset).
             is DesktopMessage.PlanHistory -> if (answered(message.request)) {
-                // Their tasks, for how far each plan got: kept as rows read in pages.
-                store.saveOlder(fresh(message.tasks, message.rev), computer.id)
+                // Their tasks, for how far each plan got: kept as rows read in pages; those it had no room for as their
+                // states, or as a patch since had them.
+                val newer = mutableListOf<TaskOverview>()
+                for ((task, state) in message.states) {
+                    val later = olderAt[task]
+                    if (message.rev != 0L && later != null && later.first > message.rev) {
+                        later.second?.let { newer += it }
+                    } else {
+                        planStates[task] = state
+                    }
+                }
+                store.saveOlder(fresh(message.tasks, message.rev) + newer, computer.id)
                 settle()
-                emit(Change.PlanHistory(message.plans, message.more, message.states))
-                if (message.tasks.isNotEmpty()) emit(Change.Overview)
+                emit(Change.PlanHistory(message.plans, message.more))
+                if (message.states.isNotEmpty()) emit(Change.PlanStates(planStates.toMap()))
+                if (message.tasks.isNotEmpty() || newer.isNotEmpty()) emit(Change.Overview)
             }
             is DesktopMessage.Branches -> emit(Change.Branches(message.project, message.branch, message.branches))
             // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。

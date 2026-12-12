@@ -35,7 +35,7 @@ Sent from Duolo
 |---|---|
 | 插件 | `plugins/duolo.feedback/`：命令 `status`（仓库、`gh` 登录的账号、附带的信息）、`submit`（`gh issue create`） |
 | 窗口 | `app/src/plugins/feedback/`：标题、正文和浏览器里的新建 issue 地址都在这里生成，两条路发出去的一样 |
-| 侧边栏按钮 | 插件贡献点 `app_actions`（`duolo-plugin-api` 的 manifest），按钮打开插件的全局窗口 |
+| 侧边栏按钮 | 清单里的 `entries`，位置 `sidebar.footer`；打开网页用能力 `url:open`（见 [builtin-plugins.md](builtin-plugins.md) "新功能不改内核"） |
 | 修好了回复 | `scripts/ci/fixed-issues.mjs`，在 `release-published.yml` 里运行，见 [release.md](release.md) "修好了哪些 issue" |
 
 - 内置插件只通过 `duolo-plugin-api` 和内核打交道，内核不认识这个插件。

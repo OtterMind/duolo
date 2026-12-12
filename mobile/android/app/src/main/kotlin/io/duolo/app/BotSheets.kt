@@ -175,7 +175,7 @@ private fun PendingListRow(item: Pending, open: () -> Unit) {
         is Pending.Ask -> item.ask.question.ifEmpty { t("bot.askTitle") } to t("bot.askSub")
         is Pending.Choice -> "#${item.task.id} ${model.title(item.task)}" to t("bot.pendingChoice")
         is Pending.Review -> "#${item.task.id} ${model.title(item.task)}" to
-            t("bot.pendingReview", "n" to (item.task.review?.findings?.count { it.awaitsYou } ?: 0))
+            t("bot.pendingReview", "n" to (item.task.review?.waitingCount ?: 0))
     }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = open).padding(horizontal = 14.dp, vertical = 8.dp),
@@ -410,7 +410,7 @@ private fun ReviewForm(task: TaskOverview, back: () -> Unit, openReview: (Long) 
     SheetTitle("#${task.id}", back)
     FormHero(
         Pending.Review(task), "#${task.id} ${model.title(task)}",
-        t("bot.pendingReview", "n" to (task.review?.findings?.count { it.awaitsYou } ?: 0)), t("mobile.review.pendingBody"),
+        t("bot.pendingReview", "n" to (task.review?.waitingCount ?: 0)), t("mobile.review.pendingBody"),
     )
     Group { SheetButton(t("mobile.review.open")) { openReview(task.id) } }
 }
@@ -440,7 +440,7 @@ fun BotMoreSheet(close: () -> Unit, photos: ImagePicker? = null, pick: (BotEntry
     var openedPlan by rememberSaveable { mutableStateOf<Long?>(null) }
     DuoloSheet(close, containerColor = palette.bg, contentColor = palette.text) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp).verticalScroll(rememberScrollState())) {
-            val plan = openedPlan?.let { id -> model.botPlans.firstOrNull { it.id == id } }
+            val plan = openedPlan?.let { id -> model.allBotPlans.firstOrNull { it.id == id } }
             when {
                 plan != null -> {
                     SheetTitle(if (plan.direct) t("plan.direct") else plan.title, back = { openedPlan = null })
@@ -535,7 +535,9 @@ fun BotMoreSheet(close: () -> Unit, photos: ImagePicker? = null, pick: (BotEntry
 private fun Records(back: () -> Unit, open: (Long) -> Unit) {
     val model = LocalModel.current
     val t = model.t
-    val rows = model.botPlans.reversed().map { it to PlanProgress.of(it, model.botTasks) }
+    // The overview's window holds the latest plans only: the rest are read for this list.
+    LaunchedEffect(Unit) { model.loadPlanHistory() }
+    val rows = model.allBotPlans.reversed().map { it to PlanProgress.of(it, model.botTasks, model.historyStates) }
     SheetTitle(t("bot.history"), back)
     if (rows.isEmpty()) Label(t("bot.historyEmpty"), Modifier.padding(20.dp), color = palette.muted)
     listOf(PlanProgress.Group.Active to "bot.historyActive", PlanProgress.Group.Done to "bot.historyDone").forEach { (group, key) ->

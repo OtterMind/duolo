@@ -507,6 +507,12 @@
         "base": {"rev": 4, "tasks": [{"id": 2, "title": "b"}, {"id": 3, "title": "c"}]},
         "patch": {"rev": 5, "base": 4, "order": [3, 2]},
         "next": {"rev": 5, "tasks": [{"id": 3, "title": "c"}, {"id": 2, "title": "b"}]}
+      },
+      {
+        "name": "a whole patch: every field but the tasks in it, the rest go; deleted only says which tasks are gone",
+        "base": {"rev": 5, "tasks": [{"id": 1, "title": "a", "v": "x"}, {"id": 2, "title": "b", "v": "y"}], "writer": "claude", "badge": 1, "botAsk": {"question": "?"}},
+        "patch": {"rev": 9, "base": 5, "tasks": [{"id": 2, "title": "B", "v": "z"}], "removed": [1], "order": [2], "set": {"writer": "codex", "older": {"shop": 3}}, "deleted": [1], "whole": true},
+        "next": {"rev": 9, "tasks": [{"id": 2, "title": "B", "v": "z"}], "writer": "codex", "older": {"shop": 3}}
       }
     ]
   },

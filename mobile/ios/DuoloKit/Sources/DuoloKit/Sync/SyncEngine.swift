@@ -20,6 +20,9 @@ public actor SyncEngine {
 
     public enum Change: Equatable, Sendable {
         case link(Link)
+        /// Why the connection to the server ended (the error, or the code it was closed with), for the log. Comes
+        /// before the link turns to `waiting`.
+        case dropped(String)
         case overview
         case task(Int64)
         case outbox
@@ -34,6 +37,17 @@ public actor SyncEngine {
         case changes(task: Int64, changes: ChangesOverview?, error: String?)
         /// A file's diff, or why it couldn't be read (`requestFileDiff`).
         case fileDiff(task: Int64, path: String, to: String, diff: FileDiffOverview?, error: String?)
+        /// A page of tasks older than the window came (`loadOlderTasks`); `more` when there are older ones still.
+        case olderTasks(project: String?, more: Bool)
+        /// A whole window came: the older tasks read before are gone and read again from its end.
+        case olderReset
+        /// Plans left out of the window (`requestPlanHistory`).
+        case planHistory(plans: [PlanOverview], more: Bool)
+        /// How far the plan history's tasks it gave no rows for got, all of them (`PlanProgress`'s `states`): kept as
+        /// patches have them, a task gone dropped.
+        case planStates([Int64: PlanTaskState])
+        /// A project's branches (`requestBranches`).
+        case branches(project: String, branch: String, branches: [String])
     }
 
     public struct Timing: Sendable {
@@ -88,6 +102,9 @@ public actor SyncEngine {
     static let warmTasks = 3
     /// How long the server keeps a request for a computer that is away: by then the phone has asked again.
     static let requestTTL: Int64 = 30_000
+    /// The most tasks outside the window a `sync` says it keeps, rows and states together: as many as the computer keeps
+    /// track of, and a message the server takes.
+    static let olderSaid = 2048
     /// How long an intent may still run, from when it was queued: the computer's `COMMAND_TTL_MS`.
     static let commandTTL: Int64 = 7 * 24 * 3600 * 1000
     /// 在等结果的实时命令（回答、打断）。
@@ -102,6 +119,23 @@ public actor SyncEngine {
         let task: Int64
         let round: Int
     }
+    /// Findings a window left out, asked for: the round and the version they are for (`hydrate`).
+    private var hydrating: [Int64: ReadFindings] = [:]
+    /// What the computer can do, as its last overview said (`overviewAck`, `syncAgain`); read from the store the first time.
+    private var computerFeatures: [String]?
+    /// What the store keeps of them, read once (`hydrate` runs on every patch).
+    private var readFindings: [Int64: ReadFindings]?
+    /// Where the next page of older tasks starts, by project ("" for all of them).
+    private var pageCursors: [String: TaskCursor] = [:]
+    /// The overview's rev when a patch last had a task outside the window, and its row there (none when gone, or out of
+    /// the window and kept already): a page read before has it older (`fresh`). Only kept while pages are asked for.
+    private var olderAt: [Int64: (rev: Int64, row: TaskOverview?)] = [:]
+    /// The states of tasks the plan history gave no rows for (`Change.planStates`).
+    private var planStates: [Int64: PlanTaskState] = [:]
+    /// The pages and plan histories asked for and not answered, by their `request`: an answer to none other is from
+    /// before the pages started over.
+    private var pagesAsked: Set<String> = []
+    private var pagesCount = 0
     private var observers: [UUID: AsyncStream<Change>.Continuation] = [:]
     /// The images this phone sends (`ImageStore`); none in tests that send no images.
     private let images: ImageStore?
@@ -244,8 +278,10 @@ public actor SyncEngine {
             }
             return 0
         } catch let closed as RelayClosed {
+            emit(.dropped("closed \(closed.code)"))
             return closed.code
         } catch {
+            emit(.dropped(String(describing: error)))
             return 0
         }
     }
@@ -256,7 +292,7 @@ public actor SyncEngine {
             connection?.close()
         } else {
             await probe()
-            if link == .connected(computerOnline: true) { await sync() }
+            if link == .connected(computerOnline: true) { await sync(beat: true) }
         }
     }
 
@@ -277,10 +313,89 @@ public actor SyncEngine {
         connection?.close()
     }
 
-    /// Tells the computer the overview this phone has, what it reads and the tasks it watches.
-    private func sync(rev: Int64?? = nil) async {
+    /// Tells the computer the overview this phone has, what it reads, the tasks it watches and, but for the heartbeat's
+    /// (`beat`), what it keeps outside the window.
+    private func sync(rev: Int64?? = nil, beat: Bool = false) async {
         let rev = rev ?? (try? store.overviewRevision(computer.id))
-        await request(.sync(rev: rev, features: PhoneFeature.all, watching: watching()))
+        // With the rows it has, a computer that doesn't know what it sent sends only what differs; with those it keeps
+        // outside the window, the computer patches them by what it has, not by what it took it to have been given.
+        // Neither changes on its own: the heartbeat's says only the rev to a computer that asks for them when it isn't
+        // the one last sent (`syncAgain`, docs/design/push-pacing.md, P6), and the rows to one that doesn't.
+        let light = beat && computerReads(Feature.syncAgain)
+        let rows = rev == nil || light ? [] : (try? store.windowRows(computer.id)) ?? []
+        let kept = beat ? nil : rev == nil ? [] : (try? store.olderRows(computer.id, limit: Self.olderSaid)) ?? []
+        // The states of the tasks it has no row of, with the rows as many as the computer keeps track of (the newest first).
+        let room = Self.olderSaid - (kept?.count ?? 0)
+        let withRows = Set((kept ?? []).map(\.id))
+        let states = kept == nil || rev == nil ? [:] : Dictionary(uniqueKeysWithValues: planStates.filter { !withRows.contains($0.key) }
+            .sorted { $0.key > $1.key }.prefix(room).map { ($0.key, $0.value) })
+        let message = PhoneMessage.sync(rev: rev, features: PhoneFeature.all, watching: watching(), rows: rows, older: kept, olderStates: states)
+        // The heartbeat's is of no use late: a computer back online is synced anew.
+        if beat {
+            await send(message, id: UUID().uuidString.lowercased(), transient: true)
+        } else {
+            await request(message)
+        }
+    }
+
+    /// Keeps the plan history's states as `patch` has their tasks: gone, or a new row (kept as a row read in a page).
+    private func keepPlanStates(_ patch: OverviewPatch) throws {
+        guard !planStates.isEmpty else { return }
+        let before = planStates
+        for task in patch.deleted { planStates[task] = nil }
+        let rows = patch.olderTasks.filter { planStates[$0.id] != nil }
+        try store.saveOlder(rows, for: computer.id)
+        for row in rows { planStates[row.id] = nil }
+        if planStates != before { emit(.planStates(planStates)) }
+    }
+
+    /// Names a page or plan history asked for.
+    private func askPages() -> String {
+        pagesCount += 1
+        let request = "p\(pagesCount)"
+        pagesAsked.insert(request)
+        return request
+    }
+
+    /// Takes an answer to a page or plan history off what is asked for; false when it was asked before the pages started
+    /// over (none of it holds). An older computer doesn't name them: it answers in turn, all of them so far. Saved, an
+    /// answer then `settle`s.
+    private func answered(_ request: String?) -> Bool {
+        guard let request else {
+            pagesAsked = []
+            return true
+        }
+        return pagesAsked.remove(request) != nil
+    }
+
+    /// Nothing asked for still: no page to come is older than a patch had.
+    private func settle() {
+        if pagesAsked.isEmpty { olderAt = [:] }
+    }
+
+    /// The tasks of a page read at `rev`, as a patch since had them (gone, or a newer row); all of them as they are from
+    /// a computer that doesn't say when it read them.
+    private func fresh(_ tasks: [TaskOverview], _ rev: Int64) -> [TaskOverview] {
+        guard rev != 0 else { return tasks }
+        return tasks.compactMap { task in
+            guard let later = olderAt[task.id], later.rev > rev else { return task }
+            return later.row
+        }
+    }
+
+    /// Asks for the findings a window left out, for the tasks that show them: those with findings waiting for a
+    /// decision (the pending sheet shows them) and the one open. Again when they change.
+    private func hydrate() async {
+        guard link == .connected(computerOnline: true), let overview = try? store.overview(computer.id), overview.older != nil else { return }
+        if readFindings == nil { readFindings = (try? store.fullReviewVersions(computer.id)) ?? [:] }
+        let have = readFindings ?? [:]
+        for task in overview.tasks {
+            guard let review = task.review, (review.brief?.findings ?? 0) > 0, review.waitingCount > 0 || task.id == focus else { continue }
+            let want = ReadFindings(round: review.round, v: review.findingsVersion(of: task))
+            guard have[task.id] != want, hydrating[task.id] != want else { continue }
+            hydrating[task.id] = want
+            await request(.reviewRound(task: task.id, round: review.round))
+        }
     }
 
     /// A watched task the overview says has events this phone hasn't: the push of the last ones went missing (dropped as
@@ -399,19 +514,52 @@ public actor SyncEngine {
         switch message {
         case .overview(let overview):
             resyncing = false
-            if try store.save(overview, for: computer.id) {
+            let saved = try store.save(overview, for: computer.id)
+            if saved, overview.older != nil {
+                // The pages read before go on from where this window ends now: read them again.
+                try store.clearOlder(for: computer.id)
+                pageCursors = [:]
+                pagesAsked = []
+                olderAt = [:]
+                planStates = [:]
+                emit(.olderReset)
+            }
+            computerFeatures = overview.features
+            await ackOverview(overview.rev)
+            if saved {
                 emit(.overview)
                 await warmUp()
                 await fetchMissing()
+                await hydrate()
             }
         case .overviewPatch(let patch):
             switch try store.apply(patch, for: computer.id) {
             case .applied:
+                try store.forget(patch.deleted, for: computer.id)
+                try keepPlanStates(patch)
+                if !pagesAsked.isEmpty {
+                    for task in patch.deleted + patch.removed { olderAt[task] = (patch.rev, nil) }
+                    for row in patch.olderTasks { olderAt[row.id] = (patch.rev, row) }
+                }
+                if patch.whole && !patch.keepOlder {
+                    // From a computer that doesn't know what it sent: what was read in pages may be stale.
+                    try store.clearOlder(for: computer.id)
+                    pageCursors = [:]
+                    pagesAsked = []
+                    olderAt = [:]
+                    planStates = [:]
+                    emit(.olderReset)
+                }
+                if case .array(let features)? = patch.set["features"] {
+                    computerFeatures = features.compactMap { if case .string(let f) = $0 { f } else { nil } }
+                }
+                await ackOverview(patch.rev)
                 emit(.overview)
                 await warmUp()
                 await fetchMissing()
+                await hydrate()
             case .stale:
-                break
+                await ackOverview(patch.rev)
             case .missing(let rev):
                 // A patch went missing: the computer sends the whole overview for the one this phone has.
                 guard !resyncing else { return }
@@ -463,6 +611,14 @@ public actor SyncEngine {
             emit(.outbox)
         case .reviewRound(let task, let round, let review, let output, let unavailable):
             wantedRounds.remove(RoundKey(task: task, round: round))
+            if let asked = hydrating[task], asked.round == round {
+                hydrating[task] = nil
+                if let review, !unavailable {
+                    try store.saveFullReview(review, v: asked.v, task: task, for: computer.id)
+                    readFindings?[task] = asked
+                    emit(.overview)
+                }
+            }
             if unavailable {
                 emit(.roundUnavailable(task: task, round: round))
             } else {
@@ -475,6 +631,40 @@ public actor SyncEngine {
             emit(.changes(task: task, changes: changes, error: error))
         case .fileDiff(let task, let path, let to, let diff, let error):
             emit(.fileDiff(task: task, path: path, to: to, diff: diff, error: error))
+        case .taskPage(let project, let tasks, let more, let rev, let request):
+            // The pages start over from the new window's end: there are more to read.
+            guard answered(request) else {
+                emit(.olderTasks(project: project, more: true))
+                break
+            }
+            try store.saveOlder(fresh(tasks, rev), for: computer.id)
+            settle()
+            if let oldest = tasks.last { pageCursors[project ?? ""] = TaskCursor(at: oldest.updatedAt, id: oldest.id) }
+            emit(.olderTasks(project: project, more: more))
+            emit(.overview)
+        case .planHistory(let plans, let tasks, let states, let more, let rev, let request):
+            // Asked for again, as the history is once the pages start over (`Change.olderReset`).
+            guard answered(request) else { break }
+            // Their tasks, for how far each plan got: kept as rows read in pages; those it had no room for as their states,
+            // or as a patch since had them.
+            var newer: [TaskOverview] = []
+            for (task, state) in states {
+                if rev != 0, let later = olderAt[task], later.rev > rev {
+                    if let row = later.row { newer.append(row) }
+                } else {
+                    planStates[task] = state
+                }
+            }
+            try store.saveOlder(fresh(tasks, rev) + newer, for: computer.id)
+            settle()
+            emit(.planHistory(plans: plans, more: more))
+            if !states.isEmpty { emit(.planStates(planStates)) }
+            if !tasks.isEmpty || !newer.isEmpty { emit(.overview) }
+        case .branches(let project, let branch, let branches):
+            emit(.branches(project: project, branch: branch, branches: branches))
+        case .syncAgain:
+            // The heartbeat said a rev other than the one last sent: the rows it has, for what it missed.
+            await sync()
         case .notify, .unknown:
             // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
             break
@@ -486,6 +676,8 @@ public actor SyncEngine {
     /// 电脑在线了：要最新的总览，接着补打开着的任务。
     private func catchUp() async {
         resyncing = false
+        // Asked before and maybe lost with the connection: asked again as needed.
+        hydrating = [:]
         await sync()
         if let focus { await fetch(focus) }
         for wanted in wantedRounds { await request(.reviewRound(task: wanted.task, round: wanted.round)) }
@@ -521,6 +713,33 @@ public actor SyncEngine {
         guard link == .connected(computerOnline: true) else { return }
         if changed { await sync() }
         if let task { await fetch(task) }
+        if changed { await hydrate() }
+    }
+
+    /// Asks for the next page of tasks older than the window, `project`'s only when given (they arrive as
+    /// `.olderTasks` and in the overview). False while the computer is away.
+    @discardableResult
+    public func loadOlderTasks(project: String?) async -> Bool {
+        guard link == .connected(computerOnline: true) else { return false }
+        await request(.taskPage(project: project, before: pageCursors[project ?? ""], request: askPages()))
+        return true
+    }
+
+    /// Asks for plans left out of the window, older than `before` (the oldest this phone has: (createdAt, id)); they
+    /// arrive as `.planHistory`. False while the computer is away.
+    @discardableResult
+    public func requestPlanHistory(before: PlanOverview?) async -> Bool {
+        guard link == .connected(computerOnline: true) else { return false }
+        await request(.planHistory(before: before?.createdAt, beforeId: before?.id, request: askPages()))
+        return true
+    }
+
+    /// Asks for a project's branches (they arrive as `.branches`). False while the computer is away.
+    @discardableResult
+    public func requestBranches(project: String) async -> Bool {
+        guard link == .connected(computerOnline: true) else { return false }
+        await request(.branches(project: project))
+        return true
     }
 
     /// Asks for an earlier round of a task's review (it arrives as a `.task` change, or `.roundUnavailable`); while the
@@ -746,6 +965,19 @@ public actor SyncEngine {
             }
         }
         return .ready
+    }
+
+    /// Tells the computer this phone has the overview at `rev`, when it waits for that (docs/design/push-pacing.md, P2):
+    /// not kept on the server, as one late is no use.
+    private func ackOverview(_ rev: Int64) async {
+        guard computerReads(Feature.overviewAck) else { return }
+        await send(.overviewAck(rev: rev), id: UUID().uuidString.lowercased(), transient: true)
+    }
+
+    /// Whether the computer can do `feature`, as its last overview said.
+    private func computerReads(_ feature: String) -> Bool {
+        if computerFeatures == nil { computerFeatures = (try? store.overview(computer.id))?.features ?? [] }
+        return computerFeatures?.contains(feature) == true
     }
 
     private func request(_ message: PhoneMessage) async {

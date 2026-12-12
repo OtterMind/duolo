@@ -57,10 +57,34 @@ class VoiceWarmerTest {
             server.close()
         }
     }
+
+    /** A server that refuses (the day's quota used) isn't asked again every 30 seconds: only once kept anew. */
+    @Test
+    fun aRefusalIsNotTriedAgain() = runBlocking {
+        val server = FakeVoiceServer("""{"type":"error","error":"voiceQuotaExceeded"}""")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val warmer = VoiceWarmer(defaultHttp(), scope)
+            warmer.keep(server.url, "t")
+            withTimeout(5_000) { while (server.ready == 0) delay(20) }
+            delay(2_500)
+            warmer.keep(server.url, "t")
+            delay(300)
+            assertEquals("past the first retry, and kept again on the same screen", 1, server.ready)
+            warmer.release()
+            warmer.keep(server.url, "t")
+            withTimeout(5_000) { while (server.ready < 2) delay(20) }
+            warmer.release()
+        } finally {
+            scope.cancel()
+            server.close()
+        }
+    }
 }
 
-/** Answers every WebSocket with `{"type":"ready"}`, like the server's `/v1/voice`, and records the text it's sent. */
-private class FakeVoiceServer {
+/** Answers every WebSocket with `{"type":"ready"}` (or [answer]), like the server's `/v1/voice`, and records the text
+ *  it's sent. */
+private class FakeVoiceServer(private val answer: String = """{"type":"ready"}""") {
     private val socket = ServerSocket(0)
     val url = "http://127.0.0.1:${socket.localPort}"
     @Volatile var ready = 0
@@ -84,7 +108,7 @@ private class FakeVoiceServer {
         )
         val out = client.getOutputStream()
         out.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n".toByteArray())
-        val hello = """{"type":"ready"}""".toByteArray()
+        val hello = answer.toByteArray()
         out.write(byteArrayOf(0x81.toByte(), hello.size.toByte()) + hello)
         out.flush()
         ready++

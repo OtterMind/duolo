@@ -26,6 +26,8 @@ use crate::view::{ReviewView, Snapshot};
 use crate::HostState;
 
 const PLAN_PROMPT_CHARS: usize = 2_000;
+/// How much of a task's last message phones get: they show its first sentence, so a long report needn't go whole.
+const LAST_CHARS: usize = 200;
 /// 手机上每个定时任务带最近几次执行。
 const AUTOMATION_RUNS: usize = 5;
 
@@ -59,6 +61,23 @@ fn read_branches(root: &Path) -> (String, Vec<String>) {
         duolo_git::current_branch(root).unwrap_or_default(),
         list.into_iter().take(PHONE_BRANCHES).map(|b| b.name).collect(),
     )
+}
+
+/// A task's last message as phones read it: from its first line of text (as `Excerpt.first` on the phone finds it, past
+/// blank lines and code blocks), at most [`LAST_CHARS`]. Phones show only its first sentence.
+fn last_preview(last: &str) -> String {
+    let mut code = false;
+    let mut offset = 0;
+    for line in last.split_inclusive('\n') {
+        let text = line.trim();
+        if text.starts_with("```") {
+            code = !code;
+        } else if !code && !text.is_empty() {
+            return truncate_chars(&last[offset..], LAST_CHARS);
+        }
+        offset += line.len();
+    }
+    truncate_chars(last, LAST_CHARS)
 }
 
 impl BranchCache {
@@ -209,7 +228,7 @@ impl PhoneView {
                     updated_at: digest.at.max(task.created_at * 1000),
                     since,
                     turn,
-                    last: digest.last.clone(),
+                    last: last_preview(&digest.last),
                     prompt: digest
                         .prompt
                         .clone()
@@ -240,6 +259,7 @@ impl PhoneView {
                     account_pinned: engine.chosen_task_account(id).is_some(),
                     waiting: crate::reminders::waiting(snapshot, task),
                     replies_unseen: !engine.reads_conversation(id),
+                    v: String::new(),
                 });
             }
         }
@@ -256,6 +276,9 @@ impl PhoneView {
             badge: None,
             badge_at: 0,
             notice_at: 0,
+            // Phones that read windows get them cut from this whole one (`duolo_link::window`).
+            older: None,
+            older_plans: 0,
             projects,
             tasks,
             agents,
@@ -590,6 +613,7 @@ pub fn review_overview(r: &ReviewView) -> ReviewOverview {
         focus: r.focus.clone(),
         earlier: Vec::new(),
         stale_base: r.stale_base.clone(),
+        brief: None,
     }
 }
 
@@ -941,6 +965,19 @@ mod tests {
         assert_eq!(error(UserError::HostNotConnected { host: "Ubuntu".into() }, &fork), "hostNotConnected");
         let message = Command::SendMessage { task: TaskId(3), text: "hi".into(), images: Vec::new() };
         assert_eq!(error(late, &message), "hostNotResponding");
+    }
+
+    /// A long last message goes from its first line of text, cut: what the phone shows of it (the first sentence) is
+    /// the same, and the overview stays small.
+    #[test]
+    fn phones_get_the_start_of_a_last_message() {
+        let report = format!("**Daily report**\n\nAll fine. {}", "More. ".repeat(500));
+        let sent = last_preview(&report);
+        assert!(sent.starts_with("**Daily report**\n\nAll fine.") && sent.chars().count() == LAST_CHARS);
+        let code = format!("\n```\n{}```\nDone. Then more.", "let x = 1;\n".repeat(100));
+        assert_eq!(last_preview(&code), "Done. Then more.");
+        assert_eq!(last_preview("Short."), "Short.");
+        assert_eq!(last_preview(""), "");
     }
 
     /// What a plugin may not do yet is told apart by the task's or project's id alone.

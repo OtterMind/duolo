@@ -535,6 +535,7 @@
   "mobile.closing": "닫는 중…",
   "mobile.closeQueued": "컴퓨터가 연결되면 닫혀요",
   "mobile.earlier": "이전 대화 보기",
+  "mobile.olderTasks": "이전 작업 보기",
   "mobile.notDelivered": "전달되지 않음",
   "mobile.repliesUnseen": "Duolo가 터미널에서 {agent}의 말을 읽을 수 없어서 여기에는 보낸 메시지만 표시돼요. 무엇을 하고 있는지 보려면 컴퓨터에서 이 작업을 여세요.",
   "mobile.sentWaiting": "전달됨 · {agent} 수신 대기 중",

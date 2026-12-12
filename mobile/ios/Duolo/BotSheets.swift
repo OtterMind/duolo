@@ -117,7 +117,7 @@ private struct PendingListRow: View {
         case .plan(let plan): (plan.title, t("bot.pendingPlan", ["plan": "\(plan.id)", "n": "\(plan.items.count + plan.automations.count + plan.actions.count)"]))
         case .ask(let ask): (ask.question.isEmpty ? t("bot.askTitle") : ask.question, t("bot.askSub"))
         case .choice(let task): ("#\(task.id) \(model.title(task))", t("bot.pendingChoice"))
-        case .review(let task): ("#\(task.id) \(model.title(task))", t("bot.pendingReview", ["n": "\(task.review?.findings.filter(\.awaitsYou).count ?? 0)"]))
+        case .review(let task): ("#\(task.id) \(model.title(task))", t("bot.pendingReview", ["n": "\(task.review?.waitingCount ?? 0)"]))
         }
         HStack(spacing: 14) {
             PendingTile(item: item)
@@ -404,7 +404,7 @@ private struct ReviewForm: View {
     var body: some View {
         let t = model.t
         List {
-            FormHero(item: .review(task), kicker: "#\(task.id) \(model.title(task))", title: t("bot.pendingReview", ["n": "\(task.review?.findings.filter(\.awaitsYou).count ?? 0)"]),
+            FormHero(item: .review(task), kicker: "#\(task.id) \(model.title(task))", title: t("bot.pendingReview", ["n": "\(task.review?.waitingCount ?? 0)"]),
                      detail: t("mobile.review.pendingBody"))
             Section { Button(t("mobile.review.open")) { openReview(task.id) } }
         }
@@ -509,7 +509,7 @@ private struct BotRecords: View {
 
     var body: some View {
         let t = model.t
-        let rows = model.botPlans.reversed().map { ($0, PlanProgress($0, tasks: model.botTasks)) }
+        let rows = model.allBotPlans.reversed().map { ($0, PlanProgress($0, tasks: model.botTasks, states: model.historyStates)) }
         List {
             if rows.isEmpty { Text(t("bot.historyEmpty")).foregroundStyle(Palette.muted) }
             ForEach([(PlanProgress.Group.active, "bot.historyActive"), (.done, "bot.historyDone")], id: \.1) { group, key in
@@ -542,6 +542,8 @@ private struct BotRecords: View {
         .listStyle(.insetGrouped)
         .navigationTitle(t("bot.history"))
         .navigationBarTitleDisplayMode(.inline)
+        // The overview's window holds the latest plans only: the rest are read for this list.
+        .task { await model.loadPlanHistory() }
     }
 
     private func meta(_ plan: PlanOverview, _ progress: PlanProgress) -> String {

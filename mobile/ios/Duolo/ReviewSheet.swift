@@ -86,7 +86,7 @@ struct ReviewSheet: View {
     /// "Start Review", "Review Again", or "Re-review" once the writer answered some findings (the desktop's wording).
     static func title(_ task: TaskOverview) -> String {
         guard let review = task.review else { return "review.start" }
-        return review.findings.contains { $0.fixed != nil } ? "review.recheck" : "review.rerun"
+        return review.answered ? "review.recheck" : "review.rerun"
     }
 }
 

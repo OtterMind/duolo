@@ -535,6 +535,7 @@
   "mobile.closing": "Kapatılıyor…",
   "mobile.closeQueued": "Bilgisayarınız geri gelince kapanacak",
   "mobile.earlier": "Önceki mesajları göster",
+  "mobile.olderTasks": "Önceki görevleri göster",
   "mobile.notDelivered": "Teslim edilmedi",
   "mobile.repliesUnseen": "Duolo, {agent} ajanının terminalde söylediklerini okuyamıyor; burada yalnızca senin mesajların görünür. Ne yaptığını görmek için bu görevi bilgisayarında aç.",
   "mobile.sentWaiting": "Teslim edildi · {agent} bekleniyor",

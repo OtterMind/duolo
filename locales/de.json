@@ -535,6 +535,7 @@
   "mobile.closing": "Wird geschlossen …",
   "mobile.closeQueued": "Wird geschlossen, sobald dein Computer wieder da ist",
   "mobile.earlier": "Frühere Nachrichten anzeigen",
+  "mobile.olderTasks": "Frühere Aufgaben anzeigen",
   "mobile.notDelivered": "Nicht zugestellt",
   "mobile.repliesUnseen": "Duolo kann nicht lesen, was {agent} im Terminal sagt; hier stehen nur deine Nachrichten. Um zu sehen, was es gerade tut, öffne diese Aufgabe auf deinem Computer.",
   "mobile.sentWaiting": "Zugestellt · wartet, bis {agent} sie annimmt",

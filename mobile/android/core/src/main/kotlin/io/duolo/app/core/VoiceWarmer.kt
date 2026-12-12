@@ -15,7 +15,9 @@ import java.util.concurrent.TimeUnit
  * connections already open carry on; a connection made before the user speaks rides that out.
  *
  * Idle, the connection is pinged every 15 seconds and replaced after 10 minutes (the new one first, so there's always
- * one); a failed connect is tried again after 2, 4 … 30 seconds. Same rules as iOS's `VoiceWarmer`, in [VoiceTiming].
+ * one); a failed connect is tried again after 2, 4 … 30 seconds. One the server refuses (voice not set up, the day's
+ * quota used, signed out) isn't: it is tried again once kept anew after a [release] (back in the foreground) or for
+ * another server or token, and pressing the microphone says why. Same rules as iOS's `VoiceWarmer`, in [VoiceTiming].
  * The connections are made in [scope].
  */
 class VoiceWarmer(http: OkHttpClient, private val scope: CoroutineScope) {
@@ -26,11 +28,14 @@ class VoiceWarmer(http: OkHttpClient, private val scope: CoroutineScope) {
     private var openedAt = 0L
     private var loop: Job? = null
 
+    /** The route the server refused: not tried again till kept anew. */
+    private var refused: Pair<String, String>? = null
+
     /** Keeps a connection to [server] ready; a different server or token replaces the one kept. */
     @Synchronized
     fun keep(server: String, token: String) {
         val next = server to token
-        if (next == route && loop?.isActive == true) return
+        if (next == route && (loop?.isActive == true || refused == next)) return
         release()
         route = next
         loop = scope.launch { run(next) }
@@ -44,6 +49,7 @@ class VoiceWarmer(http: OkHttpClient, private val scope: CoroutineScope) {
         ready?.cancel()
         ready = null
         route = null
+        refused = null
     }
 
     /** The ready connection, if there's one to [server] that's still open; a new one is made for next time. */
@@ -77,7 +83,12 @@ class VoiceWarmer(http: OkHttpClient, private val scope: CoroutineScope) {
                     openedAt = System.nanoTime()
                 }
                 failures = 0
-            } catch (_: AppError) {
+            } catch (e: AppError) {
+                if (e.code in VoiceTiming.REFUSALS) {
+                    // Tried again it would only be refused again.
+                    synchronized(this) { if (this.route == route) refused = route }
+                    return
+                }
                 delay(VoiceTiming.warmRetryMs(failures++))
             }
         }
@@ -94,6 +105,9 @@ object VoiceTiming {
 
     /** Between connects while the user is talking; what they say is kept meanwhile. */
     const val RETRY_MS = 1_000L
+
+    /** What the server says when it won't recognize for this account at all, now: the kept connection isn't tried again. */
+    internal val REFUSALS = setOf("voiceUnavailable", "voiceQuotaExceeded", AppError.unauthorized.code)
 
     internal const val WARM_CHECK_MS = 1_000L
     internal const val WARM_PING_MS = 15_000L

@@ -183,7 +183,7 @@ export function registerDemo(app: FastifyInstance, publicUrl: string) {
       if (s.socket !== socket || Date.now() >= s.expires) return socket.close(4401);
       try {
         const m = JSON.parse(raw.toString());
-        if (m.type === "ping") return send({ type: "pong" });
+        if (m.type === "ping") return send({ type: "pong", at: Date.now() });
         if (m.type === "ack") return;
         if (m.type !== "send" || m.to !== s.desktop || typeof m.id !== "string" || m.id.length > 100 || typeof m.body !== "string" || m.body.length > 16384) return send({ type: "error", code: "badRequest" });
         const responses = s.workspace.handle(receive(s, m.id, m.body));

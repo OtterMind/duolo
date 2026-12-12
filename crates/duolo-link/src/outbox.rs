@@ -5,7 +5,7 @@
 //! server said behind them. Here what someone waits for goes first, and an overview that a newer one replaces
 //! before it went is dropped.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,10 @@ impl Lane {
 /// Overviews a phone gets at most this often; the changes in between go in the next one.
 pub(crate) const OVERVIEW_EVERY: Duration = Duration::from_secs(1);
 
+/// An overview not said to have come (`overview_ack`) holds the next one back this long at most: by then it was lost,
+/// or the phone went, and the next one finds out which (a patch on what it doesn't have makes it ask for all).
+pub(crate) const ACK_WAIT: Duration = Duration::from_secs(10);
+
 /// An overview that has waited this long goes ahead of replies and events: a phone whose open task keeps talking still
 /// sees the list move (Orca's phone merges changes for at most 2 s too).
 pub(crate) const OVERVIEW_MAX_WAIT: Duration = Duration::from_secs(2);
@@ -62,6 +66,10 @@ struct State {
     overviews: HashMap<String, Queued>,
     /// When each phone last got an overview.
     overview_sent: HashMap<String, Instant>,
+    /// The phones whose last overview hasn't been said to have come: their next one waits for it, [`ACK_WAIT`] at most.
+    unacked: HashSet<String>,
+    /// When each phone last said it has the overview it was waited on for.
+    acked_at: HashMap<String, Instant>,
 }
 
 impl Outbox {
@@ -115,15 +123,44 @@ impl Outbox {
     /// The overview that has waited longest, at least `waited`, among the phones that may have one again.
     fn overview(state: &mut State, now: Instant, waited: Duration) -> Option<Queued> {
         let due = |phone: &String, q: &Queued| {
+            let wait = if state.unacked.contains(phone) { ACK_WAIT } else { OVERVIEW_EVERY };
             now.saturating_duration_since(q.at) >= waited
-                && state
-                    .overview_sent
-                    .get(phone)
-                    .is_none_or(|sent| now.saturating_duration_since(*sent) >= OVERVIEW_EVERY)
+                && state.overview_sent.get(phone).is_none_or(|sent| now.saturating_duration_since(*sent) >= wait)
         };
         let phone = state.overviews.iter().filter(|(phone, q)| due(phone, q)).min_by_key(|(_, q)| q.at)?.0.clone();
+        // Waiting from when it might go: the wait for the last one to come, or a second after it, is meant.
+        let free = state.overview_sent.get(&phone).map(|sent| {
+            let acked = state.acked_at.get(&phone).filter(|at| *at > sent);
+            match acked {
+                Some(acked) => (*sent + OVERVIEW_EVERY).max(*acked),
+                None if state.unacked.contains(&phone) => *sent + ACK_WAIT,
+                None => *sent + OVERVIEW_EVERY,
+            }
+        });
         state.overview_sent.insert(phone.clone(), now);
-        state.overviews.remove(&phone)
+        let queued = state.overviews.remove(&phone)?;
+        Some(Queued { at: free.map_or(queued.at, |free| queued.at.max(free)), ..queued })
+    }
+
+    /// An overview went to a phone that says when it has it ([`Outbox::acked`]): the next waits for that.
+    pub(crate) fn await_ack(&self, phone: &str) {
+        self.state().unacked.insert(phone.to_string());
+    }
+
+    /// Whether an overview is on its way to a phone: sent less than [`ACK_WAIT`] ago and not said to have come.
+    pub(crate) fn in_flight(&self, phone: &str, now: Instant) -> bool {
+        let state = self.state();
+        state.unacked.contains(phone)
+            && state.overview_sent.get(phone).is_some_and(|sent| now.saturating_duration_since(*sent) < ACK_WAIT)
+    }
+
+    /// The phone has the last overview, or asked for the current state (a `sync`): the next may go, a second after the
+    /// last at the earliest.
+    pub(crate) fn acked(&self, phone: &str) {
+        let mut state = self.state();
+        if state.unacked.remove(phone) {
+            state.acked_at.insert(phone.to_string(), Instant::now());
+        }
     }
 
     /// Whether anything waits to go out, now or once a phone may have its next overview.
@@ -136,6 +173,8 @@ impl Outbox {
     pub(crate) fn forget_pushes(&self, phone: &str) {
         let mut state = self.state();
         state.overviews.remove(phone);
+        state.unacked.remove(phone);
+        state.acked_at.remove(phone);
         state.queues[2].retain(|q| q.phone != phone);
         state.queues[1].retain(|q| q.phone != phone);
     }
@@ -203,6 +242,32 @@ mod tests {
         assert!(outbox.next(start + Duration::from_millis(500)).is_none(), "p had one half a second ago");
         assert!(outbox.pending());
         assert_eq!(outbox.next(start + OVERVIEW_EVERY).unwrap().frame, "rev 3");
+    }
+
+    /// A phone that says when it has an overview gets the next only then, or once [`ACK_WAIT`] is over; the others'
+    /// don't wait for it. Each has waited from when it might go.
+    #[test]
+    fn the_next_overview_waits_for_the_last_to_come() {
+        let outbox = Outbox::default();
+        let start = Instant::now();
+        outbox.push(Lane::Overview, "p", "rev 1".into());
+        assert_eq!(outbox.next(start).unwrap().frame, "rev 1");
+        outbox.await_ack("p");
+        outbox.push(Lane::Overview, "p", "rev 2".into());
+        outbox.push(Lane::Overview, "q", "q rev 1".into());
+        assert_eq!(frames(&outbox, start + OVERVIEW_EVERY * 3), ["q rev 1"]);
+        outbox.acked("p");
+        let acked = Instant::now();
+        let second = outbox.next(start + OVERVIEW_EVERY * 3).unwrap();
+        assert_eq!(second.frame, "rev 2");
+        assert!(second.at >= acked.max(start + OVERVIEW_EVERY), "from when the first came");
+        outbox.await_ack("p");
+        outbox.push(Lane::Overview, "p", "rev 3".into());
+        let later = start + OVERVIEW_EVERY * 3;
+        assert!(outbox.next(later + ACK_WAIT - Duration::from_millis(1)).is_none());
+        let third = outbox.next(later + ACK_WAIT).unwrap();
+        assert_eq!(third.frame, "rev 3", "given up on");
+        assert_eq!(third.at, later + ACK_WAIT, "from when it was given up on");
     }
 
     #[test]

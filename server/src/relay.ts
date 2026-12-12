@@ -16,7 +16,8 @@
 //   { type: "message", id, from, body, at }
 //   { type: "sent", id }              服务器已经收下（对方可能还离线，上线后补发）。
 //   { type: "presence", device, online }
-//   { type: "pong" } / { type: "error", code, id? }
+//   { type: "pong", at } / { type: "error", code, id? }
+//     `at` in a pong: the server's time (Unix ms), for a device to tell how far its own clock is off.
 //
 // 可靠送达：每条消息都先存进离线信箱，对方在线就立刻推，收到 ack 才删；对方上线时补发没确认的
 // （一次最多 BACKLOG_PAGE 条，确认得差不多了再发下一批）。一台设备的信箱最多 MAILBOX_LIMIT 条，满了回
@@ -310,7 +311,7 @@ export class Hub {
       conn.alive = true;
       const text = data.toString();
       // Answered at once, not after what came before it: a ping says whether the connection works, whatever waits.
-      if (isPing(text)) return send(socket, { type: "pong" });
+      if (isPing(text)) return send(socket, { type: "pong", at: Date.now() });
       handled = handled.then(() => this.onMessage(device, text)).catch((err) => this.fail(socket, err));
     };
     socket.on("message", handle);
@@ -319,12 +320,12 @@ export class Hub {
       if (this.sockets.get(device.id)?.socket !== socket) return;
       this.sockets.delete(device.id);
       void this.store.touch(device.id);
-      void this.broadcastPresence(device, false);
+      void this.broadcastPresence(device, false, () => !this.sockets.has(device.id));
     });
     await this.store.touch(device.id);
     const peers = (await this.store.devicesOf(device.userId)).filter((d) => d.id !== device.id);
     send(socket, { type: "hello", device: this.peerView(device), peers: peers.map((p) => this.peerView(p)) });
-    await this.broadcastPresence(device, true);
+    await this.broadcastPresence(device, true, () => this.sockets.get(device.id)?.socket === socket);
     // What came while it was away; as fast as it reads, so not waited for here.
     void this.pump(conn).catch((err) => this.fail(socket, err));
   }
@@ -452,7 +453,7 @@ export class Hub {
     switch (parsed.type) {
       case "ping":
         // Answered on arrival (`connect`); one that got here anyway.
-        return send(socket, { type: "pong" });
+        return send(socket, { type: "pong", at: Date.now() });
       case "ack": {
         await this.store.ack(device.id, parsed.ids);
         for (const id of parsed.ids) conn.sent.delete(id);
@@ -517,8 +518,12 @@ export class Hub {
     return state.full;
   }
 
-  private async broadcastPresence(device: Device, online: boolean) {
-    for (const peer of await this.store.devicesOf(device.userId)) {
+  /** Tells the device's peers it came or went, if that is `still` so once its peers are read: one that went and came
+   * back meanwhile (a phone moving to another network) isn't said to be gone after it was said to be back. */
+  private async broadcastPresence(device: Device, online: boolean, still: () => boolean) {
+    const peers = await this.store.devicesOf(device.userId);
+    if (!still()) return;
+    for (const peer of peers) {
       const conn = this.sockets.get(peer.id);
       if (conn && peer.id !== device.id) send(conn.socket, { type: "presence", device: device.id, online });
     }

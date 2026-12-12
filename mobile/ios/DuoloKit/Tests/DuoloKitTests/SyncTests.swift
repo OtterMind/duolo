@@ -167,6 +167,219 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SyncTests {
+    /// A window's row.
+    func task(_ id: Int, v: String, state: String = "written", review: String = "") -> String {
+        #"{"id":\#(id),"project":"shop","title":"T\#(id)","status":"idle","state":"\#(state)","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"updatedAt":\#(id),"seq":2,"v":"\#(v)"\#(review)}"#
+    }
+
+    /// A window of the overview (docs/design/overview-size.md): a task that only left it keeps its conversation, a
+    /// deleted one doesn't; findings waiting for a decision are read and filled in; older tasks come in pages; a sync
+    /// says which rows the phone has.
+    @Test func keepsAWindowOfTheOverview() async throws {
+        let rig = try Rig()
+        let brief = #","review":{"finishedAt":1,"ok":false,"verdict":"issues","round":2,"brief":{"findings":2,"waiting":1,"unlooked":1,"v":"f1"}}"#
+        let window = #"{"v":1,"type":"overview","rev":1,"older":{"shop":1},"tasks":[\#(task(5, v: "a")),\#(task(6, v: "b")),\#(task(7, v: "c", state: "issues", review: brief))]}"#
+        for id: Int64 in [5, 6] {
+            _ = try rig.store.append([try JSONDecoder().decode(TaskEvent.self, from: Data(#"{"task":\#(id),"seq":1,"at":1,"type":"message","speaker":"agent","agent":0,"text":"m"}"#.utf8))], task: id, latest: 1, for: "mac")
+        }
+        try await rig.online()
+        rig.desktop(window, id: "w1")
+        // Findings waiting for a decision are read for the round the window counted them in.
+        try await until("findings asked") { rig.received.contains { $0["type"].string == "review_round" && $0["task"].int == 7 && $0["round"].int == 2 } }
+        let finding = #"{"id":1,"severity":"critical","text":"Amounts use floats","fixed":false,"open":true}"#
+        rig.desktop(#"{"v":1,"type":"review_round","task":7,"round":2,"review":{"finishedAt":1,"ok":false,"verdict":"issues","round":2,"findings":[\#(finding)]},"output":"x"}"#)
+        try await until("filled in") { try rig.store.overview("mac")?.tasks.first { $0.id == 7 }?.review?.findings.count == 1 }
+        #expect(try rig.store.overview("mac")?.tasks.first { $0.id == 7 }?.review?.waitingCount == 1)
+        // The task changes, its findings don't: they stay, and aren't asked for again.
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":2,"base":1,"tasks":[\#(task(7, v: "c2", state: "issues", review: brief))]}"#)
+        try await until("task changed") { try rig.store.overview("mac")?.rev == 2 }
+        await rig.engine.refresh()
+        #expect(try rig.store.overview("mac")?.tasks.first { $0.id == 7 }?.review?.findings.count == 1)
+        #expect(rig.received.filter { $0["type"].string == "review_round" }.count == 1)
+
+        // 5 is older now, 6 is gone from the computer.
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":3,"base":2,"removed":[5,6],"deleted":[6]}"#, id: "p2")
+        try await until("patched") { try rig.store.overview("mac")?.rev == 3 }
+        #expect(try rig.store.lastSeq("mac", 5) == 1 && rig.store.lastSeq("mac", 6) == 0)
+        // The one that left is still listed, as a page's row: the pages go on from older ones.
+        #expect(try rig.store.overview("mac")?.tasks.map(\.id) == [7, 5])
+
+        // Older tasks in pages, after the window's.
+        #expect(await rig.engine.loadOlderTasks(project: nil))
+        try await until("page asked") { rig.received.contains { $0["type"].string == "task_page" } }
+        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(2, v: "d"))],"more":true}"#)
+        try await until("page kept") { try rig.store.overview("mac")?.tasks.contains { $0.id == 2 } == true }
+        #expect(await rig.engine.loadOlderTasks(project: nil))
+        try await until("next page") { rig.received.last { $0["type"].string == "task_page" }?["before"]["id"].int == 2 }
+
+        // Tasks outside the window: 2 renamed, 5 gone from the computer; 9 was never read, and stays out.
+        let renamed = task(2, v: "d2").replacingOccurrences(of: #""T2""#, with: #""Renamed""#)
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":4,"base":3,"deleted":[5],"olderTasks":[\#(renamed),\#(task(9, v: "e"))]}"#)
+        try await until("older patched") { try rig.store.overview("mac")?.rev == 4 }
+        #expect(try rig.store.overview("mac")?.tasks.map(\.id) == [7, 2])
+        #expect(try rig.store.overview("mac")?.tasks.last?.title == "Renamed")
+
+        // Back again: the phone says which rows it has, in the window and outside it (docs/design/push-pacing.md, P5).
+        await rig.engine.refresh()
+        try await until("rows") { rig.received.last { $0["type"].string == "sync" }?["rows"].array.map { $0["id"].int } == [7] }
+        let older = rig.received.last { $0["type"].string == "sync" }?["older"].array.map { "\($0["id"].int ?? 0) \($0["v"].string)" }
+        #expect(older == ["2 d2"])
+
+        // A computer that doesn't know what it sent: the pages read before may be stale, and are read again.
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":5,"base":4,"set":{"older":{"shop":2}},"whole":true}"#)
+        try await until("whole patch") { try rig.store.overview("mac")?.rev == 5 }
+        #expect(try rig.store.overview("mac")?.tasks.map(\.id) == [7])
+        #expect(await rig.engine.loadOlderTasks(project: nil))
+        try await until("from the window's end") {
+            rig.received.last { $0["type"].string == "task_page" }.map { $0["before"] == .null } == true
+        }
+
+        // So does a whole window: they go on from where it ends now.
+        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(2, v: "d2"))],"more":true}"#)
+        try await until("page kept again") { try rig.store.overview("mac")?.tasks.contains { $0.id == 2 } == true }
+        rig.desktop(#"{"v":1,"type":"overview","rev":6,"older":{"shop":2},"tasks":[\#(task(7, v: "c"))]}"#)
+        try await until("window") { try rig.store.overview("mac")?.rev == 6 }
+        #expect(try rig.store.overview("mac")?.tasks.map(\.id) == [7])
+    }
+
+    /// The states the plan history gave of tasks it had no rows for follow the patches: one gone is dropped (closed), one
+    /// with a new row is kept as that row.
+    @Test func planStatesFollowPatches() async throws {
+        actor Seen {
+            var last: [Int64: PlanTaskState]?
+            func add(_ states: [Int64: PlanTaskState]) { last = states }
+        }
+        let rig = try Rig()
+        let seen = Seen()
+        let changes = await rig.engine.changes()
+        let collect = Task { for await change in changes { if case .planStates(let states) = change { await seen.add(states) } } }
+        defer { collect.cancel() }
+        try await rig.online()
+        rig.desktop(#"{"v":1,"type":"overview","rev":10,"older":{"shop":3},"tasks":[\#(task(7, v: "a"))]}"#)
+        try await until("window") { try rig.store.overview("mac")?.rev == 10 }
+        #expect(await rig.engine.requestPlanHistory(before: nil))
+        try await until("asked") { rig.received.contains { $0["type"].string == "plan_history" } }
+        let request = rig.received.last { $0["type"].string == "plan_history" }?["request"].string ?? ""
+        let agent = #"{"kind":"claude","name":"Claude"}"#
+        let plan = #"{"id":1,"title":"P","createdAt":1,"items":[{"title":"x","writer":\#(agent),"reviewer":\#(agent),"created":5},{"title":"y","writer":\#(agent),"reviewer":\#(agent),"created":6}],"status":"approved"}"#
+        rig.desktop(#"{"v":1,"type":"plan_history","plans":[\#(plan)],"states":{"5":"issues","6":"writing"},"issues":{"5":3},"more":false,"rev":10,"request":"\#(request)"}"#)
+        try await until("states") { await seen.last == [5: PlanTaskState("issues", issues: 3), 6: PlanTaskState("writing")] }
+        // Said with each sync, for the computer to tell it when they change or go.
+        await rig.engine.refresh()
+        try await until("said") { rig.received.last { $0["type"].string == "sync" }?["olderStates"]["5"].string == "issues" }
+        #expect(rig.received.last { $0["type"].string == "sync" }?["olderStates"]["6"].string == "writing")
+        // With how many issues: a review again with as many found but other ones still says issues.
+        #expect(rig.received.last { $0["type"].string == "sync" }?["olderIssues"] == .object(["5": .int(3)]))
+        // A page gives 6's row: the sync says the row and not the state as well, so each task counts once.
+        #expect(await rig.engine.loadOlderTasks(project: nil))
+        try await until("page asked") { rig.received.contains { $0["type"].string == "task_page" } }
+        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(6, v: "w"))],"more":true}"#)
+        try await until("page kept") { try rig.store.overview("mac")?.tasks.contains { $0.id == 6 } == true }
+        await rig.engine.refresh()
+        try await until("row said") { rig.received.last { $0["type"].string == "sync" }?["older"].array.contains { $0["id"].int == 6 } == true }
+        #expect(rig.received.last { $0["type"].string == "sync" }?["olderStates"] == .object(["5": .string("issues")]))
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":11,"base":10,"deleted":[5],"olderTasks":[\#(task(6, v: "b", state: "passed"))]}"#)
+        try await until("followed") { await seen.last == [:] }
+        #expect(try rig.store.overview("mac")?.tasks.first { $0.id == 6 }?.state == "passed")
+    }
+
+    /// To a computer that waits for it, the phone says it has each overview and patch (docs/design/push-pacing.md, P2);
+    /// to one that doesn't, it says nothing.
+    @Test func saysItHasEachOverview() async throws {
+        let rig = try Rig()
+        func acks() -> [Int64?] { rig.received.filter { $0["type"].string == "overview_ack" }.map { $0["rev"].int } }
+        try await rig.online()
+        rig.desktop(#"{"v":1,"type":"overview","rev":1,"features":["overview_ack"],"tasks":[\#(task(7, v: "a"))]}"#)
+        try await until("acked") { acks() == [1] }
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":2,"base":1,"tasks":[\#(task(7, v: "b"))]}"#)
+        try await until("patch acked") { acks() == [1, 2] }
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":3,"base":2,"set":{"features":[]}}"#)
+        try await until("patched") { try rig.store.overview("mac")?.rev == 3 }
+        rig.desktop(#"{"v":1,"type":"overview","rev":4,"tasks":[\#(task(7, v: "c"))]}"#)
+        try await until("saved") { try rig.store.overview("mac")?.rev == 4 }
+        #expect(acks() == [1, 2], "a computer that doesn't wait for them")
+    }
+
+    /// A round that finds what the last one did has findings of the same version: they are read for it all the same.
+    @Test func aRoundThatFindsTheSameIsReadForItself() async throws {
+        let rig = try Rig()
+        func brief(_ round: Int) -> String {
+            #","review":{"finishedAt":1,"ok":false,"verdict":"issues","round":\#(round),"brief":{"findings":1,"waiting":1,"unlooked":1,"v":"f1"}}"#
+        }
+        func answer(_ round: Int) -> String {
+            let finding = #"{"id":1,"severity":"critical","text":"Amounts use floats","fixed":false,"open":true}"#
+            return #"{"v":1,"type":"review_round","task":7,"round":\#(round),"review":{"finishedAt":1,"ok":false,"verdict":"issues","round":\#(round),"findings":[\#(finding)]},"output":"x"}"#
+        }
+        func asked(_ round: Int64) -> Bool { rig.received.contains { $0["type"].string == "review_round" && $0["round"].int == round } }
+        func findings() throws -> Int? { try rig.store.overview("mac")?.tasks.first { $0.id == 7 }?.review?.findings.count }
+        try await rig.online()
+        rig.desktop(#"{"v":1,"type":"overview","rev":1,"older":{},"tasks":[\#(task(7, v: "a", state: "issues", review: brief(1)))]}"#)
+        try await until("round 1 asked") { asked(1) }
+        rig.desktop(answer(1))
+        try await until("round 1 filled in") { try findings() == 1 }
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":2,"base":1,"tasks":[\#(task(7, v: "b", state: "issues", review: brief(2)))]}"#)
+        try await until("round 2 asked") { asked(2) }
+        rig.desktop(answer(2))
+        try await until("round 2 filled in") { try findings() == 1 }
+    }
+
+    /// A page read before a patch doesn't undo it: a task the patch had gone stays gone, one it changed is as it had it
+    /// (read before or not). One read after is kept; ones asked for before a whole window aren't, whenever read.
+    @Test func aPageReadBeforeAPatchDoesNotUndoIt() async throws {
+        let rig = try Rig()
+        var asked = 0
+        /// The name of the next page or plan history the phone asks for.
+        func ask(_ type: String) async throws -> String {
+            try await until("asked") { rig.received.filter { $0["type"].string == "task_page" || $0["type"].string == "plan_history" }.count > asked }
+            asked += 1
+            let request = rig.received.last { $0["type"].string == type }?["request"].string
+            #expect(request != nil)
+            return request ?? ""
+        }
+        try await rig.online()
+        rig.desktop(#"{"v":1,"type":"overview","rev":10,"older":{"shop":3},"tasks":[\#(task(7, v: "a"))]}"#)
+        try await until("window") { try rig.store.overview("mac")?.rev == 10 }
+        #expect(await rig.engine.loadOlderTasks(project: nil))
+        var request = try await ask("task_page")
+        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(5, v: "b")),\#(task(4, v: "c"))],"more":true,"rev":10,"request":"\#(request)"}"#)
+        try await until("page") { try rig.store.overview("mac")?.tasks.count == 3 }
+        // Plans asked for; meanwhile 5 is gone, 4 and 6 (not read yet) renamed; then the plans, read before that.
+        #expect(await rig.engine.requestPlanHistory(before: nil))
+        request = try await ask("plan_history")
+        let renamed = task(4, v: "c2").replacingOccurrences(of: #""T4""#, with: #""Renamed""#)
+        let six = task(6, v: "f2").replacingOccurrences(of: #""T6""#, with: #""Six""#)
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":12,"base":10,"deleted":[5],"olderTasks":[\#(renamed),\#(six)]}"#)
+        try await until("patched") { try rig.store.overview("mac")?.rev == 12 }
+        let plan = #"{"id":1,"title":"P","createdAt":1,"items":[{"title":"x","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"created":5},{"title":"y","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"created":4}],"status":"approved"}"#
+        rig.desktop(#"{"v":1,"type":"plan_history","plans":[\#(plan)],"tasks":[\#(task(5, v: "b")),\#(task(4, v: "c")),\#(task(6, v: "f"))],"more":false,"rev":11,"request":"\#(request)"}"#)
+        #expect(await rig.engine.loadOlderTasks(project: nil))
+        request = try await ask("task_page")
+        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(3, v: "d"))],"more":false,"rev":12,"request":"\#(request)"}"#)
+        try await until("later page") { try rig.store.overview("mac")?.tasks.contains { $0.id == 3 } == true }
+        #expect(try Set(rig.store.overview("mac")?.tasks.map(\.id) ?? []) == [7, 4, 6, 3])
+        #expect(try rig.store.overview("mac")?.tasks.first { $0.id == 4 }?.title == "Renamed")
+        #expect(try rig.store.overview("mac")?.tasks.first { $0.id == 6 }?.title == "Six")
+
+        // Asked for, then a whole window: those answers are dropped, though read after it, and the pages go on from its
+        // end.
+        #expect(await rig.engine.loadOlderTasks(project: nil))
+        let page = try await ask("task_page")
+        #expect(await rig.engine.requestPlanHistory(before: nil))
+        let plans = try await ask("plan_history")
+        rig.desktop(#"{"v":1,"type":"overview","rev":20,"older":{"shop":3},"tasks":[\#(task(7, v: "a"))]}"#)
+        try await until("whole window") { try rig.store.overview("mac")?.rev == 20 }
+        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(2, v: "g"))],"more":false,"rev":21,"request":"\#(page)"}"#)
+        rig.desktop(#"{"v":1,"type":"plan_history","plans":[\#(plan)],"tasks":[\#(task(8, v: "h"))],"more":false,"rev":21,"request":"\#(plans)"}"#)
+        #expect(await rig.engine.loadOlderTasks(project: nil))
+        request = try await ask("task_page")
+        #expect(rig.received.last { $0["type"].string == "task_page" }?["before"] == .null)
+        rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(1, v: "i"))],"more":true,"rev":21,"request":"\#(request)"}"#)
+        try await until("page after it") { try rig.store.overview("mac")?.tasks.contains { $0.id == 1 } == true }
+        #expect(try Set(rig.store.overview("mac")?.tasks.map(\.id) ?? []) == [7, 1])
+        #expect(await rig.engine.loadOlderTasks(project: nil))
+        try await until("from the page after it") { rig.received.last { $0["type"].string == "task_page" }?["before"]["id"].int == 1 }
+    }
+
     @Test func asksForAnOverviewWhenTheComputerIsOnline() async throws {
         let rig = try Rig()
         try await rig.online()
@@ -194,6 +407,9 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await until("check stored revision") {
             rig.received.contains { $0["type"].string == "sync" && $0["rev"].int == 5 }
         }
+        // What it keeps outside the window goes with the other syncs, not the heartbeat's (docs/design/push-pacing.md, P5).
+        #expect(rig.received.first { $0["type"].string == "sync" }?["older"] == .array([]))
+        #expect(rig.received.filter { $0["type"].string == "sync" && $0["rev"].int == 5 }.allSatisfy { $0["older"] == .null })
         rig.desktop(overview(rev: 7, tasks: [(3, 0)], state: "written"), id: "done")
         rig.desktop(overview(rev: 6, tasks: [(3, 0)]), id: "delayed")
         try await until("delayed snapshot handled") { rig.acked.contains("delayed") }
@@ -201,6 +417,36 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         rig.desktop(overview(rev: 8, tasks: [(3, 0)]), id: "resumed")
         try await until("resumed") { rig.acked.contains("resumed") }
         #expect(try rig.store.overview("mac")?.tasks.first?.state == "writing")
+        await rig.engine.stop()
+    }
+
+    /// To a computer that asks again (docs/design/push-pacing.md, P6), the heartbeat's sync says only the rev and isn't
+    /// kept on the server; told to sync again, the phone says the rows it has and what it keeps. To one that doesn't,
+    /// the heartbeat's has the window's rows.
+    @Test func heartbeatSaysOnlyTheRevToAComputerThatAsksAgain() async throws {
+        let rig = try Rig { $0.ping = .milliseconds(25) }
+        try await rig.online()
+        rig.desktop(#"{"v":1,"type":"overview","rev":4,"older":{},"tasks":[\#(task(3, v: "a"))]}"#, id: "w")
+        try await until("a heartbeat's sync with the rows") {
+            rig.received.contains { $0["type"].string == "sync" && $0["rev"].int == 4 && $0["older"] == .null && $0["rows"].array.count == 1 }
+        }
+        let asks = #"{"v":1,"type":"overview","rev":5,"older":{},"features":["overview_ack","sync_again"],"tasks":[\#(task(3, v: "a"))]}"#
+        rig.desktop(asks, id: "o")
+        try await until("a heartbeat's sync") {
+            rig.received.contains { $0["type"].string == "sync" && $0["rev"].int == 5 && $0["older"] == .null }
+        }
+        let frames = rig.relay.sent.filter { $0["type"].string == "send" }
+        for (frame, message) in zip(frames, rig.received) where message["type"].string == "sync" && message["older"] == .null {
+            #expect(frame["transient"].bool && frame["ttl"] == .null)
+            if message["rev"].int == 5 { #expect(message["rows"] == .null) }
+        }
+        let before = rig.received.count
+        rig.desktop(#"{"v":1,"type":"sync_again"}"#, id: "again")
+        try await until("a sync in full") {
+            rig.received.dropFirst(before).contains { $0["type"].string == "sync" && $0["older"] == .array([]) }
+        }
+        let full = rig.received.dropFirst(before).first { $0["type"].string == "sync" && $0["older"] != .null }
+        #expect(full?["rows"].array.map { $0["v"].string } == ["a"])
         await rig.engine.stop()
     }
 

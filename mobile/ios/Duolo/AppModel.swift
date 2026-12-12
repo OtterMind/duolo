@@ -66,7 +66,7 @@ final class AppModel {
             refreshPush()
         }
     }
-    /// `auto`、`light`、`dark`。
+    /// `auto` (follow the system), `light` or `dark`; dark until the user picks.
     var appearance: String { didSet { defaults.set(appearance, forKey: "appearance") } }
     /// Use the colors of the theme picked on the computer (on by default).
     var followTheme: Bool {
@@ -111,7 +111,7 @@ final class AppModel {
     init() {
         store = Self.openStore()
         language = UserDefaults.standard.string(forKey: "language") ?? "auto"
-        appearance = UserDefaults.standard.string(forKey: "appearance") ?? "auto"
+        appearance = UserDefaults.standard.string(forKey: "appearance") ?? "dark"
         followTheme = UserDefaults.standard.object(forKey: "followTheme") as? Bool ?? true
         t = Self.localizer(UserDefaults.standard.string(forKey: "language") ?? "auto")
         reloadComputers()
@@ -199,6 +199,11 @@ final class AppModel {
         accountsRefresh = nil
         changes = [:]
         diffs = [:]
+        olderMore = [:]
+        historyPlans = []
+        historyStates = [:]
+        historyAsked = false
+        branchLists = [:]
         link = .connecting
         defaults.set(computer?.id, forKey: "computer")
         // Paired again or another computer: the kept voice connection may have the old server or token.
@@ -230,6 +235,7 @@ final class AppModel {
             if next != link { log.notice("link \(String(describing: next), privacy: .public)") }
             link = next
             reloadComputers()
+        case .dropped(let why): log.notice("link dropped: \(why, privacy: .public)")
         case .overview: reloadOverview(fresh: true)
         case .task(let id): if opened?.id == id { reloadTask() }
         case .outbox:
@@ -248,7 +254,87 @@ final class AppModel {
             changes[task] = found.map(Loaded.loaded) ?? .failed(error ?? "internal")
         case .fileDiff(let task, let path, let to, let found, let error):
             diffs[DiffKey(task: task, path: path, to: to)] = found.map(Loaded.loaded) ?? .failed(error ?? "internal")
+        case .olderTasks(let project, let more):
+            olderMore[project ?? ""] = more
+            loadingOlder = false
+        case .olderReset:
+            olderMore = [:]
+            // Their tasks went with the pages (and an answer on its way is dropped): read again.
+            if historyAsked {
+                historyPlans = []
+                historyStates = [:]
+                Task { await loadPlanHistory() }
+            }
+        case .planHistory(let plans, let more):
+            for plan in plans where !historyPlans.contains(where: { $0.id == plan.id }) { historyPlans.append(plan) }
+            // A few pages at most (the computer keeps a page within bounds): the rest come right after.
+            if more, let oldest = Self.oldest(plans), let engine { Task { await engine.requestPlanHistory(before: oldest) } }
+        case .planStates(let states):
+            historyStates = states
+        case .branches(let project, _, let list):
+            branchLists[project] = list
         }
+    }
+
+    // MARK: Older tasks, plans and branches (left out of the overview's window)
+
+    /// Whether tasks older than the window may still be read, by project ("" for all); unknown until a page says.
+    private(set) var olderMore: [String: Bool] = [:]
+    private(set) var loadingOlder = false
+    /// Counts the pages asked for, so the wait for one doesn't end another's.
+    private var olderAsked = 0
+    /// Plans left out of the window, read for the request history.
+    private(set) var historyPlans: [PlanOverview] = []
+    /// How far their tasks that didn't fit the history's pages got (`PlanProgress`'s `states`).
+    private(set) var historyStates: [Int64: PlanTaskState] = [:]
+    /// The request history was read for this computer: read again when the pages start over.
+    private var historyAsked = false
+    /// Each project's branches, read for a new task's base.
+    private(set) var branchLists: [String: [String]] = [:]
+
+    /// The list can go further back: the computer left tasks of the project picked (or of all) out of the window.
+    var hasOlderTasks: Bool {
+        guard let older = overview?.older else { return false }
+        let scope = currentProject?.id
+        let left = scope.map { older[$0] ?? 0 } ?? older.values.reduce(0, +)
+        return left > 0 && olderMore[scope ?? ""] != false
+    }
+
+    /// Reads the next page of older tasks of the project picked (or of all).
+    func loadOlderTasks() async {
+        guard let engine, !loadingOlder else { return }
+        // Before asking: the page may come before the ask returns.
+        loadingOlder = true
+        olderAsked += 1
+        let asked = olderAsked
+        guard await engine.loadOlderTasks(project: currentProject?.id) else {
+            loadingOlder = false
+            return
+        }
+        try? await Task.sleep(for: Self.answerWithin)
+        if olderAsked == asked { loadingOlder = false }
+    }
+
+    /// Reads the plans left out of the window (the request history), all pages.
+    func loadPlanHistory() async {
+        guard let engine, overview?.olderPlans ?? 0 > historyPlans.count else { return }
+        historyAsked = true
+        await engine.requestPlanHistory(before: Self.oldest(historyPlans))
+    }
+
+    /// The oldest of `plans`, by when they were made and then their ids, as the computer pages them.
+    private static func oldest(_ plans: [PlanOverview]) -> PlanOverview? {
+        plans.min { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+    }
+
+    /// Reads a project's branches; the overview of a window doesn't carry them.
+    func loadBranches(_ project: String) async {
+        await engine?.requestBranches(project: project)
+    }
+
+    /// A project's branches: as read, else as the overview has them (a whole one does).
+    func branches(of project: ProjectOverview) -> [String] {
+        branchLists[project.id] ?? project.branches
     }
 
     func pair(_ link: PairingLink) async throws {
@@ -946,6 +1032,11 @@ final class AppModel {
 
     /// bot 的方案，按提出的先后；在对话里按时间插进去。
     var botPlans: [PlanOverview] { (overview?.plans ?? []).sorted { $0.createdAt < $1.createdAt } }
+    /// Every plan for the request history: the window's and those read for it.
+    var allBotPlans: [PlanOverview] {
+        let shown = Set(botPlans.map(\.id))
+        return (botPlans + historyPlans.filter { !shown.contains($0.id) }).sorted { $0.createdAt < $1.createdAt }
+    }
 
     /// 你所有项目里的任务（不含 bot 自己），方案的进度按它们算。
     var botTasks: [TaskOverview] { rows.map(\.task) }

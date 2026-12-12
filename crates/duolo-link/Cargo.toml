@@ -27,6 +27,8 @@ hkdf.workspace = true
 sha2.workspace = true
 base64.workspace = true
 rand_core.workspace = true
+# Messages past a few KB are deflated before they are sealed, for phones that read them so.
+flate2.workspace = true
 qrcode.workspace = true
 
 [dev-dependencies]

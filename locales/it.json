@@ -535,6 +535,7 @@
   "mobile.closing": "Chiusura in corso…",
   "mobile.closeQueued": "Si chiuderà quando il computer sarà di nuovo connesso",
   "mobile.earlier": "Mostra messaggi precedenti",
+  "mobile.olderTasks": "Mostra attività precedenti",
   "mobile.notDelivered": "Non consegnato",
   "mobile.repliesUnseen": "Duolo non riesce a leggere cosa dice {agent} nel terminale, quindi qui compaiono solo i tuoi messaggi. Per vedere cosa sta facendo, apri questa attività sul computer.",
   "mobile.sentWaiting": "Consegnato · in attesa che {agent} lo riceva",

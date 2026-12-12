@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -159,7 +160,19 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: () -> Unit) {
                                 ) { TaskRowView(row, showProject = project == null) { open(row.id) } }
                             }
                         }
-                        if (visible.isEmpty() && waiting.isEmpty()) item {
+                        // The computer sends the tasks that need you, are at work or changed lately; older ones a page at a time.
+                        if (model.hasOlderTasks) item("older") {
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !model.loadingOlder, role = Role.Button) {
+                                    model.loadOlderTasks()
+                                },
+                                Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+                            ) {
+                                if (model.loadingOlder) CircularProgressIndicator(Modifier.size(16.dp), color = palette.green, strokeWidth = 2.dp)
+                                Label(t("mobile.olderTasks"), size = 15.sp, weight = FontWeight.Medium, color = palette.greenText)
+                            }
+                        }
+                        if (visible.isEmpty() && waiting.isEmpty() && !model.hasOlderTasks) item {
                             Column(Modifier.fillMaxWidth().padding(40.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
                                 Label(t(if (all.isEmpty()) "sidebar.noTasks" else "mobile.empty.filtered"), weight = FontWeight.Medium)
                                 if (all.isEmpty()) Label(t("mobile.empty.hint"), size = 14.sp, color = palette.muted, align = TextAlign.Center)

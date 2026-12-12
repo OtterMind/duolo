@@ -39,12 +39,15 @@ public struct SecureChannel: Sendable {
         return (Data([1]) + box.combined).base64EncodedString()
     }
 
+    /// Opens a body; one starting with 2 was deflated (raw DEFLATE) before it was sealed (`PhoneFeature.deflate`).
     public func open(_ body: String, id: String, from: String, to: String) throws -> Data {
-        guard let data = Data(base64Encoded: body), data.count > 29, data.first == 1,
+        guard let data = Data(base64Encoded: body), data.count > 29, data.first == 1 || data.first == 2,
             let box = try? ChaChaPoly.SealedBox(combined: data.dropFirst()),
             let plaintext = try? ChaChaPoly.open(box, using: receiveKey, authenticating: Self.header(id, from, to))
         else { throw Failure.badMessage }
-        return plaintext
+        guard data.first == 2 else { return plaintext }
+        guard let inflated = try? (plaintext as NSData).decompressed(using: .zlib) as Data else { throw Failure.badMessage }
+        return inflated
     }
 
     /// 编号和收发双方一起校验：服务器不能把一条消息改个编号或换个对象再送一次。

@@ -1,11 +1,16 @@
-//! 电脑和手机之间的端到端加密，三端一样（样例在 mobile/contract/crypto.json）：
+//! End-to-end encryption between the computer and phones, the same on all three (samples in
+//! mobile/contract/crypto.json):
 //!
-//! - 每台设备一对 X25519 密钥，公钥登记在服务器上。
-//! - 配对时电脑在二维码里多给一个随机的配对密码（`secret`），服务器看不到二维码，所以拿到公钥也算不出密钥。
-//! - 两个方向各一把密钥：HKDF-SHA256（盐是配对密码，输入是 X25519 共享密钥，
-//!   info 是 `duolo/v1 desktop->phone` 或 `duolo/v1 phone->desktop` 加上电脑公钥、手机公钥）。
-//! - 每条消息 ChaCha20-Poly1305，随机 12 字节 nonce，附加数据是 `duolo/v1\n<消息编号>\n<发送方>\n<接收方>`，
-//!   服务器改了收发方或编号就解不开。密文是 `1 | nonce | 密文 | 标签`，再 base64。
+//! - Each device has an X25519 key pair; its public key is registered with the server.
+//! - Pairing gives the phone a random pairing secret (`secret`) in the QR code, which the server never sees, so the
+//!   public keys alone don't give the keys.
+//! - One key each way: HKDF-SHA256 with the pairing secret as salt, the X25519 shared secret as input, and
+//!   `duolo/v1 desktop->phone` or `duolo/v1 phone->desktop` followed by the computer's and the phone's public keys as
+//!   info.
+//! - Each message is ChaCha20-Poly1305 with a random 12-byte nonce and `duolo/v1\n<message id>\n<from>\n<to>` as
+//!   additional data, so a server that changed who sent it, who gets it or its id can't have it opened. The body is
+//!   `1 | nonce | sealed | tag`, in base64.
+//! - A phone that reads it so gets large messages deflated first (raw DEFLATE, RFC 1951): `2 | nonce | sealed | tag`.
 //! - An image sent with a command is sealed the same way with a random key of its own, which goes inside the
 //!   command; the additional data is `duolo/blob/v1\n<image id>` and the bytes stay raw (see `blob_header`).
 
@@ -21,6 +26,10 @@ use x25519_dalek::{PublicKey, StaticSecret};
 
 /// 密文的格式版本（第一个字节）。
 const FORMAT: u8 = 1;
+/// A body whose plaintext was deflated before it was sealed.
+const FORMAT_DEFLATED: u8 = 2;
+/// The most a deflated body may open to: a message is far smaller, so past it the body is not one of ours.
+const MAX_INFLATED: u64 = 64 * 1024 * 1024;
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 
@@ -133,6 +142,23 @@ fn seal_with(key: &[u8; 32], nonce: &[u8; NONCE_LEN], plaintext: &[u8], aad: &[u
     STANDARD.encode(seal_raw(key, nonce, plaintext, aad))
 }
 
+/// Like [`seal`], with the plaintext deflated first: for phones that read [`FORMAT_DEFLATED`].
+pub fn seal_deflated(key: &[u8; 32], plaintext: &[u8], aad: &[u8]) -> String {
+    let mut nonce = [0u8; NONCE_LEN];
+    OsRng.fill_bytes(&mut nonce);
+    seal_deflated_with(key, &nonce, plaintext, aad)
+}
+
+fn seal_deflated_with(key: &[u8; 32], nonce: &[u8; NONCE_LEN], plaintext: &[u8], aad: &[u8]) -> String {
+    use std::io::Write as _;
+    let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(plaintext).expect("deflating in memory does not fail");
+    let deflated = encoder.finish().expect("deflating in memory does not fail");
+    let mut sealed = seal_raw(key, nonce, &deflated, aad);
+    sealed[0] = FORMAT_DEFLATED;
+    STANDARD.encode(sealed)
+}
+
 fn seal_raw(key: &[u8; 32], nonce: &[u8; NONCE_LEN], plaintext: &[u8], aad: &[u8]) -> Vec<u8> {
     let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
     let sealed = cipher
@@ -155,13 +181,26 @@ pub fn open_bytes(key: &[u8; 32], data: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
     if data.len() < 1 + NONCE_LEN + TAG_LEN {
         bail!("message too short");
     }
-    if data[0] != FORMAT {
+    if data[0] != FORMAT && data[0] != FORMAT_DEFLATED {
         bail!("unknown message format {}", data[0]);
     }
     let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
-    cipher
+    let opened = cipher
         .decrypt(Nonce::from_slice(&data[1..=NONCE_LEN]), Payload { msg: &data[1 + NONCE_LEN..], aad })
-        .map_err(|_| anyhow::anyhow!("cannot decrypt the message"))
+        .map_err(|_| anyhow::anyhow!("cannot decrypt the message"))?;
+    if data[0] == FORMAT {
+        return Ok(opened);
+    }
+    use std::io::Read as _;
+    let mut inflated = Vec::new();
+    flate2::read::DeflateDecoder::new(opened.as_slice())
+        .take(MAX_INFLATED + 1)
+        .read_to_end(&mut inflated)
+        .context("cannot inflate the message")?;
+    if inflated.len() as u64 > MAX_INFLATED {
+        bail!("message too large once inflated");
+    }
+    Ok(inflated)
 }
 
 /// 随机的配对密码（32 字节）。
@@ -240,6 +279,24 @@ mod tests {
             let nonce: [u8; NONCE_LEN] = from_base64(s(&m["nonce"])).unwrap().try_into().unwrap();
             assert_eq!(seal_with(&key, &nonce, s(&m["plaintext"]).as_bytes(), &aad), s(&m["body"]));
         }
+    }
+
+    /// Deflated by another encoder (node's), so only opened; and one of ours opens to what was sealed.
+    #[test]
+    fn opens_deflated_messages() {
+        let c = contract();
+        for m in c["deflated"].as_array().unwrap() {
+            let key = key32(s(&c["keys"][s(&m["direction"])])).unwrap();
+            let aad = header(s(&m["id"]), s(&m["from"]), s(&m["to"]));
+            assert_eq!(String::from_utf8(open(&key, s(&m["body"]), &aad).unwrap()).unwrap(), s(&m["plaintext"]));
+        }
+        let key = [7u8; 32];
+        let aad = header("1", "a", "b");
+        let plaintext = "任务 ".repeat(5_000);
+        let body = seal_deflated(&key, plaintext.as_bytes(), &aad);
+        assert!(body.len() < plaintext.len() / 10, "{} bytes", body.len());
+        assert_eq!(open(&key, &body, &aad).unwrap(), plaintext.as_bytes());
+        assert!(open(&key, &body, &header("2", "a", "b")).is_err());
     }
 
     #[test]

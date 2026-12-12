@@ -535,6 +535,7 @@
   "mobile.closing": "閉じています…",
   "mobile.closeQueued": "コンピュータにつながったら閉じます",
   "mobile.earlier": "以前のメッセージを表示",
+  "mobile.olderTasks": "以前のタスクを表示",
   "mobile.notDelivered": "未送信",
   "mobile.repliesUnseen": "Duolo はターミナルでの {agent} の発言を読み取れないため、ここにはあなたのメッセージだけが表示されます。作業の様子はパソコンでこのタスクを開いて確認してください。",
   "mobile.sentWaiting": "送信済み · {agent} の受け取り待ち",

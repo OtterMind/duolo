@@ -11,8 +11,10 @@ public struct PlanProgress: Sendable {
         public var task: TaskOverview?
         public var review: Bool
         public var done: Bool
-        /// 任务的状态码，关闭了的是 `closed`。
-        public var state: String { task?.state ?? "closed" }
+        /// The task's state code; `closed` for one closed.
+        public var state: String
+        /// How many issues its review found, for `issues`.
+        public var issues: Int
     }
 
     public enum Group: String, Sendable { case active, done }
@@ -25,19 +27,34 @@ public struct PlanProgress: Sendable {
     public var finished: Bool
     public var group: Group
 
-    public init(_ plan: PlanOverview, tasks: [TaskOverview]) {
+    /// `states`: those of tasks not among `tasks` that the computer told of with the plan history (they didn't fit its
+    /// page); a task in neither is closed.
+    public init(_ plan: PlanOverview, tasks: [TaskOverview], states: [Int64: PlanTaskState] = [:]) {
         rows = plan.items.compactMap { item in
             guard let id = item.created else { return nil }
             let task = tasks.first { $0.id == id }
-            let state = task?.state ?? "closed"
+            let state = task?.state ?? states[id]?.state ?? "closed"
+            let issues = task.map { $0.review?.issues ?? 0 } ?? states[id]?.issues ?? 0
             let done = ["closed", "passed", "reviewed"].contains(state) || (!item.review && ["written", "ended"].contains(state))
-            return Row(id: id, title: item.title, task: task, review: item.review, done: done)
+            return Row(id: id, title: item.title, task: task, review: item.review, done: done, state: state, issues: issues)
         }
         let actions = plan.actions.filter { $0.status != "skipped" }
         done = rows.filter(\.done).count + actions.filter { $0.status != nil }.count
         total = rows.count + actions.count
         finished = plan.status == "approved" && total > 0 && done == total
         group = plan.status == "discarded" || finished ? .done : .active
+    }
+}
+
+/// A task's state as the plan history told of it, having no room for its row: the code, and how many issues for
+/// `issues`.
+public struct PlanTaskState: Hashable, Sendable {
+    public var state: String
+    public var issues: Int
+
+    public init(_ state: String, issues: Int = 0) {
+        self.state = state
+        self.issues = issues
     }
 }
 
@@ -67,7 +84,7 @@ public enum Pending: Identifiable, Sendable {
         let proposed = plans.filter { $0.status == "proposed" && !$0.direct }.sorted { $0.createdAt < $1.createdAt }
         let waiting = tasks.filter { $0.state == "needs_you" }
         let deciding = tasks.filter { task in
-            task.state != "needs_you" && (task.review?.findings.contains { $0.awaitsYou && !$0.looked } ?? false)
+            task.state != "needs_you" && (task.review?.unlookedCount ?? 0) > 0
         }
         return proposed.map(Pending.plan) + (ask.map { [Pending.ask($0)] } ?? []) + waiting.map(Pending.choice) + deciding.map(Pending.review)
     }

@@ -13,8 +13,11 @@ await migrate(pool, authOptions(config, pool, mailer));
 const app = await buildApp({ config, pool, auth: createAuth(config, pool, mailer) });
 await app.listen({ port: config.port, host: config.host });
 
+// Once, though a second signal comes while closing (a supervisor and its wrapper both pass it on): the pool can only end
+// once.
+let closing: Promise<void> | undefined;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
-    void app.close().then(() => pool.end()).then(() => process.exit(0));
+    closing ??= app.close().then(() => pool.end()).then(() => process.exit(0));
   });
 }

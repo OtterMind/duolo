@@ -1,6 +1,8 @@
 //! 电脑这边怎么回应手机（约定见 docs/mobile.md「电脑端要遵守的」）。不碰网络，方便测试。
 
-use duolo_core::wire::{ChangesOverview, DesktopMessage, FileDiffOverview, Overview, Packet, PhoneMessage};
+use duolo_core::wire::{
+    ChangesOverview, DesktopMessage, FileDiffOverview, Overview, Packet, PhoneMessage, TaskOverview,
+};
 use std::collections::HashSet;
 
 use duolo_core::{Command, CommandResult, EventKind, TaskEvent, TaskId, UserError};
@@ -76,6 +78,39 @@ pub fn decode(plaintext: &[u8]) -> Option<PhoneMessage> {
 pub fn unreadable_command(plaintext: &[u8]) -> Option<String> {
     let packet: serde_json::Value = serde_json::from_slice(plaintext).ok()?;
     (packet["type"] == "command").then(|| packet["id"].as_str().map(str::to_string)).flatten()
+}
+
+/// The whole overview, for a phone that doesn't read windows, within [`MAX_PLAIN`]: past it the server refuses it, or
+/// drops this computer's connection, and the phone shows an old list or the computer offline. The numbered findings of
+/// the reviews least recently touched are left out first (marked `truncated`: the phone shows the review's text
+/// instead); then, as such a phone can't read pages, the tasks least recently touched that don't need the user. Returns
+/// how many reviews and how many tasks were.
+pub fn fit_overview(overview: &mut Overview) -> (usize, usize) {
+    let size = |o: &Overview| serde_json::to_vec(&Packet::new(o)).map_or(usize::MAX, |b| b.len());
+    let mut over = size(overview).saturating_sub(MAX_PLAIN);
+    if over == 0 {
+        return (0, 0);
+    }
+    let mut oldest: Vec<usize> = (0..overview.tasks.len())
+        .filter(|&i| overview.tasks[i].review.as_ref().is_some_and(|r| !r.findings.is_empty()))
+        .collect();
+    oldest.sort_by_key(|&i| overview.tasks[i].updated_at);
+    let mut left_out = 0;
+    for i in oldest {
+        let Some(review) = overview.tasks[i].review.as_mut() else { continue };
+        over = over.saturating_sub(serde_json::to_vec(&review.findings).map_or(0, |b| b.len()));
+        review.findings.clear();
+        review.truncated = true;
+        left_out += 1;
+        if over == 0 {
+            break;
+        }
+    }
+    let over = size(overview).saturating_sub(MAX_PLAIN);
+    let bot = overview.bot;
+    let spared = |t: &TaskOverview| Some(t.id) == bot || crate::window::active(t);
+    let tasks_left_out = crate::window::drop_oldest(&mut overview.tasks, over, spared).len();
+    (left_out, tasks_left_out)
 }
 
 /// 任务的事件分成几条消息：每条最多 [`PAGE`] 条事件、不超过 [`MAX_PLAIN`]。
@@ -370,7 +405,15 @@ mod tests {
     fn decodes_phone_messages_and_ignores_unknown_ones() {
         assert_eq!(
             decode(br#"{"v":1,"type":"sync"}"#),
-            Some(PhoneMessage::Sync { rev: None, features: vec![], watching: None })
+            Some(PhoneMessage::Sync {
+                rev: None,
+                features: vec![],
+                watching: None,
+                rows: vec![],
+                older: None,
+                older_states: Default::default(),
+                older_issues: Default::default()
+            })
         );
         assert_eq!(
             decode(br#"{"v":1,"type":"fetch","task":3,"after":10}"#),
@@ -424,6 +467,70 @@ mod tests {
         else {
             panic!()
         };
+    }
+
+    /// An overview too large for a message loses the findings of the reviews least recently touched, as few as it
+    /// takes, each marked; one that fits goes as it is.
+    #[test]
+    fn an_overview_fits_a_message() {
+        let finding = |id| -> duolo_core::wire::FindingOverview {
+            serde_json::from_value(serde_json::json!({ "id": id, "severity": "critical", "text": "字".repeat(400) }))
+                .unwrap()
+        };
+        let task = |id: u64| -> duolo_core::wire::TaskOverview {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "project": "shop", "title": "t", "status": "idle", "state": "written",
+                "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"},
+                "updatedAt": 100 - id,
+                "review": { "finishedAt": 1, "ok": false, "verdict": "issues",
+                    "findings": (1..=20).map(finding).collect::<Vec<_>>() }
+            }))
+            .unwrap()
+        };
+        let mut small = Overview { tasks: vec![task(1)], ..Overview::default() };
+        assert_eq!(fit_overview(&mut small), (0, 0));
+        assert!(small.tasks[0].review.as_ref().is_some_and(|r| !r.truncated && r.findings.len() == 20));
+
+        // About 25 KB a review: some of the ten have to go, the oldest (highest ids), and no more than it takes.
+        let size = |o: &Overview| encode(DesktopMessage::Overview(Box::new(o.clone()))).len();
+        let mut large = Overview { tasks: (1..=10).map(task).collect(), ..Overview::default() };
+        let (left_out, tasks) = fit_overview(&mut large);
+        assert_eq!(tasks, 0, "the findings were enough");
+        assert!((1..10).contains(&left_out) && size(&large) <= MAX_PLAIN);
+        let cut: Vec<u64> =
+            large.tasks.iter().filter(|t| t.review.as_ref().unwrap().truncated).map(|t| t.id.0).collect();
+        assert_eq!(cut, (11 - left_out as u64..=10).collect::<Vec<_>>(), "the least recently touched");
+        assert!(large
+            .tasks
+            .iter()
+            .all(|t| t.review.as_ref().unwrap().truncated == t.review.as_ref().unwrap().findings.is_empty()));
+        let mut one_less = Overview { tasks: (1..=10).map(task).collect(), ..Overview::default() };
+        for t in &mut one_less.tasks[11 - left_out..] {
+            t.review.as_mut().unwrap().findings.clear();
+        }
+        assert!(size(&one_less) > MAX_PLAIN);
+    }
+
+    /// A whole overview of many tasks, for a phone that can't read pages, loses the tasks least recently touched that
+    /// don't need the user once the findings aren't enough; those that need the user stay.
+    #[test]
+    fn a_whole_overview_of_many_tasks_fits_a_message() {
+        let task = |id: u64, state: &str| -> duolo_core::wire::TaskOverview {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "project": "shop", "title": "t".repeat(1_000), "status": "idle", "state": state,
+                "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"},
+                "updatedAt": id
+            }))
+            .unwrap()
+        };
+        let mut tasks: Vec<_> = (1..=1_000).map(|i| task(i, "written")).collect();
+        tasks[0] = task(1, "needs_you");
+        let mut whole = Overview { tasks, ..Overview::default() };
+        let (reviews, dropped) = fit_overview(&mut whole);
+        assert!(reviews == 0 && dropped > 800, "{dropped}");
+        assert!(encode(DesktopMessage::Overview(Box::new(whole.clone()))).len() <= MAX_PLAIN);
+        assert!(whole.tasks.iter().any(|t| t.id.0 == 1), "what needs the user stays");
+        assert!(whole.tasks.iter().any(|t| t.id.0 == 1_000) && !whole.tasks.iter().any(|t| t.id.0 == 2));
     }
 
     /// Thousands of files still fit one message: the ones left out are counted in `more`, on top of those the computer

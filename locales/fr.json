@@ -535,6 +535,7 @@
   "mobile.closing": "Fermeture…",
   "mobile.closeQueued": "Sera fermée quand votre ordinateur sera de retour",
   "mobile.earlier": "Afficher les messages précédents",
+  "mobile.olderTasks": "Afficher les tâches précédentes",
   "mobile.notDelivered": "Non remis",
   "mobile.repliesUnseen": "Duolo ne peut pas lire ce que {agent} dit dans le terminal : seuls vos messages s’affichent ici. Pour voir ce qu’il fait, ouvrez cette tâche sur votre ordinateur.",
   "mobile.sentWaiting": "Remis · en attente de {agent}",

@@ -59,6 +59,16 @@ class WireContractTest {
     fun desktopMessagesAreUnderstood() {
         val kinds = contract.at("desktop").jsonArray.mapNotNull { c ->
             when (val m = DesktopMessage.parse(c.at("json"))) {
+                is DesktopMessage.OverviewChanged if m.overview.older != null -> "window".also {
+                    // A window: what was left out is counted, the rows carry their versions, findings are only counted.
+                    val o = m.overview
+                    assertEquals(mapOf("shop" to 120, "ubuntu-shop" to 3), o.older)
+                    assertTrue(o.olderPlans == 30 && o.projects[0].branches.isEmpty())
+                    val review = o.tasks[1].review!!
+                    assertTrue(o.tasks[1].v == "pT4n0cW2aRkH" && o.tasks[0].v.isEmpty() && review.findingsLeftOut)
+                    assertTrue(review.waitingCount == 1 && review.unlookedCount == 1 && review.answered)
+                    assertEquals("Qm9vRkluZGlu", review.findingsVersion(o.tasks[1]))
+                }
                 is DesktopMessage.OverviewChanged if m.overview.bot != null -> {
                     val o = m.overview
                     assertEquals(1L, o.bot)
@@ -223,19 +233,43 @@ class WireContractTest {
                         assertTrue(diff.tooLarge && diff.hunks.isEmpty())
                     }
                 }
+                is DesktopMessage.OverviewPatched if m.patch.whole -> "overviewPatch".also {
+                    val p = m.patch
+                    assertTrue(p.rev == 22L && p.removed == listOf(5L, 6L) && p.deleted == listOf(6L) && p.keepOlder)
+                    assertEquals(listOf(3L), p.olderTasks.map { it.id })
+                    assertEquals("2", p.set["badge"].toString())
+                }
+                is DesktopMessage.TaskPage -> "taskPage".also {
+                    assertTrue(m.project == "shop" && m.more && m.tasks.size == 1 && m.tasks[0].v == "Kx8b2m0aZq1L" && m.rev == 1795370000000L && m.request == "p7")
+                }
+                is DesktopMessage.PlanHistory -> "planHistory".also {
+                    assertTrue(!m.more && m.plans.map { it.id } == listOf(3L) && m.rev == 1795370000000L && m.request == "p8")
+                    // Each task the plan made, as a row or only how far it got.
+                    assertEquals(listOf(3L), m.tasks.map { it.id })
+                    assertEquals(mapOf(5L to PlanTaskState("issues", 3)), m.states)
+                    assertEquals(m.plans[0].items.mapNotNull { it.created }.toSet(), (m.tasks.map { it.id } + m.states.keys).toSet())
+                    val rows = PlanProgress.of(m.plans[0], m.tasks, m.states).rows
+                    assertEquals(listOf("needs_you" to 0, "issues" to 3), rows.map { it.state to it.issues })
+                }
+                is DesktopMessage.Branches -> "branches".also {
+                    assertTrue(m.project == "shop" && m.branch == "main" && m.branches == listOf("main", "develop", "release/1.2"))
+                }
                 is DesktopMessage.OverviewPatched -> "overviewPatch".also {
                     val p = m.patch
+                    assertTrue(!p.whole && p.deleted.isEmpty())
                     assertTrue(p.rev == 21L && p.base == 20L && p.removed == listOf(5L) && p.order == listOf(3L, 4L) && p.tasks.size == 1)
                     assertEquals("2", p.set["badge"].toString())
                     assertEquals(JsonNull, p.set["theme"])
                 }
+                DesktopMessage.SyncAgain -> "syncAgain"
                 DesktopMessage.Unknown -> "unknown"
             }
         }
         assertEquals(
             listOf(
-                "overviewPatch", "overview", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound",
-                "reviewRound", "accounts", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff",
+                "overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound",
+                "reviewRound", "accounts", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "planHistory",
+                "branches", "syncAgain",
             ),
             kinds,
         )
@@ -269,6 +303,17 @@ class CryptoContractTest {
             } else {
                 assertEquals(m.at("plaintext").string, channel.open(m.at("body").string, id, from, to).decodeToString())
             }
+        }
+    }
+
+    /** Large messages to a phone that reads `deflate` were deflated before they were sealed (a body starting with 2). */
+    @Test
+    fun opensDeflatedMessages() {
+        val channel = channel()
+        assertEquals(2, contract.at("deflated").jsonArray.size)
+        for (m in contract.at("deflated").jsonArray) {
+            val (id, from, to) = listOf("id", "from", "to").map { m.at(it).string }
+            assertEquals(m.at("plaintext").string, channel.open(m.at("body").string, id, from, to).decodeToString())
         }
     }
 

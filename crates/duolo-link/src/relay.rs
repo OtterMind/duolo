@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use duolo_core::wire::{AccountsOverview, DesktopMessage, PhoneMessage};
-use duolo_core::{Command, HandoffMode};
+use duolo_core::{Command, HandoffMode, TaskId};
 use serde::Deserialize;
 use tungstenite::client::IntoClientRequest;
 use tungstenite::protocol::frame::coding::CloseCode;
@@ -18,7 +18,7 @@ use tungstenite::{Connector, Message, WebSocket};
 use crate::api::{api_error, ApiError};
 use crate::desk::{self, Verdict};
 use crate::outbox::Lane;
-use crate::{now_ms, Link, Status};
+use crate::{now_ms, Link, Older, Status};
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
@@ -158,6 +158,8 @@ fn session(link: &Link) -> Result<()> {
 fn run(link: &Link, device: &str, socket: &mut Socket, poll: &mut Duration) -> Result<()> {
     let mut last_ping = Instant::now();
     let mut ping_out: Option<Instant> = None;
+    // This computer's clock when the ping went, to see how far it is from the server's.
+    let mut ping_wall = 0;
     let mut last_heard = Instant::now();
     let mut last_active = Instant::now() - BUSY_FOR;
     let mut late = Late::default();
@@ -183,8 +185,11 @@ fn run(link: &Link, device: &str, socket: &mut Socket, poll: &mut Duration) -> R
                 Ok(Message::Text(text)) => {
                     last_active = Instant::now();
                     match serde_json::from_str::<Frame>(&text) {
-                        Ok(Frame::Pong) => {
+                        Ok(Frame::Pong { at }) => {
                             if let Some(sent) = ping_out.take() {
+                                if let Some(at) = at.filter(|_| sent.elapsed() < LATE) {
+                                    late.skew_ms = (ping_wall + now_ms()) as i64 / 2 - at as i64;
+                                }
                                 if sent.elapsed() > LATE * 2 {
                                     link.log(&format!(
                                         "slow: the server answered a ping in {}ms",
@@ -256,7 +261,10 @@ fn run(link: &Link, device: &str, socket: &mut Socket, poll: &mut Duration) -> R
             let writing = Instant::now();
             socket.send(Message::text(frame))?;
             last_active = Instant::now();
-            if waited > LATE && late.due(Late::QUEUE) {
+            // Overviews wait for one another by design (one a second to each phone, the one before to come, the changes
+            // merged): waiting counts from when one might go, and is late only past the longest that is meant to take.
+            let meant = if matches!(lane, Lane::Overview) { crate::outbox::OVERVIEW_MAX_WAIT } else { Duration::ZERO };
+            if waited > LATE + meant && late.due(Late::QUEUE) {
                 let (frames, queued_bytes) = link.inner.outbox.backlog();
                 link.log(&format!(
                     "slow: a {lane:?} frame waited {}ms to go out ({frames} more frames, {} KB queued)",
@@ -278,6 +286,7 @@ fn run(link: &Link, device: &str, socket: &mut Socket, poll: &mut Duration) -> R
         } else if last_ping.elapsed() > PING_EVERY {
             socket.send(Message::text(r#"{"type":"ping"}"#))?;
             last_ping = Instant::now();
+            ping_wall = now_ms();
             ping_out = Some(last_ping);
         }
     }
@@ -285,7 +294,12 @@ fn run(link: &Link, device: &str, socket: &mut Socket, poll: &mut Duration) -> R
 
 /// When each kind of delay was last logged, so a stuck connection writes a line every [`LOG_EVERY`], not thousands.
 #[derive(Default)]
-pub(crate) struct Late([Option<Instant>; 3]);
+pub(crate) struct Late {
+    logged: [Option<Instant>; 3],
+    /// How far this computer's clock is ahead of the server's, as the last quick pong said (servers that send their
+    /// time with it): a message's `at` is the server's time, and a clock a second off would make every one look late.
+    skew_ms: i64,
+}
 
 impl Late {
     const QUEUE: usize = 0;
@@ -293,9 +307,9 @@ impl Late {
     const RELAYED: usize = 2;
 
     fn due(&mut self, kind: usize) -> bool {
-        let due = self.0[kind].is_none_or(|at| at.elapsed() >= LOG_EVERY);
+        let due = self.logged[kind].is_none_or(|at| at.elapsed() >= LOG_EVERY);
         if due {
-            self.0[kind] = Some(Instant::now());
+            self.logged[kind] = Some(Instant::now());
         }
         due
     }
@@ -323,7 +337,11 @@ enum Frame {
     Error {
         code: String,
     },
-    Pong,
+    Pong {
+        /// The server's time (Unix ms); older servers don't send it.
+        #[serde(default)]
+        at: Option<u64>,
+    },
     #[serde(other)]
     Other,
 }
@@ -336,7 +354,7 @@ impl Frame {
             Frame::Presence { .. } => "presence",
             Frame::Message { .. } => "message",
             Frame::Error { .. } => "error",
-            Frame::Pong => "pong",
+            Frame::Pong { .. } => "pong",
             Frame::Other => "other",
         }
     }
@@ -363,9 +381,15 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket, late: &m
                 }
             }
             let phones: Vec<String> = shared.saved.phones.iter().map(|p| p.id.clone()).collect();
+            let gone: Vec<String> = shared.channels.keys().filter(|id| !phones.contains(id)).cloned().collect();
+            for phone in &gone {
+                shared.forget_phone(phone);
+            }
             shared.pushed.retain(|id, _| phones.contains(id));
-            shared.channels.retain(|id, _| phones.contains(id));
             drop(shared);
+            for phone in &gone {
+                link.inner.outbox.forget_pushes(phone);
+            }
             for peer in &peers {
                 link.set_online(&peer.id, peer.online);
             }
@@ -379,7 +403,8 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket, late: &m
         }
         Frame::Message { id, from, body, at } => {
             // How long after the server took it this computer got it: past a second, the way here is backed up.
-            let relayed = at.as_deref().and_then(rfc3339_ms).map(|at| now_ms().saturating_sub(at));
+            let relayed =
+                at.as_deref().and_then(rfc3339_ms).map(|at| (now_ms() as i64 - late.skew_ms - at as i64).max(0) as u64);
             if let Some(ms) = relayed.filter(|ms| *ms > LATE.as_millis() as u64) {
                 if late.due(Late::RELAYED) {
                     link.log(&format!(
@@ -411,7 +436,7 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket, late: &m
             eprintln!("link: server error {code} (device {device})");
             link.log(&format!("server error {code}"));
         }
-        Frame::Pong | Frame::Other => {}
+        Frame::Pong { .. } | Frame::Other => {}
     }
     Ok(())
 }
@@ -424,7 +449,22 @@ fn on_phone_message(
     relayed: Option<u64>,
 ) -> Result<()> {
     match message {
-        PhoneMessage::Sync { rev, features, watching } => link.sync(phone, rev, features, watching, was_live),
+        PhoneMessage::Sync { rev, features, watching, rows, older, older_states, older_issues } => {
+            let states = older_states.into_iter().filter_map(|(id, state)| {
+                let issues = older_issues.get(&id).copied().unwrap_or(0);
+                Some((TaskId(id.parse().ok()?), state, issues))
+            });
+            link.sync(phone, rev, features, watching, rows, Older { rows: older, states: states.collect() }, was_live)
+        }
+        // Worked out from the overview this computer has: quick, answered here.
+        PhoneMessage::TaskPage { project, before, limit, request } => {
+            link.send_to(phone, link.task_page(phone, project, before, limit, request))
+        }
+        PhoneMessage::PlanHistory { before, before_id, limit, request } => {
+            link.send_to(phone, link.plan_history(phone, before.map(|at| (at, before_id)), limit, request))
+        }
+        PhoneMessage::Branches { project } => link.send_to(phone, link.branches(project)),
+        PhoneMessage::OverviewAck { rev } => link.overview_acked(phone, rev),
         PhoneMessage::Fetch { task, after } => {
             // Reading a long task's events takes a while: off the receiving thread (docs/design/realtime-sync.md, A6).
             let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
@@ -680,8 +720,11 @@ fn set_read_timeout(socket: &Socket, timeout: Option<Duration>) -> Result<()> {
         MaybeTlsStream::Rustls(s) => &s.sock,
         _ => bail!("unexpected stream"),
     };
-    tcp.set_read_timeout(timeout)?;
-    Ok(())
+    // macOS refuses it (EINVAL) on a connection the other end has already closed: say that, not "invalid argument".
+    tcp.set_read_timeout(timeout).map_err(|err| match err.kind() {
+        ErrorKind::InvalidInput if cfg!(unix) => anyhow::anyhow!("the server closed the connection"),
+        _ => err.into(),
+    })
 }
 
 /// 读超时：Unix 上是 WouldBlock，Windows 上是 TimedOut。
@@ -700,6 +743,9 @@ mod tests {
         assert_eq!(rfc3339_ms("2024-02-29T23:59:59.5Z"), Some(1_709_251_199_500));
         assert_eq!(rfc3339_ms("2026-12-08T14:02:57Z"), Some(1_796_738_577_000));
         assert_eq!(rfc3339_ms("2026-12-08 14:02:57"), None);
+        // A pong says the server's time; an older server's doesn't.
+        assert!(matches!(serde_json::from_str(r#"{"type":"pong","at":5}"#), Ok(Frame::Pong { at: Some(5) })));
+        assert!(matches!(serde_json::from_str(r#"{"type":"pong"}"#), Ok(Frame::Pong { at: None })));
     }
 
     #[test]

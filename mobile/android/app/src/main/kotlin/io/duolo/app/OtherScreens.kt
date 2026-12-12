@@ -243,7 +243,9 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
                     project = it
                     base = null
                 }
-                Choice(t("newTask.baseBranch"), base ?: chosen?.branch.orEmpty(), chosen?.branches.orEmpty().map { it to it }) { base = it }
+                // A window's overview doesn't carry them: read for the project picked.
+                LaunchedEffect(chosen?.id) { chosen?.id?.let(model::loadBranches) }
+                Choice(t("newTask.baseBranch"), base ?: chosen?.branch.orEmpty(), chosen?.let(model::branches).orEmpty().map { it to it }) { base = it }
                 Choice(t("newTask.writerTitle"), model.agentName(writerKind), agents) {
                     if (it != writerKind) account = null
                     writer = it

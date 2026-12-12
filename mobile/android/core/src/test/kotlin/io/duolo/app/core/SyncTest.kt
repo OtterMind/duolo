@@ -6,6 +6,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
@@ -25,6 +26,7 @@ import org.bouncycastle.crypto.params.X25519PrivateKeyParameters
 import org.bouncycastle.crypto.params.X25519PublicKeyParameters
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -327,6 +329,9 @@ class SyncTest {
         until("check stored revision") {
             rig.received.any { it.text("type") == "sync" && it["rev"]?.jsonPrimitive?.longOrNull == 5L }
         }
+        // What it keeps outside the window goes with the other syncs, not the heartbeat's (docs/design/push-pacing.md, P5).
+        assertEquals(JsonArray(emptyList()), rig.received.first { it.text("type") == "sync" }["older"])
+        assertTrue(rig.received.filter { it.text("type") == "sync" && it["rev"]?.jsonPrimitive?.longOrNull == 5L }.all { "older" !in it })
         rig.desktop(overview(7, 3 to 0, state = "written"), "done")
         rig.desktop(overview(6, 3 to 0), "delayed")
         until("delayed snapshot handled") { "delayed" in rig.acked }
@@ -334,6 +339,261 @@ class SyncTest {
         rig.desktop(overview(8, 3 to 0), "resumed")
         until("resumed") { "resumed" in rig.acked }
         assertEquals("writing", rig.store.overview("mac")?.tasks?.first()?.state)
+        rig.engine.stop()
+    }
+
+    /** To a computer that asks again (docs/design/push-pacing.md, P6), the heartbeat's sync says only the rev and isn't
+     *  kept on the server; told to sync again, the phone says the rows it has and what it keeps. To one that doesn't,
+     *  the heartbeat's has the window's rows. The same as on iOS. */
+    @Test
+    fun heartbeatSaysOnlyTheRevToAComputerThatAsksAgain() = test {
+        val rig = Rig(SyncEngine.Timing(ping = 25))
+        rig.online()
+        fun rev(it: JsonObject) = it["rev"]?.jsonPrimitive?.longOrNull
+        fun rows(it: JsonObject) = (it["rows"] as? JsonArray)?.size ?: 0
+        rig.desktop("""{"v":1,"type":"overview","rev":4,"older":{},"tasks":[${task(3, "a")}]}""", "w")
+        until("a heartbeat's sync with the rows") {
+            rig.received.any { it.text("type") == "sync" && rev(it) == 4L && "older" !in it && rows(it) == 1 }
+        }
+        val asks = """{"v":1,"type":"overview","rev":5,"older":{},"features":["overview_ack","sync_again"],"tasks":[${task(3, "a")}]}"""
+        rig.desktop(asks, "o")
+        until("a heartbeat's sync") { rig.received.any { it.text("type") == "sync" && rev(it) == 5L && "older" !in it } }
+        val frames = rig.relay.sent.filter { it.text("type") == "send" }
+        for ((frame, message) in frames.zip(rig.received)) {
+            if (message.text("type") != "sync" || "older" in message) continue
+            assertTrue(frame.text("transient") == "true" && "ttl" !in frame)
+            if (rev(message) == 5L) assertTrue("rows" !in message)
+        }
+        val before = rig.received.size
+        rig.desktop("""{"v":1,"type":"sync_again"}""", "again")
+        until("a sync in full") { rig.received.drop(before).any { it.text("type") == "sync" && "older" in it } }
+        val full = rig.received.drop(before).first { it.text("type") == "sync" && "older" in it }
+        assertEquals(listOf("a"), (full["rows"] as JsonArray).map { it.jsonObject.text("v") })
+        rig.engine.stop()
+    }
+
+    /** A window's row. */
+    private fun task(id: Int, v: String, state: String = "written", review: String = "") =
+        """{"id":$id,"project":"shop","title":"T$id","status":"idle","state":"$state","writer":{"kind":"claude","name":"Claude"},""" +
+            """"reviewer":{"kind":"codex","name":"Codex"},"updatedAt":$id,"seq":2,"v":"$v"$review}"""
+
+    /** A window of the overview (docs/design/overview-size.md): a task that only left it keeps its conversation, a deleted
+     *  one doesn't; findings waiting for a decision are read and filled in; older tasks come in pages; a sync says which
+     *  rows the phone has. The same as on iOS. */
+    @Test
+    fun keepsAWindowOfTheOverview() = test {
+        val rig = Rig()
+        val brief = ""","review":{"finishedAt":1,"ok":false,"verdict":"issues","round":2,"brief":{"findings":2,"waiting":1,"unlooked":1,"v":"f1"}}"""
+        val window = """{"v":1,"type":"overview","rev":1,"older":{"shop":1},"tasks":[${task(5, "a")},${task(6, "b")},${task(7, "c", "issues", brief)}]}"""
+        for (id in listOf(5L, 6L)) {
+            val event = TaskEvent.parse(WireJson.parseToJsonElement("""{"task":$id,"seq":1,"at":1,"type":"message","speaker":"agent","agent":0,"text":"m"}""").jsonObject)
+            rig.store.append(listOf(event), id, 1, "mac")
+        }
+        rig.online()
+        rig.desktop(window, "w1")
+        // Findings waiting for a decision are read for the round the window counted them in.
+        until("findings asked") { rig.received.any { it.text("type") == "review_round" && it["task"]?.jsonPrimitive?.longOrNull == 7L && it["round"]?.jsonPrimitive?.longOrNull == 2L } }
+        val finding = """{"id":1,"severity":"critical","text":"Amounts use floats","fixed":false,"open":true}"""
+        rig.desktop("""{"v":1,"type":"review_round","task":7,"round":2,"review":{"finishedAt":1,"ok":false,"verdict":"issues","round":2,"findings":[$finding]},"output":"x"}""")
+        until("filled in") { rig.store.overview("mac")?.tasks?.firstOrNull { it.id == 7L }?.review?.findings?.size == 1 }
+        assertEquals(1, rig.store.overview("mac")?.tasks?.firstOrNull { it.id == 7L }?.review?.waitingCount)
+        // The task changes, its findings don't: they stay, and aren't asked for again.
+        rig.desktop("""{"v":1,"type":"overview_patch","rev":2,"base":1,"tasks":[${task(7, "c2", "issues", brief)}]}""")
+        until("task changed") { rig.store.overview("mac")?.rev == 2L }
+        rig.engine.refresh()
+        assertEquals(1, rig.store.overview("mac")?.tasks?.firstOrNull { it.id == 7L }?.review?.findings?.size)
+        assertEquals(1, rig.received.count { it.text("type") == "review_round" })
+
+        // 5 is older now, 6 is gone from the computer.
+        rig.desktop("""{"v":1,"type":"overview_patch","rev":3,"base":2,"removed":[5,6],"deleted":[6]}""", "p2")
+        until("patched") { rig.store.overview("mac")?.rev == 3L }
+        assertTrue(rig.store.lastSeq("mac", 5) == 1L && rig.store.lastSeq("mac", 6) == 0L)
+        // The one that left is still listed, as a page's row: the pages go on from older ones.
+        assertEquals(listOf(7L, 5L), rig.store.overview("mac")?.tasks?.map { it.id })
+
+        // Older tasks in pages, after the window's.
+        assertTrue(rig.engine.loadOlderTasks(null))
+        until("page asked") { rig.asked("task_page") }
+        rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(2, "d")}],"more":true}""")
+        until("page kept") { rig.store.overview("mac")?.tasks?.any { it.id == 2L } == true }
+        assertTrue(rig.engine.loadOlderTasks(null))
+        until("next page") { rig.received.lastOrNull { it.text("type") == "task_page" }?.get("before")?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull == 2L }
+
+        // Tasks outside the window: 2 renamed, 5 gone from the computer; 9 was never read, and stays out.
+        val renamed = task(2, "d2").replace("\"T2\"", "\"Renamed\"")
+        rig.desktop("""{"v":1,"type":"overview_patch","rev":4,"base":3,"deleted":[5],"olderTasks":[$renamed,${task(9, "e")}]}""")
+        // Waited for as a whole: the engine applies the patch, then forgets what went.
+        until("older patched") { rig.store.overview("mac")?.let { it.rev == 4L && it.tasks.map { t -> t.id } == listOf(7L, 2L) } == true }
+        assertEquals("Renamed", rig.store.overview("mac")?.tasks?.last()?.title)
+
+        // Back again: the phone says which rows it has, in the window and outside it (docs/design/push-pacing.md, P5).
+        rig.engine.refresh()
+        until("rows") {
+            rig.received.lastOrNull { it.text("type") == "sync" }?.get("rows")?.jsonArray?.map { it.jsonObject.getValue("id").jsonPrimitive.long } == listOf(7L)
+        }
+        val older = rig.received.last { it.text("type") == "sync" }.getValue("older").jsonArray.map {
+            "${it.jsonObject.getValue("id").jsonPrimitive.long} ${it.jsonObject.getValue("v").jsonPrimitive.content}"
+        }
+        assertEquals(listOf("2 d2"), older)
+
+        // A computer that doesn't know what it sent: the pages read before may be stale, and are read again.
+        rig.desktop("""{"v":1,"type":"overview_patch","rev":5,"base":4,"set":{"older":{"shop":2}},"whole":true}""")
+        until("whole patch") { rig.store.overview("mac")?.let { it.rev == 5L && it.tasks.map { t -> t.id } == listOf(7L) } == true }
+        assertTrue(rig.engine.loadOlderTasks(null))
+        until("from the window's end") { rig.received.lastOrNull { it.text("type") == "task_page" }?.let { it["before"] == null } == true }
+
+        // So does a whole window: they go on from where it ends now.
+        rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(2, "d2")}],"more":true}""")
+        until("page kept again") { rig.store.overview("mac")?.tasks?.any { it.id == 2L } == true }
+        rig.desktop("""{"v":1,"type":"overview","rev":6,"older":{"shop":2},"tasks":[${task(7, "c")}]}""")
+        until("window") { rig.store.overview("mac")?.let { it.rev == 6L && it.tasks.map { t -> t.id } == listOf(7L) } == true }
+        rig.engine.stop()
+    }
+
+    /** The states the plan history gave of tasks it had no rows for follow the patches: one gone is dropped (closed), one
+     *  with a new row is kept as that row. The same as on iOS. */
+    @Test
+    fun planStatesFollowPatches() = test {
+        val rig = Rig()
+        val changes = mutableListOf<SyncEngine.Change>()
+        val watching = launch { rig.engine.changes.collect { changes += it } }
+        fun last() = changes.filterIsInstance<SyncEngine.Change.PlanStates>().lastOrNull()?.states
+        rig.online()
+        rig.desktop("""{"v":1,"type":"overview","rev":10,"older":{"shop":3},"tasks":[${task(7, "a")}]}""")
+        until("window") { rig.store.overview("mac")?.rev == 10L }
+        assertTrue(rig.engine.requestPlanHistory(null))
+        until("asked") { rig.asked("plan_history") }
+        val request = rig.received.last { it.text("type") == "plan_history" }.text("request")
+        val agent = """{"kind":"claude","name":"Claude"}"""
+        val plan = """{"id":1,"title":"P","createdAt":1,"items":[{"title":"x","writer":$agent,"reviewer":$agent,"created":5},""" +
+            """{"title":"y","writer":$agent,"reviewer":$agent,"created":6}],"status":"approved"}"""
+        rig.desktop("""{"v":1,"type":"plan_history","plans":[$plan],"states":{"5":"issues","6":"writing"},"issues":{"5":3},"more":false,"rev":10,"request":"$request"}""")
+        until("states") { last() == mapOf(5L to PlanTaskState("issues", 3), 6L to PlanTaskState("writing")) }
+        // Said with each sync, for the computer to tell it when they change or go.
+        rig.engine.refresh()
+        until("said") { rig.received.lastOrNull { it.text("type") == "sync" }?.get("olderStates")?.jsonObject?.get("5")?.jsonPrimitive?.content == "issues" }
+        assertEquals("writing", rig.received.last { it.text("type") == "sync" }.getValue("olderStates").jsonObject.getValue("6").jsonPrimitive.content)
+        // With how many issues: a review again with as many found but other ones still says issues.
+        assertEquals("""{"5":3}""", rig.received.last { it.text("type") == "sync" }["olderIssues"].toString())
+        // A page gives 6's row: the sync says the row and not the state as well, so each task counts once.
+        assertTrue(rig.engine.loadOlderTasks(null))
+        until("page asked") { rig.asked("task_page") }
+        rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(6, "w")}],"more":true}""")
+        until("page kept") { rig.store.overview("mac")?.tasks?.any { it.id == 6L } == true }
+        rig.engine.refresh()
+        until("row said") { rig.received.lastOrNull { it.text("type") == "sync" }?.get("older")?.jsonArray?.any { it.jsonObject["id"]?.jsonPrimitive?.longOrNull == 6L } == true }
+        assertEquals(setOf("5"), rig.received.last { it.text("type") == "sync" }.getValue("olderStates").jsonObject.keys)
+        rig.desktop("""{"v":1,"type":"overview_patch","rev":11,"base":10,"deleted":[5],"olderTasks":[${task(6, "b", "passed")}]}""")
+        until("followed") { last() == emptyMap<Long, PlanTaskState>() }
+        assertEquals("passed", rig.store.overview("mac")?.tasks?.firstOrNull { it.id == 6L }?.state)
+        watching.cancel()
+        rig.engine.stop()
+    }
+
+    /** To a computer that waits for it, the phone says it has each overview and patch (docs/design/push-pacing.md, P2);
+     *  to one that doesn't, it says nothing. The same as on iOS. */
+    @Test
+    fun saysItHasEachOverview() = test {
+        val rig = Rig()
+        fun acks() = rig.received.filter { it.text("type") == "overview_ack" }.map { it["rev"]?.jsonPrimitive?.longOrNull }
+        rig.online()
+        rig.desktop("""{"v":1,"type":"overview","rev":1,"features":["overview_ack"],"tasks":[${task(7, "a")}]}""")
+        until("acked") { acks() == listOf(1L) }
+        rig.desktop("""{"v":1,"type":"overview_patch","rev":2,"base":1,"tasks":[${task(7, "b")}]}""")
+        until("patch acked") { acks() == listOf(1L, 2L) }
+        rig.desktop("""{"v":1,"type":"overview_patch","rev":3,"base":2,"set":{"features":[]}}""")
+        until("patched") { rig.store.overview("mac")?.rev == 3L }
+        rig.desktop("""{"v":1,"type":"overview","rev":4,"tasks":[${task(7, "c")}]}""")
+        until("saved") { rig.store.overview("mac")?.rev == 4L }
+        assertEquals("a computer that doesn't wait for them", listOf(1L, 2L), acks())
+        rig.engine.stop()
+    }
+
+    /** A round that finds what the last one did has findings of the same version: they are read for it all the same. The
+     *  same as on iOS. */
+    @Test
+    fun aRoundThatFindsTheSameIsReadForItself() = test {
+        val rig = Rig()
+        fun brief(round: Int) =
+            ""","review":{"finishedAt":1,"ok":false,"verdict":"issues","round":$round,"brief":{"findings":1,"waiting":1,"unlooked":1,"v":"f1"}}"""
+        fun answer(round: Int): String {
+            val finding = """{"id":1,"severity":"critical","text":"Amounts use floats","fixed":false,"open":true}"""
+            return """{"v":1,"type":"review_round","task":7,"round":$round,"review":{"finishedAt":1,"ok":false,"verdict":"issues","round":$round,"findings":[$finding]},"output":"x"}"""
+        }
+        fun asked(round: Int) = rig.received.any { it.text("type") == "review_round" && it["round"]?.jsonPrimitive?.longOrNull == round.toLong() }
+        fun findings() = rig.store.overview("mac")?.tasks?.firstOrNull { it.id == 7L }?.review?.findings?.size
+        rig.online()
+        rig.desktop("""{"v":1,"type":"overview","rev":1,"older":{},"tasks":[${task(7, "a", "issues", brief(1))}]}""")
+        until("round 1 asked") { asked(1) }
+        rig.desktop(answer(1))
+        until("round 1 filled in") { findings() == 1 }
+        rig.desktop("""{"v":1,"type":"overview_patch","rev":2,"base":1,"tasks":[${task(7, "b", "issues", brief(2))}]}""")
+        until("round 2 asked") { asked(2) }
+        rig.desktop(answer(2))
+        until("round 2 filled in") { findings() == 1 }
+        rig.engine.stop()
+    }
+
+    /** A page read before a patch doesn't undo it: a task the patch had gone stays gone, one it changed is as it had it
+     *  (read before or not). One read after is kept; ones asked for before a whole window aren't, whenever read. The same
+     *  as on iOS. */
+    @Test
+    fun aPageReadBeforeAPatchDoesNotUndoIt() = test {
+        val rig = Rig()
+        var asked = 0
+        /** The name of the next page or plan history the phone asks for. */
+        suspend fun ask(type: String): String {
+            until("asked") { rig.received.count { it.text("type") == "task_page" || it.text("type") == "plan_history" } > asked }
+            asked += 1
+            val request = rig.received.lastOrNull { it.text("type") == type }?.text("request")
+            assertNotNull(request)
+            return request.orEmpty()
+        }
+        rig.online()
+        rig.desktop("""{"v":1,"type":"overview","rev":10,"older":{"shop":3},"tasks":[${task(7, "a")}]}""")
+        until("window") { rig.store.overview("mac")?.rev == 10L }
+        assertTrue(rig.engine.loadOlderTasks(null))
+        var request = ask("task_page")
+        rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(5, "b")},${task(4, "c")}],"more":true,"rev":10,"request":"$request"}""")
+        until("page") { rig.store.overview("mac")?.tasks?.size == 3 }
+        // Plans asked for; meanwhile 5 is gone, 4 and 6 (not read yet) renamed; then the plans, read before that.
+        assertTrue(rig.engine.requestPlanHistory(null))
+        request = ask("plan_history")
+        val renamed = task(4, "c2").replace("\"T4\"", "\"Renamed\"")
+        val six = task(6, "f2").replace("\"T6\"", "\"Six\"")
+        rig.desktop("""{"v":1,"type":"overview_patch","rev":12,"base":10,"deleted":[5],"olderTasks":[$renamed,$six]}""")
+        until("patched") { rig.store.overview("mac")?.rev == 12L }
+        val agent = """{"kind":"claude","name":"Claude"}"""
+        val plan = """{"id":1,"title":"P","createdAt":1,"items":[{"title":"x","writer":$agent,"reviewer":$agent,"created":5},""" +
+            """{"title":"y","writer":$agent,"reviewer":$agent,"created":4}],"status":"approved"}"""
+        rig.desktop("""{"v":1,"type":"plan_history","plans":[$plan],"tasks":[${task(5, "b")},${task(4, "c")},${task(6, "f")}],"more":false,"rev":11,"request":"$request"}""")
+        assertTrue(rig.engine.loadOlderTasks(null))
+        request = ask("task_page")
+        rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(3, "d")}],"more":false,"rev":12,"request":"$request"}""")
+        until("later page") { rig.store.overview("mac")?.tasks?.any { it.id == 3L } == true }
+        assertEquals(setOf(7L, 4L, 6L, 3L), rig.store.overview("mac")?.tasks?.map { it.id }?.toSet())
+        assertEquals("Renamed", rig.store.overview("mac")?.tasks?.firstOrNull { it.id == 4L }?.title)
+        assertEquals("Six", rig.store.overview("mac")?.tasks?.firstOrNull { it.id == 6L }?.title)
+
+        // Asked for, then a whole window: those answers are dropped, though read after it, and the pages go on from its end.
+        assertTrue(rig.engine.loadOlderTasks(null))
+        val page = ask("task_page")
+        assertTrue(rig.engine.requestPlanHistory(null))
+        val plans = ask("plan_history")
+        rig.desktop("""{"v":1,"type":"overview","rev":20,"older":{"shop":3},"tasks":[${task(7, "a")}]}""")
+        until("whole window") { rig.store.overview("mac")?.rev == 20L }
+        rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(2, "g")}],"more":false,"rev":21,"request":"$page"}""")
+        rig.desktop("""{"v":1,"type":"plan_history","plans":[$plan],"tasks":[${task(8, "h")}],"more":false,"rev":21,"request":"$plans"}""")
+        assertTrue(rig.engine.loadOlderTasks(null))
+        request = ask("task_page")
+        assertNull(rig.received.lastOrNull { it.text("type") == "task_page" }?.get("before"))
+        rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(1, "i")}],"more":true,"rev":21,"request":"$request"}""")
+        until("page after it") { rig.store.overview("mac")?.tasks?.any { it.id == 1L } == true }
+        assertEquals(setOf(7L, 1L), rig.store.overview("mac")?.tasks?.map { it.id }?.toSet())
+        assertTrue(rig.engine.loadOlderTasks(null))
+        until("from the page after it") {
+            rig.received.lastOrNull { it.text("type") == "task_page" }?.get("before")?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull == 1L
+        }
         rig.engine.stop()
     }
 

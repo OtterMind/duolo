@@ -60,5 +60,25 @@
       "sha256": "02a3e298f1533f62558c58e4c70edcab9af5a50d62d925fd5390942020fb0fb8",
       "body": "AZadpKuyucDHztXc4wFueUDDshufPqpB1ctazh7Akm5nPDreSzi5D9vswYSH"
     }
+  ],
+  "deflated": [
+    {
+      "direction": "desktopToPhone",
+      "id": "d-1",
+      "from": "desktop-1",
+      "to": "phone-1",
+      "nonce": "eH+GjZSboqmwt77F",
+      "plaintext": "{\"v\":1,\"type\":\"overview\",\"rev\":7,\"tasks\":[{\"id\":1,\"title\":\"任务 1\",\"status\":\"idle\"},{\"id\":2,\"title\":\"任务 2\",\"status\":\"idle\"},{\"id\":3,\"title\":\"任务 3\",\"status\":\"idle\"},{\"id\":4,\"title\":\"任务 4\",\"status\":\"idle\"},{\"id\":5,\"title\":\"任务 5\",\"status\":\"idle\"},{\"id\":6,\"title\":\"任务 6\",\"status\":\"idle\"},{\"id\":7,\"title\":\"任务 7\",\"status\":\"idle\"},{\"id\":8,\"title\":\"任务 8\",\"status\":\"idle\"},{\"id\":9,\"title\":\"任务 9\",\"status\":\"idle\"},{\"id\":10,\"title\":\"任务 10\",\"status\":\"idle\"},{\"id\":11,\"title\":\"任务 11\",\"status\":\"idle\"},{\"id\":12,\"title\":\"任务 12\",\"status\":\"idle\"},{\"id\":13,\"title\":\"任务 13\",\"status\":\"idle\"},{\"id\":14,\"title\":\"任务 14\",\"status\":\"idle\"},{\"id\":15,\"title\":\"任务 15\",\"status\":\"idle\"},{\"id\":16,\"title\":\"任务 16\",\"status\":\"idle\"},{\"id\":17,\"title\":\"任务 17\",\"status\":\"idle\"},{\"id\":18,\"title\":\"任务 18\",\"status\":\"idle\"},{\"id\":19,\"title\":\"任务 19\",\"status\":\"idle\"},{\"id\":20,\"title\":\"任务 20\",\"status\":\"idle\"},{\"id\":21,\"title\":\"任务 21\",\"status\":\"idle\"},{\"id\":22,\"title\":\"任务 22\",\"status\":\"idle\"},{\"id\":23,\"title\":\"任务 23\",\"status\":\"idle\"},{\"id\":24,\"title\":\"任务 24\",\"status\":\"idle\"},{\"id\":25,\"title\":\"任务 25\",\"status\":\"idle\"},{\"id\":26,\"title\":\"任务 26\",\"status\":\"idle\"},{\"id\":27,\"title\":\"任务 27\",\"status\":\"idle\"},{\"id\":28,\"title\":\"任务 28\",\"status\":\"idle\"},{\"id\":29,\"title\":\"任务 29\",\"status\":\"idle\"},{\"id\":30,\"title\":\"任务 30\",\"status\":\"idle\"},{\"id\":31,\"title\":\"任务 31\",\"status\":\"idle\"},{\"id\":32,\"title\":\"任务 32\",\"status\":\"idle\"},{\"id\":33,\"title\":\"任务 33\",\"status\":\"idle\"},{\"id\":34,\"title\":\"任务 34\",\"status\":\"idle\"},{\"id\":35,\"title\":\"任务 35\",\"status\":\"idle\"},{\"id\":36,\"title\":\"任务 36\",\"status\":\"idle\"},{\"id\":37,\"title\":\"任务 37\",\"status\":\"idle\"},{\"id\":38,\"title\":\"任务 38\",\"status\":\"idle\"},{\"id\":39,\"title\":\"任务 39\",\"status\":\"idle\"},{\"id\":40,\"title\":\"任务 40\",\"status\":\"idle\"}]}",
+      "body": "Anh/ho2Um6KpsLe+xZbc9AWQnmueaju0x1+1qUgklptKv3EwZDG2F+kYfijLAqJRa3vj2FnT3DJ4zB5SeuX6CYIccDXHGBEjUfjg1v0oUkgvK93df2VV30vx5YuLFUBP0IMLvfuyx23TyFjhO83nNJRejyfAM4HwjpbY8FCRIPMYaTyRsw8MUJ1hq8j21Dwa/BEc2STIT18BtV2fxdGAZdCOxuBVE3lFdzAoqVvHQVfA/Y9pAN7LLwlHhF/TfvndLVyWccS/kEt54vEYaIJGfAiRWYjFfev1afu1cT1/VZ3kVfyxwbb4kY73XZZygfwMZIsGLuJbAzhozES7/JRiON9Q2Ie/cWmFY+GNBEeIFPxzDVeqjqn6aLMOgqlyWx/5bw+dmb5qHXrk"
+    },
+    {
+      "direction": "desktopToPhone",
+      "id": "d-2",
+      "from": "desktop-1",
+      "to": "phone-1",
+      "nonce": "gomQl56lrLO6wcjP",
+      "plaintext": "",
+      "body": "AoKJkJeepayzusHIz+gG9FWHBuSbpF8u5gS0M0qqNg=="
+    }
   ]
 }

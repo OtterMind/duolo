@@ -163,7 +163,8 @@ struct TaskListView: View {
                                 .id("\(row.id)-\(row.state.code)")
                         }
                     }
-                    if visible.isEmpty && newTasksWaiting.isEmpty {
+                    if model.hasOlderTasks { olderTasks }
+                    if visible.isEmpty && newTasksWaiting.isEmpty && !model.hasOlderTasks {
                         VStack(spacing: 6) {
                             Text(all.isEmpty ? t("sidebar.noTasks") : t("mobile.empty.filtered")).font(.app(16, .medium))
                             if all.isEmpty {
@@ -184,6 +185,23 @@ struct TaskListView: View {
             .environment(\.defaultMinListRowHeight, 0)
             .refreshable { await model.refresh() }
         }
+    }
+
+    /// The computer sends the tasks that need you, are at work or changed lately; older ones are read a page at a time.
+    private var olderTasks: some View {
+        Button {
+            Task { await model.loadOlderTasks() }
+        } label: {
+            HStack(spacing: 8) {
+                if model.loadingOlder { ProgressView() }
+                Text(model.t("mobile.olderTasks")).font(.app(15, .medium))
+            }
+            .foregroundStyle(Palette.greenText)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.loadingOlder)
     }
 
     /// 电脑还没收到的新任务，也要看得到。

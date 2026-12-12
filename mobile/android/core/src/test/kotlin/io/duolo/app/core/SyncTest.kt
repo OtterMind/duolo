@@ -392,11 +392,15 @@ class SyncTest {
         until("older patched") { rig.store.overview("mac")?.let { it.rev == 4L && it.tasks.map { t -> t.id } == listOf(7L, 2L) } == true }
         assertEquals("Renamed", rig.store.overview("mac")?.tasks?.last()?.title)
 
-        // Back again: the phone says which rows it has.
+        // Back again: the phone says which rows it has, in the window and outside it (docs/design/push-pacing.md, P5).
         rig.engine.refresh()
         until("rows") {
             rig.received.lastOrNull { it.text("type") == "sync" }?.get("rows")?.jsonArray?.map { it.jsonObject.getValue("id").jsonPrimitive.long } == listOf(7L)
         }
+        val older = rig.received.last { it.text("type") == "sync" }.getValue("older").jsonArray.map {
+            "${it.jsonObject.getValue("id").jsonPrimitive.long} ${it.jsonObject.getValue("v").jsonPrimitive.content}"
+        }
+        assertEquals(listOf("2 d2"), older)
 
         // A computer that doesn't know what it sent: the pages read before may be stale, and are read again.
         rig.desktop("""{"v":1,"type":"overview_patch","rev":5,"base":4,"set":{"older":{"shop":2}},"whole":true}""")
@@ -431,6 +435,10 @@ class SyncTest {
             """{"title":"y","writer":$agent,"reviewer":$agent,"created":6}],"status":"approved"}"""
         rig.desktop("""{"v":1,"type":"plan_history","plans":[$plan],"states":{"5":"issues","6":"writing"},"issues":{"5":3},"more":false,"rev":10,"request":"$request"}""")
         until("states") { last() == mapOf(5L to PlanTaskState("issues", 3), 6L to PlanTaskState("writing")) }
+        // Said with each sync, for the computer to tell it when they change or go.
+        rig.engine.refresh()
+        until("said") { rig.received.lastOrNull { it.text("type") == "sync" }?.get("olderStates")?.jsonObject?.get("5")?.jsonPrimitive?.content == "issues" }
+        assertEquals("writing", rig.received.last { it.text("type") == "sync" }.getValue("olderStates").jsonObject.getValue("6").jsonPrimitive.content)
         rig.desktop("""{"v":1,"type":"overview_patch","rev":11,"base":10,"deleted":[5],"olderTasks":[${task(6, "b", "passed")}]}""")
         until("followed") { last() == emptyMap<Long, PlanTaskState>() }
         assertEquals("passed", rig.store.overview("mac")?.tasks?.firstOrNull { it.id == 6L }?.state)

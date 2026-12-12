@@ -93,6 +93,9 @@ pub mod feature {
         /// Says it has each overview ([`super::super::PhoneMessage::OverviewAck`]) to a computer with
         /// [`super::OVERVIEW_ACK`].
         pub const OVERVIEW_ACK: &str = "overview_ack";
+        /// Says in each `sync` the tasks it keeps outside the window and their versions
+        /// ([`super::super::PhoneMessage::Sync`]'s `older`), all of them.
+        pub const OLDER_VERSIONS: &str = "older_versions";
     }
 }
 
@@ -136,6 +139,14 @@ pub enum PhoneMessage {
         /// phones reading [`feature::phone::OVERVIEW_WINDOW`] send it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         rows: Vec<RowVersion>,
+        /// The version of each task this phone keeps outside the window, the latest 2048 at most: what the computer
+        /// patches it with goes by this, not by what it took it to have given it (docs/design/push-pacing.md, P5). Only
+        /// phones reading [`feature::phone::OLDER_VERSIONS`] send it, and theirs is all they keep.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        older: Vec<RowVersion>,
+        /// The tasks the plan history gave this phone only the state of ([`DesktopMessage::PlanHistory`]), by id.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        older_states: std::collections::BTreeMap<String, TaskState>,
     },
     /// 要任务第 `after` 条之后的事件（打开任务、发现中间缺了几条时）。
     Fetch { task: TaskId, after: u64 },

@@ -12,9 +12,10 @@
 //! SOAK_WORKING=k has the k latest tasks at work, one of them saying something each change, and no task renamed;
 //! SOAK_STATE_EVERY=j has the first of them stop for the user and go on, every j changes; SOAK_TICK_MS is how often
 //! something changes (default 5000); SOAK_RENAME_OLD=k renames one of the oldest tasks every k changes, in turn;
-//! SOAK_RENAME_ALL_AT=j renames every copy at change j; SOAK_PLANS=1 adds ten recent plans with no tasks and two old
-//! ones of 150 old tasks each (read with the request history); SOAK_SECS is how long it runs (default 600). The link
-//! keeps its pairing in SOAK_DIR between runs.
+//! SOAK_RENAME_ALL_AT=j renames every copy at change j, as does a file `rename-all` put in SOAK_DIR (taken away then),
+//! their titles SOAK_RENAME_PAD characters longer (default none: many patches' worth to cut off); SOAK_PLANS=1 adds
+//! ten recent plans with no tasks and two old ones of 150 old tasks each (read with the request history); SOAK_SECS is
+//! how long it runs (default 600). The link keeps its pairing in SOAK_DIR between runs.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -190,6 +191,7 @@ fn soak() {
     let start = Instant::now();
     let end = start + Duration::from_secs(secs);
     let mut n = 0;
+    let mut renames = 0;
     while Instant::now() < end {
         std::thread::sleep(tick);
         n += 1;
@@ -230,11 +232,15 @@ fn soak() {
                     println!("renamed task {} at {n}", id.0);
                 }
             }
-            if env("SOAK_RENAME_ALL_AT").is_some_and(|j| n == j.parse::<usize>().unwrap()) {
+            let asked = std::fs::remove_file(dir.join("rename-all")).is_ok();
+            if asked || env("SOAK_RENAME_ALL_AT").is_some_and(|j| n == j.parse::<usize>().unwrap()) {
+                renames += 1;
+                let pad = "·".repeat(env("SOAK_RENAME_PAD").map_or(0, |k| k.parse().unwrap()));
                 for task in overview.tasks.iter_mut().filter(|t| t.id.0 >= 10_000) {
-                    task.title = format!("{} (renamed)", task.title);
+                    let name = task.title.split(" (renamed").next().unwrap_or_default().to_string();
+                    task.title = format!("{name} (renamed {renames}){pad}");
                 }
-                println!("renamed every copy at {n}");
+                println!("renamed every copy ({renames}) at {n}");
             }
             // Writers at work on what the review found: the tasks change, their findings don't.
             if env("SOAK_TALK").is_some() {

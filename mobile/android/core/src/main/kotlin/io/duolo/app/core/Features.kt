@@ -49,7 +49,11 @@ object PhoneFeature {
 
     /** Says it has each overview ([PhoneMessage.OverviewAck]) to a computer with [Feature.OVERVIEW_ACK]. */
     const val OVERVIEW_ACK = "overview_ack"
-    val ALL = listOf(SUMMARY, OVERVIEW_PATCH, OVERVIEW_WINDOW, DEFLATE, OVERVIEW_ACK)
+
+    /** Says in each `sync` the tasks it keeps outside the window and their versions ([PhoneMessage.Sync.older]), all of
+     *  them. */
+    const val OLDER_VERSIONS = "older_versions"
+    val ALL = listOf(SUMMARY, OVERVIEW_PATCH, OVERVIEW_WINDOW, DEFLATE, OVERVIEW_ACK, OLDER_VERSIONS)
 }
 
 /** Whether something can be done on a task, and if not, why. */

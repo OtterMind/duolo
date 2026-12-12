@@ -219,6 +219,25 @@ public final class LocalStore: @unchecked Sendable {
         }
     }
 
+    /// The tasks kept outside the window and their versions, the latest first and `limit` at most, for
+    /// `PhoneMessage.sync`: the computer patches them by it (docs/design/push-pacing.md, P5).
+    public func olderRows(_ computer: String, limit: Int = 2048) throws -> [RowVersion] {
+        struct Head: Decodable {
+            var id: Int64
+            var v: String?
+            var updatedAt: Int64?
+        }
+        return try read { db in
+            let decoder = JSONDecoder()
+            let rows = try db.query("select json from older_task where computer = ?", .text(computer)) { $0.text(0) }
+            return rows.compactMap { try? decoder.decode(Head.self, from: Data($0.utf8)) }
+                .filter { !($0.v ?? "").isEmpty }
+                .sorted { ($0.updatedAt ?? 0, $0.id) > ($1.updatedAt ?? 0, $1.id) }
+                .prefix(limit)
+                .map { RowVersion(id: $0.id, v: $0.v ?? "") }
+        }
+    }
+
     /// Keeps tasks read in a page (older than the window).
     public func saveOlder(_ tasks: [TaskOverview], for computer: String) throws {
         let rows = try tasks.map { ($0.id, try Self.encode($0)) }

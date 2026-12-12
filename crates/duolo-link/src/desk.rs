@@ -405,7 +405,14 @@ mod tests {
     fn decodes_phone_messages_and_ignores_unknown_ones() {
         assert_eq!(
             decode(br#"{"v":1,"type":"sync"}"#),
-            Some(PhoneMessage::Sync { rev: None, features: vec![], watching: None, rows: vec![] })
+            Some(PhoneMessage::Sync {
+                rev: None,
+                features: vec![],
+                watching: None,
+                rows: vec![],
+                older: vec![],
+                older_states: Default::default()
+            })
         );
         assert_eq!(
             decode(br#"{"v":1,"type":"fetch","task":3,"after":10}"#),

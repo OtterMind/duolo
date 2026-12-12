@@ -178,6 +178,14 @@ struct Shared {
     pushed: HashMap<String, notify::Burst>,
 }
 
+/// What a phone says it keeps outside its window in a `sync` ([`duolo_core::wire::PhoneMessage::Sync`]'s `older` and
+/// `olderStates`).
+#[derive(Debug, Default)]
+pub(crate) struct Older {
+    pub rows: Vec<duolo_core::wire::RowVersion>,
+    pub states: Vec<(duolo_core::TaskId, duolo_core::wire::TaskState)>,
+}
+
 /// The overview as a phone gets it ([`Link::shown`]).
 #[derive(Clone)]
 enum Shown {
@@ -464,8 +472,10 @@ impl Link {
         self.send_to(phone, message);
     }
 
-    /// A phone's `sync`: what it reads, the tasks it watches, and the overview it has (`rev`). It gets the current
-    /// overview when it has another: only what changed when that is the one last sent to it.
+    /// A phone's `sync`: what it reads, the tasks it watches, the overview it has (`rev`) and what it keeps outside its
+    /// window. It gets the current overview when it has another: only what changed when that is the one last sent to
+    /// it; and the rows outside the window that differ from what it keeps.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sync(
         &self,
         phone: &str,
@@ -473,9 +483,11 @@ impl Link {
         features: Vec<String>,
         watching: Option<Vec<duolo_core::TaskId>>,
         rows: Vec<duolo_core::wire::RowVersion>,
+        older: Older,
         was_live: bool,
     ) {
         let reads_otherwise = self.set_phone_features(phone, features);
+        let reports = self.reads(phone, feature::phone::OLDER_VERSIONS);
         let mut missed = false;
         // It asks for the current state: what it has of the last overview doesn't matter any more.
         self.inner.outbox.acked(phone);
@@ -491,6 +503,12 @@ impl Link {
                 Some(tasks) => shared.watching.insert(phone.to_string(), tasks.into_iter().collect()),
                 None => shared.watching.remove(phone),
             };
+            // What it keeps outside the window, as it says: what this computer took it to have given it may have been
+            // lost on the way (docs/design/push-pacing.md, P5).
+            if reports {
+                let kept = window::Kept::reported(&older.rows, &older.states, rev.unwrap_or(0));
+                shared.kept.insert(phone.to_string(), kept);
+            }
             // It doesn't have what was last sent to it (it missed some, or this computer restarted): all of it next,
             // or only the rows that differ from what it says it has.
             if shared.sent.get(phone).map(|o| o.overview().rev) != rev {
@@ -510,27 +528,38 @@ impl Link {
             Some(_) => self.inner.outbox.push_overview(phone),
             None => {
                 let shared = self.shared();
-                // It missed one made for it alone (rows outside the window): those it keeps may be older than this
-                // computer takes them for, so it gets the window again under a rev of its own, and reads the pages
-                // again.
-                if missed && shared.kept.contains_key(phone) && shared.resume.contains_key(phone) {
+                // One that doesn't say what it keeps and missed one made for it alone (rows outside the window): those
+                // it keeps may be older than this computer takes them for, so it gets the window again under a rev of
+                // its own, and reads the pages again.
+                if missed && !reports && shared.kept.contains_key(phone) && shared.resume.contains_key(phone) {
                     drop(shared);
+                    self.log(&format!("phone {} missed a patch of its own: its window again", log::short(phone)));
                     self.inner.outbox.push_overview(phone);
                     return;
                 }
-                // Its rows outside the window that the last patch had no room for: the rest, as the pushes queued were
-                // dropped while it was away.
-                if shared.behind.contains(phone) {
-                    drop(shared);
-                    self.inner.outbox.push_overview(phone);
-                    return;
-                }
+                // Rows outside the window that the last patch had no room for (the pushes queued were dropped while it
+                // was away), or that differ from what it says it keeps.
+                let behind = shared.behind.contains(phone);
+                let kept = shared.kept.get(phone).cloned().filter(|_| reports);
                 drop(shared);
-                // It has the current one: what changes next goes as a patch. Recorded only while that is still the one
-                // it said it has: one published since goes to it as usual.
                 let whole = self.shared().overview.clone().filter(|o| Some(o.rev) == rev);
                 let Some(whole) = whole else { return };
                 let shown = self.shown(phone, &whole);
+                let differs = match (&kept, &shown) {
+                    (Some(kept), Shown::Window(window)) => kept.behind(window, &whole),
+                    _ => false,
+                };
+                if behind || differs {
+                    self.shared().behind.insert(phone.to_string());
+                    self.log(&format!(
+                        "phone {} is behind on rows outside its window: patching them",
+                        log::short(phone)
+                    ));
+                    self.inner.outbox.push_overview(phone);
+                    return;
+                }
+                // It has the current one: what changes next goes as a patch. Recorded only while that is still the one
+                // it said it has: one published since goes to it as usual.
                 let mut shared = self.shared();
                 shared.resume.remove(phone);
                 if shared.overview.as_ref().is_some_and(|o| Some(o.rev) == rev) {
@@ -647,7 +676,14 @@ impl Link {
                 DesktopMessage::OverviewPatch(Box::new(OverviewPatch::between(sent, now)))
             }
             (None, Some((base, rows)), Shown::Window(now)) => {
-                let mut patch = window::resume(&now.view, &whole, base, &rows);
+                // One that says what it keeps: the rows outside the window that differ too, and it keeps the rest.
+                let mut patch = if self.reads(phone, feature::phone::OLDER_VERSIONS) {
+                    let (patch, older, more) = window::resume_kept(now, &whole, base, &rows, &kept);
+                    (given, behind) = (older, more);
+                    patch
+                } else {
+                    window::resume(&now.view, &whole, base, &rows)
+                };
                 // It has this window but missed one made for it alone: under a rev of its own, as such patches have.
                 if base >= patch.rev {
                     let rev = {
@@ -687,8 +723,8 @@ impl Link {
                 DesktopMessage::OverviewPatch(patch) if !patch.whole => {
                     let kept = shared.kept.entry(phone.to_string()).or_default();
                     kept.remove(&patch.deleted);
-                    for (task, mark) in &given {
-                        kept.patched(*task, *mark, whole.rev);
+                    for (task, v) in given.drain(..) {
+                        kept.patched(task, v, whole.rev);
                     }
                 }
                 // Whole: it reads the pages again.
@@ -770,14 +806,15 @@ impl Link {
     /// is told when they change from what the page had, or go.
     fn keeps(&self, phone: &str, tasks: impl Iterator<Item = duolo_core::TaskId>, whole: &Overview, states: bool) {
         let by_id: HashMap<_, _> = whole.tasks.iter().map(|t| (t.id, t)).collect();
-        let marks: Vec<_> = tasks.filter_map(|id| by_id.get(&id).map(|t| (id, window::mark(t)))).collect();
+        let given: Vec<_> = tasks
+            .filter_map(|id| by_id.get(&id).map(|t| (id, t.state, (!states).then(|| window::row_version(t)))))
+            .collect();
         let mut shared = self.shared();
         let kept = shared.kept.entry(phone.to_string()).or_default();
-        for (task, mark) in marks {
-            if states {
-                kept.read_state(task, mark, whole.rev);
-            } else {
-                kept.read(task, mark, whole.rev);
+        for (task, state, v) in given {
+            match v {
+                Some(v) => kept.read(task, v, whole.rev),
+                None => kept.read_state(task, state, whole.rev),
             }
         }
     }
@@ -1439,13 +1476,13 @@ mod tests {
         ];
         let tasks: Vec<TaskOverview> = (1..=300).map(task).collect();
         link.publish(Overview { tasks: tasks.clone(), ..Overview::default() }, &[]);
-        link.sync("new", None, reads.clone(), None, vec![], true);
+        link.sync("new", None, reads.clone(), None, vec![], Older::default(), true);
         let got = written(&link, "new", at(0));
         let [DesktopMessage::Overview(window)] = got.as_slice() else { panic!("{got:?}") };
         assert_eq!(window.tasks.len(), window::WINDOW_ROWS);
         assert_eq!(window.older.as_ref().unwrap()["shop"], 240);
         assert!(window.tasks.iter().all(|t| !t.v.is_empty() && t.last == "Done."));
-        link.sync("old", None, vec![feature::phone::OVERVIEW_PATCH.into()], None, vec![], true);
+        link.sync("old", None, vec![feature::phone::OVERVIEW_PATCH.into()], None, vec![], Older::default(), true);
         let got = written(&link, "old", at(1));
         // All of it, as much as fits a message: the newest kept.
         let [DesktopMessage::Overview(whole)] = got.as_slice() else { panic!("{got:?}") };
@@ -1466,7 +1503,7 @@ mod tests {
         // This computer forgot what it sent (it restarted): the phone says what it has, and gets what differs.
         let rows: Vec<RowVersion> = window.tasks.iter().map(|t| RowVersion { id: t.id, v: t.v.clone() }).collect();
         link.shared().sent.clear();
-        link.sync("new", Some(window.rev), reads, None, rows, true);
+        link.sync("new", Some(window.rev), reads, None, rows, Older::default(), true);
         let got = written(&link, "new", at(3));
         let [DesktopMessage::OverviewPatch(patch)] = got.as_slice() else { panic!("{got:?}") };
         assert!(patch.whole && patch.base == window.rev);
@@ -1509,7 +1546,7 @@ mod tests {
         let reads = [feature::phone::OVERVIEW_PATCH, feature::phone::OVERVIEW_WINDOW, feature::phone::DEFLATE];
         link.publish_at(Overview { tasks: tasks.clone(), ..Overview::default() }, &[], t0);
         link.shared().heard.insert("p".into(), start);
-        link.sync("p", None, reads.iter().map(|f| f.to_string()).collect(), watching, vec![], true);
+        link.sync("p", None, reads.iter().map(|f| f.to_string()).collect(), watching, vec![], Older::default(), true);
         assert!(matches!(written(&link, "p", start).as_slice(), [DesktopMessage::Overview(_)]));
         let (mut frames, mut bytes) = (0, 0);
         for tick in 1..=1200u64 {
@@ -1581,7 +1618,7 @@ mod tests {
             by
         };
         for phone in ["paged", "not"] {
-            link.sync(phone, None, reads.clone(), None, vec![], true);
+            link.sync(phone, None, reads.clone(), None, vec![], Older::default(), true);
         }
         assert!(to(at(0)).values().all(|got| got.len() == 1));
         let DesktopMessage::TaskPage { tasks: page, .. } = link.task_page("paged", None, None, 100, None) else {
@@ -1631,7 +1668,7 @@ mod tests {
         assert_eq!(first.rev, rev);
         let mut renamed: HashSet<u64> = first.older_tasks.iter().map(|t| t.id.0).collect();
         link.inner.outbox.forget_pushes("paged");
-        link.sync("paged", Some(rev), reads.clone(), None, vec![], true);
+        link.sync("paged", Some(rev), reads.clone(), None, vec![], Older::default(), true);
         for s in 25..45 {
             for message in to(at(s)).remove("paged").unwrap() {
                 let DesktopMessage::OverviewPatch(patch) = message else { panic!() };
@@ -1655,12 +1692,148 @@ mod tests {
         let window = link.shared().window.clone().unwrap();
         let rows =
             window.view.tasks.iter().map(|t| duolo_core::wire::RowVersion { id: t.id, v: t.v.clone() }).collect();
-        link.sync("paged", Some(rev), reads.clone(), None, rows, true);
+        link.sync("paged", Some(rev), reads.clone(), None, rows, Older::default(), true);
         let got = to(at(48));
         let [DesktopMessage::OverviewPatch(again)] = got["paged"].as_slice() else { panic!("{got:?}") };
         assert!(again.whole && again.base == rev && again.rev > lost.rev, "{again:?}");
         assert!(!link.shared().kept.contains_key("paged"));
         assert!(to(at(50))["paged"].is_empty());
+    }
+
+    /// A phone that says in each `sync` what it keeps outside the window is patched by that: after a patch of its own
+    /// went missing (though it syncs twice), after a page's answer went missing, and after this computer forgot what it
+    /// sent, it gets the rows that differ and keeps the rest (docs/design/push-pacing.md, P5).
+    #[test]
+    fn phones_that_say_what_they_keep_get_what_differs() {
+        use duolo_core::wire::{RowVersion, TaskOverview};
+        let dir = tempfile::tempdir().unwrap();
+        let link = offline_link(dir.path());
+        {
+            let mut shared = link.shared();
+            shared.connected = true;
+            shared.saved.device = "desktop".into();
+            shared.saved.phones.push(PhoneRecord { id: "p".into(), ..PhoneRecord::default() });
+            shared.channels.insert("p".into(), Channel { to_phone: [1; 32], from_phone: [2; 32] });
+            shared.online.insert("p".into());
+            shared.heard.insert("p".into(), Instant::now());
+        }
+        let task = |id: u64, title: String| -> TaskOverview {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "project": "shop", "title": title, "status": "idle", "state": "written",
+                "writer": {"kind": "agent", "name": "Agent"}, "reviewer": {"kind": "agent", "name": "Agent"},
+                "updatedAt": id
+            }))
+            .unwrap()
+        };
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let reads = [feature::phone::OVERVIEW_PATCH, feature::phone::OVERVIEW_WINDOW, feature::phone::OLDER_VERSIONS]
+            .map(String::from)
+            .to_vec();
+        let mut tasks: Vec<TaskOverview> = (1..=300).map(|id| task(id, format!("Task {id}"))).collect();
+        link.publish(Overview { tasks: tasks.clone(), ..Overview::default() }, &[]);
+        // The phone: the rev it has, its window's rows and the rows it keeps outside it, as it applies what it gets.
+        #[derive(Default)]
+        struct Phone {
+            rev: u64,
+            window: Vec<RowVersion>,
+            older: HashMap<duolo_core::TaskId, String>,
+        }
+        impl Phone {
+            fn take(&mut self, message: DesktopMessage) {
+                match message {
+                    DesktopMessage::Overview(o) => {
+                        self.rev = o.rev;
+                        self.window = o.tasks.iter().map(|t| RowVersion { id: t.id, v: t.v.clone() }).collect();
+                        self.older.clear();
+                    }
+                    DesktopMessage::OverviewPatch(p) => {
+                        assert!(!p.whole, "it keeps its pages");
+                        assert_eq!(p.base, self.rev, "from what it has");
+                        self.rev = p.rev;
+                        for t in &p.older_tasks {
+                            if let Some(v) = self.older.get_mut(&t.id) {
+                                *v = t.v.clone();
+                            }
+                        }
+                        for id in &p.deleted {
+                            self.older.remove(id);
+                        }
+                    }
+                    other => panic!("{other:?}"),
+                }
+            }
+            fn said(&self) -> Older {
+                Older {
+                    rows: self.older.iter().map(|(id, v)| RowVersion { id: *id, v: v.clone() }).collect(),
+                    states: Vec::new(),
+                }
+            }
+            fn current(&self, tasks: &[TaskOverview]) -> usize {
+                let by_id: HashMap<_, _> = tasks.iter().map(|t| (t.id, window::row_version(t))).collect();
+                self.older.iter().filter(|(id, v)| by_id.get(id) == Some(v)).count()
+            }
+        }
+        let mut phone = Phone::default();
+        let sync = |phone: &Phone| {
+            link.sync("p", Some(phone.rev), reads.clone(), None, phone.window.clone(), phone.said(), true);
+        };
+        let get = |phone: &mut Phone, at: Instant| {
+            for (_, message, _) in written_all(&link, at) {
+                phone.take(message);
+            }
+        };
+        link.sync("p", None, reads.clone(), None, vec![], Older::default(), true);
+        get(&mut phone, at(0));
+        let DesktopMessage::TaskPage { tasks: page, .. } = link.task_page("p", None, None, 100, None) else { panic!() };
+        phone.older.extend(page.iter().map(|t| (t.id, t.v.clone())));
+        assert_eq!(phone.current(&tasks), 100);
+
+        // Renamed past what one patch holds; the first it gets, the next one of its own goes missing.
+        for t in &mut tasks[140..240] {
+            t.title = "t".repeat(1_000);
+        }
+        link.publish(Overview { tasks: tasks.clone(), ..Overview::default() }, &[]);
+        get(&mut phone, at(2));
+        assert_eq!(written_all(&link, at(3)).len(), 1, "one of its own, lost");
+        // Back, it syncs twice (it opened a task): the rest, without reading its pages again.
+        sync(&phone);
+        sync(&phone);
+        for s in 4..20 {
+            get(&mut phone, at(s));
+        }
+        assert_eq!(phone.current(&tasks), 100, "all of them as they are");
+
+        // A page's answer went missing after the rename it would have brought: the next sync has it patched.
+        tasks[239].title = "Important rename".into();
+        link.publish(Overview { tasks: tasks.clone(), ..Overview::default() }, &[]);
+        let DesktopMessage::TaskPage { tasks: lost, .. } = link.task_page("p", Some("shop".into()), None, 100, None)
+        else {
+            panic!()
+        };
+        assert_eq!(lost[0].title, "Important rename");
+        for s in 20..24 {
+            get(&mut phone, at(s));
+        }
+        assert_eq!(phone.current(&tasks), 99, "taken to have it");
+        sync(&phone);
+        for s in 24..28 {
+            get(&mut phone, at(s));
+        }
+        assert_eq!(phone.current(&tasks), 100);
+
+        // This computer forgot what it sent (the phone says a rev it doesn't know): the rows that differ, not whole.
+        link.shared().sent.remove("p");
+        tasks[150].title = "Renamed while it was away".into();
+        link.publish(Overview { tasks: tasks.clone(), ..Overview::default() }, &[]);
+        sync(&phone);
+        let got = written_all(&link, at(30));
+        let [(_, DesktopMessage::OverviewPatch(patch), _)] = got.as_slice() else { panic!("{got:?}") };
+        assert_eq!(patch.older_tasks.iter().map(|t| t.id.0).collect::<Vec<_>>(), [151]);
+        for (_, message, _) in got {
+            phone.take(message);
+        }
+        assert_eq!(phone.current(&tasks), 100);
     }
 
     /// A phone that says when it has an overview gets the next once it has the last (an older one it says it has
@@ -1684,7 +1857,7 @@ mod tests {
         let at = |s: u64| start + Duration::from_secs(s);
         let reads = [feature::phone::OVERVIEW_PATCH, feature::phone::OVERVIEW_ACK].map(String::from).to_vec();
         link.publish(titled("a"), &[]);
-        link.sync("p", None, reads.clone(), None, vec![], true);
+        link.sync("p", None, reads.clone(), None, vec![], Older::default(), true);
         let got = written(&link, "p", at(0));
         let [DesktopMessage::Overview(first)] = got.as_slice() else { panic!("{got:?}") };
         link.publish(titled("b"), &[]);
@@ -1696,7 +1869,7 @@ mod tests {
         let [DesktopMessage::OverviewPatch(second)] = got.as_slice() else { panic!("{got:?}") };
         link.publish(titled("c"), &[]);
         assert!(written(&link, "p", at(4)).is_empty());
-        link.sync("p", Some(second.rev), reads, None, vec![], true);
+        link.sync("p", Some(second.rev), reads, None, vec![], Older::default(), true);
         let got = written(&link, "p", at(4));
         let [DesktopMessage::OverviewPatch(third)] = got.as_slice() else {
             panic!("it asked for the current state: {got:?}")
@@ -1735,7 +1908,7 @@ mod tests {
         let at = |n: u32| start + Duration::from_millis(1500) * n;
         link.publish(Overview { tasks: (1..=100).map(task).collect(), ..Overview::default() }, &[]);
         let old = vec![feature::phone::OVERVIEW_PATCH.to_string()];
-        link.sync("phone", None, old, None, vec![], true);
+        link.sync("phone", None, old, None, vec![], Older::default(), true);
         let got = written(&link, "phone", at(0));
         let [DesktopMessage::Overview(whole)] = got.as_slice() else { panic!("{got:?}") };
         assert!(whole.older.is_none() && whole.tasks.len() == 100);
@@ -1745,7 +1918,7 @@ mod tests {
             feature::phone::OVERVIEW_WINDOW.to_string(),
             feature::phone::DEFLATE.to_string(),
         ];
-        link.sync("phone", Some(whole.rev), new, None, vec![], true);
+        link.sync("phone", Some(whole.rev), new, None, vec![], Older::default(), true);
         let got = written(&link, "phone", at(1));
         let [DesktopMessage::Overview(window)] = got.as_slice() else { panic!("{got:?}") };
         assert!(window.rev > whole.rev && window.older.is_some() && window.tasks.len() == window::WINDOW_ROWS);
@@ -1784,6 +1957,7 @@ mod tests {
             vec![feature::phone::OVERVIEW_PATCH.into()],
             Some(vec![duolo_core::TaskId(2)]),
             vec![],
+            Older::default(),
             true,
         );
         let got = written(&link, "new", at(0));
@@ -1807,7 +1981,7 @@ mod tests {
         assert!(patch.set.is_empty());
 
         // A phone that reads no patches and watches nothing it said: all of it, every task's events.
-        link.sync("old", None, vec![], None, vec![], true);
+        link.sync("old", None, vec![], None, vec![], Older::default(), true);
         link.publish(Overview { tasks: vec![task(1, "A"), task(2, "B")], ..second }, &[event(1)]);
         let got = written(&link, "old", at(2));
         // (Its overview has waited seconds by then, so it may go first: OVERVIEW_MAX_WAIT.)
@@ -1818,7 +1992,15 @@ mod tests {
             "{got:?}"
         );
         // The new phone missed one: its sync with what it has gets all of it again.
-        link.sync("new", Some(1), vec![feature::phone::OVERVIEW_PATCH.into()], Some(vec![]), vec![], true);
+        link.sync(
+            "new",
+            Some(1),
+            vec![feature::phone::OVERVIEW_PATCH.into()],
+            Some(vec![]),
+            vec![],
+            Older::default(),
+            true,
+        );
         assert!(matches!(written(&link, "new", at(3)).as_slice(), [DesktopMessage::Overview(_)]));
     }
 

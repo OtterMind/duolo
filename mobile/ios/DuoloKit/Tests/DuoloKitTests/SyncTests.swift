@@ -219,9 +219,11 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         #expect(try rig.store.overview("mac")?.tasks.map(\.id) == [7, 2])
         #expect(try rig.store.overview("mac")?.tasks.last?.title == "Renamed")
 
-        // Back again: the phone says which rows it has.
+        // Back again: the phone says which rows it has, in the window and outside it (docs/design/push-pacing.md, P5).
         await rig.engine.refresh()
         try await until("rows") { rig.received.last { $0["type"].string == "sync" }?["rows"].array.map { $0["id"].int } == [7] }
+        let older = rig.received.last { $0["type"].string == "sync" }?["older"].array.map { "\($0["id"].int ?? 0) \($0["v"].string)" }
+        #expect(older == ["2 d2"])
 
         // A computer that doesn't know what it sent: the pages read before may be stale, and are read again.
         rig.desktop(#"{"v":1,"type":"overview_patch","rev":5,"base":4,"set":{"older":{"shop":2}},"whole":true}"#)
@@ -262,6 +264,10 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         let plan = #"{"id":1,"title":"P","createdAt":1,"items":[{"title":"x","writer":\#(agent),"reviewer":\#(agent),"created":5},{"title":"y","writer":\#(agent),"reviewer":\#(agent),"created":6}],"status":"approved"}"#
         rig.desktop(#"{"v":1,"type":"plan_history","plans":[\#(plan)],"states":{"5":"issues","6":"writing"},"issues":{"5":3},"more":false,"rev":10,"request":"\#(request)"}"#)
         try await until("states") { await seen.last == [5: PlanTaskState("issues", issues: 3), 6: PlanTaskState("writing")] }
+        // Said with each sync, for the computer to tell it when they change or go.
+        await rig.engine.refresh()
+        try await until("said") { rig.received.last { $0["type"].string == "sync" }?["olderStates"]["5"].string == "issues" }
+        #expect(rig.received.last { $0["type"].string == "sync" }?["olderStates"]["6"].string == "writing")
         rig.desktop(#"{"v":1,"type":"overview_patch","rev":11,"base":10,"deleted":[5],"olderTasks":[\#(task(6, v: "b", state: "passed"))]}"#)
         try await until("followed") { await seen.last == [:] }
         #expect(try rig.store.overview("mac")?.tasks.first { $0.id == 6 }?.state == "passed")

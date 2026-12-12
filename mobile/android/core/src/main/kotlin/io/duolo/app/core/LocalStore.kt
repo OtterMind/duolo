@@ -1,5 +1,6 @@
 package io.duolo.app.core
 
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
@@ -188,6 +189,21 @@ class LocalStore(private val db: Db) {
         val overview = storedOverview(computer)?.takeIf { it.older != null } ?: return@reading emptyList()
         overview.tasks.filter { it.v.isNotEmpty() }.map { RowVersion(it.id, it.v) }
     }
+
+    /** The tasks kept outside the window and their versions, the latest first and [limit] at most, for
+     *  [PhoneMessage.Sync]: the computer patches them by it (docs/design/push-pacing.md, P5). */
+    fun olderRows(computer: String, limit: Int = 2048): List<RowVersion> = reading {
+        db.query("select json from older_task where computer = ?", computer) { it.text(0) }
+            .mapNotNull { runCatching { WireJson.decodeFromString<OlderHead>(it) }.getOrNull() }
+            .filter { it.v.isNotEmpty() }
+            .sortedWith(compareByDescending<OlderHead> { it.updatedAt }.thenByDescending { it.id })
+            .take(limit)
+            .map { RowVersion(it.id, it.v) }
+    }
+
+    /** What [olderRows] reads of a row kept outside the window. */
+    @Serializable
+    private data class OlderHead(val id: Long, val v: String = "", val updatedAt: Long = 0)
 
     /** Keeps tasks read in a page (older than the window). */
     fun saveOlder(tasks: List<TaskOverview>, computer: String) = locked {

@@ -41,7 +41,10 @@ public enum PhoneFeature {
     public static let deflate = "deflate"
     /// Says it has each overview (`PhoneMessage.overviewAck`) to a computer with `Feature.overviewAck`.
     public static let overviewAck = "overview_ack"
-    public static let all = [summary, overviewPatch, overviewWindow, deflate, overviewAck]
+    /// Says in each `sync` the tasks it keeps outside the window and their versions (`PhoneMessage.sync`'s `older`), all
+    /// of them.
+    public static let olderVersions = "older_versions"
+    public static let all = [summary, overviewPatch, overviewWindow, deflate, overviewAck, olderVersions]
 }
 
 /// Whether something can be done on a task, and if not, why (mobile/contract/behavior.json `features`).

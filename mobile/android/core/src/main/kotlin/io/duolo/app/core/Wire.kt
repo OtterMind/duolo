@@ -936,6 +936,11 @@ sealed interface PhoneMessage {
         /** The version of each task in the window this phone has ([TaskOverview.v]), so a computer that doesn't know what
          *  it sent can send only what differs. */
         @EncodeDefault(EncodeDefault.Mode.NEVER) val rows: List<RowVersion> = emptyList(),
+        /** The tasks this phone keeps outside the window and their versions, the latest first: the computer patches them by
+         *  it (docs/design/push-pacing.md, P5). */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val older: List<RowVersion> = emptyList(),
+        /** The tasks the plan history gave this phone only the states of, by id. */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val olderStates: Map<String, String> = emptyMap(),
     ) : PhoneMessage
 
     /** Tasks left out of the overview's window, newest first, after [before] (the oldest this phone has); only

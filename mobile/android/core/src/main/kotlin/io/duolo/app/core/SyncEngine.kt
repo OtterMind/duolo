@@ -402,11 +402,15 @@ class SyncEngine(
         }
     }
 
-    /** Tells the computer the overview this phone has, what it reads and the tasks it watches. */
+    /** Tells the computer the overview this phone has, what it reads, the tasks it watches and what it keeps outside the
+     *  window. */
     private fun sync(rev: Long? = store.overviewRevision(computer.id)) {
-        // With the rows it has, a computer that doesn't know what it sent sends only what differs.
+        // With the rows it has, a computer that doesn't know what it sent sends only what differs; with those it keeps
+        // outside the window, the computer patches them by what it has, not by what it took it to have been given.
         val rows = if (rev == null) emptyList() else store.windowRows(computer.id)
-        request(PhoneMessage.Sync(rev, PhoneFeature.ALL, watching(), rows))
+        val older = if (rev == null) emptyList() else store.olderRows(computer.id)
+        val states = if (rev == null) emptyMap() else planStates.map { (task, state) -> task.toString() to state.state }.toMap()
+        request(PhoneMessage.Sync(rev, PhoneFeature.ALL, watching(), rows, older, states))
     }
 
     /** Keeps the plan history's states as [patch] has their tasks: gone, or a new row (kept as a row read in a page). */

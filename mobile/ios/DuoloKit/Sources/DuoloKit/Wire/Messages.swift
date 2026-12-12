@@ -404,8 +404,11 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
     /// `features`: what this phone can read (`PhoneFeature.all`); old computers ignore it. `watching`: the tasks whose new
     /// events this phone wants pushed (docs/design/realtime-sync.md, A3b); without it, every task's come.
     /// `rows`: the version of each task in the window this phone has (`TaskOverview.v`), so a computer that doesn't know
-    /// what it sent can send only what differs.
-    case sync(rev: Int64? = nil, features: [String] = [], watching: [Int64]? = nil, rows: [RowVersion] = [])
+    /// what it sent can send only what differs. `older` and `olderStates`: the tasks it keeps outside the window, their
+    /// versions, and those the plan history gave only the states of (docs/design/push-pacing.md, P5).
+    case sync(
+        rev: Int64? = nil, features: [String] = [], watching: [Int64]? = nil, rows: [RowVersion] = [], older: [RowVersion] = [],
+        olderStates: [Int64: String] = [:])
     case fetch(task: Int64, after: Int64)
     case command(id: String, at: Int64, command: Command)
     /// An earlier round of a task's review (`ReviewOverview.earlier`). Needs `Feature.reviewRounds`.
@@ -432,7 +435,7 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
 
     private enum Keys: String, CodingKey {
         case v, type, task, after, id, at, command, rev, features, watching, round, force, request, from, to, path, oldPath, rows, project
-        case before, beforeId, limit
+        case before, beforeId, limit, older, olderStates
     }
 
     public init(from decoder: Decoder) throws {
@@ -441,7 +444,11 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
         case "sync":
             self = .sync(
                 rev: try c.decodeIfPresent(Int64.self, forKey: .rev), features: try c.decodeIfPresent([String].self, forKey: .features) ?? [],
-                watching: try c.decodeIfPresent([Int64].self, forKey: .watching), rows: try c.decodeIfPresent([RowVersion].self, forKey: .rows) ?? [])
+                watching: try c.decodeIfPresent([Int64].self, forKey: .watching), rows: try c.decodeIfPresent([RowVersion].self, forKey: .rows) ?? [],
+                older: try c.decodeIfPresent([RowVersion].self, forKey: .older) ?? [],
+                olderStates: Dictionary(
+                    (try c.decodeIfPresent([String: String].self, forKey: .olderStates) ?? [:]).compactMap { id, state in Int64(id).map { ($0, state) } },
+                    uniquingKeysWith: { a, _ in a }))
         case "fetch": self = .fetch(task: try c.decode(Int64.self, forKey: .task), after: try c.decode(Int64.self, forKey: .after))
         case "review_round": self = .reviewRound(task: try c.decode(Int64.self, forKey: .task), round: try c.decode(Int.self, forKey: .round))
         case "accounts":
@@ -475,12 +482,16 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
         var c = encoder.container(keyedBy: Keys.self)
         try c.encode(wireVersion, forKey: .v)
         switch self {
-        case .sync(let rev, let features, let watching, let rows):
+        case .sync(let rev, let features, let watching, let rows, let older, let olderStates):
             try c.encode("sync", forKey: .type)
             try c.encodeIfPresent(rev, forKey: .rev)
             if !features.isEmpty { try c.encode(features, forKey: .features) }
             try c.encodeIfPresent(watching, forKey: .watching)
             if !rows.isEmpty { try c.encode(rows, forKey: .rows) }
+            if !older.isEmpty { try c.encode(older, forKey: .older) }
+            if !olderStates.isEmpty {
+                try c.encode(Dictionary(uniqueKeysWithValues: olderStates.map { (String($0.key), $0.value) }), forKey: .olderStates)
+            }
         case .taskPage(let project, let before, let limit, let request):
             try c.encode("task_page", forKey: .type)
             try c.encodeIfPresent(project, forKey: .project)

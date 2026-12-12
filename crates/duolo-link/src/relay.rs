@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use duolo_core::wire::{AccountsOverview, DesktopMessage, PhoneMessage};
-use duolo_core::{Command, HandoffMode};
+use duolo_core::{Command, HandoffMode, TaskId};
 use serde::Deserialize;
 use tungstenite::client::IntoClientRequest;
 use tungstenite::protocol::frame::coding::CloseCode;
@@ -18,7 +18,7 @@ use tungstenite::{Connector, Message, WebSocket};
 use crate::api::{api_error, ApiError};
 use crate::desk::{self, Verdict};
 use crate::outbox::Lane;
-use crate::{now_ms, Link, Status};
+use crate::{now_ms, Link, Older, Status};
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
@@ -449,8 +449,9 @@ fn on_phone_message(
     relayed: Option<u64>,
 ) -> Result<()> {
     match message {
-        PhoneMessage::Sync { rev, features, watching, rows } => {
-            link.sync(phone, rev, features, watching, rows, was_live)
+        PhoneMessage::Sync { rev, features, watching, rows, older, older_states } => {
+            let states = older_states.into_iter().filter_map(|(id, state)| Some((TaskId(id.parse().ok()?), state)));
+            link.sync(phone, rev, features, watching, rows, Older { rows: older, states: states.collect() }, was_live)
         }
         // Worked out from the overview this computer has: quick, answered here.
         PhoneMessage::TaskPage { project, before, limit, request } => {

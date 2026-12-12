@@ -235,15 +235,21 @@ class WireContractTest {
                 }
                 is DesktopMessage.OverviewPatched if m.patch.whole -> "overviewPatch".also {
                     val p = m.patch
-                    assertTrue(p.rev == 22L && p.removed == listOf(5L, 6L) && p.deleted == listOf(6L))
+                    assertTrue(p.rev == 22L && p.removed == listOf(5L, 6L) && p.deleted == listOf(6L) && p.keepOlder)
                     assertEquals(listOf(3L), p.olderTasks.map { it.id })
                     assertEquals("2", p.set["badge"].toString())
                 }
                 is DesktopMessage.TaskPage -> "taskPage".also {
-                    assertTrue(m.project == "shop" && m.more && m.tasks.size == 1 && m.tasks[0].v == "Kx8b2m0aZq1L")
+                    assertTrue(m.project == "shop" && m.more && m.tasks.size == 1 && m.tasks[0].v == "Kx8b2m0aZq1L" && m.rev == 1795370000000L && m.request == "p7")
                 }
                 is DesktopMessage.PlanHistory -> "planHistory".also {
-                    assertTrue(!m.more && m.plans.map { it.id } == listOf(3L) && m.tasks.map { it.id } == listOf(3L))
+                    assertTrue(!m.more && m.plans.map { it.id } == listOf(3L) && m.rev == 1795370000000L && m.request == "p8")
+                    // Each task the plan made, as a row or only how far it got.
+                    assertEquals(listOf(3L), m.tasks.map { it.id })
+                    assertEquals(mapOf(5L to PlanTaskState("issues", 3)), m.states)
+                    assertEquals(m.plans[0].items.mapNotNull { it.created }.toSet(), (m.tasks.map { it.id } + m.states.keys).toSet())
+                    val rows = PlanProgress.of(m.plans[0], m.tasks, m.states).rows
+                    assertEquals(listOf("needs_you" to 0, "issues" to 3), rows.map { it.state to it.issues })
                 }
                 is DesktopMessage.Branches -> "branches".also {
                     assertTrue(m.project == "shop" && m.branch == "main" && m.branches == listOf("main", "develop", "release/1.2"))
@@ -255,6 +261,7 @@ class WireContractTest {
                     assertEquals("2", p.set["badge"].toString())
                     assertEquals(JsonNull, p.set["theme"])
                 }
+                DesktopMessage.SyncAgain -> "syncAgain"
                 DesktopMessage.Unknown -> "unknown"
             }
         }
@@ -262,7 +269,7 @@ class WireContractTest {
             listOf(
                 "overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound",
                 "reviewRound", "accounts", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "planHistory",
-                "branches",
+                "branches", "syncAgain",
             ),
             kinds,
         )

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use duolo_core::wire::{AccountsOverview, DesktopMessage, PhoneMessage};
-use duolo_core::{Command, HandoffMode};
+use duolo_core::{Command, HandoffMode, TaskId};
 use serde::Deserialize;
 use tungstenite::client::IntoClientRequest;
 use tungstenite::protocol::frame::coding::CloseCode;
@@ -18,7 +18,7 @@ use tungstenite::{Connector, Message, WebSocket};
 use crate::api::{api_error, ApiError};
 use crate::desk::{self, Verdict};
 use crate::outbox::Lane;
-use crate::{now_ms, Link, Status};
+use crate::{now_ms, Link, Older, Status};
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
@@ -261,8 +261,8 @@ fn run(link: &Link, device: &str, socket: &mut Socket, poll: &mut Duration) -> R
             let writing = Instant::now();
             socket.send(Message::text(frame))?;
             last_active = Instant::now();
-            // Overviews wait for one another by design (one a second to each phone, the changes merged): late only past
-            // the longest that is meant to take.
+            // Overviews wait for one another by design (one a second to each phone, the one before to come, the changes
+            // merged): waiting counts from when one might go, and is late only past the longest that is meant to take.
             let meant = if matches!(lane, Lane::Overview) { crate::outbox::OVERVIEW_MAX_WAIT } else { Duration::ZERO };
             if waited > LATE + meant && late.due(Late::QUEUE) {
                 let (frames, queued_bytes) = link.inner.outbox.backlog();
@@ -381,9 +381,15 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket, late: &m
                 }
             }
             let phones: Vec<String> = shared.saved.phones.iter().map(|p| p.id.clone()).collect();
+            let gone: Vec<String> = shared.channels.keys().filter(|id| !phones.contains(id)).cloned().collect();
+            for phone in &gone {
+                shared.forget_phone(phone);
+            }
             shared.pushed.retain(|id, _| phones.contains(id));
-            shared.channels.retain(|id, _| phones.contains(id));
             drop(shared);
+            for phone in &gone {
+                link.inner.outbox.forget_pushes(phone);
+            }
             for peer in &peers {
                 link.set_online(&peer.id, peer.online);
             }
@@ -443,17 +449,22 @@ fn on_phone_message(
     relayed: Option<u64>,
 ) -> Result<()> {
     match message {
-        PhoneMessage::Sync { rev, features, watching, rows } => {
-            link.sync(phone, rev, features, watching, rows, was_live)
+        PhoneMessage::Sync { rev, features, watching, rows, older, older_states, older_issues } => {
+            let states = older_states.into_iter().filter_map(|(id, state)| {
+                let issues = older_issues.get(&id).copied().unwrap_or(0);
+                Some((TaskId(id.parse().ok()?), state, issues))
+            });
+            link.sync(phone, rev, features, watching, rows, Older { rows: older, states: states.collect() }, was_live)
         }
         // Worked out from the overview this computer has: quick, answered here.
-        PhoneMessage::TaskPage { project, before, limit } => {
-            link.send_to(phone, link.task_page(project, before, limit))
+        PhoneMessage::TaskPage { project, before, limit, request } => {
+            link.send_to(phone, link.task_page(phone, project, before, limit, request))
         }
-        PhoneMessage::PlanHistory { before, before_id, limit } => {
-            link.send_to(phone, link.plan_history(before.map(|at| (at, before_id)), limit))
+        PhoneMessage::PlanHistory { before, before_id, limit, request } => {
+            link.send_to(phone, link.plan_history(phone, before.map(|at| (at, before_id)), limit, request))
         }
         PhoneMessage::Branches { project } => link.send_to(phone, link.branches(project)),
+        PhoneMessage::OverviewAck { rev } => link.overview_acked(phone, rev),
         PhoneMessage::Fetch { task, after } => {
             // Reading a long task's events takes a while: off the receiving thread (docs/design/realtime-sync.md, A6).
             let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));

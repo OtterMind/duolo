@@ -1,5 +1,6 @@
 package io.duolo.app.core
 
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
@@ -189,6 +190,21 @@ class LocalStore(private val db: Db) {
         overview.tasks.filter { it.v.isNotEmpty() }.map { RowVersion(it.id, it.v) }
     }
 
+    /** The tasks kept outside the window and their versions, the latest first and [limit] at most, for
+     *  [PhoneMessage.Sync]: the computer patches them by it (docs/design/push-pacing.md, P5). */
+    fun olderRows(computer: String, limit: Int = 2048): List<RowVersion> = reading {
+        db.query("select json from older_task where computer = ?", computer) { it.text(0) }
+            .mapNotNull { runCatching { WireJson.decodeFromString<OlderHead>(it) }.getOrNull() }
+            .filter { it.v.isNotEmpty() }
+            .sortedWith(compareByDescending<OlderHead> { it.updatedAt }.thenByDescending { it.id })
+            .take(limit)
+            .map { RowVersion(it.id, it.v) }
+    }
+
+    /** What [olderRows] reads of a row kept outside the window. */
+    @Serializable
+    private data class OlderHead(val id: Long, val v: String = "", val updatedAt: Long = 0)
+
     /** Keeps tasks read in a page (older than the window). */
     fun saveOlder(tasks: List<TaskOverview>, computer: String) = locked {
         db.transaction {
@@ -208,9 +224,13 @@ class LocalStore(private val db: Db) {
         )
     }
 
-    /** The version each task's findings were read for. */
-    fun fullReviewVersions(computer: String): Map<Long, String> = reading {
-        db.query("select task, v from review_full where computer = ?", computer) { it.long(0) to it.text(1) }.toMap()
+    /** The round and version each task's findings were read for (two rounds may find the same). */
+    fun fullReviewVersions(computer: String): Map<Long, Pair<Int, String>> = reading {
+        db.query("select task, v, json from review_full where computer = ?", computer) { Triple(it.long(0), it.text(1), it.text(2)) }
+            .mapNotNull { (task, v, json) ->
+                runCatching { WireJson.decodeFromString<ReviewOverview>(json) }.getOrNull()?.let { task to (it.round to v) }
+            }
+            .toMap()
     }
 
     /** Drops what is kept of tasks gone from the computer. */

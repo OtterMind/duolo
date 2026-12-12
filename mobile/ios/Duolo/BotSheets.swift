@@ -509,7 +509,7 @@ private struct BotRecords: View {
 
     var body: some View {
         let t = model.t
-        let rows = model.allBotPlans.reversed().map { ($0, PlanProgress($0, tasks: model.botTasks)) }
+        let rows = model.allBotPlans.reversed().map { ($0, PlanProgress($0, tasks: model.botTasks, states: model.historyStates)) }
         List {
             if rows.isEmpty { Text(t("bot.historyEmpty")).foregroundStyle(Palette.muted) }
             ForEach([(PlanProgress.Group.active, "bot.historyActive"), (.done, "bot.historyDone")], id: \.1) { group, key in

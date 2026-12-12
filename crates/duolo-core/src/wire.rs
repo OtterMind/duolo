@@ -56,6 +56,10 @@ pub mod feature {
     /// Answers [`super::PhoneMessage::TaskPage`], [`super::PhoneMessage::PlanHistory`] and
     /// [`super::PhoneMessage::Branches`]: what phones reading [`phone::OVERVIEW_WINDOW`] leave out of the overview.
     pub const OVERVIEW_WINDOW: &str = "overview_window";
+    /// Reads [`super::PhoneMessage::OverviewAck`]: the next overview waits for the phone to have the last one.
+    pub const OVERVIEW_ACK: &str = "overview_ack";
+    /// Sends [`super::DesktopMessage::SyncAgain`] to a heartbeat's `sync` with no rows whose rev isn't the one last sent.
+    pub const SYNC_AGAIN: &str = "sync_again";
 
     /// Everything this version can do, in the overview.
     pub const ALL: &[&str] = &[
@@ -74,6 +78,8 @@ pub mod feature {
         TASK_ACCOUNT,
         RESTART_AGENT,
         OVERVIEW_WINDOW,
+        OVERVIEW_ACK,
+        SYNC_AGAIN,
     ];
 
     /// What phones say they can read (`PhoneMessage::Sync::features`).
@@ -87,6 +93,15 @@ pub mod feature {
         pub const OVERVIEW_WINDOW: &str = "overview_window";
         /// Messages past a few KB deflated before they are sealed (a body starting with 2, not 1).
         pub const DEFLATE: &str = "deflate";
+        /// Says it has each overview ([`super::super::PhoneMessage::OverviewAck`]) to a computer with
+        /// [`super::OVERVIEW_ACK`].
+        pub const OVERVIEW_ACK: &str = "overview_ack";
+        /// Says in each `sync` the tasks it keeps outside the window and their versions
+        /// ([`super::super::PhoneMessage::Sync`]'s `older`), all of them.
+        pub const OLDER_VERSIONS: &str = "older_versions";
+        /// To a computer with [`super::SYNC_AGAIN`], the heartbeat's `sync` has only the rev (no `rows`): it syncs in
+        /// full when told to ([`super::super::DesktopMessage::SyncAgain`]).
+        pub const SYNC_AGAIN: &str = "sync_again";
     }
 }
 
@@ -127,9 +142,23 @@ pub enum PhoneMessage {
         watching: Option<Vec<TaskId>>,
         /// The version of each task in the overview this phone has ([`TaskOverview::v`]): when the computer no longer
         /// knows what it last sent (it restarted, or the phone was away), it sends only the rows that differ. Only
-        /// phones reading [`feature::phone::OVERVIEW_WINDOW`] send it.
+        /// phones reading [`feature::phone::OVERVIEW_WINDOW`] send it; left out of the heartbeat's syncs to a computer
+        /// with [`feature::SYNC_AGAIN`] (docs/design/push-pacing.md, P6).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         rows: Vec<RowVersion>,
+        /// The version of each task this phone keeps outside the window, the latest 2048 at most: what the computer
+        /// patches it with goes by this, not by what it took it to have given it (docs/design/push-pacing.md, P5). Only
+        /// phones reading [`feature::phone::OLDER_VERSIONS`] send it, and theirs is all they keep (empty: none); left
+        /// out of the heartbeat's syncs, which don't change what the computer takes it to keep.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        older: Option<Vec<RowVersion>>,
+        /// The tasks the plan history gave this phone only the state of ([`DesktopMessage::PlanHistory`]), by id; with
+        /// the rows in `older`, 2048 at most.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        older_states: std::collections::BTreeMap<String, TaskState>,
+        /// How many issues those of them in [`TaskState::Issues`] found, as the plan history gave them, by id.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        older_issues: std::collections::BTreeMap<String, u32>,
     },
     /// 要任务第 `after` 条之后的事件（打开任务、发现中间缺了几条时）。
     Fetch { task: TaskId, after: u64 },
@@ -152,7 +181,8 @@ pub enum PhoneMessage {
     Changes { task: TaskId },
     /// Tasks left out of the overview's window, newest first, after `before` (the oldest the phone has); `project`
     /// only that project's. Answered with [`DesktopMessage::TaskPage`]. Only sent to computers with
-    /// [`feature::OVERVIEW_WINDOW`].
+    /// [`feature::OVERVIEW_WINDOW`]. `request` is the phone's name for it, given back on the answer: the phone drops
+    /// one asked before it started the pages over.
     TaskPage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<String>,
@@ -160,10 +190,12 @@ pub enum PhoneMessage {
         before: Option<TaskCursor>,
         #[serde(default)]
         limit: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// Plans left out of the overview, newest first, created before `before` (the oldest the phone has; with
     /// `before_id`, its id: plans made in the same millisecond come by their ids). Answered with
-    /// [`DesktopMessage::PlanHistory`].
+    /// [`DesktopMessage::PlanHistory`]; `request` as [`PhoneMessage::TaskPage`]'s.
     PlanHistory {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         before: Option<u64>,
@@ -171,9 +203,15 @@ pub enum PhoneMessage {
         before_id: Option<u64>,
         #[serde(default)]
         limit: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// A project's branches, for a new task's base. Answered with [`DesktopMessage::Branches`].
     Branches { project: String },
+    /// The phone has the overview at `rev` (whole or patched): the computer sends the next one only then, so a phone on
+    /// a slow network gets them as fast as it takes them (docs/design/push-pacing.md, P2). Only to computers with
+    /// [`feature::OVERVIEW_ACK`].
+    OverviewAck { rev: u64 },
     /// One file's diff, answered with [`DesktopMessage::FileDiff`]; `from` and `to` are the [`ChangesOverview`]'s.
     FileDiff {
         task: TaskId,
@@ -238,7 +276,8 @@ pub enum DesktopMessage {
         error: Option<String>,
     },
     /// Tasks left out of the overview's window ([`PhoneMessage::TaskPage`]), cut as the window's are; `more` when
-    /// there are older ones still.
+    /// there are older ones still. `rev` is the overview's they were read from: phones keep a task as a later patch
+    /// had it (or gone) over this.
     TaskPage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<String>,
@@ -246,16 +285,33 @@ pub enum DesktopMessage {
         tasks: Vec<TaskOverview>,
         #[serde(default)]
         more: bool,
+        #[serde(default, skip_serializing_if = "is_zero_u64")]
+        rev: u64,
+        /// The request's `request`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// Plans left out of the overview ([`PhoneMessage::PlanHistory`]); `more` when there are older ones still. `tasks`
-    /// are their tasks not in the window, cut as its rows are, so phones tell how far each plan got.
+    /// are their tasks not in the window, cut as its rows are, so phones tell how far each plan got; `states` the
+    /// states of those that didn't fit the page, by task id (one gone from the computer is in neither: closed), and
+    /// `issues` how many issues those in `issues` found ([`TaskOverview::issues`]); `rev` as
+    /// [`DesktopMessage::TaskPage`]'s.
     PlanHistory {
         #[serde(default)]
         plans: Vec<PlanOverview>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tasks: Vec<TaskOverview>,
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        states: std::collections::BTreeMap<String, TaskState>,
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        issues: std::collections::BTreeMap<String, u32>,
         #[serde(default)]
         more: bool,
+        #[serde(default, skip_serializing_if = "is_zero_u64")]
+        rev: u64,
+        /// The request's `request`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// A project's branches ([`PhoneMessage::Branches`]); none when the project is gone.
     Branches {
@@ -265,6 +321,9 @@ pub enum DesktopMessage {
         #[serde(default)]
         branches: Vec<String>,
     },
+    /// The overview the phone said it has in a heartbeat's `sync` isn't the one last sent to it: it syncs again in full,
+    /// with its rows ([`feature::SYNC_AGAIN`]).
+    SyncAgain,
 }
 
 /// A task in the overview a phone has, and its version there ([`TaskOverview::v`]).
@@ -1321,6 +1380,11 @@ pub struct OverviewPatch {
     /// sends this, with the rows that differ from the versions the phone gave). Phones read the pages again after it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
+    /// With `whole`: the phone keeps what it has outside the window and its pages, as it said what it keeps
+    /// ([`PhoneMessage::Sync`]'s `older`): the rows of it that differ are in `older_tasks` (docs/design/push-pacing.md,
+    /// P5).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_older: bool,
     /// In a window: tasks outside it that changed, cut as its rows are. Phones that have one from a page put it in place
     /// of theirs, and leave out the others.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1382,6 +1446,7 @@ impl OverviewPatch {
             set,
             deleted: Vec::new(),
             whole: false,
+            keep_older: false,
             older_tasks: Vec::new(),
         }
     }

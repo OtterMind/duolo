@@ -22,6 +22,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -935,10 +936,17 @@ sealed interface PhoneMessage {
         /** The version of each task in the window this phone has ([TaskOverview.v]), so a computer that doesn't know what
          *  it sent can send only what differs. */
         @EncodeDefault(EncodeDefault.Mode.NEVER) val rows: List<RowVersion> = emptyList(),
+        /** The tasks this phone keeps outside the window and their versions, the latest first: the computer patches them by
+         *  it (docs/design/push-pacing.md, P5); null when it doesn't say (the heartbeat's). */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val older: List<RowVersion>? = null,
+        /** The tasks the plan history gave this phone only the states of, by id. */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val olderStates: Map<String, String> = emptyMap(),
+        /** How many issues those of them found, by id (those that found any). */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val olderIssues: Map<String, Int> = emptyMap(),
     ) : PhoneMessage
 
     /** Tasks left out of the overview's window, newest first, after [before] (the oldest this phone has); only
-     *  [project]'s when given. Only to computers that send windows ([Overview.older]). */
+     *  [project]'s when given. Only to computers that send windows ([Overview.older]). [request] names it for its answer. */
     @Serializable
     @SerialName("task_page")
     @OptIn(ExperimentalSerializationApi::class)
@@ -946,10 +954,11 @@ sealed interface PhoneMessage {
         @EncodeDefault(EncodeDefault.Mode.NEVER) val project: String? = null,
         @EncodeDefault(EncodeDefault.Mode.NEVER) val before: TaskCursor? = null,
         @EncodeDefault(EncodeDefault.Mode.ALWAYS) val limit: Int = 0,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val request: String? = null,
     ) : PhoneMessage
 
     /** Plans left out of the window, newest first, created before [before] (and with an id below [beforeId] when created
-     *  then: plans made in the same millisecond). */
+     *  then: plans made in the same millisecond); [request] as [TaskPage]'s. */
     @Serializable
     @SerialName("plan_history")
     @OptIn(ExperimentalSerializationApi::class)
@@ -957,12 +966,19 @@ sealed interface PhoneMessage {
         @EncodeDefault(EncodeDefault.Mode.NEVER) val before: Long? = null,
         @EncodeDefault(EncodeDefault.Mode.NEVER) val beforeId: Long? = null,
         @EncodeDefault(EncodeDefault.Mode.ALWAYS) val limit: Int = 0,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val request: String? = null,
     ) : PhoneMessage
 
     /** A project's branches, for a new task's base. */
     @Serializable
     @SerialName("branches")
     data class Branches(val project: String) : PhoneMessage
+
+    /** This phone has the overview at [rev]: the computer sends the next one only then (docs/design/push-pacing.md, P2).
+     *  Only to computers with [Feature.OVERVIEW_ACK]. */
+    @Serializable
+    @SerialName("overview_ack")
+    data class OverviewAck(val rev: Long) : PhoneMessage
 
     @Serializable
     @SerialName("fetch")
@@ -1039,14 +1055,30 @@ sealed interface DesktopMessage {
     /** One file's diff ([path] and [to] as asked), or the error code saying why it couldn't be read. */
     data class FileDiff(val task: Long, val path: String, val to: String, val diff: FileDiffOverview?, val error: String?) : DesktopMessage
 
-    /** Tasks left out of the window ([PhoneMessage.TaskPage]); [more] when there are older ones still. */
-    data class TaskPage(val project: String?, val tasks: List<TaskOverview>, val more: Boolean) : DesktopMessage
+    /** Tasks left out of the window ([PhoneMessage.TaskPage]); [more] when there are older ones still. [rev] is the
+     *  overview's they were read from (0 from an older computer): a later patch's word on a task stands over this.
+     *  [request] is the request's (null from an older computer). */
+    data class TaskPage(
+        val project: String?, val tasks: List<TaskOverview>, val more: Boolean, val rev: Long = 0, val request: String? = null,
+    ) : DesktopMessage
 
-    /** Plans left out of the window ([PhoneMessage.PlanHistory]), and their tasks the window left out (cut as its rows). */
-    data class PlanHistory(val plans: List<PlanOverview>, val tasks: List<TaskOverview>, val more: Boolean) : DesktopMessage
+    /** Plans left out of the window ([PhoneMessage.PlanHistory]), and their tasks the window left out (cut as its rows);
+     *  [states] the states of those that didn't fit the page (with how many issues, from `issues`); [rev] and [request]
+     *  as [TaskPage]'s. */
+    data class PlanHistory(
+        val plans: List<PlanOverview>,
+        val tasks: List<TaskOverview>,
+        val more: Boolean,
+        val rev: Long = 0,
+        val request: String? = null,
+        val states: Map<Long, PlanTaskState> = emptyMap(),
+    ) : DesktopMessage
 
     /** A project's branches ([PhoneMessage.Branches]). */
     data class Branches(val project: String, val branch: String, val branches: List<String>) : DesktopMessage
+
+    /** The rev the heartbeat's `sync` said isn't the one last sent: sync again, with the rows ([Feature.SYNC_AGAIN]). */
+    data object SyncAgain : DesktopMessage
 
     /** 这个版本还不认识的消息，忽略。 */
     data object Unknown : DesktopMessage
@@ -1083,16 +1115,27 @@ sealed interface DesktopMessage {
                     (o["project"] as? JsonPrimitive)?.contentOrNull,
                     (o["tasks"] as? JsonArray).orEmpty().map { WireJson.decodeFromJsonElement<TaskOverview>(it) },
                     (o["more"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                    (o["rev"] as? JsonPrimitive)?.longOrNull ?: 0,
+                    (o["request"] as? JsonPrimitive)?.contentOrNull,
                 )
                 "plan_history" -> PlanHistory(
                     (o["plans"] as? JsonArray).orEmpty().map { WireJson.decodeFromJsonElement<PlanOverview>(it) },
                     (o["tasks"] as? JsonArray).orEmpty().map { WireJson.decodeFromJsonElement<TaskOverview>(it) },
                     (o["more"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                    (o["rev"] as? JsonPrimitive)?.longOrNull ?: 0,
+                    (o["request"] as? JsonPrimitive)?.contentOrNull,
+                    (o["states"] as? JsonObject).orEmpty().mapNotNull { (id, state) ->
+                        val issues = ((o["issues"] as? JsonObject)?.get(id) as? JsonPrimitive)?.intOrNull ?: 0
+                        id.toLongOrNull()?.let { task ->
+                            (state as? JsonPrimitive)?.contentOrNull?.let { task to PlanTaskState(it, issues) }
+                        }
+                    }.toMap(),
                 )
                 "branches" -> Branches(
                     text("project"), (o["branch"] as? JsonPrimitive)?.contentOrNull ?: "",
                     (o["branches"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
                 )
+                "sync_again" -> SyncAgain
                 else -> Unknown
             }
         }
@@ -1114,8 +1157,12 @@ data class OverviewPatch(
     /** Tasks gone from the computer, in the window or not. In a window a task in [removed] only left it; what is kept of
      *  a task (its events, reviews, a page's row) goes for these only. */
     val deleted: List<Long> = emptyList(),
-    /** [set] holds every field but the tasks: the ones not in it go. The pages are read again after it. */
+    /** [set] holds every field but the tasks: the ones not in it go. The pages are read again after it, but for
+     *  [keepOlder]. */
     val whole: Boolean = false,
+    /** With [whole]: what the phone keeps outside the window and its pages stay, as it said what it keeps in its `sync`
+     *  (the rows of it that differ are in [olderTasks]). */
+    val keepOlder: Boolean = false,
     /** In a window: tasks outside it that changed, for the rows read in pages. */
     val olderTasks: List<TaskOverview> = emptyList(),
 ) {
@@ -1146,6 +1193,7 @@ data class OverviewPatch(
             set = o["set"] as? JsonObject ?: JsonObject(emptyMap()),
             deleted = (o["deleted"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.longOrNull },
             whole = (o["whole"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            keepOlder = (o["keepOlder"] as? JsonPrimitive)?.booleanOrNull ?: false,
             olderTasks = (o["olderTasks"] as? JsonArray).orEmpty().map { WireJson.decodeFromJsonElement<TaskOverview>(it) },
         )
     }

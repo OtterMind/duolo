@@ -231,7 +231,7 @@ fun PlanCard(plan: PlanOverview, open: (Long) -> Unit, revise: () -> Unit, say: 
     val model = LocalModel.current
     val t = model.t
     val proposed = plan.status == "proposed"
-    val progress = PlanProgress.of(plan, model.botTasks)
+    val progress = PlanProgress.of(plan, model.botTasks, model.historyStates)
     val approved = plan.status == "approved" && progress.total > 0
     // 点开看需求全文的几项；只有一项时一开始就展开。
     var expanded by rememberSaveable(plan.id) { mutableStateOf(emptySet<Int>()) }
@@ -274,9 +274,10 @@ fun PlanCard(plan: PlanOverview, open: (Long) -> Unit, revise: () -> Unit, say: 
                 ) {
                     Label("#${row.id}", size = 13.sp, color = palette.muted, weight = FontWeight.Medium)
                     Label(row.title, Modifier.weight(1f), size = 15.sp, weight = FontWeight.Medium, maxLines = 1)
-                    val task = row.task
-                    if (task != null) {
-                        val style = statusStyle(TaskRow(task).state, t)
+                    // A task the plan history gave only the state of shows that state.
+                    val state = row.task?.let { TaskRow(it).state } ?: row.state.takeIf { it != "closed" }?.let { TaskRow.State.of(it, row.issues) }
+                    if (state != null) {
+                        val style = statusStyle(state, t)
                         StatusBadge(style, 16.dp)
                         Label(style.label, size = 13.sp, color = style.color, maxLines = 1)
                     } else {
@@ -345,7 +346,7 @@ fun PlanCard(plan: PlanOverview, open: (Long) -> Unit, revise: () -> Unit, say: 
                 BigButton(t("plan.approve"), Modifier.weight(2f)) { model.submit(Command.ApprovePlan(plan.id)) }
             }
         }
-        val left = progress.rows.filter { it.task != null }.joinToString(" ") { "#${it.id}" }
+        val left = progress.rows.filter { it.state != "closed" }.joinToString(" ") { "#${it.id}" }
         if (progress.finished && left.isNotEmpty()) {
             HorizontalDivider(color = palette.line)
             Row(Modifier.padding(14.dp), Arrangement.spacedBy(10.dp)) {

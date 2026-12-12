@@ -66,7 +66,7 @@ final class AppModel {
             refreshPush()
         }
     }
-    /// `auto`、`light`、`dark`。
+    /// `auto` (follow the system), `light` or `dark`; dark until the user picks.
     var appearance: String { didSet { defaults.set(appearance, forKey: "appearance") } }
     /// Use the colors of the theme picked on the computer (on by default).
     var followTheme: Bool {
@@ -111,7 +111,7 @@ final class AppModel {
     init() {
         store = Self.openStore()
         language = UserDefaults.standard.string(forKey: "language") ?? "auto"
-        appearance = UserDefaults.standard.string(forKey: "appearance") ?? "auto"
+        appearance = UserDefaults.standard.string(forKey: "appearance") ?? "dark"
         followTheme = UserDefaults.standard.object(forKey: "followTheme") as? Bool ?? true
         t = Self.localizer(UserDefaults.standard.string(forKey: "language") ?? "auto")
         reloadComputers()
@@ -201,6 +201,8 @@ final class AppModel {
         diffs = [:]
         olderMore = [:]
         historyPlans = []
+        historyStates = [:]
+        historyAsked = false
         branchLists = [:]
         link = .connecting
         defaults.set(computer?.id, forKey: "computer")
@@ -257,15 +259,18 @@ final class AppModel {
             loadingOlder = false
         case .olderReset:
             olderMore = [:]
-            // Their tasks went with the pages: read again.
-            if !historyPlans.isEmpty {
+            // Their tasks went with the pages (and an answer on its way is dropped): read again.
+            if historyAsked {
                 historyPlans = []
+                historyStates = [:]
                 Task { await loadPlanHistory() }
             }
         case .planHistory(let plans, let more):
             for plan in plans where !historyPlans.contains(where: { $0.id == plan.id }) { historyPlans.append(plan) }
             // A few pages at most (the computer keeps a page within bounds): the rest come right after.
             if more, let oldest = Self.oldest(plans), let engine { Task { await engine.requestPlanHistory(before: oldest) } }
+        case .planStates(let states):
+            historyStates = states
         case .branches(let project, _, let list):
             branchLists[project] = list
         }
@@ -280,6 +285,10 @@ final class AppModel {
     private var olderAsked = 0
     /// Plans left out of the window, read for the request history.
     private(set) var historyPlans: [PlanOverview] = []
+    /// How far their tasks that didn't fit the history's pages got (`PlanProgress`'s `states`).
+    private(set) var historyStates: [Int64: PlanTaskState] = [:]
+    /// The request history was read for this computer: read again when the pages start over.
+    private var historyAsked = false
     /// Each project's branches, read for a new task's base.
     private(set) var branchLists: [String: [String]] = [:]
 
@@ -309,6 +318,7 @@ final class AppModel {
     /// Reads the plans left out of the window (the request history), all pages.
     func loadPlanHistory() async {
         guard let engine, overview?.olderPlans ?? 0 > historyPlans.count else { return }
+        historyAsked = true
         await engine.requestPlanHistory(before: Self.oldest(historyPlans))
     }
 

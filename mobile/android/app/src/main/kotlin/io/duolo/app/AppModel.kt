@@ -18,6 +18,7 @@ import io.duolo.app.core.StoredRound
 import io.duolo.app.core.availability
 import io.duolo.app.core.Pending
 import io.duolo.app.core.PlanOverview
+import io.duolo.app.core.PlanTaskState
 import io.duolo.app.core.VoiceHints
 import io.duolo.app.core.VoiceOverview
 import io.duolo.app.core.VoiceWarmer
@@ -163,8 +164,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     var language by mutableStateOf(prefs.getString("language", "auto") ?: "auto")
         private set
 
-    /** `auto`、`light`、`dark`。 */
-    var appearance by mutableStateOf(prefs.getString("appearance", "auto") ?: "auto")
+    /** `auto` (follow the system), `light` or `dark`; dark until the user picks. */
+    var appearance by mutableStateOf(prefs.getString("appearance", "dark") ?: "dark")
         private set
 
     /** Use the colors of the theme picked on the computer (on by default). */
@@ -227,6 +228,11 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** Plans left out of the window, read for the request history. */
     var historyPlans by mutableStateOf<List<PlanOverview>>(emptyList())
         private set
+    /** How far their tasks that didn't fit the history's pages got ([PlanProgress.of]'s `states`). */
+    var historyStates by mutableStateOf<Map<Long, PlanTaskState>>(emptyMap())
+        private set
+    /** The request history was read for this computer: read again when the pages start over. */
+    private var historyAsked = false
 
     /** Each project's branches, read for a new task's base. */
     var branchLists by mutableStateOf<Map<String, List<String>>>(emptyMap())
@@ -300,6 +306,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         diffs = emptyMap()
         olderMore = emptyMap()
         historyPlans = emptyList()
+        historyStates = emptyMap()
+        historyAsked = false
         branchLists = emptyMap()
         link = SyncEngine.Link.Connecting
         prefs.edit { putString("computer", computer?.id) }
@@ -358,9 +366,10 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             }
             SyncEngine.Change.OlderReset -> {
                 olderMore = emptyMap()
-                // Their tasks went with the pages: read again.
-                if (historyPlans.isNotEmpty()) {
+                // Their tasks went with the pages (and an answer on its way is dropped): read again.
+                if (historyAsked) {
                     historyPlans = emptyList()
+                    historyStates = emptyMap()
                     loadPlanHistory()
                 }
             }
@@ -371,6 +380,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
                 val oldest = oldest(change.plans)
                 if (change.more && oldest != null) engine?.let { scope.launch { it.requestPlanHistory(oldest) } }
             }
+            is SyncEngine.Change.PlanStates -> historyStates = change.states
             is SyncEngine.Change.Branches -> branchLists = branchLists + (change.project to change.branches)
         }
     }
@@ -409,6 +419,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     fun loadPlanHistory() {
         val engine = engine ?: return
         if ((overview?.olderPlans ?: 0) <= historyPlans.size) return
+        historyAsked = true
         scope.launch { engine.requestPlanHistory(oldest(historyPlans)) }
     }
 

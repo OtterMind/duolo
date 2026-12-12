@@ -289,7 +289,8 @@ public actor SyncEngine {
             connection?.close()
         } else {
             await probe()
-            if link == .connected(computerOnline: true) { await sync() }
+            // What it keeps outside the window is said on the other syncs: it doesn't change on its own.
+            if link == .connected(computerOnline: true) { await sync(older: false) }
         }
     }
 
@@ -310,17 +311,18 @@ public actor SyncEngine {
         connection?.close()
     }
 
-    /// Tells the computer the overview this phone has, what it reads and the tasks it watches.
-    private func sync(rev: Int64?? = nil) async {
+    /// Tells the computer the overview this phone has, what it reads, the tasks it watches and, but for `older` false,
+    /// what it keeps outside the window.
+    private func sync(rev: Int64?? = nil, older: Bool = true) async {
         let rev = rev ?? (try? store.overviewRevision(computer.id))
         // With the rows it has, a computer that doesn't know what it sent sends only what differs; with those it keeps
         // outside the window, the computer patches them by what it has, not by what it took it to have been given.
         let rows = rev == nil ? [] : (try? store.windowRows(computer.id)) ?? []
-        let older = rev == nil ? [] : (try? store.olderRows(computer.id)) ?? []
+        let kept = !older ? nil : rev == nil ? [] : (try? store.olderRows(computer.id)) ?? []
         await request(
             .sync(
-                rev: rev, features: PhoneFeature.all, watching: watching(), rows: rows, older: older,
-                olderStates: rev == nil ? [:] : planStates.mapValues(\.state)))
+                rev: rev, features: PhoneFeature.all, watching: watching(), rows: rows, older: kept,
+                olderStates: kept == nil || rev == nil ? [:] : planStates.mapValues(\.state)))
     }
 
     /// Keeps the plan history's states as `patch` has their tasks: gone, or a new row (kept as a row read in a page).

@@ -410,7 +410,7 @@ mod tests {
                 features: vec![],
                 watching: None,
                 rows: vec![],
-                older: vec![],
+                older: None,
                 older_states: Default::default()
             })
         );

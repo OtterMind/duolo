@@ -141,9 +141,10 @@ pub enum PhoneMessage {
         rows: Vec<RowVersion>,
         /// The version of each task this phone keeps outside the window, the latest 2048 at most: what the computer
         /// patches it with goes by this, not by what it took it to have given it (docs/design/push-pacing.md, P5). Only
-        /// phones reading [`feature::phone::OLDER_VERSIONS`] send it, and theirs is all they keep.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        older: Vec<RowVersion>,
+        /// phones reading [`feature::phone::OLDER_VERSIONS`] send it, and theirs is all they keep (empty: none); left
+        /// out of the heartbeat's syncs, which don't change what the computer takes it to keep.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        older: Option<Vec<RowVersion>>,
         /// The tasks the plan history gave this phone only the state of ([`DesktopMessage::PlanHistory`]), by id.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         older_states: std::collections::BTreeMap<String, TaskState>,

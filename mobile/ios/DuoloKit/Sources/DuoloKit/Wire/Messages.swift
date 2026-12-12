@@ -405,9 +405,10 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
     /// events this phone wants pushed (docs/design/realtime-sync.md, A3b); without it, every task's come.
     /// `rows`: the version of each task in the window this phone has (`TaskOverview.v`), so a computer that doesn't know
     /// what it sent can send only what differs. `older` and `olderStates`: the tasks it keeps outside the window, their
-    /// versions, and those the plan history gave only the states of (docs/design/push-pacing.md, P5).
+    /// versions, and those the plan history gave only the states of (docs/design/push-pacing.md, P5); nil when it doesn't
+    /// say (the heartbeat's).
     case sync(
-        rev: Int64? = nil, features: [String] = [], watching: [Int64]? = nil, rows: [RowVersion] = [], older: [RowVersion] = [],
+        rev: Int64? = nil, features: [String] = [], watching: [Int64]? = nil, rows: [RowVersion] = [], older: [RowVersion]? = nil,
         olderStates: [Int64: String] = [:])
     case fetch(task: Int64, after: Int64)
     case command(id: String, at: Int64, command: Command)
@@ -445,7 +446,7 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
             self = .sync(
                 rev: try c.decodeIfPresent(Int64.self, forKey: .rev), features: try c.decodeIfPresent([String].self, forKey: .features) ?? [],
                 watching: try c.decodeIfPresent([Int64].self, forKey: .watching), rows: try c.decodeIfPresent([RowVersion].self, forKey: .rows) ?? [],
-                older: try c.decodeIfPresent([RowVersion].self, forKey: .older) ?? [],
+                older: try c.decodeIfPresent([RowVersion].self, forKey: .older),
                 olderStates: Dictionary(
                     (try c.decodeIfPresent([String: String].self, forKey: .olderStates) ?? [:]).compactMap { id, state in Int64(id).map { ($0, state) } },
                     uniquingKeysWith: { a, _ in a }))
@@ -488,7 +489,7 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
             if !features.isEmpty { try c.encode(features, forKey: .features) }
             try c.encodeIfPresent(watching, forKey: .watching)
             if !rows.isEmpty { try c.encode(rows, forKey: .rows) }
-            if !older.isEmpty { try c.encode(older, forKey: .older) }
+            try c.encodeIfPresent(older, forKey: .older)
             if !olderStates.isEmpty {
                 try c.encode(Dictionary(uniqueKeysWithValues: olderStates.map { (String($0.key), $0.value) }), forKey: .olderStates)
             }

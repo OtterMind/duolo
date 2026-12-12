@@ -182,7 +182,8 @@ struct Shared {
 /// `olderStates`).
 #[derive(Debug, Default)]
 pub(crate) struct Older {
-    pub rows: Vec<duolo_core::wire::RowVersion>,
+    /// None when the phone didn't say this time (its heartbeat).
+    pub rows: Option<Vec<duolo_core::wire::RowVersion>>,
     pub states: Vec<(duolo_core::TaskId, duolo_core::wire::TaskState)>,
 }
 
@@ -505,8 +506,8 @@ impl Link {
             };
             // What it keeps outside the window, as it says: what this computer took it to have given it may have been
             // lost on the way (docs/design/push-pacing.md, P5).
-            if reports {
-                let kept = window::Kept::reported(&older.rows, &older.states, rev.unwrap_or(0));
+            if let Some(rows) = older.rows.as_ref().filter(|_| reports) {
+                let kept = window::Kept::reported(rows, &older.states, rev.unwrap_or(0));
                 shared.kept.insert(phone.to_string(), kept);
             }
             // It doesn't have what was last sent to it (it missed some, or this computer restarted): all of it next,
@@ -1765,7 +1766,7 @@ mod tests {
             }
             fn said(&self) -> Older {
                 Older {
-                    rows: self.older.iter().map(|(id, v)| RowVersion { id: *id, v: v.clone() }).collect(),
+                    rows: Some(self.older.iter().map(|(id, v)| RowVersion { id: *id, v: v.clone() }).collect()),
                     states: Vec::new(),
                 }
             }
@@ -1816,8 +1817,14 @@ mod tests {
             get(&mut phone, at(s));
         }
         assert_eq!(phone.current(&tasks), 99, "taken to have it");
+        // The heartbeat's sync doesn't say: nothing changes.
+        link.sync("p", Some(phone.rev), reads.clone(), None, phone.window.clone(), Older::default(), true);
+        for s in 24..26 {
+            get(&mut phone, at(s));
+        }
+        assert_eq!(phone.current(&tasks), 99, "a heartbeat");
         sync(&phone);
-        for s in 24..28 {
+        for s in 26..28 {
             get(&mut phone, at(s));
         }
         assert_eq!(phone.current(&tasks), 100);

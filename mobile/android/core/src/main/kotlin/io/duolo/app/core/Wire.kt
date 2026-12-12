@@ -937,8 +937,8 @@ sealed interface PhoneMessage {
          *  it sent can send only what differs. */
         @EncodeDefault(EncodeDefault.Mode.NEVER) val rows: List<RowVersion> = emptyList(),
         /** The tasks this phone keeps outside the window and their versions, the latest first: the computer patches them by
-         *  it (docs/design/push-pacing.md, P5). */
-        @EncodeDefault(EncodeDefault.Mode.NEVER) val older: List<RowVersion> = emptyList(),
+         *  it (docs/design/push-pacing.md, P5); null when it doesn't say (the heartbeat's). */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val older: List<RowVersion>? = null,
         /** The tasks the plan history gave this phone only the states of, by id. */
         @EncodeDefault(EncodeDefault.Mode.NEVER) val olderStates: Map<String, String> = emptyMap(),
     ) : PhoneMessage

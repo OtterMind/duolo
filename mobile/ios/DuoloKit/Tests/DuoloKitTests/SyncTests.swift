@@ -397,6 +397,9 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await until("check stored revision") {
             rig.received.contains { $0["type"].string == "sync" && $0["rev"].int == 5 }
         }
+        // What it keeps outside the window goes with the other syncs, not the heartbeat's (docs/design/push-pacing.md, P5).
+        #expect(rig.received.first { $0["type"].string == "sync" }?["older"] == .array([]))
+        #expect(rig.received.filter { $0["type"].string == "sync" && $0["rev"].int == 5 }.allSatisfy { $0["older"] == .null })
         rig.desktop(overview(rev: 7, tasks: [(3, 0)], state: "written"), id: "done")
         rig.desktop(overview(rev: 6, tasks: [(3, 0)]), id: "delayed")
         try await until("delayed snapshot handled") { rig.acked.contains("delayed") }

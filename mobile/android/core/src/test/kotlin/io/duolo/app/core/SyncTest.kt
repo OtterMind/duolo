@@ -6,6 +6,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
@@ -328,6 +329,9 @@ class SyncTest {
         until("check stored revision") {
             rig.received.any { it.text("type") == "sync" && it["rev"]?.jsonPrimitive?.longOrNull == 5L }
         }
+        // What it keeps outside the window goes with the other syncs, not the heartbeat's (docs/design/push-pacing.md, P5).
+        assertEquals(JsonArray(emptyList()), rig.received.first { it.text("type") == "sync" }["older"])
+        assertTrue(rig.received.filter { it.text("type") == "sync" && it["rev"]?.jsonPrimitive?.longOrNull == 5L }.all { "older" !in it })
         rig.desktop(overview(7, 3 to 0, state = "written"), "done")
         rig.desktop(overview(6, 3 to 0), "delayed")
         until("delayed snapshot handled") { "delayed" in rig.acked }

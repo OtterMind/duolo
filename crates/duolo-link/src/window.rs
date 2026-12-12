@@ -1296,6 +1296,9 @@ mod tests {
         assert_eq!((kept.has.len(), kept.order.len()), (KEPT, KEPT));
         assert_eq!(kept.get(&stated), Some(&Has::StateOrRow(TaskState::Written, 0, "s".into())));
         assert!(rows.iter().all(|r| kept.contains(&r.id)) && !kept.contains(&other));
+        let gone = Overview { rev: 2, ..overview(Vec::new()) };
+        let (patch, ..) = super::patch(&Window::of(&gone), &Window::of(&gone), &gone, &kept);
+        assert!(patch.deleted.contains(&stated), "its deletion goes");
         let room = Kept::reported(&rows[..10], &[(stated, TaskState::Written, 0)], 1, Some(&before));
         assert!(room.contains(&other));
         assert_eq!(room.order.front(), Some(&other));

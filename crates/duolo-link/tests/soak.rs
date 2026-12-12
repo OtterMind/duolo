@@ -4,8 +4,9 @@
 //!   SOAK_SERVER=http://192.168.1.2:8797 SOAK_DIR=/tmp/soak SOAK_OVERVIEW=overview.json SOAK_PAIR=2 \
 //!     cargo test -p duolo-link --test soak -- --ignored --nocapture
 //!
-//! SOAK_PAIR=n writes n pairing links to SOAK_DIR/pair-<i>.txt; SOAK_TRIM_LAST=1 cuts each task's last message as the
-//! desktop does; SOAK_TASKS=n makes n tasks of the overview's (copies with ids of their own, older and older);
+//! SOAK_PAIR=n writes n pairing links to SOAK_DIR/pair-<i>.txt (only the last works: the server keeps one code per
+//! computer); SOAK_TRIM_LAST=1 cuts each task's last message as the desktop does; SOAK_TASKS=n makes n tasks of the
+//! overview's (copies with ids of their own, older and older);
 //! SOAK_NEW_EVERY=k adds a new task every k changes; SOAK_DELETE_EVERY=k deletes the oldest task every k changes;
 //! SOAK_TALK=1 has every task with findings say something new each change (their findings stay as they are);
 //! SOAK_WORKING=k has the k latest tasks at work, one of them saying something each change, and no task renamed;

@@ -61,6 +61,8 @@ fn run(command: &str, args: &Value) -> Result<Value, PluginError> {
     let again = args.get("again").and_then(Value::as_bool).unwrap_or(false);
     match command {
         "status" => Ok(status()),
+        // The window always writes a title; without one the call is wrong, not the user.
+        "submit" if arg("title").is_empty() => Err(PluginError::new(ErrorCode::InvalidParams, "no title")),
         "submit" => {
             let submission = Submission { account: arg("account"), key: arg("key"), again };
             submit(&arg("title"), &arg("body"), &submission).map_err(user_error)
@@ -155,21 +157,37 @@ struct Submission {
 /// its key goes in the body, and before sending it again, or when `gh` gave up waiting on GitHub (which may have
 /// filed it all the same), the user's latest issues are searched for it.
 fn submit(title: &str, body: &str, submission: &Submission) -> Result<Value> {
-    anyhow::ensure!(!title.is_empty(), "an issue needs a title");
-    let marked = format!("{body}\n{}\n", marker(&submission.key));
     if submission.again {
         if let Some(filed) = filed(submission) {
             return Ok(filed);
         }
     }
-    let out = gh()?.run(&workdir(), &["issue", "create", "--repo", &repo(), "--title", title, "--body", &marked]);
+    // The body goes in a file: a long report would not fit on a command line (about 32,000 characters on Windows).
+    let file = std::env::temp_dir().join(format!("duolo-feedback-{}.md", file_key(&submission.key)));
+    std::fs::write(&file, format!("{body}\n{}\n", marker(&submission.key)))?;
+    let args = ["issue", "create", "--repo", &repo(), "--title", title, "--body-file", &file.to_string_lossy()];
+    let out = gh().and_then(|gh| gh.run(&workdir(), &args));
+    let _ = std::fs::remove_file(&file);
     let out = match out {
         Ok(out) => out,
         Err(err) => return filed(submission).ok_or(err),
     };
     let url = out.lines().rev().find(|l| l.starts_with("https://")).unwrap_or_default().to_string();
-    let number = issue_number(&url).ok_or_else(|| anyhow::anyhow!("gh printed no issue address: {out}"))?;
+    let Some(number) = issue_number(&url) else {
+        let detail = out.lines().next().unwrap_or_default().to_string();
+        return Err(duolo_core::UserError::GhFailed { detail }.into());
+    };
     Ok(json!({ "number": number, "url": url }))
+}
+
+/// A file name part from the submission's key (letters, digits and dashes), or this process's id without one.
+fn file_key(key: &str) -> String {
+    let safe: String = key.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(64).collect();
+    if safe.is_empty() {
+        std::process::id().to_string()
+    } else {
+        safe
+    }
 }
 
 /// Where the body says which submission it is; GitHub doesn't show it.
@@ -204,6 +222,19 @@ fn issue_number(url: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_the_body_file_after_the_key() {
+        assert_eq!(file_key("3f2b-9c1d"), "3f2b-9c1d");
+        assert_eq!(file_key("../../etc/passwd"), "etcpasswd");
+        assert_eq!(file_key(""), std::process::id().to_string());
+    }
+
+    #[test]
+    fn a_submission_needs_a_title() {
+        let err = run("submit", &json!({ "title": " ", "body": "x" })).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidParams);
+    }
 
     #[test]
     fn reads_the_issue_number() {

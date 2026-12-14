@@ -152,13 +152,6 @@ duolo pr 3                                # 推送 3 号任务的分支，提 PR
 duolo tui                                 # 在终端里打开（适合 SSH 远程）
 ```
 
-## 限制
-
-- Duolo 还在早期。macOS 用得最多；Windows 和 Linux 由 CI 编译和测试，还没有在真机上完整用过。
-- 没有独立的守护进程：退出会结束所有 Agent（也可以让 Duolo 在后台继续运行），重新打开任务时自动恢复会话。
-- OpenCode 还不报告自己的状态，它的状态靠看画面识别，可能慢一点。
-- 还不能在远程机器上跑 Agent；可以在那台机器上通过 SSH 用 `duolo tui`。
-
 ## 参与开发
 
 欢迎提 issue 和 PR。代码怎么组织见 [docs/architecture.md](docs/architecture.md)。提交前请运行：

@@ -152,13 +152,6 @@ duolo pr 3                                         # push task 3's branch and op
 duolo tui                                          # terminal UI, handy over SSH
 ```
 
-## Limitations
-
-- Duolo is early. macOS gets the most use; Windows and Linux are compiled and tested in CI but haven't been used end to end on real machines.
-- There is no separate daemon: quitting stops all agents (or keep Duolo running in the background), and their sessions resume when you reopen a task.
-- OpenCode doesn't report its state yet, so its state is read from the screen and can lag.
-- No agents on remote machines yet; use `duolo tui` over SSH on the machine itself.
-
 ## Contributing
 
 Issues and pull requests are welcome. How the code is organized is in [docs/architecture.md](docs/architecture.md) (in Chinese). Before submitting, run:

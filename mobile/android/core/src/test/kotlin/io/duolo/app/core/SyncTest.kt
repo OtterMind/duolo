@@ -406,8 +406,9 @@ class SyncTest {
 
         // 5 is older now, 6 is gone from the computer.
         rig.desktop("""{"v":1,"type":"overview_patch","rev":3,"base":2,"removed":[5,6],"deleted":[6]}""", "p2")
-        until("patched") { rig.store.overview("mac")?.rev == 3L }
-        assertTrue(rig.store.lastSeq("mac", 5) == 1L && rig.store.lastSeq("mac", 6) == 0L)
+        // The patch is saved first and the gone task's events forgotten after it: wait for both.
+        until("patched") { rig.store.overview("mac")?.rev == 3L && rig.store.lastSeq("mac", 6) == 0L }
+        assertEquals(1L, rig.store.lastSeq("mac", 5))
         // The one that left is still listed, as a page's row: the pages go on from older ones.
         assertEquals(listOf(7L, 5L), rig.store.overview("mac")?.tasks?.map { it.id })
 

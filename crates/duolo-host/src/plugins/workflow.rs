@@ -123,9 +123,10 @@ definePlugin({activate(api) {
     fs::create_dir(&project_dir).unwrap();
     let project = engine.add_project(&project_dir).unwrap();
     let engine = Arc::new(Mutex::new(engine));
-    // Cold-starting Node and a worker can exceed the interactive hook budget on a busy builder.
+    // A hook's budget includes cold-starting Node and the plugin, which took over 5 s on a busy Windows builder. This
+    // checks the wiring, not the speed: a fast start doesn't wait for the budget.
     let options = HostOptions {
-        hooks: duolo_plugin_host::hooks::Budget { per_plugin: Duration::from_secs(5), total: Duration::from_secs(8) },
+        hooks: duolo_plugin_host::hooks::Budget { per_plugin: Duration::from_secs(30), total: Duration::from_secs(40) },
         ..HostOptions::default()
     };
     duolo_plugin_host::state::set_dev(&paths.plugin_state_file(), &rules.canonicalize().unwrap(), true).unwrap();

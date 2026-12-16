@@ -199,8 +199,9 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
 
         // 5 is older now, 6 is gone from the computer.
         rig.desktop(#"{"v":1,"type":"overview_patch","rev":3,"base":2,"removed":[5,6],"deleted":[6]}"#, id: "p2")
-        try await until("patched") { try rig.store.overview("mac")?.rev == 3 }
-        #expect(try rig.store.lastSeq("mac", 5) == 1 && rig.store.lastSeq("mac", 6) == 0)
+        // The patch is saved first and the gone task's events forgotten after it: wait for both.
+        try await until("patched") { try rig.store.overview("mac")?.rev == 3 && rig.store.lastSeq("mac", 6) == 0 }
+        #expect(try rig.store.lastSeq("mac", 5) == 1)
         // The one that left is still listed, as a page's row: the pages go on from older ones.
         #expect(try rig.store.overview("mac")?.tasks.map(\.id) == [7, 5])
 

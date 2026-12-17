@@ -412,10 +412,18 @@ pub fn clone_with_progress(
     use std::sync::mpsc;
     use std::time::Duration;
 
+    let trimmed_url = url.trim();
+    if trimmed_url.is_empty() || trimmed_url.starts_with('-') {
+        return Err(UserError::InvalidCloneUrl { url: url.to_string() }.into());
+    }
+    if dest.file_name().is_none() {
+        return Err(UserError::InvalidCloneUrl { url: url.to_string() }.into());
+    }
     let parent = dest.parent().context("clone destination has no parent")?;
     std::fs::create_dir_all(parent)?;
+    let existed_before = dest.exists();
     let mut cmd = git_command();
-    cmd.arg("-C").arg(parent).args(["clone", "--progress", url]).arg(dest);
+    cmd.arg("-C").arg(parent).args(["clone", "--progress", "--", trimmed_url]).arg(dest);
     // 进度按英文认；没有终端时不要等着输入用户名密码（会一直卡住），直接失败告诉用户。
     cmd.env("LC_ALL", "C").env("GIT_TERMINAL_PROMPT", "0");
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
@@ -446,7 +454,9 @@ pub fn clone_with_progress(
     });
     let mut messages: Vec<String> = Vec::new();
     let cleanup = || {
-        let _ = std::fs::remove_dir_all(dest);
+        if !existed_before {
+            let _ = std::fs::remove_dir_all(dest);
+        }
     };
     let status = loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
@@ -481,11 +491,52 @@ pub fn clone_with_progress(
     Ok(())
 }
 
-/// 从克隆地址推出目录名：`git@github.com:a/shop.git` → `shop`。
+/// Extracts a safe single-segment directory name from a git clone URL (`git@github.com:a/shop.git` -> `shop`).
 pub fn repo_name_from_url(url: &str) -> Option<String> {
-    let last = url.trim().trim_end_matches('/').rsplit(['/', ':']).next()?;
-    let name = last.strip_suffix(".git").unwrap_or(last);
-    (!name.is_empty()).then(|| name.to_string())
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') {
+        return None;
+    }
+    let last = trimmed.trim_end_matches(['/', '\\']).rsplit(['/', '\\', ':']).next()?;
+    let name = last.strip_suffix(".git").unwrap_or(last).trim_matches([' ', '.']);
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains(['/', '\\', '\0'])
+        || is_windows_reserved_name(name)
+    {
+        return None;
+    }
+    Some(name.to_string())
+}
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name);
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
 }
 
 /// 远端 `name` 的地址；没有这个远端时为 None。

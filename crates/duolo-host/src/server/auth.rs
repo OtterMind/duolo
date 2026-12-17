@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
+use duolo_core::UserError;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::Error;
 
@@ -51,16 +53,11 @@ impl UserConfig {
         self
     }
 
-    /// Validates that `id` is a safe single path segment so derived paths cannot escape `<server_root>/users/`.
+    /// Validates that `id` is a safe single path segment so derived paths cannot escape `<server_root>/users/` or map
+    /// onto reserved device names on Windows.
     pub fn validate(&self) -> Result<(), Error> {
-        let id = self.id.trim();
-        let valid = !id.is_empty()
-            && id != "."
-            && id != ".."
-            && !id.contains(['/', '\\', '\0'])
-            && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@'));
-        if !valid {
-            return Err(Error::internal(format!("invalid user id {:?}", self.id)));
+        if !is_valid_user_id(&self.id) {
+            return Err(UserError::InvalidUserId { id: self.id.clone() }.into());
         }
         Ok(())
     }
@@ -152,13 +149,52 @@ impl Authenticator for SingleUserAuth {
     }
 }
 
-pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
+pub fn is_valid_user_id(id: &str) -> bool {
+    if id.is_empty() || id.len() > 64 {
         return false;
     }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
+    if id.starts_with('.') || id.ends_with('.') {
+        return false;
     }
-    diff == 0
+    if !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@')) {
+        return false;
+    }
+    let stem = id.split('.').next().unwrap_or(id);
+    !matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+/// Constant-time byte comparison: hashes both inputs with SHA-256 first so neither token length nor byte prefixes leak
+/// through comparison timing.
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let ha = Sha256::digest(a);
+    let hb = Sha256::digest(b);
+    let mut diff = 0u8;
+    for (&x, &y) in ha.iter().zip(hb.iter()) {
+        diff |= std::hint::black_box(x ^ y);
+    }
+    std::hint::black_box(diff) == 0 && a == b
 }

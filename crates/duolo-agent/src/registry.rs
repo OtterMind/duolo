@@ -112,6 +112,20 @@ impl Registry {
         (found, problems)
     }
 
+    /// Collects the environment variables redirecting all registered agents' config, session, transcript and trust
+    /// directories under an isolated multi-user tenant root.
+    pub fn tenant_home_vars(&self, root: &Path) -> Vec<(String, String)> {
+        let mut vars: Vec<(String, String)> = Vec::new();
+        for plugin in self.iter() {
+            for (k, v) in plugin.tenant_home_vars(root) {
+                if !vars.iter().any(|(existing, _)| existing == &k) {
+                    vars.push((k, v));
+                }
+            }
+        }
+        vars
+    }
+
     /// Adapters compiled from the shipped agent manifests in display order.
     pub fn builtin() -> Self {
         let mut registry = Self { shell: Some(Arc::new(Plugin::new(Manifest::shell(), None))), ..Self::default() };

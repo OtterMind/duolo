@@ -13,23 +13,36 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::handshake::server::{ErrorResponse, Request, Response};
-use tungstenite::protocol::Role;
+use tungstenite::protocol::{Role, WebSocketConfig};
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket};
 
 use crate::server::auth::{constant_time_eq, UserConfig};
-use crate::server::daemon::{loopback_addr, now_unix_secs, DaemonStatus};
+use crate::server::daemon::{connectable_ws_url, loopback_addr, now_unix_secs, DaemonStatus};
 use crate::server::transport::{TransportRead, TransportWrite};
 use crate::server::Server;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
-const TLS_POLL_TIMEOUT: Duration = Duration::from_millis(15);
+const SOCKET_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+const TLS_POLL_BUSY: Duration = Duration::from_millis(15);
+const TLS_POLL_IDLE: Duration = Duration::from_millis(200);
+const TLS_BUSY_FOR: Duration = Duration::from_secs(5);
+const MAX_WS_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_WS_FRAME_BYTES: usize = 16 * 1024 * 1024;
+const MAX_HTTP_HEAD_BYTES: usize = 8192;
+
+fn ws_config() -> WebSocketConfig {
+    let mut cfg = WebSocketConfig::default();
+    cfg.max_message_size = Some(MAX_WS_MESSAGE_BYTES);
+    cfg.max_frame_size = Some(MAX_WS_FRAME_BYTES);
+    cfg
+}
 
 type SharedTcp = Arc<Mutex<TcpStream>>;
 
@@ -119,8 +132,15 @@ impl TransportRead for SplitWsReader {
                 Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {
                     let _ = self.ws.flush();
                 }
-                Ok(Message::Close(_)) => {
+                Ok(Message::Close(frame)) => {
                     let _ = self.ws.flush();
+                    if let Some(f) = frame.filter(|f| u16::from(f.code) >= 4000) {
+                        return Err(io::Error::other(format!(
+                            "WebSocket closed ({}): {}",
+                            u16::from(f.code),
+                            f.reason
+                        )));
+                    }
                     return Ok(None);
                 }
                 Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
@@ -137,6 +157,10 @@ impl TransportRead for SplitWsReader {
                 Err(err) => return Err(io::Error::other(err.to_string())),
             }
         }
+    }
+
+    fn finish_handshake(&mut self) -> io::Result<()> {
+        self.ws.get_ref().reader.set_read_timeout(None)
     }
 }
 
@@ -197,22 +221,27 @@ pub fn connect(raw_url: &str, token: Option<&str>) -> Result<(Box<dyn TransportR
 
     if !tls {
         stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
-        stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT))?;
+        stream.set_write_timeout(Some(SOCKET_WRITE_TIMEOUT))?;
         let write_clone = stream.try_clone()?;
         let shared = Arc::new(Mutex::new(write_clone));
         let read_half = ReadHalf { reader: stream, writer: shared.clone(), out_buf: Vec::new() };
-        let (ws_read, _) = tungstenite::client(req, read_half).map_err(map_client_handshake_err)?;
+        let (ws_read, _) = tungstenite::client::client_with_config(req, read_half, Some(ws_config()))
+            .map_err(map_client_handshake_err)?;
         // Clear the handshake read timeout so the idle reader blocks cleanly in the OS kernel.
         ws_read.get_ref().reader.set_read_timeout(None)?;
-        let ws_write =
-            WebSocket::from_raw_socket(AtomicFrameWriter { writer: shared, out_buf: Vec::new() }, Role::Client, None);
+        let ws_write = WebSocket::from_raw_socket(
+            AtomicFrameWriter { writer: shared, out_buf: Vec::new() },
+            Role::Client,
+            Some(ws_config()),
+        );
         return Ok((Box::new(SplitWsReader { ws: ws_read }), Box::new(SplitWsWriter { ws: ws_write })));
     }
 
     stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
-    stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT))?;
-    let (socket, _) = tungstenite::client_tls_with_config(req, stream, None, Some(Connector::Rustls(tls_config())))
-        .map_err(map_client_handshake_err)?;
+    stream.set_write_timeout(Some(SOCKET_WRITE_TIMEOUT))?;
+    let (socket, _) =
+        tungstenite::client_tls_with_config(req, stream, Some(ws_config()), Some(Connector::Rustls(tls_config())))
+            .map_err(map_client_handshake_err)?;
     Ok(spawn_tls_pump(socket))
 }
 
@@ -259,63 +288,93 @@ fn tls_config() -> Arc<rustls::ClientConfig> {
 fn spawn_tls_pump(
     mut socket: WebSocket<MaybeTlsStream<TcpStream>>,
 ) -> (Box<dyn TransportRead + Send>, Box<dyn TransportWrite>) {
+    let mut current_poll = TLS_POLL_BUSY;
     if let MaybeTlsStream::Rustls(tls) = socket.get_ref() {
-        let _ = tls.sock.set_read_timeout(Some(TLS_POLL_TIMEOUT));
+        let _ = tls.sock.set_read_timeout(Some(current_poll));
     }
-    let (in_tx, in_rx) = mpsc::channel::<String>();
+    let (in_tx, in_rx) = mpsc::channel::<io::Result<String>>();
     let (out_tx, out_rx) = mpsc::channel::<String>();
 
-    thread::spawn(move || loop {
-        let mut disconnected = false;
+    thread::spawn(move || {
+        let mut last_active = Instant::now();
         loop {
-            match out_rx.try_recv() {
-                Ok(msg) => {
-                    if socket.send(Message::Text(msg.into())).is_err() {
-                        return;
+            let mut disconnected = false;
+            let mut wrote = false;
+            loop {
+                match out_rx.try_recv() {
+                    Ok(msg) => {
+                        if socket.send(Message::Text(msg.into())).is_err() {
+                            return;
+                        }
+                        wrote = true;
                     }
-                }
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    disconnected = true;
-                    break;
-                }
-            }
-        }
-        if disconnected {
-            let _ = socket.close(None);
-            let _ = socket.flush();
-            return;
-        }
-
-        match socket.read() {
-            Ok(Message::Text(text)) => {
-                if in_tx.send(text.to_string()).is_err() {
-                    return;
-                }
-            }
-            Ok(Message::Binary(bytes)) => {
-                if let Ok(text) = String::from_utf8(bytes.to_vec()) {
-                    if in_tx.send(text).is_err() {
-                        return;
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
                     }
                 }
             }
-            Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {
-                let _ = socket.flush();
+            if wrote {
+                last_active = Instant::now();
             }
-            Ok(Message::Close(_)) => {
+            if disconnected {
+                let _ = socket.close(None);
                 let _ = socket.flush();
                 return;
             }
-            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-            Err(_) => return,
+
+            let wanted = if last_active.elapsed() < TLS_BUSY_FOR { TLS_POLL_BUSY } else { TLS_POLL_IDLE };
+            if wanted != current_poll {
+                current_poll = wanted;
+                if let MaybeTlsStream::Rustls(tls) = socket.get_ref() {
+                    let _ = tls.sock.set_read_timeout(Some(current_poll));
+                }
+            }
+
+            match socket.read() {
+                Ok(Message::Text(text)) => {
+                    last_active = Instant::now();
+                    if in_tx.send(Ok(text.to_string())).is_err() {
+                        return;
+                    }
+                }
+                Ok(Message::Binary(bytes)) => {
+                    last_active = Instant::now();
+                    if let Ok(text) = String::from_utf8(bytes.to_vec()) {
+                        if in_tx.send(Ok(text)).is_err() {
+                            return;
+                        }
+                    }
+                }
+                Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {
+                    let _ = socket.flush();
+                }
+                Ok(Message::Close(frame)) => {
+                    let _ = socket.flush();
+                    if let Some(f) = frame.filter(|f| u16::from(f.code) >= 4000) {
+                        let _ = in_tx.send(Err(io::Error::other(format!(
+                            "WebSocket closed ({}): {}",
+                            u16::from(f.code),
+                            f.reason
+                        ))));
+                    }
+                    return;
+                }
+                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => return,
+            }
         }
     });
 
-    struct PumpReader(mpsc::Receiver<String>);
+    struct PumpReader(mpsc::Receiver<io::Result<String>>);
     impl TransportRead for PumpReader {
         fn recv(&mut self) -> io::Result<Option<String>> {
-            Ok(self.0.recv().ok())
+            match self.0.recv() {
+                Ok(Ok(msg)) => Ok(Some(msg)),
+                Ok(Err(err)) => Err(err),
+                Err(_) => Ok(None),
+            }
         }
     }
 
@@ -490,15 +549,16 @@ fn trigger_shutdown(stop: &AtomicBool, addr: SocketAddr) {
 fn handle_tcp_connection(mut stream: TcpStream, ctx: ConnCtx) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(SOCKET_WRITE_TIMEOUT));
 
     // Answer plain HTTP `/healthz` and `/admin/*` requests on the same port without starting a WebSocket handshake.
     let mut peek = [0u8; 64];
-    if let Ok(n) = stream.peek(&mut peek) {
+    if let Some(n) = peek_request_prefix(&stream, &mut peek) {
         let head = &peek[..n];
         if head.starts_with(b"GET /healthz ") {
-            let _ = read_http_head(&mut stream);
-            write_http_json(&mut stream, "200 OK", b"{\"status\":\"ok\"}\n");
+            if read_http_head(&mut stream).is_ok() {
+                write_http_json(&mut stream, "200 OK", b"{\"status\":\"ok\"}\n");
+            }
             return;
         }
         if head.starts_with(b"GET /admin/status ") {
@@ -518,8 +578,17 @@ fn handle_tcp_connection(mut stream: TcpStream, ctx: ConnCtx) {
 
     let mut pre_auth: Option<UserConfig> = None;
     let auth_server = server.clone();
-    let accepted =
-        tungstenite::accept_hdr(read_half, |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
+    let accepted = tungstenite::accept_hdr_with_config(
+        read_half,
+        |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
+            // Reject browser-originated WebSocket upgrades to prevent Cross-Site WebSocket Hijacking (CSWSH) against
+            // local loopback servers; native Duolo clients never send an `Origin` header.
+            if req.headers().contains_key("origin") {
+                let mut denied =
+                    tungstenite::http::Response::new(Some("browser Origin connections are not permitted".to_string()));
+                *denied.status_mut() = tungstenite::http::StatusCode::FORBIDDEN;
+                return Err(denied);
+            }
             let bearer = req
                 .headers()
                 .get("authorization")
@@ -540,13 +609,19 @@ fn handle_tcp_connection(mut stream: TcpStream, ctx: ConnCtx) {
                 }
             }
             Ok(resp)
-        });
+        },
+        Some(ws_config()),
+    );
 
     let Ok(ws_read) = accepted else { return };
-    let _ = ws_read.get_ref().reader.set_read_timeout(None);
-    let ws_write =
-        WebSocket::from_raw_socket(AtomicFrameWriter { writer: shared, out_buf: Vec::new() }, Role::Server, None);
+    let ws_write = WebSocket::from_raw_socket(
+        AtomicFrameWriter { writer: shared, out_buf: Vec::new() },
+        Role::Server,
+        Some(ws_config()),
+    );
 
+    // Note: `HANDSHAKE_TIMEOUT` stays active on `ws_read` until authentication finishes (`finish_handshake()`), so an
+    // unauthenticated client that upgrades to WebSocket and never sends `hello` is dropped automatically.
     let reader = SplitWsReader { ws: ws_read };
     let writer = SplitWsWriter { ws: ws_write };
 
@@ -558,20 +633,50 @@ fn handle_tcp_connection(mut stream: TcpStream, ctx: ConnCtx) {
     }
 }
 
-fn read_http_head(stream: &mut TcpStream) -> String {
+/// Peeks up to `buf.len()` bytes of the opening request line, waiting briefly if the initial TCP segment was shorter
+/// than the longest HTTP route prefix (`22` bytes) and hasn't delivered `\n` yet.
+fn peek_request_prefix(stream: &TcpStream, buf: &mut [u8; 64]) -> Option<usize> {
+    let deadline = Instant::now() + Duration::from_millis(250);
+    let mut last_n = 0usize;
+    loop {
+        let n = stream.peek(buf).ok()?;
+        if n == 0 {
+            return None;
+        }
+        if n >= 32 || buf[..n].contains(&b'\n') || Instant::now() >= deadline {
+            return Some(n);
+        }
+        if n == last_n {
+            thread::sleep(Duration::from_millis(2));
+        }
+        last_n = n;
+    }
+}
+
+fn read_http_head(stream: &mut TcpStream) -> std::result::Result<String, &'static str> {
     let mut buf = Vec::with_capacity(512);
     let mut chunk = [0u8; 512];
-    while buf.len() < 8192 {
-        let Ok(n) = stream.read(&mut chunk) else { break };
+    while buf.len() < MAX_HTTP_HEAD_BYTES {
+        let Ok(n) = stream.read(&mut chunk) else {
+            return Err("400 Bad Request");
+        };
         if n == 0 {
             break;
         }
-        buf.extend_from_slice(&chunk[..n]);
+        let room = MAX_HTTP_HEAD_BYTES - buf.len();
+        buf.extend_from_slice(&chunk[..n.min(room)]);
         if buf.windows(4).any(|w| w == b"\r\n\r\n") {
-            break;
+            return Ok(String::from_utf8_lossy(&buf).into_owned());
+        }
+        if n > room {
+            return Err("431 Request Header Fields Too Large");
         }
     }
-    String::from_utf8_lossy(&buf).into_owned()
+    if buf.len() >= MAX_HTTP_HEAD_BYTES {
+        Err("431 Request Header Fields Too Large")
+    } else {
+        Err("400 Bad Request")
+    }
 }
 
 fn write_http_json(stream: &mut TcpStream, status: &str, body: &[u8]) {
@@ -584,8 +689,15 @@ fn write_http_json(stream: &mut TcpStream, status: &str, body: &[u8]) {
     let _ = stream.flush();
 }
 
+fn has_header(head: &str, target: &str) -> bool {
+    head.lines()
+        .skip(1)
+        .take_while(|l| !l.is_empty())
+        .any(|line| line.split_once(':').is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case(target)))
+}
+
 fn bearer_from_head(head: &str) -> Option<&str> {
-    head.lines().skip(1).find_map(|line| {
+    head.lines().skip(1).take_while(|l| !l.is_empty()).find_map(|line| {
         let (name, value) = line.split_once(':')?;
         if !name.trim().eq_ignore_ascii_case("authorization") {
             return None;
@@ -596,7 +708,21 @@ fn bearer_from_head(head: &str) -> Option<&str> {
 }
 
 fn handle_admin_request(stream: &mut TcpStream, ctx: &ConnCtx, shutdown: bool) {
-    let head = read_http_head(stream);
+    if !stream.peer_addr().is_ok_and(|addr| addr.ip().is_loopback()) {
+        write_http_json(stream, "403 Forbidden", b"{\"error\":\"loopback_only\"}\n");
+        return;
+    }
+    let head = match read_http_head(stream) {
+        Ok(head) => head,
+        Err(status) => {
+            write_http_json(stream, status, b"{\"error\":\"bad_request\"}\n");
+            return;
+        }
+    };
+    if has_header(&head, "origin") {
+        write_http_json(stream, "403 Forbidden", b"{\"error\":\"origin_forbidden\"}\n");
+        return;
+    }
     let authorized = ctx
         .control_token
         .as_deref()
@@ -617,7 +743,7 @@ fn handle_admin_request(stream: &mut TcpStream, ctx: &ConnCtx, shutdown: bool) {
     let status = DaemonStatus {
         pid: std::process::id(),
         addr: ctx.addr.to_string(),
-        url: format!("ws://{}", ctx.addr),
+        url: connectable_ws_url(ctx.addr),
         uptime_secs: now_unix_secs().saturating_sub(ctx.started_at),
         active_users: ctx.server.active_users(),
         live_agents: ctx.server.live_agent_count(),

@@ -2545,7 +2545,6 @@
   "cli.help.serveStop": "Çalışan arka plan sunucusunu durdur",
   "cli.serveStartedBackground": "Duolo sunucusu arka planda başlatıldı (PID {pid}): {url}",
   "cli.serveLogFile": "Günlük dosyası: {path}",
-  "cli.serveAlreadyRunning": "{dir} için zaten çalışan bir Duolo sunucusu var",
   "cli.serveStatusRunning": "Duolo sunucusu çalışıyor (PID {pid}): {url}",
   "cli.serveStatusDetails": "Çalışma süresi: {uptime} · Etkin kullanıcı: {users} · Canlı ajan: {agents}",
   "cli.serveStatusStopped": "Duolo sunucusu çalışmıyor",
@@ -2553,11 +2552,16 @@
   "cli.serveNotRunning": "Çalışan Duolo sunucusu yok",
   "server.localTitle": "Bu bilgisayardaki arka plan sunucusu",
   "server.localIntro": "Bağımsız bir arka plan servisi olarak çalışır; böylece Duolo kapatılsa bile uzak istemciler ve çalışan ajanlar aktif kalır.",
-  "server.localRunning": "Çalışıyor (PID {pid}) · {users} etkin kullanıcı · {agents} canlı ajan",
+  "server.localRunning": "Çalışıyor (PID {pid}) · {users} etkin kullanıcı · {agents} çalışan ajan",
   "server.localStopped": "Çalışmıyor",
   "server.localStart": "Sunucuyu başlat",
   "server.localStop": "Sunucuyu durdur",
   "server.localRefresh": "Durumu yenile",
   "server.localListen": "Dinleme adresi (ör. 127.0.0.1:7500 veya 0.0.0.0:7500)",
-  "server.localWorkspace": "Varsayılan çalışma alanı klasörü (isteğe bağlı)"
+  "server.localWorkspace": "Varsayılan çalışma alanı klasörü (isteğe bağlı)",
+  "error.serverTokenRequired": "Kimlik doğrulaması olmadan geri döngü dışı {addr} adresinde dinleme reddedildi. Bir erişim belirteci ayarlayın veya server.toml yapılandırması sağlayın.",
+  "error.serverAlreadyRunning": "{dir} için bir Duolo sunucusu zaten çalışıyor.",
+  "error.serverNotRunning": "Şu anda çalışan bir Duolo arka plan sunucusu yok.",
+  "error.invalidUserId": "Geçersiz kullanıcı kimliği \"{id}\". 1–64 harf, rakam, tire, alt çizgi, nokta veya @ kullanın (başta veya sonda nokta olmadan).",
+  "server.tokenKeep": "Erişim belirteci (kayıtlı belirteci korumak için boş bırakın)"
 }

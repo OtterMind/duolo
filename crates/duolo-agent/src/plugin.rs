@@ -311,6 +311,35 @@ impl Plugin {
         }
     }
 
+    /// Environment variables redirecting this agent's configuration, sessions, transcripts and folder-trust files
+    /// under an isolated tenant root on a multi-user server without overriding `$HOME` (so OS toolchains keep working).
+    pub fn tenant_home_vars(&self, root: &Path) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        let mut push = |var: &str, rel: &str| {
+            let var = var.trim();
+            let rel = rel.trim().trim_start_matches("~/").trim_start_matches("~\\");
+            if !var.is_empty() && !rel.is_empty() && !out.iter().any(|(k, _)| k == var) {
+                out.push((var.to_string(), root.join(rel).display().to_string()));
+            }
+        };
+        if let Some(t) = &self.manifest.transcript {
+            if let Some(env) = &t.home_env {
+                push(env, &t.home);
+            }
+        }
+        if let Some(a) = &self.manifest.account {
+            if let (Some(env), Some(home)) = (&a.home_env, &a.home) {
+                push(env, home);
+            }
+        }
+        if let Some(trust) = &self.manifest.trust {
+            if let Some(file_env) = &trust.file_env {
+                push(file_env, &trust.file);
+            }
+        }
+        out
+    }
+
     /// 准备新账号的文件夹，见 [`accounts::prepare`]。
     pub fn prepare_account(&self, dir: &Path) -> std::io::Result<()> {
         let spec = self.manifest.account.as_ref();

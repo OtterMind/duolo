@@ -24,6 +24,7 @@ import {
   onWindowsDrive,
   syncHost,
   canRevealLocally,
+  hostStatus,
 } from "./hosts";
 
 function task(id: number, extra: Partial<Task> = {}): Task {
@@ -263,4 +264,35 @@ it("routes remote server projects and disables local reveal on network servers",
   expect(merged.projects[0].id).toBe(remoteProject("server:prod", "api"));
   expect(merged.projects[0].host).toBe("server:prod");
   expect(merged.running).toBe(1);
+
+  // Out-of-order stale snapshots (same generation with an earlier connecting state, or older generation) never
+  // overwrite a newer connected status.
+  setHostStatus({
+    id: "server:prod",
+    name: "Prod Server",
+    kind: "remote",
+    url: "ws://10.0.0.5:7500",
+    hasToken: true,
+    generation: 2,
+    status: { state: "connected", os: "linux", arch: "x86_64", user: "userA" },
+  });
+  setHostStatus({
+    id: "server:prod",
+    name: "Prod Server",
+    kind: "remote",
+    url: "ws://10.0.0.5:7500",
+    hasToken: true,
+    generation: 2,
+    status: { state: "connecting" },
+  });
+  setHostStatus({
+    id: "server:prod",
+    name: "Prod Server",
+    kind: "remote",
+    url: "ws://10.0.0.5:7500",
+    hasToken: true,
+    generation: 1,
+    status: { state: "stopped" },
+  });
+  expect(hostStatus("server:prod")?.state).toBe("connected");
 });

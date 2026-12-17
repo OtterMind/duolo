@@ -2545,7 +2545,6 @@
   "cli.help.serveStop": "Hentikan server latar belakang yang sedang berjalan",
   "cli.serveStartedBackground": "Server Duolo dimulai di latar belakang (PID {pid}) di {url}",
   "cli.serveLogFile": "File log: {path}",
-  "cli.serveAlreadyRunning": "Server Duolo sudah berjalan untuk {dir}",
   "cli.serveStatusRunning": "Server Duolo sedang berjalan (PID {pid}) di {url}",
   "cli.serveStatusDetails": "Waktu aktif: {uptime} · Pengguna aktif: {users} · Agen aktif: {agents}",
   "cli.serveStatusStopped": "Server Duolo tidak sedang berjalan",
@@ -2559,5 +2558,10 @@
   "server.localStop": "Hentikan server",
   "server.localRefresh": "Segarkan status",
   "server.localListen": "Alamat listen (mis. 127.0.0.1:7500 atau 0.0.0.0:7500)",
-  "server.localWorkspace": "Folder ruang kerja default (opsional)"
+  "server.localWorkspace": "Folder ruang kerja default (opsional)",
+  "error.serverTokenRequired": "Menolak mendengarkan pada alamat non-loopback {addr} tanpa autentikasi. Tetapkan token akses atau berikan konfigurasi server.toml.",
+  "error.serverAlreadyRunning": "Server Duolo sudah berjalan untuk {dir}.",
+  "error.serverNotRunning": "Tidak ada server latar belakang Duolo yang sedang berjalan.",
+  "error.invalidUserId": "ID pengguna \"{id}\" tidak valid. Gunakan 1–64 huruf, angka, tanda hubung, garis bawah, titik, atau @ (tanpa titik di awal atau akhir).",
+  "server.tokenKeep": "Token akses (kosongkan untuk mempertahankan token tersimpan)"
 }

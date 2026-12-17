@@ -2545,7 +2545,6 @@
   "cli.help.serveStop": "Arresta il server in background in esecuzione",
   "cli.serveStartedBackground": "Server Duolo avviato in background (PID {pid}) su {url}",
   "cli.serveLogFile": "File di log: {path}",
-  "cli.serveAlreadyRunning": "Un server Duolo è già in esecuzione per {dir}",
   "cli.serveStatusRunning": "Il server Duolo è in esecuzione (PID {pid}) su {url}",
   "cli.serveStatusDetails": "Attivo da: {uptime} · Utenti attivi: {users} · Agenti attivi: {agents}",
   "cli.serveStatusStopped": "Il server Duolo non è in esecuzione",
@@ -2553,11 +2552,16 @@
   "cli.serveNotRunning": "Nessun server Duolo in esecuzione",
   "server.localTitle": "Server in background su questo computer",
   "server.localIntro": "Viene eseguito come demone indipendente in background così i client remoti e gli agenti attivi continuano a funzionare anche quando Duolo è chiuso.",
-  "server.localRunning": "In esecuzione (PID {pid}) · {users} utenti attivi · {agents} agenti attivi",
+  "server.localRunning": "In esecuzione (PID {pid}) · {users} {users|utente attivo|utenti attivi} · {agents} {agents|agente attivo|agenti attivi}",
   "server.localStopped": "Non in esecuzione",
   "server.localStart": "Avvia server",
   "server.localStop": "Arresta server",
   "server.localRefresh": "Aggiorna stato",
   "server.localListen": "Indirizzo di ascolto (es. 127.0.0.1:7500 o 0.0.0.0:7500)",
-  "server.localWorkspace": "Cartella workspace predefinita (opzionale)"
+  "server.localWorkspace": "Cartella workspace predefinita (opzionale)",
+  "error.serverTokenRequired": "Rifiuto di restare in ascolto sull'indirizzo non loopback {addr} senza autenticazione. Imposta un token di accesso o fornisci un file server.toml.",
+  "error.serverAlreadyRunning": "Un server Duolo è già in esecuzione per {dir}.",
+  "error.serverNotRunning": "Nessun server Duolo in background è attualmente in esecuzione.",
+  "error.invalidUserId": "ID utente \"{id}\" non valido. Usa 1–64 lettere, cifre, trattini, underscore, punti o @ (senza punti iniziali o finali).",
+  "server.tokenKeep": "Token di accesso (lascia vuoto per mantenere il token salvato)"
 }

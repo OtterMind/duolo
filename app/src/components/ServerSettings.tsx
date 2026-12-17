@@ -21,13 +21,17 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busyKeys, setBusyKeys] = useState<Record<string, number>>({});
   const [log, setLog] = useState<{ host: string; name: string; text: string } | null>(null);
   const [localStatus, setLocalStatus] = useState<LocalServerStatus | null>(null);
   const [localOpen, setLocalOpen] = useState(false);
   const [localListen, setLocalListen] = useState("127.0.0.1:7500");
   const [localToken, setLocalToken] = useState("");
   const [localWorkspace, setLocalWorkspace] = useState("");
+
+  const isBusy = (key: string) => (busyKeys[key] ?? 0) > 0;
+  const editingServer = editingId ? servers.find((s) => s.id === editingId) ?? null : null;
+  const showForm = adding || servers.length === 0;
 
   useEffect(() => {
     let active = true;
@@ -76,10 +80,20 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
   };
 
   const run = (key: string, job: () => Promise<unknown>) => {
-    setBusy(key);
+    setBusyKeys((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + 1 }));
     job()
       .catch(onError)
-      .finally(() => setBusy(null));
+      .finally(() =>
+        setBusyKeys((prev) => {
+          const next = (prev[key] ?? 1) - 1;
+          if (next <= 0) {
+            const copy = { ...prev };
+            delete copy[key];
+            return copy;
+          }
+          return { ...prev, [key]: next };
+        }),
+      );
   };
 
   const submit = (e: React.FormEvent) => {
@@ -101,14 +115,6 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
     <>
       <p className="account-intro">{t("server.intro")}</p>
 
-      {servers.length === 0 && !adding && (
-        <div className="settings-card">
-          <div className="settings-row">
-            <span className="grow settings-hint">{t("server.empty")}</span>
-          </div>
-        </div>
-      )}
-
       {servers.length > 0 && (
         <div className="settings-card">
           {servers.map((server) => (
@@ -124,7 +130,7 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
                 {(server.status.state === "failed" || server.status.state === "stopped") && (
                   <button
                     className="btn small"
-                    disabled={busy === server.id}
+                    disabled={isBusy(server.id)}
                     onClick={() => run(server.id, () => api.hostReconnect(server.id))}
                   >
                     <RefreshCw {...ICON} />
@@ -153,11 +159,12 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
                   className="icon-btn"
                   title={t("server.remove")}
                   aria-label={t("server.remove")}
-                  disabled={busy === server.id}
+                  disabled={isBusy(server.id)}
                   onClick={() =>
                     run(server.id, async () => {
                       await api.hostRemove(server.id);
                       forgetHost(server.id);
+                      if (editingId === server.id) resetForm();
                       if (log?.host === server.id) setLog(null);
                     })
                   }
@@ -170,8 +177,9 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
         </div>
       )}
 
-      {(adding || servers.length === 0) ? (
+      {showForm ? (
         <form className="settings-card add-form" style={{ padding: 14 }} onSubmit={submit}>
+          {servers.length === 0 && <div className="settings-hint">{t("server.empty")}</div>}
           <input
             autoFocus={adding}
             className="text-input mono"
@@ -192,7 +200,7 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
             type="password"
             className="text-input mono"
             value={token}
-            placeholder={t("server.token")}
+            placeholder={editingServer?.hasToken ? t("server.tokenKeep") : t("server.token")}
             aria-label={t("server.token")}
             autoComplete="off"
             onChange={(e) => setToken(e.target.value)}
@@ -204,7 +212,7 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
                 {t("common.cancel")}
               </button>
             )}
-            <button type="submit" className="btn small primary" disabled={!url.trim() || busy === "form"}>
+            <button type="submit" className="btn small primary" disabled={!url.trim() || isBusy("form")}>
               {editingId ? t("server.save") : t("server.connect")}
             </button>
           </div>
@@ -262,7 +270,7 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
             className="icon-btn"
             title={t("server.localRefresh")}
             aria-label={t("server.localRefresh")}
-            disabled={busy === "local-refresh"}
+            disabled={isBusy("local-refresh")}
             onClick={() =>
               run("local-refresh", async () => {
                 setLocalStatus(await api.localServerStatus());
@@ -274,7 +282,7 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
           {localStatus ? (
             <button
               className="btn small"
-              disabled={busy === "local-stop"}
+              disabled={isBusy("local-stop")}
               onClick={() =>
                 run("local-stop", async () => {
                   await api.localServerStop();
@@ -288,7 +296,7 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
           ) : (
             <button
               className="btn small primary"
-              disabled={busy === "local-start"}
+              disabled={isBusy("local-start")}
               onClick={() => setLocalOpen((open) => !open)}
             >
               <Play {...ICON} />
@@ -343,7 +351,7 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
               <button type="button" className="btn small" onClick={() => setLocalOpen(false)}>
                 {t("common.cancel")}
               </button>
-              <button type="submit" className="btn small primary" disabled={busy === "local-start"}>
+              <button type="submit" className="btn small primary" disabled={isBusy("local-start")}>
                 {t("server.localStart")}
               </button>
             </div>

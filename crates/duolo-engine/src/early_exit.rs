@@ -45,8 +45,15 @@ impl Engine {
             args: &prefs.args,
             model: model.as_deref(),
         });
-        let env: Vec<(String, String)> =
-            launch.env.into_iter().chain(prefs.env).chain(self.account_vars(key)).collect();
+        let env: Vec<(String, String)> = self
+            .live
+            .home
+            .vars()
+            .into_iter()
+            .chain(launch.env)
+            .chain(prefs.env)
+            .chain(self.account_vars(key))
+            .collect();
         Ok(duolo_core::process::shell_line(&env, &launch.program, &launch.args))
     }
 

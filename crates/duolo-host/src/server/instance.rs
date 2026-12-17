@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,12 @@ use crate::{commands, live, Error, HostState};
 
 /// Fallback interval for the plan loop when nothing raised its signal.
 const PLAN_CHECK_EVERY: Duration = Duration::from_secs(30);
+
+/// Maximum concurrent slow RPC worker threads allowed per client connection.
+const MAX_INFLIGHT_REQUESTS: usize = 16;
+
+/// Timeout for draining final outbound frames when a client session ends.
+const PEER_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How a [`ManagedHost`] relates to client connections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,6 +173,7 @@ impl ManagedHost {
     pub fn serve_peer(&self, mut reader: impl TransportRead, out: Arc<PeerOut>) {
         let client_id = self.register_subscriber(out.clone());
         let terminals: Arc<Mutex<HashMap<AgentKey, u64>>> = Arc::default();
+        let inflight: Arc<(Mutex<usize>, Condvar)> = Arc::new((Mutex::new(0), Condvar::new()));
 
         while !self.is_stopped() {
             let line = match reader.recv() {
@@ -191,13 +198,48 @@ impl ManagedHost {
                 let _ = out.respond(id, Ok(Value::Null));
                 break;
             }
-            // Commands may take seconds (worktrees, merges, pull requests): run each on its own thread so subsequent
-            // requests on this connection are read without head-of-line blocking.
+
+            // Fast ordering-sensitive calls (`write`, `newline`, `resize`, `attach`, `cancel_clone`, `hello`,
+            // `set_locale`) run inline so rapid terminal keystrokes stay strictly FIFO, `attach` never races
+            // disconnect cleanup, and `cancel_clone` is never queued behind slow git operations.
+            if is_inline_method(&method) {
+                let hello = self.hello_reply();
+                let result = self
+                    .host
+                    .with_locale(|| handle_request(&self.host, &out, &terminals, hello, &method, message.params));
+                let _ = out.respond(id, result);
+                if !crate::QUIET_COMMANDS.contains(&method.as_str()) {
+                    self.host.changed();
+                }
+                continue;
+            }
+
+            // Slow commands (worktrees, merges, pull requests) run on bounded worker threads so subsequent requests on
+            // this connection are read without head-of-line blocking or unbounded thread creation.
+            {
+                let (lock, cvar) = &*inflight;
+                let mut active = lock.lock().unwrap_or_else(|p| p.into_inner());
+                while *active >= MAX_INFLIGHT_REQUESTS {
+                    active = cvar.wait(active).unwrap_or_else(|p| p.into_inner());
+                }
+                *active += 1;
+            }
             let host = self.host.clone();
             let reply_out = out.clone();
             let attached = terminals.clone();
             let hello = self.hello_reply();
+            let inflight_slot = inflight.clone();
             thread::spawn(move || {
+                struct SlotGuard(Arc<(Mutex<usize>, Condvar)>);
+                impl Drop for SlotGuard {
+                    fn drop(&mut self) {
+                        let (lock, cvar) = &*self.0;
+                        let mut active = lock.lock().unwrap_or_else(|p| p.into_inner());
+                        *active = active.saturating_sub(1);
+                        cvar.notify_one();
+                    }
+                }
+                let _slot = SlotGuard(inflight_slot);
                 let result =
                     host.with_locale(|| handle_request(&host, &reply_out, &attached, hello, &method, message.params));
                 let _ = reply_out.respond(id, result);
@@ -215,6 +257,8 @@ impl ManagedHost {
                 engine.unsubscribe_session(key, sub_id);
             }
         }
+
+        out.flush_close(PEER_FLUSH_TIMEOUT);
 
         if self.options.lifecycle == Lifecycle::Ephemeral {
             self.shutdown();
@@ -445,6 +489,10 @@ fn attach_client(
         attached.lock().unwrap_or_else(|p| p.into_inner()).insert(key, sub_id);
     }
     Ok(Value::Null)
+}
+
+fn is_inline_method(method: &str) -> bool {
+    matches!(method, "write" | "newline" | "resize" | "attach" | "cancel_clone" | "hello" | "set_locale")
 }
 
 fn projects_by_recent(host: &HostState) -> bool {

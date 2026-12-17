@@ -22,7 +22,8 @@ use std::collections::HashSet;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
+use duolo_core::UserError;
 use serde::{Deserialize, Serialize};
 
 use crate::server::auth::{Authenticator, SingleUserAuth, StaticAuth, UserConfig};
@@ -71,16 +72,34 @@ impl UserEntry {
 }
 
 impl ServerConfigFile {
-    /// Reads and parses a `server.toml` file from disk.
+    /// Reads, parses and normalizes relative/`~` paths in a `server.toml` file from disk.
     pub fn load(path: &Path) -> Result<Self> {
         let text =
             std::fs::read_to_string(path).with_context(|| format!("cannot read server config {}", path.display()))?;
-        Self::parse(&text).with_context(|| format!("invalid server config {}", path.display()))
+        let mut parsed = Self::parse(&text).with_context(|| format!("invalid server config {}", path.display()))?;
+        let base_dir = std::path::absolute(path)
+            .ok()
+            .and_then(|abs| abs.parent().map(Path::to_path_buf))
+            .or_else(|| path.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf))
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_default();
+        parsed.normalize_paths(&base_dir);
+        Ok(parsed)
     }
 
     /// Parses a TOML string into a [`ServerConfigFile`].
     pub fn parse(text: &str) -> Result<Self> {
         Ok(toml::from_str(text)?)
+    }
+
+    /// Expands leading `~` and resolves relative paths against `base_dir`.
+    pub fn normalize_paths(&mut self, base_dir: &Path) {
+        self.data_dir = self.data_dir.take().map(|p| normalize_config_path(p, base_dir));
+        for entry in &mut self.users {
+            entry.workspace = entry.workspace.take().map(|p| normalize_config_path(p, base_dir));
+            entry.data_dir = entry.data_dir.take().map(|p| normalize_config_path(p, base_dir));
+            entry.agent_home = entry.agent_home.take().map(|p| normalize_config_path(p, base_dir));
+        }
     }
 
     /// Validates all configured users and builds a [`StaticAuth`] authenticator.
@@ -93,13 +112,40 @@ impl ServerConfigFile {
             let token = entry.token.trim();
             ensure!(!token.is_empty(), "user {:?} has an empty token", entry.id);
             let user = entry.clone().into_user_config();
-            user.validate().map_err(|e| anyhow::anyhow!("{e}"))?;
-            ensure!(seen_ids.insert(user.id.clone()), "duplicate user id {:?}", user.id);
+            user.validate().map_err(anyhow::Error::from)?;
+            ensure!(
+                seen_ids.insert(user.id.to_ascii_lowercase()),
+                "duplicate user id {:?} (user ids must be case-insensitively unique)",
+                user.id
+            );
             ensure!(seen_tokens.insert(token.to_string()), "duplicate token configured for user {:?}", user.id);
             auth.add_user(token.to_string(), user);
         }
         Ok(auth)
     }
+}
+
+fn expand_tilde(path: &Path) -> PathBuf {
+    let Some(text) = path.to_str() else { return path.to_path_buf() };
+    if text == "~" {
+        let home = duolo_core::process::home_dir();
+        if !home.as_os_str().is_empty() {
+            return home;
+        }
+    } else if let Some(rest) = text.strip_prefix("~/").or_else(|| text.strip_prefix("~\\")) {
+        let home = duolo_core::process::home_dir();
+        if !home.as_os_str().is_empty() {
+            return home.join(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
+pub(crate) fn normalize_config_path(raw: PathBuf, base_dir: &Path) -> PathBuf {
+    let expanded = expand_tilde(&raw);
+    let resolved =
+        if expanded.is_absolute() || base_dir.as_os_str().is_empty() { expanded } else { base_dir.join(expanded) };
+    duolo_core::paths::native(resolved)
 }
 
 /// Validated runtime options for starting a network [`crate::server::Server`].
@@ -145,6 +191,7 @@ pub fn resolve_server(
     token_flag: Option<String>,
     workspace_flag: Option<PathBuf>,
 ) -> Result<ResolvedServer> {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| default_root.to_path_buf());
     let (listen, data_dir, auth, requires_token): (String, PathBuf, Box<dyn Authenticator>, bool) = match config_file {
         Some(path) => {
             let file = ServerConfigFile::load(path)?;
@@ -157,11 +204,8 @@ pub fn resolve_server(
             let listen = listen_flag.unwrap_or_else(|| DEFAULT_LISTEN.to_string());
             let data_dir = default_root.join("server");
             let mut user = UserConfig::new("default");
-            // In quick single-user mode without `--config`, reuse `default_root` directly so existing projects on that
-            // machine show up unless an explicit `--workspace` was given.
-            user.data_dir = Some(default_root.to_path_buf());
             if let Some(ws) = workspace_flag {
-                user.workspace = Some(ws);
+                user.workspace = Some(normalize_config_path(ws, &cwd));
             }
             let token = token_flag.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
             let has_token = token.is_some();
@@ -183,9 +227,7 @@ pub fn check_listen_security(listen: &str, requires_token: bool) -> Result<()> {
         listen.to_socket_addrs().with_context(|| format!("cannot resolve listen address {listen:?}"))?.collect();
     ensure!(!addrs.is_empty(), "listen address {listen:?} resolved to no socket addresses");
     if !requires_token && addrs.iter().any(|addr| !addr.ip().is_loopback()) {
-        bail!(
-            "refusing to listen on non-loopback address {listen} without authentication; pass --token <TOKEN> or --config <server.toml>"
-        );
+        return Err(UserError::ServerTokenRequired { addr: listen.to_string() }.into());
     }
     Ok(())
 }

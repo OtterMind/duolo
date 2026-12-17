@@ -53,14 +53,11 @@ fn on_event(app: &AppHandle, event: Event) {
     let remote = &app.state::<AppState>().remote;
     match event {
         Event::Status { host, status } => {
+            let meta = app.state::<AppState>().hosts.get().and_then(|h| h.entry_with_generation(&host));
             match status {
                 Status::Connected { .. } => {
-                    let persistent = app
-                        .state::<AppState>()
-                        .hosts
-                        .get()
-                        .and_then(|h| h.entry(&host))
-                        .is_some_and(|e| matches!(e.launch, Launch::Remote { .. }));
+                    let persistent =
+                        meta.as_ref().is_some_and(|(_, entry)| matches!(entry.launch, Launch::Remote { .. }));
                     remote.set_persistent(&host, persistent);
                     remote.changed(&host);
                 }
@@ -71,7 +68,22 @@ fn on_event(app: &AppHandle, event: Event) {
                 }
                 Status::Connecting | Status::Installing => {}
             }
-            let _ = app.emit("host-status", json!({ "host": host, "status": status }));
+            let payload = match meta {
+                Some((generation, entry)) => {
+                    let view = HostView::from_entry(entry, generation, status);
+                    json!({
+                        "host": view.id,
+                        "name": view.name,
+                        "kind": view.kind,
+                        "url": view.url,
+                        "hasToken": view.has_token,
+                        "generation": view.generation,
+                        "status": view.status,
+                    })
+                }
+                None => json!({ "host": host, "status": status }),
+            };
+            let _ = app.emit("host-status", payload);
         }
         Event::Notify { host, method, params } => match method.as_str() {
             "snapshot" => {
@@ -141,25 +153,27 @@ pub struct HostView {
     kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
+    has_token: bool,
+    generation: u64,
     status: Status,
 }
 
 impl HostView {
-    fn from_entry(entry: HostEntry, status: Status) -> Self {
-        let (kind, url) = match entry.launch {
-            Launch::Wsl { .. } => ("wsl", None),
-            Launch::Remote { url, .. } => ("remote", Some(url)),
-            Launch::Command { .. } => ("command", None),
+    fn from_entry(entry: HostEntry, generation: u64, status: Status) -> Self {
+        let (kind, url, has_token) = match entry.launch {
+            Launch::Wsl { .. } => ("wsl", None, false),
+            Launch::Remote { url, token } => ("remote", Some(url), token.is_some()),
+            Launch::Command { .. } => ("command", None, false),
         };
-        Self { id: entry.id, name: entry.name, kind, url, status }
+        Self { id: entry.id, name: entry.name, kind, url, has_token, generation, status }
     }
 }
 
 /// The remote hosts and where each one's connection stands; empty without any.
 #[tauri::command]
 pub fn hosts_list(state: State<'_, AppState>) -> Res<Vec<HostView>> {
-    let list = hosts(&state)?.list();
-    Ok(list.into_iter().map(|(entry, status)| HostView::from_entry(entry, status)).collect())
+    let list = hosts(&state)?.list_with_generation();
+    Ok(list.into_iter().map(|(generation, entry, status)| HostView::from_entry(entry, generation, status)).collect())
 }
 
 /// Runs a UI command on a remote host: the same name and arguments the UI gives the local one.
@@ -257,6 +271,9 @@ pub async fn host_add_wsl(app: AppHandle, distro: String) -> Res<String> {
 }
 
 /// Adds or updates a persistent remote Duolo server (`ws://` or `wss://`) and connects to it.
+///
+/// When editing an existing server (`id` is `Some`), leaving `token` empty preserves the previously saved token unless
+/// `clear_token` is `Some(true)`.
 #[tauri::command]
 pub async fn host_add_remote(
     app: AppHandle,
@@ -264,6 +281,7 @@ pub async fn host_add_remote(
     name: Option<String>,
     url: String,
     token: Option<String>,
+    clear_token: Option<bool>,
 ) -> Res<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let normalized = duolo_host::server::normalize_ws_url(&url)
@@ -273,6 +291,7 @@ pub async fn host_add_remote(
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| default_server_name(&normalized));
         let clean_token = token.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        let clear = clear_token.unwrap_or(false);
         let state = app.state::<AppState>();
         let mut chosen_id = String::new();
         let mut saved_entry: Option<HostEntry> = None;
@@ -281,10 +300,15 @@ pub async fn host_add_remote(
                 Some(existing) => existing.to_string(),
                 None => unique_remote_id(file, &display_name),
             };
+            let existing_token = file.hosts.iter().find(|h| h.id == host_id).and_then(|h| match &h.launch {
+                Launch::Remote { token, .. } => token.clone(),
+                _ => None,
+            });
+            let final_token = if clear { None } else { clean_token.clone().or(existing_token) };
             let entry = HostEntry {
                 id: host_id.clone(),
                 name: display_name.clone(),
-                launch: Launch::Remote { url: normalized.clone(), token: clean_token.clone() },
+                launch: Launch::Remote { url: normalized.clone(), token: final_token },
             };
             if let Some(slot) = file.hosts.iter_mut().find(|h| h.id == host_id) {
                 *slot = entry.clone();
@@ -398,7 +422,9 @@ pub async fn host_clipboard_paths(app: AppHandle, host: String) -> Res<Vec<Strin
             let is_dir = std::path::Path::new(&path).is_dir();
             let pasted = match &distro {
                 Some(distro) => wsl::pasted(distro, &path, is_dir),
-                None if is_dir => wsl::Pasted::Inside(path.clone()),
+                // A folder copied on the client desktop does not exist on a remote server and cannot be uploaded as a
+                // single file paste.
+                None if is_dir => continue,
                 None => wsl::Pasted::Upload,
             };
             paths.push(match pasted {
@@ -469,15 +495,25 @@ pub async fn local_server_start(
             args.push("--listen".into());
             args.push(addr.into());
         }
-        if let Some(tok) = token {
-            args.push("--token".into());
-            args.push(tok.into());
-        }
+        let startup_token_path = match token {
+            Some(tok) => {
+                let file = duolo_cli::write_startup_token_file(&resolved.data_dir, &tok)?;
+                args.push("--token-file".into());
+                args.push(file.clone().into_os_string());
+                Some(file)
+            }
+            None => None,
+        };
         if let Some(ws) = workspace {
             args.push("--workspace".into());
             args.push(ws.into_os_string());
         }
-        Ok(duolo_host::server::daemon::spawn_background(&exe, &args, &resolved.data_dir, Duration::from_secs(10))?)
+        let res =
+            duolo_host::server::daemon::spawn_background(&exe, &args, &resolved.data_dir, Duration::from_secs(10));
+        if let Some(file) = startup_token_path {
+            let _ = std::fs::remove_file(file);
+        }
+        Ok(res?)
     })
     .await
     .or_internal()?

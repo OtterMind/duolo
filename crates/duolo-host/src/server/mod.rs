@@ -71,21 +71,42 @@ impl DefaultHostFactory {
 impl HostFactory for DefaultHostFactory {
     fn open(&self, user: &UserConfig, paths: Paths, agent_home: PathBuf) -> anyhow::Result<HostState> {
         paths.ensure()?;
-        std::fs::create_dir_all(&agent_home)?;
-        let mut engine = Engine::open(paths)?;
-        engine.set_agent_home(agent_home);
+        let settings = duolo_core::Settings::load(&paths.settings_file()).unwrap_or_default();
+        let mut engine = Engine::open(paths.clone())?;
+        if user.id != "default" || user.agent_home.is_some() {
+            std::fs::create_dir_all(&agent_home)?;
+            engine.set_tenant_home(agent_home);
+        }
         if let Some(hook) = &self.hook_program {
             engine.set_hook_program(hook.clone());
         }
         if let Some(cli_dir) = &self.cli_dir {
             engine.set_cli_dir(cli_dir.clone());
         }
-        let mut host = HostState::new(engine);
-        host.isolate_locale(duolo_core::i18n::BASE_LOCALE);
+        let mut host = HostState::with_settings(engine, &settings);
+        let initial_locale = if settings.language.is_empty() || settings.language == duolo_core::settings::LANGUAGE_AUTO
+        {
+            duolo_core::i18n::BASE_LOCALE
+        } else {
+            settings.language.as_str()
+        };
+        host.isolate_locale(initial_locale);
         if let Some(workspace) = &user.workspace {
             host.set_workspace(workspace.clone());
+        } else if user.id != "default" {
+            let default_ws = paths.root().parent().unwrap_or_else(|| paths.root()).join("workspace");
+            let _ = std::fs::create_dir_all(&default_ws);
+            host.set_workspace(default_ws);
         }
         Ok(host)
+    }
+}
+
+fn tenant_map_key(user_id: &str) -> String {
+    if cfg!(any(target_os = "macos", windows)) {
+        user_id.to_ascii_lowercase()
+    } else {
+        user_id.to_string()
     }
 }
 
@@ -147,9 +168,10 @@ impl Server {
             return Err(Error::internal("server is shutting down".into()));
         }
         let (data_dir, agent_home) = user.resolve_dirs(&self.root)?;
+        let key = tenant_map_key(&user.id);
         let slot = {
             let mut map = self.tenants.lock().unwrap_or_else(|p| p.into_inner());
-            map.entry(user.id.clone()).or_insert_with(|| Arc::new(Mutex::new(None))).clone()
+            map.entry(key).or_insert_with(|| Arc::new(Mutex::new(None))).clone()
         };
         let mut guard = slot.lock().unwrap_or_else(|p| p.into_inner());
         if self.stopped.load(Ordering::Acquire) {
@@ -166,7 +188,8 @@ impl Server {
 
     /// Returns the running [`ManagedHost`] for `user_id` if it has already been started.
     pub fn active_tenant(&self, user_id: &str) -> Option<Arc<ManagedHost>> {
-        let slot = self.tenants.lock().unwrap_or_else(|p| p.into_inner()).get(user_id).cloned()?;
+        let key = tenant_map_key(user_id);
+        let slot = self.tenants.lock().unwrap_or_else(|p| p.into_inner()).get(&key).cloned()?;
         let found = slot.lock().unwrap_or_else(|p| p.into_inner()).clone();
         found.filter(|h| !h.is_stopped())
     }
@@ -175,11 +198,12 @@ impl Server {
     pub fn active_users(&self) -> Vec<String> {
         let map = self.tenants.lock().unwrap_or_else(|p| p.into_inner());
         let mut ids: Vec<String> = map
-            .iter()
-            .filter(|(_, slot)| {
-                slot.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|h| !h.is_stopped())
+            .values()
+            .filter_map(|slot| {
+                let guard = slot.lock().unwrap_or_else(|p| p.into_inner());
+                let host = guard.as_ref().filter(|h| !h.is_stopped())?;
+                host.hello_reply().user
             })
-            .map(|(id, _)| id.clone())
             .collect();
         ids.sort();
         ids
@@ -202,9 +226,10 @@ impl Server {
     pub fn serve_authenticated(
         &self,
         user: &UserConfig,
-        reader: impl TransportRead,
+        mut reader: impl TransportRead,
         writer: impl TransportWrite,
     ) -> Result<(), Error> {
+        let _ = reader.finish_handshake();
         let tenant = self.tenant_for(user)?;
         tenant.serve_client(reader, writer);
         Ok(())
@@ -213,11 +238,18 @@ impl Server {
     /// Serves a raw JSON-RPC connection on the calling thread, authenticating via the opening `hello` request's
     /// `params.token` before routing all subsequent messages to that user's persistent [`ManagedHost`].
     pub fn serve_connection(&self, mut reader: impl TransportRead, writer: impl TransportWrite) {
+        const MAX_PRE_AUTH_ATTEMPTS: usize = 2;
+        const HANDSHAKE_FLUSH: std::time::Duration = std::time::Duration::from_secs(2);
+
         let out = Arc::new(PeerOut::new(writer));
+        let mut pre_auth_attempts = 0usize;
         let tenant = loop {
             let line = match reader.recv() {
                 Ok(Some(line)) => line,
-                Ok(None) | Err(_) => return,
+                Ok(None) | Err(_) => {
+                    out.flush_close(HANDSHAKE_FLUSH);
+                    return;
+                }
             };
             if line.trim().is_empty() {
                 continue;
@@ -226,13 +258,21 @@ impl Server {
                 Ok(message) => message,
                 Err(err) => {
                     eprintln!("server: unreadable handshake message: {err}");
-                    continue;
+                    out.flush_close(HANDSHAKE_FLUSH);
+                    return;
                 }
             };
-            let Some(method) = message.method.as_deref() else { continue };
-            let Some(id) = message.id else { continue };
+            let (Some(id), Some(method)) = (message.id, message.method.as_deref()) else {
+                out.flush_close(HANDSHAKE_FLUSH);
+                return;
+            };
             if method != "hello" {
+                pre_auth_attempts += 1;
                 let _ = out.respond(id, Err(Error::unauthorized("hello handshake required before commands")));
+                if pre_auth_attempts >= MAX_PRE_AUTH_ATTEMPTS {
+                    out.flush_close(HANDSHAKE_FLUSH);
+                    return;
+                }
                 continue;
             }
             let token = message.params["token"].as_str();
@@ -240,6 +280,7 @@ impl Server {
                 Ok(user) => user,
                 Err(err) => {
                     let _ = out.respond(id, Err(err));
+                    out.flush_close(HANDSHAKE_FLUSH);
                     return;
                 }
             };
@@ -247,6 +288,7 @@ impl Server {
                 Ok(tenant) => tenant,
                 Err(err) => {
                     let _ = out.respond(id, Err(err));
+                    out.flush_close(HANDSHAKE_FLUSH);
                     return;
                 }
             };
@@ -255,8 +297,10 @@ impl Server {
             }
             let reply = serde_json::to_value(tenant.hello_reply()).map_err(|e| Error::internal(e.to_string()));
             if out.respond(id, reply).is_err() {
+                out.flush_close(HANDSHAKE_FLUSH);
                 return;
             }
+            let _ = reader.finish_handshake();
             tenant.state().changed();
             break tenant;
         };

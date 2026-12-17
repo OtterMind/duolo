@@ -192,14 +192,16 @@ enum Cmd {
     Serve {
         #[command(subcommand)]
         action: Option<ServeCmd>,
-        #[arg(long, hide = true, conflicts_with_all = ["listen", "config", "token", "workspace", "daemon"])]
+        #[arg(long, hide = true, conflicts_with_all = ["listen", "config", "token", "token_file", "workspace", "daemon"])]
         stdio: bool,
         #[arg(long)]
         listen: Option<String>,
         #[arg(long)]
         config: Option<PathBuf>,
-        #[arg(long, conflicts_with = "config")]
+        #[arg(long, conflicts_with_all = ["config", "token_file"])]
         token: Option<String>,
+        #[arg(long, hide = true, conflicts_with_all = ["config", "token"])]
+        token_file: Option<PathBuf>,
         #[arg(long, conflicts_with = "config")]
         workspace: Option<PathBuf>,
         #[arg(short = 'd', long)]
@@ -818,6 +820,80 @@ fn serve_stdio(paths: Paths) -> Result<()> {
     Ok(())
 }
 
+/// Installs the `duolo` CLI wrapper script (and Windows `duolo.cmd` / `duolo.exe` console shim when available) into
+/// `dir` pointing at `exe` so spawned agents can run `duolo` commands regardless of whether Duolo was started from the
+/// standalone CLI or the desktop application binary.
+pub fn install_cli_wrapper(dir: &Path, exe: &Path) -> std::io::Result<()> {
+    const CONSOLE_PROGRAM: &str = "duolo-console.exe";
+
+    fn sh_script(exe: &str) -> String {
+        let exe = if cfg!(windows) { exe.replace('\\', "/") } else { exe.to_string() };
+        let quoted = format!("'{}'", exe.replace('\'', "'\\''"));
+        format!("#!/bin/sh\n# Duolo's command line, written by Duolo.\nexec {quoted} {CLI_ARG} \"$@\"\n")
+    }
+
+    fn write_if_changed(file: &Path, text: &str) -> std::io::Result<()> {
+        if std::fs::read_to_string(file).is_ok_and(|old| old == text) {
+            return Ok(());
+        }
+        std::fs::write(file, text)
+    }
+
+    fn copy_if_changed(from: &Path, to: &Path) -> std::io::Result<()> {
+        let bytes = std::fs::read(from)?;
+        if std::fs::read(to).is_ok_and(|old| old == bytes) {
+            return Ok(());
+        }
+        let tmp = to.with_extension("new");
+        std::fs::write(&tmp, &bytes)?;
+        if let Err(err) = duolo_core::store::replace_file(&tmp, to) {
+            let _ = std::fs::remove_file(&tmp);
+            eprintln!("cannot update {}: {err}", to.display());
+        }
+        Ok(())
+    }
+
+    std::fs::create_dir_all(dir)?;
+    let console = exe.with_file_name(CONSOLE_PROGRAM);
+    let exe_str = exe.display().to_string();
+    if cfg!(windows) {
+        let script = format!("@\"{}\" {CLI_ARG} %*\r\n@exit /b %ERRORLEVEL%\r\n", exe_str.replace('%', "%%"));
+        write_if_changed(&dir.join("duolo.cmd"), &script)?;
+        if console.is_file() {
+            write_if_changed(&dir.join("duolo.target"), &exe_str)?;
+            copy_if_changed(&console, &dir.join("duolo.exe"))?;
+        }
+    }
+    let file = dir.join("duolo");
+    write_if_changed(&file, &sh_script(&exe_str))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}
+
+/// Writes a one-time `0600` startup token file under `data_dir` so background daemon spawns never expose `--token`
+/// secrets in world-readable process argument lists (`ps aux`).
+pub fn write_startup_token_file(data_dir: &Path, token: &str) -> Result<PathBuf> {
+    let path = data_dir.join(format!(".startup-token.{}.{}", std::process::id(), uuid_nonce()));
+    duolo_core::store::save_private_bytes(&path, token.as_bytes())?;
+    Ok(path)
+}
+
+fn uuid_nonce() -> u128 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()
+}
+
+fn consume_token_file(path: &Path) -> Result<String> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("cannot read startup token file {}", path.display()))?;
+    let _ = std::fs::remove_file(path);
+    Ok(text.trim().to_string())
+}
+
 struct CliHostFactory {
     probed: std::sync::Once,
 }
@@ -830,9 +906,12 @@ impl duolo_host::server::HostFactory for CliHostFactory {
         agent_home: PathBuf,
     ) -> Result<duolo_host::HostState> {
         paths.ensure()?;
-        std::fs::create_dir_all(&agent_home)?;
-        let mut engine = engine_with_hooks(paths)?;
-        engine.set_agent_home(agent_home);
+        let settings = Settings::load(&paths.settings_file()).unwrap_or_default();
+        let mut engine = engine_with_hooks(paths.clone())?;
+        if user.id != "default" || user.agent_home.is_some() {
+            std::fs::create_dir_all(&agent_home)?;
+            engine.set_tenant_home(agent_home);
+        }
         self.probed.call_once(|| {
             let agents = engine.available_agents();
             std::thread::scope(|scope| {
@@ -844,13 +923,30 @@ impl duolo_host::server::HostFactory for CliHostFactory {
         for notice in engine.take_notices() {
             eprintln!("duolo ({}): {}", user.id, notice.localized());
         }
-        if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
+        if let Some(app_exe) = APP.get() {
+            let bin = paths.bin();
+            match install_cli_wrapper(&bin, app_exe) {
+                Ok(()) => engine.set_cli_dir(bin),
+                Err(err) => eprintln!("cannot install the duolo command wrapper: {err}"),
+            }
+            engine.set_hook_program(app_exe.clone());
+        } else if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
             engine.set_cli_dir(dir);
         }
-        let mut host = duolo_host::HostState::new(engine);
-        host.isolate_locale(i18n::BASE_LOCALE);
+        let mut host = duolo_host::HostState::with_settings(engine, &settings);
+        let initial_locale = if settings.language.is_empty() || settings.language == duolo_core::settings::LANGUAGE_AUTO
+        {
+            i18n::locale()
+        } else {
+            settings.language.as_str()
+        };
+        host.isolate_locale(initial_locale);
         if let Some(workspace) = &user.workspace {
             host.set_workspace(workspace.clone());
+        } else if user.id != "default" {
+            let default_ws = paths.root().parent().unwrap_or_else(|| paths.root()).join("workspace");
+            let _ = std::fs::create_dir_all(&default_ws);
+            host.set_workspace(default_ws);
         }
         Ok(host)
     }
@@ -863,30 +959,41 @@ fn serve_daemon(
     config: Option<PathBuf>,
     listen: Option<String>,
     token: Option<String>,
+    token_file: Option<PathBuf>,
     workspace: Option<PathBuf>,
 ) -> Result<()> {
     use std::io::Write as _;
+    let token = match token_file {
+        Some(file) => Some(consume_token_file(&file)?),
+        None => token,
+    };
     #[cfg(unix)]
     duolo_host::shell_env::load();
     let resolved = duolo_host::server::resolve_server(paths.root(), config.as_deref(), listen, token, workspace)?;
     let Some(lock) = duolo_host::server::DaemonLock::acquire(&resolved.data_dir)? else {
-        bail!(Plain(tf("cli.serveAlreadyRunning", &[("dir", &resolved.data_dir.display())])));
+        return Err(UserError::ServerAlreadyRunning { dir: resolved.data_dir.display().to_string() }.into());
     };
     let control_token = duolo_host::server::daemon::generate_control_token();
     let log_file = std::env::var_os(duolo_host::server::daemon::ENV_SERVER_LOG).map(PathBuf::from);
     let factory = CliHostFactory { probed: std::sync::Once::new() };
     let server = duolo_host::server::Server::new(resolved.data_dir.clone(), resolved.auth, factory);
-    let ws = duolo_host::server::WsServer::bind(&resolved.listen, server)?
-        .with_control(control_token.clone(), log_file.clone());
+    let ws = std::sync::Arc::new(
+        duolo_host::server::WsServer::bind(&resolved.listen, server)?
+            .with_control(control_token.clone(), log_file.clone()),
+    );
     let state = duolo_host::server::DaemonState {
         pid: std::process::id(),
         addr: ws.local_addr().to_string(),
-        url: format!("ws://{}", ws.local_addr()),
+        url: duolo_host::server::daemon::connectable_ws_url(ws.local_addr()),
         started_at: ws.started_at(),
         control_token,
         log_file: log_file.map(|p| p.display().to_string()),
     };
     let _guard = duolo_host::server::DaemonGuard::enter(lock, &resolved.data_dir, &state)?;
+    let ws_sig = ws.clone();
+    duolo_core::proctree::on_termination_signal(move || {
+        ws_sig.request_shutdown();
+    });
     println!("{}", tf("cli.serveListening", &[("addr", &ws.local_addr())]));
     let _ = std::io::stdout().flush();
     ws.run();
@@ -899,8 +1006,13 @@ fn serve_spawn_background(
     config: Option<PathBuf>,
     listen: Option<String>,
     token: Option<String>,
+    token_file: Option<PathBuf>,
     workspace: Option<PathBuf>,
 ) -> Result<()> {
+    let token = match token_file {
+        Some(file) => Some(consume_token_file(&file)?),
+        None => token,
+    };
     // Validate configuration and network exposure rules before spawning a detached child so errors print immediately.
     let resolved = duolo_host::server::resolve_server(
         paths.root(),
@@ -910,10 +1022,14 @@ fn serve_spawn_background(
         workspace.clone(),
     )?;
     if duolo_host::server::DaemonLock::is_locked(&resolved.data_dir) {
-        bail!(Plain(tf("cli.serveAlreadyRunning", &[("dir", &resolved.data_dir.display())])));
+        return Err(UserError::ServerAlreadyRunning { dir: resolved.data_dir.display().to_string() }.into());
     }
 
-    let exe = std::env::current_exe().context("cannot locate current duolo executable")?;
+    let exe = APP
+        .get()
+        .cloned()
+        .or_else(|| std::env::current_exe().ok())
+        .context("cannot locate current duolo executable")?;
     let mut args: Vec<OsString> = Vec::new();
     if APP.get().is_some() {
         args.push(OsString::from(CLI_ARG));
@@ -928,22 +1044,31 @@ fn serve_spawn_background(
         args.push(OsString::from("--listen"));
         args.push(OsString::from(addr));
     }
-    if let Some(tok) = token {
-        args.push(OsString::from("--token"));
-        args.push(OsString::from(tok));
-    }
+    let startup_token_path = match token.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        Some(tok) => {
+            let file = write_startup_token_file(&resolved.data_dir, tok)?;
+            args.push(OsString::from("--token-file"));
+            args.push(file.clone().into_os_string());
+            Some(file)
+        }
+        None => None,
+    };
     if let Some(ws) = workspace {
         let abs = std::path::absolute(&ws).unwrap_or(ws);
         args.push(OsString::from("--workspace"));
         args.push(abs.into_os_string());
     }
 
-    let status = duolo_host::server::daemon::spawn_background(
+    let res = duolo_host::server::daemon::spawn_background(
         &exe,
         &args,
         &resolved.data_dir,
         std::time::Duration::from_secs(10),
-    )?;
+    );
+    if let Some(file) = startup_token_path {
+        let _ = std::fs::remove_file(file);
+    }
+    let status = res?;
     println!("{}", tf("cli.serveStartedBackground", &[("pid", &status.pid), ("url", &status.url)]));
     if let Some(log) = &status.log_file {
         println!("{}", tf("cli.serveLogFile", &[("path", log)]));
@@ -1028,12 +1153,12 @@ fn run(cli: Cli) -> Result<()> {
             duolo_tui::run(engine_with_hooks(paths)?, &dir)
         }
         Some(Cmd::Tui { path }) => duolo_tui::run(engine_with_hooks(paths)?, &path.unwrap_or(cwd)),
-        Some(Cmd::Serve { action, stdio, listen, config, token, workspace, daemon }) => match action {
+        Some(Cmd::Serve { action, stdio, listen, config, token, token_file, workspace, daemon }) => match action {
             Some(ServeCmd::Status { config, json }) => serve_status(&paths, config, json),
             Some(ServeCmd::Stop { config }) => serve_stop(&paths, config),
             None if stdio => serve_stdio(paths),
-            None if daemon => serve_spawn_background(paths, config, listen, token, workspace),
-            None => serve_daemon(paths, config, listen, token, workspace),
+            None if daemon => serve_spawn_background(paths, config, listen, token, token_file, workspace),
+            None => serve_daemon(paths, config, listen, token, token_file, workspace),
         },
         Some(Cmd::Add { path }) => {
             let mut engine = open_engine(paths)?;

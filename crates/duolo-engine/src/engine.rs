@@ -1432,6 +1432,7 @@ impl Engine {
             custom if !custom.is_empty() => {
                 // The user's own: Duolo can't tell it only reads.
                 let mut command = Box::new(self.agents.clean(custom.clone().into()));
+                command.env.extend(self.live.home.vars());
                 crate::reviewer::withhold(&mut command.env, &mut command.env_remove);
                 (Reviewer::Command { command, stream: None, may_write: true }, None, None)
             }
@@ -1446,6 +1447,7 @@ impl Engine {
                 match command {
                     Some(command) => {
                         let mut command = self.agents.clean(command);
+                        command.env.extend(self.live.home.vars());
                         command.env.extend(self.vars_for(&reviewer, &account));
                         let may_write = plugin.review_may_write();
                         if may_write {
@@ -2327,16 +2329,20 @@ impl Engine {
             program: launch.program,
             args: launch.args,
             cwd: task.worktree.clone(),
-            env: [("DUOLO_TASK_ID".to_string(), task.id.to_string())]
-                .into_iter()
-                .chain(self.cli_path_var())
-                .chain(hooks.map(|_| (HOOK_DIR_ENV.to_string(), self.hook_dir(key).display().to_string())))
-                .chain(launch.env)
-                .chain(prefs.env)
-                .chain(self.account_vars(key))
-                // Last, so the user's own variables for this agent cannot lift a reviewer's read-only mode.
-                .chain(reviewer_env)
-                .collect(),
+            env: [
+                ("DUOLO_TASK_ID".to_string(), task.id.to_string()),
+                (duolo_core::paths::HOME_ENV.to_string(), self.paths.root().display().to_string()),
+            ]
+            .into_iter()
+            .chain(self.cli_path_var())
+            .chain(hooks.map(|_| (HOOK_DIR_ENV.to_string(), self.hook_dir(key).display().to_string())))
+            .chain(self.live.home.vars())
+            .chain(launch.env)
+            .chain(prefs.env)
+            .chain(self.account_vars(key))
+            // Last, so the user's own variables for this agent cannot lift a reviewer's read-only mode.
+            .chain(reviewer_env)
+            .collect(),
             env_remove: self.agents.env_remove(),
             size: self.sizes.get(&key).copied().unwrap_or(self.pane),
             rules: Rules { approval: screen.approval.clone(), busy: screen.busy.clone() },

@@ -2545,7 +2545,6 @@
   "cli.help.serveStop": "Stop the running background server",
   "cli.serveStartedBackground": "Duolo server started in background (PID {pid}) at {url}",
   "cli.serveLogFile": "Log file: {path}",
-  "cli.serveAlreadyRunning": "A Duolo server is already running for {dir}",
   "cli.serveStatusRunning": "Duolo server is running (PID {pid}) at {url}",
   "cli.serveStatusDetails": "Uptime: {uptime} · Active users: {users} · Live agents: {agents}",
   "cli.serveStatusStopped": "Duolo server is not running",
@@ -2553,11 +2552,16 @@
   "cli.serveNotRunning": "No Duolo server is running",
   "server.localTitle": "Background server on this computer",
   "server.localIntro": "Runs as an independent background daemon so remote clients and running agents stay alive even when Duolo is closed.",
-  "server.localRunning": "Running (PID {pid}) · {users} active users · {agents} live agents",
+  "server.localRunning": "Running (PID {pid}) · {users} {users|active user|active users} · {agents} {agents|live agent|live agents}",
   "server.localStopped": "Not running",
   "server.localStart": "Start server",
   "server.localStop": "Stop server",
   "server.localRefresh": "Refresh status",
   "server.localListen": "Listen address (e.g. 127.0.0.1:7500 or 0.0.0.0:7500)",
-  "server.localWorkspace": "Default workspace folder (optional)"
+  "server.localWorkspace": "Default workspace folder (optional)",
+  "error.serverTokenRequired": "Refusing to listen on non-loopback address {addr} without authentication. Set an access token or provide a server.toml configuration.",
+  "error.serverAlreadyRunning": "A Duolo server is already running for {dir}.",
+  "error.serverNotRunning": "No Duolo background server is currently running.",
+  "error.invalidUserId": "Invalid user ID \"{id}\". Use 1–64 letters, digits, hyphens, underscores, dots or @ (without leading or trailing dots).",
+  "server.tokenKeep": "Access token (leave blank to keep saved token)"
 }

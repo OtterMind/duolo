@@ -149,7 +149,7 @@ fn list_folder_entries(dir: &Path, allow_missing: bool) -> Result<FolderListing>
         return Err(UserError::NotAFolder { path: dir.display().to_string() }.into());
     }
     check_project_access(dir)?;
-    let canonical = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let canonical = duolo_core::paths::plain_canonical(dir);
     let mut entries = Vec::new();
     for entry in std::fs::read_dir(&canonical)? {
         let Ok(entry) = entry else { continue };

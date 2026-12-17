@@ -166,3 +166,47 @@ fn invalid_token_reports_host_unauthorized() {
 
     handle.shutdown();
 }
+
+#[test]
+fn rejects_browser_origin_cswsh_and_unsafe_user_ids_and_isolates_default_workspaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = duolo_host::server::SingleUserAuth::open(UserConfig::new("default"));
+    let server = Server::new(dir.path().join("server-data"), auth, DefaultHostFactory::new());
+    let mut handle = WsServer::bind("127.0.0.1:0", server).unwrap().with_control("ctrl-secret", None).spawn();
+
+    // Browser-originated WebSocket upgrades (`Origin:` header) are rejected with 403 Forbidden even on open loopback.
+    let mut cswsh = TcpStream::connect(handle.local_addr()).unwrap();
+    cswsh
+        .write_all(
+            b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://evil.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+        )
+        .unwrap();
+    let mut resp = String::new();
+    cswsh.read_to_string(&mut resp).unwrap();
+    assert!(resp.starts_with("HTTP/1.1 403"), "expected 403 Forbidden for browser Origin, got: {resp}");
+
+    // Browser-originated `/admin/status` requests with `Origin:` are also rejected with 403 Forbidden.
+    let mut admin_origin = TcpStream::connect(handle.local_addr()).unwrap();
+    admin_origin
+        .write_all(
+            b"GET /admin/status HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://evil.example\r\nAuthorization: Bearer ctrl-secret\r\nConnection: close\r\n\r\n",
+        )
+        .unwrap();
+    let mut admin_resp = String::new();
+    admin_origin.read_to_string(&mut admin_resp).unwrap();
+    assert!(admin_resp.starts_with("HTTP/1.1 403"), "expected 403 Forbidden for admin Origin, got: {admin_resp}");
+    handle.shutdown();
+
+    // Unsafe user IDs (leading/trailing whitespace, trailing dot, Windows reserved device names) are rejected.
+    for bad in [" alice", "alice ", ".hidden", "alice.", "CON", "nul.txt", "com1", "../escape"] {
+        assert!(UserConfig::new(bad).validate().is_err(), "expected {bad:?} to be rejected");
+    }
+
+    // Two multi-user tenants without explicit `workspace` receive separate isolated default workspaces.
+    let auth2 = StaticAuth::new().with_user("tok-1", UserConfig::new("u1")).with_user("tok-2", UserConfig::new("u2"));
+    let server2 = Server::new(dir.path().join("multi-default-ws"), auth2, DefaultHostFactory::new());
+    let t1 = server2.tenant_for(&UserConfig::new("u1")).unwrap();
+    let t2 = server2.tenant_for(&UserConfig::new("u2")).unwrap();
+    assert_ne!(t1.state().projects_dir(), t2.state().projects_dir());
+    server2.shutdown();
+}

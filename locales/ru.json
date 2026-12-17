@@ -2545,7 +2545,6 @@
   "cli.help.serveStop": "Остановить запущенный фоновый сервер",
   "cli.serveStartedBackground": "Сервер Duolo запущен в фоне (PID {pid}) по адресу {url}",
   "cli.serveLogFile": "Файл журнала: {path}",
-  "cli.serveAlreadyRunning": "Сервер Duolo для {dir} уже запущен",
   "cli.serveStatusRunning": "Сервер Duolo работает (PID {pid}) по адресу {url}",
   "cli.serveStatusDetails": "Время работы: {uptime} · Активных пользователей: {users} · Активных агентов: {agents}",
   "cli.serveStatusStopped": "Сервер Duolo не запущен",
@@ -2553,11 +2552,16 @@
   "cli.serveNotRunning": "Нет запущенного сервера Duolo",
   "server.localTitle": "Фоновый сервер на этом компьютере",
   "server.localIntro": "Работает как независимый фоновый демон, поэтому удалённые клиенты и запущенные агенты продолжают работать даже после закрытия Duolo.",
-  "server.localRunning": "Работает (PID {pid}) · активных пользователей: {users} · активных агентов: {agents}",
+  "server.localRunning": "Работает (PID {pid}) · {users} {users|активный пользователь|активных пользователя|активных пользователей} · {agents} {agents|активный агент|активных агента|активных агентов}",
   "server.localStopped": "Не запущен",
   "server.localStart": "Запустить сервер",
   "server.localStop": "Остановить сервер",
   "server.localRefresh": "Обновить статус",
   "server.localListen": "Адрес прослушивания (например, 127.0.0.1:7500 или 0.0.0.0:7500)",
-  "server.localWorkspace": "Папка рабочей области по умолчанию (необязательно)"
+  "server.localWorkspace": "Папка рабочей области по умолчанию (необязательно)",
+  "error.serverTokenRequired": "Отказ слушать нелокальный адрес {addr} без аутентификации. Укажите токен доступа или файл server.toml.",
+  "error.serverAlreadyRunning": "Сервер Duolo для {dir} уже запущен.",
+  "error.serverNotRunning": "Фоновый сервер Duolo сейчас не запущен.",
+  "error.invalidUserId": "Недопустимый ID пользователя «{id}». Используйте от 1 до 64 букв, цифр, дефисов, подчёркиваний, точек или @ (без точек в начале и конце).",
+  "server.tokenKeep": "Токен доступа (оставьте пустым, чтобы сохранить текущий)"
 }

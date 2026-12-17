@@ -2545,7 +2545,6 @@
   "cli.help.serveStop": "実行中のバックグラウンドサーバーを停止",
   "cli.serveStartedBackground": "Duolo サーバーをバックグラウンドで起動しました (PID {pid}): {url}",
   "cli.serveLogFile": "ログファイル: {path}",
-  "cli.serveAlreadyRunning": "{dir} の Duolo サーバーはすでに実行中です",
   "cli.serveStatusRunning": "Duolo サーバーは実行中です (PID {pid}): {url}",
   "cli.serveStatusDetails": "稼働時間: {uptime} · アクティブユーザー: {users} · 実行中エージェント: {agents}",
   "cli.serveStatusStopped": "Duolo サーバーは実行されていません",
@@ -2553,11 +2552,16 @@
   "cli.serveNotRunning": "実行中の Duolo サーバーはありません",
   "server.localTitle": "このコンピューターのバックグラウンドサーバー",
   "server.localIntro": "独立したバックグラウンドデーモンとして動作するため、Duolo を閉じてもリモート接続と実行中のエージェントは維持されます。",
-  "server.localRunning": "実行中 (PID {pid}) · アクティブユーザー {users} · 実行中エージェント {agents}",
+  "server.localRunning": "実行中 (PID {pid}) · アクティブユーザー {users} 人 · 稼働中エージェント {agents} 個",
   "server.localStopped": "停止中",
   "server.localStart": "サーバーを起動",
   "server.localStop": "サーバーを停止",
   "server.localRefresh": "状態を更新",
   "server.localListen": "リッスンアドレス（例: 127.0.0.1:7500 または 0.0.0.0:7500）",
-  "server.localWorkspace": "デフォルトのワークスペースフォルダー（任意）"
+  "server.localWorkspace": "デフォルトのワークスペースフォルダー（任意）",
+  "error.serverTokenRequired": "認証なしで非ループバックアドレス {addr} を待ち受けることはできません。アクセストークンを設定するか server.toml を指定してください。",
+  "error.serverAlreadyRunning": "{dir} の Duolo サーバーはすでに実行中です。",
+  "error.serverNotRunning": "実行中の Duolo バックグラウンドサーバーはありません。",
+  "error.invalidUserId": "ユーザー ID「{id}」が無効です。1〜64 文字の英数字、ハイフン、アンダースコア、ドット、@ を使用してください（先頭・末尾のドットは不可）。",
+  "server.tokenKeep": "アクセストークン（空欄のままにすると保存済みトークンを維持）"
 }

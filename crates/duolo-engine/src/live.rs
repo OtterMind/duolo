@@ -5,7 +5,7 @@
 //! 别的设备能对这台电脑做的事（`Command`）统一由 [`crate::ops::execute`] 执行。
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -608,6 +608,22 @@ impl Engine {
     /// Agent 的家目录：读会话记录、改配置文件都在这里（测试里换成临时目录）。
     pub fn set_agent_home(&mut self, home: PathBuf) {
         self.live.home = Home::At(home);
+    }
+
+    /// Redirects all registered agents' config, transcript, session and trust folders under `home` via their declared
+    /// environment variables (`Home::With`), so spawned agent processes and Duolo agree on isolated per-tenant paths
+    /// while preserving `$HOME` toolchains and multi-account overrides.
+    pub fn set_tenant_home(&mut self, home: PathBuf) {
+        let vars = self.agents.tenant_home_vars(&home);
+        for (_, dir) in &vars {
+            let path = Path::new(dir);
+            if path.extension().is_none() {
+                let _ = std::fs::create_dir_all(path);
+            } else if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+        }
+        self.live.home = Home::User.with_vars(vars);
     }
 
     fn poll_transcripts(&mut self) {

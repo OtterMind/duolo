@@ -2545,7 +2545,6 @@
   "cli.help.serveStop": "停止正在執行的背景伺服器",
   "cli.serveStartedBackground": "Duolo 伺服器已在背景啟動（PID {pid}），位址：{url}",
   "cli.serveLogFile": "記錄檔：{path}",
-  "cli.serveAlreadyRunning": "{dir} 已有正在執行的 Duolo 伺服器",
   "cli.serveStatusRunning": "Duolo 伺服器正在執行（PID {pid}），位址：{url}",
   "cli.serveStatusDetails": "已執行：{uptime} · 活躍使用者：{users} · 執行中 Agent：{agents}",
   "cli.serveStatusStopped": "Duolo 伺服器未執行",
@@ -2553,11 +2552,16 @@
   "cli.serveNotRunning": "沒有正在執行的 Duolo 伺服器",
   "server.localTitle": "本機背景伺服器",
   "server.localIntro": "以獨立的背景常駐程式執行，即使關閉 Duolo 桌面端，遠端用戶端與執行中的 Agent 仍會保持運作。",
-  "server.localRunning": "執行中（PID {pid}）· {users} 位活躍使用者 · {agents} 個執行中 Agent",
+  "server.localRunning": "執行中 (PID {pid}) · {users} 位活躍使用者 · {agents} 個執行中 Agent",
   "server.localStopped": "未執行",
   "server.localStart": "啟動伺服器",
   "server.localStop": "停止伺服器",
   "server.localRefresh": "重新整理狀態",
   "server.localListen": "監聽位址（例如 127.0.0.1:7500 或 0.0.0.0:7500）",
-  "server.localWorkspace": "預設工作區資料夾（選填）"
+  "server.localWorkspace": "預設工作區資料夾（選填）",
+  "error.serverTokenRequired": "拒絕在未啟用驗證的情況下監聽非回送位址 {addr}。請設定存取權杖或指定 server.toml 設定檔。",
+  "error.serverAlreadyRunning": "{dir} 對應的 Duolo 伺服器已在執行中。",
+  "error.serverNotRunning": "目前沒有正在執行的 Duolo 背景伺服器。",
+  "error.invalidUserId": "無效的使用者 ID「{id}」。請使用 1–64 個字母、數字、連字號、底線、句點或 @（開頭與結尾不可為句點）。",
+  "server.tokenKeep": "存取權杖（留空以保留已儲存的權杖）"
 }

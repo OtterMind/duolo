@@ -28,6 +28,7 @@ import {
 
 import { errorMessage, useT } from "../i18n";
 import { api, type Agent, type Permission, type Surface, type Task, type TaskAction } from "../lib/api";
+import { canRevealLocally } from "../lib/hosts";
 import { elapsed, isLive } from "../lib/format";
 import { composing, isMac, kbd, matches } from "../lib/platform";
 import { pluginShortcutAllowed } from "../lib/shortcuts";
@@ -264,11 +265,11 @@ export function TaskToolbar(props: Props) {
               </div>
             ))}
             items={[
-              ...(!task.host || task.host.startsWith("wsl:")
+              ...(canRevealLocally(task.host)
                 ? [{ label: t(isMac ? "task.reveal" : "task.openFolder"), kbd: "⌘⇧F", run: () => void api.reveal(task.worktree, task.host) }]
                 : []),
               ...(entries.some((e) => e.id === "shell") ? [{ label: t("shell.openHere"), kbd: "⌃`", run: () => requestShell(task.id, "new") }] : []),
-              ...(!task.host || task.host.startsWith("wsl:")
+              ...(canRevealLocally(task.host)
                 ? [{ label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree, task.host) }]
                 : []),
               { label: t("task.copyPath"), run: () => void navigator.clipboard.writeText(task.worktree) },

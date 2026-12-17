@@ -1617,12 +1617,19 @@ export const api = {
   /** Adds a WSL distro as a host and connects it; returns its id (`wsl:<distro>`). */
   hostAddWsl: (distro: string) => invokeLocal<string>("host_add_wsl", { distro }),
   /** Adds or updates a persistent remote Duolo server (`ws://` or `wss://`) and connects to it. */
-  hostAddRemote: (args: { id?: string | null; name?: string | null; url: string; token?: string | null }) =>
+  hostAddRemote: (args: {
+    id?: string | null;
+    name?: string | null;
+    url: string;
+    token?: string | null;
+    clearToken?: boolean;
+  }) =>
     invokeLocal<string>("host_add_remote", {
       id: args.id ?? null,
       name: args.name ?? null,
       url: args.url,
       token: args.token ?? null,
+      clearToken: args.clearToken ?? null,
     }),
   /** Lists subdirectories of `path` (or the user's default workspace) on a remote host. */
   listFolders: (host: string, path?: string | null) =>

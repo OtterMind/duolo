@@ -224,14 +224,20 @@ pub fn save_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     save_bytes(path, &serde_json::to_vec_pretty(value)?)
 }
 
+/// Set owner-only permissions before any secrets reach the temporary file.
+pub fn save_private_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    save_private_bytes(path, &serde_json::to_vec_pretty(value)?)
+}
+
 /// Publish a complete file, including when multiple threads write to the same path.
 pub fn save_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     publish_bytes(path, bytes, false)
 }
 
-/// Set owner-only permissions before any secrets reach the temporary file.
-pub fn save_private_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    publish_bytes(path, &serde_json::to_vec_pretty(value)?, true)
+/// Like [`save_bytes`], creating the temporary file with owner-only `0600` permissions on Unix before writing any
+/// bytes so secrets never hit disk under a world- or group-readable default umask.
+pub fn save_private_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+    publish_bytes(path, bytes, true)
 }
 
 fn publish_bytes(path: &Path, bytes: &[u8], private: bool) -> Result<()> {

@@ -201,22 +201,33 @@ function RemoteFolderBrowser({
   const [pathInput, setPathInput] = useState(initialPath ?? "");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestSeq = useRef(0);
 
   const load = (target?: string | null) => {
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError(null);
     api
       .listFolders(host, target ?? null)
       .then((res) => {
+        if (seq !== requestSeq.current) return;
         setListing(res);
         setPathInput(res.path);
       })
-      .catch((err) => setError(errorMessage(t, err)))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (seq !== requestSeq.current) return;
+        setError(errorMessage(t, err));
+      })
+      .finally(() => {
+        if (seq === requestSeq.current) setLoading(false);
+      });
   };
 
   useEffect(() => {
     load(initialPath ?? null);
+    return () => {
+      requestSeq.current += 1;
+    };
     // Reload when the target host changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [host]);
@@ -316,6 +327,11 @@ function CreateFolder({
   const t = useT();
   const home = useProjectsHome(adder.host);
   const [browsingParent, setBrowsingParent] = useState(false);
+
+  useEffect(() => {
+    setParent(null);
+    setBrowsingParent(false);
+  }, [adder.host]);
   const where = tildify(parent ?? home);
   // A Windows folder is joined with `\`, a folder in WSL or on macOS / Linux with `/`.
   const sep = where.includes("\\") && !where.includes("/") ? "\\" : "/";

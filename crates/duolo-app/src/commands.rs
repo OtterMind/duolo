@@ -1116,6 +1116,9 @@ pub async fn open_document(
     task: Option<u64>,
     agent: Option<u32>,
 ) -> Res<()> {
+    if host.as_deref().is_some_and(|id| !id.starts_with("wsl:")) {
+        return Err(UserError::CannotOpenFile { path }.into());
+    }
     let distro = host.map(|id| crate::hosts::distro(&app.state::<AppState>(), &id)).transpose()?;
     blocking(app, move |state| {
         let shell = task

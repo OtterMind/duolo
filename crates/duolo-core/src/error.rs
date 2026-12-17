@@ -303,6 +303,18 @@ pub enum UserError {
     /// A remote Duolo server URL is malformed or uses an unsupported scheme.
     #[error("invalid server address: {url}")]
     InvalidServerUrl { url: String },
+    /// Listening on a non-loopback network address requires an access token.
+    #[error("listening on {addr} requires an access token")]
+    ServerTokenRequired { addr: String },
+    /// A background server instance is already running for `dir`.
+    #[error("background server is already running for {dir}")]
+    ServerAlreadyRunning { dir: String },
+    /// No background server instance is currently running.
+    #[error("background server is not running")]
+    ServerNotRunning,
+    /// A configured or requested server user identifier contains unsupported characters.
+    #[error("invalid user ID: {id}")]
+    InvalidUserId { id: String },
     /// WSL isn't installed on this computer; `command` installs it.
     #[error("WSL isn't installed")]
     WslMissing { command: String },
@@ -472,6 +484,10 @@ impl UserError {
             Self::HostOtherBuild { .. } => "hostOtherBuild",
             Self::HostUnauthorized { .. } => "hostUnauthorized",
             Self::InvalidServerUrl { .. } => "invalidServerUrl",
+            Self::ServerTokenRequired { .. } => "serverTokenRequired",
+            Self::ServerAlreadyRunning { .. } => "serverAlreadyRunning",
+            Self::ServerNotRunning => "serverNotRunning",
+            Self::InvalidUserId { .. } => "invalidUserId",
             Self::WslMissing { .. } => "wslMissing",
             Self::FileTooLarge { .. } => "fileTooLarge",
             Self::PluginOnHost => "pluginOnHost",
@@ -629,6 +645,15 @@ impl UserError {
             }
             Self::InvalidServerUrl { url } => {
                 params.insert("url", url.clone());
+            }
+            Self::ServerTokenRequired { addr } => {
+                params.insert("addr", addr.clone());
+            }
+            Self::ServerAlreadyRunning { dir } => {
+                params.insert("dir", dir.clone());
+            }
+            Self::InvalidUserId { id } => {
+                params.insert("id", id.clone());
             }
             Self::HostOtherBuild { host, theirs, ours } => {
                 params.insert("host", host.clone());
@@ -830,6 +855,10 @@ mod tests {
             UserError::HostOtherBuild { host: "h".into(), theirs: "1".into(), ours: "2".into() },
             UserError::HostUnauthorized { host: "h".into() },
             UserError::InvalidServerUrl { url: "u".into() },
+            UserError::ServerTokenRequired { addr: "0.0.0.0:7500".into() },
+            UserError::ServerAlreadyRunning { dir: "/tmp/s".into() },
+            UserError::ServerNotRunning,
+            UserError::InvalidUserId { id: "bad/id".into() },
             UserError::WslMissing { command: "c".into() },
             UserError::FileTooLarge { file: "f".into(), limit: "1 MB".into() },
             UserError::PluginOnHost,

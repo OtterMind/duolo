@@ -2545,7 +2545,6 @@
   "cli.help.serveStop": "Detener el servidor en segundo plano en ejecución",
   "cli.serveStartedBackground": "Servidor Duolo iniciado en segundo plano (PID {pid}) en {url}",
   "cli.serveLogFile": "Archivo de registro: {path}",
-  "cli.serveAlreadyRunning": "Ya hay un servidor Duolo en ejecución para {dir}",
   "cli.serveStatusRunning": "El servidor Duolo está en ejecución (PID {pid}) en {url}",
   "cli.serveStatusDetails": "Tiempo activo: {uptime} · Usuarios activos: {users} · Agentes activos: {agents}",
   "cli.serveStatusStopped": "El servidor Duolo no está en ejecución",
@@ -2553,11 +2552,16 @@
   "cli.serveNotRunning": "No hay ningún servidor Duolo en ejecución",
   "server.localTitle": "Servidor en segundo plano en este equipo",
   "server.localIntro": "Se ejecuta como un demonio independiente en segundo plano para que los clientes remotos y agentes activos sigan funcionando aunque cierres Duolo.",
-  "server.localRunning": "En ejecución (PID {pid}) · {users} usuarios activos · {agents} agentes activos",
+  "server.localRunning": "En ejecución (PID {pid}) · {users} {users|usuario activo|usuarios activos} · {agents} {agents|agente activo|agentes activos}",
   "server.localStopped": "Detenido",
   "server.localStart": "Iniciar servidor",
   "server.localStop": "Detener servidor",
   "server.localRefresh": "Actualizar estado",
   "server.localListen": "Dirección de escucha (p. ej. 127.0.0.1:7500 o 0.0.0.0:7500)",
-  "server.localWorkspace": "Carpeta de espacio de trabajo predeterminada (opcional)"
+  "server.localWorkspace": "Carpeta de espacio de trabajo predeterminada (opcional)",
+  "error.serverTokenRequired": "No se puede escuchar en la dirección no local {addr} sin autenticación. Configure un token de acceso o indique un archivo server.toml.",
+  "error.serverAlreadyRunning": "Ya hay un servidor Duolo en ejecución para {dir}.",
+  "error.serverNotRunning": "No hay ningún servidor en segundo plano de Duolo en ejecución.",
+  "error.invalidUserId": "ID de usuario \"{id}\" no válido. Use entre 1 y 64 letras, dígitos, guiones, guiones bajos, puntos o @ (sin puntos al principio ni al final).",
+  "server.tokenKeep": "Token de acceso (dejar en blanco para conservar el guardado)"
 }

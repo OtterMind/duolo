@@ -2545,7 +2545,6 @@
   "cli.help.serveStop": "Parar o servidor em segundo plano em execução",
   "cli.serveStartedBackground": "Servidor Duolo iniciado em segundo plano (PID {pid}) em {url}",
   "cli.serveLogFile": "Arquivo de log: {path}",
-  "cli.serveAlreadyRunning": "Já existe um servidor Duolo em execução para {dir}",
   "cli.serveStatusRunning": "O servidor Duolo está em execução (PID {pid}) em {url}",
   "cli.serveStatusDetails": "Tempo ativo: {uptime} · Usuários ativos: {users} · Agentes ativos: {agents}",
   "cli.serveStatusStopped": "O servidor Duolo não está em execução",
@@ -2553,11 +2552,16 @@
   "cli.serveNotRunning": "Nenhum servidor Duolo está em execução",
   "server.localTitle": "Servidor em segundo plano neste computador",
   "server.localIntro": "Executa como um daemon independente em segundo plano para que clientes remotos e agentes em execução permaneçam ativos mesmo com o Duolo fechado.",
-  "server.localRunning": "Em execução (PID {pid}) · {users} usuários ativos · {agents} agentes ativos",
+  "server.localRunning": "Em execução (PID {pid}) · {users} {users|usuário ativo|usuários ativos} · {agents} {agents|agente ativo|agentes ativos}",
   "server.localStopped": "Parado",
   "server.localStart": "Iniciar servidor",
   "server.localStop": "Parar servidor",
   "server.localRefresh": "Atualizar status",
   "server.localListen": "Endereço de escuta (ex.: 127.0.0.1:7500 ou 0.0.0.0:7500)",
-  "server.localWorkspace": "Pasta de workspace padrão (opcional)"
+  "server.localWorkspace": "Pasta de workspace padrão (opcional)",
+  "error.serverTokenRequired": "Recusando escutar no endereço não local {addr} sem autenticação. Defina um token de acesso ou informe um arquivo server.toml.",
+  "error.serverAlreadyRunning": "Um servidor Duolo já está em execução para {dir}.",
+  "error.serverNotRunning": "Nenhum servidor Duolo em segundo plano está em execução.",
+  "error.invalidUserId": "ID de usuário \"{id}\" inválido. Use de 1 a 64 letras, dígitos, hífens, sublinhados, pontos ou @ (sem pontos no início ou no fim).",
+  "server.tokenKeep": "Token de acesso (deixe em branco para manter o token salvo)"
 }

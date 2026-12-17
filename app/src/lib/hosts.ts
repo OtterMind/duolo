@@ -29,8 +29,25 @@ export interface HostInfo {
   name: string;
   kind?: "wsl" | "remote" | "command";
   url?: string;
+  hasToken?: boolean;
+  generation?: number;
   status: HostStatus;
   driveMounts?: string[];
+}
+
+function statusRank(status: HostStatus): number {
+  switch (status.state) {
+    case "connecting":
+      return 0;
+    case "installing":
+      return 1;
+    case "connected":
+      return 2;
+    case "failed":
+      return 3;
+    case "stopped":
+      return 4;
+  }
 }
 
 /** Whether local Finder / Explorer and local OS terminal windows can open a folder on `host`. */
@@ -140,9 +157,18 @@ export function setRemote(host: string, snapshot: Snapshot | null) {
   }
 }
 
-/** Records a host's status (as `host-status` tells it). */
+/** Records a host's status (as `host-status` tells it), ignoring out-of-order stale snapshots. */
 export function setHostStatus(info: HostInfo) {
-  statuses.set(info.id, info);
+  const existing = statuses.get(info.id);
+  if (existing && info.generation != null && existing.generation != null) {
+    if (info.generation < existing.generation) return;
+    if (info.generation === existing.generation && statusRank(info.status) < statusRank(existing.status)) return;
+  }
+  statuses.set(info.id, {
+    ...existing,
+    ...info,
+    driveMounts: info.driveMounts ?? existing?.driveMounts,
+  });
   hostIndex(info.id);
 }
 
@@ -324,13 +350,23 @@ export async function followHosts(changed: () => void): Promise<UnlistenFn> {
       setRemote(payload.host, payload.snapshot);
       changed();
     }),
-    listen<{ host: string; status: HostStatus }>("host-status", ({ payload }) => {
+    listen<{
+      host: string;
+      name?: string;
+      kind?: HostInfo["kind"];
+      url?: string;
+      hasToken?: boolean;
+      generation?: number;
+      status: HostStatus;
+    }>("host-status", ({ payload }) => {
       const known = statuses.get(payload.host);
       setHostStatus({
         id: payload.host,
-        name: known?.name ?? payload.host,
-        kind: known?.kind,
-        url: known?.url,
+        name: payload.name ?? known?.name ?? payload.host,
+        kind: payload.kind ?? known?.kind,
+        url: payload.url ?? known?.url,
+        hasToken: payload.hasToken ?? known?.hasToken,
+        generation: payload.generation ?? known?.generation,
         status: payload.status,
       });
       if (payload.status.state === "connected") void fetchSnapshot(payload.host, changed);
@@ -354,9 +390,9 @@ export async function followHosts(changed: () => void): Promise<UnlistenFn> {
 /** Reloads the configured hosts list from the backend (for example right after adding or editing a remote server). */
 export async function refreshHosts(): Promise<void> {
   for (const host of await invoke<HostInfo[]>("hosts_list").catch(() => [] as HostInfo[])) {
-    const existing = statuses.get(host.id);
-    setHostStatus({ ...host, driveMounts: existing?.driveMounts ?? host.driveMounts });
-    if (host.status.state === "connected" && existing?.status.state !== "connected") {
+    const wasConnected = statuses.get(host.id)?.status.state === "connected";
+    setHostStatus(host);
+    if (!wasConnected && statuses.get(host.id)?.status.state === "connected") {
       void fetchSnapshot(host.id, remerge);
     }
   }

@@ -83,15 +83,8 @@ impl HostsFile {
     }
 
     pub fn save(&self, paths: &Paths) -> Result<()> {
-        let path = paths.hosts_file();
-        duolo_core::store::save_json(&path, self)?;
-        // Access tokens for remote servers live here: restrict permissions to the local owner.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        }
-        Ok(())
+        // Access tokens for remote servers live here: write atomically with owner-only `0600` permissions from birth.
+        duolo_core::store::save_private_json(&paths.hosts_file(), self)
     }
 }
 
@@ -204,10 +197,20 @@ impl Hosts {
 
     /// Each host and its status, in the order connected.
     pub fn list(&self) -> Vec<(HostEntry, Status)> {
+        self.list_with_generation().into_iter().map(|(_, entry, status)| (entry, status)).collect()
+    }
+
+    /// Each host with its monotonic connection generation and status, in the order connected.
+    pub fn list_with_generation(&self) -> Vec<(u64, HostEntry, Status)> {
         let conns = lock(&self.conns);
         let mut list: Vec<_> = conns.values().map(|c| (c.generation, c.entry.clone(), c.status.clone())).collect();
         list.sort_by_key(|(generation, ..)| *generation);
-        list.into_iter().map(|(_, entry, status)| (entry, status)).collect()
+        list
+    }
+
+    /// Snapshot of one host's current `(generation, entry)` if still tracked.
+    pub fn entry_with_generation(&self, id: &str) -> Option<(u64, HostEntry)> {
+        lock(&self.conns).get(id).map(|c| (c.generation, c.entry.clone()))
     }
 
     /// The host and its own number of a remote task number; `None` for this computer's or an unknown host's.

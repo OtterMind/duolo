@@ -2545,7 +2545,6 @@
   "cli.help.serveStop": "Arrêter le serveur en arrière-plan en cours d'exécution",
   "cli.serveStartedBackground": "Serveur Duolo démarré en arrière-plan (PID {pid}) sur {url}",
   "cli.serveLogFile": "Fichier journal : {path}",
-  "cli.serveAlreadyRunning": "Un serveur Duolo est déjà en cours d'exécution pour {dir}",
   "cli.serveStatusRunning": "Le serveur Duolo est en cours d'exécution (PID {pid}) sur {url}",
   "cli.serveStatusDetails": "Durée : {uptime} · Utilisateurs actifs : {users} · Agents actifs : {agents}",
   "cli.serveStatusStopped": "Le serveur Duolo n'est pas en cours d'exécution",
@@ -2553,11 +2552,16 @@
   "cli.serveNotRunning": "Aucun serveur Duolo n'est en cours d'exécution",
   "server.localTitle": "Serveur en arrière-plan sur cet ordinateur",
   "server.localIntro": "Fonctionne comme un démon indépendant en arrière-plan afin que les clients distants et les agents restent actifs même lorsque Duolo est fermé.",
-  "server.localRunning": "En cours (PID {pid}) · {users} utilisateurs actifs · {agents} agents actifs",
+  "server.localRunning": "En cours (PID {pid}) · {users} {users|utilisateur actif|utilisateurs actifs} · {agents} {agents|agent actif|agents actifs}",
   "server.localStopped": "Arrêté",
   "server.localStart": "Démarrer le serveur",
   "server.localStop": "Arrêter le serveur",
   "server.localRefresh": "Actualiser l'état",
   "server.localListen": "Adresse d'écoute (ex. 127.0.0.1:7500 ou 0.0.0.0:7500)",
-  "server.localWorkspace": "Dossier d'espace de travail par défaut (facultatif)"
+  "server.localWorkspace": "Dossier d'espace de travail par défaut (facultatif)",
+  "error.serverTokenRequired": "Refus d'écouter sur l'adresse non locale {addr} sans authentification. Définissez un jeton d'accès ou fournissez un fichier server.toml.",
+  "error.serverAlreadyRunning": "Un serveur Duolo est déjà en cours d'exécution pour {dir}.",
+  "error.serverNotRunning": "Aucun serveur Duolo en arrière-plan n'est en cours d'exécution.",
+  "error.invalidUserId": "Identifiant utilisateur « {id} » invalide. Utilisez 1 à 64 lettres, chiffres, tirets, underscores, points ou @ (sans point au début ni à la fin).",
+  "server.tokenKeep": "Jeton d'accès (laisser vide pour conserver le jeton enregistré)"
 }

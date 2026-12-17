@@ -2545,7 +2545,6 @@
   "cli.help.serveStop": "停止正在运行的后台服务器",
   "cli.serveStartedBackground": "Duolo 服务器已在后台启动（PID {pid}），地址：{url}",
   "cli.serveLogFile": "日志文件：{path}",
-  "cli.serveAlreadyRunning": "{dir} 已有正在运行的 Duolo 服务器",
   "cli.serveStatusRunning": "Duolo 服务器正在运行（PID {pid}），地址：{url}",
   "cli.serveStatusDetails": "已运行：{uptime} · 活跃用户：{users} · 运行中 Agent：{agents}",
   "cli.serveStatusStopped": "Duolo 服务器未运行",
@@ -2553,11 +2552,16 @@
   "cli.serveNotRunning": "没有正在运行的 Duolo 服务器",
   "server.localTitle": "本机后台服务器",
   "server.localIntro": "作为独立的后台守护进程运行，即使关闭 Duolo 桌面端，远端连接与运行中的 Agent 仍会保持在线。",
-  "server.localRunning": "运行中（PID {pid}）· {users} 个活跃用户 · {agents} 个运行中 Agent",
+  "server.localRunning": "运行中 (PID {pid}) · {users} 个活跃用户 · {agents} 个运行中 Agent",
   "server.localStopped": "未运行",
   "server.localStart": "启动服务器",
   "server.localStop": "停止服务器",
   "server.localRefresh": "刷新状态",
   "server.localListen": "监听地址（如 127.0.0.1:7500 或 0.0.0.0:7500）",
-  "server.localWorkspace": "默认工作区目录（可选）"
+  "server.localWorkspace": "默认工作区目录（可选）",
+  "error.serverTokenRequired": "拒绝在未启用认证的情况下监听非回环地址 {addr}。请设置访问令牌或指定 server.toml 配置文件。",
+  "error.serverAlreadyRunning": "{dir} 对应的 Duolo 服务已在运行。",
+  "error.serverNotRunning": "当前没有正在运行的 Duolo 后台服务。",
+  "error.invalidUserId": "无效的用户 ID“{id}”。请使用 1–64 位字母、数字、连字符、下划线、点或 @（首尾不能为点）。",
+  "server.tokenKeep": "访问令牌（留空则保留已保存的令牌）"
 }

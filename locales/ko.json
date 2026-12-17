@@ -2545,7 +2545,6 @@
   "cli.help.serveStop": "실행 중인 백그라운드 서버 중지",
   "cli.serveStartedBackground": "Duolo 서버가 백그라운드에서 시작되었습니다 (PID {pid}): {url}",
   "cli.serveLogFile": "로그 파일: {path}",
-  "cli.serveAlreadyRunning": "{dir}에 대한 Duolo 서버가 이미 실행 중입니다",
   "cli.serveStatusRunning": "Duolo 서버가 실행 중입니다 (PID {pid}): {url}",
   "cli.serveStatusDetails": "가동 시간: {uptime} · 활성 사용자: {users} · 실행 중인 에이전트: {agents}",
   "cli.serveStatusStopped": "Duolo 서버가 실행 중이 아닙니다",
@@ -2559,5 +2558,10 @@
   "server.localStop": "서버 중지",
   "server.localRefresh": "상태 새로고침",
   "server.localListen": "수신 주소 (예: 127.0.0.1:7500 또는 0.0.0.0:7500)",
-  "server.localWorkspace": "기본 워크스페이스 폴더 (선택 사항)"
+  "server.localWorkspace": "기본 워크스페이스 폴더 (선택 사항)",
+  "error.serverTokenRequired": "인증 없이 비루프백 주소 {addr}에서 대기할 수 없습니다. 액세스 토큰을 설정하거나 server.toml 구성 파일을 지정하세요.",
+  "error.serverAlreadyRunning": "{dir}에 대한 Duolo 서버가 이미 실행 중입니다.",
+  "error.serverNotRunning": "현재 실행 중인 Duolo 백그라운드 서버가 없습니다.",
+  "error.invalidUserId": "잘못된 사용자 ID \"{id}\"입니다. 1~64자의 영문자, 숫자, 하이픈, 밑줄, 마침표 또는 @를 사용하세요(처음과 끝의 마침표 제외).",
+  "server.tokenKeep": "액세스 토큰 (비워 두면 저장된 토큰 유지)"
 }

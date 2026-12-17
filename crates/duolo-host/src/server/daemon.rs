@@ -17,6 +17,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Context, Result};
+use duolo_core::UserError;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -26,6 +27,7 @@ pub const ENV_SERVER_LOG: &str = "DUOLO_SERVER_LOG";
 const LOCK_FILE: &str = "server.lock";
 const STATE_FILE: &str = "server.json";
 const LOG_FILE: &str = "server.log";
+const LOG_ROTATE_BYTES: u64 = 4 * 1024 * 1024;
 const ADMIN_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Persisted metadata for a running background `duolo serve` instance (`<data_dir>/server.json`).
@@ -194,9 +196,7 @@ pub fn stop_daemon(data_dir: &Path, wait: Duration) -> Result<bool> {
 /// returns its live [`DaemonStatus`].
 pub fn spawn_background(program: &Path, args: &[OsString], data_dir: &Path, wait: Duration) -> Result<DaemonStatus> {
     if DaemonLock::is_locked(data_dir) {
-        let existing =
-            read_state(data_dir).ok().flatten().map(|s| format!(" (PID {}, {})", s.pid, s.url)).unwrap_or_default();
-        bail!("background server is already running for {}{existing}", data_dir.display());
+        return Err(UserError::ServerAlreadyRunning { dir: data_dir.display().to_string() }.into());
     }
     std::fs::create_dir_all(data_dir)
         .with_context(|| format!("cannot create server data dir {}", data_dir.display()))?;
@@ -204,6 +204,11 @@ pub fn spawn_background(program: &Path, args: &[OsString], data_dir: &Path, wait
     let _ = std::fs::remove_file(data_dir.join(STATE_FILE));
 
     let log_file = log_path(data_dir);
+    if std::fs::metadata(&log_file).is_ok_and(|m| m.len() > LOG_ROTATE_BYTES) {
+        let rotated = data_dir.join("server.log.old");
+        let _ = std::fs::remove_file(&rotated);
+        let _ = std::fs::rename(&log_file, &rotated);
+    }
     let log_out = OpenOptions::new()
         .create(true)
         .append(true)
@@ -251,11 +256,18 @@ pub fn spawn_background(program: &Path, args: &[OsString], data_dir: &Path, wait
         thread::sleep(Duration::from_millis(40));
     }
 
+    let _ = child.kill();
+    let _ = child.wait();
     let tail = read_log_tail(&log_file, log_offset);
     if tail.is_empty() {
         bail!("timed out waiting for background server (PID {child_pid}) to become ready");
     }
     bail!("timed out waiting for background server (PID {child_pid}) to become ready: {tail}")
+}
+
+/// Formats a client-connectable WebSocket URL for a bound socket address (`0.0.0.0:7500` -> `ws://127.0.0.1:7500`).
+pub fn connectable_ws_url(addr: SocketAddr) -> String {
+    format!("ws://{}", loopback_addr(addr))
 }
 
 /// Converts a bound socket address into a locally reachable loopback address when bound to `0.0.0.0` or `::`.
@@ -296,18 +308,7 @@ fn admin_request(state: &DaemonState, method: &str, path: &str, timeout: Duratio
 }
 
 fn write_state_file(path: &Path, state: &DaemonState) -> Result<()> {
-    let parent = path.parent().ok_or_else(|| anyhow!("server state path has no parent"))?;
-    std::fs::create_dir_all(parent)?;
-    let body = serde_json::to_vec_pretty(state)?;
-    let temp = parent.join(format!(".{STATE_FILE}.{}", std::process::id()));
-    std::fs::write(&temp, &body)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))?;
-    }
-    duolo_core::store::replace_file(&temp, path)?;
-    Ok(())
+    duolo_core::store::save_private_json(path, state)
 }
 
 fn read_log_tail(path: &Path, offset: u64) -> String {

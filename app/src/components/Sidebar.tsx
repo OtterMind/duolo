@@ -45,7 +45,7 @@ import { composing, isMac, kbd, modKey } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
 import { onViewRequest } from "../lib/viewRequests";
 import { WallpaperLayer } from "./WallpaperLayer";
-import { onWindowsDrive, useHosts } from "../lib/hosts";
+import { canRevealLocally, onWindowsDrive, useHosts } from "../lib/hosts";
 
 interface Props {
   snap: Snapshot | null;
@@ -143,7 +143,9 @@ export function Sidebar(props: Props) {
     { label: t("automation.menu"), run: () => props.onAutomations(project.id) },
     ...windowActions.map((action) => ({ label: action.title, run: () => openWindow(action, project.id, null) })),
     { label: t("projectSetup.menu"), run: () => setSetupOf(project.id) },
-    { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(project.root, project.host) },
+    ...(canRevealLocally(project.host)
+      ? [{ label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(project.root, project.host) }]
+      : []),
     { sep: true },
     { label: t("project.remove"), danger: true, run: () => props.onRemoveProject(project.id) },
   ];
@@ -381,7 +383,7 @@ export function Sidebar(props: Props) {
                     host={project.host}
                     root={project.root}
                     onOpen={() => {
-                      rememberSettingsTab("wsl");
+                      rememberSettingsTab(project.host?.startsWith("wsl:") ? "wsl" : "servers");
                       props.onOpenSettings();
                     }}
                   />
@@ -580,10 +582,14 @@ function TaskRow({
     ...(task.inPlace ? [] : [{ label: t("menu.review"), run: () => onOpenReview(task.id) }]),
     { label: t("sidebar.handoff"), run: () => onHandoff(task.id) },
     { sep: true },
-    { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(task.worktree, task.host) },
+    ...(canRevealLocally(task.host)
+      ? [{ label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(task.worktree, task.host) }]
+      : []),
     ...pluginMenu,
     { label: t("shell.openHere"), run: () => onOpenShell(task.id) },
-    { label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree, task.host) },
+    ...(canRevealLocally(task.host)
+      ? [{ label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree, task.host) }]
+      : []),
     // 直接在项目文件夹里运行的没有分支。
     ...(task.inPlace ? [] : [{ label: t("sidebar.copyBranch"), run: () => void navigator.clipboard.writeText(task.branch) }]),
     { sep: true },
@@ -970,17 +976,19 @@ function keepOrder<T, K>(items: T[], key: (item: T) => K, order: K[]): T[] {
 }
 
 /**
- * Where a remote project runs: its distro's name (a WSL host is `wsl:<distro>`). In red when the host can't be
- * reached, opening Settings → WSL for why; its tooltip says when the project is on a Windows drive, which is slow
- * from WSL.
+ * Where a remote project runs: its WSL distro (`wsl:<distro>`) or remote Duolo server (`server:<id>`). In red when
+ * the host can't be reached, opening the matching Settings page for why.
  */
 function HostBadge({ host, root, onOpen }: { host: string; root: string; onOpen(): void }) {
   const t = useT();
   const info = useHosts().find((h) => h.id === host);
-  const name = host.replace(/^wsl:/, "");
+  const isWsl = host.startsWith("wsl:");
+  const name = info?.name ?? host.replace(/^(wsl|server):/, "");
   const failed = info?.status.state === "failed";
-  const mounted = onWindowsDrive(root, info?.driveMounts);
-  const title = [failed ? t("host.unreachable", { name }) : t("host.badge", { name })];
+  const mounted = isWsl && onWindowsDrive(root, info?.driveMounts);
+  const title = [
+    failed ? t("host.unreachable", { name }) : isWsl ? t("host.badge", { name }) : t("host.remoteBadge", { name }),
+  ];
   if (mounted) title.push(t("wsl.onWindowsDrive"));
   return (
     <button

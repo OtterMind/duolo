@@ -20,15 +20,22 @@ export const SEP = "\u001f";
 export type HostStatus =
   | { state: "connecting" }
   | { state: "installing" }
-  | { state: "connected"; os: string; arch: string }
+  | { state: "connected"; os: string; arch: string; user?: string; workspace?: string }
   | { state: "failed"; error: { code: string; params: Record<string, string>; message: string } }
   | { state: "stopped" };
 
 export interface HostInfo {
   id: string;
   name: string;
+  kind?: "wsl" | "remote" | "command";
+  url?: string;
   status: HostStatus;
   driveMounts?: string[];
+}
+
+/** Whether local Finder / Explorer and local OS terminal windows can open a folder on `host`. */
+export function canRevealLocally(host?: string): boolean {
+  return !host || host.startsWith("wsl:");
 }
 
 const byIndex = new Map<number, string>();
@@ -319,7 +326,13 @@ export async function followHosts(changed: () => void): Promise<UnlistenFn> {
     }),
     listen<{ host: string; status: HostStatus }>("host-status", ({ payload }) => {
       const known = statuses.get(payload.host);
-      setHostStatus({ id: payload.host, name: known?.name ?? payload.host, status: payload.status });
+      setHostStatus({
+        id: payload.host,
+        name: known?.name ?? payload.host,
+        kind: known?.kind,
+        url: known?.url,
+        status: payload.status,
+      });
       if (payload.status.state === "connected") void fetchSnapshot(payload.host, changed);
       // A removed host's projects go; a failed one's stay, shown as unreachable, until it is back.
       if (payload.status.state === "stopped" && !known) setRemote(payload.host, null);
@@ -336,6 +349,19 @@ export async function followHosts(changed: () => void): Promise<UnlistenFn> {
   }
   hostsChanged();
   return () => offs.forEach((off) => off());
+}
+
+/** Reloads the configured hosts list from the backend (for example right after adding or editing a remote server). */
+export async function refreshHosts(): Promise<void> {
+  for (const host of await invoke<HostInfo[]>("hosts_list").catch(() => [] as HostInfo[])) {
+    const existing = statuses.get(host.id);
+    setHostStatus({ ...host, driveMounts: existing?.driveMounts ?? host.driveMounts });
+    if (host.status.state === "connected" && existing?.status.state !== "connected") {
+      void fetchSnapshot(host.id, remerge);
+    }
+  }
+  hostsChanged();
+  remerge();
 }
 
 /** A host was taken off the list: its projects go from the sidebar. */

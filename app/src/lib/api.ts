@@ -511,6 +511,20 @@ export interface WslDetected {
   distros: WslDistro[];
 }
 
+/** Subdirectory entry returned by `list_folders` on a remote host. */
+export interface FolderEntry {
+  name: string;
+  path: string;
+  isRepo: boolean;
+}
+
+/** Directory listing returned by `list_folders` on a remote host. */
+export interface FolderListing {
+  path: string;
+  parent: string | null;
+  entries: FolderEntry[];
+}
+
 export interface Snapshot {
   projects: Project[];
   /** 项目按你最近动过的排（设置里选的）；否则按拖好的顺序，侧边栏可以拖动。 */
@@ -1299,6 +1313,17 @@ export interface AgentRef {
 
 export const agentKey = (r: AgentRef) => `${r.task}:${r.agent}`;
 
+/** Live status of this machine's independent background `duolo serve` daemon. */
+export interface LocalServerStatus {
+  pid: number;
+  addr: string;
+  url: string;
+  uptimeSecs: number;
+  activeUsers: string[];
+  liveAgents: number;
+  logFile?: string | null;
+}
+
 export const api = {
   log: (message: string) => void invokeLocal("log", { message }).catch(() => {}),
   snapshot: () => invokeLocal<Snapshot>("snapshot").then(merge),
@@ -1591,11 +1616,37 @@ export const api = {
   wslDetect: () => invokeLocal<WslDetected>("wsl_detect"),
   /** Adds a WSL distro as a host and connects it; returns its id (`wsl:<distro>`). */
   hostAddWsl: (distro: string) => invokeLocal<string>("host_add_wsl", { distro }),
+  /** Adds or updates a persistent remote Duolo server (`ws://` or `wss://`) and connects to it. */
+  hostAddRemote: (args: { id?: string | null; name?: string | null; url: string; token?: string | null }) =>
+    invokeLocal<string>("host_add_remote", {
+      id: args.id ?? null,
+      name: args.name ?? null,
+      url: args.url,
+      token: args.token ?? null,
+    }),
+  /** Lists subdirectories of `path` (or the user's default workspace) on a remote host. */
+  listFolders: (host: string, path?: string | null) =>
+    hostCall<FolderListing>(host, "list_folders", { path: path ?? null }),
+  /** Clones a git repository directly on a remote host into its workspace (or `parent`). */
+  hostCloneProject: (host: string, url: string, parent?: string | null) =>
+    hostCall<string>(host, "clone_project", { url, parent: parent ?? null }),
+  hostCancelClone: (host: string) => hostCall<void>(host, "cancel_clone"),
   /** Disconnects a remote host and takes it off the list; its projects stay on it. */
   hostRemove: (host: string) => invokeLocal<void>("host_remove", { host }),
   hostReconnect: (host: string) => invokeLocal<void>("host_reconnect", { host }),
   /** The end of a remote host's own log. */
   hostLog: (host: string) => invokeLocal<string>("host_log", { host }),
+  /** Returns this computer's running background server status, or null when stopped. */
+  localServerStatus: () => invokeLocal<LocalServerStatus | null>("local_server_status"),
+  /** Starts this computer's detached background server independently of the desktop window. */
+  localServerStart: (args: { listen?: string | null; token?: string | null; workspace?: string | null }) =>
+    invokeLocal<LocalServerStatus>("local_server_start", {
+      listen: args.listen ?? null,
+      token: args.token ?? null,
+      workspace: args.workspace ?? null,
+    }),
+  /** Gracefully stops this computer's detached background server. */
+  localServerStop: () => invokeLocal<boolean>("local_server_stop"),
 
   /** Receive the specified session's history followed by its live output. */
   attach(r: AgentRef, session: number, onData: (bytes: Uint8Array) => void) {

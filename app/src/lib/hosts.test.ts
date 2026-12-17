@@ -23,6 +23,7 @@ import {
   folderOnHost,
   onWindowsDrive,
   syncHost,
+  canRevealLocally,
 } from "./hosts";
 
 function task(id: number, extra: Partial<Task> = {}): Task {
@@ -243,4 +244,23 @@ it("refreshes a remote host snapshot on demand", async () => {
   expect(invoke).toHaveBeenCalledWith("host_call", { host: "wsl:Ubuntu", method: "snapshot", args: null });
   const merged = merge(local);
   expect(merged.projects[1].tasks[0].id).toBe(remoteTask("wsl:Ubuntu", 42));
+});
+
+it("routes remote server projects and disables local reveal on network servers", async () => {
+  expect(canRevealLocally(undefined)).toBe(true);
+  expect(canRevealLocally("wsl:Ubuntu")).toBe(true);
+  expect(canRevealLocally("server:prod")).toBe(false);
+
+  setHostStatus({
+    id: "server:prod",
+    name: "Prod Server",
+    kind: "remote",
+    url: "ws://10.0.0.5:7500",
+    status: { state: "connected", os: "linux", arch: "x86_64", user: "userA", workspace: "/data/userA" },
+  });
+  setRemote("server:prod", snapshot([{ id: "api", tasks: [task(1)] }], 1));
+  const merged = merge(snapshot([]));
+  expect(merged.projects[0].id).toBe(remoteProject("server:prod", "api"));
+  expect(merged.projects[0].host).toBe("server:prod");
+  expect(merged.running).toBe(1);
 });

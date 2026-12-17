@@ -15,7 +15,7 @@ import {
   type Snapshot,
   type Task,
 } from "./lib/api";
-import { followHosts, merge as mergeHosts, syncHost, taskOn } from "./lib/hosts";
+import { canRevealLocally, followHosts, merge as mergeHosts, syncHost, taskOn } from "./lib/hosts";
 import { allTasks, findTask, isLive, reviewState, userProjects, writerOf } from "./lib/format";
 import * as firstPrompt from "./lib/firstPrompt";
 import { dropImages } from "./lib/images";
@@ -848,7 +848,7 @@ export function App() {
     review: () => view.kind === "task" && toggleReview(view.task),
     "prev-task": () => cycleTask(-1),
     "next-task": () => cycleTask(1),
-    reveal: () => current && void api.reveal(current.task.worktree, current.task.host),
+    reveal: () => current && canRevealLocally(current.task.host) && void api.reveal(current.task.worktree, current.task.host),
     "close-task": () => view.kind === "task" && requestClose(view.task),
     voice: voice.toggle,
   };

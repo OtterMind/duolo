@@ -143,11 +143,16 @@ export function useProjectAdder(onAdded: () => Promise<unknown>, onError: (err: 
   const clone = useCallback(
     (url: string) => {
       setCloning({ phase: "connecting", percent: null, detail: "" });
-      return run(() => api.cloneProject(url, setCloning)).finally(() => setCloning(null));
+      return run(async () =>
+        on ? remoteProject(on, await api.hostCloneProject(on, url)) : api.cloneProject(url, setCloning),
+      ).finally(() => setCloning(null));
     },
-    [run],
+    [on, run],
   );
-  const cancelClone = useCallback(() => void api.cancelClone(), []);
+  const cancelClone = useCallback(
+    () => void (on ? api.hostCancelClone(on) : api.cancelClone()),
+    [on],
+  );
 
   return {
     repos,

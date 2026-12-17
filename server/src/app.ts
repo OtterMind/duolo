@@ -68,6 +68,11 @@ const DeviceInput = z.object({
   publicKey: z.string().min(16).max(200),
 });
 
+const ClientDeviceInput = z.object({
+  name: z.string().trim().min(1).max(80),
+  publicKey: z.string().min(16).max(200),
+});
+
 export interface AppDeps {
   config: Config;
   pool: Pool;
@@ -171,6 +176,8 @@ export async function buildApp({
   app.post("/v1/devices", async (request, reply) => {
     const session = await sessionOf(request.headers);
     if (!session) return reply.status(401).send({ error: "unauthorized" });
+    const existing = await store.deviceBySession(session.session.id);
+    if (existing?.platform === "client") return reply.status(403).send({ error: "desktopOnly" });
     const input = DeviceInput.safeParse(request.body);
     if (!input.success) return reply.status(400).send({ error: "badRequest" });
     const device = await store.upsertDevice({ userId: session.user.id, sessionId: session.session.id, ...input.data });
@@ -180,8 +187,14 @@ export async function buildApp({
   app.get("/v1/devices", async (request, reply) => {
     const me = await requireDevice(request, reply);
     if (!me) return;
-    const devices = await store.devicesOf(me.userId);
-    return { me: me.id, devices: devices.map((d) => ({ ...hub.peerView(d), publicKey: d.publicKey })) };
+    const all = await store.devicesOf(me.userId);
+    const visible =
+      me.platform === "client"
+        ? all.filter((d) => d.id === me.id || DESKTOP_PLATFORMS.includes(d.platform))
+        : me.platform === "ios" || me.platform === "android"
+          ? all.filter((d) => d.platform !== "client")
+          : all;
+    return { me: me.id, devices: visible.map((d) => ({ ...hub.peerView(d), publicKey: d.publicKey })) };
   });
 
   app.delete<{ Params: { id: string } }>("/v1/devices/:id", async (request, reply) => {
@@ -203,6 +216,7 @@ export async function buildApp({
   app.put("/v1/devices/me/push", async (request, reply) => {
     const me = await requireDevice(request, reply);
     if (!me) return;
+    if (me.platform === "client") return reply.status(403).send({ error: " forbidden" .trim() });
     const input = z
       .object({
         kind: z.enum(["apns", "fcm"]),
@@ -220,6 +234,7 @@ export async function buildApp({
   app.delete("/v1/devices/me/push", async (request, reply) => {
     const me = await requireDevice(request, reply);
     if (!me) return;
+    if (me.platform === "client") return reply.status(403).send({ error: "forbidden" });
     await store.clearPushToken(me.id);
     return { ok: true };
   });
@@ -244,7 +259,7 @@ export async function buildApp({
     if (!input.success) return reply.status(400).send({ error: "badRequest" });
     const { to, id, body, collapse } = input.data;
     const target = await store.device(to);
-    if (!target || target.userId !== me.userId || DESKTOP_PLATFORMS.includes(target.platform)) {
+    if (!target || target.userId !== me.userId || DESKTOP_PLATFORMS.includes(target.platform) || target.platform === "client") {
       return reply.status(404).send({ error: "notFound" });
     }
     if (!target.push || hub.isOnline(target.id)) return { sent: false };
@@ -266,7 +281,17 @@ export async function buildApp({
     const me = await requireDevice(request, reply);
     if (!me) return;
     if (!DESKTOP_PLATFORMS.includes(me.platform)) return reply.status(403).send({ error: "desktopOnly" });
-    const { code, expiresAt } = await store.createPairing(me.userId, me.id, PAIRING_TTL_MS);
+    const parsed = z.object({ kind: z.enum(["phone", "client"]).optional() }).safeParse(request.body ?? {});
+    if (!parsed.success) return reply.status(400).send({ error: "badRequest" });
+    const { code, expiresAt } = await store.createPairing(me.userId, me.id, PAIRING_TTL_MS, parsed.data.kind ?? "phone");
+    return { code, expiresAt: expiresAt.toISOString(), server: config.publicUrl };
+  });
+
+  app.post("/v1/pairings/client", async (request, reply) => {
+    const me = await requireDevice(request, reply);
+    if (!me) return;
+    if (!DESKTOP_PLATFORMS.includes(me.platform)) return reply.status(403).send({ error: "desktopOnly" });
+    const { code, expiresAt } = await store.createPairing(me.userId, me.id, PAIRING_TTL_MS, "client");
     return { code, expiresAt: expiresAt.toISOString(), server: config.publicUrl };
   });
 
@@ -279,20 +304,47 @@ export async function buildApp({
     // where the server allows that.
     const signedIn = await account.signedIn(request.headers);
     if (!signedIn && config.account.required) return reply.status(403).send({ error: "signInRequired" });
-    const found = await store.pairing(input.data.code);
+    const found = await store.pairing(input.data.code, "phone");
     const desktop = found && (await store.device(found.desktopDeviceId));
     if (!desktop) return reply.status(404).send({ error: "invalidPairingCode" });
     // Checked before the code is used up: the right account can still use it.
     if (signedIn && !(await account.takeIn(desktop.userId, signedIn.user.id))) {
       return reply.status(409).send({ error: "pairingOtherAccount" });
     }
-    if (!(await store.consumePairing(input.data.code))) return reply.status(404).send({ error: "invalidPairingCode" });
+    if (!(await store.consumePairing(input.data.code, "phone"))) return reply.status(404).send({ error: "invalidPairingCode" });
     const userId = signedIn?.user.id ?? desktop.userId;
     // The phone's own session for this computer, apart from the one it signed in with.
     const ctx = await auth.$context;
     const session = await ctx.internalAdapter.createSession(userId, false);
     if (!session) return reply.status(500).send({ error: "internal" });
     const device = await store.upsertDevice({ userId, sessionId: session.id, ...input.data.device });
+    return {
+      token: session.token,
+      device: hub.peerView(device),
+      desktop: { ...hub.peerView(desktop), publicKey: desktop.publicKey },
+    };
+  });
+
+  // Remote desktop client claims a server's one-time pairing code and joins that server's relay namespace as a
+  // non-privileged "client" peer (cannot create pairings or remove other devices).
+  app.post("/v1/pairings/claim-client", async (request, reply) => {
+    if (!claimLimit.allow(request.ip)) return reply.status(429).send({ error: "rateLimited" });
+    const input = z.object({ code: z.string().min(4).max(32), device: ClientDeviceInput }).safeParse(request.body);
+    if (!input.success) return reply.status(400).send({ error: "badRequest" });
+    const found = await store.pairing(input.data.code, "client");
+    const desktop = found && (await store.device(found.desktopDeviceId));
+    if (!desktop) return reply.status(404).send({ error: "invalidPairingCode" });
+    if (!(await store.consumePairing(input.data.code, "client"))) return reply.status(404).send({ error: "invalidPairingCode" });
+    const ctx = await auth.$context;
+    const session = await ctx.internalAdapter.createSession(desktop.userId, false);
+    if (!session) return reply.status(500).send({ error: "internal" });
+    const device = await store.upsertDevice({
+      userId: desktop.userId,
+      sessionId: session.id,
+      name: input.data.device.name,
+      platform: "client",
+      publicKey: input.data.device.publicKey,
+    });
     return {
       token: session.token,
       device: hub.peerView(device),
@@ -315,9 +367,12 @@ export async function buildApp({
       onRequest: async (request, reply) => {
         const me = await requireDevice(request, reply);
         if (!me) return reply;
+        if (me.platform === "client") return reply.status(403).send({ error: "forbidden" });
         if (!BLOB_ID.test(request.params.id)) return reply.status(400).send({ error: "badRequest" });
         const to = await store.device(String(request.headers["duolo-to"] ?? ""));
-        if (!to || to.userId !== me.userId || to.id === me.id) return reply.status(404).send({ error: "notFound" });
+        if (!to || to.userId !== me.userId || to.id === me.id || to.platform === "client") {
+          return reply.status(404).send({ error: "notFound" });
+        }
         if (!blobLimit.allow(me.id)) return reply.status(429).send({ error: "rateLimited" });
         uploads.set(request, { from: me, to });
       },
@@ -339,6 +394,7 @@ export async function buildApp({
   app.get<{ Params: { id: string } }>("/v1/blobs/:id", async (request, reply) => {
     const me = await requireDevice(request, reply);
     if (!me) return;
+    if (me.platform === "client") return reply.status(403).send({ error: "forbidden" });
     const body = BLOB_ID.test(request.params.id) ? await store.blob(request.params.id, me.id) : null;
     if (!body) return reply.status(404).send({ error: "notFound" });
     return reply.type("application/octet-stream").send(body);
@@ -347,6 +403,7 @@ export async function buildApp({
   app.delete<{ Params: { id: string } }>("/v1/blobs/:id", async (request, reply) => {
     const me = await requireDevice(request, reply);
     if (!me) return;
+    if (me.platform === "client") return reply.status(403).send({ error: "forbidden" });
     if (BLOB_ID.test(request.params.id)) await store.deleteBlob(request.params.id, me.id);
     return { ok: true };
   });
@@ -373,6 +430,8 @@ export async function buildApp({
     const headers = token ? { ...request.headers, authorization: `Bearer ${token}` } : request.headers;
     const session = await sessionOf(headers);
     if (!session) return socket.close(4401, "unauthorized");
+    const voiceDevice = await store.deviceBySession(session.session.id);
+    if (voiceDevice?.platform === "client") return socket.close(4401, "forbidden");
     const user = session.user as { id: string; isAnonymous?: boolean | null };
     // 额度在开始时查、结束时记：同时开很多路就能超出去，所以限制同时几路。
     const running = voiceSessions.get(user.id) ?? 0;

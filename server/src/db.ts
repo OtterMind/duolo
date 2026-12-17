@@ -20,14 +20,29 @@ create table if not exists device (
   user_id text not null,
   session_id text not null unique,
   name text not null,
-  platform text not null check (platform in ('mac', 'windows', 'linux', 'ios', 'android')),
-  -- 端到端加密的公钥（X25519，base64）。服务器只保存公钥，解不开内容。
+  platform text not null check (platform in ('mac', 'windows', 'linux', 'ios', 'android', 'client')),
+  -- End-to-end encryption public key (X25519, base64). The server never decrypts payloads.
   public_key text not null,
   push_kind text check (push_kind in ('apns', 'fcm')),
   push_token text,
   created_at timestamptz not null default now(),
   last_seen timestamptz not null default now()
 );
+-- Idempotently widen the platform check constraint on existing databases without taking an unconditional lock on restarts.
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_constraint
+    where conrelid = 'device'::regclass
+      and conname = 'device_platform_check'
+      and pg_get_constraintdef(oid) like '%client%'
+  ) then
+    alter table device drop constraint if exists device_platform_check;
+    alter table device add constraint device_platform_check
+      check (platform in ('mac', 'windows', 'linux', 'ios', 'android', 'client'));
+  end if;
+end $$;
 create index if not exists device_user on device (user_id);
 -- 推送：iOS 开发版的令牌要发到苹果的测试环境；语言用来选解不开时的通用文案。
 alter table device add column if not exists push_sandbox boolean not null default false;
@@ -38,8 +53,10 @@ create table if not exists pairing (
   code_hash text primary key,
   user_id text not null,
   desktop_device_id text not null references device (id) on delete cascade,
-  expires_at timestamptz not null
+  expires_at timestamptz not null,
+  kind text not null default 'phone' check (kind in ('phone', 'client'))
 );
+alter table pairing add column if not exists kind text not null default 'phone' check (kind in ('phone', 'client'));
 
 -- 离线信箱：每条消息先存这里，收件设备确认收到后删除。
 create table if not exists mailbox (

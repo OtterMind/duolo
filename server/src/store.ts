@@ -5,7 +5,8 @@ import type { Pool } from "pg";
 
 import type { PushKind, PushTarget } from "./push.js";
 
-export type Platform = "mac" | "windows" | "linux" | "ios" | "android";
+export type Platform = "mac" | "windows" | "linux" | "ios" | "android" | "client";
+export type PairingKind = "phone" | "client";
 
 /** 电脑端（运行 Agent、显示配对码的一端）。 */
 export const DESKTOP_PLATFORMS: readonly Platform[] = ["mac", "windows", "linux"];
@@ -114,9 +115,10 @@ export class Store {
 
   // ---- 配对码 ----
 
-  /** 给电脑端生成一次性配对码（8 位，`ttlMs` 内有效）。数据库里只存哈希。 */
-  async createPairing(userId: string, desktopDeviceId: string, ttlMs: number) {
-    // 只用落在字母表整数倍以内的字节，每个字符的概率一样（直接取余会偏向前面几个）。
+  /** Generates a one-time 8-character pairing code valid for `ttlMs` (only its SHA-256 hash is stored).
+   *  Phone QR pairings replace the computer's previous phone QR code; client invite codes allow up to 32 concurrent
+   *  unclaimed multi-user invites per server host without invalidating earlier invites. */
+  async createPairing(userId: string, desktopDeviceId: string, ttlMs: number, kind: PairingKind = "phone") {
     const limit = 256 - (256 % CODE_ALPHABET.length);
     let code = "";
     while (code.length < 8) {
@@ -125,29 +127,45 @@ export class Store {
       }
     }
     const expiresAt = new Date(Date.now() + ttlMs);
-    await this.pool.query("delete from pairing where desktop_device_id = $1", [desktopDeviceId]);
-    await this.pool.query("insert into pairing (code_hash, user_id, desktop_device_id, expires_at) values ($1, $2, $3, $4)", [
-      sha256(code),
-      userId,
-      desktopDeviceId,
-      expiresAt,
-    ]);
+    if (kind === "phone") {
+      await this.pool.query("delete from pairing where desktop_device_id = $1 and kind = 'phone'", [desktopDeviceId]);
+    } else {
+      await this.pool.query(
+        `delete from pairing
+         where desktop_device_id = $1
+           and kind = 'client'
+           and (
+             expires_at <= now()
+             or code_hash in (
+               select code_hash from pairing
+               where desktop_device_id = $1 and kind = 'client'
+               order by expires_at desc
+               offset 31
+             )
+           )`,
+        [desktopDeviceId],
+      );
+    }
+    await this.pool.query(
+      "insert into pairing (code_hash, user_id, desktop_device_id, expires_at, kind) values ($1, $2, $3, $4, $5)",
+      [sha256(code), userId, desktopDeviceId, expiresAt, kind],
+    );
     return { code, expiresAt };
   }
 
-  /** 用掉配对码：有效时返回它属于的用户和电脑端，并删除（只能用一次）。 */
   /** The pairing a code is for, without using it up. */
-  async pairing(code: string) {
-    const { rows } = await this.pool.query("select desktop_device_id from pairing where code_hash = $1 and expires_at > now()", [
-      sha256(code.trim().toUpperCase()),
-    ]);
+  async pairing(code: string, kind: PairingKind = "phone") {
+    const { rows } = await this.pool.query(
+      "select desktop_device_id from pairing where code_hash = $1 and kind = $2 and expires_at > now()",
+      [sha256(code.trim().toUpperCase()), kind],
+    );
     return rows[0] ? { desktopDeviceId: rows[0].desktop_device_id as string } : null;
   }
 
-  async consumePairing(code: string) {
+  async consumePairing(code: string, kind: PairingKind = "phone") {
     const { rows } = await this.pool.query(
-      "delete from pairing where code_hash = $1 and expires_at > now() returning user_id, desktop_device_id",
-      [sha256(code.trim().toUpperCase())],
+      "delete from pairing where code_hash = $1 and kind = $2 and expires_at > now() returning user_id, desktop_device_id",
+      [sha256(code.trim().toUpperCase()), kind],
     );
     return rows[0] ? { userId: rows[0].user_id as string, desktopDeviceId: rows[0].desktop_device_id as string } : null;
   }
@@ -307,20 +325,38 @@ export class Store {
     return rows[0] ? rows[0].isAnonymous === true : null;
   }
 
-  /** The user a live session token is of. */
+  /** The user a live non-client session token is of. Remote `'client'` tokens cannot adopt the host's account. */
   async userOfToken(token: string) {
-    const { rows } = await this.pool.query('select "userId" from "session" where token = $1 and "expiresAt" > now()', [token]);
+    const { rows } = await this.pool.query(
+      `select s."userId"
+       from "session" s
+       left join device d on d.session_id = s.id
+       where s.token = $1 and s."expiresAt" > now() and (d.platform is null or d.platform <> 'client')`,
+      [token],
+    );
     return (rows[0]?.userId as string | undefined) ?? null;
   }
 
   /** Moves everything of anonymous user `from` (its devices and their sessions, pairing codes, images waiting, voice
-   * usage) to `into`, and removes `from`. Tokens stay valid. False when `from` is not anonymous (any more). */
+   * usage) to `into`, and removes `from`. Tokens stay valid. False when `from` is not anonymous (any more) or hosts
+   * multi-user remote desktop clients. */
   async mergeAnonymous(from: string, into: string) {
     const client = await this.pool.connect();
     try {
       await client.query("begin");
       const { rowCount } = await client.query('select 1 from "user" where id = $1 and "isAnonymous" = true for update', [from]);
       if (!rowCount) {
+        await client.query("rollback");
+        return false;
+      }
+      const { rowCount: hasClients } = await client.query(
+        `select 1 from device where user_id = $1 and platform = 'client'
+         union all
+         select 1 from pairing where user_id = $1 and kind = 'client'
+         limit 1`,
+        [from],
+      );
+      if (hasClients) {
         await client.query("rollback");
         return false;
       }

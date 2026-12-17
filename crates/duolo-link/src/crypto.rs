@@ -97,6 +97,30 @@ impl KeyPair {
             push: derive("desktop->push"),
         })
     }
+
+    /// Derives the same directional keys from the peer (client/phone) side against `desktop_key`, so
+    /// `desktop.channel(&peer.public_bytes(), secret) == peer.channel_as_peer(&desktop.public_bytes(), secret)`.
+    pub fn channel_as_peer(&self, desktop_key: &[u8; 32], secret: &[u8]) -> Option<Channel> {
+        let shared = self.secret.diffie_hellman(&PublicKey::from(*desktop_key));
+        if secret.len() != 32 || !shared.was_contributory() {
+            return None;
+        }
+        let derive = |direction: &str| {
+            let mut info = format!("duolo/v1 {direction}").into_bytes();
+            info.extend_from_slice(desktop_key);
+            info.extend_from_slice(&self.public.to_bytes());
+            let mut key = [0u8; 32];
+            Hkdf::<Sha256>::new(Some(secret), shared.as_bytes())
+                .expand(&info, &mut key)
+                .expect("32 bytes is a valid HKDF-SHA256 length");
+            key
+        };
+        Some(Channel {
+            to_phone: derive("desktop->phone"),
+            from_phone: derive("phone->desktop"),
+            push: derive("desktop->push"),
+        })
+    }
 }
 
 /// 和一台手机之间两个方向的密钥。
@@ -328,5 +352,16 @@ mod tests {
         assert!(open(&key, &body, &header("1", "a", "c")).is_err());
         assert!(open(&key, &body, &header("2", "a", "b")).is_err());
         assert!(open(&[8u8; 32], &body, &header("1", "a", "b")).is_err());
+    }
+
+    #[test]
+    fn peer_channel_matches_desktop_channel() {
+        let host = KeyPair::generate();
+        let client = KeyPair::generate();
+        let secret = random_secret();
+        assert_eq!(
+            host.channel(&client.public_bytes(), &secret),
+            client.channel_as_peer(&host.public_bytes(), &secret)
+        );
     }
 }

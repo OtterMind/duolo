@@ -42,3 +42,5 @@ tempfile.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
+tungstenite.workspace = true
+uuid.workspace = true

@@ -51,12 +51,14 @@ pub enum Launch {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         token: Option<String>,
     },
+    /// A persistent remote Duolo server reached through an end-to-end encrypted relay pairing link.
+    Relay(crate::server::RelayCredentials),
 }
 
 impl Launch {
-    /// Whether this host is an independent persistent server whose agents keep running when this desktop disconnects.
+    /// Returns `true` for remote servers whose lifecycle is independent of this desktop process.
     pub fn is_persistent(&self) -> bool {
-        matches!(self, Self::Remote { .. })
+        matches!(self, Self::Remote { .. } | Self::Relay(_))
     }
 }
 
@@ -322,6 +324,9 @@ impl Hosts {
         if let Launch::Remote { url, token } = &entry.launch {
             return self.start_remote(entry, url, token.as_deref(), generation, fresh_log);
         }
+        if let Launch::Relay(creds) = &entry.launch {
+            return self.start_relay(entry, creds, generation, fresh_log);
+        }
         let mut run = None;
         let mut cmd = match &entry.launch {
             Launch::Command { program, args, env } => {
@@ -347,7 +352,7 @@ impl Hosts {
                 run = Some((distro.clone(), name));
                 cmd
             }
-            Launch::Remote { .. } => unreachable!(),
+            Launch::Remote { .. } | Launch::Relay(_) => unreachable!(),
         };
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(self.log_file(&entry.id, fresh_log));
         let (mut child, tree) = duolo_core::process::spawn_tree(&mut cmd)?;
@@ -429,6 +434,35 @@ impl Hosts {
             Error::from(UserError::HostDisconnected { host: entry.name.clone() })
         })?;
         self.append_log(&entry.id, fresh_log, &format!("connected to {url}\n"));
+        self.finish_remote_transport(entry, reader, writer, token, generation)
+    }
+
+    fn start_relay(
+        self: &Arc<Self>,
+        entry: &HostEntry,
+        creds: &crate::server::RelayCredentials,
+        generation: u64,
+        fresh_log: bool,
+    ) -> Res<Status> {
+        let (reader, writer) = crate::server::connect_relay(creds).map_err(|err| {
+            self.append_log(&entry.id, fresh_log, &format!("relay {}: {err:#}\n", creds.relay));
+            if err.downcast_ref::<Error>().is_some_and(|e| e.code() == crate::error::UNAUTHORIZED) {
+                return UserError::HostUnauthorized { host: entry.name.clone() }.into();
+            }
+            Error::from(UserError::HostDisconnected { host: entry.name.clone() })
+        })?;
+        self.append_log(&entry.id, fresh_log, &format!("connected via relay {}\n", creds.relay));
+        self.finish_remote_transport(entry, reader, writer, None, generation)
+    }
+
+    fn finish_remote_transport(
+        self: &Arc<Self>,
+        entry: &HostEntry,
+        reader: Box<dyn crate::server::TransportRead + Send>,
+        writer: Box<dyn crate::server::TransportWrite>,
+        token: Option<&str>,
+        generation: u64,
+    ) -> Res<Status> {
         let id = entry.id.clone();
         let notify = self.on_event.clone();
         let closed = Arc::downgrade(self);

@@ -27,7 +27,7 @@ export type HostStatus =
 export interface HostInfo {
   id: string;
   name: string;
-  kind?: "wsl" | "remote" | "command";
+  kind?: "wsl" | "remote" | "relay" | "command";
   url?: string;
   hasToken?: boolean;
   generation?: number;

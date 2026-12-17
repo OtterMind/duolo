@@ -23,6 +23,7 @@ use tungstenite::{Message, WebSocket};
 
 use crate::server::auth::{constant_time_eq, UserConfig};
 use crate::server::daemon::{connectable_ws_url, loopback_addr, now_unix_secs, DaemonStatus};
+use crate::server::relay::RelayBridge;
 use crate::server::transport::{TransportAbort, TransportRead, TransportWrite};
 use crate::server::Server;
 
@@ -534,6 +535,9 @@ pub struct WsServer {
     started_at: u64,
     control_token: Option<Arc<String>>,
     log_file: Option<Arc<PathBuf>>,
+    relay: Option<Arc<RelayBridge>>,
+    default_user: Arc<UserConfig>,
+    configured_users: Arc<Vec<UserConfig>>,
 }
 
 impl std::fmt::Debug for WsServer {
@@ -564,6 +568,9 @@ struct ConnCtx {
     started_at: u64,
     control_token: Option<Arc<String>>,
     log_file: Option<Arc<PathBuf>>,
+    relay: Option<Arc<RelayBridge>>,
+    default_user: Arc<UserConfig>,
+    configured_users: Arc<Vec<UserConfig>>,
 }
 
 impl WsServer {
@@ -571,6 +578,7 @@ impl WsServer {
     pub fn bind(addr: impl ToSocketAddrs, server: Arc<Server>) -> Result<Self> {
         let listener = TcpListener::bind(addr).context("cannot bind server listen socket")?;
         let local = listener.local_addr().context("cannot read bound socket address")?;
+        let default_user = UserConfig::new("default");
         Ok(Self {
             listener,
             addr: local,
@@ -579,6 +587,9 @@ impl WsServer {
             started_at: now_unix_secs(),
             control_token: None,
             log_file: None,
+            relay: None,
+            default_user: Arc::new(default_user),
+            configured_users: Arc::new(Vec::new()),
         })
     }
 
@@ -589,6 +600,19 @@ impl WsServer {
             self.control_token = Some(Arc::new(token));
         }
         self.log_file = log_file.map(Arc::new);
+        self
+    }
+
+    /// Attaches an outbound [`RelayBridge`] and user defaults so `/admin/relay-*` endpoints can issue invite links.
+    pub fn with_relay(
+        mut self,
+        relay: Arc<RelayBridge>,
+        default_user: UserConfig,
+        configured_users: Vec<UserConfig>,
+    ) -> Self {
+        self.relay = Some(relay);
+        self.default_user = Arc::new(default_user);
+        self.configured_users = Arc::new(configured_users);
         self
     }
 
@@ -621,6 +645,9 @@ impl WsServer {
             started_at: self.started_at,
             control_token: self.control_token.clone(),
             log_file: self.log_file.clone(),
+            relay: self.relay.clone(),
+            default_user: self.default_user.clone(),
+            configured_users: self.configured_users.clone(),
         };
         let active_conns = Arc::new(AtomicUsize::new(0));
         for incoming in self.listener.incoming() {
@@ -664,6 +691,9 @@ impl WsServer {
             {
                 active_conns.fetch_sub(1, Ordering::AcqRel);
             }
+        }
+        if let Some(relay) = &self.relay {
+            relay.shutdown();
         }
         self.server.shutdown();
     }
@@ -725,17 +755,29 @@ fn handle_tcp_connection(mut stream: TcpStream, ctx: ConnCtx) {
     if let Some(n) = peek_request_prefix(&stream, &mut peek) {
         let head = &peek[..n];
         if head.starts_with(b"GET /healthz ") {
-            if read_http_head(&mut stream).is_ok() {
+            if read_http_head_and_excess(&mut stream).is_ok() {
                 write_http_json(&mut stream, "200 OK", b"{\"status\":\"ok\"}\n");
             }
             return;
         }
         if head.starts_with(b"GET /admin/status ") {
-            handle_admin_request(&mut stream, &ctx, false);
+            handle_admin_request(&mut stream, &ctx, AdminEndpoint::Status);
             return;
         }
         if head.starts_with(b"POST /admin/shutdown ") {
-            handle_admin_request(&mut stream, &ctx, true);
+            handle_admin_request(&mut stream, &ctx, AdminEndpoint::Shutdown);
+            return;
+        }
+        if head.starts_with(b"POST /admin/relay-link ") {
+            handle_admin_request(&mut stream, &ctx, AdminEndpoint::RelayLink);
+            return;
+        }
+        if head.starts_with(b"GET /admin/relay-clients ") {
+            handle_admin_request(&mut stream, &ctx, AdminEndpoint::RelayClients);
+            return;
+        }
+        if head.starts_with(b"POST /admin/relay-revoke ") {
+            handle_admin_request(&mut stream, &ctx, AdminEndpoint::RelayRevoke);
             return;
         }
     }
@@ -808,8 +850,19 @@ fn handle_tcp_connection(mut stream: TcpStream, ctx: ConnCtx) {
     }
 }
 
+#[derive(Clone, Copy)]
+enum AdminEndpoint {
+    Status,
+    Shutdown,
+    RelayLink,
+    RelayClients,
+    RelayRevoke,
+}
+
+const MAX_HTTP_BODY_BYTES: usize = 64 * 1024;
+
 /// Peeks up to `buf.len()` bytes of the opening request line, waiting briefly if the initial TCP segment was shorter
-/// than the longest HTTP route prefix (`22` bytes) and hasn't delivered `\n` yet.
+/// than the longest HTTP route prefix (`26` bytes) and hasn't delivered `\n` yet.
 fn peek_request_prefix(stream: &TcpStream, buf: &mut [u8; 64]) -> Option<usize> {
     let deadline = Instant::now() + Duration::from_millis(250);
     let mut last_n = 0usize;
@@ -828,30 +881,54 @@ fn peek_request_prefix(stream: &TcpStream, buf: &mut [u8; 64]) -> Option<usize> 
     }
 }
 
-fn read_http_head(stream: &mut TcpStream) -> std::result::Result<String, &'static str> {
+/// Reads the HTTP request head (`\r\n\r\n`) up to [`MAX_HTTP_HEAD_BYTES`], returning `(head, already_read_body_bytes)`
+/// so callers can authenticate headers *before* reading any request body.
+fn read_http_head_and_excess(stream: &mut TcpStream) -> std::result::Result<(String, Vec<u8>), &'static str> {
     let mut buf = Vec::with_capacity(512);
     let mut chunk = [0u8; 512];
-    while buf.len() < MAX_HTTP_HEAD_BYTES {
+    loop {
         let Ok(n) = stream.read(&mut chunk) else {
             return Err("400 Bad Request");
         };
         if n == 0 {
-            break;
+            return Err("400 Bad Request");
         }
-        let room = MAX_HTTP_HEAD_BYTES - buf.len();
-        buf.extend_from_slice(&chunk[..n.min(room)]);
-        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
-            return Ok(String::from_utf8_lossy(&buf).into_owned());
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&buf[..pos]).into_owned();
+            let excess = buf[pos + 4..].to_vec();
+            return Ok((head, excess));
         }
-        if n > room {
+        if buf.len() >= MAX_HTTP_HEAD_BYTES {
             return Err("431 Request Header Fields Too Large");
         }
     }
-    if buf.len() >= MAX_HTTP_HEAD_BYTES {
-        Err("431 Request Header Fields Too Large")
-    } else {
-        Err("400 Bad Request")
+}
+
+fn read_http_body(stream: &mut TcpStream, head: &str, mut body: Vec<u8>) -> std::result::Result<String, &'static str> {
+    let content_len = match head.lines().skip(1).find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim().eq_ignore_ascii_case("content-length").then_some(value.trim())
+    }) {
+        Some(raw) => raw.parse::<usize>().map_err(|_| "400 Bad Request")?,
+        None => 0,
+    };
+    if content_len > MAX_HTTP_BODY_BYTES {
+        return Err("413 Payload Too Large");
     }
+    let mut chunk = [0u8; 512];
+    while body.len() < content_len {
+        let Ok(n) = stream.read(&mut chunk) else {
+            return Err("400 Bad Request");
+        };
+        if n == 0 {
+            return Err("400 Bad Request");
+        }
+        let take = n.min(content_len - body.len());
+        body.extend_from_slice(&chunk[..take]);
+    }
+    body.truncate(content_len);
+    String::from_utf8(body).map_err(|_| "400 Bad Request")
 }
 
 fn write_http_json(stream: &mut TcpStream, status: &str, body: &[u8]) {
@@ -862,6 +939,11 @@ fn write_http_json(stream: &mut TcpStream, status: &str, body: &[u8]) {
     let _ = stream.write_all(header.as_bytes());
     let _ = stream.write_all(body);
     let _ = stream.flush();
+}
+
+fn write_http_error(stream: &mut TcpStream, status: &str, message: &str) {
+    let body = serde_json::json!({ "error": message }).to_string();
+    write_http_json(stream, status, body.as_bytes());
 }
 
 fn has_header(head: &str, target: &str) -> bool {
@@ -882,13 +964,13 @@ fn bearer_from_head(head: &str) -> Option<&str> {
     })
 }
 
-fn handle_admin_request(stream: &mut TcpStream, ctx: &ConnCtx, shutdown: bool) {
+fn handle_admin_request(stream: &mut TcpStream, ctx: &ConnCtx, endpoint: AdminEndpoint) {
     if !stream.peer_addr().is_ok_and(|addr| addr.ip().to_canonical().is_loopback()) {
         write_http_json(stream, "403 Forbidden", b"{\"error\":\"loopback_only\"}\n");
         return;
     }
-    let head = match read_http_head(stream) {
-        Ok(head) => head,
+    let (head, excess) = match read_http_head_and_excess(stream) {
+        Ok(res) => res,
         Err(status) => {
             write_http_json(stream, status, b"{\"error\":\"bad_request\"}\n");
             return;
@@ -907,25 +989,138 @@ fn handle_admin_request(stream: &mut TcpStream, ctx: &ConnCtx, shutdown: bool) {
         write_http_json(stream, "401 Unauthorized", b"{\"error\":\"unauthorized\"}\n");
         return;
     }
-
-    if shutdown {
-        write_http_json(stream, "200 OK", b"{\"stopping\":true}\n");
-        let _ = stream.shutdown(Shutdown::Both);
-        trigger_shutdown(&ctx.stop, ctx.addr);
-        return;
-    }
-
-    let status = DaemonStatus {
-        pid: std::process::id(),
-        addr: ctx.addr.to_string(),
-        url: connectable_ws_url(ctx.addr),
-        uptime_secs: now_unix_secs().saturating_sub(ctx.started_at),
-        active_users: ctx.server.active_users(),
-        live_agents: ctx.server.live_agent_count(),
-        log_file: ctx.log_file.as_ref().map(|p| p.display().to_string()),
+    let body = match read_http_body(stream, &head, excess) {
+        Ok(body) => body,
+        Err(status) => {
+            write_http_json(stream, status, b"{\"error\":\"bad_request\"}\n");
+            return;
+        }
     };
-    match serde_json::to_vec(&status) {
-        Ok(body) => write_http_json(stream, "200 OK", &body),
-        Err(_) => write_http_json(stream, "500 Internal Server Error", b"{\"error\":\"serialize\"}\n"),
+
+    match endpoint {
+        AdminEndpoint::Shutdown => {
+            write_http_json(stream, "200 OK", b"{\"stopping\":true}\n");
+            let _ = stream.shutdown(Shutdown::Both);
+            trigger_shutdown(&ctx.stop, ctx.addr);
+        }
+        AdminEndpoint::Status => {
+            let status = DaemonStatus {
+                pid: std::process::id(),
+                addr: ctx.addr.to_string(),
+                url: connectable_ws_url(ctx.addr),
+                uptime_secs: now_unix_secs().saturating_sub(ctx.started_at),
+                active_users: ctx.server.active_users(),
+                live_agents: ctx.server.live_agent_count(),
+                data_dir: Some(ctx.server.root().display().to_string()),
+                log_file: ctx.log_file.as_ref().map(|p| p.display().to_string()),
+                relay: ctx.relay.as_ref().map(|r| r.status()),
+            };
+            match serde_json::to_vec(&status) {
+                Ok(json) => write_http_json(stream, "200 OK", &json),
+                Err(_) => write_http_error(stream, "500 Internal Server Error", "serialize failed"),
+            }
+        }
+        AdminEndpoint::RelayLink => {
+            let Some(relay) = &ctx.relay else {
+                write_http_error(stream, "400 Bad Request", "relay is not enabled on this server");
+                return;
+            };
+            let parsed: serde_json::Value = if body.trim().is_empty() {
+                serde_json::Value::Null
+            } else {
+                match serde_json::from_str(&body) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        write_http_error(stream, "400 Bad Request", &format!("invalid JSON body: {err}"));
+                        return;
+                    }
+                }
+            };
+            let req_user = parsed["userId"].as_str().map(str::trim).filter(|s| !s.is_empty());
+            let req_ws = parsed["workspace"].as_str().map(str::trim).filter(|s| !s.is_empty());
+            let mut user = match req_user {
+                Some(id) => {
+                    if let Some(found) = ctx.configured_users.iter().find(|u| u.id.eq_ignore_ascii_case(id)) {
+                        found.clone()
+                    } else if !ctx.configured_users.is_empty() {
+                        write_http_error(
+                            stream,
+                            "400 Bad Request",
+                            &format!("user {id:?} is not declared in server.toml"),
+                        );
+                        return;
+                    } else {
+                        UserConfig::new(id)
+                    }
+                }
+                None => (*ctx.default_user).clone(),
+            };
+            if let Err(err) = user.validate() {
+                write_http_error(stream, "400 Bad Request", &err.to_string());
+                return;
+            }
+            if let Some(ws) = req_ws {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                let requested = crate::server::config::normalize_config_path(PathBuf::from(ws), &cwd);
+                if let Some(active) = ctx.server.active_tenant(&user.id) {
+                    if let Some(existing_ws) = active.state().workspace() {
+                        if !duolo_core::paths::same_folder(existing_ws, &requested) {
+                            write_http_error(
+                                stream,
+                                "409 Conflict",
+                                &format!(
+                                    "tenant {:?} is already running with workspace {}",
+                                    user.id,
+                                    existing_ws.display()
+                                ),
+                            );
+                            return;
+                        }
+                    }
+                }
+                user.workspace = Some(requested);
+            }
+            match relay.create_invite(user) {
+                Ok(invite) => match serde_json::to_vec(&invite) {
+                    Ok(json) => write_http_json(stream, "200 OK", &json),
+                    Err(_) => write_http_error(stream, "500 Internal Server Error", "serialize failed"),
+                },
+                Err(err) => write_http_error(stream, "502 Bad Gateway", &err.to_string()),
+            }
+        }
+        AdminEndpoint::RelayClients => {
+            let Some(relay) = &ctx.relay else {
+                write_http_json(stream, "200 OK", b"[]");
+                return;
+            };
+            match serde_json::to_vec(&relay.clients()) {
+                Ok(json) => write_http_json(stream, "200 OK", &json),
+                Err(_) => write_http_error(stream, "500 Internal Server Error", "serialize failed"),
+            }
+        }
+        AdminEndpoint::RelayRevoke => {
+            let Some(relay) = &ctx.relay else {
+                write_http_error(stream, "400 Bad Request", "relay is not enabled on this server");
+                return;
+            };
+            let parsed: serde_json::Value = match serde_json::from_str(&body) {
+                Ok(v) => v,
+                Err(err) => {
+                    write_http_error(stream, "400 Bad Request", &format!("invalid JSON body: {err}"));
+                    return;
+                }
+            };
+            let Some(device_id) = parsed["deviceId"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                write_http_error(stream, "400 Bad Request", "missing deviceId");
+                return;
+            };
+            match relay.revoke_client(device_id) {
+                Ok(revoked) => {
+                    let resp = serde_json::json!({ "revoked": revoked }).to_string();
+                    write_http_json(stream, "200 OK", resp.as_bytes());
+                }
+                Err(err) => write_http_error(stream, "500 Internal Server Error", &err.to_string()),
+            }
+        }
     }
 }

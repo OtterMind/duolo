@@ -12,6 +12,7 @@ pub mod auth;
 pub mod config;
 pub mod daemon;
 pub mod instance;
+pub mod relay;
 pub mod transport;
 pub mod ws;
 
@@ -29,11 +30,16 @@ use crate::{Error, HostState};
 
 pub use auth::{Authenticator, SingleUserAuth, StaticAuth, UserConfig};
 pub use config::{
-    check_listen_security, expand_tilde, resolve_data_dir, resolve_server, ResolvedServer, ServerConfigFile, UserEntry,
+    check_listen_security, configured_data_dir, expand_tilde, resolve_data_dir, resolve_data_dir_with, resolve_server,
+    resolve_server_with_options, resolve_server_with_relay, ResolvedServer, ServerConfigFile, UserEntry,
     DEFAULT_LISTEN,
 };
 pub use daemon::{DaemonGuard, DaemonLock, DaemonState, DaemonStatus};
 pub use instance::{HostOptions, Lifecycle, ManagedHost};
+pub use relay::{
+    claim_relay_link, connect_relay, format_relay_link, normalize_relay_url, parse_relay_link, ParsedRelayLink,
+    RelayBridge, RelayBridgeStatus, RelayClientView, RelayCredentials, RelayInvite,
+};
 pub use transport::{
     channel_pair, ChannelReader, ChannelWriter, LineReader, LineWriter, PeerOut, TransportAbort, TransportRead,
     TransportWrite,

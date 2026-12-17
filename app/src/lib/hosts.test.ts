@@ -311,3 +311,19 @@ it("routes remote server projects and disables local reveal on network servers",
   expect(filtered.projects.map((p) => p.id)).toEqual([remoteProject("server:prod", "api")]);
   expect(filtered.projects[0].tasks[0].automation).toBe(remoteTask("server:prod", 3));
 });
+
+it("routes relay-paired server projects and disables local reveal", async () => {
+  expect(canRevealLocally("server:relay-box")).toBe(false);
+  setHostStatus({
+    id: "server:relay-box",
+    name: "Relay Box",
+    kind: "relay",
+    url: "https://relay.example.com",
+    status: { state: "connected", os: "linux", arch: "x86_64", user: "userB", workspace: "/data/userB" },
+  });
+  setRemote("server:relay-box", snapshot([{ id: "web", tasks: [task(2)] }], 1));
+  const merged = merge(snapshot([]));
+  expect(merged.projects[0].id).toBe(remoteProject("server:relay-box", "web"));
+  expect(merged.projects[0].host).toBe("server:relay-box");
+  expect(merged.running).toBe(1);
+});

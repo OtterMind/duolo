@@ -162,6 +162,7 @@ impl HostView {
         let (kind, url, has_token) = match entry.launch {
             Launch::Wsl { .. } => ("wsl", None, false),
             Launch::Remote { url, token } => ("remote", Some(url), token.is_some()),
+            Launch::Relay(creds) => ("relay", Some(creds.relay), true),
             Launch::Command { .. } => ("command", None, false),
         };
         Self { id: entry.id, name: entry.name, kind, url, has_token, generation, status }
@@ -454,6 +455,43 @@ fn upload(state: &AppState, host: &str, path: &str) -> Res<String> {
     saved.as_str().map(String::from).ok_or_else(|| duolo_host::Error::internal("save_paste: no path".into()))
 }
 
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActiveServerRef {
+    data_dir: std::path::PathBuf,
+}
+
+fn active_server_ref_path(root: &std::path::Path) -> std::path::PathBuf {
+    root.join("active-server.json")
+}
+
+fn save_active_server_dir(root: &std::path::Path, data_dir: &std::path::Path) {
+    let _ = duolo_core::store::save_json(
+        &active_server_ref_path(root),
+        &ActiveServerRef { data_dir: data_dir.to_path_buf() },
+    );
+}
+
+fn clear_active_server_dir(root: &std::path::Path) {
+    let _ = std::fs::remove_file(active_server_ref_path(root));
+}
+
+/// Resolves the active local background server's data directory: prefers `<root>/active-server.json` while its OS lock
+/// is held (so an active daemon can never be orphaned if configuration files change), falling back to
+/// [`duolo_host::server::resolve_data_dir`].
+fn active_or_resolved_server_dir(root: &std::path::Path) -> Res<std::path::PathBuf> {
+    let ref_path = active_server_ref_path(root);
+    if let Ok(saved) = duolo_core::store::load_json::<ActiveServerRef>(&ref_path) {
+        if !saved.data_dir.as_os_str().is_empty() {
+            if duolo_host::server::DaemonLock::is_locked(&saved.data_dir) {
+                return Ok(saved.data_dir);
+            }
+            clear_active_server_dir(root);
+        }
+    }
+    Ok(duolo_host::server::resolve_data_dir(root, None)?)
+}
+
 /// Returns the live status of this machine's independent background `duolo serve` daemon, or `None` if stopped.
 #[tauri::command]
 pub async fn local_server_status(app: AppHandle) -> Res<Option<duolo_host::server::DaemonStatus>> {
@@ -461,12 +499,83 @@ pub async fn local_server_status(app: AppHandle) -> Res<Option<duolo_host::serve
         let data_dir = {
             let state = app.state::<AppState>();
             let root = state.engine().paths().root().to_path_buf();
-            duolo_host::server::resolve_data_dir(&root, None)?
+            active_or_resolved_server_dir(&root)?
         };
         Ok(duolo_host::server::daemon::query_status(&data_dir)?)
     })
     .await
     .or_internal()?
+}
+
+/// Claims a one-time `duolo://server?v=1&...` relay invite link, saves the E2E-paired server in `hosts.json`, and
+/// connects to it over the relay without needing its IP address or open ports.
+#[tauri::command]
+pub async fn host_add_relay_link(app: AppHandle, link: String, name: Option<String>) -> Res<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let client_name = crate::platform::device_name();
+        let (default_name, creds) = duolo_host::server::claim_relay_link(&link, &client_name)?;
+        let display_name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or(default_name);
+        let state = app.state::<AppState>();
+        let mut chosen_id = String::new();
+        let mut saved_entry: Option<HostEntry> = None;
+        edit_hosts_file(&state, |file| {
+            let host_id = unique_remote_id(file, &display_name);
+            let entry =
+                HostEntry { id: host_id.clone(), name: display_name.clone(), launch: Launch::Relay(creds.clone()) };
+            file.hosts.push(entry.clone());
+            chosen_id = host_id;
+            saved_entry = Some(entry);
+        })?;
+        if let Some(entry) = saved_entry {
+            hosts(&state)?.connect(entry);
+        }
+        Ok(chosen_id)
+    })
+    .await
+    .or_internal()?
+}
+
+/// Effective and configured data directory for this computer's independent background `duolo serve` daemon.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalServerConfig {
+    data_dir: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    configured_data_dir: Option<String>,
+    default_data_dir: String,
+}
+
+fn read_local_server_config(root: &std::path::Path) -> Res<LocalServerConfig> {
+    let default_dir = root.join("server");
+    let configured = duolo_host::server::configured_data_dir(root);
+    let effective = duolo_host::server::resolve_data_dir(root, None)?;
+    Ok(LocalServerConfig {
+        data_dir: effective.display().to_string(),
+        configured_data_dir: configured.map(|p| p.display().to_string()),
+        default_data_dir: default_dir.display().to_string(),
+    })
+}
+
+/// Returns the configured and effective data directory for this computer's local background server.
+#[tauri::command]
+pub fn local_server_config(state: State<'_, AppState>) -> Res<LocalServerConfig> {
+    let root = state.engine().paths().root().to_path_buf();
+    read_local_server_config(&root)
+}
+
+/// Updates (or resets when `None`/empty) the custom data directory for this computer's local background server in
+/// `settings.json`. Refuses to switch directories while a local background daemon is currently running so the running
+/// daemon cannot be orphaned.
+#[tauri::command]
+pub fn set_local_server_data_dir(state: State<'_, AppState>, data_dir: Option<String>) -> Res<LocalServerConfig> {
+    let paths = state.engine().paths().clone();
+    let current = active_or_resolved_server_dir(paths.root())?;
+    if duolo_host::server::DaemonLock::is_locked(&current) {
+        return Err(UserError::ServerAlreadyRunning { dir: current.display().to_string() }.into());
+    }
+    let clean = data_dir.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    duolo_core::Settings::update(&paths.settings_file(), |s| s.server_data_dir = clean)?;
+    read_local_server_config(paths.root())
 }
 
 /// Starts this machine's `duolo serve` daemon as a detached background process independent of the desktop window.
@@ -476,20 +585,62 @@ pub async fn local_server_start(
     listen: Option<String>,
     token: Option<String>,
     workspace: Option<String>,
+    data_dir: Option<String>,
+    relay: Option<String>,
 ) -> Res<duolo_host::server::DaemonStatus> {
     tauri::async_runtime::spawn_blocking(move || {
         let listen = listen.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let token = token.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let workspace = workspace.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).map(std::path::PathBuf::from);
-        let root = {
+        let custom_data_dir = data_dir.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let (paths, config_server) = {
             let state = app.state::<AppState>();
-            let root = state.engine().paths().root().to_path_buf();
-            root
+            let engine = state.engine();
+            let paths = engine.paths().clone();
+            let server = engine.config().server.clone();
+            (paths, server)
         };
-        let resolved =
-            duolo_host::server::resolve_server(&root, None, listen.clone(), token.clone(), workspace.clone())?;
+        let active_dir = active_or_resolved_server_dir(paths.root())?;
+        if duolo_host::server::DaemonLock::is_locked(&active_dir) {
+            return Err(UserError::ServerAlreadyRunning { dir: active_dir.display().to_string() }.into());
+        }
+        let data_dir_path = custom_data_dir.as_deref().map(std::path::Path::new);
+        let relay = relay.map(|raw| {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                trimmed.to_string()
+            } else if !config_server.trim().is_empty() {
+                config_server.trim().to_string()
+            } else {
+                duolo_core::config::DEFAULT_SERVER.to_string()
+            }
+        });
+        let resolved = duolo_host::server::resolve_server_with_options(
+            paths.root(),
+            None,
+            listen.clone(),
+            token.clone(),
+            workspace.clone(),
+            relay.clone(),
+            data_dir_path,
+        )?;
         if duolo_host::server::DaemonLock::is_locked(&resolved.data_dir) {
             return Err(UserError::ServerAlreadyRunning { dir: resolved.data_dir.display().to_string() }.into());
+        }
+        // Only write `settings.json` after validation and lock checks succeed, and only when the caller explicitly
+        // chose a directory different from the current effective directory so starting with an untouched `config.toml`
+        // directory never copies it into `settings.json`.
+        let baseline_dir = duolo_host::server::resolve_data_dir(paths.root(), None)?;
+        if let Some(dir) = &custom_data_dir {
+            let chosen =
+                duolo_host::server::resolve_data_dir_with(paths.root(), None, Some(std::path::Path::new(dir)))?;
+            if chosen != baseline_dir {
+                let default_dir = paths.root().join("server");
+                let same_as_default = chosen == default_dir;
+                let _ = duolo_core::Settings::update(&paths.settings_file(), |s| {
+                    s.server_data_dir = (!same_as_default).then(|| dir.clone());
+                });
+            }
         }
         let exe = crate::platform::cli_program(std::env::current_exe()?);
         let mut args: Vec<std::ffi::OsString> = vec![duolo_cli::CLI_ARG.into(), "serve".into()];
@@ -510,12 +661,19 @@ pub async fn local_server_start(
             args.push("--workspace".into());
             args.push(ws.into_os_string());
         }
+        args.push("--data-dir".into());
+        args.push(resolved.data_dir.clone().into_os_string());
+        if let Some(relay_url) = resolved.relay {
+            args.push(format!("--relay={relay_url}").into());
+        }
         let res =
             duolo_host::server::daemon::spawn_background(&exe, &args, &resolved.data_dir, Duration::from_secs(10));
         if let Some(file) = startup_token_path {
             let _ = std::fs::remove_file(file);
         }
-        Ok(res?)
+        let status = res?;
+        save_active_server_dir(paths.root(), &resolved.data_dir);
+        Ok(status)
     })
     .await
     .or_internal()?
@@ -525,12 +683,66 @@ pub async fn local_server_start(
 #[tauri::command]
 pub async fn local_server_stop(app: AppHandle) -> Res<bool> {
     tauri::async_runtime::spawn_blocking(move || {
+        let root = {
+            let state = app.state::<AppState>();
+            let root = state.engine().paths().root().to_path_buf();
+            root
+        };
+        let data_dir = active_or_resolved_server_dir(&root)?;
+        let stopped = duolo_host::server::daemon::stop_daemon(&data_dir, Duration::from_secs(10))?;
+        clear_active_server_dir(&root);
+        Ok(stopped)
+    })
+    .await
+    .or_internal()?
+}
+
+/// Generates a one-time 10-minute relay invite link and QR SVG for this machine's background server.
+#[tauri::command]
+pub async fn local_server_relay_link(
+    app: AppHandle,
+    user_id: Option<String>,
+    workspace: Option<String>,
+) -> Res<duolo_host::server::RelayInvite> {
+    tauri::async_runtime::spawn_blocking(move || {
         let data_dir = {
             let state = app.state::<AppState>();
             let root = state.engine().paths().root().to_path_buf();
-            duolo_host::server::resolve_data_dir(&root, None)?
+            active_or_resolved_server_dir(&root)?
         };
-        Ok(duolo_host::server::daemon::stop_daemon(&data_dir, Duration::from_secs(10))?)
+        let uid = user_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let ws = workspace.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        Ok(duolo_host::server::daemon::create_relay_invite(&data_dir, uid, ws)?)
+    })
+    .await
+    .or_internal()?
+}
+
+/// Lists all remote desktop clients paired to this machine's background server over relay.
+#[tauri::command]
+pub async fn local_server_relay_clients(app: AppHandle) -> Res<Vec<duolo_host::server::RelayClientView>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let data_dir = {
+            let state = app.state::<AppState>();
+            let root = state.engine().paths().root().to_path_buf();
+            active_or_resolved_server_dir(&root)?
+        };
+        Ok(duolo_host::server::daemon::list_relay_clients(&data_dir)?)
+    })
+    .await
+    .or_internal()?
+}
+
+/// Revokes a paired remote desktop client on this machine's background server.
+#[tauri::command]
+pub async fn local_server_relay_revoke(app: AppHandle, device_id: String) -> Res<bool> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let data_dir = {
+            let state = app.state::<AppState>();
+            let root = state.engine().paths().root().to_path_buf();
+            active_or_resolved_server_dir(&root)?
+        };
+        Ok(duolo_host::server::daemon::revoke_relay_client(&data_dir, &device_id)?)
     })
     .await
     .or_internal()?

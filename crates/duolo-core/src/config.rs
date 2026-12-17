@@ -29,6 +29,8 @@ pub struct Config {
     pub namer: Option<Vec<String>>,
     /// Duolo 服务器的地址（语音识别、手机配对和转发）。写成空的表示不用服务器：语音输入和手机都用不了。
     pub server: String,
+    /// Optional custom data directory for the background `duolo serve` daemon (default: `<DUOLO_HOME>/server`).
+    pub server_data_dir: Option<String>,
 }
 
 impl Default for Config {
@@ -42,6 +44,7 @@ impl Default for Config {
             review_command: Vec::new(),
             namer: None,
             server: DEFAULT_SERVER.into(),
+            server_data_dir: None,
         }
     }
 }

@@ -130,3 +130,23 @@ flowchart TD
 - **桌面端集成与退出计数修复**：
   - 「设置 → 服务器」新增「本机后台服务器」卡片（`local_server_status` / `local_server_start` / `local_server_stop`），从桌面端一键启停独立于桌面进程的后台 Server；
   - `Remote::stopping_live_agents()` 区分常驻 `Launch::Remote` 与临时 `Launch::Wsl` 主机，关闭桌面应用时不再误把常驻远程 Server 上运行的 Agent 算作将被中断的会话。
+
+---
+
+## 四、中继配对 Link（跨网 / NAT 穿透免配置连接）
+
+复刻手机配对（`duolo-link`）与中继服务（`server/`）的端到端加密架构，使服务端位于内网/NAT 后且无公网 IP 时也能实现「启动即获取 Link，复制/粘贴一键连接」：
+
+- **中继服务端扩展（`server/src/{db,store,app,relay}.ts`）**：
+  - 扩展 `device.platform` 支持 `'client'`（非特权远端桌面客户端：不合并/接管主机匿名账号，不能创建配对码、删除设备、使用离线信箱/图片暂存/推送/语音，且在对等可见性与消息转发上仅与目标桌面主机互通，彼此及与手机隔离）；
+  - 新增 `POST /v1/pairings/client`（同一台主机可并行保留最多 32 个未使用的客户端邀请码，并与手机配对码按 `kind` 严格隔离）与 `POST /v1/pairings/claim-client`；
+  - 复用现有 `/v1/connect` WebSocket 转发并强制 `'client'` 仅发送 `transient: true`（或 `ttl: 0`）实时转发帧。
+- **端到端加密中继传输（`crates/duolo-host/src/server/relay.rs` + `crates/duolo-link/src/crypto.rs`）**：
+  - 复用 X25519 + HKDF-SHA256 + ChaCha20-Poly1305 加密，新增 `KeyPair::channel_as_peer`，并引入 128-bit 会话绑定（`Open { s }` + `seen_sessions`）与双向严格递增序号 `q` 防中继重放攻击；
+  - 自动 DEFLATE 压缩与带上限（`MAX_PARTS`、TTL 与 32 MiB 聚合缓冲上限）的 100 KiB 分片重组，支持任意大小的 JSON-RPC 快照/diff/图片载荷穿透 256 KiB 单帧限制；
+  - 邀请链接格式：`duolo://server?v=1&relay=<url>&code=<code>&key=<server_pub>&secret=<secret>&name=<name>`，客户端认领时强校验中继返回的 Host 公钥与链接内 `key` 一致（防中继 MITM）；
+  - 每个一次性邀请链接在 Server 侧可绑定指定 `UserConfig`（如 `userA` + `/data/userA`），完成首包解密即以 `0600` 原子写入 `<data_dir>/relay.json`，重连与重启均自动恢复多用户隔离身份。
+- **CLI、桌面端体验与自定义 `data_dir`**：
+  - 无头端：`duolo serve -d --relay[=<URL>] [--data-dir <dir>]`、`duolo serve link [--user <id>] [--workspace <dir>]`、`duolo serve clients`、`duolo serve revoke <device>`；
+  - 桌面端：「设置 → 服务器」默认提供「邀请链接」模式一键粘贴连接（保留「直连地址」切换），本机后台服务器卡片支持开启中继、按用户/工作区一键生成邀请链接与二维码、查看在线客户端及带二次确认的停止/吊销/移除操作；
+  - 统一 5 级 `data_dir` 解析（`--data-dir` > `server.toml` `data_dir` > `settings.json` `serverDataDir` > `config.toml` `server_data_dir` > `~/.duolo/server`），并在运行期间锁定本机活跃守护进程的数据目录以防孤儿进程。

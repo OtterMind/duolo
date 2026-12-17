@@ -21,6 +21,8 @@ use duolo_core::UserError;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::server::relay::{RelayBridgeStatus, RelayClientView, RelayInvite};
+
 /// Environment variable passed to a detached daemon child carrying its redirected log file path.
 pub const ENV_SERVER_LOG: &str = "DUOLO_SERVER_LOG";
 /// One-time launch identifier passed from [`spawn_background`] to the detached child so readiness matches even when an
@@ -60,7 +62,11 @@ pub struct DaemonStatus {
     pub active_users: Vec<String>,
     pub live_agents: usize,
     #[serde(default)]
+    pub data_dir: Option<String>,
+    #[serde(default)]
     pub log_file: Option<String>,
+    #[serde(default)]
+    pub relay: Option<RelayBridgeStatus>,
 }
 
 /// Exclusive OS file lock held for the lifetime of a running `duolo serve` process.
@@ -174,12 +180,60 @@ pub fn query_status(data_dir: &Path) -> Result<Option<DaemonStatus>> {
     let Some(state) = read_state(data_dir)? else {
         return Ok(None);
     };
-    let (code, body) = admin_request(&state, "GET", "/admin/status", ADMIN_TIMEOUT)?;
+    let (code, body) = admin_request(&state, "GET", "/admin/status", None, ADMIN_TIMEOUT)?;
     if code != 200 {
         bail!("server status request failed (HTTP {code}): {}", body.trim());
     }
     let status: DaemonStatus = serde_json::from_str(&body).context("invalid server status response")?;
     Ok(Some(status))
+}
+
+/// Asks the running background daemon to generate a one-time relay invite link for `user_id` / `workspace`.
+pub fn create_relay_invite(data_dir: &Path, user_id: Option<&str>, workspace: Option<&str>) -> Result<RelayInvite> {
+    let state = running_state(data_dir)?;
+    let payload = serde_json::json!({ "userId": user_id, "workspace": workspace }).to_string();
+    let (code, body) = admin_request(&state, "POST", "/admin/relay-link", Some(&payload), Duration::from_secs(25))?;
+    if code != 200 {
+        bail!("{}", extract_http_error(&body, code));
+    }
+    serde_json::from_str(&body).context("invalid relay invite response")
+}
+
+/// Lists all remote desktop clients paired to the running background daemon over relay.
+pub fn list_relay_clients(data_dir: &Path) -> Result<Vec<RelayClientView>> {
+    let state = running_state(data_dir)?;
+    let (code, body) = admin_request(&state, "GET", "/admin/relay-clients", None, ADMIN_TIMEOUT)?;
+    if code != 200 {
+        bail!("{}", extract_http_error(&body, code));
+    }
+    serde_json::from_str(&body).context("invalid relay clients response")
+}
+
+/// Revokes a paired remote desktop client on the running background daemon.
+pub fn revoke_relay_client(data_dir: &Path, device_id: &str) -> Result<bool> {
+    let state = running_state(data_dir)?;
+    let payload = serde_json::json!({ "deviceId": device_id }).to_string();
+    let (code, body) = admin_request(&state, "POST", "/admin/relay-revoke", Some(&payload), Duration::from_secs(15))?;
+    if code != 200 {
+        bail!("{}", extract_http_error(&body, code));
+    }
+    let parsed: serde_json::Value = serde_json::from_str(&body).context("invalid relay revoke response")?;
+    Ok(parsed["revoked"] == true)
+}
+
+fn running_state(data_dir: &Path) -> Result<DaemonState> {
+    if !DaemonLock::is_locked(data_dir) {
+        let _ = std::fs::remove_file(data_dir.join(STATE_FILE));
+        return Err(UserError::ServerNotRunning.into());
+    }
+    read_state(data_dir)?.ok_or_else(|| anyhow!("server lock is held but server.json is missing"))
+}
+
+fn extract_http_error(body: &str, code: u16) -> String {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v["error"].as_str().map(String::from))
+        .unwrap_or_else(|| format!("server request failed (HTTP {code}): {}", body.trim()))
 }
 
 /// Requests a graceful shutdown of the running background daemon for `data_dir` and waits up to `wait` for it to exit
@@ -190,7 +244,7 @@ pub fn stop_daemon(data_dir: &Path, wait: Duration) -> Result<bool> {
         return Ok(false);
     }
     let state = read_state(data_dir)?.ok_or_else(|| anyhow!("server lock is held but server.json is missing"))?;
-    let (code, body) = admin_request(&state, "POST", "/admin/shutdown", ADMIN_TIMEOUT)?;
+    let (code, body) = admin_request(&state, "POST", "/admin/shutdown", None, ADMIN_TIMEOUT)?;
     if code != 200 {
         bail!("server shutdown request failed (HTTP {code}): {}", body.trim());
     }
@@ -257,7 +311,8 @@ pub fn spawn_background(program: &Path, args: &[OsString], data_dir: &Path, wait
             if let Ok(Some(state)) = read_state(data_dir) {
                 let matches_launch = state.launch_id.as_deref() == Some(launch_id.as_str()) || state.pid == child_pid;
                 if matches_launch {
-                    if let Ok((200, body)) = admin_request(&state, "GET", "/admin/status", Duration::from_secs(1)) {
+                    if let Ok((200, body)) = admin_request(&state, "GET", "/admin/status", None, Duration::from_secs(1))
+                    {
                         if let Ok(status) = serde_json::from_str::<DaemonStatus>(&body) {
                             // Reap the detached child asynchronously if this caller is a long-lived process (such as
                             // the desktop app) so stopping the daemon later never leaves a zombie process.
@@ -306,16 +361,24 @@ pub(crate) fn loopback_addr(addr: SocketAddr) -> SocketAddr {
     }
 }
 
-fn admin_request(state: &DaemonState, method: &str, path: &str, timeout: Duration) -> Result<(u16, String)> {
+fn admin_request(
+    state: &DaemonState,
+    method: &str,
+    path: &str,
+    json_body: Option<&str>,
+    timeout: Duration,
+) -> Result<(u16, String)> {
     let raw: SocketAddr = state.addr.parse().with_context(|| format!("invalid server address {:?}", state.addr))?;
     let target = loopback_addr(raw);
     let mut stream = TcpStream::connect_timeout(&target, timeout)
         .with_context(|| format!("cannot connect to background server at {target}"))?;
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
+    let body_bytes = json_body.unwrap_or("");
     let req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        state.control_token
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_bytes}",
+        state.control_token,
+        body_bytes.len()
     );
     stream.write_all(req.as_bytes()).context("cannot write admin request")?;
     stream.flush().context("cannot flush admin request")?;

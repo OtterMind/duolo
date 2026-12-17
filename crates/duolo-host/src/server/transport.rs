@@ -192,6 +192,12 @@ pub struct ChannelReader {
     rx: mpsc::Receiver<String>,
 }
 
+impl ChannelReader {
+    pub fn new(rx: mpsc::Receiver<String>) -> Self {
+        Self { rx }
+    }
+}
+
 impl TransportRead for ChannelReader {
     fn recv(&mut self) -> io::Result<Option<String>> {
         Ok(self.rx.recv().ok())

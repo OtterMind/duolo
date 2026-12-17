@@ -315,6 +315,12 @@ pub enum UserError {
     /// A configured or requested server user identifier contains unsupported characters.
     #[error("invalid user ID: {id}")]
     InvalidUserId { id: String },
+    /// A `duolo://server?...` invite link is malformed or uses an unsupported format.
+    #[error("invalid server invite link")]
+    InvalidInviteLink,
+    /// A one-time `duolo://server?...` invite link has already been used or expired.
+    #[error("this server invite link is invalid or has expired")]
+    InviteLinkExpired,
     /// WSL isn't installed on this computer; `command` installs it.
     #[error("WSL isn't installed")]
     WslMissing { command: String },
@@ -488,6 +494,8 @@ impl UserError {
             Self::ServerAlreadyRunning { .. } => "serverAlreadyRunning",
             Self::ServerNotRunning => "serverNotRunning",
             Self::InvalidUserId { .. } => "invalidUserId",
+            Self::InvalidInviteLink => "invalidInviteLink",
+            Self::InviteLinkExpired => "inviteLinkExpired",
             Self::WslMissing { .. } => "wslMissing",
             Self::FileTooLarge { .. } => "fileTooLarge",
             Self::PluginOnHost => "pluginOnHost",
@@ -859,6 +867,8 @@ mod tests {
             UserError::ServerAlreadyRunning { dir: "/tmp/s".into() },
             UserError::ServerNotRunning,
             UserError::InvalidUserId { id: "bad/id".into() },
+            UserError::InvalidInviteLink,
+            UserError::InviteLinkExpired,
             UserError::WslMissing { command: "c".into() },
             UserError::FileTooLarge { file: "f".into(), limit: "1 MB".into() },
             UserError::PluginOnHost,

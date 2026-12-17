@@ -39,6 +39,8 @@ pub struct ServerConfigFile {
     pub listen: Option<String>,
     /// Root directory for per-user state (`<data_dir>/users/<id>/...`).
     pub data_dir: Option<PathBuf>,
+    /// Optional Duolo relay server URL (e.g. `https://duolo.ottermind.cn`) for NAT-traversal invite links.
+    pub relay: Option<String>,
     /// Declared users, tokens and default workspaces.
     pub users: Vec<UserEntry>,
 }
@@ -155,6 +157,9 @@ pub struct ResolvedServer {
     pub data_dir: PathBuf,
     pub auth: Box<dyn Authenticator>,
     pub requires_token: bool,
+    pub relay: Option<String>,
+    pub default_user: UserConfig,
+    pub users: Vec<UserConfig>,
 }
 
 impl std::fmt::Debug for ResolvedServer {
@@ -163,6 +168,7 @@ impl std::fmt::Debug for ResolvedServer {
             .field("listen", &self.listen)
             .field("data_dir", &self.data_dir)
             .field("requires_token", &self.requires_token)
+            .field("relay", &self.relay)
             .finish()
     }
 }
@@ -180,16 +186,67 @@ pub fn default_server_toml(default_root: &Path) -> Option<PathBuf> {
     candidate.is_file().then_some(candidate)
 }
 
-/// Resolves the server data directory (`data_dir` in `server.toml`, or `<default_root>/server`).
+/// Resolves the server data directory using precedence:
+/// 1. `data_dir` in `server.toml` (when `config_file` is given or `<default_root>/server.toml` exists)
+/// 2. `server_data_dir` in `<default_root>/settings.json` (set via Desktop UI)
+/// 3. `server_data_dir` in `<default_root>/config.toml` (hand-written config)
+/// 4. `<default_root>/server`
 pub fn resolve_data_dir(default_root: &Path, config_file: Option<&Path>) -> Result<PathBuf> {
-    let auto_cfg = if config_file.is_none() { default_server_toml(default_root) } else { None };
-    match config_file.or(auto_cfg.as_deref()) {
-        Some(path) => {
-            let file = ServerConfigFile::load(path)?;
-            Ok(file.data_dir.unwrap_or_else(|| default_root.join("server")))
-        }
-        None => Ok(default_root.join("server")),
+    resolve_data_dir_with(default_root, config_file, None)
+}
+
+/// Like [`resolve_data_dir`], allowing an explicit CLI `--data-dir` override to take highest precedence.
+pub fn resolve_data_dir_with(
+    default_root: &Path,
+    config_file: Option<&Path>,
+    data_dir_flag: Option<&Path>,
+) -> Result<PathBuf> {
+    if let Some(dir) = data_dir_flag.filter(|p| !p.as_os_str().is_empty()) {
+        return Ok(normalize_dir_path(dir));
     }
+    let auto_cfg = if config_file.is_none() { default_server_toml(default_root) } else { None };
+    if let Some(path) = config_file.or(auto_cfg.as_deref()) {
+        let file = ServerConfigFile::load(path)?;
+        if let Some(dir) = file.data_dir.filter(|p| !p.as_os_str().is_empty()) {
+            return Ok(normalize_dir_path(&dir));
+        }
+    }
+    Ok(configured_data_dir(default_root).unwrap_or_else(|| default_root.join("server")))
+}
+
+/// Reads the persisted server data directory from `settings.json` (UI preference) or `config.toml` (hand-written
+/// config), returning `None` when neither overrides the default `<default_root>/server`.
+pub fn configured_data_dir(default_root: &Path) -> Option<PathBuf> {
+    let paths = duolo_core::Paths::at(default_root);
+    let from_settings = duolo_core::Settings::load(&paths.settings_file())
+        .ok()
+        .and_then(|s| s.server_data_dir)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if let Some(dir) = from_settings {
+        return Some(normalize_dir_path(Path::new(&dir)));
+    }
+    let from_config = duolo_core::Config::load(&paths.config_file())
+        .ok()
+        .and_then(|c| c.server_data_dir)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    from_config.map(|dir| normalize_dir_path(Path::new(&dir)))
+}
+
+fn normalize_dir_path(path: &Path) -> PathBuf {
+    let expanded = if let Some(raw) = path.to_str() {
+        if raw == "~" {
+            duolo_core::process::home_dir()
+        } else if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+            duolo_core::process::home_dir().join(rest)
+        } else {
+            path.to_path_buf()
+        }
+    } else {
+        path.to_path_buf()
+    };
+    std::path::absolute(&expanded).unwrap_or(expanded)
 }
 
 /// Combines optional CLI flags with an optional `server.toml` file (auto-discovering `<default_root>/server.toml` when
@@ -201,6 +258,32 @@ pub fn resolve_server(
     token_flag: Option<String>,
     workspace_flag: Option<PathBuf>,
 ) -> Result<ResolvedServer> {
+    resolve_server_with_options(default_root, config_file, listen_flag, token_flag, workspace_flag, None, None)
+}
+
+/// Like [`resolve_server`], also resolving an optional `--relay` URL override.
+pub fn resolve_server_with_relay(
+    default_root: &Path,
+    config_file: Option<&Path>,
+    listen_flag: Option<String>,
+    token_flag: Option<String>,
+    workspace_flag: Option<PathBuf>,
+    relay_flag: Option<String>,
+) -> Result<ResolvedServer> {
+    resolve_server_with_options(default_root, config_file, listen_flag, token_flag, workspace_flag, relay_flag, None)
+}
+
+/// Full server option resolver supporting `--relay` and `--data-dir` overrides alongside `server.toml`,
+/// `settings.json`, and `config.toml`.
+pub fn resolve_server_with_options(
+    default_root: &Path,
+    config_file: Option<&Path>,
+    listen_flag: Option<String>,
+    token_flag: Option<String>,
+    workspace_flag: Option<PathBuf>,
+    relay_flag: Option<String>,
+    data_dir_flag: Option<&Path>,
+) -> Result<ResolvedServer> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| default_root.to_path_buf());
     let clean_token = token_flag.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     let auto_cfg = if config_file.is_none() && clean_token.is_none() && workspace_flag.is_none() {
@@ -208,33 +291,55 @@ pub fn resolve_server(
     } else {
         None
     };
-    let (listen, data_dir, auth, requires_token): (String, PathBuf, Box<dyn Authenticator>, bool) =
-        match config_file.or(auto_cfg.as_deref()) {
-            Some(path) => {
-                let file = ServerConfigFile::load(path)?;
-                let auth = file.build_auth()?;
-                let listen = listen_flag.or(file.listen).unwrap_or_else(|| DEFAULT_LISTEN.to_string());
-                let data_dir = file.data_dir.unwrap_or_else(|| default_root.join("server"));
-                (listen, data_dir, Box::new(auth), true)
+    let mut resolved = match config_file.or(auto_cfg.as_deref()) {
+        Some(path) => {
+            let file = ServerConfigFile::load(path)?;
+            let auth: Box<dyn Authenticator> = Box::new(file.build_auth()?);
+            let users: Vec<UserConfig> = file.users.iter().cloned().map(UserEntry::into_user_config).collect();
+            let default_user = users.first().cloned().unwrap_or_else(|| UserConfig::new("default"));
+            let listen = listen_flag.or(file.listen).unwrap_or_else(|| DEFAULT_LISTEN.to_string());
+            let data_dir = match data_dir_flag.filter(|p| !p.as_os_str().is_empty()) {
+                Some(dir) => normalize_dir_path(dir),
+                None => file
+                    .data_dir
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(|p| normalize_dir_path(&p))
+                    .or_else(|| configured_data_dir(default_root))
+                    .unwrap_or_else(|| default_root.join("server")),
+            };
+            let relay = relay_flag.or(file.relay);
+            ResolvedServer { listen, data_dir, auth, requires_token: true, relay, default_user, users }
+        }
+        None => {
+            let listen = listen_flag.unwrap_or_else(|| DEFAULT_LISTEN.to_string());
+            let data_dir = resolve_data_dir_with(default_root, None, data_dir_flag)?;
+            let mut user = UserConfig::new("default");
+            if let Some(ws) = workspace_flag {
+                user.workspace = Some(normalize_config_path(ws, &cwd));
             }
-            None => {
-                let listen = listen_flag.unwrap_or_else(|| DEFAULT_LISTEN.to_string());
-                let data_dir = default_root.join("server");
-                let mut user = UserConfig::new("default");
-                if let Some(ws) = workspace_flag {
-                    user.workspace = Some(normalize_config_path(ws, &cwd));
-                }
-                let has_token = clean_token.is_some();
-                let auth: Box<dyn Authenticator> = match clean_token {
-                    Some(tok) => Box::new(SingleUserAuth::with_token(user, tok)),
-                    None => Box::new(SingleUserAuth::open(user)),
-                };
-                (listen, data_dir, auth, has_token)
+            let requires_token = clean_token.is_some();
+            let auth: Box<dyn Authenticator> = match clean_token {
+                Some(tok) => Box::new(SingleUserAuth::with_token(user.clone(), tok)),
+                None => Box::new(SingleUserAuth::open(user.clone())),
+            };
+            ResolvedServer {
+                listen,
+                data_dir,
+                auth,
+                requires_token,
+                relay: relay_flag,
+                default_user: user,
+                users: Vec::new(),
             }
-        };
+        }
+    };
 
-    check_listen_security(&listen, requires_token)?;
-    Ok(ResolvedServer { listen, data_dir, auth, requires_token })
+    resolved.relay = match resolved.relay.map(|r| r.trim().to_string()).filter(|r| !r.is_empty()) {
+        Some(url) => Some(crate::server::normalize_relay_url(&url)?),
+        None => None,
+    };
+    check_listen_security(&resolved.listen, resolved.requires_token)?;
+    Ok(resolved)
 }
 
 /// Refuses to expose an unauthenticated server on a non-loopback network interface.
@@ -306,5 +411,49 @@ mod tests {
         assert!(check_listen_security("0.0.0.0:7500", false).is_err());
         assert!(check_listen_security("0.0.0.0:7500", true).is_ok());
         assert!(check_listen_security("127.0.0.1:7500", false).is_ok());
+    }
+
+    #[test]
+    fn resolves_data_dir_precedence_across_cli_server_toml_settings_and_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("duolo-home");
+        std::fs::create_dir_all(&root).unwrap();
+
+        // 1. Default fallback: `<root>/server`.
+        assert_eq!(resolve_data_dir_with(&root, None, None).unwrap(), root.join("server"));
+
+        // 2. Hand-written `config.toml` (`server_data_dir`) overrides default.
+        let from_config = dir.path().join("from-config");
+        std::fs::write(
+            root.join("config.toml"),
+            format!("server_data_dir = {:?}\n", from_config.display().to_string()),
+        )
+        .unwrap();
+        assert_eq!(resolve_data_dir_with(&root, None, None).unwrap(), from_config);
+
+        // 3. Desktop UI `settings.json` (`server_data_dir`) overrides `config.toml`.
+        let from_settings = dir.path().join("from-settings");
+        duolo_core::Settings::update(&root.join("settings.json"), |s| {
+            s.server_data_dir = Some(from_settings.display().to_string());
+        })
+        .unwrap();
+        assert_eq!(resolve_data_dir_with(&root, None, None).unwrap(), from_settings);
+
+        // 4. `server.toml` (`data_dir`) overrides `settings.json`.
+        let from_server_toml = dir.path().join("from-server-toml");
+        let server_toml_path = dir.path().join("server.toml");
+        std::fs::write(
+            &server_toml_path,
+            format!(
+                "data_dir = {:?}\n\n[[users]]\nid = \"userA\"\ntoken = \"tok\"\n",
+                from_server_toml.display().to_string()
+            ),
+        )
+        .unwrap();
+        assert_eq!(resolve_data_dir_with(&root, Some(&server_toml_path), None).unwrap(), from_server_toml);
+
+        // 5. CLI `--data-dir` overrides `server.toml`.
+        let from_cli = dir.path().join("from-cli");
+        assert_eq!(resolve_data_dir_with(&root, Some(&server_toml_path), Some(&from_cli)).unwrap(), from_cli);
     }
 }

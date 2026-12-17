@@ -125,6 +125,8 @@ pub const QUIET_COMMANDS: &[&str] = &[
     "hosts_list",
     "host_log",
     "local_server_status",
+    "local_server_config",
+    "local_server_relay_clients",
 ];
 
 pub fn start_loops(state: Arc<Runtime>, ui: Arc<dyn Ui>) {

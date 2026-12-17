@@ -1687,7 +1687,9 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tungstenite",
  "unicode-width",
+ "uuid",
  "which",
 ]
 
@@ -1825,6 +1827,7 @@ dependencies = [
  "duolo-plugin-api",
  "duolo-plugin-host",
  "httparse",
+ "qrcode",
  "rustls",
  "serde",
  "serde_json",
@@ -1832,6 +1835,7 @@ dependencies = [
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "tungstenite",
+ "ureq",
  "uuid",
  "webpki-roots 1.0.12",
  "windows-sys 0.61.2",

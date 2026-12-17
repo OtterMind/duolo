@@ -277,8 +277,11 @@ pub struct Engine {
     trying: HashMap<AgentKey, Vec<String>>,
     /// 钩子命令用的程序（Duolo 自己，见 `duolo_core::hook`）；没设置时不装钩子。
     pub(crate) hook_program: Option<PathBuf>,
-    /// 放 `duolo` 命令的目录，排在 Agent 的 PATH 最前面（见 [`Engine::set_cli_dir`]）。
+    /// Directory holding the `duolo` CLI wrapper, prepended to an agent's PATH (see [`Engine::set_cli_dir`]).
     cli_dir: Option<PathBuf>,
+    /// Default root folder for new or cloned projects, automations and the dispatch bot; falls back to
+    /// [`duolo_core::process::projects_dir`] when unset.
+    projects_dir: Option<PathBuf>,
     /// The environment each agent was last started with (terminal or chat): where it keeps its data follows it
     /// (see `Engine::home_of`), not the settings as they are now.
     pub(crate) launch_env: HashMap<AgentKey, Vec<(String, String)>>,
@@ -408,6 +411,7 @@ impl Engine {
             trying: HashMap::new(),
             hook_program: None,
             cli_dir: None,
+            projects_dir: None,
             refused_options: HashMap::new(),
             launch_env: HashMap::new(),
             reviews: HashMap::new(),
@@ -431,6 +435,17 @@ impl Engine {
             live,
             prompt_hooks: None,
         })
+    }
+
+    /// Overrides the default workspace folder used for no-project automations and the dispatch bot (for example, a
+    /// user's workspace on a multi-user server).
+    pub fn set_projects_dir(&mut self, dir: impl Into<PathBuf>) {
+        self.projects_dir = Some(dir.into());
+    }
+
+    /// Default workspace folder for new projects, no-project automations and the dispatch bot.
+    pub fn projects_dir(&self) -> PathBuf {
+        self.projects_dir.clone().unwrap_or_else(duolo_core::process::projects_dir)
     }
 
     /// Which built-in plugins declaring agents are on, as the plugin host knows them.
@@ -2016,6 +2031,24 @@ impl Engine {
             return Ok(());
         }
         self.attach(key, sink)
+    }
+
+    /// Subscribes a remote client session to an agent's raw terminal output, returning a subscription id that can be
+    /// removed via [`Engine::unsubscribe_session`] when that client disconnects without disturbing other viewers.
+    /// Returns `Ok(None)` when `session` names an older process that is no longer running.
+    pub fn subscribe_session(&self, key: AgentKey, session: Option<u64>, sink: OutputSink) -> Result<Option<u64>> {
+        if session.is_some() && self.session_id(key) != session {
+            return Ok(None);
+        }
+        let id = self.sessions.get(&key).ok_or(UserError::AgentNotRunning)?.subscribe(sink);
+        Ok(Some(id))
+    }
+
+    /// Removes a terminal output subscription created by [`Engine::subscribe_session`].
+    pub fn unsubscribe_session(&self, key: AgentKey, subscriber: u64) {
+        if let Some(session) = self.sessions.get(&key) {
+            session.unsubscribe(subscriber);
+        }
     }
 
     /// 把按键或文字原样写给 Agent。

@@ -169,7 +169,8 @@ impl Engine {
     /// Duolo Bot's task, created when there is none (the first time it is opened). It runs on
     /// [`Engine::bot_agent`], in chat mode when that takes its instructions.
     pub fn open_bot(&mut self) -> Result<TaskId> {
-        self.open_bot_in(&duolo_core::process::projects_dir())
+        let dir = self.projects_dir();
+        self.open_bot_in(&dir)
     }
 
     pub(crate) fn open_bot_in(&mut self, parent: &Path) -> Result<TaskId> {

@@ -63,16 +63,20 @@ const HISTORY_BYTES: usize = 8 * 1024 * 1024;
 /// 有新输出时的回调，界面层用它触发重绘。
 pub type OutputHook = Arc<dyn Fn() + Send + Sync>;
 
-/// 原始输出的订阅者。桌面端把字节原样交给 xterm.js 渲染。
+/// Raw output subscriber. The desktop hands these bytes straight to xterm.js.
 pub type OutputSink = Box<dyn FnMut(&[u8]) + Send>;
 
-/// 原始输出的历史和订阅者。读线程先更新解析器再更新这里，两把锁的顺序固定。
+/// Raw output history and active subscribers. The reader thread updates the VT parser before locking this, keeping
+/// the lock order fixed.
 #[derive(Default)]
 struct Tap {
     history: Vec<u8>,
-    /// 历史被截断过，重放时改用解析器里的当前画面。
+    /// Set once the history exceeded [`HISTORY_BYTES`]; replay falls back to the parser's current screen.
     truncated: bool,
-    sink: Option<OutputSink>,
+    /// Active subscribers `(id, sink)`. Slot `0` is reserved for single-subscriber [`Session::attach`];
+    /// [`Session::subscribe`] allocates unique ids starting at `1` so multiple server clients can watch at once.
+    sinks: Vec<(u64, OutputSink)>,
+    next_id: u64,
 }
 
 impl Tap {
@@ -84,8 +88,20 @@ impl Tap {
         if !self.truncated {
             self.history.extend_from_slice(bytes);
         }
-        if let Some(sink) = &mut self.sink {
+        for (_, sink) in &mut self.sinks {
             sink(bytes);
+        }
+    }
+
+    fn insert(&mut self, screen: &vt100::Screen, id: u64, mut sink: OutputSink) {
+        if self.truncated {
+            sink(screen.state_formatted().as_bytes());
+        } else {
+            sink(&self.history);
+        }
+        match self.sinks.iter_mut().find(|(existing, _)| *existing == id) {
+            Some((_, slot)) => *slot = sink,
+            None => self.sinks.push((id, sink)),
         }
     }
 }
@@ -336,21 +352,35 @@ impl Session {
         f(parser.screen())
     }
 
-    /// 订阅原始输出：先把目前为止的输出交给 `sink` 重放，之后的新输出实时推送。
-    /// 同一时间只有一个订阅者，新的订阅会替换旧的。
-    pub fn attach(&self, mut sink: OutputSink) {
+    /// Subscribes to raw output: replays everything written so far to `sink`, then streams new output live.
+    /// Replaces any earlier single-subscriber [`Session::attach`] sink while leaving [`Session::subscribe`] listeners
+    /// untouched.
+    pub fn attach(&self, sink: OutputSink) {
         let parser = self.lock();
         let mut tap = self.tap.lock().unwrap_or_else(|p| p.into_inner());
-        if tap.truncated {
-            sink(parser.screen().state_formatted().as_bytes());
-        } else {
-            sink(&tap.history);
-        }
-        tap.sink = Some(sink);
+        tap.insert(parser.screen(), 0, sink);
     }
 
     pub fn detach(&self) {
-        self.tap.lock().unwrap_or_else(|p| p.into_inner()).sink = None;
+        self.tap.lock().unwrap_or_else(|p| p.into_inner()).sinks.retain(|(id, _)| *id != 0);
+    }
+
+    /// Adds an independent raw output subscriber (replaying existing output first) and returns its subscription id
+    /// for [`Session::unsubscribe`]. Multiple server clients can watch the same terminal concurrently.
+    pub fn subscribe(&self, sink: OutputSink) -> u64 {
+        let parser = self.lock();
+        let mut tap = self.tap.lock().unwrap_or_else(|p| p.into_inner());
+        tap.next_id += 1;
+        let id = tap.next_id;
+        tap.insert(parser.screen(), id, sink);
+        id
+    }
+
+    /// Removes a subscriber added with [`Session::subscribe`].
+    pub fn unsubscribe(&self, id: u64) {
+        if id != 0 {
+            self.tap.lock().unwrap_or_else(|p| p.into_inner()).sinks.retain(|(existing, _)| *existing != id);
+        }
     }
 
     /// 查看回滚：`offset` 为离开底部的行数，0 表示回到最新画面。
@@ -1008,6 +1038,35 @@ mod tests {
         wait_until(|| s.is_ready_for_input());
         assert!(s.started().elapsed() >= Duration::from_millis(300));
         s.stop();
+    }
+
+    #[test]
+    fn multiple_subscribers_receive_replay_and_live_output() {
+        let mut tap = Tap::default();
+        let parser = new_parser(Size::new(24, 80));
+        tap.push(b"hello ");
+
+        let a = Arc::new(Mutex::new(Vec::new()));
+        let b = Arc::new(Mutex::new(Vec::new()));
+        let a_out = Arc::clone(&a);
+        let b_out = Arc::clone(&b);
+
+        tap.next_id += 1;
+        let id_a = tap.next_id;
+        tap.insert(parser.screen(), id_a, Box::new(move |bytes| a_out.lock().unwrap().extend_from_slice(bytes)));
+
+        tap.next_id += 1;
+        let id_b = tap.next_id;
+        tap.insert(parser.screen(), id_b, Box::new(move |bytes| b_out.lock().unwrap().extend_from_slice(bytes)));
+
+        tap.push(b"world");
+        assert_eq!(a.lock().unwrap().as_slice(), b"hello world");
+        assert_eq!(b.lock().unwrap().as_slice(), b"hello world");
+
+        tap.sinks.retain(|(id, _)| *id != id_a);
+        tap.push(b"!");
+        assert_eq!(a.lock().unwrap().as_slice(), b"hello world");
+        assert_eq!(b.lock().unwrap().as_slice(), b"hello world!");
     }
 }
 

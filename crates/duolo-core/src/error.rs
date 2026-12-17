@@ -297,6 +297,12 @@ pub enum UserError {
     /// A remote host runs another build of Duolo than this desktop.
     #[error("{host} runs Duolo {theirs}, this is {ours}")]
     HostOtherBuild { host: String, theirs: String, ours: String },
+    /// A remote Duolo server rejected the connection's access token.
+    #[error("{host} rejected the access token")]
+    HostUnauthorized { host: String },
+    /// A remote Duolo server URL is malformed or uses an unsupported scheme.
+    #[error("invalid server address: {url}")]
+    InvalidServerUrl { url: String },
     /// WSL isn't installed on this computer; `command` installs it.
     #[error("WSL isn't installed")]
     WslMissing { command: String },
@@ -464,6 +470,8 @@ impl UserError {
             Self::HostDisconnected { .. } => "hostDisconnected",
             Self::HostNotResponding { .. } => "hostNotResponding",
             Self::HostOtherBuild { .. } => "hostOtherBuild",
+            Self::HostUnauthorized { .. } => "hostUnauthorized",
+            Self::InvalidServerUrl { .. } => "invalidServerUrl",
             Self::WslMissing { .. } => "wslMissing",
             Self::FileTooLarge { .. } => "fileTooLarge",
             Self::PluginOnHost => "pluginOnHost",
@@ -615,8 +623,12 @@ impl UserError {
             Self::HostNotConnected { host }
             | Self::HostDisconnected { host }
             | Self::HostNotResponding { host }
-            | Self::HostTooOld { host } => {
+            | Self::HostTooOld { host }
+            | Self::HostUnauthorized { host } => {
                 params.insert("host", host.clone());
+            }
+            Self::InvalidServerUrl { url } => {
+                params.insert("url", url.clone());
             }
             Self::HostOtherBuild { host, theirs, ours } => {
                 params.insert("host", host.clone());
@@ -816,6 +828,8 @@ mod tests {
             UserError::HostDisconnected { host: "h".into() },
             UserError::HostNotResponding { host: "h".into() },
             UserError::HostOtherBuild { host: "h".into(), theirs: "1".into(), ours: "2".into() },
+            UserError::HostUnauthorized { host: "h".into() },
+            UserError::InvalidServerUrl { url: "u".into() },
             UserError::WslMissing { command: "c".into() },
             UserError::FileTooLarge { file: "f".into(), limit: "1 MB".into() },
             UserError::PluginOnHost,

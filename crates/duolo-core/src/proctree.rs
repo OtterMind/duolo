@@ -10,6 +10,29 @@
 use std::process::Child;
 use std::time::Duration;
 
+/// Configures `cmd` to launch detached in its own OS session so closing the parent terminal, SSH connection or
+/// desktop window never sends `SIGHUP` or terminates the background server process.
+pub fn detach_command(cmd: &mut std::process::Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: `libc::setsid` is async-signal-safe per POSIX and places the child into a new session without a
+        // controlling terminal before exec.
+        unsafe {
+            cmd.pre_exec(|| {
+                let _ = libc::setsid();
+                Ok(())
+            });
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS};
+        cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+}
+
 /// 一个进程和它的后代。
 #[derive(Debug)]
 pub struct ProcessTree(imp::Tree);

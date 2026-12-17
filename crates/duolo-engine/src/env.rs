@@ -62,9 +62,13 @@ pub fn check_environment(config: &Config, agents: &Registry) -> Vec<Check> {
     kinds.extend(agents.iter().map(|plugin| plugin.kind()));
     let mut seen = std::collections::HashSet::new();
     kinds.retain(|k| !agents.excluded(k) && seen.insert(k.clone()));
+    let locale = duolo_core::i18n::locale();
     let mut checks: Vec<Check> = thread::scope(|scope| {
-        let git = scope.spawn(|| command_check(CheckKind::Git, "git", "git"));
-        let found: Vec<_> = kinds.iter().map(|kind| scope.spawn(|| agent_check(agents, kind))).collect();
+        let git = scope.spawn(|| duolo_core::i18n::with_locale(locale, || command_check(CheckKind::Git, "git", "git")));
+        let found: Vec<_> = kinds
+            .iter()
+            .map(|kind| scope.spawn(|| duolo_core::i18n::with_locale(locale, || agent_check(agents, kind))))
+            .collect();
         std::iter::once(git).chain(found).filter_map(|check| check.join().ok()).collect()
     });
     checks.push(Check {

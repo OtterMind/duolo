@@ -1,0 +1,252 @@
+//! TOML configuration file and security validation for `duolo serve` (`server.toml`).
+//!
+//! Example `server.toml`:
+//! ```toml
+//! listen = "0.0.0.0:7500"
+//! data_dir = "/var/lib/duolo-server"
+//!
+//! [[users]]
+//! id = "userA"
+//! name = "User A"
+//! token = "duolo_tok_userA_secret"
+//! workspace = "/data/userA"
+//!
+//! [[users]]
+//! id = "userB"
+//! name = "User B"
+//! token = "duolo_tok_userB_secret"
+//! workspace = "/data/userB"
+//! ```
+
+use std::collections::HashSet;
+use std::net::{SocketAddr, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+use crate::server::auth::{Authenticator, SingleUserAuth, StaticAuth, UserConfig};
+
+/// Default listen address when neither `--listen` nor `listen` in `server.toml` is specified.
+pub const DEFAULT_LISTEN: &str = "127.0.0.1:7500";
+
+/// Parsed `server.toml` file for a multi-user Duolo server.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerConfigFile {
+    /// Socket address to listen on (e.g. `0.0.0.0:7500` or `127.0.0.1:7500`).
+    pub listen: Option<String>,
+    /// Root directory for per-user state (`<data_dir>/users/<id>/...`).
+    pub data_dir: Option<PathBuf>,
+    /// Declared users, tokens and default workspaces.
+    pub users: Vec<UserEntry>,
+}
+
+/// One `[[users]]` entry in `server.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserEntry {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    pub token: String,
+    #[serde(default)]
+    pub workspace: Option<PathBuf>,
+    #[serde(default)]
+    pub data_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub agent_home: Option<PathBuf>,
+}
+
+impl UserEntry {
+    pub fn into_user_config(self) -> UserConfig {
+        let name = if self.name.trim().is_empty() { self.id.clone() } else { self.name };
+        UserConfig {
+            id: self.id,
+            name,
+            workspace: self.workspace,
+            data_dir: self.data_dir,
+            agent_home: self.agent_home,
+        }
+    }
+}
+
+impl ServerConfigFile {
+    /// Reads and parses a `server.toml` file from disk.
+    pub fn load(path: &Path) -> Result<Self> {
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("cannot read server config {}", path.display()))?;
+        Self::parse(&text).with_context(|| format!("invalid server config {}", path.display()))
+    }
+
+    /// Parses a TOML string into a [`ServerConfigFile`].
+    pub fn parse(text: &str) -> Result<Self> {
+        Ok(toml::from_str(text)?)
+    }
+
+    /// Validates all configured users and builds a [`StaticAuth`] authenticator.
+    pub fn build_auth(&self) -> Result<StaticAuth> {
+        ensure!(!self.users.is_empty(), "server config must declare at least one [[users]] entry");
+        let mut seen_ids = HashSet::new();
+        let mut seen_tokens = HashSet::new();
+        let mut auth = StaticAuth::new();
+        for entry in &self.users {
+            let token = entry.token.trim();
+            ensure!(!token.is_empty(), "user {:?} has an empty token", entry.id);
+            let user = entry.clone().into_user_config();
+            user.validate().map_err(|e| anyhow::anyhow!("{e}"))?;
+            ensure!(seen_ids.insert(user.id.clone()), "duplicate user id {:?}", user.id);
+            ensure!(seen_tokens.insert(token.to_string()), "duplicate token configured for user {:?}", user.id);
+            auth.add_user(token.to_string(), user);
+        }
+        Ok(auth)
+    }
+}
+
+/// Validated runtime options for starting a network [`crate::server::Server`].
+pub struct ResolvedServer {
+    pub listen: String,
+    pub data_dir: PathBuf,
+    pub auth: Box<dyn Authenticator>,
+    pub requires_token: bool,
+}
+
+impl std::fmt::Debug for ResolvedServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResolvedServer")
+            .field("listen", &self.listen)
+            .field("data_dir", &self.data_dir)
+            .field("requires_token", &self.requires_token)
+            .finish()
+    }
+}
+
+impl Authenticator for Box<dyn Authenticator> {
+    fn authenticate(&self, token: Option<&str>) -> Result<UserConfig, crate::Error> {
+        (**self).authenticate(token)
+    }
+}
+
+/// Resolves the server data directory (`data_dir` in `server.toml`, or `<default_root>/server`).
+pub fn resolve_data_dir(default_root: &Path, config_file: Option<&Path>) -> Result<PathBuf> {
+    match config_file {
+        Some(path) => {
+            let file = ServerConfigFile::load(path)?;
+            Ok(file.data_dir.unwrap_or_else(|| default_root.join("server")))
+        }
+        None => Ok(default_root.join("server")),
+    }
+}
+
+/// Combines optional CLI flags with an optional `server.toml` file and enforces exposure safety rules.
+pub fn resolve_server(
+    default_root: &Path,
+    config_file: Option<&Path>,
+    listen_flag: Option<String>,
+    token_flag: Option<String>,
+    workspace_flag: Option<PathBuf>,
+) -> Result<ResolvedServer> {
+    let (listen, data_dir, auth, requires_token): (String, PathBuf, Box<dyn Authenticator>, bool) = match config_file {
+        Some(path) => {
+            let file = ServerConfigFile::load(path)?;
+            let auth = file.build_auth()?;
+            let listen = listen_flag.or(file.listen).unwrap_or_else(|| DEFAULT_LISTEN.to_string());
+            let data_dir = file.data_dir.unwrap_or_else(|| default_root.join("server"));
+            (listen, data_dir, Box::new(auth), true)
+        }
+        None => {
+            let listen = listen_flag.unwrap_or_else(|| DEFAULT_LISTEN.to_string());
+            let data_dir = default_root.join("server");
+            let mut user = UserConfig::new("default");
+            // In quick single-user mode without `--config`, reuse `default_root` directly so existing projects on that
+            // machine show up unless an explicit `--workspace` was given.
+            user.data_dir = Some(default_root.to_path_buf());
+            if let Some(ws) = workspace_flag {
+                user.workspace = Some(ws);
+            }
+            let token = token_flag.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+            let has_token = token.is_some();
+            let auth: Box<dyn Authenticator> = match token {
+                Some(tok) => Box::new(SingleUserAuth::with_token(user, tok)),
+                None => Box::new(SingleUserAuth::open(user)),
+            };
+            (listen, data_dir, auth, has_token)
+        }
+    };
+
+    check_listen_security(&listen, requires_token)?;
+    Ok(ResolvedServer { listen, data_dir, auth, requires_token })
+}
+
+/// Refuses to expose an unauthenticated server on a non-loopback network interface.
+pub fn check_listen_security(listen: &str, requires_token: bool) -> Result<()> {
+    let addrs: Vec<SocketAddr> =
+        listen.to_socket_addrs().with_context(|| format!("cannot resolve listen address {listen:?}"))?.collect();
+    ensure!(!addrs.is_empty(), "listen address {listen:?} resolved to no socket addresses");
+    if !requires_token && addrs.iter().any(|addr| !addr.ip().is_loopback()) {
+        bail!(
+            "refusing to listen on non-loopback address {listen} without authentication; pass --token <TOKEN> or --config <server.toml>"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_multi_user_toml_and_authenticates_each_user() {
+        let toml = r#"
+            listen = "0.0.0.0:7500"
+            data_dir = "/var/lib/duolo"
+
+            [[users]]
+            id = "userA"
+            name = "Alice"
+            token = "tok-alice"
+            workspace = "/data/userA"
+
+            [[users]]
+            id = "userB"
+            token = "tok-bob"
+            workspace = "/data/userB"
+        "#;
+        let cfg = ServerConfigFile::parse(toml).unwrap();
+        assert_eq!(cfg.listen.as_deref(), Some("0.0.0.0:7500"));
+        let auth = cfg.build_auth().unwrap();
+        let a = auth.authenticate(Some("tok-alice")).unwrap();
+        let b = auth.authenticate(Some("tok-bob")).unwrap();
+        assert_eq!(
+            (a.id.as_str(), a.name.as_str(), a.workspace),
+            ("userA", "Alice", Some(PathBuf::from("/data/userA")))
+        );
+        assert_eq!(
+            (b.id.as_str(), b.name.as_str(), b.workspace),
+            ("userB", "userB", Some(PathBuf::from("/data/userB")))
+        );
+        assert!(auth.authenticate(Some("wrong")).is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_users_empty_tokens_and_public_unauthenticated_bind() {
+        let empty_tok = r#"[[users]]
+            id = "userA"
+            token = "   "
+        "#;
+        assert!(ServerConfigFile::parse(empty_tok).unwrap().build_auth().is_err());
+
+        let dup_id = r#"
+            [[users]]
+            id = "userA"
+            token = "t1"
+            [[users]]
+            id = "userA"
+            token = "t2"
+        "#;
+        assert!(ServerConfigFile::parse(dup_id).unwrap().build_auth().is_err());
+
+        assert!(check_listen_security("0.0.0.0:7500", false).is_err());
+        assert!(check_listen_security("0.0.0.0:7500", true).is_ok());
+        assert!(check_listen_security("127.0.0.1:7500", false).is_ok());
+    }
+}

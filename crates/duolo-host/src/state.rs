@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -22,6 +23,12 @@ pub struct HostState {
     pub hosts: OnceLock<Arc<crate::hosts::Hosts>>,
     /// What this one keeps of its remote hosts for reminders, phones and plugins.
     pub remote: crate::remote::Remote,
+    /// Optional user workspace folder (e.g. `/data/userA` on a multi-user server). Non-mandatory: defaults new
+    /// folders, repository discovery and browsing here while still letting the user open other accessible paths.
+    workspace: Option<PathBuf>,
+    /// Per-host locale when running alongside other tenants in the same server process, so one user's language never
+    /// overwrites another's.
+    isolated_locale: Option<Mutex<&'static str>>,
     changes: Arc<duolo_core::wake::Signal>,
 }
 
@@ -46,6 +53,59 @@ impl HostState {
             tokens,
             hosts: OnceLock::new(),
             remote,
+            workspace: None,
+            isolated_locale: None,
+        }
+    }
+
+    /// Sets this host's default user workspace directory (and syncs it to the underlying [`Engine`]).
+    pub fn set_workspace(&mut self, workspace: impl Into<PathBuf>) {
+        let dir = workspace.into();
+        self.engine().set_projects_dir(dir.clone());
+        self.workspace = Some(dir);
+    }
+
+    /// Configured user workspace directory, if any.
+    pub fn workspace(&self) -> Option<&Path> {
+        self.workspace.as_deref()
+    }
+
+    /// Default directory where new or cloned projects go for this host.
+    pub fn projects_dir(&self) -> PathBuf {
+        self.workspace.clone().unwrap_or_else(duolo_core::process::projects_dir)
+    }
+
+    /// Gives this host its own locale slot instead of mutating the process-wide locale (used by multi-user servers).
+    pub fn isolate_locale(&mut self, initial: &str) {
+        let resolved = duolo_core::i18n::match_locale([initial]);
+        self.engine().set_reply_language(duolo_core::i18n::language_name(resolved));
+        self.isolated_locale = Some(Mutex::new(resolved));
+    }
+
+    /// Sets the language for this host's messages and agent replies.
+    pub fn set_locale(&self, locale: &str) {
+        let resolved = match &self.isolated_locale {
+            Some(slot) => {
+                let code = duolo_core::i18n::match_locale([locale]);
+                *slot.lock().unwrap_or_else(|p| p.into_inner()) = code;
+                code
+            }
+            None => {
+                duolo_core::i18n::set_locale(locale);
+                duolo_core::i18n::locale()
+            }
+        };
+        self.engine().set_reply_language(duolo_core::i18n::language_name(resolved));
+    }
+
+    /// Runs `f` with this host's isolated locale active on the current thread (or as-is for single-user hosts).
+    pub fn with_locale<R>(&self, f: impl FnOnce() -> R) -> R {
+        match &self.isolated_locale {
+            Some(slot) => {
+                let code = *slot.lock().unwrap_or_else(|p| p.into_inner());
+                duolo_core::i18n::with_locale(code, f)
+            }
+            None => f(),
         }
     }
 

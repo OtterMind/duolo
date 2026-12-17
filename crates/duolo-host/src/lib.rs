@@ -25,6 +25,7 @@ pub mod reminders;
 pub mod remote;
 pub mod rpc;
 pub mod serve;
+pub mod server;
 #[cfg(unix)]
 pub mod shell_env;
 mod state;

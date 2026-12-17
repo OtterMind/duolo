@@ -1825,10 +1825,15 @@ dependencies = [
  "duolo-plugin-api",
  "duolo-plugin-host",
  "httparse",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "tungstenite",
+ "uuid",
+ "webpki-roots 1.0.12",
  "windows-sys 0.61.2",
 ]
 

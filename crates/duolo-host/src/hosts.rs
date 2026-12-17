@@ -45,6 +45,12 @@ pub enum Launch {
     },
     /// `duolo serve` of this build in a WSL distro, through `wsl.exe` (see `crate::wsl`).
     Wsl { distro: String },
+    /// A persistent remote Duolo server connected over WebSocket (`ws://` or `wss://`).
+    Remote {
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
+    },
 }
 
 /// `hosts.json`.
@@ -77,7 +83,15 @@ impl HostsFile {
     }
 
     pub fn save(&self, paths: &Paths) -> Result<()> {
-        duolo_core::store::save_json(&paths.hosts_file(), self)
+        let path = paths.hosts_file();
+        duolo_core::store::save_json(&path, self)?;
+        // Access tokens for remote servers live here: restrict permissions to the local owner.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        }
+        Ok(())
     }
 }
 
@@ -92,6 +106,10 @@ pub enum Status {
     Connected {
         os: String,
         arch: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workspace: Option<String>,
     },
     /// Couldn't start, didn't answer, is another build, or went away; `error` says which.
     Failed {
@@ -289,6 +307,9 @@ impl Hosts {
     /// Starts the host and waits for its `hello`; `fresh_log` starts its log over, otherwise it is added to (a
     /// second try keeps what the first one said).
     fn start(self: &Arc<Self>, entry: &HostEntry, generation: u64, fresh_log: bool) -> Res<Status> {
+        if let Launch::Remote { url, token } = &entry.launch {
+            return self.start_remote(entry, url, token.as_deref(), generation, fresh_log);
+        }
         let mut run = None;
         let mut cmd = match &entry.launch {
             Launch::Command { program, args, env } => {
@@ -314,6 +335,7 @@ impl Hosts {
                 run = Some((distro.clone(), name));
                 cmd
             }
+            Launch::Remote { .. } => unreachable!(),
         };
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(self.log_file(&entry.id, fresh_log));
         let (mut child, tree) = duolo_core::process::spawn_tree(&mut cmd)?;
@@ -368,11 +390,86 @@ impl Hosts {
         if !printed.is_empty() {
             eprintln!("hosts: {} printed before serving: {printed:?}", entry.name);
         }
-        if !hello.compatible() {
+        if hello.persistent {
+            if !hello.protocol_compatible() {
+                return Err(UserError::HostTooOld { host: entry.name.clone() }.into());
+            }
+        } else if !hello.compatible() {
             let (theirs, ours) = (hello.build, crate::rpc::build().to_string());
             return Err(UserError::HostOtherBuild { host: entry.name.clone(), theirs, ours }.into());
         }
-        Ok(Status::Connected { os: hello.os, arch: hello.arch })
+        Ok(Status::Connected { os: hello.os, arch: hello.arch, user: hello.user, workspace: hello.workspace })
+    }
+
+    fn start_remote(
+        self: &Arc<Self>,
+        entry: &HostEntry,
+        url: &str,
+        token: Option<&str>,
+        generation: u64,
+        fresh_log: bool,
+    ) -> Res<Status> {
+        let (reader, writer) = crate::server::ws::connect(url, token).map_err(|err| {
+            self.append_log(&entry.id, fresh_log, &format!("connect {url}: {err:#}\n"));
+            if err.downcast_ref::<Error>().is_some_and(|e| e.code() == crate::error::UNAUTHORIZED) {
+                return UserError::HostUnauthorized { host: entry.name.clone() }.into();
+            }
+            Error::from(UserError::HostDisconnected { host: entry.name.clone() })
+        })?;
+        self.append_log(&entry.id, fresh_log, &format!("connected to {url}\n"));
+        let id = entry.id.clone();
+        let notify = self.on_event.clone();
+        let closed = Arc::downgrade(self);
+        let closed_id = id.clone();
+        let remote = Remote::start_transport(
+            reader,
+            writer,
+            move |method, params| notify(Event::Notify { host: id.clone(), method: method.to_string(), params }),
+            move || {
+                if let Some(hosts) = closed.upgrade() {
+                    hosts.closed(&closed_id, generation);
+                }
+            },
+        );
+        {
+            let mut conns = lock(&self.conns);
+            match conns.get_mut(&entry.id).filter(|c| c.generation == generation) {
+                Some(conn) => {
+                    conn.remote = Some(remote.clone());
+                    conn.process = None;
+                    conn.run = None;
+                }
+                None => return Ok(Status::Stopped),
+            }
+        }
+        let hello = remote.hello_with_token(token, *lock(&self.hello_timeout)).map_err(|err| {
+            self.append_log(&entry.id, false, &format!("hello failed: {err}\n"));
+            if err.code() == crate::error::UNAUTHORIZED {
+                return UserError::HostUnauthorized { host: entry.name.clone() }.into();
+            }
+            if remote.is_closed() {
+                return UserError::HostDisconnected { host: entry.name.clone() }.into();
+            }
+            err
+        })?;
+        if !hello.protocol_compatible() {
+            return Err(UserError::HostTooOld { host: entry.name.clone() }.into());
+        }
+        Ok(Status::Connected { os: hello.os, arch: hello.arch, user: hello.user, workspace: hello.workspace })
+    }
+
+    fn append_log(&self, id: &str, fresh: bool, line: &str) {
+        use std::io::Write as _;
+        let path = self.log_path(id);
+        let _ = std::fs::create_dir_all(path.parent().unwrap_or(&path));
+        let mut options = std::fs::OpenOptions::new();
+        match fresh {
+            true => options.write(true).create(true).truncate(true),
+            false => options.append(true).create(true),
+        };
+        if let Ok(mut file) = options.open(&path) {
+            let _ = file.write_all(line.as_bytes());
+        }
     }
 
     /// The host's own messages (its standard error), one log per host, for "View log".
@@ -603,6 +700,7 @@ impl Hosts {
         let asks: Vec<_> = self
             .connected()
             .into_iter()
+            .filter(|entry| !matches!(entry.launch, Launch::Remote { .. }))
             .map(|entry| {
                 let hosts = self.clone();
                 thread::spawn(move || match hosts.call_within(&entry.id, "prepare_restart", Value::Null, timeout) {

@@ -1,0 +1,330 @@
+//! Cross-platform background daemon lifecycle management for `duolo serve`.
+//!
+//! Uses an OS file lock (`<data_dir>/server.lock`) to enforce single-instance execution and detect crashes, a
+//! permission-restricted state file (`<data_dir>/server.json`, mode `0600` on Unix) holding the listening address and a
+//! per-run bearer control token, and authenticated local HTTP admin endpoints (`/admin/status`, `/admin/shutdown`) on
+//! [`crate::server::WsServer`]. Because control goes over loopback HTTP instead of OS signals, starting, inspecting and
+//! gracefully stopping the background server behaves identically on macOS, Linux and Windows in both headless and
+//! desktop environments.
+
+use std::ffi::OsString;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use anyhow::{anyhow, bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// Environment variable passed to a detached daemon child carrying its redirected log file path.
+pub const ENV_SERVER_LOG: &str = "DUOLO_SERVER_LOG";
+
+const LOCK_FILE: &str = "server.lock";
+const STATE_FILE: &str = "server.json";
+const LOG_FILE: &str = "server.log";
+const ADMIN_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Persisted metadata for a running background `duolo serve` instance (`<data_dir>/server.json`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonState {
+    pub pid: u32,
+    pub addr: String,
+    pub url: String,
+    pub started_at: u64,
+    pub control_token: String,
+    #[serde(default)]
+    pub log_file: Option<String>,
+}
+
+/// Live runtime status returned by `GET /admin/status` and [`query_status`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonStatus {
+    pub pid: u32,
+    pub addr: String,
+    pub url: String,
+    pub uptime_secs: u64,
+    pub active_users: Vec<String>,
+    pub live_agents: usize,
+    #[serde(default)]
+    pub log_file: Option<String>,
+}
+
+/// Exclusive OS file lock held for the lifetime of a running `duolo serve` process.
+#[derive(Debug)]
+pub struct DaemonLock {
+    _file: File,
+}
+
+impl DaemonLock {
+    /// Attempts to acquire `<data_dir>/server.lock`. Returns `Ok(None)` if another server already holds the lock.
+    pub fn acquire(data_dir: &Path) -> Result<Option<Self>> {
+        std::fs::create_dir_all(data_dir)
+            .with_context(|| format!("cannot create server data dir {}", data_dir.display()))?;
+        let path = data_dir.join(LOCK_FILE);
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .with_context(|| format!("cannot open server lock {}", path.display()))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Self { _file: file })),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(err)) => Err(err).with_context(|| format!("cannot lock {}", path.display())),
+        }
+    }
+
+    /// Returns `true` if another process currently holds `<data_dir>/server.lock`.
+    pub fn is_locked(data_dir: &Path) -> bool {
+        let path = data_dir.join(LOCK_FILE);
+        let Ok(file) = OpenOptions::new().read(true).write(true).open(&path) else {
+            return false;
+        };
+        match file.try_lock() {
+            Ok(()) => {
+                let _ = file.unlock();
+                false
+            }
+            Err(TryLockError::WouldBlock) => true,
+            Err(TryLockError::Error(_)) => false,
+        }
+    }
+}
+
+/// Holds both [`DaemonLock`] and the lifecycle of `<data_dir>/server.json`, cleaning up the state file on shutdown.
+#[derive(Debug)]
+pub struct DaemonGuard {
+    _lock: DaemonLock,
+    state_path: PathBuf,
+}
+
+impl DaemonGuard {
+    /// Persists `state` to `<data_dir>/server.json` (with `0600` permissions on Unix) and returns a guard that removes
+    /// the file when dropped.
+    pub fn enter(lock: DaemonLock, data_dir: &Path, state: &DaemonState) -> Result<Self> {
+        let state_path = data_dir.join(STATE_FILE);
+        write_state_file(&state_path, state)?;
+        Ok(Self { _lock: lock, state_path })
+    }
+}
+
+impl Drop for DaemonGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.state_path);
+    }
+}
+
+/// Generates a random 256-bit hex token for authenticating local `/admin/*` control requests.
+pub fn generate_control_token() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
+/// Current Unix epoch timestamp in seconds.
+pub fn now_unix_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+/// Path of the background daemon log file under `data_dir`.
+pub fn log_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(LOG_FILE)
+}
+
+/// Reads `<data_dir>/server.json` if it exists and is valid JSON.
+pub fn read_state(data_dir: &Path) -> Result<Option<DaemonState>> {
+    let path = data_dir.join(STATE_FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(
+            serde_json::from_str(&text).with_context(|| format!("invalid server state file {}", path.display()))?,
+        )),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err).with_context(|| format!("cannot read server state file {}", path.display())),
+    }
+}
+
+/// Queries the running background daemon for `data_dir`. Returns `Ok(None)` if no daemon is running (removing any stale
+/// `server.json` left by a previous crash).
+pub fn query_status(data_dir: &Path) -> Result<Option<DaemonStatus>> {
+    if !DaemonLock::is_locked(data_dir) {
+        let _ = std::fs::remove_file(data_dir.join(STATE_FILE));
+        return Ok(None);
+    }
+    let Some(state) = read_state(data_dir)? else {
+        return Ok(None);
+    };
+    let (code, body) = admin_request(&state, "GET", "/admin/status", ADMIN_TIMEOUT)?;
+    if code != 200 {
+        bail!("server status request failed (HTTP {code}): {}", body.trim());
+    }
+    let status: DaemonStatus = serde_json::from_str(&body).context("invalid server status response")?;
+    Ok(Some(status))
+}
+
+/// Requests a graceful shutdown of the running background daemon for `data_dir` and waits up to `wait` for it to exit
+/// and release its lock. Returns `Ok(false)` if no daemon was running.
+pub fn stop_daemon(data_dir: &Path, wait: Duration) -> Result<bool> {
+    if !DaemonLock::is_locked(data_dir) {
+        let _ = std::fs::remove_file(data_dir.join(STATE_FILE));
+        return Ok(false);
+    }
+    let state = read_state(data_dir)?.ok_or_else(|| anyhow!("server lock is held but server.json is missing"))?;
+    let (code, body) = admin_request(&state, "POST", "/admin/shutdown", ADMIN_TIMEOUT)?;
+    if code != 200 {
+        bail!("server shutdown request failed (HTTP {code}): {}", body.trim());
+    }
+    let deadline = Instant::now() + wait;
+    while Instant::now() < deadline {
+        if !DaemonLock::is_locked(data_dir) {
+            let _ = std::fs::remove_file(data_dir.join(STATE_FILE));
+            return Ok(true);
+        }
+        thread::sleep(Duration::from_millis(30));
+    }
+    bail!("timed out waiting for background server (PID {}) to exit", state.pid)
+}
+
+/// Launches `program` with `args` as a fully detached background daemon whose stdout/stderr append to
+/// `<data_dir>/server.log`, waits up to `wait` for the daemon to write `server.json` and answer `/admin/status`, and
+/// returns its live [`DaemonStatus`].
+pub fn spawn_background(program: &Path, args: &[OsString], data_dir: &Path, wait: Duration) -> Result<DaemonStatus> {
+    if DaemonLock::is_locked(data_dir) {
+        let existing =
+            read_state(data_dir).ok().flatten().map(|s| format!(" (PID {}, {})", s.pid, s.url)).unwrap_or_default();
+        bail!("background server is already running for {}{existing}", data_dir.display());
+    }
+    std::fs::create_dir_all(data_dir)
+        .with_context(|| format!("cannot create server data dir {}", data_dir.display()))?;
+    // Remove any stale state file from an earlier crash before launching the new daemon.
+    let _ = std::fs::remove_file(data_dir.join(STATE_FILE));
+
+    let log_file = log_path(data_dir);
+    let log_out = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_file)
+        .with_context(|| format!("cannot open server log {}", log_file.display()))?;
+    let log_err = log_out.try_clone().context("cannot duplicate server log handle")?;
+    let log_offset = log_out.metadata().map(|m| m.len()).unwrap_or(0);
+
+    let mut cmd = duolo_core::process::command(program);
+    cmd.args(args)
+        .env(ENV_SERVER_LOG, &log_file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log_out))
+        .stderr(Stdio::from(log_err));
+    duolo_core::proctree::detach_command(&mut cmd);
+
+    let mut child = cmd.spawn().with_context(|| format!("cannot start background server {}", program.display()))?;
+    let child_pid = child.id();
+    let deadline = Instant::now() + wait;
+
+    while Instant::now() < deadline {
+        if let Some(exit) = child.try_wait()? {
+            let tail = read_log_tail(&log_file, log_offset);
+            if tail.is_empty() {
+                bail!("background server exited immediately with status {exit}");
+            }
+            bail!("background server exited immediately ({exit}): {tail}");
+        }
+        if DaemonLock::is_locked(data_dir) {
+            if let Ok(Some(state)) = read_state(data_dir) {
+                if state.pid == child_pid {
+                    if let Ok((200, body)) = admin_request(&state, "GET", "/admin/status", Duration::from_secs(1)) {
+                        if let Ok(status) = serde_json::from_str::<DaemonStatus>(&body) {
+                            // Reap the detached child asynchronously if this caller is a long-lived process (such as
+                            // the desktop app) so stopping the daemon later never leaves a zombie process.
+                            thread::spawn(move || {
+                                let _ = child.wait();
+                            });
+                            return Ok(status);
+                        }
+                    }
+                }
+            }
+        }
+        thread::sleep(Duration::from_millis(40));
+    }
+
+    let tail = read_log_tail(&log_file, log_offset);
+    if tail.is_empty() {
+        bail!("timed out waiting for background server (PID {child_pid}) to become ready");
+    }
+    bail!("timed out waiting for background server (PID {child_pid}) to become ready: {tail}")
+}
+
+/// Converts a bound socket address into a locally reachable loopback address when bound to `0.0.0.0` or `::`.
+pub(crate) fn loopback_addr(addr: SocketAddr) -> SocketAddr {
+    if addr.ip().is_unspecified() {
+        let ip = if addr.is_ipv4() { IpAddr::V4(Ipv4Addr::LOCALHOST) } else { IpAddr::V6(Ipv6Addr::LOCALHOST) };
+        SocketAddr::new(ip, addr.port())
+    } else {
+        addr
+    }
+}
+
+fn admin_request(state: &DaemonState, method: &str, path: &str, timeout: Duration) -> Result<(u16, String)> {
+    let raw: SocketAddr = state.addr.parse().with_context(|| format!("invalid server address {:?}", state.addr))?;
+    let target = loopback_addr(raw);
+    let mut stream = TcpStream::connect_timeout(&target, timeout)
+        .with_context(|| format!("cannot connect to background server at {target}"))?;
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        state.control_token
+    );
+    stream.write_all(req.as_bytes()).context("cannot write admin request")?;
+    stream.flush().context("cannot flush admin request")?;
+
+    let mut raw_resp = Vec::new();
+    stream.read_to_end(&mut raw_resp).context("cannot read admin response")?;
+    let resp = String::from_utf8_lossy(&raw_resp);
+    let (head, body) = resp.split_once("\r\n\r\n").ok_or_else(|| anyhow!("malformed HTTP response from server"))?;
+    let status_line = head.lines().next().unwrap_or_default();
+    let code: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| anyhow!("missing HTTP status code in {status_line:?}"))?;
+    Ok((code, body.to_string()))
+}
+
+fn write_state_file(path: &Path, state: &DaemonState) -> Result<()> {
+    let parent = path.parent().ok_or_else(|| anyhow!("server state path has no parent"))?;
+    std::fs::create_dir_all(parent)?;
+    let body = serde_json::to_vec_pretty(state)?;
+    let temp = parent.join(format!(".{STATE_FILE}.{}", std::process::id()));
+    std::fs::write(&temp, &body)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))?;
+    }
+    duolo_core::store::replace_file(&temp, path)?;
+    Ok(())
+}
+
+fn read_log_tail(path: &Path, offset: u64) -> String {
+    let Ok(mut file) = File::open(path) else { return String::new() };
+    use std::io::Seek;
+    let _ = file.seek(std::io::SeekFrom::Start(offset));
+    let mut buf = Vec::new();
+    let _ = file.read_to_end(&mut buf);
+    let text = String::from_utf8_lossy(&buf);
+    let trimmed = text.trim();
+    if trimmed.len() <= 512 {
+        trimmed.to_string()
+    } else {
+        let mut start = trimmed.len().saturating_sub(512);
+        while start < trimmed.len() && !trimmed.is_char_boundary(start) {
+            start += 1;
+        }
+        trimmed[start..].trim().to_string()
+    }
+}

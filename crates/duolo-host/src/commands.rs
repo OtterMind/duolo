@@ -83,40 +83,127 @@ pub struct VoiceSource {
     pub events: Vec<TaskEvent>,
 }
 
-/// The largest file pasted to a remote host.
-pub const PASTE_LIMIT: usize = 100 * 1024 * 1024;
+/// The largest file pasted to a remote host (aligned with [`duolo_engine::attachments::MAX_IMAGE_BYTES`] so its
+/// base64-encoded JSON-RPC payload always fits inside [`crate::server::MAX_MESSAGE_BYTES`]).
+pub const PASTE_LIMIT: usize = 20 * 1024 * 1024;
+
+/// Maximum total disk footprint retained across `pastes/` per host before oldest paste folders are evicted.
+const PASTE_TOTAL_LIMIT: u64 = 512 * 1024 * 1024;
 
 /// How long pasted files are kept: long enough for the agent to read them.
 const PASTE_KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
 
+fn sanitize_paste_filename(raw: &str) -> String {
+    let base = raw
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_end_matches(['.', ' ']);
+    let clean: String = base.chars().filter(|c| !c.is_control()).collect();
+    if clean.is_empty() || is_windows_reserved_name(&clean) {
+        return "pasted".into();
+    }
+    clean
+}
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim();
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn max_base64_chars(max_bytes: usize) -> usize {
+    (max_bytes / 3 + 2) * 4
+}
+
 fn write_paste(pastes: &Path, name: &str, data: &str) -> anyhow::Result<String> {
     use base64::Engine as _;
-    let name = Path::new(name).file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty());
-    let name = name.unwrap_or_else(|| "pasted".into());
-    if data.len() / 4 * 3 > PASTE_LIMIT {
+    let name = sanitize_paste_filename(name);
+    let data = data.trim();
+    if data.len() > max_base64_chars(PASTE_LIMIT) {
         return Err(UserError::FileTooLarge { file: name, limit: format!("{} MB", PASTE_LIMIT / 1024 / 1024) }.into());
     }
     let bytes = base64::engine::general_purpose::STANDARD.decode(data)?;
+    if bytes.len() > PASTE_LIMIT {
+        return Err(UserError::FileTooLarge { file: name, limit: format!("{} MB", PASTE_LIMIT / 1024 / 1024) }.into());
+    }
     let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    forget_old_pastes(pastes);
-    // A folder per paste keeps the name as it was, and two pastes of the same name apart.
-    let dir = pastes.join(format!("{millis}-{}", std::process::id()));
-    let dir = (0..).map(|n| dir.with_extension(n.to_string())).find(|d| !d.exists()).unwrap_or(dir);
-    std::fs::create_dir_all(&dir)?;
+    std::fs::create_dir_all(pastes)?;
+    forget_old_pastes(pastes, bytes.len() as u64);
+    // A folder per paste keeps the name as it was, and atomic `create_dir` guarantees concurrent uploads never collide.
+    let stem = pastes.join(format!("{millis}-{}", std::process::id()));
+    let dir = (0u64..)
+        .map(|n| stem.with_extension(n.to_string()))
+        .find_map(|candidate| match std::fs::create_dir(&candidate) {
+            Ok(()) => Some(Ok(candidate)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => None,
+            Err(err) => Some(Err(err)),
+        })
+        .expect("a free paste suffix always exists")?;
     let path = dir.join(name);
     std::fs::write(&path, bytes)?;
     Ok(path.display().to_string())
 }
 
-fn forget_old_pastes(pastes: &Path) {
+fn forget_old_pastes(pastes: &Path, incoming_bytes: u64) {
     let Ok(entries) = std::fs::read_dir(pastes) else { return };
+    let mut kept: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
+    let mut total: u64 = 0;
     for entry in entries.flatten() {
-        let old =
-            entry.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > PASTE_KEPT));
-        if old {
-            let _ = std::fs::remove_dir_all(entry.path());
+        let path = entry.path();
+        let modified = entry.metadata().and_then(|m| m.modified()).ok();
+        if modified.is_some_and(|t| t.elapsed().is_ok_and(|age| age > PASTE_KEPT)) {
+            let _ = std::fs::remove_dir_all(&path);
+            continue;
+        }
+        let size = dir_bytes(&path);
+        total = total.saturating_add(size);
+        kept.push((modified.unwrap_or(std::time::UNIX_EPOCH), size, path));
+    }
+    if total.saturating_add(incoming_bytes) <= PASTE_TOTAL_LIMIT {
+        return;
+    }
+    kept.sort_by_key(|(modified, _, _)| *modified);
+    for (_, size, path) in kept {
+        if total.saturating_add(incoming_bytes) <= PASTE_TOTAL_LIMIT {
+            break;
+        }
+        if std::fs::remove_dir_all(&path).is_ok() {
+            total = total.saturating_sub(size);
         }
     }
+}
+
+fn dir_bytes(dir: &Path) -> u64 {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok().map(|m| m.len())).sum()
 }
 
 /// Subdirectories of a folder on a host (`list_folders`), for browsing a remote server's workspace.
@@ -137,13 +224,22 @@ pub struct FolderEntry {
     pub is_repo: bool,
 }
 
+fn expand_host_path(raw: &str) -> PathBuf {
+    crate::server::expand_tilde(Path::new(raw.trim()))
+}
+
 fn list_folder_entries(dir: &Path, allow_missing: bool) -> Result<FolderListing> {
-    if !dir.exists() && allow_missing {
-        return Ok(FolderListing {
-            path: dir.display().to_string(),
-            parent: dir.parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.display().to_string()),
-            entries: Vec::new(),
-        });
+    if !dir.exists() {
+        if allow_missing {
+            return Ok(FolderListing {
+                path: dir.display().to_string(),
+                parent: dir.parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.display().to_string()),
+                entries: Vec::new(),
+            });
+        }
+        if let Some(ancestor) = dir.ancestors().skip(1).find(|p| !p.as_os_str().is_empty() && p.is_dir()) {
+            return list_folder_entries(ancestor, false);
+        }
     }
     if !dir.is_dir() {
         return Err(UserError::NotAFolder { path: dir.display().to_string() }.into());
@@ -192,8 +288,9 @@ host_commands! {
     }
 
     fn add_project(host, path: String) -> String {
-        check_project_access(Path::new(&path))?;
-        Ok(host.engine().add_project(Path::new(&path))?.0)
+        let path = expand_host_path(&path);
+        check_project_access(&path)?;
+        Ok(host.engine().add_project(&path)?.0)
     }
 
     /// Dragging a project in the sidebar: moves `project` before `before`, or to the end when that is empty.
@@ -308,7 +405,11 @@ host_commands! {
     /// browse folders on the server without being restricted to a single root.
     fn list_folders(host, path: Option<String>) -> FolderListing {
         match path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
-            Some(given) => list_folder_entries(Path::new(given), false),
+            Some(given) => {
+                let target = expand_host_path(given);
+                let default_dir = host.projects_dir();
+                list_folder_entries(&target, target == default_dir)
+            }
             None => list_folder_entries(&host.projects_dir(), true),
         }
     }
@@ -321,12 +422,12 @@ host_commands! {
 
     /// Whether each agent on this host is installed, signed in and new enough (runs their `--version` at once).
     fn agent_checks(host) -> Vec<view::CheckView> {
-        let (config, agents) = {
+        let (config, agents, home) = {
             let engine = host.engine();
-            (engine.config().clone(), engine.available_agents())
+            (engine.config().clone(), engine.available_agents(), engine.home().clone())
         };
         crate::agent_path::refresh_quick();
-        let checks = duolo_engine::check_environment(&config, &agents);
+        let checks = duolo_engine::check_environment_in(&config, &agents, &home);
         Ok(checks.into_iter().filter(|c| c.kind == duolo_engine::CheckKind::Agent).map(Into::into).collect())
     }
 
@@ -462,14 +563,37 @@ host_commands! {
     /// received from a phone): kept under its id once checked to be the image named.
     fn put_image(host, image: duolo_core::Image, data: String) -> () {
         use base64::Engine as _;
-        let data = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| UserError::ImageUnavailable)?;
+        let trimmed = data.trim();
+        if trimmed.len() > max_base64_chars(duolo_engine::attachments::MAX_IMAGE_BYTES) {
+            return Err(UserError::ImageUnavailable.into());
+        }
+        let data = base64::engine::general_purpose::STANDARD.decode(trimmed).map_err(|_| UserError::ImageUnavailable)?;
         let paths = host.engine().paths().clone();
         duolo_engine::attachments::keep_image(&paths, &image, &data)
     }
 
+    /// Reads an attachment image stored on this host (`attachments/<id>.<ext>`) as base64 so another client connected to
+    /// the same persistent server can render images uploaded from a peer client.
+    fn get_image(host, id: String, ext: String) -> String {
+        use base64::Engine as _;
+        if !duolo_core::Image::valid_id(&id) || !duolo_core::Image::TYPES.iter().any(|(_, e)| *e == ext) {
+            return Err(UserError::ImageUnavailable.into());
+        }
+        let path = host.engine().paths().attachments().join(format!("{id}.{ext}"));
+        let bytes = duolo_engine::attachments::read_image_file(&path)?;
+        Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+    }
+
+    /// Suggests a git branch name for `prompt` using this host's naming provider and quick AI agent, or `None` when
+    /// none is available.
+    fn suggest_branch(host, prompt: String) -> Option<String> {
+        launches();
+        Ok(host.suggest_branch(&prompt))
+    }
+
     /// Creates a folder as a project (a new git repository), in this host's default workspace folder when `parent` is empty.
     fn create_project_folder(host, name: String, parent: Option<String>) -> String {
-        let parent = parent.filter(|p| !p.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| host.projects_dir());
+        let parent = parent.filter(|p| !p.trim().is_empty()).map(|p| expand_host_path(&p)).unwrap_or_else(|| host.projects_dir());
         Ok(host.engine().create_project_folder(&parent, &name)?.0)
     }
 
@@ -479,7 +603,7 @@ host_commands! {
         let name = duolo_git::repo_name_from_url(&url)
             .filter(|_| url.contains('/') || url.contains(':'))
             .ok_or_else(|| UserError::InvalidCloneUrl { url: url.clone() })?;
-        let base = parent.filter(|p| !p.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| host.projects_dir());
+        let base = parent.filter(|p| !p.trim().is_empty()).map(|p| expand_host_path(&p)).unwrap_or_else(|| host.projects_dir());
         let dest = base.join(&name);
         if dest.exists() {
             return Err(UserError::PathExists { path: dest.display().to_string() }.into());

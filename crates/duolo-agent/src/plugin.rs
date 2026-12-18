@@ -89,6 +89,11 @@ impl Plugin {
                 target.clone_from(value);
             }
         }
+        if changes.command.as_deref().is_some_and(|cmd| !cmd.is_empty() && cmd != self.manifest.command) {
+            // An explicit command override in `config.toml` should run that command rather than falling back to a
+            // desktop app's bundled default binary.
+            self.manifest.install.bundled.clear();
+        }
         set(&mut self.manifest.command, &changes.command);
         set(&mut self.manifest.start.args, &changes.args);
         set(&mut self.manifest.start.resume_args, &changes.resume_args);
@@ -230,26 +235,37 @@ impl Plugin {
 
     /// The account uses a model provider of the user's own (see `[account].own_provider`): it needs no sign-in.
     pub fn uses_own_provider(&self, account: &Account) -> bool {
+        self.uses_own_provider_in(account, &Home::User)
+    }
+
+    /// Like [`Plugin::uses_own_provider`], resolving the default account folder against `home`.
+    pub fn uses_own_provider_in(&self, account: &Account, home: &Home) -> bool {
         let Some(spec) = self.manifest.account.as_ref().and_then(|a| a.own_provider.as_ref()) else { return false };
-        let Some(folder) = self.account_folder(account) else { return false };
+        let Some(folder) = self.account_folder(account, home) else { return false };
         let Ok(text) = std::fs::read_to_string(folder.join(&spec.file)) else { return false };
         let Ok(config) = text.parse::<toml::Table>() else { return false };
         config.get(&spec.key).and_then(toml::Value::as_str).is_some_and(|v| !spec.builtin.iter().any(|b| b == v))
     }
 
-    /// The account's folder: its own, or for the default one where `home_env` points, else `home`.
-    fn account_folder(&self, account: &Account) -> Option<std::path::PathBuf> {
+    /// The account's folder: its own, or for the default one where `home_env` points in `home`, else `home`.
+    fn account_folder(&self, account: &Account, home: &Home) -> Option<std::path::PathBuf> {
         if let Some(dir) = &account.dir {
             return Some(dir.clone());
         }
         let spec = self.manifest.account.as_ref()?;
-        let from_env = spec.home_env.as_deref().and_then(process::var_os).filter(|v| !v.is_empty());
-        from_env.map(std::path::PathBuf::from).or_else(|| spec.home.as_deref().map(expand))
+        let from_env = spec.home_env.as_deref().and_then(|name| home.env_dir(name));
+        from_env.or_else(|| spec.home.as_deref().map(|p| expand_in(p, &home.home())))
     }
 
-    /// 查某个账号有没有登录的命令。
+    /// Command checking whether `account` is signed in.
     pub fn account_status_of(&self, account: &Account) -> Option<OneShot> {
+        self.account_status_in(account, &Home::User)
+    }
+
+    /// Command checking whether `account` is signed in within `home` (preserving tenant home overrides).
+    pub fn account_status_in(&self, account: &Account, home: &Home) -> Option<OneShot> {
         let mut status = self.account_status()?;
+        status.env.extend(home.vars());
         status.env.extend(self.account_vars(account));
         Some(status)
     }
@@ -311,21 +327,22 @@ impl Plugin {
         }
     }
 
-    /// Environment variables redirecting this agent's configuration, sessions, transcripts and folder-trust files
-    /// under an isolated tenant root on a multi-user server without overriding `$HOME` (so OS toolchains keep working).
+    /// Environment variables redirecting this agent's configuration, sessions, transcripts, history and folder-trust
+    /// files under an isolated tenant root on a multi-user server without overriding `$HOME` (so OS toolchains keep
+    /// working).
     pub fn tenant_home_vars(&self, root: &Path) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = Vec::new();
         let mut push = |var: &str, rel: &str| {
             let var = var.trim();
+            if var.is_empty() || out.iter().any(|(k, _)| k == var) {
+                return;
+            }
             let rel = rel.trim().trim_start_matches("~/").trim_start_matches("~\\");
-            if !var.is_empty() && !rel.is_empty() && !out.iter().any(|(k, _)| k == var) {
-                out.push((var.to_string(), root.join(rel).display().to_string()));
-            }
+            let target = if rel.is_empty() || rel == "." { root.to_path_buf() } else { root.join(rel) };
+            out.push((var.to_string(), target.display().to_string()));
         };
-        if let Some(t) = &self.manifest.transcript {
-            if let Some(env) = &t.home_env {
-                push(env, &t.home);
-            }
+        if let Some(h) = &self.manifest.history {
+            push(&h.home_env, &h.home);
         }
         if let Some(a) = &self.manifest.account {
             if let (Some(env), Some(home)) = (&a.home_env, &a.home) {
@@ -336,18 +353,39 @@ impl Plugin {
             if let Some(file_env) = &trust.file_env {
                 push(file_env, &trust.file);
             }
+            if let Some(dir_env) = &trust.env {
+                let rel_dir = match &trust.env_file {
+                    Some(ef) => trust.file.strip_suffix(ef.as_str()).unwrap_or("").trim_end_matches(['/', '\\']),
+                    None => Path::new(&trust.file).parent().and_then(|p| p.to_str()).unwrap_or(""),
+                };
+                push(dir_env, if rel_dir.is_empty() { "." } else { rel_dir });
+            }
+        }
+        if let Some(t) = &self.manifest.transcript {
+            if let Some(env) = &t.home_env {
+                push(env, &t.home);
+            }
+            if let Some(data_env) = &t.data_env {
+                push(data_env, &t.home);
+            }
         }
         out
     }
 
-    /// 准备新账号的文件夹，见 [`accounts::prepare`]。
+    /// Prepares a new account folder (see [`accounts::prepare`]) against the default user home.
     pub fn prepare_account(&self, dir: &Path) -> std::io::Result<()> {
-        let spec = self.manifest.account.as_ref();
-        let home = spec.and_then(|a| a.home.as_deref()).map(expand).unwrap_or_default();
-        accounts::prepare(dir, &home, spec.map(|a| a.share.as_slice()).unwrap_or_default())
+        self.prepare_account_in(dir, &Home::User)
     }
 
-    /// 它报的这个错误是不是额度用完了，见 `[account].limit_errors`。
+    /// Prepares a new account folder, linking shared items from the default account directory resolved within `home`
+    /// (so tenant-isolated servers never symlink files from the server operator's personal `$HOME`).
+    pub fn prepare_account_in(&self, dir: &Path, home: &Home) -> std::io::Result<()> {
+        let spec = self.manifest.account.as_ref();
+        let base = self.account_folder(&Account::default_account(), home).unwrap_or_default();
+        accounts::prepare(dir, &base, spec.map(|a| a.share.as_slice()).unwrap_or_default())
+    }
+
+    /// Whether `error` matches one of the plugin's declared `[account].limit_errors`.
     pub fn is_limit_error(&self, error: &str) -> bool {
         self.manifest.account.as_ref().is_some_and(|a| a.limit_errors.iter().any(|e| e == error))
     }
@@ -364,11 +402,19 @@ impl Plugin {
             return None;
         }
         let explicit = account.dir.clone().or_else(|| spec.home_env.as_deref().and_then(|var| home.env_dir(var)));
-        let default = spec.home.as_deref().map(expand).unwrap_or_else(|| home.home());
+        let home_dir = home.home();
+        let default = spec.home.as_deref().map(|p| expand_in(p, &home_dir)).unwrap_or_else(|| home_dir.clone());
         let mut env = self.start_env();
         env.extend(home.vars());
         env.extend(self.account_vars(account));
-        Some(UsageLocation { explicit, default, command: self.command().to_string(), env, env_remove: Vec::new() })
+        Some(UsageLocation {
+            explicit,
+            default,
+            command: self.command().to_string(),
+            env,
+            env_remove: Vec::new(),
+            isolated_home: home.tenant_root().map(Path::to_path_buf),
+        })
     }
 
     /// 用某个账号时的数据目录（读会话记录、写信任）。
@@ -645,7 +691,12 @@ impl Plugin {
 
     /// A provider configured by the user may serve models absent from the built-in catalog.
     pub fn strict_models(&self, account: &Account) -> bool {
-        self.manifest.models.as_ref().is_some_and(|m| m.strict) && !self.uses_own_provider(account)
+        self.strict_models_in(account, &Home::User)
+    }
+
+    /// Like [`Plugin::strict_models`], resolving custom provider configs within `home`.
+    pub fn strict_models_in(&self, account: &Account, home: &Home) -> bool {
+        self.manifest.models.as_ref().is_some_and(|m| m.strict) && !self.uses_own_provider_in(account, home)
     }
 
     /// The models in what [`Plugin::model_list`] printed.
@@ -1096,10 +1147,14 @@ fn window_of(windows: &std::collections::BTreeMap<String, u64>, model: &str) -> 
 /// A declared path: `~` is the home folder, `{VAR}` an environment variable, `{package:<family>}` where that
 /// Microsoft Store app is installed. Empty when one of them isn't there.
 fn expand(path: &str) -> std::path::PathBuf {
+    expand_in(path, &process::home_dir())
+}
+
+fn expand_in(path: &str, home_dir: &Path) -> std::path::PathBuf {
     let mut out = String::new();
     let mut rest = path;
     if let Some(tail) = rest.strip_prefix("~/").or_else(|| rest.strip_prefix("~\\")) {
-        out.push_str(&process::home_dir().display().to_string());
+        out.push_str(&home_dir.display().to_string());
         out.push('/');
         rest = tail;
     }

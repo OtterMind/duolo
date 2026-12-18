@@ -393,7 +393,7 @@ impl Engine {
         let last_surface = settings.surface;
         let changes = std::sync::Arc::new(duolo_core::wake::Signal::new());
         let models = crate::models::ModelCache::new(paths.models_file());
-        Ok(Self {
+        let mut engine = Self {
             tools: Default::default(),
             paths,
             config,
@@ -434,7 +434,13 @@ impl Engine {
             closing: HashSet::new(),
             live,
             prompt_hooks: None,
-        })
+        };
+        if matches!(engine.live.home, duolo_agent::Home::User) {
+            if let Some(dir) = std::env::var_os(duolo_core::paths::TENANT_AGENT_HOME_ENV).filter(|d| !d.is_empty()) {
+                engine.set_tenant_home(PathBuf::from(dir));
+            }
+        }
+        Ok(engine)
     }
 
     /// Overrides the default workspace folder used for no-project automations and the dispatch bot (for example, a
@@ -446,6 +452,12 @@ impl Engine {
     /// Default workspace folder for new projects, no-project automations and the dispatch bot.
     pub fn projects_dir(&self) -> PathBuf {
         self.projects_dir.clone().unwrap_or_else(duolo_core::process::projects_dir)
+    }
+
+    pub(crate) fn projects_dir_var(&self) -> Option<(String, String)> {
+        self.projects_dir
+            .as_ref()
+            .map(|dir| (duolo_core::paths::PROJECTS_DIR_ENV.to_string(), dir.display().to_string()))
     }
 
     /// Which built-in plugins declaring agents are on, as the plugin host knows them.
@@ -588,11 +600,18 @@ impl Engine {
     }
 
     fn small_job(&self, configured: &Option<Vec<String>>) -> Option<OneShot> {
-        match configured {
-            Some(argv) if argv.is_empty() => None,
-            Some(argv) => Some(self.agents.clean(argv.clone().into())),
-            None => self.available_agents().quick().map(|command| self.agents.clean(command)),
-        }
+        let mut command = match configured {
+            Some(argv) if argv.is_empty() => return None,
+            Some(argv) => self.agents.clean(argv.clone().into()),
+            None => self.available_agents().quick().map(|cmd| self.agents.clean(cmd))?,
+        };
+        let mut env = self.live.home.vars();
+        let writer = self.default_writer();
+        let account = self.chosen_account(&writer);
+        env.extend(self.vars_for(&writer, &account));
+        env.extend(command.env);
+        command.env = env;
+        Some(command)
     }
 
     pub fn state(&self) -> &State {
@@ -757,8 +776,12 @@ impl Engine {
         }
     }
 
-    /// 设置一个 Agent 终端的尺寸（桌面端每格各自调整，分屏时两格宽度不同）。也是之后新开的终端的默认尺寸。
+    /// Sets a single agent terminal's dimensions (split panes may differ in width) and updates the default size for
+    /// future terminals. Ignores nonexistent `(task, agent)` pairs so invalid IDs never grow `sizes` or poison `pane`.
     pub fn set_agent_size(&mut self, key: AgentKey, size: Size) {
+        if !self.state.task(key.task).is_some_and(|t| t.agent(key.agent).is_some()) {
+            return;
+        }
         self.pane = size;
         self.sizes.insert(key, size);
         if let Some(session) = self.sessions.get_mut(&key) {
@@ -1335,8 +1358,15 @@ impl Engine {
             return Err(UserError::ReviewNotConfigured.into());
         }
         let settings = Settings::load(&self.paths.settings_file()).unwrap_or_default();
-        let env: Vec<_> = settings.env_for(&kind.0).into_iter().chain(plugin.account_vars(account)).collect();
-        let home = self.live.home.with_vars(plugin.start_env().into_iter().chain(env.iter().cloned()));
+        let env: Vec<_> = [(duolo_core::paths::HOME_ENV.to_string(), self.paths.root().display().to_string())]
+            .into_iter()
+            .chain(self.projects_dir_var())
+            .chain(self.cli_path_var())
+            .chain(self.live.home.vars())
+            .chain(settings.env_for(&kind.0))
+            .chain(plugin.account_vars(account))
+            .collect();
+        let home = self.live.home.with_vars(plugin.start_env().into_iter().chain(settings.env_for(&kind.0)));
         // Edits without asking, to write its conclusion; asks to run commands, which ends the review. Only an agent
         // without that mode gets the permission it has for writing.
         let permission = if plugin.permissions().contains(&Permission::Edits) {
@@ -1432,6 +1462,9 @@ impl Engine {
             custom if !custom.is_empty() => {
                 // The user's own: Duolo can't tell it only reads.
                 let mut command = Box::new(self.agents.clean(custom.clone().into()));
+                command.env.push((duolo_core::paths::HOME_ENV.to_string(), self.paths.root().display().to_string()));
+                command.env.extend(self.projects_dir_var());
+                command.env.extend(self.cli_path_var());
                 command.env.extend(self.live.home.vars());
                 crate::reviewer::withhold(&mut command.env, &mut command.env_remove);
                 (Reviewer::Command { command, stream: None, may_write: true }, None, None)
@@ -1447,6 +1480,11 @@ impl Engine {
                 match command {
                     Some(command) => {
                         let mut command = self.agents.clean(command);
+                        command
+                            .env
+                            .push((duolo_core::paths::HOME_ENV.to_string(), self.paths.root().display().to_string()));
+                        command.env.extend(self.projects_dir_var());
+                        command.env.extend(self.cli_path_var());
                         command.env.extend(self.live.home.vars());
                         command.env.extend(self.vars_for(&reviewer, &account));
                         let may_write = plugin.review_may_write();
@@ -2334,6 +2372,7 @@ impl Engine {
                 (duolo_core::paths::HOME_ENV.to_string(), self.paths.root().display().to_string()),
             ]
             .into_iter()
+            .chain(self.projects_dir_var())
             .chain(self.cli_path_var())
             .chain(hooks.map(|_| (HOOK_DIR_ENV.to_string(), self.hook_dir(key).display().to_string())))
             .chain(self.live.home.vars())

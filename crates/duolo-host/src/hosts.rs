@@ -53,6 +53,13 @@ pub enum Launch {
     },
 }
 
+impl Launch {
+    /// Whether this host is an independent persistent server whose agents keep running when this desktop disconnects.
+    pub fn is_persistent(&self) -> bool {
+        matches!(self, Self::Remote { .. })
+    }
+}
+
 /// `hosts.json`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct HostsFile {
@@ -66,19 +73,21 @@ impl HostsFile {
         duolo_core::store::load_json(&paths.hosts_file())
     }
 
-    /// The file to change: a broken one is kept beside it as `hosts.json.broken-<seconds>` (for whoever wants to
-    /// look at it) and the list starts empty, rather than refusing every change from then on.
-    pub fn load_or_set_aside(paths: &Paths) -> (Self, Option<std::path::PathBuf>) {
+    /// The file to change: a JSON-corrupted file is kept beside it as `hosts.json.broken-<seconds>` (for whoever wants
+    /// to look at it) and the list starts empty, while transient OS/filesystem read failures propagate as errors rather
+    /// than wiping the user's saved hosts.
+    pub fn load_or_set_aside(paths: &Paths) -> Result<(Self, Option<std::path::PathBuf>)> {
         match Self::load(paths) {
-            Ok(file) => (file, None),
-            Err(_) => {
+            Ok(file) => Ok((file, None)),
+            Err(err) if err.downcast_ref::<serde_json::Error>().is_some() => {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                 let aside = paths.hosts_file().with_file_name(format!("hosts.json.broken-{now}"));
                 match std::fs::rename(paths.hosts_file(), &aside) {
-                    Ok(()) => (Self::default(), Some(aside)),
-                    Err(_) => (Self::default(), None),
+                    Ok(()) => Ok((Self::default(), Some(aside))),
+                    Err(_) => Ok((Self::default(), None)),
                 }
             }
+            Err(err) => Err(err),
         }
     }
 
@@ -585,13 +594,20 @@ impl Hosts {
                 None => return,
             }
         };
-        // Still printing: it may not have finished stopping (a moment after `shutdown`), or it hangs.
-        let open = |remote: &Option<Arc<Remote>>| remote.as_ref().is_some_and(|r| !r.is_closed());
-        let deadline = std::time::Instant::now() + Duration::from_millis(500);
-        while open(&remote) && std::time::Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(20));
+        if let Some(remote) = &remote {
+            remote.close_transport();
         }
-        let hung = open(&remote);
+        // Only local child-process transports (`Command`, `Wsl`) wait up to 500ms for stdout EOF after `shutdown`.
+        let open = |remote: &Option<Arc<Remote>>| remote.as_ref().is_some_and(|r| !r.is_closed());
+        let hung = if process.is_some() || run.is_some() {
+            let deadline = std::time::Instant::now() + Duration::from_millis(500);
+            while open(&remote) && std::time::Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(20));
+            }
+            open(&remote)
+        } else {
+            false
+        };
         if let Some((mut child, tree)) = process {
             tree.kill(None, Duration::from_secs(1));
             let _ = child.wait();
@@ -668,14 +684,18 @@ impl Hosts {
     }
 
     fn stop(&self, id: &str, timeout: Duration) {
-        let (remote, generation) = {
+        let (remote, persistent, generation) = {
             let mut conns = lock(&self.conns);
             let Some(conn) = conns.get_mut(id) else { return };
             conn.status = Status::Stopped;
-            (conn.remote.clone(), conn.generation)
+            (conn.remote.clone(), conn.entry.launch.is_persistent(), conn.generation)
         };
         if let Some(remote) = remote {
-            let _ = remote.shutdown(timeout);
+            if persistent {
+                remote.close_transport();
+            } else {
+                let _ = remote.shutdown(timeout);
+            }
         }
         self.end_process(id, generation);
         (self.on_event)(Event::Status { host: id.to_string(), status: Status::Stopped });
@@ -703,7 +723,7 @@ impl Hosts {
         let asks: Vec<_> = self
             .connected()
             .into_iter()
-            .filter(|entry| !matches!(entry.launch, Launch::Remote { .. }))
+            .filter(|entry| !entry.launch.is_persistent())
             .map(|entry| {
                 let hosts = self.clone();
                 thread::spawn(move || match hosts.call_within(&entry.id, "prepare_restart", Value::Null, timeout) {
@@ -847,14 +867,14 @@ mod tests {
         let (_dir, paths) = paths();
         std::fs::create_dir_all(paths.root()).unwrap();
         std::fs::write(paths.hosts_file(), "{\"hosts\": [").unwrap();
-        let (file, aside) = HostsFile::load_or_set_aside(&paths);
+        let (file, aside) = HostsFile::load_or_set_aside(&paths).unwrap();
         assert_eq!(file, HostsFile::default());
         let aside = aside.expect("kept");
         assert_eq!(std::fs::read_to_string(&aside).unwrap(), "{\"hosts\": [");
         assert!(!paths.hosts_file().exists());
         // A good file is used as it is.
         HostsFile::default().save(&paths).unwrap();
-        assert_eq!(HostsFile::load_or_set_aside(&paths), (HostsFile::default(), None));
+        assert_eq!(HostsFile::load_or_set_aside(&paths).unwrap(), (HostsFile::default(), None));
     }
 
     /// Windows' own `wsl.exe` by its full path, never one found on `PATH` (Orca #45172).

@@ -16,6 +16,9 @@ const WEEK_MINUTES: u32 = 7 * 24 * 60;
 
 impl UsageSource for Muse {
     fn plan(&self, at: &UsageLocation, _now: u64) -> Result<UsagePlan, NoQuery> {
+        if at.is_isolated() && at.env_var("HOME").is_none() {
+            return Err(NoQuery::SignedOut);
+        }
         let command = if at.command.is_empty() { "muse".to_string() } else { at.command.clone() };
         let mut env = at.env.clone();
         env.push(("MUSE_NO_AUTO_UPDATE".into(), "1".into()));

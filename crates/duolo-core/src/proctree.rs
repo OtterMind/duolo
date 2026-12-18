@@ -93,9 +93,25 @@ pub fn on_termination_signal(on_stop: impl FnOnce() + Send + 'static) {
     });
 }
 
+#[cfg(unix)]
+pub fn notify_shutdown_complete() {}
+
+#[cfg(windows)]
+static SHUTDOWN_DONE: std::sync::OnceLock<(std::sync::Mutex<bool>, std::sync::Condvar)> = std::sync::OnceLock::new();
+
+/// Signals Windows console control handlers waiting on `CTRL_CLOSE_EVENT` / `CTRL_SHUTDOWN_EVENT` that daemon cleanup
+/// has finished so the handler may return before Win32 terminates the process.
+#[cfg(windows)]
+pub fn notify_shutdown_complete() {
+    if let Some((lock, cvar)) = SHUTDOWN_DONE.get() {
+        *lock.lock().unwrap_or_else(|p| p.into_inner()) = true;
+        cvar.notify_all();
+    }
+}
+
 #[cfg(windows)]
 pub fn on_termination_signal(on_stop: impl FnOnce() + Send + 'static) {
-    use std::sync::{mpsc, OnceLock};
+    use std::sync::{mpsc, Condvar, Mutex, OnceLock};
 
     static CTRL_TX: OnceLock<mpsc::SyncSender<()>> = OnceLock::new();
 
@@ -104,20 +120,31 @@ pub fn on_termination_signal(on_stop: impl FnOnce() + Send + 'static) {
         fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
     }
 
-    unsafe extern "system" fn ctrl_handler(_ctrl_type: u32) -> i32 {
+    unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> i32 {
         if let Some(tx) = CTRL_TX.get() {
             let _ = tx.try_send(());
+            // Win32 terminates the process as soon as `ctrl_handler` returns for `CTRL_CLOSE_EVENT` (2),
+            // `CTRL_LOGOFF_EVENT` (5), and `CTRL_SHUTDOWN_EVENT` (6). Wait briefly for clean daemon teardown.
+            if matches!(ctrl_type, 2 | 5 | 6) {
+                if let Some((lock, cvar)) = SHUTDOWN_DONE.get() {
+                    let guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+                    let _ = cvar.wait_timeout_while(guard, Duration::from_millis(4_500), |done| !*done);
+                }
+            }
             return 1;
         }
         0
     }
 
+    let _ = SHUTDOWN_DONE.set((Mutex::new(false), Condvar::new()));
     let (tx, rx) = mpsc::sync_channel(1);
     if CTRL_TX.set(tx).is_err() {
         return;
     }
-    // SAFETY: `ctrl_handler` has the required `extern "system"` signature for Win32 `PHANDLER_ROUTINE`.
+    // SAFETY: First clear `IgnoreCtrlC` (`SetConsoleCtrlHandler(None, 0)`) set by `CREATE_NEW_PROCESS_GROUP` so child
+    // ConPTY processes receive `Ctrl+C` normally, then register `ctrl_handler`.
     unsafe {
+        SetConsoleCtrlHandler(None, 0);
         SetConsoleCtrlHandler(Some(ctrl_handler), 1);
     }
     let _ = std::thread::Builder::new().name("duolo-sigwatch".into()).spawn(move || {

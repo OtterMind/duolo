@@ -23,11 +23,15 @@ use uuid::Uuid;
 
 /// Environment variable passed to a detached daemon child carrying its redirected log file path.
 pub const ENV_SERVER_LOG: &str = "DUOLO_SERVER_LOG";
+/// One-time launch identifier passed from [`spawn_background`] to the detached child so readiness matches even when an
+/// outer wrapper (such as a Linux AppImage FUSE runtime) forks an inner child PID.
+pub const ENV_SERVER_LAUNCH: &str = "DUOLO_SERVER_LAUNCH";
 
 const LOCK_FILE: &str = "server.lock";
 const STATE_FILE: &str = "server.json";
 const LOG_FILE: &str = "server.log";
 const LOG_ROTATE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_ADMIN_RESP_BYTES: u64 = 1024 * 1024;
 const ADMIN_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Persisted metadata for a running background `duolo serve` instance (`<data_dir>/server.json`).
@@ -41,6 +45,8 @@ pub struct DaemonState {
     pub control_token: String,
     #[serde(default)]
     pub log_file: Option<String>,
+    #[serde(default)]
+    pub launch_id: Option<String>,
 }
 
 /// Live runtime status returned by `GET /admin/status` and [`query_status`].
@@ -66,7 +72,7 @@ pub struct DaemonLock {
 impl DaemonLock {
     /// Attempts to acquire `<data_dir>/server.lock`. Returns `Ok(None)` if another server already holds the lock.
     pub fn acquire(data_dir: &Path) -> Result<Option<Self>> {
-        std::fs::create_dir_all(data_dir)
+        duolo_core::store::ensure_private_dir(data_dir)
             .with_context(|| format!("cannot create server data dir {}", data_dir.display()))?;
         let path = data_dir.join(LOCK_FILE);
         let file = OpenOptions::new()
@@ -77,7 +83,11 @@ impl DaemonLock {
             .open(&path)
             .with_context(|| format!("cannot open server lock {}", path.display()))?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(Self { _file: file })),
+            Ok(()) => {
+                // Remove any stale `server.json` left by an earlier crashed run before binding sockets.
+                let _ = std::fs::remove_file(data_dir.join(STATE_FILE));
+                Ok(Some(Self { _file: file }))
+            }
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(err)) => Err(err).with_context(|| format!("cannot lock {}", path.display())),
         }
@@ -112,7 +122,11 @@ impl DaemonGuard {
     /// the file when dropped.
     pub fn enter(lock: DaemonLock, data_dir: &Path, state: &DaemonState) -> Result<Self> {
         let state_path = data_dir.join(STATE_FILE);
-        write_state_file(&state_path, state)?;
+        let mut full = state.clone();
+        if full.launch_id.is_none() {
+            full.launch_id = std::env::var(ENV_SERVER_LAUNCH).ok().filter(|s| !s.is_empty());
+        }
+        write_state_file(&state_path, &full)?;
         Ok(Self { _lock: lock, state_path })
     }
 }
@@ -198,7 +212,7 @@ pub fn spawn_background(program: &Path, args: &[OsString], data_dir: &Path, wait
     if DaemonLock::is_locked(data_dir) {
         return Err(UserError::ServerAlreadyRunning { dir: data_dir.display().to_string() }.into());
     }
-    std::fs::create_dir_all(data_dir)
+    duolo_core::store::ensure_private_dir(data_dir)
         .with_context(|| format!("cannot create server data dir {}", data_dir.display()))?;
     // Remove any stale state file from an earlier crash before launching the new daemon.
     let _ = std::fs::remove_file(data_dir.join(STATE_FILE));
@@ -216,10 +230,12 @@ pub fn spawn_background(program: &Path, args: &[OsString], data_dir: &Path, wait
         .with_context(|| format!("cannot open server log {}", log_file.display()))?;
     let log_err = log_out.try_clone().context("cannot duplicate server log handle")?;
     let log_offset = log_out.metadata().map(|m| m.len()).unwrap_or(0);
+    let launch_id = Uuid::new_v4().simple().to_string();
 
     let mut cmd = duolo_core::process::command(program);
     cmd.args(args)
         .env(ENV_SERVER_LOG, &log_file)
+        .env(ENV_SERVER_LAUNCH, &launch_id)
         .stdin(Stdio::null())
         .stdout(Stdio::from(log_out))
         .stderr(Stdio::from(log_err));
@@ -239,12 +255,13 @@ pub fn spawn_background(program: &Path, args: &[OsString], data_dir: &Path, wait
         }
         if DaemonLock::is_locked(data_dir) {
             if let Ok(Some(state)) = read_state(data_dir) {
-                if state.pid == child_pid {
+                let matches_launch = state.launch_id.as_deref() == Some(launch_id.as_str()) || state.pid == child_pid;
+                if matches_launch {
                     if let Ok((200, body)) = admin_request(&state, "GET", "/admin/status", Duration::from_secs(1)) {
                         if let Ok(status) = serde_json::from_str::<DaemonStatus>(&body) {
                             // Reap the detached child asynchronously if this caller is a long-lived process (such as
                             // the desktop app) so stopping the daemon later never leaves a zombie process.
-                            thread::spawn(move || {
+                            let _ = thread::Builder::new().name("duolo-daemon-reap".into()).spawn(move || {
                                 let _ = child.wait();
                             });
                             return Ok(status);
@@ -267,7 +284,16 @@ pub fn spawn_background(program: &Path, args: &[OsString], data_dir: &Path, wait
 
 /// Formats a client-connectable WebSocket URL for a bound socket address (`0.0.0.0:7500` -> `ws://127.0.0.1:7500`).
 pub fn connectable_ws_url(addr: SocketAddr) -> String {
-    format!("ws://{}", loopback_addr(addr))
+    match loopback_addr(addr) {
+        SocketAddr::V4(v4) => format!("ws://{v4}"),
+        SocketAddr::V6(mut v6) => {
+            if v6.ip().is_loopback() {
+                v6.set_scope_id(0);
+            }
+            let raw = v6.to_string();
+            format!("ws://{}", raw.replace('%', "%25"))
+        }
+    }
 }
 
 /// Converts a bound socket address into a locally reachable loopback address when bound to `0.0.0.0` or `::`.
@@ -295,7 +321,7 @@ fn admin_request(state: &DaemonState, method: &str, path: &str, timeout: Duratio
     stream.flush().context("cannot flush admin request")?;
 
     let mut raw_resp = Vec::new();
-    stream.read_to_end(&mut raw_resp).context("cannot read admin response")?;
+    stream.take(MAX_ADMIN_RESP_BYTES).read_to_end(&mut raw_resp).context("cannot read admin response")?;
     let resp = String::from_utf8_lossy(&raw_resp);
     let (head, body) = resp.split_once("\r\n\r\n").ok_or_else(|| anyhow!("malformed HTTP response from server"))?;
     let status_line = head.lines().next().unwrap_or_default();

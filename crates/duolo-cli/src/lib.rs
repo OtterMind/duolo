@@ -661,7 +661,7 @@ fn account_named(engine: &Engine, agent: Option<&AgentKind>, given: &str) -> Res
         accounts
             .iter()
             .find(|a| {
-                let email = duolo_engine::account_status(engine.agents(), &kind, a).email;
+                let email = duolo_engine::account_status_in(engine.agents(), &kind, a, engine.home()).email;
                 email.is_some_and(|e| e.eq_ignore_ascii_case(given))
             })
             .map(duolo_engine::Account::id)
@@ -813,10 +813,16 @@ fn serve_stdio(paths: Paths) -> Result<()> {
         engine.set_cli_dir(dir);
     }
     let host = std::sync::Arc::new(duolo_host::HostState::new(engine));
+    host.set_branch_suggester(plugin::suggest_branch);
+    let stop_tools = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if let Err(err) = duolo_host::tools::listen_headless(&host, stop_tools.clone()) {
+        eprintln!("tool listener: {err}");
+    }
     // Images of tasks closed since, as the desktop does for its own.
     let sweeping = host.clone();
     std::thread::spawn(move || duolo_engine::ops::sweep_attachments(&sweeping.engine));
     duolo_host::serve::serve(std::io::stdin().lock(), std::io::stdout(), host);
+    stop_tools.store(true, std::sync::atomic::Ordering::Release);
     Ok(())
 }
 
@@ -890,12 +896,15 @@ fn uuid_nonce() -> u128 {
 fn consume_token_file(path: &Path) -> Result<String> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("cannot read startup token file {}", path.display()))?;
-    let _ = std::fs::remove_file(path);
+    if path.file_name().is_some_and(|n| n.to_string_lossy().starts_with(".startup-token.")) {
+        let _ = std::fs::remove_file(path);
+    }
     Ok(text.trim().to_string())
 }
 
+#[derive(Default)]
 struct CliHostFactory {
-    probed: std::sync::Once,
+    probed: Mutex<std::collections::HashSet<String>>,
 }
 
 impl duolo_host::server::HostFactory for CliHostFactory {
@@ -905,21 +914,26 @@ impl duolo_host::server::HostFactory for CliHostFactory {
         paths: Paths,
         agent_home: PathBuf,
     ) -> Result<duolo_host::HostState> {
+        duolo_core::store::ensure_private_dir(paths.root())?;
         paths.ensure()?;
         let settings = Settings::load(&paths.settings_file()).unwrap_or_default();
         let mut engine = engine_with_hooks(paths.clone())?;
-        if user.id != "default" || user.agent_home.is_some() {
-            std::fs::create_dir_all(&agent_home)?;
+        if user.isolated_home || user.id != "default" || user.agent_home.is_some() {
+            duolo_core::store::ensure_private_dir(&agent_home)?;
             engine.set_tenant_home(agent_home);
         }
-        self.probed.call_once(|| {
+        let unprobed: Vec<_> = {
             let agents = engine.available_agents();
+            let mut seen = self.probed.lock().unwrap_or_else(|p| p.into_inner());
+            agents.iter().filter(|p| seen.insert(p.command().to_string())).cloned().collect()
+        };
+        if !unprobed.is_empty() {
             std::thread::scope(|scope| {
-                for plugin in agents.iter() {
+                for plugin in &unprobed {
                     scope.spawn(move || plugin.probe_hook_version());
                 }
             });
-        });
+        }
         for notice in engine.take_notices() {
             eprintln!("duolo ({}): {}", user.id, notice.localized());
         }
@@ -934,6 +948,7 @@ impl duolo_host::server::HostFactory for CliHostFactory {
             engine.set_cli_dir(dir);
         }
         let mut host = duolo_host::HostState::with_settings(engine, &settings);
+        host.set_branch_suggester(plugin::suggest_branch);
         let initial_locale = if settings.language.is_empty() || settings.language == duolo_core::settings::LANGUAGE_AUTO
         {
             i18n::locale()
@@ -969,13 +984,15 @@ fn serve_daemon(
     };
     #[cfg(unix)]
     duolo_host::shell_env::load();
+    duolo_host::agent_path::start();
     let resolved = duolo_host::server::resolve_server(paths.root(), config.as_deref(), listen, token, workspace)?;
     let Some(lock) = duolo_host::server::DaemonLock::acquire(&resolved.data_dir)? else {
         return Err(UserError::ServerAlreadyRunning { dir: resolved.data_dir.display().to_string() }.into());
     };
     let control_token = duolo_host::server::daemon::generate_control_token();
     let log_file = std::env::var_os(duolo_host::server::daemon::ENV_SERVER_LOG).map(PathBuf::from);
-    let factory = CliHostFactory { probed: std::sync::Once::new() };
+    let launch_id = std::env::var(duolo_host::server::daemon::ENV_SERVER_LAUNCH).ok().filter(|s| !s.is_empty());
+    let factory = CliHostFactory::default();
     let server = duolo_host::server::Server::new(resolved.data_dir.clone(), resolved.auth, factory);
     let ws = std::sync::Arc::new(
         duolo_host::server::WsServer::bind(&resolved.listen, server)?
@@ -988,8 +1005,9 @@ fn serve_daemon(
         started_at: ws.started_at(),
         control_token,
         log_file: log_file.map(|p| p.display().to_string()),
+        launch_id,
     };
-    let _guard = duolo_host::server::DaemonGuard::enter(lock, &resolved.data_dir, &state)?;
+    let guard = duolo_host::server::DaemonGuard::enter(lock, &resolved.data_dir, &state)?;
     let ws_sig = ws.clone();
     duolo_core::proctree::on_termination_signal(move || {
         ws_sig.request_shutdown();
@@ -997,6 +1015,8 @@ fn serve_daemon(
     println!("{}", tf("cli.serveListening", &[("addr", &ws.local_addr())]));
     let _ = std::io::stdout().flush();
     ws.run();
+    drop(guard);
+    duolo_core::proctree::notify_shutdown_complete();
     Ok(())
 }
 

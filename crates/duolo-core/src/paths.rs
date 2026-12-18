@@ -4,8 +4,14 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-/// 环境变量，用来覆盖默认的数据目录（测试和多实例时使用）。
+/// Environment variable overriding the default Duolo state directory (used by tests and multi-tenant servers).
 pub const HOME_ENV: &str = "DUOLO_HOME";
+
+/// Environment variable overriding the default projects workspace directory (`projects_dir()`) for child CLI commands.
+pub const PROJECTS_DIR_ENV: &str = "DUOLO_PROJECTS_DIR";
+
+/// Environment variable propagating a tenant's isolated `agent-home` directory into child `duolo` CLI processes.
+pub const TENANT_AGENT_HOME_ENV: &str = "DUOLO_TENANT_AGENT_HOME";
 
 /// Duolo 的数据目录布局：
 ///

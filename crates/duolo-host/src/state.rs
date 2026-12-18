@@ -4,6 +4,17 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use duolo_engine::Engine;
 
+type BranchSuggesterFn = dyn Fn(&HostState, &str) -> Option<String> + Send + Sync;
+
+#[derive(Default)]
+struct BranchSuggester(OnceLock<Arc<BranchSuggesterFn>>);
+
+impl std::fmt::Debug for BranchSuggester {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("BranchSuggester").field(&self.0.get().is_some()).finish()
+    }
+}
+
 /// One host's running state: its engine and what its commands keep between calls.
 #[derive(Debug)]
 pub struct HostState {
@@ -29,6 +40,7 @@ pub struct HostState {
     /// Per-host locale when running alongside other tenants in the same server process, so one user's language never
     /// overwrites another's.
     isolated_locale: Option<Mutex<&'static str>>,
+    branch_suggester: BranchSuggester,
     changes: Arc<duolo_core::wake::Signal>,
 }
 
@@ -55,7 +67,18 @@ impl HostState {
             remote,
             workspace: None,
             isolated_locale: None,
+            branch_suggester: BranchSuggester::default(),
         }
+    }
+
+    /// Registers a headless branch-naming provider for `suggest_branch` RPC calls on `duolo serve`.
+    pub fn set_branch_suggester(&self, f: impl Fn(&HostState, &str) -> Option<String> + Send + Sync + 'static) {
+        let _ = self.branch_suggester.0.set(Arc::new(f));
+    }
+
+    /// Suggests a git branch name for `prompt` using this host's registered naming provider, if any.
+    pub fn suggest_branch(&self, prompt: &str) -> Option<String> {
+        self.branch_suggester.0.get().and_then(|f| f(self, prompt))
     }
 
     /// Sets this host's default user workspace directory (and syncs it to the underlying [`Engine`]).

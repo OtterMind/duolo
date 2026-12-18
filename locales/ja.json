@@ -1793,7 +1793,7 @@
   "error.hostOtherBuild": "{host} は Duolo {theirs}、こちらは Duolo {ours} です。再接続すると同じバージョンをインストールします。",
   "error.wslMissing": "WSL がインストールされていません。管理者として PowerShell で {command} を実行し、PC を再起動してください。",
   "error.fileTooLarge": "{file} は {limit} を超えており、別のコンピューターのエージェントに貼り付けるには大きすぎます。プロジェクトにコピーしてください。",
-  "error.pluginOnHost": "プラグインはまだ WSL ホスト上のタスクではこれを実行できません。このコンピューターのタスクで使うか、タスク内で直接操作してください。",
+  "error.pluginOnHost": "プラグインはまだリモートホスト上のタスクではこれを実行できません。このコンピューターのタスクで使うか、タスク内で直接操作してください。",
   "error.wslUnsupportedMachine": "{distro} のプロセッサ（{arch}）には Duolo がありません。",
   "error.wslInstallFailed": "{distro} に Duolo をインストールできませんでした: {detail}",
   "error.wslGlibcTooOld": "{distro} は Duolo には古すぎます：glibc が {version} ですが、Duolo には {needed} 以降が必要です。Ubuntu 20.04 や Debian 11 以降など、新しいディストリビューションを使ってください。",

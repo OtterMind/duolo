@@ -16,19 +16,29 @@ use crate::rpc::SERVER_ERROR;
 use crate::Error;
 
 /// Maximum UTF-8 byte length of a single newline-delimited JSON-RPC message accepted by [`LineReader`].
-const MAX_LINE_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_LINE_BYTES: usize = 32 * 1024 * 1024;
 
 /// Maximum buffered outbound JSON-RPC payload bytes per connected peer before a stalled reader is disconnected.
-const MAX_OUTBOUND_QUEUE_BYTES: usize = 16 * 1024 * 1024;
+/// Sized comfortably above [`MAX_LINE_BYTES`] so any single valid JSON-RPC message (such as a 20 MiB image upload)
+/// fits in an idle queue without triggering slow-consumer disconnection.
+const MAX_OUTBOUND_QUEUE_BYTES: usize = 40 * 1024 * 1024;
+
+/// Optional callback shutting down the underlying OS socket/pipe to unblock stalled reads or writes immediately.
+pub type TransportAbort = Arc<dyn Fn() + Send + Sync>;
 
 /// Receives one JSON-RPC message payload at a time from a connected peer.
 pub trait TransportRead {
     /// Reads the next message payload, or returns `Ok(None)` when the peer cleanly closed the connection.
     fn recv(&mut self) -> io::Result<Option<String>>;
 
-    /// Clears any initial handshake read deadline once authentication has succeeded.
+    /// Clears any initial handshake read deadline and lifts pre-auth frame size caps once authentication has succeeded.
     fn finish_handshake(&mut self) -> io::Result<()> {
         Ok(())
+    }
+
+    /// Optional handle that immediately interrupts a blocked `recv()` when shutting down.
+    fn abort_handle(&self) -> Option<TransportAbort> {
+        None
     }
 }
 
@@ -36,6 +46,11 @@ pub trait TransportRead {
 pub trait TransportWrite: Send + 'static {
     /// Writes and flushes a single complete JSON-RPC message payload.
     fn send(&mut self, message: &str) -> io::Result<()>;
+
+    /// Optional handle that immediately interrupts a blocked `send()` when shutting down.
+    fn abort_handle(&self) -> Option<TransportAbort> {
+        None
+    }
 }
 
 impl<T: TransportRead + ?Sized> TransportRead for Box<T> {
@@ -46,11 +61,19 @@ impl<T: TransportRead + ?Sized> TransportRead for Box<T> {
     fn finish_handshake(&mut self) -> io::Result<()> {
         (**self).finish_handshake()
     }
+
+    fn abort_handle(&self) -> Option<TransportAbort> {
+        (**self).abort_handle()
+    }
 }
 
 impl<T: TransportWrite + ?Sized> TransportWrite for Box<T> {
     fn send(&mut self, message: &str) -> io::Result<()> {
         (**self).send(message)
+    }
+
+    fn abort_handle(&self) -> Option<TransportAbort> {
+        (**self).abort_handle()
     }
 }
 
@@ -113,11 +136,31 @@ fn read_bounded_line<R: BufRead>(reader: &mut R, buf: &mut Vec<u8>) -> io::Resul
         let take = available.len();
         if buf.len() + take > MAX_LINE_BYTES {
             reader.consume(take);
+            drain_until_newline(reader)?;
             return Err(io::Error::new(io::ErrorKind::InvalidData, "JSON-RPC message exceeds maximum line size"));
         }
         buf.extend_from_slice(available);
         reader.consume(take);
         total += take;
+    }
+}
+
+fn drain_until_newline<R: BufRead>(reader: &mut R) -> io::Result<()> {
+    loop {
+        let available = match reader.fill_buf() {
+            Ok(b) => b,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
+        if available.is_empty() {
+            return Ok(());
+        }
+        if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+            reader.consume(pos + 1);
+            return Ok(());
+        }
+        let len = available.len();
+        reader.consume(len);
     }
 }
 
@@ -189,6 +232,7 @@ struct OutboundQueue {
 struct OutboundShared {
     state: Mutex<OutboundQueue>,
     cvar: Condvar,
+    abort: Option<TransportAbort>,
 }
 
 /// Non-blocking, bounded JSON-RPC 2.0 outbound message sender for one connected peer.
@@ -208,12 +252,14 @@ impl std::fmt::Debug for PeerOut {
 
 impl PeerOut {
     pub fn new(mut writer: impl TransportWrite) -> Self {
+        let abort = writer.abort_handle();
         let shared = Arc::new(OutboundShared {
             state: Mutex::new(OutboundQueue { queue: VecDeque::new(), queued_bytes: 0, closing: false, closed: false }),
             cvar: Condvar::new(),
+            abort,
         });
         let worker_shared = shared.clone();
-        thread::spawn(move || {
+        let _ = thread::Builder::new().name("duolo-peer-out".into()).spawn(move || {
             loop {
                 let next = {
                     let mut guard = worker_shared.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -253,16 +299,25 @@ impl PeerOut {
 
     fn send_json(&self, message: &Value) -> io::Result<()> {
         let text = serde_json::to_string(message)?;
+        // Reject a single oversized message without tearing down an otherwise healthy transport (so an oversized paste
+        // on a client never kills its WSL `--stdio` pipe or active remote server connection).
+        if text.len() > MAX_LINE_BYTES {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "JSON-RPC message exceeds maximum payload size"));
+        }
         let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
         if guard.closed || guard.closing {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "peer outbound closed"));
         }
-        if guard.queued_bytes.saturating_add(text.len()) > MAX_OUTBOUND_QUEUE_BYTES {
+        if guard.queued_bytes > 0 && guard.queued_bytes.saturating_add(text.len()) > MAX_OUTBOUND_QUEUE_BYTES {
             guard.closing = true;
             guard.closed = true;
             guard.queue.clear();
             guard.queued_bytes = 0;
             self.shared.cvar.notify_all();
+            drop(guard);
+            if let Some(abort) = &self.shared.abort {
+                abort();
+            }
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "peer outbound queue overflow"));
         }
         guard.queued_bytes += text.len();
@@ -271,23 +326,47 @@ impl PeerOut {
         Ok(())
     }
 
+    /// Immediately shuts down the underlying transport without waiting for queued frames to drain.
+    pub fn force_close(&self) {
+        {
+            let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            guard.closing = true;
+            guard.closed = true;
+            guard.queue.clear();
+            guard.queued_bytes = 0;
+            self.shared.cvar.notify_all();
+        }
+        if let Some(abort) = &self.shared.abort {
+            abort();
+        }
+    }
+
     /// Drains queued outbound messages for up to `timeout` and closes the writer.
     pub fn flush_close(&self, timeout: Duration) {
         let deadline = Instant::now() + timeout;
-        let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
-        guard.closing = true;
-        self.shared.cvar.notify_all();
-        while !guard.closed {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                guard.closed = true;
-                guard.queue.clear();
-                guard.queued_bytes = 0;
-                self.shared.cvar.notify_all();
-                break;
+        let mut timed_out = false;
+        {
+            let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            guard.closing = true;
+            self.shared.cvar.notify_all();
+            while !guard.closed {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    guard.closed = true;
+                    guard.queue.clear();
+                    guard.queued_bytes = 0;
+                    self.shared.cvar.notify_all();
+                    timed_out = true;
+                    break;
+                }
+                let (next, _) = self.shared.cvar.wait_timeout(guard, remaining).unwrap_or_else(|p| p.into_inner());
+                guard = next;
             }
-            let (next, _) = self.shared.cvar.wait_timeout(guard, remaining).unwrap_or_else(|p| p.into_inner());
-            guard = next;
+        }
+        if timed_out {
+            if let Some(abort) = &self.shared.abort {
+                abort();
+            }
         }
     }
 

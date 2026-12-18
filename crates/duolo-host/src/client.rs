@@ -12,7 +12,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::rpc::{Hello, Incoming};
-use crate::server::{LineWriter, PeerOut, TransportRead, TransportWrite};
+use crate::server::{LineWriter, PeerOut, TransportAbort, TransportRead, TransportWrite};
 use crate::{Error, Res};
 
 /// How long a host may take to answer `hello`: starting a WSL distro takes a few seconds the first time.
@@ -22,6 +22,7 @@ type Pending = Mutex<HashMap<u64, mpsc::Sender<Res<Value>>>>;
 
 pub struct Remote {
     out: PeerOut,
+    abort: Option<TransportAbort>,
     pending: Arc<Pending>,
     next: AtomicU64,
     closed: Arc<AtomicBool>,
@@ -87,7 +88,14 @@ impl Remote {
             }
             on_close();
         });
-        Arc::new(Self { out: PeerOut::new(LineWriter::new(output)), pending, next: AtomicU64::new(1), closed, stray })
+        Arc::new(Self {
+            out: PeerOut::new(LineWriter::new(output)),
+            abort: None,
+            pending,
+            next: AtomicU64::new(1),
+            closed,
+            stray,
+        })
     }
 
     /// Starts a client connection over any [`TransportRead`] / [`TransportWrite`] pair (such as a WebSocket connection
@@ -98,6 +106,7 @@ impl Remote {
         on_notify: impl Fn(&str, Value) + Send + 'static,
         on_close: impl FnOnce() + Send + 'static,
     ) -> Arc<Self> {
+        let abort = reader.abort_handle();
         let pending: Arc<Pending> = Arc::default();
         let closed = Arc::new(AtomicBool::new(false));
         let stray: Arc<Mutex<Vec<u8>>> = Arc::default();
@@ -125,7 +134,7 @@ impl Remote {
             }
             on_close();
         });
-        Arc::new(Self { out: PeerOut::new(writer), pending, next: AtomicU64::new(1), closed, stray })
+        Arc::new(Self { out: PeerOut::new(writer), abort, pending, next: AtomicU64::new(1), closed, stray })
     }
 
     /// What the host printed besides messages (the start of it), as text: why it ended, when it did before
@@ -199,6 +208,15 @@ impl Remote {
     /// Asks the host to stop its agents and exit, waiting at most `timeout`.
     pub fn shutdown(&self, timeout: Duration) -> Res<()> {
         self.call_timeout("shutdown", Value::Null, timeout).map(|_| ())
+    }
+
+    /// Closes this client transport immediately without sending `shutdown` (used when disconnecting from a persistent
+    /// remote server whose agents keep running independently).
+    pub fn close_transport(&self) {
+        self.out.force_close();
+        if let Some(abort) = &self.abort {
+            abort();
+        }
     }
 
     /// The host closed the connection (it exited, or its pipe broke).

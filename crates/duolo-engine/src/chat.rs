@@ -188,6 +188,7 @@ impl Engine {
             (duolo_core::paths::HOME_ENV.to_string(), self.paths.root().display().to_string()),
         ]
         .into_iter()
+        .chain(self.projects_dir_var())
         .chain(self.cli_path_var())
         .chain(self.live.home.vars())
         .chain(launch.env)

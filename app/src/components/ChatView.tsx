@@ -6,7 +6,7 @@ import { ArrowUp, ChevronDown, ChevronRight, FilePen, FileText, Globe, ImagePlus
 import { errorCode, errorMessage, useT } from "../i18n";
 import { api, type Agent, type AgentLogin, type Task, type TaskEvent } from "../lib/api";
 import { onSetupReady, requestChatLogin, requestSetup } from "../lib/setup";
-import { taskOn } from "../lib/hosts";
+import { hosts, taskOn, watchHosts } from "../lib/hosts";
 import { BotHome, type BotContext } from "./Bot";
 import { onAskBot, takeBotDraft } from "../lib/botHome";
 import { showBotPanel, useBotPanel } from "../lib/botPanel";
@@ -253,7 +253,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
       workspace.setNotice("");
       return;
     }
-    const lookup = !task.host && referenceBytes(refs) > 2048;
+    const lookup = referenceBytes(refs) > 2048;
     const message = includeContext && !lookup ? workspace.message(said) : said;
     const restore = includeContext ? workspace.take() : undefined;
     picker.close();
@@ -325,7 +325,10 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
               {t("bot.earlierConversations")}
             </button>
           )}
-          {showEarlier && earlierEntries.map((entry) => <ChatEntry key={entry.seq} entry={entry} open={null} bot={!!bot} />)}
+          {showEarlier &&
+            earlierEntries.map((entry) => (
+              <ChatEntry key={entry.seq} entry={entry} open={null} bot={!!bot} host={task.host} />
+            ))}
           {showEarlier && earlier.length > 0 && <div className="chat-divider">{t("bot.newConversation")}</div>}
           {bot && welcome && !showEarlier && (
             <BotHome bot={bot} onSend={(value) => void sendText(value)} onPrefill={prefill} onError={onError} />
@@ -340,7 +343,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
             </p>
           )}
           {entries.map((entry) => (
-            <ChatEntry key={entry.seq} entry={entry} open={asking} bot={!!bot} />
+            <ChatEntry key={entry.seq} entry={entry} open={asking} bot={!!bot} host={task.host} />
           ))}
           {asking && (
             <div className="chat-ask">
@@ -543,13 +546,23 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
 }
 
 /** `open`: the question still waiting, drawn on its own below. */
-function ChatEntry({ entry, open, bot }: { entry: Entry; open: Item | null; bot: boolean }) {
-  if (entry.type === "notices") return <Notices group={entry} open={open} bot={bot} />;
-  return <ChatItem item={entry} open={entry === open} bot={bot} />;
+function ChatEntry({ entry, open, bot, host }: { entry: Entry; open: Item | null; bot: boolean; host?: string }) {
+  if (entry.type === "notices") return <Notices group={entry} open={open} bot={bot} host={host} />;
+  return <ChatItem item={entry} open={entry === open} bot={bot} host={host} />;
 }
 
 /** What Duolo told the bot on its own, and the bot's answers, in one line; opened to read them. */
-function Notices({ group, open, bot }: { group: Extract<Entry, { type: "notices" }>; open: Item | null; bot: boolean }) {
+function Notices({
+  group,
+  open,
+  bot,
+  host,
+}: {
+  group: Extract<Entry, { type: "notices" }>;
+  open: Item | null;
+  bot: boolean;
+  host?: string;
+}) {
   const t = useT();
   const [shown, setShown] = useState(false);
   const notices = group.items.filter((item) => item.type === "notice");
@@ -570,7 +583,7 @@ function Notices({ group, open, bot }: { group: Extract<Entry, { type: "notices"
                 {item.text}
               </div>
             ) : (
-              <ChatItem key={item.seq} item={item} open={item === open} bot={bot} />
+              <ChatItem key={item.seq} item={item} open={item === open} bot={bot} host={host} />
             ),
           )}
         </div>
@@ -580,12 +593,12 @@ function Notices({ group, open, bot }: { group: Extract<Entry, { type: "notices"
 }
 
 /** `bot`: in Duolo Bot's chat its options line is dropped; the question waits in its panel. */
-function ChatItem({ item, open, bot }: { item: Item; open: boolean; bot: boolean }) {
+function ChatItem({ item, open, bot, host }: { item: Item; open: boolean; bot: boolean; host?: string }) {
   if (item.type === "notice") return null;
   if (item.type === "message") {
     return item.speaker === "user" ? (
       <div className="chat-user">
-        {item.images && item.images.length > 0 && <MessageImages images={item.images} />}
+        {item.images && item.images.length > 0 && <MessageImages images={item.images} host={host} />}
         <UserMessage text={item.text} />
       </div>
     ) : (
@@ -658,8 +671,27 @@ function useTimeline(task: number) {
       },
       () => (loaded = true),
     );
+    const remote = taskOn(task);
+    let seenGeneration = remote ? (hosts().find((h) => h.id === remote.host)?.generation ?? 0) : 0;
+    const stopHosts = remote
+      ? watchHosts(() => {
+          if (!alive || !loaded) return;
+          const info = hosts().find((h) => h.id === remote.host);
+          if (!info || info.status.state !== "connected") return;
+          const gen = info.generation ?? 0;
+          if (gen === seenGeneration) return;
+          seenGeneration = gen;
+          void api
+            .taskEvents(task, last)
+            .then((events) => {
+              if (alive) keep(events);
+            })
+            .catch(() => {});
+        })
+      : () => {};
     return () => {
       alive = false;
+      stopHosts();
       void unlisten.then((stop) => stop());
     };
   }, [task]);

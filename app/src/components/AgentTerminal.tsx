@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { errorCode, errorMessage, useT } from "../i18n";
 import { api, type Agent, type Task } from "../lib/api";
 import { isLive } from "../lib/format";
+import { useHosts } from "../lib/hosts";
 import { onSetupReady, requestSetup } from "../lib/setup";
 import { requestShell } from "../lib/shellPanel";
 import { onTerminalFontSizeChange } from "../lib/terminalFont";
@@ -105,14 +106,18 @@ export function AgentTerminal({ task, agent, onHandoff, onError }: {
     if (agent.status !== "not_started") setFailure(null);
   }, [agent.status]);
 
-  // Start a missing session or subscribe to the current one.
+  // Start a missing session or subscribe to the current one (and re-attach after a persistent server reconnects).
+  const remoteHost = useHosts().find((h) => h.id === task.host);
+  const hostReady = !task.host || remoteHost?.status.state === "connected";
+  const hostGeneration = remoteHost?.generation ?? 0;
   useEffect(() => {
+    if (!hostReady) return;
     if (agent.session != null) {
       terminals.attach(ref, agent.session).catch(onError);
     } else if (agent.status === "not_started" && !starting && !failure) {
       void start();
     }
-  }, [agent.session, agent.status, task.id, agent.id]);
+  }, [agent.session, agent.status, task.id, agent.id, hostReady, hostGeneration]);
 
   return (
     <div className="terminal-wrap" data-part="terminal">

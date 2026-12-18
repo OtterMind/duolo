@@ -21,7 +21,7 @@ impl UsageSource for Kimi {
             .explicit
             .clone()
             .or_else(|| at.env_var("KIMI_CODE_HOME").map(PathBuf::from))
-            .unwrap_or_else(|| duolo_core::process::home_dir().join(".kimi-code"));
+            .unwrap_or_else(|| at.home_dir().join(".kimi-code"));
         let config_toml = std::fs::read_to_string(kimi_home.join("config.toml")).unwrap_or_default();
         let (token_name, usage_url) = resolve_runtime_auth(&config_toml, at);
         let creds =
@@ -190,8 +190,7 @@ mod tests {
             explicit: Some(dir.path().to_path_buf()),
             default: dir.path().to_path_buf(),
             command: "kimi".into(),
-            env: Vec::new(),
-            env_remove: Vec::new(),
+            ..Default::default()
         };
         let q = Kimi.query(&at, 1_900_000_000).unwrap();
         assert_eq!(q.url, "https://api.kimi.com/coding/v1/usages");

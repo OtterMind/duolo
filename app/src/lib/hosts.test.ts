@@ -88,8 +88,8 @@ it("shows a host's projects after this computer's, its tasks renumbered", () => 
   const [first, forked] = merged.projects[1].tasks;
   expect(first.id).toBe(remoteTask("wsl:Ubuntu", 1));
   expect(forked.forkedFrom).toBe(first.id);
-  // The host's automations and plans aren't shown yet; its numbers mustn't point at this computer's.
-  expect([first.automation, first.plan]).toEqual([null, null]);
+  // The host's automations are renumbered into its host namespace; plans remain internal to the host.
+  expect([first.automation, first.plan]).toEqual([remoteTask("wsl:Ubuntu", 3), null]);
   expect(first.host).toBe("wsl:Ubuntu");
   expect(merged.running).toBe(3);
   // This computer's snapshot isn't changed.
@@ -295,4 +295,19 @@ it("routes remote server projects and disables local reveal on network servers",
     status: { state: "stopped" },
   });
   expect(hostStatus("server:prod")?.state).toBe("connected");
+
+  // A remote host's own internal dispatch bot project stays hidden from the desktop's merged project list, while
+  // task.automation links are remapped into the desktop's host namespace.
+  const remoteSnap = snapshot(
+    [
+      { id: "duolo-bot", tasks: [task(99)] },
+      { id: "api", tasks: [{ ...task(1), automation: 3 }] },
+    ],
+    1,
+  );
+  remoteSnap.botProject = "duolo-bot";
+  setRemote("server:prod", remoteSnap);
+  const filtered = merge(snapshot([]));
+  expect(filtered.projects.map((p) => p.id)).toEqual([remoteProject("server:prod", "api")]);
+  expect(filtered.projects[0].tasks[0].automation).toBe(remoteTask("server:prod", 3));
 });

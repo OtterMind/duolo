@@ -319,8 +319,8 @@ pub enum UserError {
     #[error("WSL isn't installed")]
     WslMissing { command: String },
     /// A plugin asked for something it can only do on this computer's own tasks (their folders, terminals,
-    /// grants) for a task or project on a WSL host.
-    #[error("plugins can't do this for tasks on WSL hosts yet")]
+    /// grants) for a task or project on a remote host.
+    #[error("plugins can't do this for tasks on remote hosts yet")]
     PluginOnHost,
     /// A file pasted for an agent on a remote host is larger than it takes.
     #[error("{file} is larger than {limit}")]

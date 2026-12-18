@@ -1793,7 +1793,7 @@
   "error.hostOtherBuild": "{host} üzerinde Duolo {theirs}, burada Duolo {ours} çalışıyor. Aynı sürümü oraya kurmak için yeniden bağlanın.",
   "error.wslMissing": "WSL kurulu değil. PowerShell'de yönetici olarak {command} komutunu çalıştırın, ardından bilgisayarı yeniden başlatın.",
   "error.fileTooLarge": "{file}, {limit} boyutunu aşıyor; başka bir bilgisayardaki ajana yapıştırmak için çok büyük. Bunun yerine projeye kopyalayın.",
-  "error.pluginOnHost": "Eklentiler bunu henüz WSL ana bilgisayarlarındaki görevler için yapamıyor. Bu bilgisayardaki bir görevde kullanın ya da doğrudan görevde yapın.",
+  "error.pluginOnHost": "Eklentiler bunu henüz uzak ana bilgisayarlardaki görevler için yapamıyor. Bu bilgisayardaki bir görevde kullanın ya da doğrudan görevde yapın.",
   "error.wslUnsupportedMachine": "Duolo, {distro} işlemcisi ({arch}) için mevcut değil.",
   "error.wslInstallFailed": "Duolo {distro} içine kurulamadı: {detail}",
   "error.wslGlibcTooOld": "{distro} Duolo için çok eski: glibc sürümü {version}, Duolo ise {needed} veya daha yenisini gerektiriyor. Ubuntu 20.04 ya da Debian 11 veya daha yeni bir dağıtım kullanın.",

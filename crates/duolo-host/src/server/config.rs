@@ -67,6 +67,7 @@ impl UserEntry {
             workspace: self.workspace,
             data_dir: self.data_dir,
             agent_home: self.agent_home,
+            isolated_home: true,
         }
     }
 }
@@ -125,7 +126,7 @@ impl ServerConfigFile {
     }
 }
 
-fn expand_tilde(path: &Path) -> PathBuf {
+pub fn expand_tilde(path: &Path) -> PathBuf {
     let Some(text) = path.to_str() else { return path.to_path_buf() };
     if text == "~" {
         let home = duolo_core::process::home_dir();
@@ -172,9 +173,17 @@ impl Authenticator for Box<dyn Authenticator> {
     }
 }
 
+/// Returns `<default_root>/server.toml` when present on disk so `duolo serve` and Desktop UI auto-discover the user's
+/// default multi-user server configuration without requiring `--config`.
+pub fn default_server_toml(default_root: &Path) -> Option<PathBuf> {
+    let candidate = default_root.join("server.toml");
+    candidate.is_file().then_some(candidate)
+}
+
 /// Resolves the server data directory (`data_dir` in `server.toml`, or `<default_root>/server`).
 pub fn resolve_data_dir(default_root: &Path, config_file: Option<&Path>) -> Result<PathBuf> {
-    match config_file {
+    let auto_cfg = if config_file.is_none() { default_server_toml(default_root) } else { None };
+    match config_file.or(auto_cfg.as_deref()) {
         Some(path) => {
             let file = ServerConfigFile::load(path)?;
             Ok(file.data_dir.unwrap_or_else(|| default_root.join("server")))
@@ -183,7 +192,8 @@ pub fn resolve_data_dir(default_root: &Path, config_file: Option<&Path>) -> Resu
     }
 }
 
-/// Combines optional CLI flags with an optional `server.toml` file and enforces exposure safety rules.
+/// Combines optional CLI flags with an optional `server.toml` file (auto-discovering `<default_root>/server.toml` when
+/// no single-user `--token` / `--workspace` flags were passed) and enforces exposure safety rules.
 pub fn resolve_server(
     default_root: &Path,
     config_file: Option<&Path>,
@@ -192,30 +202,36 @@ pub fn resolve_server(
     workspace_flag: Option<PathBuf>,
 ) -> Result<ResolvedServer> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| default_root.to_path_buf());
-    let (listen, data_dir, auth, requires_token): (String, PathBuf, Box<dyn Authenticator>, bool) = match config_file {
-        Some(path) => {
-            let file = ServerConfigFile::load(path)?;
-            let auth = file.build_auth()?;
-            let listen = listen_flag.or(file.listen).unwrap_or_else(|| DEFAULT_LISTEN.to_string());
-            let data_dir = file.data_dir.unwrap_or_else(|| default_root.join("server"));
-            (listen, data_dir, Box::new(auth), true)
-        }
-        None => {
-            let listen = listen_flag.unwrap_or_else(|| DEFAULT_LISTEN.to_string());
-            let data_dir = default_root.join("server");
-            let mut user = UserConfig::new("default");
-            if let Some(ws) = workspace_flag {
-                user.workspace = Some(normalize_config_path(ws, &cwd));
-            }
-            let token = token_flag.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
-            let has_token = token.is_some();
-            let auth: Box<dyn Authenticator> = match token {
-                Some(tok) => Box::new(SingleUserAuth::with_token(user, tok)),
-                None => Box::new(SingleUserAuth::open(user)),
-            };
-            (listen, data_dir, auth, has_token)
-        }
+    let clean_token = token_flag.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    let auto_cfg = if config_file.is_none() && clean_token.is_none() && workspace_flag.is_none() {
+        default_server_toml(default_root)
+    } else {
+        None
     };
+    let (listen, data_dir, auth, requires_token): (String, PathBuf, Box<dyn Authenticator>, bool) =
+        match config_file.or(auto_cfg.as_deref()) {
+            Some(path) => {
+                let file = ServerConfigFile::load(path)?;
+                let auth = file.build_auth()?;
+                let listen = listen_flag.or(file.listen).unwrap_or_else(|| DEFAULT_LISTEN.to_string());
+                let data_dir = file.data_dir.unwrap_or_else(|| default_root.join("server"));
+                (listen, data_dir, Box::new(auth), true)
+            }
+            None => {
+                let listen = listen_flag.unwrap_or_else(|| DEFAULT_LISTEN.to_string());
+                let data_dir = default_root.join("server");
+                let mut user = UserConfig::new("default");
+                if let Some(ws) = workspace_flag {
+                    user.workspace = Some(normalize_config_path(ws, &cwd));
+                }
+                let has_token = clean_token.is_some();
+                let auth: Box<dyn Authenticator> = match clean_token {
+                    Some(tok) => Box::new(SingleUserAuth::with_token(user, tok)),
+                    None => Box::new(SingleUserAuth::open(user)),
+                };
+                (listen, data_dir, auth, has_token)
+            }
+        };
 
     check_listen_security(&listen, requires_token)?;
     Ok(ResolvedServer { listen, data_dir, auth, requires_token })
@@ -226,7 +242,7 @@ pub fn check_listen_security(listen: &str, requires_token: bool) -> Result<()> {
     let addrs: Vec<SocketAddr> =
         listen.to_socket_addrs().with_context(|| format!("cannot resolve listen address {listen:?}"))?.collect();
     ensure!(!addrs.is_empty(), "listen address {listen:?} resolved to no socket addresses");
-    if !requires_token && addrs.iter().any(|addr| !addr.ip().is_loopback()) {
+    if !requires_token && addrs.iter().any(|addr| !addr.ip().to_canonical().is_loopback()) {
         return Err(UserError::ServerTokenRequired { addr: listen.to_string() }.into());
     }
     Ok(())

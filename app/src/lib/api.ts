@@ -1374,7 +1374,7 @@ export const api = {
   saveImageFile: (path: string) => invokeLocal<Image>("save_image_file", { path }),
   /** Deletes an image taken out of a message before it was sent; never one a task has. */
   discardImage: (id: string) => void invokeLocal<void>("discard_image", { id }).catch(() => {}),
-  suggestBranch: (prompt: string) => invoke<string | null>("suggest_branch", { prompt }),
+  suggestBranch: (prompt: string, host?: string) => onHost<string | null>(host, "suggest_branch", { prompt }),
   renameBranch: (task: number, branch: string) => invoke<void>("rename_branch", { task, branch }),
   setBase: (task: number, base: string) => invoke<void>("set_base", { task, base }),
   taskBranches: (task: number) => invoke<string[]>("task_branches", { task }),
@@ -1516,7 +1516,7 @@ export const api = {
   write: (r: AgentRef, data: string) => invoke<void>("write", { ...r, data }),
   newline: (r: AgentRef) => invoke<void>("newline", { ...r }),
   sendChatContext: (r: AgentRef, text: string, refs: import("../ui/context").Reference[], images: Image[]) =>
-    invokeLocal<void>("send_chat_context", { ...r, text, refs, images }),
+    invoke<void>("send_chat_context", { ...r, text, refs, images }),
   insertContext: (r: AgentRef, session: number, refs: import("../ui/context").Reference[]) =>
     invoke<void>("insert_context", { ...r, session, refs }),
   sendText: (r: AgentRef, text: string, submit: boolean) => invoke<void>("send_text", { ...r, text, submit }),
@@ -1700,13 +1700,13 @@ export const api = {
   /** An agent's accounts; with a remote `task`, those on its host (a WSL distro has its own sign-ins). */
   agentAccounts: (agent: string, task?: number) => onHostOf<AgentAccount[]>(task, "agent_accounts", { agent }),
   /** The models an agent offers with an account; `refresh` other than `never` may list them again (seconds). */
-  agentModels: (agent: string, account: string | null, refresh: "never" | "stale" | "now") =>
-    invoke<AgentModels>("agent_models", { agent, account, refresh }),
+  agentModels: (agent: string, account: string | null, refresh: "never" | "stale" | "now", host?: string) =>
+    onHost<AgentModels>(host, "agent_models", { agent, account, refresh }),
   chooseAccount: (agent: string, id: string, task?: number) => onHostOf<void>(task, "choose_account", { agent, id }),
-  removeAccount: (agent: string, id: string) => invoke<void>("remove_account", { agent, id }),
+  removeAccount: (agent: string, id: string, host?: string) => onHost<void>(host, "remove_account", { agent, id }),
   /** Spends one of the account's usage-limit resets (Codex's); what it did. */
-  resetUsageLimit: (agent: string, id: string) =>
-    invoke<"reset" | "nothingToReset" | "noCredit">("reset_usage_limit", { agent, id }),
+  resetUsageLimit: (agent: string, id: string, host?: string) =>
+    onHost<"reset" | "nothingToReset" | "noCredit">(host, "reset_usage_limit", { agent, id }),
   /** Which account features built-in plugins supply are on. */
   accountPlugins: () => invoke<AccountPlugins>("account_plugins"),
   /** The tokens the agents used in the last `days` days, days starting at this computer's midnight. The first read of

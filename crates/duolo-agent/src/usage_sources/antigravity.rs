@@ -18,6 +18,9 @@ const WEEK_MINUTES: u32 = 7 * 24 * 60;
 
 impl UsageSource for Antigravity {
     fn plan(&self, at: &UsageLocation, _now: u64) -> Result<UsagePlan, NoQuery> {
+        if at.is_isolated() && at.env_var("HOME").is_none() {
+            return Err(NoQuery::SignedOut);
+        }
         let mut env = at.env.clone();
         // agy 1.4.2+ checks for "true" (not "1") to suppress background auto-updates during probes.
         env.push(("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()));

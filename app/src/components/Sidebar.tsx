@@ -141,7 +141,7 @@ export function Sidebar(props: Props) {
     { label: t("history.title"), run: () => props.onHistory(project.id) },
     ...(project.tasks.length >= 2 ? [{ label: t("sidebar.showProject"), run: () => props.onShowProject(project.id) }] : []),
     { label: t("automation.menu"), run: () => props.onAutomations(project.id) },
-    ...windowActions.map((action) => ({ label: action.title, run: () => openWindow(action, project.id, null) })),
+    ...(!project.host ? windowActions.map((action) => ({ label: action.title, run: () => openWindow(action, project.id, null) })) : []),
     { label: t("projectSetup.menu"), run: () => setSetupOf(project.id) },
     ...(canRevealLocally(project.host)
       ? [{ label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(project.root, project.host) }]
@@ -432,10 +432,14 @@ export function Sidebar(props: Props) {
               {!folded &&
                 tasks.map((task) => (
                   <TaskRow
-                    pluginMenu={windowActions.map((action) => ({
-                      label: action.title,
-                      run: () => openWindow(action, project.id, task.id),
-                    }))}
+                    pluginMenu={
+                      !project.host
+                        ? windowActions.map((action) => ({
+                            label: action.title,
+                            run: () => openWindow(action, project.id, task.id),
+                          }))
+                        : []
+                    }
                     key={task.id}
                     task={task}
                     current={view.kind === "task" && view.task === task.id}

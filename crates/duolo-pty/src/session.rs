@@ -34,16 +34,20 @@ const PLAIN_READY_AFTER: Duration = Duration::from_secs(1);
 /// 报告"在工作"、画面上却停着确认框，要持续多久才当作在等用户（见 [`Session::state`]）。
 const DIALOG_SETTLE: Duration = Duration::from_secs(2);
 
-/// 终端尺寸（字符格）。
+/// Terminal dimensions in character cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Size {
     pub rows: u16,
     pub cols: u16,
 }
 
+/// Upper bounds preventing runaway `vt100::Grid` heap allocations (`500 * 1000 * 32 B ≈ 16 MiB` max per screen).
+pub const MAX_ROWS: u16 = 500;
+pub const MAX_COLS: u16 = 1_000;
+
 impl Size {
     pub fn new(rows: u16, cols: u16) -> Self {
-        Self { rows: rows.max(2), cols: cols.max(10) }
+        Self { rows: rows.clamp(2, MAX_ROWS), cols: cols.clamp(10, MAX_COLS) }
     }
 
     /// vt100 要的非零行列数。`Size::new` 保证了下限，直接构造的 0 也按 1 处理。
@@ -1067,6 +1071,12 @@ mod tests {
         tap.push(b"!");
         assert_eq!(a.lock().unwrap().as_slice(), b"hello world");
         assert_eq!(b.lock().unwrap().as_slice(), b"hello world!");
+    }
+
+    #[test]
+    fn clamps_terminal_dimensions_to_safe_bounds() {
+        assert_eq!(Size::new(0, 0), Size { rows: 2, cols: 10 });
+        assert_eq!(Size::new(u16::MAX, u16::MAX), Size { rows: MAX_ROWS, cols: MAX_COLS });
     }
 }
 

@@ -155,14 +155,15 @@ fn search(repo: &Path, rel: &str, rules: &Rules, found: &mut Vec<PathBuf>, budge
     }
 }
 
-/// 复制一个文件；符号链接照样建一个链接（链到的东西不跟着复制）。
+/// Copies a regular file, or recreates a symlink pointing to the same target. Directories and special files (FIFOs,
+/// sockets, devices) are skipped so worktree setup never blocks on a named pipe.
 fn copy_entry(src: &Path, dest: &Path) -> std::io::Result<()> {
     let meta = src.symlink_metadata()?;
     #[cfg(unix)]
     if meta.file_type().is_symlink() {
         return std::os::unix::fs::symlink(std::fs::read_link(src)?, dest);
     }
-    if meta.is_dir() {
+    if !meta.is_file() {
         return Ok(());
     }
     std::fs::copy(src, dest).map(|_| ())

@@ -321,7 +321,7 @@ function CreateFolder({
   name: string;
   setName(name: string): void;
   parent: string | null;
-  setParent(parent: string): void;
+  setParent(parent: string | null): void;
   submit(request: Promise<string | null>): void;
 }) {
   const t = useT();

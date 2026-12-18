@@ -25,7 +25,7 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
   const [log, setLog] = useState<{ host: string; name: string; text: string } | null>(null);
   const [localStatus, setLocalStatus] = useState<LocalServerStatus | null>(null);
   const [localOpen, setLocalOpen] = useState(false);
-  const [localListen, setLocalListen] = useState("127.0.0.1:7500");
+  const [localListen, setLocalListen] = useState("");
   const [localToken, setLocalToken] = useState("");
   const [localWorkspace, setLocalWorkspace] = useState("");
 

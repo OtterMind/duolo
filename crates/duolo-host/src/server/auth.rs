@@ -30,12 +30,22 @@ pub struct UserConfig {
     /// `<server_root>/users/<id>/agent-home`.
     #[serde(default)]
     pub agent_home: Option<PathBuf>,
+    /// True when this user's agent configuration, credentials, and workspace should be isolated from the server
+    /// operator's OS `$HOME` (always true for multi-user `server.toml` entries, even if a user is named `"default"`).
+    #[serde(default)]
+    pub isolated_home: bool,
 }
 
 impl UserConfig {
     pub fn new(id: impl Into<String>) -> Self {
         let id = id.into();
-        Self { id: id.clone(), name: id, workspace: None, data_dir: None, agent_home: None }
+        let isolated_home = id != "default";
+        Self { id: id.clone(), name: id, workspace: None, data_dir: None, agent_home: None, isolated_home }
+    }
+
+    pub fn with_isolated_home(mut self, isolated: bool) -> Self {
+        self.isolated_home = isolated;
+        self
     }
 
     pub fn with_workspace(mut self, workspace: impl Into<PathBuf>) -> Self {

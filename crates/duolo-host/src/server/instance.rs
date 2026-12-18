@@ -2,7 +2,8 @@
 //! and `task-states` notifications to zero, one or many connected client sessions, and cleans up each client's
 //! terminal subscriptions when that client disconnects.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -16,17 +17,27 @@ use serde_json::{json, Value};
 
 use crate::live::StatesReport;
 use crate::rpc::{Hello, Incoming};
-use crate::server::transport::{PeerOut, TransportRead, TransportWrite};
-use crate::{commands, live, Error, HostState};
+use crate::server::transport::{PeerOut, TransportAbort, TransportRead, TransportWrite};
+use crate::{commands, live, tools, Error, HostState};
 
 /// Fallback interval for the plan loop when nothing raised its signal.
 const PLAN_CHECK_EVERY: Duration = Duration::from_secs(30);
 
+/// Periodic attachment GC interval for long-running server daemons.
+const SWEEP_ATTACHMENTS_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// Maximum concurrent slow RPC worker threads allowed per client connection.
 const MAX_INFLIGHT_REQUESTS: usize = 16;
 
-/// Timeout for draining final outbound frames when a client session ends.
+/// Maximum pending slow RPC requests queued behind `MAX_INFLIGHT_REQUESTS` per client connection.
+const MAX_QUEUED_SLOW_REQUESTS: usize = 128;
+
+/// Chunk size for streaming PTY history and live output notifications (`64 KiB` raw -> ~`85 KiB` base64).
+const TERMINAL_CHUNK_BYTES: usize = 64 * 1024;
+
+/// Timeout for draining final outbound frames and inflight RPC workers when a client session ends.
 const PEER_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
+const SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How a [`ManagedHost`] relates to client connections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,12 +75,29 @@ impl HostOptions {
 }
 
 type Subscribers = Mutex<HashMap<u64, Arc<PeerOut>>>;
+type ReaderAborts = Mutex<HashMap<u64, TransportAbort>>;
+
+struct SlowJob {
+    id: u64,
+    method: String,
+    params: Value,
+}
+
+#[derive(Default)]
+struct SlowQueue {
+    jobs: VecDeque<SlowJob>,
+    workers: usize,
+    closed: bool,
+}
 
 /// A running headless [`HostState`] with its background loops and multi-client subscriber hub.
 pub struct ManagedHost {
     host: Arc<HostState>,
     options: HostOptions,
     subscribers: Arc<Subscribers>,
+    reader_aborts: Arc<ReaderAborts>,
+    active_work: Arc<(Mutex<usize>, Condvar)>,
+    tools_addr: Option<SocketAddr>,
     latest_states: Arc<Mutex<Option<StatesReport>>>,
     next_client_id: AtomicU64,
     stop: Arc<AtomicBool>,
@@ -94,15 +122,27 @@ impl ManagedHost {
     /// Starts the background loops for `host` and returns a ready [`ManagedHost`].
     pub fn start(host: Arc<HostState>, options: HostOptions) -> Arc<Self> {
         let subscribers: Arc<Subscribers> = Arc::default();
+        let reader_aborts: Arc<ReaderAborts> = Arc::default();
+        let active_work: Arc<(Mutex<usize>, Condvar)> = Arc::new((Mutex::new(0), Condvar::new()));
         let latest_states: Arc<Mutex<Option<StatesReport>>> = Arc::default();
         let stop = Arc::new(AtomicBool::new(false));
         let plans_wake = Arc::new(Signal::new());
         let automations_wake = Arc::new(Signal::new());
+        let tools_addr = match tools::listen_headless(&host, stop.clone()) {
+            Ok(addr) => Some(addr),
+            Err(err) => {
+                eprintln!("server: cannot start headless tool listener: {err}");
+                None
+            }
+        };
 
         let managed = Arc::new(Self {
             host: host.clone(),
             options: options.clone(),
             subscribers,
+            reader_aborts,
+            active_work,
+            tools_addr,
             latest_states,
             next_client_id: AtomicU64::new(1),
             stop,
@@ -171,9 +211,27 @@ impl ManagedHost {
     /// Serves a client whose outbound [`PeerOut`] was already constructed (for example, after an initial handshake in
     /// [`crate::server::Server`]).
     pub fn serve_peer(&self, mut reader: impl TransportRead, out: Arc<PeerOut>) {
-        let client_id = self.register_subscriber(out.clone());
+        struct WorkGuard(Arc<(Mutex<usize>, Condvar)>);
+        impl Drop for WorkGuard {
+            fn drop(&mut self) {
+                let (lock, cvar) = &*self.0;
+                let mut n = lock.lock().unwrap_or_else(|p| p.into_inner());
+                *n = n.saturating_sub(1);
+                if *n == 0 {
+                    cvar.notify_all();
+                }
+            }
+        }
+        {
+            let mut n = self.active_work.0.lock().unwrap_or_else(|p| p.into_inner());
+            *n += 1;
+        }
+        let _peer_guard = WorkGuard(self.active_work.clone());
+
+        let client_id = self.register_subscriber(out.clone(), reader.abort_handle());
         let terminals: Arc<Mutex<HashMap<AgentKey, u64>>> = Arc::default();
-        let inflight: Arc<(Mutex<usize>, Condvar)> = Arc::new((Mutex::new(0), Condvar::new()));
+        let slow_pool: Arc<(Mutex<SlowQueue>, Condvar)> = Arc::new((Mutex::new(SlowQueue::default()), Condvar::new()));
+        let mut clean_shutdown_req = false;
 
         while !self.is_stopped() {
             let line = match reader.recv() {
@@ -192,8 +250,9 @@ impl ManagedHost {
             };
             let (Some(id), Some(method)) = (message.id, message.method) else { continue };
             if method == "shutdown" {
+                clean_shutdown_req = true;
                 if self.options.lifecycle == Lifecycle::Ephemeral {
-                    self.stop_agents_and_loops();
+                    self.stop.store(true, Ordering::Release);
                 }
                 let _ = out.respond(id, Ok(Value::Null));
                 break;
@@ -214,39 +273,100 @@ impl ManagedHost {
                 continue;
             }
 
-            // Slow commands (worktrees, merges, pull requests) run on bounded worker threads so subsequent requests on
-            // this connection are read without head-of-line blocking or unbounded thread creation.
-            {
-                let (lock, cvar) = &*inflight;
-                let mut active = lock.lock().unwrap_or_else(|p| p.into_inner());
-                while *active >= MAX_INFLIGHT_REQUESTS {
-                    active = cvar.wait(active).unwrap_or_else(|p| p.into_inner());
+            // Enqueue slow commands onto a bounded per-connection worker pool without blocking the reader thread so
+            // inline `cancel_clone` / `write` / `shutdown` and EOF are always processed immediately.
+            let spawn_worker = {
+                let mut q = slow_pool.0.lock().unwrap_or_else(|p| p.into_inner());
+                if q.jobs.len() >= MAX_QUEUED_SLOW_REQUESTS {
+                    drop(q);
+                    let _ = out.respond(id, Err(Error::internal("too many concurrent requests on connection".into())));
+                    continue;
                 }
-                *active += 1;
-            }
-            let host = self.host.clone();
-            let reply_out = out.clone();
-            let attached = terminals.clone();
-            let hello = self.hello_reply();
-            let inflight_slot = inflight.clone();
-            thread::spawn(move || {
-                struct SlotGuard(Arc<(Mutex<usize>, Condvar)>);
-                impl Drop for SlotGuard {
-                    fn drop(&mut self) {
-                        let (lock, cvar) = &*self.0;
-                        let mut active = lock.lock().unwrap_or_else(|p| p.into_inner());
-                        *active = active.saturating_sub(1);
-                        cvar.notify_one();
+                q.jobs.push_back(SlowJob { id, method, params: message.params });
+                if q.workers < MAX_INFLIGHT_REQUESTS {
+                    q.workers += 1;
+                    true
+                } else {
+                    false
+                }
+            };
+            if spawn_worker {
+                {
+                    let mut n = self.active_work.0.lock().unwrap_or_else(|p| p.into_inner());
+                    *n += 1;
+                }
+                let worker_guard = WorkGuard(self.active_work.clone());
+                let pool = slow_pool.clone();
+                let host = self.host.clone();
+                let reply_out = out.clone();
+                let attached = terminals.clone();
+                let stop_flag = self.stop.clone();
+                let hello = self.hello_reply();
+                if thread::Builder::new()
+                    .name("duolo-rpc-worker".into())
+                    .spawn(move || {
+                        let _wg = worker_guard;
+                        loop {
+                            let job = {
+                                let mut q = pool.0.lock().unwrap_or_else(|p| p.into_inner());
+                                match q.jobs.pop_front() {
+                                    Some(job) => job,
+                                    None => {
+                                        q.workers = q.workers.saturating_sub(1);
+                                        pool.1.notify_all();
+                                        break;
+                                    }
+                                }
+                            };
+                            if stop_flag.load(Ordering::Acquire) {
+                                let _ =
+                                    reply_out.respond(job.id, Err(Error::internal("server is shutting down".into())));
+                                continue;
+                            }
+                            let result = host.with_locale(|| {
+                                handle_request(&host, &reply_out, &attached, hello.clone(), &job.method, job.params)
+                            });
+                            let _ = reply_out.respond(job.id, result);
+                            if !crate::QUIET_COMMANDS.contains(&job.method.as_str()) {
+                                host.changed();
+                            }
+                        }
+                    })
+                    .is_err()
+                {
+                    let mut q = slow_pool.0.lock().unwrap_or_else(|p| p.into_inner());
+                    q.workers = q.workers.saturating_sub(1);
+                    if let Some(job) = q.jobs.pop_back() {
+                        drop(q);
+                        let _ = out.respond(job.id, Err(Error::internal("cannot spawn request worker".into())));
                     }
                 }
-                let _slot = SlotGuard(inflight_slot);
-                let result =
-                    host.with_locale(|| handle_request(&host, &reply_out, &attached, hello, &method, message.params));
-                let _ = reply_out.respond(id, result);
-                if !crate::QUIET_COMMANDS.contains(&method.as_str()) {
-                    host.changed();
+            }
+        }
+
+        // Stop accepting queued slow jobs if the peer disconnected abruptly, and wait for inflight slow workers so
+        // replies flush cleanly on `Ephemeral` shutdown and git/worktree writes finish before teardown.
+        {
+            let (lock, cvar) = &*slow_pool;
+            let mut q = lock.lock().unwrap_or_else(|p| p.into_inner());
+            q.closed = true;
+            if !clean_shutdown_req {
+                q.jobs.clear();
+            }
+            let wait_for = if self.options.lifecycle == Lifecycle::Ephemeral || clean_shutdown_req {
+                SHUTDOWN_DRAIN_TIMEOUT
+            } else {
+                PEER_FLUSH_TIMEOUT
+            };
+            let deadline = Instant::now() + wait_for;
+            while q.workers > 0 {
+                let rem = deadline.saturating_duration_since(Instant::now());
+                if rem.is_zero() {
+                    break;
                 }
-            });
+                let (next, _) = cvar.wait_timeout(q, rem).unwrap_or_else(|p| p.into_inner());
+                q = next;
+            }
         }
 
         self.unregister_subscriber(client_id);
@@ -261,12 +381,16 @@ impl ManagedHost {
         out.flush_close(PEER_FLUSH_TIMEOUT);
 
         if self.options.lifecycle == Lifecycle::Ephemeral {
+            drop(_peer_guard);
             self.shutdown();
         }
     }
 
-    fn register_subscriber(&self, out: Arc<PeerOut>) -> u64 {
+    fn register_subscriber(&self, out: Arc<PeerOut>, abort: Option<TransportAbort>) -> u64 {
         let id = self.next_client_id.fetch_add(1, Ordering::Relaxed);
+        if let Some(abort) = abort {
+            self.reader_aborts.lock().unwrap_or_else(|p| p.into_inner()).insert(id, abort);
+        }
         // Lock `latest_states` before inserting into `subscribers` so a new client neither misses the current
         // `task-states` report nor receives a stale one out of order.
         let cached = self.latest_states.lock().unwrap_or_else(|p| p.into_inner()).clone();
@@ -281,6 +405,7 @@ impl ManagedHost {
 
     fn unregister_subscriber(&self, id: u64) {
         self.subscribers.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
+        self.reader_aborts.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
     }
 
     fn stop_agents_and_loops(&self) {
@@ -288,16 +413,55 @@ impl ManagedHost {
         self.host.changed();
         self.plans_wake.raise();
         self.automations_wake.raise();
+        if let Some(addr) = self.tools_addr {
+            let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(100));
+        }
+        // Unblock all connected client readers and outbound writers so `serve_peer` and slow RPC workers exit promptly
+        // before `take_shutdown` terminates agent trees and releases the daemon lock.
+        let aborts: Vec<TransportAbort> =
+            self.reader_aborts.lock().unwrap_or_else(|p| p.into_inner()).drain().map(|(_, a)| a).collect();
+        for abort in aborts {
+            abort();
+        }
+        let outs: Vec<Arc<PeerOut>> =
+            self.subscribers.lock().unwrap_or_else(|p| p.into_inner()).drain().map(|(_, o)| o).collect();
+        for out in outs {
+            out.force_close();
+        }
         if !self.shut_down_once.swap(true, Ordering::AcqRel) {
             let stop_all = self.host.engine().take_shutdown();
             stop_all();
         }
     }
 
-    /// Stops background loops, terminates all running agents on this host and joins the background threads.
+    /// Stops background loops, disconnects active peers, drains inflight RPC workers, terminates all running agents on
+    /// this host, and joins the background threads.
     pub fn shutdown(&self) {
+        self.stop.store(true, Ordering::Release);
+        let aborts: Vec<TransportAbort> =
+            self.reader_aborts.lock().unwrap_or_else(|p| p.into_inner()).drain().map(|(_, a)| a).collect();
+        for abort in aborts {
+            abort();
+        }
+        let outs: Vec<Arc<PeerOut>> =
+            self.subscribers.lock().unwrap_or_else(|p| p.into_inner()).drain().map(|(_, o)| o).collect();
+        for out in outs {
+            out.force_close();
+        }
+        {
+            let (lock, cvar) = &*self.active_work;
+            let mut n = lock.lock().unwrap_or_else(|p| p.into_inner());
+            let deadline = Instant::now() + SHUTDOWN_DRAIN_TIMEOUT;
+            while *n > 0 {
+                let rem = deadline.saturating_duration_since(Instant::now());
+                if rem.is_zero() {
+                    break;
+                }
+                let (next, _) = cvar.wait_timeout(n, rem).unwrap_or_else(|p| p.into_inner());
+                n = next;
+            }
+        }
         self.stop_agents_and_loops();
-        self.subscribers.lock().unwrap_or_else(|p| p.into_inner()).clear();
         let handles: Vec<JoinHandle<()>> = std::mem::take(&mut *self.loops.lock().unwrap_or_else(|p| p.into_inner()));
         let current = thread::current().id();
         for handle in handles {
@@ -355,6 +519,7 @@ impl ManagedHost {
                     let alive = broadcast(&subs, events_val.as_ref(), snap_val.as_ref(), states_val.as_ref());
                     if ephemeral && !alive && last_states.is_some() {
                         // In ephemeral `--stdio` mode, a broken output pipe means the parent desktop is gone.
+                        stop.store(true, Ordering::Release);
                         break;
                     }
                 }
@@ -383,9 +548,15 @@ impl ManagedHost {
         let host = self.host.clone();
         let stop = self.stop.clone();
         let wake = self.automations_wake.clone();
+        let sweep = self.options.sweep_attachments;
         handles.push(thread::spawn(move || {
+            let mut last_sweep = Instant::now();
             while !stop.load(Ordering::Acquire) {
                 host.with_locale(|| live::run_due(&host));
+                if sweep && last_sweep.elapsed() >= SWEEP_ATTACHMENTS_EVERY {
+                    last_sweep = Instant::now();
+                    duolo_engine::ops::sweep_attachments(&host.engine);
+                }
                 wake.wait(duolo_engine::automation::CHECK_EVERY);
             }
         }));
@@ -478,8 +649,12 @@ fn attach_client(
     let key = AgentKey { task: TaskId(task), agent };
     let out = out.clone();
     let sink = Box::new(move |bytes: &[u8]| {
-        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-        let _ = out.notify("terminal", json!({ "task": task, "agent": agent, "data": data }));
+        for chunk in bytes.chunks(TERMINAL_CHUNK_BYTES) {
+            let data = base64::engine::general_purpose::STANDARD.encode(chunk);
+            if out.notify("terminal", json!({ "task": task, "agent": agent, "data": data })).is_err() {
+                break;
+            }
+        }
     });
     let engine = host.engine();
     if let Some(previous) = attached.lock().unwrap_or_else(|p| p.into_inner()).remove(&key) {

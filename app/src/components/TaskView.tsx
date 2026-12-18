@@ -5,6 +5,7 @@ import { useT } from "../i18n";
 
 import { api, type Task } from "../lib/api";
 import { bindDocuments, type DocumentChoice } from "../lib/documentLinks";
+import { canRevealLocally } from "../lib/hosts";
 import { useDiff } from "../lib/useDiff";
 import type { AgentOption, EnvStatus } from "../lib/agents";
 import { writerOf } from "../lib/format";
@@ -35,6 +36,7 @@ import { AgentTerminal } from "./AgentTerminal";
 import { AccountNoteBar } from "./AccountNoteBar";
 import { ModelNoteBar } from "./ModelNoteBar";
 import { FreshSessionBar } from "./FreshSessionBar";
+import { LocalLinks } from "./Markdown";
 
 interface Props {
   project: string;
@@ -69,7 +71,13 @@ const BOTH_PANELS_MIN = 1060;
 /** 任务页：顶部一行任务信息和审阅入口，下面就是写代码的 Agent 自己的命令行。 */
 export function TaskView(props: Props) {
   const writer = writerOf(props.task) ?? props.task.agents[0];
-  return <TaskContext key={writer.id} task={props.task}><TaskBody {...props} /></TaskContext>;
+  return (
+    <LocalLinks.Provider value={canRevealLocally(props.task.host)}>
+      <TaskContext key={writer.id} task={props.task}>
+        <TaskBody {...props} />
+      </TaskContext>
+    </LocalLinks.Provider>
+  );
 }
 
 function TaskBody(props: Props) {
@@ -78,8 +86,9 @@ function TaskBody(props: Props) {
   const t = useT();
   const agent = writerOf(task) ?? task.agents[0];
   const chat = agent.surface === "chat";
-  // Remote hosts do not provide the tool session required to resolve references.
-  const localAgent = !task.host && !props.bot && agent.kind !== "shell";
+  const contextAgent = !props.bot && agent.kind !== "shell";
+  // Local plugins operate on this computer's own project folders and terminals.
+  const localAgent = !task.host && contextAgent;
   const ref = { task: task.id, agent: agent.id };
   const diff = useDiff(task.inPlace ? null : task.id);
   const [changesOpen, setChangesOpen] = useState(false);
@@ -258,7 +267,7 @@ function TaskBody(props: Props) {
               />
             </>
           )}
-          {!chat && localAgent && <TerminalFooter agent={agent} onError={onError} />}
+          {!chat && contextAgent && <TerminalFooter agent={agent} onError={onError} />}
         </div>
         <PluginTaskPanel key={task.id} project={props.project} enabled={localAgent} task={task.id} onNative={(view) => openViewFor(view, task.id)} />
         {changesOpen && !task.inPlace && (

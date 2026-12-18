@@ -225,7 +225,9 @@ impl ReviewJob {
                                 review.cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
                                 run(review, *stream, &progress, &copy, &running, &cancelled)
                             }
-                            Reviewer::Interactive(agent) => run_interactive(agent, &prompt, &copy, &running, &cancelled),
+                            Reviewer::Interactive(agent) => {
+                                run_interactive(agent, &prompt, &copy, &running, &cancelled)
+                            }
                         }
                         .map(|out| own_paths(out, &copy, &worktree))
                     }

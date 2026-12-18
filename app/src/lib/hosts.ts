@@ -89,23 +89,25 @@ export function projectOn(project: string): { host: string; id: string } | null 
   return at < 0 ? null : { host: project.slice(0, at), id: project.slice(at + 1) };
 }
 
-/** A host's snapshot in the UI's numbering. Automations and plans stay on their host for now (step 5). */
+/** A host's snapshot in the UI's numbering. Its own dispatch bot project stays internal to that host. */
 export function remap(host: string, snapshot: Snapshot): Project[] {
-  return snapshot.projects.map((project) => ({
-    ...project,
-    id: remoteProject(host, project.id),
-    host,
-    tasks: project.tasks.map(
-      (task): Task => ({
-        ...task,
-        id: remoteTask(host, task.id),
-        host,
-        forkedFrom: task.forkedFrom == null ? null : remoteTask(host, task.forkedFrom),
-        automation: null,
-        plan: null,
-      }),
-    ),
-  }));
+  return snapshot.projects
+    .filter((project) => project.id !== snapshot.botProject)
+    .map((project) => ({
+      ...project,
+      id: remoteProject(host, project.id),
+      host,
+      tasks: project.tasks.map(
+        (task): Task => ({
+          ...task,
+          id: remoteTask(host, task.id),
+          host,
+          forkedFrom: task.forkedFrom == null ? null : remoteTask(host, task.forkedFrom),
+          automation: task.automation == null ? null : remoteTask(host, task.automation),
+          plan: null,
+        }),
+      ),
+    }));
 }
 
 /** A host's automations in the UI's numbering: their numbers, projects, tasks and the tasks their runs made. */
@@ -126,8 +128,27 @@ export function sameHost(a: string, b: string): boolean {
   return projectOn(a)?.host === projectOn(b)?.host;
 }
 
-const remote = new Map<string, { projects: Project[]; automations: Automation[]; running: number; needsInput: number }>();
+const remote = new Map<
+  string,
+  {
+    projects: Project[];
+    automations: Automation[];
+    automationsProject: string | null;
+    running: number;
+    needsInput: number;
+  }
+>();
 const statuses = new Map<string, HostInfo>();
+
+/** Whether `project` is the scratch folder for standalone (no-project) automations on this computer or a remote host. */
+export function isAutomationsProject(snap: Snapshot, project: string | null | undefined): boolean {
+  if (!project) return false;
+  if (project === snap.automationsProject) return true;
+  for (const host of remote.values()) {
+    if (host.automationsProject === project) return true;
+  }
+  return false;
+}
 
 /** This computer's snapshot with every connected host's projects after its own. The same object without hosts. */
 export function merge(local: Snapshot): Snapshot {
@@ -149,6 +170,7 @@ export function setRemote(host: string, snapshot: Snapshot | null) {
     remote.set(host, {
       projects: remap(host, snapshot),
       automations: remapAutomations(host, snapshot.automations),
+      automationsProject: snapshot.automationsProject ? remoteProject(host, snapshot.automationsProject) : null,
       running: snapshot.running,
       needsInput: snapshot.needsInput,
     });
@@ -177,9 +199,51 @@ export function hosts(): HostInfo[] {
 }
 
 const watchers = new Set<() => void>();
+const disconnectWatchers = new Set<(host: string, removed: boolean) => void>();
 
 function hostsChanged() {
   watchers.forEach((watch) => watch());
+}
+
+function notifyDisconnect(host: string, removed: boolean) {
+  disconnectWatchers.forEach((watch) => watch(host, removed));
+}
+
+/** Subscribes to host connection drops / reconnect resets (`removed = false`) and removals (`removed = true`). */
+export function onHostDisconnect(watch: (host: string, removed: boolean) => void): () => void {
+  disconnectWatchers.add(watch);
+  return () => void disconnectWatchers.delete(watch);
+}
+
+let initialHostsReady: Promise<void> = Promise.resolve();
+
+/**
+ * Waits briefly during app boot for any configured hosts still in `"connecting"` or `"installing"` to settle (and
+ * load their initial snapshot), so remote-only desktops do not prematurely flash Onboarding or overwrite saved layouts.
+ */
+export async function waitForInitialHosts(timeoutMs = 1500): Promise<void> {
+  await initialHostsReady;
+  const pending = () =>
+    [...statuses.values()].some(
+      (h) =>
+        h.status.state === "connecting" ||
+        h.status.state === "installing" ||
+        (h.status.state === "connected" && !remote.has(h.id)),
+    );
+  if (!pending()) return;
+  await new Promise<void>((resolve) => {
+    const timer = globalThis.setTimeout(() => done(), timeoutMs);
+    const check = () => {
+      if (!pending()) done();
+    };
+    const done = () => {
+      globalThis.clearTimeout(timer);
+      watchers.delete(check);
+      resolve();
+    };
+    watchers.add(check);
+    check();
+  });
 }
 
 /** Calls `watch` whenever a host is added or its status changes; returns how to stop. */
@@ -279,7 +343,13 @@ export function route(cmd: string, args?: Record<string, unknown>): Promise<unkn
       invoke<unknown>("host_call", { host: on, method: cmd, args: out }),
     );
   // A task's messages arrive in the order sent: one whose images are still going holds back the next.
-  const lane = cmd === "execute" && command?.type === "send_message" ? `${on}:${command.task}` : null;
+  const laneTask =
+    cmd === "execute" && command?.type === "send_message"
+      ? command.task
+      : cmd === "send_chat_context"
+        ? out.task
+        : null;
+  const lane = laneTask != null ? `${on}:${laneTask}` : null;
   let done: Promise<unknown>;
   if (lane) {
     done = (messageLanes.get(lane) ?? Promise.resolve()).catch(() => {}).then(call);
@@ -330,6 +400,7 @@ async function fetchSnapshot(host: string, changed: () => void) {
   try {
     await syncHost(host);
     changed();
+    hostsChanged();
   } catch (err) {
     console.error(`${host}: snapshot`, err);
   }
@@ -344,47 +415,63 @@ let remerge = () => {};
 
 export async function followHosts(changed: () => void): Promise<UnlistenFn> {
   remerge = changed;
-  const offs = await Promise.all([
-    listen<{ host: string; snapshot: Snapshot }>("host-snapshot", ({ payload }) => {
-      hostIndex(payload.host);
-      setRemote(payload.host, payload.snapshot);
-      changed();
-    }),
-    listen<{
-      host: string;
-      name?: string;
-      kind?: HostInfo["kind"];
-      url?: string;
-      hasToken?: boolean;
-      generation?: number;
-      status: HostStatus;
-    }>("host-status", ({ payload }) => {
-      const known = statuses.get(payload.host);
-      setHostStatus({
-        id: payload.host,
-        name: payload.name ?? known?.name ?? payload.host,
-        kind: payload.kind ?? known?.kind,
-        url: payload.url ?? known?.url,
-        hasToken: payload.hasToken ?? known?.hasToken,
-        generation: payload.generation ?? known?.generation,
-        status: payload.status,
-      });
-      if (payload.status.state === "connected") void fetchSnapshot(payload.host, changed);
-      // A removed host's projects go; a failed one's stay, shown as unreachable, until it is back.
-      if (payload.status.state === "stopped" && !known) setRemote(payload.host, null);
-      changed();
-      hostsChanged();
-    }),
-    listen<{ host: string; events: TaskEvent[] }>("host-task-events", ({ payload }) => {
-      void emit("task-events", numberEvents(payload.host, payload.events));
-    }),
-  ]);
-  for (const host of await invoke<HostInfo[]>("hosts_list").catch(() => [] as HostInfo[])) {
-    setHostStatus(host);
-    if (host.status.state === "connected") void fetchSnapshot(host.id, changed);
+  let markLoaded = () => {};
+  initialHostsReady = new Promise<void>((resolve) => {
+    markLoaded = resolve;
+  });
+  try {
+    const offs = await Promise.all([
+      listen<{ host: string; snapshot: Snapshot }>("host-snapshot", ({ payload }) => {
+        hostIndex(payload.host);
+        setRemote(payload.host, payload.snapshot);
+        changed();
+      }),
+      listen<{
+        host: string;
+        name?: string;
+        kind?: HostInfo["kind"];
+        url?: string;
+        hasToken?: boolean;
+        generation?: number;
+        status: HostStatus;
+      }>("host-status", ({ payload }) => {
+        const known = statuses.get(payload.host);
+        const prevGeneration = known?.generation;
+        const prevState = known?.status.state;
+        setHostStatus({
+          id: payload.host,
+          name: payload.name ?? known?.name ?? payload.host,
+          kind: payload.kind ?? known?.kind,
+          url: payload.url ?? known?.url,
+          hasToken: payload.hasToken ?? known?.hasToken,
+          generation: payload.generation ?? known?.generation,
+          status: payload.status,
+        });
+        if (
+          payload.status.state !== "connected" ||
+          (prevState === "connected" && payload.generation != null && payload.generation !== prevGeneration)
+        ) {
+          notifyDisconnect(payload.host, false);
+        }
+        if (payload.status.state === "connected") void fetchSnapshot(payload.host, changed);
+        // A removed host's projects go; a failed one's stay, shown as unreachable, until it is back.
+        if (payload.status.state === "stopped" && !known) setRemote(payload.host, null);
+        changed();
+        hostsChanged();
+      }),
+      listen<{ host: string; events: TaskEvent[] }>("host-task-events", ({ payload }) => {
+        void emit("task-events", numberEvents(payload.host, payload.events));
+      }),
+    ]);
+    for (const host of await invoke<HostInfo[]>("hosts_list").catch(() => [] as HostInfo[])) {
+      setHostStatus(host);
+      if (host.status.state === "connected") void fetchSnapshot(host.id, changed);
+    }
+    hostsChanged();
+    return () => offs.forEach((off) => off());
+  } finally {
+    markLoaded();
   }
-  hostsChanged();
-  return () => offs.forEach((off) => off());
 }
 
 /** Reloads the configured hosts list from the backend (for example right after adding or editing a remote server). */
@@ -404,6 +491,7 @@ export async function refreshHosts(): Promise<void> {
 export function forgetHost(host: string) {
   statuses.delete(host);
   setRemote(host, null);
+  notifyDisconnect(host, true);
   hostsChanged();
   remerge();
 }
@@ -439,4 +527,5 @@ export function resetHosts() {
   byIndex.clear();
   remote.clear();
   statuses.clear();
+  initialHostsReady = Promise.resolve();
 }

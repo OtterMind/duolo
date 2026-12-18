@@ -6,6 +6,7 @@ import { Check, LogIn, RefreshCw } from "lucide-react";
 import { useI18n } from "../i18n";
 import { pollVisible } from "../lib/visibility";
 import { api, type ProviderUsage, type AccountUsage, type UsageWindow } from "../lib/api";
+import { taskOn } from "../lib/hosts";
 import { pluginName } from "../lib/plugins";
 import { requestSetup } from "../lib/setup";
 import { accountName, ago, clock, day, duration, extraText, resetCaption, shortName, summaryWindows, windowName } from "../lib/usage";
@@ -313,7 +314,7 @@ function UsagePanel({
         </button>
       </div>
 
-      {usage.problem && <Problem usage={usage} now={now} />}
+      {usage.problem && <Problem usage={usage} now={now} remote={taskOn(task) !== null} />}
       {usage.windows.length === 0 && !usage.problem && <div className="usage-note meta">{t("usage.checking")}</div>}
 
       {usage.windows.length > 0 && (
@@ -450,16 +451,18 @@ function UsagePanel({
 
 /** Not checked: signed out offers signing in again; an expired token waits for the agent to renew it; otherwise how
  *  old the data shown is. */
-function Problem({ usage, now }: { usage: AccountUsage; now: number }) {
+function Problem({ usage, now, remote }: { usage: AccountUsage; now: number; remote: boolean }) {
   const { t, locale } = useI18n();
   if (usage.problem === "signedOut") {
     return (
       <div className="usage-note usage-problem">
         <span className="grow">{t("usage.signedOut")}</span>
-        <button className="btn small" onClick={() => requestSetup(usage.agent, usage.account)}>
-          <LogIn size={12} strokeWidth={2} />
-          {t("usage.signIn")}
-        </button>
+        {!remote && (
+          <button className="btn small" onClick={() => requestSetup(usage.agent, usage.account)}>
+            <LogIn size={12} strokeWidth={2} />
+            {t("usage.signIn")}
+          </button>
+        )}
       </div>
     );
   }

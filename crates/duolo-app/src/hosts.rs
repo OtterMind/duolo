@@ -56,8 +56,7 @@ fn on_event(app: &AppHandle, event: Event) {
             let meta = app.state::<AppState>().hosts.get().and_then(|h| h.entry_with_generation(&host));
             match status {
                 Status::Connected { .. } => {
-                    let persistent =
-                        meta.as_ref().is_some_and(|(_, entry)| matches!(entry.launch, Launch::Remote { .. }));
+                    let persistent = meta.as_ref().is_some_and(|(_, entry)| entry.launch.is_persistent());
                     remote.set_persistent(&host, persistent);
                     remote.changed(&host);
                 }
@@ -238,7 +237,7 @@ static HOSTS_FILE: Mutex<()> = Mutex::new(());
 fn edit_hosts_file(state: &AppState, change: impl FnOnce(&mut HostsFile)) -> Res<()> {
     let _one = HOSTS_FILE.lock().unwrap_or_else(|p| p.into_inner());
     let paths = state.engine().paths().clone();
-    let (mut file, aside) = HostsFile::load_or_set_aside(&paths);
+    let (mut file, aside) = HostsFile::load_or_set_aside(&paths)?;
     if let Some(aside) = aside {
         eprintln!("hosts: hosts.json was broken; kept as {} and started over", aside.display());
     }
@@ -489,6 +488,9 @@ pub async fn local_server_start(
         };
         let resolved =
             duolo_host::server::resolve_server(&root, None, listen.clone(), token.clone(), workspace.clone())?;
+        if duolo_host::server::DaemonLock::is_locked(&resolved.data_dir) {
+            return Err(UserError::ServerAlreadyRunning { dir: resolved.data_dir.display().to_string() }.into());
+        }
         let exe = crate::platform::cli_program(std::env::current_exe()?);
         let mut args: Vec<std::ffi::OsString> = vec![duolo_cli::CLI_ARG.into(), "serve".into()];
         if let Some(addr) = listen {

@@ -29,13 +29,14 @@ use crate::{Error, HostState};
 
 pub use auth::{Authenticator, SingleUserAuth, StaticAuth, UserConfig};
 pub use config::{
-    check_listen_security, resolve_data_dir, resolve_server, ResolvedServer, ServerConfigFile, UserEntry,
+    check_listen_security, expand_tilde, resolve_data_dir, resolve_server, ResolvedServer, ServerConfigFile, UserEntry,
     DEFAULT_LISTEN,
 };
 pub use daemon::{DaemonGuard, DaemonLock, DaemonState, DaemonStatus};
 pub use instance::{HostOptions, Lifecycle, ManagedHost};
 pub use transport::{
-    channel_pair, ChannelReader, ChannelWriter, LineReader, LineWriter, PeerOut, TransportRead, TransportWrite,
+    channel_pair, ChannelReader, ChannelWriter, LineReader, LineWriter, PeerOut, TransportAbort, TransportRead,
+    TransportWrite,
 };
 pub use ws::{normalize_ws_url, WsServer, WsServerHandle};
 
@@ -73,10 +74,17 @@ impl HostFactory for DefaultHostFactory {
         paths.ensure()?;
         let settings = duolo_core::Settings::load(&paths.settings_file()).unwrap_or_default();
         let mut engine = Engine::open(paths.clone())?;
-        if user.id != "default" || user.agent_home.is_some() {
-            std::fs::create_dir_all(&agent_home)?;
+        let isolate = user.isolated_home || user.id != "default" || user.agent_home.is_some();
+        if isolate {
+            duolo_core::store::ensure_private_dir(&agent_home)?;
             engine.set_tenant_home(agent_home);
         }
+        let agents = engine.available_agents();
+        std::thread::scope(|scope| {
+            for plugin in agents.iter() {
+                scope.spawn(move || plugin.probe_hook_version());
+            }
+        });
         if let Some(hook) = &self.hook_program {
             engine.set_hook_program(hook.clone());
         }
@@ -93,7 +101,7 @@ impl HostFactory for DefaultHostFactory {
         host.isolate_locale(initial_locale);
         if let Some(workspace) = &user.workspace {
             host.set_workspace(workspace.clone());
-        } else if user.id != "default" {
+        } else if isolate {
             let default_ws = paths.root().parent().unwrap_or_else(|| paths.root()).join("workspace");
             let _ = std::fs::create_dir_all(&default_ws);
             host.set_workspace(default_ws);
@@ -239,11 +247,18 @@ impl Server {
     /// `params.token` before routing all subsequent messages to that user's persistent [`ManagedHost`].
     pub fn serve_connection(&self, mut reader: impl TransportRead, writer: impl TransportWrite) {
         const MAX_PRE_AUTH_ATTEMPTS: usize = 2;
+        const MAX_HANDSHAKE_BYTES: usize = 16 * 1024;
+        const HANDSHAKE_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
         const HANDSHAKE_FLUSH: std::time::Duration = std::time::Duration::from_secs(2);
 
         let out = Arc::new(PeerOut::new(writer));
         let mut pre_auth_attempts = 0usize;
+        let started = std::time::Instant::now();
         let tenant = loop {
+            if started.elapsed() >= HANDSHAKE_LIMIT {
+                out.flush_close(HANDSHAKE_FLUSH);
+                return;
+            }
             let line = match reader.recv() {
                 Ok(Some(line)) => line,
                 Ok(None) | Err(_) => {
@@ -251,7 +266,17 @@ impl Server {
                     return;
                 }
             };
+            if line.len() > MAX_HANDSHAKE_BYTES {
+                eprintln!("server: rejecting oversized pre-auth handshake frame ({} bytes)", line.len());
+                out.flush_close(HANDSHAKE_FLUSH);
+                return;
+            }
             if line.trim().is_empty() {
+                pre_auth_attempts += 1;
+                if pre_auth_attempts >= MAX_PRE_AUTH_ATTEMPTS {
+                    out.flush_close(HANDSHAKE_FLUSH);
+                    return;
+                }
                 continue;
             }
             let message: Incoming = match serde_json::from_str(&line) {
@@ -315,7 +340,8 @@ impl Server {
         writer: impl TransportWrite,
     ) {
         let server = self.clone();
-        thread::spawn(move || server.serve_connection(reader, writer));
+        let _ =
+            thread::Builder::new().name("duolo-srv-conn".into()).spawn(move || server.serve_connection(reader, writer));
     }
 
     /// Stops every active user tenant and all of their running agents in parallel.
@@ -552,5 +578,58 @@ mod tests {
         assert!(server.active_users().is_empty(), "failed auth must not boot a tenant");
 
         server.shutdown();
+    }
+
+    #[test]
+    fn autodiscovers_server_toml_and_isolates_named_users_including_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("duolo-home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("server.toml"),
+            r#"
+listen = "127.0.0.1:7612"
+[[users]]
+id = "default"
+token = "tok-default"
+"#,
+        )
+        .unwrap();
+        let resolved = resolve_server(&home, None, None, None, None).unwrap();
+        assert_eq!(resolved.listen, "127.0.0.1:7612");
+        let user = resolved.auth.authenticate(Some("tok-default")).unwrap();
+        assert_eq!(user.id, "default");
+        assert!(user.isolated_home, "named [[users]] entries in server.toml always isolate agent state");
+    }
+
+    #[test]
+    fn ws_connects_over_ipv6_loopback_and_rejects_oversized_preauth_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth = StaticAuth::new().with_user("tok-v6", UserConfig::new("alice"));
+        let server = Server::new(dir.path().join("v6-state"), auth, DefaultHostFactory::new());
+        let Ok(bound) = WsServer::bind("[::1]:0", server) else {
+            // Skip gracefully on minimal containers with IPv6 loopback disabled.
+            return;
+        };
+        let mut handle = bound.spawn();
+        let url = handle.url();
+        assert!(url.starts_with("ws://[::1]:"), "unexpected IPv6 URL: {url}");
+
+        // Unauthenticated client sending >16 KiB frame before `hello` is dropped immediately.
+        let (mut bad_read, mut bad_write) = ws::connect(&url, None).unwrap();
+        let huge = format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"hello\",\"params\":{{\"pad\":\"{}\"}}}}",
+            "x".repeat(24 * 1024)
+        );
+        let _ = bad_write.send(&huge);
+        assert!(bad_read.recv().is_err() || bad_read.recv().ok().flatten().is_none());
+
+        // Valid IPv6 loopback connection with bearer token succeeds.
+        let (read, write) = ws::connect(&url, Some("tok-v6")).unwrap();
+        let remote = Remote::start_transport(read, write, |_, _| {}, || {});
+        let hello = remote.hello_with_token(Some("tok-v6"), Duration::from_secs(5)).unwrap();
+        assert_eq!(hello.user.as_deref(), Some("alice"));
+        remote.close_transport();
+        handle.shutdown();
     }
 }

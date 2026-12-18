@@ -1,17 +1,17 @@
 //! Full-duplex WebSocket server listener and client connector for [`crate::server::Server`].
 //!
-//! - On plain TCP (`ws://`), the underlying `TcpStream` is cloned after handshake so reads block natively in the OS
-//!   kernel with zero idle CPU while outbound frames (`Message::Text`, `Pong`, `Close`) serialize atomically through a
-//!   shared frame lock without head-of-line blocking or mid-frame interleaving.
-//! - On TLS client connections (`wss://`), a dedicated pump thread multiplexes inbound and outbound frames over the
-//!   single `rustls` session using built-in `webpki` root certificates.
-//! - The server port also answers plain HTTP `GET /healthz` probes with `200 OK`.
+//! - On both plain TCP (`ws://`) and TLS (`wss://`), the underlying `TcpStream` is cloned after handshake so reads
+//!   block natively in the OS kernel with zero idle CPU while outbound frames (`Message::Text`, `Pong`, `Close`)
+//!   serialize atomically through a shared frame lock (and shared in-memory `rustls::ClientConnection` on `wss://`)
+//!   with zero polling latency and direct TCP backpressure.
+//! - The server port also answers plain HTTP `GET /healthz` probes (`200 OK`) and loopback-authenticated `/admin/*`
+//!   daemon control requests.
 
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, Cursor, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -19,23 +19,21 @@ use anyhow::{anyhow, bail, Context, Result};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tungstenite::protocol::{Role, WebSocketConfig};
-use tungstenite::stream::MaybeTlsStream;
-use tungstenite::{Connector, Message, WebSocket};
+use tungstenite::{Message, WebSocket};
 
 use crate::server::auth::{constant_time_eq, UserConfig};
 use crate::server::daemon::{connectable_ws_url, loopback_addr, now_unix_secs, DaemonStatus};
-use crate::server::transport::{TransportRead, TransportWrite};
+use crate::server::transport::{TransportAbort, TransportRead, TransportWrite};
 use crate::server::Server;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const SOCKET_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
-const TLS_POLL_BUSY: Duration = Duration::from_millis(15);
-const TLS_POLL_IDLE: Duration = Duration::from_millis(200);
-const TLS_BUSY_FOR: Duration = Duration::from_secs(5);
+const MAX_HANDSHAKE_WS_BYTES: usize = 16 * 1024;
 const MAX_WS_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_WS_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const MAX_HTTP_HEAD_BYTES: usize = 8192;
+const MAX_ACTIVE_CONNECTIONS: usize = 256;
 
 fn ws_config() -> WebSocketConfig {
     let mut cfg = WebSocketConfig::default();
@@ -44,10 +42,40 @@ fn ws_config() -> WebSocketConfig {
     cfg
 }
 
-type SharedTcp = Arc<Mutex<TcpStream>>;
+fn handshake_ws_config() -> WebSocketConfig {
+    let mut cfg = WebSocketConfig::default();
+    cfg.max_message_size = Some(MAX_HANDSHAKE_WS_BYTES);
+    cfg.max_frame_size = Some(MAX_HANDSHAKE_WS_BYTES);
+    cfg
+}
 
-/// Stream half given to the reading [`WebSocket`]: reads directly from `reader` without holding `writer`, and flushes
-/// any outbound control frames (`101 Switching Protocols`, `Pong`, `Close`) atomically under `writer`.
+type SharedTcp = Arc<Mutex<TcpStream>>;
+type SharedTls = Arc<Mutex<rustls::ClientConnection>>;
+
+fn make_tcp_abort(stream: &TcpStream) -> Option<TransportAbort> {
+    let clone = stream.try_clone().ok()?;
+    Some(Arc::new(move || {
+        let _ = clone.shutdown(Shutdown::Both);
+    }))
+}
+
+fn write_tcp_atomic(writer: &SharedTcp, bytes: &[u8]) -> io::Result<()> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    let mut guard = writer.lock().unwrap_or_else(|p| p.into_inner());
+    let res = guard.write_all(bytes).and_then(|()| guard.flush());
+    if res.is_err() {
+        // Shut down the socket immediately on any partial write failure so no subsequent frame can interleave into a
+        // half-written WebSocket or TLS record.
+        let _ = guard.shutdown(Shutdown::Both);
+    }
+    res
+}
+
+/// Stream half given to the reading [`WebSocket`] on plain `ws://`: reads directly from `reader` without holding
+/// `writer`, and flushes any outbound control frames (`101 Switching Protocols`, `Pong`, `Close`) atomically under
+/// `writer`.
 struct ReadHalf {
     reader: TcpStream,
     writer: SharedTcp,
@@ -70,15 +98,15 @@ impl Write for ReadHalf {
         if self.out_buf.is_empty() {
             return Ok(());
         }
-        let mut guard = self.writer.lock().unwrap_or_else(|p| p.into_inner());
-        let res = guard.write_all(&self.out_buf).and_then(|()| guard.flush());
+        let res = write_tcp_atomic(&self.writer, &self.out_buf);
         self.out_buf.clear();
         res
     }
 }
 
-/// Write-only stream given to the outbound [`WebSocket`]: buffers each complete frame and writes it atomically under
-/// `writer` on `flush()`. Dropping this half shuts down the underlying TCP socket so a blocked reader wakes at once.
+/// Write-only stream given to the outbound [`WebSocket`] on plain `ws://`: buffers each complete frame and writes it
+/// atomically under `writer` on `flush()`. Dropping this half shuts down the underlying TCP socket so a blocked reader
+/// wakes at once.
 struct AtomicFrameWriter {
     writer: SharedTcp,
     out_buf: Vec<u8>,
@@ -100,8 +128,7 @@ impl Write for AtomicFrameWriter {
         if self.out_buf.is_empty() {
             return Ok(());
         }
-        let mut guard = self.writer.lock().unwrap_or_else(|p| p.into_inner());
-        let res = guard.write_all(&self.out_buf).and_then(|()| guard.flush());
+        let res = write_tcp_atomic(&self.writer, &self.out_buf);
         self.out_buf.clear();
         res
     }
@@ -115,57 +142,203 @@ impl Drop for AtomicFrameWriter {
     }
 }
 
+fn drain_tls_writes(tls: &mut rustls::ClientConnection) -> io::Result<Vec<u8>> {
+    let mut cipher = Vec::new();
+    while tls.wants_write() {
+        tls.write_tls(&mut cipher)?;
+    }
+    Ok(cipher)
+}
+
+/// Full-duplex reading half for `wss://` TLS WebSockets: blocks natively in `reader.read` without holding any mutex,
+/// decrypts records through `tls` in memory, and flushes any TLS control / WebSocket `Pong` writes via `writer`.
+/// Lock order is strictly `tls` (pure memory) -> `writer` (socket I/O), never the reverse.
+struct TlsReadHalf {
+    reader: TcpStream,
+    writer: SharedTcp,
+    tls: SharedTls,
+    out_buf: Vec<u8>,
+}
+
+impl Read for TlsReadHalf {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let pending_cipher = {
+                let mut tls = self.tls.lock().unwrap_or_else(|p| p.into_inner());
+                match tls.reader().read(buf) {
+                    Ok(n) => return Ok(n),
+                    Err(err) if err.kind() == ErrorKind::WouldBlock => drain_tls_writes(&mut tls)?,
+                    Err(err) => return Err(err),
+                }
+            };
+            if !pending_cipher.is_empty() {
+                write_tcp_atomic(&self.writer, &pending_cipher)?;
+            }
+
+            let mut cipher_in = [0u8; 16 * 1024];
+            let n = self.reader.read(&mut cipher_in)?;
+            if n == 0 {
+                return Ok(0);
+            }
+
+            let (read_res, pending_after) = {
+                let mut tls = self.tls.lock().unwrap_or_else(|p| p.into_inner());
+                let mut cursor = Cursor::new(&cipher_in[..n]);
+                while (cursor.position() as usize) < n {
+                    let consumed = tls.read_tls(&mut cursor)?;
+                    tls.process_new_packets().map_err(|e| io::Error::new(ErrorKind::InvalidData, e))?;
+                    if consumed == 0 {
+                        break;
+                    }
+                }
+                let out_cipher = drain_tls_writes(&mut tls)?;
+                let res = tls.reader().read(buf);
+                (res, out_cipher)
+            };
+            if !pending_after.is_empty() {
+                write_tcp_atomic(&self.writer, &pending_after)?;
+            }
+            match read_res {
+                Ok(k) => return Ok(k),
+                // A post-handshake TLS 1.3 control record (e.g. `NewSessionTicket`) carries zero application bytes;
+                // loop to read the next record.
+                Err(err) if err.kind() == ErrorKind::WouldBlock => continue,
+                Err(err) => return Err(err),
+            }
+        }
+    }
+}
+
+impl Write for TlsReadHalf {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.out_buf.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.out_buf.is_empty() {
+            return Ok(());
+        }
+        let cipher = {
+            let mut tls = self.tls.lock().unwrap_or_else(|p| p.into_inner());
+            tls.writer().write_all(&self.out_buf)?;
+            self.out_buf.clear();
+            drain_tls_writes(&mut tls)?
+        };
+        write_tcp_atomic(&self.writer, &cipher)
+    }
+}
+
+/// Full-duplex write-only half for `wss://` TLS WebSockets: encrypts each complete WebSocket frame in memory under
+/// `tls` and writes the resulting TLS record(s) atomically to `writer` with zero polling delay.
+struct AtomicTlsFrameWriter {
+    tls: SharedTls,
+    writer: SharedTcp,
+    out_buf: Vec<u8>,
+}
+
+impl Read for AtomicTlsFrameWriter {
+    fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::new(ErrorKind::Unsupported, "write-only TLS WebSocket half"))
+    }
+}
+
+impl Write for AtomicTlsFrameWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.out_buf.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.out_buf.is_empty() {
+            return Ok(());
+        }
+        let cipher = {
+            let mut tls = self.tls.lock().unwrap_or_else(|p| p.into_inner());
+            tls.writer().write_all(&self.out_buf)?;
+            self.out_buf.clear();
+            drain_tls_writes(&mut tls)?
+        };
+        write_tcp_atomic(&self.writer, &cipher)
+    }
+}
+
+impl Drop for AtomicTlsFrameWriter {
+    fn drop(&mut self) {
+        if let Ok(guard) = self.writer.lock() {
+            let _ = guard.shutdown(Shutdown::Both);
+        }
+    }
+}
+
+fn read_ws_text<S: Read + Write>(
+    ws: &mut WebSocket<S>,
+    handshake_deadline: Option<Instant>,
+) -> io::Result<Option<String>> {
+    loop {
+        if let Some(deadline) = handshake_deadline {
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(ErrorKind::TimedOut, "WebSocket authentication handshake timed out"));
+            }
+        }
+        match ws.read() {
+            Ok(Message::Text(text)) => return Ok(Some(text.to_string())),
+            Ok(Message::Binary(bytes)) => {
+                if let Ok(text) = String::from_utf8(bytes.to_vec()) {
+                    return Ok(Some(text));
+                }
+            }
+            Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {
+                ws.flush().map_err(|e| io::Error::new(ErrorKind::BrokenPipe, e.to_string()))?;
+            }
+            Ok(Message::Close(frame)) => {
+                let _ = ws.flush();
+                if let Some(f) = frame.filter(|f| u16::from(f.code) >= 4000) {
+                    return Err(io::Error::other(format!("WebSocket closed ({}): {}", u16::from(f.code), f.reason)));
+                }
+                return Ok(None);
+            }
+            Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
+                return Ok(None);
+            }
+            Err(tungstenite::Error::Io(err))
+                if matches!(
+                    err.kind(),
+                    ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset | ErrorKind::BrokenPipe
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(err) => return Err(io::Error::other(err.to_string())),
+        }
+    }
+}
+
 struct SplitWsReader {
     ws: WebSocket<ReadHalf>,
+    handshake_deadline: Option<Instant>,
+    abort: Option<TransportAbort>,
 }
 
 impl TransportRead for SplitWsReader {
     fn recv(&mut self) -> io::Result<Option<String>> {
-        loop {
-            match self.ws.read() {
-                Ok(Message::Text(text)) => return Ok(Some(text.to_string())),
-                Ok(Message::Binary(bytes)) => {
-                    if let Ok(text) = String::from_utf8(bytes.to_vec()) {
-                        return Ok(Some(text));
-                    }
-                }
-                Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {
-                    let _ = self.ws.flush();
-                }
-                Ok(Message::Close(frame)) => {
-                    let _ = self.ws.flush();
-                    if let Some(f) = frame.filter(|f| u16::from(f.code) >= 4000) {
-                        return Err(io::Error::other(format!(
-                            "WebSocket closed ({}): {}",
-                            u16::from(f.code),
-                            f.reason
-                        )));
-                    }
-                    return Ok(None);
-                }
-                Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
-                    return Ok(None);
-                }
-                Err(tungstenite::Error::Io(err))
-                    if matches!(
-                        err.kind(),
-                        ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset | ErrorKind::BrokenPipe
-                    ) =>
-                {
-                    return Ok(None);
-                }
-                Err(err) => return Err(io::Error::other(err.to_string())),
-            }
-        }
+        read_ws_text(&mut self.ws, self.handshake_deadline)
     }
 
     fn finish_handshake(&mut self) -> io::Result<()> {
+        self.handshake_deadline = None;
+        self.ws.set_config(|c| *c = ws_config());
         self.ws.get_ref().reader.set_read_timeout(None)
+    }
+
+    fn abort_handle(&self) -> Option<TransportAbort> {
+        self.abort.clone()
     }
 }
 
 struct SplitWsWriter {
     ws: WebSocket<AtomicFrameWriter>,
+    abort: Option<TransportAbort>,
 }
 
 impl TransportWrite for SplitWsWriter {
@@ -174,35 +347,81 @@ impl TransportWrite for SplitWsWriter {
             .send(Message::Text(message.to_string().into()))
             .map_err(|err| io::Error::new(ErrorKind::BrokenPipe, err.to_string()))
     }
+
+    fn abort_handle(&self) -> Option<TransportAbort> {
+        self.abort.clone()
+    }
 }
 
-/// Normalizes a user-supplied server address or URL into a canonical `ws://` or `wss://` URL.
+struct SplitTlsWsReader {
+    ws: WebSocket<TlsReadHalf>,
+    handshake_deadline: Option<Instant>,
+    abort: Option<TransportAbort>,
+}
+
+impl TransportRead for SplitTlsWsReader {
+    fn recv(&mut self) -> io::Result<Option<String>> {
+        read_ws_text(&mut self.ws, self.handshake_deadline)
+    }
+
+    fn finish_handshake(&mut self) -> io::Result<()> {
+        self.handshake_deadline = None;
+        self.ws.set_config(|c| *c = ws_config());
+        self.ws.get_ref().reader.set_read_timeout(None)
+    }
+
+    fn abort_handle(&self) -> Option<TransportAbort> {
+        self.abort.clone()
+    }
+}
+
+struct SplitTlsWsWriter {
+    ws: WebSocket<AtomicTlsFrameWriter>,
+    abort: Option<TransportAbort>,
+}
+
+impl TransportWrite for SplitTlsWsWriter {
+    fn send(&mut self, message: &str) -> io::Result<()> {
+        self.ws
+            .send(Message::Text(message.to_string().into()))
+            .map_err(|err| io::Error::new(ErrorKind::BrokenPipe, err.to_string()))
+    }
+
+    fn abort_handle(&self) -> Option<TransportAbort> {
+        self.abort.clone()
+    }
+}
+
+/// Normalizes a user-supplied server address or URL into a canonical `ws://` or `wss://` URL (case-insensitive on
+/// URL schemes, supporting IPv4, DNS hostnames, and bracketed IPv6 literals such as `[::1]:7500`).
 pub fn normalize_ws_url(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         bail!("server URL cannot be empty");
     }
-    let url = if let Some(rest) = trimmed.strip_prefix("http://") {
-        format!("ws://{rest}")
-    } else if let Some(rest) = trimmed.strip_prefix("https://") {
-        format!("wss://{rest}")
-    } else if trimmed.starts_with("ws://") || trimmed.starts_with("wss://") {
-        trimmed.to_string()
-    } else if trimmed.contains("://") {
-        bail!("unsupported server URL scheme in {trimmed:?}; expected ws:// or wss://");
+    let url = if let Some((scheme, rest)) = trimmed.split_once("://") {
+        if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("ws") {
+            format!("ws://{rest}")
+        } else if scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("wss") {
+            format!("wss://{rest}")
+        } else {
+            bail!("unsupported server URL scheme in {trimmed:?}; expected ws:// or wss://");
+        }
     } else {
         format!("ws://{trimmed}")
     };
     let req = url.as_str().into_client_request().map_err(|e| anyhow!("invalid server URL {trimmed:?}: {e}"))?;
     let uri = req.uri();
-    if uri.host().is_none_or(str::is_empty) {
+    let host = uri.host().map(|h| h.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(h));
+    if host.is_none_or(str::is_empty) {
         bail!("server URL {trimmed:?} has no host");
     }
     Ok(url)
 }
 
 /// Connects to a remote Duolo server over `ws://` or `wss://`, returning a full-duplex `(reader, writer)` transport
-/// pair. When `token` is provided, it is sent in the `Authorization: Bearer` upgrade header as well.
+/// pair. `HANDSHAKE_TIMEOUT` remains active on the returned reader until [`TransportRead::finish_handshake`] is called
+/// by the higher-level protocol handshake (`Remote::hello_with_token` or `connect_relay`).
 pub fn connect(raw_url: &str, token: Option<&str>) -> Result<(Box<dyn TransportRead + Send>, Box<dyn TransportWrite>)> {
     let url = normalize_ws_url(raw_url)?;
     let mut req = url.as_str().into_client_request().context("invalid WebSocket URL")?;
@@ -213,36 +432,58 @@ pub fn connect(raw_url: &str, token: Option<&str>) -> Result<(Box<dyn TransportR
     }
     let uri = req.uri().clone();
     let tls = uri.scheme_str() == Some("wss");
-    let host = uri.host().ok_or_else(|| anyhow!("server URL has no host"))?;
+    let raw_host = uri.host().ok_or_else(|| anyhow!("server URL has no host"))?;
+    let host = raw_host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(raw_host);
     let port = uri.port_u16().unwrap_or(if tls { 443 } else { 80 });
 
-    let stream = dial_tcp(host, port)?;
+    let mut stream = dial_tcp(host, port)?;
     stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
+    stream.set_write_timeout(Some(SOCKET_WRITE_TIMEOUT))?;
+    let abort = make_tcp_abort(&stream);
+    let deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
 
     if !tls {
-        stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
-        stream.set_write_timeout(Some(SOCKET_WRITE_TIMEOUT))?;
         let write_clone = stream.try_clone()?;
         let shared = Arc::new(Mutex::new(write_clone));
         let read_half = ReadHalf { reader: stream, writer: shared.clone(), out_buf: Vec::new() };
         let (ws_read, _) = tungstenite::client::client_with_config(req, read_half, Some(ws_config()))
             .map_err(map_client_handshake_err)?;
-        // Clear the handshake read timeout so the idle reader blocks cleanly in the OS kernel.
-        ws_read.get_ref().reader.set_read_timeout(None)?;
         let ws_write = WebSocket::from_raw_socket(
             AtomicFrameWriter { writer: shared, out_buf: Vec::new() },
             Role::Client,
             Some(ws_config()),
         );
-        return Ok((Box::new(SplitWsReader { ws: ws_read }), Box::new(SplitWsWriter { ws: ws_write })));
+        return Ok((
+            Box::new(SplitWsReader { ws: ws_read, handshake_deadline: deadline, abort: abort.clone() }),
+            Box::new(SplitWsWriter { ws: ws_write, abort }),
+        ));
     }
 
-    stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
-    stream.set_write_timeout(Some(SOCKET_WRITE_TIMEOUT))?;
-    let (socket, _) =
-        tungstenite::client_tls_with_config(req, stream, Some(ws_config()), Some(Connector::Rustls(tls_config())))
-            .map_err(map_client_handshake_err)?;
-    Ok(spawn_tls_pump(socket))
+    let server_name = rustls::pki_types::ServerName::try_from(host)
+        .map_err(|e| anyhow!("invalid TLS server name {host:?}: {e}"))?
+        .to_owned();
+    let mut tls_conn =
+        rustls::ClientConnection::new(tls_config(), server_name).context("cannot initialize TLS client session")?;
+    while tls_conn.is_handshaking() {
+        tls_conn.complete_io(&mut stream).context("TLS handshake with server failed")?;
+    }
+    let write_clone = stream.try_clone()?;
+    let shared_tcp = Arc::new(Mutex::new(write_clone));
+    let shared_tls = Arc::new(Mutex::new(tls_conn));
+    let read_half =
+        TlsReadHalf { reader: stream, writer: shared_tcp.clone(), tls: shared_tls.clone(), out_buf: Vec::new() };
+    let (ws_read, _) =
+        tungstenite::client::client_with_config(req, read_half, Some(ws_config())).map_err(map_client_handshake_err)?;
+    let ws_write = WebSocket::from_raw_socket(
+        AtomicTlsFrameWriter { tls: shared_tls, writer: shared_tcp, out_buf: Vec::new() },
+        Role::Client,
+        Some(ws_config()),
+    );
+    Ok((
+        Box::new(SplitTlsWsReader { ws: ws_read, handshake_deadline: deadline, abort: abort.clone() }),
+        Box::new(SplitTlsWsWriter { ws: ws_write, abort }),
+    ))
 }
 
 fn map_client_handshake_err<M: tungstenite::handshake::HandshakeRole>(
@@ -282,110 +523,6 @@ fn tls_config() -> Arc<rustls::ClientConfig> {
         .with_root_certificates(roots)
         .with_no_client_auth();
     Arc::new(config)
-}
-
-/// Multiplexes a `wss://` TLS WebSocket on a dedicated pump thread when the underlying stream is encrypted.
-fn spawn_tls_pump(
-    mut socket: WebSocket<MaybeTlsStream<TcpStream>>,
-) -> (Box<dyn TransportRead + Send>, Box<dyn TransportWrite>) {
-    let mut current_poll = TLS_POLL_BUSY;
-    if let MaybeTlsStream::Rustls(tls) = socket.get_ref() {
-        let _ = tls.sock.set_read_timeout(Some(current_poll));
-    }
-    let (in_tx, in_rx) = mpsc::channel::<io::Result<String>>();
-    let (out_tx, out_rx) = mpsc::channel::<String>();
-
-    thread::spawn(move || {
-        let mut last_active = Instant::now();
-        loop {
-            let mut disconnected = false;
-            let mut wrote = false;
-            loop {
-                match out_rx.try_recv() {
-                    Ok(msg) => {
-                        if socket.send(Message::Text(msg.into())).is_err() {
-                            return;
-                        }
-                        wrote = true;
-                    }
-                    Err(mpsc::TryRecvError::Empty) => break,
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        disconnected = true;
-                        break;
-                    }
-                }
-            }
-            if wrote {
-                last_active = Instant::now();
-            }
-            if disconnected {
-                let _ = socket.close(None);
-                let _ = socket.flush();
-                return;
-            }
-
-            let wanted = if last_active.elapsed() < TLS_BUSY_FOR { TLS_POLL_BUSY } else { TLS_POLL_IDLE };
-            if wanted != current_poll {
-                current_poll = wanted;
-                if let MaybeTlsStream::Rustls(tls) = socket.get_ref() {
-                    let _ = tls.sock.set_read_timeout(Some(current_poll));
-                }
-            }
-
-            match socket.read() {
-                Ok(Message::Text(text)) => {
-                    last_active = Instant::now();
-                    if in_tx.send(Ok(text.to_string())).is_err() {
-                        return;
-                    }
-                }
-                Ok(Message::Binary(bytes)) => {
-                    last_active = Instant::now();
-                    if let Ok(text) = String::from_utf8(bytes.to_vec()) {
-                        if in_tx.send(Ok(text)).is_err() {
-                            return;
-                        }
-                    }
-                }
-                Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {
-                    let _ = socket.flush();
-                }
-                Ok(Message::Close(frame)) => {
-                    let _ = socket.flush();
-                    if let Some(f) = frame.filter(|f| u16::from(f.code) >= 4000) {
-                        let _ = in_tx.send(Err(io::Error::other(format!(
-                            "WebSocket closed ({}): {}",
-                            u16::from(f.code),
-                            f.reason
-                        ))));
-                    }
-                    return;
-                }
-                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-                Err(_) => return,
-            }
-        }
-    });
-
-    struct PumpReader(mpsc::Receiver<io::Result<String>>);
-    impl TransportRead for PumpReader {
-        fn recv(&mut self) -> io::Result<Option<String>> {
-            match self.0.recv() {
-                Ok(Ok(msg)) => Ok(Some(msg)),
-                Ok(Err(err)) => Err(err),
-                Err(_) => Ok(None),
-            }
-        }
-    }
-
-    struct PumpWriter(mpsc::Sender<String>);
-    impl TransportWrite for PumpWriter {
-        fn send(&mut self, message: &str) -> io::Result<()> {
-            self.0.send(message.to_string()).map_err(|_| io::Error::new(ErrorKind::BrokenPipe, "TLS WebSocket closed"))
-        }
-    }
-
-    (Box::new(PumpReader(in_rx)), Box::new(PumpWriter(out_tx)))
 }
 
 /// Listening WebSocket server backed by a multi-user [`Server`].
@@ -485,16 +622,48 @@ impl WsServer {
             control_token: self.control_token.clone(),
             log_file: self.log_file.clone(),
         };
+        let active_conns = Arc::new(AtomicUsize::new(0));
         for incoming in self.listener.incoming() {
             if self.stop.load(Ordering::Acquire) {
                 break;
             }
-            let Ok(stream) = incoming else { continue };
+            let stream = match incoming {
+                Ok(stream) => stream,
+                Err(err) => {
+                    if !matches!(err.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock)
+                        && !self.stop.load(Ordering::Acquire)
+                    {
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    continue;
+                }
+            };
             if self.stop.load(Ordering::Acquire) {
                 break;
             }
+            if active_conns.fetch_add(1, Ordering::AcqRel) >= MAX_ACTIVE_CONNECTIONS {
+                active_conns.fetch_sub(1, Ordering::AcqRel);
+                let _ = stream.shutdown(Shutdown::Both);
+                continue;
+            }
             let conn_ctx = ctx.clone();
-            thread::spawn(move || handle_tcp_connection(stream, conn_ctx));
+            let counter = active_conns.clone();
+            if thread::Builder::new()
+                .name("duolo-ws-conn".into())
+                .spawn(move || {
+                    struct ConnGuard(Arc<AtomicUsize>);
+                    impl Drop for ConnGuard {
+                        fn drop(&mut self) {
+                            self.0.fetch_sub(1, Ordering::AcqRel);
+                        }
+                    }
+                    let _guard = ConnGuard(counter);
+                    handle_tcp_connection(stream, conn_ctx);
+                })
+                .is_err()
+            {
+                active_conns.fetch_sub(1, Ordering::AcqRel);
+            }
         }
         self.server.shutdown();
     }
@@ -516,7 +685,7 @@ impl WsServerHandle {
     }
 
     pub fn url(&self) -> String {
-        format!("ws://{}", self.addr)
+        connectable_ws_url(self.addr)
     }
 
     pub fn server(&self) -> &Arc<Server> {
@@ -572,12 +741,16 @@ fn handle_tcp_connection(mut stream: TcpStream, ctx: ConnCtx) {
     }
 
     let server = ctx.server;
+    let abort = make_tcp_abort(&stream);
     let Ok(write_clone) = stream.try_clone() else { return };
     let shared = Arc::new(Mutex::new(write_clone));
     let read_half = ReadHalf { reader: stream, writer: shared.clone(), out_buf: Vec::new() };
 
     let mut pre_auth: Option<UserConfig> = None;
     let auth_server = server.clone();
+    // Start with the tight `16 KiB` pre-authentication frame limit (`handshake_ws_config()`) so unauthenticated peers
+    // cannot send multi-megabyte JSON payloads before `hello` authentication completes; `finish_handshake()` lifts the
+    // limit to `ws_config()` (`32 MiB`) once authenticated.
     let accepted = tungstenite::accept_hdr_with_config(
         read_half,
         |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
@@ -610,7 +783,7 @@ fn handle_tcp_connection(mut stream: TcpStream, ctx: ConnCtx) {
             }
             Ok(resp)
         },
-        Some(ws_config()),
+        Some(handshake_ws_config()),
     );
 
     let Ok(ws_read) = accepted else { return };
@@ -620,10 +793,12 @@ fn handle_tcp_connection(mut stream: TcpStream, ctx: ConnCtx) {
         Some(ws_config()),
     );
 
-    // Note: `HANDSHAKE_TIMEOUT` stays active on `ws_read` until authentication finishes (`finish_handshake()`), so an
-    // unauthenticated client that upgrades to WebSocket and never sends `hello` is dropped automatically.
-    let reader = SplitWsReader { ws: ws_read };
-    let writer = SplitWsWriter { ws: ws_write };
+    let reader = SplitWsReader {
+        ws: ws_read,
+        handshake_deadline: Some(Instant::now() + HANDSHAKE_TIMEOUT),
+        abort: abort.clone(),
+    };
+    let writer = SplitWsWriter { ws: ws_write, abort };
 
     match pre_auth {
         Some(user) => {
@@ -708,7 +883,7 @@ fn bearer_from_head(head: &str) -> Option<&str> {
 }
 
 fn handle_admin_request(stream: &mut TcpStream, ctx: &ConnCtx, shutdown: bool) {
-    if !stream.peer_addr().is_ok_and(|addr| addr.ip().is_loopback()) {
+    if !stream.peer_addr().is_ok_and(|addr| addr.ip().to_canonical().is_loopback()) {
         write_http_json(stream, "403 Forbidden", b"{\"error\":\"loopback_only\"}\n");
         return;
     }

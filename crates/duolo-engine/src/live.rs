@@ -610,11 +610,16 @@ impl Engine {
         self.live.home = Home::At(home);
     }
 
-    /// Redirects all registered agents' config, transcript, session and trust folders under `home` via their declared
-    /// environment variables (`Home::With`), so spawned agent processes and Duolo agree on isolated per-tenant paths
-    /// while preserving `$HOME` toolchains and multi-account overrides.
+    /// Returns the active agent home resolver (`Home::User`, `Home::At`, `Home::With`, or `Home::Tenant`).
+    pub fn home(&self) -> &Home {
+        &self.live.home
+    }
+
+    /// Redirects all registered agents' config, transcript, session, history and trust folders under `home` via their
+    /// declared environment variables (`Home::Tenant`), so spawned agent processes, child `duolo` CLI invocations, and
+    /// Duolo agree on isolated per-tenant paths while preserving `$HOME` toolchains and multi-account overrides.
     pub fn set_tenant_home(&mut self, home: PathBuf) {
-        let vars = self.agents.tenant_home_vars(&home);
+        let mut vars = self.agents.tenant_home_vars(&home);
         for (_, dir) in &vars {
             let path = Path::new(dir);
             if path.extension().is_none() {
@@ -623,7 +628,8 @@ impl Engine {
                 let _ = std::fs::create_dir_all(parent);
             }
         }
-        self.live.home = Home::User.with_vars(vars);
+        vars.push((duolo_core::paths::TENANT_AGENT_HOME_ENV.to_string(), home.display().to_string()));
+        self.live.home = Home::tenant(home, vars);
     }
 
     fn poll_transcripts(&mut self) {

@@ -100,6 +100,20 @@ pub(crate) struct LiveState {
     pub(crate) held: HashMap<AgentKey, Held>,
 }
 
+impl LiveState {
+    /// Agent keys with live watchers, pending/in-flight messages, or prompt rewrites that must be handed over when
+    /// retired.
+    pub(crate) fn tracked_keys(&self) -> impl Iterator<Item = AgentKey> + '_ {
+        self.watchers
+            .keys()
+            .chain(self.pending.keys())
+            .chain(self.submitting.keys())
+            .chain(self.held.keys())
+            .chain(self.rewrites.keys())
+            .copied()
+    }
+}
+
 /// A message pasted into an agent whose Enter Duolo still presses: a moment after the paste
 /// ([`duolo_agent::Keys::submit_delay_ms`]), or again while the agent has not reported working since
 /// ([`duolo_agent::Keys::submit_retry`]). Nothing is read off the screen to tell whether it went: the agent's own
@@ -1050,7 +1064,7 @@ impl Engine {
         // 聊天模式下没有对话框会被回车选中：正在干活时排在后面，这一轮结束再发。
         if let Some(chat) = self.chats.get_mut(&key) {
             let status = chat.status();
-            if matches!(status, duolo_chat::Status::Exited { .. }) {
+            if chat.is_closed() || matches!(status, duolo_chat::Status::Exited { .. }) {
                 return Err(UserError::AgentNotRunning.into());
             }
             // Spoken to: it no longer goes on by itself after a usage limit. Not when the message can't get there.
@@ -1267,10 +1281,9 @@ impl Engine {
         self.note_turn(key);
         // 聊天模式下由它自己排队：准备好、上一轮结束再发。Until it is ready, here: a chat that fails to start would
         // lose them.
-        let ready = self
-            .chats
-            .get_mut(&key)
-            .is_some_and(|c| !matches!(c.status(), duolo_chat::Status::Starting | duolo_chat::Status::Exited { .. }));
+        let ready = self.chats.get_mut(&key).is_some_and(|c| {
+            !c.is_closed() && !matches!(c.status(), duolo_chat::Status::Starting | duolo_chat::Status::Exited { .. })
+        });
         if ready && self.chat_ready(key) {
             if let Some(chat) = self.chats.get(&key) {
                 chat.send(message);

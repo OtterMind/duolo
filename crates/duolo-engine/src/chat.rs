@@ -282,6 +282,9 @@ impl Engine {
     /// go to it, before any new one. Until then they stay here, for a chat that fails to start would lose them
     /// (they go to the terminal when the user switches back). False when they could not go yet.
     pub(crate) fn chat_ready(&mut self, key: AgentKey) -> bool {
+        if self.chats.get(&key).is_none_or(Chat::is_closed) {
+            return false;
+        }
         let Some(agent) = self.state.task(key.task).and_then(|t| t.agent(key.agent)).cloned() else { return false };
         let note = agent.resume_note.clone().filter(|_| agent.launched);
         // Taken off first: when that cannot be saved it is not sent now, rather than sent again on the next try.
@@ -325,7 +328,9 @@ impl Engine {
     pub(crate) fn poll_chats(&mut self) {
         let mut ready = Vec::new();
         for (key, chat) in self.chats.iter_mut() {
-            if !matches!(chat.status(), duolo_chat::Status::Starting | duolo_chat::Status::Exited { .. }) {
+            if !chat.is_closed()
+                && !matches!(chat.status(), duolo_chat::Status::Starting | duolo_chat::Status::Exited { .. })
+            {
                 ready.push(*key);
             }
         }
@@ -1514,6 +1519,31 @@ submit_delay_ms = 400
         assert_eq!(queued.len(), 2, "{queued:#?}");
         assert!(queued[0].contains("Run the tests"), "handoff goes first: {queued:#?}");
         assert_eq!(queued[1], "And the import", "queued follow-up goes after the handoff: {queued:#?}");
+        engine.shutdown();
+    }
+
+    #[test]
+    fn restarting_a_chat_preserves_messages_queued_inside_it() {
+        let (_dir, mut engine, project) = engine("permission.txt");
+        let opts = crate::TaskOptions {
+            writer: Some(AgentKind("fake".into())),
+            surface: Some(Surface::Chat),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "y", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while engine.chats.get(&key).and_then(duolo_chat::Chat::ask).is_none() {
+            assert!(Instant::now() < deadline, "chat never reached ask: {:?}", engine.chat_error(key));
+            engine.poll_chats();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // The chat is mid-turn waiting for a permission answer, so a new message stays queued inside `Chat`.
+        engine.chats.get(&key).unwrap().send("keep after restart");
+        engine.restart_now(key).unwrap();
+        let carried: Vec<String> = engine.take_unsent(key).into_iter().map(|m| m.text).collect();
+        assert!(carried.iter().any(|m| m == "keep after restart"), "missing queued message after restart: {carried:?}");
         engine.shutdown();
     }
 }

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use duolo_core::{EventKind, TaskEvent, TaskId};
+use duolo_core::{EventKind, Store, TaskEvent, TaskId};
 
 fn written_marker(dir: &Path) -> PathBuf {
     dir.join(".written")
@@ -48,15 +48,18 @@ impl EventLog {
         file(&self.dir, task)
     }
 
-    /// 记一条事件，返回带编号的事件。
+    /// Records an event and returns it with its assigned sequence number.
     pub fn append(&mut self, task: TaskId, kind: EventKind) -> Result<TaskEvent> {
+        fs::create_dir_all(&self.dir).with_context(|| format!("cannot create {}", self.dir.display()))?;
+        let path = self.file(task);
+        let _lock = Store::new(&path).lock()?;
         let known = self.catch_up(task);
         let event = TaskEvent { task, seq: known.next, at: now_millis(), kind };
-        fs::create_dir_all(&self.dir).with_context(|| format!("cannot create {}", self.dir.display()))?;
-        let mut file = OpenOptions::new().create(true).append(true).open(self.file(task))?;
+        let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
         let line = format!("{}\n", serde_json::to_string(&event)?);
         file.write_all(line.as_bytes())?;
-        self.known.insert(task, Known { next: event.seq + 1, len: known.len + line.len() as u64 });
+        let len = file.metadata().map(|m| m.len()).unwrap_or(known.len + line.len() as u64);
+        self.known.insert(task, Known { next: event.seq + 1, len });
         // Appending changes nothing a `stat` of the folder sees: this file's time tells other processes to read.
         let _ = OpenOptions::new()
             .create(true)
@@ -117,12 +120,17 @@ impl EventLog {
         read_since(&self.dir, task, after)
     }
 
-    /// 删掉已经不存在的任务的事件（关闭了的任务，应用启动时清理）。
+    /// Removes event logs (and their lock files) for tasks that no longer exist.
     pub fn prune(&mut self, keep: &[TaskId]) {
         let Ok(entries) = fs::read_dir(&self.dir) else { return };
         for entry in entries.flatten() {
             let path = entry.path();
-            let id = path.file_stem().and_then(|s| s.to_str()).and_then(|s| s.parse().ok()).map(TaskId);
+            let id = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .and_then(|n| n.strip_suffix(".jsonl.lock").or_else(|| n.strip_suffix(".jsonl")))
+                .and_then(|s| s.parse().ok())
+                .map(TaskId);
             if id.is_some_and(|id| !keep.contains(&id)) {
                 let _ = fs::remove_file(path);
             }
@@ -131,8 +139,12 @@ impl EventLog {
 
     fn read(&self, task: TaskId) -> Result<Vec<TaskEvent>> {
         let Ok(file) = fs::File::open(self.file(task)) else { return Ok(Vec::new()) };
-        // 写到一半的最后一行（应用被强制退出时）跳过。
-        Ok(BufReader::new(file).lines().map_while(Result::ok).filter_map(|l| serde_json::from_str(&l).ok()).collect())
+        // Skip any truncated trailing line (e.g. after a hard crash) without stopping on invalid UTF-8.
+        Ok(BufReader::new(file)
+            .split(b'\n')
+            .map_while(std::result::Result::ok)
+            .filter_map(|line| serde_json::from_slice(&line).ok())
+            .collect())
     }
 }
 
@@ -246,6 +258,43 @@ mod tests {
 
         log.prune(&[task]);
         assert!(log.since(TaskId(5), 0).unwrap().is_empty(), "不存在的任务的事件被清理");
+        assert!(!dir.path().join("5.jsonl.lock").exists(), "lock file for pruned task is also removed");
         assert_eq!(log.since(task, 0).unwrap().len(), 5, "还在的任务不动");
+    }
+
+    #[test]
+    fn concurrent_appends_never_duplicate_seq_or_skip_events() {
+        let dir = tempfile::tempdir().unwrap();
+        let task = TaskId(9);
+        let threads = 4usize;
+        let per_thread = 25usize;
+        let mut seqs: Vec<u64> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..threads)
+                .map(|worker| {
+                    let path = dir.path().to_path_buf();
+                    scope.spawn(move || {
+                        let mut log = EventLog::new(path);
+                        (0..per_thread)
+                            .map(|i| {
+                                let kind = EventKind::Message {
+                                    transform: None,
+                                    images: Vec::new(),
+                                    speaker: Speaker::User,
+                                    agent: 0,
+                                    text: format!("w{worker}-{i}"),
+                                };
+                                log.append(task, kind).unwrap().seq
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        seqs.sort_unstable();
+        let expected: Vec<u64> = (1..=(threads * per_thread) as u64).collect();
+        assert_eq!(seqs, expected);
+        let stored: Vec<u64> = read_since(dir.path(), task, 0).unwrap().into_iter().map(|e| e.seq).collect();
+        assert_eq!(stored, expected);
     }
 }

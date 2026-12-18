@@ -689,13 +689,16 @@ impl Engine {
             self.tools.forget(id);
             self.forget_task(id);
         }
-        let gone: Vec<AgentKey> = self
+        let mut gone: Vec<AgentKey> = self
             .sessions
             .keys()
             .chain(self.chats.keys())
-            .filter(|key| self.state.task(key.task).is_some_and(|t| t.agent(key.agent).is_none()))
             .copied()
+            .chain(self.live.tracked_keys())
+            .filter(|key| self.state.task(key.task).is_some_and(|t| t.agent(key.agent).is_none()))
             .collect();
+        gone.sort_unstable();
+        gone.dedup();
         for key in gone {
             // Hand over before dropping the chat so messages still queued inside it are not lost.
             let successor = self.writer_key(key.task).ok();
@@ -1998,7 +2001,7 @@ impl Engine {
     pub(crate) fn is_running(&mut self, key: AgentKey) -> bool {
         match (self.sessions.get_mut(&key), self.chats.get_mut(&key)) {
             (Some(session), _) => session.poll_exit().is_none(),
-            (_, Some(chat)) => !matches!(chat.status(), duolo_chat::Status::Exited { .. }),
+            (_, Some(chat)) => !chat.is_closed() && !matches!(chat.status(), duolo_chat::Status::Exited { .. }),
             _ => false,
         }
     }

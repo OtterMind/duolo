@@ -123,7 +123,11 @@ fn sweep_with(paths: &Paths, in_use: &HashSet<String>, unused_for: Duration, rem
     }
     // Messages sent with images: their ids are in the events of the tasks still there.
     for entry in std::fs::read_dir(paths.events()).into_iter().flatten().flatten() {
-        let Ok(log) = std::fs::read_to_string(entry.path()) else {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let Ok(log) = std::fs::read_to_string(path) else {
             // Not knowing what it has, nothing is deleted.
             return 0;
         };
@@ -243,6 +247,8 @@ mod tests {
         std::fs::create_dir_all(paths.events()).unwrap();
         std::fs::write(paths.events().join("1.jsonl"), format!("{{\"images\":[{{\"id\":\"{}\"}}]}}\n", sent.id))
             .unwrap();
+        // Lock files (and other non-.jsonl files) in events/ must not block sweeping.
+        std::fs::write(paths.events().join("1.jsonl.lock"), [0xff]).unwrap();
         let in_use: HashSet<String> = [request.id.clone()].into();
         // Recent ones stay: a draft being written.
         assert_eq!(sweep(&paths, &in_use, UNUSED_FOR), 0);

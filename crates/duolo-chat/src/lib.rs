@@ -38,6 +38,8 @@ use rpc::{lock, Failure, Framing, Incoming, Rpc};
 const SETUP_TIMEOUT: Duration = Duration::from_secs(120);
 /// 结束时先关掉标准输入，等它自己退出多久。
 const GRACE: Duration = Duration::from_secs(1);
+/// How long after stdout EOF to wait for the process to exit on its own before treating it as failed.
+const CLOSED_GRACE: Duration = Duration::from_millis(200);
 /// 强制结束后最多等进程消失多久。
 const STOP_TIMEOUT: Duration = Duration::from_secs(2);
 /// 错误输出留最后几行。
@@ -370,8 +372,8 @@ struct Inner {
     turn: Option<String>,
     /// 这一轮结束了（协议用通知告诉结束时）：成功，或者 Agent 说的原因。
     turn_end: Option<Result<(), String>>,
-    /// 读不到输出了（进程退出或者关了标准输出）。
-    closed: bool,
+    /// When stdout reached EOF (process exited or closed stdout).
+    closed: Option<Instant>,
     /// 握手、开会话失败：Agent 说的原因。
     failed: Option<String>,
     /// 现在的权限：[`Permission::Full`] 时 Agent 问能不能做，直接回答允许。
@@ -430,7 +432,7 @@ impl Chat {
                     break listed;
                 }
                 let left = deadline.saturating_duration_since(Instant::now());
-                if inner.closed || left.is_zero() {
+                if inner.closed.is_some() || left.is_zero() {
                     break Err(inner.failed.clone().unwrap_or_else(|| "no models listed".into()));
                 }
                 inner = chat.link.shared.wake.wait_timeout(inner, left).unwrap_or_else(|p| p.into_inner()).0;
@@ -504,13 +506,13 @@ impl Chat {
             .spawn(move || read(stdout, &reader_link, reader_driver.as_ref(), record.as_deref()))?;
         let stderr_shared = shared.clone();
         thread::Builder::new().name("duolo-chat-stderr".into()).spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            for_each_line(stderr, |line| {
                 let mut inner = lock(&stderr_shared.inner);
                 inner.stderr.push_back(line);
                 if inner.stderr.len() > STDERR_LINES {
                     inner.stderr.pop_front();
                 }
-            }
+            });
         })?;
         let (driver_link, driver_driver) = (link.clone(), driver.clone());
         thread::Builder::new().name("duolo-chat-driver".into()).spawn(move || match list_only {
@@ -662,9 +664,9 @@ impl Chat {
             return Status::Exited { code, success };
         }
         let inner = self.link.inner();
-        if inner.failed.is_some() {
+        if inner.failed.is_some() || inner.closed.is_some_and(|at| at.elapsed() >= CLOSED_GRACE) {
             drop(inner);
-            // 握手、开会话失败：这个进程没用了。
+            // Handshake/open failed, or stdout closed without the process exiting: this process can no longer run.
             self.stop_in_background();
             return Status::Exited { code: 1, success: false };
         }
@@ -678,6 +680,11 @@ impl Chat {
         } else {
             Status::Idle
         }
+    }
+
+    /// Whether stdout has reached EOF so the driver thread has stopped accepting messages.
+    pub fn is_closed(&self) -> bool {
+        self.link.inner().closed.is_some()
     }
 
     pub fn started(&self) -> Instant {
@@ -747,9 +754,9 @@ fn wait_exit(child: &mut Child, timeout: Duration) -> bool {
     }
 }
 
-/// 读线程：回复交给等着的人，别的交给协议处理。
+/// Reader thread: dispatches replies to waiters and passes everything else to the protocol driver.
 fn read(stdout: impl std::io::Read, link: &Link, driver: &dyn Driver, record: Option<&Recorder>) {
-    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+    for_each_line(stdout, |line| {
         if let Some(record) = record {
             record.line("<< ", &line);
         }
@@ -757,14 +764,46 @@ fn read(stdout: impl std::io::Read, link: &Link, driver: &dyn Driver, record: Op
             driver.incoming(link, message);
         }
         link.changed();
-    }
+    });
+    let closed_at = Instant::now();
     let mut inner = link.inner();
-    inner.closed = true;
+    inner.closed = Some(closed_at);
     inner.ask = None;
     drop(inner);
     link.rpc.close();
     link.shared.wake.notify_all();
     link.changed();
+    // Wake callers once more after CLOSED_GRACE so a process that closed stdout without exiting is reaped even if
+    // nothing else polls status.
+    if let Some(changes) = &link.shared.changes {
+        while let Some(left) = CLOSED_GRACE.checked_sub(closed_at.elapsed()) {
+            thread::sleep(left);
+        }
+        changes.raise();
+    }
+}
+
+/// Reads `\n`-delimited lines, replacing invalid UTF-8 bytes instead of stopping the reader on them.
+fn for_each_line(reader: impl std::io::Read, mut on_line: impl FnMut(String)) {
+    let mut reader = BufReader::new(reader);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) => break,
+            Ok(_) => {
+                if buf.last() == Some(&b'\n') {
+                    buf.pop();
+                    if buf.last() == Some(&b'\r') {
+                        buf.pop();
+                    }
+                }
+                on_line(String::from_utf8_lossy(&buf).into_owned());
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
 }
 
 /// 写完的对话交出去；在重放以前的对话时先攒着。
@@ -799,7 +838,7 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
         let message = {
             let mut inner = link.inner();
             loop {
-                if inner.closed {
+                if inner.closed.is_some() {
                     return;
                 }
                 if !inner.signing_in {
@@ -1024,7 +1063,7 @@ impl Link {
             if let Some(result) = inner.turn_end.take() {
                 return result;
             }
-            if inner.closed {
+            if inner.closed.is_some() {
                 return Ok(());
             }
             inner = self.shared.wake.wait(inner).unwrap_or_else(|p| p.into_inner());
@@ -1034,7 +1073,7 @@ impl Link {
     /// 握手、开会话失败。
     fn fail(&self, failure: Failure) {
         let mut inner = self.inner();
-        if !inner.closed {
+        if inner.closed.is_none() {
             inner.failed = Some(match failure {
                 Failure::Rejected(err) => err.message,
                 Failure::TimedOut => "timed out".into(),
@@ -1079,4 +1118,39 @@ impl Recorder {
 /// Why a chat that had to continue an earlier session stopped (see [`Spec::require_session`]).
 pub(crate) fn not_picked_up() -> rpc::Failure {
     rpc::Failure::SessionLost
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn for_each_line_survives_invalid_utf8_and_crlf() {
+        let input: &[u8] = b"first\r\nbad\xff\xfebytes\nlast";
+        let mut lines = Vec::new();
+        for_each_line(input, |line| lines.push(line));
+        assert_eq!(lines, vec!["first", "bad\u{fffd}\u{fffd}bytes", "last"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn closed_stdout_without_exit_transitions_to_exited() {
+        let changes = Arc::new(duolo_core::wake::Signal::new());
+        let mut chat = Chat::spawn(Spec {
+            program: "sh".into(),
+            args: vec!["-c".into(), "exec 1>&-; sleep 30".into()],
+            cwd: std::env::temp_dir(),
+            changes: Some(changes.clone()),
+            ..Spec::default()
+        })
+        .unwrap();
+        // Wait for the reader's EOF wakeup and then the post-CLOSED_GRACE wakeup, just like the snapshot loop.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !matches!(chat.status(), Status::Exited { success: false, .. }) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "chat stayed wedged after stdout EOF: {:?}", chat.status());
+            assert!(changes.wait(left), "closed reader should wake callers after CLOSED_GRACE");
+        }
+        chat.stop();
+    }
 }

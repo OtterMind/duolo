@@ -479,7 +479,6 @@ impl Engine {
         // The account it starts with: a fallback for this restart is gone after the first try.
         let target = self.account_to_use(key);
         let large = if self.accounts.fresh_session { self.large_context(key) } else { None };
-        self.stop_agent(key);
         if let Some(context) = large {
             match self.fresh_session(key, context) {
                 Ok(next) => {
@@ -494,11 +493,19 @@ impl Engine {
                 Err(err) => eprintln!("fresh session after switching accounts: {err:#}"),
             }
         }
+        let queued = self.take_unsent(key);
+        self.stop_agent(key);
         let to = self.account_to_use(key).map(|a| a.id()).unwrap_or_default();
         if self.spawn(key, false).is_ok() {
             self.queue_message(key, crate::quota_wait::continue_message(from, &to, true));
+            for message in queued {
+                self.queue_message(key, message);
+            }
             self.switched(key, from, &to, false, true);
         } else {
+            for message in queued {
+                self.queue_message(key, message);
+            }
             self.accounts.waits.retry_later(key, from, false, target);
         }
     }

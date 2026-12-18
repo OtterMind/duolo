@@ -224,9 +224,13 @@ impl Engine {
         let wait = self.accounts.waits.waiting.remove(&key);
         let failed = self.accounts.waits.failed.remove(&key);
         let limit = wait.is_some() || failed.is_some();
+        let queued = self.take_unsent(key);
         self.stop_agent(key);
         let to = self.account_to_use(key).map(|a| a.id()).unwrap_or_default();
         if let Err(err) = self.spawn(key, false) {
+            for message in queued {
+                self.queue_message(key, message);
+            }
             let waits = &mut self.accounts.waits;
             waits.waiting.extend(wait.map(|w| (key, w)));
             waits.failed.extend(failed.map(|seq| (key, seq)));
@@ -234,6 +238,9 @@ impl Engine {
         }
         self.accounts.waits.tries.remove(&key);
         self.queue_message(key, continue_message(&from, &to, limit));
+        for message in queued {
+            self.queue_message(key, message);
+        }
         // Said in the task only after a usage limit: the event says the old account ran out, and a switch the user
         // chose is theirs to know.
         if limit && to != from {

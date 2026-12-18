@@ -32,9 +32,60 @@ pub const ENV_SERVER_LAUNCH: &str = "DUOLO_SERVER_LAUNCH";
 const LOCK_FILE: &str = "server.lock";
 const STATE_FILE: &str = "server.json";
 const LOG_FILE: &str = "server.log";
+const ACTIVE_SERVER_FILE: &str = "active-server.json";
 const LOG_ROTATE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_ADMIN_RESP_BYTES: u64 = 1024 * 1024;
 const ADMIN_TIMEOUT: Duration = Duration::from_secs(3);
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActiveServerRef {
+    data_dir: PathBuf,
+}
+
+/// Records `<duolo_root>/active-server.json` pointing at `data_dir` so both the desktop UI and CLI subcommands without
+/// `--data-dir` / `--config` automatically find a running local daemon started with a custom `--data-dir`.
+pub fn save_active_server_dir(duolo_root: &Path, data_dir: &Path) {
+    let resolved = std::path::absolute(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+    let _ = duolo_core::store::save_json(&duolo_root.join(ACTIVE_SERVER_FILE), &ActiveServerRef { data_dir: resolved });
+}
+
+/// Removes `<duolo_root>/active-server.json` if it points at `data_dir` (or if its target lock is no longer held).
+pub fn clear_active_server_dir_for(duolo_root: &Path, data_dir: &Path) {
+    let ref_path = duolo_root.join(ACTIVE_SERVER_FILE);
+    let Ok(saved) = duolo_core::store::load_json::<ActiveServerRef>(&ref_path) else {
+        return;
+    };
+    if saved.data_dir.as_os_str().is_empty()
+        || duolo_core::paths::same_folder(&saved.data_dir, data_dir)
+        || !DaemonLock::is_locked(&saved.data_dir)
+    {
+        let _ = std::fs::remove_file(ref_path);
+    }
+}
+
+/// Resolves the target daemon's `data_dir`: explicit `cli_data_dir` or `config_path` takes priority; otherwise prefers
+/// an active locked daemon recorded in `<duolo_root>/active-server.json` before falling back to
+/// [`crate::server::resolve_data_dir`].
+pub fn active_or_resolved_data_dir(
+    duolo_root: &Path,
+    config_path: Option<&Path>,
+    cli_data_dir: Option<&Path>,
+) -> Result<PathBuf> {
+    if config_path.is_some() || cli_data_dir.is_some() {
+        return crate::server::resolve_data_dir_with(duolo_root, config_path, cli_data_dir);
+    }
+    let ref_path = duolo_root.join(ACTIVE_SERVER_FILE);
+    if let Ok(saved) = duolo_core::store::load_json::<ActiveServerRef>(&ref_path) {
+        if !saved.data_dir.as_os_str().is_empty() {
+            if DaemonLock::is_locked(&saved.data_dir) {
+                return Ok(saved.data_dir);
+            }
+            let _ = std::fs::remove_file(&ref_path);
+        }
+    }
+    crate::server::resolve_data_dir(duolo_root, None)
+}
 
 /// Persisted metadata for a running background `duolo serve` instance (`<data_dir>/server.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,7 +171,9 @@ impl DaemonLock {
 #[derive(Debug)]
 pub struct DaemonGuard {
     _lock: DaemonLock,
+    data_dir: PathBuf,
     state_path: PathBuf,
+    active_root: Option<PathBuf>,
 }
 
 impl DaemonGuard {
@@ -133,13 +186,24 @@ impl DaemonGuard {
             full.launch_id = std::env::var(ENV_SERVER_LAUNCH).ok().filter(|s| !s.is_empty());
         }
         write_state_file(&state_path, &full)?;
-        Ok(Self { _lock: lock, state_path })
+        Ok(Self { _lock: lock, data_dir: data_dir.to_path_buf(), state_path, active_root: None })
+    }
+
+    /// Records `<duolo_root>/active-server.json` for the lifetime of this guard so Desktop UI and CLI status/link/stop
+    /// commands discover this daemon automatically even when started with a custom `--data-dir`.
+    pub fn track_active_root(mut self, duolo_root: &Path) -> Self {
+        save_active_server_dir(duolo_root, &self.data_dir);
+        self.active_root = Some(duolo_root.to_path_buf());
+        self
     }
 }
 
 impl Drop for DaemonGuard {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.state_path);
+        if let Some(root) = &self.active_root {
+            clear_active_server_dir_for(root, &self.data_dir);
+        }
     }
 }
 
@@ -194,7 +258,7 @@ pub fn create_relay_invite(data_dir: &Path, user_id: Option<&str>, workspace: Op
     let payload = serde_json::json!({ "userId": user_id, "workspace": workspace }).to_string();
     let (code, body) = admin_request(&state, "POST", "/admin/relay-link", Some(&payload), Duration::from_secs(25))?;
     if code != 200 {
-        bail!("{}", extract_http_error(&body, code));
+        return Err(decode_http_error(&body, code));
     }
     serde_json::from_str(&body).context("invalid relay invite response")
 }
@@ -204,7 +268,7 @@ pub fn list_relay_clients(data_dir: &Path) -> Result<Vec<RelayClientView>> {
     let state = running_state(data_dir)?;
     let (code, body) = admin_request(&state, "GET", "/admin/relay-clients", None, ADMIN_TIMEOUT)?;
     if code != 200 {
-        bail!("{}", extract_http_error(&body, code));
+        return Err(decode_http_error(&body, code));
     }
     serde_json::from_str(&body).context("invalid relay clients response")
 }
@@ -215,7 +279,7 @@ pub fn revoke_relay_client(data_dir: &Path, device_id: &str) -> Result<bool> {
     let payload = serde_json::json!({ "deviceId": device_id }).to_string();
     let (code, body) = admin_request(&state, "POST", "/admin/relay-revoke", Some(&payload), Duration::from_secs(15))?;
     if code != 200 {
-        bail!("{}", extract_http_error(&body, code));
+        return Err(decode_http_error(&body, code));
     }
     let parsed: serde_json::Value = serde_json::from_str(&body).context("invalid relay revoke response")?;
     Ok(parsed["revoked"] == true)
@@ -229,11 +293,16 @@ fn running_state(data_dir: &Path) -> Result<DaemonState> {
     read_state(data_dir)?.ok_or_else(|| anyhow!("server lock is held but server.json is missing"))
 }
 
-fn extract_http_error(body: &str, code: u16) -> String {
-    serde_json::from_str::<serde_json::Value>(body)
-        .ok()
-        .and_then(|v| v["error"].as_str().map(String::from))
-        .unwrap_or_else(|| format!("server request failed (HTTP {code}): {}", body.trim()))
+fn decode_http_error(body: &str, code: u16) -> anyhow::Error {
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
+        if let Ok(host_err) = serde_json::from_value::<crate::Error>(v["hostError"].clone()) {
+            return anyhow::Error::new(host_err);
+        }
+        if let Some(msg) = v["error"].as_str() {
+            return anyhow!("{msg}");
+        }
+    }
+    anyhow!("server request failed (HTTP {code}): {}", body.trim())
 }
 
 /// Requests a graceful shutdown of the running background daemon for `data_dir` and waits up to `wait` for it to exit

@@ -7,15 +7,16 @@
 //! - A remote desktop client pastes the link, claims the one-time code at `POST /v1/pairings/claim-client`, verifies
 //!   the host's X25519 public key against the link, and exchanges ChaCha20-Poly1305 encrypted, optionally compressed
 //!   and chunked JSON-RPC frames over `transient: true` relay envelopes.
-//! - Each connection establishes an un-replayed 128-bit E2E `session_id` (`WireFrame::Open`) with strictly monotonic
-//!   per-direction sequence numbers so a compromised or buggy relay cannot replay old commands, re-open closed
-//!   sessions, or reorder frames.
+//! - Each connection completes a 2-way authenticated E2E handshake (`WireFrame::Open` + `WireFrame::Accept`) combining
+//!   fresh 128-bit client and host nonces into a joint `session_id` (`<client_nonce>:<host_nonce>`), paired with a
+//!   64-frame sliding sequence window so a compromised or multi-instance relay cannot replay old commands across
+//!   sessions or daemon restarts, while slight cross-instance frame reordering is resequenced losslessly.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -29,7 +30,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::server::auth::UserConfig;
-use crate::server::transport::{ChannelReader, TransportRead, TransportWrite};
+use crate::server::transport::{TransportAbort, TransportRead, TransportWrite};
 use crate::server::ws;
 use crate::server::Server;
 
@@ -43,11 +44,16 @@ const BACKOFF_MAX: Duration = Duration::from_secs(60);
 const DEFLATE_THRESHOLD: usize = 4 * 1024;
 /// Raw chunk size before base64 + encryption so every frame fits comfortably under the 256 KiB relay limit.
 const CHUNK_SIZE: usize = 100 * 1024;
+/// Maximum decrypted plaintext bytes accepted for a single encrypted relay wire frame.
+const MAX_FRAME_PLAIN_BYTES: u64 = 256 * 1024;
 const MAX_PARTIAL_MESSAGES: usize = 32;
 const MAX_REASSEMBLED_BYTES: usize = 32 * 1024 * 1024;
+const MAX_INBOUND_QUEUE_BYTES: usize = 40 * 1024 * 1024;
 const MAX_PARTS: usize = (MAX_REASSEMBLED_BYTES / CHUNK_SIZE) + 16;
 const PARTIAL_TTL: Duration = Duration::from_secs(60);
-const SEEN_SESSION_HISTORY: usize = 256;
+const SEEN_OPEN_HISTORY: usize = 1024;
+const REORDER_WINDOW: usize = 64;
+const UNKNOWN_SENDER_COOLDOWN: Duration = Duration::from_secs(2);
 
 /// Parsed fields of a `duolo://server?v=1&...` invite link.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,15 +156,203 @@ struct PendingPairing {
 
 /// Encrypted payload frame exchanged inside each relay `transient: true` message.
 ///
-/// Every session begins with `Open { s }` choosing a fresh 128-bit `session_id`; all subsequent frames in both
-/// directions carry `s` and a strictly increasing sequence number `q`.
+/// Every session begins with `Open { s: client_nonce }` answered by `Accept { s: client_nonce, h: host_nonce }`; all
+/// subsequent frames in both directions carry the joint `s = "{client_nonce}:{host_nonce}"` and a per-direction
+/// sequence number `q` starting at `1`.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 enum WireFrame {
     Open { s: String },
+    Accept { s: String, h: String },
     Msg { s: String, q: u64, d: String },
     Part { s: String, q: u64, m: String, i: usize, n: usize, d: String },
     Bye { s: String, q: u64 },
+}
+
+enum SequencedPayload {
+    Msg(String),
+    Part { m: String, i: usize, n: usize, d: String },
+    Bye,
+}
+
+enum WindowPush<T> {
+    Ready(Vec<T>),
+    DuplicateOrBuffered,
+    Overflow,
+}
+
+/// Bounded sliding sequence window that resequences slightly reordered transient frames while rejecting duplicates and
+/// unbounded sequence gaps.
+struct SeqWindow<T> {
+    next_seq: u64,
+    buffered: BTreeMap<u64, T>,
+}
+
+impl<T> Default for SeqWindow<T> {
+    fn default() -> Self {
+        Self { next_seq: 1, buffered: BTreeMap::new() }
+    }
+}
+
+impl<T> SeqWindow<T> {
+    fn push(&mut self, seq: u64, item: T) -> WindowPush<T> {
+        if seq < self.next_seq || self.buffered.contains_key(&seq) {
+            return WindowPush::DuplicateOrBuffered;
+        }
+        if seq == self.next_seq {
+            let mut ready = vec![item];
+            self.next_seq = self.next_seq.saturating_add(1);
+            while let Some(next_item) = self.buffered.remove(&self.next_seq) {
+                ready.push(next_item);
+                self.next_seq = self.next_seq.saturating_add(1);
+            }
+            return WindowPush::Ready(ready);
+        }
+        if seq - self.next_seq > REORDER_WINDOW as u64 || self.buffered.len() >= REORDER_WINDOW {
+            return WindowPush::Overflow;
+        }
+        self.buffered.insert(seq, item);
+        WindowPush::DuplicateOrBuffered
+    }
+}
+
+struct BoundedQueueState {
+    queue: VecDeque<String>,
+    bytes: usize,
+    senders: usize,
+    closed: bool,
+}
+
+struct BoundedQueueShared {
+    state: Mutex<BoundedQueueState>,
+    cvar: Condvar,
+}
+
+struct BoundedTx {
+    shared: Arc<BoundedQueueShared>,
+}
+
+impl Clone for BoundedTx {
+    fn clone(&self) -> Self {
+        let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        guard.senders = guard.senders.saturating_add(1);
+        drop(guard);
+        Self { shared: self.shared.clone() }
+    }
+}
+
+impl BoundedTx {
+    fn send(&self, msg: String) -> Result<(), ()> {
+        let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.closed {
+            return Err(());
+        }
+        if guard.bytes > 0 && guard.bytes.saturating_add(msg.len()) > MAX_INBOUND_QUEUE_BYTES {
+            guard.closed = true;
+            guard.queue.clear();
+            guard.bytes = 0;
+            self.shared.cvar.notify_all();
+            return Err(());
+        }
+        guard.bytes = guard.bytes.saturating_add(msg.len());
+        guard.queue.push_back(msg);
+        self.shared.cvar.notify_one();
+        Ok(())
+    }
+
+    fn close(&self) {
+        let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        if !guard.closed {
+            guard.closed = true;
+            self.shared.cvar.notify_all();
+        }
+    }
+}
+
+impl Drop for BoundedTx {
+    fn drop(&mut self) {
+        let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        guard.senders = guard.senders.saturating_sub(1);
+        if guard.senders == 0 && !guard.closed {
+            guard.closed = true;
+            self.shared.cvar.notify_all();
+        }
+    }
+}
+
+struct BoundedRx {
+    shared: Arc<BoundedQueueShared>,
+    abort: Option<TransportAbort>,
+}
+
+impl TransportRead for BoundedRx {
+    fn recv(&mut self) -> io::Result<Option<String>> {
+        let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        loop {
+            if let Some(msg) = guard.queue.pop_front() {
+                guard.bytes = guard.bytes.saturating_sub(msg.len());
+                return Ok(Some(msg));
+            }
+            if guard.closed {
+                return Ok(None);
+            }
+            guard = self.shared.cvar.wait(guard).unwrap_or_else(|p| p.into_inner());
+        }
+    }
+
+    fn abort_handle(&self) -> Option<TransportAbort> {
+        self.abort.clone()
+    }
+}
+
+impl Drop for BoundedRx {
+    fn drop(&mut self) {
+        let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        guard.closed = true;
+        guard.queue.clear();
+        guard.bytes = 0;
+        self.shared.cvar.notify_all();
+    }
+}
+
+fn bounded_channel(abort: Option<TransportAbort>) -> (BoundedTx, BoundedRx) {
+    let shared = Arc::new(BoundedQueueShared {
+        state: Mutex::new(BoundedQueueState { queue: VecDeque::new(), bytes: 0, senders: 1, closed: false }),
+        cvar: Condvar::new(),
+    });
+    let close_shared = shared.clone();
+    let wrapped_abort: Option<TransportAbort> = Some(Arc::new(move || {
+        {
+            let mut guard = close_shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            guard.closed = true;
+            close_shared.cvar.notify_all();
+        }
+        if let Some(inner) = &abort {
+            inner();
+        }
+    }));
+    (BoundedTx { shared: shared.clone() }, BoundedRx { shared, abort: wrapped_abort })
+}
+
+struct MonotonicClock {
+    origin: Instant,
+    last_heard_ms: AtomicU64,
+}
+
+impl MonotonicClock {
+    fn new() -> Arc<Self> {
+        Arc::new(Self { origin: Instant::now(), last_heard_ms: AtomicU64::new(0) })
+    }
+
+    fn mark_heard(&self) {
+        let ms = self.origin.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        self.last_heard_ms.store(ms, Ordering::Release);
+    }
+
+    fn silence_ms(&self) -> u64 {
+        let now = self.origin.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        now.saturating_sub(self.last_heard_ms.load(Ordering::Acquire))
+    }
 }
 
 enum UnpackedChunk {
@@ -166,25 +360,37 @@ enum UnpackedChunk {
     Part { m: String, i: usize, n: usize, d: String },
 }
 
-/// Shared outbound relay WebSocket writer that drops the underlying socket and wakes its keepalive thread immediately
-/// on [`SharedRelayOut::close`].
+/// Shared outbound relay WebSocket writer that aborts the underlying OS socket first (so a stalled write never
+/// deadlocks shutdown), drops the writer, and wakes its keepalive thread immediately on [`SharedRelayOut::close`].
 struct SharedRelayOut {
     writer: Mutex<Option<Box<dyn TransportWrite>>>,
+    abort: Option<TransportAbort>,
+    closed: AtomicBool,
     stop_cvar: Condvar,
 }
 
 impl SharedRelayOut {
     fn new(writer: Box<dyn TransportWrite>) -> Arc<Self> {
-        Arc::new(Self { writer: Mutex::new(Some(writer)), stop_cvar: Condvar::new() })
+        let abort = writer.abort_handle();
+        Arc::new(Self {
+            writer: Mutex::new(Some(writer)),
+            abort,
+            closed: AtomicBool::new(false),
+            stop_cvar: Condvar::new(),
+        })
     }
 
     fn send(&self, message: &str) -> io::Result<()> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(io::Error::new(ErrorKind::BrokenPipe, "relay WebSocket closed"));
+        }
         let mut guard = self.writer.lock().unwrap_or_else(|p| p.into_inner());
         let Some(writer) = guard.as_mut() else {
             return Err(io::Error::new(ErrorKind::BrokenPipe, "relay WebSocket closed"));
         };
         let res = writer.send(message);
         if res.is_err() {
+            self.closed.store(true, Ordering::Release);
             *guard = None;
             self.stop_cvar.notify_all();
         }
@@ -192,25 +398,30 @@ impl SharedRelayOut {
     }
 
     fn close(&self) {
+        if !self.closed.swap(true, Ordering::AcqRel) {
+            if let Some(abort) = &self.abort {
+                abort();
+            }
+        }
         let taken = self.writer.lock().unwrap_or_else(|p| p.into_inner()).take();
         drop(taken);
         self.stop_cvar.notify_all();
     }
 
-    fn spawn_keepalive(self: &Arc<Self>, last_heard_ms: Arc<AtomicU64>) {
+    fn spawn_keepalive(self: &Arc<Self>, clock: Arc<MonotonicClock>) {
         let out = self.clone();
         thread::spawn(move || loop {
             {
                 let guard = out.writer.lock().unwrap_or_else(|p| p.into_inner());
-                if guard.is_none() {
+                if guard.is_none() || out.closed.load(Ordering::Acquire) {
                     break;
                 }
                 let (after_wait, _) = out.stop_cvar.wait_timeout(guard, PING_EVERY).unwrap_or_else(|p| p.into_inner());
-                if after_wait.is_none() {
+                if after_wait.is_none() || out.closed.load(Ordering::Acquire) {
                     break;
                 }
             }
-            if now_ms().saturating_sub(last_heard_ms.load(Ordering::Acquire)) > SILENCE_MS {
+            if clock.silence_ms() > SILENCE_MS {
                 out.close();
                 break;
             }
@@ -244,10 +455,12 @@ pub fn parse_relay_link(raw: &str) -> Result<ParsedRelayLink> {
 }
 
 fn parse_relay_link_inner(raw: &str) -> Result<ParsedRelayLink> {
-    let trimmed = raw.trim();
-    let query = trimmed
-        .strip_prefix("duolo://server?")
-        .ok_or_else(|| anyhow!("invalid invite link; expected duolo://server?..."))?;
+    let without_fragment = raw.trim().split('#').next().unwrap_or_default().trim();
+    const PREFIX: &str = "duolo://server?";
+    if without_fragment.len() < PREFIX.len() || !without_fragment[..PREFIX.len()].eq_ignore_ascii_case(PREFIX) {
+        bail!("invalid invite link; expected duolo://server?...");
+    }
+    let query = &without_fragment[PREFIX.len()..];
     let mut version = None;
     let mut relay = None;
     let mut code = None;
@@ -268,11 +481,11 @@ fn parse_relay_link_inner(raw: &str) -> Result<ParsedRelayLink> {
         }
     }
     ensure!(version.as_deref() == Some("1"), "unsupported invite link version");
-    let relay = relay
-        .map(|s| s.trim().trim_end_matches('/').to_string())
-        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
-        .ok_or_else(|| anyhow!("invite link has missing or invalid relay URL"))?;
-    let _ = normalize_relay_url(&relay)?;
+    let raw_relay = relay.ok_or_else(|| anyhow!("invite link is missing relay URL"))?;
+    let has_http_scheme = raw_relay.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("http://"))
+        || raw_relay.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://"));
+    ensure!(has_http_scheme, "invite link has invalid relay URL scheme");
+    let relay = normalize_relay_url(&raw_relay)?;
     let code = code.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).ok_or_else(|| anyhow!("missing code"))?;
     let key_raw = key.ok_or_else(|| anyhow!("missing server public key"))?;
     let key_bytes = decode_b64_any(&key_raw).context("invalid server public key")?;
@@ -295,20 +508,21 @@ pub fn qr_svg(link: &str) -> Result<String> {
 /// Normalizes a relay HTTP(S) base URL into a canonical `http://` or `https://` URL without trailing slash.
 pub fn normalize_relay_url(raw: &str) -> Result<String> {
     let trimmed = raw.trim().trim_end_matches('/');
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed.contains(['?', '#', '@']) {
         return Err(UserError::InvalidServerUrl { url: raw.trim().to_string() }.into());
     }
-    let normalized = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        trimmed.to_string()
-    } else if let Some(rest) = trimmed.strip_prefix("ws://") {
-        format!("http://{rest}")
-    } else if let Some(rest) = trimmed.strip_prefix("wss://") {
-        format!("https://{rest}")
-    } else if trimmed.contains("://") {
-        return Err(UserError::InvalidServerUrl { url: raw.trim().to_string() }.into());
+    let with_scheme = if let Some((scheme, rest)) = trimmed.split_once("://") {
+        if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("ws") {
+            format!("http://{rest}")
+        } else if scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("wss") {
+            format!("https://{rest}")
+        } else {
+            return Err(UserError::InvalidServerUrl { url: raw.trim().to_string() }.into());
+        }
     } else {
         format!("https://{trimmed}")
     };
+    let normalized = with_scheme.strip_suffix("/v1/connect").unwrap_or(&with_scheme).trim_end_matches('/').to_string();
     let ws = relay_ws_url(&normalized)?;
     ws::normalize_ws_url(&ws).map_err(|_| UserError::InvalidServerUrl { url: raw.trim().to_string() })?;
     Ok(normalized)
@@ -401,36 +615,100 @@ pub fn connect_relay(creds: &RelayCredentials) -> Result<(Box<dyn TransportRead 
     }
 
     let shared_ws_write = SharedRelayOut::new(ws_write);
-    let last_heard_ms = Arc::new(AtomicU64::new(now_ms()));
-    shared_ws_write.spawn_keepalive(last_heard_ms.clone());
+    let clock = MonotonicClock::new();
 
-    let session_id = Uuid::new_v4().simple().to_string();
+    let client_nonce = Uuid::new_v4().simple().to_string();
     let alive = Arc::new(AtomicBool::new(true));
-    let (in_tx, in_rx) = mpsc::channel::<String>();
 
-    let writer = RelayPeerWriter {
+    let mut writer = RelayPeerWriter {
         ws: shared_ws_write.clone(),
         alive: alive.clone(),
-        session_id: session_id.clone(),
+        session_id: String::new(),
         from_device: creds.device_id.clone(),
         to_device: creds.peer_device_id.clone(),
         send_key: channel.from_phone,
         seq: AtomicU64::new(1),
     };
-    // Establish the new E2E session ID with the host before returning the transport pair.
-    writer.send_frame(&WireFrame::Open { s: session_id.clone() }).context("cannot send E2E relay open frame")?;
+    // Complete the 2-way E2E session handshake (`Open` -> `Accept`) while `ws_read` still enforces `HANDSHAKE_TIMEOUT`
+    // so replay across sessions or daemon restarts is cryptographically impossible.
+    if let Err(err) = writer.send_frame(&WireFrame::Open { s: client_nonce.clone() }) {
+        shared_ws_write.close();
+        return Err(err).context("cannot send E2E relay open frame");
+    }
 
-    // Inbound decrypt + session/sequence verification + reassembly loop.
+    let recv_key = channel.to_phone;
+    let host_nonce = loop {
+        let line = match ws_read.recv() {
+            Ok(Some(line)) => line,
+            Ok(None) => {
+                shared_ws_write.close();
+                bail!("relay closed connection during E2E handshake");
+            }
+            Err(err) => {
+                shared_ws_write.close();
+                if err.to_string().contains("(4401)") {
+                    return Err(anyhow::Error::new(crate::Error::unauthorized("relay client session was revoked")));
+                }
+                return Err(err).context("timed out waiting for remote server E2E relay handshake");
+            }
+        };
+        clock.mark_heard();
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+        match msg["type"].as_str() {
+            Some("message") => {
+                let Some(from) = msg["from"].as_str().filter(|f| *f == creds.peer_device_id) else { continue };
+                let Some(id) = msg["id"].as_str() else { continue };
+                let Some(body) = msg["body"].as_str() else { continue };
+                let aad = crypto::header(id, from, &creds.device_id);
+                let Ok(plain) = crypto::open_limited(&recv_key, body, &aad, MAX_FRAME_PLAIN_BYTES) else { continue };
+                if let Ok(WireFrame::Accept { s, h }) = serde_json::from_slice::<WireFrame>(&plain) {
+                    if s == client_nonce && (16..=64).contains(&h.len()) {
+                        break h;
+                    }
+                }
+            }
+            Some("presence") if msg["device"].as_str() == Some(&creds.peer_device_id) && msg["online"] == false => {
+                shared_ws_write.close();
+                bail!("remote server went offline on relay");
+            }
+            Some("removed")
+                if msg["device"].as_str() == Some(&creds.peer_device_id)
+                    || msg["device"].as_str() == Some(&creds.device_id) =>
+            {
+                shared_ws_write.close();
+                return Err(anyhow::Error::new(crate::Error::unauthorized("relay client session was revoked")));
+            }
+            Some("error") if msg["code"].as_str() == Some("offline") => {
+                shared_ws_write.close();
+                bail!("remote server is offline on relay");
+            }
+            _ => {}
+        }
+    };
+
+    if let Err(err) = ws_read.finish_handshake() {
+        shared_ws_write.close();
+        return Err(err).context("cannot finalize relay WebSocket handshake");
+    }
+
+    let session_id = format!("{client_nonce}:{host_nonce}");
+    writer.session_id = session_id.clone();
+    shared_ws_write.spawn_keepalive(clock.clone());
+
+    let abort_out = shared_ws_write.clone();
+    let abort_handle: TransportAbort = Arc::new(move || abort_out.close());
+    let (in_tx, in_rx) = bounded_channel(Some(abort_handle));
+
+    // Inbound decrypt + session/sequence window verification + reassembly loop.
     let peer_id = creds.peer_device_id.clone();
     let my_id = creds.device_id.clone();
-    let recv_key = channel.to_phone;
     let reader_alive = alive;
     let reader_out = shared_ws_write;
     thread::spawn(move || {
         let mut reassembler = Reassembler::default();
-        let mut last_host_seq = 0u64;
-        while let Ok(Some(line)) = ws_read.recv() {
-            last_heard_ms.store(now_ms(), Ordering::Release);
+        let mut seq_window = SeqWindow::<SequencedPayload>::default();
+        'outer: while let Ok(Some(line)) = ws_read.recv() {
+            clock.mark_heard();
             let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
             match msg["type"].as_str() {
                 Some("message") => {
@@ -441,34 +719,39 @@ pub fn connect_relay(creds: &RelayCredentials) -> Result<(Box<dyn TransportRead 
                     let Some(id) = msg["id"].as_str() else { continue };
                     let Some(body) = msg["body"].as_str() else { continue };
                     let aad = crypto::header(id, from, &my_id);
-                    let Ok(plain) = crypto::open(&recv_key, body, &aad) else { continue };
+                    let Ok(plain) = crypto::open_limited(&recv_key, body, &aad, MAX_FRAME_PLAIN_BYTES) else {
+                        continue;
+                    };
                     let Ok(frame) = serde_json::from_slice::<WireFrame>(&plain) else { continue };
-                    match frame {
-                        WireFrame::Open { .. } => {}
-                        WireFrame::Msg { s, q, d } => {
-                            if s != session_id || q <= last_host_seq {
-                                continue;
-                            }
-                            last_host_seq = q;
-                            if in_tx.send(d).is_err() {
-                                break;
-                            }
+                    let (q, payload) = match frame {
+                        WireFrame::Open { .. } | WireFrame::Accept { .. } => continue,
+                        WireFrame::Msg { s, q, d } if s == session_id => (q, SequencedPayload::Msg(d)),
+                        WireFrame::Part { s, q, m, i, n, d } if s == session_id => {
+                            (q, SequencedPayload::Part { m, i, n, d })
                         }
-                        WireFrame::Part { s, q, m, i, n, d } => {
-                            if s != session_id || q <= last_host_seq {
-                                continue;
-                            }
-                            last_host_seq = q;
-                            if let Some(full) = reassembler.push(m, i, n, &d) {
-                                if in_tx.send(full).is_err() {
-                                    break;
+                        WireFrame::Bye { s, q } if s == session_id => (q, SequencedPayload::Bye),
+                        _ => continue,
+                    };
+                    let ready = match seq_window.push(q, payload) {
+                        WindowPush::Ready(items) => items,
+                        WindowPush::DuplicateOrBuffered => continue,
+                        WindowPush::Overflow => break 'outer,
+                    };
+                    for item in ready {
+                        match item {
+                            SequencedPayload::Msg(d) => {
+                                if in_tx.send(d).is_err() {
+                                    break 'outer;
                                 }
                             }
-                        }
-                        WireFrame::Bye { s, q } => {
-                            if s == session_id && q > last_host_seq {
-                                break;
+                            SequencedPayload::Part { m, i, n, d } => {
+                                if let Some(full) = reassembler.push(m, i, n, &d) {
+                                    if in_tx.send(full).is_err() {
+                                        break 'outer;
+                                    }
+                                }
                             }
+                            SequencedPayload::Bye => break 'outer,
                         }
                     }
                 }
@@ -488,11 +771,18 @@ pub fn connect_relay(creds: &RelayCredentials) -> Result<(Box<dyn TransportRead 
                 _ => {}
             }
         }
+        in_tx.close();
         reader_alive.store(false, Ordering::Release);
         reader_out.close();
     });
 
-    Ok((Box::new(ChannelReader::new(in_rx)), Box::new(writer)))
+    Ok((Box::new(in_rx), Box::new(writer)))
+}
+
+/// Best-effort unregistration of a paired client device from its relay server when the client removes the server from
+/// `hosts.json`.
+pub fn unpair_relay_client(creds: &RelayCredentials) {
+    let _ = RelayApi::new(&creds.relay).remove_device(&creds.token, &creds.device_id);
 }
 
 struct RelayPeerWriter {
@@ -542,6 +832,15 @@ impl TransportWrite for RelayPeerWriter {
         }
         Ok(())
     }
+
+    fn abort_handle(&self) -> Option<TransportAbort> {
+        let out = self.ws.clone();
+        let alive = self.alive.clone();
+        Some(Arc::new(move || {
+            alive.store(false, Ordering::Release);
+            out.close();
+        }))
+    }
 }
 
 impl Drop for RelayPeerWriter {
@@ -556,8 +855,8 @@ impl Drop for RelayPeerWriter {
 
 struct ActiveRelaySession {
     session_id: String,
-    last_client_seq: u64,
-    tx: mpsc::Sender<String>,
+    window: SeqWindow<SequencedPayload>,
+    tx: BoundedTx,
 }
 
 struct BridgeState {
@@ -568,8 +867,9 @@ struct BridgeState {
     last_error: Option<String>,
     online_peers: HashSet<String>,
     sessions: HashMap<String, ActiveRelaySession>,
-    seen_sessions: VecDeque<String>,
+    seen_opens: VecDeque<String>,
     reassemblers: HashMap<String, Reassembler>,
+    unknown_cooldown: HashMap<String, Instant>,
     ws_out: Option<Arc<SharedRelayOut>>,
 }
 
@@ -601,11 +901,15 @@ impl RelayBridge {
     pub fn start(relay_url: String, data_dir: PathBuf, host_name: String, server: Arc<Server>) -> Result<Arc<Self>> {
         let relay = normalize_relay_url(&relay_url)?;
         let path = data_dir.join(RELAY_FILE);
-        let mut saved = load_relay_saved(&path);
+        let mut saved = load_relay_saved(&path)?;
         if saved.relay != relay {
             saved = RelaySaved { relay: relay.clone(), key_secret: saved.key_secret, ..RelaySaved::default() };
         }
-        let key = KeyPair::from_base64(&saved.key_secret).unwrap_or_else(|_| KeyPair::generate());
+        let key = if saved.key_secret.trim().is_empty() {
+            KeyPair::generate()
+        } else {
+            KeyPair::from_base64(&saved.key_secret).unwrap_or_else(|_| KeyPair::generate())
+        };
         saved.key_secret = key.secret_base64();
         prune_pending(&mut saved.pending, now_ms());
         let channels = build_host_channels(&key, &saved.clients);
@@ -624,8 +928,9 @@ impl RelayBridge {
                 last_error: None,
                 online_peers: HashSet::new(),
                 sessions: HashMap::new(),
-                seen_sessions: VecDeque::new(),
+                seen_opens: VecDeque::new(),
                 reassemblers: HashMap::new(),
+                unknown_cooldown: HashMap::new(),
                 ws_out: None,
             }),
             persist_lock: Mutex::new(()),
@@ -641,9 +946,13 @@ impl RelayBridge {
         Ok(bridge)
     }
 
-    fn persist_snapshot(&self, snapshot: &RelaySaved) -> Result<()> {
+    /// Serializes disk writes strictly in commit order: acquires `persist_lock` first, clones the latest in-memory
+    /// `RelaySaved` under `state`, drops `state`, and writes atomically so an older snapshot can never clobber a newer
+    /// one.
+    fn persist_current(&self) -> Result<()> {
         let _guard = self.persist_lock.lock().unwrap_or_else(|p| p.into_inner());
-        duolo_core::store::save_private_json(&self.data_dir.join(RELAY_FILE), snapshot)
+        let snapshot = self.state.lock().unwrap_or_else(|p| p.into_inner()).saved.clone();
+        duolo_core::store::save_private_json(&self.data_dir.join(RELAY_FILE), &snapshot)
     }
 
     /// Current connection status of the relay bridge.
@@ -687,7 +996,7 @@ impl RelayBridge {
         let code = api.create_pairing(&token)?;
         let secret = crypto::random_secret();
         let expires_at = now_ms() + PAIRING_TTL_MS;
-        let (pubkey, snapshot) = {
+        let pubkey = {
             let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
             prune_pending(&mut state.saved.pending, now_ms());
             state.saved.pending.push(PendingPairing {
@@ -695,9 +1004,9 @@ impl RelayBridge {
                 user: user.clone(),
                 expires_at,
             });
-            (state.key.public_bytes(), state.saved.clone())
+            state.key.public_bytes()
         };
-        self.persist_snapshot(&snapshot)?;
+        self.persist_current()?;
         let link = format_relay_link(&self.relay, &code, &pubkey, &secret, &self.host_name);
         let svg = qr_svg(&link)?;
         Ok(RelayInvite {
@@ -713,20 +1022,21 @@ impl RelayBridge {
 
     /// Revokes a paired remote desktop client on both the relay server and local `relay.json`.
     pub fn revoke_client(&self, device_id: &str) -> Result<bool> {
-        let (token, removed, snapshot) = {
+        let (token, removed) = {
             let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let before = state.saved.clients.len();
             state.saved.clients.retain(|c| c.device_id != device_id);
             let removed = state.saved.clients.len() != before;
             state.channels.remove(device_id);
-            state.sessions.remove(device_id);
+            if let Some(session) = state.sessions.remove(device_id) {
+                session.tx.close();
+            }
             state.reassemblers.remove(device_id);
             state.online_peers.remove(device_id);
-            let snap = removed.then(|| state.saved.clone());
-            (state.saved.auth_token.clone(), removed, snap)
+            (state.saved.auth_token.clone(), removed)
         };
-        if let Some(snap) = snapshot {
-            self.persist_snapshot(&snap)?;
+        if removed {
+            self.persist_current()?;
         }
         if let Some(tok) = token {
             let _ = RelayApi::new(&self.relay).remove_device(&tok, device_id);
@@ -775,13 +1085,12 @@ impl RelayBridge {
             }
             Err(err) => return Err(err.into_anyhow()),
         };
-        let snapshot = {
+        {
             let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
             state.saved.auth_token = Some(final_token.clone());
             state.saved.device_id = Some(device.clone());
-            state.saved.clone()
-        };
-        self.persist_snapshot(&snapshot)?;
+        }
+        self.persist_current()?;
         Ok((final_token, device))
     }
 
@@ -795,15 +1104,14 @@ impl RelayBridge {
                     if !self.stop.load(Ordering::Acquire) {
                         let msg = err.to_string();
                         if msg.contains("(4401)") {
-                            let snap = {
+                            {
                                 let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
                                 state.saved.device_id = None;
                                 if msg.contains("unauthorized") {
                                     state.saved.auth_token = None;
                                 }
-                                state.saved.clone()
-                            };
-                            let _ = self.persist_snapshot(&snap);
+                            }
+                            let _ = self.persist_current();
                         }
                         eprintln!("server relay: {err:#}");
                         self.state.lock().unwrap_or_else(|p| p.into_inner()).last_error = Some(msg);
@@ -840,7 +1148,7 @@ impl RelayBridge {
         let ws_url = relay_ws_url(&self.relay)?;
         let (mut ws_read, ws_write) = ws::connect(&ws_url, Some(&token))?;
         let shared_out = SharedRelayOut::new(ws_write);
-        let last_heard_ms = Arc::new(AtomicU64::new(now_ms()));
+        let clock = MonotonicClock::new();
 
         {
             let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -852,7 +1160,8 @@ impl RelayBridge {
             state.last_error = None;
         }
 
-        shared_out.spawn_keepalive(last_heard_ms.clone());
+        shared_out.spawn_keepalive(clock.clone());
+        let mut handshake_done = false;
 
         while !self.stop.load(Ordering::Acquire) {
             let line = match ws_read.recv() {
@@ -863,10 +1172,14 @@ impl RelayBridge {
                     return Err(err.into());
                 }
             };
-            last_heard_ms.store(now_ms(), Ordering::Release);
+            clock.mark_heard();
             let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
             match msg["type"].as_str() {
                 Some("hello") => {
+                    if !handshake_done {
+                        let _ = ws_read.finish_handshake();
+                        handshake_done = true;
+                    }
                     let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
                     state.connected = true;
                     state.online_peers.clear();
@@ -888,25 +1201,29 @@ impl RelayBridge {
                             state.online_peers.insert(id.to_string());
                         } else {
                             state.online_peers.remove(id);
-                            state.sessions.remove(id);
+                            if let Some(session) = state.sessions.remove(id) {
+                                session.tx.close();
+                            }
                             state.reassemblers.remove(id);
                         }
                     }
                 }
                 Some("removed") => {
                     if let Some(id) = msg["device"].as_str() {
-                        let snap = {
+                        let changed = {
                             let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
                             let before = state.saved.clients.len();
                             state.saved.clients.retain(|c| c.device_id != id);
                             state.channels.remove(id);
-                            state.sessions.remove(id);
+                            if let Some(session) = state.sessions.remove(id) {
+                                session.tx.close();
+                            }
                             state.reassemblers.remove(id);
                             state.online_peers.remove(id);
-                            (state.saved.clients.len() != before).then(|| state.saved.clone())
+                            state.saved.clients.len() != before
                         };
-                        if let Some(s) = snap {
-                            let _ = self.persist_snapshot(&s);
+                        if changed {
+                            let _ = self.persist_current();
                         }
                     }
                 }
@@ -933,117 +1250,180 @@ impl RelayBridge {
         ws_out: &Arc<SharedRelayOut>,
     ) {
         let aad = crypto::header(msg_id, from, my_device_id);
-        let (known, has_pending) = {
-            let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let (known, can_try_pairing) = {
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let pair = state
                 .channels
                 .get(from)
                 .cloned()
                 .zip(state.saved.clients.iter().find(|c| c.device_id == from).map(PairedClient::resolved_user));
-            (pair, !state.saved.pending.is_empty())
+            let allow_pairing = if pair.is_none() {
+                prune_pending(&mut state.saved.pending, now_ms());
+                let now_inst = Instant::now();
+                let cooled_down = state.unknown_cooldown.get(from).is_none_or(|until| now_inst >= *until);
+                !state.saved.pending.is_empty() && cooled_down
+            } else {
+                false
+            };
+            (pair, allow_pairing)
         };
 
         let (plain, channel, user) = match known {
-            Some((channel, user)) => match crypto::open(&channel.from_phone, body, &aad) {
+            Some((channel, user)) => match crypto::open_limited(&channel.from_phone, body, &aad, MAX_FRAME_PLAIN_BYTES)
+            {
                 Ok(plain) => (plain, channel, user),
                 Err(_) => return,
             },
-            None if has_pending => match self.try_complete_pairing(token, from, body, &aad) {
+            None if can_try_pairing => match self.try_complete_pairing(token, from, body, &aad) {
                 Some(matched) => matched,
-                None => return,
+                None => {
+                    let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                    let now_inst = Instant::now();
+                    state.unknown_cooldown.retain(|_, until| *until > now_inst);
+                    state.unknown_cooldown.insert(from.to_string(), now_inst + UNKNOWN_SENDER_COOLDOWN);
+                    return;
+                }
             },
             None => return,
         };
 
         let Ok(frame) = serde_json::from_slice::<WireFrame>(&plain) else { return };
         match frame {
-            WireFrame::Open { s } => {
-                if s.len() < 16 || s.len() > 64 {
+            WireFrame::Accept { .. } => {}
+            WireFrame::Open { s: client_nonce } => {
+                if !(16..=64).contains(&client_nonce.len()) {
                     return;
                 }
-                let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-                if state.seen_sessions.iter().any(|seen| seen == &s) {
-                    return;
-                }
-                if state.seen_sessions.len() >= SEEN_SESSION_HISTORY {
-                    state.seen_sessions.pop_front();
-                }
-                state.seen_sessions.push_back(s.clone());
-                state.online_peers.insert(from.to_string());
-                state.reassemblers.remove(from);
-
-                let (in_tx, in_rx) = mpsc::channel::<String>();
-                state.sessions.insert(
-                    from.to_string(),
-                    ActiveRelaySession { session_id: s.clone(), last_client_seq: 0, tx: in_tx },
-                );
-                let server = self.server.clone();
-                let bridge = self.clone();
-                let peer_id = from.to_string();
-                let worker_session_id = s.clone();
-                let writer = HostBridgeWriter {
+                let host_nonce = Uuid::new_v4().simple().to_string();
+                let joint_session = format!("{client_nonce}:{host_nonce}");
+                let (in_tx, in_rx) = bounded_channel(None);
+                let mut writer = HostBridgeWriter {
                     ws: ws_out.clone(),
-                    session_id: s,
+                    session_id: joint_session.clone(),
                     from_device: my_device_id.to_string(),
-                    to_device: peer_id.clone(),
+                    to_device: from.to_string(),
                     send_key: channel.to_phone,
                     seq_counter: 0,
                 };
+                {
+                    let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                    // Re-verify the peer wasn't revoked concurrently while pairing or decrypting.
+                    if !state.channels.contains_key(from) {
+                        return;
+                    }
+                    if state.seen_opens.iter().any(|seen| seen == &client_nonce) {
+                        return;
+                    }
+                    if state.seen_opens.len() >= SEEN_OPEN_HISTORY {
+                        state.seen_opens.pop_front();
+                    }
+                    state.seen_opens.push_back(client_nonce.clone());
+                    state.online_peers.insert(from.to_string());
+                    state.reassemblers.remove(from);
+                    if let Some(prev) = state.sessions.remove(from) {
+                        prev.tx.close();
+                    }
+                    state.sessions.insert(
+                        from.to_string(),
+                        ActiveRelaySession {
+                            session_id: joint_session.clone(),
+                            window: SeqWindow::default(),
+                            tx: in_tx,
+                        },
+                    );
+                }
+                if writer.send_frame(&WireFrame::Accept { s: client_nonce, h: host_nonce }).is_err() {
+                    let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                    if state.sessions.get(from).is_some_and(|cur| cur.session_id == joint_session) {
+                        if let Some(removed) = state.sessions.remove(from) {
+                            removed.tx.close();
+                        }
+                    }
+                    return;
+                }
+                let server = self.server.clone();
+                let bridge = self.clone();
+                let peer_id = from.to_string();
+                let worker_session_id = joint_session;
                 thread::spawn(move || {
-                    let _ = server.serve_authenticated(&user, ChannelReader::new(in_rx), writer);
+                    let _ = server.serve_authenticated(&user, in_rx, writer);
                     let mut state = bridge.state.lock().unwrap_or_else(|p| p.into_inner());
                     if state.sessions.get(&peer_id).is_some_and(|cur| cur.session_id == worker_session_id) {
-                        state.sessions.remove(&peer_id);
+                        if let Some(removed) = state.sessions.remove(&peer_id) {
+                            removed.tx.close();
+                        }
                         state.reassemblers.remove(&peer_id);
                     }
                 });
             }
-            WireFrame::Bye { s, q } => {
-                let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-                if state.sessions.get(from).is_some_and(|cur| cur.session_id == s && q > cur.last_client_seq) {
-                    state.sessions.remove(from);
-                    state.reassemblers.remove(from);
-                }
-            }
             WireFrame::Msg { s, q, d } => {
-                let tx = {
-                    let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-                    let Some(cur) = state.sessions.get_mut(from) else { return };
-                    if cur.session_id != s || q <= cur.last_client_seq {
-                        return;
-                    }
-                    cur.last_client_seq = q;
-                    cur.tx.clone()
-                };
-                if tx.send(d).is_err() {
-                    let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-                    if state.sessions.get(from).is_some_and(|cur| cur.session_id == s) {
-                        state.sessions.remove(from);
-                    }
-                }
+                self.dispatch_sequenced(from, &s, q, SequencedPayload::Msg(d));
             }
             WireFrame::Part { s, q, m, i, n, d } => {
-                let (tx, assembled) = {
-                    let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-                    let tx = {
-                        let Some(cur) = state.sessions.get_mut(from) else { return };
-                        if cur.session_id != s || q <= cur.last_client_seq {
-                            return;
-                        }
-                        cur.last_client_seq = q;
-                        cur.tx.clone()
-                    };
-                    let full = state.reassemblers.entry(from.to_string()).or_default().push(m, i, n, &d);
-                    (tx, full)
-                };
-                if let Some(full) = assembled {
-                    if tx.send(full).is_err() {
-                        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-                        if state.sessions.get(from).is_some_and(|cur| cur.session_id == s) {
-                            state.sessions.remove(from);
+                self.dispatch_sequenced(from, &s, q, SequencedPayload::Part { m, i, n, d });
+            }
+            WireFrame::Bye { s, q } => {
+                self.dispatch_sequenced(from, &s, q, SequencedPayload::Bye);
+            }
+        }
+    }
+
+    fn dispatch_sequenced(&self, from: &str, session_id: &str, seq: u64, payload: SequencedPayload) {
+        let mut to_deliver = Vec::new();
+        let tx = {
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            let (tx, pushed) = {
+                let Some(cur) = state.sessions.get_mut(from) else { return };
+                if cur.session_id != session_id {
+                    return;
+                }
+                (cur.tx.clone(), cur.window.push(seq, payload))
+            };
+            let ready = match pushed {
+                WindowPush::Ready(items) => items,
+                WindowPush::DuplicateOrBuffered => return,
+                WindowPush::Overflow => {
+                    if let Some(removed) = state.sessions.remove(from) {
+                        removed.tx.close();
+                    }
+                    state.reassemblers.remove(from);
+                    return;
+                }
+            };
+            let mut close_now = false;
+            for item in ready {
+                match item {
+                    SequencedPayload::Msg(d) => to_deliver.push(d),
+                    SequencedPayload::Part { m, i, n, d } => {
+                        if let Some(full) = state.reassemblers.entry(from.to_string()).or_default().push(m, i, n, &d) {
+                            to_deliver.push(full);
                         }
                     }
+                    SequencedPayload::Bye => {
+                        close_now = true;
+                        break;
+                    }
                 }
+            }
+            if close_now {
+                if let Some(removed) = state.sessions.remove(from) {
+                    removed.tx.close();
+                }
+                state.reassemblers.remove(from);
+            }
+            tx
+        };
+
+        for msg in to_deliver {
+            if tx.send(msg).is_err() {
+                let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                if state.sessions.get(from).is_some_and(|cur| cur.session_id == session_id) {
+                    if let Some(removed) = state.sessions.remove(from) {
+                        removed.tx.close();
+                    }
+                    state.reassemblers.remove(from);
+                }
+                break;
             }
         }
     }
@@ -1059,7 +1439,7 @@ impl RelayBridge {
         let device = devices.into_iter().find(|d| d.id == from && d.platform == "client")?;
         let peer_pub = crypto::key32(&device.public_key).ok()?;
 
-        let (result, snapshot) = {
+        let result = {
             let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
             prune_pending(&mut state.saved.pending, now_ms());
             let mut matched_idx = None;
@@ -1068,7 +1448,7 @@ impl RelayBridge {
             for (idx, pending) in state.saved.pending.iter().enumerate() {
                 let Ok(secret) = crypto::from_base64(&pending.secret) else { continue };
                 let Some(channel) = state.key.channel(&peer_pub, &secret) else { continue };
-                if let Ok(plain) = crypto::open(&channel.from_phone, body, aad) {
+                if let Ok(plain) = crypto::open_limited(&channel.from_phone, body, aad, MAX_FRAME_PLAIN_BYTES) {
                     matched_idx = Some(idx);
                     matched_plain = Some(plain);
                     matched_channel = Some(channel);
@@ -1090,9 +1470,10 @@ impl RelayBridge {
                 paired_at: now_ms(),
             });
             state.channels.insert(from.to_string(), channel.clone());
-            ((plain, channel, user), state.saved.clone())
+            state.unknown_cooldown.remove(from);
+            (plain, channel, user)
         };
-        let _ = self.persist_snapshot(&snapshot);
+        let _ = self.persist_current();
         Some(result)
     }
 }
@@ -1314,23 +1695,20 @@ fn prune_pending(pending: &mut Vec<PendingPairing>, now: u64) {
     pending.retain(|p| p.expires_at > now);
 }
 
-fn load_relay_saved(path: &Path) -> RelaySaved {
+fn load_relay_saved(path: &Path) -> Result<RelaySaved> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        Err(err) if err.kind() == ErrorKind::NotFound => return RelaySaved::default(),
-        Err(err) => {
-            eprintln!("server relay: cannot read {}: {err}", path.display());
-            return RelaySaved::default();
-        }
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(RelaySaved::default()),
+        Err(err) => return Err(err).with_context(|| format!("cannot read {}", path.display())),
     };
     match serde_json::from_str(&text) {
-        Ok(saved) => saved,
+        Ok(saved) => Ok(saved),
         Err(err) => {
             let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
             let aside = path.with_file_name(format!("{RELAY_FILE}.broken-{secs}"));
             let _ = std::fs::rename(path, &aside);
             eprintln!("server relay: {} was corrupt ({err}); backed up to {}", path.display(), aside.display());
-            RelaySaved::default()
+            Ok(RelaySaved::default())
         }
     }
 }
@@ -1375,9 +1753,6 @@ fn percent_decode(text: &str) -> Result<String> {
             let lo = hex_val(bytes[i + 2])?;
             out.push((hi << 4) | lo);
             i += 3;
-        } else if bytes[i] == b'+' {
-            out.push(b' ');
-            i += 1;
         } else {
             out.push(bytes[i]);
             i += 1;
@@ -1592,5 +1967,40 @@ mod tests {
         }
         assert_eq!(out.as_deref(), Some(big.as_str()));
         assert_eq!(reassembler.buffered_bytes, 0);
+    }
+
+    #[test]
+    fn normalizes_relay_urls_and_preserves_standard_base64_in_links() {
+        assert_eq!(normalize_relay_url("HTTPS://Relay.Example.com/v1/connect/").unwrap(), "https://Relay.Example.com");
+        assert_eq!(normalize_relay_url("WSS://relay.example.com:8443/").unwrap(), "https://relay.example.com:8443");
+        assert!(normalize_relay_url("https://user:pass@relay.example.com").is_err());
+        assert!(normalize_relay_url("https://relay.example.com?foo=1").is_err());
+        assert!(normalize_relay_url("https://relay.example.com#frag").is_err());
+
+        // Standard base64 containing `+` and `=` and a trailing `#fragment` parse cleanly without turning `+` into `' '`.
+        let pubkey = [0xfbu8; 32];
+        let secret = [0xffu8; 32];
+        let raw = format!(
+            "DUOLO://SERVER?v=1&relay=https%3A%2F%2Frelay.example.com&code=ABCD2345&key={}&secret={}#copied",
+            STANDARD.encode(pubkey),
+            STANDARD.encode(secret),
+        );
+        let parsed = parse_relay_link(&raw).unwrap();
+        assert_eq!(parsed.server_public_key, pubkey);
+        assert_eq!(parsed.secret, secret);
+    }
+
+    #[test]
+    fn seq_window_resequences_out_of_order_frames_and_rejects_overflow() {
+        let mut win = SeqWindow::<&'static str>::default();
+        assert!(matches!(win.push(3, "three"), WindowPush::DuplicateOrBuffered));
+        assert!(matches!(win.push(2, "two"), WindowPush::DuplicateOrBuffered));
+        assert!(matches!(win.push(2, "dup"), WindowPush::DuplicateOrBuffered));
+        match win.push(1, "one") {
+            WindowPush::Ready(items) => assert_eq!(items, vec!["one", "two", "three"]),
+            _ => panic!("expected in-order release"),
+        }
+        assert!(matches!(win.push(1, "old"), WindowPush::DuplicateOrBuffered));
+        assert!(matches!(win.push(4 + REORDER_WINDOW as u64 + 1, "too-far"), WindowPush::Overflow));
     }
 }

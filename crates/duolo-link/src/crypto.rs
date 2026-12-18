@@ -203,13 +203,25 @@ fn seal_raw(key: &[u8; 32], nonce: &[u8; NONCE_LEN], plaintext: &[u8], aad: &[u8
     out
 }
 
-/// 解密 base64 的密文。密钥不对、内容被改过、格式不认识时报错。
+/// Decrypts a base64 ciphertext body. Fails if the key is wrong, the payload or AAD was tampered with, or the format is
+/// unknown.
 pub fn open(key: &[u8; 32], body: &str, aad: &[u8]) -> Result<Vec<u8>> {
-    open_bytes(key, &STANDARD.decode(body.trim()).context("not base64")?, aad)
+    open_limited(key, body, aad, MAX_INFLATED)
+}
+
+/// Like [`open`], but caps deflated plaintext output at `max_inflated` bytes so small frame channels cannot be forced
+/// to allocate multi-megabyte buffers per frame.
+pub fn open_limited(key: &[u8; 32], body: &str, aad: &[u8], max_inflated: u64) -> Result<Vec<u8>> {
+    open_bytes_limited(key, &STANDARD.decode(body.trim()).context("not base64")?, aad, max_inflated)
 }
 
 /// Opens raw sealed bytes (an image).
 pub fn open_bytes(key: &[u8; 32], data: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
+    open_bytes_limited(key, data, aad, MAX_INFLATED)
+}
+
+/// Like [`open_bytes`], with a caller-specified maximum inflated size for [`FORMAT_DEFLATED`] payloads.
+pub fn open_bytes_limited(key: &[u8; 32], data: &[u8], aad: &[u8], max_inflated: u64) -> Result<Vec<u8>> {
     if data.len() < 1 + NONCE_LEN + TAG_LEN {
         bail!("message too short");
     }
@@ -221,15 +233,18 @@ pub fn open_bytes(key: &[u8; 32], data: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
         .decrypt(Nonce::from_slice(&data[1..=NONCE_LEN]), Payload { msg: &data[1 + NONCE_LEN..], aad })
         .map_err(|_| anyhow::anyhow!("cannot decrypt the message"))?;
     if data[0] == FORMAT {
+        if opened.len() as u64 > max_inflated {
+            bail!("message too large");
+        }
         return Ok(opened);
     }
     use std::io::Read as _;
     let mut inflated = Vec::new();
     flate2::read::DeflateDecoder::new(opened.as_slice())
-        .take(MAX_INFLATED + 1)
+        .take(max_inflated.saturating_add(1))
         .read_to_end(&mut inflated)
         .context("cannot inflate the message")?;
-    if inflated.len() as u64 > MAX_INFLATED {
+    if inflated.len() as u64 > max_inflated {
         bail!("message too large once inflated");
     }
     Ok(inflated)
@@ -363,5 +378,15 @@ mod tests {
             host.channel(&client.public_bytes(), &secret),
             client.channel_as_peer(&host.public_bytes(), &secret)
         );
+    }
+
+    #[test]
+    fn open_limited_rejects_deflated_payloads_above_limit() {
+        let key = [9u8; 32];
+        let aad = header("frame-1", "client-a", "host-1");
+        let plain = vec![b'A'; 16 * 1024];
+        let body = seal_deflated(&key, &plain, &aad);
+        assert!(open_limited(&key, &body, &aad, 4096).is_err());
+        assert_eq!(open_limited(&key, &body, &aad, 16 * 1024).unwrap(), plain);
     }
 }

@@ -222,7 +222,7 @@ export class Store {
     );
   }
 
-  /** 取走一条 transient 消息（只有一台能取到）。 */
+  /** Takes and deletes one transient message by id (at most one instance wins). */
   async takeTransient(device: string, id: string): Promise<Envelope | null> {
     const { rows } = await this.pool.query(
       "delete from relay_transient where to_device = $1 and id = $2 returning *",
@@ -230,6 +230,34 @@ export class Store {
     );
     const r = rows[0];
     return r ? { id: r.id, from: r.from_device, to: r.to_device, body: r.body, createdAt: r.created_at } : null;
+  }
+
+  /** Atomically drains queued cross-instance transient messages for `device` in strict insertion order. */
+  async drainTransient(device: string, limit = 128): Promise<Envelope[]> {
+    const { rows } = await this.pool.query(
+      `with taken as (
+         select id, seq
+         from relay_transient
+         where to_device = $1
+         order by seq asc
+         limit $2
+       ),
+       deleted as (
+         delete from relay_transient rt
+         using taken
+         where rt.to_device = $1 and rt.id = taken.id
+         returning rt.id, rt.from_device, rt.to_device, rt.body, rt.created_at, taken.seq
+       )
+       select * from deleted order by seq asc`,
+      [device, limit],
+    );
+    return rows.map((r) => ({
+      id: r.id as string,
+      from: r.from_device as string,
+      to: r.to_device as string,
+      body: r.body as string,
+      createdAt: r.created_at as Date,
+    }));
   }
 
   /** 信箱里有多少条还没确认的。 */

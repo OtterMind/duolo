@@ -139,7 +139,7 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
   };
 
   const startEdit = (server: HostInfo) => {
-    setConnectMode("direct");
+    setConnectMode(server.kind === "relay" ? "link" : "direct");
     setEditingId(server.id);
     setName(server.name);
     setUrl(server.url ?? "");
@@ -175,6 +175,14 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (editingId && editingServer?.kind === "relay") {
+      run("form", async () => {
+        await api.hostRename(editingId, name.trim());
+        await refreshHosts();
+        resetForm();
+      });
+      return;
+    }
     if (connectMode === "link" && !editingId) {
       if (!inviteInput.trim()) return;
       run("form", async () => {
@@ -294,16 +302,14 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
                     {t("host.reconnect")}
                   </button>
                 )}
-                {server.kind !== "relay" && (
-                  <button
-                    className="icon-btn"
-                    title={t("server.edit")}
-                    aria-label={t("server.edit")}
-                    onClick={() => startEdit(server)}
-                  >
-                    <Pencil {...ICON} />
-                  </button>
-                )}
+                <button
+                  className="icon-btn"
+                  title={t("server.edit")}
+                  aria-label={t("server.edit")}
+                  onClick={() => startEdit(server)}
+                >
+                  <Pencil {...ICON} />
+                </button>
                 <button
                   className="icon-btn"
                   title={t("host.viewLog")}
@@ -353,7 +359,19 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
             </div>
           )}
 
-          {connectMode === "link" && !editingId ? (
+          {editingId && editingServer?.kind === "relay" ? (
+            <>
+              {editingServer.url && <div className="settings-hint">{editingServer.url}</div>}
+              <input
+                autoFocus={adding}
+                className="text-input"
+                value={name}
+                placeholder={t("server.name")}
+                aria-label={t("server.name")}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </>
+          ) : connectMode === "link" && !editingId ? (
             <>
               <input
                 autoFocus={adding}
@@ -412,9 +430,19 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
             <button
               type="submit"
               className="btn small primary"
-              disabled={(connectMode === "link" && !editingId ? !inviteInput.trim() : !url.trim()) || isBusy("form")}
+              disabled={
+                (editingId && editingServer?.kind === "relay"
+                  ? false
+                  : connectMode === "link" && !editingId
+                    ? !inviteInput.trim()
+                    : !url.trim()) || isBusy("form")
+              }
             >
-              {editingId ? t("server.save") : t("server.connect")}
+              {editingId
+                ? editingServer?.kind === "relay"
+                  ? t("projectSetup.save")
+                  : t("server.save")
+                : t("server.connect")}
             </button>
           </div>
         </form>
@@ -469,13 +497,12 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
                     }),
                     ...(localStatus.dataDir ? [t("server.localDataDirShown", { path: localStatus.dataDir })] : []),
                     ...(localStatus.relay
-                      ? [
-                          localStatus.relay.connected
-                            ? t("server.relayOnline", { relay: localStatus.relay.relay })
-                            : localStatus.relay.error
-                              ? `${t("server.relayConnecting", { relay: localStatus.relay.relay })} (${localStatus.relay.error})`
-                              : t("server.relayConnecting", { relay: localStatus.relay.relay }),
-                        ]
+                      ? localStatus.relay.connected
+                        ? [t("server.relayOnline", { relay: localStatus.relay.relay })]
+                        : [
+                            t("server.relayConnecting", { relay: localStatus.relay.relay }),
+                            ...(localStatus.relay.error ? [localStatus.relay.error] : []),
+                          ]
                       : []),
                   ]
                 : localConfig
@@ -541,7 +568,14 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
                   relay: localRelayOn ? localRelayUrl.trim() : null,
                 });
                 setLocalStatus(status);
-                setLocalConfig(await api.localServerConfig());
+                const cfg = await api.localServerConfig();
+                setLocalConfig(cfg);
+                setLocalDataDir(cfg.dataDir);
+                if (status.relay) {
+                  setRelayClients(await api.localServerRelayClients().catch(() => []));
+                } else {
+                  setRelayClients([]);
+                }
                 setLocalOpen(false);
               });
             }}
@@ -573,12 +607,6 @@ export function ServerSettings({ onError }: { onError(err: unknown): void }) {
                 spellCheck={false}
                 disabled={isBusy("local-data-dir")}
                 onChange={(e) => setLocalDataDir(e.target.value)}
-                onBlur={() => {
-                  if (isBusy("local-data-dir")) return;
-                  const trimmed = localDataDir.trim();
-                  if (!localConfig || trimmed === localConfig.dataDir) return;
-                  applyDataDirChange(trimmed === localConfig.defaultDataDir ? null : trimmed || null);
-                }}
               />
               <button
                 type="button"

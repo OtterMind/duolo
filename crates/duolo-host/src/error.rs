@@ -34,6 +34,19 @@ impl Error {
     pub fn code(&self) -> &str {
         &self.code
     }
+
+    /// Formats a non-internal error in the current locale (`error.<code>`), or returns `None` for `internal` errors.
+    pub fn localized(&self) -> Option<String> {
+        if self.code == "internal" {
+            return None;
+        }
+        if self.code == "plain" {
+            return Some(self.message.clone());
+        }
+        let pairs: Vec<(&str, &dyn std::fmt::Display)> =
+            self.params.iter().map(|(k, v)| (k.as_ref(), v as &dyn std::fmt::Display)).collect();
+        Some(duolo_core::tf(&format!("error.{}", self.code), &pairs))
+    }
 }
 
 /// The code of [`Error::timed_out`].

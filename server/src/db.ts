@@ -98,8 +98,11 @@ create table if not exists relay_transient (
   from_device text not null,
   body text not null,
   created_at timestamptz not null default now(),
+  seq bigserial not null,
   primary key (to_device, id)
 );
+alter table relay_transient add column if not exists seq bigserial;
+create index if not exists relay_transient_order on relay_transient (to_device, seq);
 
 -- A phone signing in with Google or GitHub in the system browser (see account.ts): the challenge the phone made, then
 -- the session it gets, taken once with the matching verifier.

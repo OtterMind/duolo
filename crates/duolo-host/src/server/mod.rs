@@ -37,8 +37,8 @@ pub use config::{
 pub use daemon::{DaemonGuard, DaemonLock, DaemonState, DaemonStatus};
 pub use instance::{HostOptions, Lifecycle, ManagedHost};
 pub use relay::{
-    claim_relay_link, connect_relay, format_relay_link, normalize_relay_url, parse_relay_link, ParsedRelayLink,
-    RelayBridge, RelayBridgeStatus, RelayClientView, RelayCredentials, RelayInvite,
+    claim_relay_link, connect_relay, format_relay_link, normalize_relay_url, parse_relay_link, unpair_relay_client,
+    ParsedRelayLink, RelayBridge, RelayBridgeStatus, RelayClientView, RelayCredentials, RelayInvite,
 };
 pub use transport::{
     channel_pair, ChannelReader, ChannelWriter, LineReader, LineWriter, PeerOut, TransportAbort, TransportRead,

@@ -224,6 +224,14 @@ impl Hosts {
         lock(&self.conns).get(id).map(|c| (c.generation, c.entry.clone()))
     }
 
+    /// Updates a tracked host's display name in place without tearing down its active connection.
+    pub fn rename(&self, id: &str, name: String) -> Option<(u64, HostEntry, Status)> {
+        let mut conns = lock(&self.conns);
+        let conn = conns.get_mut(id)?;
+        conn.entry.name = name;
+        Some((conn.generation, conn.entry.clone(), conn.status.clone()))
+    }
+
     /// The host and its own number of a remote task number; `None` for this computer's or an unknown host's.
     pub fn task_on(&self, task: u64) -> Option<(String, u64)> {
         if task < REMOTE_BASE {

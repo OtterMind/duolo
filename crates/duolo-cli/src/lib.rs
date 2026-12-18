@@ -409,9 +409,13 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            match err.downcast_ref::<Plain>() {
-                Some(Plain(message)) => eprintln!("duolo: {message}"),
-                None => eprintln!("duolo: {}", duolo_core::error::describe(&err)),
+            if let Some(Plain(message)) = err.downcast_ref::<Plain>() {
+                eprintln!("duolo: {message}");
+            } else if let Some(message) = err.downcast_ref::<duolo_host::Error>().and_then(duolo_host::Error::localized)
+            {
+                eprintln!("duolo: {message}");
+            } else {
+                eprintln!("duolo: {}", duolo_core::error::describe(&err));
             }
             ExitCode::FAILURE
         }
@@ -1044,6 +1048,17 @@ fn resolve_relay_flag(paths: &Paths, relay: Option<String>) -> Option<String> {
 }
 
 fn machine_hostname() -> String {
+    #[cfg(target_os = "macos")]
+    if let Some(friendly) = duolo_core::process::command("scutil")
+        .args(["--get", "ComputerName"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| duolo_core::text::decode_local(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        return friendly;
+    }
     duolo_core::process::command("hostname")
         .output()
         .ok()
@@ -1110,7 +1125,8 @@ fn serve_daemon(paths: Paths, opts: ServeRunOpts) -> Result<()> {
         log_file: log_file.map(|p| p.display().to_string()),
         launch_id,
     };
-    let guard = duolo_host::server::DaemonGuard::enter(lock, &resolved.data_dir, &state)?;
+    let guard =
+        duolo_host::server::DaemonGuard::enter(lock, &resolved.data_dir, &state)?.track_active_root(paths.root());
     let ws_sig = ws.clone();
     duolo_core::proctree::on_termination_signal(move || {
         ws_sig.request_shutdown();
@@ -1209,7 +1225,8 @@ fn serve_spawn_background(paths: Paths, opts: ServeRunOpts) -> Result<()> {
 
 /// `duolo serve status`
 fn serve_status(paths: &Paths, config: Option<PathBuf>, data_dir: Option<PathBuf>, json: bool) -> Result<()> {
-    let data_dir = duolo_host::server::resolve_data_dir_with(paths.root(), config.as_deref(), data_dir.as_deref())?;
+    let data_dir =
+        duolo_host::server::daemon::active_or_resolved_data_dir(paths.root(), config.as_deref(), data_dir.as_deref())?;
     let status = duolo_host::server::daemon::query_status(&data_dir)?;
     if json {
         let value = match status {
@@ -1256,8 +1273,10 @@ fn serve_status(paths: &Paths, config: Option<PathBuf>, data_dir: Option<PathBuf
 
 /// `duolo serve stop`
 fn serve_stop(paths: &Paths, config: Option<PathBuf>, data_dir: Option<PathBuf>) -> Result<()> {
-    let data_dir = duolo_host::server::resolve_data_dir_with(paths.root(), config.as_deref(), data_dir.as_deref())?;
+    let data_dir =
+        duolo_host::server::daemon::active_or_resolved_data_dir(paths.root(), config.as_deref(), data_dir.as_deref())?;
     let stopped = duolo_host::server::daemon::stop_daemon(&data_dir, std::time::Duration::from_secs(10))?;
+    duolo_host::server::daemon::clear_active_server_dir_for(paths.root(), &data_dir);
     if stopped {
         println!("{}", t("cli.serveStopped"));
     } else {
@@ -1275,7 +1294,8 @@ fn serve_link(
     data_dir: Option<PathBuf>,
     json: bool,
 ) -> Result<()> {
-    let data_dir = duolo_host::server::resolve_data_dir_with(paths.root(), config.as_deref(), data_dir.as_deref())?;
+    let data_dir =
+        duolo_host::server::daemon::active_or_resolved_data_dir(paths.root(), config.as_deref(), data_dir.as_deref())?;
     let ws = workspace.map(|p| std::path::absolute(&p).unwrap_or(p).display().to_string());
     let invite = duolo_host::server::daemon::create_relay_invite(&data_dir, user.as_deref(), ws.as_deref())?;
     if json {
@@ -1289,7 +1309,8 @@ fn serve_link(
 
 /// `duolo serve clients`
 fn serve_clients(paths: &Paths, config: Option<PathBuf>, data_dir: Option<PathBuf>, json: bool) -> Result<()> {
-    let data_dir = duolo_host::server::resolve_data_dir_with(paths.root(), config.as_deref(), data_dir.as_deref())?;
+    let data_dir =
+        duolo_host::server::daemon::active_or_resolved_data_dir(paths.root(), config.as_deref(), data_dir.as_deref())?;
     let clients = duolo_host::server::daemon::list_relay_clients(&data_dir)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&clients)?);
@@ -1315,7 +1336,8 @@ fn serve_clients(paths: &Paths, config: Option<PathBuf>, data_dir: Option<PathBu
 
 /// `duolo serve revoke`
 fn serve_revoke(paths: &Paths, device: String, config: Option<PathBuf>, data_dir: Option<PathBuf>) -> Result<()> {
-    let data_dir = duolo_host::server::resolve_data_dir_with(paths.root(), config.as_deref(), data_dir.as_deref())?;
+    let data_dir =
+        duolo_host::server::daemon::active_or_resolved_data_dir(paths.root(), config.as_deref(), data_dir.as_deref())?;
     let removed = duolo_host::server::daemon::revoke_relay_client(&data_dir, &device)?;
     if removed {
         println!("{}", tf("cli.serveClientRevoked", &[("device", &device)]));

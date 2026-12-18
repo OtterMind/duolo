@@ -295,11 +295,18 @@ pub async fn host_add_remote(
         let state = app.state::<AppState>();
         let mut chosen_id = String::new();
         let mut saved_entry: Option<HostEntry> = None;
+        let mut rejected_kind = false;
         edit_hosts_file(&state, |file| {
             let host_id = match id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 Some(existing) => existing.to_string(),
                 None => unique_remote_id(file, &display_name),
             };
+            if let Some(existing) = file.hosts.iter().find(|h| h.id == host_id) {
+                if !matches!(existing.launch, Launch::Remote { .. }) {
+                    rejected_kind = true;
+                    return;
+                }
+            }
             let existing_token = file.hosts.iter().find(|h| h.id == host_id).and_then(|h| match &h.launch {
                 Launch::Remote { token, .. } => token.clone(),
                 _ => None,
@@ -318,6 +325,11 @@ pub async fn host_add_remote(
             chosen_id = host_id;
             saved_entry = Some(entry);
         })?;
+        if rejected_kind {
+            return Err(duolo_host::Error::internal(
+                "cannot replace a non-direct host with a direct WebSocket URL".into(),
+            ));
+        }
         if let Some(entry) = saved_entry {
             hosts(&state)?.connect(entry);
         }
@@ -356,13 +368,71 @@ fn unique_remote_id(file: &HostsFile, name: &str) -> String {
         .expect("a free host suffix always exists")
 }
 
+/// Renames a saved remote or relay server in `hosts.json` without interrupting its active connection.
+#[tauri::command]
+pub async fn host_rename(app: AppHandle, host: String, name: String) -> Res<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let trimmed = name.trim();
+        let state = app.state::<AppState>();
+        let mut found = false;
+        let mut final_name = String::new();
+        edit_hosts_file(&state, |file| {
+            if let Some(entry) = file.hosts.iter_mut().find(|h| h.id == host) {
+                found = true;
+                let fallback = match &entry.launch {
+                    Launch::Remote { url, .. } => default_server_name(url),
+                    Launch::Relay(_) => "Relay Server".to_string(),
+                    Launch::Wsl { distro } => distro.clone(),
+                    Launch::Command { .. } => entry.name.clone(),
+                };
+                final_name = if trimmed.is_empty() { fallback } else { trimmed.to_string() };
+                entry.name = final_name.clone();
+            }
+        })?;
+        if !found {
+            return Err(UserError::HostNotConnected { host }.into());
+        }
+        if let Some((generation, entry, status)) = hosts(&state)?.rename(&host, final_name) {
+            let view = HostView::from_entry(entry, generation, status);
+            let _ = app.emit(
+                "host-status",
+                json!({
+                    "host": view.id,
+                    "name": view.name,
+                    "kind": view.kind,
+                    "url": view.url,
+                    "hasToken": view.has_token,
+                    "generation": view.generation,
+                    "status": view.status,
+                }),
+            );
+        }
+        Ok(())
+    })
+    .await
+    .or_internal()?
+}
+
 /// Disconnects a host and takes it off the list. Its projects and tasks stay on it, for when it is added again.
+/// If the host was paired over relay, best-effort unregisters its client device session from the relay server in the
+/// background so the host's paired-client list cleans up immediately.
 #[tauri::command]
 pub async fn host_remove(app: AppHandle, host: String) -> Res<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        edit_hosts_file(&state, |file| file.hosts.retain(|h| h.id != host))?;
+        let mut removed_relay = None;
+        edit_hosts_file(&state, |file| {
+            if let Some(existing) = file.hosts.iter().find(|h| h.id == host) {
+                if let Launch::Relay(creds) = &existing.launch {
+                    removed_relay = Some(creds.clone());
+                }
+            }
+            file.hosts.retain(|h| h.id != host);
+        })?;
         hosts(&state)?.remove(&host);
+        if let Some(creds) = removed_relay {
+            std::thread::spawn(move || duolo_host::server::unpair_relay_client(&creds));
+        }
         Ok(())
     })
     .await
@@ -455,41 +525,11 @@ fn upload(state: &AppState, host: &str, path: &str) -> Res<String> {
     saved.as_str().map(String::from).ok_or_else(|| duolo_host::Error::internal("save_paste: no path".into()))
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ActiveServerRef {
-    data_dir: std::path::PathBuf,
-}
-
-fn active_server_ref_path(root: &std::path::Path) -> std::path::PathBuf {
-    root.join("active-server.json")
-}
-
-fn save_active_server_dir(root: &std::path::Path, data_dir: &std::path::Path) {
-    let _ = duolo_core::store::save_json(
-        &active_server_ref_path(root),
-        &ActiveServerRef { data_dir: data_dir.to_path_buf() },
-    );
-}
-
-fn clear_active_server_dir(root: &std::path::Path) {
-    let _ = std::fs::remove_file(active_server_ref_path(root));
-}
-
 /// Resolves the active local background server's data directory: prefers `<root>/active-server.json` while its OS lock
-/// is held (so an active daemon can never be orphaned if configuration files change), falling back to
+/// is held (whether started from the desktop UI or CLI `duolo serve -d --data-dir ...`), falling back to
 /// [`duolo_host::server::resolve_data_dir`].
 fn active_or_resolved_server_dir(root: &std::path::Path) -> Res<std::path::PathBuf> {
-    let ref_path = active_server_ref_path(root);
-    if let Ok(saved) = duolo_core::store::load_json::<ActiveServerRef>(&ref_path) {
-        if !saved.data_dir.as_os_str().is_empty() {
-            if duolo_host::server::DaemonLock::is_locked(&saved.data_dir) {
-                return Ok(saved.data_dir);
-            }
-            clear_active_server_dir(root);
-        }
-    }
-    Ok(duolo_host::server::resolve_data_dir(root, None)?)
+    Ok(duolo_host::server::daemon::active_or_resolved_data_dir(root, None, None)?)
 }
 
 /// Returns the live status of this machine's independent background `duolo serve` daemon, or `None` if stopped.
@@ -672,7 +712,7 @@ pub async fn local_server_start(
             let _ = std::fs::remove_file(file);
         }
         let status = res?;
-        save_active_server_dir(paths.root(), &resolved.data_dir);
+        duolo_host::server::daemon::save_active_server_dir(paths.root(), &resolved.data_dir);
         Ok(status)
     })
     .await
@@ -690,7 +730,7 @@ pub async fn local_server_stop(app: AppHandle) -> Res<bool> {
         };
         let data_dir = active_or_resolved_server_dir(&root)?;
         let stopped = duolo_host::server::daemon::stop_daemon(&data_dir, Duration::from_secs(10))?;
-        clear_active_server_dir(&root);
+        duolo_host::server::daemon::clear_active_server_dir_for(&root, &data_dir);
         Ok(stopped)
     })
     .await

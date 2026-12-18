@@ -124,6 +124,18 @@ export async function buildApp({
     url: "/v1/auth/*",
     async handler(request, reply) {
       const url = new URL(request.url, config.publicUrl);
+      if (request.headers.authorization || request.headers.cookie) {
+        const existing = await sessionOf(request.headers);
+        if (existing) {
+          const bound = await store.deviceBySession(existing.session.id);
+          if (bound?.platform === "client") {
+            return reply.status(403).send({ error: "forbidden" });
+          }
+          if (bound !== null && url.pathname !== "/v1/auth/get-session") {
+            return reply.status(403).send({ error: "forbidden" });
+          }
+        }
+      }
       if (request.method === "POST" && url.pathname === "/v1/auth/sign-in/anonymous" && !anonymousLimit.allow(request.ip)) {
         return reply.status(429).send({ error: "rateLimited" });
       }
@@ -216,7 +228,7 @@ export async function buildApp({
   app.put("/v1/devices/me/push", async (request, reply) => {
     const me = await requireDevice(request, reply);
     if (!me) return;
-    if (me.platform === "client") return reply.status(403).send({ error: " forbidden" .trim() });
+    if (me.platform === "client") return reply.status(403).send({ error: "forbidden" });
     const input = z
       .object({
         kind: z.enum(["apns", "fcm"]),

@@ -296,6 +296,7 @@ fn main() {
             hosts::host_add_wsl,
             hosts::host_add_remote,
             hosts::host_add_relay_link,
+            hosts::host_rename,
             hosts::host_remove,
             hosts::local_server_status,
             hosts::local_server_config,

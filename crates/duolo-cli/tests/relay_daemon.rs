@@ -437,6 +437,34 @@ fn serves_daemon_with_relay_link_clients_and_revoke() {
         thread::sleep(Duration::from_millis(50));
     }
 
+    // `duolo serve status --json` WITHOUT `--config` or `--data-dir` discovers the custom daemon via
+    // `<DUOLO_HOME>/active-server.json`.
+    let auto_status = Command::new(env!("CARGO_BIN_EXE_duolo"))
+        .args(["serve", "status", "--json"])
+        .env("DUOLO_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(auto_status.status.success());
+    let auto_val: Value = serde_json::from_slice(&auto_status.stdout).unwrap();
+    assert_eq!(auto_val["running"], json!(true));
+
+    // Requesting a conflicting workspace for `userA` (configured with `ws_a` in `server.toml`) is rejected (409).
+    let conflict_out = Command::new(env!("CARGO_BIN_EXE_duolo"))
+        .args([
+            "serve",
+            "link",
+            "--user",
+            "userA",
+            "--workspace",
+            &dir.path().join("other-ws").display().to_string(),
+            "--config",
+            &cfg_path.display().to_string(),
+        ])
+        .env("DUOLO_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(!conflict_out.status.success(), "conflicting workspace override for configured user must fail");
+
     // Generate invite link for userA via CLI.
     let link_out = Command::new(env!("CARGO_BIN_EXE_duolo"))
         .args(["serve", "link", "--user", "userA", "--config", &cfg_path.display().to_string(), "--json"])

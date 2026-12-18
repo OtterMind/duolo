@@ -1676,6 +1676,8 @@ export const api = {
       link: args.link,
       name: args.name ?? null,
     }),
+  /** Updates the display name of a saved remote or relay server in place without reconnecting. */
+  hostRename: (host: string, name: string) => invokeLocal<void>("host_rename", { host, name }),
   /** Lists subdirectories of `path` (or the user's default workspace) on a remote host. */
   listFolders: (host: string, path?: string | null) =>
     hostCall<FolderListing>(host, "list_folders", { path: path ?? null }),

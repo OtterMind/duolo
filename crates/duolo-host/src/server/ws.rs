@@ -946,6 +946,11 @@ fn write_http_error(stream: &mut TcpStream, status: &str, message: &str) {
     write_http_json(stream, status, body.as_bytes());
 }
 
+fn write_http_host_error(stream: &mut TcpStream, status: &str, err: crate::Error) {
+    let body = serde_json::json!({ "error": err.to_string(), "hostError": err }).to_string();
+    write_http_json(stream, status, body.as_bytes());
+}
+
 fn has_header(head: &str, target: &str) -> bool {
     head.lines()
         .skip(1)
@@ -1038,9 +1043,11 @@ fn handle_admin_request(stream: &mut TcpStream, ctx: &ConnCtx, endpoint: AdminEn
             };
             let req_user = parsed["userId"].as_str().map(str::trim).filter(|s| !s.is_empty());
             let req_ws = parsed["workspace"].as_str().map(str::trim).filter(|s| !s.is_empty());
+            let mut matched_configured_ws: Option<PathBuf> = None;
             let mut user = match req_user {
                 Some(id) => {
                     if let Some(found) = ctx.configured_users.iter().find(|u| u.id.eq_ignore_ascii_case(id)) {
+                        matched_configured_ws = found.workspace.clone();
                         found.clone()
                     } else if !ctx.configured_users.is_empty() {
                         write_http_error(
@@ -1053,39 +1060,59 @@ fn handle_admin_request(stream: &mut TcpStream, ctx: &ConnCtx, endpoint: AdminEn
                         UserConfig::new(id)
                     }
                 }
-                None => (*ctx.default_user).clone(),
+                None => {
+                    matched_configured_ws = ctx.default_user.workspace.clone();
+                    (*ctx.default_user).clone()
+                }
             };
             if let Err(err) = user.validate() {
-                write_http_error(stream, "400 Bad Request", &err.to_string());
+                write_http_host_error(stream, "400 Bad Request", err);
                 return;
             }
             if let Some(ws) = req_ws {
                 let cwd = std::env::current_dir().unwrap_or_default();
                 let requested = crate::server::config::normalize_config_path(PathBuf::from(ws), &cwd);
-                if let Some(active) = ctx.server.active_tenant(&user.id) {
-                    if let Some(existing_ws) = active.state().workspace() {
-                        if !duolo_core::paths::same_folder(existing_ws, &requested) {
-                            write_http_error(
-                                stream,
-                                "409 Conflict",
-                                &format!(
-                                    "tenant {:?} is already running with workspace {}",
-                                    user.id,
-                                    existing_ws.display()
-                                ),
-                            );
-                            return;
-                        }
+                if let Some(cfg_ws) = &matched_configured_ws {
+                    if !duolo_core::paths::same_folder(cfg_ws, &requested) {
+                        write_http_error(
+                            stream,
+                            "409 Conflict",
+                            &format!(
+                                "user {:?} is configured with workspace {} in server.toml",
+                                user.id,
+                                cfg_ws.display()
+                            ),
+                        );
+                        return;
                     }
                 }
                 user.workspace = Some(requested);
+            }
+            if let Some(active) = ctx.server.active_tenant(&user.id) {
+                let active_ws = active.state().workspace();
+                let same_ws = match (active_ws, user.workspace.as_deref()) {
+                    (Some(a), Some(b)) => duolo_core::paths::same_folder(a, b),
+                    (None, None) => true,
+                    _ => false,
+                };
+                if !same_ws {
+                    let desc = active_ws
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "unrestricted workspace".to_string());
+                    write_http_error(
+                        stream,
+                        "409 Conflict",
+                        &format!("tenant {:?} is already running with {desc}", user.id),
+                    );
+                    return;
+                }
             }
             match relay.create_invite(user) {
                 Ok(invite) => match serde_json::to_vec(&invite) {
                     Ok(json) => write_http_json(stream, "200 OK", &json),
                     Err(_) => write_http_error(stream, "500 Internal Server Error", "serialize failed"),
                 },
-                Err(err) => write_http_error(stream, "502 Bad Gateway", &err.to_string()),
+                Err(err) => write_http_host_error(stream, "502 Bad Gateway", crate::Error::from(err)),
             }
         }
         AdminEndpoint::RelayClients => {

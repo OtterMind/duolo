@@ -226,6 +226,9 @@ export class Hub {
   private readonly targets = new Map<string, { device: Device; at: number }>();
   /** For each device sent to: messages since its mailbox was last counted, and whether it was full then. */
   private readonly mailboxes = new Map<string, { sends: number; full: boolean }>();
+  /** Serializes cross-instance transient drains per recipient device so bursty PgBus notifications stay ordered. */
+  private readonly transientDraining = new Set<string>();
+  private readonly transientAgain = new Set<string>();
   private readonly heartbeat: NodeJS.Timeout;
   private readonly presence: NodeJS.Timeout;
   private closing = false;
@@ -344,7 +347,11 @@ export class Hub {
       if (this.sockets.get(device.id)?.socket !== socket) return;
       this.sockets.delete(device.id);
       void this.store.touch(device.id);
-      void this.broadcastPresence(device, false, () => !this.sockets.has(device.id));
+      void this.broadcastPresence(
+        device,
+        false,
+        () => !this.sockets.has(device.id) && !this.onlineElsewhere(device.id),
+      );
     });
     await this.store.touch(device.id);
     const peers = (await this.store.devicesOf(device.userId)).filter(
@@ -452,10 +459,7 @@ export class Hub {
         return;
       }
       case "transient": {
-        const conn = this.sockets.get(event.to);
-        if (!conn) return;
-        const e = await this.store.takeTransient(event.to, event.id);
-        if (e) send(conn.socket, { type: "message", id: e.id, from: e.from, body: e.body, at: e.createdAt.toISOString(), transient: true });
+        await this.flushTransient(event.to);
         return;
       }
       case "presence": {
@@ -556,6 +560,38 @@ export class Hub {
         else this.bus?.publish({ kind: "deliver", to, id });
         return;
       }
+    }
+  }
+
+  /** Drains cross-instance transient frames for `to` one batch at a time in strict `seq` order. */
+  private async flushTransient(to: string) {
+    if (!this.sockets.has(to)) return;
+    if (this.transientDraining.has(to)) {
+      this.transientAgain.add(to);
+      return;
+    }
+    this.transientDraining.add(to);
+    try {
+      while (this.sockets.has(to)) {
+        this.transientAgain.delete(to);
+        const batch = await this.store.drainTransient(to);
+        const conn = this.sockets.get(to);
+        if (!conn) return;
+        for (const e of batch) {
+          send(conn.socket, {
+            type: "message",
+            id: e.id,
+            from: e.from,
+            body: e.body,
+            at: e.createdAt.toISOString(),
+            transient: true,
+          });
+        }
+        if (batch.length === 0 && !this.transientAgain.has(to)) return;
+      }
+    } finally {
+      this.transientDraining.delete(to);
+      this.transientAgain.delete(to);
     }
   }
 

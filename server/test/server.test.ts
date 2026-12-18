@@ -582,7 +582,8 @@ describe("Duolo server", () => {
     const clientTokenB = claimedB.json.token as string;
     const clientIdB = claimedB.json.device.id as string;
 
-    // A claimed remote client cannot create pairings, re-register as a desktop, upload blobs, or unlink the host.
+    // A claimed remote client cannot create pairings, re-register as a desktop, upload blobs, unlink the host,
+    // enumerate sibling session tokens via better-auth, delete the host user, or read/delete account state.
     expect((await call("/v1/pairings", { token: clientTokenA, method: "POST" })).status).toBe(403);
     expect((await call("/v1/pairings/client", { token: clientTokenA, method: "POST" })).status).toBe(403);
     expect(
@@ -590,6 +591,14 @@ describe("Duolo server", () => {
         .status,
     ).toBe(403);
     expect((await call(`/v1/devices/${macId}`, { token: clientTokenA, method: "DELETE" })).status).toBe(403);
+    expect((await call("/v1/auth/get-session", { token: clientTokenA })).status).toBe(403);
+    expect((await call("/v1/auth/list-sessions", { token: clientTokenA })).status).toBe(403);
+    expect((await call("/v1/auth/delete-anonymous-user", { token: clientTokenA, method: "POST", body: {} })).status).toBe(403);
+    expect((await call("/v1/account", { token: clientTokenA })).status).toBe(403);
+    expect((await call("/v1/account", { token: clientTokenA, method: "DELETE" })).status).toBe(403);
+    expect((await call("/v1/account/sign-out", { token: clientTokenA, method: "POST" })).status).toBe(403);
+    // Device-bound host tokens also cannot enumerate sibling session bearer tokens via `/v1/auth/list-sessions`.
+    expect((await call("/v1/auth/list-sessions", { token: macToken })).status).toBe(403);
 
     // Client A only sees itself and the host computer in GET /v1/devices — never Client B or phones!
     const listedForA = await call("/v1/devices", { token: clientTokenA });

@@ -207,42 +207,47 @@ impl ReviewJob {
             run: None,
             account: None,
         };
+        let locale = duolo_core::i18n::locale();
         thread::Builder::new().name("duolo-review".into()).spawn(move || {
-            let mut before = None;
-            let outcome = match prepare(&worktree, &copy, &fork, since.as_deref()) {
-                Ok((snapshot, known)) => {
-                    *commit.lock().unwrap_or_else(|p| p.into_inner()) = Some(snapshot);
-                    let prompt = prompt.replace("{since}", if known { SINCE_IN_FILE } else { SINCE_UNKNOWN });
-                    before = reviewer.may_write().then(|| files_in(&copy));
-                    match &reviewer {
-                        Reviewer::Command { command, stream, .. } => {
-                            // Here, as it is first asked which features are on (see `FeatureGate`): in the copy, as
-                            // the account it runs as, the way it then runs.
-                            let mut review =
-                                Prompted::new_in(command, Some(&prompt), Some(&copy)).expect("argv is not empty");
-                            review.cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-                            run(review, *stream, &progress, &copy, &running, &cancelled)
+            duolo_core::i18n::with_locale(locale, || {
+                let mut before = None;
+                let outcome = match prepare(&worktree, &copy, &fork, since.as_deref()) {
+                    Ok((snapshot, known)) => {
+                        *commit.lock().unwrap_or_else(|p| p.into_inner()) = Some(snapshot);
+                        let prompt = prompt.replace("{since}", if known { SINCE_IN_FILE } else { SINCE_UNKNOWN });
+                        before = reviewer.may_write().then(|| files_in(&copy));
+                        match &reviewer {
+                            Reviewer::Command { command, stream, .. } => {
+                                // Here, as it is first asked which features are on (see `FeatureGate`): in the copy, as
+                                // the account it runs as, the way it then runs.
+                                let mut review =
+                                    Prompted::new_in(command, Some(&prompt), Some(&copy)).expect("argv is not empty");
+                                review.cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+                                run(review, *stream, &progress, &copy, &running, &cancelled)
+                            }
+                            Reviewer::Interactive(agent) => {
+                                run_interactive(agent, &prompt, &copy, &running, &cancelled)
+                            }
                         }
-                        Reviewer::Interactive(agent) => run_interactive(agent, &prompt, &copy, &running, &cancelled),
+                        .map(|out| own_paths(out, &copy, &worktree))
                     }
-                    .map(|out| own_paths(out, &copy, &worktree))
+                    Err(err) => Err(Failed::said(tf("review.copyFailed", &[("detail", &format!("{err:#}"))]))),
+                };
+                if let Some(before) = &before {
+                    let changed = changed_in_copy(&copy, before);
+                    if !changed.is_empty() {
+                        let found = tf("review.changedCopy", &[("files", &changed.join(", "))]);
+                        *overstepped.lock().unwrap_or_else(|p| p.into_inner()) = vec![found];
+                    }
                 }
-                Err(err) => Err(Failed::said(tf("review.copyFailed", &[("detail", &format!("{err:#}"))]))),
-            };
-            if let Some(before) = &before {
-                let changed = changed_in_copy(&copy, before);
-                if !changed.is_empty() {
-                    let found = tf("review.changedCopy", &[("files", &changed.join(", "))]);
-                    *overstepped.lock().unwrap_or_else(|p| p.into_inner()) = vec![found];
+                // Leftovers that could not be removed now are swept on the next start (`remove_leftovers`).
+                let _ = duolo_git::remove_snapshot(&copy);
+                if let Reviewer::Interactive(agent) = &reviewer {
+                    agent.finished(&copy);
                 }
-            }
-            // 删不掉的下次启动时再删（remove_leftovers）。
-            let _ = duolo_git::remove_snapshot(&copy);
-            if let Reviewer::Interactive(agent) = &reviewer {
-                agent.finished(&copy);
-            }
-            *result.lock().unwrap_or_else(|p| p.into_inner()) = Some(outcome);
-            done.store(true, Ordering::SeqCst);
+                *result.lock().unwrap_or_else(|p| p.into_inner()) = Some(outcome);
+                done.store(true, Ordering::SeqCst);
+            });
         })?;
         Ok(job)
     }

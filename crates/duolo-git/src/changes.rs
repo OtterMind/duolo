@@ -190,20 +190,43 @@ fn parse_numstat(out: &str) -> HashMap<String, Option<(u32, u32)>> {
     counts
 }
 
-/// 一个文件从 `from` 到 `to`（[`changed_files`] 给的）的 diff。改名的文件带上 `old_path`，才认得出是改名。
+/// Diff of a single file from `from` to `to` (as returned by [`changed_files`]). Pass `old_path` for renamed files.
 pub fn file_diff(worktree: &Path, from: &str, to: &str, path: &str, old_path: Option<&str>) -> Result<FileDiff> {
+    if path.is_empty() || old_path.is_some_and(str::is_empty) {
+        return Ok(FileDiff::default());
+    }
     let (from, to) = (object_id(from)?, object_id(to)?);
-    // 先看大小：git 会把整个 diff 交过来，几百 MB 的生成文件要等很久、占很多内存。
-    let size = |rev: &str, path: &str| {
-        git(worktree, &["cat-file", "-s", &format!("{rev}:{path}")]).ok().and_then(|s| s.parse::<u64>().ok())
+    let obj_type = |rev: &str, p: &str| git(worktree, &["cat-file", "-t", &format!("{rev}:{p}")]).ok();
+    if [obj_type(from, old_path.unwrap_or(path)), obj_type(to, path)].iter().flatten().any(|t| t == "tree") {
+        return Ok(FileDiff::default());
+    }
+    // Check blob size first so huge generated files return `too_large` without buffering hundreds of MB of diff text.
+    let size = |rev: &str, p: &str| {
+        git(worktree, &["cat-file", "-s", &format!("{rev}:{p}")]).ok().and_then(|s| s.parse::<u64>().ok())
     };
     let sizes = [size(from, old_path.unwrap_or(path)), size(to, path)];
     if sizes.iter().flatten().any(|s| *s > MAX_DIFF_BYTES) {
         return Ok(FileDiff { too_large: true, ..FileDiff::default() });
     }
-    let mut args = vec!["diff", "--no-ext-diff", "--no-color", "--find-renames", "-U3", from, to, "--", path];
+    let mut args = vec![
+        "--literal-pathspecs",
+        "diff",
+        "--no-ext-diff",
+        "--no-color",
+        "--find-renames",
+        "-U3",
+        from,
+        to,
+        "--",
+        path,
+    ];
     args.extend(old_path);
-    let out = git_raw(worktree, &[&PLAIN[..], &args].concat(), &[])?;
+    let out = crate::git_raw_bounded(
+        worktree,
+        &[&PLAIN[..], &args].concat(),
+        &[("GIT_LITERAL_PATHSPECS", std::ffi::OsStr::new("1"))],
+        Some(16 * 1024 * 1024),
+    )?;
     Ok(parse_diff(&out))
 }
 

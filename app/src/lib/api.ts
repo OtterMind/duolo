@@ -511,6 +511,20 @@ export interface WslDetected {
   distros: WslDistro[];
 }
 
+/** Subdirectory entry returned by `list_folders` on a remote host. */
+export interface FolderEntry {
+  name: string;
+  path: string;
+  isRepo: boolean;
+}
+
+/** Directory listing returned by `list_folders` on a remote host. */
+export interface FolderListing {
+  path: string;
+  parent: string | null;
+  entries: FolderEntry[];
+}
+
 export interface Snapshot {
   projects: Project[];
   /** 项目按你最近动过的排（设置里选的）；否则按拖好的顺序，侧边栏可以拖动。 */
@@ -1299,6 +1313,17 @@ export interface AgentRef {
 
 export const agentKey = (r: AgentRef) => `${r.task}:${r.agent}`;
 
+/** Live status of this machine's independent background `duolo serve` daemon. */
+export interface LocalServerStatus {
+  pid: number;
+  addr: string;
+  url: string;
+  uptimeSecs: number;
+  activeUsers: string[];
+  liveAgents: number;
+  logFile?: string | null;
+}
+
 export const api = {
   log: (message: string) => void invokeLocal("log", { message }).catch(() => {}),
   snapshot: () => invokeLocal<Snapshot>("snapshot").then(merge),
@@ -1349,7 +1374,7 @@ export const api = {
   saveImageFile: (path: string) => invokeLocal<Image>("save_image_file", { path }),
   /** Deletes an image taken out of a message before it was sent; never one a task has. */
   discardImage: (id: string) => void invokeLocal<void>("discard_image", { id }).catch(() => {}),
-  suggestBranch: (prompt: string) => invoke<string | null>("suggest_branch", { prompt }),
+  suggestBranch: (prompt: string, host?: string) => onHost<string | null>(host, "suggest_branch", { prompt }),
   renameBranch: (task: number, branch: string) => invoke<void>("rename_branch", { task, branch }),
   setBase: (task: number, base: string) => invoke<void>("set_base", { task, base }),
   taskBranches: (task: number) => invoke<string[]>("task_branches", { task }),
@@ -1491,7 +1516,7 @@ export const api = {
   write: (r: AgentRef, data: string) => invoke<void>("write", { ...r, data }),
   newline: (r: AgentRef) => invoke<void>("newline", { ...r }),
   sendChatContext: (r: AgentRef, text: string, refs: import("../ui/context").Reference[], images: Image[]) =>
-    invokeLocal<void>("send_chat_context", { ...r, text, refs, images }),
+    invoke<void>("send_chat_context", { ...r, text, refs, images }),
   insertContext: (r: AgentRef, session: number, refs: import("../ui/context").Reference[]) =>
     invoke<void>("insert_context", { ...r, session, refs }),
   sendText: (r: AgentRef, text: string, submit: boolean) => invoke<void>("send_text", { ...r, text, submit }),
@@ -1591,11 +1616,44 @@ export const api = {
   wslDetect: () => invokeLocal<WslDetected>("wsl_detect"),
   /** Adds a WSL distro as a host and connects it; returns its id (`wsl:<distro>`). */
   hostAddWsl: (distro: string) => invokeLocal<string>("host_add_wsl", { distro }),
+  /** Adds or updates a persistent remote Duolo server (`ws://` or `wss://`) and connects to it. */
+  hostAddRemote: (args: {
+    id?: string | null;
+    name?: string | null;
+    url: string;
+    token?: string | null;
+    clearToken?: boolean;
+  }) =>
+    invokeLocal<string>("host_add_remote", {
+      id: args.id ?? null,
+      name: args.name ?? null,
+      url: args.url,
+      token: args.token ?? null,
+      clearToken: args.clearToken ?? null,
+    }),
+  /** Lists subdirectories of `path` (or the user's default workspace) on a remote host. */
+  listFolders: (host: string, path?: string | null) =>
+    hostCall<FolderListing>(host, "list_folders", { path: path ?? null }),
+  /** Clones a git repository directly on a remote host into its workspace (or `parent`). */
+  hostCloneProject: (host: string, url: string, parent?: string | null) =>
+    hostCall<string>(host, "clone_project", { url, parent: parent ?? null }),
+  hostCancelClone: (host: string) => hostCall<void>(host, "cancel_clone"),
   /** Disconnects a remote host and takes it off the list; its projects stay on it. */
   hostRemove: (host: string) => invokeLocal<void>("host_remove", { host }),
   hostReconnect: (host: string) => invokeLocal<void>("host_reconnect", { host }),
   /** The end of a remote host's own log. */
   hostLog: (host: string) => invokeLocal<string>("host_log", { host }),
+  /** Returns this computer's running background server status, or null when stopped. */
+  localServerStatus: () => invokeLocal<LocalServerStatus | null>("local_server_status"),
+  /** Starts this computer's detached background server independently of the desktop window. */
+  localServerStart: (args: { listen?: string | null; token?: string | null; workspace?: string | null }) =>
+    invokeLocal<LocalServerStatus>("local_server_start", {
+      listen: args.listen ?? null,
+      token: args.token ?? null,
+      workspace: args.workspace ?? null,
+    }),
+  /** Gracefully stops this computer's detached background server. */
+  localServerStop: () => invokeLocal<boolean>("local_server_stop"),
 
   /** Receive the specified session's history followed by its live output. */
   attach(r: AgentRef, session: number, onData: (bytes: Uint8Array) => void) {
@@ -1642,13 +1700,13 @@ export const api = {
   /** An agent's accounts; with a remote `task`, those on its host (a WSL distro has its own sign-ins). */
   agentAccounts: (agent: string, task?: number) => onHostOf<AgentAccount[]>(task, "agent_accounts", { agent }),
   /** The models an agent offers with an account; `refresh` other than `never` may list them again (seconds). */
-  agentModels: (agent: string, account: string | null, refresh: "never" | "stale" | "now") =>
-    invoke<AgentModels>("agent_models", { agent, account, refresh }),
+  agentModels: (agent: string, account: string | null, refresh: "never" | "stale" | "now", host?: string) =>
+    onHost<AgentModels>(host, "agent_models", { agent, account, refresh }),
   chooseAccount: (agent: string, id: string, task?: number) => onHostOf<void>(task, "choose_account", { agent, id }),
-  removeAccount: (agent: string, id: string) => invoke<void>("remove_account", { agent, id }),
+  removeAccount: (agent: string, id: string, host?: string) => onHost<void>(host, "remove_account", { agent, id }),
   /** Spends one of the account's usage-limit resets (Codex's); what it did. */
-  resetUsageLimit: (agent: string, id: string) =>
-    invoke<"reset" | "nothingToReset" | "noCredit">("reset_usage_limit", { agent, id }),
+  resetUsageLimit: (agent: string, id: string, host?: string) =>
+    onHost<"reset" | "nothingToReset" | "noCredit">(host, "reset_usage_limit", { agent, id }),
   /** Which account features built-in plugins supply are on. */
   accountPlugins: () => invoke<AccountPlugins>("account_plugins"),
   /** The tokens the agents used in the last `days` days, days starting at this computer's midnight. The first read of

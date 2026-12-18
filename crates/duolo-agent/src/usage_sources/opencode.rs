@@ -70,10 +70,7 @@ fn opencode_data_dir(at: &UsageLocation) -> PathBuf {
     if let Some(explicit) = &at.explicit {
         return explicit.clone();
     }
-    let base = at
-        .env_var("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| duolo_core::process::home_dir().join(".local/share"));
+    let base = at.env_var("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| at.home_dir().join(".local/share"));
     base.join("opencode")
 }
 
@@ -202,8 +199,7 @@ mod tests {
             explicit: Some(dir.path().to_path_buf()),
             default: dir.path().to_path_buf(),
             command: "opencode".into(),
-            env: Vec::new(),
-            env_remove: Vec::new(),
+            ..Default::default()
         };
         let q = OpenCode.query(&at, 0).unwrap();
         assert_eq!(q.url, OPENCODE_GO_USAGE);

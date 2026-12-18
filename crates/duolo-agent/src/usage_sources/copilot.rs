@@ -21,7 +21,7 @@ impl UsageSource for Copilot {
             return Err(NoQuery::SignedOut);
         };
         let cache_paths = cache_candidates(at);
-        let stepper = CopilotStepper { login: login.clone(), host, cache_paths, now };
+        let stepper = CopilotStepper { login: login.clone(), host, env: at.env.clone(), cache_paths, now };
         Ok(UsagePlan::Steps { email: Some(login), plan: None, renews_at: None, stepper: Box::new(stepper) })
     }
 }
@@ -30,6 +30,7 @@ impl UsageSource for Copilot {
 struct CopilotStepper {
     login: String,
     host: String,
+    env: Vec<(String, String)>,
     cache_paths: Vec<PathBuf>,
     now: u64,
 }
@@ -41,8 +42,10 @@ impl UsageStepper for CopilotStepper {
             argv.push("--hostname".into());
             argv.push(self.host.clone());
         }
+        let mut env = self.env.clone();
+        env.push(("GH_HOST".into(), self.host.clone()));
         StepAction::Command(Box::new(UsageCommandRequest {
-            command: OneShot { argv, env: vec![("GH_HOST".into(), self.host.clone())], ..Default::default() },
+            command: OneShot { argv, env, ..Default::default() },
             timeout: GH_TIMEOUT,
         }))
     }
@@ -88,7 +91,7 @@ fn read_expected_login(at: &UsageLocation) -> Option<(String, String)> {
     if let Some(dir) = at.env_var("COPILOT_HOME").map(PathBuf::from).filter(|p| p.is_absolute()) {
         candidates.push(dir.join("config.json"));
     }
-    let default_dir = at.explicit.clone().unwrap_or_else(|| duolo_core::process::home_dir().join(".copilot"));
+    let default_dir = at.explicit.clone().unwrap_or_else(|| at.home_dir().join(".copilot"));
     candidates.push(default_dir.join("config.json"));
     #[cfg(target_os = "linux")]
     if let Some(xdg) = at.env_var("XDG_CONFIG_HOME") {
@@ -118,9 +121,14 @@ fn cache_candidates(at: &UsageLocation) -> Vec<PathBuf> {
     if let Some(dir) = at.env_var("COPILOT_HOME").map(PathBuf::from).filter(|p| p.is_absolute()) {
         paths.push(dir.join("copilot-user-cache.json"));
     }
-    let home = duolo_core::process::home_dir();
+    let home = at.home_dir();
+    if let Some(cache) = at.env_var("XDG_CACHE_HOME") {
+        paths.push(PathBuf::from(cache).join("copilot/copilot-user-cache.json"));
+    }
     #[cfg(target_os = "macos")]
-    paths.push(home.join("Library/Caches/copilot/copilot-user-cache.json"));
+    if !at.is_isolated() {
+        paths.push(home.join("Library/Caches/copilot/copilot-user-cache.json"));
+    }
     #[cfg(target_os = "windows")]
     {
         if let Some(local) = at.env_var("LOCALAPPDATA") {
@@ -130,8 +138,7 @@ fn cache_candidates(at: &UsageLocation) -> Vec<PathBuf> {
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
-        let cache = at.env_var("XDG_CACHE_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".cache"));
-        paths.push(cache.join("copilot/copilot-user-cache.json"));
+        paths.push(home.join(".cache/copilot/copilot-user-cache.json"));
     }
     paths
 }
@@ -332,8 +339,13 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let mut stepper =
-            CopilotStepper { login: "octocat".into(), host: "github.com".into(), cache_paths: vec![cache], now };
+        let mut stepper = CopilotStepper {
+            login: "octocat".into(),
+            host: "github.com".into(),
+            env: Vec::new(),
+            cache_paths: vec![cache],
+            now,
+        };
         let _ = stepper.start();
         let outcome =
             stepper.step(StepInput::Command { success: false, stdout: String::new(), stderr: "not logged in".into() });

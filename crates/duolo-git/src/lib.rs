@@ -67,18 +67,59 @@ fn git_with(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Resu
     git_raw(dir, args, env).map(|out| out.trim().to_string())
 }
 
-/// 和 [`git_with`] 一样，但输出原样返回（不去掉首尾的空白）：diff 的最后一行可能就是一个空格，文件名也可能以空格结尾。
+/// Runs `git` like [`git_with`], preserving leading and trailing whitespace (`git diff` context lines may end with a
+/// single space, and filenames may have trailing spaces).
 fn git_raw(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Result<String> {
+    git_raw_bounded(dir, args, env, None)
+}
+
+/// Runs `git` like [`git_raw`], optionally capping stdout at `max_bytes` so huge diffs cannot exhaust daemon memory.
+fn git_raw_bounded(
+    dir: &Path,
+    args: &[&str],
+    env: &[(&str, &std::ffi::OsStr)],
+    max_bytes: Option<usize>,
+) -> Result<String> {
     let mut cmd = git_command();
     cmd.arg("-C").arg(dir).args(args);
     cmd.envs(env.iter().copied());
-    let output = cmd.output().map_err(|_| UserError::GitMissing)?;
-    if !output.status.success() {
-        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let Some(limit) = max_bytes else {
+        let output = cmd.output().map_err(|_| UserError::GitMissing)?;
+        if !output.status.success() {
+            let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(UserError::GitFailed { command: args.join(" "), detail }.into());
+        }
+        // A file in the system's code page (GBK on Chinese Windows) shows as its text, not as replacement marks.
+        return Ok(duolo_core::text::decode_local(&output.stdout));
+    };
+
+    use std::io::Read as _;
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().map_err(|_| UserError::GitMissing)?;
+    let mut stdout = child.stdout.take().context("no stdout")?;
+    let stderr = child.stderr.take().context("no stderr")?;
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr.take(64 * 1024).read_to_end(&mut buf);
+        buf
+    });
+    let mut out = Vec::new();
+    let _ = (&mut stdout).take(limit as u64 + 1).read_to_end(&mut out);
+    if out.len() > limit {
+        // Drain or terminate `git` so it does not block on a full stdout pipe.
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = err_reader.join();
+        out.truncate(limit);
+        return Ok(duolo_core::text::decode_local(&out));
+    }
+    let status = child.wait()?;
+    let err_bytes = err_reader.join().unwrap_or_default();
+    if !status.success() {
+        let detail = String::from_utf8_lossy(&err_bytes).trim().to_string();
         return Err(UserError::GitFailed { command: args.join(" "), detail }.into());
     }
-    // A file in the system's code page (GBK on Chinese Windows) shows as its text, not as replacement marks.
-    Ok(duolo_core::text::decode_local(&output.stdout))
+    Ok(duolo_core::text::decode_local(&out))
 }
 
 /// 返回包含 `path` 的仓库根目录。
@@ -412,16 +453,39 @@ pub fn clone_with_progress(
     use std::sync::mpsc;
     use std::time::Duration;
 
+    let trimmed_url = url.trim();
+    if trimmed_url.is_empty() || trimmed_url.starts_with('-') {
+        return Err(UserError::InvalidCloneUrl { url: url.to_string() }.into());
+    }
+    if dest.file_name().is_none() {
+        return Err(UserError::InvalidCloneUrl { url: url.to_string() }.into());
+    }
     let parent = dest.parent().context("clone destination has no parent")?;
     std::fs::create_dir_all(parent)?;
+    // Atomically claim `dest` as a fresh empty directory before invoking `git clone` (`git clone` accepts an empty
+    // target directory). This eliminates the concurrent-clone TOCTOU race where a second failing clone's cleanup could
+    // `remove_dir_all` an in-progress or completed repository created by the first clone.
+    match std::fs::create_dir(dest) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(UserError::PathExists { path: dest.display().to_string() }.into());
+        }
+        Err(err) => return Err(err).with_context(|| format!("cannot create {}", dest.display())),
+    }
     let mut cmd = git_command();
-    cmd.arg("-C").arg(parent).args(["clone", "--progress", url]).arg(dest);
-    // 进度按英文认；没有终端时不要等着输入用户名密码（会一直卡住），直接失败告诉用户。
+    cmd.arg("-C").arg(parent).args(["clone", "--progress", "--", trimmed_url]).arg(dest);
+    // Keep progress output in English and disable interactive credential prompts so headless clones never hang.
     cmd.env("LC_ALL", "C").env("GIT_TERMINAL_PROMPT", "0");
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
-    let (mut child, tree) = duolo_core::process::spawn_tree(&mut cmd).map_err(|_| UserError::GitMissing)?;
+    let (mut child, tree) = match duolo_core::process::spawn_tree(&mut cmd) {
+        Ok(pair) => pair,
+        Err(_) => {
+            let _ = std::fs::remove_dir_all(dest);
+            return Err(UserError::GitMissing.into());
+        }
+    };
     let mut stderr = child.stderr.take().context("no stderr")?;
-    // git 用 \r 刷新同一行进度，换行才是新的一行。
+    // `git` refreshes progress lines with `\r`; `\n` ends each distinct message line.
     let (tx, rx) = mpsc::channel::<String>();
     let reader = std::thread::spawn(move || {
         let (mut buf, mut line) = ([0u8; 4096], Vec::new());
@@ -481,11 +545,52 @@ pub fn clone_with_progress(
     Ok(())
 }
 
-/// 从克隆地址推出目录名：`git@github.com:a/shop.git` → `shop`。
+/// Extracts a safe single-segment directory name from a git clone URL (`git@github.com:a/shop.git` -> `shop`).
 pub fn repo_name_from_url(url: &str) -> Option<String> {
-    let last = url.trim().trim_end_matches('/').rsplit(['/', ':']).next()?;
-    let name = last.strip_suffix(".git").unwrap_or(last);
-    (!name.is_empty()).then(|| name.to_string())
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') {
+        return None;
+    }
+    let last = trimmed.trim_end_matches(['/', '\\']).rsplit(['/', '\\', ':']).next()?;
+    let name = last.strip_suffix(".git").unwrap_or(last).trim_matches([' ', '.']);
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains(['/', '\\', '\0'])
+        || is_windows_reserved_name(name)
+    {
+        return None;
+    }
+    Some(name.to_string())
+}
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name);
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
 }
 
 /// 远端 `name` 的地址；没有这个远端时为 None。

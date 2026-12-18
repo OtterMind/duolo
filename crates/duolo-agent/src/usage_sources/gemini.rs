@@ -120,7 +120,7 @@ fn read_gemini_token(at: &UsageLocation, now: u64) -> Result<(String, Option<Str
         .explicit
         .clone()
         .or_else(|| at.env_var("GEMINI_CLI_HOME").map(|h| PathBuf::from(h).join(".gemini")))
-        .unwrap_or_else(|| duolo_core::process::home_dir().join(".gemini"));
+        .unwrap_or_else(|| at.home_dir().join(".gemini"));
     if let Some(creds) = read_json(&gemini_home.join("oauth_creds.json")) {
         if let Some(tok) = creds.get("access_token").and_then(Value::as_str).filter(|t| !t.is_empty()) {
             let exp = creds.get("expiry_date").and_then(Value::as_u64).map(|ms| ms / 1000);
@@ -158,7 +158,7 @@ fn read_gemini_token(at: &UsageLocation, now: u64) -> Result<(String, Option<Str
 }
 
 fn opencode_auth_paths(at: &UsageLocation) -> Vec<PathBuf> {
-    let home = duolo_core::process::home_dir();
+    let home = at.home_dir();
     let mut paths = Vec::new();
     if let Some(appdata) = at.env_var("APPDATA") {
         paths.push(PathBuf::from(appdata).join("opencode/auth.json"));
@@ -167,7 +167,9 @@ fn opencode_auth_paths(at: &UsageLocation) -> Vec<PathBuf> {
         paths.push(PathBuf::from(xdg).join("opencode/auth.json"));
     }
     paths.push(home.join(".local/share/opencode/auth.json"));
-    paths.push(home.join("Library/Application Support/opencode/auth.json"));
+    if !at.is_isolated() {
+        paths.push(home.join("Library/Application Support/opencode/auth.json"));
+    }
     paths
 }
 

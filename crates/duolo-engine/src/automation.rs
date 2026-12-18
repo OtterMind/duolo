@@ -286,10 +286,11 @@ impl Engine {
             .collect()
     }
 
-    /// 专门放"不针对哪个项目"的定时任务的项目：`~/DuoloProjects/Automations`，第一次用时新建。
-    /// 它在侧边栏里和别的项目一样，这些定时任务建的任务都在这里，不混进用户的代码项目。
+    /// Dedicated project for automations that are not tied to a code project (`<projects_dir>/Automations`), created on
+    /// first use so their tasks stay separate from user repositories.
     pub fn automations_project(&mut self) -> Result<ProjectId> {
-        self.automations_project_in(&duolo_core::process::projects_dir())
+        let dir = self.projects_dir();
+        self.automations_project_in(&dir)
     }
 
     fn automations_project_in(&mut self, parent: &Path) -> Result<ProjectId> {

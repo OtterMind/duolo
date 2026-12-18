@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::rpc::{Hello, Incoming, Out};
+use crate::rpc::{Hello, Incoming};
+use crate::server::{LineWriter, PeerOut, TransportAbort, TransportRead, TransportWrite};
 use crate::{Error, Res};
 
 /// How long a host may take to answer `hello`: starting a WSL distro takes a few seconds the first time.
@@ -20,7 +21,8 @@ pub const HELLO_TIMEOUT: Duration = Duration::from_secs(60);
 type Pending = Mutex<HashMap<u64, mpsc::Sender<Res<Value>>>>;
 
 pub struct Remote {
-    out: Out,
+    out: PeerOut,
+    abort: Option<TransportAbort>,
     pending: Arc<Pending>,
     next: AtomicU64,
     closed: Arc<AtomicBool>,
@@ -86,7 +88,53 @@ impl Remote {
             }
             on_close();
         });
-        Arc::new(Self { out: Out::new(output), pending, next: AtomicU64::new(1), closed, stray })
+        Arc::new(Self {
+            out: PeerOut::new(LineWriter::new(output)),
+            abort: None,
+            pending,
+            next: AtomicU64::new(1),
+            closed,
+            stray,
+        })
+    }
+
+    /// Starts a client connection over any [`TransportRead`] / [`TransportWrite`] pair (such as a WebSocket connection
+    /// to a remote `duolo serve` daemon).
+    pub fn start_transport(
+        mut reader: impl TransportRead + Send + 'static,
+        writer: impl TransportWrite,
+        on_notify: impl Fn(&str, Value) + Send + 'static,
+        on_close: impl FnOnce() + Send + 'static,
+    ) -> Arc<Self> {
+        let abort = reader.abort_handle();
+        let pending: Arc<Pending> = Arc::default();
+        let closed = Arc::new(AtomicBool::new(false));
+        let stray: Arc<Mutex<Vec<u8>>> = Arc::default();
+        let (p, c) = (pending.clone(), closed.clone());
+        thread::spawn(move || {
+            while let Ok(Some(line)) = reader.recv() {
+                let Ok(message) = serde_json::from_str::<Incoming>(&line) else { continue };
+                match (message.id, message.method) {
+                    (None, Some(method)) => on_notify(&method, message.params),
+                    (Some(id), None) => {
+                        let result = match message.error {
+                            Some(error) => Err(error.into()),
+                            None => Ok(message.result.unwrap_or(Value::Null)),
+                        };
+                        if let Some(waiting) = lock(&p).remove(&id) {
+                            let _ = waiting.send(result);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            c.store(true, Ordering::SeqCst);
+            for (_, waiting) in lock(&p).drain() {
+                let _ = waiting.send(Err(disconnected()));
+            }
+            on_close();
+        });
+        Arc::new(Self { out: PeerOut::new(writer), abort, pending, next: AtomicU64::new(1), closed, stray })
     }
 
     /// What the host printed besides messages (the start of it), as text: why it ended, when it did before
@@ -143,13 +191,32 @@ impl Remote {
     /// The same, waiting at most `timeout` for the answer. It tells the host the desktop's language, which what the
     /// host says for the user follows from then on (later changes go as `set_locale`).
     pub fn hello_within(&self, timeout: Duration) -> Res<Hello> {
-        let answer = self.call_timeout("hello", crate::hosts::locale_args(), timeout)?;
+        self.hello_with_token(None, timeout)
+    }
+
+    /// Completes the opening `hello` handshake with an optional authentication `token` (for multi-user persistent
+    /// servers) and this client's current locale, waiting at most `timeout`.
+    pub fn hello_with_token(&self, token: Option<&str>, timeout: Duration) -> Res<Hello> {
+        let mut args = crate::hosts::locale_args();
+        if let Some(token) = token {
+            args["token"] = Value::String(token.to_string());
+        }
+        let answer = self.call_timeout("hello", args, timeout)?;
         serde_json::from_value(answer).map_err(|err| Error::internal(format!("hello: {err}")))
     }
 
     /// Asks the host to stop its agents and exit, waiting at most `timeout`.
     pub fn shutdown(&self, timeout: Duration) -> Res<()> {
         self.call_timeout("shutdown", Value::Null, timeout).map(|_| ())
+    }
+
+    /// Closes this client transport immediately without sending `shutdown` (used when disconnecting from a persistent
+    /// remote server whose agents keep running independently).
+    pub fn close_transport(&self) {
+        self.out.force_close();
+        if let Some(abort) = &self.abort {
+            abort();
+        }
     }
 
     /// The host closed the connection (it exited, or its pipe broke).

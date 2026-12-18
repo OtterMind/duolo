@@ -25,6 +25,7 @@ pub mod reminders;
 pub mod remote;
 pub mod rpc;
 pub mod serve;
+pub mod server;
 #[cfg(unix)]
 pub mod shell_env;
 mod state;
@@ -121,6 +122,9 @@ pub const QUIET_COMMANDS: &[&str] = &[
     "voice_status",
     "voice_key_status",
     "host_call",
+    "hosts_list",
+    "host_log",
+    "local_server_status",
 ];
 
 pub fn start_loops(state: Arc<Runtime>, ui: Arc<dyn Ui>) {

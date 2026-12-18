@@ -138,4 +138,171 @@ mod hosts {
         until(&rx, |s| matches!(s, Status::Connected { .. }));
         until(&rx, |s| matches!(s, Status::Failed { .. }));
     }
+
+    #[test]
+    fn serves_multi_user_toml_over_websocket_and_refuses_unauthenticated_public_bind() {
+        use std::io::BufRead as _;
+
+        // Public bind without a token or config is refused immediately.
+        let dir = tempfile::tempdir().unwrap();
+        let unauth = Command::new(env!("CARGO_BIN_EXE_duolo"))
+            .args(["serve", "--listen", "0.0.0.0:0"])
+            .env("DUOLO_HOME", dir.path().join("unauth"))
+            .output()
+            .unwrap();
+        assert!(!unauth.status.success(), "public bind without token must fail");
+
+        let ws_a = dir.path().join("data/userA");
+        let ws_b = dir.path().join("data/userB");
+        std::fs::create_dir_all(&ws_a).unwrap();
+        std::fs::create_dir_all(&ws_b).unwrap();
+        let cfg_path = dir.path().join("server.toml");
+        let toml = format!(
+            "listen = \"127.0.0.1:0\"\ndata_dir = {:?}\n\n[[users]]\nid = \"userA\"\ntoken = \"tok-a\"\nworkspace = {:?}\n\n[[users]]\nid = \"userB\"\ntoken = \"tok-b\"\nworkspace = {:?}\n",
+            dir.path().join("srv-data").display().to_string(),
+            ws_a.display().to_string(),
+            ws_b.display().to_string(),
+        );
+        std::fs::write(&cfg_path, toml).unwrap();
+
+        let mut daemon = Command::new(env!("CARGO_BIN_EXE_duolo"))
+            .args(["serve", "--config", &cfg_path.display().to_string()])
+            .env("DUOLO_HOME", dir.path().join("daemon-home"))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+
+        let mut line = String::new();
+        let mut reader = BufReader::new(daemon.stdout.take().unwrap());
+        reader.read_line(&mut line).unwrap();
+        let url_start = line.find("ws://").expect("expected ws:// URL in startup output");
+        let url = line[url_start..].split_whitespace().next().unwrap().to_string();
+
+        let (hosts_a, rx_a, _da) = statuses();
+        let (hosts_b, rx_b, _db) = statuses();
+        hosts_a.connect(HostEntry {
+            id: "server:s1".into(),
+            name: "S1".into(),
+            launch: Launch::Remote { url: url.clone(), token: Some("tok-a".into()) },
+        });
+        hosts_b.connect(HostEntry {
+            id: "server:s1".into(),
+            name: "S1".into(),
+            launch: Launch::Remote { url, token: Some("tok-b".into()) },
+        });
+        until(&rx_a, |s| matches!(s, Status::Connected { .. }));
+        until(&rx_b, |s| matches!(s, Status::Connected { .. }));
+
+        assert_eq!(hosts_a.call("server:s1", "projects_home", Value::Null).unwrap(), json!(ws_a.display().to_string()));
+        assert_eq!(hosts_b.call("server:s1", "projects_home", Value::Null).unwrap(), json!(ws_b.display().to_string()));
+
+        hosts_a.disconnect_all(Duration::from_secs(5));
+        hosts_b.disconnect_all(Duration::from_secs(5));
+        let _ = daemon.kill();
+        let _ = daemon.wait();
+    }
+
+    #[test]
+    fn starts_detached_background_daemon_reports_status_serves_clients_and_stops_cleanly() {
+        struct StopOnDrop {
+            home: std::path::PathBuf,
+            cfg: std::path::PathBuf,
+        }
+        impl Drop for StopOnDrop {
+            fn drop(&mut self) {
+                let _ = Command::new(env!("CARGO_BIN_EXE_duolo"))
+                    .args(["serve", "stop", "--config", &self.cfg.display().to_string()])
+                    .env("DUOLO_HOME", &self.home)
+                    .output();
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("daemon-home");
+        let data_dir = dir.path().join("srv-data");
+        let ws_a = dir.path().join("data/userA");
+        std::fs::create_dir_all(&ws_a).unwrap();
+        let cfg_path = dir.path().join("server.toml");
+        let toml = format!(
+            "listen = \"127.0.0.1:0\"\ndata_dir = {:?}\n\n[[users]]\nid = \"userA\"\ntoken = \"tok-a\"\nworkspace = {:?}\n",
+            data_dir.display().to_string(),
+            ws_a.display().to_string(),
+        );
+        std::fs::write(&cfg_path, toml).unwrap();
+        let _cleanup = StopOnDrop { home: home.clone(), cfg: cfg_path.clone() };
+
+        // Start detached in background: parent CLI must exit 0 while the daemon stays alive.
+        let started = Command::new(env!("CARGO_BIN_EXE_duolo"))
+            .args(["serve", "--daemon", "--config", &cfg_path.display().to_string()])
+            .env("DUOLO_HOME", &home)
+            .output()
+            .unwrap();
+        assert!(
+            started.status.success(),
+            "daemon start failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&started.stdout),
+            String::from_utf8_lossy(&started.stderr)
+        );
+
+        // Starting a second instance for the same data_dir is refused by the single-instance lock.
+        let duplicate = Command::new(env!("CARGO_BIN_EXE_duolo"))
+            .args(["serve", "--daemon", "--config", &cfg_path.display().to_string()])
+            .env("DUOLO_HOME", &home)
+            .output()
+            .unwrap();
+        assert!(!duplicate.status.success(), "duplicate daemon instance must be rejected");
+
+        // `duolo serve status --json` reports the running daemon and its listening URL.
+        let status_out = Command::new(env!("CARGO_BIN_EXE_duolo"))
+            .args(["serve", "status", "--config", &cfg_path.display().to_string(), "--json"])
+            .env("DUOLO_HOME", &home)
+            .output()
+            .unwrap();
+        assert!(status_out.status.success());
+        let status: Value = serde_json::from_slice(&status_out.stdout).unwrap();
+        assert_eq!(status["running"], json!(true));
+        let url = status["server"]["url"].as_str().expect("daemon URL").to_string();
+        assert!(url.starts_with("ws://127.0.0.1:"));
+
+        // Connect as userA over WebSocket, verify workspace, then disconnect client.
+        let (hosts, rx, _dh) = statuses();
+        hosts.connect(HostEntry {
+            id: "server:bg".into(),
+            name: "BG".into(),
+            launch: Launch::Remote { url, token: Some("tok-a".into()) },
+        });
+        until(&rx, |s| matches!(s, Status::Connected { .. }));
+        assert_eq!(hosts.call("server:bg", "projects_home", Value::Null).unwrap(), json!(ws_a.display().to_string()));
+        hosts.disconnect_all(Duration::from_secs(5));
+
+        // After the client disconnects, the background daemon keeps userA's tenant active.
+        let after_out = Command::new(env!("CARGO_BIN_EXE_duolo"))
+            .args(["serve", "status", "--config", &cfg_path.display().to_string(), "--json"])
+            .env("DUOLO_HOME", &home)
+            .output()
+            .unwrap();
+        assert!(after_out.status.success());
+        let after: Value = serde_json::from_slice(&after_out.stdout).unwrap();
+        assert_eq!(after["running"], json!(true));
+        assert_eq!(after["server"]["activeUsers"], json!(["userA"]));
+
+        // `duolo serve stop` gracefully shuts down the daemon and removes `server.json`.
+        let stopped = Command::new(env!("CARGO_BIN_EXE_duolo"))
+            .args(["serve", "stop", "--config", &cfg_path.display().to_string()])
+            .env("DUOLO_HOME", &home)
+            .output()
+            .unwrap();
+        assert!(stopped.status.success(), "daemon stop failed: stderr={}", String::from_utf8_lossy(&stopped.stderr));
+        assert!(!data_dir.join("server.json").exists(), "server.json should be removed on graceful shutdown");
+
+        let final_out = Command::new(env!("CARGO_BIN_EXE_duolo"))
+            .args(["serve", "status", "--config", &cfg_path.display().to_string(), "--json"])
+            .env("DUOLO_HOME", &home)
+            .output()
+            .unwrap();
+        assert!(final_out.status.success());
+        let final_status: Value = serde_json::from_slice(&final_out.stdout).unwrap();
+        assert_eq!(final_status["running"], json!(false));
+    }
 }

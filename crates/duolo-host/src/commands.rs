@@ -33,13 +33,13 @@ macro_rules! host_commands {
         pub fn dispatch(host: &HostState, method: &str, params: serde_json::Value) -> Option<Result<serde_json::Value>> {
             let params = if params.is_null() { serde_json::Value::Object(Default::default()) } else { params };
             match method {
-                $(stringify!($name) => Some((|| {
+                $(stringify!($name) => Some(host.with_locale(|| {
                     #[derive(Deserialize)]
                     #[serde(rename_all = "camelCase")]
                     struct Args { $($arg: $ty),* }
                     let Args { $($arg),* } = serde_json::from_value(params)?;
                     Ok(serde_json::to_value($name(host $(, $arg)*)?)?)
-                })()),)*
+                })),)*
                 _ => None,
             }
         }
@@ -83,43 +83,190 @@ pub struct VoiceSource {
     pub events: Vec<TaskEvent>,
 }
 
-/// The largest file pasted to a remote host.
-pub const PASTE_LIMIT: usize = 100 * 1024 * 1024;
+/// The largest file pasted to a remote host (aligned with [`duolo_engine::attachments::MAX_IMAGE_BYTES`] so its
+/// base64-encoded JSON-RPC payload always fits inside [`crate::server::MAX_MESSAGE_BYTES`]).
+pub const PASTE_LIMIT: usize = 20 * 1024 * 1024;
+
+/// Maximum total disk footprint retained across `pastes/` per host before oldest paste folders are evicted.
+const PASTE_TOTAL_LIMIT: u64 = 512 * 1024 * 1024;
 
 /// How long pasted files are kept: long enough for the agent to read them.
 const PASTE_KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
 
+fn sanitize_paste_filename(raw: &str) -> String {
+    let base = raw
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_end_matches(['.', ' ']);
+    let clean: String = base.chars().filter(|c| !c.is_control()).collect();
+    if clean.is_empty() || is_windows_reserved_name(&clean) {
+        return "pasted".into();
+    }
+    clean
+}
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim();
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn max_base64_chars(max_bytes: usize) -> usize {
+    (max_bytes / 3 + 2) * 4
+}
+
 fn write_paste(pastes: &Path, name: &str, data: &str) -> anyhow::Result<String> {
     use base64::Engine as _;
-    let name = Path::new(name).file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty());
-    let name = name.unwrap_or_else(|| "pasted".into());
-    if data.len() / 4 * 3 > PASTE_LIMIT {
+    let name = sanitize_paste_filename(name);
+    let data = data.trim();
+    if data.len() > max_base64_chars(PASTE_LIMIT) {
         return Err(UserError::FileTooLarge { file: name, limit: format!("{} MB", PASTE_LIMIT / 1024 / 1024) }.into());
     }
     let bytes = base64::engine::general_purpose::STANDARD.decode(data)?;
+    if bytes.len() > PASTE_LIMIT {
+        return Err(UserError::FileTooLarge { file: name, limit: format!("{} MB", PASTE_LIMIT / 1024 / 1024) }.into());
+    }
     let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    forget_old_pastes(pastes);
-    // A folder per paste keeps the name as it was, and two pastes of the same name apart.
-    let dir = pastes.join(format!("{millis}-{}", std::process::id()));
-    let dir = (0..).map(|n| dir.with_extension(n.to_string())).find(|d| !d.exists()).unwrap_or(dir);
-    std::fs::create_dir_all(&dir)?;
+    std::fs::create_dir_all(pastes)?;
+    forget_old_pastes(pastes, bytes.len() as u64);
+    // A folder per paste keeps the name as it was, and atomic `create_dir` guarantees concurrent uploads never collide.
+    let stem = pastes.join(format!("{millis}-{}", std::process::id()));
+    let dir = (0u64..)
+        .map(|n| stem.with_extension(n.to_string()))
+        .find_map(|candidate| match std::fs::create_dir(&candidate) {
+            Ok(()) => Some(Ok(candidate)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => None,
+            Err(err) => Some(Err(err)),
+        })
+        .expect("a free paste suffix always exists")?;
     let path = dir.join(name);
     std::fs::write(&path, bytes)?;
     Ok(path.display().to_string())
 }
 
-fn forget_old_pastes(pastes: &Path) {
+fn forget_old_pastes(pastes: &Path, incoming_bytes: u64) {
     let Ok(entries) = std::fs::read_dir(pastes) else { return };
+    let mut kept: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
+    let mut total: u64 = 0;
     for entry in entries.flatten() {
-        let old =
-            entry.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > PASTE_KEPT));
-        if old {
-            let _ = std::fs::remove_dir_all(entry.path());
+        let path = entry.path();
+        let modified = entry.metadata().and_then(|m| m.modified()).ok();
+        if modified.is_some_and(|t| t.elapsed().is_ok_and(|age| age > PASTE_KEPT)) {
+            let _ = std::fs::remove_dir_all(&path);
+            continue;
+        }
+        let size = dir_bytes(&path);
+        total = total.saturating_add(size);
+        kept.push((modified.unwrap_or(std::time::UNIX_EPOCH), size, path));
+    }
+    if total.saturating_add(incoming_bytes) <= PASTE_TOTAL_LIMIT {
+        return;
+    }
+    kept.sort_by_key(|(modified, _, _)| *modified);
+    for (_, size, path) in kept {
+        if total.saturating_add(incoming_bytes) <= PASTE_TOTAL_LIMIT {
+            break;
+        }
+        if std::fs::remove_dir_all(&path).is_ok() {
+            total = total.saturating_sub(size);
         }
     }
 }
 
-/// Where new folders and clones go by default.
+fn dir_bytes(dir: &Path) -> u64 {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok().map(|m| m.len())).sum()
+}
+
+/// Subdirectories of a folder on a host (`list_folders`), for browsing a remote server's workspace.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderListing {
+    pub path: String,
+    pub parent: Option<String>,
+    pub entries: Vec<FolderEntry>,
+}
+
+/// One subdirectory inside a [`FolderListing`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderEntry {
+    pub name: String,
+    pub path: String,
+    pub is_repo: bool,
+}
+
+fn expand_host_path(raw: &str) -> PathBuf {
+    crate::server::expand_tilde(Path::new(raw.trim()))
+}
+
+fn list_folder_entries(dir: &Path, allow_missing: bool) -> Result<FolderListing> {
+    if !dir.exists() {
+        if allow_missing {
+            return Ok(FolderListing {
+                path: dir.display().to_string(),
+                parent: dir.parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.display().to_string()),
+                entries: Vec::new(),
+            });
+        }
+        if let Some(ancestor) = dir.ancestors().skip(1).find(|p| !p.as_os_str().is_empty() && p.is_dir()) {
+            return list_folder_entries(ancestor, false);
+        }
+    }
+    if !dir.is_dir() {
+        return Err(UserError::NotAFolder { path: dir.display().to_string() }.into());
+    }
+    check_project_access(dir)?;
+    let canonical = duolo_core::paths::plain_canonical(dir);
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(&canonical)? {
+        let Ok(entry) = entry else { continue };
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let is_repo = path.join(".git").exists();
+        entries.push(FolderEntry { name, path: path.display().to_string(), is_repo });
+    }
+    entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.name.cmp(&b.name)));
+    let parent =
+        canonical.parent().filter(|p| *p != canonical && !p.as_os_str().is_empty()).map(|p| p.display().to_string());
+    Ok(FolderListing { path: canonical.display().to_string(), parent, entries })
+}
+
+/// Where new folders and clones go by default on the local desktop.
 pub fn projects_dir() -> PathBuf {
     duolo_core::process::projects_dir()
 }
@@ -136,14 +283,14 @@ host_commands! {
     /// The desktop's language, for a remote host: what it says for the user and the language its agents reply in
     /// follow the desktop, not the host's own settings or system.
     fn set_locale(host, locale: String) -> () {
-        duolo_core::i18n::set_locale(&locale);
-        host.engine().set_reply_language(duolo_core::i18n::language_name(duolo_core::i18n::locale()));
+        host.set_locale(&locale);
         Ok(())
     }
 
     fn add_project(host, path: String) -> String {
-        check_project_access(Path::new(&path))?;
-        Ok(host.engine().add_project(Path::new(&path))?.0)
+        let path = expand_host_path(&path);
+        check_project_access(&path)?;
+        Ok(host.engine().add_project(&path)?.0)
     }
 
     /// Dragging a project in the sidebar: moves `project` before `before`, or to the end when that is empty.
@@ -236,10 +383,10 @@ host_commands! {
         Ok(duolo_git::base_branches(&repo)?.into_iter().map(BranchView::from).collect())
     }
 
-    /// Git repositories in the usual code folders on this computer that aren't projects yet.
+    /// Git repositories in this host's workspace (or usual code folders) that aren't projects yet.
     fn discover_repos(host) -> Vec<RepoView> {
         let added: Vec<_> = host.engine().state().projects.iter().filter_map(|p| duolo_git::file_id(&p.root)).collect();
-        Ok(duolo_git::find_repos(&code_dirs(), 40)
+        Ok(duolo_git::find_repos(&code_dirs_for(host), 40)
             .into_iter()
             .filter(|path| duolo_git::file_id(path).is_none_or(|id| !added.contains(&id)))
             .map(|path| RepoView {
@@ -250,8 +397,21 @@ host_commands! {
     }
 
     /// Where new folders and clones go by default (shown to the user).
-    fn projects_home(_host) -> String {
-        Ok(projects_dir().display().to_string())
+    fn projects_home(host) -> String {
+        Ok(host.projects_dir().display().to_string())
+    }
+
+    /// Lists subdirectories of `path` (or this host's default workspace folder when omitted) so remote clients can
+    /// browse folders on the server without being restricted to a single root.
+    fn list_folders(host, path: Option<String>) -> FolderListing {
+        match path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+            Some(given) => {
+                let target = expand_host_path(given);
+                let default_dir = host.projects_dir();
+                list_folder_entries(&target, target == default_dir)
+            }
+            None => list_folder_entries(&host.projects_dir(), true),
+        }
     }
 
     /// The agents on this host: names, icons and what each can do.
@@ -262,12 +422,12 @@ host_commands! {
 
     /// Whether each agent on this host is installed, signed in and new enough (runs their `--version` at once).
     fn agent_checks(host) -> Vec<view::CheckView> {
-        let (config, agents) = {
+        let (config, agents, home) = {
             let engine = host.engine();
-            (engine.config().clone(), engine.available_agents())
+            (engine.config().clone(), engine.available_agents(), engine.home().clone())
         };
         crate::agent_path::refresh_quick();
-        let checks = duolo_engine::check_environment(&config, &agents);
+        let checks = duolo_engine::check_environment_in(&config, &agents, &home);
         Ok(checks.into_iter().filter(|c| c.kind == duolo_engine::CheckKind::Agent).map(Into::into).collect())
     }
 
@@ -403,15 +563,60 @@ host_commands! {
     /// received from a phone): kept under its id once checked to be the image named.
     fn put_image(host, image: duolo_core::Image, data: String) -> () {
         use base64::Engine as _;
-        let data = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| UserError::ImageUnavailable)?;
+        let trimmed = data.trim();
+        if trimmed.len() > max_base64_chars(duolo_engine::attachments::MAX_IMAGE_BYTES) {
+            return Err(UserError::ImageUnavailable.into());
+        }
+        let data = base64::engine::general_purpose::STANDARD.decode(trimmed).map_err(|_| UserError::ImageUnavailable)?;
         let paths = host.engine().paths().clone();
         duolo_engine::attachments::keep_image(&paths, &image, &data)
     }
 
-    /// Creates a folder as a project (a new git repository), in `~/DuoloProjects` when `parent` is empty.
+    /// Reads an attachment image stored on this host (`attachments/<id>.<ext>`) as base64 so another client connected to
+    /// the same persistent server can render images uploaded from a peer client.
+    fn get_image(host, id: String, ext: String) -> String {
+        use base64::Engine as _;
+        if !duolo_core::Image::valid_id(&id) || !duolo_core::Image::TYPES.iter().any(|(_, e)| *e == ext) {
+            return Err(UserError::ImageUnavailable.into());
+        }
+        let path = host.engine().paths().attachments().join(format!("{id}.{ext}"));
+        let bytes = duolo_engine::attachments::read_image_file(&path)?;
+        Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+    }
+
+    /// Suggests a git branch name for `prompt` using this host's naming provider and quick AI agent, or `None` when
+    /// none is available.
+    fn suggest_branch(host, prompt: String) -> Option<String> {
+        launches();
+        Ok(host.suggest_branch(&prompt))
+    }
+
+    /// Creates a folder as a project (a new git repository), in this host's default workspace folder when `parent` is empty.
     fn create_project_folder(host, name: String, parent: Option<String>) -> String {
-        let parent = parent.map(PathBuf::from).unwrap_or_else(projects_dir);
+        let parent = parent.filter(|p| !p.trim().is_empty()).map(|p| expand_host_path(&p)).unwrap_or_else(|| host.projects_dir());
         Ok(host.engine().create_project_folder(&parent, &name)?.0)
+    }
+
+    /// Clones `url` into `parent` (or this host's default workspace folder) and adds it as a project.
+    fn clone_project(host, url: String, parent: Option<String>) -> String {
+        let url = url.trim().to_string();
+        let name = duolo_git::repo_name_from_url(&url)
+            .filter(|_| url.contains('/') || url.contains(':'))
+            .ok_or_else(|| UserError::InvalidCloneUrl { url: url.clone() })?;
+        let base = parent.filter(|p| !p.trim().is_empty()).map(|p| expand_host_path(&p)).unwrap_or_else(|| host.projects_dir());
+        let dest = base.join(&name);
+        if dest.exists() {
+            return Err(UserError::PathExists { path: dest.display().to_string() }.into());
+        }
+        host.clone_cancel.store(false, std::sync::atomic::Ordering::SeqCst);
+        duolo_git::clone_with_progress(&url, &dest, &host.clone_cancel, |_| {})?;
+        Ok(host.engine().add_project(&dest)?.0)
+    }
+
+    /// Cancels an in-progress `clone_project` on this host.
+    fn cancel_clone(host) -> () {
+        host.clone_cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
     }
 
     /// The request the user first typed in the CLI becomes the task's request and title; `branch` is the name the
@@ -853,6 +1058,18 @@ impl From<AutomationInput> for AutomationDraft {
     }
 }
 
+fn code_dirs_for(host: &HostState) -> Vec<PathBuf> {
+    if let Some(workspace) = host.workspace() {
+        let mut dirs = Vec::new();
+        if workspace.is_dir() {
+            dirs.push(workspace.to_path_buf());
+            dirs.extend(CODE_DIRS.iter().map(|d| workspace.join(d)).filter(|d| d.is_dir()));
+        }
+        return dirs;
+    }
+    code_dirs()
+}
+
 /// The usual code folders that exist, Duolo's own first.
 fn code_dirs() -> Vec<PathBuf> {
     let home = duolo_core::process::home_dir();
@@ -980,5 +1197,46 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), METHODS.len());
+    }
+
+    #[test]
+    fn workspace_scopes_defaults_without_locking_paths() {
+        let (dir, mut host) = host();
+        let ws = dir.path().join("user-a");
+        let outside = dir.path().join("shared/extra");
+        std::fs::create_dir_all(&outside).unwrap();
+        host.set_workspace(&ws);
+
+        // Before the workspace folder exists on disk, listing it returns an empty list rather than failing.
+        let empty: FolderListing =
+            serde_json::from_value(dispatch(&host, "list_folders", json!({})).unwrap().unwrap()).unwrap();
+        assert_eq!(empty.path, ws.display().to_string());
+        assert!(empty.entries.is_empty());
+
+        assert_eq!(dispatch(&host, "projects_home", json!(null)).unwrap().unwrap(), json!(ws.display().to_string()));
+
+        // New projects go into the user's workspace by default.
+        let created =
+            dispatch(&host, "create_project_folder", json!({ "name": "alpha", "parent": null })).unwrap().unwrap();
+        assert_eq!(created, json!("alpha"));
+        assert!(ws.join("alpha/.git").exists());
+
+        // Another repo placed in the workspace is discovered; one outside it is not auto-discovered, yet can still be
+        // opened explicitly because workspace is non-mandatory.
+        std::fs::create_dir_all(ws.join("beta")).unwrap();
+        duolo_git::init_repo(&ws.join("beta")).unwrap();
+        duolo_git::init_repo(&outside).unwrap();
+        let found = dispatch(&host, "discover_repos", json!(null)).unwrap().unwrap();
+        let names: Vec<&str> = found.as_array().unwrap().iter().filter_map(|r| r["name"].as_str()).collect();
+        assert_eq!(names, ["beta"]);
+
+        let listed: FolderListing =
+            serde_json::from_value(dispatch(&host, "list_folders", json!({})).unwrap().unwrap()).unwrap();
+        let listed_names: Vec<(&str, bool)> = listed.entries.iter().map(|e| (e.name.as_str(), e.is_repo)).collect();
+        assert_eq!(listed_names, [("alpha", true), ("beta", true)]);
+
+        let explicit =
+            dispatch(&host, "add_project", json!({ "path": outside.display().to_string() })).unwrap().unwrap();
+        assert_eq!(explicit, json!("extra"));
     }
 }

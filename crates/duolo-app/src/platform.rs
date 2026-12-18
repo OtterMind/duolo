@@ -428,66 +428,7 @@ pub fn invoked_as_cli(argv0: &std::ffi::OsStr) -> bool {
 /// does for its commands: Claude Code and Codex run commands in Git Bash there, which doesn't find `duolo.cmd` by the
 /// name `duolo`.
 pub fn install_cli(dir: &Path, exe: &Path) -> io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let console = exe.with_file_name(CONSOLE_PROGRAM);
-    let exe = exe.display().to_string();
-    if cfg!(windows) {
-        // `%` is written `%%` in a batch file.
-        let script = format!("@\"{}\" {} %*\r\n@exit /b %ERRORLEVEL%\r\n", exe.replace('%', "%%"), duolo_cli::CLI_ARG);
-        write_if_changed(&dir.join("duolo.cmd"), &script)?;
-        // `duolo.exe` comes before `duolo.cmd` for cmd.exe and PowerShell, and passes the app its output (see the
-        // duolo-console crate). Installed builds have it next to the app.
-        if console.is_file() {
-            write_if_changed(&dir.join("duolo.target"), &exe)?;
-            copy_if_changed(&console, &dir.join("duolo.exe"))?;
-        }
-    }
-    let file = dir.join("duolo");
-    write_if_changed(&file, &sh_script(&exe))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))?;
-    }
-    Ok(())
-}
-
-/// The sh script for [`install_cli`]. A Windows path is written with `/` (`D:/Apps/Duolo.exe`), which Git Bash runs.
-fn sh_script(exe: &str) -> String {
-    let exe = if cfg!(windows) { exe.replace('\\', "/") } else { exe.to_string() };
-    // A single quote inside single quotes is written '\''.
-    let quoted = format!("'{}'", exe.replace('\'', "'\\''"));
-    format!(
-        "#!/bin/sh\n# Duolo's command line, written by the desktop app.\nexec {quoted} {} \"$@\"\n",
-        duolo_cli::CLI_ARG
-    )
-}
-
-/// The console program the Windows installer puts next to the app (the duolo-console crate), copied into the
-/// `duolo` command's folder as `duolo.exe`.
-const CONSOLE_PROGRAM: &str = "duolo-console.exe";
-
-/// Copies `from` over `to` unless it is already the same. A `duolo` command running at that moment keeps its copy
-/// in use: the new one goes in on the next start, and the old one meanwhile still runs the app in `duolo.target`.
-fn copy_if_changed(from: &Path, to: &Path) -> io::Result<()> {
-    let bytes = std::fs::read(from)?;
-    if std::fs::read(to).is_ok_and(|old| old == bytes) {
-        return Ok(());
-    }
-    let tmp = to.with_extension("new");
-    std::fs::write(&tmp, &bytes)?;
-    if let Err(err) = duolo_core::store::replace_file(&tmp, to) {
-        let _ = std::fs::remove_file(&tmp);
-        eprintln!("cannot update {}: {err}", to.display());
-    }
-    Ok(())
-}
-
-fn write_if_changed(file: &Path, text: &str) -> io::Result<()> {
-    if std::fs::read_to_string(file).is_ok_and(|old| old == text) {
-        return Ok(());
-    }
-    std::fs::write(file, text)
+    duolo_cli::install_cli_wrapper(dir, exe)
 }
 
 /// macOS 上桌面版原来的 Bundle ID：和 iOS 应用重名，系统不给它发通知，所以改成了 tauri.macos.conf.json 里的。

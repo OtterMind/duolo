@@ -297,12 +297,30 @@ pub enum UserError {
     /// A remote host runs another build of Duolo than this desktop.
     #[error("{host} runs Duolo {theirs}, this is {ours}")]
     HostOtherBuild { host: String, theirs: String, ours: String },
+    /// A remote Duolo server rejected the connection's access token.
+    #[error("{host} rejected the access token")]
+    HostUnauthorized { host: String },
+    /// A remote Duolo server URL is malformed or uses an unsupported scheme.
+    #[error("invalid server address: {url}")]
+    InvalidServerUrl { url: String },
+    /// Listening on a non-loopback network address requires an access token.
+    #[error("listening on {addr} requires an access token")]
+    ServerTokenRequired { addr: String },
+    /// A background server instance is already running for `dir`.
+    #[error("background server is already running for {dir}")]
+    ServerAlreadyRunning { dir: String },
+    /// No background server instance is currently running.
+    #[error("background server is not running")]
+    ServerNotRunning,
+    /// A configured or requested server user identifier contains unsupported characters.
+    #[error("invalid user ID: {id}")]
+    InvalidUserId { id: String },
     /// WSL isn't installed on this computer; `command` installs it.
     #[error("WSL isn't installed")]
     WslMissing { command: String },
     /// A plugin asked for something it can only do on this computer's own tasks (their folders, terminals,
-    /// grants) for a task or project on a WSL host.
-    #[error("plugins can't do this for tasks on WSL hosts yet")]
+    /// grants) for a task or project on a remote host.
+    #[error("plugins can't do this for tasks on remote hosts yet")]
     PluginOnHost,
     /// A file pasted for an agent on a remote host is larger than it takes.
     #[error("{file} is larger than {limit}")]
@@ -464,6 +482,12 @@ impl UserError {
             Self::HostDisconnected { .. } => "hostDisconnected",
             Self::HostNotResponding { .. } => "hostNotResponding",
             Self::HostOtherBuild { .. } => "hostOtherBuild",
+            Self::HostUnauthorized { .. } => "hostUnauthorized",
+            Self::InvalidServerUrl { .. } => "invalidServerUrl",
+            Self::ServerTokenRequired { .. } => "serverTokenRequired",
+            Self::ServerAlreadyRunning { .. } => "serverAlreadyRunning",
+            Self::ServerNotRunning => "serverNotRunning",
+            Self::InvalidUserId { .. } => "invalidUserId",
             Self::WslMissing { .. } => "wslMissing",
             Self::FileTooLarge { .. } => "fileTooLarge",
             Self::PluginOnHost => "pluginOnHost",
@@ -615,8 +639,21 @@ impl UserError {
             Self::HostNotConnected { host }
             | Self::HostDisconnected { host }
             | Self::HostNotResponding { host }
-            | Self::HostTooOld { host } => {
+            | Self::HostTooOld { host }
+            | Self::HostUnauthorized { host } => {
                 params.insert("host", host.clone());
+            }
+            Self::InvalidServerUrl { url } => {
+                params.insert("url", url.clone());
+            }
+            Self::ServerTokenRequired { addr } => {
+                params.insert("addr", addr.clone());
+            }
+            Self::ServerAlreadyRunning { dir } => {
+                params.insert("dir", dir.clone());
+            }
+            Self::InvalidUserId { id } => {
+                params.insert("id", id.clone());
             }
             Self::HostOtherBuild { host, theirs, ours } => {
                 params.insert("host", host.clone());
@@ -816,6 +853,12 @@ mod tests {
             UserError::HostDisconnected { host: "h".into() },
             UserError::HostNotResponding { host: "h".into() },
             UserError::HostOtherBuild { host: "h".into(), theirs: "1".into(), ours: "2".into() },
+            UserError::HostUnauthorized { host: "h".into() },
+            UserError::InvalidServerUrl { url: "u".into() },
+            UserError::ServerTokenRequired { addr: "0.0.0.0:7500".into() },
+            UserError::ServerAlreadyRunning { dir: "/tmp/s".into() },
+            UserError::ServerNotRunning,
+            UserError::InvalidUserId { id: "bad/id".into() },
             UserError::WslMissing { command: "c".into() },
             UserError::FileTooLarge { file: "f".into(), limit: "1 MB".into() },
             UserError::PluginOnHost,

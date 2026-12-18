@@ -373,14 +373,16 @@ fn collect_candidates(at: &UsageLocation, now: u64) -> (Vec<CursorCandidate>, bo
         }
     };
 
-    // 1. OS Keychain (macOS)
+    // 1. OS Keychain (macOS, skipped in isolated multi-user tenant homes)
     #[cfg(target_os = "macos")]
-    if let Some(secret) = macos_keychain_secret("cursor-access-token", "cursor-user") {
-        let extracted = serde_json::from_str::<Value>(&secret)
-            .ok()
-            .and_then(|v| v.get("accessToken").and_then(Value::as_str).map(String::from))
-            .unwrap_or(secret);
-        push_token(&extracted, cli_email.clone());
+    if !at.is_isolated() {
+        if let Some(secret) = macos_keychain_secret("cursor-access-token", "cursor-user") {
+            let extracted = serde_json::from_str::<Value>(&secret)
+                .ok()
+                .and_then(|v| v.get("accessToken").and_then(Value::as_str).map(String::from))
+                .unwrap_or(secret);
+            push_token(&extracted, cli_email.clone());
+        }
     }
 
     // 2. CLI auth.json
@@ -390,10 +392,12 @@ fn collect_candidates(at: &UsageLocation, now: u64) -> (Vec<CursorCandidate>, bo
         }
     }
 
-    // 3. Cursor IDE Desktop SQLite DB (plaintext JWT entries)
-    if let Some(db_path) = desktop_state_db(at).filter(|p| p.is_file()) {
-        if let Some((tok, email)) = read_desktop_sqlite_token(&db_path) {
-            push_token(&tok, email.or(cli_email));
+    // 3. Cursor IDE Desktop SQLite DB (plaintext JWT entries; skipped in isolated multi-user tenant homes)
+    if !at.is_isolated() {
+        if let Some(db_path) = desktop_state_db(at).filter(|p| p.is_file()) {
+            if let Some((tok, email)) = read_desktop_sqlite_token(&db_path) {
+                push_token(&tok, email.or(cli_email));
+            }
         }
     }
 
@@ -404,7 +408,7 @@ fn cli_config_dir(at: &UsageLocation) -> PathBuf {
     if let Some(explicit) = &at.explicit {
         return explicit.clone();
     }
-    let home = duolo_core::process::home_dir();
+    let home = at.home_dir();
     #[cfg(target_os = "macos")]
     {
         home.join(".cursor")
@@ -424,7 +428,10 @@ fn cli_config_dir(at: &UsageLocation) -> PathBuf {
 }
 
 fn desktop_state_db(at: &UsageLocation) -> Option<PathBuf> {
-    let home = duolo_core::process::home_dir();
+    if at.is_isolated() {
+        return None;
+    }
+    let home = at.home_dir();
     #[cfg(target_os = "macos")]
     {
         let _ = at;

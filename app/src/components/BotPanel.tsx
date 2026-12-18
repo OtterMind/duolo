@@ -6,6 +6,7 @@ import { api, type BotWake, type Plan } from "../lib/api";
 import { askBot } from "../lib/botHome";
 import { closeBotPanel, showBotPanel, type BotPanelTab } from "../lib/botPanel";
 import { awaitingYou } from "../lib/format";
+import { hosts, taskOn } from "../lib/hosts";
 import { pendingItems, type Pending } from "../lib/pending";
 import { kbd, matches } from "../lib/platform";
 import { APPROVE_PLAN } from "./PlanCard";
@@ -159,6 +160,12 @@ function PendingCard({
   onError(err: unknown): void;
 }) {
   const t = useT();
+  const formatTaskId = (id: number) => {
+    const on = taskOn(id);
+    if (!on) return `#${id}`;
+    const hostName = hosts().find((h) => h.id === on.host)?.name ?? on.host;
+    return `#${hostName}/${on.id}`;
+  };
   const head =
     item.kind === "ask"
       ? { tile: "is-ask", icon: <MessageCircleQuestion size={15} strokeWidth={1.9} />, title: item.ask.question || t("bot.askTitle"), sub: t("bot.askSub") }
@@ -173,13 +180,13 @@ function PendingCard({
         ? {
             tile: "is-choice",
             icon: <MessageCircleQuestion size={15} strokeWidth={1.9} />,
-            title: `#${item.task.id} ${item.task.title}`,
+            title: `${formatTaskId(item.task.id)} ${item.task.title}`,
             sub: t("bot.pendingChoice"),
           }
         : {
             tile: "is-review",
             icon: <Eye size={15} strokeWidth={1.9} />,
-            title: `#${item.task.id} ${item.task.title}`,
+            title: `${formatTaskId(item.task.id)} ${item.task.title}`,
             sub: t("bot.pendingReview", { n: item.task.review?.findings.filter(awaitingYou).length ?? 0 }),
           };
   return (

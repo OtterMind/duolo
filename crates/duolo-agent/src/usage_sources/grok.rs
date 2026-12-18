@@ -26,7 +26,7 @@ impl UsageSource for Grok {
             .explicit
             .clone()
             .or_else(|| at.env_var("GROK_HOME").map(PathBuf::from))
-            .unwrap_or_else(|| duolo_core::process::home_dir().join(".grok"));
+            .unwrap_or_else(|| at.home_dir().join(".grok"));
         let auth = read_json(&grok_home.join("auth.json")).ok_or(NoQuery::SignedOut)?;
         let map = auth.as_object().ok_or(NoQuery::SignedOut)?;
 

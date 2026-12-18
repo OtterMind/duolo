@@ -277,8 +277,11 @@ pub struct Engine {
     trying: HashMap<AgentKey, Vec<String>>,
     /// 钩子命令用的程序（Duolo 自己，见 `duolo_core::hook`）；没设置时不装钩子。
     pub(crate) hook_program: Option<PathBuf>,
-    /// 放 `duolo` 命令的目录，排在 Agent 的 PATH 最前面（见 [`Engine::set_cli_dir`]）。
+    /// Directory holding the `duolo` CLI wrapper, prepended to an agent's PATH (see [`Engine::set_cli_dir`]).
     cli_dir: Option<PathBuf>,
+    /// Default root folder for new or cloned projects, automations and the dispatch bot; falls back to
+    /// [`duolo_core::process::projects_dir`] when unset.
+    projects_dir: Option<PathBuf>,
     /// The environment each agent was last started with (terminal or chat): where it keeps its data follows it
     /// (see `Engine::home_of`), not the settings as they are now.
     pub(crate) launch_env: HashMap<AgentKey, Vec<(String, String)>>,
@@ -390,7 +393,7 @@ impl Engine {
         let last_surface = settings.surface;
         let changes = std::sync::Arc::new(duolo_core::wake::Signal::new());
         let models = crate::models::ModelCache::new(paths.models_file());
-        Ok(Self {
+        let mut engine = Self {
             tools: Default::default(),
             paths,
             config,
@@ -408,6 +411,7 @@ impl Engine {
             trying: HashMap::new(),
             hook_program: None,
             cli_dir: None,
+            projects_dir: None,
             refused_options: HashMap::new(),
             launch_env: HashMap::new(),
             reviews: HashMap::new(),
@@ -430,7 +434,30 @@ impl Engine {
             closing: HashSet::new(),
             live,
             prompt_hooks: None,
-        })
+        };
+        if matches!(engine.live.home, duolo_agent::Home::User) {
+            if let Some(dir) = std::env::var_os(duolo_core::paths::TENANT_AGENT_HOME_ENV).filter(|d| !d.is_empty()) {
+                engine.set_tenant_home(PathBuf::from(dir));
+            }
+        }
+        Ok(engine)
+    }
+
+    /// Overrides the default workspace folder used for no-project automations and the dispatch bot (for example, a
+    /// user's workspace on a multi-user server).
+    pub fn set_projects_dir(&mut self, dir: impl Into<PathBuf>) {
+        self.projects_dir = Some(dir.into());
+    }
+
+    /// Default workspace folder for new projects, no-project automations and the dispatch bot.
+    pub fn projects_dir(&self) -> PathBuf {
+        self.projects_dir.clone().unwrap_or_else(duolo_core::process::projects_dir)
+    }
+
+    pub(crate) fn projects_dir_var(&self) -> Option<(String, String)> {
+        self.projects_dir
+            .as_ref()
+            .map(|dir| (duolo_core::paths::PROJECTS_DIR_ENV.to_string(), dir.display().to_string()))
     }
 
     /// Which built-in plugins declaring agents are on, as the plugin host knows them.
@@ -573,11 +600,18 @@ impl Engine {
     }
 
     fn small_job(&self, configured: &Option<Vec<String>>) -> Option<OneShot> {
-        match configured {
-            Some(argv) if argv.is_empty() => None,
-            Some(argv) => Some(self.agents.clean(argv.clone().into())),
-            None => self.available_agents().quick().map(|command| self.agents.clean(command)),
-        }
+        let mut command = match configured {
+            Some(argv) if argv.is_empty() => return None,
+            Some(argv) => self.agents.clean(argv.clone().into()),
+            None => self.available_agents().quick().map(|cmd| self.agents.clean(cmd))?,
+        };
+        let mut env = self.live.home.vars();
+        let writer = self.default_writer();
+        let account = self.chosen_account(&writer);
+        env.extend(self.vars_for(&writer, &account));
+        env.extend(command.env);
+        command.env = env;
+        Some(command)
     }
 
     pub fn state(&self) -> &State {
@@ -742,8 +776,12 @@ impl Engine {
         }
     }
 
-    /// 设置一个 Agent 终端的尺寸（桌面端每格各自调整，分屏时两格宽度不同）。也是之后新开的终端的默认尺寸。
+    /// Sets a single agent terminal's dimensions (split panes may differ in width) and updates the default size for
+    /// future terminals. Ignores nonexistent `(task, agent)` pairs so invalid IDs never grow `sizes` or poison `pane`.
     pub fn set_agent_size(&mut self, key: AgentKey, size: Size) {
+        if !self.state.task(key.task).is_some_and(|t| t.agent(key.agent).is_some()) {
+            return;
+        }
         self.pane = size;
         self.sizes.insert(key, size);
         if let Some(session) = self.sessions.get_mut(&key) {
@@ -1320,8 +1358,15 @@ impl Engine {
             return Err(UserError::ReviewNotConfigured.into());
         }
         let settings = Settings::load(&self.paths.settings_file()).unwrap_or_default();
-        let env: Vec<_> = settings.env_for(&kind.0).into_iter().chain(plugin.account_vars(account)).collect();
-        let home = self.live.home.with_vars(plugin.start_env().into_iter().chain(env.iter().cloned()));
+        let env: Vec<_> = [(duolo_core::paths::HOME_ENV.to_string(), self.paths.root().display().to_string())]
+            .into_iter()
+            .chain(self.projects_dir_var())
+            .chain(self.cli_path_var())
+            .chain(self.live.home.vars())
+            .chain(settings.env_for(&kind.0))
+            .chain(plugin.account_vars(account))
+            .collect();
+        let home = self.live.home.with_vars(plugin.start_env().into_iter().chain(settings.env_for(&kind.0)));
         // Edits without asking, to write its conclusion; asks to run commands, which ends the review. Only an agent
         // without that mode gets the permission it has for writing.
         let permission = if plugin.permissions().contains(&Permission::Edits) {
@@ -1417,6 +1462,10 @@ impl Engine {
             custom if !custom.is_empty() => {
                 // The user's own: Duolo can't tell it only reads.
                 let mut command = Box::new(self.agents.clean(custom.clone().into()));
+                command.env.push((duolo_core::paths::HOME_ENV.to_string(), self.paths.root().display().to_string()));
+                command.env.extend(self.projects_dir_var());
+                command.env.extend(self.cli_path_var());
+                command.env.extend(self.live.home.vars());
                 crate::reviewer::withhold(&mut command.env, &mut command.env_remove);
                 (Reviewer::Command { command, stream: None, may_write: true }, None, None)
             }
@@ -1431,6 +1480,12 @@ impl Engine {
                 match command {
                     Some(command) => {
                         let mut command = self.agents.clean(command);
+                        command
+                            .env
+                            .push((duolo_core::paths::HOME_ENV.to_string(), self.paths.root().display().to_string()));
+                        command.env.extend(self.projects_dir_var());
+                        command.env.extend(self.cli_path_var());
+                        command.env.extend(self.live.home.vars());
                         command.env.extend(self.vars_for(&reviewer, &account));
                         let may_write = plugin.review_may_write();
                         if may_write {
@@ -2018,6 +2073,24 @@ impl Engine {
         self.attach(key, sink)
     }
 
+    /// Subscribes a remote client session to an agent's raw terminal output, returning a subscription id that can be
+    /// removed via [`Engine::unsubscribe_session`] when that client disconnects without disturbing other viewers.
+    /// Returns `Ok(None)` when `session` names an older process that is no longer running.
+    pub fn subscribe_session(&self, key: AgentKey, session: Option<u64>, sink: OutputSink) -> Result<Option<u64>> {
+        if session.is_some() && self.session_id(key) != session {
+            return Ok(None);
+        }
+        let id = self.sessions.get(&key).ok_or(UserError::AgentNotRunning)?.subscribe(sink);
+        Ok(Some(id))
+    }
+
+    /// Removes a terminal output subscription created by [`Engine::subscribe_session`].
+    pub fn unsubscribe_session(&self, key: AgentKey, subscriber: u64) {
+        if let Some(session) = self.sessions.get(&key) {
+            session.unsubscribe(subscriber);
+        }
+    }
+
     /// 把按键或文字原样写给 Agent。
     /// Typing there takes over from Duolo (see `Engine::user_typed`).
     pub fn write(&mut self, key: AgentKey, bytes: &[u8]) -> Result<()> {
@@ -2294,16 +2367,21 @@ impl Engine {
             program: launch.program,
             args: launch.args,
             cwd: task.worktree.clone(),
-            env: [("DUOLO_TASK_ID".to_string(), task.id.to_string())]
-                .into_iter()
-                .chain(self.cli_path_var())
-                .chain(hooks.map(|_| (HOOK_DIR_ENV.to_string(), self.hook_dir(key).display().to_string())))
-                .chain(launch.env)
-                .chain(prefs.env)
-                .chain(self.account_vars(key))
-                // Last, so the user's own variables for this agent cannot lift a reviewer's read-only mode.
-                .chain(reviewer_env)
-                .collect(),
+            env: [
+                ("DUOLO_TASK_ID".to_string(), task.id.to_string()),
+                (duolo_core::paths::HOME_ENV.to_string(), self.paths.root().display().to_string()),
+            ]
+            .into_iter()
+            .chain(self.projects_dir_var())
+            .chain(self.cli_path_var())
+            .chain(hooks.map(|_| (HOOK_DIR_ENV.to_string(), self.hook_dir(key).display().to_string())))
+            .chain(self.live.home.vars())
+            .chain(launch.env)
+            .chain(prefs.env)
+            .chain(self.account_vars(key))
+            // Last, so the user's own variables for this agent cannot lift a reviewer's read-only mode.
+            .chain(reviewer_env)
+            .collect(),
             env_remove: self.agents.env_remove(),
             size: self.sizes.get(&key).copied().unwrap_or(self.pane),
             rules: Rules { approval: screen.approval.clone(), busy: screen.busy.clone() },

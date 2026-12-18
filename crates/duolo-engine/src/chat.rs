@@ -183,13 +183,18 @@ impl Engine {
             launch.args.extend(self.tool_args(key, plugin));
         }
         let prefs = self.launch_prefs(key);
-        let env: Vec<_> = [("DUOLO_TASK_ID".to_string(), task.id.to_string())]
-            .into_iter()
-            .chain(self.cli_path_var())
-            .chain(launch.env)
-            .chain(prefs.env)
-            .chain(self.account_vars(key))
-            .collect();
+        let env: Vec<_> = [
+            ("DUOLO_TASK_ID".to_string(), task.id.to_string()),
+            (duolo_core::paths::HOME_ENV.to_string(), self.paths.root().display().to_string()),
+        ]
+        .into_iter()
+        .chain(self.projects_dir_var())
+        .chain(self.cli_path_var())
+        .chain(self.live.home.vars())
+        .chain(launch.env)
+        .chain(prefs.env)
+        .chain(self.account_vars(key))
+        .collect();
         // The first message, sent only in a new session.
         let prompt = agent.prompt.clone().or_else(|| Self::has_request(task).then(|| task.prompt.clone()));
         // Older versions saved ids from startup notifications, before a conversation

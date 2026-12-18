@@ -14,11 +14,23 @@ use crate::view::{self, ExtraUsageView, UsageView};
 use crate::HostState;
 
 /// The sign-in of each of `accounts`, asked of all at once (each reads the keychain or runs the agent).
-pub fn statuses(agents: &duolo_engine::Registry, kind: &AgentKind, accounts: &[Account]) -> Vec<AccountStatus> {
+pub fn statuses(
+    agents: &duolo_engine::Registry,
+    kind: &AgentKind,
+    accounts: &[Account],
+    home: &duolo_engine::Home,
+) -> Vec<AccountStatus> {
+    let locale = duolo_core::i18n::locale();
     std::thread::scope(|scope| {
         let running: Vec<_> = accounts
             .iter()
-            .map(|account| scope.spawn(|| duolo_engine::account_status(agents, kind, account)))
+            .map(|account| {
+                scope.spawn(|| {
+                    duolo_core::i18n::with_locale(locale, || {
+                        duolo_engine::account_status_in(agents, kind, account, home)
+                    })
+                })
+            })
             .collect();
         running.into_iter().map(|h| h.join().unwrap_or_default()).collect()
     })
@@ -45,11 +57,11 @@ pub fn reset_usage_limit(host: &HostState, kind: &AgentKind, id: &str, token: bo
 }
 
 pub fn agent_accounts(host: &HostState, kind: &AgentKind) -> Result<Vec<view::AccountView>> {
-    let (agents, accounts, chosen) = {
+    let (agents, accounts, chosen, home) = {
         let engine = host.engine();
-        (engine.agents().clone(), engine.accounts_of(kind)?, engine.chosen_account(kind).id())
+        (engine.agents().clone(), engine.accounts_of(kind)?, engine.chosen_account(kind).id(), engine.home().clone())
     };
-    let statuses = statuses(&agents, kind, &accounts);
+    let statuses = statuses(&agents, kind, &accounts, &home);
     Ok(accounts.iter().zip(statuses).map(|(a, s)| view::AccountView::new(a, s, &chosen)).collect())
 }
 
@@ -67,7 +79,7 @@ pub fn phone_accounts(host: &HostState, force: bool, checked: bool, known: &Know
         accounts: Vec<Account>,
         targets: Vec<duolo_engine::usage::UsageTarget>,
     }
-    let (registry, agents) = {
+    let (registry, agents, home) = {
         let engine = host.engine();
         let kinds: Vec<AgentKind> = engine
             .available_agents()
@@ -83,14 +95,14 @@ pub fn phone_accounts(host: &HostState, force: bool, checked: bool, known: &Know
                 targets: engine.usage_targets(&kind),
             })
             .collect();
-        (engine.agents().clone(), agents)
+        (engine.agents().clone(), agents, engine.home().clone())
     };
     let read: Vec<_> = agents
         .into_iter()
         .map(|agent| {
             let kind = AgentKind(agent.option.kind.clone());
             let statuses = if checked {
-                let statuses = statuses(&registry, &kind, &agent.accounts);
+                let statuses = statuses(&registry, &kind, &agent.accounts, &home);
                 let mut known = known.lock().unwrap_or_else(|p| p.into_inner());
                 for (account, status) in agent.accounts.iter().zip(&statuses) {
                     known.insert((kind.0.clone(), account.id()), status.clone());

@@ -112,6 +112,31 @@ impl Registry {
         (found, problems)
     }
 
+    /// Collects the environment variables redirecting all registered agents' config, session, transcript, history and
+    /// trust directories (plus XDG and `gh` config directories) under an isolated multi-user tenant root.
+    pub fn tenant_home_vars(&self, root: &Path) -> Vec<(String, String)> {
+        let mut vars: Vec<(String, String)> = Vec::new();
+        for plugin in self.iter() {
+            for (k, v) in plugin.tenant_home_vars(root) {
+                if !vars.iter().any(|(existing, _)| existing == &k) {
+                    vars.push((k, v));
+                }
+            }
+        }
+        for (var, rel) in [
+            ("XDG_CONFIG_HOME", ".config"),
+            ("XDG_DATA_HOME", ".local/share"),
+            ("XDG_STATE_HOME", ".local/state"),
+            ("XDG_CACHE_HOME", ".cache"),
+            ("GH_CONFIG_DIR", ".config/gh"),
+        ] {
+            if !vars.iter().any(|(existing, _)| existing == var) {
+                vars.push((var.to_string(), root.join(rel).display().to_string()));
+            }
+        }
+        vars
+    }
+
     /// Adapters compiled from the shipped agent manifests in display order.
     pub fn builtin() -> Self {
         let mut registry = Self { shell: Some(Arc::new(Plugin::new(Manifest::shell(), None))), ..Self::default() };

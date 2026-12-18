@@ -4,8 +4,14 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-/// 环境变量，用来覆盖默认的数据目录（测试和多实例时使用）。
+/// Environment variable overriding the default Duolo state directory (used by tests and multi-tenant servers).
 pub const HOME_ENV: &str = "DUOLO_HOME";
+
+/// Environment variable overriding the default projects workspace directory (`projects_dir()`) for child CLI commands.
+pub const PROJECTS_DIR_ENV: &str = "DUOLO_PROJECTS_DIR";
+
+/// Environment variable propagating a tenant's isolated `agent-home` directory into child `duolo` CLI processes.
+pub const TENANT_AGENT_HOME_ENV: &str = "DUOLO_TENANT_AGENT_HOME";
 
 /// Duolo 的数据目录布局：
 ///
@@ -176,6 +182,11 @@ impl Paths {
         self.root.join("events")
     }
 
+    /// Directory holding the `duolo` CLI wrapper script when invoked via the desktop app binary.
+    pub fn bin(&self) -> PathBuf {
+        self.root.join("bin")
+    }
+
     pub fn ensure(&self) -> Result<()> {
         std::fs::create_dir_all(&self.root)
             .with_context(|| format!("cannot create data directory {}", self.root.display()))
@@ -196,6 +207,24 @@ pub fn native(path: PathBuf) -> PathBuf {
 /// `/` as `\`, or None when there is nothing to change. In a `\\?\` path `/` is part of a name, not a separator.
 fn backslashed(path: &str) -> Option<String> {
     (path.contains('/') && !path.starts_with(r"\\?\")).then(|| path.replace('/', "\\"))
+}
+
+/// Canonicalizes `dir` if possible and strips the Windows extended-length verbatim prefix (`\\?\C:\...` -> `C:\...`,
+/// `\\?\UNC\server\share\...` -> `\\server\share\...`) so user-facing listings and saved project roots stay clean.
+pub fn plain_canonical(dir: &Path) -> PathBuf {
+    let resolved = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    match strip_windows_verbatim(&resolved.display().to_string()) {
+        Some(plain) => PathBuf::from(plain),
+        None => resolved,
+    }
+}
+
+fn strip_windows_verbatim(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(r"\\?\")?;
+    match rest.strip_prefix(r"UNC\") {
+        Some(share) => Some(format!(r"\\{share}")),
+        None => rest.get(1..2).is_some_and(|c| c == ":").then(|| rest.to_string()),
+    }
 }
 
 /// Whether `path` is `folder` itself or inside it. Windows doesn't tell letter case apart in names: `D:\Code\shop`

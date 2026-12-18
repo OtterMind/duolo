@@ -149,8 +149,7 @@ mod tests {
             explicit: Some(dir.to_path_buf()),
             default: dir.join("unused"),
             command: "codex".into(),
-            env: Vec::new(),
-            env_remove: Vec::new(),
+            ..Default::default()
         }
     }
 

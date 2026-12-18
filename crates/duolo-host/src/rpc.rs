@@ -18,6 +18,10 @@ pub fn build() -> &'static str {
     duolo_core::build()
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// The host's answer to `hello`, the first request on a connection.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Hello {
@@ -25,6 +29,15 @@ pub struct Hello {
     pub build: String,
     pub os: String,
     pub arch: String,
+    /// True when the host is a persistent server daemon whose agents keep running after a client disconnects.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub persistent: bool,
+    /// Authenticated user id on a multi-user server, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// Default workspace folder on the server for this user, if configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
 }
 
 impl Hello {
@@ -34,12 +47,20 @@ impl Hello {
             build: build().to_string(),
             os: std::env::consts::OS.to_string(),
             arch: std::env::consts::ARCH.to_string(),
+            persistent: false,
+            user: None,
+            workspace: None,
         }
     }
 
-    /// Whether the desktop can work with a host that said this: the same protocol and the same build.
+    /// Whether a desktop managing a tightly coupled host (such as WSL) can work with it: same protocol and build.
     pub fn compatible(&self) -> bool {
         self.protocol == PROTOCOL && self.build == build()
+    }
+
+    /// Whether a client connecting to a standalone persistent server can work with it: same protocol version.
+    pub fn protocol_compatible(&self) -> bool {
+        self.protocol == PROTOCOL
     }
 }
 
@@ -74,7 +95,7 @@ impl From<RpcError> for Error {
 }
 
 /// JSON-RPC's code for an error the server defines; Duolo's code is in `data`.
-const SERVER_ERROR: i64 = -32000;
+pub(crate) const SERVER_ERROR: i64 = -32000;
 
 /// Writes messages, one per line; shared by every thread that answers or notifies.
 pub struct Out(Mutex<Box<dyn Write + Send>>);

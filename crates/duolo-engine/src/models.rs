@@ -128,10 +128,12 @@ fn can_list(plugin: &Plugin) -> bool {
 pub struct ModelTarget {
     plugin: Plugin,
     account: Account,
-    /// The variables it starts with: the user's for this kind of agent, then the account's.
+    /// The variables it starts with: tenant home vars, the user's for this kind of agent, then the account's.
     env: Vec<(String, String)>,
     env_remove: Vec<String>,
     version: Option<String>,
+    home: duolo_agent::Home,
+    work_dir: PathBuf,
 }
 
 impl ModelTarget {
@@ -159,8 +161,8 @@ impl ModelTarget {
 
     /// Looks the list up: runs the agent, for seconds.
     fn look_up(&self) -> Result<ModelList> {
-        // An empty folder of its own: nothing of a project is read, and nothing is left in one.
-        let dir = std::env::temp_dir().join(format!("duolo-models-{}", std::process::id()));
+        // An isolated empty folder per Engine/tenant: nothing of a project is read, and tenants do not share one cwd.
+        let dir = self.work_dir.clone();
         std::fs::create_dir_all(&dir)?;
         let (models, source, terminal) = if let Some(command) = self.plugin.model_list() {
             let mut env = command.env.clone();
@@ -317,7 +319,7 @@ impl ModelCache {
     /// listed or failed just now: each task made with a model the agent doesn't list would wait for it again. Takes
     /// seconds: never with the engine's lock held.
     pub fn confirm(&self, target: &ModelTarget, model: &str) {
-        if !target.plugin.strict_models(&target.account) {
+        if !target.plugin.strict_models_in(&target.account, &target.home) {
             return;
         }
         let key = key_of(&target.kind(), &target.account_id());
@@ -366,9 +368,18 @@ impl Engine {
             None => self.chosen_account(kind),
         };
         let settings = Settings::load(&self.paths.settings_file()).unwrap_or_default();
-        let env = settings.env_for(&kind.0).into_iter().chain(plugin.account_vars(&account)).collect();
+        let env = self
+            .live
+            .home
+            .vars()
+            .into_iter()
+            .chain(settings.env_for(&kind.0))
+            .chain(plugin.account_vars(&account))
+            .collect();
         let version = plugin.version();
-        Ok(ModelTarget { plugin, account, env, env_remove: self.agents.env_remove(), version })
+        let home = self.live.home.clone();
+        let work_dir = self.paths.root().join("models-probe");
+        Ok(ModelTarget { plugin, account, env, env_remove: self.agents.env_remove(), version, home, work_dir })
     }
 
     /// The model chosen for the agent's task, when it is the task's writer of the kind it was chosen for.

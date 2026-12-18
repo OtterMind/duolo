@@ -1116,6 +1116,9 @@ pub async fn open_document(
     task: Option<u64>,
     agent: Option<u32>,
 ) -> Res<()> {
+    if host.as_deref().is_some_and(|id| !id.starts_with("wsl:")) {
+        return Err(UserError::CannotOpenFile { path }.into());
+    }
     let distro = host.map(|id| crate::hosts::distro(&app.state::<AppState>(), &id)).transpose()?;
     blocking(app, move |state| {
         let shell = task
@@ -1594,8 +1597,9 @@ pub(crate) fn current_quit_options(state: &AppState) -> view::QuitOptionsView {
         let mut engine = state.engine();
         (
             engine.paths().clone(),
-            // The hosts' too: quitting ends their `duolo serve` (docs/design/wsl-host.md).
-            engine.live_agent_count() + state.remote.live_agents(),
+            // Include ephemeral hosts (such as WSL) whose `duolo serve` stops with the desktop, while excluding
+            // persistent remote servers that continue running independently in the background.
+            engine.live_agent_count() + state.remote.stopping_live_agents(),
             engine.state().automations.iter().filter(|a| a.enabled).count(),
         )
     };

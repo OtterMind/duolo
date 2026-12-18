@@ -9,6 +9,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 
 import { agentKey, api, type AgentRef } from "./api";
 import { documentPath, registerDocumentLabels, registerDocuments, requestDocument, trackDirectories } from "./documentLinks";
+import { canRevealLocally, onHostDisconnect, taskOn } from "./hosts";
 import { forcesTerminalSelection, isMac, reflowsCursorLine } from "./platform";
 import { onTerminalFontSizeChange, terminalFontSize } from "./terminalFont";
 
@@ -317,8 +318,9 @@ function create(ref: AgentRef): Entry {
     hovered = { paths, cwd: directories.at(row), valid };
     el.title = [...paths].join("\n");
   };
+  const localDocs = canRevealLocally(taskOn(ref.task)?.host);
   const hover = (_event: MouseEvent, uri: string, range: { start: { y: number } }) => {
-    const path = documentPath(uri);
+    const path = localDocs ? documentPath(uri) : null;
     if (path) return hoverFile(path, range.start.y);
     hovered = /^https?:\/\//i.test(uri) ? { url: uri } : null;
     el.title = hovered ? linkHint : "";
@@ -330,8 +332,8 @@ function create(ref: AgentRef): Entry {
   const none = () => {};
   term.loadAddon(new WebLinksAddon(none, { hover, leave, urlRegex: URL_IN_TEXT }));
   term.options.linkHandler = { activate: none, hover, leave, allowNonHttpProtocols: true };
-  const disposeLabels = registerDocumentLabels(term, ref, hoverFile, leave);
-  registerDocuments(term, hoverFile, leave);
+  const disposeLabels = localDocs ? registerDocumentLabels(term, ref, hoverFile, leave) : () => {};
+  if (localDocs) registerDocuments(term, hoverFile, leave);
   term.unicode.activeVersion = "11";
 
   const el = document.createElement("div");
@@ -789,3 +791,34 @@ export function disposeTask(task: number) {
     if (key.startsWith(`${task}:`)) disposeTerminal(key, entry);
   }
 }
+
+/**
+ * Clears active terminal attachments for every task on `host` when its connection drops or reconnects, so persistent
+ * remote servers whose `agent.session` stays unchanged across network reconnects re-attach their output channels.
+ */
+export function invalidateHostTerminals(host: string) {
+  for (const [key, entry] of pool) {
+    const taskId = Number(key.split(":", 1)[0]);
+    if (Number.isFinite(taskId) && taskOn(taskId)?.host === host) {
+      entry.attachment = null;
+    }
+  }
+}
+
+/** Disposes every pooled terminal belonging to `host` when the host is removed from Duolo. */
+export function disposeHostTerminals(host: string) {
+  for (const taskId of [...closedShells.keys()]) {
+    if (taskOn(taskId)?.host === host) closedShells.delete(taskId);
+  }
+  for (const [key, entry] of [...pool]) {
+    const taskId = Number(key.split(":", 1)[0]);
+    if (Number.isFinite(taskId) && taskOn(taskId)?.host === host) {
+      disposeTerminal(key, entry);
+    }
+  }
+}
+
+onHostDisconnect((host, removed) => {
+  if (removed) disposeHostTerminals(host);
+  else invalidateHostTerminals(host);
+});

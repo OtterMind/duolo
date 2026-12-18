@@ -45,6 +45,19 @@ pub enum Launch {
     },
     /// `duolo serve` of this build in a WSL distro, through `wsl.exe` (see `crate::wsl`).
     Wsl { distro: String },
+    /// A persistent remote Duolo server connected over WebSocket (`ws://` or `wss://`).
+    Remote {
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
+    },
+}
+
+impl Launch {
+    /// Whether this host is an independent persistent server whose agents keep running when this desktop disconnects.
+    pub fn is_persistent(&self) -> bool {
+        matches!(self, Self::Remote { .. })
+    }
 }
 
 /// `hosts.json`.
@@ -60,24 +73,27 @@ impl HostsFile {
         duolo_core::store::load_json(&paths.hosts_file())
     }
 
-    /// The file to change: a broken one is kept beside it as `hosts.json.broken-<seconds>` (for whoever wants to
-    /// look at it) and the list starts empty, rather than refusing every change from then on.
-    pub fn load_or_set_aside(paths: &Paths) -> (Self, Option<std::path::PathBuf>) {
+    /// The file to change: a JSON-corrupted file is kept beside it as `hosts.json.broken-<seconds>` (for whoever wants
+    /// to look at it) and the list starts empty, while transient OS/filesystem read failures propagate as errors rather
+    /// than wiping the user's saved hosts.
+    pub fn load_or_set_aside(paths: &Paths) -> Result<(Self, Option<std::path::PathBuf>)> {
         match Self::load(paths) {
-            Ok(file) => (file, None),
-            Err(_) => {
+            Ok(file) => Ok((file, None)),
+            Err(err) if err.downcast_ref::<serde_json::Error>().is_some() => {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                 let aside = paths.hosts_file().with_file_name(format!("hosts.json.broken-{now}"));
                 match std::fs::rename(paths.hosts_file(), &aside) {
-                    Ok(()) => (Self::default(), Some(aside)),
-                    Err(_) => (Self::default(), None),
+                    Ok(()) => Ok((Self::default(), Some(aside))),
+                    Err(_) => Ok((Self::default(), None)),
                 }
             }
+            Err(err) => Err(err),
         }
     }
 
     pub fn save(&self, paths: &Paths) -> Result<()> {
-        duolo_core::store::save_json(&paths.hosts_file(), self)
+        // Access tokens for remote servers live here: write atomically with owner-only `0600` permissions from birth.
+        duolo_core::store::save_private_json(&paths.hosts_file(), self)
     }
 }
 
@@ -92,6 +108,10 @@ pub enum Status {
     Connected {
         os: String,
         arch: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workspace: Option<String>,
     },
     /// Couldn't start, didn't answer, is another build, or went away; `error` says which.
     Failed {
@@ -186,10 +206,20 @@ impl Hosts {
 
     /// Each host and its status, in the order connected.
     pub fn list(&self) -> Vec<(HostEntry, Status)> {
+        self.list_with_generation().into_iter().map(|(_, entry, status)| (entry, status)).collect()
+    }
+
+    /// Each host with its monotonic connection generation and status, in the order connected.
+    pub fn list_with_generation(&self) -> Vec<(u64, HostEntry, Status)> {
         let conns = lock(&self.conns);
         let mut list: Vec<_> = conns.values().map(|c| (c.generation, c.entry.clone(), c.status.clone())).collect();
         list.sort_by_key(|(generation, ..)| *generation);
-        list.into_iter().map(|(_, entry, status)| (entry, status)).collect()
+        list
+    }
+
+    /// Snapshot of one host's current `(generation, entry)` if still tracked.
+    pub fn entry_with_generation(&self, id: &str) -> Option<(u64, HostEntry)> {
+        lock(&self.conns).get(id).map(|c| (c.generation, c.entry.clone()))
     }
 
     /// The host and its own number of a remote task number; `None` for this computer's or an unknown host's.
@@ -289,6 +319,9 @@ impl Hosts {
     /// Starts the host and waits for its `hello`; `fresh_log` starts its log over, otherwise it is added to (a
     /// second try keeps what the first one said).
     fn start(self: &Arc<Self>, entry: &HostEntry, generation: u64, fresh_log: bool) -> Res<Status> {
+        if let Launch::Remote { url, token } = &entry.launch {
+            return self.start_remote(entry, url, token.as_deref(), generation, fresh_log);
+        }
         let mut run = None;
         let mut cmd = match &entry.launch {
             Launch::Command { program, args, env } => {
@@ -314,6 +347,7 @@ impl Hosts {
                 run = Some((distro.clone(), name));
                 cmd
             }
+            Launch::Remote { .. } => unreachable!(),
         };
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(self.log_file(&entry.id, fresh_log));
         let (mut child, tree) = duolo_core::process::spawn_tree(&mut cmd)?;
@@ -368,11 +402,86 @@ impl Hosts {
         if !printed.is_empty() {
             eprintln!("hosts: {} printed before serving: {printed:?}", entry.name);
         }
-        if !hello.compatible() {
+        if hello.persistent {
+            if !hello.protocol_compatible() {
+                return Err(UserError::HostTooOld { host: entry.name.clone() }.into());
+            }
+        } else if !hello.compatible() {
             let (theirs, ours) = (hello.build, crate::rpc::build().to_string());
             return Err(UserError::HostOtherBuild { host: entry.name.clone(), theirs, ours }.into());
         }
-        Ok(Status::Connected { os: hello.os, arch: hello.arch })
+        Ok(Status::Connected { os: hello.os, arch: hello.arch, user: hello.user, workspace: hello.workspace })
+    }
+
+    fn start_remote(
+        self: &Arc<Self>,
+        entry: &HostEntry,
+        url: &str,
+        token: Option<&str>,
+        generation: u64,
+        fresh_log: bool,
+    ) -> Res<Status> {
+        let (reader, writer) = crate::server::ws::connect(url, token).map_err(|err| {
+            self.append_log(&entry.id, fresh_log, &format!("connect {url}: {err:#}\n"));
+            if err.downcast_ref::<Error>().is_some_and(|e| e.code() == crate::error::UNAUTHORIZED) {
+                return UserError::HostUnauthorized { host: entry.name.clone() }.into();
+            }
+            Error::from(UserError::HostDisconnected { host: entry.name.clone() })
+        })?;
+        self.append_log(&entry.id, fresh_log, &format!("connected to {url}\n"));
+        let id = entry.id.clone();
+        let notify = self.on_event.clone();
+        let closed = Arc::downgrade(self);
+        let closed_id = id.clone();
+        let remote = Remote::start_transport(
+            reader,
+            writer,
+            move |method, params| notify(Event::Notify { host: id.clone(), method: method.to_string(), params }),
+            move || {
+                if let Some(hosts) = closed.upgrade() {
+                    hosts.closed(&closed_id, generation);
+                }
+            },
+        );
+        {
+            let mut conns = lock(&self.conns);
+            match conns.get_mut(&entry.id).filter(|c| c.generation == generation) {
+                Some(conn) => {
+                    conn.remote = Some(remote.clone());
+                    conn.process = None;
+                    conn.run = None;
+                }
+                None => return Ok(Status::Stopped),
+            }
+        }
+        let hello = remote.hello_with_token(token, *lock(&self.hello_timeout)).map_err(|err| {
+            self.append_log(&entry.id, false, &format!("hello failed: {err}\n"));
+            if err.code() == crate::error::UNAUTHORIZED {
+                return UserError::HostUnauthorized { host: entry.name.clone() }.into();
+            }
+            if remote.is_closed() {
+                return UserError::HostDisconnected { host: entry.name.clone() }.into();
+            }
+            err
+        })?;
+        if !hello.protocol_compatible() {
+            return Err(UserError::HostTooOld { host: entry.name.clone() }.into());
+        }
+        Ok(Status::Connected { os: hello.os, arch: hello.arch, user: hello.user, workspace: hello.workspace })
+    }
+
+    fn append_log(&self, id: &str, fresh: bool, line: &str) {
+        use std::io::Write as _;
+        let path = self.log_path(id);
+        let _ = std::fs::create_dir_all(path.parent().unwrap_or(&path));
+        let mut options = std::fs::OpenOptions::new();
+        match fresh {
+            true => options.write(true).create(true).truncate(true),
+            false => options.append(true).create(true),
+        };
+        if let Ok(mut file) = options.open(&path) {
+            let _ = file.write_all(line.as_bytes());
+        }
     }
 
     /// The host's own messages (its standard error), one log per host, for "View log".
@@ -485,13 +594,20 @@ impl Hosts {
                 None => return,
             }
         };
-        // Still printing: it may not have finished stopping (a moment after `shutdown`), or it hangs.
-        let open = |remote: &Option<Arc<Remote>>| remote.as_ref().is_some_and(|r| !r.is_closed());
-        let deadline = std::time::Instant::now() + Duration::from_millis(500);
-        while open(&remote) && std::time::Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(20));
+        if let Some(remote) = &remote {
+            remote.close_transport();
         }
-        let hung = open(&remote);
+        // Only local child-process transports (`Command`, `Wsl`) wait up to 500ms for stdout EOF after `shutdown`.
+        let open = |remote: &Option<Arc<Remote>>| remote.as_ref().is_some_and(|r| !r.is_closed());
+        let hung = if process.is_some() || run.is_some() {
+            let deadline = std::time::Instant::now() + Duration::from_millis(500);
+            while open(&remote) && std::time::Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(20));
+            }
+            open(&remote)
+        } else {
+            false
+        };
         if let Some((mut child, tree)) = process {
             tree.kill(None, Duration::from_secs(1));
             let _ = child.wait();
@@ -568,14 +684,18 @@ impl Hosts {
     }
 
     fn stop(&self, id: &str, timeout: Duration) {
-        let (remote, generation) = {
+        let (remote, persistent, generation) = {
             let mut conns = lock(&self.conns);
             let Some(conn) = conns.get_mut(id) else { return };
             conn.status = Status::Stopped;
-            (conn.remote.clone(), conn.generation)
+            (conn.remote.clone(), conn.entry.launch.is_persistent(), conn.generation)
         };
         if let Some(remote) = remote {
-            let _ = remote.shutdown(timeout);
+            if persistent {
+                remote.close_transport();
+            } else {
+                let _ = remote.shutdown(timeout);
+            }
         }
         self.end_process(id, generation);
         (self.on_event)(Event::Status { host: id.to_string(), status: Status::Stopped });
@@ -603,6 +723,7 @@ impl Hosts {
         let asks: Vec<_> = self
             .connected()
             .into_iter()
+            .filter(|entry| !entry.launch.is_persistent())
             .map(|entry| {
                 let hosts = self.clone();
                 thread::spawn(move || match hosts.call_within(&entry.id, "prepare_restart", Value::Null, timeout) {
@@ -746,14 +867,14 @@ mod tests {
         let (_dir, paths) = paths();
         std::fs::create_dir_all(paths.root()).unwrap();
         std::fs::write(paths.hosts_file(), "{\"hosts\": [").unwrap();
-        let (file, aside) = HostsFile::load_or_set_aside(&paths);
+        let (file, aside) = HostsFile::load_or_set_aside(&paths).unwrap();
         assert_eq!(file, HostsFile::default());
         let aside = aside.expect("kept");
         assert_eq!(std::fs::read_to_string(&aside).unwrap(), "{\"hosts\": [");
         assert!(!paths.hosts_file().exists());
         // A good file is used as it is.
         HostsFile::default().save(&paths).unwrap();
-        assert_eq!(HostsFile::load_or_set_aside(&paths), (HostsFile::default(), None));
+        assert_eq!(HostsFile::load_or_set_aside(&paths).unwrap(), (HostsFile::default(), None));
     }
 
     /// Windows' own `wsl.exe` by its full path, never one found on `PATH` (Orca #45172).

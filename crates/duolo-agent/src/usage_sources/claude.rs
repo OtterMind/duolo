@@ -50,14 +50,16 @@ impl UsageSource for ClaudeOauth {
 fn profile(at: &UsageLocation) -> std::path::PathBuf {
     match &at.explicit {
         Some(dir) => dir.join(".claude.json"),
-        None => duolo_core::process::home_dir().join(".claude.json"),
+        None => at.home_dir().join(".claude.json"),
     }
 }
 
 fn claude_credentials(at: &UsageLocation) -> Option<Value> {
     #[cfg(target_os = "macos")]
-    if let Some(found) = keychain(&claude_keychain_service(at.explicit.as_deref())) {
-        return Some(found);
+    if !at.is_isolated() {
+        if let Some(found) = keychain(&claude_keychain_service(at.explicit.as_deref())) {
+            return Some(found);
+        }
     }
     read_json(&at.dir().join(".credentials.json"))
 }
@@ -162,8 +164,7 @@ mod tests {
             explicit: Some(dir.to_path_buf()),
             default: dir.join("unused"),
             command: "claude".into(),
-            env: Vec::new(),
-            env_remove: Vec::new(),
+            ..Default::default()
         }
     }
 

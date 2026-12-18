@@ -128,6 +128,12 @@ cargo install --path ../crates/duolo-cli        # 可选：单独的命令行 du
 - **手机隐私**。在设置 → 手机中可以隐藏新通知的任务名和消息、查看手机最近活动时间、撤销访问权限。新版手机配合旧版电脑时只显示通用提醒，两端更新后可使用通知专用密钥显示详情。
 - **手机**：用手机上的 Duolo 扫描设置 → 手机里的二维码，在电脑上确认授权后，离开电脑也能看任务进度、回答 Agent 的提问、新建任务；打开就是和 Duolo Bot 的对话，标题下一行说有几个任务在干活（点开看每一个），等你处理的事都在输入框上方一个入口里，完整的任务列表在下一层；任务在等你或者做完了时手机上会收到通知。任务菜单里可以把任务转交给另一个 Agent（在原任务里接手或者分出新任务），或者请它审阅；菜单里的"AI 账号"能看各个账号的额度、换账号、开关用完自动切换。任务里出现的 `http://localhost:3000` 这种链接点一下（或者输入端口），就能在手机上打开开发服务器的网页：由电脑请求它本机的这个端口，经同一条加密连接传过来。只能访问这台电脑的 localhost，设置 → 手机里可以关掉；不会自动热更新，点刷新即可。消息和通知都在手机和电脑之间端到端加密，Duolo 服务器（[server/](../server/README.zh-CN.md)）只负责转发。
 
+### 远程与多用户服务器
+
+- **后台服务与远程桌面连接**：在「设置 → 服务器」里或用命令行 `duolo serve -d`（`duolo serve status` 查看状态、`duolo serve stop` 停止；关掉桌面界面后独立后台进程仍继续运行），可以把任意有桌面或无桌面的机器变成常驻 Duolo 服务器。另一台电脑在「设置 → 服务器」里粘贴一次性邀请链接（`duolo://server?v=1&…`），或填写直连 WebSocket 地址（`ws://` / `wss://` 加访问令牌）即可连接操控。
+- **免公网配对邀请链接**：启动服务时加上 `--relay`（自建中继用 `--relay=<地址>`，或在 `server.toml` 里写 `relay = "…"`），处于内网或防火墙后的机器无需端口映射或公网 IP。在「设置 → 服务器」或用 `duolo serve link [--user <用户>] [--workspace <目录>]` 生成 10 分钟有效的邀请链接与二维码；链接内含服务端 X25519 公钥与一次性配对密钥，所有命令和终端流均经 X25519 + HKDF-SHA256 + ChaCha20-Poly1305 端到端加密，中继服务器看不到任何明文。在设置页或用 `duolo serve clients`、`duolo serve revoke <设备ID>` 查看和吊销已配对客户端。
+- **多用户工作区与数据目录**：多人连同一台服务器时，每个人只看到自己的项目、任务、git worktree 和 Duolo 状态。可以在 `~/.duolo/server.toml` 里配置 `[[users]]`（`id`、`token`、`workspace`），或在生成邀请链接时绑定 `--user` 与 `--workspace`；每个用户的 Duolo 状态存放在 `<data_dir>/users/<id>/duolo`，未单独指定 `workspace` 时默认工作区为 `<data_dir>/users/<id>/workspace`。服务器自身的数据目录默认为 `~/.duolo/server`，可在「设置 → 服务器」、命令行 `--data-dir <目录>`、`server.toml` 的 `data_dir` 或 `~/.duolo/config.toml` 的 `server_data_dir` 中自定义。
+
 ### 社区
 
 - **社区。** 侧边栏底部的对话气泡按钮在窗口右侧打开 Duolo 的社区，和任务并排；再点一下收起，拖左边缘可以调宽。它是 [ReadmeX](https://readmex.ai) 上的一个群聊，和 ReadmeX 网站、手机 App 里是同一个群。谁都能看；要发言，在浏览器里用 GitHub 或 Google 登录 ReadmeX，或者用 ReadmeX 发到邮箱的验证码登录（自动填上次的邮箱），再加入社区。可以回复消息、写 `@Readmex` 问 ReadmeX 的 AI、删除自己的消息；消息里的链接在浏览器里打开。面板开着、窗口在前台时每隔几秒收一次新消息，收起后完全不联网。"AI Trending"标签列出 ReadmeX 当天最热的 AI 新闻，点一条在浏览器里看。齿轮里可以改面板显示哪个 ReadmeX 社区（`readmex.ai/c/<名字>` 里的名字），也可以退出登录。登录状态存在系统钥匙串里，只发给 readmex.ai。它是内置插件"社区"：在设置 → 插件里关掉，按钮就没了。
@@ -177,6 +183,7 @@ cargo install --path ../crates/duolo-cli        # 可选：单独的命令行 du
 writer = "claude"          # 默认写代码的 Agent
 reviewer = "codex"         # 默认审阅的 Agent
 server = "https://duolo.ottermind.cn"  # Duolo 服务器（语音识别、手机配对和转发），写成空的表示不用
+server_data_dir = "~/.duolo/server"    # `duolo serve` 存放后台状态、中继配对和各用户数据的目录
 
 [agents.claude]            # 在内置的设置上改，没写的保持不变
 command = "/opt/homebrew/bin/claude"

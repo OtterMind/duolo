@@ -6,6 +6,7 @@
 //! 当前语言默认按 `~/.duolo/settings.json` 的 `language` 选择，`auto` 时跟随系统语言，
 //! 都不支持时用英文。桌面应用切换语言时调用 [`set_locale`]。
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
@@ -32,18 +33,41 @@ fn catalog(locale: &str) -> Option<&'static Catalog> {
 
 static CURRENT: RwLock<Option<&'static str>> = RwLock::new(None);
 
-/// 支持的语言代码。
+thread_local! {
+    static SCOPED: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
+
+/// Supported locale codes.
 pub fn locales() -> impl Iterator<Item = &'static str> {
     LOCALES.iter().map(|(code, _)| *code)
 }
 
-/// 切换当前语言。不支持的代码按 [`match_locale`] 处理。
+/// Sets the process-wide locale. Unsupported tags resolve via [`match_locale`].
 pub fn set_locale(code: &str) {
     *CURRENT.write().unwrap_or_else(|p| p.into_inner()) = Some(match_locale([code]));
 }
 
-/// 当前语言：设置过就用设置的，否则跟随系统语言。
+/// Runs `f` with `code` as the current thread's locale, without changing the process-wide locale used by other
+/// threads or tenants.
+pub fn with_locale<R>(code: &str, f: impl FnOnce() -> R) -> R {
+    struct Guard(Option<&'static str>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            SCOPED.with(|s| s.set(self.0));
+        }
+    }
+    let resolved = match_locale([code]);
+    let previous = SCOPED.with(|s| s.replace(Some(resolved)));
+    let _guard = Guard(previous);
+    f()
+}
+
+/// The active locale: a thread-scoped override from [`with_locale`] first, then the process-wide setting, falling
+/// back to the system locale.
 pub fn locale() -> &'static str {
+    if let Some(code) = SCOPED.with(|s| s.get()) {
+        return code;
+    }
     if let Some(code) = *CURRENT.read().unwrap_or_else(|p| p.into_inner()) {
         return code;
     }
@@ -268,5 +292,20 @@ mod tests {
         assert_ne!(translate("zh-CN", "common.cancel"), translate("en", "common.cancel"));
         let text = translate("en", "sidebar.newTaskIn").replace("{project}", "shop");
         assert!(text.contains("shop"));
+    }
+
+    #[test]
+    fn scoped_locale_does_not_leak_across_threads() {
+        let en = translate("en", "common.cancel");
+        let zh = translate("zh-CN", "common.cancel");
+        assert_ne!(en, zh);
+        let got = with_locale("zh-CN", || {
+            let inner = with_locale("en", || t("common.cancel"));
+            assert_eq!(inner, en);
+            let other = std::thread::spawn(|| with_locale("en", || t("common.cancel"))).join().unwrap();
+            assert_eq!(other, en);
+            t("common.cancel")
+        });
+        assert_eq!(got, zh);
     }
 }

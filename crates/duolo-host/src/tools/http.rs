@@ -6,10 +6,9 @@ use std::net::TcpStream;
 
 use anyhow::Result;
 use duolo_plugin_api::manifest::valid_plugin_id;
-use duolo_plugin_host::Host;
 use serde_json::Value;
 
-use super::{authorize, mcp, message, request, Runtime, MAX_REQUEST};
+use super::{authorize, mcp, message, request, ToolTarget, MAX_REQUEST};
 
 const MAX_HEADERS: u64 = 16 * 1024;
 const BAD_REQUEST: &str = "400 Bad Request";
@@ -18,8 +17,8 @@ const UNAUTHORIZED: &str = "401 Unauthorized";
 const NOT_FOUND: &str = "404 Not Found";
 const POST_ONLY: &str = "405 Method Not Allowed";
 
-pub(super) fn serve(state: &Runtime, host: &Host, mut reader: BufReader<TcpStream>) -> Result<()> {
-    let (status, body) = match post(state, host, &mut reader) {
+pub(super) fn serve(target: &ToolTarget<'_>, mut reader: BufReader<TcpStream>) -> Result<()> {
+    let (status, body) = match post(target, &mut reader) {
         Ok(Some(reply)) => {
             let status = if reply.get("error").is_some() && reply["id"].is_null() { BAD_REQUEST } else { "200 OK" };
             (status, serde_json::to_vec(&reply)?)
@@ -42,7 +41,7 @@ pub(super) fn serve(state: &Runtime, host: &Host, mut reader: BufReader<TcpStrea
     Ok(())
 }
 
-fn post(state: &Runtime, host: &Host, reader: &mut BufReader<TcpStream>) -> Result<Option<Value>, &'static str> {
+fn post(target: &ToolTarget<'_>, reader: &mut BufReader<TcpStream>) -> Result<Option<Value>, &'static str> {
     let mut head = Vec::new();
     let mut limited = reader.by_ref().take(MAX_HEADERS);
     while !head.ends_with(b"\r\n\r\n") {
@@ -93,8 +92,8 @@ fn post(state: &Runtime, host: &Host, reader: &mut BufReader<TcpStream>) -> Resu
     }
     let mut body = vec![0; len as usize];
     reader.read_exact(&mut body).map_err(|_| BAD_REQUEST)?;
-    let task = authorize(state, token).map_err(|_| UNAUTHORIZED)?;
+    let task = authorize(target, token).map_err(|_| UNAUTHORIZED)?;
     Ok(mcp::mcp_reply(plugin, &body, |tool, arguments| {
-        request(state, host, task, token, Some(plugin), tool, arguments).map_err(message)
+        request(target, task, token, Some(plugin), tool, arguments).map_err(message)
     }))
 }

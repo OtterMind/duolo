@@ -165,7 +165,7 @@ pub enum UsagePlan {
 }
 
 /// Account paths and runtime context used by the active provider.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct UsageLocation {
     /// An explicitly selected account directory.
     pub explicit: Option<PathBuf>,
@@ -177,6 +177,9 @@ pub struct UsageLocation {
     pub env: Vec<(String, String)>,
     /// Environment variables stripped before spawning child processes.
     pub env_remove: Vec<String>,
+    /// Set when running inside an isolated multi-user tenant home so usage probes never fall back to the server
+    /// operator's OS `$HOME`, Keychain, or desktop IDE databases.
+    pub isolated_home: Option<PathBuf>,
 }
 
 impl UsageLocation {
@@ -184,7 +187,18 @@ impl UsageLocation {
         self.explicit.as_deref().unwrap_or(&self.default)
     }
 
-    /// Look up an environment variable in the agent's configured env first, then the host process env.
+    /// Returns true when this lookup belongs to an isolated multi-user server tenant.
+    pub fn is_isolated(&self) -> bool {
+        self.isolated_home.is_some()
+    }
+
+    /// Effective home directory for default credential paths (`isolated_home` when tenant-isolated, else OS home).
+    pub fn home_dir(&self) -> PathBuf {
+        self.isolated_home.clone().unwrap_or_else(duolo_core::process::home_dir)
+    }
+
+    /// Look up an environment variable in the agent's configured env first, falling back to the host process env only
+    /// when not running in an isolated multi-user tenant home.
     pub fn env_var(&self, name: &str) -> Option<String> {
         let windows = cfg!(windows);
         let found = self
@@ -193,7 +207,13 @@ impl UsageLocation {
             .rev()
             .find(|(k, _)| if windows { k.eq_ignore_ascii_case(name) } else { k == name })
             .map(|(_, v)| v.clone())
-            .or_else(|| duolo_core::process::var_os(name).and_then(|v| v.into_string().ok()));
+            .or_else(|| {
+                if self.is_isolated() {
+                    None
+                } else {
+                    duolo_core::process::var_os(name).and_then(|v| v.into_string().ok())
+                }
+            });
         found.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
     }
 }

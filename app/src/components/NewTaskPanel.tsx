@@ -154,9 +154,9 @@ export function NewTaskPanel(props: Props) {
   const [base, setBase] = useState<string | null>(null);
   useEffect(() => setBase(null), [repo]);
 
-  // Offered while a plugin providing them is on: issues as tasks, and branch names from the request.
+  // Local task-source plugins read repositories on this computer's disk: hidden for remote hosts' projects.
   const issuesPlugin = useNativePlugin("task_sources", "github_issues");
-  const issuesEnabled = issuesPlugin != null;
+  const issuesEnabled = issuesPlugin != null && !host;
   const namingEnabled = useNative("naming_providers", "branch_names");
   const issueRequest = useRef(0);
   const [issue, setIssue] = useState<IssueDraft | null>(null);
@@ -202,7 +202,7 @@ export function NewTaskPanel(props: Props) {
       if (request === issueRequest.current) setLoadingIssue(false);
     }
   };
-  const branch = useBranchName(prompt, issue !== null || !namingEnabled, visible);
+  const branch = useBranchName(prompt, issue !== null || !namingEnabled, visible, host);
 
   const draft = (project: string): NewTaskDraft => ({
     project,
@@ -397,12 +397,19 @@ export function NewTaskPanel(props: Props) {
   };
 
   const attach = async () => {
-    const files = await openDialog({ multiple: true, defaultPath: repo ?? current?.root });
+    const remoteServer = !!host && !host.startsWith("wsl:");
+    if (remoteServer && shell) return;
+    const files = await openDialog({
+      multiple: true,
+      ...(remoteServer
+        ? { filters: [{ name: t("chat.image"), extensions: ["png", "jpg", "jpeg", "webp", "gif"] }] }
+        : { defaultPath: repo ?? current?.root }),
+    });
     const list = Array.isArray(files) ? files : typeof files === "string" ? [files] : [];
-    // Images go with the request as images (when the agent isn't a plain terminal); other files by their path.
+    // Images go with the request as images (when the agent isn't a plain terminal); other files by their path on local/WSL.
     const images = shell ? [] : list.filter(isImagePath);
     if (images.length > 0) pics.addPaths(images);
-    const others = list.filter((f) => !images.includes(f));
+    const others = remoteServer ? [] : list.filter((f) => !images.includes(f));
     if (others.length > 0) {
       const refs = others.map((f) => `@${f}`).join(" ");
       setPrompt((p) => (p && !/\s$/.test(p) ? `${p} ${refs} ` : `${p}${refs} `));
@@ -644,11 +651,11 @@ export function NewTaskPanel(props: Props) {
               key={JSON.stringify([choice.writer, account, host])}
               agent={choice.writer}
               account={listAccount}
+              host={host}
               onAutoAccount={onAutoAccount}
               signedOut={signedIn === false}
               surface={runSurface}
-              // A remote host lists its agents' models there: typed in only.
-              listed={!projectOn(project)}
+              listed={true}
               value={model}
               onPick={(m) => {
                 pickedAgents.current = true;
@@ -703,9 +710,11 @@ export function NewTaskPanel(props: Props) {
               <History {...ICON} />
             </button>
           )}
-          <button className="icon-btn" title={t("newTask.attach")} onClick={() => void attach()}>
-            <Paperclip {...ICON} />
-          </button>
+          {(!host || host.startsWith("wsl:") || !shell) && (
+            <button className="icon-btn" title={t("newTask.attach")} onClick={() => void attach()}>
+              <Paperclip {...ICON} />
+            </button>
+          )}
           {voice.enabled && <button
             className={`icon-btn ${recording ? "is-recording" : ""}`}
             disabled={voice.phase.kind === "stopping" || voice.phase.kind === "processing"}
@@ -807,12 +816,16 @@ interface BranchNameState {
 }
 
 /** 新分支名：用户停止输入一会儿后让 AI 根据需求起名；用户自己改过、或者从 issue 建（`fixed`）就不再自动起。 */
-function useBranchName(prompt: string, fixed: boolean, visible: boolean): BranchNameState {
+function useBranchName(prompt: string, fixed: boolean, visible: boolean, host?: string): BranchNameState {
   const suggestedFor = useRef<string | null>(null);
   const [suggested, setSuggested] = useState<string | null>(null);
   const [edited, setEdited] = useState<string | null>(null);
   const [naming, setNaming] = useState(false);
   const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    suggestedFor.current = null;
+    setSuggested(null);
+  }, [host]);
   useEffect(() => {
     let active = true;
     const text = prompt.trim();
@@ -824,8 +837,7 @@ function useBranchName(prompt: string, fixed: boolean, visible: boolean): Branch
     if (!visible || edited !== null || fixed || text.length < 4 || suggestedFor.current === text) return;
     const timer = window.setTimeout(() => {
       setNaming(true);
-      api
-        .suggestBranch(text)
+      (host ? api.suggestBranch(text, host) : api.suggestBranch(text))
         .then((name) => {
           if (active && name) {
             suggestedFor.current = text;
@@ -836,7 +848,7 @@ function useBranchName(prompt: string, fixed: boolean, visible: boolean): Branch
         .finally(() => active && setNaming(false));
     }, NAMING_DELAY_MS);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [prompt, edited, fixed, visible]);
+  }, [prompt, edited, fixed, visible, host]);
 
   return {
     value: edited ?? (fixed ? null : suggested),

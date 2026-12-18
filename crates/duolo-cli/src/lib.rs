@@ -185,12 +185,77 @@ enum Cmd {
     Plugin(plugin::PluginCmd),
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
     Theme(theme::ThemeCmd),
-    /// Runs this computer as a host for a Duolo desktop on another system (a WSL distro), over standard input and
-    /// output. Started by the desktop app, not by people, so it isn't listed in the help.
-    #[command(hide = true)]
+    /// Runs a persistent headless Duolo server over WebSocket (`--listen` / `--config`, optionally detached with
+    /// `--daemon`), manages a running background server (`status` / `stop`), or serves a single-client parent bridge
+    /// over standard input and output (`--stdio`, used by WSL).
+    #[command(args_conflicts_with_subcommands = true, disable_help_subcommand = true, disable_help_flag = true)]
     Serve {
-        #[arg(long, required = true)]
+        #[command(subcommand)]
+        action: Option<ServeCmd>,
+        #[arg(long, hide = true, conflicts_with_all = ["listen", "config", "token", "token_file", "workspace", "data_dir", "daemon", "relay"])]
         stdio: bool,
+        #[arg(long)]
+        listen: Option<String>,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long, conflicts_with_all = ["config", "token_file"])]
+        token: Option<String>,
+        #[arg(long, hide = true, conflicts_with_all = ["config", "token"])]
+        token_file: Option<PathBuf>,
+        #[arg(long, conflicts_with = "config")]
+        workspace: Option<PathBuf>,
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        #[arg(long, num_args = 0..=1, default_missing_value = "", require_equals = true, value_name = "URL")]
+        relay: Option<String>,
+        #[arg(short = 'd', long)]
+        daemon: bool,
+    },
+}
+
+/// Management subcommands for a background `duolo serve` daemon.
+#[derive(Debug, Subcommand)]
+enum ServeCmd {
+    Status {
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    Stop {
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+    },
+    Link {
+        #[arg(short, long)]
+        user: Option<String>,
+        #[arg(short, long)]
+        workspace: Option<PathBuf>,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    Clients {
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    Revoke {
+        device: String,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
     },
 }
 
@@ -344,9 +409,13 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            match err.downcast_ref::<Plain>() {
-                Some(Plain(message)) => eprintln!("duolo: {message}"),
-                None => eprintln!("duolo: {}", duolo_core::error::describe(&err)),
+            if let Some(Plain(message)) = err.downcast_ref::<Plain>() {
+                eprintln!("duolo: {message}");
+            } else if let Some(message) = err.downcast_ref::<duolo_host::Error>().and_then(duolo_host::Error::localized)
+            {
+                eprintln!("duolo: {message}");
+            } else {
+                eprintln!("duolo: {}", duolo_core::error::describe(&err));
             }
             ExitCode::FAILURE
         }
@@ -577,6 +646,47 @@ fn localized_command() -> clap::Command {
                 .mut_subcommand("pause", |c| id(c.about(t("cli.help.automationPause"))))
                 .mut_subcommand("resume", |c| id(c.about(t("cli.help.automationResume"))))
         })
+        .mut_subcommand("serve", |c| {
+            c.about(t("cli.help.serve"))
+                .mut_arg("listen", |a| a.help(t("cli.help.serveListen")))
+                .mut_arg("config", |a| a.help(t("cli.help.serveConfig")))
+                .mut_arg("token", |a| a.help(t("cli.help.serveToken")))
+                .mut_arg("workspace", |a| a.help(t("cli.help.serveWorkspace")))
+                .mut_arg("data_dir", |a| a.help(t("cli.help.serveDataDir")))
+                .mut_arg("relay", |a| a.help(t("cli.help.serveRelay")))
+                .mut_arg("daemon", |a| a.help(t("cli.help.serveDaemon")))
+                .mut_subcommand("status", |c| {
+                    c.about(t("cli.help.serveStatus"))
+                        .mut_arg("config", |a| a.help(t("cli.help.serveConfig")))
+                        .mut_arg("data_dir", |a| a.help(t("cli.help.serveDataDir")))
+                        .mut_arg("json", |a| a.help(t("cli.help.json")))
+                })
+                .mut_subcommand("stop", |c| {
+                    c.about(t("cli.help.serveStop"))
+                        .mut_arg("config", |a| a.help(t("cli.help.serveConfig")))
+                        .mut_arg("data_dir", |a| a.help(t("cli.help.serveDataDir")))
+                })
+                .mut_subcommand("link", |c| {
+                    c.about(t("cli.help.serveLink"))
+                        .mut_arg("user", |a| a.help(t("cli.help.serveLinkUser")))
+                        .mut_arg("workspace", |a| a.help(t("cli.help.serveWorkspace")))
+                        .mut_arg("config", |a| a.help(t("cli.help.serveConfig")))
+                        .mut_arg("data_dir", |a| a.help(t("cli.help.serveDataDir")))
+                        .mut_arg("json", |a| a.help(t("cli.help.json")))
+                })
+                .mut_subcommand("clients", |c| {
+                    c.about(t("cli.help.serveClients"))
+                        .mut_arg("config", |a| a.help(t("cli.help.serveConfig")))
+                        .mut_arg("data_dir", |a| a.help(t("cli.help.serveDataDir")))
+                        .mut_arg("json", |a| a.help(t("cli.help.json")))
+                })
+                .mut_subcommand("revoke", |c| {
+                    c.about(t("cli.help.serveRevoke"))
+                        .mut_arg("device", |a| a.help(t("cli.help.serveRevokeDevice")))
+                        .mut_arg("config", |a| a.help(t("cli.help.serveConfig")))
+                        .mut_arg("data_dir", |a| a.help(t("cli.help.serveDataDir")))
+                })
+        })
         .arg(clap::Arg::new("version").short('V').long("version").action(clap::ArgAction::Version))
         .mut_arg("version", |a| a.help(t("cli.help.version")));
     localize_chrome(cmd)
@@ -615,7 +725,7 @@ fn account_named(engine: &Engine, agent: Option<&AgentKind>, given: &str) -> Res
         accounts
             .iter()
             .find(|a| {
-                let email = duolo_engine::account_status(engine.agents(), &kind, a).email;
+                let email = duolo_engine::account_status_in(engine.agents(), &kind, a, engine.home()).email;
                 email.is_some_and(|e| e.eq_ignore_ascii_case(given))
             })
             .map(duolo_engine::Account::id)
@@ -749,7 +859,7 @@ fn enabled_builtins(paths: &Paths) -> std::collections::HashSet<String> {
 
 /// `duolo serve --stdio`: a host for the desktop app (docs/design/wsl-host.md). Agents get this program for their
 /// hooks and as `duolo`; the host stops them when the desktop goes away.
-fn serve(paths: Paths) -> Result<()> {
+fn serve_stdio(paths: Paths) -> Result<()> {
     // Started with `wsl.exe --exec`, which reads no profile: take the login shell's PATH and variables.
     #[cfg(unix)]
     duolo_host::shell_env::load();
@@ -767,11 +877,474 @@ fn serve(paths: Paths) -> Result<()> {
         engine.set_cli_dir(dir);
     }
     let host = std::sync::Arc::new(duolo_host::HostState::new(engine));
+    host.set_branch_suggester(plugin::suggest_branch);
+    let stop_tools = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if let Err(err) = duolo_host::tools::listen_headless(&host, stop_tools.clone()) {
+        eprintln!("tool listener: {err}");
+    }
     // Images of tasks closed since, as the desktop does for its own.
     let sweeping = host.clone();
     std::thread::spawn(move || duolo_engine::ops::sweep_attachments(&sweeping.engine));
     duolo_host::serve::serve(std::io::stdin().lock(), std::io::stdout(), host);
+    stop_tools.store(true, std::sync::atomic::Ordering::Release);
     Ok(())
+}
+
+/// Installs the `duolo` CLI wrapper script (and Windows `duolo.cmd` / `duolo.exe` console shim when available) into
+/// `dir` pointing at `exe` so spawned agents can run `duolo` commands regardless of whether Duolo was started from the
+/// standalone CLI or the desktop application binary.
+pub fn install_cli_wrapper(dir: &Path, exe: &Path) -> std::io::Result<()> {
+    const CONSOLE_PROGRAM: &str = "duolo-console.exe";
+
+    fn sh_script(exe: &str) -> String {
+        let exe = if cfg!(windows) { exe.replace('\\', "/") } else { exe.to_string() };
+        let quoted = format!("'{}'", exe.replace('\'', "'\\''"));
+        format!("#!/bin/sh\n# Duolo's command line, written by Duolo.\nexec {quoted} {CLI_ARG} \"$@\"\n")
+    }
+
+    fn write_if_changed(file: &Path, text: &str) -> std::io::Result<()> {
+        if std::fs::read_to_string(file).is_ok_and(|old| old == text) {
+            return Ok(());
+        }
+        std::fs::write(file, text)
+    }
+
+    fn copy_if_changed(from: &Path, to: &Path) -> std::io::Result<()> {
+        let bytes = std::fs::read(from)?;
+        if std::fs::read(to).is_ok_and(|old| old == bytes) {
+            return Ok(());
+        }
+        let tmp = to.with_extension("new");
+        std::fs::write(&tmp, &bytes)?;
+        if let Err(err) = duolo_core::store::replace_file(&tmp, to) {
+            let _ = std::fs::remove_file(&tmp);
+            eprintln!("cannot update {}: {err}", to.display());
+        }
+        Ok(())
+    }
+
+    std::fs::create_dir_all(dir)?;
+    let console = exe.with_file_name(CONSOLE_PROGRAM);
+    let exe_str = exe.display().to_string();
+    if cfg!(windows) {
+        let script = format!("@\"{}\" {CLI_ARG} %*\r\n@exit /b %ERRORLEVEL%\r\n", exe_str.replace('%', "%%"));
+        write_if_changed(&dir.join("duolo.cmd"), &script)?;
+        if console.is_file() {
+            write_if_changed(&dir.join("duolo.target"), &exe_str)?;
+            copy_if_changed(&console, &dir.join("duolo.exe"))?;
+        }
+    }
+    let file = dir.join("duolo");
+    write_if_changed(&file, &sh_script(&exe_str))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}
+
+/// Writes a one-time `0600` startup token file under `data_dir` so background daemon spawns never expose `--token`
+/// secrets in world-readable process argument lists (`ps aux`).
+pub fn write_startup_token_file(data_dir: &Path, token: &str) -> Result<PathBuf> {
+    let path = data_dir.join(format!(".startup-token.{}.{}", std::process::id(), uuid_nonce()));
+    duolo_core::store::save_private_bytes(&path, token.as_bytes())?;
+    Ok(path)
+}
+
+fn uuid_nonce() -> u128 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()
+}
+
+fn consume_token_file(path: &Path) -> Result<String> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("cannot read startup token file {}", path.display()))?;
+    if path.file_name().is_some_and(|n| n.to_string_lossy().starts_with(".startup-token.")) {
+        let _ = std::fs::remove_file(path);
+    }
+    Ok(text.trim().to_string())
+}
+
+#[derive(Default)]
+struct CliHostFactory {
+    probed: Mutex<std::collections::HashSet<String>>,
+}
+
+impl duolo_host::server::HostFactory for CliHostFactory {
+    fn open(
+        &self,
+        user: &duolo_host::server::UserConfig,
+        paths: Paths,
+        agent_home: PathBuf,
+    ) -> Result<duolo_host::HostState> {
+        duolo_core::store::ensure_private_dir(paths.root())?;
+        paths.ensure()?;
+        let settings = Settings::load(&paths.settings_file()).unwrap_or_default();
+        let mut engine = engine_with_hooks(paths.clone())?;
+        if user.isolated_home || user.id != "default" || user.agent_home.is_some() {
+            duolo_core::store::ensure_private_dir(&agent_home)?;
+            engine.set_tenant_home(agent_home);
+        }
+        let unprobed: Vec<_> = {
+            let agents = engine.available_agents();
+            let mut seen = self.probed.lock().unwrap_or_else(|p| p.into_inner());
+            agents.iter().filter(|p| seen.insert(p.command().to_string())).cloned().collect()
+        };
+        if !unprobed.is_empty() {
+            std::thread::scope(|scope| {
+                for plugin in &unprobed {
+                    scope.spawn(move || plugin.probe_hook_version());
+                }
+            });
+        }
+        for notice in engine.take_notices() {
+            eprintln!("duolo ({}): {}", user.id, notice.localized());
+        }
+        if let Some(app_exe) = APP.get() {
+            let bin = paths.bin();
+            match install_cli_wrapper(&bin, app_exe) {
+                Ok(()) => engine.set_cli_dir(bin),
+                Err(err) => eprintln!("cannot install the duolo command wrapper: {err}"),
+            }
+            engine.set_hook_program(app_exe.clone());
+        } else if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
+            engine.set_cli_dir(dir);
+        }
+        let mut host = duolo_host::HostState::with_settings(engine, &settings);
+        host.set_branch_suggester(plugin::suggest_branch);
+        let initial_locale = if settings.language.is_empty() || settings.language == duolo_core::settings::LANGUAGE_AUTO
+        {
+            i18n::locale()
+        } else {
+            settings.language.as_str()
+        };
+        host.isolate_locale(initial_locale);
+        if let Some(workspace) = &user.workspace {
+            host.set_workspace(workspace.clone());
+        } else if user.id != "default" {
+            let default_ws = paths.root().parent().unwrap_or_else(|| paths.root()).join("workspace");
+            let _ = std::fs::create_dir_all(&default_ws);
+            host.set_workspace(default_ws);
+        }
+        Ok(host)
+    }
+}
+
+fn resolve_relay_flag(paths: &Paths, relay: Option<String>) -> Option<String> {
+    relay.map(|raw| {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+        let configured = duolo_core::Config::load(&paths.config_file()).unwrap_or_default().server;
+        let configured = configured.trim();
+        if configured.is_empty() {
+            duolo_core::config::DEFAULT_SERVER.to_string()
+        } else {
+            configured.to_string()
+        }
+    })
+}
+
+fn machine_hostname() -> String {
+    #[cfg(target_os = "macos")]
+    if let Some(friendly) = duolo_core::process::command("scutil")
+        .args(["--get", "ComputerName"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| duolo_core::text::decode_local(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        return friendly;
+    }
+    duolo_core::process::command("hostname")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| duolo_core::text::decode_local(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Duolo Server".to_string())
+}
+
+struct ServeRunOpts {
+    config: Option<PathBuf>,
+    listen: Option<String>,
+    token: Option<String>,
+    token_file: Option<PathBuf>,
+    workspace: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
+    relay: Option<String>,
+}
+
+/// `duolo serve` daemon mode: runs a persistent single- or multi-user WebSocket server sharing this machine's OS
+/// toolchain environment while isolating each user's projects, worktrees and default workspace.
+fn serve_daemon(paths: Paths, opts: ServeRunOpts) -> Result<()> {
+    use std::io::Write as _;
+    let ServeRunOpts { config, listen, token, token_file, workspace, data_dir, relay } = opts;
+    let token = match token_file {
+        Some(file) => Some(consume_token_file(&file)?),
+        None => token,
+    };
+    #[cfg(unix)]
+    duolo_host::shell_env::load();
+    duolo_host::agent_path::start();
+    let relay = resolve_relay_flag(&paths, relay);
+    let resolved = duolo_host::server::resolve_server_with_options(
+        paths.root(),
+        config.as_deref(),
+        listen,
+        token,
+        workspace,
+        relay,
+        data_dir.as_deref(),
+    )?;
+    let Some(lock) = duolo_host::server::DaemonLock::acquire(&resolved.data_dir)? else {
+        return Err(UserError::ServerAlreadyRunning { dir: resolved.data_dir.display().to_string() }.into());
+    };
+    let control_token = duolo_host::server::daemon::generate_control_token();
+    let log_file = std::env::var_os(duolo_host::server::daemon::ENV_SERVER_LOG).map(PathBuf::from);
+    let launch_id = std::env::var(duolo_host::server::daemon::ENV_SERVER_LAUNCH).ok().filter(|s| !s.is_empty());
+    let factory = CliHostFactory::default();
+    let server = duolo_host::server::Server::new(resolved.data_dir.clone(), resolved.auth, factory);
+    let mut ws = duolo_host::server::WsServer::bind(&resolved.listen, server.clone())?
+        .with_control(control_token.clone(), log_file.clone());
+    if let Some(relay_url) = resolved.relay {
+        let bridge =
+            duolo_host::server::RelayBridge::start(relay_url, resolved.data_dir.clone(), machine_hostname(), server)?;
+        ws = ws.with_relay(bridge, resolved.default_user, resolved.users);
+    }
+    let ws = std::sync::Arc::new(ws);
+    let state = duolo_host::server::DaemonState {
+        pid: std::process::id(),
+        addr: ws.local_addr().to_string(),
+        url: duolo_host::server::daemon::connectable_ws_url(ws.local_addr()),
+        started_at: ws.started_at(),
+        control_token,
+        log_file: log_file.map(|p| p.display().to_string()),
+        launch_id,
+    };
+    let guard =
+        duolo_host::server::DaemonGuard::enter(lock, &resolved.data_dir, &state)?.track_active_root(paths.root());
+    let ws_sig = ws.clone();
+    duolo_core::proctree::on_termination_signal(move || {
+        ws_sig.request_shutdown();
+    });
+    println!("{}", tf("cli.serveListening", &[("addr", &ws.local_addr())]));
+    let _ = std::io::stdout().flush();
+    ws.run();
+    drop(guard);
+    duolo_core::proctree::notify_shutdown_complete();
+    Ok(())
+}
+
+/// Spawns `duolo serve` detached in the background and waits until it binds and answers `/admin/status`.
+fn serve_spawn_background(paths: Paths, opts: ServeRunOpts) -> Result<()> {
+    let ServeRunOpts { config, listen, token, token_file, workspace, data_dir, relay } = opts;
+    let token = match token_file {
+        Some(file) => Some(consume_token_file(&file)?),
+        None => token,
+    };
+    let relay = resolve_relay_flag(&paths, relay);
+    // Validate configuration and network exposure rules before spawning a detached child so errors print immediately.
+    let resolved = duolo_host::server::resolve_server_with_options(
+        paths.root(),
+        config.as_deref(),
+        listen.clone(),
+        token.clone(),
+        workspace.clone(),
+        relay.clone(),
+        data_dir.as_deref(),
+    )?;
+    if duolo_host::server::DaemonLock::is_locked(&resolved.data_dir) {
+        return Err(UserError::ServerAlreadyRunning { dir: resolved.data_dir.display().to_string() }.into());
+    }
+
+    let exe = APP
+        .get()
+        .cloned()
+        .or_else(|| std::env::current_exe().ok())
+        .context("cannot locate current duolo executable")?;
+    let mut args: Vec<OsString> = Vec::new();
+    if APP.get().is_some() {
+        args.push(OsString::from(CLI_ARG));
+    }
+    args.push(OsString::from("serve"));
+    if let Some(cfg) = config {
+        let abs = std::path::absolute(&cfg).unwrap_or(cfg);
+        args.push(OsString::from("--config"));
+        args.push(abs.into_os_string());
+    }
+    if let Some(addr) = listen {
+        args.push(OsString::from("--listen"));
+        args.push(OsString::from(addr));
+    }
+    let startup_token_path = match token.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        Some(tok) => {
+            let file = write_startup_token_file(&resolved.data_dir, tok)?;
+            args.push(OsString::from("--token-file"));
+            args.push(file.clone().into_os_string());
+            Some(file)
+        }
+        None => None,
+    };
+    if let Some(ws) = workspace {
+        let abs = std::path::absolute(&ws).unwrap_or(ws);
+        args.push(OsString::from("--workspace"));
+        args.push(abs.into_os_string());
+    }
+    if let Some(dir) = data_dir {
+        let abs = std::path::absolute(&dir).unwrap_or(dir);
+        args.push(OsString::from("--data-dir"));
+        args.push(abs.into_os_string());
+    }
+    if let Some(relay_url) = relay {
+        args.push(OsString::from(format!("--relay={relay_url}")));
+    }
+
+    let res = duolo_host::server::daemon::spawn_background(
+        &exe,
+        &args,
+        &resolved.data_dir,
+        std::time::Duration::from_secs(10),
+    );
+    if let Some(file) = startup_token_path {
+        let _ = std::fs::remove_file(file);
+    }
+    let status = res?;
+    println!("{}", tf("cli.serveStartedBackground", &[("pid", &status.pid), ("url", &status.url)]));
+    if let Some(dir) = &status.data_dir {
+        println!("{}", tf("cli.serveDataDir", &[("path", dir)]));
+    }
+    if let Some(log) = &status.log_file {
+        println!("{}", tf("cli.serveLogFile", &[("path", log)]));
+    }
+    Ok(())
+}
+
+/// `duolo serve status`
+fn serve_status(paths: &Paths, config: Option<PathBuf>, data_dir: Option<PathBuf>, json: bool) -> Result<()> {
+    let data_dir =
+        duolo_host::server::daemon::active_or_resolved_data_dir(paths.root(), config.as_deref(), data_dir.as_deref())?;
+    let status = duolo_host::server::daemon::query_status(&data_dir)?;
+    if json {
+        let value = match status {
+            Some(s) => serde_json::json!({ "running": true, "server": s }),
+            None => serde_json::json!({ "running": false }),
+        };
+        println!("{}", serde_json::to_string_pretty(&value)?);
+        return Ok(());
+    }
+    match status {
+        Some(s) => {
+            println!("{}", tf("cli.serveStatusRunning", &[("pid", &s.pid), ("url", &s.url)]));
+            let uptime = format_elapsed(s.uptime_secs);
+            println!(
+                "{}",
+                tf(
+                    "cli.serveStatusDetails",
+                    &[("uptime", &uptime), ("users", &s.active_users.len()), ("agents", &s.live_agents)]
+                )
+            );
+            if let Some(relay) = &s.relay {
+                let state = t(if relay.connected { "cli.serveRelayConnected" } else { "cli.serveRelayConnecting" });
+                println!(
+                    "{}",
+                    tf(
+                        "cli.serveRelayStatus",
+                        &[("relay", &relay.relay), ("state", &state), ("clients", &relay.clients)]
+                    )
+                );
+            }
+            if let Some(dir) = &s.data_dir {
+                println!("{}", tf("cli.serveDataDir", &[("path", dir)]));
+            }
+            if let Some(log) = &s.log_file {
+                println!("{}", tf("cli.serveLogFile", &[("path", log)]));
+            }
+        }
+        None => {
+            println!("{}", t("cli.serveStatusStopped"));
+        }
+    }
+    Ok(())
+}
+
+/// `duolo serve stop`
+fn serve_stop(paths: &Paths, config: Option<PathBuf>, data_dir: Option<PathBuf>) -> Result<()> {
+    let data_dir =
+        duolo_host::server::daemon::active_or_resolved_data_dir(paths.root(), config.as_deref(), data_dir.as_deref())?;
+    let stopped = duolo_host::server::daemon::stop_daemon(&data_dir, std::time::Duration::from_secs(10))?;
+    duolo_host::server::daemon::clear_active_server_dir_for(paths.root(), &data_dir);
+    if stopped {
+        println!("{}", t("cli.serveStopped"));
+    } else {
+        println!("{}", t("cli.serveNotRunning"));
+    }
+    Ok(())
+}
+
+/// `duolo serve link`
+fn serve_link(
+    paths: &Paths,
+    user: Option<String>,
+    workspace: Option<PathBuf>,
+    config: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
+    json: bool,
+) -> Result<()> {
+    let data_dir =
+        duolo_host::server::daemon::active_or_resolved_data_dir(paths.root(), config.as_deref(), data_dir.as_deref())?;
+    let ws = workspace.map(|p| std::path::absolute(&p).unwrap_or(p).display().to_string());
+    let invite = duolo_host::server::daemon::create_relay_invite(&data_dir, user.as_deref(), ws.as_deref())?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&invite)?);
+    } else {
+        println!("{}", tf("cli.serveLinkReady", &[("user", &invite.user_id)]));
+        println!("{}", invite.link);
+    }
+    Ok(())
+}
+
+/// `duolo serve clients`
+fn serve_clients(paths: &Paths, config: Option<PathBuf>, data_dir: Option<PathBuf>, json: bool) -> Result<()> {
+    let data_dir =
+        duolo_host::server::daemon::active_or_resolved_data_dir(paths.root(), config.as_deref(), data_dir.as_deref())?;
+    let clients = duolo_host::server::daemon::list_relay_clients(&data_dir)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&clients)?);
+        return Ok(());
+    }
+    if clients.is_empty() {
+        println!("{}", t("cli.serveNoClients"));
+        return Ok(());
+    }
+    for c in clients {
+        let dot = if c.online { "●" } else { "○" };
+        let ws = c.workspace.as_deref().unwrap_or("-");
+        println!(
+            "{}",
+            tf(
+                "cli.serveClientLine",
+                &[("dot", &dot), ("id", &c.device_id), ("name", &c.name), ("user", &c.user_id), ("workspace", &ws)]
+            )
+        );
+    }
+    Ok(())
+}
+
+/// `duolo serve revoke`
+fn serve_revoke(paths: &Paths, device: String, config: Option<PathBuf>, data_dir: Option<PathBuf>) -> Result<()> {
+    let data_dir =
+        duolo_host::server::daemon::active_or_resolved_data_dir(paths.root(), config.as_deref(), data_dir.as_deref())?;
+    let removed = duolo_host::server::daemon::revoke_relay_client(&data_dir, &device)?;
+    if removed {
+        println!("{}", tf("cli.serveClientRevoked", &[("device", &device)]));
+        Ok(())
+    } else {
+        bail!(Plain(tf("cli.serveClientNotFound", &[("device", &device)])))
+    }
 }
 
 /// 终端界面用的引擎：Agent 的钩子交给这个程序（`duolo __hook`）。
@@ -805,7 +1378,25 @@ fn run(cli: Cli) -> Result<()> {
             duolo_tui::run(engine_with_hooks(paths)?, &dir)
         }
         Some(Cmd::Tui { path }) => duolo_tui::run(engine_with_hooks(paths)?, &path.unwrap_or(cwd)),
-        Some(Cmd::Serve { stdio: _ }) => serve(paths),
+        Some(Cmd::Serve { action, stdio, listen, config, token, token_file, workspace, data_dir, relay, daemon }) => {
+            match action {
+                Some(ServeCmd::Status { config, data_dir, json }) => serve_status(&paths, config, data_dir, json),
+                Some(ServeCmd::Stop { config, data_dir }) => serve_stop(&paths, config, data_dir),
+                Some(ServeCmd::Link { user, workspace, config, data_dir, json }) => {
+                    serve_link(&paths, user, workspace, config, data_dir, json)
+                }
+                Some(ServeCmd::Clients { config, data_dir, json }) => serve_clients(&paths, config, data_dir, json),
+                Some(ServeCmd::Revoke { device, config, data_dir }) => serve_revoke(&paths, device, config, data_dir),
+                None if stdio => serve_stdio(paths),
+                None if daemon => serve_spawn_background(
+                    paths,
+                    ServeRunOpts { config, listen, token, token_file, workspace, data_dir, relay },
+                ),
+                None => {
+                    serve_daemon(paths, ServeRunOpts { config, listen, token, token_file, workspace, data_dir, relay })
+                }
+            }
+        }
         Some(Cmd::Add { path }) => {
             let mut engine = open_engine(paths)?;
             let id = engine.add_project(&path)?;

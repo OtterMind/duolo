@@ -45,10 +45,30 @@ export interface AccountDeps {
 export function registerAccount(app: FastifyInstance, { config, auth, store, hub }: AccountDeps) {
   const nativeLimit = new RateLimiter(NATIVE_LIMIT, NATIVE_WINDOW_MS);
 
-  /** The request's session when it is of a signed-in (not anonymous) user. */
+  /** The request's session when it is of a signed-in (not anonymous) non-client user. */
   async function signedIn(headers: FastifyRequest["headers"]) {
     const session = await auth.api.getSession({ headers: fromNodeHeaders(headers) });
     if (!session || (session.user as { isAnonymous?: boolean | null }).isAnonymous) return null;
+    if ((await store.deviceBySession(session.session.id))?.platform === "client") return null;
+    return session;
+  }
+
+  /** Rejects remote desktop `"client"` sessions from account inspection or mutation endpoints. */
+  async function requireSignedInAccount(request: FastifyRequest, reply: FastifyReply) {
+    const session = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) });
+    if (!session) {
+      reply.status(401).send({ error: "unauthorized" });
+      return null;
+    }
+    const bound = await store.deviceBySession(session.session.id);
+    if (bound?.platform === "client") {
+      reply.status(403).send({ error: "forbidden" });
+      return null;
+    }
+    if ((session.user as { isAnonymous?: boolean | null }).isAnonymous) {
+      reply.status(401).send({ error: "unauthorized" });
+      return null;
+    }
     return session;
   }
 
@@ -121,8 +141,17 @@ export function registerAccount(app: FastifyInstance, { config, auth, store, hub
     const { flow = "", error } = request.query as { flow?: string; error?: string };
     const back = (params: Record<string, string>) =>
       reply.header("cache-control", "no-store").redirect(`duolo://signed-in?${new URLSearchParams({ flow, ...params })}`);
+    if (request.headers.authorization) {
+      request.log.warn({ stage: "bearer_rejected" }, "native sign-in failed");
+      return back({ error: "signInFailed" });
+    }
     const session = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) });
-    if (!session || error) {
+    if (
+      !session ||
+      error ||
+      (session.user as { isAnonymous?: boolean | null }).isAnonymous ||
+      (await store.deviceBySession(session.session.id)) !== null
+    ) {
       request.log.warn({ stage: error ? "provider_error" : "missing_session" }, "native sign-in failed");
       return back({ error: "signInFailed" });
     }
@@ -157,15 +186,15 @@ export function registerAccount(app: FastifyInstance, { config, auth, store, hub
   // ---- The account ----
 
   app.get("/v1/account", async (request, reply) => {
-    const session = await signedIn(request.headers);
-    if (!session) return reply.status(401).send({ error: "unauthorized" });
+    const session = await requireSignedInAccount(request, reply);
+    if (!session) return;
     const { id, email, name } = session.user;
     return { user: { id, email, name } };
   });
 
   app.post("/v1/account/adopt", async (request, reply) => {
-    const session = await signedIn(request.headers);
-    if (!session) return reply.status(401).send({ error: "unauthorized" });
+    const session = await requireSignedInAccount(request, reply);
+    if (!session) return;
     const input = z.object({ token: z.string().min(1).max(512) }).safeParse(request.body);
     if (!input.success) return reply.status(400).send({ error: "badRequest" });
     const owner = await store.userOfToken(input.data.token);
@@ -178,15 +207,17 @@ export function registerAccount(app: FastifyInstance, { config, auth, store, hub
     const session = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) });
     if (!session) return reply.status(401).send({ error: "unauthorized" });
     // A device's session ends by removing the device (`DELETE /v1/devices/:id`), which also tells its computer.
-    if (await store.deviceBySession(session.session.id)) return reply.status(409).send({ error: "badRequest" });
+    const bound = await store.deviceBySession(session.session.id);
+    if (bound?.platform === "client") return reply.status(403).send({ error: "forbidden" });
+    if (bound) return reply.status(409).send({ error: "badRequest" });
     const ctx = await auth.$context;
     await ctx.internalAdapter.deleteSession(session.session.token);
     return { ok: true };
   });
 
   app.delete("/v1/account", async (request, reply) => {
-    const session = await signedIn(request.headers);
-    if (!session) return reply.status(401).send({ error: "unauthorized" });
+    const session = await requireSignedInAccount(request, reply);
+    if (!session) return;
     const devices = await store.devicesOf(session.user.id);
     await store.deleteUser(session.user.id);
     // Computers sign in anew, anonymously, as they do whenever their device is removed.

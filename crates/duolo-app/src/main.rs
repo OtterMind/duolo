@@ -164,6 +164,7 @@ fn main() {
     );
     let state =
         AppState::new(engine, path_arg(std::env::args().skip(1), None).inspect(|p| eprintln!("open request: {p}")));
+    let image_host = state.host.clone();
 
     let builder = tauri::Builder::default()
         // 必须最先注册：第二次启动（例如 `duolo <目录>`）时把参数交给已运行的实例。
@@ -191,7 +192,10 @@ fn main() {
         })
         .register_asynchronous_uri_scheme_protocol(image_files::SCHEME, move |_ctx, request, responder| {
             let paths = image_paths.clone();
-            std::thread::spawn(move || responder.respond(image_files::respond(&paths, &request)));
+            let host = image_host.clone();
+            std::thread::spawn(move || {
+                responder.respond(image_files::respond(&paths, host.hosts.get().map(Arc::as_ref), &request))
+            });
         });
     // 原生菜单只在 macOS 上用（菜单在屏幕顶部）。Windows / Linux 上菜单会出现在窗口里，
     // 而且它的 Ctrl 快捷键会抢走终端的按键，所以那边的快捷键由界面自己处理（见 app/src/lib/platform.ts）。
@@ -290,7 +294,18 @@ fn main() {
             hosts::host_reconnect,
             hosts::wsl_detect,
             hosts::host_add_wsl,
+            hosts::host_add_remote,
+            hosts::host_add_relay_link,
+            hosts::host_rename,
             hosts::host_remove,
+            hosts::local_server_status,
+            hosts::local_server_config,
+            hosts::set_local_server_data_dir,
+            hosts::local_server_start,
+            hosts::local_server_stop,
+            hosts::local_server_relay_link,
+            hosts::local_server_relay_clients,
+            hosts::local_server_relay_revoke,
             hosts::host_log,
             hosts::host_reveal,
             hosts::host_open_terminal,

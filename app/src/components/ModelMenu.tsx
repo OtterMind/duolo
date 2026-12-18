@@ -23,15 +23,20 @@ function modelName(m: ModelInfo) {
  * The agent's models with an account (`account` null: the one chosen for the agent), as cached; looked up again in the
  * background when that may be out of date. `listed` false: none are looked up (a remote host's project).
  */
-function useModels(agent: string, account: string | null, listed: boolean, onAutoAccount?: (id: string | null) => void) {
+function useModels(
+  agent: string,
+  account: string | null,
+  listed: boolean,
+  host?: string,
+  onAutoAccount?: (id: string | null) => void,
+) {
   const [models, setModels] = useState<AgentModels | null>(null);
   const [loading, setLoading] = useState(false);
   const asked = useRef(0);
   const load = (refresh: "never" | "stale" | "now") => {
     const request = ++asked.current;
     if (refresh !== "never") setLoading(true);
-    return api
-      .agentModels(agent, account, refresh)
+    return (host ? api.agentModels(agent, account, refresh, host) : api.agentModels(agent, account, refresh))
       .then((found) => {
         if (request !== asked.current) return;
         if (account === null) onAutoAccount?.(found.account);
@@ -52,7 +57,7 @@ function useModels(agent: string, account: string | null, listed: boolean, onAut
     return () => {
       asked.current++;
     };
-  }, [agent, account, listed]);
+  }, [agent, account, listed, host]);
   return { models, loading, refresh: () => void load("now") };
 }
 
@@ -63,6 +68,7 @@ function useModels(agent: string, account: string | null, listed: boolean, onAut
 export function ModelMenu({
   agent,
   account,
+  host,
   surface,
   listed,
   signedOut,
@@ -72,6 +78,7 @@ export function ModelMenu({
 }: {
   agent: string;
   account: string | null;
+  host?: string;
   surface: Surface;
   listed: boolean;
   signedOut?: boolean;
@@ -82,7 +89,7 @@ export function ModelMenu({
   const t = useT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const { models, loading, refresh } = useModels(agent, account, listed, onAutoAccount);
+  const { models, loading, refresh } = useModels(agent, account, listed, host, onAutoAccount);
   const list = models && (surface === "chat" || models.terminal) ? models.models.filter((m) => !m.hidden) : [];
   // A refreshed catalog may be partial. Only a change to an incompatible mode invalidates a pick.
   useEffect(() => {

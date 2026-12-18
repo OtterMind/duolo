@@ -15,7 +15,7 @@ import {
   type Snapshot,
   type Task,
 } from "./lib/api";
-import { followHosts, merge as mergeHosts, syncHost, taskOn } from "./lib/hosts";
+import { REMOTE_BASE, canRevealLocally, followHosts, merge as mergeHosts, syncHost, taskOn, waitForInitialHosts } from "./lib/hosts";
 import { allTasks, findTask, isLive, reviewState, userProjects, writerOf } from "./lib/format";
 import * as firstPrompt from "./lib/firstPrompt";
 import { dropImages } from "./lib/images";
@@ -564,13 +564,19 @@ export function App() {
     if (booted.current) return;
     booted.current = true;
     void (async () => {
-      const s = await refresh();
+      let s = await refresh();
       const requested = await api.takeOpenRequest();
+      const last = saved.current;
+      const needsRemote =
+        !requested &&
+        ((last.task !== null && last.task >= REMOTE_BASE && !findTask(s, last.task)) || userProjects(s).length === 0);
+      if (needsRemote) {
+        await waitForInitialHosts();
+        s = await refresh();
+      }
       // New users see permissions inside onboarding, just before choosing a folder.
       if (!hasSeenAccess("intro") && (requested || userProjects(s).length || allTasks(s).length)) setAccess("intro");
       if (requested) return addProject(requested);
-      // 还原上次看的任务和分屏；任务不在了就打开最近的。
-      const last = saved.current;
       const latest = allTasks(s).sort((a, b) => b.createdAt - a.createdAt)[0];
       const first = last.task !== null && findTask(s, last.task) ? last.task : latest?.id;
       if (first !== undefined) {
@@ -603,15 +609,19 @@ export function App() {
   }, [snap, view, current, openTask]);
 
   // 新任务的第一次输入作为它的需求，补上标题和分支名。
+  useEffect(() => {
+    if (reviewOpen != null && snap && !findTask(snap, reviewOpen)) setReviewOpen(null);
+  }, [snap, reviewOpen]);
+
   const nameIfUntitled = useCallback(
     (ref: AgentRef, text: string) => {
       const found = findTask(snapRef.current, ref.task);
       if (!found || !found.task.untitled) return;
-      // 先补上标题；AI 起好分支名后再换掉自动起的分支名（起名要一两秒，不让标题等它）。
       void (async () => {
         await api.nameTask(ref.task, text);
         await refresh();
-        const branch = await api.suggestBranch(text);
+        const remoteHost = taskOn(ref.task)?.host;
+        const branch = await (remoteHost ? api.suggestBranch(text, remoteHost) : api.suggestBranch(text));
         if (branch) {
           await api.renameBranch(ref.task, branch);
           await refresh();
@@ -705,7 +715,7 @@ export function App() {
         await api.switchWriter(task, h.agent, h.request);
       } else {
         const id = await api.forkTask(task, h.agent, h.request);
-        await refresh();
+        await refresh(taskOn(id)?.host);
         openTask(id);
       }
     },
@@ -848,7 +858,7 @@ export function App() {
     review: () => view.kind === "task" && toggleReview(view.task),
     "prev-task": () => cycleTask(-1),
     "next-task": () => cycleTask(1),
-    reveal: () => current && void api.reveal(current.task.worktree, current.task.host),
+    reveal: () => current && canRevealLocally(current.task.host) && void api.reveal(current.task.worktree, current.task.host),
     "close-task": () => view.kind === "task" && requestClose(view.task),
     voice: voice.toggle,
   };
@@ -931,7 +941,9 @@ export function App() {
           ...(!current.task.inPlace ? [{ id: "review", label: t("menu.review"), keys: "⌘⇧R", run: run("review") }] : []),
           { id: "handoff", label: t("command.handoff"), run: () => setHandoff(current.task.id) },
           { id: "shell", label: t("shell.toggle"), keys: "⌃`", run: () => requestShell(current.task.id, "toggle") },
-          { id: "reveal", label: t(isMac ? "task.reveal" : "task.openFolder"), keys: "⌘⇧F", run: run("reveal") },
+          ...(canRevealLocally(current.task.host)
+            ? [{ id: "reveal", label: t(isMac ? "task.reveal" : "task.openFolder"), keys: "⌘⇧F", run: run("reveal") }]
+            : []),
           { id: "close-task", label: t("menu.closeTask"), keys: "⌘⇧W", run: run("close-task") },
         ]
       : []),
@@ -1128,6 +1140,8 @@ export function App() {
             filter={view.project}
             currentProject={view.near}
             agents={agentOptions(env)}
+            env={env}
+            onRefresh={refresh}
             onFilter={(project) => setView({ ...view, project })}
             onOpenTask={openTask}
             onError={fail}
@@ -1160,7 +1174,7 @@ export function App() {
       <Dock />
       {settingsOpen && (
         <SettingsDialog
-          accessPath={current?.task.worktree ?? userProjects(snap)[0]?.root}
+          accessPath={(!current?.task.host ? current?.task.worktree : undefined) ?? userProjects(snap).find((p) => !p.host)?.root}
           env={env}
           appUpdate={appUpdate}
           updating={updating}

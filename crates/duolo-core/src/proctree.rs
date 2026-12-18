@@ -10,6 +10,150 @@
 use std::process::Child;
 use std::time::Duration;
 
+/// Configures `cmd` to launch detached in its own OS session so closing the parent terminal, SSH connection or
+/// desktop window never sends `SIGHUP` or terminates the background server process.
+pub fn detach_command(cmd: &mut std::process::Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: `libc::setsid` is async-signal-safe per POSIX and places the child into a new session without a
+        // controlling terminal before exec.
+        unsafe {
+            cmd.pre_exec(|| {
+                let _ = libc::setsid();
+                Ok(())
+            });
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+        // `CREATE_NO_WINDOW` and `DETACHED_PROCESS` are mutually exclusive in Win32 `CreateProcessW` (combining them
+        // fails with `ERROR_INVALID_PARAMETER` / error 87). `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` with
+        // redirected stdio detaches the daemon cleanly without flashing console windows for child tools (`git`, `node`).
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+    }
+}
+
+/// Registers a one-shot process termination handler (`SIGINT` / `SIGTERM` on Unix, console control events on Windows)
+/// that invokes `on_stop` on a background watcher thread so servers can shut down child process trees and remove state
+/// files cleanly before exiting.
+#[cfg(unix)]
+pub fn on_termination_signal(on_stop: impl FnOnce() + Send + 'static) {
+    use std::io::Read;
+    use std::os::fd::IntoRawFd;
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    static SIGNAL_WRITE_FD: AtomicI32 = AtomicI32::new(-1);
+
+    extern "C" fn handle_sig(_sig: libc::c_int) {
+        let fd = SIGNAL_WRITE_FD.load(Ordering::Relaxed);
+        if fd >= 0 {
+            let byte = [1u8; 1];
+            // SAFETY: `libc::write` to a non-blocking pipe fd is async-signal-safe per POSIX.
+            unsafe {
+                let _ = libc::write(fd, byte.as_ptr().cast(), 1);
+            }
+        }
+    }
+
+    let Ok((mut reader, writer)) = std::io::pipe() else { return };
+    let write_fd = writer.into_raw_fd();
+    // SAFETY: `write_fd` is a newly created pipe descriptor owned by this function.
+    unsafe {
+        let flags = libc::fcntl(write_fd, libc::F_GETFL);
+        if flags >= 0 {
+            let _ = libc::fcntl(write_fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+        }
+    }
+    if SIGNAL_WRITE_FD.compare_exchange(-1, write_fd, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        // SAFETY: Another handler already registered; close our unused write end.
+        unsafe {
+            let _ = libc::close(write_fd);
+        }
+        return;
+    }
+
+    // SAFETY: `sigaction` installs `handle_sig` with an empty mask and `SA_RESTART`.
+    unsafe {
+        let mut act: libc::sigaction = std::mem::zeroed();
+        act.sa_sigaction = handle_sig as *const () as libc::sighandler_t;
+        libc::sigemptyset(&mut act.sa_mask);
+        act.sa_flags = libc::SA_RESTART;
+        let _ = libc::sigaction(libc::SIGINT, &act, std::ptr::null_mut());
+        let _ = libc::sigaction(libc::SIGTERM, &act, std::ptr::null_mut());
+    }
+
+    let _ = std::thread::Builder::new().name("duolo-sigwatch".into()).spawn(move || {
+        let mut buf = [0u8; 8];
+        if reader.read(&mut buf).is_ok_and(|n| n > 0) {
+            on_stop();
+        }
+    });
+}
+
+#[cfg(unix)]
+pub fn notify_shutdown_complete() {}
+
+#[cfg(windows)]
+static SHUTDOWN_DONE: std::sync::OnceLock<(std::sync::Mutex<bool>, std::sync::Condvar)> = std::sync::OnceLock::new();
+
+/// Signals Windows console control handlers waiting on `CTRL_CLOSE_EVENT` / `CTRL_SHUTDOWN_EVENT` that daemon cleanup
+/// has finished so the handler may return before Win32 terminates the process.
+#[cfg(windows)]
+pub fn notify_shutdown_complete() {
+    if let Some((lock, cvar)) = SHUTDOWN_DONE.get() {
+        *lock.lock().unwrap_or_else(|p| p.into_inner()) = true;
+        cvar.notify_all();
+    }
+}
+
+#[cfg(windows)]
+pub fn on_termination_signal(on_stop: impl FnOnce() + Send + 'static) {
+    use std::sync::{mpsc, Condvar, Mutex, OnceLock};
+
+    static CTRL_TX: OnceLock<mpsc::SyncSender<()>> = OnceLock::new();
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
+    }
+
+    unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> i32 {
+        if let Some(tx) = CTRL_TX.get() {
+            let _ = tx.try_send(());
+            // Win32 terminates the process as soon as `ctrl_handler` returns for `CTRL_CLOSE_EVENT` (2),
+            // `CTRL_LOGOFF_EVENT` (5), and `CTRL_SHUTDOWN_EVENT` (6). Wait briefly for clean daemon teardown.
+            if matches!(ctrl_type, 2 | 5 | 6) {
+                if let Some((lock, cvar)) = SHUTDOWN_DONE.get() {
+                    let guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+                    let _ = cvar.wait_timeout_while(guard, Duration::from_millis(4_500), |done| !*done);
+                }
+            }
+            return 1;
+        }
+        0
+    }
+
+    let _ = SHUTDOWN_DONE.set((Mutex::new(false), Condvar::new()));
+    let (tx, rx) = mpsc::sync_channel(1);
+    if CTRL_TX.set(tx).is_err() {
+        return;
+    }
+    // SAFETY: First clear `IgnoreCtrlC` (`SetConsoleCtrlHandler(None, 0)`) set by `CREATE_NEW_PROCESS_GROUP` so child
+    // ConPTY processes receive `Ctrl+C` normally, then register `ctrl_handler`.
+    unsafe {
+        SetConsoleCtrlHandler(None, 0);
+        SetConsoleCtrlHandler(Some(ctrl_handler), 1);
+    }
+    let _ = std::thread::Builder::new().name("duolo-sigwatch".into()).spawn(move || {
+        if rx.recv().is_ok() {
+            on_stop();
+        }
+    });
+}
+
 /// 一个进程和它的后代。
 #[derive(Debug)]
 pub struct ProcessTree(imp::Tree);

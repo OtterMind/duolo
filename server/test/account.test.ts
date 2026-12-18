@@ -143,6 +143,23 @@ describe("accounts", () => {
 
     // Another phone of the same account pairs too.
     expect((await claim(await mac.code(), ada.token)).status).toBe(200);
+
+    // Even when a signed-in host later invites a remote desktop `"client"`, that client token cannot read or wipe the
+    // owner's account, list sessions, or hijack `/v1/account/native/done`.
+    const clientInvite = await call("/v1/pairings/client", { token: mac.token, method: "POST" });
+    expect(clientInvite.status).toBe(200);
+    const clientClaim = await call("/v1/pairings/claim-client", {
+      body: { code: clientInvite.json.code, device: { name: "Guest Client", publicKey: key("g") } },
+    });
+    expect(clientClaim.status).toBe(200);
+    const guestToken = clientClaim.json.token as string;
+    expect((await call("/v1/account", { token: guestToken })).status).toBe(403);
+    expect((await call("/v1/account", { token: guestToken, method: "DELETE" })).status).toBe(403);
+    expect((await call("/v1/auth/list-sessions", { token: guestToken })).status).toBe(403);
+    const hijackDone = await call("/v1/account/native/done?flow=" + "a".repeat(43), { token: guestToken });
+    expect(hijackDone.headers.get("location")).toContain("error=signInFailed");
+    // And the guest's session was not deleted by a rejected `/native/done` probe.
+    expect((await call("/v1/devices", { token: guestToken })).status).toBe(200);
   });
 
   it("keeps a computer in its account: another account can't pair, and the code is not used up", async () => {

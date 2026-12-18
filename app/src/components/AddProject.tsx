@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Folder, FolderOpen, FolderPlus, Github, Plus } from "lucide-react";
+import { ArrowUp, Folder, FolderGit2, FolderOpen, FolderPlus, Github, Plus } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
-import { useT } from "../i18n";
+import { errorMessage, useT } from "../i18n";
 import { useModalFocus } from "../lib/modal";
 import { composing } from "../lib/platform";
-import type { CloneProgress } from "../lib/api";
+import { api, type CloneProgress, type FolderListing } from "../lib/api";
 import { cloneOverall, tildify, useProjectsHome, type ProjectAdder } from "../lib/projects";
 
 const ICON = { size: 15, strokeWidth: 1.75 } as const;
@@ -20,16 +20,20 @@ interface Props {
 
 export function AddProject({ adder, onAdded, visible = true, onClose }: Props) {
   const t = useT();
-  const [mode, setMode] = useState<"list" | "create" | "clone">("list");
+  const [mode, setMode] = useState<"list" | "browse" | "create" | "clone">("list");
   const [name, setName] = useState("");
   const [parent, setParent] = useState<string | null>(null);
   const [url, setUrl] = useState("");
   const dialog = useRef<HTMLDivElement>(null);
   const outside = useRef(false);
   const formRef = useRef<HTMLDivElement>(null);
+  const selectedHost = adder.host ? adder.hostChoices.find((h) => h.id === adder.host) : null;
   useModalFocus(dialog, visible && !!onClose);
-  // A disconnected remote host must not silently redirect a pending creation to this computer.
-  useEffect(() => setMode("list"), [adder.host]);
+  // A disconnected or switched remote host must not silently redirect a pending creation to another host.
+  useEffect(() => {
+    setMode("list");
+    setParent(null);
+  }, [adder.host]);
   useEffect(() => {
     if (visible) formRef.current?.querySelector("input")?.focus();
   }, [visible, mode, adder.wslOffer]);
@@ -83,14 +87,24 @@ export function AddProject({ adder, onAdded, visible = true, onClose }: Props) {
             <option value="">{t("addProject.thisComputer")}</option>
             {adder.hostChoices.map((h) => (
               <option key={h.id} value={h.id}>
-                {t("host.badge", { name: h.name })}
+                {h.id.startsWith("wsl:") ? t("host.badge", { name: h.name }) : t("host.remoteBadge", { name: h.name })}
               </option>
             ))}
           </select>
         </label>
       )}
       <div className="add-options">
-        <button className="add-option" disabled={adder.busy} onClick={() => void submit(adder.choose())}>
+        <button
+          className={`add-option ${activeMode === "browse" ? "is-active" : ""}`}
+          disabled={adder.busy}
+          onClick={() => {
+            if (adder.host) {
+              setMode(activeMode === "browse" ? "list" : "browse");
+            } else {
+              void submit(adder.choose());
+            }
+          }}
+        >
           <FolderOpen {...ICON} />
           <span>{t("addProject.open")}</span>
         </button>
@@ -102,33 +116,41 @@ export function AddProject({ adder, onAdded, visible = true, onClose }: Props) {
           <FolderPlus {...ICON} />
           <span>{t("addProject.create")}</span>
         </button>
-        {/* Cloning shows its progress from this computer; on a remote host, use New Folder and git there. */}
-        {!adder.host && (
-          <button
-            className={`add-option ${activeMode === "clone" ? "is-active" : ""}`}
-            disabled={adder.busy}
-            onClick={() => setMode(activeMode === "clone" ? "list" : "clone")}
-          >
-            <Github {...ICON} />
-            <span>{t("addProject.clone")}</span>
-          </button>
-        )}
+        <button
+          className={`add-option ${activeMode === "clone" ? "is-active" : ""}`}
+          disabled={adder.busy}
+          onClick={() => setMode(activeMode === "clone" ? "list" : "clone")}
+        >
+          <Github {...ICON} />
+          <span>{t("addProject.clone")}</span>
+        </button>
       </div>
 
+      {activeMode === "browse" && adder.host && (
+        <RemoteFolderBrowser
+          host={adder.host}
+          busy={adder.busy}
+          actionLabel={t("addProject.openCurrentFolder")}
+          onPick={(path) => void submit(adder.add(path, adder.host))}
+          onCancel={() => setMode("list")}
+        />
+      )}
       {activeMode === "create" && (
         <CreateFolder
           adder={adder}
           name={name}
           setName={setName}
-          parent={adder.host ? null : parent}
+          parent={parent}
           setParent={setParent}
           submit={submit}
         />
       )}
-      {activeMode === "clone" && !adder.host && <CloneRepo adder={adder} url={url} setUrl={setUrl} submit={submit} />}
+      {activeMode === "clone" && <CloneRepo adder={adder} url={url} setUrl={setUrl} submit={submit} />}
       {activeMode === "list" && adder.repos.length > 0 && (
         <div className="repo-list">
-          <div className="repo-list-head">{t("addProject.found")}</div>
+          <div className="repo-list-head">
+            {selectedHost ? t("addProject.foundOnHost", { host: selectedHost.name }) : t("addProject.found")}
+          </div>
           {adder.repos.slice(0, 6).map((r) => (
             <button key={r.path} className="repo" disabled={adder.busy} onClick={() => void submit(adder.add(r.path))}>
               <Folder size={14} strokeWidth={1.75} className="dim" />
@@ -158,6 +180,140 @@ export function AddProject({ adder, onAdded, visible = true, onClose }: Props) {
   );
 }
 
+/** Browses directories on a remote host starting at its configured user workspace, while allowing arbitrary paths. */
+function RemoteFolderBrowser({
+  host,
+  initialPath,
+  busy,
+  actionLabel,
+  onPick,
+  onCancel,
+}: {
+  host: string;
+  initialPath?: string | null;
+  busy: boolean;
+  actionLabel: string;
+  onPick(path: string): void;
+  onCancel(): void;
+}) {
+  const t = useT();
+  const [listing, setListing] = useState<FolderListing | null>(null);
+  const [pathInput, setPathInput] = useState(initialPath ?? "");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const requestSeq = useRef(0);
+
+  const load = (target?: string | null) => {
+    const seq = ++requestSeq.current;
+    setLoading(true);
+    setError(null);
+    api
+      .listFolders(host, target ?? null)
+      .then((res) => {
+        if (seq !== requestSeq.current) return;
+        setListing(res);
+        setPathInput(res.path);
+      })
+      .catch((err) => {
+        if (seq !== requestSeq.current) return;
+        setError(errorMessage(t, err));
+      })
+      .finally(() => {
+        if (seq === requestSeq.current) setLoading(false);
+      });
+  };
+
+  useEffect(() => {
+    load(initialPath ?? null);
+    return () => {
+      requestSeq.current += 1;
+    };
+    // Reload when the target host changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host]);
+
+  const currentPath = pathInput.trim() || listing?.path || "";
+
+  return (
+    <div className="add-form">
+      <form
+        className="add-form-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (currentPath) load(currentPath);
+        }}
+      >
+        {listing?.parent && (
+          <button
+            type="button"
+            className="btn small"
+            title={t("addProject.parentFolder")}
+            aria-label={t("addProject.parentFolder")}
+            disabled={loading}
+            onClick={() => load(listing.parent)}
+          >
+            <ArrowUp size={13} strokeWidth={1.75} />
+          </button>
+        )}
+        <input
+          autoFocus
+          className="text-input mono grow"
+          value={pathInput}
+          placeholder={t("addProject.browsePath")}
+          aria-label={t("addProject.browsePath")}
+          spellCheck={false}
+          onChange={(e) => setPathInput(e.target.value)}
+          onKeyDown={(e) => !composing(e.nativeEvent) && e.key === "Escape" && (e.stopPropagation(), onCancel())}
+        />
+      </form>
+
+      {error && <div className="meta" style={{ color: "var(--danger, #ef4444)" }}>{error}</div>}
+
+      {listing && (
+        <div className="repo-list" style={{ maxHeight: 210, overflowY: "auto" }}>
+          {listing.entries.length === 0 ? (
+            <div className="meta" style={{ padding: "8px 4px" }}>{t("addProject.emptyFolder")}</div>
+          ) : (
+            listing.entries.map((entry) => (
+              <button
+                key={entry.path}
+                type="button"
+                className="repo"
+                disabled={loading || busy}
+                onClick={() => load(entry.path)}
+              >
+                {entry.isRepo ? (
+                  <FolderGit2 size={14} strokeWidth={1.75} className="dim" />
+                ) : (
+                  <Folder size={14} strokeWidth={1.75} className="dim" />
+                )}
+                <span className="repo-name">{entry.name}</span>
+                <span className="grow" />
+              </button>
+            ))
+          )}
+        </div>
+      )}
+
+      <div className="add-form-row">
+        <span className="meta ellipsis grow">{currentPath}</span>
+        <button type="button" className="btn small" onClick={onCancel}>
+          {t("common.cancel")}
+        </button>
+        <button
+          type="button"
+          className="btn primary small"
+          disabled={!currentPath || busy || loading}
+          onClick={() => onPick(currentPath)}
+        >
+          {actionLabel}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Creates a new project folder inside the default workspace (or a chosen parent folder). */
 function CreateFolder({
   adder, name, setName, parent, setParent, submit,
 }: {
@@ -165,14 +321,37 @@ function CreateFolder({
   name: string;
   setName(name: string): void;
   parent: string | null;
-  setParent(parent: string): void;
+  setParent(parent: string | null): void;
   submit(request: Promise<string | null>): void;
 }) {
   const t = useT();
   const home = useProjectsHome(adder.host);
+  const [browsingParent, setBrowsingParent] = useState(false);
+
+  useEffect(() => {
+    setParent(null);
+    setBrowsingParent(false);
+  }, [adder.host]);
   const where = tildify(parent ?? home);
   // A Windows folder is joined with `\`, a folder in WSL or on macOS / Linux with `/`.
   const sep = where.includes("\\") && !where.includes("/") ? "\\" : "/";
+
+  if (browsingParent && adder.host) {
+    return (
+      <RemoteFolderBrowser
+        host={adder.host}
+        initialPath={parent}
+        busy={adder.busy}
+        actionLabel={t("addProject.useCurrentFolder")}
+        onPick={(chosen) => {
+          setParent(chosen);
+          setBrowsingParent(false);
+        }}
+        onCancel={() => setBrowsingParent(false)}
+      />
+    );
+  }
+
   return (
     <form
       className="add-form"
@@ -193,21 +372,22 @@ function CreateFolder({
         <span className="meta ellipsis grow">
           {t("addProject.location", { path: name.trim() ? `${where}${sep}${name.trim()}` : where })}
         </span>
-        {/* The folder picker shows this computer's folders; on a remote host it goes in its own projects folder. */}
-        {!adder.host && (
-          <button
-            type="button"
-            className="link-btn"
-            disabled={adder.busy}
-            onClick={() =>
+        <button
+          type="button"
+          className="link-btn"
+          disabled={adder.busy}
+          onClick={() => {
+            if (adder.host) {
+              setBrowsingParent(true);
+            } else {
               void openDialog({ directory: true, title: t("addProject.chooseLocation") }).then(
                 (dir) => typeof dir === "string" && setParent(dir),
-              )
+              );
             }
-          >
-            {t("addProject.changeLocation")}
-          </button>
-        )}
+          }}
+        >
+          {t("addProject.changeLocation")}
+        </button>
         <button type="submit" className="btn primary small" disabled={!name.trim() || adder.busy}>
           {adder.busy ? <span className="status status-running" /> : t("addProject.createAction")}
         </button>
@@ -216,6 +396,7 @@ function CreateFolder({
   );
 }
 
+/** Clones a Git repository into the local or remote host's default workspace folder. */
 function CloneRepo({ adder, url, setUrl, submit }: {
   adder: ProjectAdder;
   url: string;
@@ -223,7 +404,7 @@ function CloneRepo({ adder, url, setUrl, submit }: {
   submit(request: Promise<string | null>): void;
 }) {
   const t = useT();
-  const home = useProjectsHome();
+  const home = useProjectsHome(adder.host);
   return (
     <form
       className="add-form"
@@ -254,7 +435,6 @@ function CloneRepo({ adder, url, setUrl, submit }: {
   );
 }
 
-/** 克隆每一步的说明。 */
 const PHASE_LABEL = {
   connecting: "clone.connecting",
   preparing: "clone.preparing",
@@ -263,7 +443,6 @@ const PHASE_LABEL = {
   checkingOut: "clone.checkingOut",
 } as const satisfies Record<CloneProgress["phase"], string>;
 
-/** 克隆中：哪一步、整体进度条、下载的大小和速度，和取消按钮。 */
 function CloneProgressRow({ progress, onCancel }: { progress: CloneProgress; onCancel(): void }) {
   const t = useT();
   const overall = cloneOverall(progress);

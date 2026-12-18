@@ -224,14 +224,47 @@ pub fn save_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     save_bytes(path, &serde_json::to_vec_pretty(value)?)
 }
 
+/// Set owner-only permissions before any secrets reach the temporary file.
+pub fn save_private_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    save_private_bytes(path, &serde_json::to_vec_pretty(value)?)
+}
+
 /// Publish a complete file, including when multiple threads write to the same path.
 pub fn save_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     publish_bytes(path, bytes, false)
 }
 
-/// Set owner-only permissions before any secrets reach the temporary file.
-pub fn save_private_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    publish_bytes(path, &serde_json::to_vec_pretty(value)?, true)
+/// Like [`save_bytes`], creating the temporary file with owner-only `0600` permissions on Unix before writing any
+/// bytes so secrets never hit disk under a world- or group-readable default umask.
+pub fn save_private_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+    publish_bytes(path, bytes, true)
+}
+
+/// Ensures `dir` exists and restricts its permissions to the current OS user (`0700` on Unix; restricted NTFS DACL
+/// stripping inherited `BUILTIN\Users` read access on Windows).
+pub fn ensure_private_dir(dir: &Path) -> Result<()> {
+    let created = !dir.exists();
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        let _ = created;
+    }
+    #[cfg(windows)]
+    if created {
+        if let Some(user) = std::env::var_os("USERNAME").filter(|u| !u.is_empty()) {
+            let account = match std::env::var_os("USERDOMAIN").filter(|d| !d.is_empty()) {
+                Some(dom) => format!("{}\\{}:(OI)(CI)F", dom.to_string_lossy(), user.to_string_lossy()),
+                None => format!("{}:(OI)(CI)F", user.to_string_lossy()),
+            };
+            let _ = crate::process::command("icacls")
+                .arg(dir)
+                .args(["/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", &account])
+                .output();
+        }
+    }
+    Ok(())
 }
 
 fn publish_bytes(path: &Path, bytes: &[u8], private: bool) -> Result<()> {

@@ -95,11 +95,14 @@ impl Gh {
         Self { timeout, ..self }
     }
 
-    /// 在 `dir` 里运行，返回标准输出。不让它提问（没有终端，会一直等着）、不提示升级、不加颜色、不分页。
-    /// 失败时：要登录的报 `ghSignedOut`，超时报 `ghTimedOut`，别的报 `ghFailed`，带上它报错的第一行。
+    /// Runs `gh` inside `dir` (when `dir` exists locally) without interactive prompts, update notices, color, or
+    /// paging. Maps authentication errors to `ghSignedOut`, timeouts to `ghTimedOut`, and other errors to `ghFailed`.
     pub fn run(&self, dir: &Path, args: &[&str]) -> Result<String> {
         let mut cmd = crate::process::command(&self.program);
-        cmd.current_dir(dir).args(args);
+        if dir.is_dir() {
+            cmd.current_dir(dir);
+        }
+        cmd.args(args);
         for var in REPO_VARS {
             cmd.env_remove(var);
         }

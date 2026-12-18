@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ChevronLeft, Clock, Folder, MessageSquare, Pencil, Play, Plus, Trash2 } from "lucide-react";
 
 import { useI18n, type Translate } from "../i18n";
-import type { AgentOption } from "../lib/agents";
-import { api, type Automation, type AutomationRun, type Snapshot } from "../lib/api";
+import { agentOptions, type AgentOption } from "../lib/agents";
+import { api, type Automation, type AutomationRun, type Check as EnvCheck, type Snapshot } from "../lib/api";
+import { checksOn } from "../lib/plugins";
 import {
   automationKind,
   latestRun,
@@ -28,7 +29,7 @@ import {
 import { AgentIcon } from "./AgentIcon";
 import { AccountPicker } from "./AccountPicker";
 import { RunKindIcon } from "./StatusIcon";
-import { projectOn, taskOn } from "../lib/hosts";
+import { isAutomationsProject, projectOn, taskOn } from "../lib/hosts";
 import { duration } from "../lib/usage";
 import { composing } from "../lib/platform";
 
@@ -95,6 +96,8 @@ export function AutomationsPage({
   filter,
   currentProject,
   agents,
+  env,
+  onRefresh,
   onFilter,
   onOpenTask,
   onError,
@@ -105,6 +108,8 @@ export function AutomationsPage({
   /** Project selected by default for a new schedule. */
   currentProject: string | null;
   agents: AgentOption[];
+  env?: EnvCheck[] | null;
+  onRefresh?(host?: string): Promise<unknown>;
   onFilter(project: string | null): void;
   onOpenTask(task: number): void;
   onError(err: unknown): void;
@@ -119,8 +124,9 @@ export function AutomationsPage({
     void api.agentDefaults().then((d) => setWriter(d.writer), () => {});
   }, []);
   const scratch = snap.automationsProject;
+  const isScratch = (id: string | null | undefined) => isAutomationsProject(snap, id);
   const projectName = (id: string) =>
-    id === scratch ? t("automation.noProject") : (snap.projects.find((p) => p.id === id)?.name ?? id);
+    isScratch(id) ? t("automation.noProject") : (snap.projects.find((p) => p.id === id)?.name ?? id);
   const opened = open == null ? undefined : snap.automations.find((a) => a.id === open);
   // Another project picked from the sidebar shows its list, not the page of one from the project before.
   useEffect(() => setOpen(null), [filter]);
@@ -151,11 +157,16 @@ export function AutomationsPage({
   const filters = [...new Set([...snap.automations.map((a) => a.project), ...(filter == null ? [] : [filter])])];
 
   const run = (id: number) =>
-    api.runAutomation(id).then((tasks) => tasks[0] != null && onOpenTask(tasks[0]), onError);
+    api.runAutomation(id).then(async (tasks) => {
+      if (tasks[0] != null) {
+        await onRefresh?.(taskOn(tasks[0])?.host);
+        onOpenTask(tasks[0]);
+      }
+    }, onError);
 
   const defaultPlace = (): Place => {
     const project = opened?.project ?? filter ?? currentProject;
-    return project == null || project === scratch ? { kind: "none" } : { kind: "project", project };
+    return project == null || isScratch(project) ? { kind: "none" } : { kind: "project", project };
   };
 
   /** Where its runs go: a new task in a project each time, or a message in one task. */
@@ -164,7 +175,7 @@ export function AutomationsPage({
       const task = findTask(snap, a.task)?.task;
       return task ? t("automation.inTask", { task: task.title }) : t("automation.taskGone");
     }
-    return a.project === scratch ? t("automation.noProject") : t("automation.everyNewTask", { project: projectName(a.project) });
+    return isScratch(a.project) ? t("automation.noProject") : t("automation.everyNewTask", { project: projectName(a.project) });
   };
 
   const segment = (value: Show, label: string, count?: number) => (
@@ -191,6 +202,7 @@ export function AutomationsPage({
                 automation={editing === "new" ? null : editing}
                 initialPlace={defaultPlace()}
                 agents={agents}
+                env={env}
                 onDone={() => setEditing(null)}
                 onError={onError}
               />
@@ -634,6 +646,7 @@ function Editor({
   automation,
   initialPlace,
   agents,
+  env,
   onDone,
   onError,
 }: {
@@ -641,11 +654,12 @@ function Editor({
   automation: Automation | null;
   initialPlace: Place;
   agents: AgentOption[];
+  env?: EnvCheck[] | null;
   onDone(): void;
   onError(err: unknown): void;
 }) {
   const { t, locale } = useI18n();
-  const scratch = snap.automationsProject;
+  const isScratch = (id: string | null | undefined) => isAutomationsProject(snap, id);
   const [name, setName] = useState(automation?.name ?? "");
   const [prompt, setPrompt] = useState(automation?.prompt ?? "");
   const [place, setPlace] = useState<Place>(() =>
@@ -653,7 +667,7 @@ function Editor({
       ? initialPlace
       : automation.task != null
         ? { kind: "task", task: automation.task }
-        : automation.project === scratch
+        : isScratch(automation.project)
           ? { kind: "none" }
           : { kind: "project", project: automation.project },
   );
@@ -672,8 +686,10 @@ function Editor({
   const home = automation ? (taskOn(automation.id)?.host ?? "") : null;
   const hostOf = (p: Place) => home ?? placeHost(p);
   const offered = (p: Place) => home == null || placeHost(p) === home;
-  const installed = agents.filter((a) => a.installed);
-  const projects = userProjects(snap).filter((p) => p.id !== scratch && offered({ kind: "project", project: p.id }));
+  const targetHost = hostOf(place);
+  const availableAgents = env !== undefined ? agentOptions(checksOn(targetHost || undefined, env)) : agents;
+  const installed = availableAgents.filter((a) => a.installed);
+  const projects = userProjects(snap).filter((p) => !isScratch(p.id) && offered({ kind: "project", project: p.id }));
   const tasks = userProjects(snap).flatMap((p) =>
     p.tasks.filter((x) => !x.untitled && offered({ kind: "task", task: x.id })).map((task) => ({ task, project: p })),
   );
@@ -796,7 +812,7 @@ function Editor({
             <optgroup label={t("automation.whereInTask")}>
               {tasks.map(({ task, project }) => (
                 <option key={task.id} value={`t:${task.id}`}>
-                  {`${project.id === scratch ? t("automation.noProject") : project.name} · ${task.title}`}
+                  {`${isScratch(project.id) ? t("automation.noProject") : project.name} · ${task.title}`}
                 </option>
               ))}
             </optgroup>

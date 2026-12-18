@@ -253,7 +253,7 @@ impl Engine {
             millis += 1;
         }
         let dir = self.own_accounts(kind).join(format!("{millis:015}"));
-        plugin.prepare_account(&dir)?;
+        plugin.prepare_account_in(&dir, &self.live.home)?;
         Ok(dir)
     }
 
@@ -557,12 +557,23 @@ pub struct AccountStatus {
     pub email: Option<String>,
 }
 
-/// 查一个账号的登录状态。要一小会儿，不要拿着引擎的锁调用。
+/// Checks an account's sign-in status against the default user home. Do not hold the engine lock while calling.
 pub fn account_status(agents: &Registry, kind: &AgentKind, account: &Account) -> AccountStatus {
-    if agents.get(kind).is_ok_and(|p| p.uses_own_provider(account)) {
+    account_status_in(agents, kind, account, &duolo_agent::Home::User)
+}
+
+/// Checks an account's sign-in status within `home` (respecting tenant agent-home isolation). Do not hold the engine
+/// lock while calling.
+pub fn account_status_in(
+    agents: &Registry,
+    kind: &AgentKind,
+    account: &Account,
+    home: &duolo_agent::Home,
+) -> AccountStatus {
+    if agents.get(kind).is_ok_and(|p| p.uses_own_provider_in(account, home)) {
         return AccountStatus { signed_in: Some(true), email: None };
     }
-    let Some(status) = agents.get(kind).ok().and_then(|p| p.account_status_of(account)) else {
+    let Some(status) = agents.get(kind).ok().and_then(|p| p.account_status_in(account, home)) else {
         return AccountStatus::default();
     };
     let status = OneShot { env_remove: agents.env_remove(), ..status };

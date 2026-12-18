@@ -81,8 +81,10 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `DELETE /v1/devices/:id` | 解除一台设备：它的登录会话失效，连接断开 |
 | `PUT /v1/devices/me/push` | 上报推送令牌：`{ kind: "apns" \| "fcm", token, sandbox?, locale? }`。`sandbox` 是 iPhone 的开发版，`locale` 用来选通用文案的语言。`DELETE` 不再推送 |
 | `POST /v1/push` | 只有电脑端能调：提醒一台配对的手机，`{ to, id, body, collapse? }` → `{ sent }`。`body` 和转发的消息一样是加密的（最多 2 KB）。`collapse`（可选，最多 64 个 `A-Z a-z 0-9 _ -`）作为 `apns-collapse-id` 交给 APNs，手机上同一个任务只显示最新一条；它由电脑用服务器没有的密钥算出来。手机在任意节点在线时跳过推送，失效的令牌会删除。每对电脑和手机十分钟最多尝试推送 60 次，限流时返回 HTTP 429 和 `Retry-After`。推送服务请求失败时返回 HTTP 424 和 `sent: false` |
-| `POST /v1/pairings` | 电脑端生成一次性配对码（10 分钟有效），放进二维码；手机调用返回 `desktopOnly` |
+| `POST /v1/pairings` | 电脑端生成一次性配对码（10 分钟有效，可选 `{ kind: "phone" \| "client" }`，默认 `"phone"`）；手机或远程客户端调用返回 `desktopOnly` |
+| `POST /v1/pairings/client` | 电脑端生成一次性远程桌面客户端配对码（10 分钟有效，同一台主机最多可同时保留 32 个未使用的客户端邀请码） |
 | `POST /v1/pairings/claim` | 手机用配对码配对：`{ code, device }` → `{ token, device, desktop }`（含电脑端的公钥；`token` 是手机连这台电脑专用的）。带着登录（`Authorization`）时电脑并入手机的账号；`AUTH_REQUIRED` 时不登录回 `signInRequired`；电脑在别的账号下回 `pairingOtherAccount` |
+| `POST /v1/pairings/claim-client` | 远程 Duolo 桌面客户端认领客户端配对码（不并入或接管主机的账号）：`{ code, device: { name, publicKey } }` → `{ token, device, desktop }`。登记为 `"client"` 会话，仅允许与该主机转发 `transient` 端到端加密消息，看不到其他客户端或手机，也不能使用离线信箱、图片暂存、推送或语音接口 |
 | `PUT /v1/blobs/:id` | 存一张发送方加密好的图片（请求体，`application/octet-stream`），收件设备写在 `Duolo-To` 请求头里，必须是同一个用户的。解密的密钥只放在端到端加密的命令里（见 `docs/design/attachments.md`）。`id` 是 16 到 64 个 `A-Z a-z 0-9 _ -`；同一张重发没关系，编号被别的图片占了回 `exists`。单张最大 `BLOB_MAX_MB`，一个用户等着取的合计最多 `BLOB_QUOTA_MB`（`blobQuotaExceeded`），每台设备每分钟最多 60 张。和消息保存一样久（`MAILBOX_TTL_DAYS`） |
 | `GET /v1/blobs/:id`、`DELETE /v1/blobs/:id` | 收件设备（或发送方）取加密的图片，存好以后删掉 |
 | `GET /v1/connect` | WebSocket 转发，协议见 `src/relay.ts` |

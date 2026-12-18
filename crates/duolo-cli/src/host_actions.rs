@@ -19,26 +19,33 @@ pub fn register(engine: &mut Engine) {
     engine.add_action(Arc::new(InstallPlugin));
 }
 
-/// The command line's tools: read from the plugin registry once per process, each run in a host started for it.
+type CachedTools = Option<(Option<std::time::SystemTime>, Vec<duolo_plugin_host::bot_tools::BotTool>)>;
+
+/// The command line's tools: cached per data folder until `plugins.json` changes, each run in a host started for it.
 pub(crate) fn register_cli_tools(engine: &mut Engine, paths: &Paths) {
-    let listed = std::sync::OnceLock::new();
+    let cached: Arc<Mutex<CachedTools>> = Arc::default();
     let registry_paths = paths.clone();
     let list = move || {
-        listed
-            .get_or_init(|| {
-                duolo_plugin_host::bot_tools::list(&duolo_plugin_host::Registry::load(
-                    &registry_paths,
-                    crate::builtins(),
-                ))
-            })
-            .clone()
+        let stamp = std::fs::metadata(registry_paths.plugin_state_file()).and_then(|m| m.modified()).ok();
+        let mut guard = cached.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((prev_stamp, tools)) = guard.as_ref() {
+            if *prev_stamp == stamp {
+                return tools.clone();
+            }
+        }
+        let tools =
+            duolo_plugin_host::bot_tools::list(&duolo_plugin_host::Registry::load(&registry_paths, crate::builtins()));
+        *guard = Some((stamp, tools.clone()));
+        tools
     };
     let paths = paths.clone();
+    let keychain_home = keychain_home_for(&paths);
     let run: ToolRunner = Arc::new(move |plugin: &str, tool: &str, params: Value| {
         let options = duolo_plugin_host::HostOptions {
             schedules: false,
             natives: duolo_builtins::natives(),
             builtins: crate::builtins().clone(),
+            secrets: Arc::new(duolo_plugin_host::secrets::Keychain::for_home(keychain_home.clone())),
             ..Default::default()
         };
         let host = duolo_plugin_host::Host::start(paths.clone(), Arc::new(crate::plugin::CliDesk), options);
@@ -47,6 +54,15 @@ pub(crate) fn register_cli_tools(engine: &mut Engine, paths: &Paths) {
         result.map_err(|e| e.into_user_error().into())
     });
     engine.add_action_source(tools_source(list, run));
+}
+
+fn keychain_home_for(paths: &Paths) -> Option<std::path::PathBuf> {
+    let default_home = duolo_core::process::home_dir();
+    if !default_home.as_os_str().is_empty() && paths.root() == default_home.join(".duolo") {
+        None
+    } else {
+        Some(paths.root().to_path_buf())
+    }
 }
 
 /// Installs a plugin from a catalog or a git repository. It leaves this computer and runs someone else's code,

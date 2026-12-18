@@ -34,7 +34,16 @@ import type { RawData, WebSocket } from "ws";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
-import type { Device, Store } from "./store.js";
+import { DESKTOP_PLATFORMS, type Device, type Store } from "./store.js";
+
+/** Whether `viewer` is permitted to see `peer` in device lists and presence notifications.
+ *  Remote desktop `'client'` peers belong to independent users of a shared server host: they may only see the host
+ *  computer(s), never other tenants' `'client'` devices or the host operator's phones. */
+function canSeePeer(viewer: Device["platform"], peer: Device["platform"]): boolean {
+  if (viewer === "client") return DESKTOP_PLATFORMS.includes(peer);
+  if (viewer === "ios" || viewer === "android") return peer !== "client";
+  return true;
+}
 
 /** 一台设备的离线信箱最多存多少条。正常使用远远到不了，防的是出错的客户端把数据库塞满。 */
 export const MAILBOX_LIMIT = 10_000;
@@ -84,11 +93,11 @@ export type BusEvent =
   | { kind: "deliver"; to: string; id: string }
   | { kind: "transient"; to: string; id: string }
   /** `instance`: the one it is (was) connected to; older servers leave it out. */
-  | { kind: "presence"; user: string; device: string; online: boolean; instance?: string }
+  | { kind: "presence"; user: string; device: string; online: boolean; instance?: string; platform?: Device["platform"] }
   /** Every `presenceMs` (and answering a rollcall): the devices connected to `instance`, still there. */
-  | { kind: "present"; instance: string; devices: { user: string; device: string }[] }
+  | { kind: "present"; instance: string; devices: { user: string; device: string; platform?: Device["platform"] }[] }
   /** `user`: whose device was removed (code 4401), for its peers there to forget it; older servers leave it out. */
-  | { kind: "disconnect"; device: string; code: number; reason: string; user?: string }
+  | { kind: "disconnect"; device: string; code: number; reason: string; user?: string; platform?: Device["platform"] }
   /** 刚开始监听的实例点名：别的实例把自己连着的设备重新报一遍在线。 */
   | { kind: "rollcall" };
 
@@ -200,6 +209,7 @@ const PRESENT_CHUNK = 50;
 /** A device connected to another instance, as the bus said: which one (none from older servers) and when it last did. */
 interface Elsewhere {
   user: string;
+  platform?: Device["platform"];
   instance?: string;
   at: number;
 }
@@ -216,6 +226,9 @@ export class Hub {
   private readonly targets = new Map<string, { device: Device; at: number }>();
   /** For each device sent to: messages since its mailbox was last counted, and whether it was full then. */
   private readonly mailboxes = new Map<string, { sends: number; full: boolean }>();
+  /** Serializes cross-instance transient drains per recipient device so bursty PgBus notifications stay ordered. */
+  private readonly transientDraining = new Set<string>();
+  private readonly transientAgain = new Set<string>();
   private readonly heartbeat: NodeJS.Timeout;
   private readonly presence: NodeJS.Timeout;
   private closing = false;
@@ -245,7 +258,11 @@ export class Hub {
 
   /** Names this instance's devices on the bus, a chunk at a time. */
   private announce() {
-    const devices = [...this.sockets.values()].map((c) => ({ user: c.device.userId, device: c.device.id }));
+    const devices = [...this.sockets.values()].map((c) => ({
+      user: c.device.userId,
+      device: c.device.id,
+      platform: c.device.platform,
+    }));
     for (let i = 0; i < devices.length; i += PRESENT_CHUNK) {
       void this.bus?.publish({ kind: "present", instance: this.instance, devices: devices.slice(i, i + PRESENT_CHUNK) });
     }
@@ -257,7 +274,7 @@ export class Hub {
     for (const [device, seen] of this.elsewhere) {
       if (seen.instance && now - seen.at > 3 * this.presenceMs) {
         this.elsewhere.delete(device);
-        this.tellUser(seen.user, device, false);
+        this.tellUser(seen.user, device, false, seen.platform);
       }
     }
   }
@@ -268,9 +285,13 @@ export class Hub {
   }
 
   /** This instance's devices of `user` (but `device` itself) learn that it came or went. */
-  private tellUser(user: string, device: string, online: boolean) {
+  private tellUser(user: string, device: string, online: boolean, peerPlatform?: Device["platform"]) {
     for (const conn of this.sockets.values()) {
-      if (conn.device.userId === user && conn.device.id !== device) {
+      if (
+        conn.device.userId === user &&
+        conn.device.id !== device &&
+        (peerPlatform === undefined ? conn.device.platform !== "client" : canSeePeer(conn.device.platform, peerPlatform))
+      ) {
         send(conn.socket, { type: "presence", device, online });
       }
     }
@@ -326,10 +347,16 @@ export class Hub {
       if (this.sockets.get(device.id)?.socket !== socket) return;
       this.sockets.delete(device.id);
       void this.store.touch(device.id);
-      void this.broadcastPresence(device, false, () => !this.sockets.has(device.id));
+      void this.broadcastPresence(
+        device,
+        false,
+        () => !this.sockets.has(device.id) && !this.onlineElsewhere(device.id),
+      );
     });
     await this.store.touch(device.id);
-    const peers = (await this.store.devicesOf(device.userId)).filter((d) => d.id !== device.id);
+    const peers = (await this.store.devicesOf(device.userId)).filter(
+      (d) => d.id !== device.id && canSeePeer(device.platform, d.platform),
+    );
     send(socket, { type: "hello", device: this.peerView(device), peers: peers.map((p) => this.peerView(p)) });
     await this.broadcastPresence(device, true, () => this.sockets.get(device.id)?.socket === socket);
     // What came while it was away; as fast as it reads, so not waited for here.
@@ -388,15 +415,29 @@ export class Hub {
   /** A device of `userId` was removed (unlinked, signed out): its connection closes, here or on another instance, and
    * the user's other devices learn it is gone (a computer would list it until it next connects). */
   disconnect(deviceId: string, userId: string) {
+    const cachedPlatform = this.sockets.get(deviceId)?.device.platform ?? this.targets.get(deviceId)?.device.platform;
     this.targets.delete(deviceId);
     this.sockets.get(deviceId)?.socket.close(4401, "unlinked");
-    this.tellRemoved(userId, deviceId);
-    this.bus?.publish({ kind: "disconnect", device: deviceId, code: 4401, reason: "unlinked", user: userId });
+    this.tellRemoved(userId, deviceId, cachedPlatform);
+    this.bus?.publish({
+      kind: "disconnect",
+      device: deviceId,
+      code: 4401,
+      reason: "unlinked",
+      user: userId,
+      platform: cachedPlatform,
+    });
   }
 
-  private tellRemoved(user: string, device: string) {
+  private tellRemoved(user: string, device: string, peerPlatform?: Device["platform"]) {
     for (const conn of this.sockets.values()) {
-      if (conn.device.userId === user && conn.device.id !== device) send(conn.socket, { type: "removed", device });
+      if (
+        conn.device.userId === user &&
+        conn.device.id !== device &&
+        (peerPlatform === undefined ? conn.device.platform !== "client" : canSeePeer(conn.device.platform, peerPlatform))
+      ) {
+        send(conn.socket, { type: "removed", device });
+      }
     }
   }
 
@@ -418,33 +459,32 @@ export class Hub {
         return;
       }
       case "transient": {
-        const conn = this.sockets.get(event.to);
-        if (!conn) return;
-        const e = await this.store.takeTransient(event.to, event.id);
-        if (e) send(conn.socket, { type: "message", id: e.id, from: e.from, body: e.body, at: e.createdAt.toISOString(), transient: true });
+        await this.flushTransient(event.to);
         return;
       }
       case "presence": {
-        // 设备换到了这台实例上：别处旧连接断开的"离线"不算数。
         if (!event.online && this.sockets.has(event.device)) return;
         if (event.online) {
-          this.elsewhere.set(event.device, { user: event.user, instance: event.instance, at: Date.now() });
+          this.elsewhere.set(event.device, {
+            user: event.user,
+            platform: event.platform,
+            instance: event.instance,
+            at: Date.now(),
+          });
         } else {
-          // Gone from an instance it had already left for a third one: still there.
           const seen = this.elsewhere.get(event.device);
           if (seen?.instance && event.instance && seen.instance !== event.instance) return;
           this.elsewhere.delete(event.device);
         }
-        this.tellUser(event.user, event.device, event.online);
+        this.tellUser(event.user, event.device, event.online, event.platform);
         return;
       }
       case "present":
-        for (const { user, device } of event.devices) {
+        for (const { user, device, platform } of event.devices) {
           if (this.sockets.has(device)) continue;
           const known = this.elsewhere.has(device);
-          this.elsewhere.set(device, { user, instance: event.instance, at: Date.now() });
-          // Missed it coming (this instance started after): its peers here learn it now.
-          if (!known) this.tellUser(user, device, true);
+          this.elsewhere.set(device, { user, platform, instance: event.instance, at: Date.now() });
+          if (!known) this.tellUser(user, device, true, platform);
         }
         return;
       case "rollcall":
@@ -452,10 +492,9 @@ export class Hub {
         return;
       case "disconnect": {
         if (event.code === 4401 || event.code === CLOSE_MOVED) this.targets.delete(event.device);
-        if (event.code === 4401 && event.user) this.tellRemoved(event.user, event.device);
+        if (event.code === 4401 && event.user) this.tellRemoved(event.user, event.device, event.platform);
         const conn = this.sockets.get(event.device);
         if (!conn) return;
-        // 被别处的新连接顶掉：先摘掉，关闭时不再广播"离线"（它在别处在线）。
         if (event.code === 4000) this.sockets.delete(event.device);
         conn.socket.close(event.code, event.reason);
         return;
@@ -491,6 +530,12 @@ export class Hub {
         if (Buffer.byteLength(body) > this.maxMessageBytes) return send(socket, { type: "error", code: "tooLarge", id });
         const target = await this.target(to);
         if (!target || target.userId !== device.userId) return send(socket, { type: "error", code: "unknownDevice", id });
+        if (device.platform === "client" && !DESKTOP_PLATFORMS.includes(target.platform)) {
+          return send(socket, { type: "error", code: "unknownDevice", id });
+        }
+        if ((device.platform === "client" || target.platform === "client") && !(parsed.transient || parsed.ttl === 0)) {
+          return send(socket, { type: "error", code: "badRequest", id });
+        }
         if (parsed.transient || parsed.ttl === 0) {
           const online = this.sockets.get(to);
           if (online) {
@@ -515,6 +560,38 @@ export class Hub {
         else this.bus?.publish({ kind: "deliver", to, id });
         return;
       }
+    }
+  }
+
+  /** Drains cross-instance transient frames for `to` one batch at a time in strict `seq` order. */
+  private async flushTransient(to: string) {
+    if (!this.sockets.has(to)) return;
+    if (this.transientDraining.has(to)) {
+      this.transientAgain.add(to);
+      return;
+    }
+    this.transientDraining.add(to);
+    try {
+      while (this.sockets.has(to)) {
+        this.transientAgain.delete(to);
+        const batch = await this.store.drainTransient(to);
+        const conn = this.sockets.get(to);
+        if (!conn) return;
+        for (const e of batch) {
+          send(conn.socket, {
+            type: "message",
+            id: e.id,
+            from: e.from,
+            body: e.body,
+            at: e.createdAt.toISOString(),
+            transient: true,
+          });
+        }
+        if (batch.length === 0 && !this.transientAgain.has(to)) return;
+      }
+    } finally {
+      this.transientDraining.delete(to);
+      this.transientAgain.delete(to);
     }
   }
 
@@ -548,10 +625,19 @@ export class Hub {
     if (!still()) return;
     for (const peer of peers) {
       const conn = this.sockets.get(peer.id);
-      if (conn && peer.id !== device.id) send(conn.socket, { type: "presence", device: device.id, online });
+      if (conn && peer.id !== device.id && canSeePeer(conn.device.platform, device.platform)) {
+        send(conn.socket, { type: "presence", device: device.id, online });
+      }
     }
     if (this.closing) return;
-    await this.bus?.publish({ kind: "presence", user: device.userId, device: device.id, online, instance: this.instance });
+    await this.bus?.publish({
+      kind: "presence",
+      user: device.userId,
+      device: device.id,
+      online,
+      instance: this.instance,
+      platform: device.platform,
+    });
   }
 
   private fail(socket: WebSocket, err: unknown) {

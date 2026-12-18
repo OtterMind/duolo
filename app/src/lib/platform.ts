@@ -31,9 +31,10 @@ export function pluginFileUrl(plugin: string, file: string) {
 }
 
 /** The URL of an image sent with a message (served by crates/duolo-app/src/image_files.rs). */
-export function imageUrl(image: { id: string; mime: string }) {
+export function imageUrl(image: { id: string; mime: string }, host?: string) {
   const ext = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" }[image.mime] ?? "";
-  return `${convertFileSrc("", "duolo-image")}${encodeURIComponent(image.id)}.${ext}`;
+  const query = host ? `?host=${encodeURIComponent(host)}` : "";
+  return `${convertFileSrc("", "duolo-image")}${encodeURIComponent(image.id)}.${ext}${query}`;
 }
 
 /** The voice shortcuts you can pick from, written the macOS way (see crates/duolo-app/src/voice_key.rs). */

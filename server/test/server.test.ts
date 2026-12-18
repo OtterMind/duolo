@@ -537,6 +537,111 @@ describe("Duolo server", () => {
     expect(unlink).toEqual({ status: 403, json: { error: "desktopOnly" } });
   });
 
+  it("pairs multiple concurrent remote desktop clients with isolated visibility and transient-only relay access", async () => {
+    // Generate two concurrent client invite codes (`userA` and `userB`) without invalidating the first, and ensure
+    // phone pairing codes cannot be consumed via `claim-client` (nor client codes via phone `claim`).
+    const phonePair = await call("/v1/pairings", { token: macToken, method: "POST" });
+    expect(phonePair.status).toBe(200);
+    expect(
+      (
+        await call("/v1/pairings/claim-client", {
+          body: { code: phonePair.json.code, device: { name: "Wrong Kind", publicKey: key("wk") } },
+        })
+      ).status,
+    ).toBe(404);
+
+    const pairA = await call("/v1/pairings/client", { token: macToken, method: "POST" });
+    const pairB = await call("/v1/pairings/client", { token: macToken, method: "POST" });
+    expect(pairA.status).toBe(200);
+    expect(pairB.status).toBe(200);
+    expect(pairA.json.code).not.toBe(pairB.json.code);
+
+    // Phone `claim` cannot consume a client invite code.
+    expect(
+      (
+        await call("/v1/pairings/claim", {
+          body: { code: pairA.json.code, device: { name: "Phone", platform: "ios", publicKey: key("ph") } },
+        })
+      ).status,
+    ).toBe(404);
+
+    // Both `pairA` and `pairB` remain valid and claimable concurrently!
+    const claimedA = await call("/v1/pairings/claim-client", {
+      body: { code: pairA.json.code, device: { name: "User A Mac", publicKey: key("clientA") } },
+    });
+    const claimedB = await call("/v1/pairings/claim-client", {
+      body: { code: pairB.json.code, device: { name: "User B Linux", publicKey: key("clientB") } },
+    });
+    expect(claimedA.status).toBe(200);
+    expect(claimedB.status).toBe(200);
+    expect(claimedA.json.device.platform).toBe("client");
+    expect(claimedA.json.desktop.id).toBe(macId);
+
+    const clientTokenA = claimedA.json.token as string;
+    const clientIdA = claimedA.json.device.id as string;
+    const clientTokenB = claimedB.json.token as string;
+    const clientIdB = claimedB.json.device.id as string;
+
+    // A claimed remote client cannot create pairings, re-register as a desktop, upload blobs, unlink the host,
+    // enumerate sibling session tokens via better-auth, delete the host user, or read/delete account state.
+    expect((await call("/v1/pairings", { token: clientTokenA, method: "POST" })).status).toBe(403);
+    expect((await call("/v1/pairings/client", { token: clientTokenA, method: "POST" })).status).toBe(403);
+    expect(
+      (await call("/v1/devices", { token: clientTokenA, body: { name: "Escalate", platform: "mac", publicKey: key("e") } }))
+        .status,
+    ).toBe(403);
+    expect((await call(`/v1/devices/${macId}`, { token: clientTokenA, method: "DELETE" })).status).toBe(403);
+    expect((await call("/v1/auth/get-session", { token: clientTokenA })).status).toBe(403);
+    expect((await call("/v1/auth/list-sessions", { token: clientTokenA })).status).toBe(403);
+    expect((await call("/v1/auth/delete-anonymous-user", { token: clientTokenA, method: "POST", body: {} })).status).toBe(403);
+    expect((await call("/v1/account", { token: clientTokenA })).status).toBe(403);
+    expect((await call("/v1/account", { token: clientTokenA, method: "DELETE" })).status).toBe(403);
+    expect((await call("/v1/account/sign-out", { token: clientTokenA, method: "POST" })).status).toBe(403);
+    // Device-bound host tokens also cannot enumerate sibling session bearer tokens via `/v1/auth/list-sessions`.
+    expect((await call("/v1/auth/list-sessions", { token: macToken })).status).toBe(403);
+
+    // Client A only sees itself and the host computer in GET /v1/devices — never Client B or phones!
+    const listedForA = await call("/v1/devices", { token: clientTokenA });
+    expect(listedForA.status).toBe(200);
+    const idsSeenByA = (listedForA.json.devices as { id: string }[]).map((d) => d.id).sort();
+    expect(idsSeenByA).toEqual([clientIdA, macId].sort());
+
+    // Host and remote client exchange transient frames over /v1/connect, while persistent mailbox frames and
+    // client-to-client sends are rejected.
+    const hostWs = new Client(macToken);
+    const clientWsA = new Client(clientTokenA);
+    const clientWsB = new Client(clientTokenB);
+    await hostWs.waitFor((m) => m.type === "hello", "host hello");
+    const helloA = await clientWsA.waitFor((m) => m.type === "hello", "clientA hello");
+    await clientWsB.waitFor((m) => m.type === "hello", "clientB hello");
+    expect((helloA.peers as { id: string }[]).map((p) => p.id)).toEqual([macId]);
+
+    // Non-transient send from a client is rejected (`badRequest`).
+    clientWsA.send({ type: "send", to: macId, id: "non-transient", body: "blocked" });
+    await clientWsA.waitFor((m) => m.type === "error" && m.id === "non-transient" && m.code === "badRequest", "reject persistent");
+
+    // Client-to-client send is rejected (`unknownDevice`).
+    clientWsA.send({ type: "send", to: clientIdB, id: "lateral", body: "blocked", transient: true });
+    await clientWsA.waitFor((m) => m.type === "error" && m.id === "lateral" && m.code === "unknownDevice", "reject lateral");
+
+    clientWsA.send({ type: "send", to: macId, id: "rpc-1", body: "opaque-req", transient: true });
+    const req = await hostWs.waitFor((m) => m.type === "message" && m.id === "rpc-1", "host receives rpc-1");
+    expect(req.from).toBe(clientIdA);
+    expect(req.body).toBe("opaque-req");
+
+    hostWs.send({ type: "send", to: clientIdA, id: "rpc-2", body: "opaque-resp", transient: true });
+    const resp = await clientWsA.waitFor((m) => m.type === "message" && m.id === "rpc-2", "client receives rpc-2");
+    expect(resp.from).toBe(macId);
+    expect(resp.body).toBe("opaque-resp");
+
+    // Host revokes both remote clients.
+    expect((await call(`/v1/devices/${clientIdA}`, { token: macToken, method: "DELETE" })).status).toBe(200);
+    expect((await call(`/v1/devices/${clientIdB}`, { token: macToken, method: "DELETE" })).status).toBe(200);
+    await hostWs.closeAndWait();
+    await clientWsA.closeAndWait();
+    await clientWsB.closeAndWait();
+  });
+
   it("limits how often pairing codes can be guessed", async () => {
     const guess = () =>
       call("/v1/pairings/claim", { body: { code: "AAAAAAAA", device: { name: "x", platform: "ios", publicKey: key("g") } } });

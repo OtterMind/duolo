@@ -34,6 +34,9 @@ struct HostCache {
     phone: Option<RemotePart>,
     stale: bool,
     fetching: bool,
+    /// Persistent servers keep running after the desktop quits, so their live agents are not interrupted by closing the
+    /// desktop window.
+    persistent: bool,
 }
 
 impl std::fmt::Debug for Remote {
@@ -63,9 +66,20 @@ impl Remote {
         self.lock().hosts.iter().map(|(host, c)| (host.clone(), c.states.clone())).collect()
     }
 
-    /// The agents' sessions and reviews on the connected hosts that quitting the desktop would stop.
+    /// The agents' sessions and reviews currently live across all connected hosts.
     pub fn live_agents(&self) -> usize {
         self.lock().hosts.values().map(|c| c.states.live).sum()
+    }
+
+    /// The agents' sessions and reviews on ephemeral hosts (such as WSL) that quitting the desktop would stop.
+    /// Persistent remote servers keep running independently in the background and are excluded.
+    pub fn stopping_live_agents(&self) -> usize {
+        self.lock().hosts.values().filter(|c| !c.persistent).map(|c| c.states.live).sum()
+    }
+
+    /// Records whether `host` is a persistent server whose lifecycle is independent of the desktop process.
+    pub fn set_persistent(&self, host: &str, persistent: bool) {
+        self.lock().hosts.entry(host.to_string()).or_default().persistent = persistent;
     }
 
     /// The hosts' task events since the last call, in the desktop's numbering.
@@ -156,5 +170,26 @@ impl Remote {
             None => cache.stale = true,
         }
         part
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excludes_persistent_hosts_from_stopping_live_agents() {
+        let remote = Remote::default();
+        remote.set_persistent("wsl:Ubuntu", false);
+        remote.set_states("wsl:Ubuntu", StatesReport { live: 2, ..Default::default() });
+        remote.set_persistent("server:prod", true);
+        remote.set_states("server:prod", StatesReport { live: 5, ..Default::default() });
+
+        assert_eq!(remote.live_agents(), 7);
+        assert_eq!(remote.stopping_live_agents(), 2);
+
+        remote.forget("wsl:Ubuntu");
+        assert_eq!(remote.live_agents(), 5);
+        assert_eq!(remote.stopping_live_agents(), 0);
     }
 }

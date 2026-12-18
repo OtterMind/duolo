@@ -55,16 +55,25 @@ pub struct Check {
     pub can_sign_in: bool,
 }
 
-/// 检查 git、每一种 Agent（默认的写代码和审阅 Agent 排在前面）、语音。
-/// 会同时调用各个命令的 `--version`，一般一秒内，最长 [`VERSION_TIMEOUT`]，界面里请在后台线程调用。
+/// Checks git, every registered agent (default writer and reviewer first), and voice configuration.
 pub fn check_environment(config: &Config, agents: &Registry) -> Vec<Check> {
+    check_environment_in(config, agents, &duolo_agent::Home::User)
+}
+
+/// Like [`check_environment`], probing agent sign-in status within `home` so multi-user server tenants never read the
+/// server operator's OS `$HOME` credentials.
+pub fn check_environment_in(config: &Config, agents: &Registry, home: &duolo_agent::Home) -> Vec<Check> {
     let mut kinds: Vec<AgentKind> = vec![config.writer.clone(), config.reviewer.clone()];
     kinds.extend(agents.iter().map(|plugin| plugin.kind()));
     let mut seen = std::collections::HashSet::new();
     kinds.retain(|k| !agents.excluded(k) && seen.insert(k.clone()));
+    let locale = duolo_core::i18n::locale();
     let mut checks: Vec<Check> = thread::scope(|scope| {
-        let git = scope.spawn(|| command_check(CheckKind::Git, "git", "git"));
-        let found: Vec<_> = kinds.iter().map(|kind| scope.spawn(|| agent_check(agents, kind))).collect();
+        let git = scope.spawn(|| duolo_core::i18n::with_locale(locale, || command_check(CheckKind::Git, "git", "git")));
+        let found: Vec<_> = kinds
+            .iter()
+            .map(|kind| scope.spawn(|| duolo_core::i18n::with_locale(locale, || agent_check(agents, kind, home))))
+            .collect();
         std::iter::once(git).chain(found).filter_map(|check| check.join().ok()).collect()
     });
     checks.push(Check {
@@ -104,7 +113,7 @@ pub(crate) fn agent_usable(plugin: &duolo_agent::Plugin) -> bool {
     !is_older(&version, min)
 }
 
-fn agent_check(agents: &Registry, kind: &AgentKind) -> Check {
+fn agent_check(agents: &Registry, kind: &AgentKind, home: &duolo_agent::Home) -> Check {
     match agents.get(kind) {
         Ok(plugin) => {
             let check = command_check(CheckKind::Agent, plugin.name(), plugin.command());
@@ -115,6 +124,7 @@ fn agent_check(agents: &Registry, kind: &AgentKind) -> Check {
             } else {
                 plugin.update_command(Some(&check.version)).is_some()
             };
+            let default_acc = duolo_agent::Account::default_account();
             Check {
                 agent: kind.0.clone(),
                 install: plugin.install().to_string(),
@@ -126,11 +136,11 @@ fn agent_check(agents: &Registry, kind: &AgentKind) -> Check {
                 minimum: too_old.unwrap_or_default().to_string(),
                 app: plugin.installed_app().unwrap_or_default().to_string(),
                 app_opens: plugin.installed_app_path().is_some(),
-                signed_in: if check.ok && plugin.uses_own_provider(&duolo_agent::Account::default_account()) {
+                signed_in: if check.ok && plugin.uses_own_provider_in(&default_acc, home) {
                     Some(true)
                 } else {
                     plugin
-                        .account_status()
+                        .account_status_in(&default_acc, home)
                         .filter(|_| check.ok)
                         .and_then(|status| signed_in(OneShot { env_remove: agents.env_remove(), ..status }))
                 },

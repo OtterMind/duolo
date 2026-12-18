@@ -26,13 +26,34 @@ impl Error {
         Self { code: TIMED_OUT.into(), params: BTreeMap::new(), message }
     }
 
+    /// Authentication failed or a request arrived before the connection completed its `hello` handshake.
+    pub fn unauthorized(message: impl Into<String>) -> Self {
+        Self { code: UNAUTHORIZED.into(), params: BTreeMap::new(), message: message.into() }
+    }
+
     pub fn code(&self) -> &str {
         &self.code
+    }
+
+    /// Formats a non-internal error in the current locale (`error.<code>`), or returns `None` for `internal` errors.
+    pub fn localized(&self) -> Option<String> {
+        if self.code == "internal" {
+            return None;
+        }
+        if self.code == "plain" {
+            return Some(self.message.clone());
+        }
+        let pairs: Vec<(&str, &dyn std::fmt::Display)> =
+            self.params.iter().map(|(k, v)| (k.as_ref(), v as &dyn std::fmt::Display)).collect();
+        Some(duolo_core::tf(&format!("error.{}", self.code), &pairs))
     }
 }
 
 /// The code of [`Error::timed_out`].
 pub(crate) const TIMED_OUT: &str = "timedOut";
+
+/// The code of [`Error::unauthorized`].
+pub const UNAUTHORIZED: &str = "unauthorized";
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

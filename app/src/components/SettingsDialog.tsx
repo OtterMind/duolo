@@ -30,10 +30,11 @@ import { AgentSettings } from "./AgentSettings";
 import { AgentIcon } from "./AgentIcon";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { PhoneSettings } from "./PhoneSettings";
+import { ServerSettings } from "./ServerSettings";
 import { WslSettings } from "./WslSettings";
 import { PluginSettings } from "./PluginSettings";
 
-type Tab = "general" | "appearance" | "agents" | "voice" | "phone" | "wsl" | "accounts" | "plugins" | "about";
+type Tab = "general" | "appearance" | "agents" | "voice" | "phone" | "servers" | "wsl" | "accounts" | "plugins" | "about";
 
 const TAB_KEY = "duolo.settingsTab";
 
@@ -65,6 +66,16 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
   accounts: ["account.autoSwitch", "account.freshSession", "account.add", "usage.title"],
   voice: ["settings.voiceOn", "settings.hotkey", "settings.organize", "settings.voiceWords"],
   phone: ["phone.pair", "phone.paired", "phone.localhost", "phone.hidePreviews"],
+  servers: [
+    "server.intro",
+    "server.add",
+    "server.modeLink",
+    "server.token",
+    "server.localTitle",
+    "server.relayInviteBtn",
+    "server.localDataDir",
+    "host.viewLog",
+  ],
   wsl: ["wsl.intro", "wsl.use", "wsl.notInstalled", "host.viewLog"],
   plugins: [],
   about: ["settings.checkUpdates", "update.autoCheck", "settings.configFile", "settings.dataDir", "settings.agentVersions"],
@@ -116,6 +127,7 @@ export function SettingsDialog({
     [
       { id: "voice", label: t("settings.voice"), icon: Mic },
       { id: "phone", label: t("settings.phone"), icon: Smartphone },
+      { id: "servers", label: t("settings.servers"), icon: Server },
       // WSL exists only on Windows; elsewhere the page isn't there at all.
       ...(isWindows ? [{ id: "wsl" as const, label: t("settings.wsl"), icon: Server }] : []),
     ],
@@ -237,6 +249,7 @@ export function SettingsDialog({
             )}
             {tab === "voice" && <Voice onError={onError} />}
             {tab === "phone" && <PhoneSettings onError={onError} />}
+            {tab === "servers" && <ServerSettings onError={onError} />}
             {tab === "wsl" && <WslSettings onError={onError} />}
             {tab === "accounts" && <AccountSettings key={accountPlugins.revision} onError={onError} />}
             {tab === "agents" && <AgentSettings onError={onError} />}

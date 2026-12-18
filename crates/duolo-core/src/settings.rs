@@ -145,6 +145,9 @@ pub struct Settings {
     /// Keep the computer from idle sleep while an agent is working; on when unset.
     #[serde(default)]
     pub keep_awake: Option<bool>,
+    /// Optional custom data directory for the local background `duolo serve` daemon set from the desktop UI.
+    #[serde(default)]
+    pub server_data_dir: Option<String>,
 }
 
 /// Common build-output and dependency directory names. Directories with `CACHEDIR.TAG` count too (see `duolo_git::build_dirs`).
@@ -237,6 +240,7 @@ impl Default for Settings {
             login_asked: None,
             login_offer_pending: false,
             keep_awake: None,
+            server_data_dir: None,
         }
     }
 }

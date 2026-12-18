@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { visit } from "unist-util-visit";
 import { api, type AgentRef, type Task, type TaskEvent } from "./api";
+import { canRevealLocally } from "./hosts";
 
 /** Decode a local link once. Never turn a protocol or a network share into a worktree path. */
 export function documentPath(uri: string): string | null {
@@ -49,6 +50,7 @@ export function bindDocuments(
   onError: (err: unknown) => void,
   choose?: (choice: DocumentChoice) => void,
 ) {
+  if (!canRevealLocally(task.host)) return () => {};
   const handle = (event: Event) => {
     const { paths, cwd, terminal, at } = (event as CustomEvent<DocumentRequest>).detail;
     const open = (path: string) => {

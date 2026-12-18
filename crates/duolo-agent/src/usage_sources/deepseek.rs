@@ -96,7 +96,7 @@ mod tests {
             default: PathBuf::from("/tmp"),
             command: "dsh-tui".into(),
             env: vec![("DEEPSEEK_API_KEY".into(), "sk-test".into())],
-            env_remove: Vec::new(),
+            ..Default::default()
         };
         let query = DeepSeek.query(&at, 0).unwrap();
         assert_eq!(query.url, DEEPSEEK_BALANCE);

@@ -284,11 +284,28 @@ pub enum Home {
     /// `Plugin::home_for`), those set for this kind of agent in the settings (see [`Home::with_vars`]). A `HOME`
     /// (`USERPROFILE` on Windows) among them is its home folder.
     With(Vec<(String, std::ffi::OsString)>),
+    /// Isolated tenant home on a multi-user server: `root` replaces the server operator's OS `$HOME` as the fallback
+    /// home directory, and `var()` looks only at `vars` without falling back to the server process's OS environment.
+    Tenant { root: PathBuf, vars: Vec<(String, std::ffi::OsString)> },
 }
 
 impl Home {
-    /// Agent 的一个配置文件：设置了 `env` 时是它下面的 `env_file`，否则是家目录下的 `file`。
-    /// 账号文件夹里链接到默认文件夹的（见 `accounts::prepare`），写的是链接指向的文件：直接替换会把链接换成普通文件。
+    /// Creates a tenant-isolated agent home rooted at `root` with explicit environment overrides `vars`.
+    pub fn tenant(root: PathBuf, vars: impl IntoIterator<Item = (String, String)>) -> Self {
+        Self::Tenant { root, vars: vars.into_iter().map(|(k, v)| (k, std::ffi::OsString::from(v))).collect() }
+    }
+
+    /// Returns the isolated tenant root when running in multi-user tenant mode.
+    pub fn tenant_root(&self) -> Option<&Path> {
+        match self {
+            Self::Tenant { root, .. } => Some(root.as_path()),
+            _ => None,
+        }
+    }
+
+    /// Returns an agent's configuration file path: `env_file` under `env` when configured, else `file` under home.
+    /// Symlinks inside secondary account folders (see `accounts::prepare`) are resolved to their target so updates edit
+    /// the target file rather than replacing the symlink.
     /// A folder in `env` is read as the agent reads it, from `cwd` (where it runs) when relative.
     pub(crate) fn config_file(&self, file: &str, env: Option<&str>, env_file: Option<&str>, cwd: &Path) -> PathBuf {
         match self {
@@ -306,11 +323,18 @@ impl Home {
         }
     }
 
-    /// The agent's home folder: the `HOME` it is started with when one is set for it, else the user's.
+    /// The agent's home folder: the `HOME` it is started with when one is set for it, else the tenant root or user's.
     pub(crate) fn home(&self) -> PathBuf {
         let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
         match self {
             Self::At(home) => home.clone(),
+            Self::Tenant { root, vars } => vars
+                .iter()
+                .rev()
+                .find(|(var, _)| same_var(var, name, cfg!(windows)))
+                .map(|(_, value)| PathBuf::from(value))
+                .filter(|dir| dir.is_absolute())
+                .unwrap_or_else(|| root.clone()),
             Self::With(vars) => vars
                 .iter()
                 .rev()
@@ -331,7 +355,7 @@ impl Home {
         }
     }
 
-    /// Agent 的环境变量 `name` 设成的文件夹；没设、是空的时为 None。测试用的指定目录不看环境变量。
+    /// Directory named by the agent's environment variable `name`, or `None` when unset/empty (or in `Home::At`).
     pub(crate) fn env_dir(&self, name: &str) -> Option<PathBuf> {
         match self {
             Self::At(_) => None,
@@ -344,22 +368,27 @@ impl Home {
         self.env_dir(name).map(|path| agent_path(&path, &self.home(), cwd))
     }
 
-    /// Agent 看到的环境变量。
     /// The agent also starts with `vars` (after the ones it has, so they win), e.g. those the user set for this
-    /// kind of agent in Duolo's settings: where it keeps its data follows them. A test folder (`At`) stays.
+    /// kind of agent in Duolo's settings: where it keeps its data follows them. A test folder (`At`) stays, and a
+    /// tenant home (`Tenant`) preserves its isolated `root`.
     pub fn with_vars(&self, vars: impl IntoIterator<Item = (String, String)>) -> Home {
         let added = vars.into_iter().map(|(k, v)| (k, std::ffi::OsString::from(v)));
         match self {
             Self::At(_) => self.clone(),
             Self::User => Self::With(added.collect()),
             Self::With(had) => Self::With(had.iter().cloned().chain(added).collect()),
+            Self::Tenant { root, vars: had } => {
+                Self::Tenant { root: root.clone(), vars: had.iter().cloned().chain(added).collect() }
+            }
         }
     }
 
     /// The variables the agent is started with beyond Duolo's own environment (see [`Home::with_vars`]).
     pub fn vars(&self) -> Vec<(String, String)> {
         match self {
-            Self::With(vars) => vars.iter().map(|(k, v)| (k.clone(), v.to_string_lossy().into_owned())).collect(),
+            Self::With(vars) | Self::Tenant { vars, .. } => {
+                vars.iter().map(|(k, v)| (k.clone(), v.to_string_lossy().into_owned())).collect()
+            }
             _ => Vec::new(),
         }
     }
@@ -373,6 +402,9 @@ impl Home {
 
     fn var(&self, name: &str) -> Option<std::ffi::OsString> {
         match self {
+            Self::Tenant { vars, .. } => {
+                vars.iter().rev().find(|(var, _)| same_var(var, name, cfg!(windows))).map(|(_, value)| value.clone())
+            }
             Self::With(vars) => vars
                 .iter()
                 .rev()
@@ -1299,5 +1331,21 @@ mod tests {
         assert_eq!(user_text(pasted), Some(Entry::User("First line\nsecond line\n\n\nGo on".into())));
         assert_eq!(user_text("<system-reminder>x</system-reminder>"), None);
         assert_eq!(user_text("a <b> c"), Some(Entry::User("a <b> c".into())));
+    }
+
+    #[test]
+    fn tenant_home_never_falls_back_to_process_env_or_operator_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tenant-a");
+        let vars = crate::Registry::load(&duolo_core::Config::default(), dir.path()).0.tenant_home_vars(&root);
+        let home = Home::tenant(root.clone(), vars.clone());
+
+        assert_eq!(home.home(), root);
+        assert_eq!(home.tenant_root(), Some(root.as_path()));
+        // Any variable not explicitly in `vars` returns `None` instead of reading the host process's environment.
+        assert_eq!(home.var("PATH"), None);
+        // Gemini's `GEMINI_CLI_HOME` points directly at `<root>` (where `.gemini` lives), not `<root>/.gemini`.
+        assert_eq!(home.var("GEMINI_CLI_HOME"), Some(root.clone().into_os_string()));
+        assert_eq!(home.var("CODEX_HOME"), Some(root.join(".codex").into_os_string()));
     }
 }

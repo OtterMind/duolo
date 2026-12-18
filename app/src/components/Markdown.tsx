@@ -21,6 +21,9 @@ export function Markdown({ text }: { text: string }) {
   );
 }
 
+/** Whether non-HTTP file paths in rendered Markdown can be opened on this computer (`false` for remote `server:*` tasks). */
+export const LocalLinks = createContext(true);
+
 const InsideLink = createContext(false);
 
 function Image({ src, alt, title }: { src?: string; alt?: string; title?: string }) {
@@ -47,8 +50,9 @@ const COMPONENTS: Components = {
 const NOT_URL = /[\u0080-\uffff]/;
 
 function Link({ href, children }: { href: string; children: ReactNode }) {
+  const localLinks = useContext(LocalLinks);
   if (!/^https?:\/\//i.test(href)) {
-    const path = documentPath(href);
+    const path = localLinks ? documentPath(href) : null;
     if (!path) return <span className="md-link-text">{children}</span>;
     return (
       <button type="button" className="md-document" title={path} onClick={(event) => {

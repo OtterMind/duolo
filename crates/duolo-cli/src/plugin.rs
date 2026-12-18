@@ -610,6 +610,51 @@ pub(crate) fn fetch_from_task_source(
     Ok(serde_json::from_value(answer.map_err(|e| e.into_user_error())?)?)
 }
 
+/// Suggests a git branch name for `prompt` using the active naming-provider plugin (`naming_providers`) and this host's
+/// tenant-isolated quick AI agent (`Engine::quick_agent`), without schedules or desktop UI dependencies.
+pub(crate) fn suggest_branch(host: &duolo_host::HostState, prompt: &str) -> Option<String> {
+    struct AgentDesk(duolo_core::process::OneShot);
+
+    impl duolo_plugin_host::Desk for AgentDesk {
+        fn overview(&self) -> duolo_core::wire::Overview {
+            duolo_core::wire::Overview::default()
+        }
+        fn events_since(&self, _: duolo_core::TaskId, _: u64) -> Vec<duolo_core::TaskEvent> {
+            Vec::new()
+        }
+        fn execute(&self, _: &str, _: duolo_core::Command) -> duolo_core::CommandResult {
+            duolo_core::CommandResult { ok: false, task: None, error: Some("unavailable".into()) }
+        }
+        fn notify(&self, _: &str, _: &str, _: Option<duolo_core::TaskId>) {}
+        fn ask_agent(&self, prompt: &str) -> std::result::Result<String, String> {
+            use duolo_core::process::{output_within, Prompted};
+            let asked = Prompted::new(&self.0, Some(prompt)).ok_or("the agent takes no prompt")?;
+            let (status, out) = output_within(asked, Duration::from_secs(25)).map_err(|e| e.to_string())?;
+            if status.success() {
+                Ok(out)
+            } else {
+                Err(format!("the agent exited with {status}"))
+            }
+        }
+    }
+
+    let (paths, quick) = {
+        let engine = host.engine();
+        (engine.paths().clone(), engine.quick_agent())
+    };
+    let quick = quick?;
+    let options = duolo_plugin_host::HostOptions {
+        schedules: false,
+        natives: duolo_builtins::natives(),
+        builtins: crate::builtins().clone(),
+        ..Default::default()
+    };
+    let plugins = duolo_plugin_host::Host::start(paths, std::sync::Arc::new(AgentDesk(quick)), options);
+    let branch = plugins.suggest_branch(prompt);
+    plugins.shutdown();
+    branch
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

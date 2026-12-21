@@ -78,6 +78,10 @@ pub struct PlanItem {
     /// 预计会改的文件，看冲突用。
     #[serde(default)]
     pub files: Vec<String>,
+    /// The project's repositories a new task changes, by their folder in the project (or name), the main one first:
+    /// one task across them (docs/design/multi-repo-tasks.md). Empty: one repository, as usual.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<String>,
     /// 批准后建好（或接着做）的任务。
     #[serde(default)]
     pub created: Option<TaskId>,

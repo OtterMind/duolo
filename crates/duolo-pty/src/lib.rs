@@ -11,6 +11,6 @@ mod status;
 mod title;
 
 pub use detect::{classify, shows_dialog, AgentState, Rules};
-pub use session::{Exit, OutputHook, OutputSink, Session, SessionSpec, Size};
+pub use session::{Exit, Mirror, OutputHook, OutputSink, Session, SessionSpec, Size};
 pub use status::Reported;
 pub use vt100::Screen;

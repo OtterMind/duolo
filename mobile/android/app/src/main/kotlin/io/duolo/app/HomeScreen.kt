@@ -162,7 +162,10 @@ fun HomeScreen(
         }
         if (!keyboard) {
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { barHeight = it.height }.graphicsLayer { translationY = slide }) {
-                if (shown != HomeTab.Settings) NotificationReminder()
+                if (shown != HomeTab.Settings) {
+                    AppUpdateReminder()
+                    NotificationReminder()
+                }
                 HomeTabBar(tabs, shown, choose)
             }
         }
@@ -336,7 +339,7 @@ private fun BotStartScreen() {
             if (saying.isEmpty()) Box(Modifier.padding(top = 4.dp, bottom = 6.dp)) { BotSuggestions(say = say, prefill = prefill) }
             Composer(
                 draft, { draft = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), placeholder = t("bot.placeholder"),
-                focus = focus, more = { moreOpen = true },
+                focus = focus, more = { moreOpen = true }, moreLabel = t("bot.panelCan"),
             ) { say(it) }
         }
     }

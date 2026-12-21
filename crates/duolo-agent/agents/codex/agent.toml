@@ -140,6 +140,8 @@ choosing = ["enter to confirm", "enter continue", "enter to continue"]
 [keys]
 interrupt = "\u001B"
 newline = "\u001B\r"
+# A message sent while it works is queued for after the turn (its "queued messages").
+takes_messages_while_working = true
 
 # Hooks, as Orca installs them: Codex reads them only from hooks.json in its config folder (not from `-c`), and runs
 # each only once approved, recorded in its config.toml by the hook's place and hash; Duolo records its own as

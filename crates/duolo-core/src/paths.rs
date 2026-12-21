@@ -193,6 +193,26 @@ pub fn native(path: PathBuf) -> PathBuf {
     path
 }
 
+/// The folder's real path, links resolved, written the plain way. On Windows `canonicalize` gives a verbatim path
+/// (`\\?\C:\…`, `\\?\UNC\server\share\…`) that never compares equal to the plain one (`C:\…`, `\\server\share\…`) the
+/// home folder, agents and users write. None when the path can't be resolved.
+pub fn real(path: &Path) -> Option<PathBuf> {
+    let real = path.canonicalize().ok()?;
+    Some(match real.to_str().and_then(plain_windows_path) {
+        Some(plain) => PathBuf::from(plain),
+        None => real,
+    })
+}
+
+/// A verbatim Windows path written the plain way; None when it is not one.
+pub fn plain_windows_path(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(r"\\?\")?;
+    match rest.strip_prefix(r"UNC\") {
+        Some(share) => Some(format!(r"\\{share}")),
+        None => rest.get(1..2).is_some_and(|c| c == ":").then(|| rest.to_string()),
+    }
+}
+
 /// `/` as `\`, or None when there is nothing to change. In a `\\?\` path `/` is part of a name, not a separator.
 fn backslashed(path: &str) -> Option<String> {
     (path.contains('/') && !path.starts_with(r"\\?\")).then(|| path.replace('/', "\\"))
@@ -236,6 +256,23 @@ mod tests {
         assert_eq!(backslashed("//wsl.localhost/Ubuntu/home/me").as_deref(), Some(r"\\wsl.localhost\Ubuntu\home\me"));
         assert_eq!(backslashed(r"D:\work\shop"), None);
         assert_eq!(backslashed(r"\\?\D:\odd/name"), None);
+    }
+
+    #[test]
+    fn verbatim_windows_paths_are_written_plainly() {
+        assert_eq!(plain_windows_path(r"\\?\C:\Users\Me\shop").as_deref(), Some(r"C:\Users\Me\shop"));
+        assert_eq!(plain_windows_path(r"\\?\UNC\nas\work\shop").as_deref(), Some(r"\\nas\work\shop"));
+        assert_eq!(plain_windows_path(r"C:\Users\Me"), None);
+        assert_eq!(plain_windows_path("/w/shop"), None);
+    }
+
+    #[test]
+    fn a_real_path_is_one_the_home_folder_compares_with() {
+        let home = crate::process::home_dir();
+        if home.is_dir() {
+            assert!(same_folder(&real(&home).unwrap(), &home), "{}", real(&home).unwrap().display());
+        }
+        assert_eq!(real(Path::new("/no/such/folder/anywhere")), None);
     }
 
     #[cfg(not(windows))]

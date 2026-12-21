@@ -21,7 +21,6 @@ import { TaskActivity } from "./TaskFooter";
 import { referenceBytes, UserMessage, useReferences, useTaskContext } from "./TaskContext";
 import { Markdown } from "./Markdown";
 import { AskForm } from "./AskForm";
-import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
 import { RunningIcon } from "./StatusIcon";
 
 interface Props {
@@ -109,7 +108,6 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
   // Its command isn't on this computer: offer to install it (then it starts by itself).
   const [missing, setMissing] = useState(false);
   const ref = { task: task.id, agent: agent.id };
-  const launchSettings = useLaunchSettings();
   const running = agent.status === "running";
   const ended = agent.status === "exited" || agent.status === "failed";
 
@@ -517,19 +515,6 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
                 <ImagePlus size={15} strokeWidth={1.75} />
               </button>
             ) : picker.button}
-            {launchSettings && (
-              <PermissionMenu
-                agent={agent.kind}
-                surface="chat"
-                chosen={task.permission}
-                settings={launchSettings}
-                up
-                onPick={(p) => {
-                  api.setTaskPermission(task.id, p).catch(onError);
-                  input.current?.focus();
-                }}
-              />
-            )}
             {voice.ready && (
               <button
                 className={`icon-btn ${recording || voiceStarting ? "is-on" : ""}`}

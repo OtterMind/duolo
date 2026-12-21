@@ -3,7 +3,7 @@
   "commands": {
     "comment": "命令分两类（docs/design/mobile-architecture-rules.md 规则 1）。queued 是意图：晚点执行也是用户想要的，电脑离线时进离线信箱，按编号重发到有结果。live 是决定：针对用户此刻看到的东西，电脑在线才发、等结果，晚到 5 分钟不执行。新命令默认是决定。",
     "queued": ["create_task", "send_message", "close_task", "open_bot", "new_bot_conversation"],
-    "live": ["answer", "answer_form", "press_keys", "interrupt", "start_review", "switch_writer", "resume_session", "set_reviewer", "approve_plan", "discard_plan", "cancel_wake", "set_automation_enabled", "run_automation", "decide_finding", "review_with", "cancel_review", "send_findings", "handoff", "choose_account", "set_auto_switch_account", "decide_finding_seen", "change_account", "reset_usage_limit", "findings_looked", "set_task_account", "restart_agent"]
+    "live": ["answer", "answer_form", "press_keys", "interrupt", "start_review", "switch_writer", "resume_session", "set_reviewer", "approve_plan", "discard_plan", "cancel_wake", "set_automation_enabled", "run_automation", "decide_finding", "review_with", "cancel_review", "send_findings", "handoff", "choose_account", "set_auto_switch_account", "decide_finding_seen", "change_account", "reset_usage_limit", "findings_looked", "set_task_account", "restart_agent", "create_project", "set_surface", "create_pr", "merge_task"]
   },
   "phone": [
     { "name": "sync", "json": { "v": 1, "type": "sync" } },
@@ -16,9 +16,21 @@
     { "name": "task page", "json": {"v": 1, "type": "task_page", "project": "shop", "before": {"at": 1795300000000, "id": 12}, "limit": 40, "request": "p7"} },
     {"name": "plan history", "json": {"v": 1, "type": "plan_history", "before": 1795300000000, "limit": 40, "beforeId": 3, "request": "p8"}},
     { "name": "branches", "json": {"v": 1, "type": "branches", "project": "shop"} },
+    { "name": "branches of a repository", "json": {"v": 1, "type": "branches", "project": "shop", "repo": "web"} },
+    { "name": "models", "json": {"v": 1, "type": "models", "agent": "claude"} },
+    { "name": "create a task across repositories with a model", "json": { "v": 1, "type": "command", "id": "c-multi", "at": 1, "command": { "type": "create_task", "project": "shop", "prompt": "Add the export to the API and the web app", "repo": "api", "base": null, "branch": "feat/export", "writer": "claude", "reviewer": null, "repos": ["web"], "model": "opus" } } },
+    { "name": "create a quick task", "json": { "v": 1, "type": "command", "id": "c-quick", "at": 1, "command": { "type": "create_task", "project": "@quick", "prompt": "Draft a note", "repo": null, "base": null, "branch": null, "writer": null, "reviewer": null } } },
+    { "name": "clone a project", "json": { "v": 1, "type": "command", "id": "c-clone", "at": 1, "command": { "type": "create_project", "url": "https://github.com/acme/shop.git" } } },
+    { "name": "new empty project", "json": { "v": 1, "type": "command", "id": "c-folder", "at": 1, "command": { "type": "create_project", "name": "notes" } } },
+    { "name": "clone several repositories as one project", "json": { "v": 1, "type": "command", "id": "c-group", "at": 1, "command": { "type": "create_project", "name": "shop", "urls": ["https://github.com/acme/api.git", "https://github.com/acme/web.git"] } } },
+    { "name": "add a folder on the computer", "json": { "v": 1, "type": "command", "id": "c-path", "at": 1, "command": { "type": "create_project", "path": "/Users/me/code/shop" } } },
+    { "name": "create a task with each repository's base", "json": { "v": 1, "type": "command", "id": "c-bases", "at": 1, "command": { "type": "create_task", "project": "shop", "prompt": "Add the export", "repo": "api", "base": "main", "branch": null, "writer": null, "reviewer": null, "repos": ["web"], "bases": { "web": "release" } } } },
+    { "name": "folders", "json": { "v": 1, "type": "folders" } },
+    { "name": "folders in a folder", "json": { "v": 1, "type": "folders", "path": "/Users/me/code", "request": "f2" } },
     { "name": "agent icon", "json": {"v": 1, "type": "agent_icon", "kind": "my-agent", "icon": "3f2a9c0b1d4e5f60"} },
     { "name": "overview ack", "json": {"v": 1, "type": "overview_ack", "rev": 20} },
     { "name": "fetch", "json": { "v": 1, "type": "fetch", "task": 3, "after": 41 } },
+    { "name": "fetch of a first page", "json": { "v": 1, "type": "fetch", "task": 3, "after": 41, "request": "e2" } },
     { "name": "earlier review round", "json": { "v": 1, "type": "review_round", "task": 4, "round": 1 } },
     {
       "name": "create task with defaults",
@@ -87,6 +99,9 @@
     { "name": "a task's own account, now", "json": { "v": 1, "type": "command", "id": "c-pin", "at": 1, "command": { "type": "set_task_account", "task": 4, "account": "ab12cd34ef56ab78", "restart": true } } },
     { "name": "a task back to the chosen account", "json": { "v": 1, "type": "command", "id": "c-unpin", "at": 1, "command": { "type": "set_task_account", "task": 4, "restart": false } } },
     { "name": "go on now after running out", "json": { "v": 1, "type": "command", "id": "c-go", "at": 1, "command": { "type": "restart_agent", "task": 4 } } },
+    { "name": "run the writer in its terminal", "json": { "v": 1, "type": "command", "id": "c-surface", "at": 1, "command": { "type": "set_surface", "task": 4, "surface": "terminal" } } },
+    { "name": "open a pull request", "json": { "v": 1, "type": "command", "id": "c-pr", "at": 1, "command": { "type": "create_pr", "task": 4, "draft": false } } },
+    { "name": "merge into the base and push", "json": { "v": 1, "type": "command", "id": "c-merge", "at": 1, "command": { "type": "merge_task", "task": 4, "merge_commit": false, "push": true } } },
     { "name": "conditionally change account", "json": { "v": 1, "type": "command", "id": "c-undo", "at": 1, "command": { "type": "change_account", "agent": "test", "account": "", "previous": "a", "version": "new", "expected": "prior" } } },
     { "name": "decide finding", "json": {"v": 1, "type": "command", "id": "c-10", "at": 1795370000000, "command": {"type": "decide_finding", "task": 4, "item": 2, "decision": "accepted"}} },
     {
@@ -132,6 +147,12 @@
     { "name": "changes", "json": { "v": 1, "type": "changes", "task": 4 } },
     { "name": "file diff", "json": { "v": 1, "type": "file_diff", "task": 4, "from": "a1b2c3", "to": "d4e5f6", "path": "src/order.rs" } },
     { "name": "file diff of a renamed file", "json": { "v": 1, "type": "file_diff", "task": 4, "from": "a1b2c3", "to": "d4e5f6", "path": "src/cart.rs", "oldPath": "src/basket.rs" } },
+    { "name": "changes, named", "json": { "v": 1, "type": "changes", "task": 4, "request": "r3" } },
+    { "name": "file diff, named", "json": { "v": 1, "type": "file_diff", "task": 4, "from": "a1b2c3", "to": "d4e5f6", "path": "src/order.rs", "request": "r4" } },
+    { "name": "branches of a repository, named", "json": { "v": 1, "type": "branches", "project": "shop", "repo": "web", "request": "r5" } },
+    { "name": "models, named", "json": { "v": 1, "type": "models", "agent": "claude", "request": "r6" } },
+    { "name": "agent icon, named", "json": { "v": 1, "type": "agent_icon", "kind": "my-agent", "icon": "3f2a9c0b1d4e5f60", "request": "r7" } },
+    { "name": "earlier review round, named", "json": { "v": 1, "type": "review_round", "task": 4, "round": 1, "request": "r8" } },
     { "name": "choose an account", "json": { "v": 1, "type": "command", "id": "c-19", "at": 1795370000000, "command": { "type": "choose_account", "agent": "claude", "account": "9f86d081884c7d65" } } },
     { "name": "choose the default account", "json": { "v": 1, "type": "command", "id": "c-20", "at": 1795370000000, "command": { "type": "choose_account", "agent": "claude", "account": "" } } },
     { "name": "turn auto-switching off", "json": { "v": 1, "type": "command", "id": "c-21", "at": 1795370000000, "command": { "type": "set_auto_switch_account", "on": false } } },
@@ -150,8 +171,14 @@
         "dispatchDisabled": true,
         "rev": 7,
         "projects": [
-          { "id": "shop", "name": "shop", "branch": "main", "branches": ["main", "develop"] },
-          { "id": "wsl:Ubuntu\u001fshop", "name": "shop", "branch": "main", "branches": ["main"], "host": "Ubuntu", "missing": ["review_rounds"] }
+          { "id": "shop", "name": "shop", "branch": "main", "branches": ["main", "develop"], "repos": ["api", "web"], "repoBases": { "web": "release" } },
+          { "id": "wsl:Ubuntu\u001fshop", "name": "shop", "branch": "main", "branches": ["main"], "host": "Ubuntu", "missing": ["review_rounds"] },
+          { "id": "@quick", "name": "Quick tasks", "branch": "", "branches": [], "quick": true }
+        ],
+        "adding": [
+          { "name": "docs", "url": "https://github.com/acme/docs.git", "percent": 42 },
+          { "name": "private", "url": "git@github.com:acme/private.git", "error": "Permission denied (publickey)." },
+          { "name": "notes" }
         ],
         "tasks": [
           {
@@ -220,6 +247,7 @@
     },
     { "name": "overview with dispatch bot and review findings", "json": {"v": 1, "type": "overview", "rev": 8, "projects": [{"id": "shop", "name": "shop", "branch": "main", "branches": ["main"]}], "tasks": [{"id": 1, "project": "dispatch", "title": "Dispatch", "untitled": false, "branch": "", "status": "idle", "state": "written", "repo": "", "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": 1795370000000, "since": 1795370000000, "last": "Split into 2 tasks.", "seq": 9, "inPlace": true}, {"id": 4, "project": "shop", "title": "Stripe subscriptions", "untitled": false, "branch": "feat/stripe", "status": "idle", "state": "issues", "repo": "", "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": 1795360000000, "since": 1795360000000, "last": "Replied to the review.", "automation": "Nightly audit", "review": {"finishedAt": 1795361000000, "ok": true, "verdict": "issues", "issues": 1, "summary": "1 critical issue", "round": 2, "reviewer": "codex", "reason": "touches payments", "focus": "Rounding of amounts", "earlier": [1], "findings": [{"id": 1, "severity": "critical", "location": "src/order.rs:42", "text": "Amounts use floats", "fixed": true, "note": "Use integer cents", "decision": null, "open": false, "sent": true}, {"id": 2, "severity": "suggestion", "location": null, "text": "Split createSubscription()", "fixed": false, "note": "Out of scope", "decision": null, "open": true}, {"id": 3, "severity": "style", "location": "web/a.ts", "text": "Trailing comma", "fixed": false, "note": "", "decision": "accepted", "open": false}]}, "reviewRun": 57, "seq": 30, "resumable": ["codex"], "account": "9f86d081884c7d65", "turn": 3, "repliesUnseen": true}], "agents": [{"kind": "claude", "name": "Claude", "reviews": true}, {"kind": "codex", "name": "Codex", "reviews": true}, {"kind": "aider", "name": "Aider", "reviews": false}], "writer": "claude", "reviewer": "codex", "voice": {"organize": false, "words": []}, "bot": 1, "plans": [{"id": 2, "title": "Order export", "createdAt": 1795369000000, "items": [{"title": "Export API", "project": "shop", "task": null, "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "review": true, "files": ["export.rs"], "created": null, "prompt": "Add GET /orders/export that streams CSV", "reviewNote": null}, {"title": "README", "project": "shop", "task": null, "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "review": false, "files": [], "created": null, "prompt": "Document the export in README", "reviewNote": "Docs only"}], "automations": [{"remove": false, "name": "Nightly audit", "cron": "0 9 * * 1-5", "project": "shop", "task": null, "nextRuns": [1795400000000, 1795486400000], "prompt": "Check dependencies for known vulnerabilities", "created": null}, {"remove": true, "name": "Old cleanup", "cron": "@weekly", "project": null, "task": 4, "nextRuns": [], "prompt": null, "created": null}], "actions": [{"kind": "worktree.clean", "title": "Clean build output of #4 Stripe subscriptions", "detail": "target · 46 GB", "task": 4, "risk": "reversible", "reason": "Idle for 5 days", "status": null, "note": ""}, {"kind": "task.archive", "title": "Archive #4 Stripe subscriptions", "detail": "", "task": 4, "risk": "hard", "reason": null, "status": "failed", "note": "The task's agent is still working."}], "agreement": "GET /orders/export?format=csv", "conflicts": ["Both change api.ts; the one merged later resolves it"], "status": "proposed"}, {"id": 3, "title": "Login with tokens", "createdAt": 1795369500000, "items": [{"title": "Login with tokens", "project": "shop", "task": null, "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "review": true, "files": [], "created": 4, "prompt": null, "reviewNote": null}], "auto": true, "agreement": null, "conflicts": [], "status": "approved"}], "botHome": {"groups": [{"id": "work", "title": "Dispatch and follow up", "entries": [{"id": "progress", "icon": "pulse", "title": "How is it going?", "body": "Where each request stands", "say": "How is everything going?", "send": true}, {"id": "split", "icon": "git-branch", "title": "Split work", "body": "One request into tasks", "say": "Split this into tasks: ", "send": false}]}], "quick": ["progress"], "wakes": [{"id": 4, "message": "Check #15's tests", "when": "when #15 stops"}]}, "botAsk": {"at": 1795369900000, "question": "Merge #12 now?", "options": ["Merge", "Open a PR", "Not yet"]}, "automations": [{"id": 3, "name": "Nightly audit", "cron": "0 9 * * 1-5", "enabled": false, "autoPaused": true, "nextRunAt": null, "project": "shop", "task": null, "prompt": "Check dependencies", "runs": [{"at": 1795360000000, "task": 4, "status": "failed", "reason": null, "summary": "npm audit could not reach the registry"}, {"at": 1795273600000, "task": null, "status": "skipped", "reason": "missed", "summary": ""}]}], "features": ["review_with", "cancel_review", "send_findings", "review_rounds", "handoff", "accounts"]} },
     {"name": "a window of the overview", "json": {"v": 1, "type": "overview", "noticeAt": 1795370000000, "reviewsDisabled": true, "automationsDisabled": true, "dispatchDisabled": true, "rev": 7, "projects": [{"id": "shop", "name": "shop", "branch": "main", "branches": []}, {"id": "wsl:Ubuntu\u001fshop", "name": "shop", "branch": "main", "branches": ["main"], "host": "Ubuntu", "missing": ["review_rounds"]}], "tasks": [{"id": 3, "project": "shop", "title": "Export orders as CSV", "untitled": false, "branch": "feat/order-csv-export", "status": "needs_input", "state": "needs_you", "repo": "", "writer": {"kind": "claude", "name": "Claude", "color": "#d97757"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": 1795370000000, "since": 1795369990000, "last": "Export is done. I'd like to run the tests.", "prompt": {"seq": 42, "question": "Do you want to proceed?", "detail": "pnpm test", "options": ["Yes", "No"]}, "diff": {"files": 3, "insertions": 96, "deletions": 4}, "seq": 42}, {"id": 4, "project": "shop", "title": "Upgrade dependencies", "untitled": false, "branch": "chore/deps", "status": "idle", "state": "issues", "repo": "web", "writer": {"kind": "codex", "name": "Codex"}, "reviewer": {"kind": "claude", "name": "Claude"}, "updatedAt": 1795360000000, "since": 1795360000000, "last": "Everything is on the latest version.", "review": {"finishedAt": 1795361000000, "ok": true, "verdict": "issues", "issues": 2, "summary": "CI still uses Node 18", "brief": {"findings": 3, "waiting": 1, "unlooked": 1, "answered": true, "v": "Qm9vRkluZGlu"}}, "seq": 18, "v": "pT4n0cW2aRkH"}, {"id": 5, "project": "shop", "title": "Pick a color", "untitled": false, "branch": "feat/color", "status": "needs_input", "state": "needs_you", "repo": "", "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": 1795370000000, "since": 1795369990000, "last": "Which one?", "seq": 3, "screen": "Pick one\n❯ Red\n  Blue"}, {"id": 737561848840199, "project": "wsl:Ubuntu\u001fshop", "host": "Ubuntu", "title": "Fix the cart", "untitled": false, "branch": "duolo/1-fix-the-cart", "status": "running", "state": "writing", "repo": "", "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": 1795370000000, "since": 1795369000000, "last": "Working", "seq": 2}], "agents": [{"kind": "claude", "name": "Claude"}, {"kind": "codex", "name": "Codex"}], "writer": "claude", "reviewer": "codex", "voice": {"disabled": true, "organize": true, "words": ["Tauri", "Claude Code"]}, "theme": {"light": {"bg": "#fff5f7", "text": "#3b2a2f", "green": "#07c160", "greenText": "#3b6a4a", "invalid": "#１２３４５６"}, "dark": {"bg": "#1e1e2e", "text": "#cdd6f4", "green": "#07c160", "dim": "rgb(1, 2, 3)", "sparkle": "#123456"}}, "older": {"shop": 120, "ubuntu-shop": 3}, "olderPlans": 30}},
+    { "name": "a first page fetched", "json": { "v": 1, "type": "events", "task": 3, "latest": 42, "request": "e2", "events": [{ "task": 3, "seq": 42, "at": 42, "type": "message", "speaker": "agent", "agent": 0, "text": "Done." }] } },
     {
       "name": "message with images",
       "json": { "v": 1, "type": "events", "task": 3, "latest": 12, "events": [{ "task": 3, "seq": 12, "at": 12, "type": "message", "speaker": "user", "agent": 0, "text": "Why is this red?", "images": [{ "id": "q3Zt0123456789-_abcd", "mime": "image/jpeg", "width": 1536, "height": 2048, "bytes": 412345, "sha256": "02a3e298f1533f62558c58e4c70edcab9af5a50d62d925fd5390942020fb0fb8" }] }] }
@@ -251,6 +279,7 @@
     { "name": "review", "json": { "v": 1, "type": "review", "task": 4, "finishedAt": 1795361000000, "output": "[ISSUES 2] Two problems\n\n- CI uses Node 18\n- Old esbuild" } },
     { "name": "result ok", "json": { "v": 1, "type": "result", "id": "c-1", "result": { "ok": true, "task": 9 } } },
     { "name": "result error", "json": { "v": 1, "type": "result", "id": "c-3", "result": { "ok": false, "error": "promptChanged" } } },
+    { "name": "result with a pull request", "json": { "v": 1, "type": "result", "id": "c-pr", "result": { "ok": true, "url": "https://github.com/acme/shop/pull/12" } } },
     {
       "name": "notify",
       "json": { "v": 1, "type": "notify", "task": 3, "project": "shop", "title": "Export orders as CSV", "untitled": false, "state": "needs_you", "issues": 0, "text": "Do you want to proceed?" }
@@ -315,6 +344,7 @@
       "json": {
         "v": 1,
         "type": "review_round",
+        "request": "r8",
         "task": 4,
         "round": 1,
         "review": {
@@ -410,13 +440,13 @@
       }
     },
     { "name": "token usage nobody asked by name", "json": { "v": 1, "type": "token_usage", "at": 1795370000000, "days": 1, "hourly": true, "total": { "input": 0, "cacheRead": 0, "cacheWrite": 0, "output": 0 }, "sessions": 0, "agents": [], "models": [], "buckets": [] } },
-    { "name": "changes", "json": { "v": 1, "type": "changes", "task": 4, "changes": { "from": "a1b2c3", "to": "d4e5f6", "files": [
+    { "name": "changes", "json": { "v": 1, "type": "changes", "task": 4, "request": "r3", "changes": { "from": "a1b2c3", "to": "d4e5f6", "files": [
       { "path": "src/order.rs", "kind": "modified", "insertions": 12, "deletions": 3 },
       { "path": "src/cart.rs", "oldPath": "src/basket.rs", "kind": "renamed", "insertions": 1, "deletions": 1 },
       { "path": "assets/logo.png", "kind": "added", "insertions": 0, "deletions": 0, "binary": true }
     ], "more": 2, "uncommitted": true, "commits": 3 } } },
     { "name": "changes that can't be read", "json": { "v": 1, "type": "changes", "task": 4, "error": "needsGit" } },
-    { "name": "file diff", "json": { "v": 1, "type": "file_diff", "task": 4, "path": "src/order.rs", "to": "d4e5f6", "diff": { "hunks": [
+    { "name": "file diff", "json": { "v": 1, "type": "file_diff", "task": 4, "path": "src/order.rs", "to": "d4e5f6", "request": "r4", "diff": { "hunks": [
       { "section": "fn total(&self)", "oldStart": 40, "newStart": 40, "lines": [
         { "kind": "context", "old": 40, "new": 40, "text": "    let mut sum = 0;" },
         { "kind": "deleted", "old": 41, "text": "    let tax = 0.2;" },
@@ -429,7 +459,11 @@
     { "name": "task page", "json": {"v": 1, "type": "task_page", "project": "shop", "tasks": [{"id": 3, "project": "shop", "title": "Export orders as CSV", "untitled": false, "branch": "feat/order-csv-export", "status": "needs_input", "state": "needs_you", "repo": "", "writer": {"kind": "claude", "name": "Claude", "color": "#d97757"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": 1795370000000, "since": 1795369990000, "last": "Export is done. I'd like to run the tests.", "prompt": {"seq": 42, "question": "Do you want to proceed?", "detail": "pnpm test", "options": ["Yes", "No"]}, "diff": {"files": 3, "insertions": 96, "deletions": 4}, "seq": 42, "v": "Kx8b2m0aZq1L"}], "more": true, "rev": 1795370000000, "request": "p7"} },
     {"name": "plan history", "json": {"v": 1, "type": "plan_history", "plans": [{"id": 3, "title": "Login with tokens", "createdAt": 1795369500000, "items": [{"title": "Login with tokens", "project": "shop", "task": null, "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "review": true, "files": [], "created": 3, "prompt": null, "reviewNote": null}, {"title": "Refresh tokens", "project": "shop", "task": null, "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "review": true, "files": [], "created": 5, "prompt": null, "reviewNote": null}], "auto": true, "agreement": null, "conflicts": [], "status": "approved"}], "more": false, "states": {"5": "issues"}, "issues": {"5": 3}, "rev": 1795370000000, "request": "p8", "tasks": [{"id": 3, "project": "shop", "title": "Export orders as CSV", "untitled": false, "branch": "feat/order-csv-export", "status": "needs_input", "state": "needs_you", "repo": "", "writer": {"kind": "claude", "name": "Claude", "color": "#d97757"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": 1795370000000, "since": 1795369990000, "last": "Export is done. I'd like to run the tests.", "prompt": {"seq": 42, "question": "Do you want to proceed?", "detail": "pnpm test", "options": ["Yes", "No"]}, "diff": {"files": 3, "insertions": 96, "deletions": 4}, "seq": 42, "v": "Kx8b2m0aZq1L"}]}},
     { "name": "branches", "json": {"v": 1, "type": "branches", "project": "shop", "branch": "main", "branches": ["main", "develop", "release/1.2"]} },
-    { "name": "agent icon", "json": {"v": 1, "type": "agent_icon", "kind": "my-agent", "icon": "3f2a9c0b1d4e5f60", "width": 24.5, "height": 16.5, "paths": [{"d": "M0 0h4v4z", "evenOdd": true}, {"d": "M1 2L3 4", "stroke": 1.5, "cap": "round"}]} },
+    { "name": "folders", "json": {"v": 1, "type": "folders", "path": "/Users/me/code", "parent": "/Users/me", "folders": [{"name": "notes", "path": "/Users/me/code/notes"}, {"name": "shop", "path": "/Users/me/code/shop", "repo": true}], "request": "f2"} },
+    { "name": "folders that can't be read", "json": {"v": 1, "type": "folders", "path": "/gone", "folders": [], "error": "notAFolder"} },
+    { "name": "branches of a repository", "json": {"v": 1, "type": "branches", "project": "shop", "repo": "web", "request": "r5", "branch": "main", "branches": ["main", "next"]} },
+    { "name": "models", "json": {"v": 1, "type": "models", "agent": "claude", "request": "r6", "models": [{"id": "opus", "name": "Opus", "description": "Most capable", "default": true}, {"id": "sonnet"}]} },
+    { "name": "agent icon", "json": {"v": 1, "type": "agent_icon", "kind": "my-agent", "icon": "3f2a9c0b1d4e5f60", "request": "r7", "width": 24.5, "height": 16.5, "paths": [{"d": "M0 0h4v4z", "evenOdd": true}, {"d": "M1 2L3 4", "stroke": 1.5, "cap": "round"}]} },
     { "name": "sync again", "json": {"v": 1, "type": "sync_again"} }
   ],
   "tolerated": [

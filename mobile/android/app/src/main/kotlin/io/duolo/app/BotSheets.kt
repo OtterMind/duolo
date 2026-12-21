@@ -68,7 +68,7 @@ import io.duolo.app.core.Localizer
 import io.duolo.app.core.TaskOverview
 
 // Duolo Bot on the phone (docs/mobile-bot.md): the chat stays a plain chat. What waits for you opens from the entry above its
-// input into a sheet (a grouped list, then each item's form); the + by the input opens what it can do, its follow-ups and the
+// input into a sheet (a grouped list, then each item's form); the apps button by the input opens what it can do, its follow-ups and the
 // request history. The same as the computer's side panel and iOS's BotSheets.swift.
 
 /** The entry above the bot's input: the kinds that wait, stacked, and how many. */
@@ -156,7 +156,7 @@ fun PendingSheet(start: String?, close: () -> Unit, prefill: (String) -> Unit) {
 }
 
 @Composable
-private fun SheetTitle(title: String, back: (() -> Unit)? = null, action: (@Composable () -> Unit)? = null) {
+internal fun SheetTitle(title: String, back: (() -> Unit)? = null, action: (@Composable () -> Unit)? = null) {
     val t = LocalModel.current.t
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         if (back != null) IconButton(R.drawable.ic_chevron_left, t("mobile.back"), onClick = back) else Spacer(Modifier.width(48.dp))
@@ -168,7 +168,7 @@ private fun SheetTitle(title: String, back: (() -> Unit)? = null, action: (@Comp
 
 /** A white rounded group on the sheet, as grouped lists do. */
 @Composable
-private fun Group(content: @Composable () -> Unit) {
+internal fun Group(content: @Composable () -> Unit) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(palette.raised)) { content() }
 }
 
@@ -427,7 +427,7 @@ private fun ReviewForm(task: TaskOverview, back: () -> Unit, openReview: (Long) 
 }
 
 @Composable
-private fun PhotoRow(icon: Int, title: String, onClick: () -> Unit) {
+internal fun PhotoRow(icon: Int, title: String, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
         Arrangement.spacedBy(14.dp), Alignment.CenterVertically,

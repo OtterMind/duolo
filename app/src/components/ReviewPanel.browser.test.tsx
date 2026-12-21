@@ -354,38 +354,19 @@ describe("Sending findings", () => {
 });
 
 describe("QueuedMessagesBar", () => {
-  it("warns before flushing a held input box and supports cancel when held or waiting", async () => {
-    const flush = vi.spyOn(api, "flushQueued").mockResolvedValue();
+  it("says how many wait and cancels them; a draft in the input box offers no send-now", async () => {
     const clear = vi.spyOn(api, "clearQueued").mockResolvedValue();
     const host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
-    const heldAgent = { ...task.agents[0], queuedMessages: 1, inputHeld: true };
-    act(() => root!.render(<QueuedMessagesBar task={task.id} agent={heldAgent} onError={() => {}} />));
-    expect(host.textContent).toContain("1 queued");
-    const button = (label: string) =>
-      [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label);
-    // First click warns about merging with any draft still in the input box without flushing yet.
-    act(() => button("Send now")!.click());
-    expect(flush).not.toHaveBeenCalled();
-    expect(host.textContent).toContain("sent together");
-    // Backing out keeps it un-flushed.
-    act(() => button("Cancel")!.click());
-    expect(flush).not.toHaveBeenCalled();
-    expect(button("Send now")).toBeDefined();
-    // Confirming "Send anyway" flushes.
-    act(() => button("Send now")!.click());
-    await act(async () => button("Send anyway")!.click());
-    expect(flush).toHaveBeenCalledWith({ task: task.id, agent: task.agents[0].id });
-
+    const agent = { ...task.agents[0], queuedMessages: 2, inputHeld: true };
+    act(() => root!.render(<QueuedMessagesBar task={task.id} agent={agent} onError={() => {}} />));
+    expect(host.textContent).toContain("2 queued");
+    expect(host.textContent).toContain("once the agent is ready");
+    expect([...host.querySelectorAll("button")].map((b) => b.textContent)).toEqual([""]);
     const cancel = host.querySelector<HTMLButtonElement>("button[aria-label='Cancel queued messages']")!;
     await act(async () => cancel.click());
     expect(clear).toHaveBeenCalledWith({ task: task.id, agent: task.agents[0].id });
-
-    const waitingAgent = { ...task.agents[0], queuedMessages: 2, inputHeld: false };
-    act(() => root!.render(<QueuedMessagesBar task={task.id} agent={waitingAgent} onError={() => {}} />));
-    expect(host.textContent).toContain("2 queued");
-    expect(button("Send now")).toBeUndefined();
   });
 });
 

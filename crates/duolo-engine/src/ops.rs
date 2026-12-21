@@ -2,8 +2,9 @@
 //! 拿着锁做这些事，所有任务的按键和画面都会跟着卡住，所以分成几步，只在改状态时拿锁。
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use duolo_core::{
@@ -21,8 +22,8 @@ pub use history::{
 
 // 看改动、合并、提 PR：同样不拿着锁做，见 `changes.rs`。
 pub use crate::changes::{
-    merge_task, pr_target, pull_request, set_base, task_branches, task_changes, task_diff_text, task_file_diff,
-    MergeResult,
+    merge_check, merge_task, pr_target, pull_request, push_merge, set_base, task_branches, task_changes,
+    task_diff_text, task_file_diff, MergeResult,
 };
 
 #[track_caller]
@@ -157,30 +158,76 @@ pub fn review_with(
 /// behind) becomes the base (`duolo_git::track_remote_branch`). Checked first: a task that can't be made leaves the
 /// user's branches as they were. Fetching takes seconds: without the engine's lock.
 fn local_base(engine: &Mutex<Engine>, project: &ProjectId, opts: &TaskOptions) -> Result<TaskOptions> {
-    let repo = lock(engine).check_task(project, opts)?;
-    let Some(base) = opts.base.as_deref().map(str::trim).filter(|b| !b.is_empty() && !b.starts_with('-')) else {
-        return Ok(opts.clone());
+    let (repo, defaults) = {
+        let engine = lock(engine);
+        let repo = engine.check_task(project, opts)?;
+        (repo, engine.state().project(project).map(|p| p.repo_bases.clone()).unwrap_or_default())
     };
-    let Some(repo) = repo.filter(|r| duolo_git::has_commits(r)) else { return Ok(opts.clone()) };
+    let chosen = opts.branch.as_deref().map(str::trim).filter(|b| !b.is_empty());
+    let mut ready = opts.clone();
+    // A repository the task chooses no base for starts from the project's default for it (project settings), while
+    // that branch is still there, locally or on a remote.
+    let default_of = |repo: &Path| {
+        defaults
+            .iter()
+            .find(|(r, _)| duolo_core::paths::same_folder(r, repo))
+            .map(|(_, base)| base.clone())
+            .filter(|base| duolo_git::branch_exists(repo, base) || duolo_git::tracking_name(repo, base).is_some())
+    };
+    if let Some(repo) = &repo {
+        if ready.base.as_deref().map(str::trim).is_none_or(str::is_empty) {
+            ready.base = default_of(repo).or(ready.base);
+        }
+    }
+    for other in &opts.repos {
+        if !ready.bases.iter().any(|(r, _)| duolo_core::paths::same_folder(r, other)) {
+            if let Some(base) = default_of(other) {
+                ready.bases.push((other.clone(), base));
+            }
+        }
+    }
+    if let Some(repo) = repo {
+        if let Some(local) = tracked_base(&repo, ready.base.clone().as_deref(), chosen)? {
+            ready.base = Some(local);
+        }
+    }
+    // The other repositories of a multi-repo task: each base picked from its own branches, remote ones as well.
+    // Only those the task changes (checked above): nothing is fetched or made in another.
+    for (repo, base) in &mut ready.bases {
+        if !opts.repos.iter().any(|r| duolo_core::paths::same_folder(r, repo)) {
+            continue;
+        }
+        if let Some(local) = tracked_base(repo, Some(base.as_str()), chosen)? {
+            *base = local;
+        }
+    }
+    Ok(ready)
+}
+
+/// The local branch to use in `repo` for the remote `base` (`origin/topic`): fetched, and tracked by a local branch
+/// made now or moved forward. None leaves the base as it is (a local branch, or none can be made).
+fn tracked_base(repo: &Path, base: Option<&str>, chosen: Option<&str>) -> Result<Option<String>> {
+    let Some(base) = base.map(str::trim).filter(|b| !b.is_empty() && !b.starts_with('-')) else {
+        return Ok(None);
+    };
+    if !duolo_git::has_commits(repo) {
+        return Ok(None);
+    }
     // The local branch that will track the base is made only when the task's branch can be made next to it, as git
     // sees it (`topic` keeps `topic/fix` from being made, `main` keeps `MAIN` where file names ignore case). A name the
     // user chose is theirs to change; a clash with the names Duolo gives (a remote's `duolo`) would keep every later
     // task from being named, so then none is made and the task starts from the base itself, as when git can't make it.
-    let local = duolo_git::tracking_name(&repo, base).filter(|local| !duolo_git::branch_exists(&repo, local));
+    let local = duolo_git::tracking_name(repo, base).filter(|local| !duolo_git::branch_exists(repo, local));
     if let Some(local) = local {
-        let chosen = opts.branch.as_deref().map(str::trim).filter(|b| !b.is_empty());
         let named = format!("{}0", crate::engine::AUTO_BRANCH_PREFIX);
-        if !duolo_git::branches_can_be_made(&repo, &[&local, chosen.unwrap_or(&named)]) {
+        if !duolo_git::branches_can_be_made(repo, &[&local, chosen.unwrap_or(&named)]) {
             return match chosen {
                 Some(name) => Err(UserError::BranchBesideBase { name: name.into(), base: local }.into()),
-                None => Ok(opts.clone()),
+                None => Ok(None),
             };
         }
     }
-    match duolo_git::track_remote_branch(&repo, base)? {
-        Some(local) => Ok(TaskOptions { base: Some(local), ..opts.clone() }),
-        None => Ok(opts.clone()),
-    }
+    duolo_git::track_remote_branch(repo, base)
 }
 
 /// Run creation hooks first, outside the engine lock: the task is checked, and its base moved, with the branch they
@@ -237,7 +284,7 @@ fn confirm_model(engine: &Mutex<Engine>, opts: &TaskOptions) {
 /// Takes away the worktree and branch just made for a task that couldn't be added, unless something else wrote to them
 /// meanwhile (a checkout hook): then they are kept, and where they are is logged. A fork's changes are a copy of its
 /// source's, still there, so its worktree goes with them.
-fn take_back(repo: &std::path::Path, worktree: &std::path::Path, branch: &str, fork: bool) {
+pub(crate) fn take_back(repo: &std::path::Path, worktree: &std::path::Path, branch: &str, fork: bool) {
     let removed = duolo_git::remove_worktree(repo, worktree, fork).and_then(|()| {
         match duolo_git::branch_has_own_commits(repo, branch)? {
             true => anyhow::bail!("branch {branch} has commits of its own; kept"),
@@ -254,18 +301,23 @@ fn take_back(repo: &std::path::Path, worktree: &std::path::Path, branch: &str, f
 /// with a new number and path (docs/design/mobile-architecture-rules.md, rule 2).
 fn make(engine: &Mutex<Engine>, new: NewTask) -> Result<TaskId> {
     let id = new.task.id;
+    let (make_dir, folder) = (new.make_dir, new.task.worktree.clone());
+    let linked_from = new.linked_from().map(Path::to_path_buf);
     let made = new.check_out().and_then(|()| {
-        let checked_out = (!new.task.in_place)
-            .then(|| (new.repo.clone(), new.task.worktree.clone(), new.task.branch.clone(), new.like.is_some()));
+        let checked_out = (!new.task.in_place).then(|| (new.task.clone(), new.like.is_some()));
         let added = lock(engine).finish_task(new);
-        if let (Err(_), Some((repo, worktree, branch, fork))) = (&added, checked_out) {
-            take_back(&repo, &worktree, &branch, fork);
+        if let (Err(_), Some((task, fork))) = (&added, checked_out) {
+            let made = vec![true; task.checkouts().len()];
+            crate::engine::take_back_task(&task, &made, fork, linked_from.as_deref());
         }
         added
     });
     if made.is_err() {
         // A fork's request, written for its agent.
         lock(engine).forget_handoffs(id);
+        if make_dir {
+            crate::scratch::remove_if_empty(&folder);
+        }
     }
     made
 }
@@ -421,6 +473,29 @@ pub fn submit(engine: &Mutex<Engine>, key: AgentKey, text: &str) -> Result<()> {
     let transform = crate::hooks::transform(hooks.as_deref(), key, text);
     lock(engine).send_transformed(key, text, transform, |engine, sent| engine.submit(key, sent))
 }
+
+/// Words the user dictated, sent as if typed ([`Engine::dictate`]): after the prompt hooks and in order with the
+/// other messages to the agent, like [`submit`]. Its Enter is pressed once the paste has reached the terminal and
+/// the agent's paste delay is up, without the engine lock held meanwhile; false when a dialog on screen kept the
+/// words in the input box ([`Engine::press_enter_for_user`]).
+pub fn send_dictated(engine: &Mutex<Engine>, key: AgentKey, text: &str) -> Result<bool> {
+    let turn = agent_turn(key);
+    let _in_order = turn.lock().unwrap_or_else(|p| p.into_inner());
+    let hooks = lock(engine).prompt_hooks();
+    let transform = crate::hooks::transform(hooks.as_deref(), key, text);
+    let Some(delay) = lock(engine).dictate(key, text, transform)? else { return Ok(true) };
+    let deadline = Instant::now() + DICTATION_WRITE_WAIT;
+    while !lock(engine).dictation_written(key) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if !delay.is_zero() {
+        std::thread::sleep(delay);
+    }
+    lock(engine).press_enter_for_user(key)
+}
+
+/// The longest a dictated paste is waited for to reach a slow agent's terminal before its Enter is pressed anyway.
+const DICTATION_WRITE_WAIT: Duration = Duration::from_secs(10);
 
 /// Sends comments on the diff to the task's writer (see [`Engine::send_comments`]). A running agent gets them
 /// after the prompt hooks, like any message; one that has to be started first gets them as it starts.
@@ -581,9 +656,100 @@ fn reset_usage_limit(engine: &Mutex<Engine>, kind: &AgentKind, token: &str) -> R
     }
 }
 
+/// Adds a project to the computer's projects folder ([`Command::CreateProject`]): a clone of `url` (named after it,
+/// or `name`), else an empty repository `name`. The clone runs without the engine's lock; a caller that shows its
+/// progress clones on its own (`duolo_host`'s phone link does).
+pub fn create_project(engine: &Mutex<Engine>, name: Option<&str>, url: Option<&str>) -> Result<ProjectId> {
+    let name = name.map(str::trim).filter(|n| !n.is_empty());
+    let parent = duolo_core::process::projects_dir();
+    match url.map(str::trim).filter(|u| !u.is_empty()) {
+        Some(url) => {
+            let dest = parent.join(clone_name(url, name)?);
+            if dest.exists() {
+                return Err(UserError::PathExists { path: dest.display().to_string() }.into());
+            }
+            duolo_git::clone(url, &dest)?;
+            lock(engine).add_project(&dest)
+        }
+        None => lock(engine).create_project_folder(&parent, name.ok_or(UserError::NotAFolder { path: String::new() })?),
+    }
+}
+
+/// Where several repositories cloned as one project go ([`Command::CreateProject`]'s `urls`): the folder `name` in the
+/// projects folder (named after the first repository when not given, as the desktop does), and each one's folder in
+/// it. Refused when a URL isn't one, two go to the same folder, or the name isn't a folder's.
+pub fn clone_group(name: Option<&str>, urls: &[String]) -> Result<(PathBuf, Vec<(String, PathBuf)>)> {
+    let urls: Vec<String> = urls.iter().map(|u| u.trim().to_string()).filter(|u| !u.is_empty()).collect();
+    let first = urls.first().ok_or_else(|| UserError::InvalidCloneUrl { url: String::new() })?;
+    let group = match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => clone_name(first, Some(n))?,
+        None => format!("{}-workspace", clone_name(first, None)?),
+    };
+    let folder = duolo_core::process::projects_dir().join(&group);
+    let mut clones: Vec<(String, PathBuf)> = Vec::new();
+    for url in urls {
+        let dest = folder.join(clone_name(&url, None)?);
+        if clones.iter().any(|(_, had)| had == &dest) {
+            return Err(UserError::PathExists { path: dest.display().to_string() }.into());
+        }
+        clones.push((url, dest));
+    }
+    Ok((folder, clones))
+}
+
+/// `dest` is a clone of `url` (as git keeps it: the address cloned from, give or take a trailing `/` or `.git`).
+pub fn cloned_from(dest: &std::path::Path, url: &str) -> bool {
+    let bare = |u: &str| u.trim().trim_end_matches('/').trim_end_matches(".git").to_string();
+    duolo_git::is_repo_root(dest) && duolo_git::remote_url(dest, "origin").is_some_and(|had| bare(&had) == bare(url))
+}
+
+/// The first of `clones` whose folder holds something other than a clone of its URL: refused, it is kept. A clone left
+/// by a try that stopped at a later one is used as it is.
+pub fn taken_clone(clones: &[(String, PathBuf)]) -> Option<&PathBuf> {
+    clones.iter().find(|(url, dest)| dest.exists() && !cloned_from(dest, url)).map(|(_, dest)| dest)
+}
+
+/// Adds a folder already on the computer as a project, as a phone names it ([`Command::CreateProject`]'s `path`).
+pub fn add_folder(engine: &Mutex<Engine>, path: &str) -> Result<ProjectId> {
+    let path = PathBuf::from(path.trim());
+    if !path.is_absolute() || !path.is_dir() {
+        return Err(UserError::NotAFolder { path: path.display().to_string() }.into());
+    }
+    lock(engine).add_project(&path)
+}
+
+/// The folder a clone of `url` goes to: `name` when given, else the repository's name; refused when `url` isn't one.
+pub fn clone_name(url: &str, name: Option<&str>) -> Result<String> {
+    let from_url = duolo_git::repo_name_from_url(url)
+        .filter(|_| (url.contains('/') || url.contains(':')) && !url.starts_with('-'))
+        .ok_or_else(|| UserError::InvalidCloneUrl { url: url.to_string() })?;
+    match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) if n.contains(['/', '\\']) || n == "." || n == ".." => {
+            Err(UserError::NotAFolder { path: n.to_string() }.into())
+        }
+        Some(n) => Ok(n.to_string()),
+        None => Ok(from_url),
+    }
+}
+
 pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Command) -> CommandResult {
+    // A pull request's address, for the result.
+    let mut url = None;
     let result = match command {
-        Command::CreateTask { project, prompt, repo, base, branch, writer, reviewer, images, account } => {
+        Command::CreateTask {
+            project,
+            prompt,
+            repo,
+            base,
+            branch,
+            writer,
+            reviewer,
+            images,
+            account,
+            repos,
+            model,
+            bases,
+        } => {
             let writer = writer.map(AgentKind);
             // Phones name the account by its token: found among the writer's accounts before the task is made.
             let account = match account {
@@ -594,31 +760,74 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
                 }
                 None => Ok(None),
             };
-            account.and_then(|account| {
-                let opts = TaskOptions {
-                    repo: repo.map(PathBuf::from),
-                    base,
-                    branch,
-                    title: None,
-                    writer,
-                    reviewer: reviewer.map(AgentKind),
-                    surface: None,
-                    issue: None,
-                    permission: None,
-                    origin: origin.map(str::to_string),
-                    images,
-                    account,
-                    model: None,
+            // A phone's quick task: the scratch project, made on first use.
+            let project = match project.as_str() {
+                crate::scratch::QUICK_PROJECT => lock(engine).scratch_project(),
+                _ => Ok(ProjectId(project)),
+            };
+            // Phones name the repositories by their folder in the project; the desktop gives paths.
+            let named = project.and_then(|project| {
+                let main = match repo.filter(|r| !r.trim().is_empty()) {
+                    Some(r) if std::path::Path::new(&r).is_absolute() => Some(PathBuf::from(r)),
+                    Some(r) => crate::dispatch::repos_named(engine, &project, &[r])?.pop(),
+                    None => None,
                 };
-                // Before the task is made: one without the images it was asked with is not what the user sent.
-                let images = lock(engine).image_files(&opts.images).map(|_| ());
-                images.and_then(|()| create_task(engine, &ProjectId(project), &prompt, &opts)).and_then(|id| {
-                    match start_unattended(engine, id) {
-                        Ok(()) => Ok(Some(id)),
-                        Err(err) => Err(Started { task: id, err }.into()),
+                let others = crate::dispatch::repos_named(engine, &project, &repos)?;
+                // Each one's base, by the same names: one named that isn't among them is refused with the rest.
+                let names: Vec<String> = bases.keys().cloned().collect();
+                let paths = crate::dispatch::repos_named(engine, &project, &names)?;
+                let bases: Vec<(PathBuf, String)> = paths.into_iter().zip(bases.into_values()).collect();
+                Ok((project, main, others, bases))
+            });
+            account.and_then(|account| named.map(|named| (account, named))).and_then(
+                |(account, (project, repo, repos, bases))| {
+                    let opts = TaskOptions {
+                        repo,
+                        base,
+                        branch,
+                        title: None,
+                        writer,
+                        reviewer: reviewer.map(AgentKind),
+                        surface: None,
+                        issue: None,
+                        permission: None,
+                        origin: origin.map(str::to_string),
+                        images,
+                        account,
+                        model: model.filter(|m| !m.trim().is_empty()),
+                        dir: None,
+                        repos,
+                        bases,
+                    };
+                    // Before the task is made: one without the images it was asked with is not what the user sent.
+                    let images = lock(engine).image_files(&opts.images).map(|_| ());
+                    images.and_then(|()| create_task(engine, &project, &prompt, &opts)).and_then(|id| {
+                        match start_unattended(engine, id) {
+                            Ok(()) => Ok(Some(id)),
+                            Err(err) => Err(Started { task: id, err }.into()),
+                        }
+                    })
+                },
+            )
+        }
+        Command::CreateProject { path: Some(path), .. } => add_folder(engine, &path).map(|_| None),
+        Command::CreateProject { name, urls, .. } if !urls.is_empty() => {
+            // Here at once, one after another; the phone link clones in the background, showing how far it is.
+            clone_group(name.as_deref(), &urls).and_then(|(folder, clones)| {
+                if let Some(dest) = taken_clone(&clones) {
+                    return Err(UserError::PathExists { path: dest.display().to_string() }.into());
+                }
+                for (url, dest) in &clones {
+                    if !dest.exists() {
+                        std::fs::create_dir_all(&folder)?;
+                        duolo_git::clone(url, dest)?;
                     }
-                })
+                }
+                lock(engine).add_project(&folder).map(|_| None)
             })
+        }
+        Command::CreateProject { name, url, .. } => {
+            create_project(engine, name.as_deref(), url.as_deref()).map(|_| None)
         }
         Command::SendMessage { task, text, images } => {
             send_message_from(engine, origin, task, &text, &images).map(|()| None)
@@ -652,6 +861,29 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
         Command::RestartAgent { task } => {
             duolo_core::process::await_shell_env();
             lock(engine).restart_agent(task).map(|()| None)
+        }
+        Command::SetSurface { task, surface } => {
+            duolo_core::process::await_shell_env();
+            lock(engine).set_surface(task, surface).map(|()| None)
+        }
+        // As the desktop's dialogs do with what they fill in: the task's title (its issue's) and request. Pushing and
+        // `gh` need the user's variables.
+        Command::CreatePr { task, draft } => {
+            duolo_core::process::await_shell_env();
+            crate::changes::default_pr_text(engine, task)
+                .and_then(|(title, body)| {
+                    crate::changes::pull_request(engine, task, &title, &title, &body, None, draft)
+                })
+                .map(|prs| {
+                    url = prs.into_iter().next().map(|pr| pr.url);
+                    None
+                })
+        }
+        Command::MergeTask { task, merge_commit, push } => {
+            duolo_core::process::await_shell_env();
+            crate::changes::default_pr_text(engine, task)
+                .and_then(|(title, _)| crate::changes::merge_task(engine, task, &title, merge_commit, None, None, push))
+                .map(|_| None)
         }
         Command::SetReviewer { task, agent } => lock(engine).set_reviewer(task, AgentKind(agent)).map(|()| None),
         Command::CloseTask { task } => close_task(engine, task).map(|_| None),
@@ -706,11 +938,14 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
         }
     };
     match result {
-        Ok(task) => CommandResult { ok: true, task, error: None },
+        Ok(task) => CommandResult { ok: true, task, error: None, url, ..Default::default() },
         Err(err) => {
-            let code = err.chain().find_map(|e| e.downcast_ref::<UserError>()).map_or("internal", UserError::code);
+            let user = err.chain().find_map(|e| e.downcast_ref::<UserError>());
+            let code = user.map_or("internal", UserError::code);
+            let params =
+                user.map(|e| e.params().into_iter().map(|(k, v)| (k.to_string(), v)).collect()).unwrap_or_default();
             let task = err.downcast_ref::<Started>().map(|s| s.task);
-            CommandResult { ok: false, task, error: Some(code.to_string()) }
+            CommandResult { ok: false, task, error: Some(code.to_string()), params, ..Default::default() }
         }
     }
 }
@@ -740,7 +975,7 @@ fn started_result(engine: &Mutex<Engine>, task: TaskId) -> CommandResult {
     let error = start_unattended(engine, task)
         .err()
         .map(|e| e.downcast_ref::<UserError>().map_or("internal", UserError::code).to_string());
-    CommandResult { ok: error.is_none(), task: Some(task), error }
+    CommandResult { ok: error.is_none(), task: Some(task), error, ..Default::default() }
 }
 
 /// 手机上建的任务没人在电脑前点开，直接启动 Agent（已经在运行的不动）。
@@ -854,6 +1089,178 @@ mod tests {
 
     fn branch_of(engine: &Mutex<Engine>, task: TaskId) -> String {
         lock(engine).state().task(task).unwrap().branch.clone()
+    }
+
+    /// Another repository of a multi-repo task given a remote branch as its base starts from a local branch tracking
+    /// it, as the main one does; a repository the task doesn't change is left alone.
+    #[test]
+    fn a_remote_base_is_tracked_in_each_repository_of_the_task() {
+        let (dir, mut engine, _) = crate::engine::tests::engine_with_repo();
+        let plain = dir.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        let project = engine.add_project(&plain).unwrap();
+        let api = engine.add_repo(&project, Some("api")).unwrap();
+        let web = engine.add_repo(&project, Some("web")).unwrap();
+        let docs = engine.add_repo(&project, Some("docs")).unwrap();
+        let engine = Mutex::new(engine);
+        for repo in [&api, &web, &docs] {
+            git(repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+        }
+        for repo in [&web, &docs] {
+            let upstream = dir.path().join(format!("{}.git", repo.file_name().unwrap().to_string_lossy()));
+            git(dir.path(), &["init", "-q", "--bare", &upstream.to_string_lossy()]);
+            git(repo, &["remote", "add", "origin", &upstream.to_string_lossy()]);
+            git(repo, &["push", "-q", "origin", "HEAD:release"]);
+            git(repo, &["fetch", "-q", "origin"]);
+        }
+        let opts = TaskOptions {
+            repo: Some(api.clone()),
+            repos: vec![web.clone()],
+            bases: vec![(web.clone(), "origin/release".into()), (docs.clone(), "origin/release".into())],
+            ..Default::default()
+        };
+        let task = create_task(&engine, &project, "Add a field", &opts).unwrap();
+        let found = lock(&engine).state().task(task).unwrap().clone();
+        assert_eq!(found.companions[0].base, "release");
+        assert!(duolo_git::branch_exists(&web, "release"));
+        assert!(!duolo_git::branch_exists(&docs, "release"), "not a repository of the task");
+    }
+
+    /// Each repository the task chooses no base for starts from the project's default for it, a remote one tracked as
+    /// a chosen one is; a default whose branch is gone, or one the task overrides, is passed over.
+    #[test]
+    fn a_repository_starts_from_the_projects_default_branch_for_it() {
+        let (dir, mut engine, _) = crate::engine::tests::engine_with_repo();
+        let plain = dir.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        let project = engine.add_project(&plain).unwrap();
+        let api = engine.add_repo(&project, Some("api")).unwrap();
+        let web = engine.add_repo(&project, Some("web")).unwrap();
+        let docs = engine.add_repo(&project, Some("docs")).unwrap();
+        for repo in [&api, &web, &docs] {
+            git(repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+        }
+        git(&api, &["branch", "release"]);
+        let upstream = dir.path().join("web.git");
+        git(dir.path(), &["init", "-q", "--bare", &upstream.to_string_lossy()]);
+        git(&web, &["remote", "add", "origin", &upstream.to_string_lossy()]);
+        git(&web, &["push", "-q", "origin", "HEAD:release"]);
+        git(&web, &["fetch", "-q", "origin"]);
+        engine.set_repo_base(&project, &api, Some("release")).unwrap();
+        engine.set_repo_base(&project, &web, Some("origin/release")).unwrap();
+        engine.set_repo_base(&project, &docs, Some("gone")).unwrap();
+        let outside = dir.path().join("outside");
+        git(dir.path(), &["init", "-q", &outside.to_string_lossy()]);
+        let err = engine.set_repo_base(&project, &outside, Some("main")).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::NoRepository));
+        let current = duolo_git::current_branch(&docs).unwrap();
+        let engine = Mutex::new(engine);
+
+        let opts =
+            TaskOptions { repo: Some(api.clone()), repos: vec![web.clone(), docs.clone()], ..Default::default() };
+        let task = create_task(&engine, &project, "Add a field", &opts).unwrap();
+        let found = lock(&engine).state().task(task).unwrap().clone();
+        assert_eq!(found.base, "release");
+        assert_eq!(found.companions[0].base, "release");
+        assert!(duolo_git::branch_exists(&web, "release"), "the remote default is tracked");
+        assert_eq!(found.companions[1].base, current, "a gone default is passed over");
+
+        let chosen = TaskOptions { repo: Some(api.clone()), base: Some(current.clone()), ..Default::default() };
+        let task = create_task(&engine, &project, "Fix a bug", &chosen).unwrap();
+        assert_eq!(lock(&engine).state().task(task).unwrap().base, current, "the task's own choice wins");
+
+        // Unset again: the one checked out.
+        lock(&engine).set_repo_base(&project, &api, None).unwrap();
+        assert!(lock(&engine).state().project(&project).unwrap().repo_bases.keys().all(|r| r != &api));
+    }
+
+    /// A phone names each repository's base by the repository's name, as it names the repositories.
+    #[test]
+    fn a_phone_names_each_repositorys_base() {
+        let (dir, mut engine, _) = crate::engine::tests::engine_with_repo();
+        let plain = dir.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        let project = engine.add_project(&plain).unwrap();
+        let api = engine.add_repo(&project, Some("api")).unwrap();
+        let web = engine.add_repo(&project, Some("web")).unwrap();
+        for repo in [&api, &web] {
+            git(repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+        }
+        git(&web, &["branch", "release"]);
+        let engine = Mutex::new(engine);
+        let task = |bases: &[(&str, &str)]| Command::CreateTask {
+            account: None,
+            project: project.0.clone(),
+            prompt: "Add the export".into(),
+            repo: Some("api".into()),
+            base: None,
+            branch: None,
+            writer: Some("shell".into()),
+            reviewer: None,
+            images: Vec::new(),
+            repos: vec!["web".into()],
+            model: None,
+            bases: bases.iter().map(|(r, b)| (r.to_string(), b.to_string())).collect(),
+        };
+        let unknown = execute(&engine, task(&[("docs", "main")]));
+        assert_eq!(unknown.error.as_deref(), Some("noRepository"), "a repository not in the project");
+        let made = execute(&engine, task(&[("web", "release")]));
+        let found = lock(&engine).state().task(made.task.expect("made")).unwrap().clone();
+        assert_eq!(found.companions[0].base, "release");
+    }
+
+    /// A phone adds a folder on the computer by its whole path; several repositories go into one folder, named after
+    /// the first unless named, each in its own.
+    #[test]
+    fn a_phone_adds_a_folder_or_several_repositories_as_one_project() {
+        let (dir, engine, _) = crate::engine::tests::engine_with_repo();
+        let engine = Mutex::new(engine);
+        let folder = dir.path().join("notes");
+        std::fs::create_dir(&folder).unwrap();
+        let added = execute(
+            &engine,
+            Command::CreateProject {
+                name: None,
+                url: None,
+                urls: Vec::new(),
+                path: Some(folder.display().to_string()),
+            },
+        );
+        assert!(added.ok, "{:?}", added.error);
+        assert!(lock(&engine).state().projects.iter().any(|p| duolo_core::paths::same_folder(&p.root, &folder)));
+        let relative = execute(
+            &engine,
+            Command::CreateProject { name: None, url: None, urls: Vec::new(), path: Some("notes".into()) },
+        );
+        assert_eq!(relative.error.as_deref(), Some("notAFolder"));
+
+        let urls = ["https://github.com/acme/api.git".to_string(), "git@github.com:acme/web.git".to_string()];
+        let (group, clones) = clone_group(None, &urls).unwrap();
+        assert_eq!(group.file_name().unwrap(), "api-workspace");
+        let names: Vec<_> = clones.iter().map(|(_, d)| d.strip_prefix(&group).unwrap().display().to_string()).collect();
+        assert_eq!(names, ["api", "web"]);
+        assert_eq!(clone_group(Some("shop"), &urls).unwrap().0.file_name().unwrap(), "shop");
+        assert!(clone_group(None, &[urls[0].clone(), urls[0].clone()]).is_err(), "two into one folder");
+        assert!(clone_group(None, &["not a url".into()]).is_err());
+    }
+
+    /// Cloning several into one folder uses a repository there only when it is a clone of that URL: an unrelated
+    /// folder, or a clone of another remote, is refused, never added as that repository.
+    #[test]
+    fn only_a_clone_of_the_same_url_is_used_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let upstream = dir.path().join("api.git");
+        git(dir.path(), &["init", "-q", "--bare", &upstream.to_string_lossy()]);
+        let url = format!("file://{}", upstream.display());
+        let group = dir.path().join("shop");
+        let clone = group.join("api");
+        std::fs::create_dir_all(&group).unwrap();
+        git(&group, &["clone", "-q", &url, "api"]);
+        let fresh = group.join("web");
+        assert_eq!(taken_clone(&[(url.clone(), clone.clone()), ("https://x/web.git".into(), fresh.clone())]), None);
+        assert_eq!(taken_clone(&[("https://github.com/acme/api.git".into(), clone.clone())]), Some(&clone));
+        std::fs::create_dir(&fresh).unwrap();
+        assert_eq!(taken_clone(&[("https://x/web.git".into(), fresh.clone())]), Some(&fresh));
     }
 
     /// A repository outside the project is refused before its remote branch is fetched or tracked: nothing in it
@@ -1216,6 +1623,54 @@ mod tests {
         assert!(duolo_git::branch_exists(&repo, &branch), "分支保留");
     }
 
+    /// A phone's new project: named after the repository, or the folder asked for; a name with a path in it is refused.
+    #[test]
+    fn a_phones_clone_is_named_after_its_repository() {
+        assert_eq!(clone_name("https://github.com/acme/shop.git", None).unwrap(), "shop");
+        assert_eq!(clone_name("git@github.com:acme/shop.git", Some(" store ")).unwrap(), "store");
+        assert!(clone_name("shop", None).is_err(), "not a URL");
+        assert!(clone_name("--template=/tmp/x", None).is_err(), "an option, not a URL");
+        assert!(clone_name("https://github.com/acme/shop.git", Some("../x")).is_err());
+        assert!(clone_name("https://github.com/acme/shop.git", Some("..")).is_err());
+    }
+
+    /// A phone's quick task names the reserved project: it goes to the scratch project.
+    #[test]
+    fn a_phones_quick_task_goes_to_the_scratch_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            "[agents.claude]\ncommand = \"sh\"\nargs = [\"-c\", \"cat\", \"agent\"]\n",
+        )
+        .unwrap();
+        let mut opened = Engine::open(Paths::at(&home)).unwrap();
+        // Made here first, not in the real ~/DuoloProjects.
+        let scratch = opened.scratch_project_in(dir.path()).unwrap();
+        let engine = Mutex::new(opened);
+        let create = Command::CreateTask {
+            account: None,
+            project: crate::QUICK_PROJECT.into(),
+            prompt: "Draft a note".into(),
+            repo: None,
+            base: None,
+            branch: None,
+            writer: None,
+            reviewer: None,
+            images: Vec::new(),
+            repos: Vec::new(),
+            model: None,
+            bases: Default::default(),
+        };
+        let result = execute_from(&engine, Some("c-quick"), create);
+        assert!(result.ok, "{result:?}");
+        let engine = lock(&engine);
+        let task = engine.state().task(result.task.unwrap()).unwrap();
+        assert_eq!(task.project, scratch);
+        assert!(task.in_place && task.worktree.starts_with(dir.path().join("Scratch")));
+    }
+
     /// 手机发来的建任务：任务记下命令编号；电脑重启后照编号还能找回，不会再建一个。
     #[test]
     fn finds_the_task_a_command_created_after_a_restart() {
@@ -1244,6 +1699,9 @@ mod tests {
             writer: None,
             reviewer: None,
             images: Vec::new(),
+            repos: Vec::new(),
+            model: None,
+            bases: Default::default(),
         };
         let result = execute_from(&engine, Some("c-1"), create);
         assert!(result.ok, "{result:?}");

@@ -3,7 +3,7 @@ import { QrCode, Smartphone, Trash2 } from "lucide-react";
 
 import { errorMessage, useI18n } from "../i18n";
 import { api, type OfflineSummary, type PhoneView } from "../lib/api";
-import { usePairing, usePhones } from "../lib/phones";
+import { useInstallCode, usePairing, usePhones } from "../lib/phones";
 import { day } from "../lib/usage";
 import { Confirm, type ConfirmSpec } from "./Confirm";
 
@@ -16,10 +16,12 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
   const { status, phones: listed, pending, refresh } = usePhones(POLL_MS);
   const phones = listed ?? [];
   const { pairing, making, pair } = usePairing(listed, pending, onError);
+  const install = useInstallCode();
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null);
   const [hidden, setHidden] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [localhost, setLocalhost] = useState<boolean | null>(null);
+  const [terminal, setTerminal] = useState<boolean | null>(null);
   const [offline, setOffline] = useState<OfflineSummary | null>(null);
   const [keepAwake, setKeepAwake] = useState(true);
   const [configFile, setConfigFile] = useState("");
@@ -27,6 +29,7 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
   useEffect(() => {
     api.linkHidePreviews().then(setHidden, () => setHidden(null));
     api.linkLocalhost().then(setLocalhost, onError);
+    api.linkTerminal().then(setTerminal, onError);
     api.offlineSummary().then(setOffline, () => {});
     api.backgroundSettings().then((s) => setKeepAwake(s.keepAwake), () => {});
     api.appInfo().then((info) => setConfigFile(info.configFile), () => {});
@@ -94,6 +97,22 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
       </div>
 
       <div className="settings-card">
+        {install && (
+          <div className="settings-row">
+            <span className="grow">
+              {t("onboard.phoneInstall")}
+              <span className="settings-hint">{t("onboard.phoneInstallHint")}</span>
+            </span>
+            <img
+              className="install-qr"
+              src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(install.svg)}`}
+              alt={t("onboard.phoneInstall")}
+              title={install.url}
+              width={72}
+              height={72}
+            />
+          </div>
+        )}
         <div className="settings-row">
           <span className="grow">
             {t("phone.pair")}
@@ -125,6 +144,23 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
           onChange={(e) => {
             setLocalhost(e.target.checked);
             api.setLinkLocalhost(e.target.checked).catch(onError);
+          }}
+        />
+      </label>
+
+      <label className="settings-card settings-row">
+        <span className="grow">
+          {t("phone.terminal")}
+          <span className="settings-hint">{t("phone.terminalHint")}</span>
+        </span>
+        <input
+          type="checkbox"
+          className="switch"
+          checked={terminal ?? false}
+          disabled={terminal === null}
+          onChange={(e) => {
+            setTerminal(e.target.checked);
+            api.setLinkTerminal(e.target.checked).catch(onError);
           }}
         />
       </label>

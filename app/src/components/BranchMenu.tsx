@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, Cloud, GitBranch, Search } from "lucide-react";
 import { useT } from "../i18n";
+import { api, type BaseBranch } from "../lib/api";
 import { composing } from "../lib/platform";
 import { Popover } from "./AgentMenu";
 
@@ -70,4 +71,58 @@ export function BranchMenu({
       {fetching && <div className="menu-hint">{t("newTask.fetchingBranches")}</div>}
     </Popover>
   );
+}
+
+/** The branch new tasks start from in `repo`: its local and remote branches, fetched while open. */
+export function RepoBranchMenu({
+  repo,
+  project,
+  selected,
+  onPick,
+  onClose,
+}: {
+  repo: string;
+  /** The repository's project: a remote host's repository is read and fetched there. */
+  project: string;
+  selected: string | null;
+  onPick(branch: string): void;
+  onClose(): void;
+}) {
+  const t = useT();
+  const [branches, setBranches] = useState<BaseBranch[] | null>(null);
+  const [fetching, setFetching] = useState(true);
+  // What is known at once; then again once the remotes are fetched, so a branch just pushed by someone else shows up.
+  useEffect(() => {
+    let live = true;
+    setFetching(true);
+    api.branches(repo, project).then((list) => live && setBranches((had) => had ?? list), () => live && setBranches((had) => had ?? []));
+    api
+      .fetchBranches(repo, project)
+      .then((list) => live && setBranches(list), () => {})
+      .finally(() => live && setFetching(false));
+    return () => {
+      live = false;
+    };
+  }, [repo, project]);
+  return (
+    <BranchMenu
+      title={t("newTask.baseBranch")}
+      branches={branches?.map((b) => b.name) ?? null}
+      remote={new Set(branches?.filter((b) => b.remote).map((b) => b.name))}
+      fetching={fetching}
+      selected={selected}
+      onPick={onPick}
+      onClose={onClose}
+    />
+  );
+}
+
+/** The branch a repository starts from: the one chosen, else the one checked out in it. */
+export function BranchName({ repo, project, base }: { repo: string; project: string; base: string | null }) {
+  const [current, setCurrent] = useState<string | null>(null);
+  useEffect(() => {
+    setCurrent(null);
+    api.branches(repo, project).then((list) => setCurrent(list[0]?.name ?? null), () => {});
+  }, [repo, project]);
+  return <span className="ellipsis">{base ?? current ?? "…"}</span>;
 }

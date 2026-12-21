@@ -11,6 +11,18 @@ import Testing
         #expect(try JSONDecoder().decode(JSONValue.self, from: data) == expected)
     }
 
+    @Test func heardLiveIsTheContracts() throws {
+        for c in try Repo.json("mobile/contract/behavior.json")["voiceHeardLive"]["cases"].array {
+            #expect(VoiceTiming.heardLive(latest: c["latest"].string, longest: c["longest"].string) == c["out"].string)
+        }
+    }
+
+    @Test func finalResultWaitIsTheContracts() throws {
+        let wait = try Repo.json("mobile/contract/behavior.json")["voiceFinalWaitMs"]
+        #expect(wait["heard"].int == VoiceTiming.finalWait(heard: true).components.seconds * 1000)
+        #expect(wait["unheard"].int == VoiceTiming.finalWait(heard: false).components.seconds * 1000)
+    }
+
     private func event(_ json: String) throws -> TaskEvent {
         try JSONDecoder().decode(TaskEvent.self, from: Data(json.utf8))
     }

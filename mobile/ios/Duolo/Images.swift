@@ -29,7 +29,7 @@ struct ImageButton: View {
 }
 
 /// Picks photos or takes one for a message: `picking` shows the library, `shooting` the camera. Used by the image button and
-/// by Duolo Bot's +, where the photos come first (over it, closing it once some are picked: `taken`).
+/// by the apps button (Duolo Bot's, a task's), where the photos come first (over it, closing it once some are picked: `taken`).
 struct ImagePicking: ViewModifier {
     @Environment(AppModel.self) private var model
     @Binding var images: [MessageImage]

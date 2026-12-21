@@ -38,14 +38,18 @@ struct HandoffSheet: View {
                     IconButton(icon: "x", label: t("common.cancel")) { dismiss() }
                 }
                 section(t("handoff.who"))
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(agents, id: \.kind) { agent in
-                            chip(agent.name, chosen: agent.kind == to, dim: agent.kind == task.writer.kind) { to = agent.kind } mark: {
-                                AgentMark(agent: agent, size: 16)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(agents, id: \.kind) { agent in
+                                chip(agent.name, chosen: agent.kind == to, dim: agent.kind == task.writer.kind) { to = agent.kind } mark: {
+                                    AgentMark(agent: agent, size: 16)
+                                }
                             }
                         }
                     }
+                    // The agent picked by default may be far down the row: shown, so it's clear who takes over.
+                    .onAppear { proxy.scrollTo(to, anchor: .center) }
                 }
                 if !task.inPlace {
                     section(t("handoff.where"))

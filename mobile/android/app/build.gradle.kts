@@ -93,6 +93,8 @@ kotlin { jvmToolchain(17) }
 val sharedAssets by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("sharedAssets"))
     from(rootDir.resolve("../../locales")) { into("locales") }
+    // The terminal page (xterm.js), shared with iOS.
+    from(rootDir.resolve("../terminal")) { into("terminal") }
     from(rootDir.resolve("../LICENSES.md"), rootDir.resolve("../fonts/OFL.txt"))
 }
 val sharedRes by tasks.registering(Sync::class) {

@@ -67,7 +67,7 @@ pub fn shapes(kind: &str, svg: &str) -> Option<AgentIconOverview> {
     }
     let digest = Sha256::digest(serde_json::to_vec(&(width, height, &paths)).ok()?);
     let icon = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
-    Some(AgentIconOverview { kind: kind.into(), icon, width, height, paths })
+    Some(AgentIconOverview { kind: kind.into(), icon, width, height, paths, request: None })
 }
 
 /// The box drawn in, from the view box (it must start at 0, 0), else the width and height, else 16 × 16.

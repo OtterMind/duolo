@@ -1,6 +1,7 @@
 package io.duolo.app
 
 import io.duolo.app.core.Command
+import io.duolo.app.core.Feature
 import io.duolo.app.core.OutboxItem
 import io.duolo.app.core.SyncEngine
 import io.duolo.app.core.TaskOverview
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -101,6 +103,17 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: () -> Unit) {
     // 右滑要回答的任务；左滑要关闭的任务，确认后关闭。
     var answering by rememberSaveable { mutableStateOf<Long?>(null) }
     var closing by remember { mutableStateOf<TaskOverview?>(null) }
+    var addingProject by remember { mutableStateOf(false) }
+    /** The folder of a project being added from here: shown once it is in. */
+    var awaiting by rememberSaveable { mutableStateOf<String?>(null) }
+    if (addingProject) AddProjectSheet({ addingProject = false }) { awaiting = it }
+    // A project added from here: its tasks are shown once the computer has it.
+    LaunchedEffect(model.projects.map { it.id }, awaiting) {
+        val folder = awaiting ?: return@LaunchedEffect
+        val added = model.projects.firstOrNull { it.name == folder && it.host == null } ?: return@LaunchedEffect
+        model.choose(added.id)
+        awaiting = null
+    }
 
     val project = model.currentProject
     val all = model.rowsIn(project?.id)
@@ -125,7 +138,10 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: () -> Unit) {
                     searching = false
                 }
             } else {
-                Header(search = { searching = true }, newTask = newTask)
+                Header(search = { searching = true }, newTask = newTask, addProject = { addingProject = true })
+            }
+            model.overview?.adding?.takeIf { it.isNotEmpty() }?.let { adding ->
+                Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp), Arrangement.spacedBy(4.dp)) { adding.forEach { AddingLine(it) } }
             }
             LinkNotice()
             if (model.overview == null) {
@@ -176,6 +192,10 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: () -> Unit) {
                             Column(Modifier.fillMaxWidth().padding(40.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
                                 Label(t(if (all.isEmpty()) "sidebar.noTasks" else "mobile.empty.filtered"), weight = FontWeight.Medium)
                                 if (all.isEmpty()) Label(t("mobile.empty.hint"), size = 14.sp, color = palette.muted, align = TextAlign.Center)
+                                // No project yet: adding one is the first thing to do.
+                                if (model.projects.all { it.quick } && model.availability(Feature.CREATE_PROJECT).isAvailable) {
+                                    BigButton(t("addProject.title"), Modifier.padding(top = 10.dp).width(200.dp), small = true) { addingProject = true }
+                                }
                             }
                         }
                     }
@@ -236,11 +256,11 @@ internal fun SwipeRow(canAnswer: Boolean, answer: () -> Unit, close: () -> Unit,
 }
 
 @Composable
-private fun Header(search: () -> Unit, newTask: () -> Unit) {
+private fun Header(search: () -> Unit, newTask: () -> Unit, addProject: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        ProjectPicker(Modifier.weight(1f).padding(start = 12.dp))
+        ProjectPicker(Modifier.weight(1f).padding(start = 12.dp), addProject)
         IconButton(R.drawable.ic_search, t("sidebar.search"), onClick = search)
         IconButton(R.drawable.ic_plus, t("sidebar.newTask"), enabled = model.defaultProject != null, onClick = newTask)
     }
@@ -248,22 +268,40 @@ private fun Header(search: () -> Unit, newTask: () -> Unit) {
 
 /** 标题：全部或正在看的项目，有好几个项目时点了下拉选（和电脑侧边栏同样的顺序）；有任务在等你的项目下面写一行"等你"。 */
 @Composable
-private fun ProjectPicker(modifier: Modifier) {
+private fun ProjectPicker(modifier: Modifier, addProject: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
     val projects = model.projects
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         Row(
-            Modifier.defaultMinSize(minHeight = 48.dp).clickable(projects.size > 1, role = Role.Button) { open = true },
+            // Always a menu: adding a project is in it too.
+            Modifier.defaultMinSize(minHeight = 48.dp).clickable(model.overview != null, role = Role.Button) { open = true },
             Arrangement.spacedBy(6.dp),
             Alignment.CenterVertically,
         ) {
-            Label(model.currentProject?.label ?: t("mobile.filter.all"), Modifier.weight(1f, fill = false), size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1)
-            if (projects.size > 1) Icon(R.drawable.ic_chevron_down, size = 14.dp, tint = palette.muted)
+            Label(model.currentProject?.let(model::label) ?: t("mobile.filter.all"), Modifier.weight(1f, fill = false), size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1)
+            if (model.overview != null) Icon(R.drawable.ic_chevron_down, size = 14.dp, tint = palette.muted)
         }
         DropdownMenu(open, { open = false }, containerColor = palette.bg) {
-            val choices = listOf(null to t("mobile.filter.all")) + projects.map { it.id to it.label }
+            val adds = model.availability(Feature.CREATE_PROJECT)
+            DropdownMenuItem(
+                {
+                    // Greyed out with why, not hidden: else it looks like there is no way to add one.
+                    Column {
+                        Label(t("addProject.title"), maxLines = 1, color = if (adds.isAvailable) palette.text else palette.dim)
+                        adds.explanation(t)?.let { Label(it, size = 13.sp, color = palette.muted) }
+                    }
+                },
+                {
+                    open = false
+                    addProject()
+                },
+                enabled = adds.isAvailable,
+                trailingIcon = { Icon(R.drawable.ic_plus, size = 14.dp, tint = palette.muted) },
+            )
+            HorizontalDivider(color = palette.line)
+            val choices = listOf(null to t("mobile.filter.all")) + projects.map { it.id to model.label(it) }
             choices.forEach { (id, name) ->
                 val waiting = id != null && model.rowsIn(id).any { it.group == TaskRow.Group.Attention }
                 DropdownMenuItem(
@@ -328,7 +366,7 @@ private fun TaskRowView(row: TaskRow, showProject: Boolean, onClick: () -> Unit)
     val model = LocalModel.current
     val t = model.t
     // 名字旁边的小标签：项目（看全部时）和仓库。
-    val projectName = if (showProject) model.project(row.task.project)?.label.orEmpty() else ""
+    val projectName = if (showProject) model.project(row.task.project)?.let(model::label).orEmpty() else ""
     val tag = listOf(projectName, row.task.repo.takeIf { it != projectName }.orEmpty()).filter { it.isNotEmpty() }.joinToString(" / ")
     val style = statusStyle(row.state, t)
     // 第二行：分支（去掉 Duolo 加的前缀）；直接在项目文件夹里运行的没有分支，写状态。

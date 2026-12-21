@@ -100,11 +100,39 @@ describe("site", () => {
     }
   });
 
-  it("sends the QR code to the phone's own store", async () => {
+  it("sends the QR code to the phone's own store, or offers Android both Google Play and the .apk", async () => {
     const to = async (ua: string) => (await get("/app", { "user-agent": ua })).headers.location;
     expect(await to("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)")).toMatch(/^https:\/\/apps\.apple\.com\//);
-    expect(await to("Mozilla/5.0 (Linux; Android 15; Pixel 9)")).toMatch(/^https:\/\/play\.google\.com\//);
     expect(await to("Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0)")).toBe("/download#phone");
+
+    const android = "Mozilla/5.0 (Linux; Android 15; Pixel 9)";
+    const en = await get("/app", { "user-agent": android });
+    expect(en.statusCode).toBe(200);
+    expect(en.headers["cache-control"]).toBe("no-store");
+    expect(en.body).toContain("https://play.google.com/");
+    expect(en.body).toContain('href="/download/apk"');
+    // Google Play first, except in Chinese, where most phones have none.
+    expect(en.body.indexOf("play.google.com/store")).toBeLessThan(en.body.indexOf('href="/download/apk"'));
+    const zh = (await get("/app", { "user-agent": android, "accept-language": "zh-CN" })).body;
+    expect(zh).toContain("下载 .apk");
+    expect(zh.indexOf('href="/download/apk"')).toBeLessThan(zh.indexOf("play.google.com/store"));
+  });
+
+  it("asks a chat app's built-in browser to open the QR code's page in the browser", async () => {
+    const wechat = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 MicroMessenger/8.0.50";
+    const ios = await get("/app", { "user-agent": wechat, "accept-language": "zh-CN" });
+    expect(ios.statusCode).toBe(200);
+    expect(ios.body).toContain("请在浏览器中打开");
+    expect(ios.body).toContain("https://apps.apple.com/");
+    expect(ios.body).not.toContain("/download/apk");
+    expect(ios.body).not.toContain("安装 Android 版");
+    const android = (await get("/app", { "user-agent": "Mozilla/5.0 (Linux; Android 14) MicroMessenger/8.0.49", "accept-language": "zh-CN" })).body;
+    expect(android).toContain("请在浏览器中打开");
+    expect(android).toContain('href="/download/apk"');
+    // WeChat on a computer is no phone: the download page, as in any desktop browser.
+    const desktop = await get("/app", { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) MacWechat/3.8.10 MicroMessenger/6.8.0" });
+    expect(desktop.statusCode).toBe(302);
+    expect(desktop.headers.location).toBe("/download#phone");
   });
 
   it("serves the privacy policy and terms in English and Simplified Chinese", async () => {

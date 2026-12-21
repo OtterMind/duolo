@@ -303,6 +303,9 @@ pub enum Update {
     Entry(Entry),
     /// 这一轮因为出错停了：协议里的错误类型（例如额度用完了）。
     Failed(String),
+    /// The user's turn failed, in the agent's own words (a missing API key, a refused request): what [`Chat::error`]
+    /// says now, reported once, for clients that only see the task's events (phones).
+    TurnFailed(String),
     /// The models it offers, as it listed them when the session opened.
     Models(Vec<ModelInfo>),
     /// It didn't take the model asked for ([`Spec::model`]): it works on its own default.
@@ -881,6 +884,9 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
         inner.working = false;
         inner.turn = None;
         if let Err(reason) = result {
+            if !reason.trim().is_empty() {
+                inner.updates.push(Update::TurnFailed(reason.clone()));
+            }
             inner.error = Some(reason);
         }
         drop(inner);

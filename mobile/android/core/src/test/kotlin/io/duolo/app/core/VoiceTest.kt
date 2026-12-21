@@ -2,6 +2,9 @@ package io.duolo.app.core
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -12,6 +15,21 @@ class VoiceTest {
     @Test
     fun voiceRequestHasNoTaskData() {
         assertEquals(Repo.json("mobile/contract/behavior.json").at("voiceStart"), voiceStart(true))
+    }
+
+    @Test
+    fun heardLiveIsTheContracts() {
+        for (c in Repo.json("mobile/contract/behavior.json").at("voiceHeardLive").at("cases").jsonArray) {
+            val text = { key: String -> c.at(key).jsonPrimitive.content }
+            assertEquals(text("out"), VoiceTiming.heardLive(text("latest"), text("longest")))
+        }
+    }
+
+    @Test
+    fun finalResultWaitIsTheContracts() {
+        val wait = Repo.json("mobile/contract/behavior.json").at("voiceFinalWaitMs")
+        assertEquals(wait.at("heard"), JsonPrimitive(VoiceTiming.finalWaitMs(heard = true)))
+        assertEquals(wait.at("unheard"), JsonPrimitive(VoiceTiming.finalWaitMs(heard = false)))
     }
 
     private fun event(json: String) = TaskEvent.parse(Json.parseToJsonElement(json).jsonObject)

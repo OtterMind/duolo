@@ -57,6 +57,23 @@ pub(crate) fn withhold(env: &mut Vec<(String, String)>, env_remove: &mut Vec<Str
     env_remove.extend(unset.map(|name| name.to_string()));
     env.extend([("GIT_ALLOW_PROTOCOL", "file"), ("GIT_TERMINAL_PROMPT", "0")].map(|(k, v)| (k.into(), v.into())));
 }
+
+/// The variables from the user's settings file a review may take (see `Plugin::review_settings_env`): not those kept
+/// from every agent (`env_remove`), nor, for a reviewer that may write, [`WITHHELD`] ones, which `withhold` keeps
+/// when they are set on purpose.
+pub(crate) fn settings_vars(
+    settings: Vec<(String, String)>,
+    env_remove: &[String],
+    may_write: bool,
+) -> Vec<(String, String)> {
+    let same = |a: &str, b: &str| if cfg!(windows) { a.eq_ignore_ascii_case(b) } else { a == b };
+    settings
+        .into_iter()
+        .filter(|(name, _)| !env_remove.iter().any(|r| same(r, name)))
+        .filter(|(name, _)| !(may_write && WITHHELD.iter().any(|w| same(w, name))))
+        .collect()
+}
+
 /// Between pasting the prompt and Enter, for agents that would take an Enter right after it as part of the paste.
 const ENTER_DELAY: Duration = Duration::from_millis(500);
 
@@ -245,4 +262,20 @@ fn read_conclusion(file: &Path) -> String {
 fn last_lines(screen: &str) -> String {
     let lines: Vec<&str> = screen.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     lines[lines.len().saturating_sub(4)..].join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_vars_leave_out_removed_and_withheld_ones() {
+        let vars = |list: &[&str]| list.iter().map(|k| (k.to_string(), "v".to_string())).collect::<Vec<_>>();
+        let settings = vars(&["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "CLAUDECODE", "GITHUB_TOKEN"]);
+        let remove = ["CLAUDECODE".to_string()];
+        let read_only = settings_vars(settings.clone(), &remove, false);
+        assert_eq!(read_only, vars(&["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN"]));
+        let may_write = settings_vars(settings, &remove, true);
+        assert_eq!(may_write, vars(&["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"]), "no way to publish");
+    }
 }

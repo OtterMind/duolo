@@ -390,6 +390,63 @@ const automations: Automation[] = [];
 /** 调度 bot 的任务；手机发 open_bot 前没有。 */
 let bot: Task | null = null;
 let rev = Date.now();
+
+// ---- Projects: one of several repositories, the ones the phone adds, and those being added ----
+
+type SandboxProject = { id: string; name: string; branch: string; branches: string[]; repos?: string[]; repoBases?: Record<string, string>; quick?: boolean };
+const projects: SandboxProject[] = [
+  { id: "shop", name: "shop", branch: "main", branches: ["main", "develop"], repos: ["api", "web", "docs-site"], repoBases: { web: "release" } },
+  { id: "docs", name: "docs", branch: "main", branches: ["main"] },
+  { id: "@quick", name: "Quick tasks", branch: "", branches: [], quick: true },
+];
+/** Projects being added from a phone (`Overview.adding`). */
+const adding: { name: string; url?: string; percent?: number; error?: string }[] = [];
+/** Each repository's branches, as `branches` with a `repo` answers. */
+const REPO_BRANCHES: Record<string, string[]> = { api: ["main", "develop", "feat/export"], web: ["main", "release", "next"], "docs-site": ["main"] };
+/** The simulated computer's folders (`folders`), under its home folder; a name ending in `*` is a repository. */
+const HOME = "/Users/sandbox";
+const FOLDERS: Record<string, string[]> = {
+  [HOME]: ["code", "Desktop", "Documents"],
+  [`${HOME}/code`]: ["billing*", "infra*", "playground", "website*"],
+  [`${HOME}/code/playground`]: ["experiment-a*", "experiment-b*"],
+  [`${HOME}/Desktop`]: [],
+  [`${HOME}/Documents`]: ["notes"],
+  [`${HOME}/Documents/notes`]: [],
+};
+const folderName = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
+function listFolders(path: string | undefined, request: unknown) {
+  const at = path ?? HOME;
+  const kids = FOLDERS[at];
+  if (!kids) return { v: 1, type: "folders", path: at, folders: [], error: "notAFolder", ...(request ? { request } : {}) };
+  const parent = at === HOME ? undefined : at.slice(0, at.lastIndexOf("/")) || "/";
+  const folders = kids.map((k) => {
+    const repo = k.endsWith("*");
+    const name = repo ? k.slice(0, -1) : k;
+    return { name, path: `${at}/${name}`, ...(repo ? { repo: true } : {}) };
+  });
+  return { v: 1, type: "folders", path: at, ...(parent ? { parent } : {}), folders, ...(request ? { request } : {}) };
+}
+const repoOf = (url: string) => url.trim().replace(/\/+$/, "").split(/[/:]/).pop()?.replace(/\.git$/, "") ?? "";
+function addProject(name: string, repos: string[] = []) {
+  projects.splice(projects.length - 1, 0, { id: name, name, branch: "main", branches: ["main"], ...(repos.length > 1 ? { repos } : {}) });
+  broadcast(overview());
+}
+/** Like the computer: a clone's progress shows in the overview, then the project is in. */
+function cloneInto(name: string, url: string, repos: string[]) {
+  const entry: (typeof adding)[number] = { name, url, percent: 0 };
+  adding.push(entry);
+  broadcast(overview());
+  const step = () => {
+    entry.percent = Math.min(100, (entry.percent ?? 0) + 25);
+    if (entry.percent < 100) {
+      broadcast(overview());
+      return later(1000, step);
+    }
+    adding.splice(adding.indexOf(entry), 1);
+    addProject(name, repos);
+  };
+  later(1000, step);
+}
 let nextId = 1;
 
 function addTask(project: string, title: string, branch: string, ago: number, writer = "claude", reviewer = "codex"): Task {
@@ -671,10 +728,8 @@ function overview() {
     type: "overview",
     noticeAt: Date.now(),
     rev: ++rev,
-    projects: [
-      { id: "shop", name: "shop", branch: "main", branches: ["main", "develop"] },
-      { id: "docs", name: "docs", branch: "main", branches: ["main"] },
-    ],
+    projects,
+    ...(adding.length ? { adding } : {}),
     tasks: tasks.map((t) => {
       const { review, events, writer, reviewer, rounds: _rounds, ...rest } = t;
       // Like the computer: a new conversation of the bot has nothing said in it yet.
@@ -686,7 +741,11 @@ function overview() {
     }),
     agents: Object.keys(NAMES).map(agent),
     // What this simulated computer can do beyond the first version (wire.rs `feature`).
-    features: ["review_with", "cancel_review", "send_findings", "review_rounds", "handoff", "accounts", "decide_seen", "changes", "images", "token_usage"],
+    features: [
+      "review_with", "cancel_review", "send_findings", "review_rounds", "handoff", "accounts", "decide_seen", "changes", "images", "token_usage",
+      "multi_repo", "task_model", "create_project", "repo_bases", "project_sources", "terminal", "set_surface",
+      "deliver",
+    ],
     writer: "claude",
     reviewer: "codex",
     ...(bot ? { bot: bot.id } : {}),
@@ -779,6 +838,37 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
     });
     later(6000, () => update(task, () => (say(task, "agent", "Done. Have a look."), status(task, "idle"))));
     return { ok: true, task: task.id };
+  }
+  if (command.type === "create_project") {
+    const urls = ((command.urls as string[] | undefined) ?? []).filter((u) => u.trim());
+    const url = command.url as string | undefined;
+    const path = command.path as string | undefined;
+    const given = (command.name as string | undefined)?.trim() || undefined;
+    if (path) {
+      if (!FOLDERS[path] && !Object.values(FOLDERS).some((kids) => kids.includes(`${folderName(path)}*`))) return { ok: false, error: "notAFolder" };
+      if (projects.some((p) => p.name === folderName(path))) return { ok: false, error: "pathExists" };
+      addProject(folderName(path));
+      return { ok: true };
+    }
+    if (urls.length > 0) {
+      const name = given ?? `${repoOf(urls[0])}-workspace`;
+      cloneInto(name, urls.join(" "), urls.map(repoOf));
+      return { ok: true };
+    }
+    if (url) {
+      cloneInto(given ?? repoOf(url), url, []);
+      return { ok: true };
+    }
+    if (!given) return { ok: false, error: "notAFolder" };
+    addProject(given);
+    return { ok: true };
+  }
+  // The made-up terminal is always there: switching to it has nothing to do.
+  if (command.type === "set_surface") return { ok: true, task: Number(command.task) };
+  // Delivering: a made-up pull request; a merge first finds the base moved on, so the merge-commit question shows.
+  if (command.type === "create_pr") return { ok: true, url: `https://github.com/acme/shop/pull/${Number(command.task)}` };
+  if (command.type === "merge_task") {
+    return command.merge_commit ? { ok: true } : { ok: false, error: "mergeNotFastForward", params: { base: "main" } };
   }
   if (command.type === "open_bot") {
     const had = bot != null;
@@ -1021,21 +1111,88 @@ function sampleDiff(path: string) {
   };
 }
 
+/** The terminals phones mirror (docs/mobile.md, "Terminal on the phone"): a made-up shell that echoes what's typed. */
+const terminals = new Map<string, { seq: number; input: number; line: string }>();
+const ESC = "\x1b";
+const PROMPT = `${ESC}[32mshop${ESC}[0m ${ESC}[34m~/shop${ESC}[0m $ `;
+
+function terminalFrame(phone: Phone, id: string, data: string, extra: Record<string, unknown> = {}) {
+  const stream = terminals.get(id);
+  if (!stream) return;
+  stream.seq += 1;
+  sendTo(phone, { v: 1, type: "terminal_output", id, seq: stream.seq, data: Buffer.from(data).toString("base64"), input: stream.input, ...extra });
+}
+
+function onTerminal(phone: Phone, message: Record<string, any>) {
+  const id = String(message.id);
+  switch (message.type) {
+    case "terminal_open": {
+      const task = tasks.find((t) => t.id === message.task);
+      if (!task) return sendTo(phone, { v: 1, type: "terminal_end", id, error: "taskNotFound" });
+      terminals.set(id, { seq: 0, input: 0, line: "" });
+      const lines = [
+        `${ESC}[1mClaude Code${ESC}[0m — ${task.title}`,
+        "",
+        `${ESC}[2m> Reading src/orders/export.ts${ESC}[0m`,
+        `${ESC}[33m●${ESC}[0m Streaming the CSV export instead of building it in memory.`,
+        `  ${ESC}[32m+ export async function* exportOrders(since?: Date)${ESC}[0m`,
+        `  ${ESC}[31m- export async function exportOrders(since?: Date): Promise<string>${ESC}[0m`,
+        "",
+        "中文和 emoji 🙂 占两格，对齐要和电脑上一样。",
+        "",
+        PROMPT,
+      ];
+      return terminalFrame(phone, id, lines.join("\r\n"), { reset: true, cols: 80, rows: 24 });
+    }
+    case "terminal_input": {
+      const stream = terminals.get(id);
+      if (!stream || message.seq <= stream.input) return;
+      stream.input = message.seq;
+      let echo = "";
+      for (const ch of String(message.data)) {
+        if (ch === "\r") {
+          const line = stream.line.trim();
+          stream.line = "";
+          echo += "\r\n" + (line ? `${ESC}[2mran: ${line}${ESC}[0m\r\n` : "") + PROMPT;
+        } else if (ch === "\x7f") {
+          if (stream.line) {
+            stream.line = stream.line.slice(0, -1);
+            echo += "\b \b";
+          }
+        } else if (ch === "\x03") {
+          stream.line = "";
+          echo += "^C\r\n" + PROMPT;
+        } else if (ch >= " ") {
+          stream.line += ch;
+          echo += ch;
+        }
+      }
+      return terminalFrame(phone, id, echo);
+    }
+    case "terminal_close":
+      terminals.delete(id);
+      return;
+  }
+}
+
 function onPhoneMessage(phone: Phone, text: string) {
   const message = JSON.parse(text);
   received.push(message);
+  if (String(message.type).startsWith("terminal_")) return onTerminal(phone, message);
+  // Like the computer: an answer gives back the name of the request it answers.
+  const named = typeof message.request === "string" ? { request: message.request } : {};
   switch (message.type) {
     case "sync":
       return sendTo(phone, overview());
     case "review_round": {
       const task = tasks.find((t) => t.id === message.task);
       const kept = task?.rounds?.[message.round];
-      return sendTo(phone, { v: 1, type: "review_round", task: message.task, round: message.round, review: kept?.review ?? null, output: kept?.output ?? "" });
+      return sendTo(phone, { v: 1, type: "review_round", task: message.task, round: message.round, review: kept?.review ?? null, output: kept?.output ?? "", ...named });
     }
     case "accounts":
       // Like the computer: what's known at once, then again once usage is read.
-      sendTo(phone, accountsOverview(false));
-      later(message.force ? 2500 : 1200, () => sendTo(phone, accountsOverview(true)));
+      sendTo(phone, { ...accountsOverview(false), ...named });
+      later(message.force ? 2500 : 1200, () => sendTo(phone, { ...accountsOverview(true), ...named }));
       return;
     case "token_usage":
       if (tokensSilent) return;
@@ -1045,20 +1202,36 @@ function onPhoneMessage(phone: Phone, text: string) {
     case "changes": {
       // Like the computer: a task run right in the project folder has no branch to compare.
       const task = tasks.find((t) => t.id === message.task);
-      if (!task) return sendTo(phone, { v: 1, type: "changes", task: message.task, error: "taskNotFound" });
-      if (task.inPlace) return sendTo(phone, { v: 1, type: "changes", task: task.id, error: "needsGit" });
-      return later(400, () => sendTo(phone, { v: 1, type: "changes", task: task.id, changes: sampleChanges(task) }));
+      if (!task) return sendTo(phone, { v: 1, type: "changes", task: message.task, error: "taskNotFound", ...named });
+      if (task.inPlace) return sendTo(phone, { v: 1, type: "changes", task: task.id, error: "needsGit", ...named });
+      return later(400, () => sendTo(phone, { v: 1, type: "changes", task: task.id, changes: sampleChanges(task), ...named }));
     }
     case "file_diff":
       return later(300, () =>
-        sendTo(phone, { v: 1, type: "file_diff", task: message.task, path: message.path, to: message.to, diff: sampleDiff(message.path) }),
+        sendTo(phone, { v: 1, type: "file_diff", task: message.task, path: message.path, to: message.to, diff: sampleDiff(message.path), ...named }),
       );
+    case "branches": {
+      const project = projects.find((p) => p.id === message.project);
+      if (!project) return;
+      const list = message.repo ? (REPO_BRANCHES[message.repo] ?? ["main"]) : project.branches;
+      return later(200, () => sendTo(phone, { v: 1, type: "branches", project: project.id, ...(message.repo ? { repo: message.repo } : {}), branch: "main", branches: list, ...named }));
+    }
+    case "models":
+      return later(200, () =>
+        sendTo(phone, {
+          v: 1, type: "models", agent: message.agent,
+          models: message.agent === "claude" ? [{ id: "opus", name: "Opus", description: "Most capable", default: true }, { id: "sonnet", name: "Sonnet" }] : [],
+          ...named,
+        }),
+      );
+    case "folders":
+      return later(200, () => sendTo(phone, listFolders(message.path, message.request)));
     case "fetch": {
       const task = tasks.find((t) => t.id === message.task);
       if (!task) return;
       // 分页：一次最多 200 条。
       const events = task.events.filter((e) => e.seq > message.after).slice(0, 200);
-      sendTo(phone, { v: 1, type: "events", task: task.id, events, latest: task.events.length });
+      sendTo(phone, { v: 1, type: "events", task: task.id, events, latest: task.events.length, request: message.request });
       if (task.review) sendTo(phone, { v: 1, type: "review", task: task.id, finishedAt: task.review.finishedAt, output: task.review.output });
       return;
     }

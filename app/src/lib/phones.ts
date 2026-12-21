@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { api, type LinkStatus, type Pairing, type PhoneView } from "./api";
+import { api, type InstallCode, type LinkStatus, type Pairing, type PhoneView } from "./api";
 import { pollVisible } from "./visibility";
 
 export interface Phones {
@@ -98,4 +98,28 @@ export function usePairing(phones: PhoneView[] | null, pending: PhoneView | null
   }, [onError]);
 
   return { pairing, making, pair, paired };
+}
+
+let installCode: Promise<InstallCode | null> | undefined;
+
+/** The QR code that installs the phone app, asked once (the server doesn't change while Duolo runs). Null until known
+ *  and when this computer has no server. */
+export function useInstallCode(): InstallCode | null {
+  const [code, setCode] = useState<InstallCode | null>(null);
+  useEffect(() => {
+    let live = true;
+    // Asked again on the next mount when there's none yet (the link to the server may not be up yet).
+    installCode ??= api
+      .linkInstallCode()
+      .catch(() => null)
+      .then((c) => {
+        if (!c) installCode = undefined;
+        return c;
+      });
+    void installCode.then((c) => live && setCode(c));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return code;
 }

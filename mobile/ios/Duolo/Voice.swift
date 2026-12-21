@@ -22,7 +22,9 @@ final class VoiceInput {
     private var stream: VoiceStream?
     private var connection: Task<Void, Never>?
     private var final: String?
-    /// 连不上服务器、或识别中途出错。
+    /// The longest live result so far (see `VoiceTiming.heardLive`).
+    private var longest = ""
+    /// Failed to reach the server, or recognition failed midway.
     private var failure: AppError?
     /// 已经松手，在等最终结果。
     private var stopping = false
@@ -36,8 +38,6 @@ final class VoiceInput {
     /// 第几次录音；上一次留下的回调对不上就不理。
     private var generation = 0
 
-    /// 说完后等最终结果最长多久。
-    private static let finalTimeout: Duration = .seconds(20)
 
     /// Returns once the microphone is on; connecting happens meanwhile (with the connection `warm` has ready, if any).
     /// Calls `failed` on an error that trying again won't fix while the user is still talking.
@@ -46,6 +46,7 @@ final class VoiceInput {
         phase = .starting
         generation += 1
         text = ""
+        longest = ""
         level = 0
         final = nil
         failure = nil
@@ -130,7 +131,9 @@ final class VoiceInput {
 
     private func receive(_ event: VoiceStream.Event) {
         switch event {
-        case .partial(let said): text = said
+        case .partial(let said):
+            text = said
+            if said.count > longest.count { longest = said }
         case .final(let said):
             text = said
             final = said
@@ -229,13 +232,15 @@ final class VoiceInput {
             await withCheckedContinuation { c in
                 finished = c
                 let sessionGeneration = generation
+                let wait = VoiceTiming.finalWait(heard: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Task {
-                    try? await Task.sleep(for: Self.finalTimeout)
+                    try? await Task.sleep(for: wait)
                     if generation == sessionGeneration { complete() }
                 }
             }
         }
-        let said = hints.fixNames((final ?? text).trimmingCharacters(in: .whitespacesAndNewlines))
+        let heard = final ?? VoiceTiming.heardLive(latest: text, longest: longest)
+        let said = hints.fixNames(heard.trimmingCharacters(in: .whitespacesAndNewlines))
         // Never connected: what was said couldn't be recognized.
         let failure = failure ?? (stream == nil ? AppError("voiceOffline") : nil)
         reset()

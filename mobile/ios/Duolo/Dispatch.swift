@@ -229,7 +229,7 @@ extension TaskRow.Group {
 }
 
 /// What Duolo Bot says before the first message: a greeting for the time of day, who it is, and that what it can do is
-/// under the + by the input. Kept short; the shortcuts above the input show the rest.
+/// under the apps button by the input. Kept short; the shortcuts above the input show the rest.
 struct BotIntro: View {
     @Environment(AppModel.self) private var model
 
@@ -239,16 +239,16 @@ struct BotIntro: View {
             DuoloMark(size: 60, dot: true)
             Text(t(BotGreeting.key(hour: Calendar.current.component(.hour, from: .now)))).font(.app(30, .semibold, relativeTo: .largeTitle)).padding(.top, 22)
             Text(t("bot.introBody")).font(.app(16)).foregroundStyle(Palette.muted).padding(.top, 8)
-            line("plus", t("bot.introMore")).foregroundStyle(Palette.muted).padding(.top, 20)
+            line("apps", appsText(t("bot.introMore", ["icon": appsMark]))).foregroundStyle(Palette.muted).padding(.top, 20)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 32)
     }
 
-    private func line(_ icon: String, _ text: String) -> some View {
+    private func line(_ icon: String, _ text: Text) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Icon(icon, size: 17).foregroundStyle(Palette.muted).padding(.top, 2)
-            Text(text).font(.app(15)).fixedSize(horizontal: false, vertical: true)
+            text.font(.app(15)).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

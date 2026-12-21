@@ -64,8 +64,12 @@ export interface Agent {
   sessionLost?: boolean;
   /** How many messages are queued in Duolo waiting to be delivered to this agent. */
   queuedMessages?: number;
-  /** Queued messages are held back because the terminal input box may hold an unsent draft. */
+  /** The terminal input box may hold something Duolo didn't send; the next message goes after it. */
   inputHeld?: boolean;
+  /** A paired phone shows this terminal and may type into it. */
+  phoneWatching?: boolean;
+  /** That phone shows the terminal at its own size: narrower here until the user types here. */
+  phoneFitted?: boolean;
 }
 
 /** A way a chat-mode agent offers to sign in (names and descriptions in its own words). */
@@ -118,6 +122,8 @@ export interface Task {
   canSelfReview?: boolean;
   /** 改的是项目里的哪个仓库（相对项目文件夹）；项目本身就是仓库时为空。 */
   repo: string;
+  /** A multi-repo task's checkouts, the main one first (folder name in the task's folder); none for one repository. */
+  checkouts?: Checkout[];
   /** 正在后台审阅时的开始时间（Unix 秒）。 */
   reviewingSince: number | null;
   /** The base branch the running review compares with; the task's base may have changed since it started. */
@@ -306,6 +312,8 @@ export interface PlanItem {
   reviewNote: string | null;
   /** 预计会改的文件。 */
   files: string[];
+  /** The repositories a new task changes, the main one first; absent for one. */
+  repos?: string[];
   /** 批准后建好的任务。 */
   created: number | null;
   /** Unticked when approved. */
@@ -581,6 +589,8 @@ export interface Snapshot {
   automations: Automation[];
   /** 专门放"不针对哪个项目"的定时任务的项目。 */
   automationsProject: string | null;
+  /** The project of quick tasks, once made: named and listed apart from the user's projects. */
+  scratchProject?: string | null;
   /** 调度 bot 的任务（还没打开过调度时为 null）和它所在的项目（不在侧边栏的项目列表里）。 */
   bot: number | null;
   /** The dispatch bot is on (Settings → General): the sidebar shows its row. */
@@ -677,6 +687,13 @@ export interface Pairing {
   svg: string;
   /** Unix 毫秒。 */
   expiresAt: number;
+}
+
+/** The QR code that installs the phone app (`duolo_link::InstallCode`): `<server>/app`. */
+export interface InstallCode {
+  url: string;
+  /** The QR code (SVG). */
+  svg: string;
 }
 
 export interface Updates {
@@ -1208,6 +1225,22 @@ export interface Merged {
   committed: boolean;
   /** 基准分支检出在哪个文件夹；没检出时为 null。 */
   worktree: string | null;
+  /** The remote the branch and the merge were pushed to; null when not pushed. */
+  pushed: string | null;
+}
+
+/** What merging a task into its base would do now. */
+export interface MergeCheck {
+  /** The base branch it checked against. */
+  base: string;
+  /** Commits on the task's branch the base doesn't have. */
+  ahead: boolean;
+  /** Changes not committed yet; merging commits them first. */
+  uncommitted: boolean;
+  /** Files that would conflict (committed changes only). */
+  conflicts: string[];
+  /** The repository has a remote to push the merge to (left out by an older host). */
+  hasRemote?: boolean;
 }
 
 /** PR 能合并到远程的哪些分支，默认哪个。 */
@@ -1226,9 +1259,38 @@ export interface PullRequest {
 }
 
 /** 一个 git 仓库。在项目里时 `name` 是相对项目文件夹的路径（项目本身就是仓库时为空）。 */
+/** A task's repository and its branch's pull request, as GitHub has it now. */
+export interface RepoPr {
+  name: string;
+  branch: string;
+  pr: {
+    number: number;
+    url: string;
+    title: string;
+    state: "open" | "merged" | "closed";
+    draft: boolean;
+    checks: "failure" | "pending" | "success" | "neutral";
+  } | null;
+  /** Asking GitHub failed: why. */
+  error: string | null;
+}
+
 export interface Repo {
   name: string;
   path: string;
+  /** Added to the project from elsewhere: it can be taken off again. */
+  extra?: boolean;
+  /** The branch new tasks start from in it (project settings); unset: the one checked out in it. */
+  base?: string;
+}
+
+/** One of the signed-in user's GitHub repositories (`gh repo list`), offered to clone. */
+export interface AccountRepo {
+  /** `owner/name`. */
+  name: string;
+  url: string;
+  description: string;
+  private: boolean;
 }
 
 /** 任务里发生的一件事（和 crates/duolo-core/src/event.rs 一致）。手机端也用同一套格式。 */
@@ -1247,6 +1309,7 @@ export type TaskEvent = { task: number; seq: number; at: number } & (
   | { type: "review_finished"; ok: boolean; verdict: Review["verdict"]; issues: number; summary: string }
   | { type: "diff"; files: number; insertions: number; deletions: number }
   | { type: "notice"; agent: number; text: string }
+  | { type: "agent_error"; agent: number; text: string }
 );
 
 /** 远程命令（和 crates/duolo-core/src/event.rs 的 Command 一致）。 */
@@ -1283,6 +1346,13 @@ export interface BaseBranch {
   remote: boolean;
 }
 
+/** One of a multi-repo task's repositories. */
+export interface Checkout {
+  name: string;
+  branch: string;
+  base: string;
+}
+
 export interface NewTaskOptions {
   /** 项目里的哪个仓库（路径）。 */
   repo?: string | null;
@@ -1304,6 +1374,12 @@ export interface NewTaskOptions {
   account?: string | null;
   /** The model the writer runs on, as the agent takes it; none: the agent's own default. */
   model?: string | null;
+  /** A quick task's folder: one of the user's, used as it is; none: a new folder of its own. */
+  dir?: string | null;
+  /** The other repositories of the project the task changes too, besides `repo`. */
+  repos?: string[];
+  /** The base branch of each of `repos` where chosen (by path). */
+  bases?: Record<string, string>;
 }
 
 export interface VoiceStatus {
@@ -1362,6 +1438,12 @@ export interface AgentRef {
 
 export const agentKey = (r: AgentRef) => `${r.task}:${r.agent}`;
 
+/** An older (remote) host doesn't have the command asked for: it answers "unknown method …". */
+export function isUnknownMethod(err: unknown): boolean {
+  const message = err && typeof err === "object" ? (err as { message?: unknown }).message : undefined;
+  return typeof message === "string" && message.startsWith("unknown method");
+}
+
 export const api = {
   log: (message: string) => void invokeLocal("log", { message }).catch(() => {}),
   snapshot: () => invokeLocal<Snapshot>("snapshot").then(merge),
@@ -1372,6 +1454,10 @@ export const api = {
   environment: () => invoke<Check[]>("environment"),
   takeOpenRequest: () => invoke<string | null>("take_open_request"),
   addProject: (path: string) => invoke<string>("add_project", { path }),
+  /** The project of quick tasks, made on first use; its id. */
+  /** Keeps a quick task as a project of its own, its folder where it is; the project's id. */
+  keepAsProject: (task: number, name: string | null) => invoke<string>("keep_as_project", { task, name }),
+  scratchProject: () => invoke<string>("scratch_project"),
   /** 把项目挪到 `before` 前面，`before` 为 null 时挪到最后。 */
   /** Projects move among those of their own host. */
   moveProject: (project: string, before: string | null) =>
@@ -1427,6 +1513,9 @@ export const api = {
       images: opts.images?.length ? opts.images : null,
       account: opts.account ?? null,
       model: opts.model ?? null,
+      dir: opts.dir ?? null,
+      repos: opts.repos?.length ? opts.repos : null,
+      bases: opts.bases && Object.keys(opts.bases).length ? opts.bases : null,
     }),
   taskEvents: (task: number, after: number) => invoke<TaskEvent[]>("task_events", { task, after }),
   execute: (command: RemoteCommand) => invoke<CommandResult>("execute", { command }),
@@ -1496,6 +1585,13 @@ export const api = {
   /** 读一个 issue（编号、#123 或链接），拼好需求。 */
   githubIssue: (repo: string, issue: string) => invoke<IssueDraft>("github_issue", { repo, issue }),
   discoverRepos: () => invoke<Repo[]>("discover_repos"),
+  /** The git repositories in a folder about to be added as a project (the folder itself when it is one). */
+  folderRepos: (path: string) => invoke<Repo[]>("folder_repos", { path }),
+  /** The signed-in user's GitHub repositories, those pushed to last first (asks GitHub through `gh`). */
+  githubRepos: () => invoke<AccountRepo[]>("github_repos"),
+  /** The branch new tasks start from in one of the project's repositories; null: the one checked out in it. */
+  setRepoBase: (project: string, repo: string, base: string | null) =>
+    invoke<void>("set_repo_base", { project, repo, base }),
   /** 克隆仓库并加为项目，进度交给 `onProgress`；`cancelClone` 取消（报错码 `cancelled`）。 */
   cloneProject: (url: string, onProgress: (p: CloneProgress) => void) => {
     const channel = new Channel<CloneProgress>();
@@ -1503,6 +1599,22 @@ export const api = {
     return invoke<string>("clone_project", { url, onProgress: channel });
   },
   cancelClone: () => invoke<void>("cancel_clone"),
+  /** Clones a repository into a project (into its folder, or next to it when it is itself a repository). */
+  cloneRepo: (project: string, url: string, onProgress: (p: CloneProgress) => void) => {
+    const channel = new Channel<CloneProgress>();
+    channel.onmessage = onProgress;
+    return invoke<string>("clone_repo", { project, url, onProgress: channel });
+  },
+  /** Clones one of several repositories into the folder `group` under ~/DuoloProjects, adding no project yet. */
+  cloneIntoGroup: (url: string, group: string, onProgress: (p: CloneProgress) => void) => {
+    const channel = new Channel<CloneProgress>();
+    channel.onmessage = onProgress;
+    return invoke<string>("clone_into_group", { url, group, onProgress: channel });
+  },
+  /** Adds a repository from elsewhere to the project; its root. */
+  addExistingRepo: (project: string, path: string) => invoke<string>("add_existing_repo", { project, path }),
+  /** Takes a repository added from elsewhere off the project (its folder stays). */
+  removeProjectRepo: (project: string, path: string) => invoke<void>("remove_project_repo", { project, path }),
   nameTask: (task: number, prompt: string) => invoke<void>("name_task", { task, prompt, branch: null }),
   closeTask: (task: number) => invoke<Closed>("close_task", { task }),
   /** 移除项目：先关闭它的任务（改动存到各自的分支），再从列表里去掉；磁盘上的文件夹不动。 */
@@ -1585,6 +1697,8 @@ export const api = {
   insertContext: (r: AgentRef, session: number, refs: import("../ui/context").Reference[]) =>
     invoke<void>("insert_context", { ...r, session, refs }),
   sendText: (r: AgentRef, text: string, submit: boolean) => invoke<void>("send_text", { ...r, text, submit }),
+  /** Dictated words sent as if typed: into the input box, then Enter. False: a dialog is on screen, left unsent. */
+  sendDictated: (r: AgentRef, text: string) => invoke<boolean>("send_dictated", { ...r, text }),
   resize: (r: AgentRef, rows: number, cols: number) => invoke<void>("resize", { ...r, rows, cols }),
   diffStat: (task: number) => invoke<Diff | null>("diff_stat", { task }),
   taskChanges: (task: number) => invoke<Changes>("task_changes", { task }),
@@ -1594,12 +1708,19 @@ export const api = {
   sendComments: (task: number, comments: LineComment[]) => invoke<void>("send_comments", { task, comments }),
   /** 提交没提交的改动，合并进基准分支。不能快进时 `mergeCommit` 为 true 才建合并提交。 */
   /** `base` is the branch the user confirmed merging into; the merge is refused if the task's base changed since. */
-  mergeTask: (task: number, message: string, mergeCommit: boolean, base: string) =>
-    invoke<Merged>("merge_task", { task, message, mergeCommit, base }),
+  /** `into`: another local branch to merge into, this once; `push`: then push the task's branch and the merge. */
+  mergeTask: (task: number, message: string, mergeCommit: boolean, base: string, into?: string, push = false) =>
+    invoke<Merged>("merge_task", { task, message, mergeCommit, base, into: into ?? null, push }),
+  /** Pushes a merge whose push failed (the task's branch, then `into`, the base by default); returns the remote. */
+  pushMerge: (task: number, into?: string) => invoke<string>("push_merge", { task, into: into ?? null }),
+  /** What merging into the base would do now: local git only, a moment. */
+  mergeCheck: (task: number) => invoke<MergeCheck>("merge_check", { task }),
   /** 提交没提交的改动，推送分支，用 gh 创建 PR。 */
   prTarget: (task: number) => invoke<PrTarget>("pr_target", { task }),
-  createPr: (task: number, message: string, title: string, body: string, base: string) =>
-    invoke<PullRequest>("create_pr", { task, message, title, body, base }),
+  /** Each of the task's repositories with its pull request; asks GitHub (when shown, never polled). */
+  taskPullRequests: (task: number) => invoke<RepoPr[]>("task_pull_requests", { task }),
+  createPr: (task: number, message: string, title: string, body: string, base: string, draft = false) =>
+    invoke<PullRequest>("create_pr", { task, message, title, body, base, draft }),
   /** Shows a folder or file in Finder / File Explorer; on a remote `host`, through `\\wsl.localhost`. */
   reveal: (path: string, host?: string) =>
     host ? invokeLocal<void>("host_reveal", { host, path }) : invokeLocal<void>("reveal", { path }),
@@ -1633,11 +1754,15 @@ export const api = {
   linkDecidePairing: (requestId: string, allow: boolean) => invoke<void>("link_decide_pairing", { requestId, allow }),
   linkHidePreviews: (hide?: boolean) => invoke<boolean>("link_hide_previews", { hide }),
   linkPair: () => invoke<Pairing>("link_pair"),
+  /** The QR code that installs the phone app; null when this computer has no server. */
+  linkInstallCode: () => invoke<InstallCode | null>("link_install_code"),
   linkUnpair: (id: string) => invoke<void>("link_unpair", { id }),
   /** Pauses or resumes remote control from phones. */
   setLinkPaused: (paused: boolean) => invoke<void>("set_link_paused", { paused }),
   linkLocalhost: () => invoke<boolean>("link_localhost"),
   setLinkLocalhost: (on: boolean) => invoke<void>("set_link_localhost", { on }),
+  linkTerminal: () => invoke<boolean>("link_terminal"),
+  setLinkTerminal: (on: boolean) => invoke<void>("set_link_terminal", { on }),
   /** 连上服务器开始录音；`task` 用来带上热词和最近的对话。 */
   /** Recording is always this computer's; for a remote task the desktop asks its host for the task's words. */
   voiceStart: (onCapture: (active: boolean) => void, task?: number, project?: string) => {

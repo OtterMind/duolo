@@ -178,127 +178,6 @@ fun PairConfirm(link: PairingLink) {
 
 /** New task screen: write the prompt; other fields use desktop defaults and expand on tap. */
 @OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun NewTaskScreen(initial: String, close: () -> Unit) {
-    val model = LocalModel.current
-    val t = model.t
-    val overview = model.overview
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val keyboard = WindowInsets.isImeVisible
-    var prompt by rememberSaveable { mutableStateOf(initial) }
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    var project by rememberSaveable { mutableStateOf<String?>(null) }
-    var base by rememberSaveable { mutableStateOf<String?>(null) }
-    var writer by rememberSaveable { mutableStateOf<String?>(null) }
-    var reviewer by rememberSaveable { mutableStateOf<String?>(null) }
-    /** The writer's own account ([AccountOverview.id]); null: the one chosen for the agent. Not remembered. */
-    var account by rememberSaveable { mutableStateOf<String?>(null) }
-    var sending by remember { mutableStateOf(false) }
-    /** Images that go with the request. */
-    var images by remember { mutableStateOf(emptyList<io.duolo.app.core.MessageImage>()) }
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { if (initial.isEmpty()) focus.requestFocus() }
-
-    val chosen = overview?.projects?.firstOrNull { it.id == project } ?: model.defaultProject
-    val selectedWriter = writer?.takeIf { kind -> overview?.agents?.any { it.kind == kind } == true }
-    val selectedReviewer = reviewer?.takeIf { kind -> overview?.agents?.any { it.kind == kind } == true }
-    val writerKind = selectedWriter ?: overview?.writer.orEmpty()
-    val reviewerKind = selectedReviewer ?: overview?.reviewer.orEmpty()
-    // The writer's accounts to pick from: on this computer (a remote host's are its own), when it knows how and there
-    // is more than one.
-    val accounts = model.accounts?.agents?.firstOrNull { it.agent.kind == writerKind }?.accounts.orEmpty()
-        .takeIf { it.size > 1 && chosen?.host == null && model.availability(Feature.TASK_ACCOUNT).isAvailable }
-    LaunchedEffect(Unit) { model.loadAccounts() }
-    // Words or images alone: a screenshot is a request too.
-    val ready = (prompt.isNotBlank() || images.isNotEmpty()) && !sending && chosen != null && writerKind.isNotEmpty() && model.preparingImages == 0
-
-    Column(
-        Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().imePadding().navigationBarsPadding()
-            .swipeDownHidesKeyboard(keyboard) {
-                focusManager.clearFocus()
-                keyboardController?.hide()
-            },
-    ) {
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(R.drawable.ic_x, t("common.cancel"), onClick = close)
-            Spacer(Modifier.weight(1f))
-            Box(
-                Modifier.defaultMinSize(minHeight = 44.dp).clip(RoundedCornerShape(22.dp)).background(palette.green).clickable(ready, role = Role.Button) {
-                    sending = true
-                    model.submit(Command.CreateTask(chosen!!.id, prompt.trim(), base = base, writer = selectedWriter, reviewer = selectedReviewer.takeUnless { overview?.reviewsDisabled == true }, images = images, account = account.takeIf { accounts != null })) { ok ->
-                        sending = false
-                        if (ok) {
-                            // 只看一个项目时换到新任务的项目，看全部时不动。
-                            if (model.currentProject != null) model.choose(chosen.id)
-                            close()
-                        }
-                    }
-                }.alpha(if (ready) 1f else 0.45f).padding(horizontal = 20.dp, vertical = 10.dp),
-                Alignment.Center,
-            ) { Label(t("mobile.send"), weight = FontWeight.Medium, color = palette.onGreen) }
-        }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, top = 16.dp)) {
-            BasicTextField(
-                prompt, { prompt = it }, Modifier.fillMaxWidth().defaultMinSize(minHeight = 120.dp).focusRequester(focus),
-                textStyle = LocalTextStyle.current.copy(fontSize = 17.sp, lineHeight = 26.sp), cursorBrush = SolidColor(palette.green),
-            ) { field ->
-                if (prompt.isEmpty()) Label(t("mobile.new.prompt"), size = 17.sp, color = palette.muted)
-                field()
-            }
-            if (images.isNotEmpty() || model.preparingImages > 0) DraftImages(images) { gone -> images = images - gone }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier.weight(1f).clickable(role = Role.Button) { expanded = !expanded }.defaultMinSize(minHeight = 48.dp),
-                    Arrangement.spacedBy(6.dp),
-                    Alignment.CenterVertically,
-                ) {
-                    Label(
-                        t(
-                            if (overview?.reviewsDisabled == true) "mobile.new.writerSummary" else "mobile.new.summary", "project" to chosen?.label.orEmpty(), "writer" to model.agentName(writerKind),
-                            "reviewer" to model.agentName(reviewerKind),
-                        ),
-                        Modifier.weight(1f, fill = false), size = 14.sp, color = palette.muted,
-                    )
-                    Icon(R.drawable.ic_chevron_down, Modifier.rotate(if (expanded) 180f else 0f), 14.dp, palette.muted)
-                }
-                if (model.takesImages(null)) ImageButton(images) { images = images + it }
-                VoiceButton { said, _ -> prompt = if (prompt.isEmpty()) said else "$prompt\n$said" }
-            }
-            if (expanded) {
-                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = palette.line)
-                val agents = overview?.agents.orEmpty().map { it.kind to it.name }
-                Choice(t("newTask.project"), chosen?.label.orEmpty(), overview?.projects.orEmpty().map { it.id to it.label }) {
-                    project = it
-                    base = null
-                }
-                // A window's overview doesn't carry them: read for the project picked.
-                LaunchedEffect(chosen?.id) { chosen?.id?.let(model::loadBranches) }
-                Choice(t("newTask.baseBranch"), base ?: chosen?.branch.orEmpty(), chosen?.let(model::branches).orEmpty().map { it to it }) { base = it }
-                Choice(t("newTask.writerTitle"), model.agentName(writerKind), agents) {
-                    if (it != writerKind) account = null
-                    writer = it
-                }
-                if (accounts != null) {
-                    val at = accounts.indexOfFirst { it.id == account }
-                    val names = accounts.mapIndexed { i, a -> a.id to model.accountName(a, i) }
-                    Choice(t("accountPick.title"), if (at < 0) t("accountPick.auto") else names[at].second, listOf(AUTO to t("accountPick.auto")) + names) {
-                        account = it.takeUnless { it == AUTO }
-                    }
-                    if (account != null) Label(t("accountPick.hint"), Modifier.padding(bottom = 8.dp), size = 13.sp, color = palette.muted)
-                }
-                if (overview?.reviewsDisabled != true) {
-                    Choice(t("newTask.reviewerTitle"), model.agentName(reviewerKind), agents) { reviewer = it }
-                }
-            }
-            if (!model.computerOnline) Label(t("mobile.new.queued"), Modifier.padding(top = 8.dp), size = 14.sp, color = palette.muted)
-        }
-    }
-}
-
-/** "Auto" in the account picker: no account is the empty id (the default account's). */
-private const val AUTO = "\u0000auto"
-
 /** 一行：左边名字，右边当前的值，点开选。 */
 @Composable
 private fun Choice(label: String, value: String, items: List<Pair<String, String>>, choose: (String) -> Unit) {
@@ -441,6 +320,7 @@ fun SettingsScreen(addComputer: () -> Unit, accounts: () -> Unit) {
                     Link(t("mobile.settings.disconnect"), palette.bad) { disconnecting = computer }
                 }
                 HorizontalDivider(Modifier.padding(vertical = 12.dp), color = palette.line)
+                model.appUpdate?.let { offer -> Link(t("mobile.settings.update", "version" to offer.version), palette.greenText) { model.openAppUpdate(offer) } }
                 PrivacyPolicyLink()
                 Link(t("mobile.settings.licenses")) { licenses = true }
                 Label(t("mobile.settings.version", "version" to BuildConfig.VERSION_NAME), Modifier.padding(bottom = 16.dp), size = 13.sp, color = palette.dim)

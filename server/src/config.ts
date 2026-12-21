@@ -35,6 +35,9 @@ export interface Config {
    * domains that go through it (see proxy.ts). Empty: none. */
   outboundProxy: string;
   outboundProxyDomains: string[];
+  /** Where this server keeps the Android .apk of the latest release and serves `/download/apk` from (see apk.ts), for
+   * phones that can't reach GitHub. Empty: `/download/apk` sends them to GitHub. */
+  apkDir: string;
   /** Sign-in: whether a phone must be signed in to pair, and the ways to sign in (see auth.ts). */
   account: AccountConfig;
 }
@@ -108,6 +111,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       .split(",")
       .map((d) => d.trim().toLowerCase())
       .filter(Boolean),
+    apkDir: env.APK_DIR ?? "",
     account: {
       required: env.AUTH_REQUIRED !== "false",
       google: { clientId: env.GOOGLE_CLIENT_ID ?? "", clientSecret: env.GOOGLE_CLIENT_SECRET ?? "" },

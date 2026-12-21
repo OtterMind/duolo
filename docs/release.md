@@ -8,6 +8,20 @@
 - **手动运行**（Actions → Release → Run workflow）：只打勾上的，安装包在这次运行的 Artifacts 里，不建 Release、不写更新清单；
   勾上 TestFlight 时 iPhone 版直接传到 App Store Connect。
 
+## 提交 App Store 和 Google Play
+
+草稿正式发布后，**Release published** 工作流自动把手机版送去商店审核，更新说明取标签那个提交里的
+`mobile/store/whats-new/en-US.txt` 和 `zh-Hans.txt`（**每次发版前改好**；别的语言用同语种的或英文，Google Play 每种最多 500 字）：
+
+- `app-store`（`scripts/ci/app-store.mjs`）：等 `release.yml` 传到 TestFlight 的这个版本处理完（最多 90 分钟），建同号的 App Store 版本
+  （已有就用它），选上这个构建，写更新说明，审核信息（审核账号、备注、联系人）沿用上一版，提交审核；已经提交过的不动。
+  用 `APPLE_API_*` 三个 Secrets（App Manager 权限的 API Key）。
+- `google-play`（`scripts/ci/google-play.mjs`）：从这个标签的 Release 运行里取 aab（`duolo-android`），上传，放到正式版轨道（审核通过后全量），
+  写更新说明，提交审核。用 `GOOGLE_PLAY_SERVICE_ACCOUNT`（服务账号的 JSON 密钥），没有时跳过。
+
+失败了在 Actions 里重跑那个任务，或者用 `workflow_dispatch` 填标签重跑整个工作流：两个脚本都能从中断的地方接着做。
+本地也能跑：设好同样的环境变量，`node scripts/ci/app-store.mjs 0.2.45`、`node scripts/ci/google-play.mjs Duolo-0.2.45.aab 0.2.45`。
+
 ## 修好了哪些 issue
 
 正式版发布后，**Release published** 的 `fixed-issues` 任务（`scripts/ci/fixed-issues.mjs`）找出上一个正式版以来合并的 PR

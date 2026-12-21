@@ -26,7 +26,7 @@ impl Desk for FakeDesk {
         Vec::new()
     }
     fn execute(&self, _: &str, _: Command) -> CommandResult {
-        CommandResult { ok: false, task: None, error: None }
+        CommandResult { ok: false, task: None, error: None, ..Default::default() }
     }
     fn notify(&self, _: &str, _: &str, _: Option<TaskId>) {}
     fn task_notice(&self, _: &str, notice: TaskNoticeParams) {

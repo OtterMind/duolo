@@ -24,8 +24,9 @@ pub trait PromptHooks: Send + Sync {
     fn agent_prompt(&self, task: TaskId, agent: u32, text: &str) -> Option<PromptTransform>;
 }
 
-/// Ignore empty or ineffective rewrites.
-pub(crate) fn transform(hooks: Option<&dyn PromptHooks>, key: AgentKey, text: &str) -> Option<PromptTransform> {
+/// What the prompt hooks make of `text` for `key`, ignoring empty or ineffective rewrites. It may call plugins: run
+/// it without the engine's lock.
+pub fn transform(hooks: Option<&dyn PromptHooks>, key: AgentKey, text: &str) -> Option<PromptTransform> {
     if text.trim().is_empty() {
         return None;
     }

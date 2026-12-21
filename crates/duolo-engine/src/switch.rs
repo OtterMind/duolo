@@ -234,15 +234,31 @@ carry over, so you get this handoff instead."
         let current = parent.agent(from.agent).ok_or(UserError::AgentNotRunning)?;
         let handoff = self.handoff(&parent, current).map(|text| format!("{text}\n\n{FORK_NOTE}"));
         let surface = self.surface_for(&kind, current.surface);
-        let repo = match &parent.repo {
-            Some(repo) => repo.clone(),
-            None => self.state.project(&parent.project).ok_or(UserError::ProjectNotFound)?.root.clone(),
-        };
+        let project_root = self.state.project(&parent.project).ok_or(UserError::ProjectNotFound)?.root.clone();
+        let repo = parent.repo.clone().unwrap_or_else(|| project_root.clone());
         let request = request.trim();
         let title = if request.is_empty() { parent.title.clone() } else { derive_title(request) };
         let new_id = self.update(|state| Ok(state.allocate_task_id()))?;
-        let branch = duolo_git::unique_branch(&repo, &parent.branch);
-        let worktree = self.paths().worktrees().join(&parent.project.0).join(format!("{new_id}-{}", slug(&title)));
+        // A multi-repo task's fork has all its repositories, the branch name free in each.
+        let repos: Vec<&std::path::Path> =
+            std::iter::once(repo.as_path()).chain(parent.companions.iter().map(|c| c.repo.as_path())).collect();
+        let branch = crate::engine::unique_branch_in(&repos, &parent.branch);
+        let mut worktree = self.paths().worktrees().join(&parent.project.0).join(format!("{new_id}-{}", slug(&title)));
+        let (root, companions, links) = match (&parent.root, parent.worktree.file_name()) {
+            (Some(_), Some(main)) => {
+                let root = worktree;
+                worktree = root.join(main);
+                let companions = parent
+                    .companions
+                    .iter()
+                    .map(|c| duolo_core::Checkout { worktree: root.join(&c.name), branch: branch.clone(), ..c.clone() })
+                    .collect();
+                // The project's own files, as a new task's: never the parent's folder, which goes when it closes.
+                let links = crate::engine::project_links(&project_root);
+                (Some(root), companions, links)
+            }
+            _ => (None, Vec::new(), Vec::new()),
+        };
         let prompt = with_request(handoff.map(|text| self.deliver_handoff(new_id, text)), request);
         let writer = AgentSpec { prompt, surface, ..AgentSpec::new(0, kind, AgentRole::Writer) };
         // The account chosen for the task goes with it, while the same kind of agent writes.
@@ -279,8 +295,10 @@ carry over, so you get this handoff instead."
             answers: Vec::new(),
             account,
             model,
+            root,
+            companions,
         };
-        Ok(NewTask { task, repo, like: Some(parent.worktree) })
+        Ok(NewTask { task, repo, like: Some(parent.worktree), make_dir: false, links })
     }
 
     /// 换审阅的 Agent，下一次审阅起生效。正在进行的审阅不受影响。

@@ -24,12 +24,31 @@ public enum Feature {
     public static let taskAccount = "task_account"
     /// Going on now after running out of usage (`Command.restartAgent`).
     public static let restartAgent = "restart_agent"
+    /// Switching the writer between its terminal and chat mode (`Command.setSurface`).
+    public static let setSurface = "set_surface"
+    /// Opening a pull request and merging from the phone (`Command.createPr`, `Command.mergeTask`).
+    public static let deliver = "deliver"
+    /// Mirroring a task's terminal and typing into it (`SyncEngine.openTerminal`).
+    public static let terminal = "terminal"
     /// Waits for `PhoneMessage.overviewAck` before the next overview.
     public static let overviewAck = "overview_ack"
     /// Answers a heartbeat's `sync` with only the rev with `DesktopMessage.syncAgain` when it isn't the one last sent.
     public static let syncAgain = "sync_again"
     /// The tokens the agents used (`PhoneMessage.tokenUsage`); only while the computer's token usage plugin is on.
     public static let tokenUsage = "token_usage"
+    /// A project's repositories (`ProjectOverview.repos`): a new task in one or across several, each one's branches, and
+    /// a new task's branch name (`Command.createTask`'s `repo`, `repos`, `branch`).
+    public static let multiRepo = "multi_repo"
+    /// The models an agent offers (`PhoneMessage.models`) and a new task's (`Command.createTask`'s `model`).
+    public static let taskModel = "task_model"
+    /// A project added from the phone (`Command.createProject`, `Overview.adding`).
+    public static let createProject = "create_project"
+    /// The branch each repository of a new task starts from (`Command.createTask`'s `bases`), and each repository's
+    /// default (`ProjectOverview.repoBases`).
+    public static let repoBases = "repo_bases"
+    /// More ways to add a project: several repositories cloned as one (`Command.createProject`'s `urls`), or a folder on
+    /// the computer (`path`), found by browsing it (`PhoneMessage.folders`).
+    public static let projectSources = "project_sources"
 }
 
 /// What this phone can read beyond the first version, told to the computer with every sync.

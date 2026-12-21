@@ -33,6 +33,15 @@ import kotlin.random.Random
 
 /** 给用户看的错误：错误码，文案是 `error.<code>`。 */
 data class AppError(val code: String) : Exception(code) {
+    /** What its text names (`{base}`, `{files}`), as the computer said ([CommandResult.params]). Not part of what the
+     *  error is. */
+    var params: Map<String, String> = emptyMap()
+        private set
+
+    constructor(code: String, params: Map<String, String>) : this(code) {
+        this.params = params
+    }
+
     companion object {
         val network = AppError("network")
         val server = AppError("server")
@@ -40,10 +49,16 @@ data class AppError(val code: String) : Exception(code) {
         val computerOffline = AppError("computerOffline")
         val storage = AppError("storage")
         val badPairingLink = AppError("badPairingLink")
+        /** The install QR (`<server>/app`) was scanned where a pairing code belongs. */
+        val installCode = AppError("installCode")
         /** The server wants this phone signed in before it pairs. */
         val signInRequired = AppError("signInRequired")
         /** A decision went to the computer but no result came back in time: it may or may not have been done. */
         val noReply = AppError("noReply")
+        /** Something asked of the computer couldn't be: it was away all along. */
+        val offlineToView = AppError("offlineToView")
+        /** Something asked of the computer had no answer in time. */
+        val noAnswer = AppError("noAnswer")
     }
 }
 
@@ -183,6 +198,25 @@ class ServerApi(private val server: String, http: OkHttpClient) : ImageServer {
 
     /** [refusals]: what better-auth's error codes mean for this call, so that only a refusal of what the user typed is
      *  shown as one. Ours give `error`; better-auth's give `code`. */
+    /** The newest phone apps this server knows (`GET /v1/app/latest`); null from a server without the route. */
+    suspend fun latestApps(): AppUpdate.Latest? {
+        val response = try {
+            http.newCall(Request.Builder().url("$server/v1/app/latest").build()).await()
+        } catch (_: IOException) {
+            throw AppError.network
+        }
+        response.use {
+            if (it.code == 404) return null
+            if (!it.isSuccessful) throw AppError.server
+            val text = try {
+                it.body?.string().orEmpty()
+            } catch (_: IOException) {
+                throw AppError.network
+            }
+            return runCatching { WireJson.decodeFromString(AppUpdate.Latest.serializer(), text) }.getOrElse { throw AppError.server }
+        }
+    }
+
     private suspend fun <T> call(
         method: String, path: String, type: KSerializer<T>, body: RequestBody? = null, token: String? = null, locale: String? = null,
         refusals: Map<String, AppError> = emptyMap(),

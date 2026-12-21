@@ -158,6 +158,24 @@ pub(crate) struct ReviewJob {
     pub(crate) account: Option<String>,
 }
 
+/// Another repository a multi-repo task changes, reviewed with it: checked out next to the main one in the copy.
+pub(crate) struct Companion {
+    pub name: String,
+    pub worktree: PathBuf,
+    /// Where its branch forked from its base: its changes since are written for the reviewer.
+    pub fork: String,
+}
+
+/// How a multi-repo task's copy is laid out, as its folder is: a folder holding each repository's checkout by name,
+/// the reviewer running in it.
+pub(crate) struct Layout {
+    /// The main repository's folder name in it.
+    pub main: String,
+    /// The task's folder: paths in the copy are said back as paths there.
+    pub root: PathBuf,
+    pub companions: Vec<Companion>,
+}
+
 impl ReviewJob {
     /// 在后台把 `worktree` 检出到 `copy`，在那里运行审阅命令，结束后删掉 `copy`。
     /// `fork` 是任务从基准分支分出来的提交，副本里写一份从它开始的改动给审阅者看。
@@ -170,6 +188,7 @@ impl ReviewJob {
         copy: PathBuf,
         fork: String,
         since: Option<String>,
+        layout: Option<Layout>,
     ) -> Result<Self> {
         let program = match &reviewer {
             Reviewer::Command { command, .. } if command.argv.is_empty() => {
@@ -209,7 +228,13 @@ impl ReviewJob {
         };
         thread::Builder::new().name("duolo-review".into()).spawn(move || {
             let mut before = None;
-            let outcome = match prepare(&worktree, &copy, &fork, since.as_deref()) {
+            let prepared = match &layout {
+                Some(layout) => prepare_layout(&worktree, &copy, &fork, since.as_deref(), layout),
+                None => prepare(&worktree, &copy, &fork, since.as_deref()),
+            };
+            // Paths in the copy are said back as the task's own: its folder for a multi-repo task.
+            let own = layout.as_ref().map_or_else(|| worktree.clone(), |l| l.root.clone());
+            let outcome = match prepared {
                 Ok((snapshot, known)) => {
                     *commit.lock().unwrap_or_else(|p| p.into_inner()) = Some(snapshot);
                     let prompt = prompt.replace("{since}", if known { SINCE_IN_FILE } else { SINCE_UNKNOWN });
@@ -225,7 +250,7 @@ impl ReviewJob {
                         }
                         Reviewer::Interactive(agent) => run_interactive(agent, &prompt, &copy, &running, &cancelled),
                     }
-                    .map(|out| own_paths(out, &copy, &worktree))
+                    .map(|out| own_paths(out, &copy, &own))
                 }
                 Err(err) => Err(Failed::said(tf("review.copyFailed", &[("detail", &format!("{err:#}"))]))),
             };
@@ -325,6 +350,30 @@ fn prepare(worktree: &Path, copy: &Path, fork: &str, since: Option<&str>) -> Res
     Ok((commit, later.is_some()))
 }
 
+/// A multi-repo task's copy: each repository checked out in a folder of its own in `copy`, and one file of changes
+/// for them all at the top, a section per repository. What changed since the last round is known for the main one.
+fn prepare_layout(
+    worktree: &Path,
+    copy: &Path,
+    fork: &str,
+    since: Option<&str>,
+    layout: &Layout,
+) -> Result<(String, bool)> {
+    std::fs::create_dir_all(copy)?;
+    let main = copy.join(&layout.main);
+    let (commit, known) = prepare(worktree, &main, fork, since)?;
+    let main_report = std::fs::read_to_string(main.join(REVIEW_FILE))?;
+    std::fs::remove_file(main.join(REVIEW_FILE))?;
+    let mut report = format!("# Repository `{}` (the main one)\n\n{main_report}", layout.main);
+    for c in &layout.companions {
+        let snapshot = duolo_git::snapshot(&c.worktree, &copy.join(&c.name))?;
+        let changes = duolo_git::changes_report(&c.worktree, &c.fork, &snapshot)?;
+        report.push_str(&format!("\n\n# Repository `{}`\n\n{changes}", c.name));
+    }
+    std::fs::write(copy.join(REVIEW_FILE), report)?;
+    Ok((commit, known))
+}
+
 /// At most this many of the files a reviewer changed are named.
 const CHANGED_SHOWN: usize = 10;
 
@@ -341,7 +390,8 @@ fn files_in(copy: &Path) -> Files {
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
-            if folder == copy && [".git", REVIEW_FILE, CONCLUSION_FILE].contains(&name.as_str()) {
+            // `.git` anywhere: a multi-repo task's copy holds a repository in each folder.
+            if name == ".git" || (folder == copy && [REVIEW_FILE, CONCLUSION_FILE].contains(&name.as_str())) {
                 continue;
             }
             let Ok(meta) = path.symlink_metadata() else { continue };
@@ -602,10 +652,36 @@ fn read_output(stdout: impl Read, stream: Option<Stream>, progress: &Progress, p
 fn own_paths(text: String, copy: &Path, worktree: &Path) -> String {
     let mut text = text;
     let real = copy.canonicalize().ok().filter(|real| real != copy);
-    for from in real.iter().map(PathBuf::as_path).chain([copy]) {
-        text = text.replace(&*from.to_string_lossy(), &worktree.to_string_lossy());
+    let plain = duolo_core::paths::real(copy).filter(|plain| plain != copy && Some(plain) != real.as_ref());
+    let to = worktree.to_string_lossy();
+    for from in real.iter().chain(&plain).map(PathBuf::as_path).chain([copy]) {
+        text = replace_path(&text, &from.to_string_lossy(), &to, cfg!(windows));
     }
     text
+}
+
+/// `text` with the path `from` written as `to`. `loose` (Windows): a program may write the path with `/` as well as
+/// `\` (a shell from Git for Windows does), and in any letter case.
+fn replace_path(text: &str, from: &str, to: &str, loose: bool) -> String {
+    if !loose || from.is_empty() {
+        return text.replace(from, to);
+    }
+    let same = |a: char, b: char| a.eq_ignore_ascii_case(&b) || (matches!(a, '/' | '\\') && matches!(b, '/' | '\\'));
+    let from: Vec<char> = from.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let mut chars = rest.char_indices();
+        let matched = from.iter().all(|&f| chars.next().is_some_and(|(_, c)| same(c, f)));
+        if matched {
+            out.push_str(to);
+            rest = &rest[chars.next().map_or(rest.len(), |(i, _)| i)..];
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
 }
 
 /// 结束审阅命令和它启动的所有进程。
@@ -665,6 +741,16 @@ pub(crate) fn remove_leftovers(dir: &Path) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_copy_is_said_back_however_a_windows_program_writes_it() {
+        let copy = r"C:\Users\RUNNER~1\Temp\home\review\1-1";
+        let said = r"in C:\Users/RUNNER~1/Temp/home/review/1-1, c:\users\runner~1\temp\HOME\review\1-1\a.txt and élan";
+        assert_eq!(replace_path(said, copy, r"D:\shop", true), r"in D:\shop, D:\shop\a.txt and élan");
+        // Elsewhere `\` is part of a name and letter case tells names apart.
+        assert_eq!(replace_path("/w/Copy /w/copy", "/w/copy", "/shop", false), "/w/Copy /shop");
+        assert_eq!(replace_path(r"C:\x/y", r"C:\x\y\z", "D:", true), r"C:\x/y");
+    }
+
     /// Added, changed, removed and renamed files count, also in a dot folder that came with the code, and permissions
     /// changed alone; not what an agent keeps in one it created, nor `.git` or what Duolo writes.
     #[test]
@@ -702,6 +788,7 @@ mod tests {
             dir.path().join("missing"),
             dir.path().join("copy"),
             "HEAD".into(),
+            None,
             None,
         )
         .unwrap();

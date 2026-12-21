@@ -2,6 +2,9 @@ name: CI
 
 on:
   push:
+    # Branches only: a release tag points at a commit CI already ran on its branch, and the Release workflow
+    # builds the tag itself. With only `branches` set, tag pushes don't start this workflow.
+    branches: ['**']
   pull_request:
 
 permissions:

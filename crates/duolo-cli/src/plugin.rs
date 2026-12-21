@@ -583,7 +583,7 @@ impl duolo_plugin_host::Desk for CliDesk {
         Vec::new()
     }
     fn execute(&self, _: &str, _: duolo_core::Command) -> duolo_core::CommandResult {
-        duolo_core::CommandResult { ok: false, task: None, error: Some("unavailable".into()) }
+        duolo_core::CommandResult { ok: false, task: None, error: Some("unavailable".into()), ..Default::default() }
     }
     fn notify(&self, _: &str, _: &str, _: Option<duolo_core::TaskId>) {}
 }

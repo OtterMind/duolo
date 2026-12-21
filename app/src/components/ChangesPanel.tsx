@@ -1,6 +1,10 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
+  CheckCircle2,
   ChevronDown,
+  Clock,
+  ExternalLink,
   FileMinus2,
   FilePen,
   FilePlus2,
@@ -12,10 +16,21 @@ import {
   RefreshCw,
   Trash2,
   X,
+  XCircle,
 } from "lucide-react";
 
 import { errorMessage, useT } from "../i18n";
-import { api, type Changes, type DiffLine, type FileChange, type FileDiff, type LineComment, type Task } from "../lib/api";
+import {
+  api,
+  type Changes,
+  type DiffLine,
+  type FileChange,
+  type FileDiff,
+  type LineComment,
+  type RepoPr,
+  type Task,
+} from "../lib/api";
+import { Popover } from "./AgentMenu";
 import { writerOf } from "../lib/format";
 import { BranchMenu } from "./BranchMenu";
 import { MergeDialog, PrDialog } from "./PublishDialogs";
@@ -84,6 +99,20 @@ export function ChangesPanel({
   const [comments, setCommentsState] = useState<LineComment[]>(() => draftsOf(task.id));
   const [sent, setSent] = useState(false);
   const [dialog, setDialog] = useState<"merge" | "pr" | null>(null);
+  // A multi-repo task's files shown: all, or one repository's (by its folder name).
+  const [scope, setScope] = useState<string | null>(null);
+  const repoNames = task.checkouts && task.checkouts.length > 1 ? task.checkouts.map((c) => c.name) : null;
+  const inScope = (f: FileChange) => !scope || f.path.startsWith(`${scope}/`);
+  // The repository shown when a load answers (it may have been picked meanwhile).
+  const scopeNow = useRef(scope);
+  scopeNow.current = scope;
+  const [prsShown, setPrsShown] = useState(0);
+  // Another repository shown: its first file is picked, not one now hidden.
+  const pickScope = (next: string | null) => {
+    setScope(next);
+    const first = changes?.files.find((f) => !next || f.path.startsWith(`${next}/`));
+    setPicked((p) => (p && (!next || p.startsWith(`${next}/`)) ? p : (first?.path ?? null)));
+  };
   const setComments = (list: LineComment[]) => {
     keepDrafts(task.id, list);
     setCommentsState(list);
@@ -108,8 +137,9 @@ export function ChangesPanel({
         if (!current()) return;
         setFailure(null);
         setChanges(c);
-        // Keep the selected file if it still exists.
-        setPicked((p) => (p && c.files.some((f) => f.path === p) ? p : (c.files[0]?.path ?? null)));
+        // Keep the selected file if it still exists; else the first of the repository shown.
+        const shown = (f: FileChange) => !scopeNow.current || f.path.startsWith(`${scopeNow.current}/`);
+        setPicked((p) => (p && c.files.some((f) => f.path === p) ? p : (c.files.find(shown)?.path ?? null)));
       })
       // Show the error instead of leaving the panel in its loading state.
       .catch((err) => current() && setFailure(errorMessage(t, err)))
@@ -145,11 +175,16 @@ export function ChangesPanel({
   return (
     <aside className="changes-panel" style={{ width }}>
       <div className="review-head">
-        <span className="grow">
+        {/* One line: in a narrow pane its counts give way to the repository filter and buttons, not the line. */}
+        <span className="grow ellipsis" title={changes?.uncommitted ? t("changes.uncommitted") : undefined}>
           {t("changes.title")}
           {changes && changes.files.length > 0 && <span className="meta"> · {t("changes.files", { count: changes.files.length + changes.more })}</span>}
           {changes?.uncommitted && <span className="meta"> · {t("changes.uncommitted")}</span>}
         </span>
+        {repoNames && changes && (
+          <RepoFilter names={repoNames} files={changes.files} scope={scope} onScope={pickScope} />
+        )}
+        {repoNames && <PrRollup key={`${task.id}-${prsShown}`} task={task} />}
         <BasePicker task={task} onChanged={load} onError={onError} />
         <button className="icon-btn" title={t("changes.refresh")} onClick={load} disabled={loading}>
           <RefreshCw size={13} strokeWidth={1.75} className={loading ? "spin" : ""} />
@@ -168,7 +203,7 @@ export function ChangesPanel({
         ) : (
           <>
             <ul className="changes-files">
-              {changes.files.map((f) => (
+              {changes.files.filter(inScope).map((f) => (
                 <FileRow
                   key={f.path}
                   file={f}
@@ -210,11 +245,11 @@ export function ChangesPanel({
         <span className="grow" />
         <button className="btn" disabled={nothing} onClick={() => setDialog("pr")} title={t("changes.prHint")}>
           <GitPullRequest size={13} strokeWidth={1.75} />
-          {t("changes.pr")}
+          {t("merge.prButton")}
         </button>
-        <button className="btn" disabled={nothing} onClick={() => setDialog("merge")} title={t("changes.mergeHint", { base: task.base })}>
+        <button className="btn" disabled={nothing} onClick={() => setDialog("merge")} title={t("merge.hint", { base: task.base })}>
           <GitMerge size={13} strokeWidth={1.75} />
-          {t("changes.merge", { base: task.base })}
+          {t("merge.button")}
         </button>
       </div>
       {dialog === "merge" && (
@@ -235,10 +270,141 @@ export function ChangesPanel({
           onDone={() => {
             setDialog(null);
             load();
+            // A pull request may have just been opened: ask again.
+            setPrsShown((n) => n + 1);
           }}
         />
       )}
     </aside>
+  );
+}
+
+/** A multi-repo task's files: all of them, or one repository's, each with how many files changed (as in Orca). */
+function RepoFilter({
+  names,
+  files,
+  scope,
+  onScope,
+}: {
+  names: string[];
+  files: FileChange[];
+  scope: string | null;
+  onScope(scope: string | null): void;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const count = (name: string) => files.filter((f) => f.path.startsWith(`${name}/`)).length;
+  const row = (name: string | null, label: string, n: number) => (
+    <button
+      key={name ?? ""}
+      className="menu-item"
+      onClick={() => {
+        onScope(name);
+        setOpen(false);
+      }}
+    >
+      <Check size={13} strokeWidth={2} style={{ opacity: scope === name ? 1 : 0 }} />
+      <span className="ellipsis grow">{label}</span>
+      <span className="meta mono">{n}</span>
+    </button>
+  );
+  return (
+    <span className="dropdown-anchor">
+      <button className="chip" title={t("changes.repoFilter")} onClick={() => setOpen((o) => !o)}>
+        <span className="ellipsis">{scope ?? t("changes.allRepos")}</span>
+        <ChevronDown size={12} strokeWidth={1.75} className="dim" />
+      </button>
+      {open && (
+        <Popover onClose={() => setOpen(false)}>
+          <div className="menu-list">
+            {row(null, t("changes.allRepos"), files.length)}
+            {names.map((name) => row(name, name, count(name)))}
+          </div>
+        </Popover>
+      )}
+    </span>
+  );
+}
+
+/** How a pull request's checks went, as an icon. */
+function ChecksIcon({ checks }: { checks: string }) {
+  if (checks === "success") return <CheckCircle2 size={12} strokeWidth={1.75} className="checks-pass" />;
+  if (checks === "failure") return <XCircle size={12} strokeWidth={1.75} className="checks-fail" />;
+  if (checks === "pending") return <Clock size={12} strokeWidth={1.75} className="warn" />;
+  return <GitPullRequest size={12} strokeWidth={1.75} />;
+}
+
+const WORST = ["failure", "pending", "success", "neutral"];
+
+/** A multi-repo task's pull requests rolled up (as Orca does): how many repositories have one open and the worst of
+ *  their checks; the menu lists each. Asked once when shown and on refresh, never polled. */
+function PrRollup({ task }: { task: Task }) {
+  const t = useT();
+  const [repos, setRepos] = useState<RepoPr[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [asked, ask] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    setRepos(null);
+    api.taskPullRequests(task.id).then(
+      (list) => {
+        if (!alive) return;
+        setRepos(list);
+        setFailed(list.some((r) => r.error != null));
+      },
+      () => alive && (setRepos([]), setFailed(true)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [task.id, asked]);
+  const live = (repos ?? []).filter((r) => r.pr && r.pr.state !== "closed");
+  const worst = live.map((r) => r.pr!.checks).sort((a, b) => WORST.indexOf(a) - WORST.indexOf(b))[0] ?? "neutral";
+  return (
+    <span className="dropdown-anchor">
+      <button className="chip" title={t("changes.prRollupHint")} onClick={() => setOpen((o) => !o)}>
+        {repos == null ? (
+          <RefreshCw size={12} strokeWidth={1.75} className="spin" />
+        ) : failed ? (
+          <XCircle size={12} strokeWidth={1.75} className="warn" />
+        ) : (
+          <ChecksIcon checks={worst} />
+        )}
+        <span>{repos == null || !repos.length ? t("changes.prs") : t("changes.prCount", { open: live.length, total: repos.length })}</span>
+      </button>
+      {open && (
+        <Popover onClose={() => setOpen(false)}>
+          <div className="menu-title row">
+            <span className="grow">{t("changes.prs")}</span>
+            <button className="icon-btn" title={t("changes.refresh")} disabled={repos == null} onClick={() => ask((n) => n + 1)}>
+              <RefreshCw size={12} strokeWidth={1.75} className={repos == null ? "spin" : ""} />
+            </button>
+          </div>
+          <div className="menu-list">
+            {(repos ?? []).map((r) => (
+              <div key={r.name} className="menu-item pr-row" title={r.error ?? r.pr?.title ?? r.branch}>
+                <span className="grow pr-row-name">
+                  <span className="ellipsis">{r.name}</span>
+                  <span className="meta mono ellipsis">{r.branch}</span>
+                </span>
+                {r.pr ? (
+                  <button className="btn small" onClick={() => void api.openUrl(r.pr!.url)}>
+                    <ChecksIcon checks={r.pr.state === "open" ? r.pr.checks : "neutral"} />
+                    <span className="mono">#{r.pr.number}</span>
+                    {r.pr.state !== "open" && <span className="meta">{t(r.pr.state === "merged" ? "changes.prMerged" : "changes.prClosed")}</span>}
+                    {r.pr.draft && r.pr.state === "open" && <span className="meta">{t("changes.prDraftShort")}</span>}
+                    <ExternalLink size={11} strokeWidth={1.75} className="dim" />
+                  </button>
+                ) : (
+                  <span className="meta">{r.error != null ? t("changes.prUnavailable") : t("changes.noPr")}</span>
+                )}
+              </div>
+            ))}
+          </div>
+        </Popover>
+      )}
+    </span>
   );
 }
 

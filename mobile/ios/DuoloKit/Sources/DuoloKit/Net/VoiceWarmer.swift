@@ -116,4 +116,18 @@ public enum VoiceTiming {
     public static func warmRetry(after failures: Int) -> Duration {
         .seconds(min(30, 2 << min(failures, 4)))
     }
+
+    /// After the user stops, how long to wait for the server's final result. Once something was `heard` live it is on
+    /// screen already and goes as it is when the final one is late; with nothing heard yet, longer than the server
+    /// waits itself (mobile/contract/behavior.json, `voiceFinalWaitMs`).
+    public static func finalWait(heard: Bool) -> Duration {
+        .milliseconds(heard ? 3000 : 20000)
+    }
+
+    /// What was heard live, when the final result doesn't come: the `latest` result, unless it lost a fifth or more
+    /// of the `longest` one so far (the service dropped earlier sentences, not just corrected a word). As on the
+    /// desktop (mobile/contract/behavior.json, `voiceHeardLive`).
+    public static func heardLive(latest: String, longest: String) -> String {
+        latest.count * 5 < longest.count * 4 ? longest : latest
+    }
 }

@@ -4,6 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -82,8 +85,10 @@ fun HandoffSheet(task: TaskOverview, close: () -> Unit) {
         ) {
             Label(t("handoff.title"), Modifier.semantics { heading() }, size = 18.sp, weight = FontWeight.SemiBold)
             Label(t("handoff.who"), size = 14.sp, weight = FontWeight.Medium, color = palette.muted)
-            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                agents.forEach { agent ->
+            // Starts at the agent picked by default, which may be far down the row: it's clear who takes over.
+            val chips = rememberLazyListState(initialFirstVisibleItemIndex = agents.indexOfFirst { it.kind == to }.coerceAtLeast(0))
+            LazyRow(state = chips, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(agents, key = { it.kind }) { agent ->
                     val chosen = agent.kind == to
                     Row(
                         Modifier.clip(RoundedCornerShape(20.dp)).background(if (chosen) palette.greenSoft else palette.raised)

@@ -5,7 +5,7 @@
 //! above the engine add theirs with [`Engine::add_action`] (the plugin host's `plugin.install`, later plugins' `bot_tools`).
 //! Plan cards, phones and the CLI need no change either way.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
@@ -193,16 +193,30 @@ Params: {\"task\": <number>}."
     fn run(&self, engine: &Mutex<Engine>, params: &Value) -> Result<String> {
         let p: OnTask = self::params(self.kind(), params)?;
         let task = TaskId(p.task);
-        let (worktree, names) = {
+        let (checkouts, names) = {
             let mut engine = lock(engine);
             own_worktree(&engine, task)?;
             if engine.task_busy(task) {
                 return Err(UserError::TaskBusy.into());
             }
-            let worktree = engine.state().task(task).map(|t| t.worktree.clone()).unwrap_or_default();
-            (worktree, Settings::load(&engine.paths().settings_file()).unwrap_or_default().build_dirs())
+            // Each checkout of a multi-repo task (the folder holding them is no repository), under its name.
+            let checkouts: Vec<(Option<String>, PathBuf)> = engine
+                .state()
+                .task(task)
+                .map(|t| {
+                    t.checkouts().into_iter().map(|c| (c.name.map(String::from), c.worktree.to_path_buf())).collect()
+                })
+                .unwrap_or_default();
+            (checkouts, Settings::load(&engine.paths().settings_file()).unwrap_or_default().build_dirs())
         };
-        let (removed, freed) = remove_build_dirs(&worktree, &names)?;
+        let (mut removed, mut freed) = (Vec::new(), 0);
+        for (name, worktree) in &checkouts {
+            let (dirs, bytes) = remove_build_dirs(worktree, &names)?;
+            removed.extend(
+                dirs.into_iter().map(|d| name.as_ref().map_or_else(|| d.clone(), |name| format!("{name}/{d}"))),
+            );
+            freed += bytes;
+        }
         lock(engine).update(|state| {
             crate::patrol::forget_cleaned(state, task);
             Ok(())
@@ -426,6 +440,38 @@ mod tests {
         assert!(!worktree.join("node_modules").exists());
         assert!(worktree.join("notes/todo.md").exists(), "ignored directories not on the list are left alone");
         assert!(worktree.join("src/main.rs").exists());
+        drop(dir);
+    }
+
+    #[test]
+    fn cleaning_a_multi_repo_task_goes_through_each_repository() {
+        let (dir, mut engine, _) = engine_with_repo();
+        let plain = dir.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        let project = engine.add_project(&plain).unwrap();
+        let api = engine.add_repo(&project, Some("api")).unwrap();
+        let web = engine.add_repo(&project, Some("web")).unwrap();
+        for repo in [&api, &web] {
+            write(&repo.join(".gitignore"), "node_modules/\n");
+            let ok = duolo_core::process::command("git")
+                .current_dir(repo)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"])
+                .status()
+                .unwrap();
+            assert!(ok.success());
+        }
+        let opts = crate::TaskOptions { repo: Some(api), repos: vec![web], ..Default::default() };
+        let task = engine.create_task_with(&project, "Build things", &opts).unwrap();
+        let found = engine.state().task(task).unwrap().clone();
+        let (api, web) = (found.worktree.clone(), found.companions[0].worktree.clone());
+        for worktree in [&api, &web] {
+            write(&worktree.join(".gitignore"), "node_modules/\n");
+            write(&worktree.join("node_modules/pkg/index.js"), "x");
+        }
+        let engine = Mutex::new(engine);
+        let note = run_direct(&engine, "worktree.clean", serde_json::json!({"task": task.0}), None, false).unwrap();
+        assert!(note.contains("api/node_modules") && note.contains("web/node_modules"), "{note}");
+        assert!(!api.join("node_modules").exists() && !web.join("node_modules").exists());
         drop(dir);
     }
 

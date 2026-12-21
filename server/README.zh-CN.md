@@ -59,6 +59,7 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub 登录：OAuth 应用，回调地址 `$PUBLIC_URL/v1/auth/callback/github`。为空就不提供 | 空 |
 | `OUTBOUND_PROXY` | HTTP 代理（`http://主机:端口`），给服务器直接访问不了的外部服务用，比如国内访问 Google。只有 `OUTBOUND_PROXY_DOMAINS` 里的域名和它们的子域名走代理 | 空 |
 | `OUTBOUND_PROXY_DOMAINS` | 走 `OUTBOUND_PROXY` 的域名，逗号分隔 | `google.com,googleapis.com,github.com` |
+| `APK_DIR` | 一个可写的文件夹：服务端在这里存一份最新发布的 Android `.apk`，`/download/apk` 直接从这里发，给访问不了 GitHub 的手机（国内）用。每个新版本只下载一次（GitHub 在 `OUTBOUND_PROXY_DOMAINS` 里时走代理），按发布记录的 SHA-256 校验后才换上，保留上一版。每个实例各存一份。为空时 `/download/apk` 跳到 GitHub | 空 |
 | `APPLE_APP_BUNDLE_ID` | iPhone 应用里的 Apple 登录（`io.duolo.app`）：Apple 身份令牌的受众。为空就不提供 | 空 |
 | `REVIEW_EMAIL` / `REVIEW_CODE` | 给应用审核用的账号：这个邮箱用这个 6 位验证码登录，不发邮件 | 空 |
 
@@ -88,6 +89,8 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `GET /v1/connect` | WebSocket 转发，协议见 `src/relay.ts` |
 | `GET /v1/voice` | WebSocket 语音识别，匿名会话也能用。只将录音交给豆包识别，丢弃旧版客户端附带的热词和对话，协议见 `src/voice.ts` |
 | `GET /`、`/privacy`、`/terms`、`/support` | `PUBLIC_URL` 指向的网页（`src/site.ts`）。首页和支持页的文案在 `locales/` 的 `site.*`；隐私政策和使用条款是法律文本，在 `site/` 下，只有英文和简体中文 |
+| `GET /app` | 网站和桌面应用上的手机 App 二维码：iPhone 跳 App Store；Android 打开一页，可选 Google Play 或 `.apk`（中文或设了 `APK_DIR` 时 `.apk` 在前）；微信、QQ、钉钉、微博的内置浏览器提示在浏览器中打开；其他设备跳 `/download#phone` |
+| `GET /v1/app/latest` | 最新的手机 App，手机每天问一次，用来提示更新：`{ ios: { version, url } \| null, android: { version, url, sha256? } \| null }`。`ios` 是 App Store 上的版本（每小时查一次）；`android` 是 `/download/apk` 发的那个（`APK_DIR` 里的，没有时是最新发布的）。从 Google Play 装的 Android 不看它 |
 | `GET /install.sh`、`/install.ps1` | 一行安装脚本（`curl -fsSL $PUBLIC_URL/install.sh \| sh`、`irm $env:PUBLIC_URL/install.ps1 \| iex`），文件在 `site/` 下。文案取自 `locales/` 的 `install.*`，由 `scripts/install-messages.mjs` 写进脚本；测试在 `test/install.test.ts` |
 
 错误统一返回错误码，例如 `{ "error": "invalidPairingCode" }`，客户端按自己的语言显示。

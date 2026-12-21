@@ -1,5 +1,6 @@
 package io.duolo.app
 
+import io.duolo.app.core.ModelOverview
 import io.duolo.app.core.Account
 import io.duolo.app.core.AccountOverview
 import io.duolo.app.core.AgentOption
@@ -11,14 +12,17 @@ import kotlinx.serialization.encodeToString
 import io.duolo.app.core.AccountsOverview
 import io.duolo.app.core.TokenReport
 import io.duolo.app.core.AppError
+import io.duolo.app.core.AppUpdate
 import io.duolo.app.core.ChangesOverview
 import io.duolo.app.core.FileChangeOverview
+import io.duolo.app.core.DiffOverview
 import io.duolo.app.core.FileDiffOverview
 import io.duolo.app.core.HandoffMode
 import io.duolo.app.core.HandoffSeen
 import io.duolo.app.core.UsageWindowOverview
 import io.duolo.app.core.Availability
 import io.duolo.app.core.Feature
+import io.duolo.app.core.FolderEntry
 import io.duolo.app.core.FindingOverview
 import io.duolo.app.core.FindingRevision
 import io.duolo.app.core.ReviewOverview
@@ -57,12 +61,16 @@ import io.duolo.app.core.MessageImage
 import io.duolo.app.core.defaultHttp
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationManagerCompat
@@ -72,12 +80,15 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Base64
 
 class DuoloApplication : Application() {
@@ -212,6 +223,26 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     private val accountStore = KeystoreAccounts(app)
     private val http = defaultHttp()
 
+    /** Google Play installed this app: Play updates it, and its policy forbids offering another way. */
+    private val fromPlay: Boolean = runCatching {
+        val installer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            app.packageManager.getInstallSourceInfo(app.packageName).installingPackageName
+        } else {
+            @Suppress("DEPRECATION")
+            app.packageManager.getInstallerPackageName(app.packageName)
+        }
+        installer == "com.android.vending"
+    }.getOrDefault(false)
+
+    /** The newest apps the home server last named, kept across launches. */
+    private var latestApps by mutableStateOf(
+        prefs.getString("appUpdate.latest", null)?.let { runCatching { WireJson.decodeFromString(AppUpdate.Latest.serializer(), it) }.getOrNull() },
+    )
+
+    /** The newer version whose reminder was closed: Settings still offers it. */
+    private var dismissedAppUpdate by mutableStateOf(prefs.getString("appUpdate.dismissed", null))
+    private var appUpdateCheck: Job? = null
+
     /** A voice connection made before the user speaks; see [warmVoice]. */
     private val voiceWarmer = VoiceWarmer(http, scope)
 
@@ -277,9 +308,26 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** The request history was read for this computer: read again when the pages start over. */
     private var historyAsked = false
 
-    /** Each project's branches, read for a new task's base. */
+    /** Each project's branches, read for a new task's base (a repository's under [branchKey]). */
     var branchLists by mutableStateOf<Map<String, List<String>>>(emptyMap())
         private set
+
+    /** The models each agent offers, read for a new task's. */
+    var modelLists by mutableStateOf<Map<String, List<ModelOverview>>>(emptyMap())
+        private set
+
+    /** A folder of the computer and the folders in it ([io.duolo.app.core.DesktopMessage.Folders]); [error] the error
+     *  code it couldn't be read with. */
+    data class FolderListing(val path: String, val parent: String?, val folders: List<FolderEntry>, val error: String?)
+
+    /** The folder of the computer being browsed to add one as a project, as it came; null before it does. */
+    var folderListing by mutableStateOf<FolderListing?>(null)
+        private set
+
+    /** The folder asked for last (null: the home folder, whatever its path). */
+    private var folderAsked: String? = null
+
+    private fun branchKey(project: String, repo: String?) = if (repo == null) project else "$project\u001f$repo"
 
     init {
         computers = store.computers()
@@ -359,6 +407,13 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         historyStates = emptyMap()
         historyAsked = false
         branchLists = emptyMap()
+        modelLists = emptyMap()
+        // What the last computer was asked for ends without it: its answers (or failures) aren't this one's.
+        loadingOlder = false
+        olderAsked++
+        folderListing = null
+        folderAsked = null
+        browses++
         link = SyncEngine.Link.Connecting
         prefs.edit { putString("computer", computer?.id) }
         // Paired again or another computer: the kept voice connection may have the old server or token.
@@ -443,7 +498,12 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
                 if (change.more && oldest != null) engine?.let { scope.launch { it.requestPlanHistory(oldest) } }
             }
             is SyncEngine.Change.PlanStates -> historyStates = change.states
-            is SyncEngine.Change.Branches -> branchLists = branchLists + (change.project to change.branches)
+            is SyncEngine.Change.Branches -> branchLists = branchLists + (branchKey(change.project, change.repo) to change.branches)
+            is SyncEngine.Change.Models -> modelLists = modelLists + (change.agent to change.models)
+            // Only the folder asked for last: an answer overtaken by another browse is dropped.
+            is SyncEngine.Change.Folders -> if (change.path == folderAsked || folderAsked == null && folderListing == null) {
+                folderListing = FolderListing(change.path, change.parent, change.folders, change.error)
+            }
             is SyncEngine.Change.AgentIconCame -> {
                 missingIcons.remove(change.icon)
                 iconsCame += 1
@@ -491,12 +551,9 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         loadingOlder = true
         val asked = ++olderAsked
         scope.launch {
-            if (!engine.loadOlderTasks(project)) {
-                loadingOlder = false
-                return@launch
-            }
-            delay(ANSWER_WITHIN)
-            if (olderAsked == asked) loadingOlder = false
+            // Back once the page came, or the computer couldn't give it ([SyncEngine.ask]).
+            engine.loadOlderTasks(project)
+            if (olderAsked == asked && this@AppModel.engine === engine) loadingOlder = false
         }
     }
 
@@ -514,14 +571,67 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** The oldest of [plans], by when they were made and then their ids, as the computer pages them. */
     private fun oldest(plans: List<PlanOverview>): PlanOverview? = plans.minWithOrNull(compareBy({ it.createdAt }, { it.id }))
 
-    /** Reads a project's branches; the overview of a window doesn't carry them. */
-    fun loadBranches(project: String) {
+    /** Reads a project's branches (its repository [repo]'s when given); the overview of a window doesn't carry them. */
+    fun loadBranches(project: String, repo: String? = null) {
         val engine = engine ?: return
-        scope.launch { engine.requestBranches(project) }
+        if (repo != null && !availability(Feature.MULTI_REPO).isAvailable) return
+        scope.launch { engine.requestBranches(project, repo) }
     }
 
-    /** A project's branches: as read, else as the overview has them (a whole one does). */
-    fun branches(of: ProjectOverview): List<String> = branchLists[of.id] ?: of.branches
+    /** A project's branches: as read, else as the overview has them (a whole one does). A repository's: as read. */
+    fun branches(of: ProjectOverview, repo: String? = null): List<String> =
+        if (repo == null) branchLists[of.id] ?: of.branches else branchLists[branchKey(of.id, repo)].orEmpty()
+
+    /** Reads the models an agent offers, when the computer can say. */
+    fun loadModels(agent: String) {
+        val engine = engine ?: return
+        if (agent.isEmpty() || !availability(Feature.TASK_MODEL).isAvailable) return
+        scope.launch { engine.requestModels(agent) }
+    }
+
+    /** The models an agent offers, as read; null before they are. */
+    fun models(of: String): List<ModelOverview>? = modelLists[of]
+
+    /** Browses the computer's folder [path] (its home folder when null) to add one as a project. */
+    /**
+     * The repositories the last task in [project] changed, the first one first (as the desktop remembers them): a
+     * multi-repo project's tasks often change the same ones. Null when none was started there from this phone.
+     */
+    fun lastRepos(project: String): List<String>? {
+        val id = current?.id ?: return null
+        return prefs.getString("lastRepos/$id/$project", null)?.split('\n')?.filter { it.isNotEmpty() }
+    }
+
+    fun rememberRepos(project: String, repos: List<String>) {
+        val id = current?.id ?: return
+        if (repos.isNotEmpty()) prefs.edit { putString("lastRepos/$id/$project", repos.joinToString("\n")) }
+    }
+
+    fun browseFolders(path: String? = null) {
+        val engine = engine ?: return
+        if (!availability(Feature.PROJECT_SOURCES).isAvailable) return
+        folderAsked = path
+        if (path == null) folderListing = null
+        val mine = ++browses
+        val before = folderListing
+        scope.launch {
+            // Not had (the computer away, or no answer): said in place of the folders. Up from it is the folder it was
+            // opened from when that was a step down; otherwise not known.
+            val error = engine.requestFolders(path) ?: return@launch
+            if (browses != mine || folderListing != before) return@launch
+            val parent = before?.takeIf { from -> from.folders.any { it.path == path } }?.path
+            folderListing = FolderListing(path ?: before?.path ?: "", parent, emptyList(), error.code)
+        }
+    }
+
+    private var browses = 0
+
+    /** A project's name as the lists show it: quick tasks' in the phone's language, a remote one's with its host. */
+    fun label(project: ProjectOverview): String = when {
+        !project.quick -> project.label
+        // A host's quick tasks too: told apart by the host, as its other projects are.
+        else -> project.host?.let { "${t("quick.project")} · $it" } ?: t("quick.project")
+    }
 
     /** Throws `signInRequired` when the link's server wants this phone signed in first. */
     suspend fun pair(link: PairingLink) {
@@ -630,6 +740,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     override fun onStart(owner: LifecycleOwner) {
         foreground = true
         warmVoice()
+        checkForAppUpdate()
         scope.launch { refreshAccount() }
         background?.cancel()
         refreshNotificationStatus()
@@ -994,10 +1105,16 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         submit(Command.FindingsLooked(task, review.round, items)) { ok -> if (ok) markHandled(Pending.Review(overview)) }
     }
 
-    /** Asks the computer for an earlier round of the open task's review; it shows up in [OpenedTask.rounds]. */
+    /** Asks the computer for an earlier round of the open task's review; it shows up in [OpenedTask.rounds]. Not had in
+     *  time, it is offered to ask again, as when the host it is on couldn't be reached. */
     fun fetchRound(task: Long, round: Int) {
+        val engine = engine ?: return
         opened?.takeIf { it.id == task }?.let { opened = it.copy(unavailable = it.unavailable - round) }
-        scope.launch { engine?.requestReviewRound(task, round) }
+        scope.launch {
+            engine.requestReviewRound(task, round) ?: return@launch
+            if (this@AppModel.engine !== engine) return@launch
+            opened?.takeIf { it.id == task && round !in it.rounds }?.let { opened = it.copy(unavailable = it.unavailable + round) }
+        }
     }
 
     // ---- Handoff ----
@@ -1010,6 +1127,90 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     fun handoff(task: TaskOverview, to: String, mode: HandoffMode, request: String, done: (Boolean) -> Unit = {}) {
         val seen = if (mode == HandoffMode.RELAY) HandoffSeen(task) else null
         submit(Command.Handoff(task.id, to, mode, request.trim(), seen), done)
+    }
+
+    // ---- Delivering ----
+
+    /** How merging from the phone went. */
+    sealed interface MergeOutcome {
+        data object Merged : MergeOutcome
+
+        /** The base moved on: merging needs a merge commit, asked for with the error's `base`. */
+        data class NeedsMergeCommit(val error: AppError) : MergeOutcome
+
+        data object Failed : MergeOutcome
+    }
+
+    /** Why the task's changes can't be put in a pull request or merged from here now, null when they can: the computer
+     *  must know how, and the task needs a branch with changes. */
+    fun deliverUnavailable(task: TaskOverview): String? = availability(Feature.DELIVER, task).explanation(t)
+        ?: if (task.inPlace) t("mobile.changes.inPlace") else if ((task.diff?.files ?: 0) == 0) t("mobile.deliver.nothing") else null
+
+    /** Commits, pushes the task's branch and opens a pull request ([Command.CreatePr]); [done] gets its address, null
+     *  when it couldn't (the problem says why). */
+    fun createPr(task: TaskOverview, draft: Boolean, done: (String?) -> Unit) {
+        val engine = engine ?: return done(null).also { problem = AppError.unauthorized }
+        Log.i(LOG, "command create_pr sent")
+        scope.launch {
+            val url = try {
+                engine.submit(Command.CreatePr(task.id, draft)).url.orEmpty().also { delivered(task) }
+            } catch (e: AppError) {
+                problem = e
+                null
+            }
+            done(url)
+        }
+    }
+
+    /** Commits and merges the task's branch into its base ([Command.MergeTask]). */
+    fun mergeTask(task: TaskOverview, mergeCommit: Boolean, push: Boolean, done: (MergeOutcome) -> Unit) {
+        val engine = engine ?: return done(MergeOutcome.Failed).also { problem = AppError.unauthorized }
+        Log.i(LOG, "command merge_task sent")
+        scope.launch {
+            val outcome = try {
+                engine.submit(Command.MergeTask(task.id, mergeCommit, push))
+                delivered(task)
+                MergeOutcome.Merged
+            } catch (e: AppError) {
+                if (e.code == "mergeNotFastForward") {
+                    MergeOutcome.NeedsMergeCommit(e)
+                } else {
+                    problem = e
+                    MergeOutcome.Failed
+                }
+            }
+            done(outcome)
+        }
+    }
+
+    /** The task's changes as they were when the next-step line was closed, or when they were delivered from here: it
+     *  stays away until they change ([io.duolo.app.core.NextStep]). */
+    private val nextStepClosed = mutableStateMapOf<Long, DiffOverview?>()
+    private val deliveredChanges = mutableStateMapOf<Long, DiffOverview?>()
+
+    fun closeNextStep(task: TaskOverview) {
+        nextStepClosed[task.id] = task.diff
+    }
+
+    private fun delivered(task: TaskOverview) {
+        deliveredChanges[task.id] = task.diff
+    }
+
+    fun nextStepDismissed(task: TaskOverview): Boolean =
+        task.diff != null && (nextStepClosed[task.id] == task.diff || deliveredChanges[task.id] == task.diff)
+
+    /** Closed by the user, not delivered: the apps button keeps a dot for what waits in its panel. */
+    fun nextStepWaiting(task: TaskOverview): Boolean = task.diff != null && nextStepClosed[task.id] == task.diff &&
+        deliveredChanges[task.id] != task.diff && deliverUnavailable(task) == null
+
+    /** How many times the task panel was opened: once it is known ([io.duolo.app.core.ComposerHint.LEARNED_AFTER]), the
+     *  input stops rotating through what it can do. */
+    var panelOpened by mutableIntStateOf(prefs.getInt("taskPanelOpened", 0))
+        private set
+
+    fun openedPanel() {
+        panelOpened++
+        prefs.edit { putInt("taskPanelOpened", panelOpened) }
     }
 
     // ---- Accounts ----
@@ -1040,11 +1241,16 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     /** Asks every account's provider now (pull to refresh); [accountsRefresh] says how it went, 20 s at most. */
     fun refreshAccounts() {
+        if (engine == null || !availability(Feature.ACCOUNTS).isAvailable) return
         val asked = AccountsRefresh.Checking(System.currentTimeMillis(), java.util.UUID.randomUUID().toString())
         accountsRefresh = asked
-        loadAccounts(force = true, request = asked.request)
+        val first = loadAccounts(force = true, request = asked.request) ?: return
         scope.launch {
-            delay(20_000)
+            // Both answers within the same 20 s; not even the first (the computer away, or silent): no use waiting for
+            // the checked one.
+            val failed = withTimeoutOrNull(20_000) { first.await() != null }
+            if (failed == false) delay((asked.since + 20_000 - System.currentTimeMillis()).coerceAtLeast(0))
+            first.cancel()
             if (accountsRefresh == asked) accountsRefresh = AccountsRefresh.TimedOut
         }
     }
@@ -1084,12 +1290,9 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         val engine = engine ?: return
         if (changes[task] !is Loaded.Ready) changes = changes + (task to Loaded.Loading)
         scope.launch {
-            if (!engine.requestChanges(task)) {
-                if (changes[task] == Loaded.Loading) changes = changes + (task to Loaded.Failed("offlineToView"))
-                return@launch
-            }
-            delay(ANSWER_WITHIN)
-            if (changes[task] == Loaded.Loading) changes = changes + (task to Loaded.Failed("noReply"))
+            val error = engine.requestChanges(task) ?: return@launch
+            // Another computer chosen meanwhile: its task of that number isn't this one.
+            if (this@AppModel.engine === engine && changes[task] == Loaded.Loading) changes = changes + (task to Loaded.Failed(error.code))
         }
     }
 
@@ -1100,12 +1303,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         if (diffs[key] is Loaded.Ready || diffs[key] == Loaded.Loading) return
         diffs = diffs + (key to Loaded.Loading)
         scope.launch {
-            if (!engine.requestFileDiff(task, changes.from, changes.to, file.path, file.oldPath)) {
-                diffs = diffs + (key to Loaded.Failed("offlineToView"))
-                return@launch
-            }
-            delay(ANSWER_WITHIN)
-            if (diffs[key] == Loaded.Loading) diffs = diffs + (key to Loaded.Failed("noReply"))
+            val error = engine.requestFileDiff(task, changes.from, changes.to, file.path, file.oldPath) ?: return@launch
+            if (this@AppModel.engine === engine && diffs[key] == Loaded.Loading) diffs = diffs + (key to Loaded.Failed(error.code))
         }
     }
 
@@ -1116,7 +1315,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     /**
      * Asks the computer for the tokens used in the last [days] days (1: the last 24 hours, by the hour). Waits for the
-     * answer [ANSWER_WITHIN] at most (the link dropped, or the computer's plugin turned off: none comes), as on iOS.
+     * answer until the computer couldn't give one (it was away, or its plugin turned off: none comes), as on iOS.
      */
     fun loadTokenUsage(days: Int) {
         val engine = engine ?: return
@@ -1125,19 +1324,20 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         tokenFailed = tokenFailed - days
         tokenWaits.remove(days)?.cancel()
         tokenWaits[days] = scope.launch {
-            val sent = engine.requestTokenUsage(days, java.util.UUID.randomUUID().toString())
-            if (sent) delay(ANSWER_WITHIN)
+            val error = engine.requestTokenUsage(days, java.util.UUID.randomUUID().toString()) ?: return@launch
+            if (this@AppModel.engine !== engine) return@launch
             tokenLoading = tokenLoading - days
-            tokenFailed = tokenFailed + (days to if (sent) "noAnswer" else "offlineToView")
+            tokenFailed = tokenFailed + (days to error.code)
         }
     }
 
-    fun loadAccounts(force: Boolean = false, request: String? = null) {
-        val engine = engine ?: return
-        if (!availability(Feature.ACCOUNTS).isAvailable) return
+    /** Its first answer's wait: null once it came, else why it didn't. */
+    fun loadAccounts(force: Boolean = false, request: String? = null): Deferred<AppError?>? {
+        val engine = engine ?: return null
+        if (!availability(Feature.ACCOUNTS).isAvailable) return null
         // Every request is named: an answer without a name is from a computer too old to give it back.
         val named = request ?: java.util.UUID.randomUUID().toString()
-        scope.launch { engine.requestAccounts(force, named) }
+        return scope.async { engine.requestAccounts(force, named) }
     }
 
     /** The name an account goes by: its email, or by where it came from ([index] from the agent's list, like the desktop). */
@@ -1281,6 +1481,9 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         val engine = engine ?: throw AppError.computerOffline
         return engine.load(target, method, headers, followRedirects = followRedirects)
     }
+
+    /** Mirrors [task]'s terminal ([TerminalScreen]); null while there is no connection to the computer. */
+    suspend fun openTerminal(task: Long): io.duolo.app.core.TerminalSession? = engine?.openTerminal(task)
 
     // ---- Duolo account (docs/design/mobile-sign-in.md) ----
     //
@@ -1457,13 +1660,60 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** 错误给用户看的说明。 */
     fun message(problem: AppError): String = when (problem.code) {
         "voicePermission" -> t("mobile.voice.permission")
-        else -> t.error(problem.code)
+        else -> t.error(problem)
     }
 
     /** 扫到、粘贴的内容，或者点开的链接。 */
     fun handlePairing(text: String) {
         val link = PairingLink.parse(text)
-        if (link != null) pendingPairing = link else problem = AppError.badPairingLink
+        if (link != null) {
+            pendingPairing = link
+        } else {
+            problem = if (AppUpdate.isInstallLink(text)) AppError.installCode else AppError.badPairingLink
+        }
+    }
+
+    // ---- Updates (`appUpdate` in mobile/contract/behavior.json) ----
+
+    /** A newer .apk to offer in Settings, dismissed or not; never for an install from Google Play. */
+    val appUpdate: AppUpdate.Offer?
+        get() = latestApps?.let { AppUpdate.offer("android", fromPlay, BuildConfig.VERSION_NAME, it, null) }
+
+    /** A newer .apk to remind of over the tab bar: not one whose reminder was closed. */
+    val appUpdateReminder: AppUpdate.Offer?
+        get() = latestApps?.let { AppUpdate.offer("android", fromPlay, BuildConfig.VERSION_NAME, it, dismissedAppUpdate) }
+
+    /** Asks the home server for the newest apps when it is time to (not for an install from Google Play). */
+    private fun checkForAppUpdate() {
+        if (fromPlay || appUpdateCheck?.isActive == true) return
+        val now = System.currentTimeMillis()
+        val asked = prefs.getLong("appUpdate.askedAt", -1).takeIf { it >= 0 }
+        if (!AppUpdate.isDue(asked, prefs.getBoolean("appUpdate.answered", false), now)) return
+        val server = homeServer
+        appUpdateCheck = scope.launch {
+            val answer = runCatching { ServerApi(server, http).latestApps() }
+            prefs.edit {
+                putLong("appUpdate.askedAt", now)
+                putBoolean("appUpdate.answered", answer.isSuccess)
+            }
+            // A server without the route answered with nothing: keep what an earlier answer said.
+            val latest = answer.getOrNull() ?: return@launch
+            latestApps = latest
+            prefs.edit { putString("appUpdate.latest", WireJson.encodeToString(AppUpdate.Latest.serializer(), latest)) }
+        }
+    }
+
+    /** Opens the .apk in the browser, which downloads it; opening the file installs it over this one. */
+    fun openAppUpdate(offer: AppUpdate.Offer) {
+        runCatching {
+            app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(offer.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { problem = AppError("cantOpenUrl") }
+    }
+
+    /** Closes the reminder for this version; Settings still offers it. */
+    fun dismissAppUpdate(offer: AppUpdate.Offer) {
+        dismissedAppUpdate = offer.version
+        prefs.edit { putString("appUpdate.dismissed", offer.version) }
     }
 }
 
@@ -1478,7 +1728,6 @@ sealed interface Loaded<out T> {
 data class DiffKey(val task: Long, val path: String, val to: String)
 
 /** How long to wait for an answer before saying the computer didn't give one (ms). */
-private const val ANSWER_WITHIN = 30_000L
 
 /** The tag of what the app did with the computer in logcat: commands by name and their results, and the connection's state; never what was said. */
 private const val LOG = "Duolo"

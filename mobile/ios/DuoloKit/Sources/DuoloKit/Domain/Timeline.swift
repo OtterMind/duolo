@@ -27,11 +27,13 @@ public struct Timeline: Hashable, Sendable {
         case notices(NoticeGroup)
         /// One of them, in its group's `items`.
         case notice(seq: Int64, text: String)
+        /// Why the agent couldn't do the user's turn, in its own words.
+        case error(seq: Int64, text: String)
 
         public var id: Int64 {
             switch self {
             case .user(let seq, _), .agent(let seq, _), .review(let seq, _, _, _, _, _), .fresh(let seq, _, _, _), .notice(let seq, _),
-                .account(let seq, _, _): seq
+                .account(let seq, _, _), .error(let seq, _): seq
             case .steps(let steps): steps.first?.seq ?? 0
             case .notices(let group): group.seq
             }
@@ -141,6 +143,10 @@ public struct Timeline: Hashable, Sendable {
         // A new session that started is said by `fresh`; one that didn't is said here.
         case .accountSwitched(let from, let to, let fresh, let resumed) where !fresh || !resumed:
             items.append(.account(seq: event.seq, note: !resumed ? "failed" : from == to ? "back" : "switched", resetsAt: nil))
+            times[event.seq] = event.at
+        case .agentError(let text):
+            activity = nil
+            items.append(.error(seq: event.seq, text: text))
             times[event.seq] = event.at
         case .noAccountLeft(let resetsAt):
             items.append(.account(seq: event.seq, note: "waiting", resetsAt: resetsAt))

@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -68,6 +68,14 @@ pub struct Project {
     /// resource id → level (levels are the plugin's own, e.g. `read`). Set through the plugin (`grants/*`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub plugin_grants: BTreeMap<String, BTreeMap<String, String>>,
+    /// The project's repositories outside its folder (docs/design/multi-repo-tasks.md): added from elsewhere, or
+    /// cloned next to a project that is itself a repository. Those in its folder are found by looking.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_repos: Vec<PathBuf>,
+    /// The branch a new task starts from in each of the project's repositories when the task chooses none (project
+    /// settings): a local branch, or a remote one such as `origin/release`. Unset: the one checked out in it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub repo_bases: BTreeMap<PathBuf, String>,
 }
 
 /// 用哪个 Agent 插件（见 `duolo-agent`）。名字也是配置里 `[agents.<name>]` 的名字。
@@ -122,6 +130,7 @@ impl AgentRole {
 
 /// Agent 在哪里运行。同一次会话可以来回切换。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Surface {
     /// 在终端里运行它自己的命令行界面。
@@ -306,6 +315,38 @@ pub struct Task {
     /// The model its writer uses, chosen for this task (docs/design/task-models.md). None: the agent's own default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<TaskModel>,
+    /// The folder the agents run in when the task changes several repositories (docs/design/multi-repo-tasks.md): it
+    /// holds the main worktree (`worktree`) and the `companions`' side by side. None for a task of one repository.
+    /// Versions before it see the main repository only, and leave the others' worktrees on disk, changes and all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<PathBuf>,
+    /// The other repositories the task changes, each checked out on the task's branch under `root`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub companions: Vec<Checkout>,
+}
+
+/// A repository a multi-repo task changes besides its main one (see [`Task::companions`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checkout {
+    /// The main checkout the worktree is made from.
+    pub repo: PathBuf,
+    /// The worktree's folder under the task's `root`, unique in the task: what the agents and the UI call it.
+    pub name: String,
+    pub branch: String,
+    /// The branch it was made from; its changes are counted against it.
+    pub base: String,
+    pub worktree: PathBuf,
+}
+
+/// One of a task's checkouts as [`Task::checkouts`] lists them: the main one first.
+#[derive(Debug, Clone, Copy)]
+pub struct CheckoutRef<'a> {
+    /// None for the main checkout of a task of one repository (it has no folder name of its own).
+    pub name: Option<&'a str>,
+    pub repo: Option<&'a Path>,
+    pub branch: &'a str,
+    pub base: &'a str,
+    pub worktree: &'a Path,
 }
 
 /// An account chosen for a task's writer: for agents of `agent` only (an account belongs to a kind of agent; the
@@ -845,6 +886,40 @@ impl Task {
     /// 留几轮之前的审阅。
     pub const KEEP_REVIEWS: usize = 10;
 
+    /// Where the task's agents and terminals run: the folder of a multi-repo task, else its worktree.
+    pub fn folder(&self) -> &Path {
+        self.root.as_deref().unwrap_or(&self.worktree)
+    }
+
+    /// Whether the task changes more than one repository.
+    pub fn spans_repos(&self) -> bool {
+        !self.companions.is_empty()
+    }
+
+    /// Every git checkout of the task, the main one first; none for a task run right in a folder.
+    pub fn checkouts(&self) -> Vec<CheckoutRef<'_>> {
+        if self.in_place {
+            return Vec::new();
+        }
+        let main_name = self.root.as_ref().and_then(|_| self.worktree.file_name()).and_then(|n| n.to_str());
+        let main = CheckoutRef {
+            name: main_name,
+            repo: self.repo.as_deref(),
+            branch: &self.branch,
+            base: &self.base,
+            worktree: &self.worktree,
+        };
+        std::iter::once(main)
+            .chain(self.companions.iter().map(|c| CheckoutRef {
+                name: Some(&c.name),
+                repo: Some(&c.repo),
+                branch: &c.branch,
+                base: &c.base,
+                worktree: &c.worktree,
+            }))
+            .collect()
+    }
+
     /// Puts a new round in place; the one before goes to `earlier_reviews`.
     pub fn push_review(&mut self, mut review: Review) {
         let last_round = self.review.as_ref().map_or(0, |r| r.round.max(1));
@@ -912,6 +987,10 @@ pub struct State {
     /// 专门放"不针对哪个项目"的定时任务所建任务的项目（第一次用时在 `~/DuoloProjects/Automations` 建）。
     #[serde(default)]
     pub automations_project: Option<ProjectId>,
+    /// The project of quick tasks, made without choosing a project (`~/DuoloProjects/Scratch`, made on first use,
+    /// never a git repository): each task runs in a folder of its own inside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scratch_project: Option<ProjectId>,
     /// 调度 bot 的任务和它所在的项目（第一次打开时在 `~/DuoloProjects/Dispatch` 建）。
     /// 这个项目不在侧边栏的项目列表里，bot 置顶显示。
     #[serde(default)]
@@ -945,6 +1024,7 @@ impl Default for State {
             automations: Vec::new(),
             next_automation_id: Self::first_task_id(),
             automations_project: None,
+            scratch_project: None,
             bot: None,
             bot_project: None,
             plans: Vec::new(),
@@ -1040,6 +1120,8 @@ mod tests {
             setup: None,
             databases: vec![],
             plugin_grants: Default::default(),
+            extra_repos: Vec::new(),
+            repo_bases: Default::default(),
         });
         assert_eq!(state.unique_project_id("shop").0, "shop-2");
         assert_eq!(state.unique_project_id("api").0, "api");

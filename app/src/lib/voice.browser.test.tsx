@@ -103,6 +103,7 @@ it.each(["release", "enter", "microphone", "text", "escape", "offline", "stop fa
     const cancel = vi.spyOn(api, "voiceCancel").mockResolvedValue(undefined);
     const finish = vi.spyOn(api, "voiceFinish").mockResolvedValue({ raw: "hello", organized: null });
     const send = vi.spyOn(api, "sendText").mockResolvedValue(undefined);
+    const dictated = vi.spyOn(api, "sendDictated").mockResolvedValue(true);
     let voice!: Voice;
     function Probe() {
       voice = useVoice({
@@ -168,8 +169,13 @@ it.each(["release", "enter", "microphone", "text", "escape", "offline", "stop fa
         if (action === "text") {
           expect(insert.mock.calls).toEqual([["hello", true]]);
           expect(send).not.toHaveBeenCalled();
+        } else if (action === "enter") {
+          // Sent as typing would be: into the box and Enter, not as a message Duolo queues.
+          expect(dictated.mock.calls).toEqual([[ref, "hello"]]);
+          expect(send).not.toHaveBeenCalled();
         } else {
-          expect(send.mock.calls).toEqual([[ref, "hello", action === "enter"]]);
+          expect(send.mock.calls).toEqual([[ref, "hello", false]]);
+          expect(dictated).not.toHaveBeenCalled();
         }
       }
     } finally {
@@ -178,3 +184,63 @@ it.each(["release", "enter", "microphone", "text", "escape", "offline", "stop fa
     }
   },
 );
+
+it("sends dictation to an older remote host the way it did before", async () => {
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const ref = { task: 1, agent: 0 };
+  const error = vi.fn();
+  vi.spyOn(api, "requestSystemPermission").mockResolvedValue("granted");
+  const start = vi.spyOn(api, "voiceStart").mockResolvedValue(undefined);
+  vi.spyOn(api, "voiceFinish").mockResolvedValue({ raw: "hello", organized: null });
+  vi.spyOn(api, "sendDictated").mockRejectedValue({ code: "internal", message: "unknown method send_dictated" });
+  const send = vi.spyOn(api, "sendText").mockResolvedValue(undefined);
+  let voice!: Voice;
+  function Probe() {
+    voice = useVoice({
+      ready: true, context: {}, target: () => ({kind: "agent", ref}),
+      onError: error, onInserted: vi.fn(), onNoTarget: vi.fn(),
+    });
+    return null;
+  }
+  try {
+    act(() => root.render(<Probe />));
+    await act(async () => bus.listener({payload: "down"}));
+    act(() => start.mock.calls[0][0](true));
+    expect(voice.phase.kind).toBe("recording");
+    await act(async () => bus.listener({payload: "enter"}));
+    expect(send.mock.calls).toEqual([[ref, "hello", true]]);
+    expect(error).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("says the words were left in the box when a dialog took the Enter", async () => {
+  const div = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(div);
+  const ref = { task: 1, agent: 0 };
+  const error = vi.fn();
+  vi.spyOn(api, "requestSystemPermission").mockResolvedValue("granted");
+  const start = vi.spyOn(api, "voiceStart").mockResolvedValue(undefined);
+  vi.spyOn(api, "voiceFinish").mockResolvedValue({ raw: "hello", organized: null });
+  vi.spyOn(api, "sendDictated").mockResolvedValue(false);
+  let voice!: Voice;
+  function Probe() {
+    voice = useVoice({
+      ready: true, context: {}, target: () => ({kind: "agent", ref}),
+      onError: error, onInserted: vi.fn(), onNoTarget: vi.fn(),
+    });
+    return null;
+  }
+  try {
+    act(() => root.render(<Probe />));
+    await act(async () => bus.listener({payload: "down"}));
+    act(() => start.mock.calls[0][0](true));
+    expect(voice.phase.kind).toBe("recording");
+    await act(async () => bus.listener({payload: "enter"}));
+    expect(error.mock.calls).toEqual([[{code: "voiceLeftUnsent"}]]);
+  } finally {
+    act(() => root.unmount());
+    div.remove();
+  }
+});

@@ -16,17 +16,17 @@ import {
   type Task,
 } from "./lib/api";
 import { followHosts, merge as mergeHosts, syncHost, taskOn } from "./lib/hosts";
-import { allTasks, findTask, isLive, reviewState, userProjects, writerOf } from "./lib/format";
+import { allTasks, findTask, folderName, isLive, reviewState, userProjects, writerOf } from "./lib/format";
 import * as firstPrompt from "./lib/firstPrompt";
 import { dropImages } from "./lib/images";
 import { rememberPluginNames } from "./lib/pluginNames";
 import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
 import { useVoice, type VoiceTarget } from "./lib/voice";
-import { useProjectAdder } from "./lib/projects";
+import { cloneOverall, useProjectAdder } from "./lib/projects";
 import { AddProject } from "./components/AddProject";
 import { agentOptions, noAgentInstalled, type AgentChoice, type AgentOption } from "./lib/agents";
 import { useEnvironment } from "./lib/useEnvironment";
-import { Sidebar, type SearchCommand } from "./components/Sidebar";
+import { Sidebar, type PreparingTask, type SearchCommand } from "./components/Sidebar";
 import { Empty } from "./components/Empty";
 import { Onboarding } from "./components/Onboarding";
 import { TaskView } from "./components/TaskView";
@@ -55,6 +55,7 @@ import { loadLayout, MAX_PANES, saveLayout, type PaneSizes } from "./lib/layout"
 import { setDropHandler, type DropZone } from "./lib/paneDrag";
 import { requestShell } from "./lib/shellPanel";
 import { isMac, matches } from "./lib/platform";
+import { QUICK } from "./lib/quick";
 
 /** 右侧显示什么：某个任务的某个 Agent，或者没有任务时的空状态。 */
 /** 和原生菜单（crates/duolo-app/src/main.rs 的 build_menu）里一样的快捷键。 */
@@ -73,6 +74,7 @@ const MENU_SHORTCUTS: [string, string][] = [
 const EXTRA_SHORTCUTS: [string, string][] = [
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): [string, string] => [`task-${n}`, `⌘${n}`]),
   ["search", "⌘K"],
+  ["quick-task", "⌘⌥N"],
   ["next-waiting", "⌥↓"],
   ["split", "⌘\\"],
   ["zoom-pane", "⌘⇧↵"],
@@ -142,6 +144,9 @@ export function App() {
   /** 上一个操作过的任务：⌘\ 分屏时放在旁边。 */
   const lastTask = useRef<number | null>(null);
   const [creating, setCreating] = useState(false);
+  // Tasks being made, shown in the sidebar until they are (the new-task panel closes at once).
+  const [preparing, setPreparing] = useState<PreparingTask[]>([]);
+  const preparingKey = useRef(0);
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   /** 启动时发现的问题，看过就清空。 */
@@ -351,6 +356,9 @@ export function App() {
         return true;
       }
       setCreating(true);
+      const key = ++preparingKey.current;
+      const repos = [opts.repo, ...(opts.repos ?? [])].filter((r): r is string => !!r).map(folderName);
+      setPreparing((had) => [...had, { key, project, title: prompt.split("\n")[0].trim(), repos: repos.length > 1 ? repos : [] }]);
       let created = false;
       try {
         const id = await api.createTask(project, prompt, opts);
@@ -365,6 +373,7 @@ export function App() {
         fail(err);
       } finally {
         setCreating(false);
+        setPreparing((had) => had.filter((p) => p.key !== key));
       }
       return created;
     },
@@ -373,11 +382,14 @@ export function App() {
 
   /** ⌘N：打开新建任务面板。 */
   const newTask = useCallback(
-    (project?: string) => {
+    (project?: string, text?: string) => {
       const projects = userProjects(snapRef.current);
       const fallback = currentProject();
       const key = ++nextPanelKey.current;
-      setPanel((previous) => openTaskPanel(previous, projects, project, fallback, key));
+      setPanel((previous) => {
+        const next = openTaskPanel(previous, projects, project, fallback, key);
+        return next && text ? { ...next, seed: { text, n: key } } : next;
+      });
     },
     [currentProject],
   );
@@ -394,8 +406,8 @@ export function App() {
   }, [view.kind]);
 
   /**
-   * 添加了项目（`known` 是添加之前已有的项目）：
-   * 本来就有这个项目时打开它最近的任务；这是第一个项目时直接进它的命令行；否则在新建任务面板里选中它。
+   * A project was added (`known`: the projects before): one already there opens its latest task; a new one, or one
+   * without tasks, opens the new task panel on it, for its first task.
    */
   const projectAdded = useCallback(
     (id: string, known: string[]) => {
@@ -403,10 +415,9 @@ export function App() {
       const tasks = snapRef.current?.projects.find((p) => p.id === id)?.tasks ?? [];
       const latest = [...tasks].sort((a, b) => b.createdAt - a.createdAt)[0];
       if (known.includes(id) && latest) openTask(latest.id);
-      else if (known.length === 0 || known.includes(id)) void createTask(id, "");
       else newTask(id);
     },
-    [createTask, openTask, newTask],
+    [openTask, newTask],
   );
   const knownProjects = () => snapRef.current?.projects.map((p) => p.id) ?? [];
 
@@ -427,6 +438,10 @@ export function App() {
     const opening = { known: knownProjects(), draft: panel?.visible ? panel.key : undefined };
     setAddingProject((current) => current ?? opening);
   }, [panel]);
+  // A folder dropped on the window: Add Project opens on checking it, its repositories listed.
+  const [dropped, setDropped] = useState<{ path: string; n: number } | undefined>(undefined);
+  const openAddProjectRef = useRef(openAddProject);
+  openAddProjectRef.current = openAddProject;
 
   // ---- 启动 ----
 
@@ -844,6 +859,7 @@ export function App() {
   handlers.current = {
     quit: requestQuit,
     "new-task": () => void newTask(),
+    "quick-task": () => void newTask(QUICK),
     "add-project": openAddProject,
     review: () => view.kind === "task" && toggleReview(view.task),
     "prev-task": () => cycleTask(-1),
@@ -878,6 +894,7 @@ export function App() {
   const run = (id: string) => () => handlers.current[id]?.();
   const searchCommands: SearchCommand[] = [
     { id: "new-task", label: t("menu.newTask"), keys: "⌘N", run: run("new-task") },
+    { id: "quick-task", label: t("quick.newTask"), keys: "⌘⌥N", run: run("quick-task") },
     ...(snap ? [{ id: "session-history", label: t("history.title"), run: () => setHistory({ project: currentProject() }) }] : []),
     { id: "add-project", label: t("menu.addProject"), keys: "⌘O", run: run("add-project") },
     { id: "next-waiting", label: t("command.nextWaiting"), keys: "⌥↓", run: run("next-waiting") },
@@ -996,7 +1013,7 @@ export function App() {
     return () => void unlisten.then((f) => f());
   }, []);
 
-  // `duolo <目录>` 打开的项目，以及拖进窗口的文件夹：交给最新的 addProject 处理。
+  // A project opened with `duolo <folder>` is added at once; a folder dropped on the window is checked first.
   const addProjectRef = useRef(addProject);
   addProjectRef.current = addProject;
   useEffect(() => {
@@ -1008,7 +1025,11 @@ export function App() {
         setDragging(false);
         // Images go with the message being written; anything else is a project to add.
         const at = { x: payload.position.x / window.devicePixelRatio, y: payload.position.y / window.devicePixelRatio };
-        if (!dropImages(payload.paths, at) && payload.paths[0]) void addProjectRef.current(payload.paths[0]);
+        const path = payload.paths[0];
+        if (!dropImages(payload.paths, at) && path) {
+          setDropped((had) => ({ path, n: (had?.n ?? 0) + 1 }));
+          openAddProjectRef.current();
+        }
       }
     });
     return () => {
@@ -1022,6 +1043,8 @@ export function App() {
     <div className="app">
       <Sidebar
         snap={snap}
+        preparing={preparing}
+        cloning={adder.cloning && adder.cloneName ? { name: adder.cloneName, percent: cloneOverall(adder.cloning) } : null}
         onConfirm={setConfirm}
         onOpenSettings={() => setSettingsOpen(true)}
         appUpdate={appUpdate}
@@ -1030,6 +1053,7 @@ export function App() {
         view={view}
         focusSearch={focusSearch}
         onNewTask={newTask}
+        onNewTaskWith={(text, quick) => newTask(quick ? QUICK : undefined, text)}
         onHistory={(project) => setHistory({ project })}
         onOpenTask={openTask}
         onOpenBot={openBot}
@@ -1186,6 +1210,7 @@ export function App() {
         <NewTaskPanel
           key={panel.key}
           visible={panel.visible}
+          seed={panel.seed}
           onProjectChange={(project, root) => setPanel({ ...panel, project, root })}
           snap={snap}
           project={panel.project}
@@ -1194,13 +1219,9 @@ export function App() {
           env={env}
           defaults={agentDefaults}
           onRefreshEnv={refreshEnv}
-          onHistory={(project) => {
-            setPanel({ ...panel, visible: false });
-            setHistory({ project });
-          }}
-          onCreate={async (project, prompt, opts) => {
+          onCreate={async (project, prompt, opts, keepOpen) => {
             const created = await createTask(project, prompt, opts);
-            if (created) setPanel((current) => current?.key === panel.key ? null : current);
+            if (created && !keepOpen) setPanel((current) => current?.key === panel.key ? null : current);
             return created;
           }}
           onAddProject={openAddProject}
@@ -1223,6 +1244,7 @@ export function App() {
       )}
       <AddProject
         adder={adder}
+        start={dropped}
         visible={addDialogProjects !== null}
         onAdded={(id) => {
           // A background clone has refreshed the list. Do not redirect a user who moved on while it was hidden.

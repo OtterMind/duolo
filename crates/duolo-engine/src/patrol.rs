@@ -195,8 +195,9 @@ struct Worktrees;
 /// A task to measure.
 struct Candidate {
     task: TaskId,
-    worktree: PathBuf,
-    base: String,
+    /// Every checkout of the task: its folder name in a multi-repo task (None for a task of one repository), its
+    /// folder and its base branch.
+    checkouts: Vec<(Option<String>, PathBuf, String)>,
     last_active: u64,
 }
 
@@ -228,28 +229,43 @@ impl Patrol for Worktrees {
                 .tasks
                 .iter()
                 .filter(|t| !t.in_place && engine.state().bot != Some(t.id))
-                .map(|t| (t.id, t.worktree.clone(), t.base.clone(), t.created_at))
+                .map(|t| {
+                    let checkouts = t
+                        .checkouts()
+                        .into_iter()
+                        .map(|c| (c.name.map(String::from), c.worktree.to_path_buf(), c.base.to_string()))
+                        .collect::<Vec<_>>();
+                    (t.id, t.worktree.clone(), checkouts, t.created_at)
+                })
                 .collect();
             let mut candidates = Vec::new();
-            for (task, worktree, base, created) in tasks {
+            for (task, worktree, checkouts, created) in tasks {
                 let last_active = (engine.digest(task).at / 1000).max(created);
                 if now.saturating_sub(last_active) < idle || engine.task_busy(task) || !worktree.is_dir() {
                     continue;
                 }
-                candidates.push(Candidate { task, worktree, base, last_active });
+                candidates.push(Candidate { task, checkouts, last_active });
             }
             (candidates, settings)
         };
         let names = settings.build_dirs();
         let mut scans = Vec::new();
         for c in candidates {
-            let dirs = duolo_git::build_dirs(&c.worktree, &names).unwrap_or_default();
+            // Each checkout of a multi-repo task (the folder holding them is no repository): its paths under its name.
+            let (mut dirs, mut bytes, mut commits, mut files) = (Vec::new(), 0, 0u32, 0u32);
+            for (name, worktree, base) in &c.checkouts {
+                for d in duolo_git::build_dirs(worktree, &names).unwrap_or_default() {
+                    bytes += disk_usage(&worktree.join(&d));
+                    let d = d.to_string_lossy().replace('\\', "/");
+                    dirs.push(name.as_ref().map_or_else(|| d.clone(), |name| format!("{name}/{d}")));
+                }
+                let (c, f) = duolo_git::unmerged(worktree, base).unwrap_or((u32::MAX, u32::MAX));
+                commits = commits.saturating_add(c);
+                files = files.saturating_add(f);
+            }
             if dirs.is_empty() {
                 continue;
             }
-            let bytes = dirs.iter().map(|d| disk_usage(&c.worktree.join(d))).sum();
-            let (commits, files) = duolo_git::unmerged(&c.worktree, &c.base).unwrap_or((u32::MAX, u32::MAX));
-            let dirs = dirs.iter().map(|d| d.to_string_lossy().replace('\\', "/")).collect();
             scans.push(WorktreeScan { task: c.task, bytes, dirs, last_active: c.last_active, commits, files });
         }
         scans.sort_by_key(|s| s.last_active);

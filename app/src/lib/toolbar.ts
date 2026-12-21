@@ -41,15 +41,8 @@ const builtin: (Omit<ToolbarEntry, "source"> & { label: MessageKey })[] = [
   { id: "bot.home", group: "agent", order: 5, when: "task.isBot", label: "bot.panel" },
   { id: "bot.new", group: "agent", order: 15, when: "task.isBot", label: "bot.newConversation" },
   { id: "bot.archive", group: "agent", order: 20, when: "task.isBot", label: "bot.archive" },
-  {
-    id: "agent.permission",
-    group: "agent",
-    order: 40,
-    when: "agent.surface == 'terminal' && agent.role == 'writer' && !agent.isShell",
-    label: "toolbar.permission",
-  },
-  { id: "agent.surface", group: "agent", order: 50, when: "agent.chat", label: "toolbar.surface" },
-  { id: "handoff", group: "agent", order: 60, when: "!task.isBot", label: "handoff.button" },
+  // The permission, terminal / chat and handing off moved to the task's footer (TaskFooter.tsx); their ids may stay
+  // in saved preferences, where unknown ids are ignored.
   // Review, changes and the terminal were plugin buttons for a while; their ids (in saved preferences) stayed.
   { id: "review", group: "git", order: 10, when: "!task.inPlace", label: "menu.review" },
   { id: "changes", group: "git", order: 20, when: "!task.inPlace", label: "changes.title" },

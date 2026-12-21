@@ -17,7 +17,9 @@ import { NewTaskPanel } from "./NewTaskPanel";
 const project = (id: string): Project => ({ id, name: id, root: `/work/${id}`, setup: null, tasks: [] });
 const a = project("a");
 const b = project("b");
-const snap = { projects: [a, b], botProject: null } as unknown as Snapshot;
+/** A project of a remote host (WSL). */
+const far = { ...project("wsl:Ubuntu\u001fshop"), host: "wsl:Ubuntu" };
+const snap = { projects: [a, b, far], botProject: null } as unknown as Snapshot;
 const voice = { phase: { kind: "idle" }, ready: false, targetKind: null, levels: [] } as unknown as Voice;
 const issue = {
   issue: { number: 42, url: "https://github.com/o/r/issues/42", title: "Login fails" },
@@ -44,6 +46,7 @@ beforeEach(async () => {
         const id = (args as { project: string }).project;
         if (id === "a" && slowA) await new Promise((r) => setTimeout(r, slowA));
         if (id === "a") return reposA.map((path) => ({ name: path.split("/").pop(), path }));
+        if (id === far.id) return ["/srv/shop/api", "/srv/shop/web"].map((path) => ({ name: path.split("/").pop(), path }));
         return [{ name: "", path: `/work/${id}` }];
       }
       if (cmd === "add_repo") {
@@ -51,7 +54,7 @@ beforeEach(async () => {
         return "/work/a/new";
       }
       if (cmd === "agent_defaults") return { writer: "shell", reviewer: "", surface: "terminal" };
-      if (cmd === "branches") return [];
+      if (cmd === "branches" || cmd === "fetch_branches") return [{ name: "main" }, { name: "release" }];
       return undefined;
     },
     { shouldMockEvents: true },
@@ -116,10 +119,18 @@ function type(host: HTMLElement, value: string) {
   });
 }
 
+/** Opens the repositories the task changes (a project with several), then Manage repositories: the project's. */
+function manage(host: HTMLElement) {
+  act(() => host.querySelector<HTMLButtonElement>(".new-task-fields .chip[title='Repositories to change']")!.click());
+  act(() => host.querySelector<HTMLButtonElement>(".menu-foot .menu-item")!.click());
+  expect(document.querySelector(".project-repos")).toBeTruthy();
+}
+
 async function pick(host: HTMLElement, name: string) {
   const chips = [...host.querySelectorAll<HTMLButtonElement>(".chip")];
   act(() => chips.find((c) => c.textContent === "a" || c.textContent === "b")!.click());
-  const item = [...host.querySelectorAll<HTMLButtonElement>(".menu-item")].find((m) => m.textContent?.includes(name));
+  // By the whole name: the quick tasks item ("Quick tasks") holds the letters of short names too.
+  const item = [...host.querySelectorAll<HTMLButtonElement>(".menu-item")].find((m) => m.textContent?.trim() === name);
   act(() => item!.click());
   await act(async () => await new Promise((r) => setTimeout(r, 20)));
 }
@@ -245,8 +256,8 @@ describe("new task panel draft", () => {
     if (from === "hidden panel") {
       await draw(false);
     } else {
-      await click(".new-task-where .chip");
-      await click(".new-task-where .menu-foot .menu-item");
+      await click(".new-task-head .project-chip");
+      await click(".new-task-head .menu-foot .menu-item:last-child");
       expect(addProject).toHaveBeenCalledOnce();
     }
     await draw(true, "b");
@@ -257,7 +268,7 @@ describe("new task panel draft", () => {
     await act(async () => {});
     expect(create.mock.calls[0]).toMatchObject(["b", "Keep this draft", {
       repo: "/work/b", account: "b", model: "custom", surface: "chat", images: [image],
-    }]);
+    }, false]);
   });
 
   it("keeps the mounted form and in-flight images while hidden and after a failed creation", async () => {
@@ -326,7 +337,7 @@ describe("new task panel draft", () => {
     await act(async () => {});
     expect(create.mock.calls[0]).toMatchObject(["a", "Keep this", {
       account: "b", model: "fast", surface: "chat", images: [image], branch: "custom-branch",
-    }]);
+    }, false]);
     expect(host.querySelector(".draft-image img")).toBeTruthy();
     expect(discard).not.toHaveBeenCalled();
     enter(host);
@@ -402,7 +413,7 @@ describe("new task panel draft", () => {
     expect(chip(host)).toContain("#42");
     enter(host);
     await act(async () => {});
-    expect(onCreate.mock.calls[0]).toMatchObject(["a", issue.prompt, { repo: "/work/a", issue: issue.issue }]);
+    expect(onCreate.mock.calls[0]).toMatchObject(["a", issue.prompt, { repo: "/work/a", issue: issue.issue }, false]);
   });
 
   it("isn't another project's that had the same id", async () => {
@@ -430,10 +441,10 @@ describe("new task panel draft", () => {
     reposA = ["/work/a/x", "/work/a/y"];
     const onCreate = vi.fn(async () => true);
     const host = await open(onCreate);
-    const chip = (label: string) => [...host.querySelectorAll<HTMLButtonElement>(".chip")].find((c) => c.textContent === label)!;
-    act(() => chip("x").click());
-    act(() => [...host.querySelectorAll<HTMLButtonElement>(".menu-item")].pop()!.click());
-    const name = host.querySelector<HTMLInputElement>(".menu-search input")!;
+    manage(host);
+    // The project's repositories: New repository, then cloning one and adding one from elsewhere.
+    act(() => host.querySelector<HTMLButtonElement>(".project-repos-actions .btn")!.click());
+    const name = host.querySelector<HTMLInputElement>(".project-repos-add input")!;
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "new");
       name.dispatchEvent(new Event("input", { bubbles: true }));
@@ -444,7 +455,153 @@ describe("new task panel draft", () => {
     await act(async () => await new Promise((r) => setTimeout(r, 150)));
     enter(host);
     await act(async () => {});
-    expect(onCreate.mock.calls[0]).toMatchObject(["b", "", { repo: "/work/b" }]);
+    expect(onCreate.mock.calls[0]).toMatchObject(["b", "", { repo: "/work/b" }, false]);
+  });
+
+  it("keeps the project's repositories open while adding one turns one repository into several", async () => {
+    const host = await open();
+    // One repository: from the project menu.
+    act(() => host.querySelector<HTMLButtonElement>(".new-task-head .project-chip")!.click());
+    act(() => [...host.querySelectorAll<HTMLButtonElement>(".menu-item")].find((m) => m.textContent?.trim() === "Manage repositories…")!.click());
+    const dialog = document.querySelector(".project-repos");
+    expect(dialog).toBeTruthy();
+    act(() => host.querySelector<HTMLButtonElement>(".project-repos-actions .btn")!.click());
+    const name = host.querySelector<HTMLInputElement>(".project-repos-add input")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "new");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => name.form!.requestSubmit());
+    await act(async () => await new Promise((r) => setTimeout(r, 50)));
+    expect(host.querySelector(".repos-chip")).toBeTruthy();
+    expect(document.querySelector(".project-repos")).toBe(dialog);
+  });
+
+  it("offers cloning and adding a repository from this computer only in a project of this computer", async () => {
+    const foot = async (at: string) => {
+      const host = await open(undefined, at);
+      manage(host);
+      const items = [...host.querySelectorAll(".project-repos-actions .btn")].map((i) => i.textContent);
+      await act(async () => roots.splice(0).forEach((r) => r.unmount()));
+      document.body.innerHTML = "";
+      return items;
+    };
+    reposA = ["/work/a/x", "/work/a/y"];
+    expect(await foot("a")).toEqual([
+      "New repository…",
+      "Clone a repository into the project…",
+      "Add a repository from this computer…",
+    ]);
+    expect(await foot(far.id)).toEqual(["New repository…"]);
+  });
+
+  it("changes every repository of a small group by default, in the order chosen, each from its own branch", async () => {
+    reposA = ["/work/a/api", "/work/a/web", "/work/a/docs"];
+    const onCreate = vi.fn(async () => true);
+    const host = await open(onCreate);
+    const reposSlot = () => host.querySelector<HTMLButtonElement>(".new-task-fields .chip[title='Repositories to change']")!;
+    const pills = () => [...reposSlot().querySelectorAll(".repo-pill")].map((p) => p.firstChild!.textContent);
+    expect(pills()).toEqual(["api", "web", "docs"]);
+    act(() => reposSlot().click());
+    const row = (name: string) =>
+      [...host.querySelectorAll<HTMLElement>(".scope-repo")].find((r) => r.querySelector(".scope-check")?.textContent === name)!;
+    act(() => row("docs").querySelector<HTMLButtonElement>(".scope-check")!.click());
+    act(() => row("web").querySelector<HTMLButtonElement>(".scope-up")!.click());
+    // Its first and only the chosen ones are in order, then the rest.
+    expect([...host.querySelectorAll(".scope-check")].map((c) => c.textContent)).toEqual(["web", "api", "docs"]);
+    expect(row("web").querySelector(".scope-first")).toBeTruthy();
+    // The branch api starts from: its menu, then back to the repositories.
+    act(() => row("api").querySelector<HTMLButtonElement>(".scope-base")!.click());
+    await act(async () => await new Promise((r) => setTimeout(r, 20)));
+    const release = [...host.querySelectorAll<HTMLButtonElement>(".menu-item")].find((m) => m.textContent?.includes("release"))!;
+    act(() => release.click());
+    expect(row("api").querySelector(".scope-base")?.textContent).toContain("release");
+    // The last one chosen stays.
+    act(() => row("api").querySelector<HTMLButtonElement>(".scope-check")!.click());
+    expect(row("web").querySelector<HTMLButtonElement>(".scope-check")!.disabled).toBe(true);
+    act(() => row("api").querySelector<HTMLButtonElement>(".scope-check")!.click());
+    enter(host);
+    await act(async () => {});
+    expect(onCreate.mock.calls[0]).toMatchObject(["a", "", { repo: "/work/a/web", repos: ["/work/a/api"], base: null, bases: {} }, false]);
+  });
+
+  it("keeps each repository's branch when the order changes", async () => {
+    reposA = ["/work/a/api", "/work/a/web"];
+    const onCreate = vi.fn(async () => true);
+    const host = await open(onCreate);
+    act(() => host.querySelector<HTMLButtonElement>(".new-task-fields .chip[title='Repositories to change']")!.click());
+    const row = (name: string) =>
+      [...host.querySelectorAll<HTMLElement>(".scope-repo")].find((r) => r.querySelector(".scope-check")?.textContent === name)!;
+    act(() => row("web").querySelector<HTMLButtonElement>(".scope-base")!.click());
+    await act(async () => await new Promise((r) => setTimeout(r, 20)));
+    act(() => [...host.querySelectorAll<HTMLButtonElement>(".menu-item")].find((m) => m.textContent?.includes("release"))!.click());
+    act(() => row("web").querySelector<HTMLButtonElement>(".scope-up")!.click());
+    enter(host);
+    await act(async () => {});
+    expect(onCreate.mock.calls[0]).toMatchObject(["a", "", { repo: "/work/a/web", repos: ["/work/a/api"], base: "release", bases: {} }, false]);
+  });
+
+  it("lets the task branch be named in the repositories menu, over the one in the panel", async () => {
+    reposA = ["/work/a/api", "/work/a/web"];
+    const onCreate = vi.fn(async () => true);
+    const host = await open(onCreate);
+    act(() => host.querySelector<HTMLButtonElement>(".new-task-fields .chip[title='Repositories to change']")!.click());
+    act(() => host.querySelector<HTMLButtonElement>(".scope-branch .branch-chip")!.click());
+    // Only the menu's field turns into a box: two would take the focus from each other and both close.
+    expect(host.querySelectorAll(".branch-input")).toHaveLength(1);
+    const box = host.querySelector<HTMLInputElement>(".scope-branch .branch-input")!;
+    expect(document.activeElement).toBe(box);
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, "feat/csv");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(host.querySelector(".field-value .branch-chip")?.textContent).toContain("feat/csv");
+  });
+
+  it("opens the project's repositories from the project menu, also with one repository", async () => {
+    const host = await open();
+    act(() => host.querySelector<HTMLButtonElement>(".new-task-head .project-chip")!.click());
+    act(() => [...host.querySelectorAll<HTMLButtonElement>(".menu-item")].find((m) => m.textContent?.trim() === "Manage repositories…")!.click());
+    expect(document.querySelector(".project-repos")).toBeTruthy();
+  });
+
+  it("turns into a quick task from the project menu, and back to a project from it", async () => {
+    const host = await open();
+    await pick(host, "Quick task");
+    expect(host.querySelector(".new-task-head .project-chip")?.textContent).toBe("Quick task");
+    expect([...host.querySelectorAll(".field-label")].map((l) => l.textContent)).toEqual(["Folder", "Agent"]);
+    act(() => host.querySelector<HTMLButtonElement>(".new-task-head .project-chip")!.click());
+    act(() => [...host.querySelectorAll<HTMLButtonElement>(".menu-item")].find((m) => m.textContent?.trim() === "b")!.click());
+    await act(async () => await new Promise((r) => setTimeout(r, 20)));
+    expect(host.querySelector(".new-task-head .project-chip")?.textContent).toBe("b");
+  });
+
+  it("changes only the first of a folder of many repositories until more are chosen", async () => {
+    reposA = ["/work/a/r1", "/work/a/r2", "/work/a/r3", "/work/a/r4", "/work/a/r5"];
+    const onCreate = vi.fn(async () => true);
+    const host = await open(onCreate);
+    const pills = host.querySelectorAll(".new-task-fields .chip[title='Repositories to change'] .repo-pill");
+    expect([...pills].map((p) => p.firstChild!.textContent)).toEqual(["r1"]);
+    enter(host);
+    await act(async () => {});
+    expect(onCreate.mock.calls[0]).toMatchObject(["a", "", { repo: "/work/a/r1", repos: [] }, false]);
+  });
+
+  it("stays open for another task with the request cleared", async () => {
+    const onCreate = vi.fn(async () => true);
+    const host = await open(onCreate);
+    act(() => host.querySelector<HTMLButtonElement>(".again-toggle")!.click());
+    type(host, "First task");
+    enter(host);
+    await act(async () => {});
+    expect(onCreate.mock.calls[0]).toMatchObject(["a", "First task", { repo: "/work/a" }, true]);
+    expect(host.querySelector(".new-task")).toBeTruthy();
+    expect(input(host).value).toBe("");
+    type(host, "Second task");
+    enter(host);
+    await act(async () => {});
+    expect(onCreate.mock.calls[1]).toMatchObject(["a", "Second task", { repo: "/work/a" }, true]);
   });
 
   it("uses the repo of the project picked, whatever arrives late", async () => {
@@ -455,6 +612,6 @@ describe("new task panel draft", () => {
     await act(async () => await new Promise((r) => setTimeout(r, 150)));
     enter(host);
     await act(async () => {});
-    expect(onCreate.mock.calls[0]).toMatchObject(["b", "", { repo: "/work/b" }]);
+    expect(onCreate.mock.calls[0]).toMatchObject(["b", "", { repo: "/work/b" }, false]);
   });
 });

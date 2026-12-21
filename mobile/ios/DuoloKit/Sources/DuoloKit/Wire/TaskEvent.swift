@@ -40,6 +40,8 @@ public struct TaskEvent: Codable, Hashable, Sendable {
         case conversationStarted
         /// Something Duolo told Duolo Bot on its own (a task stopped, a summary, a patrol), not the user.
         case notice(text: String)
+        /// The agent couldn't do the user's turn, in its own words (a missing API key, a refused request).
+        case agentError(text: String)
         /// 更新版本的电脑发来的、这个版本还不认识的事件，或者字段对不上的。
         case unknown
     }
@@ -77,6 +79,7 @@ public struct TaskEvent: Codable, Hashable, Sendable {
         case "task_closed": return .taskClosed
         case "conversation_started": return .conversationStarted
         case "notice": return .notice(text: try text(.text))
+        case "agent_error": return .agentError(text: try text(.text))
         case "message": return .message(fromUser: try text(.speaker) == "user", text: try text(.text))
         case "tool": return .tool(name: try text(.tool), target: try text(.target))
         case "status": return .status(try text(.status))

@@ -161,9 +161,10 @@ func overview(rev: Int, tasks: [(id: Int, seq: Int)], state: String = "writing")
     return #"{"v":1,"type":"overview","rev":\#(rev),"tasks":[\#(list.joined(separator: ","))]}"#
 }
 
-func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
+func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3, request: String? = nil) -> String {
     let list = range.map { #"{"task":\#(task),"seq":\#($0),"at":1,"type":"message","speaker":"agent","agent":0,"text":"m\#($0)"}"# }
-    return #"{"v":1,"type":"events","task":\#(task),"events":[\#(list.joined(separator: ","))],"latest":\#(latest)}"#
+    let named = request.map { #","request":"\#($0)""# } ?? ""
+    return #"{"v":1,"type":"events","task":\#(task),"events":[\#(list.joined(separator: ","))],"latest":\#(latest)\#(named)}"#
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SyncTests {
@@ -206,11 +207,11 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         #expect(try rig.store.overview("mac")?.tasks.map(\.id) == [7, 5])
 
         // Older tasks in pages, after the window's.
-        #expect(await rig.engine.loadOlderTasks(project: nil))
+        Task { await rig.engine.loadOlderTasks(project: nil) }
         try await until("page asked") { rig.received.contains { $0["type"].string == "task_page" } }
         rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(2, v: "d"))],"more":true}"#)
         try await until("page kept") { try rig.store.overview("mac")?.tasks.contains { $0.id == 2 } == true }
-        #expect(await rig.engine.loadOlderTasks(project: nil))
+        Task { await rig.engine.loadOlderTasks(project: nil) }
         try await until("next page") { rig.received.last { $0["type"].string == "task_page" }?["before"]["id"].int == 2 }
 
         // Tasks outside the window: 2 renamed, 5 gone from the computer; 9 was never read, and stays out.
@@ -230,7 +231,7 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         rig.desktop(#"{"v":1,"type":"overview_patch","rev":5,"base":4,"set":{"older":{"shop":2}},"whole":true}"#)
         try await until("whole patch") { try rig.store.overview("mac")?.rev == 5 }
         #expect(try rig.store.overview("mac")?.tasks.map(\.id) == [7])
-        #expect(await rig.engine.loadOlderTasks(project: nil))
+        Task { await rig.engine.loadOlderTasks(project: nil) }
         try await until("from the window's end") {
             rig.received.last { $0["type"].string == "task_page" }.map { $0["before"] == .null } == true
         }
@@ -258,7 +259,7 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await rig.online()
         rig.desktop(#"{"v":1,"type":"overview","rev":10,"older":{"shop":3},"tasks":[\#(task(7, v: "a"))]}"#)
         try await until("window") { try rig.store.overview("mac")?.rev == 10 }
-        #expect(await rig.engine.requestPlanHistory(before: nil))
+        Task { await rig.engine.requestPlanHistory(before: nil) }
         try await until("asked") { rig.received.contains { $0["type"].string == "plan_history" } }
         let request = rig.received.last { $0["type"].string == "plan_history" }?["request"].string ?? ""
         let agent = #"{"kind":"claude","name":"Claude"}"#
@@ -272,7 +273,7 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         // With how many issues: a review again with as many found but other ones still says issues.
         #expect(rig.received.last { $0["type"].string == "sync" }?["olderIssues"] == .object(["5": .int(3)]))
         // A page gives 6's row: the sync says the row and not the state as well, so each task counts once.
-        #expect(await rig.engine.loadOlderTasks(project: nil))
+        Task { await rig.engine.loadOlderTasks(project: nil) }
         try await until("page asked") { rig.received.contains { $0["type"].string == "task_page" } }
         rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(6, v: "w"))],"more":true}"#)
         try await until("page kept") { try rig.store.overview("mac")?.tasks.contains { $0.id == 6 } == true }
@@ -340,12 +341,12 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await rig.online()
         rig.desktop(#"{"v":1,"type":"overview","rev":10,"older":{"shop":3},"tasks":[\#(task(7, v: "a"))]}"#)
         try await until("window") { try rig.store.overview("mac")?.rev == 10 }
-        #expect(await rig.engine.loadOlderTasks(project: nil))
+        Task { await rig.engine.loadOlderTasks(project: nil) }
         var request = try await ask("task_page")
         rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(5, v: "b")),\#(task(4, v: "c"))],"more":true,"rev":10,"request":"\#(request)"}"#)
         try await until("page") { try rig.store.overview("mac")?.tasks.count == 3 }
         // Plans asked for; meanwhile 5 is gone, 4 and 6 (not read yet) renamed; then the plans, read before that.
-        #expect(await rig.engine.requestPlanHistory(before: nil))
+        Task { await rig.engine.requestPlanHistory(before: nil) }
         request = try await ask("plan_history")
         let renamed = task(4, v: "c2").replacingOccurrences(of: #""T4""#, with: #""Renamed""#)
         let six = task(6, v: "f2").replacingOccurrences(of: #""T6""#, with: #""Six""#)
@@ -353,7 +354,7 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await until("patched") { try rig.store.overview("mac")?.rev == 12 }
         let plan = #"{"id":1,"title":"P","createdAt":1,"items":[{"title":"x","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"created":5},{"title":"y","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"created":4}],"status":"approved"}"#
         rig.desktop(#"{"v":1,"type":"plan_history","plans":[\#(plan)],"tasks":[\#(task(5, v: "b")),\#(task(4, v: "c")),\#(task(6, v: "f"))],"more":false,"rev":11,"request":"\#(request)"}"#)
-        #expect(await rig.engine.loadOlderTasks(project: nil))
+        Task { await rig.engine.loadOlderTasks(project: nil) }
         request = try await ask("task_page")
         rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(3, v: "d"))],"more":false,"rev":12,"request":"\#(request)"}"#)
         try await until("later page") { try rig.store.overview("mac")?.tasks.contains { $0.id == 3 } == true }
@@ -363,21 +364,21 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
 
         // Asked for, then a whole window: those answers are dropped, though read after it, and the pages go on from its
         // end.
-        #expect(await rig.engine.loadOlderTasks(project: nil))
+        Task { await rig.engine.loadOlderTasks(project: nil) }
         let page = try await ask("task_page")
-        #expect(await rig.engine.requestPlanHistory(before: nil))
+        Task { await rig.engine.requestPlanHistory(before: nil) }
         let plans = try await ask("plan_history")
         rig.desktop(#"{"v":1,"type":"overview","rev":20,"older":{"shop":3},"tasks":[\#(task(7, v: "a"))]}"#)
         try await until("whole window") { try rig.store.overview("mac")?.rev == 20 }
         rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(2, v: "g"))],"more":false,"rev":21,"request":"\#(page)"}"#)
         rig.desktop(#"{"v":1,"type":"plan_history","plans":[\#(plan)],"tasks":[\#(task(8, v: "h"))],"more":false,"rev":21,"request":"\#(plans)"}"#)
-        #expect(await rig.engine.loadOlderTasks(project: nil))
+        Task { await rig.engine.loadOlderTasks(project: nil) }
         request = try await ask("task_page")
         #expect(rig.received.last { $0["type"].string == "task_page" }?["before"] == .null)
         rig.desktop(#"{"v":1,"type":"task_page","tasks":[\#(task(1, v: "i"))],"more":true,"rev":21,"request":"\#(request)"}"#)
         try await until("page after it") { try rig.store.overview("mac")?.tasks.contains { $0.id == 1 } == true }
         #expect(try Set(rig.store.overview("mac")?.tasks.map(\.id) ?? []) == [7, 1])
-        #expect(await rig.engine.loadOlderTasks(project: nil))
+        Task { await rig.engine.loadOlderTasks(project: nil) }
         try await until("from the page after it") { rig.received.last { $0["type"].string == "task_page" }?["before"]["id"].int == 1 }
     }
 
@@ -495,6 +496,47 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         rig.desktop(events(7...7, latest: 7), id: "rest")
         try await until("all") { try rig.store.lastSeq("mac", 3) == 7 }
         #expect(try rig.store.events("mac", 3).map(\.seq) == Array(1...7))
+    }
+
+    /// The first page of the open task can be lost on the way (the computer drops what it can't send at once): with
+    /// nothing stored there is no gap to find, so it is asked for again until it comes, and no more after.
+    @Test func aLostFirstPageIsAskedForAgain() async throws {
+        let rig = try Rig { $0.fetchAgain = .milliseconds(50) }
+        try await rig.online()
+        rig.desktop(overview(rev: 1, tasks: [(3, 6)]), id: "o")
+        try await until("overview") { rig.acked.contains("o") }
+        func asked() -> Int { rig.received.filter { $0["type"].string == "fetch" && $0["task"].int == 3 }.count }
+        await rig.engine.open(3)
+        try await until("fetch") { asked() >= 1 }
+        try await until("asked again") { asked() >= 2 }
+        rig.desktop(events(1...6, latest: 6), id: "page")
+        try await until("stored") { try rig.store.lastSeq("mac", 3) == 6 }
+        let after = asked()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(asked() == after, "answered: not asked again")
+    }
+
+    /// A first page names the fetch it answers: the answer to an earlier ask for the task is taken too, events pushed
+    /// meanwhile aren't, nor a page named for an ask this phone didn't make.
+    @Test func aFirstPageIsKnownByTheNameOfItsFetch() async throws {
+        let rig = try Rig { $0.fetchAgain = .milliseconds(50) }
+        try await rig.online()
+        rig.desktop(overview(rev: 1, tasks: [(3, 6)]), id: "o")
+        try await until("overview") { rig.acked.contains("o") }
+        func names() -> [String] { rig.received.filter { $0["type"].string == "fetch" && $0["task"].int == 3 }.map { $0["request"].string } }
+        await rig.engine.open(3)
+        try await until("asked twice") { names().count >= 2 }
+        let first = names()[0]
+        #expect(!first.isEmpty && names()[1] != first, "each ask has its own name")
+        rig.desktop(events(6...6, latest: 6), id: "push")
+        rig.desktop(events(1...6, latest: 6, request: "x9"), id: "stranger")
+        try await until("both acked") { rig.acked.contains("push") && rig.acked.contains("stranger") }
+        #expect(try rig.store.lastSeq("mac", 3) == 0)
+        rig.desktop(events(1...6, latest: 6, request: first), id: "page")
+        try await until("stored") { try rig.store.lastSeq("mac", 3) == 6 }
+        let asked = names().count
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(names().count == asked, "answered: not asked again")
     }
 
     @Test func recentTasksAreFetchedBeforeTheyAreOpened() async throws {
@@ -670,17 +712,221 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         #expect(try rig.store.outbox("mac")[0].error == "noReply")
     }
 
+    /// A task with nothing yet answers its first fetch with no events: not asked again, and what is pushed next is its
+    /// first page.
+    @Test func anEmptyFirstPageIsNotAskedForAgain() async throws {
+        let rig = try Rig { $0.fetchAgain = .milliseconds(50) }
+        try await rig.online()
+        rig.desktop(overview(rev: 1, tasks: [(3, 0)]), id: "o")
+        try await until("overview") { rig.acked.contains("o") }
+        func names() -> [String] { rig.received.filter { $0["type"].string == "fetch" && $0["task"].int == 3 }.map { $0["request"].string } }
+        await rig.engine.open(3)
+        try await until("fetch") { names().count == 1 }
+        rig.desktop(#"{"v":1,"type":"events","task":3,"events":[],"latest":0,"request":"\#(names()[0])"}"#, id: "empty")
+        try await until("acked") { rig.acked.contains("empty") }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(names().count == 1, "answered: not asked again")
+        rig.desktop(events(1...1, latest: 1), id: "push")
+        try await until("stored") { try rig.store.lastSeq("mac", 3) == 1 }
+    }
+
+    /// So does one from a computer that doesn't name its answers: nothing is pushed empty.
+    @Test func anUnnamedEmptyFirstPageIsNotAskedForAgain() async throws {
+        let rig = try Rig { $0.fetchAgain = .milliseconds(50) }
+        try await rig.online()
+        rig.desktop(overview(rev: 1, tasks: [(3, 0)]), id: "o")
+        try await until("overview") { rig.acked.contains("o") }
+        func asked() -> Int { rig.received.filter { $0["type"].string == "fetch" && $0["task"].int == 3 }.count }
+        await rig.engine.open(3)
+        try await until("fetch") { asked() == 1 }
+        rig.desktop(#"{"v":1,"type":"events","task":3,"events":[],"latest":0}"#, id: "empty")
+        try await until("acked") { rig.acked.contains("empty") }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(asked() == 1, "answered: not asked again")
+    }
+
+    /// An empty first page from a computer that has more by then (pushed while it read) asks for those.
+    @Test func anEmptyFirstPageBehindTheComputerAsksAgain() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        rig.desktop(overview(rev: 1, tasks: [(3, 0)]), id: "o")
+        try await until("overview") { rig.acked.contains("o") }
+        func names() -> [String] { rig.received.filter { $0["type"].string == "fetch" && $0["task"].int == 3 }.map { $0["request"].string } }
+        await rig.engine.open(3)
+        try await until("fetch") { names().count == 1 }
+        rig.desktop(#"{"v":1,"type":"events","task":3,"events":[],"latest":1,"request":"\#(names()[0])"}"#)
+        try await until("asked again") { names().count == 2 }
+        rig.desktop(events(1...1, latest: 1, request: names()[1]))
+        try await until("stored") { try rig.store.lastSeq("mac", 3) == 1 }
+    }
+
+    /// After an empty first page, a push past what comes next (the one before it lost) asks for the ones between.
+    @Test func aPushPastAnEmptyFirstPageAsksForTheGap() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        rig.desktop(overview(rev: 1, tasks: [(3, 0)]), id: "o")
+        try await until("overview") { rig.acked.contains("o") }
+        func names() -> [String] { rig.received.filter { $0["type"].string == "fetch" && $0["task"].int == 3 }.map { $0["request"].string } }
+        await rig.engine.open(3)
+        try await until("fetch") { names().count == 1 }
+        rig.desktop(#"{"v":1,"type":"events","task":3,"events":[],"latest":0,"request":"\#(names()[0])"}"#)
+        rig.desktop(events(2...2, latest: 2))
+        try await until("asked again") { names().count == 2 }
+        rig.desktop(events(1...2, latest: 2, request: names()[1]))
+        try await until("stored") { try rig.store.lastSeq("mac", 3) == 2 }
+    }
+
+    /// A request whose asker stopped waiting returns at once and isn't sent again on the next connection.
+    @Test func aCancelledRequestIsNotSentAgain() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        let waiting = Task { await rig.engine.requestTokenUsage(days: 7, request: "t-1") }
+        try await until("asked") { rig.received.contains { $0["type"].string == "token_usage" } }
+        waiting.cancel()
+        #expect(await waiting.value != nil)
+        rig.relay.drop(1006)
+        try await until("reconnect") { rig.relay.openCount == 2 }
+        try await rig.hello(online: true)
+        try await until("synced again") { rig.received.filter { $0["type"].string == "sync" }.count >= 2 }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(rig.received.filter { $0["type"].string == "token_usage" }.count == 1)
+    }
+
+    /// Unlinked, what waits is told at once.
+    @Test func unlinkingEndsWhatWaits() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        let waiting = Task { await rig.engine.requestChanges(task: 4) }
+        try await until("asked") { rig.received.contains { $0["type"].string == "changes" } }
+        rig.relay.drop(4401)
+        #expect(await waiting.value == .offlineToView)
+    }
+
+    /// A first page that comes once the task was left isn't kept: the task wasn't fetched ahead.
+    @Test func aFirstPageAfterLeavingIsNotKept() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        // Opened before an overview came: not one of the recent tasks fetched ahead.
+        await rig.engine.open(3)
+        try await until("fetch") { rig.received.contains { $0["type"].string == "fetch" } }
+        let name = rig.received.last { $0["type"].string == "fetch" }?["request"].string ?? ""
+        await rig.engine.open(nil)
+        rig.desktop(events(1...6, latest: 6, request: name), id: "late")
+        try await until("acked") { rig.acked.contains("late") }
+        #expect(try rig.store.lastSeq("mac", 3) == 0)
+    }
+
+    /// A round waiting when the connection comes back is asked for once, not again as a wanted round too.
+    @Test func aWaitingRoundIsAskedForOnceOnReconnect() async throws {
+        let rig = try Rig()
+        Task { await rig.engine.requestReviewRound(task: 4, round: 1) }
+        try await Task.sleep(for: .milliseconds(50))
+        try await rig.online()
+        try await until("asked") { rig.received.contains { $0["type"].string == "review_round" } }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(rig.received.filter { $0["type"].string == "review_round" }.count == 1)
+    }
+
+    /// Accounts from a computer that doesn't name its answers answer every accounts request waiting.
+    @Test func unnamedAccountsAnswerAllThatWait() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        let first = Task { await rig.engine.requestAccounts() }
+        let second = Task { await rig.engine.requestAccounts(force: true) }
+        try await until("asked") { rig.received.filter { $0["type"].string == "accounts" }.count == 2 }
+        rig.desktop(#"{"v":1,"type":"accounts","at":1,"autoSwitch":false,"agents":[]}"#)
+        #expect(await first.value == nil)
+        #expect(await second.value == nil)
+    }
+
+    /// A request made before the connection is up waits for it and goes then; it returns once its answer came, known by
+    /// its name.
+    @Test func aRequestWaitsForTheConnectionAndItsAnswer() async throws {
+        let rig = try Rig()
+        let answered = Task { await rig.engine.requestChanges(task: 4) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(rig.received.isEmpty, "not sent before the connection is up")
+        try await rig.online()
+        try await until("asked") { rig.received.contains { $0["type"].string == "changes" } }
+        let name = rig.received.last { $0["type"].string == "changes" }?["request"].string ?? ""
+        #expect(!name.isEmpty)
+        rig.desktop(#"{"v":1,"type":"changes","task":4,"error":"needsGit","request":"\#(name)"}"#)
+        #expect(await answered.value == nil)
+    }
+
+    /// An answer from a computer that doesn't give names back answers the oldest request of its kind; one named for
+    /// another request doesn't.
+    @Test func anUnnamedAnswerAnswersTheOldestOfItsKind() async throws {
+        let rig = try Rig { $0.answer = .milliseconds(300) }
+        try await rig.online()
+        let first = Task { await rig.engine.requestModels(agent: "claude") }
+        let other = Task { await rig.engine.requestModels(agent: "codex") }
+        try await until("asked") { rig.received.filter { $0["type"].string == "models" }.count == 2 }
+        rig.desktop(#"{"v":1,"type":"models","agent":"claude","models":[],"request":"someone-else"}"#)
+        rig.desktop(#"{"v":1,"type":"models","agent":"claude","models":[]}"#)
+        #expect(await first.value == nil)
+        #expect(await other.value == .noAnswer, "codex's wasn't answered")
+    }
+
+    /// Unanswered, a request gives up and says why: no answer, or the computer away all along.
+    @Test func aRequestGivesUpAndSaysWhy() async throws {
+        let rig = try Rig { $0.answer = .milliseconds(100) }
+        #expect(await rig.engine.requestFileDiff(task: 4, from: "a", to: "b", path: "x", oldPath: nil) == .offlineToView)
+        try await rig.online()
+        #expect(await rig.engine.requestFileDiff(task: 4, from: "a", to: "b", path: "x", oldPath: nil) == .noAnswer)
+        rig.relay.push(.object(["type": .string("presence"), "device": .string("mac"), "online": .bool(false)]))
+        try await until("away") { await rig.engine.link == .connected(computerOnline: false) }
+        #expect(await rig.engine.requestFileDiff(task: 4, from: "a", to: "b", path: "x", oldPath: nil) == .offlineToView, "said at once")
+    }
+
+    /// The connection drops before the answer: the request goes again on the next one.
+    @Test func aRequestCutOffGoesAgain() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        let answered = Task { await rig.engine.requestBranches(project: "shop") }
+        func asked() -> [String] { rig.received.filter { $0["type"].string == "branches" }.map { $0["request"].string } }
+        try await until("asked") { asked().count == 1 }
+        rig.relay.drop(1006)
+        try await until("reconnect") { rig.relay.openCount == 2 }
+        try await rig.hello(online: true)
+        try await until("asked again") { asked().count == 2 }
+        #expect(asked()[0] == asked()[1], "under the same name")
+        rig.desktop(#"{"v":1,"type":"branches","project":"shop","branch":"main","branches":["main"],"request":"\#(asked()[0])"}"#)
+        #expect(await answered.value == nil)
+    }
+
     /// A round asked for while the computer is away is asked for once it is back; a host that couldn't be asked keeps
     /// nothing and says so.
     @Test func roundsAskedOfflineAreAskedOnceBack() async throws {
         let rig = try Rig()
         let changes = await rig.engine.changes()
-        await rig.engine.requestReviewRound(task: 4, round: 1)
+        Task { await rig.engine.requestReviewRound(task: 4, round: 1) }
         try await rig.online()
         try await until("asked") { rig.received.contains { $0["type"].string == "review_round" && $0["round"].int == 1 } }
         rig.desktop(#"{"v":1,"type":"review_round","task":4,"round":1,"unavailable":true}"#)
         for await change in changes where change == .roundUnavailable(task: 4, round: 1) { break }
         #expect(try rig.store.reviewRound("mac", 4, 1) == nil)
+    }
+
+    /// A folder listing asked for before the last one is dropped when it comes later: it would show the wrong folder.
+    @Test func anEarlierFolderListingIsDropped() async throws {
+        let rig = try Rig()
+        let changes = await rig.engine.changes()
+        try await rig.online()
+        Task { await rig.engine.requestFolders(path: "/slow") }
+        // One after the other: tasks started together may reach the engine in either order.
+        try await until("asked first") { rig.received.contains { $0["type"].string == "folders" } }
+        Task { await rig.engine.requestFolders() }
+        try await until("asked") { rig.received.filter { $0["type"].string == "folders" }.count == 2 }
+        let asked = rig.received.filter { $0["type"].string == "folders" }.compactMap { $0["request"].string }
+        #expect(asked.count == 2 && asked[0] != asked[1])
+        rig.desktop(#"{"v":1,"type":"folders","path":"/slow","folders":[],"request":"\#(asked[0])"}"#)
+        rig.desktop(#"{"v":1,"type":"folders","path":"/home","folders":[],"request":"\#(asked[1])"}"#)
+        for await change in changes {
+            guard case .folders(let path, _, _, _) = change else { continue }
+            #expect(path == "/home")
+            break
+        }
     }
 
     /// A task gone from the overview takes its stored review rounds with it, as on Android.
@@ -697,13 +943,13 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         #expect(try rig.store.outbox("mac").isEmpty)
 
         try await rig.online()
-        async let answer: Void = rig.engine.submit(.answer(task: 3, option: 0, prompt: 7))
+        async let answer: CommandResult = rig.engine.submit(.answer(task: 3, option: 0, prompt: 7))
         try await until("answer sent") { rig.received.contains { $0["command"]["prompt"].int == 7 } }
         let id = rig.received.first { $0["type"].string == "command" }!["id"].string
         #expect(rig.relay.sent.contains { $0["id"].string == id && $0["transient"].bool })
         rig.desktop(#"{"v":1,"type":"result","id":"\#(id)","result":{"ok":false,"error":"promptChanged"}}"#)
         do {
-            try await answer
+            _ = try await answer
             Issue.record("should fail")
         } catch {
             #expect(error as? AppError == AppError("promptChanged"))
@@ -729,14 +975,33 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
 
         let slow = try Rig()
         try await slow.online()
-        async let answer: Void = slow.engine.submit(.interrupt(task: 3))
+        async let answer: CommandResult = slow.engine.submit(.interrupt(task: 3))
         try await until("sent") { slow.received.contains { $0["type"].string == "command" } }
         // Cut off after it was sent: it may have been done too, not something to just try again.
         slow.relay.drop(1006)
         do {
-            try await answer
+            _ = try await answer
             Issue.record("should fail")
         } catch { #expect(error as? AppError == .noReply) }
+    }
+
+    /// Stopped (in the background), the link isn't said to be up: a request made then waits, and goes out once started
+    /// again.
+    @Test func aStoppedLinkIsNotConnected() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        await rig.engine.stop()
+        #expect(await rig.engine.link == .connecting)
+        let answered = Task { await rig.engine.requestChanges(task: 4) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!rig.received.contains { $0["type"].string == "changes" }, "nothing sent while stopped")
+        await rig.engine.start()
+        try await until("reconnect") { rig.relay.openCount == 2 }
+        try await rig.hello(online: true)
+        try await until("asked") { rig.received.contains { $0["type"].string == "changes" } }
+        let name = rig.received.last { $0["type"].string == "changes" }?["request"].string ?? ""
+        rig.desktop(#"{"v":1,"type":"changes","task":4,"error":"needsGit","request":"\#(name)"}"#)
+        #expect(await answered.value == nil)
     }
 
     @Test func stopsWhenUnlinked() async throws {

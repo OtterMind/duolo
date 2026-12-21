@@ -4,7 +4,7 @@ import { QrCode, Smartphone, X } from "lucide-react";
 
 import { useT } from "../i18n";
 import type { LinkStatus, PhoneView } from "../lib/api";
-import { usePairing, usePhones } from "../lib/phones";
+import { useInstallCode, usePairing, usePhones } from "../lib/phones";
 import { rememberSettingsTab } from "./SettingsDialog";
 
 /** How often the sidebar looks at the phones: often while the panel is open (waiting for a scan), rarely otherwise. */
@@ -115,6 +115,7 @@ function PhonePanel({
   const panel = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
   const { pairing, making, pair } = usePairing(phones, pending, onError);
+  const install = useInstallCode();
 
   // Beside the sidebar, level with the button: its top with the button's in the upper half of the window, its bottom
   // with the button's in the lower half.
@@ -199,6 +200,16 @@ function PhonePanel({
                 <span className="phone-panel-step-title">{t("onboard.phoneInstall")}</span>
                 <span className="phone-panel-step-body">{t("onboard.phoneInstallHint")}</span>
               </span>
+              {install && (
+                <img
+                  className="install-qr"
+                  src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(install.svg)}`}
+                  alt={t("onboard.phoneInstall")}
+                  title={install.url}
+                  width={72}
+                  height={72}
+                />
+              )}
             </div>
             <div className="phone-panel-step">
               <span className="phone-panel-num">2</span>

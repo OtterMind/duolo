@@ -2,14 +2,15 @@
 // Only the latest text and its linked issue are written to local storage.
 import type { IssueDraft, NewTaskOptions, Project } from "./api";
 import { writerOf } from "./format";
+import { QUICK } from "./quick";
 
 /** An empty prompt does not make a task with pinned launch settings interchangeable with a fresh one. */
 export function reusableTask(project: Project | undefined, prompt: string, opts: NewTaskOptions) {
   if (!project || prompt || opts.images?.length || opts.issue || opts.base || opts.branch ||
-      opts.model || opts.account != null || opts.permission) return;
+      opts.model || opts.account != null || opts.permission || opts.dir || opts.repos?.length) return;
   const norm = (path: string) => path.replace(/\\/g, "/");
   return project.tasks.find((task) => {
-    if (!task.untitled || task.model || task.account != null || task.permission) return false;
+    if (!task.untitled || task.model || task.account != null || task.permission || task.checkouts?.length) return false;
     const repo = task.repo ? `${project.root}/${task.repo}` : project.root;
     const writer = writerOf(task);
     return (!opts.repo || norm(opts.repo) === norm(repo)) &&
@@ -23,6 +24,8 @@ export interface TaskPanelState {
   root: string;
   visible: boolean;
   key: number;
+  /** Text to start the request with (⌘K's "New task: …"); `n` tells one seed from the next. */
+  seed?: { text: string; n: number };
 }
 
 /** The sidebar and Add Project change the destination of the same live draft. A reused project id
@@ -30,8 +33,12 @@ export interface TaskPanelState {
 export function openTaskPanel(
   panel: TaskPanelState | null, projects: Project[], requested: string | undefined, fallback: string | null, key: number,
 ): TaskPanelState | null {
-  const valid = panel && projects.some((p) => p.id === panel.project && p.root === panel.root);
+  const valid = panel && (panel.project === QUICK || projects.some((p) => p.id === panel.project && p.root === panel.root));
   const id = requested ?? (valid ? panel.project : fallback);
+  // A quick task, asked for or the only kind there is without a project.
+  if (id === QUICK || (id == null && projects.length === 0)) {
+    return { project: QUICK, root: "", visible: true, key: valid && panel.project === QUICK ? panel.key : key };
+  }
   const target = projects.find((p) => p.id === id);
   if (!target) return panel;
   return { project: target.id, root: target.root, visible: true, key: valid ? panel.key : key };

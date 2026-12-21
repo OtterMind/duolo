@@ -6,7 +6,7 @@ import { api, AUTONOMY, type Autonomy, type BotHome, type Check, type Snapshot }
 import { agentOptions, canSetUp, defaultChoice, rememberChoice, type AgentOption } from "../lib/agents";
 import { userProjects } from "../lib/format";
 import { pluginOf } from "../lib/plugins";
-import { usePairing, usePhones } from "../lib/phones";
+import { useInstallCode, usePairing, usePhones } from "../lib/phones";
 import { iconTone } from "../lib/pluginIcons";
 import { type ProjectAdder, tildify } from "../lib/projects";
 import { requestSetup } from "../lib/setup";
@@ -320,8 +320,8 @@ function ProjectStep({ snap, dragging, adder }: { snap: Snapshot; dragging: bool
         <Upload size={18} strokeWidth={1.75} />
         <span>{t("welcome.drop")}</span>
       </div>
-      {/* Added projects show above; they're opened when the guide ends. */}
-      <AddProject adder={adder} onAdded={() => {}} />
+      {/* Added projects show above; they're opened when the guide ends, so no task is started from here. */}
+      <AddProject adder={adder} onAdded={() => {}} finishLabel={t("addProject.title")} />
     </>
   );
 }
@@ -411,6 +411,7 @@ function PhoneStep({ onPaired, onError }: { onPaired(name: string): void; onErro
   const t = useT();
   const { status, phones, pending } = usePhones(PHONE_POLL_MS);
   const { pairing, making, pair, paired: phone } = usePairing(phones, pending, onError);
+  const install = useInstallCode();
   const paired = phone?.name ?? null;
   useEffect(() => {
     if (phone) onPaired(phone.name);
@@ -429,6 +430,16 @@ function PhoneStep({ onPaired, onError }: { onPaired(name: string): void; onErro
               <span className="onboard-agent-name">{t("onboard.phoneInstall")}</span>
               <span className="onboard-agent-status">{t("onboard.phoneInstallHint")}</span>
             </span>
+            {install && (
+              <img
+                className="install-qr"
+                src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(install.svg)}`}
+                alt={t("onboard.phoneInstall")}
+                title={install.url}
+                width={72}
+                height={72}
+              />
+            )}
           </div>
           <div className="onboard-phone-step">
             <span className="onboard-step-num">2</span>

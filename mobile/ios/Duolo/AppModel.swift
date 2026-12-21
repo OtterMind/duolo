@@ -26,6 +26,10 @@ final class AppModel {
     /// The task pages open, the one on top last. The page under the top one stays here: a swipe back starts showing it
     /// (its `onAppear` opens it) while the top page is still on screen, and it must keep its conversation until it's gone.
     private var openStack: [OpenedTask] = []
+    /// The last task told to the engine as open: each waits for the one before, so the engine ends on the page on top.
+    /// Two started at once (the bot's home page and a tapped notification's task, at launch) could otherwise reach the
+    /// engine in the other order, and the task on screen was never fetched: it spun until opened again.
+    private var focusing: Task<Void, Never>?
     /// The task on top: the one kept up to date and told to the computer.
     private(set) var opened: OpenedTask? {
         get { openStack.last }
@@ -122,6 +126,11 @@ final class AppModel {
     private let pushBadges = PushBadges(group: Bundle.main.object(forInfoDictionaryKey: "DuoloKeychainGroup") as? String)
     /// 点了通知要打开的任务，任务列表看到就打开。
     var notificationTask: Int64?
+    /// The newest apps the home server last named (`AppModel+Update.swift`), kept across launches.
+    var latestApps: AppUpdate.Latest?
+    /// The newer version whose reminder was closed: Settings still offers it.
+    var dismissedAppUpdate: String?
+    @ObservationIgnored var appUpdateCheck: Task<Void, Never>?
     private var engine: SyncEngine?
     private var listener: Task<Void, Never>?
     private let network = NWPathMonitor()
@@ -134,6 +143,7 @@ final class AppModel {
         appearance = UserDefaults.standard.string(forKey: "appearance") ?? "dark"
         followTheme = UserDefaults.standard.object(forKey: "followTheme") as? Bool ?? true
         t = Self.localizer(UserDefaults.standard.string(forKey: "language") ?? "auto")
+        loadAppUpdate()
         reloadComputers()
         pushKeys.removeLegacyCredentials()
         for computer in computers {
@@ -241,6 +251,13 @@ final class AppModel {
         historyStates = [:]
         historyAsked = false
         branchLists = [:]
+        modelLists = [:]
+        // What the last computer was asked for ends without it: its answers (or failures) aren't this one's.
+        loadingOlder = false
+        olderAsked += 1
+        folderListing = nil
+        folderAsked = nil
+        browses += 1
         link = .connecting
         defaults.set(computer?.id, forKey: "computer")
         // Paired again or another computer: the kept voice connection may have the old server or token.
@@ -317,8 +334,15 @@ final class AppModel {
             if more, let oldest = Self.oldest(plans), let engine { Task { await engine.requestPlanHistory(before: oldest) } }
         case .planStates(let states):
             historyStates = states
-        case .branches(let project, _, let list):
-            branchLists[project] = list
+        case .branches(let project, let repo, _, let list):
+            branchLists[Self.branchKey(project, repo)] = list
+        case .models(let agent, let models):
+            modelLists[agent] = models
+        case .folders(let path, let parent, let folders, let error):
+            // Only the folder asked for last: an answer overtaken by another browse is dropped.
+            if path == folderAsked || folderAsked == nil && folderListing == nil {
+                folderListing = FolderListing(path: path, parent: parent, folders: folders, error: error)
+            }
         case .agentIcon(let hash):
             missingIcons.remove(hash)
             iconsCame += 1
@@ -364,8 +388,19 @@ final class AppModel {
     private(set) var historyStates: [Int64: PlanTaskState] = [:]
     /// The request history was read for this computer: read again when the pages start over.
     private var historyAsked = false
-    /// Each project's branches, read for a new task's base.
+    /// Each project's branches, read for a new task's base (a repository's under `branchKey`).
     private(set) var branchLists: [String: [String]] = [:]
+    /// The models each agent offers, read for a new task's.
+    private(set) var modelLists: [String: [ModelOverview]] = [:]
+
+    /// The folder of the computer being browsed to add one as a project, as it came; nil before it does.
+    private(set) var folderListing: FolderListing?
+    /// The folder asked for last (nil: the home folder, whatever its path).
+    private var folderAsked: String?
+
+    private static func branchKey(_ project: String, _ repo: String?) -> String {
+        repo.map { "\(project)\u{1f}\($0)" } ?? project
+    }
 
     /// The list can go further back: the computer left tasks of the project picked (or of all) out of the window.
     var hasOlderTasks: Bool {
@@ -382,12 +417,9 @@ final class AppModel {
         loadingOlder = true
         olderAsked += 1
         let asked = olderAsked
-        guard await engine.loadOlderTasks(project: currentProject?.id) else {
-            loadingOlder = false
-            return
-        }
-        try? await Task.sleep(for: Self.answerWithin)
-        if olderAsked == asked { loadingOlder = false }
+        // Back once the page came, or the computer couldn't give it (`SyncEngine.ask`).
+        await engine.loadOlderTasks(project: currentProject?.id)
+        if olderAsked == asked, self.engine === engine { loadingOlder = false }
     }
 
     /// Reads the plans left out of the window (the request history), all pages.
@@ -402,14 +434,55 @@ final class AppModel {
         plans.min { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
     }
 
-    /// Reads a project's branches; the overview of a window doesn't carry them.
-    func loadBranches(_ project: String) async {
-        await engine?.requestBranches(project: project)
+    /// Reads a project's branches (its repository `repo`'s when given); the overview of a window doesn't carry them.
+    func loadBranches(_ project: String, repo: String? = nil) async {
+        guard repo == nil || availability(Feature.multiRepo).isAvailable else { return }
+        await engine?.requestBranches(project: project, repo: repo)
     }
 
-    /// A project's branches: as read, else as the overview has them (a whole one does).
-    func branches(of project: ProjectOverview) -> [String] {
-        branchLists[project.id] ?? project.branches
+    /// A project's branches: as read, else as the overview has them (a whole one does). A repository's: as read.
+    func branches(of project: ProjectOverview, repo: String? = nil) -> [String] {
+        guard let repo else { return branchLists[project.id] ?? project.branches }
+        return branchLists[Self.branchKey(project.id, repo)] ?? []
+    }
+
+    /// Reads the models an agent offers, when the computer can say.
+    func loadModels(_ agent: String) async {
+        guard !agent.isEmpty, availability(Feature.taskModel).isAvailable else { return }
+        await engine?.requestModels(agent: agent)
+    }
+
+    /// The models an agent offers, as read; nil before they are.
+    func models(of agent: String) -> [ModelOverview]? { modelLists[agent] }
+
+    /// Browses the computer's folder `path` (its home folder when nil) to add one as a project.
+    func browseFolders(_ path: String? = nil) async {
+        guard let engine, availability(Feature.projectSources).isAvailable else { return }
+        folderAsked = path
+        if path == nil { folderListing = nil }
+        browses += 1
+        let mine = browses
+        let before = folderListing
+        // Not had (the computer away, or no answer): said in place of the folders. Up from it is the folder it was opened
+        // from when that was a step down; otherwise not known.
+        guard let error = await engine.requestFolders(path: path), browses == mine, folderListing == before else { return }
+        let parent = before.flatMap { from in from.folders.contains { $0.path == path } ? from.path : nil }
+        folderListing = FolderListing(path: path ?? before?.path ?? "", parent: parent, folders: [], error: error.code)
+    }
+    private var browses = 0
+
+    /// The repositories the last task in `project` changed, the first one first (as the desktop remembers them): a
+    /// multi-repo project's tasks often change the same ones. Nil when none was started there from this phone.
+    func lastRepos(_ project: String) -> [String]? {
+        guard let id = current?.id else { return nil }
+        return (defaults.dictionary(forKey: "lastRepos") as? [String: [String]])?["\(id)/\(project)"]
+    }
+
+    func rememberRepos(_ project: String, _ repos: [String]) {
+        guard let id = current?.id, !repos.isEmpty else { return }
+        var all = defaults.dictionary(forKey: "lastRepos") as? [String: [String]] ?? [:]
+        all["\(id)/\(project)"] = repos
+        defaults.set(all, forKey: "lastRepos")
     }
 
     /// Throws `signInRequired` when the link's server wants this phone signed in first.
@@ -469,6 +542,7 @@ final class AppModel {
     func becameActive() {
         foreground = true
         warmVoice()
+        checkForAppUpdate()
         Task { await refreshAccount() }
         Task {
             await engine?.start()
@@ -671,6 +745,13 @@ final class AppModel {
         return item.status(computerOnline: link == .connected(computerOnline: true), now: now).map { t($0) }.joined(separator: " · ")
     }
 
+    /// A project's name as the lists show it: quick tasks' in the phone's language, a remote one's with its host.
+    func label(_ project: ProjectOverview) -> String {
+        guard project.quick else { return project.label }
+        // A host's quick tasks too: told apart by the host, as its other projects are.
+        return project.host.map { "\(t("quick.project")) · \($0)" } ?? t("quick.project")
+    }
+
     /// 首页正在看的项目；看全部时为空。
     var currentProject: ProjectOverview? { project.flatMap { id in overview?.projects.first { $0.id == id } } }
 
@@ -704,7 +785,16 @@ final class AppModel {
         openStack.removeAll { $0.id == id }
         openStack.append(OpenedTask(id: id, live: LiveTimeline(task: id)))
         reloadTask()
-        Task { await engine?.open(id) }
+        focus(id)
+    }
+
+    /// Tells the engine which task is open, after what it was told before.
+    private func focus(_ id: Int64?) {
+        let before = focusing
+        focusing = Task { [engine] in
+            await before?.value
+            await engine?.open(id)
+        }
     }
 
     func leave(_ id: Int64) {
@@ -714,9 +804,9 @@ final class AppModel {
         // The page on top went (a swipe back given up puts the one under it away again): the one now on top goes on.
         if let top = openStack.last {
             reloadTask()
-            Task { await engine?.open(top.id) }
+            focus(top.id)
         } else {
-            Task { await engine?.open(nil) }
+            focus(nil)
         }
     }
 
@@ -835,10 +925,13 @@ final class AppModel {
         if await submit(.findingsLooked(task: task.id, round: review.round, items: items)) { markHandled(.review(task)) }
     }
 
-    /// Asks the computer for an earlier round of the open task's review; it shows up in `opened.rounds`.
+    /// Asks the computer for an earlier round of the open task's review; it shows up in `opened.rounds`. Not had in time,
+    /// it is offered to ask again, as when the host it is on couldn't be reached.
     func fetchRound(task: Int64, round: Int) async {
+        guard let engine else { return }
         if opened?.id == task { opened?.unavailable.remove(round) }
-        await engine?.requestReviewRound(task: task, round: round)
+        guard await engine.requestReviewRound(task: task, round: round) != nil, self.engine === engine, opened?.id == task else { return }
+        if opened?.rounds[round] == nil { opened?.unavailable.insert(round) }
     }
 
     // MARK: Handoff
@@ -855,6 +948,85 @@ final class AppModel {
         return await submit(.handoff(task: task.id, to: to, mode: mode, request: request, seen: seen))
     }
 
+    // MARK: Delivering
+
+    /// How merging from the phone went.
+    enum MergeOutcome: Equatable {
+        case merged
+        /// The base moved on: merging needs a merge commit, asked for with the error's `base`.
+        case needsMergeCommit(AppError)
+        case failed
+    }
+
+    /// Why the task's changes can't be put in a pull request or merged from here now, nil when they can: the computer
+    /// must know how, and the task needs a branch with changes.
+    func deliverUnavailable(_ task: TaskOverview) -> String? {
+        if let why = availability(Feature.deliver, task: task).explanation(t) { return why }
+        if task.inPlace { return t("mobile.changes.inPlace") }
+        if (task.diff?.files ?? 0) == 0 { return t("mobile.deliver.nothing") }
+        return nil
+    }
+
+    /// Commits, pushes the task's branch and opens a pull request (`Command.createPr`); its address, nil when it couldn't
+    /// (the problem says why).
+    func createPr(_ task: TaskOverview, draft: Bool) async -> String? {
+        guard let result = await deliver(.createPr(task: task.id, draft: draft)) else { return nil }
+        delivered(task)
+        return result.url ?? ""
+    }
+
+    /// Commits and merges the task's branch into its base (`Command.mergeTask`).
+    func mergeTask(_ task: TaskOverview, mergeCommit: Bool, push: Bool) async -> MergeOutcome {
+        do {
+            _ = try await deliverOrThrow(.mergeTask(task: task.id, mergeCommit: mergeCommit, push: push))
+            delivered(task)
+            return .merged
+        } catch let error as AppError where error.code == "mergeNotFastForward" {
+            return .needsMergeCommit(error)
+        } catch {
+            problem = error as? AppError ?? .server
+            return .failed
+        }
+    }
+
+    private func deliver(_ command: Command) async -> CommandResult? {
+        do { return try await deliverOrThrow(command) } catch {
+            problem = error as? AppError ?? .server
+            return nil
+        }
+    }
+
+    private func deliverOrThrow(_ command: Command) async throws -> CommandResult {
+        guard let engine else { throw AppError.unauthorized }
+        log.notice("command \(command.name, privacy: .public) sent")
+        return try await engine.submit(command)
+    }
+
+    /// The task's changes as they were when the next-step line was closed, or when they were delivered from here: it
+    /// stays away until they change (`NextStep`).
+    private var nextStepClosed: [Int64: DiffOverview] = [:]
+    private var deliveredChanges: [Int64: DiffOverview] = [:]
+
+    func closeNextStep(_ task: TaskOverview) { nextStepClosed[task.id] = task.diff }
+
+    private func delivered(_ task: TaskOverview) { deliveredChanges[task.id] = task.diff }
+
+    func nextStepDismissed(_ task: TaskOverview) -> Bool {
+        task.diff != nil && (nextStepClosed[task.id] == task.diff || deliveredChanges[task.id] == task.diff)
+    }
+
+    /// Closed by the user, not delivered: the apps button keeps a dot for what waits in its panel.
+    func nextStepWaiting(_ task: TaskOverview) -> Bool {
+        task.diff != nil && nextStepClosed[task.id] == task.diff && deliveredChanges[task.id] != task.diff
+            && deliverUnavailable(task) == nil
+    }
+
+    /// How many times the task panel was opened: once it is known (`ComposerHint.learnedAfter`), the input stops
+    /// rotating through what it can do.
+    var panelOpened: Int = UserDefaults.standard.integer(forKey: "duolo.taskPanelOpened") {
+        didSet { UserDefaults.standard.set(panelOpened, forKey: "duolo.taskPanelOpened") }
+    }
+
     // MARK: Changes
 
     /// Something asked of the computer: on its way, here, or the error code saying why it couldn't be had.
@@ -864,6 +1036,15 @@ final class AppModel {
         case failed(String)
 
         var value: T? { if case .loaded(let value) = self { value } else { nil } }
+    }
+
+    /// A folder of the computer and the folders in it (`DesktopMessage.folders`).
+    struct FolderListing: Equatable {
+        let path: String
+        let parent: String?
+        let folders: [FolderEntry]
+        /// The error code it couldn't be read with.
+        let error: String?
     }
 
     /// A file's diff, by the task, the file and what it's counted to (`ChangesOverview.to`).
@@ -878,19 +1059,13 @@ final class AppModel {
     /// The diffs read so far. A new `to` (the task changed again) is another key, so an old diff isn't shown as new.
     private(set) var diffs: [DiffKey: Loaded<FileDiffOverview>] = [:]
 
-    /// How long to wait for an answer before saying the computer didn't give one.
-    private static let answerWithin: Duration = .seconds(30)
-
     /// Asks the computer for the files `task` changed. What was read before stays shown while the new list comes.
     func loadChanges(_ task: Int64) async {
         guard let engine else { return }
         if changes[task]?.value == nil { changes[task] = .loading }
-        guard await engine.requestChanges(task: task) else {
-            if changes[task] == .loading { changes[task] = .failed("offlineToView") }
-            return
-        }
-        try? await Task.sleep(for: Self.answerWithin)
-        if changes[task] == .loading { changes[task] = .failed("noReply") }
+        let error = await engine.requestChanges(task: task)
+        // Another computer chosen meanwhile: its task of that number isn't this one.
+        if let error, self.engine === engine, changes[task] == .loading { changes[task] = .failed(error.code) }
     }
 
     /// Asks for a file's diff, unless it's here already for the same `to`.
@@ -898,12 +1073,8 @@ final class AppModel {
         let key = DiffKey(task: task, path: file.path, to: changes.to)
         guard let engine, diffs[key]?.value == nil, diffs[key] != .loading else { return }
         diffs[key] = .loading
-        guard await engine.requestFileDiff(task: task, from: changes.from, to: changes.to, path: file.path, oldPath: file.oldPath) else {
-            diffs[key] = .failed("offlineToView")
-            return
-        }
-        try? await Task.sleep(for: Self.answerWithin)
-        if diffs[key] == .loading { diffs[key] = .failed("noReply") }
+        let error = await engine.requestFileDiff(task: task, from: changes.from, to: changes.to, path: file.path, oldPath: file.oldPath)
+        if let error, self.engine === engine, diffs[key] == .loading { diffs[key] = .failed(error.code) }
     }
 
     func diff(_ task: Int64, _ changes: ChangesOverview, _ file: FileChangeOverview) -> Loaded<FileDiffOverview>? {
@@ -922,22 +1093,16 @@ final class AppModel {
     var tokenUsageOn: Bool { overview?.features.contains(Feature.tokenUsage) == true }
 
     /// Asks the computer for the tokens used in the last `days` days (1: the last 24 hours, by the hour). Returns once
-    /// the answer is here, or after `answerWithin` (the link dropped, or the computer's plugin turned off: none comes),
-    /// as on Android: pulled to refresh, the page spins until then.
+    /// the answer is here, or the computer couldn't give one (it was away, or its plugin turned off: none comes), as on
+    /// Android: pulled to refresh, the page spins until then.
     func loadTokenUsage(days: Int) async {
         guard let engine, tokenUsageOn else { return }
         tokenLoading.insert(days)
         tokenFailed[days] = nil
-        guard await engine.requestTokenUsage(days: days, request: UUID().uuidString) else {
-            tokenLoading.remove(days)
-            tokenFailed[days] = "offlineToView"
-            return
-        }
-        let until = ContinuousClock.now + Self.answerWithin
-        while tokenLoading.contains(days), ContinuousClock.now < until, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(200))
-        }
-        if tokenLoading.remove(days) != nil && !Task.isCancelled { tokenFailed[days] = "noAnswer" }
+        // Back once the report came (`.tokenUsage` took it off `tokenLoading`), or the computer couldn't give it.
+        let error = await engine.requestTokenUsage(days: days, request: UUID().uuidString)
+        // Asked again meanwhile (this wait cancelled), or another computer chosen: the state is the later ask's.
+        if let error, !Task.isCancelled, self.engine === engine, tokenLoading.remove(days) != nil { tokenFailed[days] = error.code }
     }
 
     // MARK: Accounts
@@ -973,12 +1138,19 @@ final class AppModel {
     /// Asks every account's provider now (pull to refresh); returns once all have answered, 20 s at most, saying how it
     /// went (`accountsRefresh`).
     func refreshAccounts() async {
+        guard engine != nil, availability(Feature.accounts).isAvailable else { return }
         let request = UUID().uuidString
         accountsRefresh = .checking(since: .now, request: request)
         // Only this refresh's own: a later one, or another computer chosen meanwhile, is not ended by it.
         let mine = { if case .checking(_, request) = self.accountsRefresh { true } else { false } }
-        await loadAccounts(force: true, request: request)
-        for _ in 0..<100 {
+        // Not even the first answer (the computer away, or silent): no use waiting for the checked one.
+        let first = Task {
+            if await self.loadAccounts(force: true, request: request) != nil, !Task.isCancelled, mine() { self.accountsRefresh = .timedOut }
+        }
+        defer { first.cancel() }
+        // Both answers within the same 20 s.
+        let until = ContinuousClock.now + .seconds(20)
+        while ContinuousClock.now < until {
             guard mine(), !Task.isCancelled else { return }
             try? await Task.sleep(for: .milliseconds(200))
         }
@@ -1013,10 +1185,12 @@ final class AppModel {
     }
 
     /// Asks the computer for its accounts (they come twice: at once, then once checked). `force` asks the providers again.
-    func loadAccounts(force: Bool = false, request: String? = nil) async {
-        guard let engine, availability(Feature.accounts).isAvailable else { return }
+    /// Returns once the first answer came, or why it didn't.
+    @discardableResult
+    func loadAccounts(force: Bool = false, request: String? = nil) async -> AppError? {
+        guard let engine, availability(Feature.accounts).isAvailable else { return nil }
         // Every request is named: an answer without a name is from a computer too old to give it back.
-        await engine.requestAccounts(force: force, request: request ?? UUID().uuidString)
+        return await engine.requestAccounts(force: force, request: request ?? UUID().uuidString)
     }
 
     /// The name an account goes by: its email, or by where it came from (`index` from the agent's list, like the desktop).
@@ -1336,11 +1510,19 @@ final class AppModel {
         return try await engine.load(target, method: method, headers: headers, body: body, followRedirects: followRedirects)
     }
 
+    // MARK: Terminal on the phone
+
+    /// Mirrors `task`'s terminal (`TerminalView`); nil while there is no connection to the computer.
+    func openTerminal(_ task: Int64) async -> TerminalSession? {
+        guard let engine else { return nil }
+        return await engine.openTerminal(task: task)
+    }
+
     /// 错误给用户看的说明。
     func message(_ problem: AppError) -> String {
         switch problem.code {
         case "voicePermission": t("mobile.voice.permission")
-        default: t.error(problem.code)
+        default: t.error(problem)
         }
     }
 

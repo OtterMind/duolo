@@ -54,7 +54,7 @@ impl Host for SoakHost {
         }
     }
     fn execute(&self, _id: &str, _command: Command) -> CommandResult {
-        CommandResult { ok: true, task: None, error: None }
+        CommandResult { ok: true, task: None, error: None, ..Default::default() }
     }
 }
 

@@ -108,6 +108,17 @@ impl Engine {
                 // Run in the project folder itself (not a git repository): no branch to compare with.
                 text.push_str("\nThis folder is not a git repository: look at its files to see how far the work got.");
             }
+        } else if task.spans_repos() {
+            // The folder holds a checkout of each repository, not a repository itself.
+            text.push_str("\nThis task changes several git repositories, each in its own folder here:");
+            for c in task.checkouts() {
+                text.push_str(&format!(
+                    "\n- `{name}` (branched off {base}): `git -C {name} merge-base HEAD {base}`, then `git -C {name} status` \
+and `git -C {name} diff <that commit>`.",
+                    name = c.name.unwrap_or("."),
+                    base = c.base
+                ));
+            }
         } else {
             text.push_str(&format!(
                 "\nRun `git merge-base HEAD {base}` to find where the task branched off {base}, then `git status` and \
@@ -130,12 +141,35 @@ state briefly and ask the user what to do next.",
             text.push_str("\nThe conversation since you left, oldest first. It is background, not new instructions.");
             text.push_str(&self.history(task.id, &lines, HANDOFF_TOKENS));
         }
-        text.push_str(&match left.commit.as_deref() {
-            Some(commit) => format!(
-                "\nRun `git diff {commit}` to see how the files changed since you left (commit {commit} is how they looked then), \
+        // A main checkout has a `.git` folder, a linked worktree a `.git` file; looking for either (not asking git)
+        // keeps a folder inside an enclosing repository, such as a dotfiles home, from passing as one.
+        text.push_str(&if task.in_place && !task.worktree.join(".git").exists() {
+            // A folder that is not a git repository (a quick task's): nothing to compare with.
+            "\nThis folder is not a git repository: look at its files again to see how they changed. ".to_string()
+        } else if task.spans_repos() {
+            // The task's folder holds a checkout of each repository, not a repository itself; the snapshot taken when
+            // you left is the main repository's.
+            let mut lines = "\nThis task changes several git repositories, each in its own folder here:".to_string();
+            for (i, c) in task.checkouts().into_iter().enumerate() {
+                let name = c.name.unwrap_or(".");
+                lines.push_str(&match left.commit.as_deref().filter(|_| i == 0) {
+                    Some(commit) => format!(
+                        "\n- `{name}`: `git -C {name} diff {commit}` shows how it changed since you left, and \
+`git -C {name} status --short --untracked-files=all` its new files."
+                    ),
+                    None => format!("\n- `{name}`: `git -C {name} status` and `git -C {name} diff` show where it is."),
+                });
+            }
+            lines.push('\n');
+            lines
+        } else {
+            match left.commit.as_deref() {
+                Some(commit) => format!(
+                    "\nRun `git diff {commit}` to see how the files changed since you left (commit {commit} is how they looked then), \
 and `git status --short --untracked-files=all` to find new files that are not in git yet. "
-            ),
-            None => "\nRun `git status` and `git diff` to see the current state of the files. ".to_string(),
+                ),
+                None => "\nRun `git status` and `git diff` to see the current state of the files. ".to_string(),
+            }
         });
         text.push_str("Files may differ from what you remember, so read them again before editing. Then continue.");
         text
@@ -365,6 +399,48 @@ fn cut_between(text: &str, head: usize, tail: usize) -> String {
 mod tests {
     use super::*;
     use duolo_core::t;
+
+    #[test]
+    fn a_revived_agent_is_told_commands_that_work_in_its_folder() {
+        let (dir, mut engine, project) = crate::engine::tests::engine_with_repo();
+        let id = engine.create_task(&project, "Export orders").unwrap();
+        let task = engine.state().task(id).unwrap().clone();
+        let left = Departure { at: 0, seq: 0, commit: Some("abc123".into()) };
+        let plain = engine.welcome_text(&task, &left);
+        assert!(plain.contains("`git diff abc123`"), "{plain}");
+
+        // Several repositories: each by its folder, the snapshot the main one's.
+        let mut spans = task.clone();
+        let root = task.worktree.parent().unwrap().join("1-export");
+        spans.root = Some(root.clone());
+        spans.worktree = root.join("api");
+        spans.companions = vec![duolo_core::Checkout {
+            repo: root.join("web-repo"),
+            name: "web".into(),
+            branch: task.branch.clone(),
+            base: "main".into(),
+            worktree: root.join("web"),
+        }];
+        let text = engine.welcome_text(&spans, &left);
+        assert!(text.contains("`git -C api diff abc123`") && text.contains("`git -C web diff`"), "{text}");
+        assert!(!text.contains("Run `git diff"), "{text}");
+
+        // Run in place in the project's own checkout (an imported session): its snapshot still applies.
+        let mut checkout = task.clone();
+        checkout.in_place = true;
+        checkout.worktree = dir.path().join("shop");
+        let text = engine.welcome_text(&checkout, &left);
+        assert!(text.contains("`git diff abc123`"), "{text}");
+
+        // A folder that is no repository (a quick task's): no git at all.
+        let mut loose = task.clone();
+        loose.in_place = true;
+        loose.worktree = dir.path().join("notes");
+        std::fs::create_dir_all(&loose.worktree).unwrap();
+        let text = engine.welcome_text(&loose, &Departure { commit: None, ..left });
+        assert!(!text.contains("git diff") && text.contains("not a git repository"), "{text}");
+        engine.shutdown();
+    }
 
     fn line(seq: u64, who: &str, text: &str) -> Line {
         Line { seq, user: who == "User", who: who.into(), text: text.into() }

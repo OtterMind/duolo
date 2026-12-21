@@ -16,9 +16,7 @@ import {
   Ellipsis,
   FileDiff,
   FileSearch,
-  Forward,
   Maximize2,
-  MessagesSquare,
   Minimize2,
   PanelRight,
   SquarePen,
@@ -27,8 +25,8 @@ import {
 } from "lucide-react";
 
 import { errorMessage, useT } from "../i18n";
-import { api, type Agent, type Permission, type Surface, type Task, type TaskAction } from "../lib/api";
-import { elapsed, isLive } from "../lib/format";
+import { api, type Agent, type Task, type TaskAction } from "../lib/api";
+import { elapsed } from "../lib/format";
 import { composing, isMac, kbd, matches } from "../lib/platform";
 import { pluginShortcutAllowed } from "../lib/shortcuts";
 import { requestShell } from "../lib/shellPanel";
@@ -51,8 +49,6 @@ import { runPluginAction, useActionStatuses, usePluginActions } from "../lib/use
 import type { WhenContext } from "../lib/when";
 import { decideCount, type BotContext } from "./Bot";
 import { toggleBotPanel, useBotPanel } from "../lib/botPanel";
-import type { ConfirmSpec } from "./Confirm";
-import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
 import { ReviewIcon, RunningIcon } from "./StatusIcon";
 
 interface Props {
@@ -61,7 +57,6 @@ interface Props {
   agent: Agent;
   reviewOpen: boolean;
   onReviewToggle(): void;
-  onHandoff(): void;
   changesOpen: boolean;
   onChangesToggle(): void;
   shellOpen: boolean;
@@ -73,7 +68,6 @@ interface Props {
   compact?: boolean;
   /** This task is Duolo Bot. */
   bot?: BotContext;
-  onConfirm(spec: ConfirmSpec): void;
   onClose(): void;
   onError(err: unknown): void;
 }
@@ -169,16 +163,6 @@ export function TaskToolbar(props: Props) {
           >
             <Archive size={13} strokeWidth={1.75} />
             {!props.compact && t("bot.archive")}
-          </button>
-        );
-      case "agent.permission":
-        return <TerminalPermission task={task} agent={agent} onConfirm={props.onConfirm} onError={onError} />;
-      case "agent.surface":
-        return <SurfaceSwitch task={task} agent={agent} onConfirm={props.onConfirm} onError={onError} />;
-      case "handoff":
-        return (
-          <button className="icon-btn" onClick={props.onHandoff} title={t("handoff.title")} aria-label={t("handoff.button")}>
-            <Forward size={15} strokeWidth={1.75} aria-hidden="true" />
           </button>
         );
       case "review":
@@ -410,86 +394,6 @@ function useToolbarPrefs(onError: (err: unknown) => void): [ToolbarPrefs, (prefs
     api.setTaskToolbar(next).catch(onError);
   };
   return [prefs, save];
-}
-
-function TerminalPermission({
-  task,
-  agent,
-  onConfirm,
-  onError,
-}: {
-  task: Task;
-  agent: Agent;
-  onConfirm(spec: ConfirmSpec): void;
-  onError(err: unknown): void;
-}) {
-  const t = useT();
-  const settings = useLaunchSettings();
-  if (!settings) return null;
-  const pick = async (permission: Permission | null) => {
-    try {
-      await api.setTaskPermission(task.id, permission);
-    } catch (err) {
-      return onError(err);
-    }
-    if (!isLive(agent.status)) return;
-    onConfirm({
-      title: t("permission.restartTitle", { agent: agent.name }),
-      body: t("permission.restartBody", { agent: agent.name }),
-      action: t("permission.restart"),
-      run: () => api.setTaskPermission(task.id, permission, true),
-    });
-  };
-  return (
-    <PermissionMenu agent={agent.kind} surface="terminal" chosen={task.permission} settings={settings} onPick={(p) => void pick(p)} />
-  );
-}
-
-/** Switch between terminal and chat: restart the other way and continue the same session. Asks first while
- *  the agent is working (that turn gets interrupted). */
-function SurfaceSwitch({
-  task,
-  agent,
-  onConfirm,
-  onError,
-}: {
-  task: Task;
-  agent: Agent;
-  onConfirm(spec: ConfirmSpec): void;
-  onError(err: unknown): void;
-}) {
-  const t = useT();
-  const pick = (surface: Surface) => {
-    if (surface === agent.surface) return;
-    const busy = agent.status === "running" || agent.status === "needs_input";
-    if (!busy) return void api.setSurface(task.id, surface).catch(onError);
-    onConfirm({
-      title: t(surface === "chat" ? "task.surfaceChatTitle" : "task.surfaceTerminalTitle"),
-      body: t("task.surfaceBusyBody", { agent: agent.name }),
-      action: t("task.switchWriterAction"),
-      run: async () => {
-        await api.setSurface(task.id, surface);
-      },
-    });
-  };
-  return (
-    <div className="segmented" role="group">
-      <button
-        className={`icon-btn ${agent.surface === "terminal" ? "is-on" : ""}`}
-        title={t("task.surfaceTerminal", { agent: agent.name })}
-        onClick={() => pick("terminal")}
-      >
-        <SquareTerminal size={14} strokeWidth={1.75} />
-      </button>
-      <button
-        className={`icon-btn ${agent.surface === "chat" ? "is-on" : ""}`}
-        title={t("task.surfaceChat", { agent: agent.name })}
-        onClick={() => pick("chat")}
-      >
-        <MessagesSquare size={14} strokeWidth={1.75} />
-      </button>
-    </div>
-  );
 }
 
 /** The review panel remains available before, during and after a review. */

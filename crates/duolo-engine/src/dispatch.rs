@@ -1047,10 +1047,14 @@ fn start_item(engine: &Mutex<Engine>, plan: &Plan, item: &PlanItem) -> Result<Ta
         return Ok(task);
     }
     let project = item.project.clone().ok_or(UserError::PlanItemIncomplete { item: 0 })?;
+    // The repositories it changes, by name: the first is the main one.
+    let mut repos = repos_named(engine, &project, &item.repos)?.into_iter();
     let opts = TaskOptions {
         title: Some(item.title.clone()),
         writer: item.writer.clone(),
         reviewer: item.reviewer.clone(),
+        repo: repos.next(),
+        repos: repos.collect(),
         ..TaskOptions::default()
     };
     let since = now_millis();
@@ -1145,7 +1149,8 @@ first instead of proposing; add \"ask\": true only when they asked to see the pl
 tasks another way. Format: {{\"title\": \"the request in a few words\", \"agreement\": \"what an earlier task in \
 another repository hands to a later one\", \"conflicts\": [\"files two tasks may both change, and who resolves it\"], \"items\": [{{\"title\": \
 \"...\", \"prompt\": \"...\", \"project\": \"<project id>\", \"writer\": \"<agent id>\", \"reviewer\": \"<agent id>\", \
-\"review\": true, \"review_note\": \"why (not) review\", \"files\": [\"files it will likely change\"]}}]}}. To continue \
+\"review\": true, \"review_note\": \"why (not) review\", \"files\": [\"files it will likely change\"], \"repos\": \
+[\"<repository folder in the project>\"]}}]}}. Leave \"repos\" out for a task in one repository. To continue \
 an existing task instead of creating one, give \"task\": <number> and leave out \"project\". Agent ids and projects \
 are in `duolo status --json`; leave writer and reviewer out to use the defaults. When the user changes a plan they \
 have not approved yet, propose the new version with \"replaces\": <old plan number>; the old one is withdrawn.\n\
@@ -1160,9 +1165,11 @@ and what needs their decision.\n\
 order in its prompt (\"1. change the API, 2. update the page, 3. add tests\"). It keeps the context in one place and \
 the parts fit together; slower but fewer mistakes. Split only work that is truly independent (different features, \
 no shared interface or files) into tasks that run in parallel, each in its own worktree. Follow-up steps (review, \
-tests, merge, a pull request) continue the same task instead of a new one. The one exception is work in two \
-repositories where one depends on the other: one task cannot span repositories, so propose the first now, set a \
-wake-up for when it stops, and then propose the second with what the first produced. If two parallel tasks may \
+tests, merge, a pull request) continue the same task instead of a new one. Work across repositories of one project \
+that depend on each other is one task too: list them in \"repos\", the main one first (`duolo status --json` names a \
+project's repositories); its agent works in one folder holding each on the same branch. Repositories in different \
+projects can't share a task: propose the first now, set a wake-up for when it stops, and then propose the second \
+with what the first produced. If two parallel tasks may \
 change the same files, list it in \"conflicts\": the task merged later resolves them. When a request continues \
 earlier work, continue that task.\n\
 - Each prompt must stand on its own: the writing agent sees only its prompt, not this conversation.\n\
@@ -1201,6 +1208,33 @@ pub fn proposed(engine: &Engine) -> Vec<&Plan> {
         return Vec::new();
     }
     engine.state().plans.iter().filter(|p| p.status == PlanStatus::Proposed).collect()
+}
+
+/// The project's repositories named by a plan: by their folder in the project (`web`, `services/api`) or their name.
+pub fn repos_named(engine: &Mutex<Engine>, project: &ProjectId, names: &[String]) -> Result<Vec<std::path::PathBuf>> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (root, found) = {
+        let engine = lock(engine);
+        let found = engine.state().project(project).cloned().ok_or(UserError::ProjectNotFound)?;
+        (found.root.clone(), found)
+    };
+    // Looked for without the engine's lock: a big folder takes a while.
+    let repos = crate::project_repos(&found);
+    names
+        .iter()
+        .map(|name| {
+            let name = name.trim().trim_end_matches(['/', '\\']);
+            repos
+                .iter()
+                .find(|r| {
+                    crate::repo_name(&root, r) == name || r.file_name().is_some_and(|n| n.to_string_lossy() == name)
+                })
+                .cloned()
+                .ok_or_else(|| UserError::NoRepository.into())
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1777,6 +1811,30 @@ mod tests {
         let told = engine.queued_texts(bot_key).unwrap_or_default();
         assert!(told.iter().any(|m| m.contains(&format!("#{old}"))), "{told:?}");
         engine.shutdown();
+    }
+
+    #[test]
+    fn a_plan_item_can_span_a_projects_repositories() {
+        let (dir, mut engine, _) = engine_with_repo();
+        let plain = dir.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        let project = engine.add_project(&plain).unwrap();
+        for name in ["api", "web"] {
+            let repo = engine.add_repo(&project, Some(name)).unwrap();
+            let commit = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"];
+            assert!(std::process::Command::new("git").args(commit).current_dir(&repo).status().unwrap().success());
+        }
+        let engine = Mutex::new(engine);
+        let mut both = item("Field", &project);
+        both.repos = vec!["web/".into(), "api".into()];
+        assert!(repos_named(&engine, &project, &["nope".into()]).is_err(), "only the project's");
+        let draft = PlanDraft { title: "Field".into(), items: vec![both], ..PlanDraft::default() };
+        let id = lock(&engine).propose_plan(draft).unwrap();
+        let tasks = approve_plan(&engine, id, None).unwrap();
+        let engine = lock(&engine);
+        let task = engine.state().task(tasks[0]).unwrap();
+        assert!(task.worktree.ends_with("web"), "the first named is the main one");
+        assert_eq!(task.companions.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["api"]);
     }
 
     #[test]

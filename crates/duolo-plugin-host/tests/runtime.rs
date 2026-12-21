@@ -179,7 +179,7 @@ impl Desk for FakeDesk {
 
     fn execute(&self, id: &str, command: Command) -> CommandResult {
         self.executed.lock().unwrap().push((id.to_string(), command));
-        CommandResult { ok: true, task: Some(TaskId(9)), error: None }
+        CommandResult { ok: true, task: Some(TaskId(9)), error: None, ..Default::default() }
     }
 
     fn notify(&self, title: &str, body: &str, task: Option<TaskId>) {

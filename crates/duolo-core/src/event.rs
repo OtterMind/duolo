@@ -265,6 +265,12 @@ pub enum EventKind {
         agent: u32,
         model: String,
     },
+    /// Agent `agent` couldn't do the user's turn in chat mode, in its own words (`text`, not translated): a missing API
+    /// key, a refused request. Shown where the conversation is, so a phone sees why nothing came back.
+    AgentError {
+        agent: u32,
+        text: String,
+    },
     /// 换了审阅的 Agent（插件 id）。
     ReviewerChanged {
         reviewer: String,
@@ -332,6 +338,31 @@ pub enum Command {
         /// ([`crate::wire::feature::TASK_ACCOUNT`]); absent: the one chosen for its kind of agent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account: Option<String>,
+        /// The project's other repositories the task changes too, by name, `repo` (by name or path) the main one
+        /// ([`crate::wire::feature::MULTI_REPO`]).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        repos: Vec<String>,
+        /// The writer's model ([`crate::wire::feature::TASK_MODEL`]); absent: its default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// The branch each of `repos` starts from, by name ([`crate::wire::feature::REPO_BASES`]); one not here starts
+        /// from the project's default for it, else the one checked out in it. The main one's is `base`.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        bases: std::collections::BTreeMap<String, String>,
+    },
+    /// Adds a project from a phone ([`crate::wire::feature::CREATE_PROJECT`]): clones `url` into the computer's
+    /// projects folder (in the background, its progress in the overview's `adding`), or makes an empty folder `name`.
+    /// With [`crate::wire::feature::PROJECT_SOURCES`]: `urls` cloned one after another into the folder `name`, one
+    /// project; or `path`, a folder already on the computer (as [`crate::wire::DesktopMessage::Folders`] names it).
+    CreateProject {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        urls: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
     },
     /// 给任务的 Agent 发一句话（Agent 没在运行时先接着上次的会话启动）。
     SendMessage {
@@ -509,6 +540,29 @@ pub enum Command {
     RestartAgent {
         task: TaskId,
     },
+    /// Runs the task's writer in its terminal or its chat mode, going on with the same conversation
+    /// ([`crate::wire::feature::SET_SURFACE`]): a phone switches a chat to the terminal to mirror it.
+    SetSurface {
+        task: TaskId,
+        surface: crate::Surface,
+    },
+    /// Commits what is uncommitted, pushes the task's branch and opens a pull request into the remote's default branch,
+    /// with the task's title and request ([`crate::wire::feature::DELIVER`]); the result's `url` is the pull request's.
+    CreatePr {
+        task: TaskId,
+        #[serde(default)]
+        draft: bool,
+    },
+    /// Commits what is uncommitted and merges the task's branch into its base ([`crate::wire::feature::DELIVER`]), with a
+    /// merge commit only when `merge_commit` (asked for after `mergeNotFastForward`); `push` then pushes the branch and
+    /// the merge.
+    MergeTask {
+        task: TaskId,
+        #[serde(default)]
+        merge_commit: bool,
+        #[serde(default)]
+        push: bool,
+    },
     /// Spends one of the account's usage-limit resets (`AccountOverview::id`); needs
     /// [`crate::wire::feature::RESET_LIMITS`]. Nothing to reset now and none left come back as their errors
     /// (`usageResetNothing`, `usageResetNoCredit`): no reset was spent.
@@ -574,17 +628,23 @@ pub fn screen_key(name: &str) -> Option<&'static str> {
     })
 }
 
-/// 命令的结果。失败时 `error` 是错误码（和桌面界面的 `error.*` 文案对应）。
+/// A command's result. On failure `error` is the error code (its text is the desktop's `error.*`).
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandResult {
     pub ok: bool,
-    /// 新建任务时是新任务的编号。
+    /// The new task, for a command that made one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<TaskId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The pull request's address ([`Command::CreatePr`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// What the error's text names (`{base}`, `{files}`): only the code would leave a phone with the bare placeholders.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub params: std::collections::BTreeMap<String, String>,
 }
 
 #[cfg(test)]
@@ -603,6 +663,27 @@ mod tests {
             assert_eq!(answer.fits(&question), case["out"], "{}", case["name"]);
         }
         assert!(cases.len() > 5);
+    }
+
+    /// The agent errors in the phones' timeline cases read here and write back as they are: what this computer sends
+    /// is what the phones were tested with.
+    #[test]
+    fn agent_errors_match_the_contract() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../mobile/contract/behavior.json");
+        let contract: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let samples: Vec<&serde_json::Value> = contract["timeline"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|case| case["events"].as_array().unwrap())
+            .filter(|e| e["type"] == "agent_error")
+            .collect();
+        assert!(!samples.is_empty(), "the contract has an agent error");
+        for sample in samples {
+            let event: TaskEvent = serde_json::from_value(sample.clone()).unwrap();
+            assert!(matches!(event.kind, EventKind::AgentError { .. }));
+            assert_eq!(&serde_json::to_value(&event).unwrap(), sample);
+        }
     }
 
     #[test]

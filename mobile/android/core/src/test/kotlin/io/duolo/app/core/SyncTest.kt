@@ -1,7 +1,9 @@
 package io.duolo.app.core
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -93,6 +95,9 @@ private class FakeRelay : RelayTransport {
 }
 
 /** 手机和假电脑的一整套。 */
+/** A request whose answer the test may never give: it waits on its own, not holding the test up. */
+private fun background(body: suspend () -> Unit) = CoroutineScope(Dispatchers.Default).async { body() }
+
 private class Rig(
     timing: SyncEngine.Timing = SyncEngine.Timing(backoff = { 5L }),
     val store: LocalStore = LocalStore(JdbcDb()),
@@ -176,9 +181,9 @@ private fun overview(rev: Int, vararg tasks: Pair<Int, Int>, state: String = "wr
     }
 }]}"""
 
-private fun events(range: IntRange, latest: Int) = """{"v":1,"type":"events","task":3,"events":[${
+private fun events(range: IntRange, latest: Int, request: String? = null) = """{"v":1,"type":"events","task":3,"events":[${
     range.joinToString(",") { """{"task":3,"seq":$it,"at":1,"type":"message","speaker":"agent","agent":0,"text":"m$it"}""" }
-}],"latest":$latest}"""
+}],"latest":$latest${request?.let { ""","request":"$it"""" } ?: ""}}"""
 
 private suspend fun errorOf(body: suspend () -> Unit): AppError? = try {
     body()
@@ -414,11 +419,11 @@ class SyncTest {
         assertEquals(listOf(7L, 5L), rig.store.overview("mac")?.tasks?.map { it.id })
 
         // Older tasks in pages, after the window's.
-        assertTrue(rig.engine.loadOlderTasks(null))
+        background { rig.engine.loadOlderTasks(null) }
         until("page asked") { rig.asked("task_page") }
         rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(2, "d")}],"more":true}""")
         until("page kept") { rig.store.overview("mac")?.tasks?.any { it.id == 2L } == true }
-        assertTrue(rig.engine.loadOlderTasks(null))
+        background { rig.engine.loadOlderTasks(null) }
         until("next page") { rig.received.lastOrNull { it.text("type") == "task_page" }?.get("before")?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull == 2L }
 
         // Tasks outside the window: 2 renamed, 5 gone from the computer; 9 was never read, and stays out.
@@ -441,7 +446,7 @@ class SyncTest {
         // A computer that doesn't know what it sent: the pages read before may be stale, and are read again.
         rig.desktop("""{"v":1,"type":"overview_patch","rev":5,"base":4,"set":{"older":{"shop":2}},"whole":true}""")
         until("whole patch") { rig.store.overview("mac")?.let { it.rev == 5L && it.tasks.map { t -> t.id } == listOf(7L) } == true }
-        assertTrue(rig.engine.loadOlderTasks(null))
+        background { rig.engine.loadOlderTasks(null) }
         until("from the window's end") { rig.received.lastOrNull { it.text("type") == "task_page" }?.let { it["before"] == null } == true }
 
         // So does a whole window: they go on from where it ends now.
@@ -464,7 +469,7 @@ class SyncTest {
         rig.online()
         rig.desktop("""{"v":1,"type":"overview","rev":10,"older":{"shop":3},"tasks":[${task(7, "a")}]}""")
         until("window") { rig.store.overview("mac")?.rev == 10L }
-        assertTrue(rig.engine.requestPlanHistory(null))
+        background { rig.engine.requestPlanHistory(null) }
         until("asked") { rig.asked("plan_history") }
         val request = rig.received.last { it.text("type") == "plan_history" }.text("request")
         val agent = """{"kind":"claude","name":"Claude"}"""
@@ -479,7 +484,7 @@ class SyncTest {
         // With how many issues: a review again with as many found but other ones still says issues.
         assertEquals("""{"5":3}""", rig.received.last { it.text("type") == "sync" }["olderIssues"].toString())
         // A page gives 6's row: the sync says the row and not the state as well, so each task counts once.
-        assertTrue(rig.engine.loadOlderTasks(null))
+        background { rig.engine.loadOlderTasks(null) }
         until("page asked") { rig.asked("task_page") }
         rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(6, "w")}],"more":true}""")
         until("page kept") { rig.store.overview("mac")?.tasks?.any { it.id == 6L } == true }
@@ -555,12 +560,12 @@ class SyncTest {
         rig.online()
         rig.desktop("""{"v":1,"type":"overview","rev":10,"older":{"shop":3},"tasks":[${task(7, "a")}]}""")
         until("window") { rig.store.overview("mac")?.rev == 10L }
-        assertTrue(rig.engine.loadOlderTasks(null))
+        background { rig.engine.loadOlderTasks(null) }
         var request = ask("task_page")
         rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(5, "b")},${task(4, "c")}],"more":true,"rev":10,"request":"$request"}""")
         until("page") { rig.store.overview("mac")?.tasks?.size == 3 }
         // Plans asked for; meanwhile 5 is gone, 4 and 6 (not read yet) renamed; then the plans, read before that.
-        assertTrue(rig.engine.requestPlanHistory(null))
+        background { rig.engine.requestPlanHistory(null) }
         request = ask("plan_history")
         val renamed = task(4, "c2").replace("\"T4\"", "\"Renamed\"")
         val six = task(6, "f2").replace("\"T6\"", "\"Six\"")
@@ -570,7 +575,7 @@ class SyncTest {
         val plan = """{"id":1,"title":"P","createdAt":1,"items":[{"title":"x","writer":$agent,"reviewer":$agent,"created":5},""" +
             """{"title":"y","writer":$agent,"reviewer":$agent,"created":4}],"status":"approved"}"""
         rig.desktop("""{"v":1,"type":"plan_history","plans":[$plan],"tasks":[${task(5, "b")},${task(4, "c")},${task(6, "f")}],"more":false,"rev":11,"request":"$request"}""")
-        assertTrue(rig.engine.loadOlderTasks(null))
+        background { rig.engine.loadOlderTasks(null) }
         request = ask("task_page")
         rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(3, "d")}],"more":false,"rev":12,"request":"$request"}""")
         until("later page") { rig.store.overview("mac")?.tasks?.any { it.id == 3L } == true }
@@ -579,21 +584,21 @@ class SyncTest {
         assertEquals("Six", rig.store.overview("mac")?.tasks?.firstOrNull { it.id == 6L }?.title)
 
         // Asked for, then a whole window: those answers are dropped, though read after it, and the pages go on from its end.
-        assertTrue(rig.engine.loadOlderTasks(null))
+        background { rig.engine.loadOlderTasks(null) }
         val page = ask("task_page")
-        assertTrue(rig.engine.requestPlanHistory(null))
+        background { rig.engine.requestPlanHistory(null) }
         val plans = ask("plan_history")
         rig.desktop("""{"v":1,"type":"overview","rev":20,"older":{"shop":3},"tasks":[${task(7, "a")}]}""")
         until("whole window") { rig.store.overview("mac")?.rev == 20L }
         rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(2, "g")}],"more":false,"rev":21,"request":"$page"}""")
         rig.desktop("""{"v":1,"type":"plan_history","plans":[$plan],"tasks":[${task(8, "h")}],"more":false,"rev":21,"request":"$plans"}""")
-        assertTrue(rig.engine.loadOlderTasks(null))
+        background { rig.engine.loadOlderTasks(null) }
         request = ask("task_page")
         assertNull(rig.received.lastOrNull { it.text("type") == "task_page" }?.get("before"))
         rig.desktop("""{"v":1,"type":"task_page","tasks":[${task(1, "i")}],"more":true,"rev":21,"request":"$request"}""")
         until("page after it") { rig.store.overview("mac")?.tasks?.any { it.id == 1L } == true }
         assertEquals(setOf(7L, 1L), rig.store.overview("mac")?.tasks?.map { it.id }?.toSet())
-        assertTrue(rig.engine.loadOlderTasks(null))
+        background { rig.engine.loadOlderTasks(null) }
         until("from the page after it") {
             rig.received.lastOrNull { it.text("type") == "task_page" }?.get("before")?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull == 1L
         }
@@ -672,6 +677,51 @@ class SyncTest {
         rig.desktop(events(7..7, 7), "rest")
         until("all") { rig.store.lastSeq("mac", 3) == 7L }
         assertEquals((1L..7L).toList(), rig.store.events("mac", 3).map { it.seq })
+        rig.engine.stop()
+    }
+
+    /** The first page of the open task can be lost on the way (the computer drops what it can't send at once): with
+     *  nothing stored there is no gap to find, so it is asked for again until it comes, and no more after. */
+    @Test
+    fun aLostFirstPageIsAskedForAgain() = test {
+        val rig = Rig(SyncEngine.Timing(backoff = { 5L }, fetchAgain = 50))
+        rig.online()
+        rig.desktop(overview(1, 3 to 6), "o")
+        until("overview") { "o" in rig.acked }
+        fun asked() = rig.received.count { it.text("type") == "fetch" && it["task"]?.jsonPrimitive?.longOrNull == 3L }
+        rig.engine.open(3)
+        until("fetch") { asked() >= 1 }
+        until("asked again") { asked() >= 2 }
+        rig.desktop(events(1..6, 6), "page")
+        until("stored") { rig.store.lastSeq("mac", 3) == 6L }
+        val after = asked()
+        delay(200)
+        assertEquals("answered: not asked again", after, asked())
+        rig.engine.stop()
+    }
+
+    /** A first page names the fetch it answers: the answer to an earlier ask for the task is taken too, events pushed
+     *  meanwhile aren't, nor a page named for an ask this phone didn't make. */
+    @Test
+    fun aFirstPageIsKnownByTheNameOfItsFetch() = test {
+        val rig = Rig(SyncEngine.Timing(backoff = { 5L }, fetchAgain = 50))
+        rig.online()
+        rig.desktop(overview(1, 3 to 6), "o")
+        until("overview") { "o" in rig.acked }
+        fun names() = rig.received.filter { it.text("type") == "fetch" && it["task"]?.jsonPrimitive?.longOrNull == 3L }.map { it.text("request") }
+        rig.engine.open(3)
+        until("asked twice") { names().size >= 2 }
+        val first = names()[0]
+        assertTrue("each ask has its own name", first != null && names()[1] != first)
+        rig.desktop(events(6..6, 6), "push")
+        rig.desktop(events(1..6, 6, "x9"), "stranger")
+        until("both acked") { "push" in rig.acked && "stranger" in rig.acked }
+        assertEquals(0L, rig.store.lastSeq("mac", 3))
+        rig.desktop(events(1..6, 6, first), "page")
+        until("stored") { rig.store.lastSeq("mac", 3) == 6L }
+        val asked = names().size
+        delay(200)
+        assertEquals("answered: not asked again", asked, names().size)
         rig.engine.stop()
     }
 
@@ -823,17 +873,250 @@ class SyncTest {
 
     /** A round asked for while the computer is away is asked for once it is back; a host that couldn't be asked keeps
      *  nothing and says so. */
+    /** A task with nothing yet answers its first fetch with no events: not asked again, and what is pushed next is its
+     *  first page. */
+    @Test
+    fun anEmptyFirstPageIsNotAskedForAgain() = test {
+        val rig = Rig(SyncEngine.Timing(backoff = { 5L }, fetchAgain = 50))
+        rig.online()
+        rig.desktop(overview(1, 3 to 0), "o")
+        until("overview") { "o" in rig.acked }
+        fun names() = rig.received.filter { it.text("type") == "fetch" && it["task"]?.jsonPrimitive?.longOrNull == 3L }.map { it.text("request") }
+        rig.engine.open(3)
+        until("fetch") { names().size == 1 }
+        rig.desktop("""{"v":1,"type":"events","task":3,"events":[],"latest":0,"request":"${names()[0]}"}""", "empty")
+        until("acked") { "empty" in rig.acked }
+        delay(200)
+        assertEquals("answered: not asked again", 1, names().size)
+        rig.desktop(events(1..1, 1), "push")
+        until("stored") { rig.store.lastSeq("mac", 3) == 1L }
+        rig.engine.stop()
+    }
+
+    /** So does one from a computer that doesn't name its answers: nothing is pushed empty. */
+    @Test
+    fun anUnnamedEmptyFirstPageIsNotAskedForAgain() = test {
+        val rig = Rig(SyncEngine.Timing(backoff = { 5L }, fetchAgain = 50))
+        rig.online()
+        rig.desktop(overview(1, 3 to 0), "o")
+        until("overview") { "o" in rig.acked }
+        fun asked() = rig.received.count { it.text("type") == "fetch" && it["task"]?.jsonPrimitive?.longOrNull == 3L }
+        rig.engine.open(3)
+        until("fetch") { asked() == 1 }
+        rig.desktop("""{"v":1,"type":"events","task":3,"events":[],"latest":0}""", "empty")
+        until("acked") { "empty" in rig.acked }
+        delay(200)
+        assertEquals("answered: not asked again", 1, asked())
+        rig.engine.stop()
+    }
+
+    /** A request whose asker stopped waiting isn't sent again on the next connection. */
+    @Test
+    fun aCancelledRequestIsNotSentAgain() = test {
+        val rig = Rig()
+        rig.online()
+        val waiting = background { rig.engine.requestTokenUsage(7, "t-1") }
+        until("asked") { rig.received.any { it.text("type") == "token_usage" } }
+        waiting.cancel()
+        delay(50)
+        rig.relay.drop(1006)
+        until("reconnect") { rig.relay.opens.get() == 2 }
+        rig.hello(true)
+        until("synced again") { rig.received.count { it.text("type") == "sync" } >= 2 }
+        delay(100)
+        assertEquals(1, rig.received.count { it.text("type") == "token_usage" })
+        rig.engine.stop()
+    }
+
+    /** An empty first page from a computer that has more by then (pushed while it read) asks for those. */
+    @Test
+    fun anEmptyFirstPageBehindTheComputerAsksAgain() = test {
+        val rig = Rig()
+        rig.online()
+        rig.desktop(overview(1, 3 to 0), "o")
+        until("overview") { "o" in rig.acked }
+        fun names() = rig.received.filter { it.text("type") == "fetch" && it["task"]?.jsonPrimitive?.longOrNull == 3L }.map { it.text("request") }
+        rig.engine.open(3)
+        until("fetch") { names().size == 1 }
+        rig.desktop("""{"v":1,"type":"events","task":3,"events":[],"latest":1,"request":"${names()[0]}"}""")
+        until("asked again") { names().size == 2 }
+        rig.desktop(events(1..1, 1, names()[1]))
+        until("stored") { rig.store.lastSeq("mac", 3) == 1L }
+        rig.engine.stop()
+    }
+
+    /** After an empty first page, a push past what comes next (the one before it lost) asks for the ones between. */
+    @Test
+    fun aPushPastAnEmptyFirstPageAsksForTheGap() = test {
+        val rig = Rig()
+        rig.online()
+        rig.desktop(overview(1, 3 to 0), "o")
+        until("overview") { "o" in rig.acked }
+        fun names() = rig.received.filter { it.text("type") == "fetch" && it["task"]?.jsonPrimitive?.longOrNull == 3L }.map { it.text("request") }
+        rig.engine.open(3)
+        until("fetch") { names().size == 1 }
+        rig.desktop("""{"v":1,"type":"events","task":3,"events":[],"latest":0,"request":"${names()[0]}"}""")
+        rig.desktop(events(2..2, 2))
+        until("asked again") { names().size == 2 }
+        rig.desktop(events(1..2, 2, names()[1]))
+        until("stored") { rig.store.lastSeq("mac", 3) == 2L }
+        rig.engine.stop()
+    }
+
+    /** Unlinked, what waits is told at once. */
+    @Test
+    fun unlinkingEndsWhatWaits() = test {
+        val rig = Rig()
+        rig.online()
+        val waiting = background { assertEquals(AppError.offlineToView, rig.engine.requestChanges(4)) }
+        until("asked") { rig.received.any { it.text("type") == "changes" } }
+        rig.relay.drop(4401)
+        waiting.await()
+    }
+
+    /** A first page that comes once the task was left isn't kept: the task wasn't fetched ahead. */
+    @Test
+    fun aFirstPageAfterLeavingIsNotKept() = test {
+        val rig = Rig()
+        rig.online()
+        // Opened before an overview came: not one of the recent tasks fetched ahead.
+        rig.engine.open(3)
+        until("fetch") { rig.received.any { it.text("type") == "fetch" } }
+        val name = rig.received.last { it.text("type") == "fetch" }.text("request")
+        rig.engine.open(null)
+        rig.desktop(events(1..6, 6, name), "late")
+        until("acked") { "late" in rig.acked }
+        assertEquals(0L, rig.store.lastSeq("mac", 3))
+        rig.engine.stop()
+    }
+
+    /** A round waiting when the connection comes back is asked for once, not again as a wanted round too. */
+    @Test
+    fun aWaitingRoundIsAskedForOnceOnReconnect() = test {
+        val rig = Rig()
+        background { rig.engine.requestReviewRound(4, 1) }
+        delay(50)
+        rig.online()
+        until("asked") { rig.received.any { it.text("type") == "review_round" } }
+        delay(100)
+        assertEquals(1, rig.received.count { it.text("type") == "review_round" })
+        rig.engine.stop()
+    }
+
+    /** Accounts from a computer that doesn't name its answers answer every accounts request waiting. */
+    @Test
+    fun unnamedAccountsAnswerAllThatWait() = test {
+        val rig = Rig()
+        rig.online()
+        val first = background { assertNull(rig.engine.requestAccounts()) }
+        val second = background { assertNull(rig.engine.requestAccounts(force = true)) }
+        until("asked") { rig.received.count { it.text("type") == "accounts" } == 2 }
+        rig.desktop("""{"v":1,"type":"accounts","at":1,"autoSwitch":false,"agents":[]}""")
+        first.await()
+        second.await()
+        rig.engine.stop()
+    }
+
+    /** A request made before the connection is up waits for it and goes then; it returns once its answer came, known by
+     *  its name. */
+    @Test
+    fun aRequestWaitsForTheConnectionAndItsAnswer() = test {
+        val rig = Rig()
+        val answered = background { assertNull(rig.engine.requestChanges(4)) }
+        delay(50)
+        assertTrue("not sent before the connection is up", rig.received.isEmpty())
+        rig.online()
+        until("asked") { rig.received.any { it.text("type") == "changes" } }
+        val name = rig.received.last { it.text("type") == "changes" }.text("request")
+        assertTrue(!name.isNullOrEmpty())
+        rig.desktop("""{"v":1,"type":"changes","task":4,"error":"needsGit","request":"$name"}""")
+        answered.await()
+        rig.engine.stop()
+    }
+
+    /** An answer from a computer that doesn't give names back answers the oldest request of its kind; one named for
+     *  another request doesn't. */
+    @Test
+    fun anUnnamedAnswerAnswersTheOldestOfItsKind() = test {
+        val rig = Rig(SyncEngine.Timing(backoff = { 5L }, answer = 300))
+        rig.online()
+        var first: AppError? = AppError.network
+        var other: AppError? = null
+        val a = background { first = rig.engine.requestModels("claude") }
+        val b = background { other = rig.engine.requestModels("codex") }
+        until("asked") { rig.received.count { it.text("type") == "models" } == 2 }
+        rig.desktop("""{"v":1,"type":"models","agent":"claude","models":[],"request":"someone-else"}""")
+        rig.desktop("""{"v":1,"type":"models","agent":"claude","models":[]}""")
+        a.await()
+        b.await()
+        assertNull(first)
+        assertEquals("codex's wasn't answered", AppError.noAnswer, other)
+        rig.engine.stop()
+    }
+
+    /** Unanswered, a request gives up and says why: no answer, or the computer away all along. */
+    @Test
+    fun aRequestGivesUpAndSaysWhy() = test {
+        val rig = Rig(SyncEngine.Timing(backoff = { 5L }, answer = 100))
+        assertEquals(AppError.offlineToView, rig.engine.requestFileDiff(4, "a", "b", "x", null))
+        rig.online()
+        assertEquals(AppError.noAnswer, rig.engine.requestFileDiff(4, "a", "b", "x", null))
+        rig.relay.push("""{"type":"presence","device":"mac","online":false}""")
+        until("away") { rig.engine.link.value == SyncEngine.Link.Connected(false) }
+        assertEquals("said at once", AppError.offlineToView, rig.engine.requestFileDiff(4, "a", "b", "x", null))
+        rig.engine.stop()
+    }
+
+    /** The connection drops before the answer: the request goes again on the next one. */
+    @Test
+    fun aRequestCutOffGoesAgain() = test {
+        val rig = Rig()
+        rig.online()
+        val answered = background { assertNull(rig.engine.requestBranches("shop")) }
+        fun asked() = rig.received.filter { it.text("type") == "branches" }.map { it.text("request") }
+        until("asked") { asked().size == 1 }
+        rig.relay.drop(1006)
+        until("reconnect") { rig.relay.opens.get() == 2 }
+        rig.hello(true)
+        until("asked again") { asked().size == 2 }
+        assertEquals("under the same name", asked()[0], asked()[1])
+        rig.desktop("""{"v":1,"type":"branches","project":"shop","branch":"main","branches":["main"],"request":"${asked()[0]}"}""")
+        answered.await()
+        rig.engine.stop()
+    }
+
     @Test
     fun roundsAskedOfflineAreAskedOnceBack() = test {
         val rig = Rig()
         val changes = mutableListOf<SyncEngine.Change>()
         val watching = launch(start = CoroutineStart.UNDISPATCHED) { rig.engine.changes.collect { changes += it } }
-        rig.engine.requestReviewRound(4, 1)
+        background { rig.engine.requestReviewRound(4, 1) }
         rig.online()
         until("asked") { rig.received.any { it.text("type") == "review_round" && it["round"]?.jsonPrimitive?.int == 1 } }
         rig.desktop("""{"v":1,"type":"review_round","task":4,"round":1,"unavailable":true}""")
         until("unavailable") { SyncEngine.Change.RoundUnavailable(4, 1) in changes }
         assertNull(rig.store.reviewRound("mac", 4, 1))
+        watching.cancel()
+        rig.engine.stop()
+    }
+
+    /** A folder listing asked for before the last one is dropped when it comes later: it would show the wrong folder. */
+    @Test
+    fun anEarlierFolderListingIsDropped() = test {
+        val rig = Rig()
+        val changes = mutableListOf<SyncEngine.Change>()
+        val watching = launch(start = CoroutineStart.UNDISPATCHED) { rig.engine.changes.collect { changes += it } }
+        rig.online()
+        background { rig.engine.requestFolders("/slow") }
+        until("asked first") { rig.received.any { it.text("type") == "folders" } }
+        background { rig.engine.requestFolders() }
+        until("asked") { rig.received.count { it.text("type") == "folders" } == 2 }
+        val asked = rig.received.filter { it.text("type") == "folders" }.map { it.text("request") }
+        assertTrue(asked[0] != null && asked[1] != null && asked[0] != asked[1])
+        rig.desktop("""{"v":1,"type":"folders","path":"/slow","folders":[],"request":"${asked[0]}"}""")
+        rig.desktop("""{"v":1,"type":"folders","path":"/home","folders":[],"request":"${asked[1]}"}""")
+        until("listed") { changes.any { it is SyncEngine.Change.Folders } }
+        assertEquals(listOf("/home"), changes.filterIsInstance<SyncEngine.Change.Folders>().map { it.path })
         watching.cancel()
         rig.engine.stop()
     }
@@ -881,6 +1164,27 @@ class SyncTest {
         slow.relay.drop(1006)
         assertEquals(AppError.noReply, answer.await())
         slow.engine.stop()
+    }
+
+    /** Stopped (in the background), the link isn't said to be up: a request made then waits, and goes out once started
+     *  again. */
+    @Test
+    fun aStoppedLinkIsNotConnected() = test {
+        val rig = Rig()
+        rig.online()
+        rig.engine.stop()
+        assertEquals(SyncEngine.Link.Connecting, rig.engine.link.value)
+        val answered = background { assertNull(rig.engine.requestChanges(4)) }
+        delay(50)
+        assertTrue("nothing sent while stopped", rig.received.none { it.text("type") == "changes" })
+        rig.engine.start()
+        until("reconnect") { rig.relay.opens.get() == 2 }
+        rig.hello(true)
+        until("asked") { rig.received.any { it.text("type") == "changes" } }
+        val name = rig.received.last { it.text("type") == "changes" }.text("request")
+        rig.desktop("""{"v":1,"type":"changes","task":4,"error":"needsGit","request":"$name"}""")
+        answered.await()
+        rig.engine.stop()
     }
 
     @Test
@@ -1174,5 +1478,90 @@ class LocalhostSyncTest {
         rig.hello(false)
         until("connected") { rig.engine.link.value == SyncEngine.Link.Connected(false) }
         assertEquals(AppError.computerOffline, errorOf { rig.engine.load(LocalhostTarget(3000, "/")) })
+    }
+}
+
+/** The terminal on the phone: opened without a mailbox, drawn frames acknowledged, typing numbered, reopened after a reconnect. */
+class TerminalSyncTest {
+    private fun test(body: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) = runBlocking { body() }
+
+    private fun Rig.sent(type: String) = received.filter { it.text("type") == type }
+
+    @Test
+    fun mirrorsTheTerminalAndTypesIntoIt() = test {
+        val rig = Rig()
+        rig.online()
+        val session = rig.engine.openTerminal(7)
+        val seen = CopyOnWriteArrayList<TerminalEvent>()
+        val reader = launch { session.events.collect { seen += it } }
+        until("open") { rig.sent("terminal_open").isNotEmpty() }
+        val open = rig.sent("terminal_open")[0]
+        assertEquals(7L, open.getValue("task").jsonPrimitive.long)
+        assertEquals(1000L, open.getValue("at").jsonPrimitive.long)
+        val id = open.text("id")
+        assertTrue(rig.relay.sent.any { it.text("type") == "send" && it["transient"]?.jsonPrimitive?.contentOrNull == "true" })
+
+        rig.desktop("""{"v":1,"type":"terminal_output","id":"$id","seq":1,"reset":true,"cols":80,"rows":24,"data":"JCA=","input":0}""")
+        until("snapshot") { TerminalEvent.Step(TerminalStep.Reset(80, 24, "$ ".toByteArray()), 1) in seen }
+        assertTrue(TerminalEvent.State(TerminalSession.State.Live) in seen)
+        session.drawn(1)
+        until("ack") { rig.sent("terminal_ack").any { it.getValue("seq").jsonPrimitive.long == 1L } }
+
+        session.type("ls")
+        session.key("enter")
+        session.type("\u001b[?1;2c") // the phone's own answer: not typed
+        until("input") { rig.sent("terminal_input").size == 2 }
+        assertEquals(listOf("ls", "\r"), rig.sent("terminal_input").map { it.text("data") })
+        assertEquals(listOf(1L, 2L), rig.sent("terminal_input").map { it.getValue("seq").jsonPrimitive.long })
+
+        // A gap asks for a fresh snapshot.
+        rig.desktop("""{"v":1,"type":"terminal_output","id":"$id","seq":3,"data":"","input":2}""")
+        until("resync") { rig.sent("terminal_ack").any { it["resync"]?.jsonPrimitive?.contentOrNull == "true" } }
+
+        rig.desktop("""{"v":1,"type":"terminal_end","id":"$id","error":"terminalEnded"}""")
+        until("ended") { TerminalEvent.Ended(AppError("terminalEnded")) in seen }
+        session.close()
+        reader.cancel()
+    }
+
+    /** Opened while the computer is away: offline, not connecting, until it is back; live only once it has a snapshot. */
+    @Test
+    fun openedWhileTheComputerIsAwayItWaitsOffline() = test {
+        val rig = Rig()
+        rig.online()
+        rig.relay.push("""{"type":"presence","device":"mac","online":false}""")
+        until("away") { rig.engine.link.value == SyncEngine.Link.Connected(false) }
+        val session = rig.engine.openTerminal(7)
+        val seen = CopyOnWriteArrayList<TerminalEvent>()
+        val reader = launch { session.events.collect { seen += it } }
+        until("offline") { TerminalEvent.State(TerminalSession.State.Offline) in seen }
+        assertTrue(rig.sent("terminal_open").isEmpty())
+        rig.relay.push("""{"type":"presence","device":"mac","online":true}""")
+        until("opened") { rig.sent("terminal_open").size == 1 }
+        val id = rig.sent("terminal_open")[0].text("id")
+
+        rig.desktop("""{"v":1,"type":"terminal_output","id":"$id","seq":2,"data":"bHM="}""")
+        kotlinx.coroutines.delay(200)
+        assertTrue("nothing to show yet", TerminalEvent.State(TerminalSession.State.Live) !in seen)
+        rig.desktop("""{"v":1,"type":"terminal_output","id":"$id","seq":3,"reset":true,"cols":80,"rows":24,"data":"JCA="}""")
+        until("live") { TerminalEvent.State(TerminalSession.State.Live) in seen }
+        session.close()
+        reader.cancel()
+    }
+
+    @Test
+    fun aReconnectOpensANewStream() = test {
+        val rig = Rig()
+        rig.online()
+        val session = rig.engine.openTerminal(7)
+        until("open") { rig.sent("terminal_open").size == 1 }
+        val first = rig.sent("terminal_open")[0].text("id")
+        rig.relay.push("""{"type":"presence","device":"mac","online":false}""")
+        until("offline") { rig.engine.link.value == SyncEngine.Link.Connected(false) }
+        rig.relay.push("""{"type":"presence","device":"mac","online":true}""")
+        until("reopened") { rig.sent("terminal_open").size == 2 }
+        assertTrue(rig.sent("terminal_open")[1].text("id") != first)
+        session.close()
+        until("closed") { rig.sent("terminal_close").isNotEmpty() }
     }
 }

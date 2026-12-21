@@ -141,6 +141,16 @@ host_commands! {
         Ok(())
     }
 
+    /// The project of quick tasks (made on first use): a new task in it needs no project and no git.
+    fn scratch_project(host) -> String {
+        Ok(host.engine().scratch_project()?.0)
+    }
+
+    /// Keeps a quick task as a project of its own (its folder stays where it is); the project's id.
+    fn keep_as_project(host, task: u64, name: Option<String>) -> String {
+        Ok(host.engine().keep_as_project(TaskId(task), name.as_deref())?.0)
+    }
+
     fn add_project(host, path: String) -> String {
         check_project_access(Path::new(&path))?;
         Ok(host.engine().add_project(Path::new(&path))?.0)
@@ -184,15 +194,45 @@ host_commands! {
     /// The project's git repositories. `name` is the path relative to the project folder, empty when the project
     /// itself is the repository.
     fn project_repos(host, project: String) -> Vec<RepoView> {
-        let root = project_root(host, &project)?;
-        check_project_access(&root)?;
-        Ok(duolo_engine::repos_in(&root)
+        let found =
+            host.engine().state().project(&ProjectId(project)).cloned().ok_or(UserError::ProjectNotFound)?;
+        check_project_access(&found.root)?;
+        // Looked for without the engine's lock: a big folder takes a while.
+        Ok(duolo_engine::project_repos(&found)
             .into_iter()
-            .map(|path| RepoView {
-                name: path.strip_prefix(&root).map(|p| p.display().to_string()).unwrap_or_default(),
-                path: path.display().to_string(),
+            .map(|path| {
+                let inside = path.strip_prefix(&found.root).ok().map(|p| p.display().to_string());
+                let base = found
+                    .repo_bases
+                    .iter()
+                    .find(|(repo, _)| duolo_core::paths::same_folder(repo, &path))
+                    .map(|(_, base)| base.clone());
+                RepoView {
+                    base,
+                    extra: inside.is_none(),
+                    // One from elsewhere is called by its folder's name.
+                    name: inside.unwrap_or_else(|| {
+                        path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+                    }),
+                    path: path.display().to_string(),
+                }
             })
             .collect())
+    }
+
+    /// Adds a repository from elsewhere to the project; its root.
+    fn add_existing_repo(host, project: String, path: String) -> String {
+        Ok(host.engine().add_existing_repo(&ProjectId(project), Path::new(&path))?.display().to_string())
+    }
+
+    /// The branch new tasks start from in `repo`, one of the project's repositories; none: the one checked out in it.
+    fn set_repo_base(host, project: String, repo: String, base: Option<String>) -> () {
+        host.engine().set_repo_base(&ProjectId(project), Path::new(&repo), base.as_deref())
+    }
+
+    /// Takes a repository added from elsewhere off the project; its folder stays.
+    fn remove_project_repo(host, project: String, path: String) -> () {
+        host.engine().remove_extra_repo(&ProjectId(project), Path::new(&path))
     }
 
     /// Creates a git repository in the project: the project folder itself when `name` is empty, otherwise a new
@@ -245,6 +285,29 @@ host_commands! {
             .map(|path| RepoView {
                 name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
                 path: path.display().to_string(),
+                extra: false,
+                base: None,
+            })
+            .collect())
+    }
+
+    /// The git repositories in `path`, a folder about to be added as a project: the folder itself when it is one,
+    /// otherwise those a project there would find in it, named by their path in it. Looks through the folder.
+    fn folder_repos(_host, path: String) -> Vec<RepoView> {
+        let root = PathBuf::from(&path);
+        Ok(duolo_engine::repos_in(&root)
+            .into_iter()
+            .map(|repo| RepoView {
+                name: repo
+                    .strip_prefix(&root)
+                    .ok()
+                    .filter(|inside| !inside.as_os_str().is_empty())
+                    .map(|inside| inside.display().to_string())
+                    .or_else(|| repo.file_name().map(|n| n.to_string_lossy().into_owned()))
+                    .unwrap_or_default(),
+                path: repo.display().to_string(),
+                extra: false,
+                base: None,
             })
             .collect())
     }
@@ -389,6 +452,11 @@ host_commands! {
 
     fn phone_creation_result(host, id: String) -> Option<CommandResult> {
         Ok(ops::created_by(&host.engine, &id))
+    }
+
+    /// The branches of one repository of a project of this host, for a phone's new task.
+    fn phone_repo_branches(host, project: String, repo: String) -> Option<(String, Vec<String>)> {
+        Ok(crate::phone::repo_branches(&host.engine, &project, &repo))
     }
 
     /// A file pasted for an agent on this host from another computer (the desktop's clipboard): saved under its
@@ -591,6 +659,9 @@ host_commands! {
         images: Option<Vec<duolo_core::Image>>,
         account: Option<String>,
         model: Option<String>,
+        dir: Option<String>,
+        repos: Option<Vec<String>>,
+        bases: Option<std::collections::BTreeMap<String, String>>,
     ) -> u64 {
         check_project_access(&project_root(host, &project)?)?;
         launches();
@@ -608,6 +679,9 @@ host_commands! {
             origin: None,
             images: images.unwrap_or_default(),
             model,
+            dir: dir.map(PathBuf::from),
+            repos: repos.unwrap_or_default().into_iter().map(PathBuf::from).collect(),
+            bases: bases.unwrap_or_default().into_iter().map(|(repo, base)| (PathBuf::from(repo), base)).collect(),
         };
         Ok(ops::create_task(&host.engine, &ProjectId(project), &prompt, &opts)?.0)
     }
@@ -738,7 +812,9 @@ host_commands! {
         if scroll.unwrap_or(false) {
             host.engine().write_scroll(key(task, agent), data.as_bytes())
         } else {
-            host.engine().write(key(task, agent), data.as_bytes())
+            let mut engine = host.engine();
+            engine.typed_on_desktop(key(task, agent), data.as_bytes());
+            engine.write(key(task, agent), data.as_bytes())
         }
     }
 
@@ -772,6 +848,12 @@ host_commands! {
         } else {
             host.engine().paste(key, &text, false)
         }
+    }
+
+    /// Dictated words sent with ↵ at this computer: typed into the input box and Enter pressed, as if the user typed
+    /// them (see `Engine::type_for_user`). False when a dialog is on screen: the words stay unsent in the box.
+    fn send_dictated(host, task: u64, agent: u32, text: String) -> bool {
+        ops::send_dictated(&host.engine, key(task, agent), &text)
     }
 
     /// The size of one agent's terminal: in a split, each pane has its own.
@@ -812,16 +894,67 @@ host_commands! {
     }
 
     /// Commits uncommitted changes and merges the task's branch into its base. When it can't fast-forward, creates
-    /// a merge commit only with `merge_commit`. `base` is the branch the user confirmed merging into.
-    fn merge_task(host, task: u64, message: String, merge_commit: bool, base: Option<String>) -> view::MergedView {
-        let result = ops::merge_task(&host.engine, TaskId(task), &message, merge_commit, base.as_deref())?;
+    /// a merge commit only with `merge_commit`. `base` is the task's base the user confirmed; `into`, a local branch
+    /// they picked to merge into instead, this once. `push` then pushes the task's branch and the merge (an older
+    /// window doesn't send it: no push).
+    fn merge_task(
+        host,
+        task: u64,
+        message: String,
+        merge_commit: bool,
+        base: Option<String>,
+        into: Option<String>,
+        push: Option<bool>,
+    ) -> view::MergedView {
+        let (base, into, push) = (base.as_deref(), into.as_deref(), push.unwrap_or(false));
+        let result = ops::merge_task(&host.engine, TaskId(task), &message, merge_commit, base, into, push)?;
         Ok(view::MergedView {
             base: result.merged.base,
             commit: result.merged.commit,
             fast_forward: result.merged.fast_forward,
             committed: result.committed,
             worktree: result.merged.worktree.map(|p| p.display().to_string()),
+            pushed: result.pushed,
         })
+    }
+
+    /// Pushes a merge whose push failed: the task's branch, then `into` (the task's base when absent). Returns the
+    /// remote.
+    fn push_merge(host, task: u64, into: Option<String>) -> String {
+        ops::push_merge(&host.engine, TaskId(task), into.as_deref())
+    }
+
+    /// What merging the task into its base would do now: anything to merge, and the files that would conflict.
+    fn merge_check(host, task: u64) -> view::MergeCheckView {
+        let (base, check) = ops::merge_check(&host.engine, TaskId(task))?;
+        Ok(view::MergeCheckView {
+            base,
+            ahead: check.ahead,
+            uncommitted: check.uncommitted,
+            conflicts: check.conflicts,
+            has_remote: check.has_remote,
+        })
+    }
+
+    /// Each of the task's repositories with its branch's pull request and how its checks went. Asks GitHub: called
+    /// when the user looks, not polled.
+    fn task_pull_requests(host, task: u64) -> Vec<view::RepoPrView> {
+        Ok(duolo_engine::changes::task_pull_requests(&host.engine, TaskId(task))?
+            .into_iter()
+            .map(|r| view::RepoPrView {
+                name: r.name,
+                branch: r.branch,
+                pr: r.pr.map(|p| view::PrStatusView {
+                    number: p.number,
+                    url: p.url,
+                    title: p.title,
+                    state: p.state,
+                    draft: p.draft,
+                    checks: p.checks.code(),
+                }),
+                error: r.error,
+            })
+            .collect())
     }
 
     /// Which remote branches a pull request can go to, and the default.
@@ -832,8 +965,19 @@ host_commands! {
 
     /// Commits uncommitted changes, pushes the task's branch and opens a pull request into the remote's `base`
     /// with `gh`.
-    fn create_pr(host, task: u64, message: String, title: String, body: String, base: String) -> view::PullRequestView {
-        let pr = ops::pull_request(&host.engine, TaskId(task), &message, &title, &body, Some(&base))?;
+    fn create_pr(
+        host,
+        task: u64,
+        message: String,
+        title: String,
+        body: String,
+        base: String,
+        draft: Option<bool>,
+    ) -> view::PullRequestView {
+        let prs =
+            ops::pull_request(&host.engine, TaskId(task), &message, &title, &body, Some(&base), draft.unwrap_or(false))?;
+        // The main repository's: the others show in the task's pull requests.
+        let pr = prs.into_iter().next().ok_or(duolo_core::UserError::TaskNotFound)?;
         Ok(view::PullRequestView { url: pr.url, existed: pr.existed })
     }
 }
@@ -855,6 +999,12 @@ impl From<duolo_git::BaseBranch> for BranchView {
 pub struct RepoView {
     name: String,
     path: String,
+    /// Added to the project from elsewhere (it can be taken off again); otherwise found in the project's folder.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    extra: bool,
+    /// The branch new tasks start from in it (project settings); none: the one checked out in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    base: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1022,6 +1172,24 @@ mod tests {
         assert_eq!(icon["paths"], json!([{ "d": "M0 0h16v16z" }]));
         assert_eq!(crate::phone::agent_option(&host.engine(), &AgentKind("claude".into())).icon, None);
         assert_eq!(dispatch(&host, "agent_icon", json!({ "kind": "claude" })).unwrap().unwrap(), json!(null));
+    }
+
+    /// A phone's new task in a project of this host (the desktop asks for it): one repository's branches.
+    #[test]
+    fn a_host_gives_the_branches_of_one_repository_of_its_project() {
+        let (dir, host) = host();
+        let plain = dir.path().join("shop");
+        std::fs::create_dir(&plain).unwrap();
+        let project = host.engine().add_project(&plain).unwrap();
+        for name in ["api", "web"] {
+            duolo_engine::ops::add_repo(&host.engine, &project, Some(name)).unwrap();
+        }
+        let params = json!({ "project": project.0, "repo": "web" });
+        let found = dispatch(&host, "phone_repo_branches", params).unwrap().unwrap();
+        let (branch, branches): (String, Vec<String>) = serde_json::from_value(found).unwrap();
+        assert!(!branch.is_empty() && branches.contains(&branch), "{branch} {branches:?}");
+        let params = json!({ "project": project.0, "repo": "nope" });
+        assert_eq!(dispatch(&host, "phone_repo_branches", params).unwrap().unwrap(), json!(null));
     }
 
     #[test]

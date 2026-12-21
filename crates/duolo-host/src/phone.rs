@@ -3,7 +3,7 @@
 //! with this computer's (docs/design/wsl-host.md, section 9). The theme and reminders stay the desktop's.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -38,27 +38,96 @@ const AUTOMATION_SUMMARIES: usize = 5;
 /// 项目的分支列表多久重新读一次（要跑 git，不放进 250 毫秒一次的快照里）。
 const BRANCHES_TTL: Duration = Duration::from_secs(60);
 
-/// 读到分支列表的时间（还没读到时为空）、当前分支、所有分支，以及是不是正在后台读。
+/// How long phones are shown a project that couldn't be added.
+const ADDING_FAILED_SHOWN: Duration = Duration::from_secs(600);
+
+/// What was read for one key, when (none yet: never), and whether it is being read again in the background.
 #[derive(Debug, Default)]
-struct Branches {
+struct Cached<T> {
     at: Option<Instant>,
-    branch: String,
-    list: Vec<String>,
+    value: T,
     reading: bool,
 }
 
-/// 各项目的分支列表。调用方拿着引擎的锁，所以只回上次读到的，过期了在后台线程里重新读（要跑 git），
-/// 读到以后下一次总览就带上。
-#[derive(Debug, Default, Clone)]
-struct BranchCache(Arc<Mutex<HashMap<String, Branches>>>);
+/// What the overview reads off the disk, by key (a project's folder). The caller holds the engine's lock, so it
+/// gets what was read last and a stale entry is read again on a thread of its own (git, a folder walk); the next
+/// overview has it.
+#[derive(Debug)]
+struct BgCache<T>(Arc<Mutex<HashMap<String, Cached<T>>>>);
 
-/// 读一个项目的当前分支和所有分支。
-type ReadBranches = fn(&Path) -> (String, Vec<String>);
+impl<T> Default for BgCache<T> {
+    fn default() -> Self {
+        Self(Arc::default())
+    }
+}
+
+impl<T> Clone for BgCache<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+/// The projects' current branch and all their branches.
+type BranchCache = BgCache<(String, Vec<String>)>;
 
 /// The most branches a project lists to phones: the overview has to stay small, and phones search what they get.
 const PHONE_BRANCHES: usize = 200;
 
 /// The local branches, then the remote ones with no local branch of the same name (`duolo_git::base_branches`).
+/// The branches of repository `repo` (as phones name it) of `project`, as phones are sent them.
+pub(crate) fn repo_branches(
+    engine: &Mutex<duolo_engine::Engine>,
+    project: &str,
+    repo: &str,
+) -> Option<(String, Vec<String>)> {
+    let id = duolo_core::ProjectId(project.to_string());
+    let path = duolo_engine::dispatch::repos_named(engine, &id, &[repo.to_string()]).ok()?.pop()?;
+    Some(read_branches(&path))
+}
+
+/// How many folders a phone is shown of one folder: the rest are left out (it browses into one instead).
+const PHONE_FOLDERS: usize = 500;
+
+/// The folders in `path` on this computer, for a phone adding one as a project ([`duolo_core::wire::PhoneMessage::Folders`]):
+/// the folder's own path, the one above it, and those in it by name (hidden ones left out), each marked when it is a
+/// repository. None: the home folder. `Err` is an error code.
+pub(crate) fn list_folders(
+    path: Option<&str>,
+) -> Result<(String, Option<String>, Vec<duolo_core::wire::FolderEntry>), String> {
+    let root = match path.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => PathBuf::from(p),
+        None => duolo_core::process::home_dir(),
+    };
+    let not_a_folder = || duolo_core::UserError::NotAFolder { path: root.display().to_string() }.code().to_string();
+    if !root.is_absolute() {
+        return Err(not_a_folder());
+    }
+    let entries = std::fs::read_dir(&root).map_err(|_| not_a_folder())?;
+    let mut folders: Vec<duolo_core::wire::FolderEntry> = entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path();
+            // A link to a folder counts as one (`is_dir` follows it).
+            (!name.starts_with('.') && path.is_dir()).then(|| duolo_core::wire::FolderEntry {
+                repo: path.join(".git").exists(),
+                path: path.display().to_string(),
+                name,
+            })
+        })
+        .collect();
+    folders.sort_by_key(|f| f.name.to_lowercase());
+    folders.truncate(PHONE_FOLDERS);
+    let parent = root.parent().map(|p| p.display().to_string());
+    Ok((root.display().to_string(), parent, folders))
+}
+
+/// The branch new tasks start from in some of a project's repositories (project settings), by the names phones know
+/// them by ([`ProjectOverview::repos`]).
+fn repo_bases(project: &duolo_core::Project) -> std::collections::BTreeMap<String, String> {
+    project.repo_bases.iter().map(|(repo, base)| (duolo_engine::repo_name(&project.root, repo), base.clone())).collect()
+}
+
 fn read_branches(root: &Path) -> (String, Vec<String>) {
     let list = duolo_git::base_branches(root).unwrap_or_default();
     (
@@ -84,26 +153,78 @@ fn last_preview(last: &str) -> String {
     truncate_chars(last, LAST_CHARS)
 }
 
-impl BranchCache {
-    fn get(&self, root: &str, ttl: Duration, read: ReadBranches) -> (String, Vec<String>) {
+impl<T: Clone + Default + Send + 'static> BgCache<T> {
+    /// What is kept for `key` now, if it was ever read.
+    #[cfg(test)]
+    fn peek(&self, key: &str) -> Option<T> {
+        let cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        cache.get(key).filter(|entry| entry.at.is_some()).map(|entry| entry.value.clone())
+    }
+
+    fn get(&self, key: &str, ttl: Duration, read: impl FnOnce() -> T + Send + 'static) -> T {
+        self.get_then(key, ttl, read, |_, _| {})
+    }
+
+    /// [`Self::get`], and once a new value is kept, `changed` is told (when it differs from the one kept before):
+    /// told after it is kept, so one who reads it then gets the new value.
+    fn get_raising(
+        &self,
+        key: &str,
+        ttl: Duration,
+        read: impl FnOnce() -> T + Send + 'static,
+        changed: Option<Arc<duolo_core::wake::Signal>>,
+    ) -> T
+    where
+        T: PartialEq,
+    {
+        self.get_then(key, ttl, read, move |had, now| {
+            if had.is_none_or(|had| had != *now) {
+                changed.inspect(|c| c.raise());
+            }
+        })
+    }
+
+    /// [`Self::get`], `then` given the value kept before (None: never read) and the new one, once that is kept.
+    fn get_then(
+        &self,
+        key: &str,
+        ttl: Duration,
+        read: impl FnOnce() -> T + Send + 'static,
+        then: impl FnOnce(Option<T>, &T) + Send + 'static,
+    ) -> T {
         let mut cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = cache.entry(root.to_string()).or_default();
+        let entry = cache.entry(key.to_string()).or_default();
         let stale = entry.at.is_none_or(|at| at.elapsed() >= ttl);
         if stale && !entry.reading {
             entry.reading = true;
             let cache = self.clone();
-            let root = root.to_string();
-            let spawned = std::thread::Builder::new().name("duolo-branches".into()).spawn(move || {
-                let (branch, list) = read(Path::new(&root));
-                let mut cache = cache.0.lock().unwrap_or_else(|e| e.into_inner());
-                cache.insert(root, Branches { at: Some(Instant::now()), branch, list, reading: false });
+            let key = key.to_string();
+            let spawned = std::thread::Builder::new().name("duolo-phone-read".into()).spawn(move || {
+                let value = read();
+                let had = {
+                    let mut cache = cache.0.lock().unwrap_or_else(|e| e.into_inner());
+                    let kept = Cached { at: Some(Instant::now()), value: value.clone(), reading: false };
+                    cache.insert(key, kept).filter(|had| had.at.is_some()).map(|had| had.value)
+                };
+                // Kept first: one told reads the new value.
+                then(had, &value);
             });
             if spawned.is_err() {
                 entry.reading = false;
             }
         }
-        (entry.branch.clone(), entry.list.clone())
+        entry.value.clone()
     }
+}
+
+/// A project's repositories as phones name them ([`ProjectOverview::repos`]): by their folder in it, one from
+/// elsewhere by its own name. None when it holds one or none: a task there needs no choice.
+fn repo_names(project: &duolo_core::Project) -> Vec<String> {
+    let repos = duolo_engine::project_repos(project);
+    if repos.len() < 2 {
+        return Vec::new();
+    }
+    repos.iter().map(|r| duolo_engine::repo_name(&project.root, r)).collect()
 }
 
 /// One run of an automation as phones get it; `stopped` as [`LatestRuns::stopped`] tells, `summary` false leaves its
@@ -137,11 +258,23 @@ fn run_overview(stopped: bool, r: &AutomationRun, summary: bool) -> AutomationRu
 #[derive(Debug, Default)]
 pub struct PhoneView {
     branches: BranchCache,
+    /// Each project's repositories, by its folder (a walk of the folder: read like the branches).
+    repos: BgCache<Vec<String>>,
+    /// Projects being added from a phone ([`Overview::adding`]), with when a failed one gave up.
+    adding: Mutex<Vec<(duolo_core::wire::AddingProject, Option<Instant>)>>,
     /// The token usage plugin is on: phones may ask for the tokens used ([`feature::TOKEN_USAGE`]).
     tokens: AtomicBool,
+    /// Raised when a read in the background found something new, for the snapshot loop to push it to phones.
+    changes: std::sync::OnceLock<Arc<duolo_core::wake::Signal>>,
 }
 
 impl PhoneView {
+    /// What to raise when a project's repositories, read in the background, came out different: phones see them
+    /// without waiting for something else to change.
+    pub fn raise_on_change(&self, changes: Arc<duolo_core::wake::Signal>) {
+        let _ = self.changes.set(changes);
+    }
+
     /// The token usage plugin was turned on or off.
     pub fn set_token_usage(&self, on: bool) {
         self.tokens.store(on, Ordering::Relaxed);
@@ -152,7 +285,31 @@ impl PhoneView {
     }
 
     fn branches_of(&self, root: &str) -> (String, Vec<String>) {
-        self.branches.get(root, BRANCHES_TTL, read_branches)
+        let at = root.to_string();
+        self.branches.get(root, BRANCHES_TTL, move || read_branches(Path::new(&at)))
+    }
+
+    fn repos_of(&self, project: &duolo_core::Project) -> Vec<String> {
+        let found = project.clone();
+        let key = project.root.display().to_string();
+        self.repos.get_raising(&key, BRANCHES_TTL, move || repo_names(&found), self.changes.get().cloned())
+    }
+
+    /// Projects being added from a phone; failures shown for a while, then left out.
+    fn adding(&self) -> Vec<duolo_core::wire::AddingProject> {
+        let mut adding = self.adding.lock().unwrap_or_else(|e| e.into_inner());
+        adding.retain(|(_, failed)| failed.is_none_or(|at| at.elapsed() < ADDING_FAILED_SHOWN));
+        adding.iter().map(|(a, _)| a.clone()).collect()
+    }
+
+    /// Sets how the project being added to folder `name` goes: `None` takes it off the list (it was added).
+    fn set_adding(&self, name: &str, now: Option<duolo_core::wire::AddingProject>) {
+        let mut adding = self.adding.lock().unwrap_or_else(|e| e.into_inner());
+        adding.retain(|(a, _)| a.name != name);
+        if let Some(a) = now {
+            let failed = a.error.is_some().then(Instant::now);
+            adding.push((a, failed));
+        }
     }
 
     fn automations_overview(engine: &Engine) -> Vec<AutomationOverview> {
@@ -200,8 +357,14 @@ impl PhoneView {
                 continue;
             }
             // 调度 bot 所在的项目也不算项目：bot 置顶，见 `Overview::bot`。
+            let scratch = snapshot.scratch_project.as_deref() == Some(project.id.as_str());
             if snapshot.bot_project.as_deref() != Some(project.id.as_str()) {
-                let (branch, branches) = self.branches_of(&project.root);
+                // Quick tasks' folder isn't a repository: no branches to read.
+                let (branch, branches) = if scratch { Default::default() } else { self.branches_of(&project.root) };
+                let (repos, repo_bases) = match engine.state().project(&duolo_core::ProjectId(project.id.clone())) {
+                    Some(found) if !scratch => (self.repos_of(found), repo_bases(found)),
+                    _ => Default::default(),
+                };
                 projects.push(ProjectOverview {
                     id: project.id.clone(),
                     name: project.name.clone(),
@@ -210,6 +373,9 @@ impl PhoneView {
                     host: None,
                     missing: Vec::new(),
                     agents: None,
+                    repos,
+                    repo_bases,
+                    quick: scratch,
                 });
             }
             for task in &project.tasks {
@@ -244,7 +410,11 @@ impl PhoneView {
                     branch: task.branch.clone(),
                     status: status.to_string(),
                     state: task.state,
-                    repo: task.repo.clone(),
+                    // A multi-repo task: its main repository and how many more, as phones show the repository.
+                    repo: match task.checkouts.as_slice() {
+                        [main, more @ ..] if !more.is_empty() => format!("{} +{}", main.name, more.len()),
+                        _ => task.repo.clone(),
+                    },
                     writer: option(engine, &writer_kind),
                     reviewer: option(engine, &reviewer),
                     updated_at: digest.at.max(task.created_at * 1000),
@@ -292,6 +462,22 @@ impl PhoneView {
                 });
             }
         }
+        // Quick tasks before the first: phones start one in the scratch project, made when it is (see
+        // `QUICK_PROJECT`). Listed after the others, as the desktop does.
+        if snapshot.scratch_project.is_none() {
+            projects.push(ProjectOverview {
+                id: duolo_engine::QUICK_PROJECT.to_string(),
+                name: duolo_core::t("quick.project"),
+                branch: String::new(),
+                branches: Vec::new(),
+                host: None,
+                missing: Vec::new(),
+                agents: None,
+                repos: Vec::new(),
+                repo_bases: Default::default(),
+                quick: true,
+            });
+        }
         let agents = engine
             .available_agents()
             .iter()
@@ -308,6 +494,7 @@ impl PhoneView {
             // Phones that read windows get them cut from this whole one (`duolo_link::window`).
             older: None,
             older_plans: 0,
+            adding: self.adding(),
             projects,
             tasks,
             agents,
@@ -414,7 +601,8 @@ fn voice_overview(engine: &Engine) -> VoiceOverview {
     }
     VoiceOverview {
         disabled: false,
-        organize: settings.voice_organize.unwrap_or(engine.config().voice.organize),
+        // Phones send what was heard as soon as recognition ends, without the server cleaning it up.
+        organize: false,
         words: settings.voice_words,
     }
 }
@@ -495,6 +683,8 @@ pub fn remote_part(host: &str, name: &str, overview: Overview) -> RemotePart {
     let projects = overview
         .projects
         .into_iter()
+        // Quick tasks are started on this computer: one entry for them, not one more per host.
+        .filter(|p| p.id != duolo_engine::QUICK_PROJECT)
         .map(|p| ProjectOverview {
             id: crate::hosts::remote_project(host, &p.id),
             host: Some(name.to_string()),
@@ -563,6 +753,110 @@ pub fn command_on(
     Some((host, serde_json::from_value(value).ok()?))
 }
 
+/// Starts cloning for a phone ([`Command::CreateProject`]): `url` into the projects folder, or `urls` one after
+/// another into the folder `name` there, one project. Checked first (a bad URL, a folder already there are answered at
+/// once), then cloned on a thread of its own, its progress in the overview's `adding`, and added as a project once in.
+fn start_clone(state: &Arc<HostState>, name: Option<&str>, url: Option<&str>, urls: &[String]) -> CommandResult {
+    let refused = |err: anyhow::Error| CommandResult {
+        ok: false,
+        task: None,
+        error: Some(error_code(err)),
+        ..Default::default()
+    };
+    let planned = if urls.is_empty() {
+        let url = url.unwrap_or_default().trim().to_string();
+        duolo_engine::ops::clone_name(&url, name).map(|folder| {
+            let dest = duolo_core::process::projects_dir().join(&folder);
+            (dest.clone(), vec![(url, dest)])
+        })
+    } else {
+        duolo_engine::ops::clone_group(name, urls)
+    };
+    let (project_dir, clones) = match planned {
+        Ok(planned) => planned,
+        Err(err) => return refused(err),
+    };
+    let folder = project_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let busy = state.phone.adding().iter().any(|a| a.name == folder && a.error.is_none());
+    // A repository cloned already by a try that stopped at a later one is used as it is; anything else there is kept.
+    let taken = duolo_engine::ops::taken_clone(&clones);
+    let whole_taken = clones.len() == 1 && project_dir.exists();
+    if let Some(dest) = taken.filter(|_| !busy).or(whole_taken.then(|| &clones[0].1)) {
+        return refused(duolo_core::UserError::PathExists { path: dest.display().to_string() }.into());
+    }
+    if busy {
+        return refused(duolo_core::UserError::PathExists { path: project_dir.display().to_string() }.into());
+    }
+    let first_url = clones.first().map(|(u, _)| u.clone());
+    let adding = move |folder: &str, percent: Option<u8>, error: Option<String>| duolo_core::wire::AddingProject {
+        name: folder.to_string(),
+        url: first_url.clone(),
+        percent,
+        error,
+    };
+    state.phone.set_adding(&folder, Some(adding(&folder, None, None)));
+    let shared = state.clone();
+    let worker_folder = folder.clone();
+    let spawned = std::thread::Builder::new().name("duolo-phone-clone".into()).spawn(move || {
+        let (state, folder) = (shared, worker_folder);
+        let never = AtomicBool::new(false);
+        let count = clones.len() as u32;
+        let mut last = None;
+        let mut cloned: anyhow::Result<()> = Ok(());
+        for (at, (url, dest)) in clones.iter().enumerate() {
+            if dest.exists() {
+                continue;
+            }
+            if let Some(parent) = dest.parent() {
+                if let Err(err) = std::fs::create_dir_all(parent) {
+                    cloned = Err(err.into());
+                    break;
+                }
+            }
+            cloned = duolo_git::clone_with_progress(url, dest, &never, |p| {
+                // The whole of it, each repository an equal part. Only a new percentage is news: git reports many
+                // times a second.
+                let whole = p.percent.map(|x| ((at as u32 * 100 + u32::from(x.min(100))) / count) as u8);
+                if whole.is_some() && whole != last {
+                    last = whole;
+                    state.phone.set_adding(&folder, Some(adding(&folder, whole, None)));
+                    state.changed();
+                }
+            });
+            if cloned.is_err() {
+                break;
+            }
+        }
+        let added = cloned.and_then(|()| state.engine().add_project(&project_dir));
+        let now = added.err().map(|err| {
+            // Anything the user can act on in the computer's language; a git failure as git's first reason (a
+            // phone's line has no room for the command and the rest of what git said).
+            let reason = match err.downcast_ref::<duolo_core::UserError>() {
+                Some(duolo_core::UserError::GitFailed { detail, .. }) => git_reason(detail),
+                Some(e) => e.localized(),
+                None => git_reason(&format!("{err:#}")),
+            };
+            adding(&folder, None, Some(reason))
+        });
+        state.phone.set_adding(&folder, now);
+        state.changed();
+    });
+    match spawned {
+        Ok(_) => CommandResult { ok: true, task: None, error: None, ..Default::default() },
+        Err(err) => {
+            state.phone.set_adding(&folder, None);
+            refused(err.into())
+        }
+    }
+}
+
+/// The reason a git command gave, for a phone's line: its first `fatal:` line (git's own words, the command and the
+/// rest left out), else the first line.
+fn git_reason(message: &str) -> String {
+    let fatal = message.find("fatal: ").map(|at| &message[at + "fatal: ".len()..]);
+    fatal.unwrap_or(message).lines().next().unwrap_or_default().trim().to_string()
+}
+
 /// 给 `duolo_link` 用的电脑端：这台电脑的总览和连着的主机的（各自算好，桌面合并）。
 pub struct AppHost {
     state: Arc<HostState>,
@@ -571,6 +865,67 @@ pub struct AppHost {
     localhost: AtomicBool,
     /// The accounts' sign-ins as last checked for phones.
     known: crate::accounts::KnownStatuses,
+    terminals: Arc<PhoneTerminals>,
+}
+
+/// This computer's terminals as phones mirror them ([`duolo_link::terminal`]): the writer of a task, watched beside
+/// the desktop's view; typing from the phone is the user's typing (it takes over from Duolo, as on the desktop).
+struct PhoneTerminals {
+    state: Arc<HostState>,
+    /// Settings → Phone → Terminal on the phone; kept here, as `localhost`, not read from the file for every key.
+    on: AtomicBool,
+}
+
+impl duolo_link::terminal::Terminals for PhoneTerminals {
+    fn terminal_enabled(&self) -> bool {
+        self.on.load(Ordering::Relaxed)
+    }
+
+    fn watch(
+        &self,
+        task: TaskId,
+        sink: duolo_link::terminal::Sink,
+    ) -> Result<(duolo_link::terminal::Watched, duolo_link::terminal::Snapshot), String> {
+        if self.state.hosts.get().is_some_and(|hosts| hosts.task_on(task.0).is_some()) {
+            return Err(duolo_link::terminal::code::REMOTE.into());
+        }
+        let (key, watch, mirror) = self.state.engine().watch_terminal(task, sink).map_err(error_code)?;
+        let watched = duolo_link::terminal::Watched { task, agent: key.agent, watch };
+        let snapshot =
+            duolo_link::terminal::Snapshot { bytes: mirror.bytes, cols: mirror.size.cols, rows: mirror.size.rows };
+        Ok((watched, snapshot))
+    }
+
+    fn unwatch(&self, watched: duolo_link::terminal::Watched) {
+        self.state.engine().unwatch_terminal(watched_key(watched), watched.watch);
+    }
+
+    fn size(&self, watched: duolo_link::terminal::Watched) -> Option<(u16, u16)> {
+        let size = self.state.engine().watched_terminal(watched_key(watched), watched.watch)?;
+        Some((size.cols, size.rows))
+    }
+
+    fn write(&self, watched: duolo_link::terminal::Watched, bytes: &[u8], scroll: bool) -> Result<(), String> {
+        let mut engine = self.state.engine();
+        let key = watched_key(watched);
+        if engine.watched_terminal(key, watched.watch).is_none() {
+            return Err(duolo_link::terminal::code::ENDED.into());
+        }
+        if scroll { engine.write_scroll(key, bytes) } else { engine.write(key, bytes) }.map_err(error_code)
+    }
+
+    fn fit(&self, watched: duolo_link::terminal::Watched, size: Option<(u16, u16)>) {
+        let size = size.map(|(cols, rows)| duolo_engine::Size::new(rows, cols));
+        self.state.engine().fit_to_phone(watched_key(watched), watched.watch, size);
+    }
+
+    fn fitted(&self, watched: duolo_link::terminal::Watched) -> bool {
+        self.state.engine().fitted_by(watched_key(watched), watched.watch)
+    }
+}
+
+fn watched_key(watched: duolo_link::terminal::Watched) -> duolo_core::AgentKey {
+    duolo_core::AgentKey { task: watched.task, agent: watched.agent }
 }
 
 impl std::fmt::Debug for AppHost {
@@ -586,12 +941,19 @@ impl AppHost {
         paired: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let localhost = AtomicBool::new(localhost_enabled(settings));
-        Self { state, paired: Box::new(paired), localhost, known: Default::default() }
+        let terminals =
+            Arc::new(PhoneTerminals { state: state.clone(), on: AtomicBool::new(settings.phone_terminal()) });
+        Self { state, paired: Box::new(paired), localhost, known: Default::default(), terminals }
     }
 
     /// 设置里改了"在手机上打开本机网页"。
     pub fn set_localhost(&self, on: bool) {
         self.localhost.store(on, Ordering::Relaxed);
+    }
+
+    /// Settings → Phone → Terminal on the phone changed.
+    pub fn set_terminal(&self, on: bool) {
+        self.terminals.on.store(on, Ordering::Relaxed);
     }
 
     /// This computer's overview, with the phone theme the desktop chose.
@@ -761,7 +1123,8 @@ pub fn remote_events(state: &HostState, task: TaskId, after: u64) -> Option<Vec<
 pub fn remote_execute(state: &HostState, id: &str, command: &Command) -> Option<CommandResult> {
     let hosts = state.hosts.get()?;
     let (host, remote) = command_on(command, |t| hosts.task_on(t))?;
-    let failed = |code: &str| CommandResult { ok: false, task: None, error: Some(code.to_string()) };
+    let failed =
+        |code: &str| CommandResult { ok: false, task: None, error: Some(code.to_string()), ..Default::default() };
     // The images were received here (`duolo_link`); the task's agent reads them on its host.
     if let Command::SendMessage { images, .. } | Command::CreateTask { images, .. } = command {
         let paths = state.engine().paths().clone();
@@ -857,6 +1220,15 @@ impl duolo_link::Host for AppHost {
     }
 
     fn execute(&self, id: &str, command: Command) -> CommandResult {
+        // A clone takes a while: in the background, its progress in the overview.
+        // A new empty folder and a folder on the computer are added at once, below.
+        if let Command::CreateProject { name, url, urls, path: None } = &command {
+            if url.is_some() || !urls.is_empty() {
+                let result = start_clone(&self.state, name.as_deref(), url.as_deref(), urls);
+                self.state.changed();
+                return result;
+            }
+        }
         // It may start an agent: with the user's variables (on the link's own thread, not holding the engine).
         duolo_core::process::await_shell_env();
         let result = remote_execute(&self.state, id, &command)
@@ -876,17 +1248,31 @@ impl duolo_link::Host for AppHost {
                     task: r.task.map(|t| TaskId(crate::hosts::remote_task(&host, t.0))),
                     ..r
                 }),
-                None => Some(CommandResult { ok: false, task: None, error: Some("commandUnconfirmed".into()) }),
+                None => Some(CommandResult {
+                    ok: false,
+                    task: None,
+                    error: Some("commandUnconfirmed".into()),
+                    ..Default::default()
+                }),
             };
         }
         if matches!(command, Command::Handoff { task, .. } if is_remote(Some(task.0), None)) {
-            return Some(CommandResult { ok: false, task: None, error: Some("hostNotConnected".into()) });
+            return Some(CommandResult {
+                ok: false,
+                task: None,
+                error: Some("hostNotConnected".into()),
+                ..Default::default()
+            });
         }
         duolo_engine::ops::created_by(&self.state.engine, id)
     }
 
     fn localhost_enabled(&self) -> bool {
         self.localhost.load(Ordering::Relaxed)
+    }
+
+    fn terminals(&self) -> Option<Arc<dyn duolo_link::terminal::Terminals>> {
+        Some(self.terminals.clone())
     }
 
     fn accounts(&self, force: bool, checked: bool) -> Option<duolo_core::wire::AccountsOverview> {
@@ -905,6 +1291,45 @@ impl duolo_link::Host for AppHost {
                     .filter(wanted)
             })
         })
+    }
+
+    fn repo_branches(&self, project: &str, repo: &str) -> Option<(String, Vec<String>)> {
+        // A host's project: its repositories are on that host.
+        if let Some((host, id)) = crate::hosts::project_on(project) {
+            let params = json!({ "project": id, "repo": repo });
+            return ask::<Option<(String, Vec<String>)>>(self.state.hosts.get()?, host, "phone_repo_branches", params)
+                .flatten();
+        }
+        repo_branches(&self.state.engine, project, repo)
+    }
+
+    fn folders(
+        &self,
+        path: Option<&str>,
+    ) -> Result<(String, Option<String>, Vec<duolo_core::wire::FolderEntry>), String> {
+        list_folders(path)
+    }
+
+    fn models(&self, agent: &str) -> Vec<duolo_core::wire::ModelOverview> {
+        let kind = AgentKind(agent.to_string());
+        let Some((cache, target)) = ({
+            let engine = self.state.engine();
+            engine.model_target(&kind, None).ok().map(|target| (engine.model_cache().clone(), target))
+        }) else {
+            return Vec::new();
+        };
+        let list = cache.list(&target, duolo_engine::models::Refresh::Never);
+        list.map(|l| l.models)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|m| !m.hidden)
+            .map(|m| duolo_core::wire::ModelOverview {
+                id: m.id,
+                name: m.name,
+                description: m.description,
+                default: m.default,
+            })
+            .collect()
     }
 
     fn token_usage(&self, days: u32, offset: i32) -> Option<duolo_core::tokens::TokenReport> {
@@ -1002,6 +1427,48 @@ pub fn localhost_enabled(settings: &duolo_core::Settings) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The folders a phone browses: by name, hidden ones left out, repositories marked, the one above it given.
+    #[test]
+    fn a_phone_browses_the_folders_of_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["web", "Api", ".cache", "notes"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        std::fs::create_dir(dir.path().join("web/.git")).unwrap();
+        std::fs::write(dir.path().join("readme.md"), "").unwrap();
+        let (path, parent, folders) = list_folders(dir.path().to_str()).unwrap();
+        assert_eq!(path, dir.path().display().to_string());
+        assert_eq!(parent, dir.path().parent().map(|p| p.display().to_string()));
+        assert_eq!(folders.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Api", "notes", "web"]);
+        assert_eq!(folders.iter().map(|f| f.repo).collect::<Vec<_>>(), [false, false, true]);
+        assert_eq!(folders[2].path, dir.path().join("web").display().to_string());
+        assert_eq!(list_folders(Some("relative/path")).unwrap_err(), "notAFolder");
+        assert_eq!(list_folders(dir.path().join("gone").to_str()).unwrap_err(), "notAFolder");
+        assert_eq!(list_folders(None).unwrap().0, duolo_core::process::home_dir().display().to_string());
+    }
+
+    /// A new value is kept before anyone is told of it: who reads it then gets it, not the one before.
+    #[test]
+    fn a_read_in_the_background_is_kept_before_it_is_told() {
+        let cache: BgCache<Vec<String>> = BgCache::default();
+        let signal = Arc::new(duolo_core::wake::Signal::new());
+        let read = || vec!["api".to_string(), "web".to_string()];
+        assert!(cache.get_raising("shop", Duration::ZERO, read, Some(signal.clone())).is_empty());
+        assert!(signal.wait(Duration::from_secs(5)), "told");
+        let (seen, check) = (Arc::new(Mutex::new(None)), cache.clone());
+        let at = seen.clone();
+        cache.get_then("shop", Duration::ZERO, read, move |_, _| *at.lock().unwrap() = check.peek("shop"));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while seen.lock().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "never told");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(seen.lock().unwrap().clone().unwrap(), read());
+        // The same again: nobody told.
+        cache.get_raising("shop", Duration::ZERO, read, Some(signal.clone()));
+        assert!(!signal.wait(Duration::from_millis(300)), "nothing changed");
+    }
 
     /// A fork the host got and didn't answer in time may have been made: unsure, so the phone doesn't just send it
     /// again. One that never reached the host, and a message (an intent, sent again with its id), say why.
@@ -1152,10 +1619,17 @@ mod tests {
 
     /// 读分支要 300 毫秒的项目：拿分支列表不等它（调用方拿着引擎的锁），读完以后才有；读的期间不重复读。
     #[test]
+    fn a_failed_clone_says_gits_first_reason() {
+        let message = "Cloning into '/p/x'...\nfatal: '/x.git' does not appear to be a git repository\nfatal: Could not read from remote repository.";
+        assert_eq!(git_reason(message), "'/x.git' does not appear to be a git repository");
+        assert_eq!(git_reason("no such thing\nmore"), "no such thing");
+    }
+
+    #[test]
     fn branches_are_read_in_the_background() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static READS: AtomicUsize = AtomicUsize::new(0);
-        fn slow(_: &Path) -> (String, Vec<String>) {
+        fn slow() -> (String, Vec<String>) {
             READS.fetch_add(1, Ordering::SeqCst);
             std::thread::sleep(Duration::from_millis(300));
             ("main".into(), vec!["dev".into(), "main".into()])

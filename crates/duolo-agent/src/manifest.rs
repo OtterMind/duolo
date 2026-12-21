@@ -414,6 +414,10 @@ pub struct HeadlessSpec {
     pub env: std::collections::BTreeMap<String, String>,
     /// Small files to point it at (file name → content), e.g. a settings file that turns hooks off.
     pub files: std::collections::BTreeMap<String, String>,
+    /// A JSON settings file in the account's config folder (e.g. `settings.json`) whose `env` object is set for the
+    /// run: the arguments make it skip the user's settings (Claude Code's `--restricted`), yet the endpoint and key
+    /// a third-party provider is set up with (cc-switch writes them there) are what lets it sign in.
+    pub settings_env: Option<String>,
     /// It reports as it goes, one JSON object a line on standard output, in this transcript format: Duolo shows what
     /// it does while it runs, takes its answer from the last line and the error it reports (`account.limit_errors`).
     /// Without it, standard output is the answer and standard error what it does.
@@ -478,11 +482,21 @@ pub struct Keys {
     /// Milliseconds to wait after a paste before pressing Enter: some agents take an Enter that arrives together
     /// with the pasted text as a new line in the input box. 0 presses it right away.
     pub submit_delay_ms: u64,
+    /// It takes a message typed while it works (keeps it for the turn, or after it), so Duolo types messages and
+    /// dictation into it while it works rather than waiting for the turn to end (as Orca waits for an idle agent).
+    /// Only for agents checked to keep such input: one that drops it would lose the message.
+    pub takes_messages_while_working: bool,
 }
 
 impl Default for Keys {
     fn default() -> Self {
-        Self { interrupt: "\x1b".into(), newline: "\x1b\r".into(), submit_retry: None, submit_delay_ms: 0 }
+        Self {
+            interrupt: "\x1b".into(),
+            newline: "\x1b\r".into(),
+            submit_retry: None,
+            submit_delay_ms: 0,
+            takes_messages_while_working: false,
+        }
     }
 }
 

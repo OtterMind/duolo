@@ -335,6 +335,8 @@ mod tests {
             setup: None,
             databases: vec![],
             plugin_grants: Default::default(),
+            extra_repos: Vec::new(),
+            repo_bases: Default::default(),
         });
         state.allocate_task_id();
         store.save(&state).unwrap();

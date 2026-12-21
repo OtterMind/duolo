@@ -64,15 +64,19 @@ public struct Localizer: Sendable {
     /// instead (same as Android).
     private static let unnamed = [
         "pluginUnavailable": "pluginUnavailableUnnamed", "hostTooOld": "hostTooOldUnnamed",
-        "findingNotFound": "findingNotFoundUnnamed",
+        "findingNotFound": "findingNotFoundUnnamed", "pathExists": "pathExistsUnnamed",
     ]
 
-    /// 错误码对应的说明。Only the code reaches the phone, so a text that would name a plugin uses its unnamed version.
-    public func error(_ code: String) -> String {
+    /// The text for an error code. A text naming something the computer didn't send (`params`: what it names, from
+    /// `CommandResult.params`) uses its unnamed version (a plugin, a host).
+    public func error(_ code: String, params: [String: String] = [:]) -> String {
+        if !params.isEmpty, has("error.\(code)") { return self("error.\(code)", params) }
         if ["hostNotConnected", "hostDisconnected", "hostNotResponding"].contains(code) { return self("error.\(code)", ["host": "WSL"]) }
         let key = "error.\(Self.unnamed[code] ?? code)"
         return has(key) ? self(key) : self("error.internal", ["message": code])
     }
+
+    public func error(_ error: AppError) -> String { self.error(error.code, params: error.params) }
 
     /// 系统语言标签对应到支持的语言，规则与桌面端的 `match_locale` 一致。
     public static func match(_ tags: [String]) -> String {

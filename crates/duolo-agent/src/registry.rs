@@ -246,6 +246,17 @@ mod tests {
         println!("found {found:?}");
     }
 
+    /// Queued messages go mid-turn only to agents checked to keep them; any other one waits for its turn to end.
+    #[test]
+    fn only_checked_agents_take_messages_while_working() {
+        let taking: Vec<&str> = super::BUILTIN
+            .iter()
+            .filter(|(_, _, text, _)| super::Manifest::parse(text).unwrap().keys.takes_messages_while_working)
+            .map(|(id, ..)| *id)
+            .collect();
+        assert_eq!(taking, ["claude", "codex"]);
+    }
+
     #[test]
     fn builtins_declare_an_install_command() {
         for (id, _, text, _) in super::BUILTIN {

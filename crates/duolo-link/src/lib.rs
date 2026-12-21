@@ -20,11 +20,12 @@ pub mod notify;
 mod outbox;
 mod relay;
 mod saved;
+pub mod terminal;
 pub mod window;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
@@ -112,6 +113,15 @@ pub struct Pairing {
     pub expires_at: u64,
 }
 
+/// The QR code that installs the phone app: `<server>/app`, which the server sends to the phone's app store or `.apk`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallCode {
+    pub url: String,
+    /// The QR code (SVG).
+    pub svg: String,
+}
+
 /// 和服务器、手机之间的连接。克隆的都是同一个。
 #[derive(Clone)]
 pub struct Link {
@@ -132,6 +142,8 @@ struct Inner {
     localhost: Arc<localhost::Gate>,
     /// 最近处理过的网页请求编号，拒绝重放。
     recent: localhost::Recent,
+    /// The terminals phones mirror, made on the first `terminal_open`.
+    terminals: OnceLock<Option<Arc<terminal::Streams>>>,
     /// Even while connected or connecting, odd while paused. A transition invalidates queued pushes.
     remote_generation: AtomicUsize,
     log: log::Log,
@@ -314,6 +326,7 @@ impl Link {
                 shared: Mutex::new(shared),
                 localhost: Arc::default(),
                 recent: localhost::Recent::default(),
+                terminals: OnceLock::new(),
                 remote_generation: AtomicUsize::new(0),
                 lanes: Arc::default(),
                 outbox: Outbox::default(),
@@ -406,6 +419,7 @@ impl Link {
             shared.online.remove(phone);
             drop(shared);
             self.inner.outbox.forget_pushes(phone);
+            self.forget_terminals(Some(phone));
         }
     }
 
@@ -416,6 +430,7 @@ impl Link {
         if !connected {
             shared.online.clear();
             drop(shared);
+            self.forget_terminals(None);
             self.inner.outbox.clear();
         }
     }
@@ -480,18 +495,21 @@ impl Link {
         self.inner.task_pushes.lock().unwrap_or_else(|e| e.into_inner()).get(&task).map_or(0, |p| p.0)
     }
 
-    /// A fetch's answer, read when the task had been pushed `pushes_before` times. Events pushed while it was read are
-    /// queued ahead of it: its `latest` is then theirs, so the phone doesn't take the older snapshot for a log that
-    /// started over, and asks for what the snapshot lacks.
+    /// A fetch's answer, read when the task had been pushed `pushes_before` times. Events pushed while it was read may
+    /// reach the phone on either side of it: its `latest` is then theirs, so the phone doesn't take the older snapshot
+    /// for a log that started over, and asks for what the snapshot lacks.
     pub(crate) fn send_fetched(&self, phone: &str, message: DesktopMessage, pushes_before: u64) {
         let pushes = self.inner.task_pushes.lock().unwrap_or_else(|e| e.into_inner());
         let message = match message {
-            DesktopMessage::Events { task, events, latest } => {
+            DesktopMessage::Events { task, events, latest, request } => {
                 let latest = match pushes.get(&task) {
                     Some(&(count, seq)) if count != pushes_before => latest.max(seq),
                     _ => latest,
                 };
-                DesktopMessage::Events { task, events, latest }
+                // An answer the phone waits for, not a push: it goes as a reply, not dropped after the few seconds a
+                // push may wait (a task the phone has nothing of yet has no gap to find a lost one by).
+                let frame = desk::encode(DesktopMessage::Events { task, events, latest, request });
+                return self.seal_and_send(phone, &frame, true, Lane::Reply);
             }
             other => other,
         };
@@ -873,7 +891,7 @@ impl Link {
     pub(crate) fn branches(&self, project: String) -> DesktopMessage {
         let whole = self.current_overview(None).unwrap_or_default();
         let (branch, branches) = window::branches(&whole, &project);
-        DesktopMessage::Branches { project, branch, branches }
+        DesktopMessage::Branches { project, repo: None, branch, branches, request: None }
     }
 
     /// Gives the overview its `rev`, a higher one only when it differs from the last (after a restart it goes on from
@@ -939,6 +957,51 @@ impl Link {
             _ => Lane::Reply,
         };
         self.seal_and_send(phone, &desk::encode(message), lane != Lane::Urgent, lane);
+    }
+
+    /// The phones' terminal streams, made on first use; None when the host has no terminals.
+    pub(crate) fn terminals(&self) -> Option<Arc<terminal::Streams>> {
+        self.inner
+            .terminals
+            .get_or_init(|| {
+                let host = self.inner.host.terminals()?;
+                let inner = Arc::downgrade(&self.inner);
+                let send: terminal::Sender = Arc::new(move |phone: &str, plaintext: Vec<u8>| {
+                    if let Some(inner) = inner.upgrade() {
+                        Link { inner }.send_transient(phone, plaintext);
+                    }
+                });
+                Some(terminal::Streams::new(host, send))
+            })
+            .clone()
+    }
+
+    /// A message about a terminal from `phone`.
+    pub(crate) fn on_terminal(&self, phone: &str, message: terminal::PhoneTerminal) {
+        match self.terminals() {
+            Some(streams) => streams.post(phone, message, now_ms()),
+            None => {
+                if let terminal::PhoneTerminal::TerminalOpen { id, .. } = message {
+                    let end = terminal::DesktopTerminal::TerminalEnd {
+                        id,
+                        error: Some(duolo_core::UserError::ComputerTooOld.code().into()),
+                    };
+                    self.send_transient(phone, terminal::encode(end));
+                }
+            }
+        }
+    }
+
+    /// Ends the terminal streams of `phone` (None: of every phone), if any were made.
+    fn forget_terminals(&self, phone: Option<&str>) {
+        if let Some(Some(streams)) = self.inner.terminals.get() {
+            streams.forget(phone);
+        }
+    }
+
+    /// Whether a phone mirrors `task`'s terminal now.
+    pub fn phone_watches_terminal(&self, task: duolo_core::TaskId) -> bool {
+        matches!(self.inner.terminals.get(), Some(Some(streams)) if streams.watching(task))
     }
 
     /// 只给在线的手机、服务器不存进离线信箱的（网页隧道的响应：晚到了也没用）。
@@ -1248,6 +1311,11 @@ impl Link {
         Ok(())
     }
 
+    /// The QR code for installing the phone app from this computer's server; None without a server. Needs no network.
+    pub fn install_code(&self) -> Result<Option<InstallCode>> {
+        install_code(&self.inner.options.server)
+    }
+
     /// 生成一个配对二维码（要连服务器，请在后台线程调用）。
     pub fn pair(&self) -> Result<Pairing> {
         let (token, _) = self.ready()?;
@@ -1324,6 +1392,7 @@ impl Link {
         }
         for id in ids {
             self.inner.outbox.forget_pushes(id);
+            self.forget_terminals(Some(id));
         }
         self.save()
     }
@@ -1508,6 +1577,15 @@ fn percent_encode(text: &str) -> String {
         }
     }
     out
+}
+
+fn install_code(server: &str) -> Result<Option<InstallCode>> {
+    let server = server.trim_end_matches('/');
+    if server.is_empty() {
+        return Ok(None);
+    }
+    let url = format!("{server}/app");
+    Ok(Some(InstallCode { svg: qr_svg(&url)?, url }))
 }
 
 fn qr_svg(text: &str) -> Result<String> {
@@ -1706,6 +1784,15 @@ mod tests {
         assert!(link.pending_phone().is_none());
         check_revoked();
         responder.join().unwrap();
+    }
+
+    #[test]
+    fn the_install_code_opens_the_servers_app_page() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(offline_link(dir.path()).install_code().unwrap(), None);
+        let code = install_code("https://relay.example.org/").unwrap().unwrap();
+        assert_eq!(code.url, "https://relay.example.org/app");
+        assert!(code.svg.contains("<svg"));
     }
 
     fn offline_link(dir: &std::path::Path) -> Link {
@@ -2442,18 +2529,20 @@ mod tests {
         }
         let task = duolo_core::TaskId(3);
         let event = |seq: u64| TaskEvent { task, seq, at: 1, kind: duolo_core::EventKind::TaskClosed };
-        let page = |events: Vec<TaskEvent>, latest: u64| DesktopMessage::Events { task, events, latest };
+        let page = |events: Vec<TaskEvent>, latest: u64| DesktopMessage::Events { task, events, latest, request: None };
+        // The fetched page's `latest` (the one starting at the first event).
         let latest = |got: Vec<DesktopMessage>| {
             got.iter()
-                .rev()
                 .find_map(|m| match m {
-                    DesktopMessage::Events { latest, .. } => Some(*latest),
+                    DesktopMessage::Events { latest, events, .. } if events.first().is_some_and(|e| e.seq == 1) => {
+                        Some(*latest)
+                    }
                     _ => None,
                 })
                 .unwrap()
         };
         let now = Instant::now();
-        // Read with events up to 2; the third is pushed meanwhile, and goes first.
+        // Read with events up to 2; the third is pushed meanwhile.
         let before = link.pushes(task);
         link.publish(Overview::default(), &[event(3)]);
         link.send_fetched("phone", page(vec![event(1), event(2)], 2), before);
@@ -2462,6 +2551,15 @@ mod tests {
         let before = link.pushes(task);
         link.send_fetched("phone", page(vec![event(1)], 1), before);
         assert_eq!(latest(written(&link, "phone", now)), 1);
+        // A page asked for waits longer than a push may to go out: the phone has nothing else of the task to show.
+        link.publish(Overview::default(), &[event(4)]);
+        link.send_fetched("phone", page(vec![event(1)], 1), link.pushes(task));
+        let got = written(&link, "phone", now + Duration::from_secs(10));
+        assert!(got.iter().any(|m| matches!(m, DesktopMessage::Events { events, .. } if events[0].seq == 1)));
+        assert!(
+            !got.iter().any(|m| matches!(m, DesktopMessage::Events { events, .. } if events[0].seq == 4)),
+            "a push that late goes no more"
+        );
     }
 
     #[test]
@@ -2628,9 +2726,12 @@ mod tests {
             writer: None,
             reviewer: None,
             images: Vec::new(),
+            repos: Vec::new(),
+            model: None,
+            bases: Default::default(),
         };
         let send = Command::SendMessage { task: TaskId(1), text: "go".into(), images: Vec::new() };
-        let ok = CommandResult { ok: true, task: Some(TaskId(1)), error: None };
+        let ok = CommandResult { ok: true, task: Some(TaskId(1)), error: None, ..Default::default() };
 
         let link = offline_link(dir.path());
         assert_eq!(link.begin("create", now, &create), Verdict::Run);
@@ -2649,7 +2750,11 @@ mod tests {
         assert_eq!(unsure.error.as_deref(), Some("commandUnconfirmed"));
         assert_eq!(link.begin("send", now, &send), Verdict::Done(unsure), "以后再来回一样的");
         assert_eq!(link.begin("done", now, &send), Verdict::Done(ok));
-        link.finish("create", now, &CommandResult { ok: true, task: Some(TaskId(9)), error: None });
+        link.finish(
+            "create",
+            now,
+            &CommandResult { ok: true, task: Some(TaskId(9)), error: None, ..Default::default() },
+        );
         drop(link);
         let saved = Saved::load(&dir.path().join("link.json"));
         assert!(saved.running.is_empty(), "都有了结果");

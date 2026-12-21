@@ -1,14 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Folder, FolderOpen, FolderPlus, Github, Plus } from "lucide-react";
+import { CircleCheck, Download, FolderGit2, FolderOpen, Github, Lock, Search, Square, SquareCheck, X } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
-import { useT } from "../i18n";
+import { errorMessage, useT } from "../i18n";
 import { useModalFocus } from "../lib/modal";
 import { composing } from "../lib/platform";
-import type { CloneProgress } from "../lib/api";
-import { cloneOverall, tildify, useProjectsHome, type ProjectAdder } from "../lib/projects";
+import { api, type AccountRepo, type CloneProgress, type Repo } from "../lib/api";
+import { folderName } from "../lib/format";
+import {
+  addPlanOf, cloneOverall, groupNameOf, repoNameOf, tildify, useProjectsHome, type AddPlan, type ProjectAdder,
+} from "../lib/projects";
 
-const ICON = { size: 15, strokeWidth: 1.75 } as const;
+const ICON = { size: 14, strokeWidth: 1.75 } as const;
 
 interface Props {
   adder: ProjectAdder;
@@ -16,23 +19,47 @@ interface Props {
   /** The sidebar dialog stays mounted while hidden. The welcome page uses the same form inline. */
   visible?: boolean;
   onClose?(): void;
+  /** A folder dropped on the window: opens with it chosen, its repositories listed. Applied when `n` changes. */
+  start?: { path: string; n: number };
+  /** What the button says, whatever the project is made from. */
+  finishLabel?: string;
 }
 
-export function AddProject({ adder, onAdded, visible = true, onClose }: Props) {
+/** A folder chosen to add. `repos`: null while looked for, or where they can't be looked for (a remote host). */
+interface Picked {
+  path: string;
+  repos: Repo[] | null;
+  /** Chosen on this computer (dropped or picked), whichever host projects are added on. */
+  here: boolean;
+}
+
+const trimSlash = (p: string) => p.replace(/[\\/]+$/, "");
+/** The folder is itself one git repository. */
+const isRepo = (f: Picked) => f.repos?.length === 1 && trimSlash(f.repos[0].path) === trimSlash(f.path);
+
+/**
+ * Add a project from one box: paste repository URLs (one a line, several make one project) to clone them, type a
+ * name to start an empty one, or choose or drop a folder already on this computer. The line under the box says what
+ * will happen before anything is made.
+ */
+export function AddProject({ adder, onAdded, visible = true, onClose, start, finishLabel }: Props) {
   const t = useT();
-  const [mode, setMode] = useState<"list" | "create" | "clone">("list");
-  const [name, setName] = useState("");
+  const [text, setText] = useState("");
+  // Folders chosen or dropped; several repositories make one project.
+  const [folders, setFolders] = useState<Picked[]>([]);
+  const [group, setGroup] = useState("");
   const [parent, setParent] = useState<string | null>(null);
-  const [url, setUrl] = useState("");
+  const [github, setGithub] = useState(false);
+  const home = useProjectsHome(adder.host);
   const dialog = useRef<HTMLDivElement>(null);
   const outside = useRef(false);
-  const formRef = useRef<HTMLDivElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   useModalFocus(dialog, visible && !!onClose);
-  // A disconnected remote host must not silently redirect a pending creation to this computer.
-  useEffect(() => setMode("list"), [adder.host]);
+  // A disconnected remote host must not silently redirect a pending addition to this computer.
+  useEffect(() => setFolders([]), [adder.host]);
   useEffect(() => {
-    if (visible) formRef.current?.querySelector("input")?.focus();
-  }, [visible, mode, adder.wslOffer]);
+    if (visible) formRef.current?.querySelector<HTMLElement>("textarea:not([readonly]), .add-primary")?.focus();
+  }, [visible, folders.length === 0, adder.wslOffer]);
 
   // Each request owns its result. Reopening the same form changes where that result should land.
   const pending = useRef<Promise<string | null> | null>(null);
@@ -46,101 +73,190 @@ export function AddProject({ adder, onAdded, visible = true, onClose }: Props) {
     if (pending.current !== request) return;
     pending.current = null;
     if (!id) return;
-    setMode("list");
-    setName("");
+    setText("");
+    setFolders([]);
+    setGroup("");
     setParent(null);
-    setUrl("");
+    setGithub(false);
     destination.current(id);
   };
 
+  /** Adds a chosen folder to those listed: one that isn't a repository is added on its own. */
+  const pick = async (path: string, here: boolean) => {
+    const chosen: Picked = { path, repos: null, here };
+    setFolders((had) => (had.length && had.every(isRepo) ? [...had.filter((f) => f.path !== path), chosen] : [chosen]));
+    const repos = await adder.scan(path);
+    const found = { ...chosen, repos: repos ?? (adder.host && !here ? null : []) };
+    setFolders((had) => {
+      const next = had.map((f) => (f.path === path ? found : f));
+      return isRepo(found) ? next : next.filter((f) => f.path === path);
+    });
+  };
+  // A dropped folder.
+  const started = useRef(start?.n);
+  useEffect(() => {
+    if (!start || start.n === started.current) return;
+    started.current = start.n;
+    setFolders([{ path: start.path, repos: null, here: true }]);
+    void api.folderRepos(start.path).then(
+      (repos) => setFolders((had) => had.map((f) => (f.path === start.path ? { ...f, repos } : f))),
+      () => setFolders((had) => had.map((f) => (f.path === start.path ? { ...f, repos: [] } : f))),
+    );
+  }, [start]);
+
   if (!visible) return null;
-  // The welcome page may remount while a clone is still running. Keep its cancel action reachable.
-  const activeMode = adder.cloning ? "clone" : mode;
+  const plan: AddPlan = folders.length ? { kind: "empty" } : addPlanOf(text);
+  const urls = plan.kind === "clone" ? plan.urls : [];
+  const groupName = group.trim() || (urls.length > 1 ? groupNameOf(urls) : "");
+  const where = tildify(parent ?? home);
+  // A Windows folder is joined with `\`, a folder in WSL or on macOS / Linux with `/`.
+  const sep = where.includes("\\") && !where.includes("/") ? "\\" : "/";
+  const cloneHere = plan.kind === "clone" && !!adder.host;
+  const ready =
+    !adder.busy &&
+    (folders.length > 0
+      ? folders.every((f) => f.repos !== null || (adder.host && !f.here))
+      : plan.kind === "folder" || plan.kind === "scratch" || (plan.kind === "clone" && !cloneHere && (urls.length === 1 || !!groupName)));
+  const finish = () => {
+    if (!ready) return;
+    if (folders.length > 1) void submit(adder.addTogether(folders.map((f) => f.path)));
+    else if (folders.length === 1) {
+      const f = folders[0];
+      // One dropped on the window is on this computer, whatever host was chosen.
+      void submit(adder.add(f.path, f.here ? null : undefined));
+    } else if (plan.kind === "folder") void submit(adder.add(plan.path));
+    else if (plan.kind === "scratch") void submit(adder.create(plan.name, adder.host ? null : parent));
+    else if (plan.kind === "clone") {
+      void submit(urls.length > 1 ? adder.cloneMany(urls, groupName) : adder.clone(urls[0]));
+    }
+  };
+  const label =
+    finishLabel ??
+    (plan.kind === "clone" ? t("addProject.cloneAction") : plan.kind === "scratch" ? t("addProject.createAction") : t("addProject.add"));
+  /** Adds or takes away one of the user's GitHub repositories from the URLs in the box. */
+  const toggleUrl = (url: string) => {
+    const had = urls.some((u) => sameUrl(u, url));
+    const rest = urls.filter((u) => !sameUrl(u, url));
+    setText((had ? rest : [...rest, url]).join("\n"));
+  };
+
   const form = (
-    <div
+    <form
       ref={formRef}
       className="add-project"
-      onKeyDown={(e) => {
-        if (composing(e.nativeEvent)) {
-          if (e.key === "Enter") e.preventDefault();
-          return;
-        }
-        if (!onClose && !adder.busy && e.key === "Escape" && mode !== "list") {
-          e.stopPropagation();
-          setMode("list");
-        }
+      onSubmit={(e) => {
+        e.preventDefault();
+        finish();
       }}
     >
-      {adder.hostChoices.length > 0 && (
-        <label className="add-form-row add-host">
-          <span className="meta">{t("addProject.runsOn")}</span>
-          <select
-            className="text-input"
-            value={adder.host ?? ""}
-            disabled={adder.busy}
-            onChange={(e) => adder.setHost(e.target.value || null)}
-          >
-            <option value="">{t("addProject.thisComputer")}</option>
-            {adder.hostChoices.map((h) => (
-              <option key={h.id} value={h.id}>
-                {t("host.badge", { name: h.name })}
-              </option>
-            ))}
-          </select>
-        </label>
+      {folders.length > 0 ? (
+        <div className="add-box add-folders">
+          {folders.map((f) => (
+            <div key={f.path} className="add-folder">
+              {isRepo(f) ? <FolderGit2 {...ICON} className="dim" /> : <FolderOpen {...ICON} className="dim" />}
+              <span className="repo-name">{folderName(f.path)}</span>
+              <span className="meta ellipsis grow">{tildify(f.path)}</span>
+              {!adder.busy && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title={t("addProject.removeUrl")}
+                  onClick={() => setFolders(folders.filter((g) => g !== f))}
+                >
+                  <X size={13} strokeWidth={1.75} />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <textarea
+          className={`add-box add-input ${urls.length ? "mono" : ""}`}
+          readOnly={adder.busy}
+          rows={Math.min(6, Math.max(1, text.split("\n").length))}
+          value={text}
+          placeholder={adder.host ? t("addProject.inputPlaceholderHost") : t("addProject.inputPlaceholder")}
+          aria-label={t("addProject.title")}
+          spellCheck={false}
+          // One URL a line, as pasted: a long one scrolls sideways rather than wrapping into what looks like two.
+          wrap="off"
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (composing(e.nativeEvent)) {
+              if (e.key === "Enter") e.preventDefault();
+              return;
+            }
+            // Enter adds; Shift+Enter starts another line for another URL.
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              finish();
+            }
+          }}
+        />
       )}
-      <div className="add-options">
-        <button className="add-option" disabled={adder.busy} onClick={() => void submit(adder.choose())}>
-          <FolderOpen {...ICON} />
-          <span>{t("addProject.open")}</span>
-        </button>
-        <button
-          className={`add-option ${activeMode === "create" ? "is-active" : ""}`}
-          disabled={adder.busy}
-          onClick={() => setMode(activeMode === "create" ? "list" : "create")}
-        >
-          <FolderPlus {...ICON} />
-          <span>{t("addProject.create")}</span>
-        </button>
-        {/* Cloning shows its progress from this computer; on a remote host, use New Folder and git there. */}
-        {!adder.host && (
-          <button
-            className={`add-option ${activeMode === "clone" ? "is-active" : ""}`}
-            disabled={adder.busy}
-            onClick={() => setMode(activeMode === "clone" ? "list" : "clone")}
-          >
-            <Github {...ICON} />
-            <span>{t("addProject.clone")}</span>
+
+      <AddHint
+        adder={adder}
+        plan={plan}
+        folders={folders}
+        urls={urls}
+        group={group}
+        setGroup={setGroup}
+        groupName={groupName}
+        place={(name) => `${where}${sep}${name}`}
+        cloneHome={(name) => `${tildify(home)}${sep}${name}`}
+        onChangeLocation={() =>
+          void openDialog({ directory: true, title: t("addProject.chooseLocation") }).then(
+            (dir) => typeof dir === "string" && setParent(dir),
+          )
+        }
+      />
+
+      {github && !adder.host && <GithubRepos chosen={urls} onToggle={toggleUrl} />}
+
+      {adder.cloning && adder.cloneStep && (
+        <span className="meta">{t("addProject.cloneStep", { at: adder.cloneStep.at, of: adder.cloneStep.of })}</span>
+      )}
+      {adder.cloning && <CloneProgressRow progress={adder.cloning} onCancel={adder.cancelClone} />}
+
+      <div className="add-foot">
+        {!adder.cloning && (
+          <>
+            <button
+              type="button"
+              className="link-btn"
+              disabled={adder.busy}
+              onClick={async () => {
+                const path = await adder.pickFolder();
+                if (path) await pick(path, !adder.host);
+              }}
+            >
+              <FolderOpen size={13} strokeWidth={1.75} />
+              {folders.length > 0 && folders.every(isRepo) ? t("addProject.addFolder") : t("addProject.open")}
+            </button>
+            {!adder.host && folders.length === 0 && (
+              <button type="button" className="link-btn" disabled={adder.busy} onClick={() => setGithub(!github)}>
+                <Github size={13} strokeWidth={1.75} />
+                {t("addProject.fromGithub")}
+              </button>
+            )}
+          </>
+        )}
+        <HostChoice adder={adder} />
+        <span className="grow" />
+        {adder.cloning ? (
+          onClose && (
+            <button type="button" className="btn add-primary" onClick={onClose}>
+              {t("addProject.background")}
+            </button>
+          )
+        ) : (
+          <button type="submit" className="btn primary add-primary" disabled={!ready}>
+            {adder.busy ? <span className="status status-running" /> : label}
           </button>
         )}
       </div>
-
-      {activeMode === "create" && (
-        <CreateFolder
-          adder={adder}
-          name={name}
-          setName={setName}
-          parent={adder.host ? null : parent}
-          setParent={setParent}
-          submit={submit}
-        />
-      )}
-      {activeMode === "clone" && !adder.host && <CloneRepo adder={adder} url={url} setUrl={setUrl} submit={submit} />}
-      {activeMode === "list" && adder.repos.length > 0 && (
-        <div className="repo-list">
-          <div className="repo-list-head">{t("addProject.found")}</div>
-          {adder.repos.slice(0, 6).map((r) => (
-            <button key={r.path} className="repo" disabled={adder.busy} onClick={() => void submit(adder.add(r.path))}>
-              <Folder size={14} strokeWidth={1.75} className="dim" />
-              <span className="repo-name">{r.name}</span>
-              <span className="meta ellipsis">{tildify(r.path)}</span>
-              <span className="grow" />
-              <Plus size={14} strokeWidth={1.75} className="dim" />
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+    </form>
   );
   if (!onClose) return form;
   return (
@@ -151,106 +267,223 @@ export function AddProject({ adder, onAdded, visible = true, onClose }: Props) {
       onKeyDown={(e) => e.key === "Escape" && !composing(e.nativeEvent) && onClose()}
     >
       <div ref={dialog} tabIndex={-1} className="dialog add-project-dialog" role="dialog" aria-label={t("addProject.title")}>
-        <h2>{t("addProject.title")}</h2>
+        <div className="add-head">
+          <h2>{t("addProject.title")}</h2>
+          <button type="button" className="icon-btn" title={t("common.collapse")} onClick={onClose}>
+            <X size={15} strokeWidth={1.75} />
+          </button>
+        </div>
         {adder.wslOffer ? <WslOffer adder={adder} distro={adder.wslOffer.distro} submit={submit} /> : form}
       </div>
     </div>
   );
 }
 
-function CreateFolder({
-  adder, name, setName, parent, setParent, submit,
-}: {
+/** The line under the box: what will be made from what is in it, and where. */
+function AddHint({ adder, plan, folders, urls, group, setGroup, groupName, place, cloneHome, onChangeLocation }: {
   adder: ProjectAdder;
-  name: string;
-  setName(name: string): void;
-  parent: string | null;
-  setParent(parent: string): void;
-  submit(request: Promise<string | null>): void;
+  plan: AddPlan;
+  folders: Picked[];
+  urls: string[];
+  group: string;
+  setGroup(group: string): void;
+  groupName: string;
+  /** Where a new project named so goes. */
+  place(name: string): string;
+  /** Where a clone named so goes. */
+  cloneHome(name: string): string;
+  onChangeLocation(): void;
 }) {
   const t = useT();
-  const home = useProjectsHome(adder.host);
-  const where = tildify(parent ?? home);
-  // A Windows folder is joined with `\`, a folder in WSL or on macOS / Linux with `/`.
-  const sep = where.includes("\\") && !where.includes("/") ? "\\" : "/";
-  return (
-    <form
-      className="add-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!adder.busy && name.trim()) void submit(adder.create(name.trim(), parent));
-      }}
-    >
-      <input
-        readOnly={adder.busy}
-        className="text-input"
-        value={name}
-        placeholder={t("addProject.folderName")}
-        aria-label={t("addProject.folderName")}
-        onChange={(e) => setName(e.target.value)}
-      />
-      <div className="add-form-row">
-        <span className="meta ellipsis grow">
-          {t("addProject.location", { path: name.trim() ? `${where}${sep}${name.trim()}` : where })}
-        </span>
-        {/* The folder picker shows this computer's folders; on a remote host it goes in its own projects folder. */}
-        {!adder.host && (
-          <button
-            type="button"
-            className="link-btn"
-            disabled={adder.busy}
-            onClick={() =>
-              void openDialog({ directory: true, title: t("addProject.chooseLocation") }).then(
-                (dir) => typeof dir === "string" && setParent(dir),
-              )
-            }
-          >
-            {t("addProject.changeLocation")}
-          </button>
-        )}
-        <button type="submit" className="btn primary small" disabled={!name.trim() || adder.busy}>
-          {adder.busy ? <span className="status status-running" /> : t("addProject.createAction")}
-        </button>
+  if (folders.length > 1) {
+    return <p className="meta add-hint">{t("addProject.foldersTogether", { count: folders.length })}</p>;
+  }
+  if (folders.length === 1) {
+    const f = folders[0];
+    const text =
+      f.repos === null ? t(f.here || !adder.host ? "addProject.reposScanning" : "addProject.reposLater")
+      : isRepo(f) ? t("addProject.folderIsRepo")
+      : f.repos.length === 0 ? t("addProject.noRepos")
+      : t("addProject.folderRepos", { count: f.repos.length, names: f.repos.map((r) => r.name).join(", ") });
+    return <p className="meta add-hint">{text}</p>;
+  }
+  if (plan.kind === "empty") {
+    return <p className="meta add-hint">{adder.host ? t("addProject.inputHintHost") : t("addProject.inputHint")}</p>;
+  }
+  if (plan.kind === "mixed") return <p className="meta add-hint is-warn">{t("addProject.hintMixed")}</p>;
+  if (plan.kind === "folder") return <p className="meta add-hint">{t("addProject.hintFolder")}</p>;
+  if (plan.kind === "scratch") {
+    return (
+      <div className="add-hint">
+        <div className="add-form-row">
+          <span className="meta ellipsis grow" title={place(plan.name)}>{t("addProject.hintNew", { path: place(plan.name) })}</span>
+          {/* The folder picker shows this computer's folders; on a remote host it goes in its own projects folder. */}
+          {!adder.host && (
+            <button type="button" className="link-btn" disabled={adder.busy} onClick={onChangeLocation}>
+              {t("addProject.changeLocation")}
+            </button>
+          )}
+        </div>
       </div>
-    </form>
+    );
+  }
+  // Cloning shows its progress from this computer; on a remote host, start from scratch and use git there.
+  if (adder.host) return <p className="meta add-hint is-warn">{t("addProject.cloneHereOnly")}</p>;
+  if (urls.length === 1) {
+    return (
+      <div className="add-hint">
+        <span className="meta">{t("addProject.hintClone", { path: cloneHome(repoNameOf(urls[0])) })}</span>
+        <CloneRows adder={adder} urls={urls} />
+      </div>
+    );
+  }
+  return (
+    <div className="add-hint">
+      <div className="add-form-row">
+        <span className="meta">{t("addProject.hintCloneMany", { count: urls.length })}</span>
+        <input
+          className="text-input add-group"
+          readOnly={adder.busy}
+          value={group}
+          placeholder={groupName}
+          aria-label={t("addProject.name")}
+          spellCheck={false}
+          onChange={(e) => setGroup(e.target.value)}
+        />
+      </div>
+      <span className="meta ellipsis" title={cloneHome(groupName)}>{t("addProject.place", { path: cloneHome(groupName) })}</span>
+      <CloneRows adder={adder} urls={urls} />
+    </div>
   );
 }
 
-function CloneRepo({ adder, url, setUrl, submit }: {
-  adder: ProjectAdder;
-  url: string;
-  setUrl(url: string): void;
-  submit(request: Promise<string | null>): void;
-}) {
-  const t = useT();
-  const home = useProjectsHome();
+/** While cloning: each repository and how far it is. */
+function CloneRows({ adder, urls }: { adder: ProjectAdder; urls: string[] }) {
+  if (!adder.cloning) return null;
   return (
-    <form
-      className="add-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!adder.busy && url.trim()) void submit(adder.clone(url.trim()));
-      }}
-    >
-      <input
-        readOnly={adder.busy}
-        className="text-input mono"
-        value={url}
-        placeholder="https://github.com/owner/repo.git"
-        aria-label={t("addProject.clone")}
-        onChange={(e) => setUrl(e.target.value)}
-      />
-      {adder.cloning ? (
-        <CloneProgressRow progress={adder.cloning} onCancel={adder.cancelClone} />
-      ) : (
-        <div className="add-form-row">
-          <span className="meta ellipsis grow">{t("addProject.cloneInto", { path: tildify(home) })}</span>
-          <button type="submit" className="btn primary small" disabled={!url.trim() || adder.busy}>
-            {t("addProject.cloneAction")}
-          </button>
+    <div className="add-repos">
+      {urls.map((url, i) => (
+        <div key={url} className="add-repo">
+          <FolderGit2 size={14} strokeWidth={1.75} className="dim" />
+          <span className="repo-name">{repoNameOf(url)}</span>
+          <span className="meta ellipsis grow">{url}</span>
+          <CloneState adder={adder} index={i} />
         </div>
+      ))}
+    </div>
+  );
+}
+
+/** Where projects are added: this computer or a connected host. Shown only with a host to choose. */
+function HostChoice({ adder }: { adder: ProjectAdder }) {
+  const t = useT();
+  if (adder.hostChoices.length === 0) return null;
+  return (
+    <label className="add-host">
+      <span className="meta">{t("addProject.runsOn")}</span>
+      <select
+        className="text-input"
+        value={adder.host ?? ""}
+        disabled={adder.busy}
+        onChange={(e) => adder.setHost(e.target.value || null)}
+      >
+        <option value="">{t("addProject.thisComputer")}</option>
+        {adder.hostChoices.map((h) => (
+          <option key={h.id} value={h.id}>
+            {t("host.badge", { name: h.name })}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+const sameUrl = (a: string, b: string) => {
+  const norm = (u: string) => u.trim().replace(/\/+$/, "").replace(/\.git$/, "").toLowerCase();
+  return norm(a) === norm(b);
+};
+
+/** The signed-in user's GitHub repositories, asked for once when opened; searched and ticked here. */
+function GithubRepos({ chosen, onToggle }: { chosen: string[]; onToggle(url: string): void }) {
+  const t = useT();
+  const [list, setList] = useState<AccountRepo[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    let live = true;
+    api.githubRepos().then(
+      (repos) => live && setList(repos),
+      (err) => live && setError(errorMessage(t, err)),
+    );
+    return () => { live = false; };
+  }, []);
+  const q = query.trim().toLowerCase();
+  const shown = (list ?? []).filter((r) => !q || r.name.toLowerCase().includes(q) || r.description.toLowerCase().includes(q));
+  return (
+    <div className="github-repos">
+      {error ? (
+        <div className="meta add-empty" role="alert">{error}</div>
+      ) : list === null ? (
+        <div className="meta add-empty"><span className="status status-running" /> {t("addProject.githubLoading")}</div>
+      ) : (
+        <>
+          <div className="menu-search">
+            <Search size={14} strokeWidth={1.75} />
+            <input
+              value={query}
+              placeholder={t("addProject.githubSearch")}
+              aria-label={t("addProject.githubSearch")}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+            />
+          </div>
+          <div className="github-list">
+            {shown.length === 0 && <div className="meta add-empty">{t("addProject.githubEmpty")}</div>}
+            {shown.map((r) => {
+              const on = chosen.some((u) => sameUrl(u, r.url));
+              return (
+                <button
+                  type="button"
+                  key={r.url}
+                  className={`repo ${on ? "is-on" : ""}`}
+                  role="checkbox"
+                  aria-checked={on}
+                  title={r.description || r.url}
+                  onClick={() => onToggle(r.url)}
+                >
+                  {on ? <SquareCheck size={14} strokeWidth={1.75} /> : <Square size={14} strokeWidth={1.75} className="dim" />}
+                  <span className="repo-name">{r.name}</span>
+                  {r.private && <Lock size={12} strokeWidth={1.75} className="dim" />}
+                  <span className="meta ellipsis">{r.description}</span>
+                </button>
+              );
+            })}
+          </div>
+        </>
       )}
-    </form>
+    </div>
+  );
+}
+
+/** A repository's place in the clones: done, cloning now (how far), or waiting. */
+function CloneState({ adder, index }: { adder: ProjectAdder; index: number }) {
+  const t = useT();
+  if (!adder.cloning) return null;
+  const at = (adder.cloneStep?.at ?? 1) - 1;
+  if (index < at) {
+    return (
+      <span className="meta add-state">
+        <CircleCheck size={13} strokeWidth={1.75} className="ok" />
+        {t("addProject.done")}
+      </span>
+    );
+  }
+  if (index > at) return <span className="meta add-state">{t("addProject.waiting")}</span>;
+  return (
+    <span className="meta add-state">
+      <Download size={13} strokeWidth={1.75} />
+      {cloneOverall(adder.cloning)}%
+    </span>
   );
 }
 

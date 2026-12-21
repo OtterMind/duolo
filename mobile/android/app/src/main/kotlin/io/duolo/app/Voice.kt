@@ -95,6 +95,10 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient,
     var target by mutableStateOf(Target.Send)
     var text by mutableStateOf("")
         private set
+
+    /** The longest live result so far, and whether the final one came (see [VoiceTiming.heardLive]). */
+    private var longest = ""
+    private var heardFinal = false
     var level by mutableFloatStateOf(0f)
         private set
     var startedAt by mutableLongStateOf(0L)
@@ -135,6 +139,8 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient,
         finishing = false
         failure = null
         text = ""
+        longest = ""
+        heardFinal = false
         level = 0f
         startedAt = SystemClock.elapsedRealtime()
         visible = true
@@ -181,9 +187,13 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient,
             }
             for (event in opened.events) {
                 when (event) {
-                    is VoiceStream.Event.Partial -> text = event.text
+                    is VoiceStream.Event.Partial -> {
+                        text = event.text
+                        if (text.length > longest.length) longest = text
+                    }
                     is VoiceStream.Event.Final -> {
                         text = event.text
+                        heardFinal = true
                         if (finishing) complete()
                     }
                     is VoiceStream.Event.Failed -> if (finishing) {
@@ -255,14 +265,14 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient,
         heldMillis = SystemClock.elapsedRealtime() - startedAt
         recording?.cancel()
         timeout = scope.launch {
-            delay(FINAL_TIMEOUT_MS)
+            delay(VoiceTiming.finalWaitMs(heard = text.isNotBlank()))
             complete()
         }
     }
 
     private fun complete() {
         if (!visible) return
-        val said = hints.fixNames(text.trim())
+        val said = hints.fixNames((if (heardFinal) text else VoiceTiming.heardLive(text, longest)).trim())
         val edit = target == Target.Edit
         // Never connected: what was said couldn't be recognized.
         val failure = failure ?: AppError("voiceOffline").takeIf { stream == null }
@@ -291,9 +301,6 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient,
 
     private companion object {
         const val RATE = 16_000
-
-        /** 说完后等最终结果最长多久。 */
-        const val FINAL_TIMEOUT_MS = 20_000L
 
         /** 按住不到这么久、又什么都没听到的，算误触，不提示"没有识别到内容"。 */
         const val BRIEF_MS = 1_000L

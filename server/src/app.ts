@@ -24,6 +24,9 @@ import type { Config } from "./config.js";
 import { createPushSender, RateLimiter, type PushSender } from "./push.js";
 import { Hub, PgBus, type Bus } from "./relay.js";
 import { registerDemo } from "./demo.js";
+import { ApkMirror } from "./apk.js";
+import { AppStoreVersion, registerAppUpdates } from "./app-update.js";
+import { Releases } from "./releases.js";
 import { registerSite } from "./site.js";
 import { DESKTOP_PLATFORMS, Store, type Device } from "./store.js";
 import { bufferMessages, serveVoice } from "./voice.js";
@@ -163,7 +166,10 @@ export async function buildApp({
 
   // Asked every few seconds by the gateway's health checks: not logged, or it would be nearly all of the log.
   app.get("/health", { logLevel: "silent" }, async () => ({ ok: true }));
-  registerSite(app, config.publicUrl, registerDemo(app, config.publicUrl));
+  const releases = new Releases();
+  const apk = config.apkDir ? new ApkMirror(config.apkDir, releases) : undefined;
+  registerSite(app, config.publicUrl, registerDemo(app, config.publicUrl), releases, apk);
+  registerAppUpdates(app, config.publicUrl, releases, new AppStoreVersion(), apk);
   const account = registerAccount(app, { config, auth, store, hub });
 
   // ---- 设备 ----

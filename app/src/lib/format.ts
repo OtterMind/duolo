@@ -91,3 +91,17 @@ export function plainLine(markdown: string): string {
     .replace(/\s+/g, " ")
     .trim();
 }
+
+/** The last part of a path: a folder's or a repository's name. */
+export function folderName(path: string): string {
+  return path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
+}
+
+/** Names as a list in the language shown: "api, web and docs". */
+export function listOf(locale: string, names: string[], style: "long" | "narrow" = "long"): string {
+  try {
+    return new Intl.ListFormat(locale, { style, type: style === "long" ? "conjunction" : "unit" }).format(names);
+  } catch {
+    return names.join(", ");
+  }
+}

@@ -179,7 +179,7 @@ fun BotHomeHeader(newConversation: (() -> Unit)? = null, crew: (() -> Unit)? = n
 
 /**
  * What Duolo Bot says before the first message: a greeting for the time of day, who it is, and that what it can do is
- * under the + by the input. Kept short; the shortcuts above the input show the rest.
+ * under the apps button by the input. Kept short; the shortcuts above the input show the rest.
  */
 @Composable
 fun BotIntro(modifier: Modifier = Modifier) {
@@ -190,8 +190,8 @@ fun BotIntro(modifier: Modifier = Modifier) {
         Label(t(greeting), Modifier.padding(top = 22.dp), size = 30.sp, weight = FontWeight.SemiBold)
         Label(t("bot.introBody"), Modifier.padding(top = 8.dp), size = 16.sp, color = palette.muted)
         Row(Modifier.padding(top = 20.dp), Arrangement.spacedBy(12.dp)) {
-            Icon(R.drawable.ic_plus, Modifier.padding(top = 2.dp), size = 17.dp, tint = palette.muted)
-            Label(t("bot.introMore"), size = 15.sp, color = palette.muted)
+            Icon(R.drawable.ic_apps, Modifier.padding(top = 2.dp), size = 17.dp, tint = palette.muted)
+            Text(appsText(t("bot.introMore", "icon" to APPS_MARK)), color = palette.muted, fontSize = 15.sp, lineHeight = 22.5.sp, inlineContent = appsInline(palette.muted))
         }
     }
 }

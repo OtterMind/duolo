@@ -179,6 +179,9 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
 
         /** One of them, in its group's [Notices.items]. */
         data class Notice(override val seq: Long, val text: String) : Item
+
+        /** Why the agent couldn't do the user's turn, in its own words. */
+        data class Error(override val seq: Long, val text: String) : Item
     }
 
     /** 一组里读了、改了几个文件（同一个文件只算一次），运行了几次，其他几次。 */
@@ -278,6 +281,12 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
                     endGroup()
                     val note = if (!kind.resumed) "failed" else if (kind.from == kind.to) "back" else "switched"
                     list += Item.Account(event.seq, note, null)
+                    at[event.seq] = event.at
+                }
+                is TaskEvent.Kind.AgentError -> {
+                    endGroup()
+                    activity = null
+                    list += Item.Error(event.seq, kind.text)
                     at[event.seq] = event.at
                 }
                 is TaskEvent.Kind.NoAccountLeft -> {

@@ -36,12 +36,14 @@ impl HostState {
         let tokens = duolo_engine::tokens::TokenLedger::new(engine.paths().token_usage_file());
         let remote = crate::remote::Remote::default();
         remote.raise_on_change(changes.clone());
+        let phone = crate::phone::PhoneView::default();
+        phone.raise_on_change(changes.clone());
         Self {
             changes,
             engine: Mutex::new(engine),
             projects_by_recent: AtomicBool::new(settings.projects_by_recent()),
             clone_cancel: AtomicBool::new(false),
-            phone: Default::default(),
+            phone,
             usage: Default::default(),
             tokens,
             hosts: OnceLock::new(),

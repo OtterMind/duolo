@@ -28,12 +28,16 @@ class Localizer(val code: String, open: (String) -> InputStream) {
         return text
     }
 
-    /** 错误码对应的说明。Only the code reaches the phone, so a text that would name a plugin uses its unnamed version. */
-    fun error(code: String): String {
+    /** The text for an error code. A text naming something the computer didn't send ([params]: what it names, from
+     *  [CommandResult.params]) uses its unnamed version (a plugin, a host). */
+    fun error(code: String, params: Map<String, String> = emptyMap()): String {
+        if (params.isNotEmpty() && "error.$code" in base) return this("error.$code", *params.toList().toTypedArray())
         if (code in setOf("hostNotConnected", "hostDisconnected", "hostNotResponding")) return this("error.$code", "host" to "WSL")
         val key = "error.${UNNAMED[code] ?: code}"
         return if (key in base) this(key) else this("error.internal", "message" to code)
     }
+
+    fun error(error: AppError): String = error(error.code, error.params)
 
     companion object {
         /** Error codes whose desktop text names something (`{plugin}`, `{host}`) the phone is not sent, and the text to use
@@ -42,6 +46,7 @@ class Localizer(val code: String, open: (String) -> InputStream) {
             "pluginUnavailable" to "pluginUnavailableUnnamed",
             "hostTooOld" to "hostTooOldUnnamed",
             "findingNotFound" to "findingNotFoundUnnamed",
+            "pathExists" to "pathExistsUnnamed",
         )
 
         /** 支持的语言，名字用该语言自己的写法。与 app/src/i18n/index.tsx 的 `LOCALES` 一致。 */

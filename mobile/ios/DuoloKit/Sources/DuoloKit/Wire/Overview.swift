@@ -45,6 +45,13 @@ public struct ProjectOverview: Codable, Hashable, Sendable, Identifiable {
     public var missing: [String] = []
     /// The agents installed on its remote host; empty for the computer's own projects and from old computers.
     public var agents: [AgentOption]?
+    /// Its repositories by their folder in it, when it holds several (`Feature.multiRepo`): a new task's main one and
+    /// the others it changes too.
+    public var repos: [String] = []
+    /// The branch a new task starts from in each of `repos`, by name, when the project sets one (`Feature.repoBases`).
+    public var repoBases: [String: String] = [:]
+    /// Quick tasks (no project, no git): listed after the others and named in the phone's language.
+    public var quick: Bool = false
 
     /// What the lists show: the name, and the host for a remote project ("shop · Ubuntu").
     public var label: String { host.map { "\(name) · \($0)" } ?? name }
@@ -58,6 +65,87 @@ public struct ProjectOverview: Codable, Hashable, Sendable, Identifiable {
         host = try c.decodeIfPresent(String.self, forKey: .host)
         missing = try c.value(.missing, or: [])
         agents = try c.decodeIfPresent([AgentOption].self, forKey: .agents)
+        repos = try c.value(.repos, or: [])
+        repoBases = try c.value(.repoBases, or: [:])
+        quick = try c.value(.quick, or: false)
+    }
+}
+
+/// A project being added from a phone (`Overview.adding`): a clone's progress, or why it failed.
+public struct AddingProject: Codable, Hashable, Sendable, Identifiable {
+    /// The folder it goes to on the computer.
+    public var name: String
+    /// What is cloned; nil for a new empty folder.
+    public var url: String?
+    /// How far the clone is (0–100), when known.
+    public var percent: Int?
+    /// Why it failed, in the computer's words; nil while it runs.
+    public var error: String?
+
+    public var id: String { name }
+
+    public init(name: String, url: String? = nil, percent: Int? = nil, error: String? = nil) {
+        self.name = name
+        self.url = url
+        self.percent = percent
+        self.error = error
+    }
+}
+
+/// A folder on the computer (`DesktopMessage.folders`).
+public struct FolderEntry: Codable, Hashable, Sendable, Identifiable {
+    public var name: String
+    /// Its whole path, sent back to browse into it or to add it (`Command.createProject`'s `path`).
+    public var path: String
+    /// It is a git repository.
+    public var repo: Bool
+
+    public var id: String { path }
+
+    public init(name: String, path: String, repo: Bool = false) {
+        self.name = name
+        self.path = path
+        self.repo = repo
+    }
+
+    private enum CodingKeys: String, CodingKey { case name, path, repo }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        path = try c.decode(String.self, forKey: .path)
+        repo = try c.value(.repo, or: false)
+    }
+}
+
+/// A model an agent offers (`DesktopMessage.models`).
+public struct ModelOverview: Codable, Hashable, Sendable, Identifiable {
+    /// What the agent takes to pick it (`Command.createTask`'s `model`).
+    public var id: String
+    /// The agent's name for it; empty when it gives none.
+    public var name: String
+    public var description: String
+    /// The one used when none is chosen.
+    public var `default`: Bool
+
+    /// What the lists show.
+    public var label: String { name.isEmpty ? id : name }
+
+    public init(id: String, name: String = "", description: String = "", default: Bool = false) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.default = `default`
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, description, `default` }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.value(.name, or: "")
+        description = try c.value(.description, or: "")
+        `default` = try c.value(.default, or: false)
     }
 }
 
@@ -664,6 +752,8 @@ public struct Overview: Codable, Hashable, Sendable {
     public var older: [String: Int]? = nil
     /// A window: how many plans were left out of it, read with `PhoneMessage.planHistory`.
     public var olderPlans: Int = 0
+    /// Projects being added from a phone (`Command.createProject`); one that is in leaves the list.
+    public var adding: [AddingProject] = []
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -689,6 +779,7 @@ public struct Overview: Codable, Hashable, Sendable {
         badgeAt = try c.value(.badgeAt, or: 0)
         older = try? c.decodeIfPresent([String: Int].self, forKey: .older)
         olderPlans = try c.value(.olderPlans, or: 0)
+        adding = (try? c.decodeIfPresent([AddingProject].self, forKey: .adding)) ?? []
     }
 }
 

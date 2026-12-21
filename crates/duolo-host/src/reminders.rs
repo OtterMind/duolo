@@ -349,6 +349,7 @@ mod tests {
             projects_by_recent: false,
             automations: vec![],
             automations_project: None,
+            scratch_project: None,
             bot: None,
             bot_project: None,
             dispatch: false,

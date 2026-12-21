@@ -46,18 +46,9 @@ pub(crate) fn real_path(dir: &Path) -> PathBuf {
             _ => dir.to_path_buf(),
         },
     };
-    match plain_windows_path(&real.display().to_string()) {
+    match duolo_core::paths::plain_windows_path(&real.display().to_string()) {
         Some(plain) => PathBuf::from(plain),
         None => real,
-    }
-}
-
-/// A verbatim Windows path written the plain way; None when it is not one.
-fn plain_windows_path(path: &str) -> Option<String> {
-    let rest = path.strip_prefix(r"\\?\")?;
-    match rest.strip_prefix(r"UNC\") {
-        Some(share) => Some(format!(r"\\{share}")),
-        None => rest.get(1..2).is_some_and(|c| c == ":").then(|| rest.to_string()),
     }
 }
 
@@ -583,14 +574,10 @@ mod tests {
     }
 
     #[test]
-    fn verbatim_windows_paths_are_written_plainly() {
-        assert_eq!(plain_windows_path(r"\\?\C:\Users\Me\shop").as_deref(), Some(r"C:\Users\Me\shop"));
-        assert_eq!(plain_windows_path(r"\\?\UNC\nas\work\shop").as_deref(), Some(r"\\nas\work\shop"));
-        assert_eq!(plain_windows_path(r"C:\Users\Me"), None);
-        assert_eq!(plain_windows_path("/w/shop"), None);
+    fn verbatim_windows_paths_name_kimi_records_plainly() {
         // Kimi's record name for the folder then matches the one it makes for `C:\…`.
         let folder = Path::new("/k");
-        let plain = plain_windows_path(r"\\?\C:\Users\Me\Shop").unwrap();
+        let plain = duolo_core::paths::plain_windows_path(r"\\?\C:\Users\Me\Shop").unwrap();
         assert_eq!(
             KimiRecords::record(folder, Path::new(&plain)).0,
             KimiRecords::record(folder, Path::new(r"C:\Users\Me\Shop")).0

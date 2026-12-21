@@ -13,7 +13,8 @@ import { organize, type OrganizeConfig } from "./organize.js";
 const BYTES_PER_SECOND = 16000 * 2;
 /** 一次最长录多久，超过就当说完了。 */
 const MAX_SESSION_SECONDS = 5 * 60;
-/** 说完后最多等多久的最终结果。 */
+/** How long to wait for the provider's last result after the user stops; then what was heard so far goes. Clients
+ * that would rather not wait (the desktop, once it has heard something) use the live text on their own. */
 const FINAL_TIMEOUT_MS = 15_000;
 
 export interface VoiceConfig {
@@ -158,20 +159,40 @@ export async function serveVoice(client: WebSocket, user: VoiceUser, config: Voi
   let finalTimer: NodeJS.Timeout | undefined;
   let cleanupRequested = false;
   const pending: Buffer[] = [];
+  // Diagnostics for the log line each session ends with (lengths and timings only, never the words).
+  const session = randomUUID().slice(0, 8);
+  const openedAt = Date.now();
+  let stoppedAt: number | undefined;
+  let frames = 0;
+  let shrinks = 0;
+  let longest = 0;
+  const log = (outcome: string, extra = "") => {
+    const seconds = (audioBytes / BYTES_PER_SECOND).toFixed(1);
+    const sinceStop = stoppedAt === undefined ? "not stopped" : `${Date.now() - stoppedAt} ms after stop`;
+    console.log(
+      `[voice] ${session} ${outcome}: ${seconds} s audio, ${Date.now() - openedAt} ms open, ${sinceStop}, ` +
+        `${frames} results, ${text.length} chars (longest ${longest}, shrank ${shrinks}x)${extra}`,
+    );
+  };
 
-  const finish = (error?: VoiceError) => {
+  const finish = (error?: VoiceError, why = "last result") => {
     if (done) return;
     done = true;
     clearTimeout(finalTimer);
+    log(error ? `failed (${error}, ${why})` : `finished (${why})`);
     const usage = addUsage(pool, user.id, Math.ceil(audioBytes / BYTES_PER_SECOND)).catch(() => {});
     upstream?.close();
     void (async () => {
       // The client's next session must see the usage from this one.
       await usage;
       if (error && !text) return fail(error);
+      const cleanupStart = Date.now();
       const organized = cleanupRequested
         ? await organize(config.organize, { text })
         : undefined;
+      if (cleanupRequested) {
+        console.log(`[voice] ${session} cleanup ${organized ? "done" : "skipped"} in ${Date.now() - cleanupStart} ms`);
+      }
       send({ type: "final", text, ...(organized && organized !== text ? { organized } : {}) });
       client.close(1000);
     })();
@@ -179,7 +200,8 @@ export async function serveVoice(client: WebSocket, user: VoiceUser, config: Voi
   const stop = () => {
     if (stopped) return;
     stopped = true;
-    finalTimer = setTimeout(() => finish(), FINAL_TIMEOUT_MS);
+    stoppedAt = Date.now();
+    finalTimer = setTimeout(() => finish(undefined, "no last result in time"), FINAL_TIMEOUT_MS);
     if (upstream?.readyState === WebSocket.OPEN) upstream.send(encodeFrame("audio", -(sequence + 1), new Uint8Array()));
   };
   const sendAudio = (chunk: Buffer) => {
@@ -230,23 +252,30 @@ export async function serveVoice(client: WebSocket, user: VoiceUser, config: Voi
       if (!frame) return;
       if (frame.errorCode !== undefined) {
         console.error(`[voice] upstream error ${frame.errorCode}`);
-        return finish("voiceFailed");
+        return finish("voiceFailed", `provider error ${frame.errorCode}`);
       }
+      if (frame.text !== undefined) frames += 1;
       if (frame.text !== undefined && frame.text !== text) {
+        // A result that is not the text so far plus more: earlier words were dropped (only the current sentence?).
+        if (frame.text.length < text.length) {
+          shrinks += 1;
+          console.log(`[voice] ${session} result shrank from ${text.length} to ${frame.text.length} chars`);
+        }
         text = frame.text;
+        longest = Math.max(longest, text.length);
         if (!frame.last) send({ type: "partial", text });
       }
       if (frame.last) finish();
     });
     upstream.on("unexpected-response", (_req, res) => {
       console.error(`[voice] upstream rejected: ${res.statusCode} ${res.headers["x-tt-logid"] ?? ""}`);
-      finish("voiceFailed");
+      finish("voiceFailed", "provider rejected");
     });
     upstream.on("error", (err) => {
       console.error("[voice] upstream", err.message);
-      finish("voiceFailed");
+      finish("voiceFailed", "provider connection error");
     });
-    upstream.on("close", () => finish(stopped ? undefined : "voiceFailed"));
+    upstream.on("close", (code) => finish(stopped ? undefined : "voiceFailed", `provider closed (${code})`));
   };
 
   const onMessage = (data: RawData, binary: boolean) => {
@@ -270,6 +299,7 @@ export async function serveVoice(client: WebSocket, user: VoiceUser, config: Voi
   // 客户端断开：不再等结果，只记用量。
   client.on("close", () => {
     if (done) return;
+    log("client left");
     done = true;
     clearTimeout(finalTimer);
     void addUsage(pool, user.id, Math.ceil(audioBytes / BYTES_PER_SECOND)).catch(() => {});

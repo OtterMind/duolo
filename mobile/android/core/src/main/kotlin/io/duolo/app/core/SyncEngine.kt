@@ -6,9 +6,14 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -119,7 +124,11 @@ class SyncEngine(
          *  patches have them, a task gone dropped. */
         data class PlanStates(val states: Map<Long, PlanTaskState>) : Change
         /** A project's branches ([requestBranches]). */
-        data class Branches(val project: String, val branch: String, val branches: List<String>) : Change
+        data class Branches(val project: String, val branch: String, val branches: List<String>, val repo: String? = null) : Change
+        /** The models an agent offers ([requestModels]). */
+        data class Models(val agent: String, val models: List<ModelOverview>) : Change
+        /** The folders in a folder of the computer ([requestFolders]), or the error code it couldn't be read with. */
+        data class Folders(val path: String, val parent: String?, val folders: List<FolderEntry>, val error: String?) : Change
 
         /** An agent's icon came and is kept under its hash [icon] ([requestAgentIcon]). */
         data class AgentIconCame(val icon: String) : Change
@@ -136,6 +145,11 @@ class SyncEngine(
         val pong: Long = 5_000,
         /** Acknowledgements wait this long, or for [ACK_BATCH] of them, and go together (D3). */
         val ackDelay: Long = 100,
+        /** The first page of the open task not back in this long (ms): asked for again. The computer drops a page it
+         *  can't send within seconds, and a task with nothing stored has no gap to find it by. */
+        val fetchAgain: Long = 5_000,
+        /** How long a request ([ask]) waits for its answer (ms), the computer coming back included, before it gives up. */
+        val answer: Long = 30_000,
     )
 
     private val confined = dispatcher.limitedParallelism(1)
@@ -175,6 +189,18 @@ class SyncEngine(
      */
     private val opening = mutableMapOf<Long, Long>()
 
+    /** First pages asked for and not answered yet, by the name each fetch was given ([firstPageAsked]): the answer to
+     *  any of them is a page from where it was asked, not events pushed meanwhile. A computer that doesn't give the name
+     *  back is answered by [opening] as before. */
+    private val fetchesAsked = mutableMapOf<String, Long>()
+    private var fetchCount = 0
+
+    /** The task's latest of them: only that one is asked again ([fetchAgainLater]). */
+    private val openingAsk = mutableMapOf<Long, String>()
+
+    /** How many times the task's first page was asked for again: each wait is longer ([fetchAgainLater]). */
+    private val fetchTries = mutableMapOf<Long, Int>()
+
     /** 预先取过对话的任务（见 [warmUp]）。 */
     private val warmed = mutableSetOf<Long>()
 
@@ -183,7 +209,7 @@ class SyncEngine(
     private val missing = mutableMapOf<Long, Missing>()
 
     /** 在等结果的实时命令（回答、打断）。 */
-    private val live = mutableMapOf<String, CompletableDeferred<Unit>>()
+    private val live = mutableMapOf<String, CompletableDeferred<CommandResult>>()
     /** The decisions waiting for their result (they aren't in the outbox). */
     private val liveSent = mutableMapOf<String, Command>()
     /** Those of them handed to the server: cut off before the result, the computer may have done them ([AppError.noReply]). */
@@ -208,6 +234,8 @@ class SyncEngine(
      *  before the pages started over. */
     private val pagesAsked = mutableSetOf<String>()
     private var pagesCount = 0
+    /** The last folder listing asked for, by its `request`: an answer to an earlier one is dropped. */
+    private var foldersAsked: String? = null
 
     /** Images sealed onto the server already (their ids) and when, so a message sent again doesn't send them again while
      *  the server still keeps them ([UPLOAD_KEPT_MS]). */
@@ -219,6 +247,17 @@ class SyncEngine(
 
     /** 打开电脑本机网页时在等的请求（见 [load]）。 */
     private val localhost = LocalhostTunnel()
+
+    /** The terminals mirrored on this phone (see Terminal.kt): messages for them go through one queue, in order. */
+    internal val terminals = TerminalHub()
+    private val terminalInbox = Channel<TerminalIncoming>(Channel.UNLIMITED)
+
+    init {
+        scope.launch { for (message in terminalInbox) terminals.receive(message) }
+        scope.launch {
+            linkState.map { it == Link.Connected(true) }.distinctUntilChanged().drop(1).collect { terminals.linkChanged(it) }
+        }
+    }
 
     /** The outbox going out ([pump]): one pass at a time, in the order queued. */
     private var pumping: Job? = null
@@ -243,13 +282,16 @@ class SyncEngine(
         if (runner == null && linkState.value != Link.Unlinked) runner = scope.launch { loop() }
     }
 
-    /** 应用进后台、换了电脑：断开，不再重连。 */
+    /** In the background, or another computer chosen: disconnects, and doesn't connect again until started. Not said to
+     *  be connected meanwhile: what is asked then waits for the next connection rather than going out on none. */
     suspend fun stop() = withContext(confined) {
         connection?.close()
         runner?.cancelAndJoin()
         runner = null
         connection = null
+        if (linkState.value != Link.Unlinked) linkState.value = Link.Connecting
         failLive(AppError.network)
+        unsendAsks()
         localhost.failAll(AppError.network)
     }
 
@@ -275,9 +317,13 @@ class SyncEngine(
             connection?.close()
             connection = null
             failLive(AppError.network)
+            unsendAsks()
             localhost.failAll(AppError.network)
             if (closed == 4401) {
                 linkState.value = Link.Unlinked
+                // Not to be connected again: what waits is told now, not when its time is up.
+                for (asked in asks.values.toList()) asked.answer.complete(AppError.offlineToView)
+                asks.clear()
                 runner = null
                 return
             }
@@ -448,6 +494,23 @@ class SyncEngine(
     }
 
     /** Names a page or plan history asked for. */
+    /** A page not had (the computer away, or no answer): no longer waited for, and what was kept for it goes when none
+     *  is. */
+    private fun notAsked(name: String) {
+        if (pagesAsked.remove(name)) settle()
+    }
+
+    /** A page's [ask]: not had (the computer away, no answer, or no one waits any more), it's [notAsked]. */
+    private suspend fun pageAsk(name: String, ask: suspend () -> AppError?): AppError? {
+        var error: AppError? = AppError.noAnswer
+        try {
+            error = ask()
+            return error
+        } finally {
+            if (error != null) withContext(NonCancellable + confined) { notAsked(name) }
+        }
+    }
+
     private fun askPages(): String = "p${++pagesCount}".also { pagesAsked += it }
 
     /** Takes an answer to a page or plan history off what is asked for; false when it was asked before the pages started
@@ -539,6 +602,10 @@ class SyncEngine(
     private fun apply(plaintext: ByteArray) {
         val json = runCatching { WireJson.parseToJsonElement(plaintext.decodeToString()).jsonObject }.getOrNull() ?: return
         LocalhostFrame.parse(json)?.let { return localhost.receive(it) }
+        TerminalIncoming.parse(json)?.let {
+            terminalInbox.trySend(it)
+            return
+        }
         // 读不懂的（更新的格式）当作没有，不能卡住后面的消息。
         val message = runCatching { DesktopMessage.parse(json) }.getOrNull() ?: return
         when (message) {
@@ -598,15 +665,36 @@ class SyncEngine(
                 }
             }
             is DesktopMessage.Events -> {
-                // 没打开过、也没在预先取的任务不存事件，列表用总览就够了。
+                // Tasks neither open nor fetched ahead keep no events: the overview is enough for the list.
                 val task = message.task
                 val known = store.lastSeq(computer.id, task)
-                if (task != focus && known == 0L && task !in opening) return
+                val asked = message.request != null && fetchesAsked[message.request] == task
+                if (task != focus && known == 0L && task !in opening && !asked) return
                 if (known == 0L) {
-                    // 还没有这个任务的事件：只认刚才要的那一段（从 after 的下一条开始），推来的新事件等它回来再补。
-                    val after = opening[task] ?: return
-                    if (message.events.minOfOrNull { it.seq } != after + 1) return
-                    opening.remove(task)
+                    // Nothing of the task yet: only a page asked for counts, events pushed meanwhile wait for it. One that
+                    // names its fetch is one; from a computer that doesn't name them, the one starting after [opening].
+                    if (message.request != null) {
+                        if (!asked) return
+                    } else if (task !in opening) {
+                        return
+                    }
+                    val after = opening[task] ?: 0
+                    // Nothing after `after` (a task just made; nothing is pushed empty, so from a computer that doesn't
+                    // name them too, the answer to the fetch): asked no more, and the events pushed from there on are
+                    // taken as its first page ([opening] stays). Unless the computer has more than it read then: asked
+                    // for those.
+                    if (message.events.isEmpty()) {
+                        stopAsking(task)
+                        if (message.latest > after) fetch(task) else emit(Change.Task(task))
+                        return
+                    }
+                    if (message.request == null && message.events.minOfOrNull { it.seq } != after + 1) {
+                        // Past what comes next while nothing is asked for (the first page came empty, and the push after
+                        // it was lost): the ones between are asked for.
+                        if (task !in openingAsk) fetch(task)
+                        return
+                    }
+                    answered(task)
                 }
                 when (val result = store.append(message.events, task, message.latest, computer.id)) {
                     is LocalStore.Append.Applied -> {
@@ -616,8 +704,7 @@ class SyncEngine(
                     is LocalStore.Append.Gap -> {
                         emit(Change.Task(task))
                         // From the start again: only the answer to this counts, as on a first open.
-                        if (result.after == 0L) opening[task] = 0
-                        request(PhoneMessage.Fetch(task, result.after))
+                        request(PhoneMessage.Fetch(task, result.after, if (result.after == 0L) firstPageAsked(task, 0) else null))
                     }
                 }
             }
@@ -633,13 +720,13 @@ class SyncEngine(
                 if (sent is Command.Handoff && sent.mode == HandoffMode.FORK && to != null) emit(Change.Forked(sent.task, to))
                 // A computer that no longer remembers a command it got (rule 2) can't tell whether it ran it.
                 val expired = result.error == "commandExpired" && queued?.state == OutboxItem.State.sent
-                val error = if (expired) AppError.noReply else AppError(result.error ?: "internal")
+                val error = if (expired) AppError.noReply else AppError(result.error ?: "internal", result.params)
                 // Gone from the server meanwhile (the computer was away too long): they go up again with a retry.
                 if (result.error == "imageUnavailable") sent?.images?.forEach { uploaded.remove(it.id) }
                 when {
                     result.ok -> {
                         store.dequeue(message.id)
-                        live.remove(message.id)?.complete(Unit)
+                        live.remove(message.id)?.complete(result)
                     }
                     // Made, but not all the way (its agent didn't start): it isn't made again.
                     to != null -> {
@@ -670,49 +757,95 @@ class SyncEngine(
                     store.saveReviewRound(message.review, message.output, message.round, message.task, computer.id)
                     emit(Change.Task(message.task))
                 }
+                // Once kept, as every answer: whoever waits finds it there (not when it couldn't be).
+                settleAsk(message.request, roundKey(message.task, message.round))
             }
-            is DesktopMessage.Accounts -> emit(Change.Accounts(message.accounts))
-            is DesktopMessage.TokenUsage -> emit(Change.TokenUsage(message.report))
-            is DesktopMessage.Changes -> emit(Change.Changes(message.task, message.changes, message.error))
-            is DesktopMessage.FileDiff -> emit(Change.FileDiff(message.task, message.path, message.to, message.diff, message.error))
+            // Emitted first: whoever waits for the ask finds them there.
+            is DesktopMessage.Accounts -> {
+                emit(Change.Accounts(message.accounts))
+                // A computer that doesn't name them answers each ask twice, so which one an answer is for can't be
+                // told: the accounts as they are now answer all that wait.
+                settleAsk(message.accounts.request, "accounts", all = message.accounts.request == null)
+            }
+            is DesktopMessage.TokenUsage -> {
+                emit(Change.TokenUsage(message.report))
+                settleAsk(message.report.request, "tokens:${message.report.days}")
+            }
+            is DesktopMessage.Changes -> {
+                emit(Change.Changes(message.task, message.changes, message.error))
+                settleAsk(message.request, "changes:${message.task}")
+            }
+            is DesktopMessage.FileDiff -> {
+                emit(Change.FileDiff(message.task, message.path, message.to, message.diff, message.error))
+                settleAsk(message.request, "diff:${message.task}:${message.path}:${message.to}")
+            }
             // The pages start over from the new window's end: there are more to read.
-            is DesktopMessage.TaskPage -> if (!answered(message.request)) {
-                emit(Change.OlderTasks(message.project, true))
-            } else {
-                store.saveOlder(fresh(message.tasks, message.rev), computer.id)
-                settle()
-                message.tasks.lastOrNull()?.let { pageCursors[message.project ?: ""] = TaskCursor(it.updatedAt, it.id) }
-                emit(Change.OlderTasks(message.project, message.more))
-                emit(Change.Overview)
+            is DesktopMessage.TaskPage -> {
+                pageCame(message)
+                settleAsk(message.request, "page:${message.project ?: ""}")
             }
-            // Asked for again, as the history is once the pages start over (Change.OlderReset).
-            is DesktopMessage.PlanHistory -> if (answered(message.request)) {
-                // Their tasks, for how far each plan got: kept as rows read in pages; those it had no room for as their
-                // states, or as a patch since had them.
-                val newer = mutableListOf<TaskOverview>()
-                for ((task, state) in message.states) {
-                    val later = olderAt[task]
-                    if (message.rev != 0L && later != null && later.first > message.rev) {
-                        later.second?.let { newer += it }
-                    } else {
-                        planStates[task] = state
-                    }
+            is DesktopMessage.PlanHistory -> {
+                plansCame(message)
+                settleAsk(message.request, "plans")
+            }
+            is DesktopMessage.Branches -> {
+                emit(Change.Branches(message.project, message.branch, message.branches, message.repo))
+                settleAsk(message.request, "branches:${message.project}:${message.repo ?: ""}")
+            }
+            is DesktopMessage.Models -> {
+                emit(Change.Models(message.agent, message.models))
+                settleAsk(message.request, "models:${message.agent}")
+            }
+            // An answer to an earlier ask (one that took longer) would show the wrong folder.
+            is DesktopMessage.Folders -> {
+                if (message.request == null || message.request == foldersAsked) {
+                    emit(Change.Folders(message.path, message.parent, message.folders, message.error))
                 }
-                store.saveOlder(fresh(message.tasks, message.rev) + newer, computer.id)
-                settle()
-                emit(Change.PlanHistory(message.plans, message.more))
-                if (message.states.isNotEmpty()) emit(Change.PlanStates(planStates.toMap()))
-                if (message.tasks.isNotEmpty() || newer.isNotEmpty()) emit(Change.Overview)
+                settleAsk(message.request, "folders")
             }
-            is DesktopMessage.Branches -> emit(Change.Branches(message.project, message.branch, message.branches))
             is DesktopMessage.AgentIconCame -> {
                 store.saveAgentIcon(message.icon)
                 emit(Change.AgentIconCame(message.icon.icon))
+                settleAsk(message.request, "icon:${message.icon.kind}")
             }
             // The heartbeat said a rev other than the one last sent: the rows it has, for what it missed.
             DesktopMessage.SyncAgain -> sync()
             // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
             is DesktopMessage.Notify, DesktopMessage.Unknown -> Unit
+        }
+    }
+
+    private fun pageCame(message: DesktopMessage.TaskPage) {
+        if (!answered(message.request)) {
+            emit(Change.OlderTasks(message.project, true))
+        } else {
+            store.saveOlder(fresh(message.tasks, message.rev), computer.id)
+            settle()
+            message.tasks.lastOrNull()?.let { pageCursors[message.project ?: ""] = TaskCursor(it.updatedAt, it.id) }
+            emit(Change.OlderTasks(message.project, message.more))
+            emit(Change.Overview)
+        }
+    }
+
+    /** Asked for again, as the history is once the pages start over ([Change.OlderReset]). */
+    private fun plansCame(message: DesktopMessage.PlanHistory) {
+        if (answered(message.request)) {
+            // Their tasks, for how far each plan got: kept as rows read in pages; those it had no room for as their
+            // states, or as a patch since had them.
+            val newer = mutableListOf<TaskOverview>()
+            for ((task, state) in message.states) {
+                val later = olderAt[task]
+                if (message.rev != 0L && later != null && later.first > message.rev) {
+                    later.second?.let { newer += it }
+                } else {
+                    planStates[task] = state
+                }
+            }
+            store.saveOlder(fresh(message.tasks, message.rev) + newer, computer.id)
+            settle()
+            emit(Change.PlanHistory(message.plans, message.more))
+            if (message.states.isNotEmpty()) emit(Change.PlanStates(planStates.toMap()))
+            if (message.tasks.isNotEmpty() || newer.isNotEmpty()) emit(Change.Overview)
         }
     }
 
@@ -725,15 +858,124 @@ class SyncEngine(
         hydrating.clear()
         sync()
         focus?.let(::fetch)
-        for ((task, round) in wantedRounds) request(PhoneMessage.ReviewRound(task, round))
+        // Those still waiting go as asks, once each; those given up on are asked for again as before.
+        for ((task, round) in wantedRounds) {
+            if (asks.values.none { it.key == roundKey(task, round) }) request(PhoneMessage.ReviewRound(task, round))
+        }
+        // In the order they were asked, as on iOS: an answer without a name answers the oldest.
+        for (name in asks.keys.sortedBy { asks[it]?.order }) sendAsk(name)
+    }
+
+    /** A request out ([ask]): its message, named; the [key] an answer from a computer that doesn't give names back is
+     *  known by; the [order] it was asked in; whether it went out on this connection; and its [answer]. */
+    private class Ask(val message: PhoneMessage, val key: String, val order: Int, var sent: Boolean = false) {
+        val answer = CompletableDeferred<AppError?>()
+    }
+
+    private val asks = mutableMapOf<String, Ask>()
+
+    private fun roundKey(task: Long, round: Int) = "round:$task:$round"
+    private var askCount = 0
+
+    /**
+     * Asks the computer for something, as every request does (docs/mobile.md "Requests"): named, so its answer is known
+     * from what else comes; sent once the connection is up, again on the next when it dropped before the answer; given
+     * up on after [Timing.answer]. The answer itself arrives as a change; this returns once it did (null), or why not:
+     * `offlineToView` when the computer was away all along, `noAnswer` when it didn't answer.
+     */
+    private suspend fun ask(key: String, name: String? = null, make: (String) -> PhoneMessage): AppError? {
+        val asked = withContext(confined) {
+            // Known to be away: said at once, not after waiting.
+            val link = linkState.value
+            if (link == Link.Connected(false) || link == Link.Unlinked) return@withContext null
+            askCount += 1
+            val named = name ?: "r$askCount"
+            asks.remove(named)?.answer?.complete(null)
+            val ask = Ask(make(named), key, askCount)
+            asks[named] = ask
+            sendAsk(named)
+            named to ask
+        } ?: return AppError.offlineToView
+        val (named, ask) = asked
+        try {
+            withTimeoutOrNull(timing.answer) { ask.answer.await() }
+        } finally {
+            // Not answered in time, or whoever asked no longer waits: not asked again.
+            if (!ask.answer.isCompleted) withContext(NonCancellable + confined) { giveUp(named, ask) }
+        }
+        return ask.answer.await()
+    }
+
+    private fun sendAsk(name: String) {
+        val asked = asks[name] ?: return
+        if (asked.sent || linkState.value != Link.Connected(true)) return
+        asked.sent = sendPlain(asked.message.toJson(), UUID.randomUUID().toString(), ttl = REQUEST_TTL_MS)
+    }
+
+    /** The connection dropped: an answer on its way may be lost with it, so what waits goes again on the next. */
+    private fun unsendAsks() {
+        for (asked in asks.values) asked.sent = false
+    }
+
+    private fun giveUp(name: String, ask: Ask) {
+        if (asks[name] !== ask) return
+        asks.remove(name)
+        ask.answer.complete(if (ask.sent) AppError.noAnswer else AppError.offlineToView)
+    }
+
+    /** An answer came: the request it [name]s, or from a computer that doesn't name them, the oldest of its [key] ([all]
+     *  of them), is answered. */
+    private fun settleAsk(name: String?, key: String, all: Boolean = false) {
+        val mine = asks.entries.filter { it.value.key == key }.sortedBy { it.value.order }.map { it.key }
+        val found = if (name != null) listOfNotNull(name.takeIf { it in asks }) else if (all) mine else mine.take(1)
+        for (it in found) asks.remove(it)?.answer?.complete(null)
     }
 
     private fun fetch(task: Long) {
         val last = store.lastSeq(computer.id, task)
         // 第一次打开：只要最近的一段，很长的任务不从头拉。
         val after = if (last > 0) last else store.overview(computer.id)?.tasks?.firstOrNull { it.id == task }?.let { maxOf(0, it.seq - 400) } ?: 0
-        if (last == 0L) opening[task] = after
-        request(PhoneMessage.Fetch(task, after))
+        request(PhoneMessage.Fetch(task, after, if (last == 0L) firstPageAsked(task, after) else null))
+    }
+
+    /** A task with nothing stored is asked for its events after [after]: the name of that fetch, whose answer is the
+     *  first page ([opening], [fetchesAsked]). */
+    private fun firstPageAsked(task: Long, after: Long): String {
+        fetchCount += 1
+        val name = "e$fetchCount"
+        opening[task] = after
+        openingAsk[task] = name
+        fetchesAsked[name] = task
+        if (task == focus) fetchAgainLater(task, name)
+        return name
+    }
+
+    /** The first page of the task came: the fetches still out for it no longer count. */
+    private fun answered(task: Long) {
+        opening.remove(task)
+        stopAsking(task)
+    }
+
+    /** The fetches out for the task's first page no longer count, nor is it asked for again. */
+    private fun stopAsking(task: Long) {
+        fetchTries.remove(task)
+        openingAsk.remove(task)
+        fetchesAsked.values.removeAll { it == task }
+    }
+
+    /** The open task's first page may be lost on the way (the computer drops it when it can't go out at once, the server
+     *  when the phone is between connections): asked for again until it comes, while the task is open and the computer
+     *  here, waiting longer each time. */
+    private fun fetchAgainLater(task: Long, ask: String) {
+        // Each time twice as long, a minute at most: a large page may just take longer.
+        val wait = minOf(timing.fetchAgain shl minOf(fetchTries[task] ?: 0, 6), 60_000L)
+        scope.launch {
+            delay(wait)
+            if (openingAsk[task] == ask && task in opening && focus == task && linkState.value == Link.Connected(true)) {
+                fetchTries[task] = (fetchTries[task] ?: 0) + 1
+                fetch(task)
+            }
+        }
     }
 
     /**
@@ -754,6 +996,12 @@ class SyncEngine(
     /** A task opened, or left (null). The computer hears which task is open, to push only its new events. */
     suspend fun open(task: Long?) = withContext(confined) {
         val changed = focus != task
+        // Left before its first page came: that page, if it comes now, isn't kept (a task fetched ahead's still is).
+        val left = focus
+        if (changed && left != null) {
+            fetchTries.remove(left)
+            if (left in opening && left !in warmed) answered(left)
+        }
         focus = task
         if (linkState.value != Link.Connected(true)) return@withContext
         if (changed) sync()
@@ -762,77 +1010,65 @@ class SyncEngine(
     }
 
     /** Asks for the next page of tasks older than the window, [project]'s only when given (they arrive as
-     *  [Change.OlderTasks] and in the overview). False while the computer is away. */
-    suspend fun loadOlderTasks(project: String?): Boolean = withContext(confined) {
-        if (linkState.value != Link.Connected(true)) return@withContext false
-        request(PhoneMessage.TaskPage(project, pageCursors[project ?: ""], request = askPages()))
-        true
+     *  [Change.OlderTasks] and in the overview). Returns once it came, or why not ([ask]). */
+    suspend fun loadOlderTasks(project: String?): AppError? {
+        val name = withContext(confined) { askPages() }
+        return pageAsk(name) { ask("page:${project ?: ""}", name) { PhoneMessage.TaskPage(project, pageCursors[project ?: ""], request = it) } }
     }
 
     /** Asks for plans left out of the window, older than [before] (the oldest this phone has: by createdAt, then id); they
-     *  arrive as [Change.PlanHistory]. False while the computer is away. */
-    suspend fun requestPlanHistory(before: PlanOverview?): Boolean = withContext(confined) {
-        if (linkState.value != Link.Connected(true)) return@withContext false
-        request(PhoneMessage.PlanHistory(before?.createdAt, before?.id, request = askPages()))
-        true
+     *  arrive as [Change.PlanHistory]. Returns once they came, or why not ([ask]). */
+    suspend fun requestPlanHistory(before: PlanOverview?): AppError? {
+        val name = withContext(confined) { askPages() }
+        return pageAsk(name) { ask("plans", name) { PhoneMessage.PlanHistory(before?.createdAt, before?.id, request = it) } }
     }
 
-    /** Asks for an agent's icon ([AgentOption.icon]; it arrives as [Change.AgentIconCame] and is kept). False while the computer is
-     *  away. */
-    suspend fun requestAgentIcon(kind: String, icon: String? = null): Boolean = withContext(confined) {
-        if (linkState.value != Link.Connected(true)) return@withContext false
-        request(PhoneMessage.AgentIcon(kind, icon))
-        true
+    /** Asks for an agent's icon ([AgentOption.icon]; it arrives as [Change.AgentIconCame] and is kept). A computer without
+     *  that icon doesn't answer: `noAnswer`. */
+    suspend fun requestAgentIcon(kind: String, icon: String? = null): AppError? =
+        ask("icon:$kind") { PhoneMessage.AgentIcon(kind, icon, it) }
+
+    /** Asks for a project's branches (they arrive as [Change.Branches]). */
+    suspend fun requestBranches(project: String, repo: String? = null): AppError? =
+        ask("branches:$project:${repo ?: ""}") { PhoneMessage.Branches(project, repo, it) }
+
+    /** Asks for the models an agent offers (they arrive as [Change.Models]). */
+    suspend fun requestModels(agent: String): AppError? = ask("models:$agent") { PhoneMessage.Models(agent, it) }
+
+    /** Asks for the folders in [path] on the computer, its home folder when null (they arrive as [Change.Folders]; only
+     *  the last asked for show). */
+    suspend fun requestFolders(path: String? = null): AppError? {
+        val name = withContext(confined) { "f${++pagesCount}".also { foldersAsked = it } }
+        return ask("folders", name) { PhoneMessage.Folders(path, it) }
     }
 
-    /** Asks for a project's branches (they arrive as [Change.Branches]). False while the computer is away. */
-    suspend fun requestBranches(project: String): Boolean = withContext(confined) {
-        if (linkState.value != Link.Connected(true)) return@withContext false
-        request(PhoneMessage.Branches(project))
-        true
-    }
-
-    /** Asks for an earlier round of a task's review (it arrives as a [Change.Task]); nothing while the computer is away. */
-    suspend fun requestReviewRound(task: Long, round: Int) = withContext(confined) {
-        wantedRounds += task to round
-        if (linkState.value == Link.Connected(true)) request(PhoneMessage.ReviewRound(task, round))
+    /** Asks for an earlier round of a task's review (it arrives as a [Change.Task], or [Change.RoundUnavailable]); asked
+     *  again whenever the computer comes back until it came. */
+    suspend fun requestReviewRound(task: Long, round: Int): AppError? {
+        withContext(confined) { wantedRounds += task to round }
+        return ask(roundKey(task, round)) { PhoneMessage.ReviewRound(task, round, it) }
     }
 
     /**
-     * Asks for the agents' accounts and usage (they arrive as [Change.Accounts], twice: at once, then once checked);
-     * [force] asks the providers again. False while the computer is away.
+     * Asks for the agents' accounts and usage (they arrive as [Change.Accounts], twice: at once, then once checked; this
+     * returns with the first); [force] asks the providers again.
      */
-    suspend fun requestAccounts(force: Boolean = false, request: String? = null): Boolean = withContext(confined) {
-        if (linkState.value != Link.Connected(true)) return@withContext false
-        request(PhoneMessage.Accounts(force, request))
-        true
-    }
+    suspend fun requestAccounts(force: Boolean = false, request: String? = null): AppError? =
+        ask("accounts", request) { PhoneMessage.Accounts(force, it) }
 
     /** Asks for the tokens the agents used in the last [days] days, the days starting at this phone's midnight (they
-     *  arrive as [Change.TokenUsage]). False while the computer is away. */
-    suspend fun requestTokenUsage(days: Int, request: String? = null): Boolean = withContext(confined) {
-        if (linkState.value != Link.Connected(true)) return@withContext false
+     *  arrive as [Change.TokenUsage]). */
+    suspend fun requestTokenUsage(days: Int, request: String? = null): AppError? {
         val offset = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
-        request(PhoneMessage.TokenUsage(days, offset, request))
-        true
+        return ask("tokens:$days", request) { PhoneMessage.TokenUsage(days, offset, it) }
     }
 
-    /** Asks for the files a task changed (they arrive as [Change.Changes]). False while the computer is away. */
-    suspend fun requestChanges(task: Long): Boolean = withContext(confined) {
-        if (linkState.value != Link.Connected(true)) return@withContext false
-        request(PhoneMessage.Changes(task))
-        true
-    }
+    /** Asks for the files a task changed (they arrive as [Change.Changes]). */
+    suspend fun requestChanges(task: Long): AppError? = ask("changes:$task") { PhoneMessage.Changes(task, it) }
 
-    /**
-     * Asks for a file's diff, [from] and [to] as the changes gave them (it arrives as [Change.FileDiff]). False while the
-     * computer is away.
-     */
-    suspend fun requestFileDiff(task: Long, from: String, to: String, path: String, oldPath: String?): Boolean = withContext(confined) {
-        if (linkState.value != Link.Connected(true)) return@withContext false
-        request(PhoneMessage.FileDiff(task, from, to, path, oldPath))
-        true
-    }
+    /** Asks for a file's diff, [from] and [to] as the changes gave them (it arrives as [Change.FileDiff]). */
+    suspend fun requestFileDiff(task: Long, from: String, to: String, path: String, oldPath: String?): AppError? =
+        ask("diff:$task:$path:$to") { PhoneMessage.FileDiff(task, from, to, path, oldPath, it) }
 
     /** Pull to refresh, and back in the foreground: a connection that went quiet meanwhile is found within [Timing.pong]. */
     suspend fun refresh() = withContext(confined) {
@@ -846,16 +1082,18 @@ class SyncEngine(
      * Has the computer do something. Decisions ([Command.isLive]) wait for the computer's result and throw when it is offline, refuses or
      * doesn't answer in time ([AppError.noReply]: it may have been done); intents are stored first and reach it once online.
      */
-    suspend fun submit(command: Command) = withContext(confined) {
+    suspend fun submit(command: Command): CommandResult = withContext(confined) {
         val item = OutboxItem(UUID.randomUUID().toString(), command, now(), OutboxItem.State.queued)
         if (command.isLive) {
             if (linkState.value != Link.Connected(true)) throw AppError.computerOffline
-            val reply = CompletableDeferred<Unit>()
+            val reply = CompletableDeferred<CommandResult>()
             live[item.id] = reply
             liveSent[item.id] = command
             if (transmit(item)) liveTransmitted += item.id else reply.completeExceptionally(AppError.network)
             try {
-                withTimeoutOrNull(timing.reply) { reply.await() } ?: run {
+                // Pushing and opening a pull request asks the network: it is given longer.
+                val wait = if (command.feature == Feature.DELIVER) timing.reply * 8 else timing.reply
+                withTimeoutOrNull(wait) { reply.await() } ?: run {
                     // Whatever it did shows in the overview.
                     catchUp()
                     throw AppError.noReply
@@ -867,7 +1105,9 @@ class SyncEngine(
             }
         } else {
             // Tapped again before its result: the one waiting is enough.
-            if (command.isOnce && store.outbox(computer.id).any { it.command == command && it.state != OutboxItem.State.failed }) return@withContext
+            if (command.isOnce && store.outbox(computer.id).any { it.command == command && it.state != OutboxItem.State.failed }) {
+                return@withContext CommandResult(ok = true)
+            }
             try {
                 store.enqueue(item, computer.id)
             } catch (_: Exception) {
@@ -875,8 +1115,8 @@ class SyncEngine(
             }
             emit(Change.Outbox)
             pump()
+            CommandResult(ok = true)
         }
-        Unit
     }
 
     /** A new task whose answer didn't say whether it was made goes again with the same id, so the computer finds it
@@ -1048,6 +1288,14 @@ class SyncEngine(
     }
 
     /** [ttl]: how long the server may keep it for a computer that is away. */
+    /** Sends a message that is no use later (the terminal's): only while the computer is online, never to its mailbox. */
+    internal suspend fun sendTransient(json: JsonObject): Boolean = withContext(confined) {
+        linkState.value == Link.Connected(true) && sendPlain(json, UUID.randomUUID().toString(), transient = true)
+    }
+
+    /** Mirrors [task]'s terminal: its writer's, as the computer shows it. The computer must have [Feature.TERMINAL]. */
+    suspend fun openTerminal(task: Long): TerminalSession = TerminalSession(task, this, scope, now).also { it.reopen() }
+
     private fun sendPlain(json: JsonObject, id: String, transient: Boolean = false, ttl: Long? = null): Boolean {
         val connection = connection ?: return false
         val body = channel.seal(json.toString().toByteArray(), id, computer.deviceId, computer.id)

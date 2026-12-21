@@ -137,6 +137,12 @@ extension JSONValue {
                 // A task on a WSL host: numbered by the computer, labelled with the host.
                 #expect(o.projects[0].host == nil && o.projects[0].label == "shop")
                 #expect(o.projects[1].host == "Ubuntu" && o.projects[1].label == "shop · Ubuntu")
+                // A project of several repositories, quick tasks, and projects being added from a phone.
+                #expect(o.projects[0].repos == ["api", "web"] && !o.projects[0].quick && o.projects[1].repos.isEmpty)
+                #expect(o.projects[0].repoBases == ["web": "release"] && o.projects[1].repoBases.isEmpty)
+                #expect(o.projects[2].quick && o.projects[2].id == "@quick")
+                #expect(o.adding.map(\.name) == ["docs", "private", "notes"] && o.adding[0].percent == 42 && o.adding[1].error != nil)
+                #expect(o.adding[2].url == nil && o.adding[2].percent == nil)
                 #expect(o.features.isEmpty && o.projects[1].missing == [Feature.reviewRounds] && o.agents[0].reviews == nil)
                 #expect(o.tasks[3].id == 737_561_848_840_199 && o.tasks[3].host == "Ubuntu" && o.tasks[3].project == o.projects[1].id)
                 #expect(o.tasks[0].screen == nil && o.tasks[2].screen == "Pick one\n❯ Red\n  Blue")
@@ -145,13 +151,16 @@ extension JSONValue {
                 #expect(o.voice.disabled && o.voice.organize && o.voice.words == ["Tauri", "Claude Code"])
                 #expect(o.theme?.colors(dark: false) == ["bg": 0xFFF5F7, "text": 0x3B2A2F, "green": 0x07C160, "greenText": 0x3B6A4A])
                 #expect(o.theme?.colors(dark: true)["bg"] == 0x1E1E2E && o.theme?.colors(dark: true)["dim"] == nil)
-            case .events(_, let events, _) where c["name"].string == "message with images":
+            case .events(_, let events, _, let request) where c["name"].string == "a first page fetched":
+                kinds.append("page")
+                #expect(events.map(\.seq) == [42] && request == "e2")
+            case .events(_, let events, _, _) where c["name"].string == "message with images":
                 kinds.append("images")
                 let image = events[0].images[0]
                 #expect(events[0].kind == .message(fromUser: true, text: "Why is this red?") && events[0].images.count == 1)
                 #expect(image.id == "q3Zt0123456789-_abcd" && image.width == 1536 && image.height == 2048 && image.key == nil)
                 #expect(Timeline(events).images[12] == [image])
-            case .events(let task, let events, let latest):
+            case .events(let task, let events, let latest, _):
                 kinds.append("events")
                 #expect(task == 3 && latest == 13 && events.map(\.seq) == Array(1...13))
                 #expect(!events.contains { $0.kind == .unknown })
@@ -165,7 +174,11 @@ extension JSONValue {
                 #expect(task == 4 && at == 1_795_361_000_000 && output.hasPrefix("[ISSUES 2]"))
             case .result(let id, let result):
                 kinds.append("result")
-                #expect(result.ok ? (id == "c-1" && result.task == 9) : result.error == "promptChanged")
+                switch id {
+                case "c-1": #expect(result.ok && result.task == 9)
+                case "c-pr": #expect(result.ok && result.url == "https://github.com/acme/shop/pull/12")
+                default: #expect(!result.ok && result.error == "promptChanged")
+                }
             case .notify(let n):
                 kinds.append("notify")
                 switch n.reason {
@@ -174,25 +187,26 @@ extension JSONValue {
                 case "summary": #expect(n.isSummary && n.task == 0 && n.done == 3 && n.waiting == 1 && n.isUrgent)
                 default: #expect(n.task == 3 && n.state == "needs_you" && n.text == "Do you want to proceed?" && n.reason.isEmpty)
                 }
-            case .reviewRound(let task, let round, let review, let output, let unavailable):
+            case .reviewRound(let task, let round, let review, let output, let unavailable, let request):
                 kinds.append("reviewRound")
-                #expect(task == 4 && round == 1)
+                #expect(task == 4 && round == 1 && (request == "r8") == (review != nil))
                 #expect(review == nil ? output.isEmpty : review?.findings.count == 1 && output.hasPrefix("[ISSUES 2]"))
                 #expect(review == nil || review?.staleBase == "release")
                 #expect(unavailable == c["name"].string.contains("couldn't"))
-            case .changes(let task, let changes?, nil):
+            case .changes(let task, let changes?, nil, let request):
                 kinds.append("changes")
+                #expect(request == "r3")
                 #expect(task == 4 && changes.from == "a1b2c3" && changes.to == "d4e5f6" && changes.more == 2 && changes.uncommitted && changes.commits == 3)
                 #expect(changes.files.map(\.kind) == ["modified", "renamed", "added"] && changes.files[1].oldPath == "src/basket.rs")
                 #expect(changes.files[0].insertions == 12 && changes.files[2].binary && !changes.files[0].binary && changes.files[0].name == "order.rs")
-            case .changes(_, nil, let error):
+            case .changes(_, nil, let error, _):
                 kinds.append("changes")
                 #expect(error == "needsGit")
             case .changes:
                 Issue.record("changes with both a list and an error")
-            case .fileDiff(_, let path, let to, let diff?, nil):
+            case .fileDiff(_, let path, let to, let diff?, nil, let request):
                 kinds.append("fileDiff")
-                #expect(to == "d4e5f6")
+                #expect(to == "d4e5f6" && (request == "r4") == (path == "src/order.rs"))
                 if path == "src/order.rs" {
                     let lines = diff.hunks[0].lines
                     #expect(diff.truncated && !diff.tooLarge && diff.hunks[0].section == "fn total(&self)" && diff.hunks[0].newStart == 40)
@@ -200,7 +214,7 @@ extension JSONValue {
                 } else {
                     #expect(diff.tooLarge && diff.hunks.isEmpty)
                 }
-            case .fileDiff(_, _, _, nil, let error):
+            case .fileDiff(_, _, _, nil, let error, _):
                 kinds.append("fileDiff")
                 #expect(error == "hostNotResponding")
             case .fileDiff:
@@ -230,12 +244,29 @@ extension JSONValue {
                 #expect(Set(tasks.map(\.id) + states.keys) == Set(plans[0].items.compactMap(\.created)))
                 let rows = PlanProgress(plans[0], tasks: tasks, states: states).rows
                 #expect(rows.map(\.state) == ["needs_you", "issues"] && rows.map(\.issues) == [0, 3])
-            case .branches(let project, let branch, let branches):
+            case .branches(let project, let repo, let branch, let branches, let request):
                 kinds.append("branches")
-                #expect(project == "shop" && branch == "main" && branches == ["main", "develop", "release/1.2"])
-            case .agentIcon(let icon):
+                #expect((request == "r5") == (repo != nil))
+                if let repo {
+                    #expect(project == "shop" && repo == "web" && branch == "main" && branches == ["main", "next"])
+                } else {
+                    #expect(project == "shop" && branch == "main" && branches == ["main", "develop", "release/1.2"])
+                }
+            case .folders(let path, let parent, let folders, let error, let request):
+                kinds.append("folders")
+                if let error {
+                    #expect(path == "/gone" && error == "notAFolder" && parent == nil && folders.isEmpty && request == nil)
+                } else {
+                    #expect(path == "/Users/me/code" && parent == "/Users/me" && request == "f2")
+                    #expect(folders.map(\.name) == ["notes", "shop"] && folders.map(\.repo) == [false, true] && folders[1].path == "/Users/me/code/shop")
+                }
+            case .models(let agent, let models, let request):
+                kinds.append("models")
+                #expect(agent == "claude" && request == "r6" && models.map(\.id) == ["opus", "sonnet"] && models[0].default && models[0].label == "Opus")
+                #expect(models[1].label == "sonnet" && !models[1].default)
+            case .agentIcon(let icon, let request):
                 kinds.append("agentIcon")
-                #expect(icon.kind == "my-agent" && icon.icon == "3f2a9c0b1d4e5f60" && icon.width == 24.5 && icon.height == 16.5)
+                #expect(request == "r7" && icon.kind == "my-agent" && icon.icon == "3f2a9c0b1d4e5f60" && icon.width == 24.5 && icon.height == 16.5)
                 #expect(icon.paths[0].evenOdd && icon.paths[0].stroke == nil && icon.paths[1].stroke == 1.5 && icon.paths[1].cap == "round")
                 #expect(IconDrawing(icon)?.shapes.count == 2)
             case .syncAgain:
@@ -244,13 +275,13 @@ extension JSONValue {
                 Issue.record("\(c["name"].string) was not understood")
             }
         }
-        #expect(kinds == ["overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "taskPage", "planHistory", "branches", "agentIcon", "syncAgain"])
+        #expect(kinds == ["overviewPatch", "overviewPatch", "overview", "window", "page", "images", "events", "review", "result", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "taskPage", "planHistory", "branches", "folders", "folders", "branches", "models", "agentIcon", "syncAgain"])
     }
 
     @Test func newerDesktopsDoNotBreakOldPhones() throws {
         let cases = contract["tolerated"].array
         #expect(try cases[0]["json"].decoded(DesktopMessage.self) == .unknown)
-        guard case .events(_, let events, _) = try cases[1]["json"].decoded(DesktopMessage.self) else {
+        guard case .events(_, let events, _, _) = try cases[1]["json"].decoded(DesktopMessage.self) else {
             Issue.record("not events")
             return
         }
@@ -528,6 +559,7 @@ extension JSONValue {
                 case .notices(let group):
                     .object(["kind": .string("notices"), "seq": .int(group.seq), "items": .array(group.items.map(json))])
                 case .notice(let seq, let text): .object(["kind": .string("notice"), "seq": .int(seq), "text": .string(text)])
+                case .error(let seq, let text): .object(["kind": .string("error"), "seq": .int(seq), "text": .string(text)])
                 case .user(let seq, let text): .object(["kind": .string("user"), "seq": .int(seq), "text": .string(text)])
                 case .agent(let seq, let text): .object(["kind": .string("agent"), "seq": .int(seq), "text": .string(text)])
                 case .steps(let steps):
@@ -576,6 +608,27 @@ extension JSONValue {
         for c in contract["pairing"]["invalid"].array { #expect(PairingLink(c["link"].string) == nil, "\(c["why"].string)") }
     }
 
+    @Test func appUpdates() throws {
+        let rules = contract["appUpdate"]
+        #expect(rules["everyMs"].int == AppUpdate.everyMs)
+        #expect(rules["retryMs"].int == AppUpdate.retryMs)
+        for c in rules["due"].array {
+            #expect(AppUpdate.isDue(askedAt: c["askedAt"].int, answered: c["answered"].bool, now: c["now"].int!) == c["due"].bool, "\(c["why"].string)")
+        }
+        for c in rules["newer"].array {
+            #expect(AppUpdate.isNewer(c["latest"].string, than: c["installed"].string) == c["newer"].bool, "\(c["latest"].string) > \(c["installed"].string)")
+        }
+        for c in rules["offers"].array {
+            let offer = AppUpdate.offer(
+                platform: c["platform"].string, fromPlay: c["fromPlay"].bool, installed: c["installed"].string,
+                latest: try c["latest"].decoded(AppUpdate.Latest.self), dismissed: c["dismissed"] == .null ? nil : c["dismissed"].string)
+            let expected = c["offer"] == .null ? nil : AppUpdate.Offer(version: c["offer"]["version"].string, url: URL(string: c["offer"]["url"].string)!)
+            #expect(offer == expected, "\(c["why"].string)")
+        }
+        for link in rules["installLinks"]["yes"].array { #expect(AppUpdate.isInstallLink(link.string), "\(link.string)") }
+        for link in rules["installLinks"]["no"].array { #expect(!AppUpdate.isInstallLink(link.string), "\(link.string)") }
+    }
+
     @Test func plurals() {
         let dir = Repo.root.appending(path: "locales")
         for c in contract["plurals"]["cases"].array {
@@ -608,6 +661,7 @@ extension JSONValue {
             #expect(t.error("pluginUnavailable") == t("error.pluginUnavailableUnnamed") && !t.error("pluginUnavailable").contains("{"), "\(code)")
             #expect(t.error("hostTooOld") == t("error.hostTooOldUnnamed") && !t.error("hostTooOld").contains("{"), "\(code)")
             #expect(t.error("findingNotFound") == t("error.findingNotFoundUnnamed") && !t.error("findingNotFound").contains("{"), "\(code)")
+            #expect(t.error("pathExists") == t("error.pathExistsUnnamed") && !t.error("pathExists").contains("{"), "\(code)")
         }
     }
 }

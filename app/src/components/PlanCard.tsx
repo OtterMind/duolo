@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronRight, Clock, FileText, GitMerge, Link2, Minus, ShieldAlert, Trash2, X, Zap } from "lucide-react";
+import { Check, ChevronRight, Clock, FileText, FolderGit2, GitMerge, Link2, Minus, ShieldAlert, Trash2, X, Zap } from "lucide-react";
 
 import { useI18n, useT, type MessageKey } from "../i18n";
 import { api, RISK_TEXT, type Plan, type PlanAction, type PlanAutomation, type Task } from "../lib/api";
@@ -132,6 +132,12 @@ export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, embedded = 
                   ) : (
                     <span className="plan-agent" title={item.reviewNote ?? undefined}>
                       {t("plan.noReview")}
+                    </span>
+                  )}
+                  {item.repos && item.repos.length > 1 && (
+                    <span className="plan-files ellipsis" title={t("plan.repos", { repos: item.repos.join(", ") })}>
+                      <FolderGit2 size={11} strokeWidth={1.75} />
+                      {item.repos.join(" + ")}
                     </span>
                   )}
                   {item.files.length > 0 && (

@@ -171,3 +171,20 @@ fun NotificationReminder() {
         }
     }
 }
+
+/** Over the tab bar while a newer .apk is out, until closed for that version (Settings still offers it). */
+@Composable
+fun AppUpdateReminder() {
+    val model = LocalModel.current
+    val offer = model.appUpdateReminder ?: return
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Label(
+            model.t("mobile.update.available", "version" to offer.version),
+            Modifier.weight(1f).clickable { model.openAppUpdate(offer) },
+            size = 13.sp,
+            color = palette.greenText,
+        )
+        Label(model.t("mobile.update.action"), Modifier.clickable { model.openAppUpdate(offer) }.padding(8.dp), size = 13.sp, color = palette.greenText)
+        IconButton(R.drawable.ic_x, model.t("mobile.update.dismiss")) { model.dismissAppUpdate(offer) }
+    }
+}

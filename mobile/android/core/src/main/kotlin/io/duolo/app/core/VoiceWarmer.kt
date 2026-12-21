@@ -115,4 +115,18 @@ object VoiceTiming {
 
     /** Before trying again to make the kept connection, after [failures] failed tries in a row: 2, 4, 8, 16, then 30 s. */
     fun warmRetryMs(failures: Int): Long = minOf(30_000L, 2_000L shl minOf(failures, 4))
+
+    /**
+     * After the user stops, how long to wait for the server's final result. Once something was [heard] live it is on
+     * screen already and goes as it is when the final one is late; with nothing heard yet, longer than the server
+     * waits itself (mobile/contract/behavior.json, `voiceFinalWaitMs`).
+     */
+    fun finalWaitMs(heard: Boolean): Long = if (heard) 3_000L else 20_000L
+
+    /**
+     * What was heard live, when the final result doesn't come: the [latest] result, unless it lost a fifth or more
+     * of the [longest] one so far (the service dropped earlier sentences, not just corrected a word). As on the
+     * desktop (mobile/contract/behavior.json, `voiceHeardLive`).
+     */
+    fun heardLive(latest: String, longest: String): String = if (latest.length * 5 < longest.length * 4) longest else latest
 }

@@ -570,7 +570,7 @@ impl App {
             events: &events,
         });
         let (paths, config) = (self.engine.paths().clone(), self.engine.config());
-        if let Err(err) = self.voice.start(&paths, &config.server, hints, config.voice.organize, target) {
+        if let Err(err) = self.voice.start(&paths, &config.server, hints, false, target) {
             self.error(duolo_core::error::describe(&err));
         }
     }
@@ -581,10 +581,27 @@ impl App {
             return;
         }
         let Some(text) = self.voice.take_pending() else { return };
-        let result = if submit { self.engine.submit(key, &text) } else { self.engine.paste(key, &text, false) };
+        // Sent the way typing it would be: into the input line and Enter (not when a dialog would take the Enter).
+        let result = if submit { self.send_dictated(key, &text) } else { self.engine.paste(key, &text, false) };
         if let Err(err) = result {
             self.error(duolo_core::error::describe(&err));
         }
+    }
+
+    fn send_dictated(&mut self, key: AgentKey, text: &str) -> anyhow::Result<()> {
+        let hooks = self.engine.prompt_hooks();
+        let transform = duolo_engine::hooks::transform(hooks.as_deref(), key, text);
+        let Some(delay) = self.engine.dictate(key, text, transform)? else { return Ok(()) };
+        // Short: the paste reaches the terminal, then the agent's paste delay, before the Enter.
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while !self.engine.dictation_written(key) && Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        std::thread::sleep(delay);
+        if !self.engine.press_enter_for_user(key)? {
+            self.error(duolo_core::t("error.voiceLeftUnsent"));
+        }
+        Ok(())
     }
 
     /// 处理后台任务的结果。返回是否需要重绘。

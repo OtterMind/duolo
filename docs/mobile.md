@@ -5,7 +5,8 @@ iOS（Swift / SwiftUI）和 Android（Kotlin / Compose）各用原生语言写�
 ```
 mobile/
   contract/          三端共用的样例：wire.json（消息格式）、crypto.json（加密）、behavior.json（列表、时间线、配对链接、语言匹配、Agent 的话怎么分块显示）、
-                     localhost.json（打开电脑本机的网页）
+                     localhost.json（打开电脑本机的网页）、terminal.json（手机上的终端）
+  terminal/          手机上画终端的网页（xterm.js 和桥接脚本），iOS 和 Android 打包同一份
   ios/DuoloKit/      核心（Swift 包，不依赖界面和第三方库）
   ios/Duolo/         界面（SwiftUI，iOS 17+）；工程由 XcodeGen 从 project.yml 生成
   ios/DuoloPush/     通知扩展：解开加密的推送再显示
@@ -38,6 +39,12 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
   Android 画不了背后的模糊，用半透明底、细描边和阴影，页面不穿过它。深色下没选中的图标用 `tabIcon`（比 `dim` 亮）。
 - Token 用量：电脑的 Token 用量插件开着（`features` 里有 `token_usage`）时底栏多一个图表图标，和电脑端同样的数字
   （总量、四类、每天或每小时按 Agent、按模型）。界面在 `TokensView.swift`、`TokensScreen.kt`。
+- 更新提示（`behavior.json` 的 `appUpdate`，核心在 `AppUpdate.swift`、`AppUpdate.kt`）：在前台时每天问一次主服务器的
+  `GET /v1/app/latest`（失败了隔一小时，没有这个接口的旧服务器算答过、什么也没有），回答存下来。iPhone 比 App Store 上的旧时、
+  Android 不是 Google Play 装的且比服务器的 `.apk` 旧时，在底栏上方提示（关掉只关这个版本），设置里一直有"更新到 x.y.z"。
+  iPhone 打开 App Store；Android 在浏览器里打开 `.apk`（下载后系统安装器覆盖安装，App 自己不下载、不申请安装权限）；
+  Google Play 装的（`installingPackageName` 是 `com.android.vending`）不问也不提示，交给 Play。扫码页扫到下载码（`<服务器>/app`）
+  时说这是下载码（`error.installCode`），不说"不是配对码"。
 - 语音的"整理成指令"需要电脑端的整理命令，手机上没有。
 - 语音用配对的服务器识别（`/v1/voice`，和电脑端同一个接口），只发录音和整理选项。热词在本地修正识别文字，旧版发送的任务提示会被新版服务器丢弃。
 
@@ -65,14 +72,15 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `type` | 用途 |
 |---|---|
 | `sync { rev? }` | 要最新总览。前台心跳每 15 秒带上手机已保存的版本号，电脑只在版本不同时回传；刚连接或回到前台时直接要完整总览。双方都有 `sync_again` 时，心跳这一次只带版本号、不进服务器的离线信箱，版本对不上时电脑回 `sync_again`，手机再带上窗口里每行的版本完整同步一次（docs/design/push-pacing.md，P6） |
-| `fetch { task, after }` | 要任务第 `after` 条之后的事件 |
+| `fetch { task, after, request? }` | 要任务第 `after` 条之后的事件。手机上还没有这个任务的事件时带 `request`（`e1`、`e2`…），电脑在回答的第一页原样带回 |
 | `command { id, at, command }` | 执行命令（`event.rs` 的 `Command`） |
 | `accounts { force?, request? }` | 要 AI 账号和额度；`force` 要电脑重新向服务商查一次（下拉刷新）；`request` 是手机给这次请求起的名字，电脑在两次回复里原样带回 |
-| `changes { task }` | 要任务改了哪些文件（相对任务分出来的地方，含没提交的改动和新文件）。电脑带 `changes` 功能才发 |
-| `file_diff { task, from, to, path, oldPath? }` | 要一个文件的 diff；`from`、`to` 是 `changes` 回答里的原样交回 |
+| `changes { task, request? }` | 要任务改了哪些文件（相对任务分出来的地方，含没提交的改动和新文件）。电脑带 `changes` 功能才发 |
+| `file_diff { task, from, to, path, oldPath?, request? }` | 要一个文件的 diff；`from`、`to` 是 `changes` 回答里的原样交回 |
 | `task_page { project?, before?, limit, request? }` | 窗口外更早的任务，从新到旧，接在 `before`（手机已有的最旧一条：`{ at, id }`）之后。电脑发的是窗口才发 |
 | `plan_history { before?, beforeId?, limit, request? }` | 窗口外的计划（「请求记录」用），从新到旧，接在手机已有的最旧一个（创建时间 `before`、编号 `beforeId`）之后 |
-| `branches { project }` | 一个项目的分支（新建任务选基础分支用） |
+| `branches { project, repo?, request? }` | 一个项目的分支（新建任务选基础分支用）；带 `repo` 时是项目里这个仓库的分支（电脑带 `multi_repo` 才发） |
+| `models { agent, request? }` | Agent 能选的模型（新建任务选模型用），按电脑上次列出的回答。电脑带 `task_model` 才发 |
 | `overview_ack { rev }` | 手机已经有了这个版本的总览（整份或补丁都回）。电脑的 `features` 里有 `overview_ack`、手机的 `features` 里也带着时才用：电脑等到确认才发下一份，最多等 10 秒（docs/design/push-pacing.md）。不进服务器的离线信箱 |
 | `token_usage { days, offset, request? }` | 要各 Agent 最近 `days` 天用的 token（1 是最近 24 小时，按小时）；`offset` 是手机的时区（相对 UTC 的分钟数），按手机的零点分天。电脑的 `features` 里有 `token_usage`（Token 用量插件开着）时才发 |
 
@@ -81,15 +89,29 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `type` | 用途 |
 |---|---|
 | `overview { rev, projects, tasks, … }` | 列表页的全部内容，整份替换；`rev` 比手机上的旧就忽略。每个任务带着电脑算好的 `state`（见下一节）。电脑连着 WSL 主机时，那边的项目和任务也在里面：带可选的 `host`（主机名，如 `Ubuntu`），任务编号是电脑给的（主机号 × 2³² + 主机上的编号，不会和本机的撞），项目 id 是 `主机 + \u001f + id`；手机原样用这些编号发命令，电脑转给对应的主机。列表上显示 `label`（"shop · Ubuntu"） |
-| `events { task, events, latest }` | 任务的事件，编号连续；`latest` 是电脑上最后一条 |
+| `events { task, events, latest, request? }` | 任务的事件，编号连续；`latest` 是电脑上最后一条；`request` 是它回答的那次 `fetch`，推送的没有 |
 | `review { task, finishedAt, output }` | 最近一次审阅的全文，`fetch` 时一起发 |
 | `token_usage { at, days, hourly, total, sessions, agents, models, buckets, request? }` | 回答 `token_usage`：总量（`input`、`cacheRead`、`cacheWrite`、`output`）、按 Agent、按模型，`buckets` 是每小时或每天各 Agent 的总量（顺序同 `agents`）。读法见 `duolo_agent::tokens` |
-| `result { id, result }` | 命令的结果 |
+| `result { id, result }` | 命令的结果：`ok`、新建的 `task`、错误码 `error`；`url` 是 `create_pr` 提的 PR 地址；`params` 是错误文案里要填的内容（`{base}`、`{files}`……，`UserError::params`），手机用它显示完整的句子 |
 | `accounts { at, autoSwitch, agents, request?, checked? }` | AI 账号和额度，回 `accounts` 各两次：先马上回已知的，查完再回一次（带 `checked`）；手机按 `at` 留新的，下拉刷新以带着自己 `request` 的 `checked` 那份为准（旧电脑不带这两项）。账号的 `id` 是电脑上账号目录的哈希（默认账号为空），手机用它发 `choose_account`，不知道路径。邮箱只在这里，不进推送 |
-| `changes { task, changes?, error? }` | 改了哪些文件，或者读不了的错误码（如 `needsGit`、`hostNotResponding`）。放不进一条消息的文件记在 `more` 里 |
-| `file_diff { task, path, to, diff?, error? }` | 一个文件的 diff。太长的从后面截掉、标 `truncated`，一行超过 1000 字节的截短；`path`、`to` 是手机问的，用来对上 |
-| `task_page { project?, tasks, more, rev, request? }`、`plan_history { plans, tasks, states?, more, rev, request? }`、`branches { project, branch, branches }` | 上面三种请求的回答，每页有行数和字节上限。`plan_history` 的 `tasks` 是这些计划里窗口外的任务，手机存成翻页取到的行，用来算计划进度；一个计划的任务一页放不下时只带放得下的行，其余的只在 `states`（任务编号 → 状态）里带状态，手机算进度时没有行就用它，两处都没有的算已关闭。电脑把这些任务也记为这台手机存着的：之后的补丁说它删了，手机就去掉它的状态；补丁带来它的新行，手机就把它存成行。`rev` 是读取时的总览版本（旧电脑不带）：之后的补丁删掉的任务不存，补丁带来过新行的用补丁的那一行。`request` 是手机给这次请求起的名字，电脑原样带回：手机只认还在等的请求，收到整份窗口时清空，之前发出的请求的回答整个丢掉（任务页按"还有更多"处理，计划历史由界面重新取） |
+| `changes { task, changes?, error?, request? }` | 改了哪些文件，或者读不了的错误码（如 `needsGit`、`hostNotResponding`）。放不进一条消息的文件记在 `more` 里 |
+| `file_diff { task, path, to, diff?, error?, request? }` | 一个文件的 diff。太长的从后面截掉、标 `truncated`，一行超过 1000 字节的截短；`path`、`to` 是手机问的，用来对上 |
+| `task_page { project?, tasks, more, rev, request? }`、`plan_history { plans, tasks, states?, more, rev, request? }`、`branches { project, repo?, branch, branches, request? }` | 上面三种请求的回答，每页有行数和字节上限。`plan_history` 的 `tasks` 是这些计划里窗口外的任务，手机存成翻页取到的行，用来算计划进度；一个计划的任务一页放不下时只带放得下的行，其余的只在 `states`（任务编号 → 状态）里带状态，手机算进度时没有行就用它，两处都没有的算已关闭。电脑把这些任务也记为这台手机存着的：之后的补丁说它删了，手机就去掉它的状态；补丁带来它的新行，手机就把它存成行。`rev` 是读取时的总览版本（旧电脑不带）：之后的补丁删掉的任务不存，补丁带来过新行的用补丁的那一行。`request` 是手机给这次请求起的名字，电脑原样带回：手机只认还在等的请求，收到整份窗口时清空，之前发出的请求的回答整个丢掉（任务页按"还有更多"处理，计划历史由界面重新取） |
+| `models { agent, models, request? }` | 回答 `models`：每个模型的 `id`（建任务时发回去）、`name`、`description`、`default`；Agent 不列模型时为空，手机让用户自己输入 |
 | `sync_again` | 心跳的 `sync` 只带了版本号，而它不是电脑上次发给这台手机的那一份：手机马上带着窗口里每行的版本和窗口外存着的行完整同步一次。电脑的 `features` 里有 `sync_again`、手机的也带着时才发 |
+
+**请求**（Requests）：手机向电脑要东西（`task_page`、`plan_history`、`branches`、`models`、`folders`、`agent_icon`、
+`review_round`、`accounts`、`token_usage`、`changes`、`file_diff`）都走同一套，参考 Orca 手机端的请求方式（`SyncEngine.ask`）：
+
+- **编号**：每次请求带 `request`（手机起的名字，如 `r3`；翻页是 `p1`、文件夹是 `f2`），电脑在回答里原样带回，回答按名字对上；
+  旧电脑不带回名字时，按请求的内容（任务、路径、项目……）对上最早的那一个；`accounts` 每次回两份、分不清是哪次的，
+  一份就算回答了所有在等的。带着别的名字的回答不算。重连补发按请求的先后。
+- **等连上再发**：还在连接时先排着，连上、电脑在线后马上发；回答到之前连接断了，下次连上用同一个名字再发一次。
+- **超时**：等 30 秒（`Timing.answer`）。没等到时返回原因：电脑一直不在线是 `offlineToView`，发出去了没回是 `noAnswer`；
+  已经知道电脑不在线时马上返回 `offlineToView`，不等；手机被解除配对时，在等的都马上返回 `offlineToView`。要的人不等了（页面关了、又要了一次）的请求马上放弃，不再补发。界面等这个结果，不再自己定时。
+- **回答本身**照旧作为变化（`Change`）发给界面；请求只返回"来了"或者为什么没来。过时的回答照旧按各自的规则丢：
+  翻页收到整份窗口后重来，文件夹只认最后一次。
+- 回答走电脑出站队列的 `Reply` 道（30 秒内送达），不和推送的事件挤。`fetch` 的第一页另有自己的编号和 5 秒重问（见下面"同步规则"）。
 
 **总览的窗口**（docs/design/overview-size.md）：手机在 `sync` 的 `features` 里带 `overview_window` 时，总览只是一个有上限的窗口——
 等你、在干活的任务都在，再按最近更新补到 60 行（任务行合计 64 KB、整份 180 KB 以内）；窗口外各项目还有多少个记在 `older`，
@@ -114,7 +136,9 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
    任务登记了、但 Agent 没启动起来的，结果里照样带上任务编号（`ok: false`、`task`），手机打开它，不再建一个。
 3. **太晚的不执行**：`Command::is_expired`，回 `commandExpired`。
 4. **回答要核对提示**：`Answer.prompt` 不是现在这条、或者没有这个选项，回 `promptChanged`（`Engine::answer` 已经这样做）。手机发来的 `Answer` 没带 `prompt` 一律拒绝。
-   认不出要选什么时（没有 `prompt`），总览里的任务带着终端底部的画面 `screen`，手机显示它和自动换行的按键（画面上的数字编号、↑ ↓ ← → 空格 Tab 回车 Esc），
+   认不出要选什么时（没有 `prompt`），总览里的任务带着终端底部的画面 `screen`。手机从画面里读出问题和带编号的选项（`ScreenChoices`，规则在 behavior.json 的 `screenChoices`：
+   取最后一条下面还有选项的横线之后的部分，去掉框线，细线、粗线 `┃`、双线 `║` 都认），选项做成能点的行（点了就按它的编号，当前选中的描绿框），下面是 ↑ ↓ ← → 空格 Tab Esc 和主按钮"确定"（回车）；
+   完整画面收在"看画面"里，读不出选项时直接显示这部分画面，
    勾选框组成的多选表单（`1. [ ] …`、`☐`）也算认不出：数字只能勾一项，交表单要换到别的行或标签页，按一个键答不完。
    等的还是同一次、但画面上已经换成别的（表单的下一题）时，总览里不再带上一条 `prompt`（`Engine::prompt_open`），改带 `screen`。
    发 `press_keys { task, keys, screen }`：只认 `duolo_core::screen_key` 里的键，`screen` 和电脑上现在的不一样、或者已经不在等用户，
@@ -182,6 +206,71 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
 - 代码：电脑端 `crates/duolo-link/src/localhost.rs`，手机端 `DuoloKit/Localhost/`、`SyncEngine+Localhost.swift`、`core/Localhost.kt`，
   界面 `LocalhostView.swift`、`LocalhostScreen.kt`。规则和样例在 `contract/localhost.json`，三端的测试都读它。
 
+## 手机上的终端
+
+任务菜单里的"终端"在手机上实时显示这个任务的终端，和电脑上看到的一样，所有 Agent 都能用。和 Orca 一样不用先打开输入：
+按键栏一直在底部，点终端画面或按键栏上的键盘按钮就弹出键盘，打的字直接进这个终端。做法参照 Orca 的手机终端，没有改动现有架构：电脑的终端会话多挂一个旁听者，
+画面经同一条端到端加密的连接传给手机，手机用 xterm.js 画出来。
+
+| `type` | 方向 | 用途 |
+|---|---|---|
+| `terminal_open { id, at, task }` | 手机 → 电脑 | 打开一条流，`id` 由手机生成；`at` 是发出的时间（Unix 毫秒） |
+| `terminal_input { id, seq, data, scroll? }` | 手机 → 电脑 | 打的字，`seq` 从 1 开始连续编号，一条最多 32 KB；`scroll` 表示是滑动发出的 |
+| `terminal_ack { id, seq, resync? }` | 手机 → 电脑 | 画完了哪一帧，也是心跳（至少 15 秒一次）；`resync` 要一份新的快照 |
+| `terminal_close { id }` | 手机 → 电脑 | 关掉这条流 |
+| `terminal_fit { id, cols, rows }` | 手机 → 电脑 | 按手机的大小显示这个终端；`0 × 0` 恢复电脑的大小 |
+| `terminal_output { id, seq, reset?, cols?, rows?, data, input }` | 电脑 → 手机 | 一帧输出（base64）；`reset` 的帧是快照，带终端的大小；`input` 是已经打进去的最后一条输入 |
+| `terminal_end { id, error? }` | 电脑 → 手机 | 流结束了，`error` 是错误码（`error.terminal*`） |
+
+- **先快照再直播**：打开时电脑先发当前画面（含最近 192 KB 的回滚和光标、模式等状态），之后的输出按顺序编号发。
+  帧号断了（重连过）手机就带 `resync` 要新快照，在新的 `reset` 帧到之前不画别的帧。
+- **跟着手机的速度发**：没确认的输出最多 192 KB，一帧最多 48 KB，16 毫秒攒一次；积压超过 1 MB 就丢掉积压、等窗口空了
+  重新发快照，不会越积越多。
+- **默认按手机尺寸**（Orca 的 phone fit）：手机网页按 12px 字号（乘两指缩放）算出屏幕放得下的列数和行数，发 `terminal_fit { id, cols, rows }`，
+  电脑把这个终端改成这个大小，程序按手机宽度重新排版，字是正常大小。键盘弹出、转屏、缩放后重新算（等 250 毫秒稳定了再发）；
+  网页只在想要的大小变了才发，手机端记下最后一次，终端会话晚于网页连上时补发。行数和列数不超过电脑窗口的（电脑上的画面不被截掉），
+  电脑窗口改小也跟着缩。电脑端任务页说明"手机正按手机尺寸显示"；在电脑上打字、粘贴、按组合键、点鼠标就收回电脑的大小
+  （程序查询的应答、焦点报告、鼠标移动和滚轮不算，`typed_keys`），手机下次打字（滑动不算）再拿回去，拿没拿着问电脑（`fitted`），不看手机上次见到的大小；
+  重新拉画面（`resync`、积压太多）时新的旁听先接过尺寸再撤掉旧的，终端不来回改大小，电脑已经收回的也不抢回来。
+  手机关掉终端（或断开、45 秒没心跳）恢复电脑的大小。尺寸只接受 20–400 列、5–200 行，`0 × 0` 是要回电脑的大小。
+  右上角可以换成"按电脑宽度显示"：不改终端大小，手机按电脑的列数排版、缩放到屏幕宽，两指缩放；旧版电脑不认 `terminal_fit`，也是这样显示。
+  电脑那边改了大小，下一帧带新的 `cols` / `rows`。
+- **输入**：按编号去重，只接下一条、按顺序写进终端（中间丢了一条，后面的等手机一起重发）；3 秒没确认的会重发。手机打的字和在电脑上打的一样，算你接管了 Agent。
+  手机上的 xterm 自己回答程序的查询（光标位置、颜色、焦点等），这些回答不发给电脑，由电脑上的终端回答（`replies`）。
+  按键栏是两行铺满宽度的按键，不左右滑动，所有键一眼都能看到：第一行 Esc、Tab、⇧Tab、长按连发的方向键、绿色的回车（发送打的字）；
+  第二行可以按住不放的 Ctrl / Alt、^C ^D ^Z ^R、粘贴、更多按键（Home/End/PgUp/PgDn、F1–F12、其他 Ctrl 组合）、弹出或收起键盘；
+  程序打开了应用光标模式时方向键发 SS3 形式。键码表在 `keys`，三端的测试都核对。
+- **滑动**：一指上下滑翻看手机这边的回滚记录；程序开了全屏界面或鼠标滚轮上报时（比如 Pi 的全屏界面），没有回滚可翻，
+  滑动和电脑上滚滚轮一样发给程序（SGR 或传统格式的滚轮事件，否则发 ↑ ↓），由程序自己翻页。这是看，不是打字（同 Orca）；
+  这些输入带 `scroll`，电脑按滚轮处理（`write_scroll`），不算你在输入框里打字。
+- **只在需要时**：只有手机开着终端时电脑才旁听这个会话，电脑端任务页显示"手机正在显示这个终端"。手机 45 秒没有消息
+  （心跳）就关掉这条流，并告诉手机（`terminal_end`，不带错误码），手机还在的话可以重开；一台手机最多 4 条、总共最多 12 条（再多回 `terminalBusy`）。手机断线或离线时电脑忘掉它的流，
+  重新连上后手机自动开一条新的。
+- **聊天模式没有终端**：任务在聊天模式下运行时回 `terminalInChat`，手机提供"切换到终端"（`set_surface` 命令，同一个对话接着来）。
+  WSL 里的任务暂时不支持（`terminalRemoteHost`）。
+- **开关和安全**：电脑设置 → 手机里可以关掉，**默认开着**，理由和打开本机网页一样：配好对的手机本来就能让 Agent 在这台电脑上
+  运行命令。关掉后正在开的流立刻结束（`terminalOff`），输入也不再写入。`at` 和电脑时间相差 10 分钟以上的打开请求不处理
+  （`terminalStale`）。这几种消息都带 `transient: true`，不进离线信箱。
+- 代码：电脑端 `crates/duolo-pty/src/session.rs`（旁听和快照）、`crates/duolo-link/src/terminal.rs`（流、窗口、重发）、
+  `crates/duolo-host/src/phone.rs`；手机端 `DuoloKit/Terminal/`、`SyncEngine+Terminal.swift`、`core/Terminal.kt`，
+  界面 `TerminalView.swift`、`TerminalScreen.kt`，网页 `mobile/terminal/`。和 Orca 逐项对照见 `docs/design/mobile-terminal.md`。
+
+## 在手机上提 PR 和合并
+
+任务页输入框左边的四宫格（⊞）打开"这个任务"面板，里面有"推送并提 PR"和"提交并合并"；Agent 改完停下、有改动、不在审阅、
+你没在打字时，输入框上方多一行"改了 N 个文件 +a −d · 提 PR"（规则在 `behavior.json` 的 `nextStep`）。点 ✕ 收起后，
+改动不变就不再出现，四宫格上留一个小绿点；从这台手机提过 PR 或合并过的也一样，直到改动又变了。
+
+- 命令（电脑带 `deliver` 功能才发，都是决定、不排队，等结果最多约 2 分钟）：
+  - `create_pr { task, draft }`：先提交没提交的改动，推送任务分支，用电脑上的 `gh` 提 PR 到远程的默认分支；标题和说明用任务的标题和需求
+    （从 issue 建的用 issue 标题、说明里写 `Fixes <issue>`，`changes::default_pr_text`），多仓库任务每个改了的仓库各提一个。结果的 `url` 是主仓库那个 PR。
+  - `merge_task { task, merge_commit, push }`：先提交，再把任务分支合并进它的基准分支，`push` 时接着推送任务分支和合并结果。
+    不能快进时回 `mergeNotFastForward`（`params.base` 是基准分支），手机问要不要建合并提交，确认后带 `merge_commit: true` 再发一次。
+  - 提交说明都用任务的标题，和桌面对话框不改时一样。插件不能发这两个命令（要用户自己决定）。
+- 代码：电脑端 `duolo_engine::ops::execute_from`（调用 `changes::pull_request`、`changes::merge_task`）；手机端 `TaskPanel.swift` / `TaskPanel.kt`
+  （面板、确认框、"下一步"那一行）、`AppModel` 的 `createPr`、`mergeTask`，规则 `ComposerHints.swift` / `ComposerHints.kt`。
+- 输入框空着时轮流提示四宫格里能做什么（`behavior.json` 的 `composerHints`）；点开过面板 3 次以后只显示"补充说明…"。
+
 ## 和电脑端保持一致
 
 - **任务状态只算一次**：`duolo-core/src/wire.rs` 的 `TaskState::of` 把写代码的 Agent 的状态和审阅结论合成一个状态，
@@ -198,6 +287,10 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
   两端用同名的颜色替换自带的；设置里"跟随电脑的主题"关掉就用自带的。规则见 [plugin-p0.md](plugin-p0.md) 五.6，
   样例在 `contract/wire.json` 第一个 `overview`；不是对象的 `theme`（`3`、`"x"`）当作没有主题，颜色的读法和这些情况在同一文件的 `theme` 里，
   两端的测试都读它。主题变了只重画用到颜色的地方，不重建界面（iOS 的 `ThemeColors`、Android 的 Compose），导航和草稿不丢。
+- **Agent 没能回复时说清楚**：聊天模式下一轮对话失败（例如没配 API key、请求被拒），电脑记一条 `agent_error { agent, text }`，
+  `text` 是 Agent 自己的话，不翻译。手机在对话里显示"某某没能回复，它报的错："加原文（可以选中复制）；它也算这个任务最后说的话，
+  之后"写完了"的通知正文就是这句。额度用完的不重复说（由换账号、等额度的提示说）。电脑上照旧在输入框上方显示这条错误。
+  样例在 `contract/behavior.json` 的 `timeline`，Rust 的测试核对格式。
 - **文案相同**：状态名都是 `state.<code>`，"N 个任务在等你确认"都是 `sidebar.waiting`，都叫"项目"。
 - **项目和排序**：项目的顺序以电脑为准：默认是你在侧边栏拖好的顺序（新加的在最前），设置里可以改成按你最近动过的排；
   电脑排好了发给手机，手机的项目下拉照这个顺序，不自己重排。任务都按状态分组（要处理 → 进行中 → 完成），组内的顺序两边不同：
@@ -228,6 +321,15 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
     Bot 的输入框不再单放图片按钮；任务的输入框没有 +，图片按钮照旧。电脑上还没建好 Bot 时也是这一屏：
     第一句话让电脑建好 Bot 再发给它（`BotIntent.say`），等的时候这句话淡淡地显示在输入框上方；建不成时放回输入框，不会丢。
   - **任务**：标题是"全部"或正在看的项目，点了下拉选项目；右边是搜索和新任务。点了任务的通知在首页上面打开任务，返回回到原来那一格。
+  - **新任务**：整页只写需求，下面一行写着项目和 Agent，点开是一张选项卡片，每一项一行，点了从底部弹出单独的列表（项目、分支、模型多于 7 个时可以搜，
+    分支和模型还可以直接输入列表里没有的）。按电脑的功能显示：
+    - 项目里有几个仓库时（`multi_repo`，总览里项目的 `repos`）多出"仓库"（主仓库）和"同时修改"（勾选其他仓库），一个任务同时改它们，每个仓库用同一个分支；
+      分支名可以自己填，不填由电脑按需求起名。随手任务没有 git，不显示分支。
+    - 选了写代码的 Agent 后可以选模型（`task_model`，按 `models` 取电脑上次列出的）。
+    - 项目列表最下面"添加项目"（`create_project`）：填 Git 地址克隆，或者新建空文件夹，放在电脑的项目文件夹里。克隆在电脑后台进行，进度和失败原因在总览的 `adding` 里，
+      新建任务页在项目一行下面显示；加好后自动选中这个项目。添加项目是决定（不进离线信箱），电脑不在线时按钮变灰。
+    - 随手任务（项目的 `quick`）排在最后，名字按手机的语言显示。
+    界面在 `NewTaskView.swift`、`NewTaskScreen.kt`。
   - **设置**：电脑（点一台换过去，下面"连接另一台电脑"）；定时任务和 AI 账号（右边写有几个要你看、或者为什么看不了）；
     通用（语言、外观、跟随电脑的主题）、通知、断开这台电脑、隐私政策和开源许可。选中的值用普通文字色，不用绿色。
     外观默认深色（和电脑一样），可以改成浅色或跟随系统；启动时那一瞬的背景也是深色，不会先闪一下白底。
@@ -348,7 +450,7 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
 ## 稳定性
 
 - **先存后确认**：收到的消息写进数据库才 `ack`。没存成（手机满了）就不确认，服务器下次补发。
-- **重复、乱序、丢失都能恢复**：总览看 `rev`；事件只接连续的，缺了就 `fetch`；电脑上的编号比手机上的还小，说明那边重来过，手机上的作废重取。
+- **重复、乱序、丢失都能恢复**：总览看 `rev`；事件只接连续的，缺了就 `fetch`；电脑上的编号比手机上的还小，说明那边重来过，手机上的作废重取。第一次打开、手机上还没有事件的任务没有"缺了"可查：要第一页的 `fetch` 带上编号，带着这次或更早一次编号的回答就是要的那一页，没带编号的推送等它回来再补（旧电脑不带回编号，就按"第一条是 `after` 的下一条"认）；要的第一页 5 秒没回来就再要一次（两端 `Timing.fetchAgain`），之后每次等的时间加倍、最长 1 分钟，直到回来或离开这个任务；回来的第一页是空的（新建的任务还没有事件，带不带编号都算）也不再要，除非它的 `latest` 比要的更新（读的时候又推了新的），那就再要一次；空页之后推来的跳过了中间的，就要中间那段，之后推来的就是第一页；离开时第一页还没回来，之后回来的不存（预先取的最近几个任务除外）；电脑把 `fetch` 的回答当作答复发（等 30 秒），不像推送的事件发不出去 5 秒就丢。
 - **命令分意图和决定**（docs/design/mobile-architecture-rules.md 规则 1，名单在 `mobile/contract/wire.json` 的 `commands`）：
   - 意图（新建、发消息、关闭、开 Duolo Bot、开新对话）先存进发件箱，断线、杀进程都不丢，没收到结果之前每次重连都用同一个编号再发
     （服务器收下了也再发：电脑可能从信箱取走后没回结果就退出了）。服务器说信箱满了、或者已经收下过的命令重发时出错，都不算失败，留着下次用原编号再发：前一次可能已经送到，换新编号重试会多做一次。电脑已经忘了的已发命令回 `commandExpired` 时，手机显示"不确定有没有做成"（`noReply`）。
@@ -370,7 +472,7 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
 - **解除**：关闭码 4401 不再重连，提示重新配对。
 - **坏数据不崩溃**：解不开的消息、读不懂的格式都跳过；数据库打不开就改名留着重建（里面只是缓存）。
 - **数据库升级**只往上加，在事务里做。SQL 只用 SQLite 3.18（Android 8）就有的写法。
-- 后台 5 秒后断开连接，回到前台重连并补齐；不做常驻后台，离开应用后靠推送通知提醒。
+- 后台 5 秒后断开连接（状态变回"连接中"，这时要的东西排着等重连），回到前台重连并补齐；不做常驻后台，离开应用后靠推送通知提醒。
 - **点进对话不等网络**：每次收到新的总览，最近有动静的 6 个任务里还没存过对话的，先要最近的一段存下来
   （`SyncEngine` 的 `warmUp`，第一次打开也只要最近 400 条）；存过的靠电脑推来的新事件跟上。打开任务时先显示本地存的，再补新的。
 - **对话不空白**：任务详情只排最近 60 段，顶上"显示更早的对话"每次再加 60 段。iOS 用普通的 `VStack` 全部排出来

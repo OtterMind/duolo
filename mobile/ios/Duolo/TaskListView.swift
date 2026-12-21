@@ -20,6 +20,9 @@ struct TaskListView: View {
     @State private var answering: Answering?
     /// 左滑要关闭的任务，确认后关闭。
     @State private var closing: TaskOverview?
+    @State private var addingProject = false
+    /// The folder of a project being added from the title's menu: shown once it is in.
+    @State private var awaiting: String?
     @FocusState private var searchFocused: Bool
 
     private var all: [TaskRow] { model.rows(in: model.currentProject?.id) }
@@ -45,12 +48,23 @@ struct TaskListView: View {
         let t = model.t
         VStack(spacing: 0) {
             if searching { searchBar } else { header }
+            if let adding = model.overview?.adding, !adding.isEmpty {
+                VStack(alignment: .leading, spacing: 4) { ForEach(adding) { AddingRow(adding: $0) } }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.bottom, 8)
+            }
             LinkNotice()
             list
         }
         .background(Palette.bg)
         .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $answering) { AnswerSheet(id: $0.id).showsProblems().environment(model) }
+        .sheet(isPresented: $addingProject) {
+            AddProjectSheet { folder in awaiting = folder }.showsProblems().environment(model).presentationDetents([.large])
+        }
+        // A project added from the menu: its tasks are shown once the computer has it, which may be before the sheet
+        // says what it waits for.
+        .onChange(of: model.projects.map(\.id)) { showAdded() }
+        .onChange(of: awaiting) { showAdded() }
         // `presenting`: the alert clears `closing` before its button runs, so the button must not read it.
         .alert(
             t("confirm.closeTitle", ["title": closing.map { model.title($0) } ?? ""]),
@@ -84,13 +98,23 @@ struct TaskListView: View {
     /// 标题：全部或正在看的项目，有好几个项目时点了下拉选（和电脑侧边栏同样的顺序）；有任务在等你的项目下面写一行"等你"。
     @ViewBuilder private var projectPicker: some View {
         let t = model.t
-        let title = Text(model.currentProject?.label ?? t("mobile.filter.all")).font(.app(17, .semibold)).lineLimit(1)
-        if model.projects.count > 1 {
+        let title = Text(model.currentProject.map(model.label) ?? t("mobile.filter.all")).font(.app(17, .semibold)).lineLimit(1)
+        // Always a menu: adding a project is in it too.
+        if model.overview != nil {
             Menu {
+                let adds = model.availability(Feature.createProject)
+                Button { addingProject = true } label: {
+                    Text(t("addProject.title"))
+                    // Greyed out with why, not hidden: else it looks like there is no way to add one.
+                    if let why = adds.explanation(t) { Text(why) }
+                    Image(systemName: "plus")
+                }
+                .disabled(!adds.isAvailable)
+                Divider()
                 pick(t("mobile.filter.all"), selected: model.currentProject == nil, waiting: false) { model.choose(project: nil) }
                 ForEach(model.projects) { project in
                     let waiting = model.rows(in: project.id).contains { $0.group == .attention }
-                    pick(project.label, selected: model.currentProject?.id == project.id, waiting: waiting) { model.choose(project: project.id) }
+                    pick(model.label(project), selected: model.currentProject?.id == project.id, waiting: waiting) { model.choose(project: project.id) }
                 }
             } label: {
                 HStack(spacing: 6) {
@@ -102,6 +126,12 @@ struct TaskListView: View {
         } else {
             title
         }
+    }
+
+    private func showAdded() {
+        guard let folder = awaiting, let added = model.projects.first(where: { $0.name == folder && $0.host == nil }) else { return }
+        model.choose(project: added.id)
+        awaiting = nil
     }
 
     private func pick(_ name: String, selected: Bool, waiting: Bool, action: @escaping () -> Void) -> some View {
@@ -173,6 +203,11 @@ struct TaskListView: View {
                                 Text(t("mobile.empty.hint")).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
                                     .multilineTextAlignment(.center)
                             }
+                            // No project yet: adding one is the first thing to do.
+                            if model.projects.allSatisfy(\.quick), model.availability(Feature.createProject).isAvailable {
+                                Button(t("addProject.title")) { addingProject = true }
+                                    .buttonStyle(PrimaryButtonStyle(small: true)).padding(.top, 10)
+                            }
                         }
                         .frame(maxWidth: .infinity)
                         .padding(40)
@@ -211,7 +246,7 @@ struct TaskListView: View {
     private var newTasksWaiting: [OutboxItem] {
         guard query.isEmpty else { return [] }
         return model.outbox.filter {
-            if case .createTask(let project, _, _, _, _, _, _) = $0.command { return model.currentProject.map { $0.id == project } ?? true }
+            if case .createTask(let project, _, _, _, _, _, _, _, _, _, _, _) = $0.command { return model.currentProject.map { $0.id == project } ?? true }
             return false
         }
     }
@@ -225,7 +260,7 @@ struct TaskRowView: View {
 
     /// 名字旁边的小标签：项目（看全部时）和仓库。
     private var tag: String {
-        let project = showProject ? model.project(row.task.project)?.label ?? "" : ""
+        let project = showProject ? model.project(row.task.project).map(model.label) ?? "" : ""
         let repo = row.task.repo == project ? "" : row.task.repo
         return [project, repo].filter { !$0.isEmpty }.joined(separator: " / ")
     }
@@ -281,7 +316,7 @@ struct PendingRow: View {
     let item: OutboxItem
 
     var body: some View {
-        if case .createTask(_, let prompt, _, _, _, _, _) = item.command {
+        if case .createTask(_, let prompt, _, _, _, _, _, _, _, _, _, _) = item.command {
             let t = model.t
             let failed = item.state == .failed
             // 和任务行一样：名字前面一个小图标（这里是时钟），第二行是状态。

@@ -169,7 +169,7 @@ impl Engine {
     /// folders: quick.
     pub fn token_sources(&self) -> Vec<duolo_agent::tokens::TokenSource> {
         let settings = Settings::load(&self.paths.settings_file()).unwrap_or_default();
-        let cwds: Vec<_> = self.state.tasks.iter().map(|task| task.worktree.clone()).collect();
+        let cwds: Vec<_> = self.state.tasks.iter().map(|task| task.folder().to_path_buf()).collect();
         self.available_agents()
             .iter()
             .filter_map(|plugin| {

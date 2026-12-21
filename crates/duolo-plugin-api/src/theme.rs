@@ -505,7 +505,8 @@ mod tests {
         let mut in_css: BTreeMap<String, String> = BTreeMap::new();
         for line in block.lines().map(str::trim) {
             if let Some((name, value)) = line.strip_prefix("--").and_then(|l| l.split_once(':')) {
-                if !matches!(name, "radius" | "sans" | "mono") {
+                // Sizes and fonts, not theme colors.
+                if !matches!(name, "radius" | "foot-h" | "sans" | "mono") {
                     in_css.insert(name.to_string(), value.trim().trim_end_matches(';').to_string());
                 }
             }

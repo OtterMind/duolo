@@ -10,20 +10,35 @@
   <a href="LICENSE"><img alt="Licenza: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
 </p>
 
-<p align="center"><a href="https://duolo.ottermind.cn/?lang=it">Sito web</a> · <a href="#installazione">Installazione</a> · <a href="#perché-duolo">Perché Duolo</a> · <a href="#duolo-a-confronto-con-orca-e-t3-code">Duolo a confronto con Orca e T3 Code</a> · <a href="docs/guide.md">Guida (in inglese)</a></p>
+<p align="center"><a href="https://duolo.ottermind.cn/?lang=it">Sito web</a> · <a href="#installazione">Installazione</a> · <a href="#perché-duolo">Perché Duolo</a> · <a href="#duolo-a-confronto-con-orca">Duolo a confronto con Orca</a> · <a href="docs/guide.md">Guida (in inglese)</a> · <a href="#community">Community</a></p>
 
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.ru.md">Русский</a> · <b>Italiano</b> · <a href="README.tr.md">Türkçe</a> · <a href="README.vi.md">Tiếng Việt</a> · <a href="README.id.md">Bahasa Indonesia</a></p>
 
-<p align="center"><img src="docs/images/duolo.png" width="900" alt="Duolo: le attività con il loro stato nella barra laterale, Claude Code nel pannello principale e una revisione di Codex delle sue modifiche"></p>
+<p align="center"><img src="server/site/shots/desktop.webp" width="900" alt="La finestra completa di Duolo: quattro attività fianco a fianco, Claude Code che scrive, Codex che aspetta la tua approvazione, la modifica di Gemini CLI in revisione e una revisione di Claude Code che ha trovato due problemi"></p>
+
+<p align="center">
+  <img src="server/site/shots/phone-bot.webp" height="420" alt="Duolo Bot su iPhone: dici cosa fare e ti dice cosa ti aspetta">
+  &nbsp;&nbsp;
+  <img src="server/site/shots/phone-tasks.webp" height="420" alt="Duolo su iPhone: le attività di tutti i progetti, due delle quali ti aspettano">
+</p>
 
 Duolo è un'app desktop per far lavorare agenti di programmazione in parallelo. Ogni attività ha il suo branch git e il suo worktree, con dentro la vera CLI dell'agente. Un secondo modello revisiona il lavoro, e un solo bot può gestire tutto per te. Tutto gira sul tuo computer, con i tuoi account. macOS, Windows e Linux, più app per [iPhone](https://apps.apple.com/it/app/duolo/id6839929556) e [Android](https://play.google.com/store/apps/details?id=io.duolo.app).
+
+## Principi di progettazione
+
+- **Semplice da usare, non semplice dentro.** Tre pannelli: le attività, l'agente, la sua revisione e le sue modifiche. Niente tour guidati, niente popup da chiudere. Il lavoro si nasconde dietro un pulsante: richieste di fiducia e di aggiornamento gestite in anticipo, stato comunicato dagli agenti stessi, merge che non possono perdere il tuo lavoro, l'account successivo quando uno si esaurisce.
+- **Un nucleo piccolo, il resto plugin.** Il nucleo conosce attività, agenti, terminali e git. Database, community, issue di GitHub, notifiche, consumo di token e temi sono plugin sulla stessa API di chiunque altro, e disattivarne uno lo rimuove del tutto. Un agente è una dichiarazione, quindi uno nuovo non richiede modifiche al nucleo.
+- **Gli agenti come una squadra.** Uno scrive, un altro revisiona, un terzo subentra a metà strada, e Duolo Bot distribuisce il lavoro e lo segue.
+- **Le decisioni restano a te.** Gli agenti girano come le loro vere CLI, dove puoi vederli e prendere il controllo. Merge, push, pull request, scritture sul database e pulizie aspettano te, e questo è imposto dal codice.
 
 ## Perché Duolo
 
 ### Tutti i tuoi agenti, in un unico posto
 
-- **Qualsiasi agente CLI e qualsiasi agente ACP, quello vero.** Ne sono integrati 43: Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot, OpenCode, Grok, Qwen Code, Kimi Code, Droid, Kiro, Aider, Amp e altri. Qualsiasi altro agente da riga di comando si aggiunge in Impostazioni → Agenti con il suo comando, oppure con [un solo file](docs/agents.md). Qualsiasi agente che parli l'[Agent Client Protocol](https://agentclientprotocol.com) si aggiunge lì, con il suo comando o con un clic dall'ACP Registry. Ognuno gira così com'è, nel proprio terminale o in una vista chat della stessa sessione.
+- **Qualsiasi agente CLI e qualsiasi agente ACP, quello vero.** Ne sono integrati 43: Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot, OpenCode, Grok, Qwen Code, Kimi Code, Droid, Kiro, Aider, Amp e altri. Qualsiasi altro agente da riga di comando si aggiunge in Impostazioni → Agenti con il suo comando, oppure con [un solo file](docs/agents.md). Qualsiasi agente che parli l'[Agent Client Protocol](https://agentclientprotocol.com) si aggiunge lì, con il suo comando o con un clic dall'ACP Registry. Ognuno gira così com'è, nel proprio terminale o in una vista chat della stessa sessione, con il modello che scegli per l'attività.
 - **Tutte le attività fianco a fianco.** Ogni attività ha il suo branch e il suo worktree, così gli agenti non si pestano mai i piedi né toccano la tua copia di lavoro. Seguine fino a sei insieme.
+- **Attività su misura del lavoro.** Un'attività può modificare più repository insieme, tutti sullo stesso branch, e il merge o l'apertura delle pull request li copre tutti. Un'attività rapida non richiede né progetto né git: ha una sua cartella vuota, che più avanti puoi tenere come progetto.
+- **Riprendi da dove avevi lasciato.** Importa una sessione iniziata fuori da Duolo, da qualsiasi agente installato e da qualsiasi cartella, e riprende sul posto, con la sua cronologia.
 - **Una riga ti dice chi ha bisogno di te.** Gli agenti comunicano da soli il proprio stato, quindi Duolo non deve indovinarlo dallo schermo. La riga di ogni attività dice in corso, ti aspetta, completata o non riuscita, e `⌥↓` salta alla prossima che ha bisogno di te. Gli agenti partono senza fermarsi su richieste di fiducia o di aggiornamento.
 - **Più agenti in un'attività.** Claude scrive, Codex revisiona e a metà strada subentra Gemini. Puoi anche biforcare un'attività perché due agenti ci provino in parallelo. Torna indietro e ogni agente riprende la propria conversazione.
 - **Guidalo da ovunque.** Dalla scrivania, dal telefono, a voce, dalla riga di comando `duolo` o da un'interfaccia da terminale via SSH. Tutti lavorano sulle stesse attività.
@@ -34,7 +49,7 @@ Non devi leggere ogni diff da solo. Qualsiasi agente può revisionare il lavoro 
 
 ### Un solo bot per tutte le tue attività
 
-Fissato in cima alla barra laterale, Duolo Bot è da dove parti. Digli cosa vuoi, su tutti i tuoi progetti. Divide il lavoro in attività, tenendo i passaggi dipendenti nella stessa attività, sceglie gli agenti, li avvia e ti dice in una riga chi ha preso cosa. Poi segue il lavoro: si imposta dei promemoria, controlla le attività quando si fermano e torna da te solo quando serve una decisione. I piani grandi aspettano la tua approvazione. Merge, push, pull request e installazione di plugin la aspettano sempre, e questa regola è imposta dal codice, non lasciata al bot. Ricorda come ti piace lavorare in un `memory.md` che puoi modificare, e sul telefono è la prima schermata che vedi.
+Fissato in cima alla barra laterale, Duolo Bot è da dove parti. Digli cosa vuoi, su tutti i tuoi progetti. Divide il lavoro in attività, tenendo i passaggi dipendenti nella stessa attività, sceglie gli agenti, li avvia e ti dice in una riga chi ha preso cosa. Poi segue il lavoro: si imposta dei promemoria, controlla le attività quando si fermano e torna da te solo quando serve una decisione. I piani grandi aspettano la tua approvazione. Merge, push, pull request e installazione di plugin la aspettano sempre, e questa regola è imposta dal codice, non lasciata al bot. Gira sull'agente che scegli, ricorda come ti piace lavorare in un `memory.md` che puoi modificare, e sul telefono è la prima schermata che vedi.
 
 ### Abbastanza leggero da lasciarlo aperto
 
@@ -43,71 +58,54 @@ Duolo è un nucleo in Rust in un guscio Tauri che usa la WebView del sistema, e 
 ### E altro ancora
 
 - **Una voce che conosce il tuo codice.** Premi `⌥Space` e parla. Il riconoscimento conosce i nomi dei file e gli identificatori dell'attività e ricompone i nomi detti a pezzi («use state» → `useState`). Funziona anche sul telefono.
+- **Indica all'agente esattamente ciò che intendi.** Scrivi `@` nella chat, o premi `⌘⇧U` nel terminale, per allegare un file, le modifiche dell'attività, un branch, una tabella o le righe che hai scelto da una query. L'agente riceve ciò che hai scelto, come dati, e nulla viene inviato finché non lo invii tu.
+- **Agenti che leggono il tuo database.** Aggiungi a un progetto una connessione SQLite, PostgreSQL, MySQL o MariaDB, poi decidi attività per attività: sola lettura, conferma di ogni scrittura, oppure lettura e scrittura. L'agente chiede quando gli serve di più, e accanto all'attività vedi ogni query eseguita, con i risultati come tabella o grafico. Le password restano nell'archivio delle credenziali del sistema.
+- **Plugin.** Installali dal catalogo, o chiedi a Duolo Bot di crearne uno per te. Un plugin che esegue codice resta disattivato finché non accetti ciò che può fare.
 - **Non si ferma al limite di utilizzo.** Accedi con più account Claude o ChatGPT. Quando uno si esaurisce, l'attività passa al successivo e continua la stessa conversazione.
+- **Guarda dove vanno i token.** Una pagina mostra i token usati dai tuoi agenti in un giorno, una settimana o fino a 90 giorni, per agente e modello, comprese le sessioni eseguite fuori da Duolo.
 - **Non si perde niente.** Chiudere un'attività committa prima le sue modifiche in sospeso sul suo branch. Il merge non tocca mai la tua copia di lavoro se rischia di farti perdere qualcosa.
-- **Il tuo telefono, con crittografia end-to-end.** Segui le attività, rispondi agli agenti, avviane di nuove e apri la pagina del tuo server di sviluppo. Il server di Duolo inoltra solo messaggi che non può leggere.
+- **Il tuo telefono, con crittografia end-to-end.** Segui le attività, rispondi agli agenti, avviane di nuove, fai il merge o apri una pull request e apri la pagina del tuo server di sviluppo. Vedi il terminale di qualsiasi agente così com'è sul tuo computer e scrivici dentro. Il server di Duolo inoltra solo messaggi che non può leggere.
 - **Automazioni.** Esegui cose secondo un calendario. Puoi anche dire semplicemente a un agente «ogni giorno feriale alle 9, …».
 - **14 lingue** nell'app, nella riga di comando, nell'interfaccia da terminale e nelle app per telefono.
 
 Ogni funzione, scorciatoia e impostazione è nella [Guida](docs/guide.md) (in inglese).
 
-## Duolo a confronto con Orca e T3 Code
+## Duolo a confronto con Orca
 
-[Orca](https://github.com/stablyai/orca) e [T3 Code](https://github.com/pingdotgg/t3code) sono buoni strumenti open source, e cambiare costa poco. Tutti e tre eseguono le vere CLI degli agenti con i tuoi abbonamenti, in worktree git, con un'app per telefono. Duolo può usare gli account con cui hai già effettuato l'accesso in Orca, e puoi tenerli installati entrambi mentre lo provi. Dove Duolo è avanti: ha una frazione delle loro dimensioni, usa un terzo della memoria e metà della CPU, e si occupa di più lavoro attorno agli agenti.
+**Tutto ciò per cui usi Orca, con un ottavo del download, un terzo della memoria e metà della CPU, e con revisione, passaggio di consegne e un bot inclusi.**
 
-### Una frazione delle dimensioni
+Entrambi eseguono le vere CLI degli agenti con i tuoi abbonamenti, un worktree git per attività, con diff, merge, pull request, app per telefono, automazioni e viste terminale e chat. Duolo può usare gli account con cui hai già effettuato l'accesso in Orca, quindi puoi tenerli installati entrambi mentre lo provi.
 
-| | Duolo | Orca | T3 Code |
-|---|---|---|---|
-| Download, macOS | **33 MB** | 262 MB (8×) | 249 MB (7,5×) |
-| Download, Windows | **12 MB** | 208 MB (17×) | 415 MB (34×) |
-| Installato su un Mac | **75 MB** | 650 MB (9×) | 636 MB (8,5×) |
-| App per iPhone | **10,5 MB** | 37,6 MB (3,6×) | 126,7 MB (12×) |
-| App per Android | **4,5 MB** | 127 MB (28×) | 148 MB (33×) |
-| App desktop basata su | Rust e la WebView di sistema | Electron | Electron |
-| App per telefono basata su | Swift e Kotlin nativi | React Native | React Native |
-
-Perché tanta differenza: un'app Electron porta con sé la propria copia di Chromium e Node.js e ci fa girare dentro la finestra. Il nucleo di Duolo è in Rust, e la sua finestra usa la WebView che il sistema ha già (WebKit su macOS e Linux, WebView2 su Windows). Sul telefono, un'app React Native si porta dietro un motore JavaScript, il runtime di React Native e i suoi moduli nativi, e su Android una copia delle parti native per ciascuno di quattro tipi di CPU; le app di Duolo sono semplice Swift e Kotlin.
-
-### Meno memoria e CPU mentre lavora
-
-Contro Orca sullo stesso Mac, con le stesse attività di Claude Code (T3 Code non l'abbiamo misurato):
+### Dimensioni e velocità
 
 | | Duolo | Orca |
 |---|---|---|
-| Memoria, 10–16 attività | **160–370 MB** | 940–1.060 MB (3–6×) |
-| CPU, attività inattive, in media | **1,3%** | 2,6% (2×) |
-| CPU, tre agenti al lavoro | **3,5%** | 9,9% (2,8×) |
-| GPU, attività inattive | **0%** | 0–1% |
+| Basato su | Rust e la WebView di sistema | Electron |
+| Download, macOS / Windows | **33 MB / 12 MB** | 262 MB / 208 MB |
+| Installato su un Mac | **75 MB** | 650 MB |
+| App per telefono, iPhone / Android | **10,5 MB / 4,5 MB**, Swift e Kotlin nativi | 37,6 MB / 127 MB, React Native |
+| Memoria, 10–16 attività | **160–370 MB** | 940–1.060 MB |
+| CPU, attività inattive / tre agenti al lavoro | **1,3% / 3,5%** | 2,6% / 9,9% |
 | Dall'avvio alle attività sullo schermo | **1,0 s** | 1,6 s |
 
-Duolo resta tranquillo finché nulla cambia: aggiorna la finestra quando un agente scrive o lo stato di un'attività cambia, non a ritmo fisso, e riconta le modifiche di un'attività solo quando qualcosa può averle cambiate.
+Un'app Electron si porta dietro il proprio Chromium e il proprio Node.js; la finestra di Duolo usa la WebView che il sistema ha già. Inoltre non fa nulla finché nulla cambia: la finestra si aggiorna quando un agente scrive o lo stato di un'attività cambia, e tutto si ferma quando la finestra è nascosta.
 
-### Le stesse basi, e di più
+### Cosa cambia
 
-| | Duolo | Orca | T3 Code |
-|---|---|---|---|
-| **Le basi** | | | |
-| Le vere CLI degli agenti, con i tuoi abbonamenti | ✓ | ✓ | ✓ |
-| Un worktree git per attività, attività in parallelo | ✓ | ✓ | ✓ |
-| Molti agenti, e spazio per i tuoi | ✓ qualsiasi agente CLI e qualsiasi agente ACP (43 integrati) | ✓ qualsiasi agente CLI | ✓ qualsiasi agente ACP |
-| Diff, merge e pull request | ✓ | ✓ | ✓ |
-| App per telefono | ✓ nativa | ✓ | ✓ |
-| **Dove Duolo fa di più** | | | |
-| Un secondo modello revisiona la modifica, i rilievi tornano con un clic | ✓ a giri, fino alla chiusura | Revisioni tu il diff e commenti le righe | Revisioni tu il diff |
-| Un bot che gestisce le attività di tutti i tuoi progetti | ✓ segue il lavoro, chiede prima che qualcosa esca dal tuo computer | Un agente orchestratore divide un lavoro tra esecutori | – |
-| Input vocale che conosce gli identificatori dell'attività | ✓ automatico | Dettatura con un vocabolario che mantieni tu | – |
-| Passare un'attività a un altro agente a metà, con la conversazione | ✓ nella stessa cartella, o biforcata per lavorare in parallelo | – | ✓ cambiare modello in un thread |
-| Account successivo al limite di utilizzo, stessa conversazione | ✓ | Monitoraggio dell'utilizzo e cambio di account | – |
-| Viste terminale e chat della stessa sessione | ✓ | ✓ | – |
-| Automazioni pianificate | ✓ | ✓ | – |
-| Interfaccia da terminale e riga di comando | ✓ | Riga di comando | – |
-| **Dove fanno di più loro** | | | |
-| Agenti su macchine remote | – | Host SSH, server remoto, VM cloud | Rete locale, Tailscale, T3 Connect |
-| Bot in Slack, GitHub e Linear | – | ✓ | – |
-| Client web | – | – | ✓ |
+| | Duolo | Orca |
+|---|---|---|
+| Un secondo modello revisiona, i rilievi tornano con un clic | ✓ a giri, fino alla chiusura | Revisioni tu il diff |
+| Passare un'attività a un altro agente a metà, con la conversazione | ✓ | – |
+| Account successivo al limite di utilizzo, stessa conversazione | ✓ automatico | Cambi tu account |
+| Un bot che gestisce le attività di tutti i tuoi progetti | ✓ segue il lavoro, chiede prima che qualcosa esca dal tuo computer | Un agente orchestratore divide un lavoro tra esecutori |
+| Agenti che interrogano il tuo database, con permessi per attività | ✓ | – |
+| Controllo giornaliero delle cartelle di attività che sprecano disco | ✓ senza consumare token | – |
+| Input vocale che conosce gli identificatori dell'attività | ✓ automatico | Dettatura con un vocabolario che mantieni tu |
+| Interfaccia da terminale via SSH | ✓ | – |
+| Agenti su macchine remote | – | ✓ host SSH, server remoto, VM cloud |
+| Bot in Slack, GitHub e Linear | – | ✓ |
 
-Le dimensioni di download si riferiscono a Duolo 0.2.30 (una sola build per Mac con Apple silicon e Intel), Orca 1.4.309 e T3 Code 0.1.16 (build per Mac con Apple silicon). Le dimensioni installate sono quelle di Duolo 0.2.32, Orca 1.4.301 e T3 Code 0.1.16 su un Mac con Apple silicon. Memoria, CPU, GPU e avvio sono stati misurati su un Mac con Apple silicon con [scripts/measure-resources.py](scripts/measure-resources.py), Duolo 0.2.34 contro Orca 1.4.301, ciascuno avviato da zero con una cartella dati vuota e dieci attività di Claude Code che avevano risposto a un messaggio. Ogni numero copre 60 secondi dei processi dell'app e dei comandi git che esegue, esclusi gli agenti, con la finestra in primo piano, coperta o nascosta. La memoria di Duolo è di 160 MB senza attività aperte e di 320–370 MB con il terminale di un'attività sullo schermo (16 attività); quella di Orca è rimasta a 940–1.060 MB qualunque cosa mostrasse la finestra. La CPU a riposo è la media di dieci minuti per Duolo (0,3–0,5% quasi sempre, circa il 4% nel minuto in cui riconta le modifiche) e di cinque per Orca (1,3–2,2% quasi sempre, fino al 6,7%). «Al lavoro» sono tre agenti che eseguono ciascuno un comando che stampa una riga al secondo, con le finestre nascoste. L'avvio è la mediana di cinque avvii; un agente avviato in quel momento aspetta anche le variabili della tua shell di login, come farebbe in un terminale. Le dimensioni per telefono sono quella dell'App Store e quella dell'APK universale su GitHub (Google Play scarica solo la parte per il tuo telefono, più piccola per le app React Native). Le funzioni sono tratte dal README e dal sito di ciascun progetto a dicembre 2026; «–» significa che non l'abbiamo trovata lì. Si evolvono in fretta, quindi controlla i loro siti per le ultime novità.
+Misurato su un Mac con Apple silicon con [scripts/measure-resources.py](scripts/measure-resources.py): Duolo 0.2.34 contro Orca 1.4.301, ciascuno con dieci attività di Claude Code, contando i processi dell'app e i comandi git che esegue, non gli agenti. Le dimensioni di download sono di Duolo 0.2.30 e Orca 1.4.309; le dimensioni per telefono sono quella dell'App Store e quella dell'APK universale. Le funzioni di Orca sono tratte dal suo README e dal suo sito a dicembre 2026; «–» significa che non l'abbiamo trovata lì.
 
 ## Installazione
 
@@ -131,13 +129,13 @@ irm https://duolo.ottermind.cn/install.ps1 | iex
 
 Lo script sceglie la build per il tuo sistema, la verifica, installa l'app e aggiunge il comando `duolo` al tuo PATH. Puoi anche scaricare un pacchetto (`.dmg`, `.exe`, `.msi`, `.AppImage`, `.deb`, `.rpm`) dall'[ultima versione](https://github.com/OtterMind/duolo/releases/latest). Duolo si aggiorna da solo.
 
-**Telefono:** scarica Duolo dall'[App Store](https://apps.apple.com/it/app/duolo/id6839929556) o da [Google Play](https://play.google.com/store/apps/details?id=io.duolo.app) (oppure l'`.apk` dell'ultima versione), poi inquadra il codice QR in Impostazioni → Telefono sul tuo computer.
+**Telefono:** inquadra il codice QR di download in Impostazioni → Telefono sul tuo computer, oppure scarica Duolo dall'[App Store](https://apps.apple.com/it/app/duolo/id6839929556) o da [Google Play](https://play.google.com/store/apps/details?id=io.duolo.app) (o l'`.apk` dell'ultima versione). Poi abbinalo con il codice QR nello stesso punto e approva il telefono sul computer.
 
 Ti servono anche git e almeno una CLI di agente. Duolo può installare Claude Code e Codex per te e farti accedere con il tuo account Claude o ChatGPT. Le opzioni di installazione, tutti i pacchetti, un'installazione solo da riga di comando per i server e la compilazione dai sorgenti sono nella [Guida](docs/guide.md#install) (in inglese).
 
 ## Per iniziare
 
-1. **Aggiungi un progetto** (`⌘O`): apri una cartella, clona da GitHub o scegli un repository che Duolo ha trovato sul tuo computer.
+1. **Aggiungi un progetto** (`⌘O`): apri una cartella, clona uno o più repository da GitHub o scegli un repository che Duolo ha trovato sul tuo computer. Per qualcosa di occasionale senza progetto, premi `⌘⌥N` per un'attività rapida.
 2. **Descrivi l'attività** (`⌘N`): scrivi o di' cosa vuoi e premi Invio. Duolo crea un branch e un worktree e avvia l'agente. Oppure dillo a Duolo Bot, che avvierà le attività per te.
 3. **Revisiona** (`⌘⇧R`): un secondo agente revisiona la modifica e tu gli rimandi i rilievi. Poi apri Modifiche per fare il merge del branch o creare una pull request.
 
@@ -148,11 +146,21 @@ cd ~/code/shop
 duolo                                                       # aprire Duolo con questo repository
 duolo new "Esportare gli ordini in CSV, filtro per data"    # creare un'attività senza aprire l'app
 duolo new --issue 123                                       # creare un'attività dall'issue GitHub #123
+duolo new --repo api --repo web "Rinominare userId"         # un'attività su due repository
+duolo new --no-project "Convertire questi CSV in JSON"      # un'attività rapida, senza progetto né git
 duolo review 3 -r codex                                     # far revisionare l'attività 3 a Codex
 duolo handoff 3 --to gemini --fork                          # Gemini ci prova in una nuova attività; l'attività 3 continua
 duolo pr 3                                                  # fare push del branch dell'attività 3 e aprire una pull request
 duolo tui                                                   # interfaccia da terminale, comoda via SSH
 ```
+
+## Community
+
+- **Nell'app.** Il pulsante a fumetto in fondo alla barra laterale apre la community di Duolo accanto alle tue attività. Segnala bug, chiedi funzioni e ricevi risposte lì, senza lasciare il lavoro.
+- **Gruppo WeChat** (in cinese). Per provare per primo le nuove build e decidere insieme cosa viene dopo, inquadra il codice con WeChat. Il codice del gruppo dura sette giorni; se è scaduto, ci trovi nella community dentro l'app.
+- **GitHub.** Leggiamo anche le [issue](https://github.com/OtterMind/duolo/issues).
+
+<p align="center"><img src="docs/images/wechat-group.png" width="280" alt="Codice QR del gruppo WeChat di Duolo"></p>
 
 ## Contribuire
 
@@ -169,4 +177,4 @@ Le convenzioni sono in [AGENTS.md](AGENTS.md): ogni testo visibile all'utente de
 
 ## Licenza
 
-[MIT](LICENSE). Claude e Claude Code sono marchi di Anthropic, e Codex è un marchio di OpenAI. Duolo è un progetto indipendente e non è affiliato a nessuna delle due aziende, né a Orca o T3 Code.
+[MIT](LICENSE). Claude e Claude Code sono marchi di Anthropic, e Codex è un marchio di OpenAI. Duolo è un progetto indipendente e non è affiliato a nessuna delle due aziende, né a Orca.

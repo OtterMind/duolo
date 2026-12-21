@@ -52,15 +52,13 @@ describe("built-in toolbar buttons", () => {
     for (const entry of BUILTIN) if (entry.when) expect(() => When.parse(entry.when!)).not.toThrow();
   });
 
-  it("keeps the bot controls separate from handoff", () => {
+  it("shows the bot controls with the rest", () => {
     const everything = { ...NORMAL, "task.isBot": true, "view.inPane": true };
     expect(ids(visible(BUILTIN, everything, NO_PREFS, { "duolo.database": 2 }))).toEqual([
       "bot.home",
       "bot.new",
       "bot.archive",
       "database",
-      "agent.permission",
-      "agent.surface",
       "review",
       "changes",
       "layout.split",
@@ -70,36 +68,29 @@ describe("built-in toolbar buttons", () => {
     ]);
   });
 
-  it("lets users hide review and handoff independently, including in-place tasks", () => {
-    expect(shown({}, toggleHidden(NO_PREFS, "review"))).toContain("handoff");
-    expect(shown({}, toggleHidden(NO_PREFS, "handoff"))).toContain("review");
-    expect(shown({ "task.inPlace": true })).toContain("handoff");
+  it("leaves the agent's controls to the task's footer", () => {
+    // Permission, terminal / chat and handing off moved there; a saved preference naming them changes nothing.
+    for (const id of ["agent.permission", "agent.surface", "handoff"]) {
+      expect(BUILTIN.some((entry) => entry.id === id)).toBe(false);
+      expect(shown({}, toggleHidden(NO_PREFS, id))).toEqual(shown({}));
+    }
   });
 
   it("shows the controls available for the current task", () => {
-    expect(shown({})).toEqual(["agent.permission", "agent.surface", "handoff", "review", "changes", "layout.split", "shell"]);
+    expect(shown({})).toEqual(["review", "changes", "layout.split", "shell"]);
     // Bot buttons only on the bot; the database button only with databases.
     expect(shown({ "task.isBot": true })).toContain("bot.archive");
     // `task.grants` counts what the task may use of the button's own plugin.
     expect(ids(visible(BUILTIN, NORMAL, NO_PREFS, { "duolo.database": 1 }))).toContain("database");
     expect(ids(visible(BUILTIN, NORMAL, NO_PREFS, { "acme.other": 1 }))).not.toContain("database");
-    // The permission menu is for a writer in a terminal that is not a shell.
-    expect(shown({ "agent.surface": "chat" })).not.toContain("agent.permission");
     // The bot's side panel toggle, in chat and in a terminal.
     expect(shown({ "task.isBot": true, "agent.surface": "chat" })[0]).toBe("bot.home");
     expect(shown({ "task.isBot": true })[0]).toBe("bot.home");
-    expect(shown({ "agent.role": "reviewer" })).not.toContain("agent.permission");
-    expect(shown({ "agent.isShell": true })).not.toContain("agent.permission");
-    // Terminal / chat switching needs an agent that can chat.
-    expect(shown({ "agent.chat": false })).not.toContain("agent.surface");
     // No git, no review or changes.
     expect(shown({ "task.inPlace": true })).not.toContain("review");
     expect(shown({ "task.inPlace": true })).not.toContain("changes");
     // In a split pane: no "split", but zoom and close instead.
     expect(shown({ "view.inPane": true, "view.canSplit": false })).toEqual([
-      "agent.permission",
-      "agent.surface",
-      "handoff",
       "review",
       "changes",
       "shell",
@@ -125,9 +116,6 @@ describe("ordering", () => {
   it("puts plugin entries among the built-ins by group and order", () => {
     const entries = [...BUILTIN, plugin("acme.tests", "git", 15)];
     expect(ids(visible(entries, NORMAL, NO_PREFS))).toEqual([
-      "agent.permission",
-      "agent.surface",
-      "handoff",
       "review",
       "acme.tests",
       "changes",
@@ -145,7 +133,7 @@ describe("ordering", () => {
 describe("user preferences", () => {
   it("hide movable buttons but never Duolo's layout buttons", () => {
     const prefs = { hidden: ["changes", "layout.split", "shell"], order: [] };
-    expect(shown({}, prefs)).toEqual(["agent.permission", "agent.surface", "handoff", "review", "layout.split"]);
+    expect(shown({}, prefs)).toEqual(["review", "layout.split"]);
   });
 
   it("reorder movable buttons while fixed ones keep their places", () => {
@@ -218,9 +206,6 @@ describe("plugin buttons", () => {
     expect(entries.filter(isPluginEntry).filter((e) => e.action.plugin === "acme.editor").map((e) => e.action.command)).toEqual(["open", "open"]);
     expect(CORE.some(isPluginEntry)).toBe(false);
     expect(ids(visible(entries, NORMAL, NO_PREFS))).toEqual([
-      "agent.permission",
-      "agent.surface",
-      "handoff",
       "review",
       TESTS,
       "changes",

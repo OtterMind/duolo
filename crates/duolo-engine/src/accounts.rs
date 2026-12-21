@@ -380,17 +380,18 @@ impl Engine {
         std::mem::take(&mut self.accounts.reported_limits)
     }
 
-    /// Record structured limit errors even when automatic account switching is off.
-    pub(crate) fn agent_failed(&mut self, key: AgentKey, error: &str) {
-        let Ok(plugin) = self.plugin_of(key) else { return };
+    /// Record structured limit errors even when automatic account switching is off. Whether `error` was running out
+    /// of usage, said by switching accounts or waiting.
+    pub(crate) fn agent_failed(&mut self, key: AgentKey, error: &str) -> bool {
+        let Ok(plugin) = self.plugin_of(key) else { return false };
         if !plugin.is_limit_error(error) {
-            return;
+            return false;
         }
         let kind = plugin.kind();
         let used = self.accounts.used.get(&key).map(Account::id).unwrap_or_default();
         // Reported again while it already waits (or is being restarted).
         if self.accounts.waits.busy(key) {
-            return;
+            return true;
         }
         // An account chosen for the task: only that one, so it waits rather than using up the others. Chosen while it
         // ran with another, it goes on with the task's own, leaving the one chosen for its kind as it is.
@@ -403,11 +404,11 @@ impl Engine {
             } else {
                 self.restart_after_limit(key, &used);
             }
-            return;
+            return true;
         }
         let Some((next, saved)) = self.ran_out(&kind, &used) else {
             self.wait_for_quota(key, &kind, &used, None);
-            return;
+            return true;
         };
         if !saved {
             // Keep the previous selection until a switch can be saved.
@@ -415,6 +416,7 @@ impl Engine {
         }
         self.restart_after_limit(key, &used);
         self.accounts.restart_account = None;
+        true
     }
 
     /// Account `used` of `kind` ran out (a session's or a review's): noted for the quota observers, and, while
@@ -512,7 +514,7 @@ impl Engine {
         let task = self.state.task(key.task)?;
         let agent = task.agent(key.agent).filter(|a| a.role == AgentRole::Writer)?;
         let session = agent.session.as_deref()?;
-        let context = self.plugin_of(key).ok()?.context(&task.worktree, &self.home_of(key), session)?;
+        let context = self.plugin_of(key).ok()?.context(task.folder(), &self.home_of(key), session)?;
         large_enough(context).then_some(context)
     }
 }

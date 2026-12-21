@@ -28,6 +28,15 @@ object Feature {
     /** Going on now after running out of usage ([Command.RestartAgent]). */
     const val RESTART_AGENT = "restart_agent"
 
+    /** Switching the writer between its terminal and chat mode ([Command.SetSurface]). */
+    const val SET_SURFACE = "set_surface"
+
+    /** Opening a pull request and merging from the phone ([Command.CreatePr], [Command.MergeTask]). */
+    const val DELIVER = "deliver"
+
+    /** Mirroring a task's terminal and typing into it ([SyncEngine.openTerminal]). */
+    const val TERMINAL = "terminal"
+
     /** Waits for [PhoneMessage.OverviewAck] before the next overview. */
     const val OVERVIEW_ACK = "overview_ack"
 
@@ -36,6 +45,24 @@ object Feature {
 
     /** The tokens the agents used ([PhoneMessage.TokenUsage]); only while the computer's token usage plugin is on. */
     const val TOKEN_USAGE = "token_usage"
+
+    /** A project's repositories ([ProjectOverview.repos]): a new task in one or across several, each one's branches, and a
+     *  new task's branch name ([Command.CreateTask]'s `repo`, `repos`, `branch`). */
+    const val MULTI_REPO = "multi_repo"
+
+    /** The models an agent offers ([PhoneMessage.Models]) and a new task's ([Command.CreateTask.model]). */
+    const val TASK_MODEL = "task_model"
+
+    /** A project added from the phone ([Command.CreateProject], [Overview.adding]). */
+    const val CREATE_PROJECT = "create_project"
+
+    /** The branch each repository of a new task starts from ([Command.CreateTask.bases]), and each repository's default
+     *  ([ProjectOverview.repoBases]). */
+    const val REPO_BASES = "repo_bases"
+
+    /** More ways to add a project: several repositories cloned as one ([Command.CreateProject.urls]), or a folder on the
+     *  computer ([Command.CreateProject.path]), found by browsing it ([PhoneMessage.Folders]). */
+    const val PROJECT_SOURCES = "project_sources"
 }
 
 /** What this phone can read beyond the first version, told to the computer with every sync. */

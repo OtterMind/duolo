@@ -8,6 +8,7 @@
 | 渠道 | 在哪里 | 说明 |
 |---|---|---|
 | 安装包 | GitHub Releases（`OtterMind/duolo`） | dmg（通用二进制）、Windows 安装程序和 msi、AppImage、deb；Android apk |
+| 手机 App | App Store、Google Play；Android 的 `.apk` 在 GitHub Releases，设了 `APK_DIR` 的服务器（国内）上也存一份 | 见下 |
 | 一行安装（macOS、Linux） | `server/site/install.sh`，由当前服务端提供：`curl -fsSL $PUBLIC_URL/install.sh \| sh` | 见下 |
 | Homebrew（macOS） | tap 仓库 [`OtterMind/homebrew-duolo`](https://github.com/OtterMind/homebrew-duolo)：`brew install --cask ottermind/duolo/duolo` | 见下 |
 | 发版自动发布安装方式 | `.github/workflows/release-published.yml` | 见下 |
@@ -32,6 +33,19 @@
   语言取 Duolo 设置里选的，其次是系统语言。
 - **测试**：`server/test/install.test.ts` 用假的发布（`file://`）在 macOS / Linux 上跑完整流程；CI 里还跑 shellcheck 和 PowerShell 语法检查。
   Windows 的完整流程没有自动化测试，改 `install.ps1` 后要在 Windows 上手动试一次安装、再运行一次（应显示已是最新）、卸载。
+
+### 手机 App
+
+- 网站和桌面应用（设置 → 手机、侧边栏的手机面板、首次引导）上的下载二维码都是 `<服务器>/app`（`server/src/site.ts`）：
+  iPhone 跳 App Store；Android 打开一页，Google Play 和 `.apk` 两个按钮（中文或服务器设了 `APK_DIR` 时 `.apk` 在前）；
+  微信、QQ、钉钉、微博的内置浏览器打不开商店也下载不了安装包，页面提示在浏览器中打开；电脑上打开跳 `/download#phone`。
+- `/download/apk`：服务器设了 `APK_DIR` 时从本机发（`server/src/apk.ts`）。服务端跟着最新发布下载一次 `.apk`，按 Release 里的
+  `Duolo-<版本>.apk.sha256`（发版时生成，旧版本用 GitHub API 记的 digest）校验后才换上，保留上一版，支持断点续传；
+  还没下载好时跳 GitHub。国内服务器访问 GitHub 慢时，把 `github.com` 留在 `OUTBOUND_PROXY_DOMAINS` 里走代理。
+- 手机端的更新提示问 `GET /v1/app/latest`，见 [mobile.md](mobile.md)。
+- **签名**：首次上架时用 PEPK 把 GitHub 版 APK 的签名密钥导入成了 Play 的应用签名密钥（见 [release.md](release.md) 的"Android 版"），
+  两个渠道的证书相同（Release 里 `.apk` 的证书 SHA-256 是 `9ddfcd10…a31f7db3`，可在 Play Console → 应用完整性 → 应用签名里核对），
+  版本号高的可以覆盖另一个渠道装的。从 Play 装的仍然只由 Play 更新：Play 的政策不允许它从别的渠道更新自己。
 
 ### Homebrew
 

@@ -30,12 +30,13 @@ struct TaskView: View {
     @State private var answering = false
     @State private var pickLocalhost = false
     @State private var localhost: LocalhostTarget?
+    @State private var terminalOpen = false
     @FocusState private var composing: Bool
     /// 显示最近多少段对话，更早的点了再加（见 `messages`）。
     @State private var shown = TaskView.page
     /// 正停在对话底部：有新内容时跟着滚到底；往上翻着看的时候不动。
     @State private var atBottom = true
-    /// Duolo Bot: what waits for you (and which item to open first), and the + by its input.
+    /// Duolo Bot: what waits for you (and which item to open first), and the apps button by its input.
     /// Duolo Bot's earlier conversations, shown when asked for (`Timeline.earlier`).
     @State private var showEarlier = false
     /// The tasks at work (`CrewSheet`), and what to do once it has gone.
@@ -44,14 +45,29 @@ struct TaskView: View {
     @State private var pendingOpen = false
     @State private var pendingStart: String?
     @State private var moreOpen = false
+    /// A task's panel behind the apps button, and what to open once it has gone (one sheet can't open while another closes).
+    @State private var panelOpen = false
+    @State private var afterPanel: TaskPanelPick?
+    /// Delivering the changes: asked to confirm (a pull request or a merge), and under way.
+    @State private var deliverAsk: TaskPanelPick?
+    @State private var delivering: TaskPanelPick?
+    /// Done: the pull request's address, or what the merge did.
+    @State private var prOpened: String?
+    @State private var mergedText: String?
+    /// The base moved on: a merge commit is asked for (the error names the base), pushing too or not.
+    @State private var mergeCommitAsk: MergeCommitAsk?
 
     /// 一次多显示多少段对话。
     private static let page = 60
+    /// How long a task the phone doesn't know yet shows as loading before it's said to be gone.
+    private static let rowWait: Duration = .seconds(10)
     /// 对话最底下的位置。
     private static let end = "end"
     /// 对话框的坐标，量底部在哪用。
     private static let viewport = "conversation"
 
+    /// The task stayed unknown for `rowWait`: it's gone (or the computer can't say).
+    @State private var rowGivenUp = false
     private var row: TaskRow? { model.row(id) }
     private var isBot: Bool { id == model.overview?.bot }
     /// This task's conversation; empty until it's opened (the one opened before may still be another task's for a moment).
@@ -93,6 +109,10 @@ struct TaskView: View {
                     activity(row)
                     composer(row)
                 }
+            } else if !rowGivenUp && (model.link == .connecting || model.link == .connected(computerOnline: true)) {
+                // Opened from a notification before the computer's overview came (a task new since the app last ran):
+                // loading, not gone.
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Text(t("error.taskNotFound")).foregroundStyle(Palette.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -151,6 +171,9 @@ struct TaskView: View {
             .environment(model).presentationDetents([.medium, .large])
         }
         .fullScreenCover(item: $localhost) { LocalhostView(target: $0).showsProblems().environment(model) }
+        .fullScreenCover(isPresented: $terminalOpen) {
+            TerminalView(task: id, title: row.map { model.title($0.task) } ?? "").showsProblems().environment(model)
+        }
         .sheet(isPresented: $pendingOpen) {
             PendingSheet(start: pendingStart) { text in
                 draft = text
@@ -158,6 +181,23 @@ struct TaskView: View {
             }
             .showsProblems()
             .environment(model).presentationDetents([.large])
+        }
+        .sheet(isPresented: $panelOpen, onDismiss: {
+            switch afterPanel {
+            case .handoff: handingOff = true
+            case .terminal: terminalOpen = true
+            case .changes: showChanges = true
+            case .pullRequest, .merge: deliverAsk = afterPanel
+            case nil: break
+            }
+            afterPanel = nil
+        }) {
+            if let row {
+                TaskPanelSheet(task: row.task, changes: changesAvailability(row.task), images: model.takesImages(row.task) ? $draftImages : nil) {
+                    afterPanel = $0
+                }
+                .showsProblems().environment(model).presentationDetents([.medium, .large])
+            }
         }
         .sheet(isPresented: $moreOpen) {
             BotMoreSheet(images: model.takesImages(row?.task) ? $draftImages : nil) { entry in
@@ -170,13 +210,21 @@ struct TaskView: View {
             }
             .showsProblems().environment(model).presentationDetents([.medium, .large])
         }
-        // 对话里的 http://localhost:端口 在应用里经电脑打开，别的链接照常交给系统。
+        .modifier(DeliverDialogs(
+            task: row?.task, ask: $deliverAsk, prOpened: $prOpened, mergedText: $mergedText, mergeCommitAsk: $mergeCommitAsk,
+            openPr: openPr, merge: merge))
+        // Links in the conversation to http://localhost:<port> open through the computer, inside the app; others as usual.
         .environment(\.openURL, OpenURLAction { url in
             guard let target = LocalhostTarget(link: url.absoluteString) else { return .systemAction }
             localhost = target
             return .handled
         })
         .onAppear { model.open(id) }
+        .task(id: row == nil) {
+            guard row == nil else { return }
+            try? await Task.sleep(for: Self.rowWait)
+            if !Task.isCancelled { rowGivenUp = true }
+        }
         // 从首页打开 bot 时顺带要做的：写好输入框、弹出键盘、打开那件待你确认的事。做完再清掉（清掉会取消这个 task）。
         .task(id: isBot ? model.botIntent : nil) {
             guard isBot, let intent = model.botIntent else { return }
@@ -202,6 +250,8 @@ struct TaskView: View {
             if isBot && DebugLaunch.value("duoloScreen") == "crew" { crewOpen = true }
             if !isBot && DebugLaunch.value("duoloScreen") == "handoff" { handingOff = true }
             if !isBot && DebugLaunch.value("duoloScreen") == "changes" { showChanges = true }
+            if !isBot && DebugLaunch.value("duoloScreen") == "terminal" { terminalOpen = true }
+            if !isBot && DebugLaunch.value("duoloScreen") == "panel" { panelOpen = true }
             if !isBot && DebugLaunch.value("duoloScreen") == "review" { reviewPage = true }
             if !isBot, let file = DebugLaunch.value("duoloImage"), let data = FileManager.default.contents(atPath: file),
                 let image = await model.addImage(data)
@@ -225,30 +275,10 @@ struct TaskView: View {
                 .accessibilityAddTraits(.isHeader)
             if let row, !isBot { ReviewMark(row: row) { reviewPage = true } }
             Menu {
-                if let row, !isBot {
-                    let changes = changesAvailability(row.task)
-                    Button { showChanges = true } label: {
-                        Text(t("changes.title"))
-                        if let why = changes.explanation(t) {
-                            Text(why)
-                        } else if let diff = row.task.diff {
-                            Text("\(t("changes.files", ["count": "\(diff.files)"])) · +\(diff.insertions) −\(diff.deletions)")
-                        }
-                    }
-                    .disabled(!changes.isAvailable)
-                }
                 Button(t("mobile.steps.title")) { showSteps = true }
                 Button(t("mobile.localhost.open")) { pickLocalhost = true }
                 if let row, !row.task.inPlace, row.task.reviewingSince == nil, model.overview?.reviewsDisabled != true {
                     Button(t(ReviewSheet.title(row.task))) { reviewing = true }
-                }
-                if let row, !isBot {
-                    let handoff = model.availability(Feature.handoff, task: row.task)
-                    Button { handingOff = true } label: {
-                        Text(t("handoff.button"))
-                        if let why = handoff.explanation(t) { Text(why) }
-                    }
-                    .disabled(!handoff.isAvailable)
                 }
                 Button(t("sidebar.copyBranch")) { UIPasteboard.general.string = row?.task.branch }
                 Button(t("confirm.closeAction"), role: .destructive) { confirmClose = true }
@@ -337,6 +367,7 @@ struct TaskView: View {
                             tryNow: tryNow ? { Task { await model.submit(.restartAgent(task: id)) } } : nil,
                             useOthers: others ? { Task { await model.submit(.setTaskAccount(task: id, account: nil, restart: true)) } } : nil)
                     case .said(.notices(let group)): noticesLine(group)
+                    case .said(.error(_, let text)): AgentErrorLine(agent: row.task.writer.name, text: text)
                     // Only inside a group.
                     case .said(.notice): EmptyView()
                     }
@@ -344,7 +375,7 @@ struct TaskView: View {
                 .id(entry.id)
             }
             // Delivered, not in the conversation yet: shown anyway, so it doesn't flash away once sent.
-            ForEach(sent) { EchoBubble(echo: $0, agent: row.task.writer.name) }
+            ForEach(sent) { EchoBubble(echo: $0, agent: row.task.writer.name, asks: row.task.status == "needs_input") }
             ForEach(model.pending(for: id)) { PendingBubble(item: $0) }
             Color.clear.frame(height: 1).id(Self.end)
                 .background {
@@ -354,6 +385,46 @@ struct TaskView: View {
                 }
         }
         .padding(.horizontal, 24).padding(.vertical, 12)
+    }
+
+    /// The empty input's hints: what the panel behind the apps button can do now, the most useful first.
+    private func hints(_ row: TaskRow) -> [Text] {
+        let order = ComposerHint.order(
+            working: row.state == .writing, changes: (row.task.diff?.files ?? 0) > 0 && changesAvailability(row.task).isAvailable,
+            terminal: model.availability(Feature.terminal, task: row.task).isAvailable,
+            handoff: model.availability(Feature.handoff, task: row.task).isAvailable,
+            images: model.takesImages(row.task), deliver: model.deliverUnavailable(row.task) == nil,
+            learned: model.panelOpened >= ComposerHint.learnedAfter)
+        return composerHints(order, model.t)
+    }
+
+    /// The line above the input saying what comes next, once the agent is done with changes to deliver (`NextStep`).
+    private func showsNextStep(_ row: TaskRow) -> Bool {
+        NextStep.shows(
+            changes: (row.task.diff?.files ?? 0) > 0, deliver: model.deliverUnavailable(row.task) == nil,
+            working: row.state == .writing, reviewing: row.task.reviewingSince != nil,
+            typing: composing || !draft.isEmpty, dismissed: model.nextStepDismissed(row.task))
+    }
+
+
+    private func openPr(_ task: TaskOverview, draft: Bool) {
+        delivering = .pullRequest
+        Task {
+            if let url = await model.createPr(task, draft: draft) { prOpened = url }
+            delivering = nil
+        }
+    }
+
+    private func merge(_ task: TaskOverview, mergeCommit: Bool, push: Bool) {
+        delivering = .merge
+        Task {
+            switch await model.mergeTask(task, mergeCommit: mergeCommit, push: push) {
+            case .merged: mergedText = model.t(push ? "mobile.deliver.mergedPushed" : "mobile.deliver.merged")
+            case .needsMergeCommit(let error): mergeCommitAsk = MergeCommitAsk(error: error, push: push)
+            case .failed: break
+            }
+            delivering = nil
+        }
     }
 
     /// Whether the task's changes can be read: the computer must know how, and a task run right in the project folder
@@ -579,8 +650,17 @@ struct TaskView: View {
                 }
                 .padding(.horizontal, -16)
             }
+            if !isBot, delivering != nil || showsNextStep(row) {
+                NextStepBar(task: row.task, delivering: delivering, openChanges: { showChanges = true }) { deliverAsk = .pullRequest }
+            }
             Composer(text: $draft, focused: $composing, placeholder: isBot ? model.t("bot.placeholder") : model.t("mobile.composer"),
-                     more: isBot ? { moreOpen = true } : nil, images: model.takesImages(row.task) ? $draftImages : nil) { text in
+                     more: isBot ? { moreOpen = true } : {
+                         model.panelOpened += 1
+                         panelOpen = true
+                     },
+                     moreLabel: model.t(isBot ? "bot.panelCan" : "mobile.taskPanel"),
+                     moreDot: !isBot && delivering == nil && model.nextStepWaiting(row.task),
+                     images: model.takesImages(row.task) ? $draftImages : nil, hints: isBot ? [] : hints(row)) { text in
                 // What you said must show: back to the bottom.
                 atBottom = true
                 // Duolo Bot on the home screen: the keyboard goes once said, so the tab bar is back.
@@ -600,11 +680,19 @@ struct Composer: View {
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
     let placeholder: String
-    /// Duolo Bot's +: what it can do, follow-ups, history.
+    /// The apps button before the input: Duolo Bot's panel (what it can do, follow-ups, history), or a task's.
     var more: (() -> Void)? = nil
+    /// The apps button's spoken name.
+    var moreLabel = ""
+    /// A dot on the apps button: something in its panel waits (the changes to deliver, once the next step was closed).
+    var moreDot = false
     /// The images going with the message; nil where none can go (the computer doesn't take them).
     var images: Binding<[MessageImage]>? = nil
+    /// Said in turn by the empty input, a few seconds each, instead of `placeholder` (`ComposerHint`).
+    var hints: [Text] = []
     let send: (String) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hint = 0
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var hasImages: Bool { images?.wrappedValue.isEmpty == false || (images != nil && model.preparingImages > 0) }
@@ -622,15 +710,21 @@ struct Composer: View {
         return HStack(alignment: .bottom, spacing: 4) {
             if let more {
                 Button(action: more) {
-                    Icon("plus", size: 18).foregroundStyle(Palette.muted).frame(width: 44, height: 52).contentShape(Rectangle())
+                    Icon("apps", size: 18).foregroundStyle(Palette.muted)
+                        .overlay(alignment: .topTrailing) {
+                            if moreDot { Circle().fill(Palette.green).frame(width: 7, height: 7).offset(x: 3, y: -3) }
+                        }
+                        .frame(width: 44, height: 52).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(t("bot.panelCan"))
+                .accessibilityLabel(moreLabel)
             }
-            // Duolo Bot's + has the photos first (`BotMoreSheet`).
+            // The panel behind the apps button has the photos first.
             if let images, more == nil { ImageButton(images: images) }
-            TextField(placeholder, text: $text, axis: .vertical)
+            TextField(hints.isEmpty ? placeholder : "", text: $text, axis: .vertical)
                 .lineLimit(1...6).focused(focused).font(.app(16)).padding(.vertical, 14).padding(.leading, more == nil && images == nil ? 20 : 0)
+                .overlay(alignment: .leading) { rotatingHint }
+                .accessibilityHint(hints.isEmpty ? "" : placeholder)
             if trimmed.isEmpty && !hasImages {
                 VoiceButton { said, edit in
                     if edit {
@@ -656,6 +750,24 @@ struct Composer: View {
         }
         .padding(.trailing, 4)
     }
+
+    /// The empty input's hints, the next sliding up in every few seconds; still while typing (only the first then).
+    @ViewBuilder private var rotatingHint: some View {
+        if !hints.isEmpty && text.isEmpty {
+            let shown = focused.wrappedValue ? 0 : hint % hints.count
+            hints[shown].font(.app(16)).foregroundStyle(Palette.muted).lineLimit(1)
+                .id(shown).transition(reduceMotion ? .opacity : .push(from: .bottom))
+                .allowsHitTesting(false).accessibilityHidden(true)
+                .task(id: "\(focused.wrappedValue)\(hints.count)") {
+                    guard !focused.wrappedValue else { return }
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(4))
+                        if Task.isCancelled { return }
+                        withAnimation(.easeInOut(duration: 0.35)) { hint += 1 }
+                    }
+                }
+        }
+    }
 }
 
 struct Bubble: View {
@@ -675,18 +787,20 @@ struct Bubble: View {
 }
 
 /// A delivered message the conversation doesn't have yet. Past a few seconds the agent hasn't taken it (busy with
-/// a turn, it gets it once the turn ends), and it says so.
+/// a turn, it gets it once the turn ends), and it says so; while the agent `asks` the user something, the computer
+/// keeps it until they answer (an Enter would answer for them), which it says instead.
 private struct EchoBubble: View {
     @Environment(AppModel.self) private var model
     let echo: AppModel.Echo
     let agent: String
+    let asks: Bool
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
             Bubble(text: echo.text, images: echo.images)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 if context.date.timeIntervalSince(echo.at) >= 5 {
-                    Text(model.t("mobile.sentWaiting", ["agent": agent])).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                    Text(model.t(asks ? "mobile.sentAfterAnswer" : "mobile.sentWaiting", ["agent": agent])).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
                 }
             }
         }
@@ -835,6 +949,26 @@ struct AccountLine: View {
             }
         }
         .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
+    }
+}
+
+/// The agent couldn't do the user's turn: who, then why in its own words (not translated), selectable to copy.
+struct AgentErrorLine: View {
+    @Environment(AppModel.self) private var model
+    let agent: String
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Icon("alert", size: 14).accessibilityHidden(true)
+                Text(model.t("mobile.agentError", ["agent": agent])).font(.app(14, .medium, relativeTo: .subheadline))
+            }
+            .foregroundStyle(Palette.bad)
+            Text(text).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.text).textSelection(.enabled)
+                .multilineTextAlignment(.leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -1019,31 +1153,48 @@ struct FormFields: View {
     }
 }
 
-/// 电脑认不出 Agent 要用户选什么：显示终端底部的画面，照着按键回答（数字是画面上出现的选项编号）。
-/// 按的时候带上看到的画面，电脑上的已经变了就不按。
+/// Duolo can't tell what the agent asks: the question and its numbered options read off the bottom of its terminal
+/// (`ScreenChoices`), each answered with a tap that presses its number; the keys under them for anything else, and the
+/// screen itself one tap away. Keys go with the screen they answer: if the computer's has changed, nothing is pressed.
 struct ScreenPanel: View {
     @Environment(AppModel.self) private var model
     let task: TaskOverview
     let screen: String
     @State private var pressing = false
+    @State private var showsScreen = false
 
     var body: some View {
         let t = model.t
+        let choices = ScreenChoices(screen: screen)
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                StatusBadge(style: StatusStyle(.needsYou, t), size: 18)
-                Text(t("mobile.screen.title", ["agent": task.writer.name])).font(.app(14, .medium, relativeTo: .subheadline))
-                    .foregroundStyle(Palette.wait)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t("mobile.screen.title", ["agent": task.writer.name])).font(.app(15, .semibold, relativeTo: .subheadline))
+                        .foregroundStyle(Palette.text)
+                    Text(t("mobile.screen.hint")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                }
+                Spacer(minLength: 8)
+                Button(t(showsScreen ? "mobile.screen.hideScreen" : "mobile.screen.showScreen")) { showsScreen.toggle() }
+                    .font(.app(13, .medium, relativeTo: .footnote)).foregroundStyle(Palette.greenText)
             }
-            ScrollView([.horizontal, .vertical]) {
-                Text(screen).font(.code(12)).fixedSize().textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            if showsScreen || choices.options.isEmpty {
+                ScrollView {
+                    Text(showsScreen ? screen : choices.question.joined(separator: "\n")).font(.code(12))
+                        .foregroundStyle(Palette.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .defaultScrollAnchor(.bottom)
+                .frame(maxHeight: 220).fixedSize(horizontal: false, vertical: true)
+                .padding(10).background(Palette.bg, in: .rect(cornerRadius: 10))
+            } else if !choices.question.isEmpty {
+                Text(choices.question.joined(separator: "\n")).font(.app(15, relativeTo: .body)).foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
-            .defaultScrollAnchor(.bottomLeading)
-            .frame(maxHeight: 220).fixedSize(horizontal: false, vertical: true)
-            .padding(10).background(Palette.bg, in: .rect(cornerRadius: 12))
-            // Keep Enter and the navigation keys visible even when the screen has numbered options.
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 8)], spacing: 8) {
-                ForEach(ScreenPanel.numbers(in: screen), id: \.self) { n in key(n, label: n, name: n) }
+            if !choices.options.isEmpty {
+                VStack(spacing: 8) {
+                    ForEach(choices.options, id: \.key) { option in optionRow(option) }
+                }
+            }
+            HStack(spacing: 6) {
                 key("up", label: "↑", name: t("mobile.key.up"))
                 key("down", label: "↓", name: t("mobile.key.down"))
                 key("left", label: "←", name: t("mobile.key.left"))
@@ -1051,38 +1202,58 @@ struct ScreenPanel: View {
                 // Space ticks a box and Tab moves on in a multi-select form.
                 key("space", label: "␣", name: t("mobile.key.space"))
                 key("tab", label: "⇥", name: t("mobile.key.tab"))
-                key("enter", label: "⏎", name: t("mobile.key.enter"))
                 key("esc", label: "Esc", name: t("mobile.key.esc"))
             }
-            .disabled(pressing || !model.computerOnline)
+            Button { press("enter") } label: {
+                Text(t("mobile.screen.enter")).font(.app(15, .semibold)).foregroundStyle(Palette.onGreen)
+                    .frame(maxWidth: .infinity, minHeight: 44).background(Palette.green, in: .rect(cornerRadius: 10))
+            }
+            .accessibilityLabel(t("mobile.key.enter"))
         }
-        .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 8)
+        .disabled(pressing || !model.computerOnline)
+        .padding(14)
+        .background(Palette.raised, in: .rect(cornerRadius: 16))
+        .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)
+    }
+
+    private func optionRow(_ option: ScreenChoices.Option) -> some View {
+        Button { press(option.key) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(option.key).font(.app(13, .semibold)).monospacedDigit()
+                    .foregroundStyle(option.current ? Palette.onGreen : Palette.muted)
+                    .frame(width: 22, height: 22).background(option.current ? Palette.green : Palette.bg, in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(option.text).font(.app(15, relativeTo: .body)).foregroundStyle(Palette.text)
+                    if !option.detail.isEmpty {
+                        Text(option.detail.joined(separator: " ")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                    }
+                }
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 10).padding(.horizontal, 12).frame(minHeight: 44)
+            .background(Palette.button, in: .rect(cornerRadius: 12))
+            .overlay { if option.current { RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.green, lineWidth: 1.5) } }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(option.current ? .isSelected : [])
     }
 
     private func key(_ key: String, label: String, name: String) -> some View {
-        Button {
-            pressing = true
-            Task {
-                await model.submit(.pressKeys(task: task.id, keys: [key], screen: screen))
-                pressing = false
-            }
-        } label: {
-            Text(label).font(.code(16)).foregroundStyle(Palette.text)
-                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44).background(Palette.button, in: .rect(cornerRadius: 10))
+        Button { press(key) } label: {
+            Text(label).font(.code(15)).foregroundStyle(Palette.text).lineLimit(1).minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity, minHeight: 40).background(Palette.button, in: .rect(cornerRadius: 10))
         }
         .accessibilityLabel(name)
     }
 
-    /// 画面上像选项编号的数字（行首的 `1.`、`❯ 2)` 这类），按顺序，最多 9 个。
-    static func numbers(in screen: String) -> [String] {
-        var found: [String] = []
-        for line in screen.split(separator: "\n") {
-            let rest = line.drop { " ❯>›│┃".contains($0) }
-            guard let first = rest.first, first.isNumber, first != "0", let digit = first.wholeNumberValue, digit < 10 else { continue }
-            let after = rest.dropFirst().first
-            if after == "." || after == ")" || after == " ", !found.contains("\(digit)") { found.append("\(digit)") }
+    private func press(_ key: String) {
+        pressing = true
+        Task {
+            await model.submit(.pressKeys(task: task.id, keys: [key], screen: screen))
+            pressing = false
         }
-        return found.sorted()
     }
 }
 

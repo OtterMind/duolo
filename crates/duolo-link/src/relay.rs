@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use duolo_core::tokens::TokenReport;
-use duolo_core::wire::{AccountsOverview, DesktopMessage, PhoneMessage};
+use duolo_core::wire::{AccountsOverview, AgentIconOverview, DesktopMessage, PhoneMessage};
 use duolo_core::{Command, HandoffMode, TaskId};
 use serde::Deserialize;
 use tungstenite::client::IntoClientRequest;
@@ -448,6 +448,8 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket, late: &m
                     on_phone_message(link, &from, message, was_live, relayed)?;
                 } else if let Some(request) = crate::localhost::decode(&plaintext) {
                     crate::localhost::serve(link, &from, request);
+                } else if let Some(message) = crate::terminal::decode(&plaintext) {
+                    link.on_terminal(&from, message);
                 } else if let Some(id) = desk::unreadable_command(&plaintext) {
                     // A newer phone's command: say this computer is too old for it rather than leave the phone waiting.
                     let result = desk::refused(duolo_core::UserError::ComputerTooOld.code());
@@ -491,31 +493,68 @@ fn on_phone_message(
         PhoneMessage::PlanHistory { before, before_id, limit, request } => {
             link.send_to(phone, link.plan_history(phone, before.map(|at| (at, before_id)), limit, request))
         }
-        PhoneMessage::Branches { project } => link.send_to(phone, link.branches(project)),
-        PhoneMessage::AgentIcon { kind, icon } => {
+        PhoneMessage::Branches { project, repo: None, request } => {
+            link.send_to(phone, desk::named(link.branches(project), request))
+        }
+        // A repository's own: git runs, on a thread of its own.
+        PhoneMessage::Branches { project, repo: Some(repo), request } => {
+            let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
+            thread::spawn(move || {
+                let (branch, branches) = host.repo_branches(&project, &repo).unwrap_or_default();
+                link.send_to(&phone, DesktopMessage::Branches { project, repo: Some(repo), branch, branches, request });
+            });
+        }
+        // Reading a folder may take a moment (a network drive): on a thread of its own.
+        PhoneMessage::Folders { path, request } => {
+            let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
+            thread::spawn(move || {
+                let message = match host.folders(path.as_deref()) {
+                    Ok((path, parent, folders)) => {
+                        DesktopMessage::Folders { path, parent, folders, error: None, request }
+                    }
+                    Err(error) => DesktopMessage::Folders {
+                        path: path.unwrap_or_default(),
+                        parent: None,
+                        folders: Vec::new(),
+                        error: Some(error),
+                        request,
+                    },
+                };
+                link.send_to(&phone, message);
+            });
+        }
+        PhoneMessage::Models { agent, request } => {
+            let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
+            thread::spawn(move || {
+                let models = host.models(&agent);
+                link.send_to(&phone, DesktopMessage::Models { agent, models, request });
+            });
+        }
+        PhoneMessage::AgentIcon { kind, icon, request } => {
             let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
             thread::spawn(move || {
                 if let Some(icon) = host.agent_icon(&kind, icon.as_deref()) {
-                    link.send_to(&phone, DesktopMessage::AgentIcon(icon));
+                    link.send_to(&phone, DesktopMessage::AgentIcon(AgentIconOverview { request, ..icon }));
                 }
             });
         }
         PhoneMessage::OverviewAck { rev } => link.overview_acked(phone, rev),
-        PhoneMessage::Fetch { task, after } => {
+        PhoneMessage::Fetch { task, after, request } => {
             // Reading a long task's events takes a while: off the receiving thread (docs/design/realtime-sync.md, A6).
             let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
             thread::spawn(move || {
                 let pushes = link.pushes(task);
-                for reply in desk::fetch(host.as_ref(), task, after) {
+                for reply in desk::fetch(host.as_ref(), task, after, request) {
                     link.send_fetched(&phone, reply, pushes);
                 }
             });
         }
-        PhoneMessage::ReviewRound { task, round } => {
+        PhoneMessage::ReviewRound { task, round, request } => {
             // A remote host's task asks the host: off the receiving thread.
             let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
             thread::spawn(move || {
-                link.send_to(&phone, desk::review_round(task, round, host.review_round(task, round)));
+                let round = desk::review_round(task, round, host.review_round(task, round));
+                link.send_to(&phone, desk::named(round, request));
             });
         }
         PhoneMessage::Accounts { force, request } => {
@@ -539,16 +578,16 @@ fn on_phone_message(
                 }
             });
         }
-        PhoneMessage::Changes { task } => {
+        PhoneMessage::Changes { task, request } => {
             // git takes seconds on a big repository, and a remote host's task asks the host: off the receiving thread.
             let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
-            thread::spawn(move || link.send_to(&phone, desk::changes(task, host.changes(task))));
+            thread::spawn(move || link.send_to(&phone, desk::named(desk::changes(task, host.changes(task)), request)));
         }
-        PhoneMessage::FileDiff { task, from, to, path, old_path } => {
+        PhoneMessage::FileDiff { task, from, to, path, old_path, request } => {
             let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
             thread::spawn(move || {
                 let found = host.file_diff(task, &from, &to, &path, old_path.as_deref());
-                link.send_to(&phone, desk::file_diff(task, path, to, found));
+                link.send_to(&phone, desk::named(desk::file_diff(task, path, to, found), request));
             });
         }
         PhoneMessage::Command { id, at, command } => match link.begin(&id, at, &command) {

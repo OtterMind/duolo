@@ -22,6 +22,9 @@ pub struct Snapshot {
     pub automations: Vec<AutomationView>,
     /// 专门放"不针对哪个项目"的定时任务的项目，界面把它的定时任务显示为"不指定项目"。
     pub automations_project: Option<String>,
+    /// The project of quick tasks (made on first use): the UI names it and lists it after the others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scratch_project: Option<String>,
     /// 调度 bot 的任务（还没打开过调度时为 null）和它所在的项目：这个项目不在侧边栏的项目列表里，bot 置顶。
     pub bot: Option<u64>,
     pub bot_project: Option<String>,
@@ -178,6 +181,15 @@ pub struct RunView {
     pub stopped: bool,
 }
 
+/// One of a multi-repo task's checkouts, for the UI (see `Task::checkouts`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckoutView {
+    pub name: String,
+    pub branch: String,
+    pub base: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskView {
@@ -196,6 +208,10 @@ pub struct TaskView {
     pub can_self_review: bool,
     /// 改的是项目里的哪个仓库（相对项目文件夹的路径）；项目本身就是仓库时为空。
     pub repo: String,
+    /// A multi-repo task's checkouts, the main one first: each folder's name in the task's folder, branch and base.
+    /// Empty for a task of one repository.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub checkouts: Vec<CheckoutView>,
     /// 正在后台审阅时的开始时间（Unix 秒）。
     pub reviewing_since: Option<u64>,
     /// The base branch the running review compares with; the task's base may have changed since it started.
@@ -331,6 +347,9 @@ pub struct PlanItemView {
     pub review: bool,
     pub review_note: Option<String>,
     pub files: Vec<String>,
+    /// The repositories a new task changes, the main one first; empty for one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<String>,
     /// 批准后建好（或接着做）的任务。
     pub created: Option<u64>,
     /// Unticked when approved.
@@ -496,9 +515,15 @@ pub struct AgentView {
     /// How many messages are queued in Duolo waiting to be delivered to this agent. Left out when zero.
     #[serde(skip_serializing_if = "is_zero")]
     pub queued_messages: usize,
-    /// Queued messages are held back because the terminal input box may hold an unsent draft. Left out when false.
+    /// The terminal input box may hold something Duolo didn't send (the next message goes after it). Left out when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub input_held: bool,
+    /// A paired phone shows this terminal and may type into it. Left out when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub phone_watching: bool,
+    /// That phone shows the terminal at its own size (narrower here until typing here). Left out when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub phone_fitted: bool,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -1029,9 +1054,11 @@ pub fn snapshot(engine: &mut Engine, by_recent: bool) -> Snapshot {
                 .map(|task| (engine.touched_at(task.id), task_view(engine, task, &project.root)))
                 .collect();
             let latest = tasks.iter().map(|(at, _)| *at).max();
+            let scratch = state.scratch_project.as_ref() == Some(&project.id);
             let view = ProjectView {
                 id: project.id.0.clone(),
-                name: project.name.clone(),
+                // Quick tasks' project is named in the user's language, not after its folder.
+                name: if scratch { duolo_core::t("quick.project") } else { project.name.clone() },
                 root: project.root.display().to_string(),
                 setup: project.setup.clone(),
                 tasks: by_touch(tasks),
@@ -1040,6 +1067,14 @@ pub fn snapshot(engine: &mut Engine, by_recent: bool) -> Snapshot {
         })
         .collect();
     let projects = if by_recent { projects_by_touch(projects) } else { projects.into_iter().map(|(_, p)| p).collect() };
+    // Quick tasks' project comes after the user's own, whatever the order: it is not one of them.
+    let mut projects: Vec<ProjectView> = projects;
+    if let Some(scratch) = &state.scratch_project {
+        if let Some(at) = projects.iter().position(|p| p.id == scratch.0) {
+            let view = projects.remove(at);
+            projects.push(view);
+        }
+    }
     let summary = engine.summary();
     Snapshot {
         projects,
@@ -1049,6 +1084,7 @@ pub fn snapshot(engine: &mut Engine, by_recent: bool) -> Snapshot {
             state.automations.iter().map(|a| automation_view(&state, &latest, a)).collect()
         },
         automations_project: state.automations_project.clone().map(|p| p.0),
+        scratch_project: state.scratch_project.clone().filter(|p| state.project(p).is_some()).map(|p| p.0),
         bot: state.bot.filter(|id| dispatch && state.task(*id).is_some()).map(|id| id.0),
         dispatch,
         bot_project: state.bot_project.clone().map(|p| p.0),
@@ -1095,6 +1131,7 @@ fn plan_view(engine: &Engine, state: &State, plan: &duolo_core::Plan) -> PlanVie
                     review: item.review,
                     review_note: item.review_note.clone(),
                     files: item.files.clone(),
+                    repos: item.repos.clone(),
                     created: item.created.map(|t| t.0),
                     skipped: item.skipped,
                 }
@@ -1255,6 +1292,8 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             early_exit: engine.early_exit(task.key(agent.id)),
             queued_messages: engine.queued_messages(task.key(agent.id)),
             input_held: engine.input_held(task.key(agent.id)),
+            phone_watching: engine.terminal_watched(task.key(agent.id)),
+            phone_fitted: engine.phone_fitted(task.key(agent.id)),
         })
         .collect();
     let state = {
@@ -1293,7 +1332,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         untitled: task.prompt.is_empty() && task.images.is_empty() && duolo_core::text::is_default_title(&task.title),
         branch: task.branch.clone(),
         base: task.base.clone(),
-        worktree: task.worktree.display().to_string(),
+        worktree: task.folder().display().to_string(),
         created_at: task.created_at,
         agents,
         reviewer: {
@@ -1310,6 +1349,18 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             .and_then(|repo| repo.strip_prefix(project_root).ok())
             .map(|rel| rel.display().to_string())
             .unwrap_or_default(),
+        checkouts: if task.spans_repos() {
+            task.checkouts()
+                .iter()
+                .map(|c| CheckoutView {
+                    name: c.name.unwrap_or_default().to_string(),
+                    branch: c.branch.to_string(),
+                    base: c.base.to_string(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
         can_self_review: !task.in_place
             && task.agent_with_role(AgentRole::Writer).is_some_and(|a| engine.can_self_review(&a.kind)),
         reviewing_since: engine.review_started_at(task.id),
@@ -1734,6 +1785,21 @@ pub struct MergedView {
     pub committed: bool,
     /// 基准分支检出在哪个文件夹（文件跟着更新了）；没检出时为 null。
     pub worktree: Option<String>,
+    /// The remote the branch and the merge were pushed to; null when not pushed.
+    pub pushed: Option<String>,
+}
+
+/// What merging a task into its base would do now (see `duolo_git::MergeCheck`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeCheckView {
+    /// The base branch it checked against.
+    pub base: String,
+    pub ahead: bool,
+    pub uncommitted: bool,
+    pub conflicts: Vec<String>,
+    /// The repository has a remote to push the merge to.
+    pub has_remote: bool,
 }
 
 /// PR 能合并到哪些分支（见 `duolo_git::PrTarget`）。
@@ -1752,6 +1818,29 @@ pub struct PullRequestView {
     pub url: String,
     /// 这个分支本来就有开着的 PR，只推送了新提交。
     pub existed: bool,
+}
+
+/// A task's repository and its branch's pull request (see `changes::task_pull_requests`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoPrView {
+    pub name: String,
+    pub branch: String,
+    pub pr: Option<PrStatusView>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrStatusView {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+    /// `open`, `merged` or `closed`.
+    pub state: String,
+    pub draft: bool,
+    /// `failure`, `pending`, `success` or `neutral`.
+    pub checks: &'static str,
 }
 
 #[cfg(test)]

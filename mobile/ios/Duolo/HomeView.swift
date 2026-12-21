@@ -58,7 +58,10 @@ struct HomeView: View {
                 if !keyboard {
                     let away = barHidden && !voiceOver
                     VStack(spacing: 0) {
-                        if shown != .settings { NotificationReminder() }
+                        if shown != .settings {
+                            AppUpdateReminder()
+                            NotificationReminder()
+                        }
                         HomeTabBar(tabs: tabs, selected: Binding(get: { shown }, set: { tab = $0 }))
                     }
                     .offset(y: away && !reduceMotion ? 160 : 0).opacity(away && reduceMotion ? 0 : 1)
@@ -467,7 +470,7 @@ struct BotStartView: View {
                     }
                     .padding(.horizontal, -16)
                 }
-                Composer(text: $draft, focused: $composing, placeholder: t("bot.placeholder"), more: { moreOpen = true }) { say($0) }
+                Composer(text: $draft, focused: $composing, placeholder: t("bot.placeholder"), more: { moreOpen = true }, moreLabel: t("bot.panelCan")) { say($0) }
             }
             .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
         }

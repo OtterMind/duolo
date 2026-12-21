@@ -20,7 +20,7 @@ use super::{lock, Engine, TaskOptions};
 pub const HISTORY_LIMIT: usize = 1000;
 
 fn folder_tasks<'a>(state: &'a State, folder: &'a Path) -> impl Iterator<Item = &'a Task> {
-    state.tasks.iter().filter(move |t| same_folder(&t.worktree, folder))
+    state.tasks.iter().filter(move |t| same_folder(t.folder(), folder))
 }
 
 fn owner(state: &State, folder: &Path, kind: &AgentKind, id: &str) -> Option<TaskId> {
@@ -125,7 +125,7 @@ pub fn session_history(
         for task in &state.tasks {
             for agent in task.agents.iter().chain(&task.retired).filter(|a| &a.kind == kind) {
                 if let Some(id) = &agent.session {
-                    taken.entry(id.clone()).or_default().push((task.worktree.clone(), task.id));
+                    taken.entry(id.clone()).or_default().push((task.folder().to_path_buf(), task.id));
                 }
             }
         }

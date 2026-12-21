@@ -17,9 +17,11 @@ pub use changes::{
     changed_files, diff_text, file_diff, ChangeKind, Changes, DiffLine, FileChange, FileDiff, Hunk, LineKind,
 };
 pub use github::{
-    create_pull_request, github_repo, pr_target, Gh, GitHubRepo, PrTarget, PullRequest, PullRequestDraft,
+    account_repos, create_pull_request, github_repo, merge_unpushed, pr_status, pr_target, pull_request_body,
+    push_check, push_merged, set_pull_request_body, AccountRepo, Checks, Gh, GitHubRepo, PrStatus, PrTarget,
+    PullRequest, PullRequestDraft,
 };
-pub use merge::{commit_changes, merge_into_base, Merged};
+pub use merge::{check_merge, commit_changes, merge_check, merge_into_base, MergeCheck, Merged};
 
 use duolo_core::github::REPO_VARS;
 
@@ -335,7 +337,8 @@ pub fn clone(url: &str, dest: &Path) -> Result<()> {
     let parent = dest.parent().context("clone destination has no parent")?;
     std::fs::create_dir_all(parent)?;
     let dest_str = dest.to_str().context("clone destination is not valid UTF-8")?;
-    git(parent, &["clone", "-q", url, dest_str])?;
+    // `--`: a URL starting with `-` is not taken for an option.
+    git(parent, &["clone", "-q", "--", url, dest_str])?;
     Ok(())
 }
 
@@ -415,7 +418,8 @@ pub fn clone_with_progress(
     let parent = dest.parent().context("clone destination has no parent")?;
     std::fs::create_dir_all(parent)?;
     let mut cmd = git_command();
-    cmd.arg("-C").arg(parent).args(["clone", "--progress", url]).arg(dest);
+    // `--`: a URL starting with `-` is not taken for an option.
+    cmd.arg("-C").arg(parent).args(["clone", "--progress", "--", url]).arg(dest);
     // 进度按英文认；没有终端时不要等着输入用户名密码（会一直卡住），直接失败告诉用户。
     cmd.env("LC_ALL", "C").env("GIT_TERMINAL_PROMPT", "0");
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
@@ -1155,6 +1159,11 @@ impl FileStamp {
         #[cfg(not(unix))]
         Some((FileStamp { modified, len: meta.len() }, modified))
     }
+}
+
+/// The linked worktree at `worktree` is locked (`git worktree lock`): git won't remove its registration.
+pub fn is_locked_worktree(worktree: &Path) -> bool {
+    git_dir(worktree).is_some_and(|dir| dir.join("locked").exists())
 }
 
 /// The git folder of the checkout at `worktree`, found without starting git; `None` when it isn't where git usually

@@ -2,7 +2,7 @@ import DuoloKit
 import SwiftUI
 
 // Duolo Bot on the phone (docs/mobile-bot.md): the chat stays a plain chat. What waits for you opens from the entry above
-// its input into Apple-style sheets (a grouped list, then each item's form); the + by the input opens what it can do,
+// its input into Apple-style sheets (a grouped list, then each item's form); the apps button by the input opens what it can do,
 // its follow-ups and the request history. The same as the computer's side panel and Android's BotSheets.kt.
 
 /// The entry above the bot's input: the kinds that wait, stacked, and how many.

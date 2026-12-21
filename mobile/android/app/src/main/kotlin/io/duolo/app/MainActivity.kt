@@ -44,9 +44,11 @@ import androidx.compose.material3.SheetState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -259,6 +261,13 @@ private fun MainScreens(debugRoute: String?) {
                 id, back = { nav.popBackStack() },
                 openLocalhost = { nav.navigate("localhost?url=${android.net.Uri.encode(it.url)}") },
                 openChanges = { nav.navigate("changes/$id") { launchSingleTop = true } },
+                openTerminal = { nav.navigate("terminal/$id") { launchSingleTop = true } },
+            )
+        }
+        composable("terminal/{id}", listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+            TerminalScreen(
+                entry.arguments!!.getLong("id"), close = { nav.popBackStack() },
+                openLocalhost = { nav.navigate("localhost?url=${android.net.Uri.encode(it.url)}") },
             )
         }
         composable(
@@ -295,10 +304,16 @@ private fun MainScreens(debugRoute: String?) {
     }
 }
 
-/** 出错时在顶部显示几秒。 */
+/**
+ * The [DuoloSheet]s open, one over another, last on top: an error shows once, on the topmost, or on the screen when none
+ * is. A list of each sheet's own token, not a count: a sheet replaced by another in one go is taken off by itself.
+ */
+private val openSheets = mutableStateListOf<Any>()
+
+/** Shows an error at the top for a few seconds, unless a sheet is open and shows it. */
 @Composable
 private fun ProblemBanner() {
-    Box(Modifier.fillMaxSize().statusBarsPadding(), Alignment.TopCenter) { ProblemNotice() }
+    if (openSheets.isEmpty()) Box(Modifier.fillMaxSize().statusBarsPadding(), Alignment.TopCenter) { ProblemNotice() }
 }
 
 /** The error message itself, also on top of a bottom sheet ([DuoloSheet]): tap or swipe up to dismiss early. */
@@ -359,10 +374,15 @@ fun DuoloSheet(
     contentColor: Color = palette.text,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val token = remember { Any() }
+    DisposableEffect(token) {
+        openSheets.add(token)
+        onDispose { openSheets.remove(token) }
+    }
     ModalBottomSheet(onDismissRequest, sheetState = sheetState, containerColor = containerColor, contentColor = contentColor) {
         Box {
             Column(content = content)
-            ProblemNotice(Modifier.align(Alignment.TopCenter))
+            if (openSheets.lastOrNull() === token) ProblemNotice(Modifier.align(Alignment.TopCenter))
         }
     }
 }

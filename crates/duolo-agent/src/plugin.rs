@@ -400,6 +400,31 @@ impl Plugin {
         Some(UsageLocation { explicit, default, command: self.command().to_string(), env, env_remove: Vec::new() })
     }
 
+    /// The variables its review runs with from the user's settings file (`[review] settings_env`) for `account`:
+    /// none for a review command of the user's own, or when the file is missing or unreadable.
+    pub fn review_settings_env(&self, home: &Home, account: &Account, cwd: &Path) -> Vec<(String, String)> {
+        let Some(file) = self.manifest.review.as_ref().and_then(|s| s.settings_env.as_deref()) else {
+            return Vec::new();
+        };
+        if self.review_command.is_some() {
+            return Vec::new();
+        }
+        let Some(dir) = self.config_dir(home, account, cwd) else { return Vec::new() };
+        settings_env(&dir.join(file))
+    }
+
+    /// The account's config folder: its own, else the one the agent's variable names, else the default.
+    fn config_dir(&self, home: &Home, account: &Account, cwd: &Path) -> Option<PathBuf> {
+        if let Some(dir) = &account.dir {
+            return Some(dir.clone());
+        }
+        let spec = self.manifest.account.as_ref()?;
+        if let Home::At(root) = home {
+            return Some(root.clone());
+        }
+        spec.home_env.as_deref().and_then(|var| home.env_path(var, cwd)).or_else(|| spec.home.as_deref().map(expand))
+    }
+
     /// 用某个账号时的数据目录（读会话记录、写信任）。
     pub fn home_for(&self, home: &Home, account: &Account) -> Home {
         match (home, self.account_env(), &account.dir) {
@@ -907,11 +932,10 @@ impl Plugin {
 
     /// Removes the record for a task's folder once the folder is gone (the task was closed and its worktree
     /// removed). A folder that is still there (a task run in the project folder) keeps its record, as does the
-    /// main repository (`scope = "repo"`): those are the user's.
+    /// main repository (`scope = "repo"`; only the gone folder's own record goes, there one for a folder in no
+    /// repository): those are the user's.
     pub fn forget_trust(&self, home: &Home, worktree: &Path) -> anyhow::Result<()> {
-        let Some((spec, store)) = self.trust_store().filter(|(spec, _)| spec.scope == TrustScope::Worktree) else {
-            return Ok(());
-        };
+        let Some((spec, store)) = self.trust_store() else { return Ok(()) };
         if worktree.exists() {
             return Ok(());
         }
@@ -1250,6 +1274,25 @@ fn trust_file(spec: &TrustSpec, home: &Home, worktree: &Path) -> std::path::Path
     named.unwrap_or_else(|| home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref(), worktree))
 }
 
+/// The `env` object of the JSON settings file `path`, its strings, numbers and booleans as text.
+fn settings_env(path: &Path) -> Vec<(String, String)> {
+    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else { return Vec::new() };
+    let Some(env) = value.get("env").and_then(serde_json::Value::as_object) else { return Vec::new() };
+    env.iter()
+        .filter(|(name, _)| !name.is_empty())
+        .filter_map(|(name, value)| {
+            let text = match value {
+                serde_json::Value::String(s) => s.clone(),
+                serde_json::Value::Number(n) => n.to_string(),
+                serde_json::Value::Bool(b) => b.to_string(),
+                _ => return None,
+            };
+            Some((name.clone(), text))
+        })
+        .collect()
+}
+
 /// `spec.args` as `version` takes them: without the ones it is too old for (`args_since`).
 fn headless_args(spec: &HeadlessSpec, version: Option<&str>) -> Vec<String> {
     let too_old =
@@ -1288,6 +1331,32 @@ fn list_in_folders(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_takes_the_provider_from_the_accounts_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = r#"{"env": {"ANTHROPIC_BASE_URL": "https://relay.example", "ANTHROPIC_AUTH_TOKEN": "k",
+            "API_TIMEOUT_MS": 600000, "DISABLE_TELEMETRY": true, "nested": {}}, "theme": "dark"}"#;
+        std::fs::write(dir.path().join("settings.json"), settings).unwrap();
+        let claude = crate::Registry::builtin().get(&AgentKind("claude".into())).unwrap().clone();
+        let account = Account { dir: Some(dir.path().to_path_buf()), source: accounts::AccountSource::Duolo };
+        let mut env = claude.review_settings_env(&Home::User, &account, dir.path());
+        env.sort();
+        let expected = [
+            ("ANTHROPIC_AUTH_TOKEN", "k"),
+            ("ANTHROPIC_BASE_URL", "https://relay.example"),
+            ("API_TIMEOUT_MS", "600000"),
+            ("DISABLE_TELEMETRY", "true"),
+        ];
+        assert_eq!(env, expected.map(|(k, v)| (k.to_string(), v.to_string())));
+
+        let custom = claude
+            .clone()
+            .with(&AgentOverride { review_command: Some(vec!["my-review".into()]), ..Default::default() });
+        assert!(custom.review_settings_env(&Home::User, &account, dir.path()).is_empty(), "not for the user's command");
+        let empty = Account { dir: Some(dir.path().join("missing")), source: accounts::AccountSource::Duolo };
+        assert!(claude.review_settings_env(&Home::User, &empty, dir.path()).is_empty());
+    }
 
     #[test]
     fn resume_command_keeps_the_arguments_every_start_has() {
@@ -1604,6 +1673,32 @@ mod tests {
         std::fs::remove_dir(&other).unwrap();
         p.forget_trust(&home, &other).unwrap();
         assert!(!read().contains("2-y"), "{}", read());
+    }
+
+    /// An agent trusting repositories: the main repository's record stays when a task closes; one made for a task
+    /// folder in no repository (given as its own repository) goes once the folder is gone.
+    #[test]
+    fn a_repository_record_stays_and_a_gone_folders_own_goes() {
+        let text = "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n\
+                    [trust]\nformat = \"trust-levels\"\nfile = \".x/trusted.json\"\n\
+                    file_env = \"X_TRUSTED_PATH\"\nscope = \"repo\"\n";
+        let p = Plugin::new(Manifest::parse(text).unwrap(), None);
+        let dir = tempfile::tempdir().unwrap();
+        let named = dir.path().join("trusted.json");
+        let home = Home::User.with_vars([("X_TRUSTED_PATH".to_string(), named.display().to_string())]);
+        let read = || std::fs::read_to_string(&named).unwrap();
+        let (repo, worktree, folder) = (dir.path().join("shop"), dir.path().join("1-x"), dir.path().join("2-y"));
+        for d in [&repo, &worktree, &folder] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        p.trust(&home, &worktree, &repo).unwrap();
+        p.trust(&home, &folder, &folder).unwrap();
+        assert!(read().contains("shop") && read().contains("2-y"), "{}", read());
+        std::fs::remove_dir(&worktree).unwrap();
+        std::fs::remove_dir(&folder).unwrap();
+        p.forget_trust(&home, &worktree).unwrap();
+        p.forget_trust(&home, &folder).unwrap();
+        assert!(read().contains("shop") && !read().contains("2-y"), "{}", read());
     }
 
     /// A relative path in that variable is read from the task's folder, where the agent runs, not from where

@@ -118,6 +118,9 @@ args = [
 ]
 # Claude Code before 2.1.248 doesn't know --restricted and refuses to run with it.
 args_since = { "--restricted" = "2.1.248" }
+# `--restricted` skips settings.json, but a third-party endpoint and key (cc-switch writes them into its `env`) are
+# what signs it in: set them for the run, or it says "Not logged in".
+settings_env = "settings.json"
 separator = "--"
 stream = "claude"
 
@@ -134,6 +137,8 @@ choosing = ["enter to confirm"]
 [keys]
 interrupt = "\u001B"
 newline = "\u001B\r"
+# A message typed while it works is kept and read at its next step (seen on 2.1.x: "queued_command" in its record).
+takes_messages_while_working = true
 
 [transcript]
 format = "claude"

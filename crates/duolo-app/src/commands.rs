@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use duolo_core::{AgentKey, AgentKind, Command, CommandResult, Image, TaskEvent, TaskId};
-use duolo_core::{Permission, Settings, Surface, TaskToolbar, UserError, VoiceConfig};
+use duolo_core::{Permission, Settings, Surface, TaskToolbar, UserError};
 use duolo_engine::check_environment;
 use duolo_plugin_api::protocol::{task_source, SourceDraft};
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -49,11 +49,10 @@ pub fn startup_notices(state: State<'_, AppState>) -> Vec<crate::Error> {
 /// 检查 git、Agent CLI 和语音。会运行几个 `--version`，放到后台线程执行。
 #[tauri::command]
 pub async fn environment(state: State<'_, AppState>) -> Res<Vec<CheckView>> {
-    let (mut config, agents) = {
+    let (config, agents) = {
         let engine = state.engine();
         (engine.config().clone(), engine.available_agents())
     };
-    config.voice = voice_config(&state);
     let checks = tauri::async_runtime::spawn_blocking(move || {
         // Finds what was installed since (the registry's PATH on Windows; quick).
         duolo_host::agent_path::refresh_quick();
@@ -68,6 +67,26 @@ pub async fn environment(state: State<'_, AppState>) -> Res<Vec<CheckView>> {
 #[tauri::command]
 pub fn take_open_request(state: State<'_, AppState>) -> Option<String> {
     state.open_request.lock().unwrap_or_else(|p| p.into_inner()).take()
+}
+
+#[tauri::command]
+pub async fn add_existing_repo(app: AppHandle, project: String, path: String) -> Res<String> {
+    blocking(app, move |state| host::add_existing_repo(state, project, path)).await
+}
+
+#[tauri::command]
+pub async fn remove_project_repo(app: AppHandle, project: String, path: String) -> Res<()> {
+    blocking(app, move |state| host::remove_project_repo(state, project, path)).await
+}
+
+#[tauri::command]
+pub async fn scratch_project(app: AppHandle) -> Res<String> {
+    blocking(app, |state| host::scratch_project(state)).await
+}
+
+#[tauri::command]
+pub async fn keep_as_project(app: AppHandle, task: u64, name: Option<String>) -> Res<String> {
+    blocking(app, move |state| host::keep_as_project(state, task, name)).await
 }
 
 #[tauri::command]
@@ -145,11 +164,14 @@ pub async fn create_task(
     images: Option<Vec<Image>>,
     account: Option<String>,
     model: Option<String>,
+    dir: Option<String>,
+    repos: Option<Vec<String>>,
+    bases: Option<std::collections::BTreeMap<String, String>>,
 ) -> Res<u64> {
     blocking(app, move |state| {
         host::create_task(
             state, project, prompt, repo, base, branch, writer, reviewer, surface, issue, permission, images, account,
-            model,
+            model, dir, repos, bases,
         )
     })
     .await
@@ -652,6 +674,21 @@ pub async fn fetch_branches(app: AppHandle, repo: String) -> Res<Vec<host::Branc
 }
 
 #[tauri::command]
+pub async fn folder_repos(app: AppHandle, path: String) -> Res<Vec<RepoView>> {
+    blocking(app, move |state| host::folder_repos(&state.host, path)).await
+}
+
+#[tauri::command]
+pub fn set_repo_base(state: State<'_, AppState>, project: String, repo: String, base: Option<String>) -> Res<()> {
+    Ok(host::set_repo_base(&state.host, project, repo, base)?)
+}
+
+#[tauri::command]
+pub async fn github_repos(app: AppHandle) -> Res<Vec<duolo_git::AccountRepo>> {
+    blocking(app, move |_| duolo_git::account_repos()).await
+}
+
+#[tauri::command]
 pub async fn discover_repos(app: AppHandle) -> Res<Vec<RepoView>> {
     blocking(app, move |state| host::discover_repos(&state.host)).await
 }
@@ -687,16 +724,37 @@ pub async fn clone_project(
 ) -> Res<String> {
     let url = url.trim().to_string();
     let name = duolo_git::repo_name_from_url(&url)
-        .filter(|_| url.contains('/') || url.contains(':'))
+        .filter(|_| (url.contains('/') || url.contains(':')) && !url.starts_with('-'))
         .ok_or_else(|| UserError::InvalidCloneUrl { url: url.clone() })?;
     let dest = host::projects_dir().join(&name);
     if dest.exists() {
         return Err(UserError::PathExists { path: dest.display().to_string() }.into());
     }
-    let target = dest.clone();
+    clone_to(app, &state, url, dest.clone(), on_progress).await?;
+    Ok(state.engine().add_project(&dest)?.0)
+}
+
+/// The folder a clone of `url` is named after; refused when it isn't a URL.
+fn clone_name(url: &str) -> Res<String> {
+    Ok(duolo_git::repo_name_from_url(url)
+        .filter(|_| (url.contains('/') || url.contains(':')) && !url.starts_with('-'))
+        .ok_or_else(|| UserError::InvalidCloneUrl { url: url.to_string() })?)
+}
+
+/// Clones `url` to `dest`, its progress sent to the UI. `cancel_clone` stops every clone running.
+async fn clone_to(
+    app: AppHandle,
+    state: &AppState,
+    url: String,
+    dest: PathBuf,
+    on_progress: Channel<CloneProgressView>,
+) -> Res<()> {
+    if dest.exists() {
+        return Err(UserError::PathExists { path: dest.display().to_string() }.into());
+    }
     state.clone_cancel.store(false, Ordering::SeqCst);
     blocking(app, move |state| {
-        duolo_git::clone_with_progress(&url, &target, &state.clone_cancel, |p| {
+        duolo_git::clone_with_progress(&url, &dest, &state.clone_cancel, |p| {
             let phase = match p.phase {
                 duolo_git::ClonePhase::Connecting => "connecting",
                 duolo_git::ClonePhase::Preparing => "preparing",
@@ -707,8 +765,58 @@ pub async fn clone_project(
             let _ = on_progress.send(CloneProgressView { phase, percent: p.percent, detail: p.detail.clone() });
         })
     })
-    .await?;
-    Ok(state.engine().add_project(&dest)?.0)
+    .await
+}
+
+/// Clones one of several repositories into the folder `group` under `~/DuoloProjects` (made when missing), without
+/// adding a project: once they are in, the UI adds the folder as one multi-repo project. Returns the clone's path.
+#[tauri::command]
+pub async fn clone_into_group(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    group: String,
+    on_progress: Channel<CloneProgressView>,
+) -> Res<String> {
+    let url = url.trim().to_string();
+    let name = clone_name(&url)?;
+    let group = group.trim();
+    if group.is_empty() || group.contains(['/', '\\']) || group == "." || group == ".." {
+        return Err(UserError::NotAFolder { path: group.to_string() }.into());
+    }
+    let folder = host::projects_dir().join(group);
+    std::fs::create_dir_all(&folder).map_err(anyhow::Error::from)?;
+    let dest = folder.join(name);
+    // Cloned already, by a try at these same repositories that stopped at a later one: used as it is, so trying again
+    // goes on from there (a clone that fails leaves nothing behind).
+    if cloned_from(&dest, &url) {
+        return Ok(dest.display().to_string());
+    }
+    clone_to(app, &state, url, dest.clone(), on_progress).await?;
+    Ok(dest.display().to_string())
+}
+
+use duolo_engine::ops::cloned_from;
+
+/// Clones a repository into a project (see `Engine::clone_dir_for`): into its folder, or next to it when the project
+/// is itself a repository, then added from elsewhere. Returns the clone's path.
+#[tauri::command]
+pub async fn clone_repo(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project: String,
+    url: String,
+    on_progress: Channel<CloneProgressView>,
+) -> Res<String> {
+    let url = url.trim().to_string();
+    let name = clone_name(&url)?;
+    let project = duolo_core::ProjectId(project);
+    let (dest, outside) = state.engine().clone_dir_for(&project, &name)?;
+    clone_to(app, &state, url, dest.clone(), on_progress).await?;
+    if outside {
+        state.engine().add_existing_repo(&project, &dest)?;
+    }
+    Ok(dest.display().to_string())
 }
 
 /// 取消正在进行的克隆：结束 git，删掉克隆了一半的目录。
@@ -1096,13 +1204,35 @@ pub async fn merge_task(
     message: String,
     merge_commit: bool,
     base: Option<String>,
+    into: Option<String>,
+    push: Option<bool>,
 ) -> Res<view::MergedView> {
-    blocking(app, move |state| host::merge_task(&state.host, task, message, merge_commit, base)).await
+    blocking(app, move |state| host::merge_task(&state.host, task, message, merge_commit, base, into, push)).await
+}
+
+#[tauri::command]
+pub async fn send_dictated(app: AppHandle, task: u64, agent: u32, text: String) -> Res<bool> {
+    blocking(app, move |state| host::send_dictated(&state.host, task, agent, text)).await
+}
+
+#[tauri::command]
+pub async fn push_merge(app: AppHandle, task: u64, into: Option<String>) -> Res<String> {
+    blocking(app, move |state| host::push_merge(&state.host, task, into)).await
+}
+
+#[tauri::command]
+pub async fn merge_check(app: AppHandle, task: u64) -> Res<view::MergeCheckView> {
+    blocking(app, move |state| host::merge_check(&state.host, task)).await
 }
 
 #[tauri::command]
 pub async fn pr_target(app: AppHandle, task: u64) -> Res<view::PrTargetView> {
     blocking(app, move |state| host::pr_target(&state.host, task)).await
+}
+
+#[tauri::command]
+pub async fn task_pull_requests(app: AppHandle, task: u64) -> Res<Vec<view::RepoPrView>> {
+    blocking(app, move |state| host::task_pull_requests(&state.host, task)).await
 }
 
 #[tauri::command]
@@ -1113,8 +1243,9 @@ pub async fn create_pr(
     title: String,
     body: String,
     base: String,
+    draft: Option<bool>,
 ) -> Res<view::PullRequestView> {
-    blocking(app, move |state| host::create_pr(&state.host, task, message, title, body, base)).await
+    blocking(app, move |state| host::create_pr(&state.host, task, message, title, body, base, draft)).await
 }
 
 /// 在系统的文件管理器里打开目录。
@@ -1220,6 +1351,13 @@ pub fn link_hide_previews(state: State<'_, AppState>, hide: Option<bool>) -> Res
     Ok(link.hide_push_details())
 }
 
+/// The QR code that installs the phone app (`<server>/app`); null when this computer has no server.
+#[tauri::command]
+pub fn link_install_code(state: State<'_, AppState>) -> Res<Option<duolo_link::InstallCode>> {
+    let Some((link, _)) = state.link.get() else { return Ok(None) };
+    Ok(link.install_code().map_err(link_error)?)
+}
+
 /// 生成给手机扫的配对二维码（要连服务器）。
 #[tauri::command]
 pub async fn link_pair(app: AppHandle) -> Res<duolo_link::Pairing> {
@@ -1253,6 +1391,23 @@ pub fn set_link_localhost(state: State<'_, AppState>, on: bool) -> Res<()> {
     Settings::update(&path, |s| s.phone_localhost = Some(on))?;
     if let Some((_, host)) = state.link.get() {
         host.set_localhost(on);
+    }
+    Ok(())
+}
+
+/// Whether paired phones can see the tasks' terminals and type into them.
+#[tauri::command]
+pub fn link_terminal(state: State<'_, AppState>) -> bool {
+    let path = state.engine().paths().settings_file();
+    Settings::load(&path).unwrap_or_default().phone_terminal()
+}
+
+#[tauri::command]
+pub fn set_link_terminal(state: State<'_, AppState>, on: bool) -> Res<()> {
+    let path = state.engine().paths().settings_file();
+    Settings::update(&path, |s| s.phone_terminal = Some(on))?;
+    if let Some((_, host)) = state.link.get() {
+        host.set_terminal(on);
     }
     Ok(())
 }
@@ -1296,18 +1451,9 @@ pub async fn open_agent_app(app: AppHandle, agent: String) -> Res<()> {
 
 // ---- 语音 ----
 
-/// 实际使用的语音配置：是否整理按界面里的设置。
-fn voice_config(state: &AppState) -> VoiceConfig {
-    let (mut config, settings_path) = {
-        let engine = state.engine();
-        (engine.config().voice.clone(), engine.paths().settings_file())
-    };
-    let settings = Settings::load(&settings_path).unwrap_or_default();
-    if let Some(organize) = settings.voice_organize {
-        config.organize = organize;
-    }
-    config
-}
+/// Voice never asks the server to clean the transcript up: what was heard live goes as soon as recognition ends,
+/// rather than after another round trip to a model. (`voice.organize` and the saved setting stay, unused.)
+const NO_CLEANUP: bool = false;
 
 /// 界面里的语音设置。
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -1466,9 +1612,8 @@ pub async fn voice_start(
             };
             (engine.paths().clone(), engine.config().server.clone(), hints)
         };
-        let organize = voice_config(state).organize;
         crate::voice_key::check(generation)?;
-        let recorder = duolo_voice::start_cancellable(&paths, &server, hints, organize, control.clone(), || {
+        let recorder = duolo_voice::start_cancellable(&paths, &server, hints, NO_CLEANUP, control.clone(), || {
             crate::voice_key::set_recording(true);
             if control.is_cancelled() || on_capture.send(true).is_err() {
                 control.cancel();
@@ -1869,4 +2014,23 @@ pub async fn next_desktop_prompt(app: AppHandle) -> Res<Option<view::DesktopProm
         Ok(None)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clone_made_before_is_known_by_its_address() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, dest) = (dir.path().join("api"), dir.path().join("group").join("api"));
+        std::fs::create_dir(&source).unwrap();
+        duolo_git::init_repo(&source).unwrap();
+        let url = format!("file://{}", source.display());
+        assert!(!cloned_from(&dest, &url), "nothing there yet");
+        duolo_git::clone(&url, &dest).unwrap();
+        assert!(cloned_from(&dest, &url));
+        assert!(cloned_from(&dest, &format!("{url}/")));
+        assert!(!cloned_from(&dest, "https://github.com/o/other.git"), "another repository in the way");
+    }
 }

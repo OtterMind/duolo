@@ -13,18 +13,21 @@ let host: HTMLElement;
 const added = vi.fn();
 const create = vi.fn();
 const clone = vi.fn();
+const cloneMany = vi.fn();
+const add = vi.fn();
+const addTogether = vi.fn();
 const adder = {
-  repos: [], hostChoices: [], host: null, wslOffer: null, busy: false, cloning: null,
-  create, clone, choose: vi.fn(), add: vi.fn(), setHost: vi.fn(), cancelClone: vi.fn(),
-  answerWslOffer: vi.fn(), dismissWslOffer: vi.fn(),
+  hostChoices: [], host: null, wslOffer: null, busy: false, cloning: null, cloneStep: null, cloneName: null,
+  create, clone, cloneMany, add, addTogether, choose: vi.fn(), pickFolder: vi.fn(), scan: vi.fn(),
+  setHost: vi.fn(), cancelClone: vi.fn(), answerWslOffer: vi.fn(), dismissWslOffer: vi.fn(),
 } satisfies ProjectAdder;
 
-function Window() {
+function Window({ start }: { start?: { path: string; n: number } }) {
   const [visible, show] = useState(false);
   return (
     <>
       <button id="open" onClick={() => show(true)}>Open</button>
-      <AddProject adder={adder} visible={visible} onClose={() => show(false)} onAdded={(id) => {
+      <AddProject adder={adder} visible={visible} start={start} onClose={() => show(false)} onAdded={(id) => {
         added(id);
         show(false);
       }} />
@@ -33,9 +36,19 @@ function Window() {
 }
 
 beforeEach(async () => {
-  mockIPC(async (cmd) => {
+  mockIPC(async (cmd, args) => {
     if (cmd === "projects_home") return "/work";
     if (cmd === "plugin:dialog|open") return "/custom";
+    if (cmd === "folder_repos") {
+      const path = (args as { path: string }).path;
+      return [{ name: "server", path: `${path}/server` }, { name: "client", path: `${path}/client` }];
+    }
+    if (cmd === "github_repos") {
+      return [
+        { name: "me/app", url: "https://github.com/me/app", description: "The app", private: true },
+        { name: "me/site", url: "https://github.com/me/site", description: "", private: false },
+      ];
+    }
     throw new Error(cmd);
   });
   host = document.body.appendChild(document.createElement("div"));
@@ -50,96 +63,211 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-const input = () => host.querySelector("input")!;
+const box = () => host.querySelector<HTMLTextAreaElement>("textarea.add-input")!;
+const hint = () => host.querySelector(".add-hint")!.textContent;
+const primary = () => host.querySelector<HTMLButtonElement>(".add-primary")!;
 async function click(selector: string) {
   await act(async () => host.querySelector<HTMLElement>(selector)!.click());
 }
-function type(value: string) {
+async function clickText(text: string) {
+  const button = [...host.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent?.trim() === text);
+  if (!button) throw new Error(`no button ${text}`);
+  await act(async () => button.click());
+}
+function type(value: string, el: HTMLInputElement | HTMLTextAreaElement = box()) {
   act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input(), value);
-    input().dispatchEvent(new Event("input", { bubbles: true }));
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
 function key(key: string, init: KeyboardEventInit = {}) {
   const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
-  act(() => { input().dispatchEvent(event); });
+  act(() => { (document.activeElement ?? box()).dispatchEvent(event); });
   return event;
 }
-const folder = ".add-option:nth-child(2)";
-const github = ".add-option:nth-child(3)";
+const finish = () => click(".add-primary");
+const settle = () => act(async () => await new Promise((r) => setTimeout(r, 10)));
+const folderNames = () => [...host.querySelectorAll(".add-folder .repo-name")].map((r) => r.textContent);
 
-it("keeps the folder and location across dismissal and failure, then clears them after success", async () => {
+it("starts a new project from a name, kept across dismissal and failure, then cleared after success", async () => {
   const open = host.querySelector<HTMLElement>("#open")!;
   open.focus();
   await click("#open");
-  await click(folder);
+  expect(document.activeElement).toBe(box());
+  expect(primary().disabled).toBe(true);
   type("notes");
-  await click(".link-btn");
-  key("Escape", { isComposing: true });
-  key("Escape", { keyCode: 229 });
+  expect(hint()).toContain("/work/notes");
+  expect(primary().textContent).toBe("Create");
+  await clickText("Change…");
   expect(key("Enter", { keyCode: 229 }).defaultPrevented).toBe(true);
-  expect(input().value).toBe("notes");
+  expect(create).not.toHaveBeenCalled();
   key("Escape");
   expect(host.querySelector(".scrim")).toBeNull();
   expect(document.activeElement).toBe(open);
 
   await click("#open");
-  expect(document.activeElement).toBe(input());
-  expect(input().value).toBe("notes");
-  expect(host.textContent).toContain("/custom/notes");
+  expect(box().value).toBe("notes");
+  expect(hint()).toContain("/custom/notes");
   create.mockResolvedValueOnce(null).mockResolvedValueOnce("id");
-  await click("[type=submit]");
+  await finish();
   expect(create).toHaveBeenCalledWith("notes", "/custom");
-  expect(input().value).toBe("notes");
-  await click("[type=submit]");
+  expect(box().value).toBe("notes");
+  key("Enter");
+  await settle();
+  expect(create).toHaveBeenCalledTimes(2);
   expect(added).toHaveBeenCalledWith("id");
   expect(host.querySelector(".scrim")).toBeNull();
   await click("#open");
-  expect(input()).toBeNull();
-  await click(folder);
-  expect(input().value).toBe("");
-  expect(host.textContent).toContain("/work");
+  expect(box().value).toBe("");
 });
 
-it("keeps each form when switching tabs and preserves the clone URL after an outside click", async () => {
+it("clones several pasted URLs into one project named after their owner, renamed if wanted", async () => {
   await click("#open");
-  await click(folder);
-  type("notes");
-  await click(github);
-  const url = "https://example.org/team/repo.git";
-  type(url);
-  const outside = host.querySelector<HTMLElement>(".scrim")!;
-  act(() => {
-    input().dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    outside.click();
-  });
-  expect(input().value).toBe(url);
-  act(() => {
-    outside.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    outside.click();
-  });
-  expect(host.querySelector(".scrim")).toBeNull();
+  type("https://example.org/team/api.git\n\nexample.org/team/web/");
+  expect(box().classList).toContain("mono");
+  expect(primary().textContent).toBe("Clone");
+  const name = host.querySelector<HTMLInputElement>(".add-group")!;
+  expect(name.placeholder).toBe("team");
+  expect(hint()).toContain("/work/team");
+  cloneMany.mockResolvedValueOnce(null);
+  await finish();
+  expect(cloneMany).toHaveBeenCalledWith(["https://example.org/team/api.git", "https://example.org/team/web/"], "team");
+  type("shop", name);
+  expect(hint()).toContain("/work/shop");
+  await finish();
+  expect(cloneMany).toHaveBeenLastCalledWith(["https://example.org/team/api.git", "https://example.org/team/web/"], "shop");
+  expect(clone).not.toHaveBeenCalled();
+});
+
+it("clones one URL into a folder of its name, and asks for one URL a line when lines are mixed", async () => {
   await click("#open");
-  expect(input().value).toBe(url);
-  await click(folder);
-  expect(input().value).toBe("notes");
-  await click(github);
+  type("github.com/me/app");
+  expect(hint()).toContain("/work/app");
+  key("Enter", { shiftKey: true });
+  expect(clone).not.toHaveBeenCalled();
+  type("github.com/me/app\nnotes");
+  expect(primary().disabled).toBe(true);
+  expect(host.querySelector(".add-hint.is-warn")).toBeTruthy();
+  type("github.com/me/app");
   clone.mockResolvedValueOnce(null);
-  await click("[type=submit]");
-  expect(clone).toHaveBeenCalledWith(url);
-  expect(input().value).toBe(url);
+  await finish();
+  expect(clone).toHaveBeenCalledWith("https://github.com/me/app");
 });
 
-it("keeps clone cancellation accessible on Escape and when the welcome page remounts", async () => {
+it("adds a chosen repository as it is, and more chosen ones as one project, in the order chosen", async () => {
+  adder.pickFolder.mockResolvedValueOnce("/Users/me/code/web").mockResolvedValueOnce("/Users/me/code/api");
+  adder.scan
+    .mockResolvedValueOnce([{ name: "web", path: "/Users/me/code/web" }])
+    .mockResolvedValueOnce([{ name: "api", path: "/Users/me/code/api" }]);
+  await click("#open");
+  await clickText("Open Folder…");
+  await settle();
+  expect(folderNames()).toEqual(["web"]);
+  expect(hint()).toBe("A git repository, added as it is.");
+  await clickText("Add another repository…");
+  await settle();
+  expect(folderNames()).toEqual(["web", "api"]);
+  addTogether.mockResolvedValueOnce("web");
+  await finish();
+  expect(addTogether).toHaveBeenCalledWith(["/Users/me/code/web", "/Users/me/code/api"]);
+  expect(added).toHaveBeenCalledWith("web");
+
+  adder.pickFolder.mockResolvedValueOnce("/Users/me/code/api");
+  adder.scan.mockResolvedValueOnce([{ name: "api", path: "/Users/me/code/api" }]);
+  await click("#open");
+  await clickText("Open Folder…");
+  await settle();
+  add.mockResolvedValueOnce("api");
+  await finish();
+  expect(add).toHaveBeenCalledWith("/Users/me/code/api", null);
+});
+
+it("adds a chosen folder that isn't a repository with the repositories in it, on its own", async () => {
+  adder.pickFolder.mockResolvedValueOnce("/Users/me/work");
+  adder.scan.mockResolvedValueOnce([
+    { name: "server", path: "/Users/me/work/server" },
+    { name: "client", path: "/Users/me/work/client" },
+  ]);
+  await click("#open");
+  await clickText("Open Folder…");
+  await settle();
+  expect(folderNames()).toEqual(["work"]);
+  expect(hint()).toContain("server, client");
+  expect(host.textContent).not.toContain("Add another repository…");
+  add.mockResolvedValueOnce("work");
+  await finish();
+  expect(add).toHaveBeenCalledWith("/Users/me/work", null);
+});
+
+it("opens with a folder dropped on the window, its repositories listed, and goes back to the box without it", async () => {
+  await act(async () => root.render(<StrictMode><Window start={{ path: "/Users/me/drop", n: 1 }} /></StrictMode>));
+  await click("#open");
+  await settle();
+  expect(folderNames()).toEqual(["drop"]);
+  expect(hint()).toContain("server, client");
+  await click(".add-folder .icon-btn");
+  expect(box()).toBeTruthy();
+
+  await act(async () => root.render(<StrictMode><Window start={{ path: "/Users/me/drop", n: 2 }} /></StrictMode>));
+  await settle();
+  add.mockResolvedValueOnce("drop");
+  await finish();
+  expect(add).toHaveBeenCalledWith("/Users/me/drop", null);
+});
+
+it("adds a repository dropped on the window on this computer, also with a host chosen", async () => {
+  mockIPC(async (cmd, args) => {
+    if (cmd === "folder_repos") return [{ name: "", path: (args as { path: string }).path }];
+    if (cmd === "projects_home") return "/work";
+    throw new Error(cmd);
+  });
+  Object.assign(adder, { host: "wsl:Ubuntu" });
+  try {
+    await act(async () => root.render(<StrictMode><Window start={{ path: "/Users/me/drop", n: 1 }} /></StrictMode>));
+    await click("#open");
+    await settle();
+    expect(hint()).toBe("A git repository, added as it is.");
+    add.mockResolvedValueOnce("drop");
+    await finish();
+    expect(add).toHaveBeenCalledWith("/Users/me/drop", null);
+  } finally {
+    Object.assign(adder, { host: null });
+  }
+});
+
+it("adds a folder whose path is typed", async () => {
+  await click("#open");
+  type("/Users/me/code/shop");
+  expect(hint()).toBe("Adds this folder as a project.");
+  add.mockResolvedValueOnce("shop");
+  await finish();
+  expect(add).toHaveBeenCalledWith("/Users/me/code/shop");
+});
+
+it("ticks the user's GitHub repositories into the URLs to clone", async () => {
+  await click("#open");
+  await clickText("Choose from my GitHub…");
+  await settle();
+  const rows = () => [...host.querySelectorAll<HTMLElement>(".github-list .repo")];
+  expect(rows().map((r) => r.querySelector(".repo-name")!.textContent)).toEqual(["me/app", "me/site"]);
+  await act(async () => rows()[1].click());
+  expect(box().value).toBe("https://github.com/me/site");
+  await act(async () => rows()[0].click());
+  expect(box().value).toBe("https://github.com/me/site\nhttps://github.com/me/app");
+  await act(async () => rows()[1].click());
+  expect(box().value).toBe("https://github.com/me/app");
+  clone.mockResolvedValueOnce(null);
+  await finish();
+  expect(clone).toHaveBeenCalledWith("https://github.com/me/app");
+});
+
+it("keeps clone cancellation in view when the welcome page remounts", async () => {
   const draw = async (busy: boolean, key = 1) => {
     const cloning = busy ? { phase: "connecting" as const, percent: null, detail: "" } : null;
     await act(async () => root.render(<AddProject key={key} adder={{ ...adder, busy, cloning }} onAdded={added} />));
   };
-  await draw(false);
-  await click(github);
-  type("https://example.org/team/repo.git");
   await draw(true);
-  key("Escape");
   expect(host.querySelector(".clone-progress button")).toBeTruthy();
   await draw(true, 2);
   await click(".clone-progress button");
@@ -147,8 +275,8 @@ it("keeps clone cancellation accessible on Escape and when the welcome page remo
 });
 
 it("finishes a pending clone in the reopened dialog", async () => {
-  let finish!: (id: string) => void;
-  clone.mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve; }));
+  let done!: (id: string) => void;
+  clone.mockImplementationOnce(() => new Promise<string>((resolve) => { done = resolve; }));
   const first = vi.fn();
   const reopened = vi.fn();
   function Dialog() {
@@ -163,27 +291,25 @@ it("finishes a pending clone in the reopened dialog", async () => {
     </>;
   }
   await act(async () => root.render(<Dialog />));
-  await click(github);
   type("https://example.org/team/repo.git");
-  await click("[type=submit]");
+  await finish();
   key("Escape");
   expect(host.querySelector(".scrim")).toBeNull();
   await click("#open");
-  await act(async () => finish("repo"));
+  await act(async () => done("repo"));
   expect(first).not.toHaveBeenCalled();
   expect(reopened).toHaveBeenCalledWith("repo");
   expect(host.querySelector(".scrim")).toBeNull();
 });
 
 it("finishes a clone in the background if the dialog stays hidden", async () => {
-  let finish!: (id: string) => void;
-  clone.mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve; }));
+  let done!: (id: string) => void;
+  clone.mockImplementationOnce(() => new Promise<string>((resolve) => { done = resolve; }));
   await click("#open");
-  await click(github);
   type("https://example.org/team/repo.git");
-  await click("[type=submit]");
+  await finish();
   key("Escape");
-  await act(async () => finish("repo"));
+  await act(async () => done("repo"));
   expect(added).toHaveBeenCalledWith("repo");
   expect(host.querySelector(".scrim")).toBeNull();
 });
@@ -191,11 +317,12 @@ it("finishes a clone in the background if the dialog stays hidden", async () => 
 it("ignores an earlier request once another addition has started", async () => {
   let first!: (id: string) => void;
   let second!: (id: string) => void;
-  adder.choose.mockImplementationOnce(() => new Promise<string>((resolve) => { first = resolve; }))
+  add.mockImplementationOnce(() => new Promise<string>((resolve) => { first = resolve; }))
     .mockImplementationOnce(() => new Promise<string>((resolve) => { second = resolve; }));
   await click("#open");
-  await click(".add-option");
-  await click(".add-option");
+  type("/Users/me/code/api");
+  await finish();
+  await finish();
   await act(async () => first("old"));
   expect(added).not.toHaveBeenCalled();
   expect(host.querySelector(".scrim")).toBeTruthy();

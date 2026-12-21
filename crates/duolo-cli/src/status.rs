@@ -107,7 +107,13 @@ pub(crate) fn json(engine: &Engine, live: Option<&Live>) -> Value {
         .filter(|p| state.bot_project.as_ref() != Some(&p.id))
         .map(|p| {
             let tasks: Vec<Value> = state.tasks_of(&p.id).map(|task| task_json(task, live)).collect();
-            json!({ "id": p.id.0, "name": p.name, "root": p.root, "tasks": tasks })
+            let mut project = json!({ "id": p.id.0, "name": p.name, "root": p.root, "tasks": tasks });
+            // A project of several repositories: their folders, for a plan's `repos` (one task across them).
+            let repos = duolo_engine::project_repos(p);
+            if repos.len() > 1 {
+                project["repos"] = repos.iter().map(|r| json!(duolo_engine::repo_name(&p.root, r))).collect();
+            }
+            project
         })
         .collect();
     json!({
@@ -144,6 +150,20 @@ pub(crate) fn automation_json(a: &Automation) -> Value {
 fn task_json(task: &Task, live: Option<&Live>) -> Value {
     let live = live.and_then(|l| l.get(&task.id));
     let writer = task.agents.iter().find(|a| a.role == duolo_core::AgentRole::Writer).map(|a| a.kind.0.clone());
+    let mut value = task_fields(task, live, writer);
+    // A multi-repo task: each repository's checkout, the main one first.
+    if task.spans_repos() {
+        value["folder"] = json!(task.folder());
+        value["checkouts"] = task
+            .checkouts()
+            .iter()
+            .map(|c| json!({ "name": c.name, "repo": c.repo, "branch": c.branch, "base": c.base, "worktree": c.worktree }))
+            .collect();
+    }
+    value
+}
+
+fn task_fields(task: &Task, live: Option<&duolo_engine::dispatch::LiveTask>, writer: Option<String>) -> Value {
     json!({
         "id": task.id.0,
         "title": task.title,

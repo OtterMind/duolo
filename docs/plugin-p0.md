@@ -340,13 +340,14 @@ Linux 上的 WebKitGTK 版本参差不齐。
 | `bot.history` | agent | `task.isBot` | Duolo Bot 的需求记录 |
 | `bot.archive` | agent | `task.isBot` | 给 bot 发"归档" |
 | `database` | agent | `task.databases > 0` | 打开数据库 |
-| `agent.permission` | agent | `agent.surface == "terminal" && agent.role == "writer" && !agent.isShell` | 终端权限菜单 |
-| `agent.surface` | agent | `agent.chat` | 终端 / 对话切换 |
 | `review` | git | `!task.inPlace` | 审阅按钮（有自己的状态：审阅中、有结果） |
 | `changes` | git | `!task.inPlace` | 打开或收起改动面板 |
 | `layout.split` | view | `view.canSplit` | 在旁边再开一个任务。内核的按钮（`fixed`），用户不能隐藏、不能挪 |
 | `shell` | view | 总是 | 打开或收起终端（⌃ 加反引号） |
 | `layout.zoom`、`layout.unsplit` | layout | `view.inPane` | 分屏时放大、关闭这一格。内核的按钮（`fixed`） |
+
+任务的权限、终端 / 对话切换和转交原来也是工具栏的按钮（`agent.permission`、`agent.surface`、`handoff`），现在放在任务的底栏
+（`components/TaskFooter.tsx`）；保存的偏好里还有这几个 id 时直接忽略。
 
 `layout.split` 放在 view 组、排在终端按钮前面，是为了和改之前的顺序一样。`fixed` 的按钮永远在默认的位置，
 用户挪动的只是其他按钮，它们填剩下的位置。

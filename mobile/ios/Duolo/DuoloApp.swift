@@ -47,19 +47,31 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         Logger(subsystem: "io.duolo.app", category: "push").error("no push token: \(error.localizedDescription, privacy: .public)")
     }
 
-    /// 点了通知：通知扩展把电脑和任务编号放在了 userInfo 里。
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    /// A notification was tapped: the notification extension put the computer and the task in its userInfo.
+    /// The completion handler is called on the main thread: UIKit asserts on it (the `async` form of this method
+    /// called it from a background thread and the app was killed whenever a notification was tapped).
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping @Sendable () -> Void
+    ) {
         let info = response.notification.request.content.userInfo
-        guard let computer = info["computer"] as? String, let task = (info["task"] as? NSNumber)?.int64Value else { return }
+        let computer = info["computer"] as? String
+        let task = (info["task"] as? NSNumber)?.int64Value
         let plan = (info["plan"] as? NSNumber)?.int64Value
-        await MainActor.run { model.openNotification(computer: computer, task: task, plan: plan) }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                if let computer, let task { self.model.openNotification(computer: computer, task: task, plan: plan) }
+                completionHandler()
+            }
+        }
     }
 
-    /// 开着应用时连接上已经看到了，不再弹通知。
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
-        -> UNNotificationPresentationOptions
-    {
-        []
+    /// With the app open the connection has shown it already: no banner. Same main-thread completion as above.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void
+    ) {
+        DispatchQueue.main.async { completionHandler([]) }
     }
 }
 

@@ -60,9 +60,30 @@ pub trait Host: Send + Sync + 'static {
     fn agent_icon(&self, _kind: &str, _icon: Option<&str>) -> Option<duolo_core::wire::AgentIconOverview> {
         None
     }
+    /// The branches of a project's repository `repo` (by name) for a new task's base: the current one and all
+    /// (on a thread of its own: runs git). None when there is no such repository.
+    fn repo_branches(&self, _project: &str, _repo: &str) -> Option<(String, Vec<String>)> {
+        None
+    }
+    /// The folders in `path` on this computer (none: the home folder), to add one as a project: the folder's own path,
+    /// the one above it and those in it (on a thread of its own). `Err` is an error code.
+    fn folders(
+        &self,
+        _path: Option<&str>,
+    ) -> Result<(String, Option<String>, Vec<duolo_core::wire::FolderEntry>), String> {
+        Err(UserError::ComputerTooOld.code().into())
+    }
+    /// The models an agent offers, as last listed (on a thread of its own).
+    fn models(&self, _agent: &str) -> Vec<duolo_core::wire::ModelOverview> {
+        Vec::new()
+    }
     /// 配好对的手机能不能打开这台电脑本机的网页（设置 → 手机）。
     fn localhost_enabled(&self) -> bool {
         false
+    }
+    /// The terminals phones mirror and type into ([`crate::terminal`]); None where there are none.
+    fn terminals(&self) -> Option<std::sync::Arc<dyn crate::terminal::Terminals>> {
+        None
     }
 }
 
@@ -128,7 +149,7 @@ pub fn fit_overview(overview: &mut Overview) -> (usize, usize) {
 pub fn events_page(task: TaskId, events: Vec<TaskEvent>, latest: u64) -> DesktopMessage {
     let mut events: Vec<TaskEvent> = events.into_iter().take(PAGE).map(shorten).collect();
     loop {
-        let message = DesktopMessage::Events { task, events: events.clone(), latest };
+        let message = DesktopMessage::Events { task, events: events.clone(), latest, request: None };
         if events.len() <= 1 || encode(message.clone()).len() <= MAX_PLAIN {
             return message;
         }
@@ -154,11 +175,33 @@ fn shorten(mut event: TaskEvent) -> TaskEvent {
     event
 }
 
-/// 回应 `fetch`：事件的第一页，有审阅结论时再带上全文。
-pub fn fetch(host: &dyn Host, task: TaskId, after: u64) -> Vec<DesktopMessage> {
+/// An answer named by the phone's `request` for it: given back on the answer, so the phone knows which request it
+/// answers (an older one, one it no longer waits for). Messages that aren't answers stay as they are.
+pub fn named(mut message: DesktopMessage, name: Option<String>) -> DesktopMessage {
+    match &mut message {
+        DesktopMessage::Events { request, .. }
+        | DesktopMessage::ReviewRound { request, .. }
+        | DesktopMessage::Changes { request, .. }
+        | DesktopMessage::FileDiff { request, .. }
+        | DesktopMessage::TaskPage { request, .. }
+        | DesktopMessage::PlanHistory { request, .. }
+        | DesktopMessage::Models { request, .. }
+        | DesktopMessage::Folders { request, .. }
+        | DesktopMessage::Branches { request, .. } => *request = name,
+        DesktopMessage::AgentIcon(icon) => icon.request = name,
+        DesktopMessage::Accounts(accounts) => accounts.request = name,
+        DesktopMessage::TokenUsage(report) => report.request = name,
+        _ => {}
+    }
+    message
+}
+
+/// The answer to a `fetch`: the first page of events, named by the phone's `request`, and the review's text when the
+/// task has one.
+pub fn fetch(host: &dyn Host, task: TaskId, after: u64, request: Option<String>) -> Vec<DesktopMessage> {
     let events = host.events_since(task, after);
     let latest = events.last().map_or(after, |e| e.seq);
-    let mut out = vec![events_page(task, events, latest)];
+    let mut out = vec![named(events_page(task, events, latest), request)];
     if let Some((finished_at, output)) = host.review(task) {
         out.push(DesktopMessage::Review { task, finished_at, output: cap_review(output) });
     }
@@ -193,6 +236,7 @@ pub fn review_round(task: TaskId, round: u32, found: Round) -> DesktopMessage {
             review: review.clone(),
             output: output.to_string(),
             unavailable,
+            request: None,
         };
         encode(message).len()
     };
@@ -244,7 +288,7 @@ pub fn review_round(task: TaskId, round: u32, found: Round) -> DesktopMessage {
             }
         }
     }
-    DesktopMessage::ReviewRound { task, round, review, output, unavailable }
+    DesktopMessage::ReviewRound { task, round, review, output, unavailable, request: None }
 }
 
 /// A diff line longer than this is cut (minified files): the phone shows code, not a page of one line.
@@ -254,10 +298,10 @@ const MAX_DIFF_LINE: usize = 1000;
 pub fn changes(task: TaskId, found: Result<ChangesOverview, String>) -> DesktopMessage {
     let mut changes = match found {
         Ok(changes) => changes,
-        Err(code) => return DesktopMessage::Changes { task, changes: None, error: Some(code) },
+        Err(code) => return DesktopMessage::Changes { task, changes: None, error: Some(code), request: None },
     };
     let files = std::mem::take(&mut changes.files);
-    let empty = DesktopMessage::Changes { task, changes: Some(changes.clone()), error: None };
+    let empty = DesktopMessage::Changes { task, changes: Some(changes.clone()), error: None, request: None };
     let mut room = MAX_PLAIN.saturating_sub(encode(empty).len());
     let mut kept = Vec::new();
     for file in files.iter() {
@@ -271,7 +315,7 @@ pub fn changes(task: TaskId, found: Result<ChangesOverview, String>) -> DesktopM
     }
     changes.more += (files.len() - kept.len()) as u32;
     changes.files = kept;
-    DesktopMessage::Changes { task, changes: Some(changes), error: None }
+    DesktopMessage::Changes { task, changes: Some(changes), error: None, request: None }
 }
 
 /// The answer to a phone asking for a file's diff, within [`MAX_PLAIN`]: very long lines are cut, and lines past what
@@ -279,11 +323,17 @@ pub fn changes(task: TaskId, found: Result<ChangesOverview, String>) -> DesktopM
 pub fn file_diff(task: TaskId, path: String, to: String, found: Result<FileDiffOverview, String>) -> DesktopMessage {
     let mut diff = match found {
         Ok(diff) => diff,
-        Err(code) => return DesktopMessage::FileDiff { task, path, to, diff: None, error: Some(code) },
+        Err(code) => return DesktopMessage::FileDiff { task, path, to, diff: None, error: Some(code), request: None },
     };
     let mut hunks = std::mem::take(&mut diff.hunks);
-    let empty =
-        DesktopMessage::FileDiff { task, path: path.clone(), to: to.clone(), diff: Some(diff.clone()), error: None };
+    let empty = DesktopMessage::FileDiff {
+        task,
+        path: path.clone(),
+        to: to.clone(),
+        diff: Some(diff.clone()),
+        error: None,
+        request: None,
+    };
     // Room for `"truncated":true`, should it come to that.
     let mut room = MAX_PLAIN.saturating_sub(encode(empty).len() + 20);
     'hunks: for mut hunk in hunks.drain(..) {
@@ -309,7 +359,7 @@ pub fn file_diff(task: TaskId, path: String, to: String, found: Result<FileDiffO
         }
         diff.hunks.push(hunk);
     }
-    DesktopMessage::FileDiff { task, path, to, diff: Some(diff), error: None }
+    DesktopMessage::FileDiff { task, path, to, diff: Some(diff), error: None, request: None }
 }
 
 /// Cuts `text` to at most `max` bytes, marking the cut with `…`.
@@ -347,7 +397,7 @@ pub enum Verdict {
 }
 
 pub(crate) fn refused(code: &str) -> CommandResult {
-    CommandResult { ok: false, task: None, error: Some(code.into()) }
+    CommandResult { ok: false, task: None, error: Some(code.into()), ..Default::default() }
 }
 
 /// 同一个编号只执行一次；太晚到的不执行；回答必须带上它回答的是哪条提示。
@@ -411,6 +461,62 @@ mod tests {
         }
     }
 
+    /// Every kind of answer gives the phone's name for its request back; what isn't an answer stays as it is.
+    #[test]
+    fn answers_are_named_by_their_request() {
+        let name = || Some("r5".to_string());
+        let changes = named(changes(TaskId(3), Err("gone".into())), name());
+        assert!(matches!(changes, DesktopMessage::Changes { request: Some(r), .. } if r == "r5"));
+        let diff = named(file_diff(TaskId(3), "a".into(), "b".into(), Err("gone".into())), name());
+        assert!(matches!(diff, DesktopMessage::FileDiff { request: Some(r), .. } if r == "r5"));
+        let round = named(review_round(TaskId(3), 1, Round::Gone), name());
+        assert!(matches!(round, DesktopMessage::ReviewRound { request: Some(r), .. } if r == "r5"));
+        let models = DesktopMessage::Models { agent: "claude".into(), models: Vec::new(), request: None };
+        assert!(matches!(named(models, name()), DesktopMessage::Models { request: Some(r), .. } if r == "r5"));
+        let encoded = String::from_utf8(encode(named(a_branches_answer(), name()))).unwrap();
+        assert!(encoded.contains(r#""request":"r5""#), "{encoded}");
+        assert_eq!(named(DesktopMessage::SyncAgain, name()), DesktopMessage::SyncAgain);
+    }
+
+    fn a_branches_answer() -> DesktopMessage {
+        DesktopMessage::Branches {
+            project: "shop".into(),
+            repo: None,
+            branch: "main".into(),
+            branches: Vec::new(),
+            request: None,
+        }
+    }
+
+    /// A fetch's first page names the request it answers; the review's text that goes with it doesn't need to.
+    #[test]
+    fn a_fetch_answer_names_its_request() {
+        struct Log;
+        impl Host for Log {
+            fn overview(&self) -> Overview {
+                Overview::default()
+            }
+            fn events_since(&self, task: TaskId, after: u64) -> Vec<TaskEvent> {
+                (after + 1..=after + 3).map(|seq| message(task.0, seq, "m")).collect()
+            }
+            fn review(&self, _: TaskId) -> Option<(u64, String)> {
+                Some((1, "Fine".into()))
+            }
+            fn execute(&self, _: &str, _: Command) -> CommandResult {
+                unreachable!()
+            }
+        }
+        let answer = fetch(&Log, TaskId(3), 40, Some("e7".into()));
+        let [DesktopMessage::Events { events, latest, request, .. }, DesktopMessage::Review { .. }] = answer.as_slice()
+        else {
+            panic!("{answer:?}")
+        };
+        assert_eq!((events[0].seq, *latest, request.as_deref()), (41, 43, Some("e7")));
+        let [DesktopMessage::Events { request: None, .. }, ..] = fetch(&Log, TaskId(3), 40, None).as_slice() else {
+            panic!("an older phone's fetch is answered as before")
+        };
+    }
+
     #[test]
     fn decodes_phone_messages_and_ignores_unknown_ones() {
         assert_eq!(
@@ -427,7 +533,11 @@ mod tests {
         );
         assert_eq!(
             decode(br#"{"v":1,"type":"fetch","task":3,"after":10}"#),
-            Some(PhoneMessage::Fetch { task: TaskId(3), after: 10 })
+            Some(PhoneMessage::Fetch { task: TaskId(3), after: 10, request: None })
+        );
+        assert_eq!(
+            decode(br#"{"v":1,"type":"fetch","task":3,"after":10,"request":"e4"}"#),
+            Some(PhoneMessage::Fetch { task: TaskId(3), after: 10, request: Some("e4".into()) })
         );
         assert_eq!(decode(br#"{"v":1,"type":"dance"}"#), None);
         assert_eq!(decode(br#"{"v":2,"type":"sync"}"#), None);
@@ -645,7 +755,7 @@ mod tests {
         let none = HashSet::new();
         let send = Command::SendMessage { task: TaskId(1), text: "go".into(), images: Vec::new() };
         assert_eq!(check(&saved, &none, "c1", 1_000, &send, 2_000), Verdict::Run);
-        let ok = CommandResult { ok: true, task: None, error: None };
+        let ok = CommandResult { ok: true, task: None, error: None, ..Default::default() };
         remember(&mut saved, "c1", 1_000, 2_000, &ok);
         assert_eq!(check(&saved, &none, "c1", 1_000, &send, 3_000), Verdict::Done(ok));
         let answer = Command::Answer { task: TaskId(1), option: 0, prompt: Some(4) };
@@ -683,7 +793,7 @@ mod tests {
         start(&mut saved, "c1", 1_000, 1_000);
         let busy = HashSet::from(["c1".to_string()]);
         assert_eq!(check(&saved, &busy, "c1", 1_000, &send, 1_500), Verdict::Busy);
-        let ok = CommandResult { ok: true, task: None, error: None };
+        let ok = CommandResult { ok: true, task: None, error: None, ..Default::default() };
         remember(&mut saved, "c1", 1_000, 2_000, &ok);
         assert!(!saved.is_running("c1"));
         assert_eq!(check(&saved, &HashSet::new(), "c1", 1_000, &send, 2_500), Verdict::Done(ok));
@@ -704,6 +814,9 @@ mod tests {
             writer: None,
             reviewer: None,
             images: Vec::new(),
+            repos: Vec::new(),
+            model: None,
+            bases: Default::default(),
         };
         let send = Command::SendMessage { task: TaskId(1), text: "go".into(), images: Vec::new() };
         start(&mut saved, "c1", 1_000, 1_000);

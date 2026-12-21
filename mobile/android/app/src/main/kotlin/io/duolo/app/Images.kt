@@ -169,7 +169,7 @@ fun ImageButton(images: List<MessageImage>, add: (MessageImage) -> Unit) {
 }
 
 /** Picks photos ([library]) or takes one ([camera]) for a message; [room] is how many more may go. Used by the image button
- *  and by Duolo Bot's +, where the photos come first. */
+ *  and by the apps button (Duolo Bot's, a task's), where the photos come first. */
 class ImagePicker(val room: Int, val hasCamera: Boolean, val library: () -> Unit, val camera: () -> Unit)
 
 @Composable

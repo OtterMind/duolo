@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import type { Project, Task } from "./api";
 import { openTaskPanel, reusableTask, selectAddedProject } from "./newTaskDraft";
+import { QUICK } from "./quick";
 
 it("only reuses a blank task if neither side has launch overrides", () => {
   const blank = {
@@ -37,4 +38,12 @@ it("preserves the draft on a project switch but not after the original folder wa
   expect(openTaskPanel(hidden, [a, b], undefined, b.id, 2)).toEqual({ ...hidden, visible: true });
   expect(openTaskPanel(hidden, [a, b], b.id, null, 2)).toEqual({ project: b.id, root: b.root, visible: true, key: 1 });
   expect(openTaskPanel(hidden, [{ ...a, root: "/other/a" }], a.id, null, 2)?.key).toBe(2);
+});
+
+it("opens a quick task without projects, or when asked for one", () => {
+  expect(openTaskPanel(null, [], undefined, null, 3)).toEqual({ project: QUICK, root: "", visible: true, key: 3 });
+  const quick = { project: QUICK, root: "", visible: false, key: 3 };
+  expect(openTaskPanel(quick, [], undefined, null, 4)).toEqual({ ...quick, visible: true });
+  const a = { id: "a", root: "/a" } as Project;
+  expect(openTaskPanel(null, [a], QUICK, a.id, 5)).toEqual({ project: QUICK, root: "", visible: true, key: 5 });
 });

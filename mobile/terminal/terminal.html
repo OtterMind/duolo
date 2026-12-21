@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<link rel="stylesheet" href="vendor/xterm.css">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #161616; }
+  body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; }
+  /* Scrolls sideways when the terminal, zoomed in, is wider than the phone. Fixed, not absolute: Android's WebView
+     loads the page before it has a size, and the page's height (100%, 100vh) stays 0 after; the window's doesn't. */
+  #frame { position: fixed; inset: 0; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
+  #term { height: 100%; padding: 4px 6px 0; box-sizing: border-box; }
+  .xterm .xterm-viewport { overflow-y: hidden !important; }
+  /* Where the keyboard types (terminal.js, `field`): out of sight; 16px so iOS doesn't zoom in on focus. */
+  #field { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0;
+           font-size: 16px; resize: none; caret-color: transparent; background: transparent; color: transparent; }
+  .xterm .xterm-scrollable-element > .scrollbar { display: none !important; }
+</style>
+</head>
+<body>
+<div id="frame"><div id="term"></div></div>
+<textarea id="field" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" tabindex="-1" aria-hidden="true"></textarea>
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-unicode11.js"></script>
+<script src="vendor/addon-web-links.js"></script>
+<script src="terminal.js"></script>
+</body>
+</html>

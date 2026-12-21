@@ -1,0 +1,397 @@
+{
+  "comment": "Terminal on the phone (docs/mobile.md, \"Terminal on the phone\"): the phone mirrors a task's terminal and types into it. Rust (crates/duolo-link/src/terminal.rs), Swift (DuoloKit/Terminal) and Kotlin (core/Terminal.kt) tests all read this file. data in terminal_output is standard base64 of the terminal's bytes; data in terminal_input is the typed text as is; scroll: true marks what scrolling a program that scrolls itself sends (wheel reports, or arrows in a full-screen one): not typing, so it does not take over the agent's input box. terminal_fit asks for the terminal at the phone's size (cols x rows, as Orca's phone fit) so programs lay themselves out for it; 0 x 0 gives the desktop its size back. The desktop keeps the phone's size until the stream closes or the user types there; the phone's next typed key (not scrolling) takes it again.",
+  "limits": {
+    "comment": "frameBytes: output bytes in one frame at most (before base64); windowBytes: output sent and not acknowledged at most; heartbeatMs: how often a phone showing a terminal acknowledges, also when nothing came; quietMs: a stream the phone said nothing about this long is closed; maxInput: bytes in one terminal_input at most (a paste); windowMs: how far an open's at may be from the computer's time; resendMs: input not acknowledged in this long is sent again; fitCols/fitRows: the sizes a terminal_fit may ask for (inclusive), anything else (0 x 0) gives the desktop its own size back",
+    "frameBytes": 49152,
+    "windowBytes": 196608,
+    "heartbeatMs": 15000,
+    "quietMs": 45000,
+    "maxInput": 32768,
+    "windowMs": 600000,
+    "resendMs": 3000,
+    "fitCols": [20, 400],
+    "fitRows": [5, 200]
+  },
+  "phone": [
+    {
+      "v": 1,
+      "type": "terminal_open",
+      "id": "t-1",
+      "at": 1767225600000,
+      "task": 7
+    },
+    {
+      "v": 1,
+      "type": "terminal_input",
+      "id": "t-1",
+      "seq": 1,
+      "data": "ls -la\r"
+    },
+    {
+      "v": 1,
+      "type": "terminal_input",
+      "id": "t-1",
+      "seq": 2,
+      "data": "\u001b[A"
+    },
+    {
+      "v": 1,
+      "type": "terminal_input",
+      "id": "t-1",
+      "seq": 3,
+      "data": "\u001b[<64;10;5M",
+      "scroll": true
+    },
+    {
+      "v": 1,
+      "type": "terminal_ack",
+      "id": "t-1",
+      "seq": 3
+    },
+    {
+      "v": 1,
+      "type": "terminal_ack",
+      "id": "t-1",
+      "seq": 3,
+      "resync": true
+    },
+    {
+      "v": 1,
+      "type": "terminal_close",
+      "id": "t-1"
+    },
+    {
+      "v": 1,
+      "type": "terminal_fit",
+      "id": "t-1",
+      "cols": 44,
+      "rows": 30
+    },
+    {
+      "v": 1,
+      "type": "terminal_fit",
+      "id": "t-1",
+      "cols": 0,
+      "rows": 0
+    }
+  ],
+  "desktop": [
+    {
+      "v": 1,
+      "type": "terminal_output",
+      "id": "t-1",
+      "seq": 1,
+      "reset": true,
+      "cols": 80,
+      "rows": 24,
+      "data": "JCA="
+    },
+    {
+      "v": 1,
+      "type": "terminal_output",
+      "id": "t-1",
+      "seq": 2,
+      "data": "bHMNCg==",
+      "input": 1
+    },
+    {
+      "v": 1,
+      "type": "terminal_output",
+      "id": "t-1",
+      "seq": 3,
+      "cols": 120,
+      "rows": 30,
+      "data": ""
+    },
+    {
+      "v": 1,
+      "type": "terminal_end",
+      "id": "t-1",
+      "error": "terminalEnded"
+    },
+    {
+      "v": 1,
+      "type": "terminal_end",
+      "id": "t-2"
+    }
+  ],
+  "frames": {
+    "comment": "How a phone applies frames, in order: reset clears the terminal and sizes it to cols x rows before writing data; cols/rows alone resize it; a frame whose seq isn't the last + 1 means one was missed (a reconnect): the phone asks for a resync and ignores frames until the next reset. Each step: the frame, then what the phone does (write: the decoded text; ack: the seq it acknowledges, or resync).",
+    "steps": [
+      {
+        "frame": {
+          "seq": 1,
+          "reset": true,
+          "cols": 80,
+          "rows": 24,
+          "data": "JCA="
+        },
+        "reset": [
+          80,
+          24
+        ],
+        "write": "$ ",
+        "ack": 1
+      },
+      {
+        "frame": {
+          "seq": 2,
+          "data": "bHM="
+        },
+        "write": "ls",
+        "ack": 2
+      },
+      {
+        "frame": {
+          "seq": 3,
+          "cols": 100,
+          "rows": 40,
+          "data": ""
+        },
+        "resize": [
+          100,
+          40
+        ],
+        "write": "",
+        "ack": 3
+      },
+      {
+        "frame": {
+          "seq": 5,
+          "data": "eA=="
+        },
+        "write": null,
+        "resync": true
+      },
+      {
+        "frame": {
+          "seq": 6,
+          "data": "eQ=="
+        },
+        "write": null
+      },
+      {
+        "frame": {
+          "seq": 7,
+          "reset": true,
+          "cols": 100,
+          "rows": 40,
+          "data": "JCA="
+        },
+        "reset": [
+          100,
+          40
+        ],
+        "write": "$ ",
+        "ack": 7
+      }
+    ]
+  },
+  "keys": {
+    "comment": "What each toolbar key types, as Orca's terminal-key-definitions. app: when the terminal is in application cursor mode (DECCKM, ESC[?1h), the arrows, Home and End type the SS3 form. With sticky modifiers (Ctrl, Alt, Shift held on the toolbar, used up by the next key): Ctrl+a letter types its control character, Alt prefixes ESC, and keys with a CSI form take the xterm modifier parameter (1 + Shift 1 + Alt 2 + Ctrl 4).",
+    "plain": {
+      "escape": "\u001b",
+      "tab": "\t",
+      "shiftTab": "\u001b[Z",
+      "enter": "\r",
+      "backspace": "",
+      "delete": "\u001b[3~",
+      "space": " ",
+      "arrowUp": "\u001b[A",
+      "arrowDown": "\u001b[B",
+      "arrowRight": "\u001b[C",
+      "arrowLeft": "\u001b[D",
+      "home": "\u001b[H",
+      "end": "\u001b[F",
+      "pageUp": "\u001b[5~",
+      "pageDown": "\u001b[6~",
+      "insert": "\u001b[2~",
+      "f1": "\u001bOP",
+      "f2": "\u001bOQ",
+      "f3": "\u001bOR",
+      "f4": "\u001bOS",
+      "f5": "\u001b[15~",
+      "f6": "\u001b[17~",
+      "f7": "\u001b[18~",
+      "f8": "\u001b[19~",
+      "f9": "\u001b[20~",
+      "f10": "\u001b[21~",
+      "f11": "\u001b[23~",
+      "f12": "\u001b[24~",
+      "ctrlC": "\u0003",
+      "ctrlD": "\u0004",
+      "ctrlZ": "\u001a",
+      "ctrlL": "\f",
+      "ctrlR": "\u0012",
+      "ctrlA": "\u0001",
+      "ctrlE": "\u0005",
+      "ctrlW": "\u0017",
+      "ctrlU": "\u0015",
+      "ctrlK": "\u000b",
+      "ctrlO": "\u000f",
+      "ctrlB": "\u0002"
+    },
+    "app": {
+      "arrowUp": "\u001bOA",
+      "arrowDown": "\u001bOB",
+      "arrowRight": "\u001bOC",
+      "arrowLeft": "\u001bOD",
+      "home": "\u001bOH",
+      "end": "\u001bOF"
+    },
+    "modified": [
+      {
+        "key": "arrowUp",
+        "ctrl": true,
+        "types": "\u001b[1;5A"
+      },
+      {
+        "key": "arrowLeft",
+        "alt": true,
+        "types": "\u001b[1;3D"
+      },
+      {
+        "key": "arrowRight",
+        "shift": true,
+        "ctrl": true,
+        "types": "\u001b[1;6C"
+      },
+      {
+        "key": "arrowUp",
+        "ctrl": true,
+        "app": true,
+        "types": "\u001b[1;5A"
+      },
+      {
+        "key": "home",
+        "shift": true,
+        "types": "\u001b[1;2H"
+      },
+      {
+        "key": "delete",
+        "ctrl": true,
+        "types": "\u001b[3;5~"
+      },
+      {
+        "key": "pageUp",
+        "alt": true,
+        "types": "\u001b[5;3~"
+      },
+      {
+        "key": "f5",
+        "ctrl": true,
+        "types": "\u001b[15;5~"
+      },
+      {
+        "key": "f1",
+        "shift": true,
+        "types": "\u001b[1;2P"
+      },
+      {
+        "key": "tab",
+        "shift": true,
+        "types": "\u001b[Z"
+      },
+      {
+        "key": "escape",
+        "alt": true,
+        "types": "\u001b\u001b"
+      },
+      {
+        "key": "enter",
+        "alt": true,
+        "types": "\u001b\r"
+      },
+      {
+        "key": "backspace",
+        "ctrl": true,
+        "types": "\b"
+      },
+      {
+        "key": "backspace",
+        "alt": true,
+        "types": "\u001b"
+      }
+    ],
+    "text": [
+      {
+        "text": "c",
+        "ctrl": true,
+        "types": "\u0003"
+      },
+      {
+        "text": "C",
+        "ctrl": true,
+        "types": "\u0003"
+      },
+      {
+        "text": "[",
+        "ctrl": true,
+        "types": "\u001b"
+      },
+      {
+        "text": " ",
+        "ctrl": true,
+        "types": "\u0000"
+      },
+      {
+        "text": "/",
+        "ctrl": true,
+        "types": "\u001f"
+      },
+      {
+        "text": "?",
+        "ctrl": true,
+        "types": ""
+      },
+      {
+        "text": "x",
+        "alt": true,
+        "types": "\u001bx"
+      },
+      {
+        "text": "d",
+        "ctrl": true,
+        "alt": true,
+        "types": "\u001b\u0004"
+      },
+      {
+        "text": "中",
+        "ctrl": true,
+        "types": "中"
+      },
+      {
+        "text": "ab",
+        "ctrl": true,
+        "types": "\u0001b"
+      }
+    ]
+  },
+  "replies": {
+    "comment": "What the phone's terminal says by itself (answers to the program's queries, focus reports) is not typed: the computer's own terminal answers. Orca routes these with a query-reply flag; Duolo's phone drops them. drop: whole onData chunks the phone doesn't send; keep: typed as is.",
+    "drop": [
+      "\u001b[?1;2c",
+      "\u001b[>0;276;0c",
+      "\u001b[12;40R",
+      "\u001b[0n",
+      "\u001b[I",
+      "\u001b[O",
+      "\u001b]11;rgb:1e1e/1e1e/1e1e\u0007",
+      "\u001b]10;rgb:ffff/ffff/ffff\u001b\\",
+      "\u001bP1$r0m\u001b\\",
+      "\u001b[?2004;2$y",
+      "\u001b[8;24;80t"
+    ],
+    "keep": [
+      "a",
+      "\u001b[A",
+      "\u001bOA",
+      "\r",
+      "\u001b[200~pasted\u001b[201~",
+      "\u001b[1;5C",
+      "中文",
+      "\u001b[3~",
+      "\u001b[<0;10;5M"
+    ]
+  }
+}

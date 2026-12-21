@@ -107,6 +107,8 @@
   --term-bright-cyan: #8dd0d0;
   --term-bright-white: #f2f2f2;
   --radius: 8px;
+  /* The bars along the window's bottom (sidebar, terminal, side panels) share one height, so their top lines align. */
+  --foot-h: 34px;
   /* Roboto 没有的字（中日韩等）落到各系统自己的字体。 */
   --sans: "Roboto Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans", "Apple SD Gothic Neo",
     "Microsoft YaHei", "Noto Sans", "Noto Sans CJK SC", sans-serif;
@@ -419,6 +421,11 @@ body.is-resizing * {
   color: var(--faint);
   font-size: 12px;
 }
+/* A task being made: no actions yet, its spinner where the state goes. */
+.task-row.is-preparing {
+  cursor: default;
+  opacity: 0.75;
+}
 .task-row {
   position: relative;
   display: flex;
@@ -717,7 +724,7 @@ body.is-resizing * {
 .sidebar-foot,
 .task-footer {
   flex: none;
-  height: 34px;
+  height: var(--foot-h);
   display: flex;
   align-items: center;
   border-top: 1px solid var(--line);
@@ -1060,6 +1067,13 @@ body.is-resizing * {
   color: var(--muted);
   font-size: 12px;
   line-height: 1.5;
+}
+/* The phone app's install code beside "Install Duolo on your phone" (side panel, first-run guide, Settings → Phone). */
+.install-qr {
+  flex: none;
+  border-radius: 6px;
+  background: #fff; /* fixed: QR codes need a white background in every theme */
+  padding: 3px;
 }
 .phone-panel-qr {
   display: flex;
@@ -2222,6 +2236,15 @@ body.is-dragging-pane * {
   padding: 4px;
   box-shadow: 0 12px 32px rgba(var(--shadow-rgb), 0.45);
 }
+/* A menu row with a toggle after the item (a multi-repo task's repositories). */
+.menu-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.menu-row > .menu-item {
+  min-width: 0;
+}
 .menu-item {
   display: flex;
   align-items: center;
@@ -2280,23 +2303,29 @@ body.is-dragging-pane * {
   border-bottom: 1px solid var(--line);
 }
 /* 写代码的 Agent 的图标，点开换谁写、谁审 */
-.agent-switch {
+.topbar-agent {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+/* Who does the task, at the left of its footer: click to hand it to another agent. */
+.foot-agent {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 160px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 26px;
-  margin-left: -5px;
+  margin-left: -4px;
   padding: 0 6px 0 7px;
   border-radius: 6px;
   color: var(--text);
-  font-size: 12.5px;
+  font-size: 12px;
   white-space: nowrap;
 }
-.agent-switch:hover {
+.foot-agent:hover {
   background: var(--hover);
-}
-.agent-switch.is-open {
-  background: var(--active);
 }
 .topbar .dropdown {
   width: 260px;
@@ -2659,16 +2688,28 @@ body.is-dragging-pane * {
   gap: 6px;
   margin-top: 8px;
 }
-.review-foot[hidden] {
-  display: none;
-}
 .review-foot {
   position: relative;
+  flex: none;
+  height: var(--foot-h);
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px 16px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
   border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+/* One line, as tall as the other bottom bars: small buttons, long labels cut rather than wrapped. */
+.review-foot > * {
+  min-width: 0;
+}
+.review-foot .btn {
+  min-width: 0;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
 }
 /* The footer may sit at the window's bottom edge, or low in a short split pane: the reviewer menu spans the panel and
    opens upward by default; ReviewPanel measures the room and flips it or caps its height, the list scrolling. */
@@ -2677,7 +2718,7 @@ body.is-dragging-pane * {
 }
 .review-foot .dropdown {
   top: auto;
-  bottom: calc(100% - 8px);
+  bottom: calc(100% - 4px);
   left: 12px;
   right: 12px;
   width: auto;
@@ -2703,6 +2744,7 @@ body.is-dragging-pane * {
   border-bottom-right-radius: 0;
 }
 .review-foot .btn-split > .btn:nth-child(2) {
+  flex: none;
   margin-left: 1px;
   padding: 0 6px;
   border-top-left-radius: 0;
@@ -3263,8 +3305,8 @@ body.is-dragging-pane * {
 .new-task-input {
   display: block;
   width: 100%;
-  min-height: 64px;
-  padding: 16px 16px 8px;
+  min-height: 84px;
+  padding: 8px 16px 8px;
   resize: none;
   border: 0;
   outline: none;
@@ -3287,11 +3329,311 @@ body.is-dragging-pane * {
   color: var(--muted);
   font-size: 12.5px;
 }
-.new-task-bar {
+/* New task, top to bottom: the project (or a quick task) and closing, the request, where and who a row each, then
+   what goes with the request and starting. */
+.new-task-head {
   display: flex;
   align-items: center;
+  gap: 8px;
+  padding: 10px 10px 0 10px;
+}
+.new-task-head .project-chip {
+  height: 26px;
+  padding: 0 8px;
   gap: 6px;
-  padding: 0 10px 10px 14px;
+  background: none;
+  border-color: transparent;
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 500;
+}
+.new-task-head .project-chip:hover,
+.new-task-head .project-chip.is-open {
+  background: var(--chip-hover);
+}
+.new-task-head .project-chip svg {
+  color: var(--dim);
+}
+.new-task-issue {
+  padding: 10px 16px 0;
+}
+.tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.tool-btn:hover,
+.tool-btn.is-on {
+  background: var(--control);
+  color: var(--text);
+}
+.tool-btn.is-recording {
+  color: var(--need-text);
+}
+.tool-btn:disabled {
+  opacity: 0.5;
+}
+/* Where and who, a row each: a short label, then what's chosen, light until hovered; it opens its menu under it. */
+.new-task-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 14px;
+  row-gap: 2px;
+  margin: 0 12px;
+  padding: 6px 0 8px 4px;
+  border-top: 1px solid var(--line);
+}
+.field-row {
+  display: contents;
+}
+.field-label {
+  align-self: center;
+  color: var(--dim);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.field-value {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 30px;
+}
+.field-value > .menu.dropdown {
+  top: calc(100% + 2px);
+}
+.field-value > .menu.dropdown:has(.scope-menu) {
+  width: min(440px, calc(100vw - 48px));
+}
+.field-arrow {
+  padding: 0 2px;
+  font-size: 12px;
+}
+.new-task-fields .field-value .repos-chip {
+  gap: 6px;
+  padding: 0 4px;
+}
+.repo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--chip-border);
+  background: var(--control);
+  color: var(--text);
+  font-size: 12px;
+}
+.repo-pill-base {
+  color: var(--dim);
+  font: 11px var(--mono);
+}
+.new-task-fields .field-value .more-chip {
+  color: var(--dim);
+  font-size: 12px;
+}
+.new-task-fields .field-value .chip {
+  max-width: 100%;
+  height: 26px;
+  padding: 0 6px;
+  gap: 5px;
+  background: none;
+  border-color: transparent;
+  color: var(--text-strong);
+  font-size: 13px;
+}
+.new-task-fields .field-value .chip.mono {
+  font: 12.5px var(--mono);
+}
+.new-task-fields .field-value .chip:hover,
+.new-task-fields .field-value .chip.is-open {
+  background: var(--chip-hover);
+  box-shadow: none;
+}
+.new-task-fields .field-value .chip svg {
+  color: var(--dim);
+}
+.new-task-fields .field-value .branch-chip.is-auto {
+  color: var(--dim);
+}
+.new-task-fields .chip svg.is-flipped {
+  transform: rotate(180deg);
+}
+.chip-caret {
+  opacity: 0.7;
+}
+.new-task-more {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 6px;
+  margin-top: 8px;
+}
+.new-task-more[hidden],
+.more-row[hidden] {
+  display: none;
+}
+.more-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.more-label {
+  flex: none;
+  width: 84px;
+  color: var(--dim);
+}
+.more-row .segmented {
+  margin-right: 0;
+}
+.new-task-foot {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 10px 10px 10px;
+  border-top: 1px solid var(--line);
+}
+.new-task-foot .again-toggle {
+  margin-right: 10px;
+}
+.new-task-foot .tool-btn {
+  width: 28px;
+  height: 28px;
+  justify-content: center;
+  padding: 0;
+}
+.send-key {
+  font: 11px var(--sans);
+  opacity: 0.55;
+}
+.again-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.again-toggle:hover {
+  color: var(--text);
+}
+.switch {
+  position: relative;
+  flex: none;
+  width: 24px;
+  height: 14px;
+  border-radius: 7px;
+  background: var(--control);
+  border: 1px solid var(--chip-border);
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.15s;
+}
+.switch.is-on {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+.switch.is-on::after {
+  background: var(--on-accent);
+  transform: translateX(10px);
+}
+/* The repositories a task changes: a box each, the chosen ones first and in order, each with its starting branch. */
+.scope-repos.is-dragging {
+  cursor: grabbing;
+}
+.scope-repo {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 0 6px 0 2px;
+  border-radius: 6px;
+}
+.scope-repo:hover {
+  background: var(--hover);
+}
+.scope-repo.drop-before {
+  box-shadow: inset 0 2px 0 var(--focus);
+}
+.scope-drop-end {
+  height: 2px;
+  margin: 0 6px;
+  background: var(--focus);
+}
+.scope-grip {
+  flex: none;
+  width: 14px;
+  display: grid;
+  place-items: center;
+  color: var(--dim);
+  cursor: grab;
+}
+.scope-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.scope-repo.is-on .scope-check {
+  color: var(--text-strong);
+}
+.scope-check:disabled {
+  cursor: default;
+}
+.scope-first {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: rgba(var(--focus-rgb), 0.16);
+  color: var(--focus);
+  font-size: 11px;
+  line-height: 18px;
+}
+.scope-up {
+  width: 22px;
+  height: 22px;
+  opacity: 0;
+}
+.scope-repo:hover .scope-up,
+.scope-up:focus-visible {
+  opacity: 1;
+}
+.scope-from {
+  flex: none;
+  font-size: 12px;
+}
+.scope-base {
+  max-width: 170px;
+}
+.scope-branch {
+  padding: 2px 8px 6px;
+}
+.menu-back {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+}
+.menu-back:hover {
+  color: var(--text);
 }
 .dropdown-anchor {
   position: relative;
@@ -3330,10 +3672,13 @@ body.is-dragging-pane * {
 }
 .send-btn {
   flex: none;
-  width: 30px;
   height: 30px;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px 0 10px;
+  font-size: 13px;
+  font-weight: 600;
   margin-left: 2px;
   border-radius: 8px;
   background: var(--inverse);
@@ -3451,20 +3796,6 @@ body.is-dragging-pane * {
   border-color: var(--focus);
   background: rgba(var(--focus-rgb), 0.07);
   color: var(--link-strong);
-}
-.repo-list {
-  display: flex;
-  flex-direction: column;
-  padding: 4px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--side);
-}
-.repo-list-head {
-  padding: 6px 10px 4px;
-  color: var(--dim);
-  font-size: 11.5px;
-  font-weight: 500;
 }
 .repo {
   display: flex;
@@ -3886,9 +4217,6 @@ body.is-dragging-pane * {
   align-items: center;
   gap: 8px;
 }
-.new-task-bar > :not(.agent-picker):not(.account-picker):not(.grow) {
-  flex-shrink: 0;
-}
 .menu-title,
 .menu-hint {
   padding: 6px 10px 4px;
@@ -3936,42 +4264,253 @@ body.is-dragging-pane * {
   color: var(--dim);
 }
 
-/* 添加项目：三个入口，下面是新建文件夹 / 克隆的表单，或者找到的仓库 */
+/* Add Project: one box (URLs to clone, a new project's name, or the folders chosen), a line saying what will be
+   made, and the actions under it. */
 .add-project-dialog {
-  width: min(560px, calc(100vw - 32px));
+  width: min(540px, calc(100vw - 32px));
+}
+.add-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.add-head h2 {
+  margin: 0;
 }
 .add-project {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-}
-.add-options {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
-.add-option {
+.add-box {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--text);
+}
+.add-input {
+  resize: none;
+  font: 14px/1.6 var(--sans);
+  outline: none;
+  user-select: text;
+}
+.add-input.mono {
+  font: 13px/1.7 var(--mono);
+}
+.add-input:focus {
+  border-color: var(--line-focus);
+}
+.add-folders {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 12px;
-  border-radius: 10px;
-  border: 1px solid var(--line-strong);
-  background: var(--raised);
-  color: var(--text);
+  padding: 4px 6px;
+}
+.add-folder {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 4px;
+  min-width: 0;
+}
+.add-folder .meta {
+  font: 11.5px var(--mono);
+  min-width: 0;
+}
+.add-folder .dim {
+  flex: none;
+  color: var(--dim);
+}
+.add-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  min-width: 0;
+}
+.add-hint .link-btn {
+  flex: none;
+}
+.add-hint.is-warn {
+  color: var(--need-text);
+}
+.add-group {
+  height: 26px;
+  width: 180px;
   font-size: 12.5px;
-  text-align: left;
 }
-.add-option:hover {
+.add-project .add-foot {
+  margin-top: 6px;
+}
+.add-project .repo {
+  height: 34px;
+}
+.add-project .repo.is-on {
+  background: var(--active);
+}
+.add-project .repo svg {
+  flex: none;
+}
+.add-project .repo .dim {
+  color: var(--dim);
+}
+.add-empty {
+  padding: 8px 10px;
+  line-height: 1.5;
+}
+.add-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.add-foot .add-host {
+  margin: 0;
+}
+.add-foot .add-host select {
+  width: auto;
+}
+.repo-tag {
+  flex: none;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 7px;
+  border-radius: 6px;
   background: var(--hover);
-}
-.add-option.is-active {
-  border-color: var(--focus);
-  box-shadow: 0 0 0 1px var(--focus);
-}
-.add-option svg {
   color: var(--muted);
+  font: 11.5px var(--mono);
+}
+.github-repos {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--side);
+}
+.github-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.github-list .meta {
+  font-family: var(--sans);
+}
+.add-repos {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--side);
+  max-height: 240px;
+  overflow-y: auto;
+}
+.add-repo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 10px;
+  min-width: 0;
+}
+.add-repo .meta {
+  font: 11.5px var(--mono);
+  min-width: 0;
+}
+.add-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--sans) !important;
+}
+.add-state .ok {
+  color: var(--pass);
+}
+
+/* A project's repositories (project settings): each with the branch new tasks start from in it. */
+.dialog.project-repos {
+  width: min(560px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.dialog.project-repos h2 {
+  margin: 0;
+}
+.project-repos-list {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--side);
+}
+/* A repository's branch menu opens over the rows below and out of the list, never clipped by it. */
+.project-repo .dropdown {
+  left: auto;
+  right: 0;
+  z-index: 2;
+}
+.project-repo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 6px 0 10px;
+  min-width: 0;
+}
+.project-repo > svg {
+  flex: none;
+}
+.project-repo-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-weight: 500;
+}
+.project-repo-name .meta {
+  font-size: 11px;
+  font-weight: 400;
+}
+.project-repo .chip {
+  max-width: 200px;
+}
+.icon-btn-space {
+  flex: none;
+  width: 26px;
+}
+.project-repo-end {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  min-width: 72px;
+}
+.project-repos-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.project-repos-add {
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+}
+.side-project.is-preparing {
+  opacity: 0.75;
+}
+.side-project.is-preparing .side-project-head .meta {
+  flex: none;
+  font-size: 11px;
 }
 .add-form {
   display: flex;
@@ -3983,6 +4522,12 @@ body.is-dragging-pane * {
   align-items: center;
   gap: 10px;
   min-width: 0;
+}
+.add-form-row .link-btn,
+.add-foot .link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .text-input {
   height: 32px;
@@ -4002,14 +4547,6 @@ body.is-dragging-pane * {
   border-color: var(--focus);
 }
 
-/* 新建任务：在哪里改（项目 / 仓库 / 基准分支 → 新分支） */
-.new-task-where {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 0 14px 8px;
-}
 .chip.is-warn {
   color: var(--need-text);
   border-color: rgba(var(--need-rgb), 0.4);
@@ -5258,18 +5795,15 @@ body.is-dragging-pane * {
   overflow: auto;
   user-select: text;
 }
-.changes-foot {
-  align-items: center;
-  flex-wrap: wrap;
-}
 .changes-foot .btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  flex: none;
 }
 .changes-foot .meta {
   color: var(--muted);
   font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .spin {
   animation: spin 0.9s linear infinite;
@@ -5437,6 +5971,17 @@ body.is-dragging-pane * {
   color: var(--dim);
   font-size: 12px;
 }
+/* Commit and merge: push afterwards, and what it will do, in order. */
+.merge-push {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+.dialog p.merge-steps {
+  margin: 10px 0 0;
+  color: var(--text);
+}
 .dialog p.changes-error {
   margin-top: 12px;
   color: var(--danger);
@@ -5455,7 +6000,9 @@ body.is-dragging-pane * {
   top: auto;
   bottom: 32px;
 }
-.permission-item {
+/* Two lines each (name and hint): taller than a plain list item, so this must beat `.menu-list .menu-item`. */
+.permission-item,
+.menu-list .permission-item {
   height: auto;
   align-items: flex-start;
   padding: 6px 8px;
@@ -6586,14 +7133,32 @@ html[data-page-hidden] :is(
 .task-footer .ctx-insert { color: var(--link); white-space: nowrap; }
 .task-footer .ctx-menu, .task-footer .ctx-preview { position: absolute; bottom: 100%; left: 10px; width: min(390px, 100% - 20px); z-index: 8; }
 .task-footer .ctx-preview { margin: 0; max-height: 34vh; border: 1px solid var(--border); background: var(--popover); }
+.task-footer .segmented { flex: none; margin-right: 0; }
+.task-footer .permission-anchor { flex: none; }
+/* At the footer's left end the permission menu opens upward and to the right. */
+.task-footer .permission-anchor.is-up > .dropdown { left: 0; right: auto; bottom: 30px; }
+/* Menus opening from the footer read like any other menu, not in the footer's small dim text. */
+.task-footer .menu { color: var(--text); font-size: 13px; }
+/* Room for all the permission levels above the footer; it scrolls only in a short window. */
+.task-footer .permission-anchor .menu-list { max-height: min(420px, calc(100vh - 160px)); }
+/* Merging, at the right end: a pull request, and merging into the base (or handing its conflicts to the agent). */
+.foot-merge { position: relative; flex: 0 1 auto; min-width: 0; display: flex; gap: 6px; }
+.foot-merge .btn { min-width: 0; white-space: nowrap; }
+.foot-merge-item { display: flex; min-width: 0; }
+.foot-merge-item .btn { max-width: 100%; }
+.foot-merge .is-conflict { color: var(--need); }
 .ctx-search {
   display: flex; align-items: center; gap: 8px; position: sticky; top: -5px; background: var(--popover);
   padding: 7px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); color: var(--dim);
 }
 .ctx-search input { width: 0; flex: 1; border: 0; padding: 0; outline: 0; color: var(--text); background: transparent; }
 .ctx-search kbd { font-size: 11px; }
+@container (max-width: 640px) {
+  .task-footer .foot-agent > span { display: none; }
+}
 @container (max-width: 475px) {
   .task-footer .ctx-trigger span { display: none; }
+  .foot-merge .btn > span { display: none; }
   .task-footer:has(.ctx-chips) .ctx-activity :is(span, svg:last-child) { display: none; }
   .task-footer:has(.ctx-chips) .ctx-activity svg:first-child { display: block; }
 }
@@ -7015,4 +7580,33 @@ html[data-page-hidden] :is(
 }
 .history-bar .settings-segmented button:disabled {
   opacity: 0.6;
+}
+
+/* A checkbox with its label on one line, in a dialog. */
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+/* A repository in a multi-repo task's pull request menu: its name and branch, then its pull request. */
+.pr-row {
+  gap: 8px;
+  cursor: default;
+}
+.pr-row-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.menu-title.row {
+  display: flex;
+  align-items: center;
+}
+.checks-pass {
+  color: var(--pass);
+}
+.checks-fail {
+  color: var(--danger);
 }

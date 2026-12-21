@@ -1,6 +1,17 @@
 {
   "comment": "必须一致的行为。timeline 的 fresh 是换账号时开的新会话（fresh_session），current 表示之后没再换过写代码的 Agent、还能接回原会话。timeline 的 account 是额度用完后怎么接着做的（account_switched、no_account_left）：note 是 switched（换了账号）、back（额度恢复后用原账号）、failed（没能启动）或 waiting（所有账号都用完了，resetsAt 是 Unix 毫秒）；开了新会话的换号由 fresh 说，不再单独一项。timeline 的 earlier 是 Duolo Bot 之前几次对话的段数（conversation_started 之前的，没有时是 0）。rows 的状态由 Rust（wire.rs 的 TaskState）测；手机端拿样例里的 state 测分组和第二行。markdown 是 Agent 的话怎么分块（手机上显示用）。Swift 和 Kotlin 的测试都读这一份。",
   "voiceStart": { "type": "start", "organize": true },
+  "voiceFinalWaitMs": { "comment": "After the user stops: how long to wait for the server's final result before sending what was heard live (heard), or when nothing was heard yet (unheard: longer than the server's own 15 s wait). The desktop (cloud.rs) waits the same.", "heard": 3000, "unheard": 20000 },
+  "voiceHeardLive": {
+    "comment": "With no final result, what was heard live goes: the latest result, unless it lost a fifth or more of the longest one so far (the service dropped earlier sentences, not just corrected a word). The desktop (cloud.rs heard_live) does the same.",
+    "cases": [
+      { "latest": "fix the login page", "longest": "fix the login", "out": "fix the login page" },
+      { "latest": "fix the log-in page", "longest": "fix the login pages", "out": "fix the log-in page" },
+      { "latest": "Second sentence here.", "longest": "First sentence here. Second sentence here.", "out": "First sentence here. Second sentence here." },
+      { "latest": "第二句话。", "longest": "第一句话说完了。第二句话。", "out": "第一句话说完了。第二句话。" },
+      { "latest": "", "longest": "Fix the login page.", "out": "Fix the login page." }
+    ]
+  },
   "preview": [
     { "in": "", "out": "" },
     { "in": "Done.", "out": "Done." },
@@ -140,7 +151,8 @@
       "closed": false
     },
     {"name": "running out of usage: switched, back, a new session (said by its own item), a failed start, waiting, and a new session that failed to start", "events": [{"task": 2, "seq": 1, "at": 1, "type": "message", "speaker": "user", "agent": 0, "text": "Fix login"}, {"task": 2, "seq": 2, "at": 2, "type": "account_switched", "agent": 0, "from": "", "to": "ab12cd34ef56ab78"}, {"task": 2, "seq": 3, "at": 3, "type": "account_switched", "agent": 0, "from": "ab12cd34ef56ab78", "to": "ab12cd34ef56ab78"}, {"task": 2, "seq": 4, "at": 4, "type": "fresh_session", "from": 0, "to": 1, "tokens": 40002, "window": 200000}, {"task": 2, "seq": 5, "at": 5, "type": "account_switched", "agent": 1, "from": "ab12cd34ef56ab78", "to": "", "fresh": true}, {"task": 2, "seq": 6, "at": 6, "type": "account_switched", "agent": 1, "from": "", "to": "9f00aa11bb22cc33", "resumed": false}, {"task": 2, "seq": 7, "at": 7, "type": "no_account_left", "agent": 1, "resets_at": 1795361000000}, {"task": 2, "seq": 8, "at": 8, "type": "no_account_left", "agent": 1}, {"task": 2, "seq": 9, "at": 9, "type": "fresh_session", "from": 1, "to": 2, "tokens": 50000, "window": 200000}, {"task": 2, "seq": 10, "at": 10, "type": "account_switched", "agent": 2, "from": "", "to": "9f00aa11bb22cc33", "fresh": true, "resumed": false}], "items": [{"kind": "user", "seq": 1, "text": "Fix login"}, {"kind": "account", "seq": 2, "note": "switched", "resetsAt": null}, {"kind": "account", "seq": 3, "note": "back", "resetsAt": null}, {"kind": "fresh", "seq": 4, "tokens": 40002, "window": 200000, "current": false}, {"kind": "account", "seq": 6, "note": "failed", "resetsAt": null}, {"kind": "account", "seq": 7, "note": "waiting", "resetsAt": 1795361000000}, {"kind": "account", "seq": 8, "note": "waiting", "resetsAt": null}, {"kind": "fresh", "seq": 9, "tokens": 50000, "window": 200000, "current": true}, {"kind": "account", "seq": 10, "note": "failed", "resetsAt": null}], "earlier": 0, "activity": null, "diff": null, "closed": false},
-    {"name": "what Duolo told the bot folds into one item with the bot's answers, until the user speaks", "events": [{"task": 1, "seq": 1, "at": 1, "type": "message", "speaker": "user", "agent": 0, "text": "Split the export"}, {"task": 1, "seq": 2, "at": 2, "type": "message", "speaker": "agent", "agent": 0, "text": "On it"}, {"task": 1, "seq": 3, "at": 3, "type": "notice", "agent": 0, "text": "#94 stopped"}, {"task": 1, "seq": 4, "at": 4, "type": "tool", "agent": 0, "tool": "Read", "target": "a.ts"}, {"task": 1, "seq": 5, "at": 5, "type": "message", "speaker": "agent", "agent": 0, "text": "Reviewed #94"}, {"task": 1, "seq": 6, "at": 6, "type": "notice", "agent": 0, "text": "Daily summary"}, {"task": 1, "seq": 7, "at": 7, "type": "message", "speaker": "agent", "agent": 0, "text": "Noted"}, {"task": 1, "seq": 8, "at": 8, "type": "message", "speaker": "user", "agent": 0, "text": "Next"}], "items": [{"kind": "user", "seq": 1, "text": "Split the export"}, {"kind": "agent", "seq": 2, "text": "On it"}, {"kind": "notices", "seq": 3, "items": [{"kind": "notice", "seq": 3, "text": "#94 stopped"}, {"kind": "steps", "seq": 4, "read": 1, "edit": 0, "run": 0, "other": 0, "steps": ["read a.ts"]}, {"kind": "agent", "seq": 5, "text": "Reviewed #94"}, {"kind": "notice", "seq": 6, "text": "Daily summary"}, {"kind": "agent", "seq": 7, "text": "Noted"}]}, {"kind": "user", "seq": 8, "text": "Next"}], "earlier": 0, "activity": null, "diff": null, "closed": false}
+    {"name": "what Duolo told the bot folds into one item with the bot's answers, until the user speaks", "events": [{"task": 1, "seq": 1, "at": 1, "type": "message", "speaker": "user", "agent": 0, "text": "Split the export"}, {"task": 1, "seq": 2, "at": 2, "type": "message", "speaker": "agent", "agent": 0, "text": "On it"}, {"task": 1, "seq": 3, "at": 3, "type": "notice", "agent": 0, "text": "#94 stopped"}, {"task": 1, "seq": 4, "at": 4, "type": "tool", "agent": 0, "tool": "Read", "target": "a.ts"}, {"task": 1, "seq": 5, "at": 5, "type": "message", "speaker": "agent", "agent": 0, "text": "Reviewed #94"}, {"task": 1, "seq": 6, "at": 6, "type": "notice", "agent": 0, "text": "Daily summary"}, {"task": 1, "seq": 7, "at": 7, "type": "message", "speaker": "agent", "agent": 0, "text": "Noted"}, {"task": 1, "seq": 8, "at": 8, "type": "message", "speaker": "user", "agent": 0, "text": "Next"}], "items": [{"kind": "user", "seq": 1, "text": "Split the export"}, {"kind": "agent", "seq": 2, "text": "On it"}, {"kind": "notices", "seq": 3, "items": [{"kind": "notice", "seq": 3, "text": "#94 stopped"}, {"kind": "steps", "seq": 4, "read": 1, "edit": 0, "run": 0, "other": 0, "steps": ["read a.ts"]}, {"kind": "agent", "seq": 5, "text": "Reviewed #94"}, {"kind": "notice", "seq": 6, "text": "Daily summary"}, {"kind": "agent", "seq": 7, "text": "Noted"}]}, {"kind": "user", "seq": 8, "text": "Next"}], "earlier": 0, "activity": null, "diff": null, "closed": false},
+    {"name": "a turn the agent couldn't do says why, in its own words, where the conversation is", "events": [{"task": 3, "seq": 1, "at": 1, "type": "message", "speaker": "user", "agent": 0, "text": "Fix login"}, {"task": 3, "seq": 2, "at": 2, "type": "agent_error", "agent": 0, "text": "No API key found for the selected model."}, {"task": 3, "seq": 3, "at": 3, "type": "message", "speaker": "user", "agent": 0, "text": "Try again"}, {"task": 3, "seq": 4, "at": 4, "type": "message", "speaker": "agent", "agent": 0, "text": "Done"}], "items": [{"kind": "user", "seq": 1, "text": "Fix login"}, {"kind": "error", "seq": 2, "text": "No API key found for the selected model."}, {"kind": "user", "seq": 3, "text": "Try again"}, {"kind": "agent", "seq": 4, "text": "Done"}], "earlier": 0, "activity": null, "diff": null, "closed": false}
   ],
   "pairing": {
     "valid": [
@@ -585,5 +597,267 @@
       {"name": "paused after failing", "autoPaused": true, "runs": ["ok"], "out": true}
     ]
   },
-  "forms": {"comment": "A form an agent asks in chat mode (PromptOverview.questions, crates/duolo-core/src/event.rs Question): every question needs an answer that fits it before the form is sent, all at once (answer_form). fits: the picked options exist, no repeats, at most one unless multi; own words only where other is true or there are no options; and something is answered except for textInput dialogs which allow empty values and preserve whitespace. toggle: tapping option `option` ticks or unticks it in a multi-select, and in a single choice picks it (again: unpicks it) and drops the words written. write: words written for a single choice stand instead of its picked option; in a multi-select they go with the ticked ones.", "fits": [{"name": "a text dialog accepts an empty answer", "question": {"header": "", "question": "Edit", "options": [], "multi": false, "other": false, "secret": false, "textInput": {"multiline": true, "prefill": "  First\n  Second\n", "placeholder": ""}}, "answer": {}, "out": true}, {"name": "nothing", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {}, "out": false}, {"name": "one", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"picked": [1]}, "out": true}, {"name": "two of a single choice", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"picked": [0, 1]}, "out": false}, {"name": "two of a multi-select", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": false, "secret": false}, "answer": {"picked": [0, 1]}, "out": true}, {"name": "repeated", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": false, "secret": false}, "answer": {"picked": [0, 0]}, "out": false}, {"name": "no such option", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"picked": [2]}, "out": false}, {"name": "words where none are taken", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"text": "Green"}, "out": false}, {"name": "own words", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"text": "Green"}, "out": true}, {"name": "blank words", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"text": "  "}, "out": false}, {"name": "words only", "question": {"header": "", "question": "Which?", "options": [], "multi": false, "other": false, "secret": false}, "answer": {"text": "sk-1"}, "out": true}, {"name": "ticks and words", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": true, "secret": false}, "answer": {"picked": [1], "text": "Green"}, "out": true}], "toggle": [{"name": "tick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": false, "secret": false}, "answer": {"picked": [1]}, "option": 0, "out": {"picked": [0, 1]}}, {"name": "untick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": false, "secret": false}, "answer": {"picked": [0, 1]}, "option": 1, "out": {"picked": [0]}}, {"name": "tick keeps the words", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": true, "secret": false}, "answer": {"text": "Green"}, "option": 1, "out": {"picked": [1], "text": "Green"}}, {"name": "pick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"picked": [0], "text": "Green"}, "option": 1, "out": {"picked": [1]}}, {"name": "unpick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"picked": [1]}, "option": 1, "out": {}}], "write": [{"name": "instead of the pick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"picked": [0]}, "text": "Green", "out": {"text": "Green"}}, {"name": "cleared keeps the pick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"picked": [0], "text": "G"}, "text": "", "out": {"picked": [0]}}, {"name": "with the ticks", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": true, "secret": false}, "answer": {"picked": [0]}, "text": "Green", "out": {"picked": [0], "text": "Green"}}]}
+  "forms": {"comment": "A form an agent asks in chat mode (PromptOverview.questions, crates/duolo-core/src/event.rs Question): every question needs an answer that fits it before the form is sent, all at once (answer_form). fits: the picked options exist, no repeats, at most one unless multi; own words only where other is true or there are no options; and something is answered except for textInput dialogs which allow empty values and preserve whitespace. toggle: tapping option `option` ticks or unticks it in a multi-select, and in a single choice picks it (again: unpicks it) and drops the words written. write: words written for a single choice stand instead of its picked option; in a multi-select they go with the ticked ones.", "fits": [{"name": "a text dialog accepts an empty answer", "question": {"header": "", "question": "Edit", "options": [], "multi": false, "other": false, "secret": false, "textInput": {"multiline": true, "prefill": "  First\n  Second\n", "placeholder": ""}}, "answer": {}, "out": true}, {"name": "nothing", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {}, "out": false}, {"name": "one", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"picked": [1]}, "out": true}, {"name": "two of a single choice", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"picked": [0, 1]}, "out": false}, {"name": "two of a multi-select", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": false, "secret": false}, "answer": {"picked": [0, 1]}, "out": true}, {"name": "repeated", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": false, "secret": false}, "answer": {"picked": [0, 0]}, "out": false}, {"name": "no such option", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"picked": [2]}, "out": false}, {"name": "words where none are taken", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"text": "Green"}, "out": false}, {"name": "own words", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"text": "Green"}, "out": true}, {"name": "blank words", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"text": "  "}, "out": false}, {"name": "words only", "question": {"header": "", "question": "Which?", "options": [], "multi": false, "other": false, "secret": false}, "answer": {"text": "sk-1"}, "out": true}, {"name": "ticks and words", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": true, "secret": false}, "answer": {"picked": [1], "text": "Green"}, "out": true}], "toggle": [{"name": "tick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": false, "secret": false}, "answer": {"picked": [1]}, "option": 0, "out": {"picked": [0, 1]}}, {"name": "untick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": false, "secret": false}, "answer": {"picked": [0, 1]}, "option": 1, "out": {"picked": [0]}}, {"name": "tick keeps the words", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": true, "secret": false}, "answer": {"text": "Green"}, "option": 1, "out": {"picked": [1], "text": "Green"}}, {"name": "pick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"picked": [0], "text": "Green"}, "option": 1, "out": {"picked": [1]}}, {"name": "unpick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"picked": [1]}, "option": 1, "out": {}}], "write": [{"name": "instead of the pick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"picked": [0]}, "text": "Green", "out": {"text": "Green"}}, {"name": "cleared keeps the pick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"picked": [0], "text": "G"}, "text": "", "out": {"picked": [0]}}, {"name": "with the ticks", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": true, "secret": false}, "answer": {"picked": [0]}, "text": "Green", "out": {"picked": [0], "text": "Green"}}]},
+  "appUpdate": {
+    "comment": "Offering a newer phone app (server: GET /v1/app/latest). Asked once a day while the app is in the foreground, an hour after a failed try (due: askedAt is when it was last asked, null for never; a time ahead of the clock counts as never); a server without the route (404) counts as answered with nothing. An iPhone takes `ios`; an Android phone installed by Google Play takes nothing (Play updates it and forbids other channels), any other Android install takes `android`. Offered only when newer than the installed version (x.y.z compared as numbers, missing parts are 0, anything after - or + ignored; a version that doesn't parse is never newer) and not the version dismissed. installLinks: what the in-app scanner recognises as the install QR (an http(s) link whose path is /app), to say it is not a pairing code.",
+    "everyMs": 86400000,
+    "retryMs": 3600000,
+    "newer": [
+      {
+        "latest": "0.2.41",
+        "installed": "0.2.40",
+        "newer": true
+      },
+      {
+        "latest": "0.3.0",
+        "installed": "0.2.40",
+        "newer": true
+      },
+      {
+        "latest": "1.0",
+        "installed": "0.9.9",
+        "newer": true
+      },
+      {
+        "latest": "0.2.10",
+        "installed": "0.2.9",
+        "newer": true
+      },
+      {
+        "latest": "0.2.40",
+        "installed": "0.2.40",
+        "newer": false
+      },
+      {
+        "latest": "0.2.40",
+        "installed": "0.2.40-rc1",
+        "newer": false
+      },
+      {
+        "latest": "0.2.39",
+        "installed": "0.2.40",
+        "newer": false
+      },
+      {
+        "latest": "0.2",
+        "installed": "0.2.0",
+        "newer": false
+      },
+      {
+        "latest": "next",
+        "installed": "0.2.40",
+        "newer": false
+      },
+      {
+        "latest": "0.2.41",
+        "installed": "",
+        "newer": false
+      },
+      {
+        "latest": "-1.0",
+        "installed": "0.2.40",
+        "newer": false
+      },
+      {
+        "latest": "+1.0",
+        "installed": "0.2.40",
+        "newer": false
+      }
+    ],
+    "due": [
+      { "why": "never asked", "askedAt": null, "answered": false, "now": 1000, "due": true },
+      { "why": "answered an hour ago", "askedAt": 0, "answered": true, "now": 3600000, "due": false },
+      { "why": "answered a day ago", "askedAt": 0, "answered": true, "now": 86400000, "due": true },
+      { "why": "failed an hour ago", "askedAt": 0, "answered": false, "now": 3600000, "due": true },
+      { "why": "failed a minute ago", "askedAt": 0, "answered": false, "now": 60000, "due": false },
+      { "why": "the clock went back", "askedAt": 5000, "answered": true, "now": 1000, "due": true }
+    ],
+    "offers": [
+      {
+        "why": "iPhone: the App Store version",
+        "platform": "ios",
+        "fromPlay": false,
+        "installed": "0.2.40",
+        "dismissed": null,
+        "latest": {
+          "ios": {
+            "version": "0.2.41",
+            "url": "https://apps.apple.com/app/id6839929556"
+          },
+          "android": {
+            "version": "0.2.41",
+            "url": "https://duolo.example.org/download/apk",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        },
+        "offer": {
+          "version": "0.2.41",
+          "url": "https://apps.apple.com/app/id6839929556"
+        }
+      },
+      {
+        "why": "Android, not from Google Play: the .apk",
+        "platform": "android",
+        "fromPlay": false,
+        "installed": "0.2.40",
+        "dismissed": null,
+        "latest": {
+          "ios": {
+            "version": "0.2.41",
+            "url": "https://apps.apple.com/app/id6839929556"
+          },
+          "android": {
+            "version": "0.2.41",
+            "url": "https://duolo.example.org/download/apk",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        },
+        "offer": {
+          "version": "0.2.41",
+          "url": "https://duolo.example.org/download/apk"
+        }
+      },
+      {
+        "why": "Android from Google Play: Play updates it",
+        "platform": "android",
+        "fromPlay": true,
+        "installed": "0.2.40",
+        "dismissed": null,
+        "latest": {
+          "ios": {
+            "version": "0.2.41",
+            "url": "https://apps.apple.com/app/id6839929556"
+          },
+          "android": {
+            "version": "0.2.41",
+            "url": "https://duolo.example.org/download/apk",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        },
+        "offer": null
+      },
+      {
+        "why": "already the newest",
+        "platform": "ios",
+        "fromPlay": false,
+        "installed": "0.2.41",
+        "dismissed": null,
+        "latest": {
+          "ios": {
+            "version": "0.2.41",
+            "url": "https://apps.apple.com/app/id6839929556"
+          },
+          "android": {
+            "version": "0.2.41",
+            "url": "https://duolo.example.org/download/apk",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        },
+        "offer": null
+      },
+      {
+        "why": "this version was dismissed",
+        "platform": "android",
+        "fromPlay": false,
+        "installed": "0.2.40",
+        "dismissed": "0.2.41",
+        "latest": {
+          "ios": {
+            "version": "0.2.41",
+            "url": "https://apps.apple.com/app/id6839929556"
+          },
+          "android": {
+            "version": "0.2.41",
+            "url": "https://duolo.example.org/download/apk",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        },
+        "offer": null
+      },
+      {
+        "why": "an older version was dismissed",
+        "platform": "ios",
+        "fromPlay": false,
+        "installed": "0.2.39",
+        "dismissed": "0.2.40",
+        "latest": {
+          "ios": {
+            "version": "0.2.41",
+            "url": "https://apps.apple.com/app/id6839929556"
+          },
+          "android": {
+            "version": "0.2.41",
+            "url": "https://duolo.example.org/download/apk",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        },
+        "offer": {
+          "version": "0.2.41",
+          "url": "https://apps.apple.com/app/id6839929556"
+        }
+      },
+      {
+        "why": "the server knows no version for this system",
+        "platform": "ios",
+        "fromPlay": false,
+        "installed": "0.2.40",
+        "dismissed": null,
+        "latest": {
+          "ios": null,
+          "android": {
+            "version": "0.2.41",
+            "url": "https://duolo.example.org/download/apk",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        },
+        "offer": null
+      },
+      {
+        "why": "an older server without the field",
+        "platform": "android",
+        "fromPlay": false,
+        "installed": "0.2.40",
+        "dismissed": null,
+        "latest": {
+          "ios": {
+            "version": "0.2.41",
+            "url": "https://apps.apple.com/app/id6839929556"
+          }
+        },
+        "offer": null
+      },
+      {
+        "why": "a link that isn't http(s) is not offered",
+        "platform": "android",
+        "fromPlay": false,
+        "installed": "0.2.40",
+        "dismissed": null,
+        "latest": {
+          "android": {
+            "version": "0.2.41",
+            "url": "javascript:alert(1)"
+          }
+        },
+        "offer": null
+      }
+    ],
+    "installLinks": {
+      "yes": [
+        "https://duolo.ottermind.cn/app",
+        "https://relay.example.org:9443/app/",
+        "http://192.168.1.5:8787/app"
+      ],
+      "no": [
+        "https://duolo.ottermind.cn/",
+        "https://duolo.ottermind.cn/apps",
+        "https://example.org/app/extra",
+        "duolo://pair?v=1",
+        "app",
+        "ftp://example.org/app"
+      ]
+    }
+  },
+  "composerHints": {"comment": "What the task page's empty input says, one line at a time (a few seconds each, then the next): first what the input is for (say), then one thing the task panel behind the input's apps button can do. Only what the panel offers now, the most useful first: the terminal while the agent works, the changes once it stopped with some, otherwise handing the task to another agent. deliver: the computer can open a pull request and merge from the phone, so the changes line says that too (deliver in place of changes). images: the message can take photos. learned: the user opened the panel 3 times (learnedAfter) and knows it: only say.", "learnedAfter": 3, "cases": [{"name": "while the agent works, the terminal first", "working": true, "changes": true, "terminal": true, "handoff": true, "images": true, "deliver": false, "learned": false, "hints": ["say", "terminal", "handoff", "changes", "images"]}, {"name": "stopped with changes, the changes first", "working": false, "changes": true, "terminal": true, "handoff": true, "images": true, "deliver": false, "learned": false, "hints": ["say", "changes", "terminal", "handoff", "images"]}, {"name": "stopped without changes, another agent first", "working": false, "changes": false, "terminal": true, "handoff": true, "images": true, "deliver": false, "learned": false, "hints": ["say", "handoff", "terminal", "images"]}, {"name": "only what the panel offers", "working": true, "changes": false, "terminal": false, "handoff": false, "images": false, "deliver": false, "learned": false, "hints": ["say"]}, {"name": "an older computer: no terminal, no handoff", "working": false, "changes": true, "terminal": false, "handoff": false, "images": true, "deliver": false, "learned": false, "hints": ["say", "changes", "images"]}, {"name": "stopped with changes the computer can deliver: the changes and a pull request first", "working": false, "changes": true, "terminal": true, "handoff": true, "images": true, "deliver": true, "learned": false, "hints": ["say", "deliver", "terminal", "handoff", "images"]}, {"name": "no changes: nothing to deliver", "working": false, "changes": false, "terminal": true, "handoff": true, "images": false, "deliver": true, "learned": false, "hints": ["say", "handoff", "terminal"]}, {"name": "learned the panel: only what the input is for", "working": true, "changes": true, "terminal": true, "handoff": true, "images": true, "deliver": true, "learned": true, "hints": ["say"]}]},
+  "nextStep": {"comment": "The line above a task's input saying what comes next once the agent is done (\"3 files changed +42 −8 · Open PR\"): only with changes the computer can deliver (deliver: Feature deliver, a task with a branch), the agent not at work, not under review, the user not typing, and not closed by the user (dismissed: for the changes as they are now, also after a pull request or merge from this phone; changes after that bring it back).", "cases": [{"name": "done with changes", "changes": true, "deliver": true, "working": false, "reviewing": false, "typing": false, "dismissed": false, "out": true}, {"name": "no changes", "changes": false, "deliver": true, "working": false, "reviewing": false, "typing": false, "dismissed": false, "out": false}, {"name": "an older computer can't deliver", "changes": true, "deliver": false, "working": false, "reviewing": false, "typing": false, "dismissed": false, "out": false}, {"name": "still at work", "changes": true, "deliver": true, "working": true, "reviewing": false, "typing": false, "dismissed": false, "out": false}, {"name": "under review", "changes": true, "deliver": true, "working": false, "reviewing": true, "typing": false, "dismissed": false, "out": false}, {"name": "typing", "changes": true, "deliver": true, "working": false, "reviewing": false, "typing": true, "dismissed": false, "out": false}, {"name": "closed by the user", "changes": true, "deliver": true, "working": false, "reviewing": false, "typing": false, "dismissed": true, "out": false}]},
+  "screenChoices": {"comment": "Duolo can't tell what an agent asks (no prompt in the overview, only its screen): the phone shows the question and its numbered options from the bottom of the terminal, to answer by tapping one (it presses that number), instead of the whole screen. The question is after the last horizontal rule (a line of ─ ━ ═, 8 or more) that has options after it, else the whole screen; box borders (lines starting ╭ ╰ ┌ └ ┏ ┗ ╔ ╚, and │ ┃ ║ at either end) are dropped. An option is a line starting (after spaces and a ❯ > › marker) with a digit 1-9 and . or ), then its text; current: it has the marker. Lines after an option indented past its digit are its detail; a line not indented past it ends the options and it and the rest are the footer. question: the non-blank lines before the first option, trimmed. With no options, question is the non-blank lines of that part and options is empty.", "cases": [{"name": "Claude Code's question after a rule, with descriptions and a footer", "screen": "⏺ Searched for 1 pattern, ran 10 shell commands\n❯ 另外我的手机端打开终端后没有适配手机端的样式\n⏺ Windows 的 CI 测试已全部通过\n─────────────────────────────────────────────\n   Ask   终端大小 ✔   发版   Submit\n   v0.2.44 草稿怎么处理？\n ❯ 1. 现在先发布 v0.2.44 (Recommended)\n      包都已打好签好，修复放到下一版\n   2. 不发，等终端改好一起发\n      删掉 v0.2.44 草稿\n   3. Type something else\n ↑/↓ to navigate · ←/→ to switch · enter to select\n", "question": ["Ask   终端大小 ✔   发版   Submit", "v0.2.44 草稿怎么处理？"], "options": [{"key": "1", "text": "现在先发布 v0.2.44 (Recommended)", "detail": ["包都已打好签好，修复放到下一版"], "current": true}, {"key": "2", "text": "不发，等终端改好一起发", "detail": ["删掉 v0.2.44 草稿"], "current": false}, {"key": "3", "text": "Type something else", "detail": [], "current": false}], "footer": ["↑/↓ to navigate · ←/→ to switch · enter to select"]}, {"name": "a boxed prompt, a rule below it without options", "screen": "⏺ Bash(rm -rf build)\n╭──────────────────────────────────╮\n│ Bash command                     │\n│                                  │\n│   rm -rf build                   │\n│                                  │\n│ Do you want to proceed?          │\n│ ❯ 1. Yes                         │\n│   2) No, and tell Claude what to │\n│      do differently              │\n╰──────────────────────────────────╯\n  ─────────\n  > ", "question": ["⏺ Bash(rm -rf build)", "Bash command", "rm -rf build", "Do you want to proceed?"], "options": [{"key": "1", "text": "Yes", "detail": [], "current": true}, {"key": "2", "text": "No, and tell Claude what to", "detail": ["do differently"], "current": false}], "footer": ["─────────", ">"]}, {"name": "no numbered options: the screen's lines", "screen": "Building…\n\nOverwrite config.toml? (y/n) \n", "question": ["Building…", "Overwrite config.toml? (y/n)"], "options": [], "footer": []}, {"name": "a prompt drawn with a heavy left bar", "screen": "⏺ Write(notes.md)\n┃ Allow writing notes.md?\n┃ ❯ 1. Allow\n┃   2. Deny\n", "question": ["⏺ Write(notes.md)", "Allow writing notes.md?"], "options": [{"key": "1", "text": "Allow", "detail": [], "current": true}, {"key": "2", "text": "Deny", "detail": [], "current": false}], "footer": []}]}
 }

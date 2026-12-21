@@ -32,6 +32,10 @@ targets:
         buildPhase: resources
       - path: ../LICENSES.md
         buildPhase: resources
+      # The terminal page (xterm.js), shared with Android.
+      - path: ../terminal
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: DuoloKit
       # 通知扩展：解开电脑加密的推送内容再显示（见 docs/mobile.md「推送通知」）。

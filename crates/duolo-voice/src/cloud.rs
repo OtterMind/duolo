@@ -24,8 +24,13 @@ use crate::mic::{Chunk, Mic, RecordingControl};
 
 /// 连服务器、等它说"可以"最长多久；超过就改用本机识别，免得用户等。
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
-/// 说完后等最终结果最长多久（服务器自己最多等 15 秒）。
-const FINAL_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long to wait for the final result after the user stops, once something was heard live: that text is on screen
+/// already and goes as it is when the final one is late (long recordings got none within 15 s, so waiting longer
+/// only delays).
+const FINAL_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long to wait when nothing was heard live yet (the service may give the words only with its last result):
+/// longer than the server waits (15 s) plus recording the usage before it answers.
+const FINAL_TIMEOUT_UNHEARD: Duration = Duration::from_secs(20);
 /// 收发循环里每次读消息最多等多久。
 const POLL: Duration = Duration::from_millis(20);
 /// 服务器用这个关闭码表示登录凭据无效。
@@ -91,6 +96,8 @@ enum ServerMessage {
 #[derive(Debug, Default)]
 struct Shared {
     partial: String,
+    /// The longest live result so far: the service sometimes drops earlier sentences from a later one.
+    longest: String,
     level: Option<f32>,
     /// 收发线程结束时的结果。
     result: Option<Result<Transcript, String>>,
@@ -166,10 +173,19 @@ impl Recorder {
             let _ = worker.join();
         }
         let shared = lock(&self.shared);
+        let heard = heard_live(&shared.partial, &shared.longest);
         let transcript = match shared.result.clone() {
             Some(Ok(transcript)) => transcript,
-            // 断了但已经听到一些：用听到的。
-            _ if !shared.partial.trim().is_empty() => Transcript { raw: shared.partial.clone(), organized: None },
+            // Cut off but something was heard: use it (the longest result when the latest is shorter, even empty).
+            _ if !heard.trim().is_empty() => {
+                eprintln!(
+                    "voice: no final result, using the {} chars heard live (latest {}, longest {})",
+                    heard.chars().count(),
+                    shared.partial.chars().count(),
+                    shared.longest.chars().count()
+                );
+                Transcript { raw: heard.to_string(), organized: None }
+            }
             Some(Err(err)) => {
                 eprintln!("voice: {err}");
                 return Err(UserError::VoiceFailed.into());
@@ -329,6 +345,7 @@ fn pump(
 ) -> Result<Transcript> {
     let mut mic = Some(mic);
     let mut deadline = None;
+    let mut stopped_at: Option<Instant> = None;
     // 诊断：发了多少声音、最大音量（全是 0 说明系统给的是静音，多半是没有麦克风权限）。
     let mut sent = 0usize;
     let mut peak = 0f32;
@@ -371,15 +388,44 @@ fn pump(
             #[allow(clippy::cast_precision_loss)]
             let seconds = sent as f32 / crate::mic::RATE as f32;
             eprintln!("voice: sent {seconds:.1} s of audio, peak level {peak:.2}");
+            stopped_at = Some(Instant::now());
             deadline = Some(Instant::now() + FINAL_TIMEOUT);
         }
         if deadline.is_some_and(|d| Instant::now() >= d) {
-            bail!("no final result from the voice server");
+            let heard = {
+                let shared = lock(shared);
+                !heard_live(&shared.partial, &shared.longest).trim().is_empty()
+            };
+            if let (false, Some(stopped)) = (heard, stopped_at.filter(|t| t.elapsed() < FINAL_TIMEOUT_UNHEARD)) {
+                deadline = Some(stopped + FINAL_TIMEOUT_UNHEARD);
+                eprintln!("voice: nothing heard live yet, waiting longer for the final result");
+            } else {
+                let waited = stopped_at.map_or(0, |t| t.elapsed().as_millis());
+                eprintln!("voice: no final result within {waited} ms of the stop");
+                bail!("no final result from the voice server");
+            }
         }
         match socket.read() {
             Ok(Message::Text(text)) => match serde_json::from_str::<ServerMessage>(&text) {
-                Ok(ServerMessage::Partial { text }) => lock(shared).partial = text,
-                Ok(ServerMessage::Final { text, organized }) => return Ok(Transcript { raw: text, organized }),
+                Ok(ServerMessage::Partial { text }) => {
+                    let mut shared = lock(shared);
+                    if text.chars().count() > shared.longest.chars().count() {
+                        shared.longest = text.clone();
+                    }
+                    shared.partial = text;
+                }
+                Ok(ServerMessage::Final { text, organized }) => {
+                    let after = stopped_at.map_or_else(
+                        || "before the stop".into(),
+                        |t| format!("{} ms after the stop", t.elapsed().as_millis()),
+                    );
+                    eprintln!(
+                        "voice: final result {after}, {} chars (live text had {})",
+                        text.chars().count(),
+                        lock(shared).partial.chars().count()
+                    );
+                    return Ok(Transcript { raw: text, organized });
+                }
                 Ok(ServerMessage::Error { error }) => return Err(CloudError::Refused(error).into()),
                 _ => {}
             },
@@ -391,8 +437,34 @@ fn pump(
     }
 }
 
+/// What was heard live, when the final result doesn't come: the latest result, unless it lost much of what an
+/// earlier one had (by a fifth or more; the service then dropped earlier sentences, not just corrected a word).
+fn heard_live<'a>(latest: &'a str, longest: &'a str) -> &'a str {
+    match latest.chars().count() * 5 < longest.chars().count() * 4 {
+        true => longest,
+        false => latest,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn heard_live_keeps_what_a_later_result_dropped() {
+        use super::heard_live;
+        assert_eq!(heard_live("fix the login page", "fix the login"), "fix the login page");
+        assert_eq!(heard_live("fix the log-in page", "fix the login pages"), "fix the log-in page", "a word corrected");
+        let all = "First sentence here. Second sentence here.";
+        assert_eq!(heard_live("Second sentence here.", all), all, "earlier sentences dropped");
+        assert_eq!(heard_live("", all), all, "an empty last result");
+        // The phones' cases, so all three agree.
+        let contract: serde_json::Value =
+            serde_json::from_str(include_str!("../../../mobile/contract/behavior.json")).unwrap();
+        for case in contract["voiceHeardLive"]["cases"].as_array().unwrap() {
+            let (latest, longest) = (case["latest"].as_str().unwrap(), case["longest"].as_str().unwrap());
+            assert_eq!(heard_live(latest, longest), case["out"].as_str().unwrap(), "{case}");
+        }
+    }
+
     #[test]
     fn voice_request_has_no_task_data() {
         let contract: serde_json::Value =

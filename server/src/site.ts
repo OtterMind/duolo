@@ -11,12 +11,12 @@ import { fileURLToPath } from "node:url";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import QRCode from "qrcode";
 
+import { sendApk, type ApkMirror } from "./apk.js";
+import { APP_STORE, PLAY_STORE } from "./app-update.js";
 import { matchLocale, t, type Locale } from "./i18n.js";
 import { PACKAGES, RELEASES, REPO, Releases, type Package } from "./releases.js";
 
 const dir = process.env.DUOLO_SITE_DIR ?? fileURLToPath(new URL("../site/", import.meta.url));
-const APP_STORE = "https://apps.apple.com/app/id6839929556";
-const PLAY_STORE = "https://play.google.com/store/apps/details?id=io.duolo.app";
 /** 有译本的法律文本语言；其他语言用英文版。 */
 const LEGAL_LOCALES = ["en", "zh-CN"] as const;
 
@@ -55,6 +55,9 @@ function osOf(request: FastifyRequest): { os: Os; arm: boolean; phone: "ios" | "
   if (/Linux|X11|CrOS/.test(ua)) return { os: "linux", arm: /aarch64|arm64/i.test(ua), phone: null };
   return { os: "mac", arm: false, phone: null };
 }
+
+/** Chat apps' built-in browsers (WeChat, QQ, DingTalk, Weibo), which open neither app stores nor .apk downloads. */
+const inAppBrowser = (request: FastifyRequest) => /MicroMessenger|\bQQ\/|DingTalk|Weibo/i.test(request.headers["user-agent"] ?? "");
 
 const ICON = {
   github: '<path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z" fill="currentColor" stroke="none"/>',
@@ -510,6 +513,24 @@ ${cmdRow("Shell", `curl -fsSL ${site.origin}/install.sh | sh`, tr("site.pkScript
   );
 }
 
+/**
+ * `/app` on an Android phone, or in a chat app's built-in browser: the .apk and Google Play, the .apk first where
+ * Google Play is mostly missing (Chinese, or a server that keeps the .apk itself for mainland China).
+ */
+function phoneApp(ctx: Ctx, inApp: boolean, apkHere: boolean): string {
+  const { tr } = words(ctx.locale);
+  const apkFirst = apkHere || ctx.locale === "zh-CN";
+  const apk = `<a class="button ${apkFirst ? "primary" : "light"}" href="/download/apk">${icon("download", 18)}${tr("site.appApk")}</a>`;
+  const play = `<a class="store" href="${PLAY_STORE}">${icon("play", 20)}<span><small>${tr("site.storeGoogle")}</small><b>Google Play</b></span></a>`;
+  const apple = `<a class="store" href="${APP_STORE}">${icon("apple", 22)}<span><small>${tr("site.storeApple")}</small><b>App Store</b></span></a>`;
+  const stores = ctx.visitor.phone === "ios" ? apple : apkFirst ? `${apk}${play}` : `${play}${apk}`;
+  const head = inApp
+    ? `<h1>${tr("site.appInAppTitle")}</h1><p>${tr("site.appInAppBody")}</p>`
+    : `<h1>${tr("site.appTitle")}</h1><p>${tr("site.appBody")}</p>`;
+  const note = ctx.visitor.phone === "ios" ? "" : `<p class="meta">${versioned(ctx, tr("site.appApkNote"))}</p>`;
+  return page(ctx, `${t(ctx.locale, inApp ? "site.appInAppTitle" : "site.appTitle")} — Duolo`, `${head}<div class="stores app-stores">${stores}</div>${note}`);
+}
+
 function legal(ctx: Ctx, name: "privacy" | "terms"): string {
   const { locale, site } = ctx;
   const version = locale.startsWith("zh") ? "zh-CN" : LEGAL_LOCALES.find((l) => l === locale) ?? "en";
@@ -532,11 +553,11 @@ function support(ctx: Ctx): string {
 
 const CSP = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-function html(reply: FastifyReply, text: string, status = 200) {
+function html(reply: FastifyReply, text: string, status = 200, cache = "public, max-age=300") {
   return reply
     .status(status)
     .header("content-type", "text/html; charset=utf-8")
-    .header("cache-control", "public, max-age=300")
+    .header("cache-control", cache)
     .header("content-security-policy", CSP)
     .header("x-content-type-options", "nosniff")
     .header("vary", "accept-language, cookie, user-agent")
@@ -552,7 +573,13 @@ function qrSvg(text: string): string {
   return `<svg viewBox="0 0 ${n + 4} ${n + 4}" shape-rendering="crispEdges" role="img" aria-label="${escape(text)}"><path fill="#fff" d="M0 0h${n + 4}v${n + 4}H0z"/><path fill="#0a0b0d" d="${path}"/></svg>`;
 }
 
-export function registerSite(app: FastifyInstance, publicUrl: string, createDemo?: (locale: Locale) => string | null, releases = new Releases()) {
+export function registerSite(
+  app: FastifyInstance,
+  publicUrl: string,
+  createDemo?: (locale: Locale) => string | null,
+  releases = new Releases(),
+  apk?: ApkMirror,
+) {
   const site = new URL(publicUrl);
   // The origin also appears in copyable shell commands and installer scripts.
   if (!["https:", "http:"].includes(site.protocol) || !/^[a-z0-9.:_\[\]-]+$/i.test(site.host)) {
@@ -589,12 +616,18 @@ export function registerSite(app: FastifyInstance, publicUrl: string, createDemo
   app.get<{ Params: { name: string } }>("/download/:name", async (request, reply) => {
     const name = request.params.name;
     if (!Object.hasOwn(PACKAGES, name)) return reply.redirect("/download", 302);
+    const held = name === "apk" ? apk?.current() : null;
+    if (held) return sendApk(request, reply, held);
     return reply.header("cache-control", "no-store").redirect(await releases.url(name as Package), 302);
   });
-  // The QR code on the site: the phone's own store, or the download page elsewhere.
+  // The QR code on the site and in the desktop app: an iPhone goes to the App Store; Android gets Google Play or the .apk
+  // (a page can't tell whether the phone has Google Play, and phones in mainland China mostly don't); a chat app's
+  // built-in browser is asked to open the page in the phone's browser; anything else gets the download page.
   app.get("/app", (request, reply) => {
-    const { phone } = osOf(request);
-    return reply.header("cache-control", "no-store").redirect(phone === "ios" ? APP_STORE : phone === "android" ? PLAY_STORE : "/download#phone", 302);
+    const c = ctx(request, reply);
+    const inApp = inAppBrowser(request);
+    if (c.visitor.phone === "android" || (inApp && c.visitor.phone !== null)) return html(reply, phoneApp(c, inApp, !!apk?.current()), 200, "no-store");
+    return reply.header("cache-control", "no-store").redirect(c.visitor.phone === "ios" ? APP_STORE : "/download#phone", 302);
   });
   app.get("/privacy", (request, reply) => html(reply, legal(ctx(request, reply), "privacy")));
   app.get("/terms", (request, reply) => html(reply, legal(ctx(request, reply), "terms")));
@@ -700,7 +733,7 @@ ${(["mac", "windows", "linux", "phone"] as const).map((os) => `#os-${os}:checked
 .p-phone{flex-direction:row!important;gap:20px;align-items:center;padding:8px}
 .qr{flex:none;width:136px;height:136px;padding:8px;border-radius:14px;background:#fff}.qr svg{display:block;width:100%;height:100%}
 .qr-text{display:flex;flex-direction:column;gap:10px}.qr-text b{font-size:16px}.qr-text p{font-size:13.5px;color:var(--muted);line-height:1.6}.qr-text .far{display:none}
-.stores{display:flex;flex-wrap:wrap;gap:10px}
+.stores{display:flex;flex-wrap:wrap;gap:10px}.app-stores{margin:22px 0 10px}.app-stores .button{margin-top:0}
 .store{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 16px;border-radius:12px;background:var(--fg);color:var(--bg)}.store:hover{background:#fff;color:var(--bg)}
 .store span{display:flex;flex-direction:column;line-height:1.1}.store small{font-size:10.5px;font-weight:500}.store b{font-size:16px;font-weight:800}
 .stack{flex:1 1 380px;min-width:0;position:relative;height:440px}

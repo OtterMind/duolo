@@ -58,6 +58,7 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | Sign in with GitHub: an OAuth app with the callback URL `$PUBLIC_URL/v1/auth/callback/github`. Empty: not offered | empty |
 | `OUTBOUND_PROXY` | An HTTP proxy (`http://host:port`) for the outside services the server can't reach directly, such as Google from mainland China. Only `OUTBOUND_PROXY_DOMAINS` and their subdomains go through it | empty |
 | `OUTBOUND_PROXY_DOMAINS` | Comma-separated domains sent through `OUTBOUND_PROXY` | `google.com,googleapis.com,github.com` |
+| `APK_DIR` | A writable folder where the server keeps the Android `.apk` of the latest release and serves `/download/apk` from, for phones that can't reach GitHub (mainland China). It downloads each new one once (through `OUTBOUND_PROXY` when GitHub is listed there), checks it against the SHA-256 the release records, and keeps the previous one. Every instance keeps its own copy. Empty: `/download/apk` sends phones to GitHub | empty |
 | `APPLE_APP_BUNDLE_ID` | Sign in with Apple from the iPhone app (`io.duolo.app`): the audience of Apple's id tokens. Empty: not offered | empty |
 | `REVIEW_EMAIL` / `REVIEW_CODE` | An account for app review: this address signs in with this 6-digit code, and no mail is sent | empty |
 
@@ -87,6 +88,8 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 | `GET /v1/connect` | WebSocket relay. The protocol is described in `src/relay.ts` |
 | `GET /v1/voice` | WebSocket voice recognition, anonymous sessions allowed. Only audio goes to Doubao for recognition. Legacy task hints are discarded. The protocol is described in `src/voice.ts` |
 | `GET /`, `/privacy`, `/terms`, `/support` | The website at `PUBLIC_URL` (`src/site.ts`). The home and support pages use `site.*` in `locales/`; the privacy policy and terms are legal texts in `site/`, in English and Simplified Chinese only |
+| `GET /app` | The phone app QR code on the website and in the desktop app: an iPhone goes to the App Store; Android gets a page with Google Play and the `.apk` (the `.apk` first in Chinese or with `APK_DIR`); a chat app's built-in browser (WeChat, QQ, DingTalk, Weibo) is asked to open the page in the browser; anything else goes to `/download#phone` |
+| `GET /v1/app/latest` | The newest phone apps, which the apps ask once a day to offer an update: `{ ios: { version, url } \| null, android: { version, url, sha256? } \| null }`. `ios` is the App Store version (looked up hourly); `android` is the `.apk` at `/download/apk` (the one in `APK_DIR`, else the latest release's). An Android app installed by Google Play ignores it |
 | `GET /install.sh`, `/install.ps1` | The one-line installers (`curl -fsSL $PUBLIC_URL/install.sh \| sh`, `irm $env:PUBLIC_URL/install.ps1 \| iex`), served from `site/`. Their messages come from `install.*` in `locales/`, copied in by `scripts/install-messages.mjs`; tests in `test/install.test.ts` |
 
 Errors are returned as codes, for example `{ "error": "invalidPairingCode" }`, and clients show them in their own language.

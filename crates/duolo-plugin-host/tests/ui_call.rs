@@ -20,7 +20,7 @@ impl Desk for FakeDesk {
         Vec::new()
     }
     fn execute(&self, _: &str, _: Command) -> CommandResult {
-        CommandResult { ok: true, task: None, error: None }
+        CommandResult { ok: true, task: None, error: None, ..Default::default() }
     }
     fn notify(&self, _: &str, _: &str, _: Option<TaskId>) {}
     fn open_url(&self, url: &str) -> Result<(), String> {

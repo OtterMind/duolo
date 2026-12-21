@@ -11,7 +11,7 @@ import { toggleTaskPanel } from "../lib/taskPanels";
 import type { Voice } from "../lib/voice";
 import { ChatView } from "./ChatView";
 import { PluginTaskPanel } from "./PluginTaskPanel";
-import { TerminalFooter } from "./TaskFooter";
+import { TaskFooter } from "./TaskFooter";
 import { TaskContext, useTaskContext, mentionAt, UserMessage, withReferences } from "./TaskContext";
 import "../styles.css";
 
@@ -107,6 +107,22 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
+/** The task's footer as a local terminal agent's, with no branch to merge (merging has tests of its own). */
+function Footer({ task: on, agent: shown }: { task: Task; agent: Agent }) {
+  return (
+    <TaskFooter
+      task={{ ...on, inPlace: true }}
+      agent={shown}
+      context
+      bot={false}
+      onHandoff={() => {}}
+      onConfirm={() => {}}
+      onCloseTask={() => {}}
+      onError={onError}
+    />
+  );
+}
+
 async function render(chat: boolean, status: Agent["status"] = "idle", shown: Agent = agent, on: Task = task) {
   await act(async () =>
     root.render(
@@ -118,7 +134,7 @@ async function render(chat: boolean, status: Agent["status"] = "idle", shown: Ag
             ) : (
               <>
                 <div className="terminal-wrap" />
-                <TerminalFooter agent={{ ...agent, status, session: 8, surface: "terminal" }} onError={onError} />
+                <Footer task={on} agent={{ ...agent, status, session: 8, surface: "terminal" }} />
               </>
             )}
           </div>
@@ -533,7 +549,7 @@ it("aligns the task footer with the sidebar, including below a shell in a narrow
               <ActivityFixture />
             </div>
             <div className="shell-panel" style={{ flex: 1 }} />
-            <TerminalFooter agent={{ ...agent, session: 8 }} onError={onError} />
+            <Footer task={task} agent={{ ...agent, session: 8 }} />
           </div>
         </div>
       </TaskContext>,

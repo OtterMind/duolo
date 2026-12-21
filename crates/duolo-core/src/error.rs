@@ -75,6 +75,8 @@ pub enum UserError {
     TerminalCannotContinue,
     #[error("this agent runs only in chat mode")]
     ChatOnly,
+    #[error("this task's agent runs in chat mode, which has no terminal to show")]
+    TerminalInChat,
     #[error("an agent needs a name and a command that starts it, with its quotes closed")]
     CustomAgentIncomplete,
     #[error("{kind} was not added in Settings, so it cannot be removed there")]
@@ -201,6 +203,8 @@ pub enum UserError {
     StillChanging { path: String },
     #[error("{path} is being used by another program, so the task was kept")]
     FolderInUse { path: String },
+    #[error("{path} is locked with `git worktree lock`, so the task was kept")]
+    WorktreeLocked { path: String },
     #[error("could not save uncommitted changes, so the task was kept: {detail}")]
     SaveChangesFailed { detail: String },
     #[error("state.json was damaged and has been restored from its backup; the damaged file is at {path}")]
@@ -225,6 +229,13 @@ pub enum UserError {
     GhTimedOut { seconds: u64 },
     #[error("nothing to merge into {base}")]
     NothingToMerge { base: String },
+    /// A multi-repo task's merge that went into some repositories (`merged`, their names) and then failed in `repo`.
+    #[error("merged {merged}, then {repo} failed: {detail}")]
+    MergedPartly { merged: String, repo: String, detail: String },
+    /// A multi-repo task's pull requests that opened in some repositories (`opened`, their links) and then failed in
+    /// `repo`.
+    #[error("opened {opened}, then {repo} failed: {detail}")]
+    PrOpenedPartly { opened: String, repo: String, detail: String },
     #[error("{base} is not a branch on the remote")]
     PrBaseMissing { base: String },
     #[error("no commits to open a pull request into {base}")]
@@ -247,6 +258,16 @@ pub enum UserError {
     MergeWouldOverwrite { path: String, files: String },
     #[error("the repository has no remote")]
     NoRemote,
+    /// Merging and pushing: the remote's copy of the branch has commits the local one lacks. Nothing was changed.
+    #[error("{base} on {remote} has commits the local {base} doesn't have")]
+    PushBehind { base: String, remote: String },
+    /// Merging and pushing: the remote's copy of the task's branch has commits the local one lacks (it was rebased
+    /// since it was pushed). Nothing was changed.
+    #[error("{branch} on {remote} has commits the local {branch} doesn't have")]
+    BranchDiverged { branch: String, remote: String },
+    /// Merged locally, but pushing the result failed (the merge stays; push again later).
+    #[error("merged into {base}, but pushing to {remote} failed: {detail}")]
+    MergedNotPushed { base: String, remote: String, detail: String },
     #[error("the task is not on a branch")]
     NotOnBranch,
     /// A plugin is not installed, is off, or is being restarted after a crash.
@@ -366,6 +387,7 @@ impl UserError {
             Self::ChatCannotContinue => "chatCannotContinue",
             Self::TerminalCannotContinue => "terminalCannotContinue",
             Self::ChatOnly => "chatOnly",
+            Self::TerminalInChat => "terminalInChat",
             Self::CustomAgentIncomplete => "customAgentIncomplete",
             Self::AgentNotRemovable { .. } => "agentNotRemovable",
             Self::AcpNoBuild { .. } => "acpNoBuild",
@@ -426,6 +448,7 @@ impl UserError {
             Self::NestedRepo { .. } => "nestedRepo",
             Self::StillChanging { .. } => "stillChanging",
             Self::FolderInUse { .. } => "folderInUse",
+            Self::WorktreeLocked { .. } => "worktreeLocked",
             Self::SaveChangesFailed { .. } => "saveChangesFailed",
             Self::StateRestored { .. } => "stateRestored",
             Self::StateReset { .. } => "stateReset",
@@ -438,6 +461,8 @@ impl UserError {
             Self::GhFailed { .. } => "ghFailed",
             Self::GhTimedOut { .. } => "ghTimedOut",
             Self::NothingToMerge { .. } => "nothingToMerge",
+            Self::MergedPartly { .. } => "mergedPartly",
+            Self::PrOpenedPartly { .. } => "prOpenedPartly",
             Self::PrBaseMissing { .. } => "prBaseMissing",
             Self::PrNoCommits { .. } => "prNoCommits",
             Self::MergeUncommitted => "mergeUncommitted",
@@ -449,6 +474,9 @@ impl UserError {
             Self::MergeBaseBusy { .. } => "mergeBaseBusy",
             Self::MergeWouldOverwrite { .. } => "mergeWouldOverwrite",
             Self::NoRemote => "noRemote",
+            Self::PushBehind { .. } => "pushBehind",
+            Self::BranchDiverged { .. } => "branchDiverged",
+            Self::MergedNotPushed { .. } => "mergedNotPushed",
             Self::NotOnBranch => "notOnBranch",
             Self::PluginUnavailable { .. } => "pluginUnavailable",
             Self::PluginFailed { .. } => "pluginFailed",
@@ -497,6 +525,16 @@ impl UserError {
             }
             Self::GitFailed { command, detail } => {
                 params.insert("command", command.clone());
+                params.insert("detail", detail.clone());
+            }
+            Self::MergedPartly { merged, repo, detail } => {
+                params.insert("merged", merged.clone());
+                params.insert("repo", repo.clone());
+                params.insert("detail", detail.clone());
+            }
+            Self::PrOpenedPartly { opened, repo, detail } => {
+                params.insert("opened", opened.clone());
+                params.insert("repo", repo.clone());
                 params.insert("detail", detail.clone());
             }
             Self::CommandNotFound { program } => {
@@ -557,6 +595,7 @@ impl UserError {
             | Self::NestedRepo { path }
             | Self::StillChanging { path }
             | Self::FolderInUse { path }
+            | Self::WorktreeLocked { path }
             | Self::StateRestored { path }
             | Self::StateReset { path } => {
                 params.insert("path", path.clone());
@@ -604,6 +643,19 @@ impl UserError {
             Self::MergeConflict { base, files } => {
                 params.insert("base", base.clone());
                 params.insert("files", files.clone());
+            }
+            Self::PushBehind { base, remote } => {
+                params.insert("base", base.clone());
+                params.insert("remote", remote.clone());
+            }
+            Self::BranchDiverged { branch, remote } => {
+                params.insert("branch", branch.clone());
+                params.insert("remote", remote.clone());
+            }
+            Self::MergedNotPushed { base, remote, detail } => {
+                params.insert("base", base.clone());
+                params.insert("remote", remote.clone());
+                params.insert("detail", detail.clone());
             }
             Self::MergeBaseDirty { path } | Self::MergeBaseBusy { path } => {
                 params.insert("path", path.clone());
@@ -726,6 +778,7 @@ mod tests {
             UserError::ChatCannotContinue,
             UserError::TerminalCannotContinue,
             UserError::ChatOnly,
+            UserError::TerminalInChat,
             UserError::CustomAgentIncomplete,
             UserError::AgentNotRemovable { kind: "k".into() },
             UserError::AcpNoBuild { agent: "a".into() },
@@ -780,6 +833,7 @@ mod tests {
             UserError::NestedRepo { path: "/x".into() },
             UserError::StillChanging { path: "/x".into() },
             UserError::FolderInUse { path: "/x".into() },
+            UserError::WorktreeLocked { path: "/x".into() },
             UserError::SaveChangesFailed { detail: "d".into() },
             UserError::StateRestored { path: "/x".into() },
             UserError::StateReset { path: "/x".into() },
@@ -792,6 +846,8 @@ mod tests {
             UserError::GhFailed { detail: "d".into() },
             UserError::GhTimedOut { seconds: 20 },
             UserError::NothingToMerge { base: "b".into() },
+            UserError::MergedPartly { merged: "api".into(), repo: "web".into(), detail: "d".into() },
+            UserError::PrOpenedPartly { opened: "u".into(), repo: "web".into(), detail: "d".into() },
             UserError::PrBaseMissing { base: "b".into() },
             UserError::PrNoCommits { base: "b".into() },
             UserError::MergeUncommitted,
@@ -803,6 +859,9 @@ mod tests {
             UserError::MergeBaseBusy { path: "/x".into() },
             UserError::MergeWouldOverwrite { path: "/x".into(), files: "f".into() },
             UserError::NoRemote,
+            UserError::PushBehind { base: "b".into(), remote: "r".into() },
+            UserError::BranchDiverged { branch: "b".into(), remote: "r".into() },
+            UserError::MergedNotPushed { base: "b".into(), remote: "r".into(), detail: "d".into() },
             UserError::NotOnBranch,
             UserError::PluginUnavailable { plugin: "a.b".into() },
             UserError::PluginFailed { plugin: "a.b".into(), detail: "d".into() },

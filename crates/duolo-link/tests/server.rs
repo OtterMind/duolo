@@ -36,6 +36,9 @@ impl Host for FakeHost {
             host: None,
             missing: vec![],
             agents: None,
+            repos: Vec::new(),
+            repo_bases: Default::default(),
+            quick: false,
         };
         Overview {
             projects: vec![project],
@@ -54,7 +57,7 @@ impl Host for FakeHost {
         self.commands.lock().unwrap().push(command);
         // 像建任务一样要一会儿：这期间手机重发的同一条不能再执行。
         std::thread::sleep(Duration::from_secs(1));
-        CommandResult { ok: true, task: Some(TaskId(7)), error: None }
+        CommandResult { ok: true, task: Some(TaskId(7)), error: None, ..Default::default() }
     }
     fn localhost_enabled(&self) -> bool {
         true

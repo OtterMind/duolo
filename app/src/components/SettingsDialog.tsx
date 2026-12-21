@@ -63,7 +63,7 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
   appearance: ["appearance.theme", "appearance.sounds", "appearance.volume"],
   agents: ["agentSettings.permission", "agentSettings.args", "agentSettings.env"],
   accounts: ["account.autoSwitch", "account.freshSession", "account.add", "usage.title"],
-  voice: ["settings.voiceOn", "settings.hotkey", "settings.organize", "settings.voiceWords"],
+  voice: ["settings.voiceOn", "settings.hotkey", "settings.voiceWords"],
   phone: ["phone.pair", "phone.paired", "phone.localhost", "phone.hidePreviews"],
   wsl: ["wsl.intro", "wsl.use", "wsl.notInstalled", "host.viewLog"],
   plugins: [],
@@ -883,16 +883,6 @@ function Voice({ onError }: { onError(err: unknown): void }) {
         <div className="settings-row">
           <span className="settings-hint">{t("settings.voiceHowTo", { key: talkKey })}</span>
         </div>
-        <label className="settings-row">
-          <span className="grow">{t("settings.organize")}</span>
-          <input
-            type="checkbox"
-            className="switch"
-            checked={voice?.organize ?? false}
-            disabled={!voice}
-            onChange={(e) => voice && saveVoice({ ...voice, organize: e.target.checked })}
-          />
-        </label>
       </div>
       <div className="settings-group-title">{t("settings.voiceWords")}</div>
       <div className="settings-card">

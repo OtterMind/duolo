@@ -4,6 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,8 +78,10 @@ fun ReviewSheet(task: TaskOverview, close: () -> Unit) {
         Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 24.dp), Arrangement.spacedBy(16.dp)) {
             Label(t(reviewTitle(task)), Modifier.semantics { heading() }, size = 18.sp, weight = FontWeight.SemiBold)
             Label(t("handoff.who"), size = 14.sp, weight = FontWeight.Medium, color = palette.muted)
-            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                agents.forEach { agent -> ReviewerChip(agent, agent.kind == reviewer, true) { reviewer = agent.kind } }
+            // Starts at the reviewer picked by default, which may be far down the row: it's clear who reviews.
+            val chips = rememberLazyListState(initialFirstVisibleItemIndex = agents.indexOfFirst { it.kind == reviewer }.coerceAtLeast(0))
+            LazyRow(state = chips, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(agents, key = { it.kind }) { agent -> ReviewerChip(agent, agent.kind == reviewer, true) { reviewer = agent.kind } }
             }
             if (availability.isAvailable) {
                 BasicTextField(

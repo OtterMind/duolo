@@ -5,8 +5,11 @@ name: Release published
 # - puts the install commands at the top of the release notes;
 # - asks the Homebrew tap to pick it up now (it also checks every two hours on its own);
 # - submits the new version to winget;
-# - says "Fixed in …" under the issues it fixed and lists them in the notes (scripts/ci/fixed-issues.mjs).
-# The Homebrew and winget steps need tokens (docs/install-channels.md) and are skipped without them.
+# - says "Fixed in …" under the issues it fixed and lists them in the notes (scripts/ci/fixed-issues.mjs);
+# - submits the iPhone version for App Store review (scripts/ci/app-store.mjs) and sends the Android one to Google
+#   Play's production track (scripts/ci/google-play.mjs), with the notes in mobile/store/whats-new/.
+# The Homebrew, winget and Google Play steps need tokens (docs/install-channels.md, docs/release.md) and are skipped
+# without them.
 on:
   release:
     types: [published]
@@ -142,3 +145,57 @@ jobs:
           installers-regex: '_x64-setup\.exe$'
           token: ${{ secrets.WINGET_TOKEN }}
           fork-user: ${{ vars.WINGET_FORK_USER }}
+
+  app-store:
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'v') && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    # Waits for Apple to process the build release.yml uploaded (up to 90 minutes).
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Submit for App Store review
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: node scripts/ci/app-store.mjs "${TAG#v}"
+
+  google-play:
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'v') && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check for the service account
+        id: account
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$GOOGLE_PLAY_SERVICE_ACCOUNT" ]; then
+            echo "::notice::No GOOGLE_PLAY_SERVICE_ACCOUNT: send $TAG to Google Play by hand (docs/release.md)"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.account.outputs.ok == 'true'
+        with:
+          ref: ${{ env.TAG }}
+      # The aab release.yml built for this tag (kept with that run, not in the release).
+      - name: Get the aab
+        if: steps.account.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          run=$(gh run list --workflow release.yml --branch "$TAG" --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          if [ -z "$run" ]; then echo "::error::No successful Release run for $TAG"; exit 1; fi
+          gh run download "$run" --name duolo-android --dir "$RUNNER_TEMP/android"
+      - name: Send to Google Play
+        if: steps.account.outputs.ok == 'true'
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT }}
+        run: node scripts/ci/google-play.mjs "$RUNNER_TEMP/android/Duolo-${TAG#v}.aab" "${TAG#v}"

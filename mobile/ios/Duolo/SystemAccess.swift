@@ -114,3 +114,22 @@ struct NotificationReminder: View {
         }
     }
 }
+
+/// Over the tab bar while a newer app is on the App Store, until closed for that version (Settings still offers it).
+struct AppUpdateReminder: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let offer = model.appUpdateReminder {
+            HStack {
+                Button { model.openAppUpdate(offer) } label: {
+                    Text(model.t("mobile.update.available", ["version": offer.version])).font(.footnote).multilineTextAlignment(.leading)
+                }
+                Spacer()
+                Button(model.t("mobile.update.action")) { model.openAppUpdate(offer) }.font(.footnote.weight(.semibold))
+                IconButton(icon: "x", label: model.t("mobile.update.dismiss")) { model.dismissAppUpdate(offer) }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+}

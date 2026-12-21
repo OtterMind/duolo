@@ -1796,6 +1796,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "duolo-core",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 

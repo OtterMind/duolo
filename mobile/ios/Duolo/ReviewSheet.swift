@@ -35,10 +35,14 @@ struct ReviewSheet: View {
                 IconButton(icon: "x", label: t("common.cancel")) { dismiss() }
             }
             Text(t("handoff.who")).font(.app(14, .medium)).foregroundStyle(Palette.muted)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(agents, id: \.kind) { agent in chip(agent) }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(agents, id: \.kind) { agent in chip(agent) }
+                    }
                 }
+                // The reviewer picked by default may be far down the row: shown, so it's clear who reviews.
+                .onAppear { proxy.scrollTo(reviewer, anchor: .center) }
             }
             if availability.isAvailable {
                 TextField(t("mobile.review.focus"), text: $focus, prompt: Text(t("mobile.review.focusPlaceholder")), axis: .vertical)

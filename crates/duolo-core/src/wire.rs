@@ -53,6 +53,13 @@ pub mod feature {
     pub const TASK_ACCOUNT: &str = "task_account";
     /// [`crate::Command::RestartAgent`].
     pub const RESTART_AGENT: &str = "restart_agent";
+    /// [`crate::Command::SetSurface`].
+    pub const SET_SURFACE: &str = "set_surface";
+    /// [`crate::Command::CreatePr`] and [`crate::Command::MergeTask`]: delivering a task's changes from a phone.
+    pub const DELIVER: &str = "deliver";
+    /// A phone mirrors a task's terminal and types into it (`terminal_open` and the rest, docs/mobile.md
+    /// "Terminal on the phone"). Turned off in the settings, an open is refused with `terminalOff`.
+    pub const TERMINAL: &str = "terminal";
     /// Answers [`super::PhoneMessage::TaskPage`], [`super::PhoneMessage::PlanHistory`] and
     /// [`super::PhoneMessage::Branches`]: what phones reading [`phone::OVERVIEW_WINDOW`] leave out of the overview.
     pub const OVERVIEW_WINDOW: &str = "overview_window";
@@ -63,6 +70,22 @@ pub mod feature {
     /// [`super::PhoneMessage::TokenUsage`]: the tokens the agents used. Not in [`ALL`]: only while the token usage
     /// plugin is on.
     pub const TOKEN_USAGE: &str = "token_usage";
+
+    /// A project's repositories ([`super::ProjectOverview::repos`]): a new task in one of them, or across several
+    /// ([`crate::Command::CreateTask`]'s `repo` and `repos` by name), each one's branches ([`super::PhoneMessage::Branches`]'s
+    /// `repo`). Also a new task's branch name (`branch`).
+    pub const MULTI_REPO: &str = "multi_repo";
+    /// The models an agent offers ([`super::PhoneMessage::Models`]) and a new task's (`CreateTask::model`).
+    pub const TASK_MODEL: &str = "task_model";
+    /// [`crate::Command::CreateProject`]: a project added from the phone, a clone's progress in
+    /// [`super::Overview::adding`].
+    pub const CREATE_PROJECT: &str = "create_project";
+    /// The branch each repository of a new task starts from ([`crate::Command::CreateTask`]'s `bases`), and each
+    /// repository's default ([`super::ProjectOverview::repo_bases`]).
+    pub const REPO_BASES: &str = "repo_bases";
+    /// More ways to add a project from a phone: several repositories cloned as one ([`crate::Command::CreateProject`]'s
+    /// `urls`), or a folder on the computer (`path`), found by browsing it ([`super::PhoneMessage::Folders`]).
+    pub const PROJECT_SOURCES: &str = "project_sources";
 
     /// Everything this version can do, in the overview.
     pub const ALL: &[&str] = &[
@@ -83,6 +106,14 @@ pub mod feature {
         OVERVIEW_WINDOW,
         OVERVIEW_ACK,
         SYNC_AGAIN,
+        MULTI_REPO,
+        TASK_MODEL,
+        CREATE_PROJECT,
+        REPO_BASES,
+        PROJECT_SOURCES,
+        SET_SURFACE,
+        TERMINAL,
+        DELIVER,
     ];
 
     /// What phones say they can read (`PhoneMessage::Sync::features`).
@@ -165,11 +196,25 @@ pub enum PhoneMessage {
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         older_issues: std::collections::BTreeMap<String, u32>,
     },
-    /// 要任务第 `after` 条之后的事件（打开任务、发现中间缺了几条时）。
-    Fetch { task: TaskId, after: u64 },
+    /// A task's events after the `after`-th (a task opened, or a gap found). Answered with [`DesktopMessage::Events`];
+    /// `request` is the phone's name for it, given back on the first page: an answer, not events pushed meanwhile. Older
+    /// phones don't send it, older computers don't give it back.
+    Fetch {
+        task: TaskId,
+        after: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
     /// An earlier round of the task's review (see [`ReviewOverview::earlier`]); answered with
-    /// [`DesktopMessage::ReviewRound`]. Only sent to computers with [`feature::REVIEW_ROUNDS`].
-    ReviewRound { task: TaskId, round: u32 },
+    /// [`DesktopMessage::ReviewRound`]. Only sent to computers with [`feature::REVIEW_ROUNDS`]. `request` is the
+    /// phone's name for it, given back on the answer, as for every request below that has one; older phones don't
+    /// send it, older computers don't give it back.
+    ReviewRound {
+        task: TaskId,
+        round: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
     /// The agents' accounts and their usage, answered with [`DesktopMessage::Accounts`] (once from what the computer
     /// knows, again when it has checked). `force` skips the usage cache (the user pulled to refresh). Only sent to
     /// computers with [`feature::ACCOUNTS`].
@@ -183,7 +228,11 @@ pub enum PhoneMessage {
     },
     /// The files a task changed, answered with [`DesktopMessage::Changes`]. Only sent to computers with
     /// [`feature::CHANGES`].
-    Changes { task: TaskId },
+    Changes {
+        task: TaskId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
     /// Tasks left out of the overview's window, newest first, after `before` (the oldest the phone has); `project`
     /// only that project's. Answered with [`DesktopMessage::TaskPage`]. Only sent to computers with
     /// [`feature::OVERVIEW_WINDOW`]. `request` is the phone's name for it, given back on the answer: the phone drops
@@ -211,8 +260,21 @@ pub enum PhoneMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },
-    /// A project's branches, for a new task's base. Answered with [`DesktopMessage::Branches`].
-    Branches { project: String },
+    /// A project's branches, for a new task's base: its repository `repo`'s (by name, [`feature::MULTI_REPO`]), else
+    /// the project's. Answered with [`DesktopMessage::Branches`].
+    Branches {
+        project: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repo: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
+    /// The models `agent` offers ([`feature::TASK_MODEL`]), as last listed. Answered with [`DesktopMessage::Models`].
+    Models {
+        agent: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
     /// The icon of an agent the phone has none of built in, whose [`AgentOption::icon`] it hasn't kept. Answered with
     /// [`DesktopMessage::AgentIcon`], or not at all when the computer has no such icon. `icon` is the hash wanted: the
     /// same agent may be added with another icon on this computer and on a remote host.
@@ -220,6 +282,16 @@ pub enum PhoneMessage {
         kind: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         icon: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
+    /// The folders in `path` on the computer, to add one as a project ([`feature::PROJECT_SOURCES`]); none: the user's
+    /// home folder. Answered with [`DesktopMessage::Folders`]; `request` as [`PhoneMessage::TaskPage`]'s.
+    Folders {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// The phone has the overview at `rev` (whole or patched): the computer sends the next one only then, so a phone on
     /// a slow network gets them as fast as it takes them (docs/design/push-pacing.md, P2). Only to computers with
@@ -233,6 +305,8 @@ pub enum PhoneMessage {
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         old_path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// The tokens the agents used in the last `days` days, answered with [`DesktopMessage::TokenUsage`]. `offset` is
     /// the phone's UTC offset in minutes, where its days start. Only sent to computers with [`feature::TOKEN_USAGE`].
@@ -256,8 +330,15 @@ pub enum DesktopMessage {
     /// What changed since the overview the phone has ([`OverviewPatch`]); only to phones that read it
     /// ([`feature::phone::OVERVIEW_PATCH`]).
     OverviewPatch(Box<OverviewPatch>),
-    /// 任务的事件，按编号连续。`latest` 是电脑上最后一条的编号，没到就继续要。
-    Events { task: TaskId, events: Vec<TaskEvent>, latest: u64 },
+    /// A task's events, their seqs in a row; `latest` the seq of the computer's last one, asked for next when short of
+    /// it. `request`: the [`PhoneMessage::Fetch`] this answers; none for events pushed.
+    Events {
+        task: TaskId,
+        events: Vec<TaskEvent>,
+        latest: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
     /// 最近一次审阅的全文（Markdown）。
     Review { task: TaskId, finished_at: u64, output: String },
     /// 命令的结果。
@@ -276,6 +357,9 @@ pub enum DesktopMessage {
         /// Phones keep nothing and may ask again. Old phones read it as gone.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         unavailable: bool,
+        /// The request's `request`, as on the answers below that have one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// The agents' accounts and their usage; phones keep the one with the latest `at`.
     Accounts(Box<AccountsOverview>),
@@ -288,6 +372,8 @@ pub enum DesktopMessage {
         changes: Option<ChangesOverview>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// One file's diff (`path` and `to` as asked), or the error code saying why it couldn't be read.
     FileDiff {
@@ -298,6 +384,8 @@ pub enum DesktopMessage {
         diff: Option<FileDiffOverview>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// Tasks left out of the overview's window ([`PhoneMessage::TaskPage`]), cut as the window's are; `more` when
     /// there are older ones still. `rev` is the overview's they were read from: phones keep a task as a later patch
@@ -339,13 +427,39 @@ pub enum DesktopMessage {
     },
     /// An agent's icon ([`PhoneMessage::AgentIcon`]).
     AgentIcon(AgentIconOverview),
+    /// The models an agent offers ([`PhoneMessage::Models`]); none when it lists none.
+    Models {
+        agent: String,
+        #[serde(default)]
+        models: Vec<ModelOverview>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
+    /// The folders in a folder of the computer ([`PhoneMessage::Folders`]), by name; `parent` the one above it (none
+    /// at the top), `error` an error code when it can't be read (gone, not allowed).
+    Folders {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+        #[serde(default)]
+        folders: Vec<FolderEntry>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
     /// A project's branches ([`PhoneMessage::Branches`]); none when the project is gone.
     Branches {
         project: String,
+        /// The repository they are of, as asked.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repo: Option<String>,
         #[serde(default)]
         branch: String,
         #[serde(default)]
         branches: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// The overview the phone said it has in a heartbeat's `sync` isn't the one last sent to it: it syncs again in full,
     /// with its rows ([`feature::SYNC_AGAIN`]).
@@ -738,6 +852,58 @@ pub struct Overview {
     /// A window: how many plans were left out of it, read with [`PhoneMessage::PlanHistory`].
     #[serde(default, skip_serializing_if = "is_zero")]
     pub older_plans: u32,
+    /// Projects being added from a phone ([`crate::Command::CreateProject`]): a clone's progress, or why it failed.
+    /// A project that is added leaves the list; a failure stays a while.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adding: Vec<AddingProject>,
+}
+
+/// A project being added ([`Overview::adding`]).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddingProject {
+    /// The folder it goes to (under the computer's projects folder).
+    pub name: String,
+    /// What is cloned; absent for a new empty folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// How far the clone is (0–100), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<u8>,
+    /// Why it failed (already in the computer's language); absent while it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// A folder on the computer ([`DesktopMessage::Folders`]).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderEntry {
+    pub name: String,
+    /// Its whole path, as sent back to browse into it or add it ([`crate::Command::CreateProject`]'s `path`).
+    pub path: String,
+    /// It is a git repository.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repo: bool,
+}
+
+/// A model an agent offers ([`DesktopMessage::Models`]).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelOverview {
+    /// What the agent takes to pick it ([`crate::Command::CreateTask`]'s `model`).
+    pub id: String,
+    /// Its name as the agent says it; empty when it gives none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// The one used when none is chosen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default: bool,
 }
 
 /// The bot's home for the phone: capabilities by group (already translated), shortcuts, follow-ups.
@@ -1034,6 +1200,9 @@ pub struct AgentIconOverview {
     pub height: f64,
     /// Painted in order.
     pub paths: Vec<IconPath>,
+    /// The [`PhoneMessage::AgentIcon`] this answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
 }
 
 /// One shape of an [`AgentIconOverview`].
@@ -1078,6 +1247,17 @@ pub struct ProjectOverview {
     /// [`AgentOption::elsewhere`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agents: Option<Vec<AgentOption>>,
+    /// The repositories in it, by their folder there, when it holds several ([`feature::MULTI_REPO`]): a new task's
+    /// main one and the others it changes too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<String>,
+    /// The branch new tasks start from in some of `repos`, by name (project settings, [`feature::REPO_BASES`]); one
+    /// not here starts from the one checked out in it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub repo_bases: std::collections::BTreeMap<String, String>,
+    /// Quick tasks (no project, no git): listed apart and named in the phone's language.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quick: bool,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1417,9 +1597,20 @@ impl Command {
             Self::FindingsLooked { .. } => Some(feature::FINDINGS_LOOKED),
             Self::CreateTask { account: Some(_), .. } | Self::SetTaskAccount { .. } => Some(feature::TASK_ACCOUNT),
             Self::RestartAgent { .. } => Some(feature::RESTART_AGENT),
+            Self::SetSurface { .. } => Some(feature::SET_SURFACE),
+            Self::CreatePr { .. } | Self::MergeTask { .. } => Some(feature::DELIVER),
             Self::SendMessage { images, .. } | Self::CreateTask { images, .. } if !images.is_empty() => {
                 Some(feature::IMAGES)
             }
+            Self::CreateTask { bases, .. } if !bases.is_empty() => Some(feature::REPO_BASES),
+            Self::CreateTask { repo, repos, branch, .. } if repo.is_some() || !repos.is_empty() || branch.is_some() => {
+                Some(feature::MULTI_REPO)
+            }
+            Self::CreateTask { model: Some(_), .. } => Some(feature::TASK_MODEL),
+            Self::CreateProject { urls, path, .. } if !urls.is_empty() || path.is_some() => {
+                Some(feature::PROJECT_SOURCES)
+            }
+            Self::CreateProject { .. } => Some(feature::CREATE_PROJECT),
             Self::ChooseAccount { .. } | Self::ChangeAccount { .. } | Self::SetAutoSwitchAccount { .. } => {
                 Some(feature::ACCOUNTS)
             }
@@ -1564,6 +1755,33 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+
+    /// A new task in one repository of a project, alone: what an older computer can't do, as phones say.
+    #[test]
+    fn a_task_in_a_named_repository_needs_multi_repo() {
+        let task = |extra: Value| -> Command {
+            let mut command = serde_json::json!({ "type": "create_task", "project": "shop", "prompt": "Fix it" });
+            command.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(command).unwrap()
+        };
+        assert_eq!(task(serde_json::json!({})).feature(), None);
+        assert_eq!(task(serde_json::json!({ "repo": "api" })).feature(), Some(feature::MULTI_REPO));
+        assert_eq!(task(serde_json::json!({ "repos": ["web"] })).feature(), Some(feature::MULTI_REPO));
+        let bases = serde_json::json!({ "repo": "api", "repos": ["web"], "bases": { "web": "release" } });
+        assert_eq!(task(bases).feature(), Some(feature::REPO_BASES));
+    }
+
+    /// Several repositories cloned as one project, or a folder on the computer: what an older computer can't do.
+    #[test]
+    fn more_ways_to_add_a_project_need_project_sources() {
+        let project = |json: Value| -> Command { serde_json::from_value(json).unwrap() };
+        let clone = project(serde_json::json!({ "type": "create_project", "url": "https://github.com/acme/shop" }));
+        assert_eq!(clone.feature(), Some(feature::CREATE_PROJECT));
+        let group = project(serde_json::json!({ "type": "create_project", "urls": ["https://github.com/acme/api"] }));
+        assert_eq!(group.feature(), Some(feature::PROJECT_SOURCES));
+        let folder = project(serde_json::json!({ "type": "create_project", "path": "/Users/me/shop" }));
+        assert_eq!(folder.feature(), Some(feature::PROJECT_SOURCES));
+    }
 
     fn contract() -> Value {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../mobile/contract/wire.json");

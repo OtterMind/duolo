@@ -69,6 +69,10 @@ struct SettingsView: View {
                     }
                 }
                 Section {
+                    if let offer = model.appUpdate {
+                        Button(model.t("mobile.settings.update", ["version": offer.version])) { model.openAppUpdate(offer) }
+                            .foregroundStyle(Palette.greenText)
+                    }
                     PrivacyPolicyLink()
                     Button(t("mobile.settings.licenses")) { showLicenses = true }.foregroundStyle(Palette.text)
                 } footer: {

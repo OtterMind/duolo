@@ -90,9 +90,13 @@ impl Slot {
     }
 }
 
+/// A task's checkout: 0 is its main worktree, then its other repositories' in order (a multi-repo task's, see
+/// `Task::checkouts`). Each is counted on its own: only the one whose refs moved is counted again.
+type Key = (TaskId, usize);
+
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Diffs {
-    slots: Arc<Mutex<HashMap<TaskId, Slot>>>,
+    slots: Arc<Mutex<HashMap<Key, Slot>>>,
     /// Raised when a count finishes, for whoever shows it (see [`crate::Engine::changes`]).
     counted: Arc<duolo_core::wake::Signal>,
 }
@@ -102,14 +106,14 @@ impl Diffs {
         Self { slots: Default::default(), counted }
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<TaskId, Slot>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<Key, Slot>> {
         self.slots.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// The latest count; when it is due, a new one starts in the background.
-    pub(crate) fn get(&self, id: TaskId, worktree: &Path, base: &str, need: Need) -> Option<DiffStat> {
+    /// The latest count of checkout `part` of the task; when it is due, a new one starts in the background.
+    pub(crate) fn get(&self, id: TaskId, part: usize, worktree: &Path, base: &str, need: Need) -> Option<DiffStat> {
         let mut slots = self.lock();
-        let slot = slots.entry(id).or_default();
+        let slot = slots.entry((id, part)).or_default();
         if slot.base != base {
             // The base changed: a count against the old one still running doesn't count.
             *slot = Slot { base: base.to_string(), epoch: slot.epoch + 1, ..Slot::default() };
@@ -152,7 +156,7 @@ impl Diffs {
                 };
                 let stat = duolo_git::diff_stat_from(&worktree, &from).ok();
                 // The task may have closed meanwhile, or its base changed: then this count is not kept.
-                if let Some(slot) = diffs.lock().get_mut(&id).filter(|slot| slot.epoch == epoch) {
+                if let Some(slot) = diffs.lock().get_mut(&(id, part)).filter(|slot| slot.epoch == epoch) {
                     slot.unchanged = if slot.done.is_some() && slot.stat == stat { slot.unchanged + 1 } else { 0 };
                     slot.stat = stat;
                     slot.done = Some(Instant::now());
@@ -168,14 +172,14 @@ impl Diffs {
 
     /// The task's files may have just changed (its agent finished a turn): count again soon.
     pub(crate) fn touch(&self, id: TaskId) {
-        if let Some(slot) = self.lock().get_mut(&id) {
+        for (_, slot) in self.lock().iter_mut().filter(|(key, _)| key.0 == id) {
             slot.stale = true;
         }
     }
 
     /// Its agent started writing: count at the starting pace again, however long the count stayed the same before.
     pub(crate) fn wake(&self, id: TaskId) {
-        if let Some(slot) = self.lock().get_mut(&id) {
+        for (_, slot) in self.lock().iter_mut().filter(|(key, _)| key.0 == id) {
             slot.unchanged = 0;
         }
     }
@@ -193,11 +197,11 @@ impl Diffs {
 
     /// The first count hasn't finished yet.
     pub(crate) fn pending(&self, id: TaskId) -> bool {
-        self.lock().get(&id).is_some_and(|slot| slot.done.is_none() && slot.running)
+        self.lock().iter().any(|(key, slot)| key.0 == id && slot.done.is_none() && slot.running)
     }
 
     pub(crate) fn remove(&self, id: TaskId) {
-        self.lock().remove(&id);
+        self.lock().retain(|key, _| key.0 != id);
     }
 }
 
@@ -244,14 +248,14 @@ mod tests {
     fn a_count_waiting_out_the_gap_keeps_the_caller_looking() {
         let diffs = Diffs::default();
         let now = Instant::now();
-        diffs.lock().insert(TaskId(1), Slot { done: Some(now), ..counted(0) });
+        diffs.lock().insert((TaskId(1), 0), Slot { done: Some(now), ..counted(0) });
         assert!(!diffs.waiting(), "nothing changed");
         diffs.touch(TaskId(1));
         assert!(diffs.waiting(), "changed: due in a few seconds");
         // Asked for no more (its agent stopped) long after: not waited for forever.
         let long_ago = now.checked_sub(Duration::from_secs(60));
         if let Some(long_ago) = long_ago {
-            diffs.lock().get_mut(&TaskId(1)).unwrap().done = Some(long_ago);
+            diffs.lock().get_mut(&(TaskId(1), 0)).unwrap().done = Some(long_ago);
             assert!(!diffs.waiting());
         }
     }
@@ -260,9 +264,11 @@ mod tests {
     fn an_agent_writing_again_counts_at_the_starting_pace() {
         let diffs = Diffs::default();
         let id = TaskId(1);
-        diffs.lock().insert(id, counted(40));
+        diffs.lock().insert((id, 0), counted(40));
+        diffs.lock().insert((id, 1), counted(40));
         diffs.wake(id);
-        let slot = diffs.lock().remove(&id).unwrap();
+        assert!(due(diffs.lock().remove(&(id, 1)).unwrap(), 10, Need::Live), "every checkout of the task");
+        let slot = diffs.lock().remove(&(id, 0)).unwrap();
         assert!(due(slot, 10, Need::Live));
     }
 }

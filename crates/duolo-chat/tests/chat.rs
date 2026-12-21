@@ -143,7 +143,9 @@ fn earlier_session_is_loaded_with_its_history() {
 #[test]
 fn opencode_turn_matches_the_recording() {
     let mut c = chat("opencode-1.19.6.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
-    let updates = until(&mut c, "the turn", |c, u| c.status() == Status::Idle && u.len() >= 5);
+    // The models it offers may come in between: they don't count toward the turn.
+    let said = |u: &[Update]| u.iter().filter(|u| !matches!(u, Update::Models(_))).count();
+    let updates = until(&mut c, "the turn", |c, u| c.status() == Status::Idle && said(u) >= 5);
     let updates = without_models(updates);
     assert_eq!(updates[0], Update::Session("ses_def92169effeTIBq4PNH9LCzj9".into()));
     assert_eq!(updates[4], Update::Entry(Entry::Agent("`ls` lists `hello.txt` and `README.md`.".into())));
@@ -1177,7 +1179,7 @@ fn pi_resumes_with_history_and_waits_through_retries() {
     assert!(!c.answer(ask.id, 0));
     assert!(c.answer_form(ask.id, &[duolo_core::FormAnswer { picked: vec![1], ..Default::default() }]));
     turn.extend(until(&mut c, "settled", |c, events| {
-        c.status() == Status::Idle && events.iter().any(|u| matches!(u, Update::Sent { delivery: Some(42), .. }))
+        c.status() == Status::Idle && events.iter().any(|u| matches!(u, Update::TurnFailed(_)))
     }));
     assert_eq!(
         turn,
@@ -1186,7 +1188,9 @@ fn pi_resumes_with_history_and_waits_through_retries() {
             Update::Entry(Entry::Agent("Checking.".into())),
             Update::Entry(Entry::Tool { tool: "bash".into(), target: "pwd".into() }),
             Update::Entry(Entry::Agent("Picked Blue.".into())),
-            Update::Sent { text: "Again".into(), images: vec![], delivery: Some(42) }
+            Update::Sent { text: "Again".into(), images: vec![], delivery: Some(42) },
+            // The refused turn is said once as an update too, for clients that only see the task's events.
+            Update::TurnFailed("Offline".into())
         ]
     );
     assert_eq!(c.error().as_deref(), Some("Offline"));

@@ -804,6 +804,8 @@ pub fn command_capability(command: &Command) -> Option<Capability> {
         // Which of the user's accounts a task uses is the user's to decide.
         Command::CreateTask { account: Some(_), .. } => None,
         Command::CreateTask { .. } => Some(Capability::TaskCreate),
+        // Adding a project gives agents a folder: the user's to decide.
+        Command::CreateProject { .. } => None,
         Command::StartReview { .. }
         | Command::SwitchWriter { .. }
         | Command::ResumeSession { .. }
@@ -834,6 +836,9 @@ pub fn command_capability(command: &Command) -> Option<Capability> {
         | Command::SetAutoSwitchAccount { .. }
         | Command::SetTaskAccount { .. }
         | Command::RestartAgent { .. }
+        | Command::SetSurface { .. }
+        | Command::CreatePr { .. }
+        | Command::MergeTask { .. }
         | Command::ResetUsageLimit { .. } => None,
     }
 }

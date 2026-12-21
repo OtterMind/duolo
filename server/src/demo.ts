@@ -84,7 +84,9 @@ class Workspace {
     if (m.type === "fetch") {
       const task = this.tasks.find(task => task.id === m.task);
       if (!task) return [];
-      const items: object[] = [{ v: 1, type: "events", task: task.id, latest: task.events.length, events: task.events.filter(e => e.seq > Number(m.after)) }];
+      // The first page names the fetch it answers, as the computer does.
+      const request = typeof m.request === "string" ? { request: m.request } : {};
+      const items: object[] = [{ v: 1, type: "events", task: task.id, latest: task.events.length, events: task.events.filter(e => e.seq > Number(m.after)), ...request }];
       if (task.reviewed) items.push({ v: 1, type: "review", task: task.id, finishedAt: task.events.at(-1)!.at, output: "README.md" });
       return items;
     }

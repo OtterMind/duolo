@@ -6,8 +6,18 @@ public let wireVersion = 1
 /// 让电脑做的事，和 crates/duolo-core/src/event.rs 的 `Command` 一致。
 public enum Command: Codable, Hashable, Sendable {
     /// `images` need `Feature.images`, like those of `sendMessage`; `account` (`AccountOverview.id`, only that one for the
-    /// writer) needs `Feature.taskAccount`.
-    case createTask(project: String, prompt: String, base: String?, writer: String?, reviewer: String?, images: [MessageImage] = [], account: String? = nil)
+    /// writer) needs `Feature.taskAccount`. `repo` (the main repository, by its name in `ProjectOverview.repos`), the
+    /// others it changes too (`repos`) and its `branch` name need `Feature.multiRepo`; the writer's `model`
+    /// (`ModelOverview.id`) needs `Feature.taskModel`; the branch each of `repos` starts from (`bases`, by name) needs
+    /// `Feature.repoBases`.
+    case createTask(
+        project: String, prompt: String, base: String?, writer: String?, reviewer: String?, images: [MessageImage] = [], account: String? = nil,
+        repo: String? = nil, branch: String? = nil, repos: [String] = [], model: String? = nil, bases: [String: String] = [:])
+    /// Adds a project to the computer's projects folder: a clone of `url` (into a folder `name`, else named after it), or
+    /// an empty repository `name`. A clone's progress is in `Overview.adding`. Needs `Feature.createProject`; `urls`
+    /// (cloned one after another into the folder `name`, one project) and `path` (a folder on the computer, as
+    /// `DesktopMessage.folders` names it) need `Feature.projectSources`.
+    case createProject(name: String?, url: String?, urls: [String] = [], path: String? = nil)
     /// The text may be empty when images go with it; those need `Feature.images`.
     case sendMessage(task: Int64, text: String, images: [MessageImage] = [])
     case answer(task: Int64, option: Int, prompt: Int64)
@@ -66,6 +76,15 @@ public enum Command: Codable, Hashable, Sendable {
     /// The task's agent waiting for usage, or that couldn't start after switching accounts, goes on now. Needs
     /// `Feature.restartAgent`.
     case restartAgent(task: Int64)
+    /// Runs the task's writer in its terminal (`terminal`) or its chat mode (`chat`), going on with the same conversation.
+    /// Needs `Feature.setSurface`: the terminal on the phone switches a chat over to mirror it.
+    case setSurface(task: Int64, surface: String)
+    /// Commits what is uncommitted, pushes the task's branch and opens a pull request into the remote's default branch, with
+    /// the task's title and request; the result's `url` is the pull request's. Needs `Feature.deliver`.
+    case createPr(task: Int64, draft: Bool)
+    /// Commits what is uncommitted and merges the task's branch into its base, a merge commit only with `mergeCommit`
+    /// (asked for after `mergeNotFastForward`); `push` then pushes the branch and the merge. Needs `Feature.deliver`.
+    case mergeTask(task: Int64, mergeCommit: Bool, push: Bool)
 
     /// A decision on what the user sees now (docs/design/mobile-architecture-rules.md, rule 1): sent only while the
     /// computer is online, waiting for its result, never queued; a late "allow" could approve something else. The rest
@@ -87,12 +106,13 @@ public enum Command: Codable, Hashable, Sendable {
 
     public var task: Int64? {
         switch self {
-        case .createTask, .openBot, .newBotConversation, .approvePlan, .discardPlan, .cancelWake, .setAutomationEnabled, .runAutomation,
+        case .createTask, .createProject, .openBot, .newBotConversation, .approvePlan, .discardPlan, .cancelWake, .setAutomationEnabled, .runAutomation,
             .chooseAccount, .changeAccount, .setAutoSwitchAccount, .resetUsageLimit:
             nil
         case .sendMessage(let task, _, _), .answer(let task, _, _), .answerForm(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
             .closeTask(let task), .resumeSession(let task), .decideFinding(let task, _, _), .decideFindingSeen(let task, _, _, _, _), .reviewWith(let task, _, _),
-            .findingsLooked(let task, _, _), .setTaskAccount(let task, _, _), .restartAgent(let task),
+            .findingsLooked(let task, _, _), .setTaskAccount(let task, _, _), .restartAgent(let task), .setSurface(let task, _),
+            .createPr(let task, _), .mergeTask(let task, _, _),
             .setReviewer(let task, _), .cancelReview(let task, _), .sendFindings(let task, _, _, _), .handoff(let task, _, _, _, _):
             task
         }
@@ -109,10 +129,17 @@ public enum Command: Codable, Hashable, Sendable {
         case .resetUsageLimit: Feature.resetLimits
         case .decideFindingSeen: Feature.decideSeen
         case .findingsLooked: Feature.findingsLooked
-        case .setTaskAccount, .createTask(_, _, _, _, _, _, .some): Feature.taskAccount
+        case .setTaskAccount, .createTask(_, _, _, _, _, _, .some, _, _, _, _, _): Feature.taskAccount
         case .restartAgent: Feature.restartAgent
+        case .setSurface: Feature.setSurface
+        case .createPr, .mergeTask: Feature.deliver
         case .sendMessage(_, _, let images) where !images.isEmpty: Feature.images
-        case .createTask(_, _, _, _, _, let images, _) where !images.isEmpty: Feature.images
+        case .createTask(_, _, _, _, _, let images, _, _, _, _, _, _) where !images.isEmpty: Feature.images
+        case .createTask(_, _, _, _, _, _, _, _, _, _, _, let bases) where !bases.isEmpty: Feature.repoBases
+        case .createTask(_, _, _, _, _, _, _, let repo, let branch, let repos, _, _) where repo != nil || branch != nil || !repos.isEmpty: Feature.multiRepo
+        case .createTask(_, _, _, _, _, _, _, _, _, _, .some, _): Feature.taskModel
+        case .createProject(_, _, let urls, let path) where !urls.isEmpty || path != nil: Feature.projectSources
+        case .createProject: Feature.createProject
         default: nil
         }
     }
@@ -120,7 +147,7 @@ public enum Command: Codable, Hashable, Sendable {
     /// The images that go with it.
     public var images: [MessageImage] {
         switch self {
-        case .sendMessage(_, _, let images), .createTask(_, _, _, _, _, let images, _): images
+        case .sendMessage(_, _, let images), .createTask(_, _, _, _, _, let images, _, _, _, _, _, _): images
         default: []
         }
     }
@@ -128,7 +155,8 @@ public enum Command: Codable, Hashable, Sendable {
     private enum Keys: String, CodingKey {
         case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option, keys, screen, plan, item, decision
         case automation, enabled, items, wake, focus, agent, run, round, to, mode, request, seen, account, on, revision, previous, version, expected, fixer
-        case images, restart, answers
+        case images, restart, answers, repos, model, name, url, bases, urls, path, surface, draft
+        case mergeCommit = "merge_commit", push
     }
 
     public init(from decoder: Decoder) throws {
@@ -141,7 +169,14 @@ public enum Command: Codable, Hashable, Sendable {
                 base: try c.decodeIfPresent(String.self, forKey: .base), writer: try c.decodeIfPresent(String.self, forKey: .writer),
                 reviewer: try c.decodeIfPresent(String.self, forKey: .reviewer),
                 images: try c.decodeIfPresent([MessageImage].self, forKey: .images) ?? [],
-                account: try c.decodeIfPresent(String.self, forKey: .account))
+                account: try c.decodeIfPresent(String.self, forKey: .account),
+                repo: try c.decodeIfPresent(String.self, forKey: .repo), branch: try c.decodeIfPresent(String.self, forKey: .branch),
+                repos: try c.decodeIfPresent([String].self, forKey: .repos) ?? [], model: try c.decodeIfPresent(String.self, forKey: .model),
+                bases: try c.decodeIfPresent([String: String].self, forKey: .bases) ?? [:])
+        case "create_project":
+            self = .createProject(
+                name: try c.decodeIfPresent(String.self, forKey: .name), url: try c.decodeIfPresent(String.self, forKey: .url),
+                urls: try c.decodeIfPresent([String].self, forKey: .urls) ?? [], path: try c.decodeIfPresent(String.self, forKey: .path))
         case "send_message":
             self = .sendMessage(
                 task: try task(), text: try c.decode(String.self, forKey: .text),
@@ -199,6 +234,12 @@ public enum Command: Codable, Hashable, Sendable {
                 task: try task(), account: try c.decodeIfPresent(String.self, forKey: .account),
                 restart: try c.decodeIfPresent(Bool.self, forKey: .restart) ?? false)
         case "restart_agent": self = .restartAgent(task: try task())
+        case "set_surface": self = .setSurface(task: try task(), surface: try c.decode(String.self, forKey: .surface))
+        case "create_pr": self = .createPr(task: try task(), draft: try c.decodeIfPresent(Bool.self, forKey: .draft) ?? false)
+        case "merge_task":
+            self = .mergeTask(
+                task: try task(), mergeCommit: try c.decodeIfPresent(Bool.self, forKey: .mergeCommit) ?? false,
+                push: try c.decodeIfPresent(Bool.self, forKey: .push) ?? false)
         case let type:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown command \(type)")
         }
@@ -207,18 +248,27 @@ public enum Command: Codable, Hashable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
         switch self {
-        case .createTask(let project, let prompt, let base, let writer, let reviewer, let images, let account):
+        case .createTask(let project, let prompt, let base, let writer, let reviewer, let images, let account, let repo, let branch, let repos, let model, let bases):
             try c.encode("create_task", forKey: .type)
             try c.encode(project, forKey: .project)
             try c.encode(prompt, forKey: .prompt)
-            // 仓库和分支名由电脑按默认值定。
-            try c.encodeNil(forKey: .repo)
-            try c.encodeNil(forKey: .branch)
+            // Nil: the computer's defaults.
+            try c.encode(repo, forKey: .repo)
+            try c.encode(branch, forKey: .branch)
             try c.encode(base, forKey: .base)
             try c.encode(writer, forKey: .writer)
             try c.encode(reviewer, forKey: .reviewer)
             if !images.isEmpty { try c.encode(images, forKey: .images) }
             try c.encodeIfPresent(account, forKey: .account)
+            if !repos.isEmpty { try c.encode(repos, forKey: .repos) }
+            try c.encodeIfPresent(model, forKey: .model)
+            if !bases.isEmpty { try c.encode(bases, forKey: .bases) }
+        case .createProject(let name, let url, let urls, let path):
+            try c.encode("create_project", forKey: .type)
+            try c.encodeIfPresent(name, forKey: .name)
+            try c.encodeIfPresent(url, forKey: .url)
+            if !urls.isEmpty { try c.encode(urls, forKey: .urls) }
+            try c.encodeIfPresent(path, forKey: .path)
         case .sendMessage(let task, let text, let images):
             try c.encode("send_message", forKey: .type)
             try c.encode(task, forKey: .task)
@@ -336,6 +386,19 @@ public enum Command: Codable, Hashable, Sendable {
         case .restartAgent(let task):
             try c.encode("restart_agent", forKey: .type)
             try c.encode(task, forKey: .task)
+        case .setSurface(let task, let surface):
+            try c.encode("set_surface", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(surface, forKey: .surface)
+        case .createPr(let task, let draft):
+            try c.encode("create_pr", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(draft, forKey: .draft)
+        case .mergeTask(let task, let mergeCommit, let push):
+            try c.encode("merge_task", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(mergeCommit, forKey: .mergeCommit)
+            try c.encode(push, forKey: .push)
         case .findingsLooked(let task, let round, let items):
             try c.encode("findings_looked", forKey: .type)
             try c.encode(task, forKey: .task)
@@ -385,8 +448,20 @@ public struct HandoffSeen: Codable, Hashable, Sendable {
 public struct CommandResult: Codable, Hashable, Sendable {
     public var ok: Bool
     public var task: Int64?
-    /// 错误码，文案是 `error.<code>`。
+    /// The error code; its text is `error.<code>`.
     public var error: String?
+    /// A pull request's address (`Command.createPr`).
+    public var url: String? = nil
+    /// What the error's text names (`{base}`, `{files}`), for `Localizer.error`.
+    public var params: [String: String]? = nil
+
+    public init(ok: Bool, task: Int64? = nil, error: String? = nil, url: String? = nil, params: [String: String]? = nil) {
+        self.ok = ok
+        self.task = task
+        self.error = error
+        self.url = url
+        self.params = params
+    }
 }
 
 /// A task in the window this phone has, and its version there (`TaskOverview.v`).
@@ -420,10 +495,11 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
     case sync(
         rev: Int64? = nil, features: [String] = [], watching: [Int64]? = nil, rows: [RowVersion] = [], older: [RowVersion]? = nil,
         olderStates: [Int64: PlanTaskState] = [:])
-    case fetch(task: Int64, after: Int64)
+    /// A task's events after the `after`-th; `request` names it, given back on the first page (`DesktopMessage.events`).
+    case fetch(task: Int64, after: Int64, request: String? = nil)
     case command(id: String, at: Int64, command: Command)
     /// An earlier round of a task's review (`ReviewOverview.earlier`). Needs `Feature.reviewRounds`.
-    case reviewRound(task: Int64, round: Int)
+    case reviewRound(task: Int64, round: Int, request: String? = nil)
     /// The agents' accounts and usage; `force` asks the providers again, `request` names it for its answers
     /// (`AccountsOverview.request`). Needs `Feature.accounts`.
     case accounts(force: Bool = false, request: String? = nil)
@@ -431,9 +507,9 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
     /// it for its answer. Needs `Feature.tokenUsage`.
     case tokenUsage(days: Int, offset: Int, request: String? = nil)
     /// The files a task changed. Needs `Feature.changes`.
-    case changes(task: Int64)
+    case changes(task: Int64, request: String? = nil)
     /// One file's diff; `from` and `to` are the `ChangesOverview`'s. Needs `Feature.changes`.
-    case fileDiff(task: Int64, from: String, to: String, path: String, oldPath: String? = nil)
+    case fileDiff(task: Int64, from: String, to: String, path: String, oldPath: String? = nil, request: String? = nil)
     /// Tasks left out of the overview's window, newest first, after `before` (the oldest this phone has); only
     /// `project`'s when given. Only to computers that send windows (`Overview.older`). `request` names it for its
     /// answer.
@@ -441,18 +517,24 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
     /// Plans left out of the window, newest first, created before `before` (and with an id below `beforeId` when created
     /// then: plans made in the same millisecond); `request` as `taskPage`'s.
     case planHistory(before: Int64? = nil, beforeId: Int64? = nil, limit: Int = 0, request: String? = nil)
-    /// A project's branches, for a new task's base.
-    case branches(project: String)
+    /// A project's branches, for a new task's base: those of its repository `repo` (`ProjectOverview.repos`, needs
+    /// `Feature.multiRepo`) when given.
+    case branches(project: String, repo: String? = nil, request: String? = nil)
+    /// The models `agent` offers, answered with `DesktopMessage.models`. Needs `Feature.taskModel`.
+    case models(agent: String, request: String? = nil)
+    /// The folders in `path` on the computer (its home folder when nil), to add one as a project; answered with
+    /// `DesktopMessage.folders`, `request` as `taskPage`'s. Needs `Feature.projectSources`.
+    case folders(path: String? = nil, request: String? = nil)
     /// The icon of an agent added in the computer's Settings, answered with `DesktopMessage.agentIcon`. `icon` is the
     /// hash wanted (`AgentOption.icon`): the same agent may have another icon on a remote host.
-    case agentIcon(kind: String, icon: String? = nil)
+    case agentIcon(kind: String, icon: String? = nil, request: String? = nil)
     /// This phone has the overview at `rev`: the computer sends the next one only then (docs/design/push-pacing.md, P2).
     /// Only to computers with `Feature.overviewAck`.
     case overviewAck(rev: Int64)
 
     private enum Keys: String, CodingKey {
         case v, type, task, after, id, at, command, rev, features, watching, round, force, request, from, to, path, oldPath, rows, project
-        case before, beforeId, limit, older, olderStates, olderIssues, days, offset, kind, icon
+        case before, beforeId, limit, older, olderStates, olderIssues, days, offset, kind, icon, repo, agent
     }
 
     /// Task states by id, with how many issues each found (`issues`, by id).
@@ -474,15 +556,19 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
                 watching: try c.decodeIfPresent([Int64].self, forKey: .watching), rows: try c.decodeIfPresent([RowVersion].self, forKey: .rows) ?? [],
                 older: try c.decodeIfPresent([RowVersion].self, forKey: .older),
                 olderStates: try Self.states(c, .olderStates, issues: .olderIssues))
-        case "fetch": self = .fetch(task: try c.decode(Int64.self, forKey: .task), after: try c.decode(Int64.self, forKey: .after))
-        case "review_round": self = .reviewRound(task: try c.decode(Int64.self, forKey: .task), round: try c.decode(Int.self, forKey: .round))
+        case "fetch":
+            self = .fetch(
+                task: try c.decode(Int64.self, forKey: .task), after: try c.decode(Int64.self, forKey: .after),
+                request: try c.decodeIfPresent(String.self, forKey: .request))
+        case "review_round":
+            self = .reviewRound(task: try c.decode(Int64.self, forKey: .task), round: try c.decode(Int.self, forKey: .round), request: try c.decodeIfPresent(String.self, forKey: .request))
         case "accounts":
             self = .accounts(force: try c.decodeIfPresent(Bool.self, forKey: .force) ?? false, request: try c.decodeIfPresent(String.self, forKey: .request))
         case "token_usage":
             self = .tokenUsage(
                 days: try c.decode(Int.self, forKey: .days), offset: try c.decodeIfPresent(Int.self, forKey: .offset) ?? 0,
                 request: try c.decodeIfPresent(String.self, forKey: .request))
-        case "changes": self = .changes(task: try c.decode(Int64.self, forKey: .task))
+        case "changes": self = .changes(task: try c.decode(Int64.self, forKey: .task), request: try c.decodeIfPresent(String.self, forKey: .request))
         case "task_page":
             self = .taskPage(
                 project: try c.decodeIfPresent(String.self, forKey: .project), before: try c.decodeIfPresent(TaskCursor.self, forKey: .before),
@@ -491,14 +577,19 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
             self = .planHistory(
                 before: try c.decodeIfPresent(Int64.self, forKey: .before), beforeId: try c.decodeIfPresent(Int64.self, forKey: .beforeId),
                 limit: try c.decodeIfPresent(Int.self, forKey: .limit) ?? 0, request: try c.decodeIfPresent(String.self, forKey: .request))
-        case "branches": self = .branches(project: try c.decode(String.self, forKey: .project))
-        case "agent_icon": self = .agentIcon(kind: try c.decode(String.self, forKey: .kind), icon: try c.decodeIfPresent(String.self, forKey: .icon))
+        case "branches":
+            self = .branches(
+                project: try c.decode(String.self, forKey: .project), repo: try c.decodeIfPresent(String.self, forKey: .repo), request: try c.decodeIfPresent(String.self, forKey: .request))
+        case "models": self = .models(agent: try c.decode(String.self, forKey: .agent), request: try c.decodeIfPresent(String.self, forKey: .request))
+        case "folders": self = .folders(path: try c.decodeIfPresent(String.self, forKey: .path), request: try c.decodeIfPresent(String.self, forKey: .request))
+        case "agent_icon":
+            self = .agentIcon(kind: try c.decode(String.self, forKey: .kind), icon: try c.decodeIfPresent(String.self, forKey: .icon), request: try c.decodeIfPresent(String.self, forKey: .request))
         case "overview_ack": self = .overviewAck(rev: try c.decode(Int64.self, forKey: .rev))
         case "file_diff":
             self = .fileDiff(
                 task: try c.decode(Int64.self, forKey: .task), from: try c.decode(String.self, forKey: .from),
                 to: try c.decode(String.self, forKey: .to), path: try c.decode(String.self, forKey: .path),
-                oldPath: try c.decodeIfPresent(String.self, forKey: .oldPath))
+                oldPath: try c.decodeIfPresent(String.self, forKey: .oldPath), request: try c.decodeIfPresent(String.self, forKey: .request))
         case "command":
             self = .command(
                 id: try c.decode(String.self, forKey: .id), at: try c.decode(Int64.self, forKey: .at),
@@ -538,20 +629,32 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
             try c.encodeIfPresent(beforeId, forKey: .beforeId)
             try c.encode(limit, forKey: .limit)
             try c.encodeIfPresent(request, forKey: .request)
-        case .branches(let project):
+        case .branches(let project, let repo, let request):
             try c.encode("branches", forKey: .type)
             try c.encode(project, forKey: .project)
-        case .agentIcon(let kind, let icon):
+            try c.encodeIfPresent(repo, forKey: .repo)
+            try c.encodeIfPresent(request, forKey: .request)
+        case .models(let agent, let request):
+            try c.encode("models", forKey: .type)
+            try c.encode(agent, forKey: .agent)
+            try c.encodeIfPresent(request, forKey: .request)
+        case .folders(let path, let request):
+            try c.encode("folders", forKey: .type)
+            try c.encodeIfPresent(path, forKey: .path)
+            try c.encodeIfPresent(request, forKey: .request)
+        case .agentIcon(let kind, let icon, let request):
             try c.encode("agent_icon", forKey: .type)
             try c.encode(kind, forKey: .kind)
             try c.encodeIfPresent(icon, forKey: .icon)
+            try c.encodeIfPresent(request, forKey: .request)
         case .overviewAck(let rev):
             try c.encode("overview_ack", forKey: .type)
             try c.encode(rev, forKey: .rev)
-        case .reviewRound(let task, let round):
+        case .reviewRound(let task, let round, let request):
             try c.encode("review_round", forKey: .type)
             try c.encode(task, forKey: .task)
             try c.encode(round, forKey: .round)
+            try c.encodeIfPresent(request, forKey: .request)
         case .accounts(let force, let request):
             try c.encode("accounts", forKey: .type)
             if force { try c.encode(true, forKey: .force) }
@@ -561,20 +664,23 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
             try c.encode(days, forKey: .days)
             try c.encode(offset, forKey: .offset)
             try c.encodeIfPresent(request, forKey: .request)
-        case .changes(let task):
+        case .changes(let task, let request):
             try c.encode("changes", forKey: .type)
             try c.encode(task, forKey: .task)
-        case .fileDiff(let task, let from, let to, let path, let oldPath):
+            try c.encodeIfPresent(request, forKey: .request)
+        case .fileDiff(let task, let from, let to, let path, let oldPath, let request):
             try c.encode("file_diff", forKey: .type)
             try c.encode(task, forKey: .task)
             try c.encode(from, forKey: .from)
             try c.encode(to, forKey: .to)
             try c.encode(path, forKey: .path)
             try c.encodeIfPresent(oldPath, forKey: .oldPath)
-        case .fetch(let task, let after):
+            try c.encodeIfPresent(request, forKey: .request)
+        case .fetch(let task, let after, let request):
             try c.encode("fetch", forKey: .type)
             try c.encode(task, forKey: .task)
             try c.encode(after, forKey: .after)
+            try c.encodeIfPresent(request, forKey: .request)
         case .command(let id, let at, let command):
             try c.encode("command", forKey: .type)
             try c.encode(id, forKey: .id)
@@ -589,22 +695,23 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
     case overview(Overview)
     /// What changed since the overview with `base` (`PhoneFeature.overviewPatch`).
     case overviewPatch(OverviewPatch)
-    case events(task: Int64, events: [TaskEvent], latest: Int64)
+    /// `request`: the `PhoneMessage.fetch` this answers; nil for events pushed (and from older computers).
+    case events(task: Int64, events: [TaskEvent], latest: Int64, request: String? = nil)
     case review(task: Int64, finishedAt: Int64, output: String)
     case result(id: String, result: CommandResult)
     /// 推送通知的内容（只在推送里出现）。
     case notify(Notice)
     /// A round of a task's review with its full text; `review` is nil when the computer no longer keeps it.
     /// `unavailable`: the host the task is on couldn't be asked now, not that the round is gone.
-    case reviewRound(task: Int64, round: Int, review: ReviewOverview?, output: String, unavailable: Bool)
+    case reviewRound(task: Int64, round: Int, review: ReviewOverview?, output: String, unavailable: Bool, request: String? = nil)
     /// The agents' accounts and usage; keep the one with the latest `at`.
     case accounts(AccountsOverview)
     /// The tokens the agents used (`PhoneMessage.tokenUsage`).
     case tokenUsage(TokenReport)
     /// The files a task changed, or the error code saying why they couldn't be read.
-    case changes(task: Int64, changes: ChangesOverview?, error: String?)
+    case changes(task: Int64, changes: ChangesOverview?, error: String?, request: String? = nil)
     /// One file's diff (`path` and `to` as asked), or the error code saying why it couldn't be read.
-    case fileDiff(task: Int64, path: String, to: String, diff: FileDiffOverview?, error: String?)
+    case fileDiff(task: Int64, path: String, to: String, diff: FileDiffOverview?, error: String?, request: String? = nil)
     /// Tasks left out of the window (`PhoneMessage.taskPage`); `more` when there are older ones still. `rev` is the
     /// overview's they were read from (0 from an older computer): a later patch's word on a task stands over this.
     /// `request` is the request's (none from an older computer).
@@ -613,10 +720,15 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
     /// `states` the states of those that didn't fit the page (with how many issues, from `issues`); `rev` and `request` as
     /// `taskPage`'s.
     case planHistory(plans: [PlanOverview], tasks: [TaskOverview], states: [Int64: PlanTaskState], more: Bool, rev: Int64, request: String?)
-    /// A project's branches (`PhoneMessage.branches`).
-    case branches(project: String, branch: String, branches: [String])
+    /// A project's branches (`PhoneMessage.branches`), of its repository `repo` when asked for those.
+    case branches(project: String, repo: String?, branch: String, branches: [String], request: String? = nil)
+    /// The models an agent offers (`PhoneMessage.models`); none when it lists none.
+    case models(agent: String, models: [ModelOverview], request: String? = nil)
+    /// The folders in a folder of the computer (`PhoneMessage.folders`): `parent` the one above it (nil at the top),
+    /// `error` an error code when it can't be read.
+    case folders(path: String, parent: String?, folders: [FolderEntry], error: String?, request: String?)
     /// An agent's icon (`PhoneMessage.agentIcon`).
-    case agentIcon(AgentIcon)
+    case agentIcon(AgentIcon, request: String? = nil)
     /// The rev the heartbeat's `sync` said isn't the one last sent: sync again, with the rows (`Feature.syncAgain`).
     case syncAgain
     /// 这个版本还不认识的消息，忽略。
@@ -624,7 +736,7 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
 
     private enum Keys: String, CodingKey {
         case type, task, events, latest, finishedAt, output, id, result, round, review, unavailable, changes, error, path, to, diff
-        case project, tasks, more, plans, branch, branches, rev, request, states, issues
+        case project, tasks, more, plans, branch, branches, rev, request, states, issues, repo, agent, models, parent, folders
     }
 
     public init(from decoder: Decoder) throws {
@@ -635,7 +747,7 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
         case "events":
             self = .events(
                 task: try c.decode(Int64.self, forKey: .task), events: try c.decode([TaskEvent].self, forKey: .events),
-                latest: try c.decode(Int64.self, forKey: .latest))
+                latest: try c.decode(Int64.self, forKey: .latest), request: try c.decodeIfPresent(String.self, forKey: .request))
         case "review":
             self = .review(
                 task: try c.decode(Int64.self, forKey: .task), finishedAt: try c.decode(Int64.self, forKey: .finishedAt),
@@ -646,18 +758,18 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
             self = .reviewRound(
                 task: try c.decode(Int64.self, forKey: .task), round: try c.decode(Int.self, forKey: .round),
                 review: try c.decodeIfPresent(ReviewOverview.self, forKey: .review), output: try c.decodeIfPresent(String.self, forKey: .output) ?? "",
-                unavailable: try c.decodeIfPresent(Bool.self, forKey: .unavailable) ?? false)
+                unavailable: try c.decodeIfPresent(Bool.self, forKey: .unavailable) ?? false, request: try c.decodeIfPresent(String.self, forKey: .request))
         case "accounts": self = .accounts(try AccountsOverview(from: decoder))
         case "token_usage": self = .tokenUsage(try TokenReport(from: decoder))
         case "changes":
             self = .changes(
                 task: try c.decode(Int64.self, forKey: .task), changes: try c.decodeIfPresent(ChangesOverview.self, forKey: .changes),
-                error: try c.decodeIfPresent(String.self, forKey: .error))
+                error: try c.decodeIfPresent(String.self, forKey: .error), request: try c.decodeIfPresent(String.self, forKey: .request))
         case "file_diff":
             self = .fileDiff(
                 task: try c.decode(Int64.self, forKey: .task), path: try c.decode(String.self, forKey: .path),
                 to: try c.decode(String.self, forKey: .to), diff: try c.decodeIfPresent(FileDiffOverview.self, forKey: .diff),
-                error: try c.decodeIfPresent(String.self, forKey: .error))
+                error: try c.decodeIfPresent(String.self, forKey: .error), request: try c.decodeIfPresent(String.self, forKey: .request))
         case "task_page":
             self = .taskPage(
                 project: try c.decodeIfPresent(String.self, forKey: .project), tasks: try c.decodeIfPresent([TaskOverview].self, forKey: .tasks) ?? [],
@@ -677,9 +789,19 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
                 rev: try c.decodeIfPresent(Int64.self, forKey: .rev) ?? 0, request: try c.decodeIfPresent(String.self, forKey: .request))
         case "branches":
             self = .branches(
-                project: try c.decode(String.self, forKey: .project), branch: try c.decodeIfPresent(String.self, forKey: .branch) ?? "",
-                branches: try c.decodeIfPresent([String].self, forKey: .branches) ?? [])
-        case "agent_icon": self = .agentIcon(try AgentIcon(from: decoder))
+                project: try c.decode(String.self, forKey: .project), repo: try c.decodeIfPresent(String.self, forKey: .repo),
+                branch: try c.decodeIfPresent(String.self, forKey: .branch) ?? "",
+                branches: try c.decodeIfPresent([String].self, forKey: .branches) ?? [], request: try c.decodeIfPresent(String.self, forKey: .request))
+        case "models":
+            self = .models(
+                agent: try c.decode(String.self, forKey: .agent), models: try c.decodeIfPresent([ModelOverview].self, forKey: .models) ?? [],
+                request: try c.decodeIfPresent(String.self, forKey: .request))
+        case "folders":
+            self = .folders(
+                path: try c.decode(String.self, forKey: .path), parent: try c.decodeIfPresent(String.self, forKey: .parent),
+                folders: try c.decodeIfPresent([FolderEntry].self, forKey: .folders) ?? [], error: try c.decodeIfPresent(String.self, forKey: .error),
+                request: try c.decodeIfPresent(String.self, forKey: .request))
+        case "agent_icon": self = .agentIcon(try AgentIcon(from: decoder), request: try c.decodeIfPresent(String.self, forKey: .request))
         case "sync_again": self = .syncAgain
         default: self = .unknown
         }

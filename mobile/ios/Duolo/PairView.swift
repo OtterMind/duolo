@@ -49,7 +49,11 @@ struct PairView: View {
     private func paste() { found(UIPasteboard.general.string ?? "") }
 
     private func found(_ text: String) {
-        if let link = PairingLink(text) { model.pendingPairing = link } else { model.problem = .badPairingLink }
+        if let link = PairingLink(text) {
+            model.pendingPairing = link
+        } else {
+            model.problem = AppUpdate.isInstallLink(text) ? .installCode : .badPairingLink
+        }
     }
 }
 

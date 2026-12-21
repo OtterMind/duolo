@@ -159,7 +159,8 @@ export function ReviewPanel({
           </div>
         )}
       </div>
-      <div className="review-foot" ref={foot} hidden={!review && !running}>
+      {/* Shown when empty too: its top line continues the other bottom bars' line. */}
+      <div className="review-foot" ref={foot}>
         {running ? (
           <button className="btn" onClick={() => void api.cancelReview(task.id).catch(onError)}>
             {t("review.stop")}
@@ -447,7 +448,7 @@ function FootPicker({
       menu.style.maxHeight = cap;
       // The menu overlaps the footer by as much as it keeps clear of the window's edge (see .review-foot .dropdown).
       const { up, maxHeight } = placeMenu(anchor.getBoundingClientRect(), visibleSpan(anchor), natural);
-      setStyle(up ? { top: "auto", bottom: "calc(100% - 8px)", maxHeight } : { top: "calc(100% - 8px)", bottom: "auto", maxHeight });
+      setStyle(up ? { top: "auto", bottom: "calc(100% - 4px)", maxHeight } : { top: "calc(100% - 4px)", bottom: "auto", maxHeight });
     };
     place();
     // The window, or the pane in a split, may change size while the menu is open.

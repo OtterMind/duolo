@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>手机任务页：常用操作放到输入框旁</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Mona+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#EEF1F4;font-family:'Mona Sans',-apple-system,'PingFang SC',sans-serif;color:#1F2328}
+.page{max-width:1720px;margin:0 auto;padding:36px 32px 60px}
+h1{margin:0 0 6px;font-size:26px}
+h2.sec{margin:8px 0 14px;font-size:19px}
+.lead{margin:0 0 24px;color:#59636E;font-size:15px;line-height:1.65;max-width:1080px}
+.row{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start;margin-bottom:44px}
+.col{display:flex;flex-direction:column;gap:10px;width:390px}
+.cap{font-size:14px;font-weight:600;min-height:58px}
+.cap small{display:block;font-weight:400;color:#59636E;font-size:12.5px;margin-top:3px;line-height:1.5}
+.tag{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:9px;margin-right:6px;vertical-align:1px}
+.tag.now{background:#E6E9ED;color:#59636E}.tag.new{background:#DAF5E5;color:#067A3E}.tag.bad{background:#FFE2E0;color:#B42318}.tag.rec{background:#07C160;color:#fff}
+.rule{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:32px}
+.rule div{background:#fff;border-radius:14px;padding:16px 18px;font-size:13.5px;line-height:1.6;color:#59636E;box-shadow:0 1px 3px rgba(31,35,40,.06)}
+.rule b{display:block;color:#1F2328;font-size:15px;margin-bottom:4px}
+
+/* phone */
+.phone{width:390px;height:844px;border-radius:44px;overflow:hidden;position:relative;display:flex;flex-direction:column;background:#fff;box-shadow:0 10px 40px rgba(31,35,40,.16)}
+.crop{height:auto;border-radius:28px;padding-top:14px}
+.status{height:50px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 30px;font-size:15px;font-weight:600}
+.head{height:48px;flex:none;display:flex;align-items:center;padding:0 8px;gap:4px}
+.ib{width:44px;height:44px;display:flex;align-items:center;justify-content:center;flex:none}
+.head .title{flex:1;text-align:center;font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.body{flex:1;overflow:hidden;padding:8px 20px;display:flex;flex-direction:column;gap:14px;font-size:15px;line-height:1.5}
+.me{align-self:flex-end;background:#F1F3F5;border-radius:20px;padding:9px 15px;max-width:80%}
+.muted{color:#59636E}
+.step{font-size:13px;color:#59636E}
+.code{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;background:#F6F8FA;border-radius:6px;padding:1px 6px}
+.home{height:22px;flex:none;display:flex;justify-content:center}
+.home i{width:134px;height:5px;border-radius:3px;background:#1F2328;margin-top:6px}
+
+/* composer with + (same as Duolo Bot's) */
+.composer{margin:0 16px 10px;height:52px;border-radius:26px;background:#F1F3F5;display:flex;align-items:center;padding:0 6px 0 4px;flex:none;color:#8C959F;font-size:16px}
+.composer .plus{width:44px;height:52px;display:flex;align-items:center;justify-content:center;color:#59636E;position:relative}
+.composer .grow{flex:1}
+.composer .mic{width:44px;display:flex;justify-content:center}
+.badge{position:absolute;top:13px;right:9px;width:7px;height:7px;border-radius:4px;background:#1A7F37;border:1.5px solid #F1F3F5}
+
+/* the one "next step" line */
+.next{margin:0 16px 8px;height:44px;border-radius:14px;display:flex;align-items:center;gap:10px;padding:0 6px 0 14px;font-size:14px;flex:none;background:#F6F8FA;border:.5px solid #E1E4E8}
+.next .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#59636E}
+.next .t b{color:#1F2328;font-weight:600}
+.next .go{height:32px;border-radius:16px;padding:0 13px;display:flex;align-items:center;background:#1F2328;color:#fff;font-weight:600;font-size:13.5px;white-space:nowrap}
+.next .x{width:28px;height:32px;display:flex;align-items:center;justify-content:center;color:#A0A8B1;font-size:15px}
+.next.warn{background:#FFF8E5;border-color:#F0DCA0}.next.warn .t{color:#7D4E00}.next.warn .t b{color:#7D4E00}
+.add{color:#1A7F37}.del{color:#CF222E}
+
+/* old bar (for comparison) */
+.bar{display:flex;align-items:center;height:40px;padding:0 12px 0 10px;margin-bottom:4px;flex:none;gap:2px}
+.bar .sp{flex:1}
+.ghost{height:34px;display:flex;align-items:center;gap:6px;padding:0 9px;font-size:13.5px;font-weight:500;white-space:nowrap}
+.ghost .dim{color:#8C959F}
+.dotsep{width:3px;height:3px;border-radius:2px;background:#C4CBD3}
+.diff{font-size:13px;font-weight:500;display:flex;gap:5px;padding:0 9px}
+.cta{height:34px;display:flex;align-items:center;border-radius:17px;background:#1F2328;color:#fff;font-size:13.5px;font-weight:600;padding:0 12px;white-space:nowrap}
+
+/* terminal */
+.term{flex:1;background:#0D1117;color:#C9D1D9;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;line-height:1.55;padding:10px 12px;overflow:hidden;white-space:pre}
+.term .g{color:#3FB950}.term .y{color:#D29922}.term .b{color:#58A6FF}.term .d{color:#6E7681}
+.keys{display:flex;gap:6px;padding:8px 10px;background:#161B22;flex:none}
+.keys span{flex:1;height:34px;border-radius:7px;background:#21262D;color:#C9D1D9;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:500}
+.keys span.k{background:#30363D;color:#fff;font-size:18px;font-weight:400}
+.tnext{margin:0;border-radius:0;background:#161B22;border:0;border-top:.5px solid #30363D;height:48px}
+.tnext .t{color:#8B949E}.tnext .t b{color:#E6EDF3}.tnext .go{background:#E6EDF3;color:#0D1117}
+
+/* the + sheet (same look as Duolo Bot's "能做什么") */
+.scrim{position:absolute;inset:0;background:rgba(31,35,40,.3)}
+.sheet{position:absolute;left:0;right:0;bottom:0;top:58px;background:#F2F2F7;border-radius:14px 14px 0 0;padding:0 0 30px;box-shadow:0 -8px 30px rgba(0,0,0,.15);overflow:hidden}
+.sh{display:flex;align-items:center;height:56px;padding:0 18px;font-size:17px;font-weight:600}
+.sh .c{flex:1;text-align:center}
+.sh .done{color:#1F2328;font-weight:600;font-size:16px;width:50px;text-align:right}
+.sh .sp{width:50px}
+.grp{margin:0 16px 22px}
+.gh{font-size:12.5px;color:#6E7681;padding:0 14px 6px;text-transform:none}
+.cell{background:#fff;display:flex;align-items:center;gap:13px;height:50px;padding:0 14px;font-size:16.5px;border-bottom:.5px solid #E5E5EA}
+.cell:first-of-type{border-radius:11px 11px 0 0}
+.cell:last-child{border-radius:0 0 11px 11px;border-bottom:0}
+.cell:only-of-type{border-radius:11px}
+.ic{width:29px;height:29px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:#fff;flex:none}
+.cell .v{margin-left:auto;color:#8C959F;font-size:15px;display:flex;align-items:center;gap:6px}
+.cell .chev{color:#C4C4C7}
+.cell.off{color:#A0A8B1}
+.seg2{margin-left:auto;display:flex;background:#EEEEF0;border-radius:9px;padding:2px}
+.seg2 span{padding:5px 14px;border-radius:7px;font-size:13.5px;color:#59636E}
+.seg2 span.on{background:#fff;color:#1F2328;font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.pr{margin:0 16px;display:flex;gap:10px}
+.pr div{flex:1;height:48px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:15.5px}
+.pr .a{background:#1F2328;color:#fff}.pr .b{background:#fff;color:#1F2328}
+.note{margin:8px 30px 0;font-size:12.5px;color:#6E7681;line-height:1.5}
+
+/* dark */
+.dark.phone{background:#171717;color:#E6EDF3}
+.dark .me{background:#262626}
+.dark .step,.dark .muted{color:#8B949E}
+.dark .composer{background:#262626;color:#6E7681}.dark .composer .plus{color:#8B949E}.dark .badge{border-color:#262626;background:#3FB950}
+.dark .next{background:#1F1F1F;border-color:#333}.dark .next .t{color:#8B949E}.dark .next .t b{color:#E6EDF3}
+.dark .next .go{background:#E6EDF3;color:#0D1117}
+.dark .add{color:#3FB950}.dark .del{color:#F85149}
+.dark .home i{background:#E6EDF3}
+
+/* notes */
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:20px}
+.card{background:#fff;border-radius:16px;padding:20px 22px;box-shadow:0 1px 3px rgba(31,35,40,.08)}
+.card h2{margin:0 0 10px;font-size:17px}
+.card table{width:100%;border-collapse:collapse;font-size:13.5px}
+.card td,.card th{text-align:left;padding:7px 6px;border-bottom:1px solid #EEF1F4;vertical-align:top}
+.card th{color:#59636E;font-weight:500;font-size:12.5px}
+.card ul{margin:0;padding-left:18px;font-size:14px;line-height:1.75}
+.need{color:#9A6700;font-weight:600}
+</style>
+</head>
+<body>
+<div class="page">
+<h1>手机任务页：常用操作放到输入框旁</h1>
+<p class="lead">前两版的问题不在样式，而在“常驻”：不管用不用，Agent、方式、改动、PR 一直摆在输入框上面，看着就满。这一版换个思路：<b>平时输入框上面什么都不放</b>，所有操作收进输入框左边的 功能按钮 ⊞（Duolo Bot 现在的 “+” 就是这种入口和面板，建议两处一起换成这个图标）；只有到了该交付的时候，才冒出<b>一行“下一步”</b>。</p>
+
+<div class="rule">
+  <div><b>1. 平时只有输入框</b>Agent 在干活、你在补充说明时，屏幕上只有对话和输入框，和现在一样干净。是聊天还是终端，看画面就知道，不用再标。</div>
+  <div><b>2. 一个 功能按钮 ⊞，一个面板</b>换 Agent、聊天 / 终端、改动、提 PR、合并、照片都在 功能按钮 ⊞ 里，按“这个任务 / 交付 / 照片”分组。Bot 已经这么用，学一次两处都会。</div>
+  <div><b>3. 只在该交付时出现一行“下一步”</b>Agent 改完、停下来了，才出现“改了 3 个文件 +42 −8 · 提 PR”；有冲突时换成“解决冲突”。可以点 × 收起，功能按钮 ⊞ 上留一个小绿点。</div>
+</div>
+
+
+<h2 class="sec">入口按钮用什么图标</h2>
+<p class="lead" style="margin-bottom:16px">“+” 读起来像“新建 / 添加”，而面板里主要是控制这个任务（换 Agent、切终端、交付），所以不贴切。下面五个候选放在同一个输入框里比较。</p>
+<div class="row" style="gap:20px">
+  <div class="col" style="width:304px"><div class="cap" style="min-height:58px"><span class="tag rec">推荐</span>A. 四宫格<small>通用的“功能面板”图标，一看就知道里面有好几样东西。</small></div><div class="phone crop" style="width:304px" data-icon="grid"></div></div>
+  <div class="col" style="width:304px"><div class="cap" style="min-height:58px"><span class="tag new">备选</span>B. Agent 头像<small>顺带告诉你谁在写；但照片、交付放在“Agent”下面不太对得上。</small></div><div class="phone crop" style="width:304px" data-icon="agent"></div></div>
+  <div class="col" style="width:304px"><div class="cap" style="min-height:58px"><span class="tag new">备选</span>C. 调节滑块<small>表示“调整这个任务”；但像设置，不像能交付。</small></div><div class="phone crop" style="width:304px" data-icon="sliders"></div></div>
+  <div class="col" style="width:304px"><div class="cap" style="min-height:58px"><span class="tag new">备选</span>D. 闪电<small>“快捷操作”的意思，醒目；但和“干活中”的状态容易混。</small></div><div class="phone crop" style="width:304px" data-icon="bolt"></div></div>
+  <div class="col" style="width:304px"><div class="cap" style="min-height:58px"><span class="tag bad">原来</span>E. 加号<small>像“新建”，和面板内容不符。</small></div><div class="phone crop" style="width:304px" data-icon="plus"></div></div>
+</div>
+
+
+<h2 class="sec">输入框底纹词：告诉你 ⊞ 能做哪些事</h2>
+<p class="lead" style="margin-bottom:16px">第一次见到 ⊞ 不知道里面有什么。输入框空着的时候，底纹词<b>轮流介绍 ⊞ 里的几件事</b>，“补充说明…”和“点 ⊞ 做某事”交替，每句一件、几秒换一句（像搜索框的底纹词那样上下滑动切换），几轮下来就知道它能切终端、换 Agent、看改动、提 PR、合并、发照片。顺序按任务状态排，眼下最用得上的排第一句。</p>
+<div class="row" style="gap:20px">
+  <div class="col" style="width:375px"><div class="cap" style="min-height:58px"><span class="tag rec">推荐</span>轮播：第 1 句<small>先说输入框本身：补充说明。</small></div><div class="phone crop" style="width:375px"><div data-composer data-ph="r1"></div></div></div>
+  <div class="col" style="width:375px"><div class="cap" style="min-height:58px"><span class="tag rec">推荐</span>约 4 秒后：第 2 句<small>旧的一句往上滑走，新的一句从下面滑进来。每句只讲 ⊞ 里的一件事，短到窄屏也放得下。</small></div><div class="phone crop" style="width:375px"><div data-composer data-ph="r2"></div></div></div>
+  <div class="col" style="width:375px"><div class="cap" style="min-height:58px"><span class="tag rec">推荐</span>第 3 句<small>换 Agent。</small></div><div class="phone crop" style="width:375px"><div data-composer data-ph="r3"></div></div></div>
+  <div class="col" style="width:375px"><div class="cap" style="min-height:58px"><span class="tag rec">推荐</span>第 4 句<small>交付相关的合成一句；然后从头再来。</small></div><div class="phone crop" style="width:375px"><div data-composer data-ph="r4"></div></div></div>
+</div>
+<div class="row" style="gap:20px;margin-top:-20px">
+  <div class="col" style="width:375px"><div class="cap" style="min-height:58px"><span class="tag new">备选</span>不轮播，一句列出关键词<small>静止、省事；但字多，窄屏和长语言（德语等）会被截断。</small></div><div class="phone crop" style="width:375px"><div data-composer data-ph="all"></div></div></div>
+</div>
+<div class="row" style="margin-top:-24px">
+  <div class="card" style="width:100%;font-size:14px;line-height:1.75">
+    <b>轮播的顺序按状态排</b>（只在输入框空着时轮播；点进输入框、打字、键盘弹出时停住，显示“补充说明…”；减少动态效果打开时不滑动，直接换字）
+    <table style="margin-top:8px">
+      <tr><th style="width:180px">任务状态</th><th>轮播顺序</th></tr>
+      <tr><td>Agent 在干活</td><td>补充说明… → 切到终端 → 换个 Agent → 看改动、提 PR、合并 → 发照片</td></tr>
+      <tr><td>改完、有改动</td><td>补充说明… → 看改动、提 PR、合并 → 切到终端 → 换个 Agent</td></tr>
+      <tr><td>没有改动 / 出错了</td><td>补充说明… → 换个 Agent → 切到终端 → 发照片</td></tr>
+      <tr><td>只有终端的 Agent、原地任务</td><td>面板里没有的就不轮播（比如原地任务不说“提 PR”）</td></tr>
+    </table>
+  </div>
+</div>
+
+<h2 class="sec">和上一版对比</h2>
+<div class="row">
+  <div class="col">
+    <div class="cap"><span class="tag bad">上一版</span>常驻一条操作栏<small>即使没东西可交付也一直在，和输入框一起占了两行。</small></div>
+    <div class="phone crop">
+      <div class="bar"><span class="ghost"><svg width="12" height="12" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#D97757"/></svg>Claude<span class="dotsep"></span><span class="dim">聊天 ▾</span></span><span class="sp"></span><span class="diff"><span class="add">+42</span><span class="del">−8</span></span><span class="cta">提 PR ▾</span></div>
+      <div class="composer" style="height:46px;padding-left:14px"><span style="margin-right:10px">🖼</span><span class="grow">补充说明…</span><span class="mic">🎙</span></div>
+    </div>
+  </div>
+  <div class="col">
+    <div class="cap"><span class="tag rec">新</span>平时：只有输入框<small>功能按钮 ⊞ 代替原来的照片按钮，照片挪进面板第一组。</small></div>
+    <div class="phone crop"><div data-composer></div></div>
+  </div>
+  <div class="col">
+    <div class="cap"><span class="tag rec">新</span>Agent 改完停下来：多一行“下一步”<small>一句话说清楚改了什么，加一个按钮。</small></div>
+    <div class="phone crop"><div data-next="pr"></div><div data-composer="dot"></div></div>
+  </div>
+  <div class="col">
+    <div class="cap"><span class="tag rec">新</span>有冲突：同一行换成提醒<small>点“交给 Claude”让写代码的 Agent 合并 main 并解决冲突。</small></div>
+    <div class="phone crop"><div data-next="conflict"></div><div data-composer="dot"></div></div>
+  </div>
+</div>
+
+<h2 class="sec">完整画面</h2>
+<div class="row">
+  <div class="col">
+    <div class="cap"><span class="tag now">现在</span>操作都在右上角 “···”<small>要伸手到顶部点两下；手机还不能提 PR / 合并。</small></div>
+    <div class="phone" data-screen="now"></div>
+  </div>
+  <div class="col">
+    <div class="cap"><span class="tag new">平时</span>Agent 在干活<small>和现在几乎一样，只是照片按钮换成了 功能按钮 ⊞。</small></div>
+    <div class="phone" data-screen="working"></div>
+  </div>
+  <div class="col">
+    <div class="cap"><span class="tag new">改完</span>出现“下一步”<small>点“提 PR”直接打开确认；点 × 收起，功能按钮 ⊞ 上留绿点。</small></div>
+    <div class="phone" data-screen="done"></div>
+  </div>
+  <div class="col">
+    <div class="cap"><span class="tag new">点 功能按钮 ⊞</span>这个任务能做的事<small>和 Bot 的“能做什么”同一种列表面板，按三组排：这个任务、交付、照片。</small></div>
+    <div class="phone" data-screen="sheet"></div>
+  </div>
+</div>
+
+<div class="row">
+  <div class="col">
+    <div class="cap"><span class="tag new">终端</span>按键栏最左边是 功能按钮 ⊞<small>终端里没有输入框，功能按钮 ⊞ 放在按键栏第一个；“下一步”在按键栏上面，同样能收起。</small></div>
+    <div class="phone" data-screen="term"></div>
+  </div>
+  <div class="col">
+    <div class="cap"><span class="tag new">没有改动</span>面板里交付那组变灰<small>写明原因，不藏起来；“下一步”也不会出现。</small></div>
+    <div class="phone" data-screen="sheetEmpty"></div>
+  </div>
+  <div class="col">
+    <div class="cap"><span class="tag new">原地任务 / 只有终端的 Agent</span>面板按情况少几行<small>原地任务没有“交付”组；Shell 这类只有终端的 Agent 没有“方式”这一行。</small></div>
+    <div class="phone" data-screen="sheetShell"></div>
+  </div>
+  <div class="col">
+    <div class="cap"><span class="tag new">深色</span>改完<small>颜色只用在增删行数上。</small></div>
+    <div class="phone dark" data-screen="dark"></div>
+  </div>
+</div>
+
+<div class="notes">
+  <div class="card">
+    <h2>东西放到哪</h2>
+    <table>
+      <tr><th>操作</th><th>现在</th><th>新位置</th><th>桌面（#475）</th></tr>
+      <tr><td>照片</td><td>输入框左边</td><td>功能按钮 ⊞ → 照片</td><td>输入框</td></tr>
+      <tr><td>交给别的 Agent</td><td>··· → 交给…</td><td>功能按钮 ⊞ → 写代码的 Agent</td><td>底部栏左边</td></tr>
+      <tr><td>聊天 / 终端</td><td>··· → 终端（另一页）</td><td>功能按钮 ⊞ → 方式</td><td>底部栏 SurfaceSwitch</td></tr>
+      <tr><td>改动</td><td>··· → 改动</td><td>功能按钮 ⊞ → 改动；“下一步”里的行数也能点</td><td>右侧改动面板</td></tr>
+      <tr><td>推送并提 PR</td><td>没有</td><td>“下一步”的按钮；功能按钮 ⊞ → 交付</td><td>底部栏右侧</td></tr>
+      <tr><td>提交并合并</td><td>没有</td><td>功能按钮 ⊞ → 交付</td><td>底部栏右侧</td></tr>
+      <tr><td>有冲突 · 交给 Agent</td><td>没有</td><td>“下一步”换成提醒</td><td>底部栏右侧</td></tr>
+      <tr><td>进展、本机网页、审阅、复制分支名、关闭</td><td>···</td><td>留在 ···</td><td>—</td></tr>
+    </table>
+  </div>
+  <div class="card">
+    <h2>要决定 / 要新增的</h2>
+    <ul>
+      <li><span class="need">“下一步”什么时候出现：</span>建议：任务有改动、Agent 停下来等你、没在审阅时出现；你在打字时不出现；点 × 后直到下一次有新改动才再出现。</li>
+      <li><span class="need">需新增手机命令：</span>消息协议里还没有“推送并提 PR”“提交并合并”，要在 <code>mobile/contract/wire.json</code> 加命令和功能开关（旧电脑不显示交付组和“下一步”），电脑端复用桌面已有流程。不做的话第一步功能按钮 ⊞ 里只放 Agent、方式、改动、照片。</li>
+      <li><span class="need">终端：</span>功能按钮 ⊞ 里切到终端，先沿用现在的单独一页，不用改结构；终端页按键栏加一个 功能按钮 ⊞ 打开同一个面板。</li>
+      <li><span class="need">底纹词轮播：</span>“补充说明…”和每个功能的一句短句（“点 ⊞ 切到终端看它干活”等）交替，按状态排顺序，约 4 秒换一句，打字和键盘弹出时停。文案进 <code>locales/*.json</code> 14 种语言，每句控制在窄屏（iPhone SE）放得下的长度，长语言要单独确认。要不要在用户点开过 ⊞ 几次以后不再轮播、只留“补充说明…”，需要你定。</li>
+      <li><span class="need">Bot 的 “+” 要不要一起换：</span>建议一起换成四宫格，两处同一个入口、同一个图标。</li>
+      <li>代码上复用现有的：<code>Composer</code> 已有 <code>more</code>（Bot 的 “+”），任务页传进去即可；面板和 <code>BotMoreSheet</code> 同一种列表样式；文案复用 handoff.button、task.surface*、changes.title、merge.prButton、merge.button、merge.conflict，“下一步”那句需要新增。</li>
+    </ul>
+  </div>
+</div>
+</div>
+
+<script>
+const plusIcon = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="4" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.8"/></svg>`;
+const micIcon = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg>`;
+const mini = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" style="vertical-align:-1px;margin:0 2px"><rect x="4" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.8"/></svg>`;
+const PH = {
+  working: "点 ⊞ 切到终端看它干活",
+  changes: "点 ⊞ 看改动、提 PR",
+  empty: "点 ⊞ 换个 Agent 接着做",
+  plain: "补充说明…",
+  r1: "补充说明…",
+  r2: "点 ⊞ 切到终端看它干活",
+  r3: "点 ⊞ 换个 Agent 接着做",
+  r4: "点 ⊞ 看改动、提 PR",
+  all: "⊞ 终端 · 换 Agent · 改动 · PR · 合并 · 照片",
+};
+const ph = (text) => text.replace("⊞", mini);
+const composerHtml = (dot, text = PH.working) => `<div class="composer"><span class="plus">${plusIcon}${dot ? '<i class="badge"></i>' : ''}</span><span class="grow" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${ph(text)}</span><span class="mic">${micIcon}</span></div>`;
+const NEXT = {
+  pr: `<div class="next"><span class="t"><b>改了 3 个文件</b> <span class="add">+42</span> <span class="del">−8</span></span><span class="go">提 PR</span><span class="x">✕</span></div>`,
+  conflict: `<div class="next warn"><span class="t"><b>⚠ 和 main 有冲突</b> · 2 个文件</span><span class="go" style="background:#7D4E00">交给 Claude</span><span class="x">✕</span></div>`,
+  dark: `<div class="next"><span class="t"><b>改了 1 个文件</b> <span class="add">+6</span> <span class="del">−0</span></span><span class="go">提 PR</span><span class="x">✕</span></div>`,
+  term: `<div class="next tnext"><span class="t"><b>改了 3 个文件</b> <span style="color:#3FB950">+42</span> <span style="color:#F85149">−8</span></span><span class="go">提 PR</span><span class="x" style="color:#6E7681">✕</span></div>`,
+};
+const back = c => `<div class="ib"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round"><path d="M15 6l-6 6 6 6"/></svg></div>`;
+const kebab = c => `<div class="ib"><svg width="20" height="20" viewBox="0 0 24 24" fill="${c}"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></div>`;
+const header = (title, c="#1F2328") => `<div class="status"><span>9:41</span><span>●●● ▮</span></div><div class="head">${back(c)}<div class="title">${title}</div>${kebab(c)}</div>`;
+const homeBar = `<div class="home"><i></i></div>`;
+const chatDone = `<div class="body"><div class="me">登录后应该回到原来的页面</div><div class="step">✓ 读了 3 个文件 · 改了 2 个</div><div>改好了：登录成功后读取 <span class="code">redirect</span> 参数跳回原页面，并补了两个测试。</div></div>`;
+const chatWorking = `<div class="body"><div class="me">登录后应该回到原来的页面</div><div class="step">● 正在改 src/auth/login.ts …</div></div>`;
+const termBody = `<div class="term"><span class="d">╭──────────────────────────────────────╮</span>
+<span class="d">│</span> <span class="y">✻</span> Welcome to Claude Code             <span class="d">│</span>
+<span class="d">╰──────────────────────────────────────╯</span>
+
+<span class="b">&gt;</span> 登录后应该回到原来的页面
+
+<span class="g">●</span> Read(src/auth/login.ts)
+<span class="g">●</span> Update(src/auth/login.ts)
+  <span class="g">+  const to = params.get("redirect")</span>
+  <span class="g">+  navigate(to ?? "/")</span>
+<span class="g">●</span> Bash(pnpm test auth)
+  <span class="d">✓ 14 passed</span>
+
+<span class="g">●</span> 改好了，登录成功后跳回原页面。
+
+<span class="d">╭──────────────────────────────────────╮</span>
+<span class="d">│</span> <span class="b">&gt;</span> █                                    <span class="d">│</span>
+<span class="d">╰──────────────────────────────────────╯</span></div>`;
+const ic = (bg, svg) => `<span class="ic" style="background:${bg}">${svg}</span>`;
+const I = {
+  agent: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>`,
+  mode: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l5 5-5 5M12 18h7"/></svg>`,
+  diff: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M12 4v10M7 9h10M7 19h10"/></svg>`,
+  pr: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V10a3 3 0 0 0-3-3h-4"/><path d="M13 5l-2 2 2 2"/></svg>`,
+  merge: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M6 8.5v7M8 7.5c2 3 5 4.5 7.5 4.5"/></svg>`,
+  photo: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M21 16l-5-5-8 8"/></svg>`,
+  cam: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>`,
+};
+const G = "#07C160", K = "#1F2328", GR = "#8C959F";
+const chev = `<span class="chev">›</span>`;
+function sheet({ empty=false, shell=false } = {}) {
+  const task = `<div class="grp"><div class="gh">这个任务</div>
+    <div class="cell">${ic(K, I.agent)}写代码的 Agent<span class="v"><svg width="12" height="12" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="${shell ? '#8250DF' : '#D97757'}"/></svg>${shell ? 'Shell' : 'Claude'} ${chev}</span></div>
+    ${shell ? '' : `<div class="cell">${ic(K, I.mode)}方式<span class="seg2"><span class="on">聊天</span><span>终端</span></span></div>`}
+    <div class="cell ${empty ? 'off' : ''}">${ic(empty ? GR : K, I.diff)}改动<span class="v">${empty ? '和 main 比没有改动' : '<span class="add">+42</span> <span class="del">−8</span> · 3 个文件 ' + chev}</span></div></div>`;
+  const ship = `<div class="grp"><div class="gh">交付</div>
+    <div class="cell ${empty ? 'off' : ''}">${ic(empty ? GR : G, I.pr)}推送并提 PR<span class="v">${empty ? '' : '到 main ' + chev}</span></div>
+    <div class="cell ${empty ? 'off' : ''}">${ic(empty ? GR : G, I.merge)}提交并合并<span class="v">${empty ? '' : '进 main ' + chev}</span></div></div>`;
+  const photos = `<div class="grp"><div class="gh">照片</div>
+    <div class="cell">${ic(G, I.photo)}从相册选</div>
+    <div class="cell">${ic(G, I.cam)}拍照</div></div>`;
+  return `<div class="scrim"></div><div class="sheet"><div class="sh"><span class="sp"></span><span class="c">这个任务</span><span class="done">完成</span></div>${task}${ship}${photos}</div>`;
+}
+const SCREENS = {
+  now: () => header("修复登录页的跳转") + chatDone + `<div class="composer"><span class="plus">🖼</span><span class="grow">补充说明…</span><span class="mic">${micIcon}</span></div>` + homeBar
+    + `<div class="scrim"></div><div style="position:absolute;right:12px;top:96px;width:236px;border-radius:14px;background:rgba(250,250,250,.98);box-shadow:0 12px 40px rgba(0,0,0,.22);overflow:hidden;font-size:15px">${["改动","进展","打开本机网页…","终端","开始审阅","交给…","复制分支名"].map(x=>`<div style="padding:11px 16px;border-bottom:.5px solid #E1E4E8">${x}</div>`).join("")}<div style="padding:11px 16px;color:#CF222E">关闭任务</div></div>`,
+  working: () => header("修复登录页的跳转") + chatWorking + composerHtml(false) + homeBar,
+  done: () => header("修复登录页的跳转") + chatDone + NEXT.pr + composerHtml(true, PH.changes) + homeBar,
+  sheet: () => header("修复登录页的跳转") + chatDone + NEXT.pr + composerHtml(true, PH.changes) + homeBar + sheet(),
+  sheetEmpty: () => header("看看登录页为什么慢") + `<div class="body"><div class="me">看看登录页为什么慢</div><div>主要是首屏请求了三次用户信息……</div></div>` + composerHtml(false, PH.empty) + homeBar + sheet({ empty: true }),
+  sheetShell: () => header("跑一下数据库迁移") + `<div class="body"></div>` + composerHtml(false) + homeBar + sheet({ shell: true }),
+  term: () => header("修复登录页的跳转") + termBody + NEXT.term + `<div class="keys"><span class="k">${plusIcon.replace('width="20" height="20"','width="17" height="17"')}</span><span>esc</span><span>tab</span><span>ctrl</span><span>↑</span><span>↓</span><span>⏎</span><span>⌨︎</span></div><div class="home" style="background:#161B22"><i style="background:#C9D1D9"></i></div>`,
+  dark: () => header("Say hello in one line", "#E6EDF3") + `<div class="body"><div class="me">Say hello in one line</div><div>Hello! 👋 I also added a greeting line to README.md.</div></div>` + NEXT.dark + composerHtml(true, PH.changes) + homeBar,
+};
+document.querySelectorAll("[data-screen]").forEach(el => { el.innerHTML = SCREENS[el.dataset.screen](); });
+document.querySelectorAll("[data-composer]").forEach(el => { el.outerHTML = composerHtml(el.dataset.composer === "dot", el.dataset.ph ? PH[el.dataset.ph] : (el.dataset.composer === "dot" ? PH.changes : PH.working)); });
+document.querySelectorAll("[data-next]").forEach(el => { el.outerHTML = NEXT[el.dataset.next]; });
+
+const ICONS = {
+  grid: plusIcon,
+  agent: `<svg width="22" height="22" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#D97757"/><path d="M12 6.5l1.4 3.9 4.1.1-3.2 2.5 1.2 4-3.5-2.4-3.5 2.4 1.2-4-3.2-2.5 4.1-.1z" fill="#fff"/></svg>`,
+  sliders: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>`,
+  bolt: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/></svg>`,
+  plus: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`,
+};
+document.querySelectorAll("[data-long]").forEach(el => { el.innerHTML = ph(el.textContent); const c = el.parentElement; c.querySelector(".plus").innerHTML = plusIcon; c.querySelector(".mic").innerHTML = micIcon; });
+document.querySelectorAll("[data-icon]").forEach(el => {
+  el.innerHTML = NEXT.pr + `<div class="composer"><span class="plus">${ICONS[el.dataset.icon]}<i class="badge"></i></span><span class="grow">${PH.plain}</span><span class="mic">${micIcon}</span></div>`;
+});
+</script>
+</body>
+</html>

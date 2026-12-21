@@ -12,7 +12,7 @@ import { useVoiceEnabled } from "./voiceSwitch";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 
-import { api, type AgentRef } from "./api";
+import { api, isUnknownMethod, type AgentRef } from "./api";
 import { isMac, modKey } from "./platform";
 
 /** 文字插到哪里。 */
@@ -213,7 +213,18 @@ export function useVoice(opts: Options): Voice {
       const text = (organized ?? raw).trim();
       if (!to || !text) return;
       if (to.kind === "agent") {
-        await api.sendText(to.ref, text, submit);
+        // Sent the way typing it would be: into the input box and Enter, with no queue of Duolo's in between. An
+        // older remote host doesn't know that: it gets it the way it did before.
+        if (submit) {
+          const sent = await api.sendDictated(to.ref, text).catch(async (err) => {
+            if (!isUnknownMethod(err)) throw err;
+            await api.sendText(to.ref, text, true);
+            return true;
+          });
+          if (!sent) onError({ code: "voiceLeftUnsent" });
+        } else {
+          await api.sendText(to.ref, text, false);
+        }
         onInserted(to.ref, text);
       } else {
         to.insert(text, submit);

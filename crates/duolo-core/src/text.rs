@@ -20,13 +20,30 @@ pub fn is_default_title(title: &str) -> bool {
 const LEGACY_DEFAULT_TITLE: &str = "\u{65b0}\u{4efb}\u{52a1}";
 
 /// The title in full where it was cut from the request (see [`derive_title`]): the request's first line, for a
-/// commit message or a pull request rather than the sidebar. Any other title as it is.
+/// commit message or a pull request rather than the sidebar. Any other title as it is. A first line longer than
+/// [`FULL_TITLE_MAX`] characters is cut at a word, where there is one near the end (GitHub refuses a pull request
+/// title over 256 characters, and a commit's subject should fit a line).
 pub fn full_title(title: &str, prompt: &str) -> String {
     let line = prompt.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
     match title.strip_suffix('…') {
-        Some(cut) if !cut.is_empty() && line.starts_with(cut) => line.to_string(),
+        Some(cut) if !cut.is_empty() && line.starts_with(cut) => cut_at_word(line, FULL_TITLE_MAX),
         _ => title.to_string(),
     }
+}
+
+/// The longest title [`full_title`] gives, in characters, its `…` included.
+pub const FULL_TITLE_MAX: usize = 120;
+
+/// `text` cut to `max` characters with `…`: at the last space in the final quarter, or else mid-word (text without
+/// spaces, such as Chinese).
+fn cut_at_word(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(max - 1).collect();
+    let at_word = kept.rfind(char::is_whitespace).filter(|&at| kept[..at].chars().count() >= max * 3 / 4);
+    let kept = at_word.map_or(kept.as_str(), |at| &kept[..at]).trim_end();
+    format!("{kept}…")
 }
 
 /// 按字符数截断，截断时加省略号。
@@ -385,5 +402,12 @@ mod tests {
         );
         assert_eq!(full_title("Renamed…", prompt), "Renamed…");
         assert_eq!(full_title("Short", "Short"), "Short");
+        // A long first line is cut at a word, within the limit; a line with no spaces mid-word.
+        let long = "Add ".to_string() + &"retry ".repeat(40);
+        let title = full_title(&derive_title(&long), &long);
+        assert!(title.chars().count() <= FULL_TITLE_MAX && title.ends_with("retry…"), "{title}");
+        let chinese = "加".repeat(300);
+        let title = full_title(&derive_title(&chinese), &chinese);
+        assert_eq!(title.chars().count(), FULL_TITLE_MAX);
     }
 }

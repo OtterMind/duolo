@@ -1,5 +1,6 @@
 import { useAccountPlugins } from "../lib/accountPlugins";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlarmClock,
   ChartColumn,
@@ -19,11 +20,11 @@ import {
   X,
 } from "lucide-react";
 
-import { useT } from "../i18n";
+import { useI18n, useT } from "../i18n";
 import { useDiff } from "../lib/useDiff";
 import { closeShell } from "../lib/terminals";
 import { api, type AppUpdate, type NativeView, type PluginEntry, type Snapshot, type Task } from "../lib/api";
-import { findTask, reviewState, userProjects, writerOf } from "../lib/format";
+import { findTask, listOf, reviewState, userProjects, writerOf } from "../lib/format";
 import type { ConfirmSpec } from "./Confirm";
 import type { View } from "../App";
 import { AgentIcon } from "./AgentIcon";
@@ -35,6 +36,7 @@ import { useEntries, useViews } from "../lib/bundledPlugins";
 import { pluginIcon } from "../lib/pluginIcons";
 import { toggleDock, useDockOpen } from "../lib/dock";
 import { panelContext } from "../lib/pluginContext";
+import { ProjectReposDialog } from "./ProjectReposDialog";
 import { ProjectSetupDialog } from "./ProjectSetupDialog";
 import { rememberSettingsTab } from "./SettingsDialog";
 import { ProviderUsageRows, UsageMeter } from "./UsageMeter";
@@ -47,8 +49,26 @@ import { onViewRequest } from "../lib/viewRequests";
 import { WallpaperLayer } from "./WallpaperLayer";
 import { onWindowsDrive, useHosts } from "../lib/hosts";
 
+/** A project still being cloned (Add Project, finished before the clone): shown above the projects until added. */
+export interface CloningProjectView {
+  name: string;
+  percent: number;
+}
+
+/** A task being made: shown under its project until it is in the snapshot. */
+export interface PreparingTask {
+  key: number;
+  project: string;
+  /** The request's first line; empty for a blank task. */
+  title: string;
+  /** The repositories it is made in, when more than one. */
+  repos: string[];
+}
+
 interface Props {
   snap: Snapshot | null;
+  preparing: PreparingTask[];
+  cloning: CloningProjectView | null;
   /** Asks the user first (changing a running task's account now). */
   onConfirm(spec: ConfirmSpec): void;
   /** 打开设置。 */
@@ -62,6 +82,8 @@ interface Props {
   /** 每次变化时把焦点放到搜索框（⌘K）。 */
   focusSearch: number;
   onNewTask(project?: string): void;
+  /** Search found no task: a new one with what was typed (a quick task with ⌥). */
+  onNewTaskWith(text: string, quick: boolean): void;
   onHistory(project: string): void;
   onOpenTask(task: number): void;
   /** 并排在右侧的任务（不并排时为空）。 */
@@ -122,6 +144,8 @@ export function Sidebar(props: Props) {
   const [projectMenu, setProjectMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   /** 正在设置"新任务的准备"的项目。 */
   const [setupOf, setSetupOf] = useState<string | null>(null);
+  // The project whose repositories are being managed (project settings).
+  const [reposOf, setReposOf] = useState<string | null>(null);
   // A plugin's window over the app: for a project and maybe one of its tasks, or for the whole app (no project).
   const views = useViews();
   const [opened, setOpened] = useState<{ view: NativeView; project: string | null; task: number | null } | null>(null);
@@ -142,6 +166,7 @@ export function Sidebar(props: Props) {
     ...(project.tasks.length >= 2 ? [{ label: t("sidebar.showProject"), run: () => props.onShowProject(project.id) }] : []),
     { label: t("automation.menu"), run: () => props.onAutomations(project.id) },
     ...windowActions.map((action) => ({ label: action.title, run: () => openWindow(action, project.id, null) })),
+    { label: t("projectRepos.menu"), run: () => setReposOf(project.id) },
     { label: t("projectSetup.menu"), run: () => setSetupOf(project.id) },
     { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(project.root, project.host) },
     { sep: true },
@@ -225,6 +250,16 @@ export function Sidebar(props: Props) {
     command.run();
   };
 
+  // Nothing found: the last row starts a task with what was typed (as Orca's "Create worktree" row does).
+  const noTask = !!needle && !projects.some((p) => p.tasks.some(matches));
+  const newTaskWith = (quick: boolean) => {
+    const text = query.trim();
+    setQuery("");
+    setSearching(false);
+    search.current?.blur();
+    props.onNewTaskWith(text, quick);
+  };
+
   const phone = usePhoneEntry({ onOpenSettings: props.onOpenSettings, onError: props.onError });
 
   return (
@@ -264,7 +299,9 @@ export function Sidebar(props: Props) {
                 setSearching(false);
                 e.currentTarget.blur();
               } else if (e.key === "Enter" && needle) {
-                // 回车：打开第一个找到的任务，没有任务时执行第一条命令。
+                // Enter: opens the first task found, else runs the first command, else starts a task with the text.
+                // Taken here: the new task's request box, focused by then, would get the line break too.
+                e.preventDefault();
                 const task = projects.flatMap((p) => p.tasks).find(matches);
                 if (task) {
                   setQuery("");
@@ -272,6 +309,7 @@ export function Sidebar(props: Props) {
                   e.currentTarget.blur();
                   props.onOpenTask(task.id);
                 } else if (commands[0]) runCommand(commands[0]);
+                else newTaskWith(e.altKey);
               }
             }}
           />
@@ -330,7 +368,7 @@ export function Sidebar(props: Props) {
             <kbd>{kbd("⌥↓")}</kbd>
           </button>
         )}
-        {commands.length > 0 && (
+        {(commands.length > 0 || noTask) && (
           <section className="side-commands">
             {commands.map((command) => (
               <button key={command.id} className="side-command" onClick={() => runCommand(command)}>
@@ -339,8 +377,20 @@ export function Sidebar(props: Props) {
                 {command.keys && <kbd>{kbd(command.keys)}</kbd>}
               </button>
             ))}
+            {noTask && (
+              <button
+                className="side-command"
+                title={t("sidebar.newTaskWithHint")}
+                onClick={(e) => newTaskWith(e.altKey)}
+              >
+                <Plus size={13} strokeWidth={1.75} className="dim" />
+                <span className="grow ellipsis">{t("sidebar.newTaskWith", { text: query.trim() })}</span>
+                {commands.length === 0 && <kbd>{kbd("↵")}</kbd>}
+              </button>
+            )}
           </section>
         )}
+        {props.cloning && !needle && <CloningProject project={props.cloning} />}
         {projects.map((project) => {
           const tasks = project.tasks.filter(matches);
           if (needle && tasks.length === 0) return null;
@@ -427,6 +477,9 @@ export function Sidebar(props: Props) {
                   <ContextMenu at={projectMenu} entries={projectEntries(project)} onDismiss={() => setProjectMenu(null)} />
                 )}
               </div>
+              {props.preparing
+                  .filter((p) => p.project === project.id)
+                  .map((p) => <PreparingRow key={`preparing-${p.key}`} task={p} />)}
               {!folded &&
                 tasks.map((task) => (
                   <TaskRow
@@ -533,15 +586,67 @@ export function Sidebar(props: Props) {
         const key = `${opened.view}:${opened.project ?? ""}:${opened.task ?? ""}`;
         return <Window key={key} ctx={ctx} project={project} task={opened.task} onDone={() => setOpened(null)} />;
       })()}
+      {/* On the page, not in the sidebar: its stacking context (for the wallpaper) would keep them under the rest. */}
       {(() => {
         const project = projects.find((p) => p.id === setupOf);
         return (
-          project && (
-            <ProjectSetupDialog project={project} onDone={() => setSetupOf(null)} onError={props.onError} />
+          project && createPortal(
+            <ProjectSetupDialog project={project} onDone={() => setSetupOf(null)} onError={props.onError} />,
+            document.body,
+          )
+        );
+      })()}
+      {(() => {
+        const project = projects.find((p) => p.id === reposOf);
+        return (
+          project && createPortal(
+            <ProjectReposDialog project={project} onDone={() => setReposOf(null)} onError={props.onError} />,
+            document.body,
           )
         );
       })()}
     </aside>
+  );
+}
+
+/** A project being cloned: its name, how far the clone is, and a spinner. It becomes the project once cloned. */
+function CloningProject({ project }: { project: CloningProjectView }) {
+  const t = useT();
+  return (
+    <section className="side-project is-preparing" role="status">
+      <div className="side-project-head">
+        <span className="project-toggle">
+          <Folder size={14} strokeWidth={1.75} className="project-icon" />
+          <span className="ellipsis">{project.name}</span>
+        </span>
+        <span className="meta">{t("sidebar.cloning", { percent: project.percent })}</span>
+        <span className="status status-running" />
+      </div>
+    </section>
+  );
+}
+
+/** A task being made: its request and what is being prepared, with a spinner where its state goes. */
+function PreparingRow({ task }: { task: PreparingTask }) {
+  const t = useT();
+  const { locale } = useI18n();
+  const what = task.repos.length > 1
+    ? t("newTask.preparingRepos", { repos: listOf(locale, task.repos) })
+    : t("newTask.preparing");
+  return (
+    <div className="task-row is-preparing" role="status" title={what}>
+      <div className="task-text">
+        <div className="task-line">
+          <span className={`grow ellipsis task-title ${task.title ? "" : "untitled"}`}>{task.title || t("task.untitled")}</span>
+        </div>
+        <div className="task-meta">
+          <span className="ellipsis">{what}</span>
+        </div>
+      </div>
+      <span className="task-end">
+        <span className="status status-running" />
+      </span>
+    </div>
   );
 }
 
@@ -560,6 +665,7 @@ function TaskRow({
   onOpenShellTab,
   onCloseTask,
   onError,
+  snap,
 }: Props & { task: Task; current: boolean; pluginMenu: MenuEntry[] }) {
   const t = useT();
   const writer = writerOf(task);
@@ -577,6 +683,10 @@ function TaskRow({
       ? { label: t("task.unsplit"), run: () => onClosePane(task.id) }
       : { label: t("sidebar.openBeside"), kbd: "⌘\\", run: () => onOpenBeside(task.id) },
     { label: t("sidebar.rename"), run: () => setRenaming(true) },
+    // A quick task whose work is worth keeping: its folder becomes a project of its own.
+    ...(task.inPlace && snap?.scratchProject && snap.projects.some((p) => p.id === snap.scratchProject && p.tasks.some((x) => x.id === task.id))
+      ? [{ label: t("quick.keepAsProject"), run: () => void api.keepAsProject(task.id, null).catch(onError) }]
+      : []),
     ...(task.inPlace ? [] : [{ label: t("menu.review"), run: () => onOpenReview(task.id) }]),
     { label: t("sidebar.handoff"), run: () => onHandoff(task.id) },
     { sep: true },
@@ -640,7 +750,10 @@ function TaskRow({
           {task.inPlace ? (
             <span className={`task-state tone-${stateTone(task.state)}`}>{stateLabel}</span>
           ) : (
-            <span className="ellipsis">{task.branch.replace(/^duolo\//, "")}</span>
+            <span className="ellipsis">
+              {task.branch.replace(/^duolo\//, "")}
+              {task.checkouts && task.checkouts.length > 1 && ` +${task.checkouts.length - 1}`}
+            </span>
           )}
           {stat && stat.files > 0 && (
             <span className="task-diff">

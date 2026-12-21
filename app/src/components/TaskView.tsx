@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, CircleDot, Folder, GitBranch, GripVertical } from "lucide-react";
+import { CircleDot, Folder, GitBranch, GripVertical } from "lucide-react";
 
 import { useT } from "../i18n";
 
@@ -15,7 +15,7 @@ import { ChangesPanel } from "./ChangesPanel";
 import { ReviewPanel } from "./ReviewPanel";
 import { ShellPanel, useShellPanel } from "./ShellPanel";
 import { TaskContext, useTaskContext } from "./TaskContext";
-import { TerminalFooter } from "./TaskFooter";
+import { TaskFooter } from "./TaskFooter";
 import { ChatView } from "./ChatView";
 import { StatusIcon } from "./StatusIcon";
 import { AgentIcon } from "./AgentIcon";
@@ -35,6 +35,7 @@ import { AgentTerminal } from "./AgentTerminal";
 import { AccountNoteBar } from "./AccountNoteBar";
 import { ModelNoteBar } from "./ModelNoteBar";
 import { QueuedMessagesBar } from "./QueuedMessagesBar";
+import { PhoneWatchingBar } from "./PhoneWatchingBar";
 import { FreshSessionBar } from "./FreshSessionBar";
 
 interface Props {
@@ -139,11 +140,10 @@ function TaskBody(props: Props) {
             <GripVertical size={14} strokeWidth={1.75} />
           </span>
         )}
-        <button className="agent-switch" title={t("task.writer", { agent: agent.name })} onClick={props.onHandoff}>
+        {/* Who does it; handing it to another agent is in the footer. */}
+        <span className="topbar-agent" title={agent.name}>
           <AgentIcon kind={agent.kind} />
-          {!props.compact && <span>{agent.name}</span>}
-          <ChevronDown size={12} strokeWidth={1.75} className="dim" />
-        </button>
+        </span>
         {props.bot ? (
           <span className="topbar-title bot-title ellipsis" data-tauri-drag-region>
             <DuoloMark size={18} />
@@ -169,10 +169,19 @@ function TaskBody(props: Props) {
             {t("task.inFolder")}
           </span>
         ) : (
-          <span className="topbar-meta" data-tauri-drag-region title={t("task.basedOn", { base: task.base })}>
+          <span
+            className="topbar-meta"
+            data-tauri-drag-region
+            title={
+              task.checkouts?.length
+                ? task.checkouts.map((c) => t("task.checkoutBasedOn", { repo: c.name, branch: c.branch, base: c.base })).join("\n")
+                : t("task.basedOn", { base: task.base })
+            }
+          >
             <GitBranch size={12} strokeWidth={1.75} />
-            {task.repo && `${task.repo} · `}
+            {task.checkouts?.length ? `${task.checkouts[0].name} · ` : task.repo && `${task.repo} · `}
             {task.branch}
+            {task.checkouts && task.checkouts.length > 1 && <span className="dim"> +{task.checkouts.length - 1}</span>}
             {diff && diff.files > 0 && (
               <>
                 {"  "}
@@ -196,7 +205,6 @@ function TaskBody(props: Props) {
           agent={agent}
           reviewOpen={reviewOpen}
           onReviewToggle={() => onReviewOpenChange(!reviewOpen)}
-          onHandoff={props.onHandoff}
           changesOpen={changesOpen}
           onChangesToggle={() => setChangesOpen((o) => !o)}
           shellOpen={shellOpen}
@@ -204,7 +212,6 @@ function TaskBody(props: Props) {
           pane={props.pane}
           compact={props.compact}
           bot={props.bot}
-          onConfirm={props.onConfirm}
           onClose={onClose}
           onError={onError}
         />
@@ -217,6 +224,7 @@ function TaskBody(props: Props) {
           <AccountNoteBar task={task} onError={onError} />
           <ModelNoteBar task={task} />
           <QueuedMessagesBar task={task.id} agent={agent} onError={onError} />
+          <PhoneWatchingBar agent={agent} />
           {chat ? (
             <ChatView
               key={`${task.id}:${agent.id}`}
@@ -260,7 +268,16 @@ function TaskBody(props: Props) {
               />
             </>
           )}
-          {!chat && localAgent && <TerminalFooter agent={agent} onError={onError} />}
+          <TaskFooter
+            task={task}
+            agent={agent}
+            context={localAgent}
+            bot={props.bot != null}
+            onHandoff={props.onHandoff}
+            onConfirm={props.onConfirm}
+            onCloseTask={onClose}
+            onError={onError}
+          />
         </div>
         <PluginTaskPanel key={task.id} project={props.project} enabled={localAgent} task={task.id} onNative={(view) => openViewFor(view, task.id)} />
         {changesOpen && !task.inPlace && (

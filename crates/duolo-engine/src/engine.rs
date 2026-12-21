@@ -35,6 +35,74 @@ const RESUME_GRACE: Duration = Duration::from_secs(5);
 /// message would sit there unsent. So the Enter waits at least this long there (see `[keys].submit_delay_ms`).
 const WINDOWS_SUBMIT_DELAY_MS: u64 = 300;
 
+/// Whether bytes written into a terminal from the desktop hold something the user did, rather than only what the
+/// desktop's terminal answers by itself or reports on its own: replies to a program's queries (cursor position `…R`,
+/// device attributes `…c`, status `…n`, modes `…$y`, window reports `…t`, colors and other OSC, DCS), focus reports
+/// (`ESC [ I`, `ESC [ O`) and the mouse moving or its wheel turning. Anything else counts: keys, Esc, modified keys
+/// (`ESC [ 1 ; 5 C`, Shift+Tab, Alt+key, function keys), a paste (`ESC [ 200 ~ …`), a mouse button pressed.
+pub(crate) fn typed_keys(bytes: &[u8]) -> bool {
+    let mut at = 0;
+    while at < bytes.len() {
+        let (len, typed) = terminal_token(&bytes[at..]);
+        if typed {
+            return true;
+        }
+        at += len.max(1);
+    }
+    false
+}
+
+/// The first token of `bytes`: its length, and whether it is something the user did ([`typed_keys`]).
+fn terminal_token(bytes: &[u8]) -> (usize, bool) {
+    const ESC: u8 = 0x1b;
+    // Where a string (OSC, DCS, APC, PM) ends: BEL, or ESC \.
+    let string_end = |from: usize| {
+        let mut i = from;
+        while i < bytes.len() {
+            match bytes[i] {
+                0x07 => return i + 1,
+                ESC if bytes.get(i + 1) == Some(&b'\\') => return i + 2,
+                _ => i += 1,
+            }
+        }
+        bytes.len()
+    };
+    match bytes {
+        [ESC, b']' | b'P' | b'_' | b'^', ..] => (string_end(2), false),
+        [ESC, b'[', b'M', rest @ ..] if rest.len() >= 3 => (6, mouse_pressed(u32::from(rest[0]).saturating_sub(32))),
+        [ESC, b'[', rest @ ..] => {
+            // CSI: parameters and intermediates, then one final byte.
+            let Some(end) = rest.iter().position(|b| (0x40..=0x7e).contains(b)) else { return (bytes.len(), true) };
+            let (params, last) = (&rest[..end], rest[end]);
+            let len = 3 + end;
+            let reply = match last {
+                b'I' | b'O' => params.is_empty(),
+                b'R' | b'c' | b'n' | b't' => true,
+                b'y' => params.ends_with(b"$"),
+                b'M' | b'm' if params.first() == Some(&b'<') => {
+                    let button = params[1..].split(|b| *b == b';').next().and_then(|n| std::str::from_utf8(n).ok());
+                    !button.and_then(|n| n.parse().ok()).is_some_and(mouse_pressed) || last == b'm'
+                }
+                _ => false,
+            };
+            (len, !reply)
+        }
+        [ESC, b'O', _, ..] => (3, true),
+        [ESC, _, ..] => (2, true),
+        _ => (1, true),
+    }
+}
+
+/// `phone`, with no more rows or columns than `desktop`.
+fn within(phone: Size, desktop: Size) -> Size {
+    Size::new(phone.rows.min(desktop.rows), phone.cols.min(desktop.cols))
+}
+
+/// Whether a mouse report's button code is a button pressed (not the mouse moving, nor its wheel).
+fn mouse_pressed(code: u32) -> bool {
+    code & 32 == 0 && code & 64 == 0 && code & 3 != 3
+}
+
 /// How long after a paste its Enter is pressed, for an agent that declares `declared` (ms): never less than
 /// [`WINDOWS_SUBMIT_DELAY_MS`] on Windows.
 pub(crate) fn submit_delay_ms(declared: u64) -> u64 {
@@ -74,6 +142,129 @@ pub struct TaskOptions {
     pub account: Option<String>,
     /// The model the writer uses, as the agent takes it, see [`Task::model`]; None: the agent's own default.
     pub model: Option<String>,
+    /// A quick task's folder (scratch project only): an existing folder of the user's to run in, as it is. None: a new
+    /// empty folder of its own inside the scratch project.
+    pub dir: Option<PathBuf>,
+    /// The other repositories of the project the task changes too, besides `repo` (docs/design/multi-repo-tasks.md):
+    /// each gets a worktree on the same branch, next to the main one, under one folder the agents run in.
+    pub repos: Vec<PathBuf>,
+    /// The branch each of `repos` starts from, where chosen; otherwise the branch checked out in it.
+    pub bases: Vec<(PathBuf, String)>,
+}
+
+/// For a multi-repo task's reviewer (prompts are in English, docs/i18n.md): the other repositories the task changes,
+/// where they are and what to compare, so one review covers the whole change.
+fn companions_note(task: &Task) -> Option<String> {
+    let layout = task.spans_repos().then(|| task.checkouts())?;
+    let names: Vec<String> = layout.iter().map(|c| format!("`{}/`", c.name.unwrap_or("."))).collect();
+    Some(format!(
+        "This task changes several git repositories as one change, so review them together. The copy you review in \
+holds each in a folder of its own ({}; the first is the main one), as the task's folder does; the changes file covers \
+them all, a section per repository. Run git inside each folder (`git -C <folder> ...`).",
+        names.join(", ")
+    ))
+}
+
+/// Where a reviewer in the task's own folder (a terminal) sees the changes: with git, in each repository's folder for
+/// a multi-repo task (the folder holding them is no repository). Prompts are in English, docs/i18n.md.
+fn changes_in_git(task: &Task) -> String {
+    if !task.spans_repos() {
+        return CHANGES_IN_GIT.to_string();
+    }
+    let mut text = "This task changes several git repositories as one change, each in a folder of its own here (the \
+first is the main one): review them together. In each, run its `git diff` for committed and uncommitted changes and \
+`git status --short --untracked-files=all` to find new files that are not in git yet (lines starting with `??`), then \
+read those files in full:"
+        .to_string();
+    for c in task.checkouts() {
+        let name = c.name.unwrap_or(".");
+        let fork = duolo_git::fork_point(c.worktree, c.base).unwrap_or_else(|_| c.base.to_string());
+        text.push_str(&format!(
+            "\n- `{name}`: `git -C {name} diff {fork}` and `git -C {name} status --short --untracked-files=all`"
+        ));
+    }
+    text
+}
+
+/// A multi-repo task's review copy: each companion checked out next to the main repository (see
+/// [`crate::review::Layout`]). Asks git where each forked: quick, as the main one's fork is asked.
+fn review_layout(task: &Task) -> Option<crate::review::Layout> {
+    let root = task.root.clone().filter(|_| task.spans_repos())?;
+    let main = task.worktree.file_name()?.to_string_lossy().into_owned();
+    let companions = task
+        .companions
+        .iter()
+        .map(|c| crate::review::Companion {
+            name: c.name.clone(),
+            worktree: c.worktree.clone(),
+            fork: duolo_git::fork_point(&c.worktree, &c.base).unwrap_or_else(|_| c.base.clone()),
+        })
+        .collect();
+    Some(crate::review::Layout { main, root, companions })
+}
+
+/// A task's branch renamed in each of its checkouts (see [`rename_checkouts`]).
+struct Renamed {
+    main: String,
+    /// Each companion's new name, None where renaming it failed (it keeps its own).
+    companions: Vec<Option<String>>,
+}
+
+impl Renamed {
+    fn apply(self, task: &mut Task) {
+        task.branch = self.main;
+        for (checkout, name) in task.companions.iter_mut().zip(self.companions) {
+            if let Some(name) = name {
+                checkout.branch = name;
+            }
+        }
+    }
+}
+
+/// Renames the task's branch to `wanted`, or it with the first suffix free in all its repositories, in each of them:
+/// a multi-repo task keeps one name everywhere. The main checkout's failing fails it all; another's keeps its name.
+fn rename_checkouts(task: &Task, wanted: &str) -> Result<Renamed> {
+    let worktrees: Vec<&Path> = task.checkouts().iter().map(|c| c.worktree).collect();
+    let branch = unique_branch_in(&worktrees, wanted);
+    duolo_git::rename_branch(&task.worktree, &branch)?;
+    let companions =
+        task.companions.iter().map(|c| duolo_git::rename_branch(&c.worktree, &branch).ok().map(|()| branch.clone()));
+    Ok(Renamed { companions: companions.collect(), main: branch })
+}
+
+/// A multi-repo task's other repositories: those chosen, without the main one and without repeats.
+fn companion_repos(main: Option<&Path>, chosen: &[PathBuf]) -> Vec<PathBuf> {
+    let mut others: Vec<PathBuf> = Vec::new();
+    for repo in chosen {
+        let same = |a: &Path| duolo_core::paths::same_folder(a, repo);
+        if !main.is_some_and(same) && !others.iter().any(|o| same(o)) {
+            others.push(repo.clone());
+        }
+    }
+    others
+}
+
+/// A branch name free in every one of `repos`: `wanted`, or it with the first suffix free in all.
+pub(crate) fn unique_branch_in(repos: &[&Path], wanted: &str) -> String {
+    std::iter::once(wanted.to_string())
+        .chain((2..).map(|n| format!("{wanted}-{n}")))
+        .find(|b| !repos.iter().any(|r| duolo_git::branch_exists(r, b)))
+        .expect("a free suffix always exists")
+}
+
+/// The folder names of a multi-repo task's worktrees: each repository's folder name, with a suffix where two are the
+/// same (`api` and `api-2`).
+fn checkout_names(repos: &[&Path]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for repo in repos {
+        let base = repo.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "repo".into());
+        let name = std::iter::once(base.clone())
+            .chain((2..).map(|n| format!("{base}-{n}")))
+            .find(|n| !names.contains(n))
+            .expect("a free suffix always exists");
+        names.push(name);
+    }
+    names
 }
 
 /// `repo` is a repository's root inside the project folder `root`, or it is `NoRepository`. Compared by real path:
@@ -137,25 +328,159 @@ pub struct NewTask {
     pub(crate) repo: PathBuf,
     /// 分出的任务：照着这个 worktree 现在的样子建（见 [`Engine::prepare_fork`]）。
     pub(crate) like: Option<PathBuf>,
+    /// A quick task's own folder, made by [`NewTask::check_out`] (see `crate::scratch`).
+    pub(crate) make_dir: bool,
+    /// A multi-repo task's: the instruction files at the top of the project folder, linked into the task's folder
+    /// so its agents read them as they would in the project (see [`LINKED_FILES`]).
+    pub(crate) links: Vec<PathBuf>,
+}
+
+/// Files at the top of a folder of repositories that agents read for instructions: a multi-repo task's folder links
+/// them (writing through the link changes the project's own file, as in Orca). Removed with the task's folder.
+pub(crate) const LINKED_FILES: &[&str] = &["AGENTS.md", "CLAUDE.md", "GEMINI.md"];
+
+/// Puts `link` at `to`, pointing at `from`: a symbolic link on macOS and Linux; on Windows (where those need a
+/// privilege) a hard link, or a copy on another drive.
+fn link_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(from, to)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::hard_link(from, to).or_else(|_| std::fs::copy(from, to).map(|_| ()))
+    }
+}
+
+/// Takes away a multi-repo task's folder once its worktrees are gone: the linked files (the links only, never what
+/// they point at), then the folder. Only when nothing else is left in it: anything else there is the user's, kept.
+/// `project` is the folder the links point into, when known.
+pub(crate) fn remove_task_folder(root: &Path, project: Option<&Path>) {
+    let Ok(entries) = std::fs::read_dir(root) else { return };
+    let ours: Option<Vec<PathBuf>> =
+        entries.flatten().map(|e| e.path()).map(|path| is_our_link(&path, project).then_some(path)).collect();
+    let Some(ours) = ours else { return };
+    for path in ours {
+        let _ = std::fs::remove_file(&path);
+    }
+    let _ = std::fs::remove_dir(root);
+}
+
+/// The instruction files of a project's folder a multi-repo task's folder links to. Also a repository's, with others
+/// added from elsewhere: its worktree has them, but the agents start in the task's folder above it.
+pub(crate) fn project_links(root: &Path) -> Vec<PathBuf> {
+    LINKED_FILES.iter().map(|f| root.join(f)).filter(|p| p.is_file()).collect()
+}
+
+/// Whether a multi-repo task's folder `root` holds nothing but its worktrees moved aside and the links Duolo made.
+fn holds_only(root: &Path, moved: &[PathBuf], project: Option<&Path>) -> bool {
+    let Ok(entries) = std::fs::read_dir(root) else { return false };
+    entries.flatten().map(|e| e.path()).all(|path| moved.contains(&path) || is_our_link(&path, project))
+}
+
+/// One of the links [`NewTask::check_out`] put in a task's folder, and nothing more: a symbolic link, or (on Windows,
+/// a hard link or a copy) a file just like the project's own of that name. A file of that name holding anything else
+/// (an agent's own notes, an edit saved as a new file) is the user's work: it keeps the folder.
+fn is_our_link(path: &Path, project: Option<&Path>) -> bool {
+    let Some(name) = path.file_name().filter(|n| LINKED_FILES.iter().any(|f| n == f)) else { return false };
+    let Ok(meta) = path.symlink_metadata() else { return false };
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    let same = |project: &Path| match (std::fs::read(path), std::fs::read(project.join(name))) {
+        (Ok(ours), Ok(theirs)) => ours == theirs,
+        _ => false,
+    };
+    meta.is_file() && project.is_some_and(same)
+}
+
+/// Takes away the worktrees and branches just made for a task that couldn't be made or added (see
+/// [`crate::ops::take_back`]), then a multi-repo task's folder.
+pub(crate) fn take_back_task(task: &Task, made: &[bool], fork: bool, project: Option<&Path>) {
+    for (checkout, _) in task.checkouts().iter().zip(made).filter(|(_, made)| **made) {
+        if let Some(repo) = checkout.repo {
+            crate::ops::take_back(repo, checkout.worktree, checkout.branch, fork);
+        }
+    }
+    if let Some(root) = &task.root {
+        remove_task_folder(root, project);
+    }
 }
 
 impl NewTask {
+    /// The project folder a multi-repo task's links point into.
+    pub(crate) fn linked_from(&self) -> Option<&Path> {
+        self.links.first().and_then(|link| link.parent())
+    }
+
     /// 建分支和 worktree，再把被 git 忽略、又要带过去的文件（`.env` 这些，见 [`duolo_git::copy_ignored`]）
     /// 从主仓库复制过去；分出的任务从原来那个任务的 worktree 复制。复制不了的不影响建任务。
     pub fn check_out(&self) -> Result<()> {
-        // 直接在项目文件夹里运行：没有要建的。
+        // Runs right in a folder: nothing to make, unless it is a quick task's own folder.
         if self.task.in_place {
+            if self.make_dir {
+                std::fs::create_dir_all(&self.task.worktree)?;
+            }
             return Ok(());
         }
-        match &self.like {
-            Some(from) => {
-                let snapshot = duolo_git::snapshot_commit(from, crate::switch::FORK_MESSAGE)?;
-                duolo_git::add_worktree_like(&self.repo, &self.task.worktree, &self.task.branch, &snapshot)?;
+        if let Some(root) = &self.task.root {
+            std::fs::create_dir_all(root)?;
+        }
+        let main = match &self.like {
+            Some(from) => duolo_git::snapshot_commit(from, crate::switch::FORK_MESSAGE).and_then(|snapshot| {
+                duolo_git::add_worktree_like(&self.repo, &self.task.worktree, &self.task.branch, &snapshot)
+            }),
+            None => duolo_git::add_worktree(&self.repo, &self.task.worktree, &self.task.branch, &self.task.base),
+        };
+        if let Err(err) = main {
+            if let Some(root) = &self.task.root {
+                remove_task_folder(root, self.linked_from());
             }
-            None => duolo_git::add_worktree(&self.repo, &self.task.worktree, &self.task.branch, &self.task.base)?,
+            return Err(err);
         }
         let from = self.like.as_deref().unwrap_or(&self.repo);
         let _ = duolo_git::copy_ignored(from, &self.task.worktree);
+        // The other repositories' worktrees, side by side, at once: the wait is the slowest one's, not their sum. A
+        // fork's are made like its source's, which sit next to the source's main worktree under the same names.
+        let source_root = self.like.as_deref().and_then(Path::parent);
+        let others: Vec<Result<()>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = self
+                .task
+                .companions
+                .iter()
+                .map(|c| {
+                    scope.spawn(move || {
+                        let like = source_root.map(|root| root.join(&c.name));
+                        match &like {
+                            Some(from) => {
+                                let snapshot = duolo_git::snapshot_commit(from, crate::switch::FORK_MESSAGE)?;
+                                duolo_git::add_worktree_like(&c.repo, &c.worktree, &c.branch, &snapshot)?;
+                            }
+                            None => duolo_git::add_worktree(&c.repo, &c.worktree, &c.branch, &c.base)?,
+                        }
+                        let _ = duolo_git::copy_ignored(like.as_deref().unwrap_or(&c.repo), &c.worktree);
+                        Ok(())
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|_| Err(anyhow::anyhow!("making a worktree panicked"))))
+                .collect()
+        });
+        if let Some(at) = others.iter().position(Result::is_err) {
+            // All or nothing: a task missing one of its repositories is not the one asked for.
+            let made: Vec<bool> = std::iter::once(true).chain(others.iter().map(Result::is_ok)).collect();
+            take_back_task(&self.task, &made, self.like.is_some(), self.linked_from());
+            return Err(others.into_iter().nth(at).and_then(Result::err).expect("found above"));
+        }
+        if let Some(root) = &self.task.root {
+            for from in &self.links {
+                if let Some(name) = from.file_name() {
+                    let _ = link_file(from, &root.join(name));
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -165,6 +490,10 @@ impl NewTask {
 pub struct Closing {
     task: Task,
     repo: Option<PathBuf>,
+    /// The project's folder: a multi-repo task's links point into it.
+    project: Option<PathBuf>,
+    /// The task runs in a folder Duolo made for it (a quick task's): removed when left empty.
+    own_folder: bool,
     sessions: Vec<Session>,
     chats: Vec<Chat>,
     review: Option<ReviewJob>,
@@ -177,9 +506,15 @@ impl Closing {
         stop_all(std::mem::take(&mut self.sessions), std::mem::take(&mut self.chats), self.review.take());
         let task = &self.task;
         let mut closed = Closed::default();
-        // 直接在项目文件夹里运行的：那是用户自己的文件夹，什么都不动。
+        // Runs right in a folder: the user's own, nothing is touched. A quick task's own folder goes only when empty.
         if task.in_place {
+            if self.own_folder {
+                crate::scratch::remove_if_empty(&task.worktree);
+            }
             return Ok(closed);
+        }
+        if task.spans_repos() {
+            return close_checkouts(task, self.project.as_deref());
         }
         if task.worktree.exists() {
             match &self.repo {
@@ -188,7 +523,7 @@ impl Closing {
                     let message = duolo_core::t("task.commitMessage");
                     let saved = duolo_git::save_worktree(&task.worktree, &task.base, &fallback, &message)
                         .map_err(save_error)?;
-                    let late = remove_worktree(task, repo, &fallback, &message)?;
+                    let late = remove_worktree(&task.worktree, task.id, repo, &fallback, &message, None, None)?;
                     closed.saved_to = late.or(saved);
                 }
                 // 主仓库没了，或者 `.git` 被删了：没法保存里面的改动，目录留给用户自己处理。
@@ -200,6 +535,105 @@ impl Closing {
         }
         Ok(closed)
     }
+}
+
+/// Closes a multi-repo task's checkouts: every one's changes are saved to its branch first, and only when all were
+/// saved is any worktree taken away, so a checkout that can't be saved keeps the whole task as it was. Then the task's
+/// folder goes, links and all (never what they point at). A checkout whose repository is gone is left on disk.
+fn close_checkouts(task: &Task, project: Option<&Path>) -> Result<Closed> {
+    let fallback = format!("duolo/{}-saved", task.id);
+    let message = duolo_core::t("task.commitMessage");
+    let mut closed = Closed::default();
+    let live: Vec<_> = task
+        .checkouts()
+        .into_iter()
+        .filter(|c| c.worktree.exists())
+        .filter_map(|c| match c.repo.filter(|_| duolo_git::is_worktree(c.worktree)) {
+            Some(repo) => Some((c, repo)),
+            None => {
+                closed.left_at.get_or_insert_with(|| c.worktree.to_path_buf());
+                None
+            }
+        })
+        .collect();
+    // A worktree locked by the user can't be deregistered: the task stays, nothing moved, rather than its files
+    // deleted with a registration left behind.
+    if let Some((checkout, _)) = live.iter().find(|(c, _)| duolo_git::is_locked_worktree(c.worktree)) {
+        return Err(UserError::WorktreeLocked { path: checkout.worktree.display().to_string() }.into());
+    }
+    let mut saved = Vec::new();
+    for (checkout, _) in &live {
+        saved
+            .push(duolo_git::save_worktree(checkout.worktree, checkout.base, &fallback, &message).map_err(save_error)?);
+    }
+    // All the worktrees move aside, and are saved once more, before any goes: one that can't (a file in use, a
+    // change that can't be saved) puts them all back, the task as it was rather than missing some of its folders.
+    let mut moved: Vec<PathBuf> = Vec::new();
+    let mut late = Vec::new();
+    let back = |moved: &[PathBuf]| {
+        for (path, (checkout, _)) in moved.iter().zip(&live) {
+            let _ = move_back(path, checkout.worktree);
+        }
+    };
+    for (checkout, _) in &live {
+        match move_aside(checkout.worktree, task.id) {
+            Ok(path) => moved.push(path),
+            Err(err) => {
+                back(&moved);
+                return Err(err);
+            }
+        }
+    }
+    for path in &moved {
+        match duolo_git::save_moved_worktree(path, &fallback, &message).map_err(save_error) {
+            Ok(saved) => late.push(saved),
+            Err(err) => {
+                back(&moved);
+                return Err(err);
+            }
+        }
+    }
+    // Everything is saved: the task closes. A worktree whose registration still won't go (locked since the check
+    // above) moves back and stays, its files kept: only what was deregistered is deleted.
+    let mut kept = Vec::new();
+    for (((checkout, repo), (saved, late)), path) in live.iter().zip(saved.into_iter().zip(late)).zip(&moved) {
+        if let Err(err) = duolo_git::remove_worktree(repo, checkout.worktree, true) {
+            eprintln!("closing task {}: {err:#}", task.id);
+            if move_back(path, checkout.worktree).is_ok() {
+                closed.left_at.get_or_insert_with(|| checkout.worktree.to_path_buf());
+                kept.push(path.clone());
+            }
+        }
+        // What the main checkout was saved to is what the user is told; the others are on the same branch name.
+        if closed.saved_to.is_none() {
+            closed.saved_to = late.or(saved);
+        }
+    }
+    // A multi-repo task's folder holding nothing more than its worktrees moved aside and the links Duolo made moves
+    // aside too, in one step (beside it: the worktrees in it keep their depth), so its path is gone at once, as a
+    // single repository's worktree is (the agents' trust records for it are forgotten). One holding anything else
+    // (the user's) stays; its worktrees go one by one.
+    moved.retain(|path| !kept.contains(path));
+    let whole = task
+        .root
+        .as_deref()
+        .filter(|_| kept.is_empty())
+        .filter(|root| holds_only(root, &moved, project))
+        .and_then(|root| move_aside(root, task.id).ok());
+    match whole {
+        Some(aside) => delete_moved(aside, None, project),
+        None => moved.into_iter().for_each(|path| delete_moved(path, task.root.as_deref(), project)),
+    }
+    // Registrations of worktrees already gone (a close cut short before).
+    for checkout in task.checkouts().iter().filter(|c| !c.worktree.exists()) {
+        if let Some(repo) = checkout.repo {
+            let _ = duolo_git::remove_worktree(repo, checkout.worktree, true);
+        }
+    }
+    if let Some(root) = &task.root {
+        remove_task_folder(root, project);
+    }
+    Ok(closed)
 }
 
 /// 同时停下这些 Agent 和审阅，等它们的进程都消失。
@@ -217,34 +651,60 @@ fn stop_all(sessions: Vec<Session>, chats: Vec<Chat>, reviews: impl IntoIterator
     });
 }
 
-/// 把 worktree 改名让开，删掉它的登记，再在后台删除文件（`node_modules` 这类目录删起来很慢）。改名是一步完成的：
-/// 文件被占用时（Windows）直接失败，不会出现删了一半的目录。
-/// 改名的同时可能刚好又写进来一点，之后再保存一次，返回保存到了哪个分支。
-fn remove_worktree(task: &Task, repo: &Path, fallback: &str, message: &str) -> Result<Option<String>> {
-    let worktree = &task.worktree;
-    // 放在同一层目录里：子模块记着到主仓库的相对路径，层数变了就打不开了。
-    let moved = worktree.with_file_name(format!("{CLOSING_PREFIX}{}-{}", now_secs(), task.id));
+/// Moves a worktree aside, deregisters it and deletes its files in the background (`node_modules` and the like take
+/// long). The move is one step: a file in use (Windows) fails it at once, never leaving a half-deleted folder. Something
+/// may be written as it moves: saved once more after, and the branch saved to returned.
+fn remove_worktree(
+    worktree: &Path,
+    id: TaskId,
+    repo: &Path,
+    fallback: &str,
+    message: &str,
+    root: Option<&Path>,
+    project: Option<&Path>,
+) -> Result<Option<String>> {
+    let moved = move_aside(worktree, id)?;
+    let late = match duolo_git::save_moved_worktree(&moved, fallback, message).map_err(save_error) {
+        Ok(late) => late,
+        Err(err) => return Err(move_back(&moved, worktree).err().unwrap_or(err)),
+    };
+    if let Err(err) = duolo_git::remove_worktree(repo, worktree, true) {
+        // Its registration can't go (`git worktree lock`): back as it was, the task not closed.
+        return Err(move_back(&moved, worktree).err().unwrap_or(err));
+    }
+    delete_moved(moved, root, project);
+    Ok(late)
+}
+
+/// Moves a worktree out of the way in the same folder (submodules keep a relative path to the main repository), named
+/// for the task and the folder: a multi-repo task's are moved in the same folder in the same second.
+fn move_aside(worktree: &Path, id: TaskId) -> Result<PathBuf> {
+    let name = worktree.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let moved = worktree.with_file_name(format!("{CLOSING_PREFIX}{}-{}-{name}", now_secs(), id));
     rename_when_free(worktree, &moved).map_err(|err| {
         if duolo_core::process::is_busy(&err) {
             return UserError::FolderInUse { path: worktree.display().to_string() }.into();
         }
         anyhow::Error::new(err).context(format!("cannot remove {}", worktree.display()))
     })?;
-    let removed = duolo_git::save_moved_worktree(&moved, fallback, message)
-        .map_err(save_error)
-        .and_then(|late| duolo_git::remove_worktree(repo, worktree, true).map(|()| late));
-    match removed {
-        Ok(late) => {
-            std::thread::spawn(move || std::fs::remove_dir_all(moved));
-            Ok(late)
+    Ok(moved)
+}
+
+fn move_back(moved: &Path, worktree: &Path) -> Result<()> {
+    rename_when_free(moved, worktree)
+        .with_context(|| format!("cannot move {} back to {}", moved.display(), worktree.display()))
+}
+
+/// Deletes a worktree moved aside, in the background; then a multi-repo task's folder, once its last worktree's files
+/// are gone (each deletion tries; the last one finds the folder empty of them).
+fn delete_moved(moved: PathBuf, root: Option<&Path>, project: Option<&Path>) {
+    let (root, project) = (root.map(Path::to_path_buf), project.map(Path::to_path_buf));
+    std::thread::spawn(move || {
+        let _ = std::fs::remove_dir_all(moved);
+        if let Some(root) = root {
+            remove_task_folder(&root, project.as_deref());
         }
-        Err(err) => {
-            // 又有没法保存的内容，或者登记删不掉（例如用 `git worktree lock` 锁住了）：改回原名，当作没关。
-            rename_when_free(&moved, worktree)
-                .with_context(|| format!("cannot move {} back to {}", moved.display(), worktree.display()))?;
-            Err(err)
-        }
-    }
+    });
 }
 
 /// 改名。Windows 上刚结束的进程可能还占着目录里的文件，等一会儿再试。
@@ -308,6 +768,9 @@ pub struct Engine {
     pane: Size,
     /// 每个 Agent 终端自己的尺寸：分屏时两格宽度不同，不能共用一个。没有时用 `pane`。
     sizes: HashMap<AgentKey, Size>,
+    /// Terminals a phone shows at its own size (docs/mobile.md, "Terminal on the phone"): the watch that asked, and
+    /// that size. Until it stops watching or the user types on the desktop, the desktop's resizes are only kept.
+    phone_fit: HashMap<AgentKey, (u64, Size)>,
     /// 多个账号，见 `accounts.rs`。
     pub(crate) accounts: crate::accounts::Accounts,
     /// The models each kind of agent offers, see `models.rs`.
@@ -428,6 +891,7 @@ impl Engine {
             last_surface,
             pane: Size::new(24, 80),
             sizes: HashMap::new(),
+            phone_fit: HashMap::new(),
             accounts: crate::accounts::Accounts::new(&settings),
             models,
             agent_packages: Box::new(|_| true),
@@ -657,7 +1121,12 @@ impl Engine {
                 let found = known.get(&t.id).filter(|look| look.worktree == t.worktree && look.base == t.base);
                 let paths = match found {
                     Some(look) => look.paths.clone(),
-                    None => duolo_git::refs_paths(&t.worktree, &t.base).unwrap_or_default(),
+                    // Every checkout's: git moving in any of a multi-repo task's repositories counts.
+                    None => t
+                        .checkouts()
+                        .iter()
+                        .flat_map(|c| duolo_git::refs_paths(c.worktree, c.base).unwrap_or_default())
+                        .collect(),
                 };
                 let glance = duolo_git::glance(&paths);
                 if found.is_some_and(|look| look.last != glance) || paths.is_empty() {
@@ -751,8 +1220,14 @@ impl Engine {
     pub fn set_pane_size(&mut self, size: Size) {
         self.pane = size;
         self.sizes.clear();
-        for session in self.sessions.values_mut() {
-            let _ = session.resize(size);
+        let fitted: HashMap<AgentKey, Size> = self
+            .phone_fit
+            .iter()
+            .filter(|(k, _)| self.phone_fitted(**k))
+            .map(|(k, (_, phone))| (*k, within(*phone, size)))
+            .collect();
+        for (key, session) in &mut self.sessions {
+            let _ = session.resize(fitted.get(key).copied().unwrap_or(size));
         }
     }
 
@@ -760,26 +1235,97 @@ impl Engine {
     pub fn set_agent_size(&mut self, key: AgentKey, size: Size) {
         self.pane = size;
         self.sizes.insert(key, size);
+        // At a phone's size: no larger than the desktop's new one.
+        let to = match self.phone_fit.get(&key) {
+            Some((_, phone)) if self.phone_fitted(key) => within(*phone, size),
+            _ => size,
+        };
+        if let Some(session) = self.sessions.get_mut(&key) {
+            let _ = session.resize(to);
+        }
+    }
+
+    /// The size the desktop gave `key`'s terminal.
+    fn desktop_size(&self, key: AgentKey) -> Size {
+        self.sizes.get(&key).copied().unwrap_or(self.pane)
+    }
+
+    /// Whether a phone shows `key`'s terminal at its own size now (the watch that asked still watches this process).
+    pub fn phone_fitted(&self, key: AgentKey) -> bool {
+        self.phone_fit.get(&key).is_some_and(|(watch, _)| self.sessions.get(&key).is_some_and(|s| s.watched_by(*watch)))
+    }
+
+    /// Whether `key`'s terminal is at the size the phone watching as `watch` asked for (it is until the desktop takes
+    /// its size back, or another watch gives it its own).
+    pub fn fitted_by(&self, key: AgentKey, watch: u64) -> bool {
+        self.phone_fit.get(&key).is_some_and(|(w, _)| *w == watch) && self.phone_fitted(key)
+    }
+
+    /// The phone watching `key`'s terminal as `watch` shows it at `size` (Orca's phone fit): the terminal takes that
+    /// size, and programs lay themselves out for the phone. None gives it back the desktop's size, if this watch had
+    /// it. False when `watch` doesn't watch that terminal.
+    pub fn fit_to_phone(&mut self, key: AgentKey, watch: u64, size: Option<Size>) -> bool {
+        if !self.sessions.get(&key).is_some_and(|s| s.watched_by(watch)) {
+            return false;
+        }
+        let to = match size {
+            Some(size) => {
+                self.phone_fit.insert(key, (watch, size));
+                // No more rows or columns than the desktop shows: its own view of the terminal stays whole.
+                within(size, self.desktop_size(key))
+            }
+            None if self.phone_fit.get(&key).is_some_and(|(w, _)| *w == watch) => {
+                self.phone_fit.remove(&key);
+                self.desktop_size(key)
+            }
+            None => return true,
+        };
+        if let Some(session) = self.sessions.get_mut(&key) {
+            let _ = session.resize(to);
+        }
+        // The desktop says the terminal is at the phone's size.
+        self.changes().raise();
+        true
+    }
+
+    /// The user typed into `key`'s terminal on the desktop: it takes back the desktop's size from a phone that had
+    /// it (the phone gets it back when typing there). Answers to the program's queries and focus reports aren't
+    /// typing (see [`typed_keys`]).
+    pub fn typed_on_desktop(&mut self, key: AgentKey, bytes: &[u8]) {
+        if !typed_keys(bytes) || self.phone_fit.remove(&key).is_none() {
+            return;
+        }
+        let size = self.desktop_size(key);
         if let Some(session) = self.sessions.get_mut(&key) {
             let _ = session.resize(size);
         }
+        self.changes().raise();
     }
 
     // ---- 项目 ----
 
-    /// 把 `path` 加为项目；已添加过时直接返回已有项目。
+    /// Adds `path` as a project; one added already is given back as it is.
     ///
-    /// 项目就是一个工作文件夹：可以是一个 git 仓库（在仓库里的子目录时取仓库根目录），
-    /// 也可以是装了好几个仓库的普通文件夹，甚至是空文件夹（之后在里面建仓库）。
+    /// A project is a folder to work in: a git repository (from a folder inside one, the repository's top), a folder
+    /// of several repositories, or even an empty folder (repositories made in it later).
     pub fn add_project(&mut self, path: &Path) -> Result<ProjectId> {
+        Ok(self.add_project_as(path, true)?.0)
+    }
+
+    /// [`Engine::add_project`], taking `path` as it is when `repo_top` is false (a folder Duolo keeps, which is never
+    /// a repository, even inside one such as dotfiles kept in the home folder). Also says whether the project is new.
+    pub(crate) fn add_project_as(&mut self, path: &Path, repo_top: bool) -> Result<(ProjectId, bool)> {
         if !path.is_dir() {
             return Err(UserError::NotAFolder { path: path.display().to_string() }.into());
         }
-        let root = duolo_git::repo_root(path).unwrap_or_else(|_| path.to_path_buf());
+        let root = match repo_top {
+            true => duolo_git::repo_root(path).unwrap_or_else(|_| path.to_path_buf()),
+            false => path.to_path_buf(),
+        };
         let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "project".into());
         self.update(|state| {
             if let Some(existing) = state.projects.iter().find(|p| duolo_core::paths::same_folder(&p.root, &root)) {
-                return Ok(existing.id.clone());
+                return Ok((existing.id.clone(), false));
             }
             let id = state.unique_project_id(&name);
             // 新加的项目排在最前面（侧边栏照这个顺序显示，可以拖动调整）。
@@ -792,9 +1338,11 @@ impl Engine {
                     setup: None,
                     databases: vec![],
                     plugin_grants: Default::default(),
+                    extra_repos: Vec::new(),
+                    repo_bases: Default::default(),
                 },
             );
-            Ok(id)
+            Ok((id, true))
         })
     }
 
@@ -825,6 +1373,25 @@ impl Engine {
 
     /// 设置项目的初始化命令（新任务建好 worktree 后运行，见 [`Project::setup`]）。空的就是不运行。
     /// 只影响之后新建的任务。
+    /// The branch new tasks start from in `repo`, one of the project's repositories; None: the one checked out in it.
+    pub fn set_repo_base(&mut self, id: &ProjectId, repo: &Path, base: Option<&str>) -> Result<()> {
+        let base = base.map(str::trim).filter(|b| !b.is_empty() && !b.starts_with('-')).map(String::from);
+        // One of the project's, checked as a new task's is: no looking through its folder while holding the engine.
+        let found = self.state.project(id).ok_or(UserError::ProjectNotFound)?;
+        if !(found.extra_repos.iter().any(|r| duolo_core::paths::same_folder(r, repo)) && duolo_git::is_repo_root(repo))
+        {
+            check_repo_in(&found.root, repo)?;
+        }
+        self.update(|state| {
+            let project = state.project_mut(id).ok_or(UserError::ProjectNotFound)?;
+            project.repo_bases.retain(|r, _| !duolo_core::paths::same_folder(r, repo));
+            if let Some(base) = base {
+                project.repo_bases.insert(repo.to_path_buf(), base);
+            }
+            Ok(())
+        })
+    }
+
     pub fn set_project_setup(&mut self, id: &ProjectId, command: Option<&str>) -> Result<()> {
         let command = command.map(str::trim).filter(|c| !c.is_empty()).map(String::from);
         self.update(|state| {
@@ -860,7 +1427,49 @@ impl Engine {
 
     /// 项目里的 git 仓库：项目本身是仓库时就是它自己，否则是项目文件夹里（往下两层）的仓库。
     pub fn repos_of(&self, project: &ProjectId) -> Result<Vec<PathBuf>> {
-        Ok(repos_in(&self.state.project(project).ok_or(UserError::ProjectNotFound)?.root))
+        Ok(project_repos(self.state.project(project).ok_or(UserError::ProjectNotFound)?))
+    }
+
+    /// Adds a repository from elsewhere to the project (one in its folder is found anyway): a single-repository
+    /// project becomes one whose tasks can change several. Returns the repository's root.
+    pub fn add_existing_repo(&mut self, project: &ProjectId, path: &Path) -> Result<PathBuf> {
+        let root = duolo_git::repo_root(path).map_err(|_| UserError::NoRepository)?;
+        if !duolo_git::is_repo_root(&root) {
+            return Err(UserError::NoRepository.into());
+        }
+        let known = self.repos_of(project)?;
+        if known.iter().any(|r| duolo_core::paths::same_folder(r, &root)) {
+            return Ok(root);
+        }
+        self.update(|state| {
+            let project = state.project_mut(project).ok_or(UserError::ProjectNotFound)?;
+            project.extra_repos.push(root.clone());
+            Ok(())
+        })?;
+        Ok(root)
+    }
+
+    /// Takes a repository added from elsewhere off the project. Its folder stays as it is.
+    pub fn remove_extra_repo(&mut self, project: &ProjectId, path: &Path) -> Result<()> {
+        self.update(|state| {
+            let project = state.project_mut(project).ok_or(UserError::ProjectNotFound)?;
+            project.extra_repos.retain(|r| !duolo_core::paths::same_folder(r, path));
+            project.repo_bases.retain(|r, _| !duolo_core::paths::same_folder(r, path));
+            Ok(())
+        })
+    }
+
+    /// Where a repository cloned into the project goes: into its folder when that is a folder of repositories (found
+    /// there by looking), next to it when the project is itself a repository (a repository inside it would be nested,
+    /// so it is added as one from elsewhere).
+    pub fn clone_dir_for(&self, project: &ProjectId, name: &str) -> Result<(PathBuf, bool)> {
+        let root = &self.state.project(project).ok_or(UserError::ProjectNotFound)?.root;
+        if duolo_git::is_repo_root(root) {
+            let parent = root.parent().map(Path::to_path_buf).unwrap_or_else(duolo_core::process::projects_dir);
+            Ok((parent.join(name), true))
+        } else {
+            Ok((root.join(name), false))
+        }
     }
 
     /// 在项目里建一个 git 仓库：`name` 为空时把项目文件夹本身初始化为仓库，否则新建子文件夹 `name`。
@@ -914,26 +1523,54 @@ impl Engine {
                 return Err(UserError::AccountNotFound.into());
             }
         }
+        // A quick task looks for no repository: it runs in a folder, without git.
+        if self.is_scratch(project) {
+            if let Some(dir) = &opts.dir {
+                crate::scratch::check_chosen_dir(dir)?;
+            }
+            return Ok(None);
+        }
         let repo = match &opts.repo {
             Some(repo) => Some(repo.clone()),
             None => self.repos_of(project)?.into_iter().next(),
         };
-        let root = &self.state.project(project).ok_or(UserError::ProjectNotFound)?.root;
+        let found = self.state.project(project).ok_or(UserError::ProjectNotFound)?;
+        let root = &found.root;
+        // One of the project's: in its folder, or added from elsewhere.
+        let check = |repo: &Path| -> Result<()> {
+            match found.extra_repos.iter().any(|r| duolo_core::paths::same_folder(r, repo)) {
+                true if duolo_git::is_repo_root(repo) => Ok(()),
+                _ => check_repo_in(root, repo),
+            }
+        };
         if let Some(repo) = &repo {
-            check_repo_in(root, repo)?;
+            check(repo)?;
+        }
+        // The other repositories of a multi-repo task: each in the project, with commits to branch from.
+        let others = companion_repos(repo.as_deref(), &opts.repos);
+        if !others.is_empty() && !repo.as_ref().is_some_and(|r| duolo_git::has_commits(r)) {
+            return Err(UserError::NoRepository.into());
+        }
+        for other in &others {
+            check(other)?;
+            if !duolo_git::has_commits(other) {
+                return Err(UserError::NoRepository.into());
+            }
         }
         if let Some(repo) = repo.as_ref().filter(|r| duolo_git::has_commits(r)) {
-            // The name the user chose: one git refuses, or that exists, is said at once.
+            // The name the user chose: one git refuses, or that exists (in any of the task's repositories), is said
+            // at once.
             if let Some(name) = opts.branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
                 if !duolo_git::is_valid_branch_name(repo, name) {
                     return Err(UserError::InvalidBranch { name: name.into() }.into());
                 }
-                if duolo_git::branch_exists(repo, name) {
+                if std::iter::once(repo).chain(&others).any(|r| duolo_git::branch_exists(r, name)) {
                     return Err(UserError::BranchExists { name: name.into() }.into());
                 }
             }
             // The base goes to git's command line as it is: one starting with `-` would be taken for an option.
-            if let Some(base) = opts.base.as_deref().map(str::trim).filter(|b| b.starts_with('-')) {
+            let chosen = opts.base.iter().chain(opts.bases.iter().map(|(_, b)| b));
+            if let Some(base) = chosen.map(|b| b.trim()).find(|b| b.starts_with('-')) {
                 return Err(UserError::InvalidBranch { name: base.into() }.into());
             }
         }
@@ -948,6 +1585,9 @@ impl Engine {
         let reviewer = opts.reviewer.clone();
         let repo = self.check_task(project, opts)?;
         let project = self.state.project(project).cloned().ok_or(UserError::ProjectNotFound)?;
+        if self.is_scratch(&project.id) {
+            return self.prepare_quick(&project, prompt, writer, reviewer, opts);
+        }
         let repo = match repo {
             Some(repo) if duolo_git::has_commits(&repo) => repo,
             folder => {
@@ -974,16 +1614,42 @@ impl Engine {
             Some(issue) => issue.branch_label(),
             None => slug(&derive_title(prompt)),
         };
+        let others = companion_repos(Some(&repo), &opts.repos);
+        let all: Vec<&Path> = std::iter::once(repo.as_path()).chain(others.iter().map(PathBuf::as_path)).collect();
         let branch = match chosen {
             Some(name) => name.to_string(),
-            None => duolo_git::unique_branch(&repo, &format!("{AUTO_BRANCH_PREFIX}{id}-{auto}")),
+            None => unique_branch_in(&all, &format!("{AUTO_BRANCH_PREFIX}{id}-{auto}")),
         };
         // 工作目录名：自己定了分支名时取分支名的最后一段，否则和自动起的分支名一样。
         let label = match chosen {
             Some(_) => slug(branch.rsplit('/').next().unwrap_or(&branch)),
             None => auto,
         };
-        let worktree = self.paths.worktrees().join(&project.id.0).join(format!("{id}-{label}"));
+        let mut worktree = self.paths.worktrees().join(&project.id.0).join(format!("{id}-{label}"));
+        // A multi-repo task: one folder for the agents, each repository's worktree in it under the repository's name.
+        let (root, companions, links) = if others.is_empty() {
+            (None, Vec::new(), Vec::new())
+        } else {
+            let root = worktree;
+            let names = checkout_names(&all);
+            worktree = root.join(&names[0]);
+            let mut companions = Vec::new();
+            for (other, name) in others.iter().zip(&names[1..]) {
+                companions.push(duolo_core::Checkout {
+                    repo: other.clone(),
+                    name: name.clone(),
+                    branch: branch.clone(),
+                    base: match opts.bases.iter().find(|(r, _)| duolo_core::paths::same_folder(r, other)) {
+                        Some((_, base)) if !base.trim().is_empty() => base.trim().to_string(),
+                        _ => duolo_git::current_branch(other)?,
+                    },
+                    worktree: root.join(name),
+                });
+            }
+            // The project folder's own instruction files.
+            let links = project_links(&project.root);
+            (Some(root), companions, links)
+        };
         let writer_kind = writer.clone();
         let mut writer = AgentSpec::new(0, writer, AgentRole::Writer);
         if let Some(surface) = opts.surface {
@@ -1020,8 +1686,10 @@ impl Engine {
             answers: Vec::new(),
             account: opts.account.clone().map(|id| duolo_core::TaskAccount { agent: writer_kind.clone(), id }),
             model: model_of(opts, &writer_kind),
+            root,
+            companions,
         };
-        Ok(NewTask { task, repo, like: None })
+        Ok(NewTask { task, repo, like: None, make_dir: false, links })
     }
 
     /// Work directly in an existing folder, including imported sessions in a Git repository.
@@ -1071,8 +1739,32 @@ impl Engine {
             answers: Vec::new(),
             account: opts.account.clone().map(|id| duolo_core::TaskAccount { agent: writer_kind.clone(), id }),
             model: model_of(opts, &writer_kind),
+            root: None,
+            companions: Vec::new(),
         };
-        Ok(NewTask { task, repo: folder, like: None })
+        Ok(NewTask { task, repo: folder, like: None, make_dir: false, links: Vec::new() })
+    }
+
+    /// A quick task (see `crate::scratch`): in the folder the user chose, or in a new folder of its own named after its
+    /// number and request.
+    fn prepare_quick(
+        &mut self,
+        project: &Project,
+        prompt: &str,
+        writer: AgentKind,
+        reviewer: Option<AgentKind>,
+        opts: &TaskOptions,
+    ) -> Result<NewTask> {
+        let chosen = opts.dir.as_deref().map(crate::scratch::check_chosen_dir).transpose()?;
+        let own = chosen.is_none();
+        let folder = chosen.unwrap_or_else(|| project.root.clone());
+        let mut new = self.prepare_in_place(folder, project, prompt, writer, reviewer, opts)?;
+        if own {
+            let label = slug(&derive_title(prompt));
+            new.task.worktree = project.root.join(format!("{}-{label}", new.task.id));
+            new.make_dir = true;
+        }
+        Ok(new)
     }
 
     /// 要用 git 的功能（审阅、看改动、合并、分出新任务）：直接在项目文件夹里运行的任务做不了。
@@ -1138,10 +1830,7 @@ impl Engine {
             .unwrap_or_else(|| format!("duolo/{}-{}", id, slug(&title)));
         let mut renamed = None;
         if !in_place && wanted != task.branch {
-            let branch = duolo_git::unique_branch(&task.worktree, &wanted);
-            if duolo_git::rename_branch(&task.worktree, &branch).is_ok() {
-                renamed = Some(branch);
-            }
+            renamed = rename_checkouts(task, &wanted).ok();
         }
         self.update(|state| {
             let task = state.task_mut(id).ok_or(UserError::TaskNotFound)?;
@@ -1152,7 +1841,9 @@ impl Engine {
             }
             task.prompt = prompt.to_string();
             task.title = title;
-            task.branch = renamed.unwrap_or_else(|| task.branch.clone());
+            if let Some(renamed) = renamed {
+                renamed.apply(task);
+            }
             Ok(())
         })?;
         self.record_renamed(id, false);
@@ -1169,10 +1860,9 @@ impl Engine {
         if !duolo_git::is_valid_branch_name(&task.worktree, wanted) {
             return Err(UserError::InvalidBranch { name: wanted.into() }.into());
         }
-        let branch = duolo_git::unique_branch(&task.worktree, wanted);
-        duolo_git::rename_branch(&task.worktree, &branch)?;
+        let renamed = rename_checkouts(task, wanted)?;
         self.update(|state| {
-            state.task_mut(id).ok_or(UserError::TaskNotFound)?.branch = branch;
+            renamed.apply(state.task_mut(id).ok_or(UserError::TaskNotFound)?);
             Ok(())
         })?;
         self.record_renamed(id, false);
@@ -1242,10 +1932,12 @@ impl Engine {
         }
         // Closing tasks are left out of the snapshot.
         self.changes.raise();
-        let repo = task.repo.clone().or_else(|| self.state.project(&task.project).map(|p| p.root.clone()));
+        let project = self.state.project(&task.project).map(|p| p.root.clone());
+        let repo = task.repo.clone().or_else(|| project.clone());
         let sessions = self.sessions.extract_if(|key, _| key.task == id).map(|(_, session)| session).collect();
         let chats = self.chats.extract_if(|key, _| key.task == id).map(|(_, chat)| chat).collect();
-        Ok(Closing { task, repo, sessions, chats, review: self.reviews.remove(&id) })
+        let own_folder = self.owns_folder(&task);
+        Ok(Closing { task, repo, project, own_folder, sessions, chats, review: self.reviews.remove(&id) })
     }
 
     /// 关闭任务的最后一步：`result` 是 [`Closing::run`] 的结果，失败时任务照旧。
@@ -1257,7 +1949,7 @@ impl Engine {
         if let Some(task) = self.state.task(id) {
             for agent in task.agents.iter().chain(&task.retired) {
                 if let Ok(plugin) = self.agents.get(&agent.kind) {
-                    let _ = plugin.forget_trust(&self.home_of(task.key(agent.id)), &task.worktree);
+                    let _ = plugin.forget_trust(&self.home_of(task.key(agent.id)), task.folder());
                 }
             }
             // The environments its agents were started with (they may hold an account's keys) are not needed now.
@@ -1413,6 +2105,9 @@ impl Engine {
         let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
         let fork = self.fork_of(task);
         let mut prompt = self.config.review_prompt_for(&task.base, &fork, &self.reply_language, CHANGES_IN_FILE);
+        if let Some(others) = companions_note(task) {
+            prompt = format!("{prompt}\n\n{others}");
+        }
         let queued = self.queued_findings(task.id);
         if let Some(follow_up) = follow_up(task, &queued) {
             prompt = format!("{prompt}\n\n{follow_up}");
@@ -1446,8 +2141,12 @@ impl Engine {
                 match command {
                     Some(command) => {
                         let mut command = self.agents.clean(command);
-                        command.env.extend(self.vars_for(&reviewer, &account));
                         let may_write = plugin.review_may_write();
+                        // The user's settings come first: what the review and the account set wins.
+                        let settings = plugin.review_settings_env(&self.live.home, &account, &task.worktree);
+                        let settings = crate::reviewer::settings_vars(settings, &command.env_remove, may_write);
+                        command.env.splice(0..0, settings);
+                        command.env.extend(self.vars_for(&reviewer, &account));
                         if may_write {
                             crate::reviewer::withhold(&mut command.env, &mut command.env_remove);
                         }
@@ -1473,7 +2172,8 @@ impl Engine {
             prompt = format!("{prompt}\n\n{}", crate::reviewer::RULES);
         }
         let copy = crate::review::copy_dir(&self.paths.reviews(), id.0);
-        let mut job = ReviewJob::spawn(runs, &prompt, task.worktree.clone(), copy, fork, since)?;
+        let layout = review_layout(task);
+        let mut job = ReviewJob::spawn(runs, &prompt, task.worktree.clone(), copy, fork, since, layout)?;
         job.account = account.map(|a| a.id());
         job.reviewer = Some(reviewer.clone());
         job.self_review = self_review;
@@ -1919,7 +2619,7 @@ impl Engine {
                     return Err(UserError::SessionUnavailable.into());
                 };
                 if plugin.resume_creates_session() {
-                    let worktree = self.state.task(key.task).ok_or(UserError::TaskNotFound)?.worktree.clone();
+                    let worktree = self.state.task(key.task).ok_or(UserError::TaskNotFound)?.folder().to_path_buf();
                     if !plugin.session_exists(&worktree, &self.home_of(key), id) {
                         return Err(UserError::SessionUnavailable.into());
                     }
@@ -2068,6 +2768,52 @@ impl Engine {
         self.attach(key, sink)
     }
 
+    /// Mirrors the terminal of `task`'s writer to another watcher (a phone), beside the desktop's: what it shows now,
+    /// then every new byte, until [`Engine::unwatch_terminal`] or the agent's process ends. A writer in chat mode has
+    /// no terminal ([`UserError::TerminalInChat`]: switch it with [`Engine::set_surface`]).
+    pub fn watch_terminal(&mut self, task: TaskId, sink: OutputSink) -> Result<(AgentKey, u64, duolo_pty::Mirror)> {
+        let key = self.writer_key(task)?;
+        if self.surface_of(key) == duolo_core::Surface::Chat {
+            return Err(UserError::TerminalInChat.into());
+        }
+        let session = self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?;
+        if session.poll_exit().is_some() {
+            return Err(UserError::AgentNotRunning.into());
+        }
+        let (id, mirror) = session.watch(sink);
+        // The desktop says a phone watches.
+        self.changes().raise();
+        Ok((key, id, mirror))
+    }
+
+    pub fn unwatch_terminal(&mut self, key: AgentKey, id: u64) {
+        // The phone that had it at its size is gone: the desktop's size again.
+        if self.phone_fit.get(&key).is_some_and(|(watch, _)| *watch == id) {
+            self.fit_to_phone(key, id, None);
+        }
+        if let Some(session) = self.sessions.get(&key) {
+            session.unwatch(id);
+            self.changes().raise();
+        }
+    }
+
+    /// Whether another watcher (a phone) mirrors `key`'s terminal.
+    pub fn terminal_watched(&self, key: AgentKey) -> bool {
+        self.sessions.get(&key).is_some_and(|s| s.watched())
+    }
+
+    /// The size of the terminal `id` watches: None once that process is gone (exited, or restarted as another). An
+    /// exited one stays in `sessions` for the desktop to show its last screen.
+    pub fn watched_terminal(&mut self, key: AgentKey, id: u64) -> Option<duolo_pty::Size> {
+        let session = self.sessions.get_mut(&key).filter(|s| s.watched_by(id))?;
+        session.poll_exit().is_none().then(|| session.size())
+    }
+
+    /// What the terminal `id` watches shows now, for a watcher that fell behind to start over from.
+    pub fn terminal_mirror(&self, key: AgentKey, id: u64) -> Option<duolo_pty::Mirror> {
+        self.sessions.get(&key).filter(|s| s.watched_by(id)).map(|s| s.mirror())
+    }
+
     /// Writes raw bytes to the agent's terminal. Typing there takes over from Duolo (see `Engine::user_typed`).
     pub fn write(&mut self, key: AgentKey, bytes: &[u8]) -> Result<()> {
         self.write_with(key, bytes, false)
@@ -2196,7 +2942,22 @@ impl Engine {
     /// [`Engine::diff_stat`] for a caller that needs it only as fresh as `need`, such as a check nobody watches.
     pub(crate) fn counted_diff(&mut self, task: TaskId, need: Need) -> Option<DiffStat> {
         let t = self.state.task(task).filter(|t| !t.in_place)?;
-        self.diffs.get(task, &t.worktree, &t.base, need)
+        // A multi-repo task's count is its checkouts' together; each is counted on its own, when its refs move.
+        // A checkout not counted yet leaves the total out until it is, rather than showing too few.
+        let mut total: Option<DiffStat> = None;
+        let mut missing = false;
+        for (part, checkout) in t.checkouts().iter().enumerate() {
+            match self.diffs.get(task, part, checkout.worktree, checkout.base, need) {
+                Some(stat) => {
+                    let sum = total.get_or_insert_with(DiffStat::default);
+                    sum.files += stat.files;
+                    sum.insertions += stat.insertions;
+                    sum.deletions += stat.deletions;
+                }
+                None => missing = true,
+            }
+        }
+        total.filter(|_| !missing)
     }
 
     pub fn diff_pending(&self, task: TaskId) -> bool {
@@ -2304,8 +3065,9 @@ impl Engine {
             std::fs::write(&file, settings).ok()?;
             return Some(file.display().to_string());
         }
-        let worktree = self.state.task(key.task).map(|t| t.worktree.clone()).unwrap_or_default();
-        match plugin.install_hooks(program, version.as_deref(), &self.home_of(key), &worktree) {
+        // Where the agent runs (a multi-repo task's folder): a config folder it is given relative to it is found there.
+        let folder = self.state.task(key.task).map(|t| t.folder().to_path_buf()).unwrap_or_default();
+        match plugin.install_hooks(program, version.as_deref(), &self.home_of(key), &folder) {
             Ok(true) => {
                 let _ = std::fs::remove_dir_all(&dir);
                 std::fs::create_dir_all(&dir).ok()?;
@@ -2339,7 +3101,7 @@ impl Engine {
                 &task.base,
                 &self.fork_of(task),
                 &self.reply_language,
-                CHANGES_IN_GIT,
+                &changes_in_git(task),
             )),
         };
         let images: Vec<PathBuf> = match prompt {
@@ -2380,7 +3142,7 @@ impl Engine {
         let spec = SessionSpec {
             program: launch.program,
             args: launch.args,
-            cwd: task.worktree.clone(),
+            cwd: task.folder().to_path_buf(),
             env: [("DUOLO_TASK_ID".to_string(), task.id.to_string())]
                 .into_iter()
                 .chain(self.cli_path_var())
@@ -2405,7 +3167,11 @@ impl Engine {
         let (Some(task), Ok(plugin)) = (self.state.task(key.task), self.plugin_of(key)) else { return };
         let project = self.state.project(&task.project).map(|p| p.root.clone());
         let Some(repo) = task.repo.clone().or(project) else { return };
-        let _ = plugin.trust(&self.home_of(key), &task.worktree, &repo);
+        // An agent that trusts a repository (`scope = "repo"`) asks about the folder itself when it is in none (a
+        // multi-repo task's folder, a quick task's).
+        let folder = task.folder();
+        let repo = if duolo_git::repo_root(folder).is_ok() { repo } else { folder.to_path_buf() };
+        let _ = plugin.trust(&self.home_of(key), folder, &repo);
     }
 
     /// The request's images when `key` is about to get the request in a new session: only the task's first writer
@@ -2472,14 +3238,51 @@ impl Drop for Engine {
     }
 }
 
-/// 项目文件夹 `root` 里的 git 仓库，见 [`Engine::repos_of`]。文件夹很大时要找一会儿。
+/// How a repository of the project in folder `root` is named (phones, `duolo status --json`, `--repo`): by its folder
+/// in the project (`services/api`), the project's own repository and one from elsewhere by its own name.
+pub fn repo_name(root: &Path, repo: &Path) -> String {
+    match repo.strip_prefix(root) {
+        Ok(rel) if !rel.as_os_str().is_empty() => rel.to_string_lossy().replace('\\', "/"),
+        _ => repo.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+    }
+}
+
+/// The project's repositories: those in its folder (see [`repos_in`]), then those added from elsewhere that are still
+/// repositories. Looking through a big folder takes a while: not under the engine's lock.
+pub fn project_repos(project: &Project) -> Vec<PathBuf> {
+    let mut repos = repos_in(&project.root);
+    for extra in &project.extra_repos {
+        if duolo_git::is_repo_root(extra) && !repos.iter().any(|r| duolo_core::paths::same_folder(r, extra)) {
+            repos.push(extra.clone());
+        }
+    }
+    repos
+}
+
+/// The git repositories in the project folder `root` (see [`Engine::repos_of`]); a big folder takes a while. A folder
+/// that is a repository comes first, then the repositories cloned right inside it (untracked there, not submodules).
 pub fn repos_in(root: &Path) -> Vec<PathBuf> {
     if duolo_git::is_repo_root(root) {
-        return vec![root.to_path_buf()];
+        let mut nested = nested_repos(root);
+        nested.sort();
+        return std::iter::once(root.to_path_buf()).chain(nested).collect();
     }
     let mut repos = duolo_git::find_repos(&[root.to_path_buf()], 200);
     repos.sort();
     repos
+}
+
+/// The repositories cloned right inside the repository `root`: a folder of it with a `.git` folder of its own. A
+/// submodule's `.git` is a file, so it is left out (it belongs to `root`).
+fn nested_repos(root: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
+    entries
+        .flatten()
+        .take(500)
+        .filter(|e| !e.file_name().to_string_lossy().starts_with('.') && e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .filter(|dir| dir.join(".git").is_dir())
+        .collect()
 }
 
 /// 在 `parent` 下新建文件夹 `name`（父目录不存在时一起建）。已存在时报错。
@@ -2538,18 +3341,28 @@ fn highest_task_id(paths: &Paths) -> u64 {
 /// 删掉上次没删完的 worktree（在后台）。刚改名的不动：别的进程可能还要把它改回去。
 fn remove_leftovers(worktrees: &Path) {
     let dirs = |dir: &Path| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
-    let stale: Vec<PathBuf> = dirs(worktrees)
-        .flat_map(|project| dirs(&project).collect::<Vec<_>>())
-        .filter(|path| {
-            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let closed_at = name.strip_prefix(CLOSING_PREFIX).and_then(|rest| rest.split('-').next()?.parse().ok());
-            closed_at.is_some_and(|at: u64| now_secs().saturating_sub(at) > 60)
-        })
+    let stale_name = |path: &Path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let closed_at = name.strip_prefix(CLOSING_PREFIX).and_then(|rest| rest.split('-').next()?.parse().ok());
+        closed_at.is_some_and(|at: u64| now_secs().saturating_sub(at) > 60)
+    };
+    let tasks: Vec<PathBuf> = dirs(worktrees).flat_map(|project| dirs(&project).collect::<Vec<_>>()).collect();
+    // A multi-repo task's worktrees are moved aside inside its folder (a worktree has a `.git` file; the folder not).
+    let inside: Vec<PathBuf> = tasks
+        .iter()
+        .filter(|dir| dir.is_dir() && !dir.join(".git").exists() && !stale_name(dir))
+        .flat_map(|dir| dirs(dir).filter(|p| stale_name(p)).collect::<Vec<_>>())
         .collect();
+    let stale: Vec<PathBuf> = tasks.into_iter().filter(|p| stale_name(p)).chain(inside).collect();
     if !stale.is_empty() {
         std::thread::spawn(move || {
             for dir in stale {
-                let _ = std::fs::remove_dir_all(dir);
+                let _ = std::fs::remove_dir_all(&dir);
+                // Then the folder it was in, if that was a multi-repo task's and nothing else is left there.
+                if let Some(parent) = dir.parent().filter(|p| !p.join(".git").exists()) {
+                    // The project isn't known here: only symbolic links count as ours.
+                    remove_task_folder(parent, None);
+                }
             }
         });
     }
@@ -2660,6 +3473,44 @@ pub(crate) mod tests {
     use std::thread;
 
     use super::*;
+
+    #[test]
+    fn a_task_folder_goes_with_its_links_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("shop");
+        std::fs::create_dir(&project).unwrap();
+        std::fs::write(project.join("AGENTS.md"), "Use tabs\n").unwrap();
+        std::fs::write(project.join("CLAUDE.md"), "Be brief\n").unwrap();
+        let folder = |name: &str| {
+            let root = dir.path().join(name);
+            std::fs::create_dir(&root).unwrap();
+            root
+        };
+
+        // The links as made (a copy where links can't be): the folder goes, the project's files stay.
+        let root = folder("1-links");
+        link_file(&project.join("AGENTS.md"), &root.join("AGENTS.md")).unwrap();
+        std::fs::copy(project.join("CLAUDE.md"), root.join("CLAUDE.md")).unwrap();
+        remove_task_folder(&root, Some(&project));
+        assert!(!root.exists());
+        assert_eq!(std::fs::read_to_string(project.join("AGENTS.md")).unwrap(), "Use tabs\n");
+
+        // A file of that name an agent wrote itself (the project has none): the user's work, the folder stays.
+        let root = folder("2-notes");
+        std::fs::write(root.join("GEMINI.md"), "What I found\n").unwrap();
+        remove_task_folder(&root, Some(&project));
+        assert_eq!(std::fs::read_to_string(root.join("GEMINI.md")).unwrap(), "What I found\n");
+
+        // A copy edited apart from the project's, or any copy when the project isn't known: kept too.
+        let root = folder("3-edited");
+        std::fs::write(root.join("AGENTS.md"), "Use spaces\n").unwrap();
+        remove_task_folder(&root, Some(&project));
+        assert!(root.join("AGENTS.md").exists());
+        let root = folder("4-unknown");
+        std::fs::copy(project.join("AGENTS.md"), root.join("AGENTS.md")).unwrap();
+        remove_task_folder(&root, None);
+        assert!(root.join("AGENTS.md").exists());
+    }
 
     fn git(dir: &Path, args: &[&str]) {
         let ok = Command::new("git").arg("-C").arg(dir).args(args).status().unwrap().success();
@@ -3381,6 +4232,92 @@ fi"#;
     }
 
     #[test]
+    fn only_keys_typed_on_the_desktop_take_back_its_size() {
+        let typed: [&[u8]; 17] = [
+            b"a",
+            b"\r",
+            b"\x7f",
+            b"\x03",
+            b"\x1b",
+            b"\x1b[A",
+            b"\x1bOB",
+            b"\x1b[5~",
+            "你好".as_bytes(),
+            // A paste, modified keys, Alt+key, function keys, a mouse button pressed (SGR and the old encoding).
+            b"\x1b[200~fix it\x1b[201~",
+            b"\x1b[1;5C",
+            b"\x1b[Z",
+            b"\x1bx",
+            b"\x1bOP",
+            b"\x1b[15;2~",
+            b"\x1b[<0;10;5M",
+            b"\x1b[M !!",
+        ];
+        for keys in typed {
+            assert!(typed_keys(keys), "{keys:?}");
+        }
+        let answers: [&[u8]; 13] = [
+            b"",
+            b"\x1b[I",
+            b"\x1b[O",
+            b"\x1b[12;40R",
+            b"\x1b[?1;2c",
+            b"\x1b[>0;276;0c",
+            b"\x1b[0n",
+            b"\x1b[?2004;1$y",
+            b"\x1b[8;24;80t",
+            b"\x1b]11;rgb:1616/1616/1616\x07",
+            b"\x1bP>|xterm\x1b\\",
+            // The mouse moving, its wheel, a button let go.
+            b"\x1b[<35;10;5M\x1b[<64;10;5M",
+            b"\x1b[<0;10;5m",
+        ];
+        for answer in answers {
+            assert!(!typed_keys(answer), "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn a_multi_repo_task_is_reviewed_with_all_its_repositories() {
+        let (dir, mut engine, _) = engine_with_repo();
+        let plain = dir.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        let project = engine.add_project(&plain).unwrap();
+        let api = engine.add_repo(&project, Some("api")).unwrap();
+        let web = engine.add_repo(&project, Some("web")).unwrap();
+        for repo in [&api, &web] {
+            git(repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+        }
+        let opts = TaskOptions { repo: Some(api.clone()), repos: vec![web.clone()], ..Default::default() };
+        let id = engine.create_task_with(&project, "Add a field", &opts).unwrap();
+        let task = engine.state().task(id).unwrap().clone();
+        let root = task.root.clone().unwrap();
+        std::fs::write(task.worktree.join("schema.sql"), "field\n").unwrap();
+        std::fs::write(task.companions[0].worktree.join("form.ts"), "input\n").unwrap();
+        drop(engine);
+        let home = dir.path().join("home");
+        // Run in the copy's folder: both checkouts there, one file of changes for both.
+        let script = "test -f api/schema.sql && test -f web/form.ts && grep -q '+field' DUOLO_REVIEW.md && \
+                      grep -q 'Repository `web`' DUOLO_REVIEW.md && grep -q '+input' DUOLO_REVIEW.md && \
+                      echo scribbled > web/form.ts && pwd";
+        std::fs::write(home.join("config.toml"), format!("review_command = [\"sh\", \"-c\", {script:?}]\n")).unwrap();
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        engine.start_review(id).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while engine.poll_reviews().is_empty() {
+            assert!(Instant::now() < deadline, "review timed out");
+            thread::sleep(Duration::from_millis(50));
+        }
+        let review = engine.state().task(id).unwrap().review.clone().unwrap();
+        assert!(review.ok, "{}", review.output);
+        // The copy's folder said back as the task's.
+        assert!(review.output.ends_with(&*root.to_string_lossy()), "{}", review.output);
+        assert_eq!(std::fs::read_to_string(root.join("web/form.ts")).unwrap(), "input\n");
+        let left: Vec<_> = std::fs::read_dir(home.join("review")).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
     fn cancelled_review_leaves_no_copy() {
         let (dir, mut engine, project) = engine_with_repo();
         let id = engine.create_task(&project, "Export orders as CSV").unwrap();
@@ -3526,6 +4463,300 @@ fi"#;
     }
 
     #[test]
+    fn a_terminal_reviewer_of_a_multi_repo_task_looks_in_each_repository() {
+        let (dir, mut engine, single) = engine_with_repo();
+        let id = engine.create_task(&single, "Export orders").unwrap();
+        assert_eq!(changes_in_git(engine.state().task(id).unwrap()), CHANGES_IN_GIT);
+        let plain = dir.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        let project = engine.add_project(&plain).unwrap();
+        let api = engine.add_repo(&project, Some("api")).unwrap();
+        let web = engine.add_repo(&project, Some("web")).unwrap();
+        for repo in [&api, &web] {
+            git(repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+        }
+        let opts = TaskOptions { repo: Some(api.clone()), repos: vec![web.clone()], ..Default::default() };
+        let id = engine.create_task_with(&project, "Add a field", &opts).unwrap();
+        let text = changes_in_git(engine.state().task(id).unwrap());
+        assert!(text.contains("`git -C api diff ") && text.contains("`git -C web diff "), "{text}");
+        assert!(!text.contains("Run `git diff"), "{text}");
+    }
+
+    #[test]
+    fn a_task_whose_repository_cant_move_stays_whole() {
+        let (dir, mut engine, _) = engine_with_repo();
+        let plain = dir.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        let project = engine.add_project(&plain).unwrap();
+        let api = engine.add_repo(&project, Some("api")).unwrap();
+        let web = engine.add_repo(&project, Some("web")).unwrap();
+        for repo in [&api, &web] {
+            git(repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+        }
+        let opts = TaskOptions { repo: Some(api.clone()), repos: vec![web.clone()], ..Default::default() };
+        let id = engine.create_task_with(&project, "Add a field", &opts).unwrap();
+        let task = engine.state().task(id).unwrap().clone();
+        let root = task.root.clone().unwrap();
+        std::fs::write(task.worktree.join("schema.sql"), "x\n").unwrap();
+        // Where web would be moved to, taken (for the next half minute, however slow closing is): its move fails,
+        // after api's.
+        let now = now_secs();
+        for secs in now..now + 30 {
+            let taken = root.join(format!("{CLOSING_PREFIX}{secs}-{id}-web"));
+            std::fs::create_dir_all(taken.join("x")).unwrap();
+        }
+
+        assert!(engine.close_task(id).is_err());
+        assert!(engine.state().task(id).is_some(), "still open");
+        assert!(task.worktree.join("schema.sql").exists(), "api moved back with its change");
+        assert!(task.companions[0].worktree.is_dir());
+    }
+
+    /// A worktree the user locked (`git worktree lock`) can't be deregistered: the task stays open, every worktree
+    /// where it was with its files, ignored ones too; unlocked, it closes.
+    #[test]
+    fn a_task_with_a_locked_worktree_stays() {
+        let (dir, mut engine, _) = engine_with_repo();
+        let plain = dir.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        let project = engine.add_project(&plain).unwrap();
+        let api = engine.add_repo(&project, Some("api")).unwrap();
+        let web = engine.add_repo(&project, Some("web")).unwrap();
+        for repo in [&api, &web] {
+            git(repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+        }
+        let opts = TaskOptions { repo: Some(api.clone()), repos: vec![web.clone()], ..Default::default() };
+        let id = engine.create_task_with(&project, "Add a field", &opts).unwrap();
+        let task = engine.state().task(id).unwrap().clone();
+        let locked = task.companions[0].worktree.clone();
+        std::fs::write(locked.join(".env"), "SECRET=1\n").unwrap();
+        git(&web, &["worktree", "lock", &locked.to_string_lossy()]);
+
+        let err = engine.close_task(id).unwrap_err();
+        assert!(matches!(err.downcast_ref(), Some(UserError::WorktreeLocked { .. })), "{err:#}");
+        assert!(engine.state().task(id).is_some(), "still open");
+        assert!(locked.join(".env").is_file() && task.worktree.is_dir());
+
+        git(&web, &["worktree", "unlock", &locked.to_string_lossy()]);
+        engine.close_task(id).unwrap();
+        assert!(!locked.exists() && !task.worktree.exists());
+    }
+
+    /// A multi-repo task's merge pushes every repository to its own remote. One push refused: the merges stay, the
+    /// error names it, and pushing again sends only what hasn't gone.
+    #[cfg(unix)]
+    #[test]
+    fn a_multi_repo_merge_pushes_every_repository() {
+        let (dir, mut engine, _) = engine_with_repo();
+        let plain = dir.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        let project = engine.add_project(&plain).unwrap();
+        let api = engine.add_repo(&project, Some("api")).unwrap();
+        let web = engine.add_repo(&project, Some("web")).unwrap();
+        let bare = |name: &str| dir.path().join(format!("{name}.git"));
+        for (repo, name) in [(&api, "api"), (&web, "web")] {
+            git(repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+            git(dir.path(), &["init", "-q", "--bare", bare(name).to_str().unwrap()]);
+            git(repo, &["remote", "add", "origin", bare(name).to_str().unwrap()]);
+            git(repo, &["push", "-q", "origin", "HEAD"]);
+        }
+        let opts = TaskOptions { repo: Some(api.clone()), repos: vec![api.clone(), web.clone()], ..Default::default() };
+        let id = engine.create_task_with(&project, "Add a field", &opts).unwrap();
+        let task = engine.state().task(id).unwrap().clone();
+        std::fs::write(task.worktree.join("schema.sql"), "x\n").unwrap();
+        std::fs::write(task.companions[0].worktree.join("form.ts"), "y\n").unwrap();
+        // web's remote refuses the push of its base.
+        let hook = bare("web").join("hooks/pre-receive");
+        std::fs::write(&hook, "#!/bin/sh\necho refused >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let engine = std::sync::Mutex::new(engine);
+
+        let (_, check) = crate::changes::merge_check(&engine, id).unwrap();
+        assert!(check.has_remote);
+        let err = crate::changes::merge_task(&engine, id, "Add a field", true, None, None, true).unwrap_err();
+        match err.downcast_ref() {
+            Some(UserError::MergedNotPushed { base, .. }) => assert!(base.ends_with("(web)"), "{base}"),
+            _ => panic!("{err:#}"),
+        }
+        let head = |repo: &Path, rev: &str| {
+            let out = Command::new("git").arg("-C").arg(repo).args(["rev-parse", rev]).output().unwrap();
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        let base_of = |repo: &Path| head(repo, "HEAD");
+        assert!(web.join("form.ts").exists() && api.join("schema.sql").exists(), "both merged");
+        assert_eq!(head(&bare("api"), "HEAD"), base_of(&api), "api went up");
+        assert_ne!(head(&bare("web"), "HEAD"), base_of(&web));
+
+        std::fs::remove_file(&hook).unwrap();
+        assert_eq!(crate::changes::push_merge(&engine, id, None).unwrap(), "origin");
+        assert_eq!(head(&bare("web"), "HEAD"), base_of(&web), "web went up when pushed again");
+    }
+
+    #[test]
+    fn a_task_can_change_several_repositories() {
+        let (dir, mut engine, _) = engine_with_repo();
+        let plain = dir.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        std::fs::write(plain.join("AGENTS.md"), "Talk to both repos.\n").unwrap();
+        let project = engine.add_project(&plain).unwrap();
+        let api = engine.add_repo(&project, Some("api")).unwrap();
+        let web = engine.add_repo(&project, Some("web")).unwrap();
+        for repo in [&api, &web] {
+            git(repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+        }
+        // A branch taken in one repository is taken for the task: the name is free in both.
+        git(&web, &["branch", "duolo/1-add-a-field"]);
+
+        let opts = TaskOptions { repo: Some(api.clone()), repos: vec![web.clone(), api.clone()], ..Default::default() };
+        let id = engine.create_task_with(&project, "Add a field", &opts).unwrap();
+        let task = engine.state().task(id).unwrap().clone();
+        let root = task.root.clone().expect("a folder for the agents");
+        assert_eq!(task.folder(), root.as_path());
+        assert_eq!(task.worktree, root.join("api"));
+        assert_eq!(task.companions.len(), 1, "the main repository is not repeated");
+        let web_side = &task.companions[0];
+        assert_eq!((web_side.name.as_str(), web_side.worktree.clone()), ("web", root.join("web")));
+        assert_eq!(task.branch, "duolo/1-add-a-field-2");
+        assert_eq!(web_side.branch, task.branch);
+        assert_eq!(duolo_git::current_branch(&web_side.worktree).unwrap(), task.branch);
+        assert_eq!(std::fs::read_to_string(root.join("AGENTS.md")).unwrap(), "Talk to both repos.\n");
+
+        // Changes: both repositories', by their path from the task's folder.
+        std::fs::write(task.worktree.join("schema.sql"), "x\n").unwrap();
+        std::fs::write(web_side.worktree.join("form.ts"), "y\n").unwrap();
+        let engine = std::sync::Mutex::new(engine);
+        let changes = crate::changes::task_changes(&engine, id).unwrap();
+        let mut paths: Vec<_> = changes.files.iter().map(|f| f.path.clone()).collect();
+        paths.sort();
+        assert_eq!(paths, ["api/schema.sql", "web/form.ts"]);
+        let diff =
+            crate::changes::task_file_diff(&engine, id, &changes.from, &changes.to, "web/form.ts", None).unwrap();
+        assert!(!diff.hunks.is_empty());
+
+        // Checked together: a change only the other repository has still makes something to merge.
+        let (_, check) = crate::changes::merge_check(&engine, id).unwrap();
+        assert!(check.uncommitted && check.conflicts.is_empty() && !check.has_remote, "{check:?}");
+        // No other branch: each repository merges into its own base.
+        assert!(crate::changes::merge_task(&engine, id, "Add a field", true, None, Some("dev"), false).is_err());
+        // A push with nowhere to go stops it before anything changes, nothing committed either.
+        let err = crate::changes::merge_task(&engine, id, "Add a field", true, None, None, true).unwrap_err();
+        assert!(matches!(err.downcast_ref(), Some(UserError::NoRemote)), "{err:#}");
+        assert!(!api.join("schema.sql").exists(), "nothing merged");
+        assert!(crate::changes::merge_check(&engine, id).unwrap().1.uncommitted, "nothing committed");
+
+        // Merging merges every repository's changes into its own base.
+        let merged = crate::changes::merge_task(&engine, id, "Add a field", true, None, None, false).unwrap();
+        assert!(merged.committed);
+        for (repo, file) in [(&api, "schema.sql"), (&web, "form.ts")] {
+            let base = duolo_git::current_branch(repo).unwrap();
+            assert!(repo.join(file).exists(), "{file} merged into {base} of {}", repo.display());
+        }
+        std::fs::write(web_side.worktree.join("more.ts"), "z\n").unwrap();
+
+        // Renaming renames it everywhere.
+        let mut engine = engine.into_inner().unwrap();
+
+        // A fork has all the repositories, each as it is now; its links are to the project's files, not to the
+        // parent's folder (an agent's file of a linked name there is not one).
+        std::fs::write(root.join("GEMINI.md"), "the agent's own\n").unwrap();
+        let fork = engine.fork_task(id, AgentKind("codex".into()), "").unwrap_or_else(|e| panic!("{e:#}"));
+        let forked = engine.state().task(fork).unwrap().clone();
+        let fork_root = forked.root.clone().unwrap();
+        assert_eq!(std::fs::read_to_string(fork_root.join("AGENTS.md")).unwrap(), "Talk to both repos.\n");
+        #[cfg(unix)]
+        assert_eq!(std::fs::read_link(fork_root.join("AGENTS.md")).unwrap(), plain.join("AGENTS.md"));
+        assert!(!fork_root.join("GEMINI.md").exists());
+        std::fs::remove_file(root.join("GEMINI.md")).unwrap();
+        assert_eq!(forked.companions.len(), 1);
+        assert!(forked.companions[0].worktree.join("more.ts").exists());
+        assert_eq!(forked.companions[0].branch, forked.branch);
+        engine.close_task(fork).unwrap();
+        engine.rename_branch(id, "feat/field").unwrap();
+        let task = engine.state().task(id).unwrap().clone();
+        assert_eq!((task.branch.as_str(), task.companions[0].branch.as_str()), ("feat/field", "feat/field"));
+
+        // A fork whose folder holds a file of the user's: closed, the file and its folder stay.
+        let fork = engine.fork_task(id, AgentKind("codex".into()), "").unwrap_or_else(|e| panic!("{e:#}"));
+        let fork_root = engine.state().task(fork).unwrap().root.clone().unwrap();
+        std::fs::write(fork_root.join("notes.md"), "mine\n").unwrap();
+        engine.close_task(fork).unwrap();
+        assert_eq!(std::fs::read_to_string(fork_root.join("notes.md")).unwrap(), "mine\n");
+
+        // Closing saves each repository's changes to its branch, then takes the folder away at once (the agents'
+        // trust records for it go then), but not what it linked. Its files go in the background.
+        engine.close_task(id).unwrap();
+        assert!(!root.exists(), "the task's folder is gone at once");
+        assert!(plain.join("AGENTS.md").exists());
+        let saved = std::process::Command::new("git")
+            .args(["-C", &web.display().to_string(), "cat-file", "-e", "feat/field:more.ts"])
+            .status()
+            .unwrap();
+        assert!(saved.success(), "the later change saved on the branch");
+
+        // A repository outside the project can't be one of them.
+        let outside =
+            TaskOptions { repo: Some(api.clone()), repos: vec![dir.path().join("shop")], ..Default::default() };
+        let err = engine.create_task_with(&project, "again", &outside).unwrap_err();
+        assert!(matches!(err.downcast_ref(), Some(UserError::NoRepository)), "{err:#}");
+    }
+
+    #[test]
+    fn a_repository_project_takes_one_from_elsewhere() {
+        let (dir, mut engine, project) = engine_with_repo();
+        let shop = engine.state().project(&project).unwrap().root.clone();
+        let (clone_to, outside) = engine.clone_dir_for(&project, "web").unwrap();
+        assert!(outside, "never inside a repository");
+        assert_eq!(clone_to.parent().unwrap().canonicalize().unwrap(), dir.path().canonicalize().unwrap());
+        let web = dir.path().join("web");
+        std::fs::create_dir(&web).unwrap();
+        git(&web, &["init", "-q", "-b", "main"]);
+        git(&web, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+        assert!(engine.add_existing_repo(&project, &dir.path().join("nope")).is_err());
+        let added = engine.add_existing_repo(&project, &web).unwrap();
+        engine.add_existing_repo(&project, &web).unwrap();
+        assert_eq!(engine.repos_of(&project).unwrap(), vec![shop.clone(), added.clone()], "once");
+
+        // The project's instructions reach agents that start in the task's folder, above its worktree.
+        std::fs::write(shop.join("CLAUDE.md"), "Use tabs\n").unwrap();
+        let opts = TaskOptions { repos: vec![added.clone()], ..Default::default() };
+        let id = engine.create_task_with(&project, "Both sides", &opts).unwrap();
+        let task = engine.state().task(id).unwrap().clone();
+        assert_eq!(task.repo.as_deref(), Some(shop.as_path()));
+        assert_eq!(task.companions[0].name, "web");
+        let root = task.root.clone().unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("CLAUDE.md")).unwrap(), "Use tabs\n");
+        engine.close_task(id).unwrap();
+        assert!(!root.exists(), "the folder goes, links and all");
+        assert!(shop.join("CLAUDE.md").is_file(), "the project's file stays");
+
+        engine.remove_extra_repo(&project, &added).unwrap();
+        assert_eq!(engine.repos_of(&project).unwrap(), vec![shop]);
+        assert!(web.is_dir(), "its folder stays");
+    }
+
+    #[test]
+    fn a_repository_cloned_inside_a_repository_project_is_one_of_its_repositories() {
+        let (_dir, mut engine, project) = engine_with_repo();
+        let shop = engine.state().project(&project).unwrap().root.clone();
+        let web = shop.join("web");
+        std::fs::create_dir(&web).unwrap();
+        git(&web, &["init", "-q", "-b", "main"]);
+        git(&web, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+        // A submodule's `.git` is a file: it belongs to the project's repository.
+        std::fs::create_dir_all(shop.join("vendor")).unwrap();
+        std::fs::write(shop.join("vendor").join(".git"), "gitdir: ../.git/modules/vendor\n").unwrap();
+        assert_eq!(engine.repos_of(&project).unwrap(), vec![shop.clone(), web.clone()], "the project's own first");
+
+        let opts = TaskOptions { repos: vec![web.clone()], ..Default::default() };
+        let id = engine.create_task_with(&project, "Both", &opts).unwrap();
+        let task = engine.state().task(id).unwrap().clone();
+        assert_eq!(task.repo.as_deref(), Some(shop.as_path()));
+        assert_eq!(task.companions[0].name, "web");
+        engine.close_task(id).unwrap();
+        assert!(web.join(".git").is_dir(), "the clone stays");
+    }
+
+    #[test]
     fn task_from_issue_remembers_it() {
         let (_dir, mut engine, project) = engine_with_repo();
         let issue =
@@ -3626,8 +4857,38 @@ fi"#;
         crate::ops::set_base(&engine, id, "dev").unwrap();
 
         // A merge confirmed for the old base (in another window) merges nothing.
-        let err = crate::ops::merge_task(&engine, id, "Export", false, Some("main")).unwrap_err();
+        let err = crate::ops::merge_task(&engine, id, "Export", false, Some("main"), None, false).unwrap_err();
         assert!(matches!(err.downcast_ref(), Some(UserError::BaseChanged { base }) if base == "dev"), "{err}");
+        // A branch picked to merge into is checked before anything is committed.
+        let err = crate::ops::merge_task(&engine, id, "Export", false, Some("dev"), Some("gone"), false).unwrap_err();
+        assert!(matches!(err.downcast_ref(), Some(UserError::MergeBaseMissing { base }) if base == "gone"), "{err}");
+    }
+
+    /// A phone merges a task (`Command::MergeTask`) with the task's title as the commit message. The base having moved
+    /// on comes back as its code with the base named (for the phone's text), and asking for a merge commit then merges.
+    #[test]
+    fn a_phone_merges_a_task() {
+        let (_dir, mut engine, project) = engine_with_repo();
+        let root = engine.state().project(&project).unwrap().root.clone();
+        let id = engine.create_task(&project, "Export orders as CSV").unwrap();
+        let worktree = engine.state().task(id).unwrap().worktree.clone();
+        std::fs::write(worktree.join("export.rs"), "x\n").unwrap();
+        git(&root, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "elsewhere"]);
+        let engine = std::sync::Mutex::new(engine);
+        let merge = |merge_commit| {
+            crate::ops::execute_from(
+                &engine,
+                None,
+                duolo_core::Command::MergeTask { task: id, merge_commit, push: false },
+            )
+        };
+
+        let result = merge(false);
+        assert_eq!(result.error.as_deref(), Some("mergeNotFastForward"), "{result:?}");
+        assert_eq!(result.params.get("base").map(String::as_str), Some("main"));
+        let result = merge(true);
+        assert!(result.ok && result.params.is_empty(), "{result:?}");
+        assert!(root.join("export.rs").exists(), "merged into main, checked out in the project folder");
     }
 
     /// Another Duolo changed the base and saved a review for it: setting the same base from a stale state keeps it.

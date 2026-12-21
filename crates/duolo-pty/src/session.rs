@@ -73,6 +73,8 @@ struct Tap {
     /// 历史被截断过，重放时改用解析器里的当前画面。
     truncated: bool,
     sink: Option<OutputSink>,
+    /// Further watchers beside the desktop's `sink` (a phone mirroring the terminal), by [`Session::watch`] id.
+    watchers: Vec<(u64, OutputSink)>,
 }
 
 impl Tap {
@@ -87,7 +89,78 @@ impl Tap {
         if let Some(sink) = &mut self.sink {
             sink(bytes);
         }
+        for (_, watcher) in &mut self.watchers {
+            watcher(bytes);
+        }
     }
+}
+
+/// Ids of [`Session::watch`]ers, unique across sessions: a watcher of a session that was replaced is not found in the
+/// new one.
+static NEXT_WATCH: AtomicU64 = AtomicU64::new(1);
+
+/// How much scrollback a [`Mirror`] carries at most (bytes, before the visible screen).
+const MIRROR_SCROLLBACK_BYTES: usize = 192 * 1024;
+
+/// The terminal as it is now, for a new watcher to start from: its recent scrollback, then the screen redrawn on
+/// top. Fed to an empty terminal of `size`, it shows what this one shows; the output that follows goes on from there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mirror {
+    pub bytes: Vec<u8>,
+    pub size: Size,
+}
+
+impl Mirror {
+    /// The latest screen, also while the desktop looks back in the history (see [`Session::set_scrollback`]).
+    fn latest(parser: &mut Terminal) -> Self {
+        let offset = parser.screen().scrollback();
+        parser.screen_mut().set_scrollback(0);
+        let mirror = Self::of(parser.screen());
+        parser.screen_mut().set_scrollback(offset);
+        mirror
+    }
+
+    fn of(screen: &vt100::Screen) -> Self {
+        let (rows, cols) = screen.size();
+        let mut bytes = Vec::new();
+        // The alternate screen (a full-screen program) has no scrollback of its own.
+        if screen.alternate_screen() {
+            bytes.extend_from_slice(b"\x1b[?1049h");
+        } else {
+            let mut lines = String::new();
+            let mut state = vt100::capture::BasicFormattedCaptureState::new();
+            let full = vt100::capture::BasicFormattedCaptureRange::Full(&mut state);
+            // Writing to a String cannot fail.
+            let _ = screen.write_contents_formatted_basic(&mut lines, full);
+            let scrollback = scrollback_part(&lines, rows.get() as usize);
+            if !scrollback.is_empty() {
+                bytes.extend_from_slice(b"\x1b[m");
+                bytes.extend_from_slice(scrollback.replace('\n', "\r\n").as_bytes());
+                bytes.extend_from_slice(b"\x1b[m");
+                // Push all of it above the screen, into the watcher's own scrollback.
+                bytes.extend(std::iter::repeat_n(b"\r\n".as_slice(), rows.get() as usize).flatten());
+            }
+        }
+        bytes.extend_from_slice(screen.state_formatted().as_bytes());
+        Self { bytes, size: Size::new(rows.get(), cols.get()) }
+    }
+}
+
+/// The lines of a full capture above its last `rows` (the screen, redrawn separately), at most
+/// [`MIRROR_SCROLLBACK_BYTES`] of the latest of them, starting at a line.
+fn scrollback_part(full: &str, rows: usize) -> &str {
+    let lines = full.split('\n').count();
+    let Some(above) = lines.checked_sub(rows).filter(|n| *n > 0) else { return "" };
+    let end = full.match_indices('\n').nth(above - 1).map_or(full.len(), |(at, _)| at);
+    let part = &full[..end];
+    if part.len() <= MIRROR_SCROLLBACK_BYTES {
+        return part;
+    }
+    let mut start = part.len() - MIRROR_SCROLLBACK_BYTES;
+    while !part.is_char_boundary(start) {
+        start += 1;
+    }
+    part[start..].find('\n').map_or("", |at| &part[start + at + 1..])
 }
 
 /// 启动一个会话所需的信息。
@@ -181,9 +254,30 @@ impl std::fmt::Debug for Session {
     }
 }
 
+/// Opens a pseudo terminal, trying again a few times. On macOS, opening one while others open and close in the same
+/// process (tasks starting and stopping at once) now and then fails with "Unknown error: -6": the kernel's internal
+/// EREDRIVEOPEN, which asks for the open to be done again and should never reach `openpty`'s caller.
+fn open_pty(size: PtySize) -> Result<portable_pty::PtyPair> {
+    retried(|| native_pty_system().openpty(size), thread::sleep).context("cannot open a pseudo terminal")
+}
+
+/// `attempt` until it works, at most `TRIES` times, `pause`ing 10, 20, 40… ms in between: a real failure (no
+/// terminals left) fails every try and is given up after about 0.15 s.
+fn retried<T>(mut attempt: impl FnMut() -> Result<T>, mut pause: impl FnMut(Duration)) -> Result<T> {
+    const TRIES: u32 = 5;
+    let mut tries = 1;
+    loop {
+        match attempt() {
+            Err(_) if tries < TRIES => pause(Duration::from_millis(5 << tries)),
+            done => return done,
+        }
+        tries += 1;
+    }
+}
+
 impl Session {
     pub fn spawn(spec: SessionSpec) -> Result<Self> {
-        let pair = native_pty_system().openpty(spec.size.to_pty()).context("cannot open a pseudo terminal")?;
+        let pair = open_pty(spec.size.to_pty())?;
 
         let program = duolo_core::process::resolve(&spec.program);
         let mut cmd = if let Some((node, script)) = duolo_core::process::npm_shim(&program) {
@@ -284,8 +378,9 @@ impl Session {
     }
 
     /// Everything written so far has reached the terminal (a big paste waits there while the agent reads slowly).
+    /// Also once the writer has stopped (the agent exited, or the session is stopping): nothing more will be written.
     pub fn written(&self) -> bool {
-        self.writer.unwritten.load(Ordering::Relaxed) == 0
+        self.writer.closed.load(Ordering::Relaxed) || self.writer.unwritten.load(Ordering::Relaxed) == 0
     }
 
     /// How many times it has reported working (OSC 7501): a change since a message was sent means it took it.
@@ -356,6 +451,35 @@ impl Session {
 
     pub fn detach(&self) {
         self.tap.lock().unwrap_or_else(|p| p.into_inner()).sink = None;
+    }
+
+    /// Another watcher of the output beside the desktop's (a phone mirroring this terminal): what the terminal shows
+    /// now to start from, then every new byte, until [`Session::unwatch`]. Its id, unique across sessions.
+    pub fn watch(&self, sink: OutputSink) -> (u64, Mirror) {
+        let mut parser = self.lock();
+        let mirror = Mirror::latest(&mut parser);
+        let id = NEXT_WATCH.fetch_add(1, Ordering::Relaxed);
+        self.tap.lock().unwrap_or_else(|p| p.into_inner()).watchers.push((id, sink));
+        (id, mirror)
+    }
+
+    pub fn unwatch(&self, id: u64) {
+        self.tap.lock().unwrap_or_else(|p| p.into_inner()).watchers.retain(|(w, _)| *w != id);
+    }
+
+    /// Whether anyone besides the desktop watches this session.
+    pub fn watched(&self) -> bool {
+        !self.tap.lock().unwrap_or_else(|p| p.into_inner()).watchers.is_empty()
+    }
+
+    /// Whether `id` watches this session.
+    pub fn watched_by(&self, id: u64) -> bool {
+        self.tap.lock().unwrap_or_else(|p| p.into_inner()).watchers.iter().any(|(w, _)| *w == id)
+    }
+
+    /// What the terminal shows now, for a watcher that missed output (it fell behind) to start over from.
+    pub fn mirror(&self) -> Mirror {
+        Mirror::latest(&mut self.lock())
     }
 
     /// 查看回滚：`offset` 为离开底部的行数，0 表示回到最新画面。
@@ -538,6 +662,8 @@ fn process_tree(child: &(dyn Child + Send + Sync)) -> ProcessTree {
 struct Input {
     sender: Sender<Vec<u8>>,
     unwritten: Arc<AtomicU64>,
+    /// The writer thread has stopped: bytes still counted in `unwritten` will never be written.
+    closed: Arc<AtomicBool>,
 }
 
 impl Input {
@@ -550,10 +676,19 @@ impl Input {
 fn spawn_writer(mut writer: Box<dyn Write + Send>, stopping: Arc<AtomicBool>) -> Input {
     let (sender, receiver) = mpsc::channel::<Vec<u8>>();
     let unwritten = Arc::new(AtomicU64::new(0));
-    let input = Input { sender, unwritten: Arc::clone(&unwritten) };
+    let closed = Arc::new(AtomicBool::new(false));
+    let input = Input { sender, unwritten: Arc::clone(&unwritten), closed: Arc::clone(&closed) };
     thread::Builder::new()
         .name("duolo-pty-writer".into())
         .spawn(move || {
+            /// Marks the writer closed however the thread ends.
+            struct Closed(Arc<AtomicBool>);
+            impl Drop for Closed {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::Relaxed);
+                }
+            }
+            let _closed = Closed(closed);
             for bytes in receiver {
                 for chunk in bytes.chunks(WRITE_CHUNK) {
                     if stopping.load(Ordering::Relaxed) || writer.write_all(chunk).is_err() {
@@ -701,6 +836,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn opening_a_terminal_is_tried_again_after_a_passing_failure() {
+        let mut pauses = Vec::new();
+        let mut calls = 0;
+        let opened = retried(
+            || {
+                calls += 1;
+                if calls < 3 {
+                    anyhow::bail!("failed to openpty: Unknown error: -6")
+                } else {
+                    Ok(calls)
+                }
+            },
+            |pause| pauses.push(pause.as_millis()),
+        );
+        assert_eq!(opened.unwrap(), 3);
+        assert_eq!(pauses, [10, 20]);
+
+        let mut calls = 0;
+        let mut pauses = Vec::new();
+        let failed = retried::<()>(
+            || {
+                calls += 1;
+                anyhow::bail!("out of terminals")
+            },
+            |pause| pauses.push(pause.as_millis()),
+        );
+        assert_eq!(failed.unwrap_err().to_string(), "out of terminals");
+        assert_eq!(calls, 5);
+        assert_eq!(pauses, [10, 20, 40, 80]);
+    }
+
     fn wait_until(mut f: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
@@ -771,6 +938,80 @@ mod tests {
         wait_until(|| session.shows_dialog());
         assert_eq!(session.state(), AgentState::Running, "确认框刚出现，还要稳定一会儿");
         wait_until(|| session.state() == AgentState::NeedsInput);
+        session.stop();
+    }
+
+    /// Fed to an empty terminal of its size, a mirror shows the same screen and keeps the scrollback above it.
+    #[test]
+    fn a_mirror_redraws_the_screen_with_its_scrollback() {
+        let mut parser = new_parser(Size::new(4, 20));
+        let lines: String = (1..=10).map(|n| format!("\x1b[31mline {n}\x1b[m\r\n")).collect();
+        parser.process(format!("{lines}> typed").as_bytes());
+        let mirror = Mirror::latest(&mut parser);
+        assert_eq!(mirror.size, Size::new(4, 20));
+        let mut copy = new_parser(mirror.size);
+        copy.process(&mirror.bytes);
+        assert_eq!(copy.screen().contents(), parser.screen().contents());
+        assert_eq!(copy.screen().cursor_position(), parser.screen().cursor_position());
+        assert_eq!(copy.screen().cell(0, 0).unwrap().fgcolor(), parser.screen().cell(0, 0).unwrap().fgcolor());
+        copy.screen_mut().set_scrollback(usize::MAX);
+        assert!(copy.screen().contents().starts_with("line 1\n"), "the scrollback came along");
+    }
+
+    /// Looking back on the desktop doesn't change what a mirror shows, nor where the desktop looks.
+    #[test]
+    fn a_mirror_shows_the_latest_screen_while_the_desktop_looks_back() {
+        let mut parser = new_parser(Size::new(3, 20));
+        parser.process((1..=9).map(|n| format!("line {n}\r\n")).collect::<String>().as_bytes());
+        parser.screen_mut().set_scrollback(4);
+        let mirror = Mirror::latest(&mut parser);
+        assert_eq!(parser.screen().scrollback(), 4);
+        let mut copy = new_parser(mirror.size);
+        copy.process(&mirror.bytes);
+        assert!(copy.screen().contents().starts_with("line 8\nline 9"));
+    }
+
+    #[test]
+    fn a_mirror_of_a_full_screen_program_switches_to_its_screen() {
+        let mut parser = new_parser(Size::new(3, 20));
+        parser.process(b"before\r\n\x1b[?1049hmenu");
+        let mirror = Mirror::latest(&mut parser);
+        let mut copy = new_parser(mirror.size);
+        copy.process(&mirror.bytes);
+        assert!(copy.screen().alternate_screen());
+        assert_eq!(copy.screen().contents(), "menu");
+    }
+
+    #[test]
+    fn the_scrollback_part_keeps_whole_recent_lines() {
+        assert_eq!(scrollback_part("a\nb\nc", 3), "");
+        assert_eq!(scrollback_part("a\nb\nc\nd", 2), "a\nb");
+        let long: String = (0..40_000).map(|n| format!("line {n}\n")).collect();
+        let part = scrollback_part(&long, 1);
+        assert!(part.len() <= MIRROR_SCROLLBACK_BYTES);
+        assert!(part.starts_with("line ") && part.ends_with("line 39999"));
+    }
+
+    /// A watcher gets the output beside the desktop's sink, and nothing once it stops watching.
+    #[cfg(unix)]
+    #[test]
+    fn watchers_get_the_output_beside_the_desktop() {
+        let session = Session::spawn(spec("sh", &["-c", "printf ready; read x; printf \"got $x\"; sleep 5"])).unwrap();
+        let desktop = Arc::new(Mutex::new(Vec::new()));
+        let seen = desktop.clone();
+        session.attach(Box::new(move |b| seen.lock().unwrap().extend_from_slice(b)));
+        wait_until(|| String::from_utf8_lossy(&desktop.lock().unwrap()).contains("ready"));
+        let phone = Arc::new(Mutex::new(Vec::new()));
+        let seen = phone.clone();
+        let (id, mirror) = session.watch(Box::new(move |b| seen.lock().unwrap().extend_from_slice(b)));
+        assert!(String::from_utf8_lossy(&mirror.bytes).contains("ready"));
+        assert!(session.watched_by(id));
+        let mut session = session;
+        session.write(b"hi\r").unwrap();
+        wait_until(|| String::from_utf8_lossy(&phone.lock().unwrap()).contains("got hi"));
+        assert!(String::from_utf8_lossy(&desktop.lock().unwrap()).contains("got hi"));
+        session.unwatch(id);
+        assert!(!session.watched_by(id));
         session.stop();
     }
 
@@ -984,6 +1225,8 @@ mod tests {
         s.stop();
         assert!(s.poll_exit().is_some());
         assert!(started.elapsed() < Duration::from_secs(1), "took {:?}", started.elapsed());
+        // Nothing more will be written: a caller waiting for the paste to go in doesn't wait for it.
+        wait_until(|| s.written());
     }
 
     #[test]

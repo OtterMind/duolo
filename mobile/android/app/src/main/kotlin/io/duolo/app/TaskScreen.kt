@@ -1,5 +1,17 @@
 package io.duolo.app
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import io.duolo.app.core.ComposerHint
+import io.duolo.app.core.NextStep
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
@@ -23,6 +35,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
+import io.duolo.app.core.ScreenChoices
+import androidx.compose.ui.semantics.selected
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -38,9 +53,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.layout.padding
@@ -59,6 +76,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import kotlinx.coroutines.delay
+import io.duolo.app.core.SyncEngine
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -124,7 +142,7 @@ class BotHome(val open: (Long) -> Unit, val tasks: () -> Unit)
 @Composable
 fun TaskScreen(
     id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit = {}, home: BotHome? = null,
-    openChanges: () -> Unit = {},
+    openChanges: () -> Unit = {}, openTerminal: () -> Unit = {},
 ) {
     val model = LocalModel.current
     val t = model.t
@@ -136,7 +154,7 @@ fun TaskScreen(
     var draft by rememberSaveable { mutableStateOf("") }
     /** Images going with the next message. */
     var draftImages by remember { mutableStateOf(emptyList<MessageImage>()) }
-    /** Duolo Bot's + adds photos with it, first ([BotMoreSheet]). */
+    /** The apps button's panel (Duolo Bot's, a task's) adds photos with it. */
     val photos = rememberImagePicker(draftImages) { draftImages = draftImages + it }
     var steps by rememberSaveable { mutableStateOf(false) }
     var confirmClose by rememberSaveable { mutableStateOf(false) }
@@ -147,15 +165,31 @@ fun TaskScreen(
     // The task as it was when stopping its review was asked about: a stop confirmed later still names that run.
     var stopReview by remember { mutableStateOf<TaskOverview?>(null) }
     var pickLocalhost by rememberSaveable { mutableStateOf(false) }
-    // Duolo Bot: what waits for you (and which item to open first), and the + by its input.
+    // Duolo Bot: what waits for you (and which item to open first), and the apps button by its input.
     val bot = id == model.overview?.bot
     var pendingOpen by rememberSaveable { mutableStateOf(false) }
     // Duolo Bot's earlier conversations, shown when asked for (Timeline.earlier).
     var showEarlier by rememberSaveable { mutableStateOf(false) }
+    // A task the phone doesn't know yet (opened from a notification before the computer's overview came) loads for a
+    // while before it's said to be gone.
+    var rowGivenUp by remember(id) { mutableStateOf(false) }
+    LaunchedEffect(id, row == null) {
+        if (row != null) return@LaunchedEffect
+        delay(ROW_WAIT_MS)
+        rowGivenUp = true
+    }
     // The tasks at work (CrewSheet), from the line under the home screen's title.
     var crewOpen by rememberSaveable { mutableStateOf(false) }
     var pendingStart by rememberSaveable { mutableStateOf<String?>(null) }
     var moreOpen by rememberSaveable { mutableStateOf(false) }
+    // A task's panel behind the apps button.
+    var panelOpen by rememberSaveable { mutableStateOf(false) }
+    // Delivering the changes: asked to confirm (a pull request or a merge), under way, and what came of it.
+    var deliverAsk by remember { mutableStateOf<TaskPanelPick?>(null) }
+    var delivering by remember { mutableStateOf<TaskPanelPick?>(null) }
+    var prOpened by remember { mutableStateOf<String?>(null) }
+    var mergedText by remember { mutableStateOf<String?>(null) }
+    var mergeCommitAsk by remember { mutableStateOf<MergeCommitAsk?>(null) }
     // 自己发了几句：每发一句对话都回到底部。
     var sends by remember { mutableIntStateOf(0) }
     val composerFocus = remember { FocusRequester() }
@@ -208,10 +242,14 @@ fun TaskScreen(
             }), crew = { crewOpen = true })
         } else {
             TaskHeader(row, back, showSteps = { steps = true }, close = { confirmClose = true }, pickLocalhost = { pickLocalhost = true },
-                review = { reviewing = true }, handoff = { handingOff = true }, openReview = { reviewPage = true }, openChanges = openChanges)
+                review = { reviewing = true }, handoff = { handingOff = true }, openReview = { reviewPage = true }, openChanges = openChanges,
+                openTerminal = openTerminal)
         }
         if (row == null) {
-            Box(Modifier.fillMaxSize(), Alignment.Center) { Label(t("error.taskNotFound"), color = palette.muted) }
+            val loading = !rowGivenUp && (model.link == SyncEngine.Link.Connecting || model.link == SyncEngine.Link.Connected(true))
+            Box(Modifier.fillMaxSize(), Alignment.Center) {
+                if (loading) CircularProgressIndicator(color = palette.muted) else Label(t("error.taskNotFound"), color = palette.muted)
+            }
         } else {
             // 对话里的 http://localhost:端口 在应用里经电脑打开。
             CompositionLocalProvider(LocalOpenLocalhost provides openLocalhost) {
@@ -269,12 +307,42 @@ fun TaskScreen(
                             }
                         }
                     }
+                    val deliverable = row != null && model.deliverUnavailable(row.task) == null
+                    val nextStep = !bot && row != null && NextStep.shows(
+                        changes = (row.task.diff?.files ?: 0) > 0, deliver = deliverable, working = row.state == TaskRow.State.Writing,
+                        reviewing = row.task.reviewingSince != null, typing = keyboard || draft.isNotEmpty(),
+                        dismissed = model.nextStepDismissed(row.task),
+                    )
+                    if (!bot && row != null && (delivering != null || nextStep)) {
+                        NextStepBar(row.task, delivering, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp), openChanges = openChanges) {
+                            deliverAsk = TaskPanelPick.PULL_REQUEST
+                        }
+                    }
                     Composer(
                         draft, { draft = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
                         placeholder = if (bot) t("bot.placeholder") else t("mobile.composer"), focus = composerFocus,
-                        more = if (bot) ({ moreOpen = true }) else null,
+                        more = if (bot) ({ moreOpen = true }) else ({
+                            model.openedPanel()
+                            panelOpen = true
+                        }),
+                        moreLabel = t(if (bot) "bot.panelCan" else "mobile.taskPanel"),
+                        moreDot = !bot && row != null && delivering == null && model.nextStepWaiting(row.task),
                         images = draftImages.takeIf { model.takesImages(row?.task) },
                         addImage = { draftImages = draftImages + it }, removeImage = { draftImages = draftImages - it },
+                        hints = if (bot || row == null) emptyList() else remember(row, model.overview, model.panelOpened) {
+                            composerHints(
+                                ComposerHint.order(
+                                    working = row.state == TaskRow.State.Writing,
+                                    changes = (row.task.diff?.files ?: 0) > 0 && changesWhy(model, row.task) == null,
+                                    terminal = model.availability(Feature.TERMINAL, row.task).isAvailable,
+                                    handoff = model.availability(Feature.HANDOFF, row.task).isAvailable,
+                                    images = model.takesImages(row.task),
+                                    deliver = model.deliverUnavailable(row.task) == null,
+                                    learned = model.panelOpened >= ComposerHint.LEARNED_AFTER,
+                                ),
+                                t,
+                            )
+                        },
                     ) {
                         sends++
                         // Duolo Bot on the home screen: the keyboard goes once said, so the tab bar is back.
@@ -336,6 +404,41 @@ fun TaskScreen(
         model.reviewIntent = null
     }
     if (handingOff && row != null) HandoffSheet(row.task) { handingOff = false }
+    if (panelOpen && row != null) {
+        TaskPanelSheet(row.task, changesWhy(model, row.task), close = { panelOpen = false }, photos = photos.takeIf { model.takesImages(row.task) }) {
+            when (it) {
+                TaskPanelPick.HANDOFF -> handingOff = true
+                TaskPanelPick.TERMINAL -> openTerminal()
+                TaskPanelPick.CHANGES -> openChanges()
+                TaskPanelPick.PULL_REQUEST, TaskPanelPick.MERGE -> deliverAsk = it
+            }
+        }
+    }
+    if (row != null) {
+        val task = row.task
+        DeliverDialogs(
+            task, deliverAsk, { deliverAsk = null }, prOpened, { prOpened = null }, mergedText, { mergedText = null },
+            mergeCommitAsk, { mergeCommitAsk = null },
+            openPr = { draft ->
+                delivering = TaskPanelPick.PULL_REQUEST
+                model.createPr(task, draft) { url ->
+                    prOpened = url
+                    delivering = null
+                }
+            },
+            merge = { mergeCommit, push ->
+                delivering = TaskPanelPick.MERGE
+                model.mergeTask(task, mergeCommit, push) { outcome ->
+                    when (outcome) {
+                        AppModel.MergeOutcome.Merged -> mergedText = t(if (push) "mobile.deliver.mergedPushed" else "mobile.deliver.merged")
+                        is AppModel.MergeOutcome.NeedsMergeCommit -> mergeCommitAsk = MergeCommitAsk(outcome.error, push)
+                        AppModel.MergeOutcome.Failed -> {}
+                    }
+                    delivering = null
+                }
+            },
+        )
+    }
     stopReview?.let { seen ->
         // Stopping a review loses what it found so far: asked first.
         val since = seen.reviewingSince ?: System.currentTimeMillis()
@@ -373,7 +476,7 @@ fun TaskScreen(
 @Composable
 private fun TaskHeader(
     row: TaskRow?, back: () -> Unit, showSteps: () -> Unit, close: () -> Unit, pickLocalhost: () -> Unit, review: () -> Unit,
-    handoff: () -> Unit, openReview: () -> Unit, openChanges: () -> Unit,
+    handoff: () -> Unit, openReview: () -> Unit, openChanges: () -> Unit, openTerminal: () -> Unit,
 ) {
     val model = LocalModel.current
     val t = model.t
@@ -394,46 +497,21 @@ private fun TaskHeader(
                     menu = false
                     action()
                 })
-                if (row != null) {
-                    // The task's changes: greyed out with why on an older computer or a task run in the project folder.
-                    val why = if (row.task.inPlace) t("mobile.changes.inPlace") else model.availability(Feature.CHANGES, row.task).explanation(t)
-                    val diff = row.task.diff
-                    DropdownMenuItem(
-                        {
-                            Column {
-                                Label(t("changes.title"), color = if (why == null) palette.text else palette.dim)
-                                val under = why ?: diff?.let { "${t("changes.files", "count" to it.files)} · +${it.insertions} −${it.deletions}" }
-                                under?.let { Label(it, size = 13.sp, color = palette.muted) }
-                            }
-                        },
-                        {
-                            menu = false
-                            openChanges()
-                        },
-                        enabled = why == null,
-                    )
-                }
                 item(t("mobile.steps.title"), action = showSteps)
                 item(t("mobile.localhost.open"), action = pickLocalhost)
                 if (row != null && !row.task.inPlace && row.task.reviewingSince == null && model.overview?.reviewsDisabled != true) {
                     item(t(reviewTitle(row.task)), action = review)
-                }
-                if (row != null) {
-                    val available = model.availability(Feature.HANDOFF, row.task)
-                    DropdownMenuItem(
-                        { Label(t("handoff.button"), color = if (available.isAvailable) palette.text else palette.dim) },
-                        {
-                            menu = false
-                            handoff()
-                        },
-                        enabled = available.isAvailable,
-                    )
                 }
                 item(t("sidebar.copyBranch")) { row?.let { copy(context, it.task.branch) } }
                 item(t("confirm.closeAction"), palette.bad, close)
             }
         }
     }
+}
+
+/** Why the task's changes can't be read now: an older computer, or a task run right in the project folder; null when they can. */
+private fun changesWhy(model: AppModel, task: TaskOverview): String? {
+    return if (task.inPlace) model.t("mobile.changes.inPlace") else model.availability(Feature.CHANGES, task).explanation(model.t)
 }
 
 private fun copy(context: Context, text: String) =
@@ -514,9 +592,10 @@ private fun Conversation(
                 is Timeline.Item.Notices -> NoticesLine(item, showSteps)
                 // Only inside a group.
                 is Timeline.Item.Notice -> {}
+                is Timeline.Item.Error -> AgentErrorLine(row.task.writer.name, item.text)
             }
         }
-        items(sent, { "sent:" + it.id }) { EchoBubble(it, row.task.writer.name) }
+        items(sent, { "sent:" + it.id }) { EchoBubble(it, row.task.writer.name, asks = row.task.status == "needs_input") }
         items(pending, { it.id }) { PendingBubble(it) }
     }
 }
@@ -597,6 +676,19 @@ private fun FreshSessionLine(item: Timeline.Item.Fresh, resume: (() -> Unit)?) {
 }
 
 /** How the agent went on after running out of usage (docs/design/task-accounts.md); the same words as iOS's. */
+/** The agent couldn't do the user's turn: who, then why in its own words (not translated), selectable to copy. */
+@Composable
+private fun AgentErrorLine(agent: String, text: String) {
+    val t = LocalModel.current.t
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(R.drawable.ic_alert, Modifier.padding(top = 3.dp), size = 14.dp, tint = palette.bad)
+            Label(t("mobile.agentError", "agent" to agent), size = 14.sp, color = palette.bad, weight = FontWeight.Medium)
+        }
+        androidx.compose.foundation.text.selection.SelectionContainer { Label(text, size = 14.sp) }
+    }
+}
+
 @Composable
 private fun AccountLine(item: Timeline.Item.Account, tryNow: (() -> Unit)?, useOthers: (() -> Unit)?) {
     val t = LocalModel.current.t
@@ -661,15 +753,17 @@ fun Bubble(text: String, images: List<MessageImage> = emptyList()) = Column(Modi
 }
 
 /** A delivered message the conversation doesn't have yet. Past a few seconds the agent hasn't taken it (busy with a
- *  turn, it gets it once the turn ends), and it says so. */
+ *  turn, it gets it once the turn ends), and it says so; while the agent [asks] the user something, the computer keeps
+ *  it until they answer (an Enter would answer for them), which it says instead. As on iOS. */
 @Composable
-private fun EchoBubble(echo: AppModel.Echo, agent: String) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.End) {
+private fun EchoBubble(echo: AppModel.Echo, agent: String, asks: Boolean) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.End) {
     Bubble(echo.text, echo.images)
     val waiting by produceState(System.currentTimeMillis() - echo.at >= ECHO_WAIT_MS, echo.at) {
         delay((ECHO_WAIT_MS - (System.currentTimeMillis() - echo.at)).coerceAtLeast(0))
         value = true
     }
-    if (waiting) Label(LocalModel.current.t("mobile.sentWaiting", "agent" to agent), size = 13.sp, color = palette.muted, align = TextAlign.End)
+    val line = if (asks) "mobile.sentAfterAnswer" else "mobile.sentWaiting"
+    if (waiting) Label(LocalModel.current.t(line, "agent" to agent), size = 13.sp, color = palette.muted, align = TextAlign.End)
 }
 
 /** How long a delivered message waits before it says the agent hasn't taken it yet (ms). As on iOS. */
@@ -754,12 +848,18 @@ private fun Activity(row: TaskRow, timeline: Timeline, stopReview: () -> Unit, s
 @Composable
 fun Composer(
     text: String, change: (String) -> Unit, modifier: Modifier, placeholder: String, focus: FocusRequester = remember { FocusRequester() },
-    /** Duolo Bot's +: what it can do, follow-ups, history. */
+    /** The apps button before the input: Duolo Bot's panel (what it can do, follow-ups, history), or a task's. */
     more: (() -> Unit)? = null,
+    /** The apps button's spoken name. */
+    moreLabel: String = "",
+    /** A dot on the apps button: something in its panel waits (the changes to deliver, once the next step was closed). */
+    moreDot: Boolean = false,
     /** The images going with the message; null where none can go (the computer doesn't take them). */
     images: List<MessageImage>? = null,
     addImage: (MessageImage) -> Unit = {},
     removeImage: (MessageImage) -> Unit = {},
+    /** Said in turn by the empty input, a few seconds each, instead of [placeholder] ([composerHints]). */
+    hints: List<AnnotatedString> = emptyList(),
     send: (String) -> Unit,
 ) {
     val model = LocalModel.current
@@ -774,15 +874,24 @@ fun Composer(
             verticalAlignment = Alignment.Bottom,
         ) {
             if (more != null) {
-                Box(Modifier.size(48.dp, 52.dp), Alignment.Center) { IconButton(R.drawable.ic_plus, t("bot.panelCan"), tint = palette.muted, onClick = more) }
+                Box(Modifier.size(48.dp, 52.dp), Alignment.Center) {
+                    IconButton(R.drawable.ic_apps, moreLabel, tint = palette.muted, onClick = more)
+                    if (moreDot) Box(Modifier.offset(9.dp, (-9).dp).size(7.dp).clip(CircleShape).background(palette.green))
+                }
             }
-            // Duolo Bot's + has the photos first (BotMoreSheet).
+            // The panel behind the apps button has the photos first.
             if (images != null && more == null) ImageButton(images, addImage)
+            var focused by remember { mutableStateOf(false) }
             BasicTextField(
-                text, change, Modifier.weight(1f).padding(vertical = 14.dp).focusRequester(focus), maxLines = 6, textStyle = LocalTextStyle.current,
+                text, change,
+                Modifier.weight(1f).padding(vertical = 14.dp).focusRequester(focus).onFocusChanged { focused = it.isFocused }
+                    .semantics { if (hints.isNotEmpty()) contentDescription = placeholder },
+                maxLines = 6, textStyle = LocalTextStyle.current,
                 cursorBrush = SolidColor(palette.green),
             ) { field ->
-                if (text.isEmpty()) Label(placeholder, color = palette.muted, maxLines = 1)
+                if (text.isEmpty()) {
+                    if (hints.isEmpty()) Label(placeholder, color = palette.muted, maxLines = 1) else RotatingHint(hints, focused)
+                }
                 field()
             }
             Box(Modifier.size(48.dp, 52.dp), Alignment.Center) {
@@ -810,6 +919,29 @@ fun Composer(
                 }
             }
         }
+    }
+}
+
+/** The empty input's hints, the next sliding up in every few seconds; still while typing (only the first then). */
+@Composable
+private fun RotatingHint(hints: List<AnnotatedString>, focused: Boolean) {
+    var hint by remember { mutableIntStateOf(0) }
+    LaunchedEffect(focused, hints.size) {
+        if (focused) return@LaunchedEffect
+        while (true) {
+            delay(4_000)
+            hint++
+        }
+    }
+    val shown = if (focused) 0 else hint % hints.size
+    // Animations follow the system's animator scale: with animations off, the line just changes.
+    AnimatedContent(shown, transitionSpec = {
+        (slideInVertically(tween(350)) { it } + fadeIn(tween(350))) togetherWith (slideOutVertically(tween(350)) { -it } + fadeOut(tween(350)))
+    }, label = "hint") { i ->
+        Text(
+            hints[i.coerceIn(hints.indices)], color = palette.muted, fontSize = 16.sp, lineHeight = 24.sp, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, inlineContent = appsInline(palette.muted), modifier = Modifier.clearAndSetSemantics {},
+        )
     }
 }
 
@@ -955,30 +1087,76 @@ private fun ColumnScope.FormFields(questions: List<FormQuestion>, answers: List<
 }
 
 /**
- * 电脑认不出 Agent 要用户选什么：显示终端底部的画面，照着按键回答（数字是画面上出现的选项编号）。
- * 按的时候带上看到的画面，电脑上的已经变了就不按。
+ * Duolo can't tell what the agent asks: the question and its numbered options read off the bottom of its terminal
+ * ([ScreenChoices]), each answered with a tap that presses its number; the keys under them for anything else, and the
+ * screen itself one tap away. Keys go with the screen they answer: if the computer's has changed, nothing is pressed.
+ * Same as iOS's `ScreenPanel`.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScreenPanel(task: TaskOverview, screen: String) {
     val model = LocalModel.current
     val t = model.t
+    val choices = remember(screen) { ScreenChoices.read(screen) }
     var pressing by remember(screen) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp), Arrangement.spacedBy(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            StatusBadge(statusStyle(TaskRow.State.NeedsYou, t), 18.dp)
-            Label(t("mobile.screen.title", "agent" to task.writer.name), size = 14.sp, weight = FontWeight.Medium, color = palette.wait)
+    var showsScreen by remember { mutableStateOf(false) }
+    val enabled = !pressing && model.computerOnline
+    fun press(key: String) {
+        pressing = true
+        model.submit(Command.PressKeys(task.id, listOf(key), screen)) { pressing = false }
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp).clip(RoundedCornerShape(16.dp))
+            .background(palette.raised).padding(14.dp),
+        Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                Label(t("mobile.screen.title", "agent" to task.writer.name), size = 15.sp, weight = FontWeight.SemiBold)
+                Label(t("mobile.screen.hint"), size = 13.sp, color = palette.muted)
+            }
+            Label(
+                t(if (showsScreen) "mobile.screen.hideScreen" else "mobile.screen.showScreen"),
+                Modifier.padding(start = 8.dp).clickable(role = Role.Button) { showsScreen = !showsScreen }.padding(4.dp),
+                size = 13.sp, weight = FontWeight.Medium, color = palette.greenText,
+            )
         }
-        val vertical = rememberScrollState(Int.MAX_VALUE)
-        SelectionContainer(
-            Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(RoundedCornerShape(12.dp)).background(palette.bg)
-                .verticalScroll(vertical).horizontalScroll(rememberScrollState()).padding(10.dp),
-        ) {
-            Text(screen, color = palette.text, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp, softWrap = false)
+        if (showsScreen || choices.options.isEmpty()) {
+            val vertical = rememberScrollState(Int.MAX_VALUE)
+            SelectionContainer(
+                Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(RoundedCornerShape(10.dp)).background(palette.bg)
+                    .verticalScroll(vertical).padding(10.dp),
+            ) {
+                Text(
+                    if (showsScreen) screen else choices.question.joinToString("\n"), color = palette.text,
+                    fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp,
+                )
+            }
+        } else if (choices.question.isNotEmpty()) {
+            SelectionContainer { Label(choices.question.joinToString("\n"), size = 15.sp) }
         }
-        // Keep Enter and the navigation keys visible even when the screen has numbered options.
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val keys = screenNumbers(screen).map { Triple(it, it, it) } + listOf(
+        for (option in choices.options) {
+            val shape = RoundedCornerShape(12.dp)
+            Row(
+                Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp).clip(shape).background(palette.button)
+                    .then(if (option.current) Modifier.border(1.5.dp, palette.green, shape) else Modifier)
+                    .clickable(enabled, role = Role.Button) { press(option.key) }
+                    .semantics { selected = option.current }.padding(horizontal = 12.dp, vertical = 10.dp),
+                Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    Modifier.size(22.dp).clip(CircleShape).background(if (option.current) palette.green else palette.bg),
+                    Alignment.Center,
+                ) {
+                    Label(option.key, size = 13.sp, weight = FontWeight.SemiBold, color = if (option.current) palette.onGreen else palette.muted)
+                }
+                Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                    Label(option.text, size = 15.sp)
+                    if (option.detail.isNotEmpty()) Label(option.detail.joinToString(" "), size = 13.sp, color = palette.muted)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+            val keys = listOf(
                 Triple("up", "↑", t("mobile.key.up")),
                 Triple("down", "↓", t("mobile.key.down")),
                 Triple("left", "←", t("mobile.key.left")),
@@ -986,37 +1164,27 @@ private fun ScreenPanel(task: TaskOverview, screen: String) {
                 // Space ticks a box and Tab moves on in a multi-select form.
                 Triple("space", "␣", t("mobile.key.space")),
                 Triple("tab", "⇥", t("mobile.key.tab")),
-                Triple("enter", "⏎", t("mobile.key.enter")),
                 Triple("esc", "Esc", t("mobile.key.esc")),
             )
             for ((key, label, name) in keys) {
-                val enabled = !pressing && model.computerOnline
                 Box(
-                    Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp).clip(RoundedCornerShape(10.dp)).background(palette.button)
-                        .clickable(enabled, onClickLabel = name, role = Role.Button) {
-                            pressing = true
-                            model.submit(Command.PressKeys(task.id, listOf(key), screen)) { pressing = false }
-                        }
-                        .semantics { contentDescription = name }.padding(horizontal = 4.dp),
+                    Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(10.dp)).background(palette.button)
+                        .clickable(enabled, onClickLabel = name, role = Role.Button) { press(key) }
+                        .semantics { contentDescription = name },
                     Alignment.Center,
                 ) {
-                    Text(label, color = if (enabled) palette.text else palette.dim, fontFamily = FontFamily.Monospace, fontSize = 16.sp)
+                    Text(label, color = if (enabled) palette.text else palette.dim, fontFamily = FontFamily.Monospace, fontSize = 15.sp, maxLines = 1)
                 }
             }
         }
+        Box(
+            Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(10.dp)).background(palette.green)
+                .clickable(enabled, role = Role.Button) { press("enter") }.semantics { contentDescription = t("mobile.key.enter") },
+            Alignment.Center,
+        ) {
+            Label(t("mobile.screen.enter"), size = 15.sp, weight = FontWeight.SemiBold, color = palette.onGreen)
+        }
     }
-}
-
-/** 画面上像选项编号的数字（行首的 `1.`、`❯ 2)` 这类），按顺序，最多 9 个。和 iOS 的 `ScreenPanel.numbers` 一样。 */
-private fun screenNumbers(screen: String): List<String> {
-    val found = sortedSetOf<String>()
-    for (line in screen.lines()) {
-        val rest = line.dropWhile { it in " ❯>›│┃" }
-        val digit = rest.firstOrNull() ?: continue
-        if (digit !in '1'..'9') continue
-        if (rest.getOrNull(1) in listOf('.', ')', ' ')) found += digit.toString()
-    }
-    return found.toList()
 }
 
 fun stepLabel(kind: Timeline.StepKind, t: Localizer): String = when (kind) {
@@ -1195,3 +1363,6 @@ internal fun rememberNow(every: Long = 5_000): Long = produceState(System.curren
         value = System.currentTimeMillis()
     }
 }.value
+
+/** How long a task the phone doesn't know yet shows as loading before it's said to be gone. */
+private const val ROW_WAIT_MS = 10_000L

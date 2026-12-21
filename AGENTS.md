@@ -37,5 +37,6 @@
 - 提交前运行：`cd app && pnpm build`（类型检查），以及 `cargo fmt --all && cargo clippy --all-targets -- -D warnings && cargo test --workspace`。
 - **在 Duolo 的任务里运行时（环境变量里有 `DUOLO_TASK_ID`），不要自己退出或重启 Duolo**：你是 Duolo 的子进程，
   Duolo 一退出你就跟着结束，对话接不回来，新打开的 Duolo 也可能缺 PATH。构建好之后告诉用户，让用户自己重启。
-- `README.md`（英文，默认）和 `README.zh-CN.md`（中文）内容一致，改一个要同时改另一个；`docs/guide.md` 和 `docs/guide.zh-CN.md`、`server/` 下的两份也一样。
+- `README.md`（英文，默认）另有 13 种语言的译本 `README.<语言>.md`（语言代码同 `locales/`），内容一致，改英文版时同时改全部译本；
+  每份顶部的语言切换行列出全部 14 种。`docs/guide.md` 和 `docs/guide.zh-CN.md`、`server/` 下的两份也一样要同步。
   README 只讲 Duolo 是什么、为什么用、怎么装；功能细节、快捷键、配置写进 `docs/guide*.md`。

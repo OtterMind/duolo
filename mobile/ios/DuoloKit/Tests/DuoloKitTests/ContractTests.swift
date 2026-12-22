@@ -551,6 +551,18 @@ extension JSONValue {
         }
     }
 
+    @Test func folds() throws {
+        let c = contract["folds"]
+        let (rows, folds) = TaskRow.fold(TaskRow.rows(try c["tasks"].array.map(task)))
+        #expect(rows.map(\.id) == c["rows"].array.compactMap(\.int))
+        #expect(folds.map(\.name) == c["folds"].array.map { $0["name"].string })
+        #expect(folds.map(\.project) == c["folds"].array.map { $0["project"].string })
+        for (fold, want) in zip(folds, c["folds"].array) {
+            #expect(fold.rows.map(\.id) == want["rows"].array.compactMap(\.int), "\(fold.name)")
+            #expect(Int64(fold.active) == want["active"].int, "\(fold.name)")
+        }
+    }
+
     @Test func timelines() throws {
         for c in contract["timeline"].array {
             let t = Timeline(try c["events"].decoded([TaskEvent].self))

@@ -4,8 +4,10 @@ name = "%db.title%"
 version = "1.2.0"
 execution = "program"
 # The tasks' list (task:read) shows who may use a connection; storage keeps the connections, grants who may
-# use them, secrets their passwords.
-capabilities = ["task:read", "storage:own", "grants:own", "secrets:own"]
+# use them, secrets their passwords. agent:send hands the task's agent a setup command the user chose to give it
+# (Oracle's client on Linux needs the administrator), only when the user clicks for it; url:open shows Oracle's
+# license for the client Duolo downloads.
+capabilities = ["task:read", "storage:own", "grants:own", "secrets:own", "agent:send", "url:open"]
 
 [[contributes.panels]]
 id = "database"

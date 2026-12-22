@@ -92,13 +92,6 @@ final class AppModel {
     }
     /// `auto` (follow the system), `light` or `dark`; dark until the user picks.
     var appearance: String { didSet { defaults.set(appearance, forKey: "appearance") } }
-    /// Use the colors of the theme picked on the computer (on by default).
-    var followTheme: Bool {
-        didSet {
-            defaults.set(followTheme, forKey: "followTheme")
-            applyTheme()
-        }
-    }
     private(set) var t: Localizer
     /// 首页只看这个项目；为空时看全部项目。
     private(set) var project: String? { didSet { defaults.set(project, forKey: "scope.\(current?.id ?? "")") } }
@@ -141,7 +134,6 @@ final class AppModel {
         store = Self.openStore()
         language = UserDefaults.standard.string(forKey: "language") ?? "auto"
         appearance = UserDefaults.standard.string(forKey: "appearance") ?? "dark"
-        followTheme = UserDefaults.standard.object(forKey: "followTheme") as? Bool ?? true
         t = Self.localizer(UserDefaults.standard.string(forKey: "language") ?? "auto")
         loadAppUpdate()
         reloadComputers()
@@ -203,12 +195,6 @@ final class AppModel {
     private static func localizer(_ language: String) -> Localizer {
         let code = language == "auto" ? Localizer.match(Locale.preferredLanguages) : Localizer.match([language])
         return Localizer(code: code, directory: Bundle.main.bundleURL.appending(path: "locales"))
-    }
-
-    private func applyTheme() {
-        // Views that drew with `Palette` redraw in place (see `ThemeColors`).
-        let colors = PhoneTheme.colors(overview?.theme, follow: followTheme)
-        if colors != ThemeColors.shared.colors { ThemeColors.shared.colors = colors }
     }
 
     var colorScheme: ColorScheme? {
@@ -648,7 +634,6 @@ final class AppModel {
         overview = current.flatMap { try? store.overview($0.id) }
         if overview?.voice.disabled == true { voice.disable() }
         warmVoice()
-        applyTheme()
         // 调度 bot 置顶，不放进任务列表。
         let all = TaskRow.rows(overview?.tasks ?? [])
         rows = all.filter { $0.id != overview?.bot }

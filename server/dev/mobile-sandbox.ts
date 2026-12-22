@@ -307,6 +307,7 @@ const accounts: Record<string, Record<string, unknown>[]> = {
       id: "", source: "default", email: "", signedIn: true, chosen: true, inUse: 1,
       windows: [{ minutes: 300, percent: 23.4, resetsAt: Date.now() + 150 * minute, level: "normal" }],
       extra: { kind: "credits", balance: 120.0, unlimited: false },
+      renewsAt: Date.now() + 12 * 24 * 60 * minute,
     },
   ],
 };

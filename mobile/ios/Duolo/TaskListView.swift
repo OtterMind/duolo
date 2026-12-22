@@ -23,6 +23,8 @@ struct TaskListView: View {
     @State private var addingProject = false
     /// The folder of a project being added from the title's menu: shown once it is in.
     @State private var awaiting: String?
+    /// The automations whose folded tasks are shown (`Fold.id`).
+    @State private var openFolds: Set<String> = []
     @FocusState private var searchFocused: Bool
 
     private var all: [TaskRow] { model.rows(in: model.currentProject?.id) }
@@ -36,10 +38,15 @@ struct TaskListView: View {
         }
     }
 
-    /// 分好组的任务：组的顺序和组内顺序都是 `TaskRow.rows` 排好的。
-    private var sections: [(group: TaskRow.Group, rows: [TaskRow])] {
+    /// The tasks automations started are folded, one fold per automation; searching shows every match as it is.
+    private var folded: (rows: [TaskRow], folds: [TaskRow.Fold]) {
+        query.trimmingCharacters(in: .whitespaces).isEmpty ? TaskRow.fold(all) : (visible, [])
+    }
+
+    /// Grouped tasks: the order of the groups and within each group is the one `TaskRow.rows` sorted.
+    private func sections(_ rows: [TaskRow]) -> [(group: TaskRow.Group, rows: [TaskRow])] {
         TaskRow.Group.allCases.compactMap { group in
-            let rows = visible.filter { $0.group == group }
+            let rows = rows.filter { $0.group == group }
             return rows.isEmpty ? nil : (group, rows)
         }
     }
@@ -161,7 +168,11 @@ struct TaskListView: View {
     }
 
     private func heading(_ group: TaskRow.Group, _ count: Int) -> some View {
-        Text("\(model.t(group.heading)) · \(count)")
+        heading(model.t(group.heading), count)
+    }
+
+    private func heading(_ title: String, _ count: Int) -> some View {
+        Text("\(title) · \(count)")
             .font(.app(13, .medium, relativeTo: .footnote)).foregroundStyle(Palette.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 2)
@@ -177,22 +188,26 @@ struct TaskListView: View {
             List {
                 Group {
                     ForEach(newTasksWaiting) { PendingRow(item: $0) }
-                    ForEach(sections, id: \.group) { section in
+                    let folded = folded
+                    ForEach(sections(folded.rows), id: \.group) { section in
                         heading(section.group, section.rows.count)
-                        ForEach(section.rows) { row in
-                            Button { open(row.id) } label: { TaskRowView(row: row, showProject: model.currentProject == nil) }
-                                .buttonStyle(.plain)
-                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                    Button(t("confirm.closeAction")) { closing = row.task }.tint(Palette.bad)
+                        ForEach(section.rows) { taskRow($0) }
+                    }
+                    if !folded.folds.isEmpty {
+                        heading(t("automation.title"), folded.folds.count)
+                        ForEach(folded.folds) { fold in
+                            let shown = openFolds.contains(fold.id)
+                            Button {
+                                withAnimation(.snappy(duration: 0.2)) {
+                                    if shown { openFolds.remove(fold.id) } else { openFolds.insert(fold.id) }
                                 }
-                                .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                                    if row.state == .needsYou && row.task.prompt != nil {
-                                        Button(t("mobile.swipe.answer")) { answering = Answering(id: row.id) }.tint(Palette.wait)
-                                    }
-                                }
-                                // 状态变了就当成新的一行：一行从一组挪到另一组时会沿用原来画好的样子，
-                                // 分组对了、右边的状态图标还是旧的（进行中显示对勾、完成里还在转）。
-                                .id("\(row.id)-\(row.state.code)")
+                            } label: {
+                                FoldRowView(fold: fold, open: shown, showProject: model.currentProject == nil)
+                            }
+                            .buttonStyle(.plain)
+                            if shown {
+                                ForEach(fold.rows) { taskRow($0).padding(.leading, 16) }
+                            }
                         }
                     }
                     if model.hasOlderTasks { olderTasks }
@@ -223,6 +238,23 @@ struct TaskListView: View {
             .modifier(HidesTabBarOnScroll(hidden: barHidden))
             .refreshable { await model.refresh() }
         }
+    }
+
+    private func taskRow(_ row: TaskRow) -> some View {
+        let t = model.t
+        return Button { open(row.id) } label: { TaskRowView(row: row, showProject: model.currentProject == nil) }
+            .buttonStyle(.plain)
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                Button(t("confirm.closeAction")) { closing = row.task }.tint(Palette.bad)
+            }
+            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                if row.state == .needsYou && row.task.prompt != nil {
+                    Button(t("mobile.swipe.answer")) { answering = Answering(id: row.id) }.tint(Palette.wait)
+                }
+            }
+            // A new state makes it a new row: a row moving to another group would keep how it was drawn, in the right
+            // group with the old status icon (a check under at work, still spinning under done).
+            .id("\(row.id)-\(row.state.code)")
     }
 
     /// The computer sends the tasks that need you, are at work or changed lately; older ones are read a page at a time.
@@ -307,6 +339,41 @@ struct TaskRowView: View {
         .padding(.horizontal, 16)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// An automation's folded tasks: its name, how many and how many are at work; tapping shows or hides them.
+struct FoldRowView: View {
+    @Environment(AppModel.self) private var model
+    let fold: TaskRow.Fold
+    let open: Bool
+    /// Looking at every project: the project next to the name, as on task rows.
+    var showProject = false
+
+    var body: some View {
+        let t = model.t
+        let count = fold.rows.count
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Icon("clock", size: 15).foregroundStyle(Palette.muted)
+                    Text(fold.name).font(.app(16, .semibold)).lineLimit(1)
+                    if showProject, let project = model.project(fold.project) { RepoTag(name: model.label(project)) }
+                }
+                Text(fold.active > 0 ? t("mobile.fold.active", ["count": "\(count)", "active": "\(fold.active)"]) : t("mobile.fold.count", ["count": "\(count)"]))
+                    .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted).monospacedDigit().lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            // Writing or reviewing, the spinner alone: the line above says how many are at work.
+            if fold.active > 0 { StatusBadge(style: StatusStyle(.writing, t), size: 18).accessibilityHidden(true) }
+            Icon(open ? "chevron-down" : "chevron-right", size: 14).foregroundStyle(Palette.muted)
+        }
+        .padding(.vertical, 12)
+        .overlay(alignment: .bottom) { Palette.line.frame(height: 1) }
+        .padding(.horizontal, 16)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
     }
 }
 

@@ -21,6 +21,8 @@
   `pnpm tauri build --bundles app --config '{"productName":"Duolo After","identifier":"io.duolo.perf.after"}'`。
   `config.toml` 里把 Agent 的 `command` 换成一个假脚本（每秒输出一行算"在写"，打个提示符等着算"空闲"），
   负载就能重现。不带 `DUOLO_HOME` 运行任何 Duolo 二进制都会改写 `~/.duolo/bin/duolo`。
+  release 版会自动下载并安装正式版本，把这份换成正式的 Duolo（bundle id 也换回来）：先在那个 `DUOLO_HOME` 的
+  `settings.json` 里写上 `"auto_check_updates": false`。
 - 工具：`scripts/measure-resources.py Duolo --by-process`（CPU、GPU、唤醒次数，含回收的子进程；`--by-process`
   每个进程一行，子进程的 CPU 单独列出来；两份同名的应用用主进程的 pid 区分）；
   Safari Web Inspector 的 Timelines（Rendering Frames、Layout & Rendering）看谁在触发重画；

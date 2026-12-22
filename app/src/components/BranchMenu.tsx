@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check, Cloud, GitBranch, Search } from "lucide-react";
-import { useT } from "../i18n";
-import { api, type BaseBranch } from "../lib/api";
+import { errorMessage, useT } from "../i18n";
+import { api, type BaseBranch, type ReviewBase } from "../lib/api";
 import { composing } from "../lib/platform";
 import { Popover } from "./AgentMenu";
 
@@ -13,6 +13,7 @@ export function BranchMenu({
   title,
   branches,
   remote,
+  reviews,
   fetching = false,
   selected,
   style,
@@ -22,6 +23,7 @@ export function BranchMenu({
   title: string;
   branches: string[] | null;
   remote?: Set<string>;
+  reviews?: () => Promise<ReviewBase[]>;
   fetching?: boolean;
   selected: string | null;
   /** Passed to the popover, e.g. to open it towards the left. */
@@ -31,12 +33,24 @@ export function BranchMenu({
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
+  const [items, setItems] = useState<ReviewBase[] | null>();
+  const [failure, setFailure] = useState("");
+  const showing = items !== undefined;
+  const toggle = () => {
+    setFailure("");
+    if (showing) { setItems(undefined); return; }
+    setItems(null);
+    reviews?.().then(setItems, (e) => { setFailure(errorMessage(t, e)); setItems([]); });
+  };
   const q = query.trim().toLowerCase();
   const list = (branches ?? []).filter((b) => !q || b.toLowerCase().includes(q)).slice(0, 50);
+  const matching = items?.filter((r) => [r.title, r.branch, String(r.number)].some((s) => s.toLowerCase().includes(q)));
   const active = selected ?? branches?.[0];
   return (
     <Popover style={style} onClose={onClose}>
-      <div className="menu-title">{title}</div>
+      <div className="menu-title row"><span className="grow">{showing ? t("hosted.reviews") : title}</span>
+        {reviews && <button type="button" className="btn small" disabled={items === null} onClick={toggle}>{showing ? title : t("hosted.reviews")}</button>}
+      </div>
       <div className="menu-search">
         <Search size={14} strokeWidth={1.75} />
         <input
@@ -45,12 +59,17 @@ export function BranchMenu({
           placeholder={t("newTask.searchBranches")}
           aria-label={t("newTask.searchBranches")}
           onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && !composing(e.nativeEvent) && list[0] && onPick(list[0])}
+          onKeyDown={(e) => e.key === "Enter" && !composing(e.nativeEvent) && (showing ? matching?.[0] && onPick(matching[0].branch) : list[0] && onPick(list[0]))}
         />
       </div>
       <div className="menu-list">
-        {branches === null && <div className="menu-empty">…</div>}
-        {list.map((b) => (
+        {showing && (items === null ? <div className="menu-empty">…</div> :
+          matching?.length ? matching.map((r) => <button key={r.number} type="button" className="menu-item" title={r.branch} onClick={() => onPick(r.branch)}>
+            <span className="mono">{r.forge === "gitlab" ? "!" : "#"}{r.number}</span>
+            <span className="ellipsis">{r.title}</span>
+          </button>) : <div className="menu-empty">{failure || t("changes.noPr")}</div>)}
+        {!showing && branches === null && <div className="menu-empty">…</div>}
+        {!showing && list.map((b) => (
           <button
             key={b}
             className="menu-item mono"
@@ -107,6 +126,7 @@ export function RepoBranchMenu({
   return (
     <BranchMenu
       title={t("newTask.baseBranch")}
+      reviews={() => api.reviewBases(repo, project)}
       branches={branches?.map((b) => b.name) ?? null}
       remote={new Set(branches?.filter((b) => b.remote).map((b) => b.name))}
       fetching={fetching}

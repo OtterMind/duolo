@@ -247,7 +247,7 @@ it("adds a folder whose path is typed", async () => {
 
 it("ticks the user's GitHub repositories into the URLs to clone", async () => {
   await click("#open");
-  await clickText("Choose from my GitHub…");
+  await clickText("Choose from GitHub or GitLab…");
   await settle();
   const rows = () => [...host.querySelectorAll<HTMLElement>(".github-list .repo")];
   expect(rows().map((r) => r.querySelector(".repo-name")!.textContent)).toEqual(["me/app", "me/site"]);

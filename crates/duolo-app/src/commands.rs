@@ -696,6 +696,11 @@ pub async fn branches(app: AppHandle, repo: String) -> Res<Vec<host::BranchView>
 }
 
 #[tauri::command]
+pub async fn review_bases(app: AppHandle, repo: String) -> Res<Vec<view::ReviewBase>> {
+    blocking(app, move |state| host::review_bases(&state.host, repo)).await
+}
+
+#[tauri::command]
 pub async fn fetch_branches(app: AppHandle, repo: String) -> Res<Vec<host::BranchView>> {
     blocking(app, move |state| host::fetch_branches(&state.host, repo)).await
 }
@@ -1267,6 +1272,21 @@ pub async fn merge_check(app: AppHandle, task: u64) -> Res<view::MergeCheckView>
 #[tauri::command]
 pub async fn pr_target(app: AppHandle, task: u64) -> Res<view::PrTargetView> {
     blocking(app, move |state| host::pr_target(&state.host, task)).await
+}
+
+#[tauri::command]
+pub async fn hosting_check(app: AppHandle, task: u64) -> Res<Vec<view::HostingCheckView>> {
+    blocking(app, move |state| host::hosting_check(&state.host, task)).await
+}
+
+#[tauri::command]
+pub async fn hosted_review(
+    app: AppHandle,
+    task: u64,
+    target: duolo_engine::hosted::Target,
+    action: duolo_engine::hosted::Action,
+) -> Res<view::HostedResult> {
+    blocking(app, move |state| host::hosted_review(&state.host, task, target, action)).await
 }
 
 #[tauri::command]

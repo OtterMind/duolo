@@ -8,13 +8,13 @@ P0 做两件事：
 
 - **地基**：插件能被发现、校验、启用和停用；带程序的插件能在单独的进程里运行，通过公开接口读任务、听事件、发命令、注册命令和两个改写钩子；
   有能力授权、安全模式、日志；有 TypeScript SDK 和 `duolo plugin` 命令。
-- **外观**：整个 Duolo 的配色由主题决定，桌面界面、终端、手机一起换；有壁纸、提示音、VS Code 主题导入。
+- **外观**由桌面主题控制，适用于桌面界面和终端，支持壁纸、提示音和 VS Code 主题导入。手机单独设置外观。
 - **任务工具栏**：终端上方那一排按钮改成插件槽位。P0 先让按钮能运行命令；打开面板、把改动和终端迁成插件在 P1、P2。
 
 做完的标志：
 
 1. 外面的人照着文档，半小时内写出一个"任务做完发到飞书"的插件，`duolo plugin dev` 能跑起来。
-2. 不改 Duolo 的代码，写一个文件夹就能做出一套浅色主题，桌面、终端、手机一起换；VS Code 主题一条命令转过来。
+2. 不改 Duolo 的代码，写一个文件夹就能做出一套浅色主题，桌面和终端一起换。VS Code 主题可以用一条命令导入。
 3. 一个插件能在终端上方加一个按钮（例如"在编辑器里打开"），按条件显示；用户能隐藏按钮、调换顺序。
 4. 把所有第三方插件删掉，或者用安全模式启动，Duolo 和现在完全一样。
 
@@ -30,7 +30,7 @@ crates/
 sdk/runner/                新：第三方 JS 插件的运行器（一个进程，每个插件一个 worker 线程），随 Duolo 发布
   duolo-app/               改：实现宿主要的 Host trait，接上快照循环；外观和插件的命令；duolo-plugin:// 协议
   duolo-cli/               改：duolo plugin …、duolo theme import、--safe
-  duolo-core/              改：Settings 加外观字段；wire::Overview 加主题（给手机）
+  duolo-core/              Desktop appearance settings
 app/src/
   lib/theme.ts             新：把主题的颜色写到页面上、通知终端换色、预览
   lib/terminals.ts         改：终端配色从当前主题读，不再写死
@@ -223,7 +223,7 @@ cron = "0 18 * * 1-5"
 | 终端 | `term-foreground`、`term-cursor`…`term-bright-white`（xterm 的 23 项，背景透明、由外层画）；主题里写在 `[terminal]` 表，去掉 `term-` 前缀（`foreground = "…"`） | | 从上面的颜色推导；ANSI 16 色用基础主题的 |
 | 形状和字体 | `radius`、`sans`、`mono` | | 默认值 |
 
-推导在 Rust 里做（`duolo-plugin-api::theme`），算出完整的一份再交给界面和手机，用 OKLCH 调亮度。不用 CSS 的 `color-mix()`：
+推导在 Rust 里做（`duolo-plugin-api::theme`），算出完整的一份再交给桌面界面，用 OKLCH 调亮度。不用 CSS 的 `color-mix()`：
 Linux 上的 WebKitGTK 版本参差不齐。
 
 **对比度检查**：`text` 对 `bg` 至少 4.5:1；`need`、`danger`、`ins`、`del` 对 `bg` 至少 3:1。达不到的换回基础主题的值，
@@ -299,24 +299,9 @@ Linux 上的 WebKitGTK 版本参差不齐。
 
 ### 6. 手机端
 
-- `wire::Overview` 加一个字段 `theme`（`#[serde(default)]`，旧手机忽略）：当前主题算好的完整颜色表，浅色、深色各一份
-  （主题只有一种时两份一样）。`mobile/contract/wire.json` 加样例，两端的核心库和测试一起改。
-- iOS 的 `Palette`、Android 的 `Theme.kt` 改成"有主题就用主题的，没有就用现在的"。对应关系：`bg`→`bg`、`raised`→`raised`、
-  `text`→`text`、`muted`→`muted`、`dim`→`dim`、`line`→`line`、`brand`→`green`、`need`→`wait`、`danger`→`bad`、`write`、`review`。
-  `bubble`、`button`、`greenSoft` 这几个手机独有的，由宿主一起推导出来。
-- 手机设置里加一个开关"跟随电脑的主题"，默认开。
-
-实现时定下的细节：
-
-- 只有用户在电脑上选过主题（`Settings::theme` 有值）才发 `theme`，没选过时手机保持自己的浅色、深色。
-  跟随系统时发浅色、深色两个主题；选了一个固定的主题时两份都是它。
-- 对应关系在 `duolo-plugin-host/src/themes.rs` 的 `phone_palette`：`bg`←`bg`、`raised`←`sunken`、`bubble`←`control`、
-  `button`←`control-hover`、`text`、`muted`、`dim`、`line`、`green`←`brand`、`onGreen`←`on-brand`、`wait`←`need`、
-  `bad`←`danger`、`write`、`review`、`gray`←`idle`；`greenText` 是 `brand`（和背景对比度不到 3 时和文字色各半混合），
-  `greenSoft` 是背景里混 12% 的 `brand`。电脑在启动和改外观时重算一次，放在 `duolo-host/src/phone_theme.rs`。
-- 手机只认 `#rrggbb`，不认识的名字和读不出的值忽略（用自带的颜色）；`theme` 本身坏了也不影响总览的其他内容。
-  两端的核心库里是 `PhoneTheme`（`colors(dark:)`、`colors(_:follow:)`），界面的 `Palette` 按名字替换。
-  iOS 的颜色换了之后整个界面重建一次（会回到首页），只在电脑换主题或切开关时发生。
+手机只使用本机的外观设置。桌面主题和壁纸只影响电脑，发给手机的总览省略 `theme`。
+`wire::Overview` 保留这个可选字段以兼容旧版本。iOS 和 Android 可以解析旧总览，但不会用其中的颜色覆盖手机配色。
+兼容样例见 `mobile/contract/wire.json` 中的 `theme`。
 
 ### 7. 固定的界面名字
 
@@ -470,7 +455,7 @@ P0 只做 TypeScript。协议文档写清楚，别的语言照着就能写；示
 | 3 | 宿主的发现、校验、状态文件；主题的推导和生效；两个内置主题；设置 → 外观；预览 | 1、2 |
 | 4 | 宿主的进程、协议、能力检查、事件分发、命令、存储、通知、日志、崩溃处理、安全模式；设置 → 插件、授权确认框 | 1 |
 | 5 | 两个改写钩子、定时；TypeScript SDK、模板、`plugin new/dev`；飞书示例 | 4 |
-| 6 | 壁纸、提示音、`duolo-plugin://`、VS Code 导入；手机端换主题 | 3 |
+| 6 | 壁纸、提示音、`duolo-plugin://`、VS Code 导入 | 3 |
 | 7 | 工具栏改成登记的（行为不变）、`when`、右键隐藏和排序；插件的 `task_actions`、`task_menu`、`taskActions/setState` | 1；插件按钮要 4 |
 
 每一步都单独能合并、单独能发版。步骤 2 和步骤 7 的前半（改成登记的）对用户没有可见变化，可以先合。
@@ -502,7 +487,7 @@ P0 只做 TypeScript。协议文档写清楚，别的语言照着就能写；示
 
 ## 已经定下的
 
-1. 手机跟随电脑的主题，默认开，可以在手机上关掉。
+1. 手机和电脑各自设置外观。
 2. `agent:send`（替你给 Agent 发消息）在 P0 只给开发模式的插件，等有官方审核再放开。
 3. P0 只做 TypeScript SDK，Python 只放一个示例。
 4. Agent 插件仍放在 `~/.duolo/agents/`，新插件放在 `~/.duolo/plugins/`，P3 再让新插件也能带 Agent 声明。

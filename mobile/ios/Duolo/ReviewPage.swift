@@ -31,7 +31,7 @@ struct ReviewPage: View {
                 }
             }
             .sheet(isPresented: $reviewAgain) {
-                if let row { ReviewSheet(task: row.task).showsProblems().environment(model).presentationDetents([.medium]) }
+                if let row { ReviewSheet(task: row.task).hostsSelectText().showsProblems().environment(model).presentationDetents([.medium]) }
             }
         }
         .tint(Palette.text)

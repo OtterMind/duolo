@@ -418,7 +418,7 @@ function GithubRepos({ chosen, onToggle }: { chosen: string[]; onToggle(url: str
     return () => { live = false; };
   }, []);
   const q = query.trim().toLowerCase();
-  const shown = (list ?? []).filter((r) => !q || r.name.toLowerCase().includes(q) || r.description.toLowerCase().includes(q));
+  const shown = (list ?? []).filter((r) => !q || r.host?.toLowerCase().includes(q) || r.name.toLowerCase().includes(q) || r.description.toLowerCase().includes(q));
   return (
     <div className="github-repos">
       {error ? (
@@ -453,6 +453,7 @@ function GithubRepos({ chosen, onToggle }: { chosen: string[]; onToggle(url: str
                 >
                   {on ? <SquareCheck size={14} strokeWidth={1.75} /> : <Square size={14} strokeWidth={1.75} className="dim" />}
                   <span className="repo-name">{r.name}</span>
+                  {r.host && <span className="meta">{r.host}</span>}
                   {r.private && <Lock size={12} strokeWidth={1.75} className="dim" />}
                   <span className="meta ellipsis">{r.description}</span>
                 </button>

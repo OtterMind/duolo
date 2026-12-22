@@ -323,6 +323,38 @@ pub struct Task {
     /// The other repositories the task changes, each checked out on the task's branch under `root`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub companions: Vec<Checkout>,
+    /// Pull and merge requests of this task the user asked Duolo to keep an eye on, in the background
+    /// (see `duolo_engine::watch`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub review_watches: Vec<ReviewWatch>,
+}
+
+/// A pull request (GitLab: merge request) watched for its checks, comments and merging: the user hears about each
+/// change, and with `fix_ci` the writer gets failed checks to fix.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewWatch {
+    /// Which of the task's checkouts it is from (its name; empty for the main one of a single repository).
+    pub repo: String,
+    pub number: u64,
+    pub url: String,
+    #[serde(default)]
+    pub fix_ci: bool,
+    /// How it was when last looked at; None before the first look (nothing is reported then).
+    #[serde(default)]
+    pub seen: Option<ReviewSeen>,
+    /// The head commit whose failed checks were last sent to the writer: each push is sent once.
+    #[serde(default)]
+    pub fixed: String,
+}
+
+/// A watched review's state, as codes (`duolo_git::ReviewState::code`, `Checks::code`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewSeen {
+    pub state: String,
+    pub checks: String,
+    pub head: String,
+    /// Comments and reviews on it (`Hosting::activity`).
+    pub activity: u64,
 }
 
 /// A repository a multi-repo task changes besides its main one (see [`Task::companions`]).

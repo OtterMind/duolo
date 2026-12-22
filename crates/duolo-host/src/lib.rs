@@ -125,8 +125,9 @@ pub const QUIET_COMMANDS: &[&str] = &[
 
 pub fn start_loops(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
     let plans = Arc::new(duolo_core::wake::Signal::new());
-    spawn_snapshot_loop(state.clone(), ui, plans.clone());
+    spawn_snapshot_loop(state.clone(), ui.clone(), plans.clone());
     spawn_automation_loop(state.clone());
+    spawn_review_watch_loop(state.clone(), ui);
     spawn_plan_loop(state, plans);
 }
 
@@ -288,6 +289,22 @@ fn spawn_plan_loop(state: Arc<Runtime>, plans: Arc<duolo_core::wake::Signal>) {
         loop {
             live::start_plans(&state);
             plans.wait(PLAN_CHECK_EVERY);
+        }
+    });
+}
+
+/// Watched pull and merge requests (see `duolo_engine::review_watch`, which has the cost): each looked at when it is
+/// due, the user notified of what changed. On its own thread: a look asks the network and takes seconds.
+fn spawn_review_watch_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
+    thread::spawn(move || {
+        // gh and glab need the user's PATH and proxy settings.
+        duolo_core::process::await_shell_env();
+        let mut watcher = duolo_engine::review_watch::Watcher::default();
+        loop {
+            watcher.tick(&state.engine, std::time::Instant::now(), &|task, title, text| {
+                ui.notify(title, text, Some(task))
+            });
+            thread::sleep(duolo_engine::review_watch::CHECK_EVERY);
         }
     });
 }

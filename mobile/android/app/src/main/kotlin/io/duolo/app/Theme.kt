@@ -2,7 +2,6 @@ package io.duolo.app
 
 import io.duolo.app.core.AgentOption
 import io.duolo.app.core.Localizer
-import io.duolo.app.core.PhoneTheme
 import io.duolo.app.core.TaskRow
 import android.icu.text.DisplayContext
 import android.icu.text.MeasureFormat
@@ -20,7 +19,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -71,12 +69,10 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/**
- * 颜色，浅色和深色成对。和 iOS 的 Theme.swift 一致。
- * When the computer sends its theme (and the user follows it), the theme's color of the same name replaces the built-in one.
- */
+/** Phone colors depend only on the local appearance, including when paired with older desktops. */
 @Immutable
 data class Palette(
+    val dark: Boolean,
     val bg: Color, val raised: Color, val bubble: Color, val button: Color, val text: Color, val muted: Color, val dim: Color, val line: Color,
     /** 绿色按钮上的字。 */
     val onGreen: Color,
@@ -89,26 +85,16 @@ data class Palette(
     /** The tab bar's icons not shown: brighter than [dim] in the dark, over the glass (docs/design/mobile-tabbar). */
     val tabIcon: Color = gray,
 ) {
-    /** This palette with the theme's colors (name → `0xRRGGBB`) in place of the built-in ones. */
-    fun with(colors: Map<String, Long>): Palette {
-        fun pick(name: String, color: Color) = colors[name]?.let { Color(0xFF000000 or it) } ?: color
-        return Palette(
-            bg = pick("bg", bg), raised = pick("raised", raised), bubble = pick("bubble", bubble), button = pick("button", button),
-            text = pick("text", text), muted = pick("muted", muted), dim = pick("dim", dim), line = pick("line", line),
-            onGreen = pick("onGreen", onGreen), greenText = pick("greenText", greenText), greenSoft = pick("greenSoft", greenSoft),
-            wait = pick("wait", wait), bad = pick("bad", bad), write = pick("write", write), review = pick("review", review),
-            gray = pick("gray", gray), green = pick("green", green), tabIcon = pick("tabIcon", tabIcon),
-        )
-    }
-
     companion object {
         val Light = Palette(
+            dark = false,
             bg = Color(0xFFFFFFFF), raised = Color(0xFFF3F5F7), bubble = Color(0xFFEEF1F4), button = Color(0xFFE1E5EA), text = Color(0xFF1C2127),
             muted = Color(0xFF57606E), dim = Color(0xFF66707E), line = Color(0xFFE7EAEE), onGreen = Color(0xFF04210F), greenText = Color(0xFF007A3A),
             greenSoft = Color(0xFFE6F8EF), wait = Color(0xFF9A6700), bad = Color(0xFFD1242F), write = Color(0xFF0969DA), review = Color(0xFF8250DF),
             gray = Color(0xFF59636E),
         )
         val Dark = Palette(
+            dark = true,
             bg = Color(0xFF161616), raised = Color(0xFF222222), bubble = Color(0xFF262626), button = Color(0xFF2E2E2E), text = Color(0xFFE4E4E4),
             muted = Color(0xFFA3A3A3), dim = Color(0xFF8C8C8C), line = Color(0xFF2A2A2A), onGreen = Color(0xFF04210F), greenText = Color(0xFF07C160),
             greenSoft = Color(0xFF14301F), wait = Color(0xFFD29922), bad = Color(0xFFF85149), write = Color(0xFF4493F8), review = Color(0xFFAB7DF8),
@@ -129,13 +115,8 @@ private fun mona(weight: Int) = Font(R.font.mona_sans, FontWeight(weight), varia
 val MonaSans = FontFamily(mona(400), mona(500), mona(600))
 
 @Composable
-fun DuoloTheme(appearance: String, theme: PhoneTheme.Colors?, content: @Composable () -> Unit) {
-    val dark = when (appearance) {
-        "light" -> false
-        "dark" -> true
-        else -> isSystemInDarkTheme()
-    }
-    val p = if (dark) Palette.Dark.with(theme?.dark.orEmpty()) else Palette.Light.with(theme?.light.orEmpty())
+fun DuoloTheme(dark: Boolean, content: @Composable () -> Unit) {
+    val p = if (dark) Palette.Dark else Palette.Light
     // Material 的弹窗、菜单也用同一套颜色。
     val scheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(
         primary = p.greenText, onPrimary = p.onGreen, background = p.bg, onBackground = p.text, surface = p.bg, onSurface = p.text,
@@ -253,7 +234,7 @@ data class StateFill(val wait: Color, val bad: Color, val write: Color, val revi
     }
 }
 
-val stateFill: StateFill @Composable get() = if (palette == Palette.Dark) StateFill.Dark else StateFill.Light
+val stateFill: StateFill @Composable get() = if (palette.dark) StateFill.Dark else StateFill.Light
 
 /** [icon] 是上了色的 Octicon；审出问题时是圆里的问题数（[count]），等你确认是圆里的感叹号（[exclaim]），进行中是转的圈，这几种没有图标。[color] 是写成文字时的颜色。 */
 data class StatusStyle(

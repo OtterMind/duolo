@@ -276,6 +276,12 @@ host_commands! {
         Ok(duolo_git::base_branches(&repo)?.into_iter().map(BranchView::from).collect())
     }
 
+    fn review_bases(_host, repo: String) -> Vec<view::ReviewBase> {
+        Ok(duolo_git::review_bases(Path::new(&repo))?.into_iter().map(|r| view::ReviewBase {
+            branch: format!("origin/{}",r.branch), title:r.title, forge:r.forge, number:r.number,
+        }).collect())
+    }
+
     /// Git repositories in the usual code folders on this computer that aren't projects yet.
     fn discover_repos(host) -> Vec<RepoView> {
         let added: Vec<_> = host.engine().state().projects.iter().filter_map(|p| duolo_git::file_id(&p.root)).collect();
@@ -946,7 +952,7 @@ host_commands! {
         })
     }
 
-    /// Each of the task's repositories with its branch's pull request and how its checks went. Asks GitHub: called
+    /// Each of the task's repositories with its branch's pull request and how its checks went. Called
     /// when the user looks, not polled.
     fn task_pull_requests(host, task: u64) -> Vec<view::RepoPrView> {
         Ok(duolo_engine::changes::task_pull_requests(&host.engine, TaskId(task))?
@@ -958,13 +964,31 @@ host_commands! {
                     number: p.number,
                     url: p.url,
                     title: p.title,
-                    state: p.state,
+                    forge: p.forge,
+                    head: p.head,
+                    base: p.base,
+                    mergeable: p.mergeable.code(),
+                    state: p.state.code().into(),
                     draft: p.draft,
                     checks: p.checks.code(),
                 }),
                 error: r.error,
+                unhosted: r.unhosted,
             })
             .collect())
+    }
+
+    /// What stands between the task's repositories and their code host (see `duolo_git::diagnose`). Asked for by
+    /// the user.
+    fn hosting_check(host, task: u64) -> Vec<view::HostingCheckView> {
+        Ok(duolo_engine::hosted::diagnose(&host.engine, TaskId(task))?
+            .into_iter()
+            .map(|(name, diagnosis)| view::HostingCheckView { name, diagnosis })
+            .collect())
+    }
+
+    fn hosted_review(host, task: u64, target: duolo_engine::hosted::Target, action: duolo_engine::hosted::Action) -> view::HostedResult {
+        duolo_engine::hosted::run(&host.engine, TaskId(task), &target, action).map(view::HostedResult::from)
     }
 
     /// Which remote branches a pull request can go to, and the default.
@@ -972,6 +996,8 @@ host_commands! {
         let target = ops::pr_target(&host.engine, TaskId(task))?;
         Ok(view::PrTargetView {
             remote: target.remote,
+            forge: target.forge,
+            template: target.template,
             head: target.head,
             branches: target.branches,
             base: target.base,
@@ -994,7 +1020,7 @@ host_commands! {
             ops::pull_request(&host.engine, TaskId(task), &message, &title, &body, Some(&base), draft.unwrap_or(false))?;
         // The main repository's: the others show in the task's pull requests.
         let pr = prs.into_iter().next().ok_or(duolo_core::UserError::TaskNotFound)?;
-        Ok(view::PullRequestView { url: pr.url, existed: pr.existed, pushed_only: pr.pushed_only })
+        Ok(view::PullRequestView { forge: pr.forge, url: pr.url, existed: pr.existed, pushed_only: pr.pushed_only })
     }
 }
 

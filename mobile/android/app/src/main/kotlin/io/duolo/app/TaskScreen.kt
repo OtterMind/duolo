@@ -789,12 +789,15 @@ private fun PendingBubble(item: OutboxItem) {
         (item.command as? Command.SendMessage)?.let {
             if (images.isNotEmpty()) MessageImages(images, Modifier.alpha(0.6f).padding(start = 0.dp))
             val stroke = Stroke(3f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 9f)))
-            if (it.text.isNotEmpty()) Label(
-                it.text,
-                Modifier.drawBehind { drawRoundRect(outline, style = stroke, cornerRadius = CornerRadius(20.dp.toPx())) }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                color = palette.muted,
-            )
+            // Not delivered yet, or failed: selectable, to copy it, change it and send again.
+            if (it.text.isNotEmpty()) SelectionContainer {
+                Label(
+                    it.text,
+                    Modifier.drawBehind { drawRoundRect(outline, style = stroke, cornerRadius = CornerRadius(20.dp.toPx())) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    color = palette.muted,
+                )
+            }
         }
         Label(
             when {

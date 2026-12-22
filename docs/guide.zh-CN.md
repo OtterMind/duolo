@@ -36,7 +36,7 @@ irm "$site/install.ps1" | iex
 | Debian 12+ / Ubuntu 22.04+ | `Duolo_<版本>_amd64.deb` / `_arm64.deb`：`sudo apt install ./Duolo_<版本>_amd64.deb` | 装新的 `.deb` |
 | Fedora、RHEL 等用 rpm 的系统 | `Duolo-<版本>-1.x86_64.rpm` / `.aarch64.rpm`：`sudo dnf install ./Duolo-<版本>-1.x86_64.rpm` | 装新的 `.rpm` |
 
-有新版本时设置齿轮旁边会多一个小图标，点一下就更新并重启（不想让它在后台检查，可以在「设置 → 关于」里关掉）。装了的 Agent 有新版本时也显示这个图标：Duolo 每天检查两次，图标上的数字是能更新的个数。点开是一个列表：「升级」在终端窗口里运行 Agent 自己的升级命令，× 跳过这个版本。升级后版本还是没跟上的（比如 Homebrew 这类安装方式还没提供新版本），之后不再提醒这个版本。Duolo 不会自己升级 Agent；不想检查，在「设置 → 关于」里关掉「检查 Agent 更新」。Linux 上需要 WebKitGTK 4.1（Ubuntu 22.04+ / Debian 12+ 自带）。桌面应用启动时会把 `duolo` 命令写到 `~/.duolo/bin`；用安装包而不是脚本装的，想在自己的终端里用，把这个目录加到 PATH。
+有新版本时设置齿轮旁边会多一个小图标，点一下就更新并重启（不想让它在后台检查，可以在「设置 → 关于」里关掉）。装了的 Agent 有新版本时也显示这个图标：Duolo 每天检查两次，图标上的数字是能更新的个数。点开是一个列表：「升级」在终端窗口里运行 Agent 自己的升级命令，× 跳过这个版本。升级后版本还是没跟上的（比如 Homebrew 这类安装方式还没提供新版本），之后不再提醒这个版本。Duolo 不会自己升级 Agent；不想检查，在「设置 → Agent」里关掉「检查 Agent 更新」。这一页也列出每个 Agent 和它的版本，没装的、太旧的、没登录的点一下就能安装、升级或登录。Linux 上需要 WebKitGTK 4.1（Ubuntu 22.04+ / Debian 12+ 自带）。桌面应用启动时会把 `duolo` 命令写到 `~/.duolo/bin`；用安装包而不是脚本装的，想在自己的终端里用，把这个目录加到 PATH。
 
 用 Homebrew 装的，`brew upgrade --cask duolo` 也能更新，`brew uninstall --cask duolo` 卸载（加 `--zap` 连 `~/.duolo` 一起删）。
 

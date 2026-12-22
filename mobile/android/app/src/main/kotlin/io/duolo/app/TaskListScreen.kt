@@ -2,6 +2,7 @@ package io.duolo.app
 
 import io.duolo.app.core.Command
 import io.duolo.app.core.Feature
+import io.duolo.app.core.Fold
 import io.duolo.app.core.OutboxItem
 import io.duolo.app.core.SyncEngine
 import io.duolo.app.core.TaskOverview
@@ -106,6 +107,8 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: () -> Unit) {
     var addingProject by remember { mutableStateOf(false) }
     /** The folder of a project being added from here: shown once it is in. */
     var awaiting by rememberSaveable { mutableStateOf<String?>(null) }
+    /** The automations whose folded tasks are shown ([Fold.id]). */
+    var openFolds by rememberSaveable { mutableStateOf(listOf<String>()) }
     if (addingProject) AddProjectSheet({ addingProject = false }) { awaiting = it }
     // A project added from here: its tasks are shown once the computer has it.
     LaunchedEffect(model.projects.map { it.id }, awaiting) {
@@ -122,8 +125,10 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: () -> Unit) {
         q.isEmpty() || listOf(model.title(row.task), row.detail, row.task.branch, model.project(row.task.project)?.name.orEmpty())
             .any { it.contains(q, ignoreCase = true) }
     }
-    // 分好组的任务：组的顺序和组内顺序都是 TaskRow.rows 排好的。
-    val sections = TaskRow.Group.entries.map { group -> group to visible.filter { it.group == group } }.filter { it.second.isNotEmpty() }
+    // The tasks automations started are folded, one fold per automation; searching shows every match as it is.
+    val (unfolded, folds) = if (q.isEmpty()) TaskRow.fold(all) else visible to emptyList()
+    // Grouped tasks: the order of the groups and within each group is the one TaskRow.rows sorted.
+    val sections = TaskRow.Group.entries.map { group -> group to unfolded.filter { it.group == group } }.filter { it.second.isNotEmpty() }
     // 电脑还没收到的新任务，也要看得到。
     val waiting = model.outbox.filter { item ->
         val create = item.command as? Command.CreateTask
@@ -160,21 +165,25 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: () -> Unit) {
                 ) {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp + LocalTabBarInset.current)) {
                         items(waiting, { it.id }) { PendingRow(it) }
+                        @Composable
+                        fun taskRow(row: TaskRow, indent: Boolean = false) = SwipeRow(
+                            canAnswer = row.state == TaskRow.State.NeedsYou && row.task.prompt != null,
+                            answer = { answering = row.id },
+                            close = { closing = row.task },
+                        ) { TaskRowView(row, showProject = project == null, indent = indent) { open(row.id) } }
                         for ((group, rows) in sections) {
-                            item(group) {
-                                Label(
-                                    "${t(group.key)} · ${rows.size}", Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 2.dp)
-                                        .semantics { heading() },
-                                    size = 13.sp, weight = FontWeight.Medium, color = palette.muted,
-                                )
+                            item(group) { GroupHeading(t(group.key), rows.size) }
+                            items(rows, { it.id }) { taskRow(it) }
+                        }
+                        if (folds.isNotEmpty()) item("folds") { GroupHeading(t("automation.title"), folds.size) }
+                        for (fold in folds) {
+                            val shown = fold.id in openFolds
+                            item("fold:" + fold.id) {
+                                FoldRowView(fold, shown, showProject = project == null) {
+                                    openFolds = if (shown) openFolds - fold.id else openFolds + fold.id
+                                }
                             }
-                            items(rows, { it.id }) { row ->
-                                SwipeRow(
-                                    canAnswer = row.state == TaskRow.State.NeedsYou && row.task.prompt != null,
-                                    answer = { answering = row.id },
-                                    close = { closing = row.task },
-                                ) { TaskRowView(row, showProject = project == null) { open(row.id) } }
-                            }
+                            if (shown) items(fold.rows, { it.id }) { taskRow(it, indent = true) }
                         }
                         // The computer sends the tasks that need you, are at work or changed lately; older ones a page at a time.
                         if (model.hasOlderTasks) item("older") {
@@ -217,6 +226,40 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: () -> Unit) {
             },
             dismissButton = { TextButton({ closing = null }) { Label(t("common.cancel"), weight = FontWeight.Medium) } },
         )
+    }
+}
+
+@Composable
+private fun GroupHeading(title: String, count: Int) = Label(
+    "$title · $count", Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 2.dp).semantics { heading() },
+    size = 13.sp, weight = FontWeight.Medium, color = palette.muted,
+)
+
+/** An automation's folded tasks: its name, how many and how many are at work; tapping shows or hides them. As on iOS. */
+@Composable
+private fun FoldRowView(fold: Fold, open: Boolean, showProject: Boolean, toggle: () -> Unit) {
+    val model = LocalModel.current
+    val t = model.t
+    val count = fold.rows.size.toString()
+    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = toggle).padding(horizontal = 16.dp).semantics(mergeDescendants = true) {}) {
+        Row(Modifier.padding(vertical = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(R.drawable.ic_clock, size = 15.dp, tint = palette.muted)
+                    Label(fold.name, Modifier.weight(1f, fill = false), weight = FontWeight.SemiBold, maxLines = 1)
+                    // Looking at every project: the project next to the name, as on task rows.
+                    if (showProject) model.project(fold.project)?.let { RepoTag(model.label(it)) }
+                }
+                Label(
+                    if (fold.active > 0) t("mobile.fold.active", "count" to count, "active" to fold.active.toString()) else t("mobile.fold.count", "count" to count),
+                    size = 14.sp, color = palette.muted, maxLines = 1,
+                )
+            }
+            // Writing or reviewing, the spinner alone: the line above says how many are at work.
+            if (fold.active > 0) Box(Modifier.clearAndSetSemantics {}) { StatusBadge(statusStyle(TaskRow.State.Writing, t), 18.dp) }
+            Icon(if (open) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right, size = 14.dp, tint = palette.muted)
+        }
+        HorizontalDivider(color = palette.line)
     }
 }
 
@@ -362,7 +405,7 @@ fun rememberTick(): Long {
 }
 
 @Composable
-private fun TaskRowView(row: TaskRow, showProject: Boolean, onClick: () -> Unit) {
+private fun TaskRowView(row: TaskRow, showProject: Boolean, indent: Boolean = false, onClick: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
     // 名字旁边的小标签：项目（看全部时）和仓库。
@@ -379,7 +422,10 @@ private fun TaskRowView(row: TaskRow, showProject: Boolean, onClick: () -> Unit)
     val diff = row.task.diff?.takeIf { it.files > 0 }
     // 和电脑侧边栏一样：左边两行（写代码的模型图标和名字；分支和改了多少），右边状态。
     // 模型图标放在名字前面、和名字一样高，两行文字都顶到左边，不单独占一列。
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp).semantics(mergeDescendants = true) {}) {
+    Column(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = if (indent) 32.dp else 16.dp, end = 16.dp)
+            .semantics(mergeDescendants = true) {},
+    ) {
         Row(Modifier.padding(vertical = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

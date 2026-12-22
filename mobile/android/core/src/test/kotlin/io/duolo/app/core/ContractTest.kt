@@ -628,6 +628,19 @@ class BehaviorContractTest {
     }
 
     @Test
+    fun folds() {
+        val c = contract.at("folds")
+        val (rows, folds) = TaskRow.fold(TaskRow.rows(c.at("tasks").jsonArray.map(::task)))
+        assertEquals(c.at("rows").jsonArray.map { it.jsonPrimitive.long }, rows.map { it.id })
+        assertEquals(c.at("folds").jsonArray.map { it.at("name").string }, folds.map { it.name })
+        assertEquals(c.at("folds").jsonArray.map { it.at("project").string }, folds.map { it.project })
+        for ((fold, want) in folds.zip(c.at("folds").jsonArray)) {
+            assertEquals(fold.name, want.at("rows").jsonArray.map { it.jsonPrimitive.long }, fold.rows.map { it.id })
+            assertEquals(fold.name, want.at("active").jsonPrimitive.int, fold.active)
+        }
+    }
+
+    @Test
     fun timelines() {
         for (c in contract.at("timeline").jsonArray) {
             val t = Timeline(c.at("events").jsonArray.map { TaskEvent.parse(it.jsonObject) })

@@ -100,6 +100,23 @@ data class TaskRow(val task: TaskOverview) {
         }
 
     companion object {
+        /**
+         * Takes the tasks automations started out of [rows] (sorted by [rows]): an automation (its name in its project) with
+         * two or more of them that don't need you gets one fold; the ones that need you (their group, or review findings
+         * waiting for your decision as [Pending] counts them), and an automation's only task, stay where they were. Folds come newest first, then by name, then by project (contract `folds`).
+         */
+        fun fold(rows: List<TaskRow>): Pair<List<TaskRow>, List<Fold>> {
+            fun key(row: TaskRow) = row.task.automation
+                ?.takeIf { row.group != Group.Attention && (row.task.review?.unlookedCount ?: 0) == 0 && it.isNotEmpty() }
+                ?.let { row.task.project to it }
+            val byKey = rows.mapNotNull { row -> key(row)?.let { it to row } }.groupBy({ it.first }, { it.second }).filterValues { it.size >= 2 }
+            if (byKey.isEmpty()) return rows to emptyList()
+            val kept = rows.filter { key(it) !in byKey }
+            val folds = byKey.map { (key, rows) -> Fold(key.first, key.second, rows) }
+                .sortedWith(compareByDescending<Fold> { it.updatedAt }.thenBy { it.name }.thenBy { it.project })
+            return kept to folds
+        }
+
         fun rows(tasks: List<TaskOverview>): List<TaskRow> =
             tasks.map(::TaskRow).sortedWith(compareBy<TaskRow> { it.group }.thenByDescending { it.task.updatedAt }.thenByDescending { it.id })
 
@@ -127,6 +144,25 @@ data class TaskRow(val task: TaskOverview) {
             }
         }
     }
+}
+
+/** The tasks an automation started, folded together so its runs don't bury the rest of the list: see [TaskRow.fold]. */
+data class Fold(
+    /** The project its tasks are in: automations of different projects may share a name. */
+    val project: String,
+    /** The automation's name ([TaskOverview.automation]). */
+    val name: String,
+    /** Its tasks, in the order of [TaskRow.rows]. */
+    val rows: List<TaskRow>,
+) {
+    /** How many of them are writing or reviewing. */
+    val active: Int get() = rows.count { it.group == TaskRow.Group.Active }
+
+    /** When the newest of them changed (Unix milliseconds). */
+    val updatedAt: Long get() = rows.maxOf { it.task.updatedAt }
+
+    /** Tells it apart from another project's automation of the same name. */
+    val id: String get() = project + "\u001f" + name
 }
 
 /** What the line under the home screen's title says about the tasks at work: see [TaskRow.crewSummary]. */

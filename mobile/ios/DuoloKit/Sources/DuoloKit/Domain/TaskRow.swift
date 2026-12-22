@@ -116,6 +116,44 @@ public struct TaskRow: Hashable, Sendable, Identifiable {
         return crew.isEmpty ? nil : .done(crew.count)
     }
 
+    /// The tasks an automation started, folded together so its runs don't bury the rest of the list (contract `folds`).
+    public struct Fold: Hashable, Sendable, Identifiable {
+        /// The project its tasks are in: automations of different projects may share a name.
+        public let project: String
+        /// The automation's name (`TaskOverview.automation`).
+        public let name: String
+        /// Its tasks, in the order of `rows`.
+        public let rows: [TaskRow]
+
+        public var id: String { project + "\u{1f}" + name }
+        /// How many of them are writing or reviewing.
+        public var active: Int { rows.filter { $0.group == .active }.count }
+        /// When the newest of them changed (Unix milliseconds).
+        public var updatedAt: Int64 { rows.map(\.task.updatedAt).max() ?? 0 }
+    }
+
+    /// Takes the tasks automations started out of `rows` (sorted by `rows`): an automation (its name in its project) with
+    /// two or more of them that don't need you gets one fold; the ones that need you (their group, or review findings
+    /// waiting for your decision as `Pending` counts them), and an automation's only task, stay where they were. Folds come newest first, then by name, then by project (contract `folds`).
+    public static func fold(_ rows: [TaskRow]) -> (rows: [TaskRow], folds: [Fold]) {
+        struct Key: Hashable { let project: String, name: String }
+        func key(_ row: TaskRow) -> Key? {
+            guard row.group != .attention, (row.task.review?.unlookedCount ?? 0) == 0, let name = row.task.automation, !name.isEmpty
+            else { return nil }
+            return Key(project: row.task.project, name: name)
+        }
+        var byKey: [Key: [TaskRow]] = [:]
+        for row in rows { if let k = key(row) { byKey[k, default: []].append(row) } }
+        byKey = byKey.filter { $0.value.count >= 2 }
+        guard !byKey.isEmpty else { return (rows, []) }
+        let kept = rows.filter { row in key(row).map { byKey[$0] == nil } ?? true }
+        let folds = byKey.map { Fold(project: $0.key.project, name: $0.key.name, rows: $0.value) }.sorted { a, b in
+            if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
+            return a.name != b.name ? a.name < b.name : a.project < b.project
+        }
+        return (kept, folds)
+    }
+
     public static func rows(_ tasks: [TaskOverview]) -> [TaskRow] {
         tasks.map(TaskRow.init).sorted { a, b in
             if a.group != b.group { return a.group.order < b.group.order }

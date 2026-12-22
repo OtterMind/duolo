@@ -4184,9 +4184,30 @@ body.is-dragging-pane * {
   border-radius: 12px;
   border: 1.5px dashed var(--line-strong);
   color: var(--dim);
-  transition: background 0.12s, border-color 0.12s;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
-.dropzone.is-over {
+button.dropzone {
+  width: 100%;
+  padding: 12px 16px;
+  cursor: pointer;
+}
+button.dropzone:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--line-focus);
+  color: var(--text);
+}
+button.dropzone:focus-visible {
+  outline: none;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
+  color: var(--text);
+}
+button.dropzone:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.dropzone.is-over,
+button.dropzone.is-over:hover:not(:disabled) {
   border-color: var(--focus);
   background: rgba(var(--focus-rgb), 0.07);
   color: var(--link-strong);
@@ -4450,7 +4471,8 @@ body.is-dragging-pane * {
   color: var(--pass);
 }
 .onboard-drop {
-  height: 84px;
+  height: auto;
+  min-height: 84px;
   flex-direction: row;
 }
 .onboard-choices {

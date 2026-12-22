@@ -2,8 +2,6 @@ package io.duolo.app
 
 import io.duolo.app.core.AppError
 import io.duolo.app.core.Feature
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Switch
 import io.duolo.app.core.Command
 import io.duolo.app.core.needsLook
 import io.duolo.app.core.Computer
@@ -24,7 +22,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.layout.Spacer
@@ -304,14 +301,6 @@ fun SettingsScreen(addComputer: () -> Unit, accounts: () -> Unit) {
                 Choice(t("settings.language"), languages.first { it.first == model.language }.second, languages, model::setLanguagePreference)
                 val looks = listOf("auto" to t("mobile.settings.system"), "light" to t("mobile.settings.light"), "dark" to t("mobile.settings.dark"))
                 Choice(t("mobile.settings.appearance"), looks.first { it.first == model.appearance }.second, looks, model::setAppearancePreference)
-                Row(
-                    Modifier.fillMaxWidth().toggleable(model.followTheme, role = Role.Switch, onValueChange = model::setFollowThemePreference)
-                        .padding(vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Label(t("mobile.settings.followTheme"), Modifier.weight(1f))
-                    Switch(model.followTheme, null, colors = SwitchDefaults.colors(checkedTrackColor = palette.green, checkedThumbColor = Color.White))
-                }
                 Label(t("access.title"), Modifier.padding(top = 12.dp), size = 13.sp, color = palette.dim)
                 SystemAccess()
                 model.current?.let { computer ->

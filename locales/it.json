@@ -727,7 +727,6 @@
   "mobile.settings.system": "Come il sistema",
   "mobile.settings.light": "Chiaro",
   "mobile.settings.dark": "Scuro",
-  "mobile.settings.followTheme": "Usa il tema del computer",
   "mobile.settings.disconnect": "Scollega questo computer",
   "mobile.settings.disconnectTitle": "Scollegare {computer}?",
   "mobile.settings.disconnectBody": "Questo telefono dimentica attività e messaggi. Sul computer non cambia nulla.",
@@ -2813,5 +2812,9 @@
   "projectRepos.resetBase": "Riparti dal branch attivo",
   "projectRepos.remove": "Rimuovi",
   "projectRepos.done": "Fatto",
-  "sidebar.cloning": "Clonazione {percent}%"
+  "sidebar.cloning": "Clonazione {percent}%",
+  "crash.window": "La finestra ha riscontrato un problema e non può essere mostrata.",
+  "crash.pane": "La pagina di questa attività ha riscontrato un problema e non può essere mostrata. Le altre attività funzionano ancora.",
+  "crash.reload": "Ricarica finestra",
+  "crash.retry": "Riprova"
 }

@@ -727,7 +727,6 @@
   "mobile.settings.system": "Wie das System",
   "mobile.settings.light": "Hell",
   "mobile.settings.dark": "Dunkel",
-  "mobile.settings.followTheme": "Design des Computers verwenden",
   "mobile.settings.disconnect": "Diesen Computer trennen",
   "mobile.settings.disconnectTitle": "{computer} trennen?",
   "mobile.settings.disconnectBody": "Dieses Telefon vergisst seine Aufgaben und Nachrichten. Auf deinem Computer ändert sich nichts.",
@@ -2813,5 +2812,9 @@
   "projectRepos.resetBase": "Wieder vom ausgecheckten Branch starten",
   "projectRepos.remove": "Entfernen",
   "projectRepos.done": "Fertig",
-  "sidebar.cloning": "Klont {percent} %"
+  "sidebar.cloning": "Klont {percent} %",
+  "crash.window": "Im Fenster ist ein Problem aufgetreten, es kann nicht angezeigt werden.",
+  "crash.pane": "Auf der Seite dieser Aufgabe ist ein Problem aufgetreten, sie kann nicht angezeigt werden. Andere Aufgaben funktionieren weiterhin.",
+  "crash.reload": "Fenster neu laden",
+  "crash.retry": "Erneut versuchen"
 }

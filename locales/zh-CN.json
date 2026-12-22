@@ -727,7 +727,6 @@
   "mobile.settings.system": "跟随系统",
   "mobile.settings.light": "浅色",
   "mobile.settings.dark": "深色",
-  "mobile.settings.followTheme": "跟随电脑的主题",
   "mobile.settings.disconnect": "断开这台电脑",
   "mobile.settings.disconnectTitle": "断开 {computer}？",
   "mobile.settings.disconnectBody": "这台手机会清除它的任务和消息，电脑上的内容不受影响。",
@@ -2813,5 +2812,9 @@
   "projectRepos.resetBase": "改回从当前检出的分支开始",
   "projectRepos.remove": "移除",
   "projectRepos.done": "完成",
-  "sidebar.cloning": "克隆中 {percent}%"
+  "sidebar.cloning": "克隆中 {percent}%",
+  "crash.window": "窗口出了问题，无法显示。",
+  "crash.pane": "这个任务的页面出了问题，无法显示。其他任务不受影响。",
+  "crash.reload": "重新加载窗口",
+  "crash.retry": "重试"
 }

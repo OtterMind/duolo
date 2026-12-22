@@ -727,7 +727,6 @@
   "mobile.settings.system": "Theo hệ thống",
   "mobile.settings.light": "Sáng",
   "mobile.settings.dark": "Tối",
-  "mobile.settings.followTheme": "Dùng chủ đề của máy tính",
   "mobile.settings.disconnect": "Ngắt máy tính này",
   "mobile.settings.disconnectTitle": "Ngắt {computer}?",
   "mobile.settings.disconnectBody": "Điện thoại này sẽ quên các tác vụ và tin nhắn. Không có gì thay đổi trên máy tính.",
@@ -2813,5 +2812,9 @@
   "projectRepos.resetBase": "Quay lại bắt đầu từ nhánh đang checkout",
   "projectRepos.remove": "Bỏ",
   "projectRepos.done": "Xong",
-  "sidebar.cloning": "Đang sao chép {percent}%"
+  "sidebar.cloning": "Đang sao chép {percent}%",
+  "crash.window": "Cửa sổ gặp sự cố và không thể hiển thị.",
+  "crash.pane": "Trang của tác vụ này gặp sự cố và không thể hiển thị. Các tác vụ khác vẫn hoạt động.",
+  "crash.reload": "Tải lại cửa sổ",
+  "crash.retry": "Thử lại"
 }

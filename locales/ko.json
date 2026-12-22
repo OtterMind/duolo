@@ -727,7 +727,6 @@
   "mobile.settings.system": "시스템 설정",
   "mobile.settings.light": "라이트",
   "mobile.settings.dark": "다크",
-  "mobile.settings.followTheme": "컴퓨터 테마 따르기",
   "mobile.settings.disconnect": "이 컴퓨터 연결 해제",
   "mobile.settings.disconnectTitle": "{computer} 연결을 해제할까요?",
   "mobile.settings.disconnectBody": "이 휴대폰에서 작업과 메시지가 지워집니다. 컴퓨터의 내용은 바뀌지 않습니다.",
@@ -2813,5 +2812,9 @@
   "projectRepos.resetBase": "체크아웃된 브랜치에서 시작하도록 되돌리기",
   "projectRepos.remove": "제거",
   "projectRepos.done": "완료",
-  "sidebar.cloning": "복제 중 {percent}%"
+  "sidebar.cloning": "복제 중 {percent}%",
+  "crash.window": "창에 문제가 생겨 표시할 수 없습니다.",
+  "crash.pane": "이 작업의 페이지에 문제가 생겨 표시할 수 없습니다. 다른 작업은 계속 사용할 수 있습니다.",
+  "crash.reload": "창 다시 불러오기",
+  "crash.retry": "다시 시도"
 }

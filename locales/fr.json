@@ -727,7 +727,6 @@
   "mobile.settings.system": "Comme le système",
   "mobile.settings.light": "Clair",
   "mobile.settings.dark": "Sombre",
-  "mobile.settings.followTheme": "Utiliser le thème de l'ordinateur",
   "mobile.settings.disconnect": "Déconnecter cet ordinateur",
   "mobile.settings.disconnectTitle": "Déconnecter {computer} ?",
   "mobile.settings.disconnectBody": "Ce téléphone oubliera ses tâches et ses messages. Rien ne change sur votre ordinateur.",
@@ -2813,5 +2812,9 @@
   "projectRepos.resetBase": "Repartir de la branche extraite",
   "projectRepos.remove": "Retirer",
   "projectRepos.done": "Terminé",
-  "sidebar.cloning": "Clonage {percent} %"
+  "sidebar.cloning": "Clonage {percent} %",
+  "crash.window": "La fenêtre a rencontré un problème et ne peut pas s'afficher.",
+  "crash.pane": "La page de cette tâche a rencontré un problème et ne peut pas s'afficher. Les autres tâches fonctionnent toujours.",
+  "crash.reload": "Recharger la fenêtre",
+  "crash.retry": "Réessayer"
 }

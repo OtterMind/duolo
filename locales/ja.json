@@ -727,7 +727,6 @@
   "mobile.settings.system": "システムに合わせる",
   "mobile.settings.light": "ライト",
   "mobile.settings.dark": "ダーク",
-  "mobile.settings.followTheme": "パソコンのテーマに合わせる",
   "mobile.settings.disconnect": "このコンピュータとの接続を解除",
   "mobile.settings.disconnectTitle": "{computer} との接続を解除しますか？",
   "mobile.settings.disconnectBody": "このスマートフォンからタスクとメッセージが消去されます。コンピュータ側は変わりません。",
@@ -2813,5 +2812,9 @@
   "projectRepos.resetBase": "チェックアウト中のブランチから始めるように戻す",
   "projectRepos.remove": "削除",
   "projectRepos.done": "完了",
-  "sidebar.cloning": "クローン中 {percent}%"
+  "sidebar.cloning": "クローン中 {percent}%",
+  "crash.window": "ウィンドウで問題が発生したため、表示できません。",
+  "crash.pane": "このタスクのページで問題が発生したため、表示できません。ほかのタスクは引き続き使えます。",
+  "crash.reload": "ウィンドウを再読み込み",
+  "crash.retry": "再試行"
 }

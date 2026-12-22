@@ -727,7 +727,6 @@
   "mobile.settings.system": "Same as system",
   "mobile.settings.light": "Light",
   "mobile.settings.dark": "Dark",
-  "mobile.settings.followTheme": "Use the Computer's Theme",
   "mobile.settings.disconnect": "Disconnect This Computer",
   "mobile.settings.disconnectTitle": "Disconnect {computer}?",
   "mobile.settings.disconnectBody": "This phone forgets its tasks and messages. Nothing on your computer changes.",
@@ -2813,5 +2812,9 @@
   "projectRepos.resetBase": "Start from the checked-out branch again",
   "projectRepos.remove": "Remove",
   "projectRepos.done": "Done",
-  "sidebar.cloning": "Cloning {percent}%"
+  "sidebar.cloning": "Cloning {percent}%",
+  "crash.window": "This window ran into a problem and couldn't be shown.",
+  "crash.pane": "This task's page ran into a problem and couldn't be shown. Other tasks still work.",
+  "crash.reload": "Reload window",
+  "crash.retry": "Try again"
 }

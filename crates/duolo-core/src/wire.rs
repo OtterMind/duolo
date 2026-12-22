@@ -826,8 +826,7 @@ pub struct Overview {
     /// The bot asks you to pick one of a few options (see [`crate::BotAsk`]): one more thing waiting for you. Old phones ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_ask: Option<BotAskOverview>,
-    /// The computer's theme, when the user picked one there; the phone uses it unless its own setting says
-    /// not to. Old phones ignore it.
+    /// Legacy desktop colors. New hosts omit this field and phones choose their own appearance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<PhoneTheme>,
     /// What this computer can do beyond the first version, by name ([`feature`]); phones grey out the rest and say
@@ -966,10 +965,7 @@ pub struct BotWakeOverview {
     pub when: String,
 }
 
-/// Phone palette colors (`#rrggbb`) by name, for light and dark mode (the same when the theme has one mode).
-/// Names: `bg`, `raised`, `bubble`, `button`, `text`, `muted`, `dim`, `line`, `green`, `onGreen`,
-/// `greenText`, `greenSoft`, `wait`, `bad`, `write`, `review`, `gray` (see docs/mobile.md). Unknown names are
-/// ignored and missing ones keep the phone's own color.
+/// Legacy palette retained for wire and cached overview compatibility.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhoneTheme {

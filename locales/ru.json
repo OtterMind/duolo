@@ -2810,5 +2810,9 @@
   "projectRepos.resetBase": "Снова начинать с текущей ветки",
   "projectRepos.remove": "Убрать",
   "projectRepos.done": "Готово",
-  "sidebar.cloning": "Клонирование {percent}%"
+  "sidebar.cloning": "Клонирование {percent}%",
+  "crash.window": "В окне произошла ошибка, его не удаётся показать.",
+  "crash.pane": "На странице этой задачи произошла ошибка, её не удаётся показать. Остальные задачи работают.",
+  "crash.reload": "Перезагрузить окно",
+  "crash.retry": "Повторить"
 }

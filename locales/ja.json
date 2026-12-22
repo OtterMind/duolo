@@ -2810,5 +2810,9 @@
   "projectRepos.resetBase": "チェックアウト中のブランチから始めるように戻す",
   "projectRepos.remove": "削除",
   "projectRepos.done": "完了",
-  "sidebar.cloning": "クローン中 {percent}%"
+  "sidebar.cloning": "クローン中 {percent}%",
+  "crash.window": "ウィンドウで問題が発生したため、表示できません。",
+  "crash.pane": "このタスクのページで問題が発生したため、表示できません。ほかのタスクは引き続き使えます。",
+  "crash.reload": "ウィンドウを再読み込み",
+  "crash.retry": "再試行"
 }

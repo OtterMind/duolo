@@ -1,3 +1,5 @@
+// First: built-ins older WebKit lacks, before any code that may call them.
+import "./lib/compat";
 import React from "react";
 import ReactDOM from "react-dom/client";
 // 字体参考 Warp：界面用 Roboto，终端和代码用 Hack，都随应用打包，三个系统看起来一样。
@@ -12,6 +14,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api } from "./lib/api";
 
 import { App } from "./App";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { I18nProvider, loadInitialLocale } from "./i18n";
 import { parkFocusOffInput } from "./lib/focus";
 import { onVisibility } from "./lib/visibility";
@@ -57,7 +60,9 @@ followHostAgents();
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <I18nProvider>
-      <App />
+      <ErrorBoundary scope="window">
+        <App />
+      </ErrorBoundary>
     </I18nProvider>
   </React.StrictMode>,
 );

@@ -1,4 +1,3 @@
-Update Duolo on your computer to v0.2.47 to get these improvements when working from your phone.
-• Messages waiting to be sent stay queued when an agent restarts or switches accounts.
-• Task history stays in order when the desktop app and command line record updates at the same time.
-• OpenCode 2 can start in a terminal without an unsupported model option.
+Update Duolo on your computer to v0.2.48 to get these improvements.
+• On macOS 12 and early macOS 13, opening a chat no longer leaves the Duolo window blank.
+• If a task's page fails to show, Duolo shows what went wrong in its place and the other tasks keep working.

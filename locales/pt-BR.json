@@ -2810,5 +2810,9 @@
   "projectRepos.resetBase": "Voltar a partir do branch atual",
   "projectRepos.remove": "Remover",
   "projectRepos.done": "Concluído",
-  "sidebar.cloning": "Clonando {percent}%"
+  "sidebar.cloning": "Clonando {percent}%",
+  "crash.window": "A janela teve um problema e não pode ser exibida.",
+  "crash.pane": "A página desta tarefa teve um problema e não pode ser exibida. As outras tarefas continuam funcionando.",
+  "crash.reload": "Recarregar janela",
+  "crash.retry": "Tentar novamente"
 }

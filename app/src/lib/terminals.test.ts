@@ -7,10 +7,14 @@ vi.mock("@xterm/xterm", () => ({
     parser = { registerOscHandler() {} };
     loadAddon() {}
     registerLinkProvider() { return { dispose: vi.fn() }; }
-    attachCustomKeyEventHandler() {}
+    customKeyHandler: ((e: KeyboardEvent) => boolean) | null = null;
+    attachCustomKeyEventHandler(handler: (e: KeyboardEvent) => boolean) {
+      this.customKeyHandler = handler;
+    }
     onData() {}
     onWriteParsed() {}
     onResize() {}
+    input = vi.fn();
     reset = vi.fn();
     write = vi.fn();
     dispose = vi.fn();
@@ -20,7 +24,13 @@ vi.mock("@xterm/addon-fit", () => ({ FitAddon: class {} }));
 vi.mock("@xterm/addon-unicode11", () => ({ Unicode11Addon: class {} }));
 vi.mock("@xterm/addon-webgl", () => ({ WebglAddon: class {} }));
 vi.mock("@xterm/addon-web-links", () => ({ WebLinksAddon: class {} }));
-vi.mock("./platform", () => ({ isMac: true }));
+vi.mock("./platform", () => ({
+  isMac: true,
+  isWindows: false,
+  composing: (e: KeyboardEvent) => e.isComposing || e.keyCode === 229,
+  forcesTerminalSelection: () => false,
+  reflowsCursorLine: false,
+}));
 vi.mock("./api", () => ({
   agentKey: ({ task, agent }: { task: number; agent: number }) => `${task}:${agent}`,
   api: { attach: vi.fn(), closeShell: vi.fn() },
@@ -142,4 +152,69 @@ it("ignores a close reply that arrives after task disposal", async () => {
   finish();
   await closing;
   expect(terminals.terminalFor(shell)).toBe(next);
+});
+
+it("passes Ctrl+Left/Right through on macOS while mapping Cmd/Option and Linux Ctrl navigation", async () => {
+  const key = (k: "ArrowLeft" | "ArrowRight", extra: Partial<KeyboardEvent> = {}) => {
+    const preventDefault = vi.fn();
+    const ev = { type: "keydown", key: k, code: k, keyCode: k === "ArrowLeft" ? 37 : 39, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, isComposing: false, preventDefault, ...extra } as unknown as KeyboardEvent;
+    return { ev, preventDefault };
+  };
+
+  // macOS (top-level mock)
+  const macTerm = terminals.terminalFor(ref)!.term as unknown as { customKeyHandler: (e: KeyboardEvent) => boolean; input: ReturnType<typeof vi.fn> };
+  for (const [init, expected, handled] of [
+    [{ metaKey: true }, "\x01", false],
+    [{ altKey: true }, "\x1bb", false],
+    [{ ctrlKey: true }, null, true],
+    [{ metaKey: true, altKey: true }, null, false],
+    [{ metaKey: true, keyCode: 229 }, null, false],
+    [{ altKey: true, isComposing: true }, null, false],
+  ] as const) {
+    const { ev, preventDefault } = key("ArrowLeft", init);
+    expect(macTerm.customKeyHandler(ev)).toBe(handled);
+    if (expected) {
+      expect(preventDefault).toHaveBeenCalledTimes(1);
+      expect(macTerm.input).toHaveBeenLastCalledWith(expected, true);
+    } else {
+      expect(preventDefault).not.toHaveBeenCalled();
+    }
+  }
+  expect(macTerm.input).toHaveBeenCalledTimes(2);
+  const { ev: macRight, preventDefault: macRightPrevent } = key("ArrowRight", { ctrlKey: true });
+  expect(macTerm.customKeyHandler(macRight)).toBe(true);
+  expect(macRightPrevent).not.toHaveBeenCalled();
+
+  // Linux & Windows
+  for (const [os, ctrlHandled, ctrlInput] of [
+    [{ isMac: false, isWindows: false }, false, ["\x1bb", "\x1bf"]],
+    [{ isMac: false, isWindows: true }, true, null],
+  ] as const) {
+    vi.resetModules();
+    vi.doMock("./platform", () => ({
+      ...os,
+      composing: (e: KeyboardEvent) => e.isComposing || e.keyCode === 229,
+      forcesTerminalSelection: () => false,
+      reflowsCursorLine: os.isWindows,
+    }));
+    const mod = await import("./terminals");
+    try {
+      const term = mod.terminalFor(ref)!.term as unknown as { customKeyHandler: (e: KeyboardEvent) => boolean; input: ReturnType<typeof vi.fn> };
+      const left = key("ArrowLeft", { ctrlKey: true });
+      const right = key("ArrowRight", { ctrlKey: true });
+      expect(term.customKeyHandler(left.ev)).toBe(ctrlHandled);
+      expect(term.customKeyHandler(right.ev)).toBe(ctrlHandled);
+      if (ctrlInput) {
+        expect(term.input.mock.calls).toEqual([[ctrlInput[0], true], [ctrlInput[1], true]]);
+      } else {
+        expect(term.input).not.toHaveBeenCalled();
+      }
+      if (!os.isWindows) {
+        expect(term.customKeyHandler(key("ArrowLeft", { ctrlKey: true, keyCode: 229 }).ev)).toBe(false);
+        expect(term.input).toHaveBeenCalledTimes(2);
+      }
+    } finally {
+      mod.disposeTask(ref.task);
+    }
+  }
 });

@@ -9,7 +9,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 
 import { agentKey, api, type AgentRef } from "./api";
 import { documentPath, registerDocumentLabels, registerDocuments, requestDocument, trackDirectories } from "./documentLinks";
-import { composing, forcesTerminalSelection, isMac, reflowsCursorLine } from "./platform";
+import { composing, forcesTerminalSelection, isMac, isWindows, reflowsCursorLine } from "./platform";
 import { onTerminalFontSizeChange, terminalFontSize } from "./terminalFont";
 
 /** Reads a color variable: the `:root` block in styles.css, or the theme set on top of it (lib/theme.ts). */
@@ -448,6 +448,25 @@ function create(ref: AgentRef): Entry {
         if (e.type === "keydown" && !composing(e)) {
           e.preventDefault();
           if (seq === "\x15" && term.textarea && !term.hasSelection()) term.textarea.value = "";
+          term.input(seq, true);
+        }
+        return false;
+      }
+    }
+    // Map horizontal cursor navigation shortcuts:
+    // - macOS Cmd+Left/Right -> Ctrl+A (\x01) / Ctrl+E (\x05), jumping to the start or end of the line.
+    // - macOS Option+Left/Right and Linux Ctrl+Left/Right -> ESC b (\x1bb) / ESC f (\x1bf), jumping by word
+    //   (macOS and Windows Ctrl+Left/Right keep xterm's native \x1b[1;5D / \x1b[1;5C for tmux/vim and PSReadLine).
+    if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !e.shiftKey) {
+      const left = e.key === "ArrowLeft";
+      const lineBound = isMac && e.metaKey && !e.ctrlKey && !e.altKey;
+      const wordJump = isMac
+        ? e.altKey && !e.metaKey && !e.ctrlKey
+        : !isWindows && e.ctrlKey && !e.metaKey && !e.altKey;
+      const seq = lineBound ? (left ? "\x01" : "\x05") : wordJump ? (left ? "\x1bb" : "\x1bf") : null;
+      if (seq) {
+        if (e.type === "keydown" && !composing(e)) {
+          e.preventDefault();
           term.input(seq, true);
         }
         return false;

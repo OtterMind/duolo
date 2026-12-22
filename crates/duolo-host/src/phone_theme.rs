@@ -1,6 +1,5 @@
-//! The theme sent to the phone with the overview (`Overview::theme`). The overview is rebuilt often, so the
-//! palette is worked out only when the choice may have changed: at startup, when Appearance opens, and when
-//! the user picks a theme.
+//! The desktop's native window uses the background from the legacy palette.
+//! The palette stays local and is never attached to a phone overview.
 
 use std::sync::{Mutex, OnceLock};
 
@@ -14,8 +13,7 @@ fn cell() -> &'static Mutex<Option<PhoneTheme>> {
     CURRENT.get_or_init(|| Mutex::new(None))
 }
 
-/// The theme for the phone right now.
-pub fn current() -> Option<PhoneTheme> {
+fn current() -> Option<PhoneTheme> {
     cell().lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 

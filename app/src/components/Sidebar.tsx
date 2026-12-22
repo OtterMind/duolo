@@ -46,6 +46,7 @@ import { decideCount } from "./Bot";
 import { DuoloMark } from "./DuoloMark";
 import { composing, isMac, kbd, modKey } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
+import { startEdgeResize } from "../lib/paneResize";
 import { onViewRequest } from "../lib/viewRequests";
 import { WallpaperLayer } from "./WallpaperLayer";
 import { onWindowsDrive, useHosts } from "../lib/hosts";
@@ -995,6 +996,8 @@ function useResizableWidth(): [number, (e: React.MouseEvent | null) => void] {
   });
   const widthRef = useRef(width);
   widthRef.current = width;
+  const stopDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopDrag.current?.(), []);
 
   const save = (w: number) => {
     try {
@@ -1006,24 +1009,21 @@ function useResizableWidth(): [number, (e: React.MouseEvent | null) => void] {
 
   const start = (e: React.MouseEvent | null) => {
     if (!e) {
+      stopDrag.current?.();
       setWidth(DEFAULT);
       save(DEFAULT);
       return;
     }
-    e.preventDefault();
-    const startX = e.clientX;
     const startWidth = widthRef.current;
-    document.body.classList.add("is-resizing");
-    const move = (ev: MouseEvent) =>
-      setWidth(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startWidth + ev.clientX - startX)));
-    const up = () => {
-      document.body.classList.remove("is-resizing");
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
-      save(widthRef.current);
-    };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
+    stopDrag.current?.();
+    stopDrag.current = startEdgeResize(
+      e,
+      (dx) => setWidth(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startWidth + dx))),
+      () => {
+        stopDrag.current = null;
+        save(widthRef.current);
+      },
+    );
   };
   return [width, start];
 }

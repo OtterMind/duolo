@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
                 if (!guide && model.computers.isNotEmpty()) requestNotifications()
             }
             CompositionLocalProvider(LocalModel provides model) {
-                DuoloTheme(model.appearance, model.themeColors) {
+                DuoloTheme(dark) {
                     Root(debugRoute)
                     // The guide comes once signed in.
                     val signedIn = model.signInServer == null && !model.checkingSignIn

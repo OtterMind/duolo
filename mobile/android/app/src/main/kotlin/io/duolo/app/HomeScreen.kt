@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -289,7 +288,7 @@ private fun TabItem(tab: HomeTab, tabs: List<HomeTab>, shown: HomeTab, choose: (
 /** The tab bar's glass: Compose can't blur what is behind, so a translucent fill, a hairline and a shadow (as designed). */
 @Composable
 private fun Modifier.glass(shape: Shape): Modifier {
-    val dark = palette.bg.luminance() < 0.5f
+    val dark = palette.dark
     val fill = if (dark) Color(0xFF262A32).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.92f)
     val line = if (dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
     return shadow(if (dark) 12.dp else 10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)

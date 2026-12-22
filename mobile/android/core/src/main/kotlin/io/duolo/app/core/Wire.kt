@@ -597,7 +597,7 @@ data class Overview(
     /** bot 拆出来的方案，按提出的先后。 */
     val plans: List<PlanOverview> = emptyList(),
     val automations: List<AutomationOverview> = emptyList(),
-    /** Colors of the theme picked on the computer; null when the computer uses its built-in look. */
+    /** Legacy payload retained for older computers and cached overviews. Never applied to the UI. */
     @Serializable(with = PhoneThemeSerializer::class)
     val theme: PhoneTheme? = null,
     val reviewsDisabled: Boolean = false,
@@ -670,14 +670,7 @@ data class PhoneTheme(val light: Map<String, String> = emptyMap(), val dark: Map
     fun colors(dark: Boolean): Map<String, Long> =
         (if (dark) this.dark else light).mapNotNull { (name, hex) -> rgb(hex)?.let { name to it } }.toMap()
 
-    /** Readable colors of both appearances. */
-    data class Colors(val light: Map<String, Long>, val dark: Map<String, Long>)
-
     companion object {
-        /** The colors the phone draws with: the computer's theme when it sent one and the user follows it, otherwise null (built-in colors). */
-        fun colors(theme: PhoneTheme?, follow: Boolean): Colors? =
-            if (follow && theme != null) Colors(theme.colors(false), theme.colors(true)) else null
-
         /** `#rrggbb` → `0xRRGGBB`; anything else is null. */
         fun rgb(hex: String): Long? =
             if (hex.length == 7 && hex.startsWith('#') && hex.drop(1).all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' })

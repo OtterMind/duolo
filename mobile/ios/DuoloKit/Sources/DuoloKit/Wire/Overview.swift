@@ -734,7 +734,7 @@ public struct Overview: Codable, Hashable, Sendable {
     public var plans: [PlanOverview]
     /// 定时任务。
     public var automations: [AutomationOverview]
-    /// Colors of the theme picked on the computer; nil when the computer uses its built-in look.
+    /// Legacy payload retained for older computers and cached overviews. Never applied to the UI.
     public var theme: PhoneTheme?
     /// What the bot can do and its follow-ups, for the + by its input; nil from computers that don't send it.
     public var botHome: BotHomeOverview?
@@ -883,18 +883,6 @@ public struct PhoneTheme: Codable, Hashable, Sendable {
     /// The readable colors for one appearance, as `0xRRGGBB`.
     public func colors(dark: Bool) -> [String: UInt32] {
         (dark ? self.dark : light).compactMapValues(Self.rgb)
-    }
-
-    /// Readable colors of both appearances.
-    public struct Colors: Hashable, Sendable {
-        public var light: [String: UInt32]
-        public var dark: [String: UInt32]
-    }
-
-    /// The colors the phone draws with: the computer's theme when it sent one and the user follows it, otherwise nil (built-in colors).
-    public static func colors(_ theme: PhoneTheme?, follow: Bool) -> Colors? {
-        guard follow, let theme else { return nil }
-        return Colors(light: theme.colors(dark: false), dark: theme.colors(dark: true))
     }
 
     /// `#rrggbb` → `0xRRGGBB`; anything else is nil.

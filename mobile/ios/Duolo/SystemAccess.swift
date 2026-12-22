@@ -21,7 +21,7 @@ struct SystemAccess: View {
                     Task { await model.turnOnNotifications() }
                 }
                 if model.notificationStatus == .onWithoutTimeSensitive {
-                    Text(t("mobile.notify.timeSensitiveOff")).font(.footnote).foregroundStyle(Palette.muted)
+                    Text(t("mobile.notify.timeSensitiveOff")).font(.footnote).foregroundStyle(Color.secondary)
                 }
             }
             accessRow(t("access.camera"), hint: t("mobile.perm.camera"), status: camera) { manage(.video) }
@@ -58,13 +58,13 @@ struct SystemAccess: View {
         let mode = PermissionAction.resolve(granted: status == .authorized, canRequest: status == .notDetermined)
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(name).font(.headline)
+                Text(name).font(.headline).foregroundStyle(Color.primary)
                 Spacer()
                 if mode != .request {
-                    Text(t(mode == .granted ? "mobile.notify.on" : "access.off")).foregroundStyle(Palette.muted)
+                    Text(t(mode == .granted ? "mobile.notify.on" : "access.off")).foregroundStyle(Color.secondary)
                 }
             }
-            Text(hint).font(.subheadline).foregroundStyle(Palette.muted)
+            Text(hint).font(.subheadline).foregroundStyle(Color.secondary)
             Button(mode == .request ? requestTitle ?? t("settings.notifyTurnOn") : t("mobile.notify.openSettings"), action: action)
                 .buttonStyle(.borderless).padding(.vertical, 4)
         }
@@ -84,7 +84,7 @@ struct AccessGuide: View {
         let t = model.t
         NavigationStack {
             Form {
-                Section { Text(t("onboard.skipNote")).foregroundStyle(Palette.muted) }
+                Section { Text(t("onboard.skipNote")).foregroundStyle(Color.secondary) }
                 SystemAccess(showTitle: false)
             }
             .navigationTitle(t("access.title"))

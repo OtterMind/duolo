@@ -9,7 +9,7 @@ import { BranchMenu } from "./BranchMenu";
 
 /** Close with Escape or a click on the scrim. Rendered into the body: an opener such as the task footer is a
  * size container, which would otherwise become the scrim's containing block and clip it. */
-function Dialog({ title, onDone, children }: { title: string; onDone(): void; children: ReactNode }) {
+export function Dialog({ title, onDone, children }: { title: string; onDone(): void; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   useModalFocus(box);
   useEffect(() => {
@@ -301,6 +301,7 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
       (found) => {
         if (!alive) return;
         setTarget(found);
+        if (found.template) setBody((value) => value === defaultPrBody(task) ? [found.template!.trimEnd(), value].filter(Boolean).join("\n\n") : value);
         setBase((b) => b || found.base);
       },
       (err) => {
@@ -326,12 +327,14 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
     }
   };
 
-  // Told for the main repository: with others (maybe on GitHub, opening a real pull request) the fields stay.
+  // Keep the fields for a mixed task where another repository can still open a review.
   const pushOnly = (task.checkouts?.length ?? 0) > 1 ? null : target?.pushedOnly;
+  const mr = (done?.forge ?? target?.forge) === "gitlab";
   if (done?.pushedOnly && !done.url) {
     return (
       <Dialog title={t("changes.prPushed")} onDone={onDone}>
         <p>{t("changes.prPushedNoLink", { host: done.pushedOnly })}</p>
+        {mr && <p>{t("error.glabSignedOut", { host: done.pushedOnly })}</p>}
         <div className="dialog-actions">
           <button className="btn primary" onClick={onDone}>
             {t("common.done")}
@@ -341,7 +344,7 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
     );
   }
   if (done) {
-    const title = done.pushedOnly ? "changes.prPushed" : done.existed ? "changes.prExisted" : "changes.prCreated";
+    const title = done.pushedOnly ? "changes.prPushed" : done.existed ? (mr ? "hosted.updated" : "changes.prExisted") : (mr ? "hosted.created" : "changes.prCreated");
     return (
       <Dialog title={t(title)} onDone={onDone}>
         {done.pushedOnly && <p>{t("changes.prPushedBody", { host: done.pushedOnly })}</p>}
@@ -368,11 +371,12 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
     );
   }
   return (
-    <Dialog title={t("changes.prTitle")} onDone={onDone}>
+    // Pull request or merge request: unknown until the remote is read, so no title rather than the wrong one.
+    <Dialog title={target || noTarget ? t(mr ? "hosted.create" : "changes.prTitle") : "\u00a0"} onDone={onDone}>
       <p>
         {pushOnly
           ? t("changes.prPushOnlyNote", { host: pushOnly })
-          : t("changes.prBody", { branch: task.branch, base: base.trim() || "…" })}
+          : t(mr ? "hosted.mrBody" : "changes.prBody", { branch: task.branch, base: base.trim() || "…" })}
       </p>
       <div className="changes-field">
         <span className="handoff-label">{t("changes.prFieldBase")}</span>
@@ -433,7 +437,7 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
         {[
           ...(uncommitted ? [t("merge.stepCommit")] : []),
           t("merge.stepPush", { branch: task.branch }),
-          ...(pushOnly ? [] : [t("merge.stepPr", { base: base.trim() || "…" })]),
+          ...(pushOnly ? [] : [t(mr ? "hosted.step" : "merge.stepPr", { base: base.trim() || "…" })]),
         ].join(" → ")}
       </p>
       {error && <p className="changes-error selectable">{error}</p>}
@@ -442,7 +446,7 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
           {t("common.cancel")}
         </button>
         <button className="btn primary" disabled={running || (!pushOnly && !title.trim()) || !base.trim()} onClick={() => void run()}>
-          {running ? t("common.pleaseWait") : t("changes.prAction")}
+          {running ? t("common.pleaseWait") : pushOnly ? t("hosted.push") : t(mr ? "hosted.create" : "changes.prAction")}
         </button>
       </div>
     </Dialog>

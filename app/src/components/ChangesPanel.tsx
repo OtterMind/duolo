@@ -1,18 +1,14 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
+  Activity,
   Check,
   CheckCircle2,
   ChevronDown,
   Clock,
   ExternalLink,
-  FileMinus2,
-  FilePen,
-  FilePlus2,
-  FileSymlink,
   GitBranch,
   GitMerge,
   GitPullRequest,
-  Plus,
   RefreshCw,
   Trash2,
   X,
@@ -23,7 +19,6 @@ import { errorMessage, useT } from "../i18n";
 import {
   api,
   type Changes,
-  type DiffLine,
   type FileChange,
   type FileDiff,
   type LineComment,
@@ -32,9 +27,11 @@ import {
 } from "../lib/api";
 import { Popover } from "./AgentMenu";
 import { writerOf } from "../lib/format";
+import { HostedReview, reviewNumber } from "./HostedReview";
 import { BranchMenu } from "./BranchMenu";
+import { DiffView, FileRow } from "./DiffView";
+import { HostingCheck } from "./HostingCheck";
 import { MergeDialog, PrDialog } from "./PublishDialogs";
-import { composing, matches } from "../lib/platform";
 
 /** Draft comments per task, kept across panel unmounts and restarts (unsent work the user wrote). */
 const DRAFTS_KEY = "duolo.lineCommentDrafts";
@@ -63,9 +60,6 @@ function keepDrafts(task: number, list: LineComment[]) {
     // Storage may be unavailable: the drafts still last until Duolo quits.
   }
 }
-
-/** A flattened diff row for range selection. */
-type Row = { kind: "hunk"; section: string; at: string } | { kind: "line"; line: DiffLine };
 
 /**
  * The file list includes staged, unstaged and untracked changes.
@@ -184,7 +178,8 @@ export function ChangesPanel({
         {repoNames && changes && (
           <RepoFilter names={repoNames} files={changes.files} scope={scope} onScope={pickScope} />
         )}
-        {repoNames && <PrRollup key={`${task.id}-${prsShown}`} task={task} />}
+        <PrRollup key={task.id} published={prsShown} task={task} comments={comments}
+          posted={(c) => setComments(comments.filter((item) => item !== c))} />
         <BasePicker task={task} onChanged={load} onError={onError} />
         <button className="icon-btn" title={t("changes.refresh")} onClick={load} disabled={loading}>
           <RefreshCw size={13} strokeWidth={1.75} className={loading ? "spin" : ""} />
@@ -336,33 +331,80 @@ function ChecksIcon({ checks }: { checks: string }) {
 
 const WORST = ["failure", "pending", "success", "neutral"];
 
-/** A multi-repo task's pull requests rolled up (as Orca does): how many repositories have one open and the worst of
- *  their checks; the menu lists each. Asked once when shown and on refresh, never polled. */
-function PrRollup({ task }: { task: Task }) {
+/** Refresh only open reviews in the visible panel. A failed or unchanged lookup backs off. */
+function PrRollup({ task, published, comments, posted }: {
+  task: Task; published: number; comments: LineComment[]; posted(comment: LineComment): void;
+}) {
   const t = useT();
   const [repos, setRepos] = useState<RepoPr[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
+  const [selected, setSelected] = useState<RepoPr | null>(null);
+  const [checking, setChecking] = useState(false);
   const [asked, ask] = useState(0);
+  const refresh = () => ask((n) => n + 1);
   useEffect(() => {
     let alive = true;
-    setRepos(null);
-    api.taskPullRequests(task.id).then(
-      (list) => {
+    let timer = 0;
+    let loading = false;
+    let tracking = true;
+    let previous = "";
+    let delay = 120000;
+    const poll = async () => {
+      if (!alive || loading || document.hidden || !tracking) return;
+      loading = true;
+      try {
+        const list = await api.taskPullRequests(task.id);
         if (!alive) return;
         setRepos(list);
-        setFailed(list.some((r) => r.error != null));
-      },
-      () => alive && (setRepos([]), setFailed(true)),
-    );
+        setSelected((shown) => {
+          if (!shown?.pr) return shown;
+          const fresh = list.find((r) => r.pr?.url === shown.pr?.url);
+          // Pin a dialog to the revision that was opened. A changed head needs a fresh confirmation.
+          return fresh?.pr?.head === shown.pr.head && fresh?.pr?.base === shown.pr.base ? fresh ?? shown : shown;
+        });
+        const error = list.some((r) => r.error != null);
+        setFailed(error);
+        const reviewing = list.filter((r) => r.pr?.state === "open");
+        tracking = reviewing.length > 0 || (error && !!previous);
+        const stamp = JSON.stringify(list);
+        delay = error ? Math.min(900000, delay * 2) : reviewing.some((r) => r.pr?.checks === "pending") ? 30000
+          : previous === stamp ? Math.min(900000, delay * 2) : 120000;
+        previous = stamp;
+      } catch {
+        if (alive) { setFailed(true); setRepos((last) => last ?? []); }
+        delay = Math.min(900000, delay * 2);
+        tracking = !!previous;
+      } finally {
+        loading = false;
+        if (alive && tracking && !document.hidden) timer = window.setTimeout(poll, delay);
+      }
+    };
+    const visibility = () => {
+      window.clearTimeout(timer);
+      if (!document.hidden) void poll();
+    };
+    document.addEventListener("visibilitychange", visibility);
+    void poll();
     return () => {
       alive = false;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visibility);
     };
-  }, [task.id, asked]);
-  const live = (repos ?? []).filter((r) => r.pr && r.pr.state !== "closed");
+  }, [task.id, asked, published]);
+  const live = (repos ?? []).filter((r) => r.pr?.state === "open");
+  // The dialog's review as the last look found it, when its head or base moved on.
+  const latest = selected?.pr && repos?.find((r) => r.name === selected.name && r.pr?.url === selected.pr?.url);
+  const newer = latest && (latest.pr!.head !== selected!.pr!.head || latest.pr!.base !== selected!.pr!.base) ? latest : undefined;
+  const gitlab = repos?.some((r) => r.pr?.forge === "gitlab");
   const worst = live.map((r) => r.pr!.checks).sort((a, b) => WORST.indexOf(a) - WORST.indexOf(b))[0] ?? "neutral";
+  // Nowhere to open a review (a local project, a host it only pushes to): not an error to show on every open.
+  if (repos?.length && repos.every((r) => r.unhosted)) return null;
   return (
     <span className="dropdown-anchor">
+      {checking && <HostingCheck task={task.id} onDone={() => setChecking(false)} />}
+      {selected?.pr && <HostedReview key={selected.pr.url + selected.pr.head} task={task.id} repo={selected.name} pr={selected.pr}
+        newer={newer?.pr ?? undefined} onNewer={() => newer && setSelected(newer)} comments={comments} posted={posted} onDone={() => setSelected(null)} refresh={refresh} />}
       <button className="chip" title={t("changes.prRollupHint")} onClick={() => setOpen((o) => !o)}>
         {repos == null ? (
           <RefreshCw size={12} strokeWidth={1.75} className="spin" />
@@ -371,12 +413,15 @@ function PrRollup({ task }: { task: Task }) {
         ) : (
           <ChecksIcon checks={worst} />
         )}
-        <span>{repos == null || !repos.length ? t("changes.prs") : t("changes.prCount", { open: live.length, total: repos.length })}</span>
+        <span>{repos == null || !repos.length ? t("changes.prs") : t(gitlab ? "hosted.count" : "changes.prCount", { open: live.length, total: repos.length })}</span>
       </button>
       {open && (
         <Popover onClose={() => setOpen(false)}>
           <div className="menu-title row">
-            <span className="grow">{t("changes.prs")}</span>
+            <span className="grow">{t(gitlab ? "hosted.reviews" : "changes.prs")}</span>
+            <button className="icon-btn" title={t("doctor.title")} onClick={() => { setOpen(false); setChecking(true); }}>
+              <Activity size={12} strokeWidth={1.75} />
+            </button>
             <button className="icon-btn" title={t("changes.refresh")} disabled={repos == null} onClick={() => ask((n) => n + 1)}>
               <RefreshCw size={12} strokeWidth={1.75} className={repos == null ? "spin" : ""} />
             </button>
@@ -385,19 +430,24 @@ function PrRollup({ task }: { task: Task }) {
             {(repos ?? []).map((r) => (
               <div key={r.name} className="menu-item pr-row" title={r.error ?? r.pr?.title ?? r.branch}>
                 <span className="grow pr-row-name">
-                  <span className="ellipsis">{r.name}</span>
+                  <span className="ellipsis">{r.name || r.pr?.title}</span>
                   <span className="meta mono ellipsis">{r.branch}</span>
                 </span>
                 {r.pr ? (
-                  <button className="btn small" onClick={() => void api.openUrl(r.pr!.url)}>
+                  <button className="btn small" onClick={() => {
+                    if (!r.pr?.head) return void api.openUrl(r.pr!.url);
+                    setOpen(false); setSelected(r);
+                  }}>
                     <ChecksIcon checks={r.pr.state === "open" ? r.pr.checks : "neutral"} />
-                    <span className="mono">#{r.pr.number}</span>
+                    <span className="mono">{reviewNumber(r.pr)}</span>
                     {r.pr.state !== "open" && <span className="meta">{t(r.pr.state === "merged" ? "changes.prMerged" : "changes.prClosed")}</span>}
                     {r.pr.draft && r.pr.state === "open" && <span className="meta">{t("changes.prDraftShort")}</span>}
-                    <ExternalLink size={11} strokeWidth={1.75} className="dim" />
+                    {!r.pr.head && <ExternalLink size={11} strokeWidth={1.75} className="dim" />}
                   </button>
                 ) : (
-                  <span className="meta">{r.error != null ? t("changes.prUnavailable") : t("changes.noPr")}</span>
+                  r.error != null ? <button className="btn small" title={t("doctor.title")} onClick={() => { setOpen(false); setChecking(true); }}>
+                    {t("changes.prUnavailable")}<Activity size={11} strokeWidth={1.75} className="dim" />
+                  </button> : <span className="meta">{t("changes.noPr")}</span>
                 )}
               </div>
             ))}
@@ -447,210 +497,6 @@ function BasePicker({ task, onChanged, onError }: { task: Task; onChanged(): voi
           onClose={() => setOpen(false)}
         />
       )}
-    </div>
-  );
-}
-
-const KIND_LABEL = {
-  added: "changes.kind.added",
-  modified: "changes.kind.modified",
-  deleted: "changes.kind.deleted",
-  renamed: "changes.kind.renamed",
-} as const;
-
-function FileRow({ file, on, comments, onPick }: { file: FileChange; on: boolean; comments: number; onPick(): void }) {
-  const t = useT();
-  const Icon = { added: FilePlus2, modified: FilePen, deleted: FileMinus2, renamed: FileSymlink }[file.kind];
-  const slash = file.path.lastIndexOf("/");
-  return (
-    <li>
-      <button
-        className={`changes-file is-${file.kind} ${on ? "is-on" : ""}`}
-        title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
-        onClick={onPick}
-      >
-        <span title={t(KIND_LABEL[file.kind])} className="changes-kind">
-          <Icon size={13} strokeWidth={1.75} />
-        </span>
-        <span className="changes-name ellipsis">
-          {file.path.slice(slash + 1)}
-          {slash > 0 && <span className="dim"> {file.path.slice(0, slash)}</span>}
-        </span>
-        {comments > 0 && <span className="changes-badge">{comments}</span>}
-        {file.binary ? (
-          <span className="dim">{t("changes.binaryShort")}</span>
-        ) : (
-          <span className="changes-count">
-            <span className="ins">+{file.insertions}</span> <span className="del">−{file.deletions}</span>
-          </span>
-        )}
-      </button>
-    </li>
-  );
-}
-
-/** Deleted lines keep their original line numbers. */
-function anchor(line: DiffLine): { old: boolean; n: number } {
-  return line.new != null ? { old: false, n: line.new } : { old: true, n: line.old ?? 0 };
-}
-
-/** Convert a selected row range to the location and code for a comment. */
-function selection(rows: Row[], a: number, b: number) {
-  const lines = rows.slice(Math.min(a, b), Math.max(a, b) + 1).flatMap((r) => (r.kind === "line" ? [r.line] : []));
-  const current = lines.filter((l) => l.new != null).map((l) => l.new!);
-  const old = current.length === 0;
-  const numbers = old ? lines.map((l) => l.old ?? 0) : current;
-  const sign = { added: "+", deleted: "-", context: " " };
-  return {
-    old,
-    start: Math.min(...numbers),
-    end: Math.max(...numbers),
-    code: lines.map((l) => sign[l.kind] + l.text).join("\n"),
-  };
-}
-
-/** Format hunk headers in unified diff notation. */
-function hunkHeader(h: FileDiff["hunks"][number]) {
-  const old = h.lines.filter((l) => l.kind !== "added").length;
-  const now = h.lines.filter((l) => l.kind !== "deleted").length;
-  const range = (start: number, count: number) => (count === 1 ? `${start}` : `${start},${count}`);
-  return `@@ -${range(h.oldStart, old)} +${range(h.newStart, now)} @@`;
-}
-
-function DiffView({
-  file,
-  diff,
-  comments,
-  onAdd,
-  onRemove,
-}: {
-  file: FileChange;
-  diff: FileDiff | null;
-  comments: LineComment[];
-  onAdd(c: LineComment): void;
-  onRemove(c: LineComment): void;
-}) {
-  const t = useT();
-  const rows = useMemo<Row[]>(
-    () =>
-      diff?.hunks.flatMap((h) => [
-        { kind: "hunk" as const, section: h.section, at: hunkHeader(h) },
-        ...h.lines.map((line) => ({ kind: "line" as const, line })),
-      ]) ?? [],
-    [diff],
-  );
-  // Row range under the open comment editor.
-  const [picked, setPicked] = useState<{ a: number; b: number } | null>(null);
-  const [text, setText] = useState("");
-
-  const pick = (i: number, extend: boolean) => {
-    setPicked((p) => (extend && p ? { a: p.a, b: i } : { a: i, b: i }));
-  };
-  const save = () => {
-    if (!picked || !text.trim()) return;
-    onAdd({ path: file.path, ...selection(rows, picked.a, picked.b), body: text.trim() });
-    setPicked(null);
-    setText("");
-  };
-  // Attach each comment after the last line in its selection.
-  const after = (line: DiffLine) => {
-    const at = anchor(line);
-    return comments.filter((c) => c.old === at.old && c.end === at.n);
-  };
-
-  if (!diff) return <p className="review-note changes-empty">{t("changes.loading")}</p>;
-  const lo = picked ? Math.min(picked.a, picked.b) : -1;
-  const hi = picked ? Math.max(picked.a, picked.b) : -1;
-  return (
-    <div className="diff">
-      <div className="diff-file-head">
-        <span className="diff-file-path ellipsis">{file.path}</span>
-        <span className="diff-file-ins">+{file.insertions}</span>
-        <span className="diff-file-del">−{file.deletions}</span>
-      </div>
-      {file.oldPath && <p className="diff-note">{t("changes.renamedFrom", { path: file.oldPath })}</p>}
-      {diff.binary && <p className="diff-note">{t("changes.binary")}</p>}
-      {diff.tooLarge && <p className="diff-note">{t("changes.tooLarge")}</p>}
-      {!diff.binary && !diff.tooLarge && rows.length === 0 && <p className="diff-note">{t("changes.noContent")}</p>}
-      <table className="diff-table">
-        <tbody>
-          {rows.map((row, i) =>
-            row.kind === "hunk" ? (
-              <tr key={i} className="diff-hunk">
-                <td className="diff-hunk-num" colSpan={2} />
-                <td className="diff-hunk-text">
-                  {row.at} {row.section}
-                </td>
-              </tr>
-            ) : (
-              <Fragment key={i}>
-                <tr className={`diff-line is-${row.line.kind} ${i >= lo && i <= hi ? "is-picked" : ""}`}>
-                  <td className="diff-num">{row.line.old ?? ""}</td>
-                  <td
-                    className="diff-num is-new"
-                    title={t("changes.commentHint")}
-                    onClick={(e) => pick(i, e.shiftKey)}
-                  >
-                    <span className="diff-add-comment">
-                      <Plus size={11} strokeWidth={2.25} />
-                    </span>
-                    {row.line.new ?? ""}
-                  </td>
-                  <td className="diff-text">
-                    <span className="diff-sign">{row.line.kind === "added" ? "+" : row.line.kind === "deleted" ? "-" : " "}</span>
-                    {row.line.text}
-                  </td>
-                </tr>
-                {after(row.line).map((c, j) => (
-                  <tr key={`c${j}`} className="diff-comment-row">
-                    <td colSpan={3}>
-                      <div className="diff-comment">
-                        <span className="dim">
-                          {c.start === c.end ? t("changes.line", { n: c.start }) : t("changes.lines", { start: c.start, end: c.end })}
-                        </span>
-                        <span className="grow diff-comment-body">{c.body}</span>
-                        <button className="icon-btn" title={t("changes.deleteComment")} onClick={() => onRemove(c)}>
-                          <X size={12} strokeWidth={1.75} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-                {i === hi && (
-                  <tr className="diff-comment-row">
-                    <td colSpan={3}>
-                      <div className="diff-compose">
-                        <textarea
-                          className="text-input"
-                          autoFocus
-                          rows={3}
-                          value={text}
-                          placeholder={t("changes.commentPlaceholder")}
-                          onChange={(e) => setText(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (composing(e.nativeEvent)) return;
-                            if (e.key === "Escape") setPicked(null);
-                            if (matches(e.nativeEvent, "⌘↵")) save();
-                          }}
-                        />
-                        <div className="diff-compose-actions">
-                          <button className="btn" onClick={() => setPicked(null)}>
-                            {t("common.cancel")}
-                          </button>
-                          <button className="btn primary" disabled={!text.trim()} onClick={save}>
-                            {t("changes.addComment")}
-                          </button>
-                        </div>
-                      </div>
-                    </td>
-                  </tr>
-                )}
-              </Fragment>
-            ),
-          )}
-        </tbody>
-      </table>
-      {diff.truncated && <p className="diff-note">{t("changes.truncated")}</p>}
     </div>
   );
 }

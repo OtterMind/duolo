@@ -1696,6 +1696,7 @@ impl Engine {
             model: model_of(opts, &writer_kind),
             root,
             companions,
+            review_watches: Vec::new(),
         };
         Ok(NewTask { task, repo, like: None, make_dir: false, links })
     }
@@ -1749,6 +1750,7 @@ impl Engine {
             model: model_of(opts, &writer_kind),
             root: None,
             companions: Vec::new(),
+            review_watches: Vec::new(),
         };
         Ok(NewTask { task, repo: folder, like: None, make_dir: false, links: Vec::new() })
     }

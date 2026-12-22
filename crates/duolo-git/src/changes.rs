@@ -207,7 +207,12 @@ pub fn file_diff(worktree: &Path, from: &str, to: &str, path: &str, old_path: Op
     Ok(parse_diff(&out))
 }
 
-/// 读 `git diff` 的输出（一个文件）。
+/// A single file's patch as a code host gives it: hunks only (`@@ … @@` and their lines), no `diff --git` header.
+pub fn parse_patch(patch: &str) -> FileDiff {
+    parse_diff(patch)
+}
+
+/// Reads the output of `git diff` for one file.
 fn parse_diff(out: &str) -> FileDiff {
     let mut diff = FileDiff::default();
     let (mut old, mut new, mut count) = (0u32, 0u32, 0usize);

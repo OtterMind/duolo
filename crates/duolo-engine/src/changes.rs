@@ -72,13 +72,15 @@ pub struct RepoPr {
     /// The repository's folder in the task's (its name); empty for a single-repository task.
     pub name: String,
     pub branch: String,
-    pub pr: Option<duolo_git::PrStatus>,
-    /// Asking GitHub failed: why.
+    pub pr: Option<duolo_git::Review>,
+    /// Asking the code host failed: why.
     pub error: Option<String>,
+    /// There is nothing to ask: no remote, or one on a host Duolo only pushes to.
+    pub unhosted: bool,
 }
 
-/// Each of the task's repositories with its branch's pull request, the main one first. One `gh` call per repository,
-/// all at once, without the engine's lock: asked when the user looks, not polled.
+/// Each of the task's repositories with its branch's pull request, the main one first. One lookup per repository,
+/// all at once, without the engine's lock. The desktop refreshes visible open reviews with backoff.
 pub fn task_pull_requests(engine: &Mutex<Engine>, id: TaskId) -> Result<Vec<RepoPr>> {
     let checkouts: Vec<(String, PathBuf, String)> = {
         let engine = lock(engine);
@@ -95,19 +97,25 @@ pub fn task_pull_requests(engine: &Mutex<Engine>, id: TaskId) -> Result<Vec<Repo
         .into_iter()
         .map(|(name, worktree, branch)| {
             let asking = branch.clone();
-            let thread = std::thread::spawn(move || duolo_git::pr_status(&worktree, &asking));
+            let thread = std::thread::spawn(move || duolo_git::review_for_branch(&worktree, &asking));
             (name, branch, thread)
         })
         .collect();
     Ok(asked
         .into_iter()
         .map(|(name, branch, thread)| {
-            let (pr, error) = match thread.join() {
-                Ok(Ok(pr)) => (pr, None),
-                Ok(Err(err)) => (None, Some(duolo_core::error::describe(&err))),
-                Err(_) => (None, Some(String::new())),
+            let (pr, error, unhosted) = match thread.join() {
+                Ok(Ok(pr)) => (pr, None, false),
+                Ok(Err(err)) => {
+                    let unhosted = matches!(
+                        err.downcast_ref::<UserError>(),
+                        Some(UserError::NoRemote | UserError::NoCodeHost { .. })
+                    );
+                    (None, Some(duolo_core::error::describe(&err)), unhosted)
+                }
+                Err(_) => (None, Some(String::new()), false),
             };
-            RepoPr { name, branch, pr, error }
+            RepoPr { name, branch, pr, error, unhosted }
         })
         .collect())
 }
@@ -447,7 +455,7 @@ fn part_of_issue(body: &str, issue: Option<&str>) -> String {
 }
 
 /// Commits what is uncommitted with `message`, pushes the task's branch and opens a pull request into the remote's
-/// `base` with `gh` (None: [`pr_target`]'s). A task across repositories opens one in each that changed: all of them,
+/// `base` through its host (None: [`pr_target`]'s). A task across repositories opens one in each that changed: all of them,
 /// the main repository's first.
 pub fn pull_request(
     engine: &Mutex<Engine>,
@@ -518,7 +526,7 @@ pub fn pull_request(
     // only leaves a link out.
     let urls: Vec<&str> = opened.iter().map(|(_, _, pr)| pr.url.as_str()).collect();
     for (i, (worktree, own, pr)) in opened.iter().enumerate() {
-        // Only pushed (not on GitHub): there is no description of Duolo's to link from.
+        // Only pushed: there is no description of Duolo's to link from.
         if pr.pushed_only.is_some() {
             continue;
         }
@@ -527,13 +535,13 @@ pub fn pull_request(
         let wanted = with_related(own, &others);
         let rewrite = match pr.existed {
             false => i + 1 < opened.len(),
-            true => duolo_git::pull_request_body(worktree, &pr.url)
+            true => duolo_git::pull_request_body(worktree, pr)
                 .is_ok_and(|now| written_by_us(&now, own) && now.trim() != wanted.trim()),
         };
         if !rewrite {
             continue;
         }
-        if let Err(err) = duolo_git::set_pull_request_body(worktree, &pr.url, &wanted) {
+        if let Err(err) = duolo_git::set_pull_request_body(worktree, pr, &wanted) {
             eprintln!("linking pull request {}: {err:#}", pr.url);
         }
     }

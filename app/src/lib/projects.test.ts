@@ -12,6 +12,9 @@ it("writes the home folder as ~ on every system", () => {
 
 it("reads the Add Project box as URLs to clone, a folder, or a new project's name", () => {
   expect(addPlanOf("  \n ")).toEqual({ kind: "empty" });
+  expect(addPlanOf("git.corp.example:8443/tools/team/sub/service.git")).toEqual({
+    kind: "clone", urls: ["https://git.corp.example:8443/tools/team/sub/service.git"],
+  });
   expect(addPlanOf("notes")).toEqual({ kind: "scratch", name: "notes" });
   expect(addPlanOf("/Users/me/code/shop")).toEqual({ kind: "folder", path: "/Users/me/code/shop" });
   expect(addPlanOf("C:\\code\\shop")).toEqual({ kind: "folder", path: "C:\\code\\shop" });

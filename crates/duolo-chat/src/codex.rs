@@ -20,6 +20,8 @@ use crate::{Driver, Entry, Link, ModelSelection, Outgoing, Spec, SETUP_TIMEOUT};
 pub(crate) struct Codex {
     /// Only the driver thread accesses this state, never the reader or engine.
     models: Mutex<Models>,
+    /// A new thread has no rollout until the first turn. Keep its id local until then.
+    pending_thread: Mutex<Option<String>>,
 }
 
 #[derive(Default)]
@@ -213,18 +215,28 @@ impl Driver for Codex {
             }
             params
         };
+        let mut empty = None;
         if let Some(id) = earlier {
             let resume = policy(json!({"threadId": id, "cwd": cwd}));
-            let resumed = wait(&link.rpc.request("thread/resume", resume), Some(SETUP_TIMEOUT)).ok();
-            // Only that thread counts as picked up: an answer without its id does not say which one it took.
-            if let Some(resumed) = resumed.filter(|r| r["thread"]["id"].as_str() == Some(id.as_str())) {
-                models.opened(link, &resumed, &cwd);
-                link.history(history(&resumed["thread"]));
-                link.set_session(&id);
-                return Ok(());
+            match wait(&link.rpc.request("thread/resume", resume), Some(SETUP_TIMEOUT)) {
+                Ok(resumed) if resumed["thread"]["id"].as_str() == Some(id.as_str()) => {
+                    models.opened(link, &resumed, &cwd);
+                    link.history(history(&resumed["thread"]));
+                    link.set_session(&id);
+                    return Ok(());
+                }
+                Err(Failure::Rejected(err))
+                    if spec.recover_empty_session
+                        && spec.session.as_ref() == Some(&id)
+                        && err.code == -32600
+                        && err.message == format!("no rollout found for thread id {id}") =>
+                {
+                    empty = Some(id);
+                }
+                _ => {}
             }
         }
-        if spec.require_session {
+        if spec.require_session && empty.is_none() {
             return Err(crate::not_picked_up());
         }
         let start = policy(json!({"cwd": cwd}));
@@ -233,12 +245,18 @@ impl Driver for Codex {
         let id = started["thread"]["id"]
             .as_str()
             .ok_or_else(|| Failure::Rejected(RpcError { code: 0, message: "no thread id".into() }))?;
-        link.set_session(id);
+        *lock(&self.pending_thread) = Some(id.to_owned());
+        if let Some(old) = empty {
+            link.inner().updates.push(crate::Update::EmptySession(old));
+        }
         link.first_prompt(spec);
         Ok(())
     }
 
     fn prompt(&self, link: &Link, message: &Outgoing) -> Result<(), String> {
+        if let Some(id) = lock(&self.pending_thread).take() {
+            link.set_session(&id);
+        }
         let mut start = json!({"threadId": link.session(), "input": input(message)});
         {
             let models = lock(&self.models);

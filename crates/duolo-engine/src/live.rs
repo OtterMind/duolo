@@ -1442,13 +1442,21 @@ impl Engine {
         }
     }
 
-    /// An Enter went into `key`'s idle terminal: the next working report no earlier Enter waits for is its turn
-    /// ([`Turns`]). Its number, for an agent that reports its state (only then is the report known).
+    /// A draft, a queued submission or a turn not yet in the transcript rules out a fresh chat.
+    pub(crate) fn terminal_untouched(&self, key: AgentKey) -> bool {
+        !self.input_held(key)
+            && !self.live.pending.contains_key(&key)
+            && !self.live.submitting.contains_key(&key)
+            && self.live.enters.get(&key).is_none_or(|turns| turns.next == 0)
+            && self.sessions.get(&key).is_none_or(|s| s.working_reports() == 0)
+    }
+
+    /// Count every Enter, even before the first status report. Only an idle terminal can claim a report.
     pub(crate) fn note_terminal_submit(&mut self, key: AgentKey) -> Option<u64> {
-        self.sessions.get(&key).filter(|s| s.reported().is_some_and(|r| r != Reported::Working))?;
         self.sync_turns(key);
         let turns = self.live.enters.get_mut(&key)?;
         turns.next += 1;
+        self.sessions.get(&key).filter(|s| s.reported().is_some_and(|r| r != Reported::Working))?;
         turns.waiting.push_back((turns.next, Instant::now()));
         Some(turns.next)
     }

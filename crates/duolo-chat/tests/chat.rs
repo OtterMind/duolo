@@ -989,7 +989,7 @@ fn codex_restores_the_resumed_threads_configured_model_and_effort() {
 fn codex_goes_back_to_the_configured_default_after_starting_on_a_chosen_model() {
     let spec = Spec { protocol: Protocol::Codex, model: Some("gpt-a".into()), ..Spec::default() };
     let mut c = chat("models-codex-configured.txt", spec);
-    until(&mut c, "the thread", |c, u| c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Session(_))));
+    until(&mut c, "the thread", |c, _| c.status() == Status::Idle);
     assert_eq!(c.model_defaults(), (Some("personal".into()), Some("high".into()), None), "as its config says");
     c.set_model(None, None, None);
     c.send("Summarize");
@@ -1003,7 +1003,7 @@ fn codex_goes_back_to_the_configured_default_after_starting_on_a_chosen_model() 
 fn codex_is_given_only_a_model_it_lists() {
     let spec = |model: &str| Spec { protocol: Protocol::Codex, model: Some(model.into()), ..Spec::default() };
     let mut c = chat("models-codex.txt", spec("gpt-b"));
-    let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
+    let updates = until(&mut c, "the thread", |c, _| c.status() == Status::Idle);
     assert_eq!(models_of(&updates), [("gpt-a".into(), true), ("gpt-b".into(), false), ("gpt-old".into(), false)]);
     assert!(updates
         .iter()
@@ -1012,23 +1012,23 @@ fn codex_is_given_only_a_model_it_lists() {
     c.stop();
     // A hidden id is still valid when supplied directly.
     let mut c = chat("models-codex.txt", spec("gpt-old"));
-    let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
+    let updates = until(&mut c, "the thread", |c, _| c.status() == Status::Idle);
     assert!(refused(&updates).is_empty());
     c.stop();
     // It would take any: one it doesn't list is not asked for.
     let mut c = chat("models-codex.txt", spec("gpt-9"));
-    let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
+    let updates = until(&mut c, "the thread", |c, _| c.status() == Status::Idle);
     assert_eq!(refused(&updates), ["gpt-9"]);
     c.stop();
     for (fixture, allow_unlisted_model) in [("models-codex-partial.txt", false), ("models-codex.txt", true)] {
         let mut c = chat(fixture, Spec { allow_unlisted_model, ..spec("custom") });
-        let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
+        let updates = until(&mut c, "the thread", |c, _| c.status() == Status::Idle);
         assert!(refused(&updates).is_empty());
         c.stop();
     }
     // A version that lists none: asked for as it is.
     let mut c = chat("models-codex-unlisted.txt", spec("gpt-9"));
-    let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
+    let updates = until(&mut c, "the thread", |c, _| c.status() == Status::Idle);
     assert!(models_of(&updates).is_empty());
     assert!(refused(&updates).is_empty());
     c.stop();

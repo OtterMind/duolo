@@ -129,6 +129,8 @@ pub struct Spec {
     /// chat stops with that reason instead of opening a new one and sending the first prompt again (the
     /// conversation stays where it is, for the terminal to resume).
     pub require_session: bool,
+    /// A saved startup id without any turns may be replaced if the server explicitly reports no record.
+    pub recover_empty_session: bool,
     /// ACP: the `_meta` sent when opening, loading or resuming the session (Duolo's instructions, for an agent
     /// that takes them there).
     pub session_meta: Option<serde_json::Value>,
@@ -322,6 +324,8 @@ pub enum Entry {
 pub enum Update {
     /// 这次用的会话编号：新开的，或者接回的。
     Session(String),
+    /// The server confirmed that this empty task's saved startup id has no backing record.
+    EmptySession(String),
     /// A message of the user's that went to the agent just now, with its images.
     Sent {
         text: String,

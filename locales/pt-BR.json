@@ -2704,6 +2704,8 @@
   "newTask.setUpGit": "Configurar git…",
   "newTask.newEmptyFolder": "uma nova pasta vazia",
   "newTask.scopeRepos": "Repositórios a alterar",
+  "newTask.selectAllRepos": "Selecionar tudo",
+  "newTask.keepFirstRepo": "Manter só o primeiro",
   "newTask.scopeFirst": "primeiro",
   "newTask.scopeFirstHint": "A issue e o título da tarefa seguem o primeiro repositório. Arraste para reordenar.",
   "newTask.moveFirst": "Colocar primeiro",

@@ -122,7 +122,12 @@ export function BranchName({ repo, project, base }: { repo: string; project: str
   const [current, setCurrent] = useState<string | null>(null);
   useEffect(() => {
     setCurrent(null);
-    api.branches(repo, project).then((list) => setCurrent(list[0]?.name ?? null), () => {});
-  }, [repo, project]);
+    if (base !== null) return;
+    let live = true;
+    api.branches(repo, project).then((list) => live && setCurrent(list[0]?.name ?? null), () => {});
+    return () => {
+      live = false;
+    };
+  }, [repo, project, base]);
   return <span className="ellipsis">{base ?? current ?? "…"}</span>;
 }

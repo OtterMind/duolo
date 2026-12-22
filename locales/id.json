@@ -2704,6 +2704,8 @@
   "newTask.setUpGit": "Siapkan git…",
   "newTask.newEmptyFolder": "folder kosong baru",
   "newTask.scopeRepos": "Repositori yang diubah",
+  "newTask.selectAllRepos": "Pilih semua",
+  "newTask.keepFirstRepo": "Simpan hanya yang pertama",
   "newTask.scopeFirst": "pertama",
   "newTask.scopeFirstHint": "Issue dan judul tugas mengikuti repositori pertama. Seret untuk mengurutkan.",
   "newTask.moveFirst": "Jadikan pertama",

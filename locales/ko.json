@@ -2704,6 +2704,8 @@
   "newTask.setUpGit": "git 설정…",
   "newTask.newEmptyFolder": "새 빈 폴더",
   "newTask.scopeRepos": "변경할 저장소",
+  "newTask.selectAllRepos": "모두 선택",
+  "newTask.keepFirstRepo": "첫 번째만 유지",
   "newTask.scopeFirst": "첫 번째",
   "newTask.scopeFirstHint": "작업의 이슈와 제목은 첫 번째 저장소를 따릅니다. 끌어서 순서를 바꾸세요.",
   "newTask.moveFirst": "첫 번째로",

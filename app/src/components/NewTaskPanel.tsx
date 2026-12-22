@@ -1272,6 +1272,7 @@ function ScopeMenu({
   const [dragging, setDragging] = useState<{ path: string; before: string | null } | null>(null);
   const rows = [...chosen.flatMap((p) => repos.filter((r) => r.path === p)), ...repos.filter((r) => !chosen.includes(r.path))];
   const names = chosen.map((p) => repos.find((r) => r.path === p)).filter((r): r is Repo => !!r).map(label);
+  const allChosen = repos.length > 0 && repos.every((r) => chosen.includes(r.path));
   /** Hold a chosen repository's handle and drag: dropped before the chosen row whose middle is under the pointer. */
   const startDrag = (e: React.MouseEvent, path: string) => {
     if (e.button !== 0) return;
@@ -1301,7 +1302,19 @@ function ScopeMenu({
   return (
     <Popover onClose={onClose}>
       <div className="scope-menu">
-        <div className="menu-title">{t("newTask.scopeRepos")}</div>
+        <div className="menu-title row">
+          <span className="grow">{t("newTask.scopeRepos")}</span>
+          {repos.length > 1 && (
+            <button
+              className="link-btn"
+              onClick={() =>
+                onOrder(allChosen ? [chosen[0]] : [...chosen, ...repos.filter((r) => !chosen.includes(r.path)).map((r) => r.path)])
+              }
+            >
+              {t(allChosen ? "newTask.keepFirstRepo" : "newTask.selectAllRepos")}
+            </button>
+          )}
+        </div>
         <div className={`menu-list scope-repos ${dragging ? "is-dragging" : ""}`}>
           {rows.map((r) => {
             const on = chosen.includes(r.path);

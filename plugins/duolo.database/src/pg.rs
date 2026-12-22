@@ -12,7 +12,7 @@ use postgres::{Config, NoTls, Row};
 use postgres_native_tls::MakeTlsConnector;
 use serde_json::Value;
 
-use super::{hex, statement, Output, TIMEOUT};
+use super::{hex, statement, Output, Paging, TIMEOUT};
 
 // 让 PostgreSQL 按预编译语句的实际类型解析绑定参数（也支持数值、枚举、UUID 和日期）。
 #[derive(Debug)]
@@ -140,7 +140,7 @@ pub(super) fn run(
                         JOIN pg_catalog.pg_attribute a ON a.attrelid=r.oid
                         WHERE i.indisprimary AND n.nspname=c.table_schema AND r.relname=c.table_name
                           AND a.attname=c.column_name AND a.attnum=ANY(i.indkey[0:i.indnkeyatts-1])) AS pk
-         FROM information_schema.columns c WHERE c.table_name=$1 AND c.table_schema=$2 ORDER BY c.ordinal_position", Some(op.schema.as_deref().unwrap_or("public")), "strpos(lower(name), lower($1)) > 0");
+         FROM information_schema.columns c WHERE c.table_name=$1 AND c.table_schema=$2 ORDER BY c.ordinal_position", Some(op.schema.as_deref().unwrap_or("public")), "strpos(lower(name), lower($1)) > 0", Paging::Limit);
     let stmt = tx.prepare(&sql)?;
     // 只读事务挡不住所有副作用（例如 `COPY … TO`）。查询必须返回结果列，和 MySQL 一样。
     ensure!(op.action != Action::Query || !stmt.columns().is_empty(), "{}", t("db.queryNeedsRows"));

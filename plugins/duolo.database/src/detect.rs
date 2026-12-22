@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-/// 项目的 `.env` 里写着的数据库地址（添加连接时一点就填好）。
+/// A database address written in a project's `.env` (one click fills the form when adding a connection).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Found {
     /// 哪个文件，例如 `.env.local`。
@@ -12,10 +12,11 @@ pub struct Found {
     pub url: String,
 }
 
-/// 只看项目根目录下常见的几个 `.env` 文件，找值是 postgres / mysql / mariadb / sqlite 地址的变量。
+/// Only the usual `.env` files at the project's root, for variables whose value is a postgres / mysql / mariadb /
+/// oracle / sqlite address.
 pub fn detect(root: &std::path::Path) -> Vec<Found> {
     const FILES: &[&str] = &[".env", ".env.local", ".env.development", ".env.development.local"];
-    const SCHEMES: &[&str] = &["postgres://", "postgresql://", "mysql://", "mariadb://", "sqlite:"];
+    const SCHEMES: &[&str] = &["postgres://", "postgresql://", "mysql://", "mariadb://", "oracle://", "sqlite:"];
     let mut found = Vec::new();
     for file in FILES {
         let Ok(text) = std::fs::read_to_string(root.join(file)) else { continue };
@@ -26,7 +27,7 @@ pub fn detect(root: &std::path::Path) -> Vec<Found> {
             let url = value.trim().trim_matches(|c| c == '"' || c == '\'');
             if !key.trim_start().starts_with('#') && SCHEMES.iter().any(|s| url.starts_with(s)) {
                 let entry = Found { file: (*file).into(), key: key.trim().into(), url: url.into() };
-                // 几个文件写着同一个地址时只列一次。
+                // Listed once when several files hold the same address.
                 if !found.iter().any(|f: &Found| f.url == entry.url) {
                     found.push(entry);
                 }
@@ -51,7 +52,7 @@ mod tests {
         .unwrap();
         fs::write(
             root.path().join(".env.local"),
-            "export CACHE_DB='sqlite:./data/cache.db'\nDATABASE_URL=postgres://app:secret@localhost:5432/shop\n",
+            "export CACHE_DB='sqlite:./data/cache.db'\nDATABASE_URL=postgres://app:secret@localhost:5432/shop\nERP_DB=oracle://erp@db.example:1521/ORCLPDB1\n",
         )
         .unwrap();
         let found = detect(root.path());
@@ -61,6 +62,7 @@ mod tests {
             [
                 (".env", "DATABASE_URL", "postgres://app:secret@localhost:5432/shop"),
                 (".env.local", "CACHE_DB", "sqlite:./data/cache.db"),
+                (".env.local", "ERP_DB", "oracle://erp@db.example:1521/ORCLPDB1"),
             ]
         );
     }

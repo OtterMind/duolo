@@ -12,7 +12,7 @@ use sqlx_core::{
 use sqlx_mysql::{types::MySqlTime, MySql, MySqlConnectOptions, MySqlConnection, MySqlRow, MySqlSslMode};
 use tokio::time::{timeout, timeout_at, Instant};
 
-use super::{hex, statement, Output, TIMEOUT};
+use super::{hex, statement, Output, Paging, TIMEOUT};
 
 const TABLES: &str = "SELECT table_schema AS `schema`, table_name AS name, table_type AS type
     FROM information_schema.tables WHERE table_schema=DATABASE() ORDER BY table_name";
@@ -59,6 +59,7 @@ async fn execute(conn: &mut MySqlConnection, database: &str, op: &Operation) -> 
         COLUMNS,
         Some(op.schema.as_deref().unwrap_or(database)),
         "locate(lower(?), lower(name)) > 0",
+        Paging::Limit,
     );
     let stmt = conn.prepare(&sql).await?;
     ensure!(op.action != Action::Query || !stmt.columns().is_empty(), "{}", t("db.queryNeedsRows"));

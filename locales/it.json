@@ -86,6 +86,8 @@
   "sidebar.reviewTitle": "Revisione {agent}",
   "sidebar.copyBranch": "Copia nome del branch",
   "sidebar.addProjectShortcut": "Aggiungi progetto (⌘O)",
+  "sidebar.hide": "Nascondi barra laterale",
+  "sidebar.show": "Mostra barra laterale",
   "task.untitled": "Nuova attività",
   "empty.preparing": "Preparazione della directory di lavoro…",
   "empty.noOpenTask": "Nessuna attività aperta",

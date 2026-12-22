@@ -86,6 +86,8 @@
   "sidebar.reviewTitle": "{agent} xem xét",
   "sidebar.copyBranch": "Sao chép tên nhánh",
   "sidebar.addProjectShortcut": "Thêm dự án (⌘O)",
+  "sidebar.hide": "Ẩn thanh bên",
+  "sidebar.show": "Hiện thanh bên",
   "task.untitled": "Tác vụ mới",
   "empty.preparing": "Đang chuẩn bị thư mục làm việc…",
   "empty.noOpenTask": "Không có tác vụ nào đang mở",

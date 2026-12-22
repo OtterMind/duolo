@@ -2,6 +2,7 @@ import { PhoneApproval } from "./components/PhoneApproval";
 import { useBundledPlugins } from "./lib/bundledPlugins";
 import { agentPackages, allPlugins, checksOn, pluginOf, usePluginsRevision } from "./lib/plugins";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { PanelLeftOpen } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
@@ -56,8 +57,10 @@ import { showBotPanel, toggleBotPanel } from "./lib/botPanel";
 import { loadLayout, MAX_PANES, saveLayout, type PaneSizes } from "./lib/layout";
 import { setDropHandler, type DropZone } from "./lib/paneDrag";
 import { requestShell } from "./lib/shellPanel";
-import { isMac, matches } from "./lib/platform";
+import { isMac, kbd, matches } from "./lib/platform";
 import { QUICK } from "./lib/quick";
+
+const SIDEBAR_COLLAPSED_KEY = "duolo.sidebarCollapsed";
 
 /** 右侧显示什么：某个任务的某个 Agent，或者没有任务时的空状态。 */
 /** 和原生菜单（crates/duolo-app/src/main.rs 的 build_menu）里一样的快捷键。 */
@@ -72,10 +75,11 @@ const MENU_SHORTCUTS: [string, string][] = [
   ["close-task", "⌘⇧W"],
 ];
 
-/** 菜单里不列的快捷键：⌘1…⌘9 跳到第 n 个任务，⌘K 搜索任务，⌥↓ 跳到下一个等你确认的任务，⌘\ 开关分屏，⌘, 设置。 */
+/** Shortcuts outside the native menu: ⌘1–⌘9 switch tasks, ⌘K searches, ⌘B toggles the sidebar, ⌥↓ jumps to the next waiting task, ⌘\ toggles split view, ⌘, opens settings. */
 const EXTRA_SHORTCUTS: [string, string][] = [
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): [string, string] => [`task-${n}`, `⌘${n}`]),
   ["search", "⌘K"],
+  ["toggle-sidebar", "⌘B"],
   ["quick-task", "⌘⌥N"],
   ["next-waiting", "⌥↓"],
   ["split", "⌘\\"],
@@ -168,8 +172,27 @@ export function App() {
   const [panel, setPanel] = useState<TaskPanelState | null>(null);
   /** 正在把文件夹拖进窗口。 */
   const [dragging, setDragging] = useState(false);
-  /** ⌘K：每次加一，侧边栏把焦点放到搜索框。 */
+  /** Incremented on ⌘K so the sidebar opens and focuses its search box. */
   const [focusSearch, setFocusSearch] = useState(0);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setSidebar = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    setSidebarCollapsed((prev) => {
+      const collapsed = typeof next === "function" ? next(prev) : next;
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "1" : "0");
+      } catch {
+        // Persistence is best-effort when storage is unavailable.
+      }
+      return collapsed;
+    });
+  }, []);
+  const toggleSidebar = useCallback(() => setSidebar((collapsed) => !collapsed), [setSidebar]);
   const snapRef = useRef(snap);
   snapRef.current = snap;
 
@@ -889,7 +912,11 @@ export function App() {
     .slice(0, 9)
     .forEach((t, i) => (handlers.current[`task-${i + 1}`] = () => openTask(t.id)));
 
-  handlers.current["search"] = () => setFocusSearch((n) => n + 1);
+  handlers.current["search"] = () => {
+    setSidebar(false);
+    setFocusSearch((n) => n + 1);
+  };
+  handlers.current["toggle-sidebar"] = toggleSidebar;
   handlers.current["next-waiting"] = jumpToWaiting;
   handlers.current["split"] = toggleSplit;
   handlers.current["zoom-pane"] = toggleZoom;
@@ -914,6 +941,7 @@ export function App() {
     { id: "quick-task", label: t("quick.newTask"), keys: "⌘⌥N", run: run("quick-task") },
     ...(snap ? [{ id: "session-history", label: t("history.title"), run: () => setHistory({ project: currentProject() }) }] : []),
     { id: "add-project", label: t("menu.addProject"), keys: "⌘O", run: run("add-project") },
+    { id: "toggle-sidebar", label: t(sidebarCollapsed ? "sidebar.show" : "sidebar.hide"), keys: "⌘B", run: run("toggle-sidebar") },
     { id: "next-waiting", label: t("command.nextWaiting"), keys: "⌥↓", run: run("next-waiting") },
     { id: "prev-task", label: t("menu.prevTask"), keys: "⌘⌥↑", run: run("prev-task") },
     { id: "settings", label: t("settings.title"), keys: "⌘,", run: run("settings") },
@@ -1055,10 +1083,16 @@ export function App() {
     };
   }, []);
 
+  const waitingCount = userProjects(snap)
+    .flatMap((p) => p.tasks)
+    .filter((task) => writerOf(task)?.status === "needs_input").length;
+  const sidebarToggleLabel = t(sidebarCollapsed ? "sidebar.show" : "sidebar.hide");
   const addDialogProjects = addingProject?.known ?? (adder.wslOffer ? knownProjects() : null);
   return (
-    <div className="app">
+    <div className={`app ${sidebarCollapsed ? "is-sidebar-collapsed" : ""}`}>
       <Sidebar
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={toggleSidebar}
         snap={snap}
         preparing={preparing}
         cloning={adder.cloning && adder.cloneName ? { name: adder.cloneName, percent: cloneOverall(adder.cloning) } : null}
@@ -1106,6 +1140,19 @@ export function App() {
         onError={fail}
       />
       <main className="main">
+        {sidebarCollapsed && (
+          <button
+            className="icon-btn sidebar-toggle"
+            title={`${sidebarToggleLabel} (${kbd("⌘B")})`}
+            aria-label={sidebarToggleLabel}
+            aria-expanded={false}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={toggleSidebar}
+          >
+            <PanelLeftOpen size={15} strokeWidth={1.75} />
+            {waitingCount > 0 && <span className="sidebar-toggle-dot" aria-hidden="true" />}
+          </button>
+        )}
         {view.kind === "task" && current ? (
           <PaneGrid
             tasks={panes.map((p) => p.task.id)}

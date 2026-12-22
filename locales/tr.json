@@ -86,6 +86,8 @@
   "sidebar.reviewTitle": "{agent} incelemesi",
   "sidebar.copyBranch": "Dal adını kopyala",
   "sidebar.addProjectShortcut": "Proje ekle (⌘O)",
+  "sidebar.hide": "Kenar çubuğunu gizle",
+  "sidebar.show": "Kenar çubuğunu göster",
   "task.untitled": "Yeni Görev",
   "empty.preparing": "Çalışma dizini hazırlanıyor…",
   "empty.noOpenTask": "Açık görev yok",

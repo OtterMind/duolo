@@ -86,6 +86,8 @@
   "sidebar.reviewTitle": "{agent} review",
   "sidebar.copyBranch": "Copy Branch Name",
   "sidebar.addProjectShortcut": "Add project (⌘O)",
+  "sidebar.hide": "Hide sidebar",
+  "sidebar.show": "Show sidebar",
   "task.untitled": "New Task",
   "empty.preparing": "Preparing a workspace…",
   "empty.noOpenTask": "No open task",

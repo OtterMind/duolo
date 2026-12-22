@@ -581,3 +581,54 @@ it("maps Cmd+Left/Right to line bounds and Option/Linux Ctrl+Left/Right to word 
     host.remove();
   }
 });
+
+it("holds alignBottom steady across synchronized output and horizontal resize redraws", async () => {
+  const ref = { task: 109, agent: 0 };
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  host.style.cssText = "width: 600px; height: 400px";
+  const unmount = mount(ref, host);
+  const entry = terminalFor(ref)!;
+  const { term } = entry;
+  const write = (data: string) => new Promise<void>((resolve) => term.write(data, resolve));
+  const waitFrames = () =>
+    new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  try {
+    fit(ref);
+    await write("line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\nline 6\r\nline 7\r\nline 8");
+    await waitFrames();
+    const screen = host.querySelector<HTMLElement>(".xterm-screen")!;
+    const initialTransform = screen.style.transform;
+    expect(initialTransform).toMatch(/^translateY\(\d+px\)$/);
+
+    // Mid-synchronized-output screen clear must not jump `alignBottom` before `\x1b[?2026l`.
+    await write("\x1b[?2026h\x1b[2J\x1b[Hheader");
+    await waitFrames();
+    expect(screen.style.transform).toBe(initialTransform);
+
+    await write("\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\nline 6\r\nline 7\r\nline 8\x1b[?2026l");
+    await waitFrames();
+    expect(screen.style.transform).toBe(initialTransform);
+
+    // Horizontal resize followed by a multi-chunk clear + redraw holds the offset steady.
+    host.style.width = "820px";
+    fit(ref);
+    await write("\x1b[2J\x1b[Hheader");
+    await waitFrames();
+    expect(screen.style.transform).toBe(initialTransform);
+
+    await write("\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\nline 6\r\nline 7\r\nline 8");
+    await waitFrames();
+    expect(screen.style.transform).toBe(initialTransform);
+
+    // A genuine screen clear that stays short still settles to the bottom after ALIGN_SETTLE_MS.
+    await write("\x1b[2J\x1b[Honly one line");
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    expect(screen.style.transform).not.toBe(initialTransform);
+    expect(screen.style.transform).toMatch(/^translateY\(\d+px\)$/);
+  } finally {
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+  }
+});

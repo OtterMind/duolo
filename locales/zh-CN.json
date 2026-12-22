@@ -86,6 +86,8 @@
   "sidebar.reviewTitle": "{agent} 审阅",
   "sidebar.copyBranch": "复制分支名",
   "sidebar.addProjectShortcut": "添加项目（⌘O）",
+  "sidebar.hide": "收起侧边栏",
+  "sidebar.show": "展开侧边栏",
   "task.untitled": "新任务",
   "empty.preparing": "正在准备工作目录…",
   "empty.noOpenTask": "没有打开的任务",

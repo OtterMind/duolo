@@ -86,6 +86,8 @@
   "sidebar.reviewTitle": "Tinjauan {agent}",
   "sidebar.copyBranch": "Salin nama branch",
   "sidebar.addProjectShortcut": "Tambah proyek (⌘O)",
+  "sidebar.hide": "Sembunyikan bilah samping",
+  "sidebar.show": "Tampilkan bilah samping",
   "task.untitled": "Tugas Baru",
   "empty.preparing": "Menyiapkan direktori kerja…",
   "empty.noOpenTask": "Tidak ada tugas yang terbuka",

@@ -10,6 +10,7 @@ import {
   FolderOpen,
   FolderPlus,
   LayoutGrid,
+  PanelLeftClose,
   Plus,
   Search,
   Server,
@@ -68,6 +69,8 @@ export interface PreparingTask {
 }
 
 interface Props {
+  collapsed?: boolean;
+  onToggleCollapse?(): void;
   snap: Snapshot | null;
   preparing: PreparingTask[];
   cloning: CloningProjectView | null;
@@ -177,7 +180,17 @@ export function Sidebar(props: Props) {
     { sep: true },
     { label: t("project.remove"), danger: true, run: () => props.onRemoveProject(project.id) },
   ];
+  const sidebarRef = useRef<HTMLElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (
+      props.collapsed &&
+      document.activeElement instanceof HTMLElement &&
+      sidebarRef.current?.contains(document.activeElement)
+    ) {
+      document.activeElement.blur();
+    }
+  }, [props.collapsed]);
   // 后端排好了项目和任务（任务按你最近动过的排，项目按你拖好的顺序或最近动过的）。鼠标停在侧边栏上或正在拖时
   // 先保持原来的顺序，免得正要点的那一行换了位置；拖好的顺序只有你自己改，不用等。
   const [hovering, setHovering] = useState(false);
@@ -269,13 +282,28 @@ export function Sidebar(props: Props) {
 
   return (
     <aside
-      className="sidebar" data-part="sidebar"
+      ref={sidebarRef}
+      className={`sidebar ${props.collapsed ? "is-collapsed" : ""}`} data-part="sidebar"
       style={{ width }}
+      aria-hidden={props.collapsed || undefined}
       onMouseEnter={() => setHovering(true)}
       onMouseLeave={() => setHovering(false)}
     >
-      <WallpaperLayer region="sidebar" />
-      <div className="sidebar-top" data-tauri-drag-region />
+      {!props.collapsed && <WallpaperLayer region="sidebar" />}
+      <div className="sidebar-top" data-tauri-drag-region>
+        {isMac && props.onToggleCollapse && (
+          <button
+            className="icon-btn sidebar-collapse"
+            title={`${t("sidebar.hide")} (${kbd("⌘B")})`}
+            aria-label={t("sidebar.hide")}
+            aria-expanded={!props.collapsed}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={props.onToggleCollapse}
+          >
+            <PanelLeftClose size={15} strokeWidth={1.75} />
+          </button>
+        )}
+      </div>
       <div className="side-search">
         {!searching && (
           <button
@@ -358,6 +386,18 @@ export function Sidebar(props: Props) {
         <button className="square-btn" title={t("sidebar.addProjectShortcut")} onClick={onAddProject}>
           <FolderPlus {...ICON} />
         </button>
+        {!isMac && props.onToggleCollapse && (
+          <button
+            className="square-btn sidebar-collapse"
+            title={`${t("sidebar.hide")} (${kbd("⌘B")})`}
+            aria-label={t("sidebar.hide")}
+            aria-expanded={!props.collapsed}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={props.onToggleCollapse}
+          >
+            <PanelLeftClose {...ICON} />
+          </button>
+        )}
       </div>
 
       <div className="side-scroll">

@@ -86,6 +86,8 @@
   "sidebar.reviewTitle": "{agent}-Prüfung",
   "sidebar.copyBranch": "Branch-Namen kopieren",
   "sidebar.addProjectShortcut": "Projekt hinzufügen (⌘O)",
+  "sidebar.hide": "Seitenleiste ausblenden",
+  "sidebar.show": "Seitenleiste einblenden",
   "task.untitled": "Neue Aufgabe",
   "empty.preparing": "Arbeitsverzeichnis wird vorbereitet …",
   "empty.noOpenTask": "Keine offene Aufgabe",

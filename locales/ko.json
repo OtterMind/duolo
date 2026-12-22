@@ -86,6 +86,8 @@
   "sidebar.reviewTitle": "{agent} 리뷰",
   "sidebar.copyBranch": "브랜치 이름 복사",
   "sidebar.addProjectShortcut": "프로젝트 추가(⌘O)",
+  "sidebar.hide": "사이드바 숨기기",
+  "sidebar.show": "사이드바 표시",
   "task.untitled": "새 작업",
   "empty.preparing": "작업 디렉터리를 준비하는 중…",
   "empty.noOpenTask": "열린 작업이 없습니다",

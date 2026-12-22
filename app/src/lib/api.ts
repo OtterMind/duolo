@@ -1146,6 +1146,9 @@ export interface AgentModels {
   modelOverridden?: boolean;
   effortOverridden?: boolean;
   speedOverridden?: boolean;
+  terminalEffort?: boolean;
+  terminalSpeed?: boolean;
+  chatEffort?: boolean;
 }
 
 /** An agent of the user's own, as filled in under Settings → Agents. */
@@ -1409,6 +1412,8 @@ export interface NewTaskOptions {
   account?: string | null;
   /** The model the writer runs on, as the agent takes it; none: the agent's own default. */
   model?: string | null;
+  effort?: string | null;
+  fast?: boolean | null;
   /** A quick task's folder: one of the user's, used as it is; none: a new folder of its own. */
   dir?: string | null;
   /** The other repositories of the project the task changes too, besides `repo`. */
@@ -1548,6 +1553,8 @@ export const api = {
       images: opts.images?.length ? opts.images : null,
       account: opts.account ?? null,
       model: opts.model ?? null,
+      effort: opts.effort ?? null,
+      fast: opts.fast ?? null,
       dir: opts.dir ?? null,
       repos: opts.repos?.length ? opts.repos : null,
       bases: opts.bases && Object.keys(opts.bases).length ? opts.bases : null,
@@ -1898,8 +1905,10 @@ export const api = {
   /** An agent's accounts; with a remote `task`, those on its host (a WSL distro has its own sign-ins). */
   agentAccounts: (agent: string, task?: number) => onHostOf<AgentAccount[]>(task, "agent_accounts", { agent }),
   /** The models an agent offers with an account; `refresh` other than `never` may list them again (seconds). */
-  agentModels: (agent: string, account: string | null, refresh: "never" | "stale" | "now", task?: number) =>
-    onHostOf<AgentModels>(task, "agent_models", { agent, account, refresh }),
+  agentModels: (agent: string, account: string | null, refresh: "never" | "stale" | "now", target?: number | string) =>
+    typeof target === "string"
+      ? onHost<AgentModels>(target, "agent_models", { agent, account, refresh })
+      : onHostOf<AgentModels>(target, "agent_models", { agent, account, refresh }),
   chooseAccount: (agent: string, id: string, task?: number) => onHostOf<void>(task, "choose_account", { agent, id }),
   removeAccount: (agent: string, id: string) => invoke<void>("remove_account", { agent, id }),
   /** Spends one of the account's usage-limit resets (Codex's); what it did. */

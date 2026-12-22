@@ -1312,15 +1312,20 @@ impl duolo_link::Host for AppHost {
 
     fn models(&self, agent: &str) -> Vec<duolo_core::wire::ModelOverview> {
         let kind = AgentKind(agent.to_string());
-        let Some((cache, target)) = ({
+        let Some((cache, target, chat)) = ({
             let engine = self.state.engine();
-            engine.model_target(&kind, None).ok().map(|target| (engine.model_cache().clone(), target))
+            let chat = engine.surface_for(&kind, engine.default_surface()) == duolo_core::Surface::Chat;
+            engine.model_target(&kind, None).ok().map(|target| (engine.model_cache().clone(), target, chat))
         }) else {
             return Vec::new();
         };
         let list = cache.list(&target, duolo_engine::models::Refresh::Never);
-        list.map(|l| l.models)
-            .unwrap_or_default()
+        let Some(list) = list else { return Vec::new() };
+        let terminal = list.terminal && !target.model_overridden;
+        let effort =
+            if chat { target.chat_effort } else { terminal && target.terminal_effort && !target.effort_overridden };
+        let speed = chat || (terminal && target.terminal_speed && !target.speed_overridden);
+        list.models
             .into_iter()
             .filter(|m| !m.hidden)
             .map(|m| duolo_core::wire::ModelOverview {
@@ -1328,6 +1333,9 @@ impl duolo_link::Host for AppHost {
                 name: m.name,
                 description: m.description,
                 default: m.default,
+                efforts: if effort { m.efforts } else { Vec::new() },
+                default_effort: m.default_effort.filter(|_| effort),
+                default_fast: (speed && m.fast_tier.is_some()).then_some(m.default_fast),
             })
             .collect()
     }

@@ -946,6 +946,7 @@
   "account.resume": "Du wurdest angehalten und mit demselben Konto neu gestartet. Bitte mach dort weiter, wo du aufgehört hast.",
   "error.accountNotFound": "Dieses Konto gibt es nicht mehr. Öffne die Kontoliste erneut und versuche es noch einmal.",
   "error.unsupportedEffort": "Dieses Modell unterstützt den gewählten Denkaufwand nicht. Aktualisiere die Modellliste und wähle eine andere Stufe.",
+  "error.unsupportedSpeed": "Für dieses Modell kann keine Geschwindigkeit ausgewählt werden. Aktualisiere die Modellliste oder verwende die Standardgeschwindigkeit.",
   "error.modelInvalid": "Das ist kein Modellname: Er beginnt mit „-“ oder enthält Leer- oder Steuerzeichen. Wähle ein Modell aus der Liste.",
   "error.modelRestartUnsafe": "Duolo kann diese Sitzung nicht sicher fortsetzen. Stoppe den Agenten, bevor du das Modell oder den Denkaufwand änderst.",
   "error.usageResetNotOffered": "Der Anbieter dieses Agents bietet keine Rücksetzungen.",

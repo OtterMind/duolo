@@ -946,6 +946,7 @@
   "account.resume": "Você foi parado e iniciado de novo com a mesma conta. Continue de onde parou.",
   "error.accountNotFound": "Esta conta não existe mais. Abra a lista de contas de novo e tente outra vez.",
   "error.unsupportedEffort": "Este modelo não aceita o nível de esforço de raciocínio selecionado. Atualize a lista de modelos e escolha outro nível.",
+  "error.unsupportedSpeed": "Não é possível escolher a velocidade deste modelo. Atualize a lista de modelos ou use a velocidade padrão.",
   "error.modelInvalid": "Isso não é um nome de modelo: começa com “-” ou contém espaços ou caracteres de controle. Escolha um modelo da lista.",
   "error.modelRestartUnsafe": "O Duolo não pode retomar esta sessão com segurança. Pare o agente antes de alterar o modelo ou o esforço de raciocínio.",
   "error.usageResetNotOffered": "O provedor deste Agent não oferece redefinições de uso.",

@@ -273,19 +273,39 @@ fn session_models(session: &Value) -> Vec<ModelInfo> {
     };
     let models = &session["models"];
     let available = models["availableModels"].as_array().map(Vec::as_slice).unwrap_or_default();
-    if !available.is_empty() {
+    let mut result: Vec<ModelInfo> = if !available.is_empty() {
         let current = &models["currentModelId"];
-        return available.iter().filter_map(|m| info(&m["modelId"], &m["name"], &m["description"], current)).collect();
+        available.iter().filter_map(|m| info(&m["modelId"], &m["name"], &m["description"], current)).collect()
+    } else {
+        let Some(option) = model_option(session) else { return Vec::new() };
+        let current = &option["currentValue"];
+        select_options(option).filter_map(|o| info(&o["value"], &o["name"], &o["description"], current)).collect()
+    };
+    // ACP options describe the active model only. Re-read them after switching models.
+    if let Some(current) = result.iter_mut().find(|m| m.default) {
+        read_effort(current, session);
     }
-    let Some(option) = model_option(session) else { return Vec::new() };
-    let current = &option["currentValue"];
-    select_options(option).filter_map(|o| info(&o["value"], &o["name"], &o["description"], current)).collect()
+    result
 }
 
-/// The session's config option choosing the model.
+fn config_option<'a>(session: &'a Value, category: &str) -> Option<&'a Value> {
+    session["configOptions"].as_array()?.iter().find(|o| o["category"] == category && o["type"] == "select")
+}
+
 fn model_option(session: &Value) -> Option<&Value> {
-    let options = session["configOptions"].as_array()?;
-    options.iter().find(|o| o["category"] == "model" && o["type"] == "select")
+    config_option(session, "model")
+}
+
+fn read_effort(model: &mut ModelInfo, session: &Value) {
+    let Some(option) = config_option(session, "thought_level") else { return };
+    let mut levels = Vec::new();
+    for value in select_options(option).filter_map(|entry| entry["value"].as_str()) {
+        if !value.trim().is_empty() && !levels.iter().any(|v| v == value) {
+            levels.push(value.to_owned());
+        }
+    }
+    model.default_effort = option["currentValue"].as_str().filter(|v| levels.iter().any(|s| s == v)).map(str::to_owned);
+    model.efforts = levels;
 }
 
 /// A select option's values, also those in groups.
@@ -301,17 +321,45 @@ fn select_options(option: &Value) -> impl Iterator<Item = &Value> {
 /// session's model. A rejected choice leaves it on its own. A session picked up again (`created`
 /// false) whose reply lists no models says nothing of them: it may still be on the one set when it was made.
 fn pick_model(link: &Link, spec: &Spec, session: &str, reply: &Value, created: bool) -> Result<(), Failure> {
-    let offered = session_models(reply);
+    let mut offered = session_models(reply);
     if offered.is_empty() && !created {
         return Ok(());
     }
+    let mut options = reply.clone();
+    if let Some(model) = &spec.model {
+        match switch_model(link, session, reply, model) {
+            Err(reason) if wants_login(&reason) => return Err(reason),
+            Err(Failure::Rejected(_)) => {
+                link.models(offered);
+                link.model_refused(model);
+                return Ok(());
+            }
+            Err(reason) => return Err(reason),
+            Ok(result) if result["configOptions"].is_array() => {
+                options = result;
+                if let Some(current) = offered.iter_mut().find(|m| m.id == *model) {
+                    read_effort(current, &options);
+                }
+            }
+            Ok(_) if !offered.iter().any(|m| m.default && m.id == *model) => options = Value::Null,
+            Ok(_) => {}
+        }
+    }
     link.models(offered);
-    let Some(model) = &spec.model else { return Ok(()) };
+    if let (Some(level), Some(option)) = (&spec.effort, config_option(&options, "thought_level")) {
+        if option["currentValue"] != level.as_str() && select_options(option).any(|o| o["value"] == level.as_str()) {
+            let params = json!({"sessionId":session, "configId":option["id"], "value":level});
+            wait(&link.rpc.request("session/set_config_option", params), Some(SETUP_TIMEOUT))?;
+        }
+    }
+    Ok(())
+}
+
+fn switch_model(link: &Link, session: &str, reply: &Value, model: &str) -> Result<Value, Failure> {
     // Prefer the setting that advertised this id. An incomplete picker can still accept a custom id.
-    let listed = reply["models"]["availableModels"]
-        .as_array()
-        .is_some_and(|list| list.iter().any(|m| m["modelId"] == model.as_str()));
-    let option = model_option(reply).filter(|o| !listed || select_options(o).any(|v| v["value"] == model.as_str()));
+    let listed =
+        reply["models"]["availableModels"].as_array().is_some_and(|list| list.iter().any(|m| m["modelId"] == model));
+    let option = model_option(reply).filter(|o| !listed || select_options(o).any(|v| v["value"] == model));
     let request = match option {
         Some(option) => link.rpc.request(
             "session/set_config_option",
@@ -319,13 +367,7 @@ fn pick_model(link: &Link, spec: &Spec, session: &str, reply: &Value, created: b
         ),
         None => link.rpc.request("session/set_model", json!({"sessionId": session, "modelId": model})),
     };
-    match wait(&request, Some(SETUP_TIMEOUT)) {
-        Err(reason) if wants_login(&reason) => return Err(reason),
-        Err(Failure::Rejected(_)) => link.model_refused(model),
-        Err(reason) => return Err(reason),
-        Ok(_) => {}
-    }
-    Ok(())
+    wait(&request, Some(SETUP_TIMEOUT))
 }
 
 /// What the user says. Agents that don't take images get their paths, to open the files themselves.

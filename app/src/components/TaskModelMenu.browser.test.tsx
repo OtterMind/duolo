@@ -277,11 +277,26 @@ it("refreshes stale metadata once for both the model list and effort panel", asy
   expect(list.mock.calls).toEqual([["demo", "active", "never", 9], ["demo", "active", "stale", 9]]);
 });
 
-it("clears incompatible effort immediately when changing models in chat", async () => {
+it("keeps chat open on the new model's levels and saves a follow-up edit in order", async () => {
   const { save, confirm } = await render();
+  let finishSwitch!: () => void;
+  save.mockImplementationOnce(() => new Promise<void>((resolve) => { finishSwitch = resolve; }));
   await openModels();
   await item(3);
   expect(save).toHaveBeenCalledWith(9, 2, "two", null, null, false);
+  expect(one(".foot-model .model-name").textContent).toBe("Model Two");
+  expect(one(".effort-model").textContent).toContain("Model Two");
+  expect(slider().max).toBe("1");
+  await preview(1);
+  await commit();
+  expect(save).toHaveBeenCalledTimes(1);
+  await act(async () => finishSwitch());
+  expect(save).toHaveBeenLastCalledWith(9, 2, "two", "xhigh", null, false);
+  expect(one(".effort-value").textContent).toBe("Extra high");
+  await click(".effort-model");
+  await item(4);
+  expect(one(".task-models .menu-item[aria-pressed=true]").textContent).toContain("Fast");
+  expect(slider()).toBeNull();
   expect(confirm).not.toHaveBeenCalled();
 });
 

@@ -135,7 +135,7 @@ async function pick(host: HTMLElement, name: string) {
   await act(async () => await new Promise((r) => setTimeout(r, 20)));
 }
 
-async function draftPanel() {
+async function draftPanel(tunable = false) {
   mockConvertFileSrc("macos");
   localStorage.setItem("duolo.lastAgents", JSON.stringify({ writer: "demo" }));
   vi.spyOn(api, "agentPlugins").mockResolvedValue([
@@ -149,7 +149,11 @@ async function draftPanel() {
   })));
   vi.spyOn(api, "agentUsage").mockResolvedValue([]);
   const models = vi.spyOn(api, "agentModels").mockImplementation(async (_, account) => ({
-    account: account ?? auto, models: [{ id: "for-" + (account ?? auto) }, { id: "custom" }],
+    account: account ?? auto, models: [
+      { id: "for-" + (account ?? auto), default: true },
+      { id: "custom", ...(tunable && { efforts: ["gentle", "deep"], fastTier: "fast", defaultEffort: "gentle" }) },
+    ],
+    terminalEffort: true, terminalSpeed: true, chatEffort: true,
     terminal: true, checkedAt: 1, canList: true, stale: false,
   }));
   for (const id of ["a", "b"]) {
@@ -184,6 +188,28 @@ async function draftPanel() {
 }
 
 describe("new task panel draft", () => {
+  it("passes the model, agent-specific effort and speed together before the first turn", async () => {
+    const { host, create, click } = await draftPanel(true);
+    await click(".model-picker .chip");
+    await click(".model-picker .menu-item:last-child");
+    expect(host.querySelector(".effort-value")?.textContent).toBe("gentle");
+    expect(host.querySelector(".effort-persistent")).toBeNull();
+    await click(".effort-fast");
+    const range = host.querySelector<HTMLInputElement>(".effort-track input")!;
+    await act(async () => {
+      range.value = "1";
+      range.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(host.querySelector(".effort-value")?.textContent).toBe("deep");
+    expect(create).not.toHaveBeenCalled();
+    await click(".model-picker .chip");
+    enter(host);
+    await act(async () => {});
+    expect(create.mock.calls[0][2]).toMatchObject({ model: "custom", effort: "deep", fast: true });
+    const key = "duolo.lastModel." + JSON.stringify(["demo", "a"]);
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ id: "custom", typed: false });
+  });
+
   it("uses the new Auto account even when sign-in checks are slow", async () => {
     const { host, create, draw, changeAuto, click } = await draftPanel();
     await click(".model-picker .chip");

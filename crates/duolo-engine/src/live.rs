@@ -3045,6 +3045,8 @@ mod tests {
                 images: Vec::new(),
                 repos: Vec::new(),
                 model: None,
+                effort: None,
+                fast: None,
                 bases: Default::default(),
             },
         );

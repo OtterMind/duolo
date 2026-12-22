@@ -946,6 +946,7 @@
   "account.resume": "You were stopped and started again on the same account. Please continue where you left off.",
   "error.accountNotFound": "This account no longer exists. Reopen the account list and try again.",
   "error.unsupportedEffort": "This model does not support the selected reasoning effort. Refresh the model list and choose another level.",
+  "error.unsupportedSpeed": "Speed selection is unavailable for this model. Refresh the model list or leave the speed at its default.",
   "error.modelInvalid": "That isn't a model name: it starts with “-” or contains spaces or control characters. Choose a model from the list.",
   "error.modelRestartUnsafe": "Duolo can’t resume this session safely. Stop the agent before changing its model or reasoning effort.",
   "error.usageResetNotOffered": "This agent's provider has no usage resets.",

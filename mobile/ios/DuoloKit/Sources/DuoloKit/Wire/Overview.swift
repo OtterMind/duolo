@@ -127,6 +127,9 @@ public struct ModelOverview: Codable, Hashable, Sendable, Identifiable {
     public var description: String
     /// The one used when none is chosen.
     public var `default`: Bool
+    public var efforts: [String] = []
+    public var defaultEffort: String?
+    public var defaultFast: Bool?
 
     /// What the lists show.
     public var label: String { name.isEmpty ? id : name }
@@ -138,7 +141,7 @@ public struct ModelOverview: Codable, Hashable, Sendable, Identifiable {
         self.default = `default`
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, description, `default` }
+    private enum CodingKeys: String, CodingKey { case id, name, description, `default`, efforts, defaultEffort, defaultFast }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -146,6 +149,9 @@ public struct ModelOverview: Codable, Hashable, Sendable, Identifiable {
         name = try c.value(.name, or: "")
         description = try c.value(.description, or: "")
         `default` = try c.value(.default, or: false)
+        efforts = try c.value(.efforts, or: [])
+        defaultEffort = try c.decodeIfPresent(String.self, forKey: .defaultEffort)
+        defaultFast = try c.decodeIfPresent(Bool.self, forKey: .defaultFast)
     }
 }
 

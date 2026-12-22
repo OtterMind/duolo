@@ -928,6 +928,9 @@ pub struct ModelsView {
     pub model_overridden: bool,
     pub effort_overridden: bool,
     pub speed_overridden: bool,
+    pub terminal_effort: bool,
+    pub terminal_speed: bool,
+    pub chat_effort: bool,
 }
 
 /// 设置里的权限，和每种 Agent（插件 id）多带的参数、环境变量。

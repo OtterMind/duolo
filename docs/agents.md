@@ -321,8 +321,11 @@ Claude 可以逐段返回文本，Codex 普通审阅按消息返回。原生自�
   ACP 用 `session/set_config_option` 或 `session/set_model`。明确拒绝模型时使用默认模型并显示提示。
 - 思考强度的选项来自当前模型的列表。终端模式按 `effort_args` 添加参数。用户已用额外参数设置强度时沿用用户的值，
   例如 `-c model_reasoning_effort=low` 会覆盖任务选择，其他 `-c` 配置不受影响。聊天模式下，Claude 使用相同的启动参数，
-  Codex 通过 `turn/start` 传入模型和强度，改动从下一轮生效。模型提供 `persistent` 时，界面将它单独显示为 ∞。
+  Codex 通过 `turn/start` 传入模型和强度，改动从下一轮生效。ACP 会话提供 `thought_level` 时，
+  只为当前模型列出该选项的档位，切换模型后按返回的配置编号和档位设置。模型提供 `persistent` 时，界面将它单独显示为 ∞。
 - 速度独立于思考强度。仅在模型列表提供 Fast 时显示开关，终端按 `speed_args` 传参并保留用户已有的设置。
+  使用 JSON 设置的插件可以声明 `speed_setting = "fastMode"`，使 `{speed}` 传递含有该布尔值的 JSON 对象。
+  终端启动时若已有临时设置文件，Duolo 会把它合并进去，保留会话钩子。Claude 聊天也使用这个设置。
   Codex 聊天通过 `serviceTierForTurn` 为新一轮指定速度，恢复默认时省略该字段，沿用会话设置。
 
 只有 `schema`、`id`、`name`、`command` 必填。写了不认识的字段会报错，免得拼错了没发现。

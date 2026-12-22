@@ -27,6 +27,9 @@ struct NewTaskView: View {
     @State private var branch = ""
     /// The writer's model (`ModelOverview.id`); nil: its default.
     @State private var chosenModel: String?
+    @State private var effort: String?
+    @State private var fast: Bool?
+    @State private var persistent = false
     @State private var sending = false
     @State private var sheet: Pick?
     /// The folder of a project being added from here: picked once it is in.
@@ -82,6 +85,18 @@ struct NewTaskView: View {
     /// Each repository can start from a branch of its own (else only the first one's is sent).
     private var eachBase: Bool { model.availability(Feature.repoBases).isAvailable }
     private var takesModel: Bool { model.availability(Feature.taskModel).isAvailable && chosen?.host == nil }
+    // The computer's catalog describes its current account only.
+    private var tuning: ModelOverview? {
+        guard takesModel, account == nil || accounts?.contains(where: { $0.id == account && $0.chosen }) == true else { return nil }
+        return model.models(of: writerKind)?.first { item in chosenModel.map { item.id == $0 } ?? item.default }
+    }
+
+    private func resetTuning() {
+        effort = nil
+        fast = nil
+        persistent = false
+    }
+
     private var modelShown: String {
         guard let id = chosenModel else { return model.t("model.default") }
         return model.models(of: writerKind)?.first { $0.id == id }?.label ?? id
@@ -153,6 +168,10 @@ struct NewTaskView: View {
         // A project added from here: picked once the computer has it, which may be before the sheet says what it waits for.
         .onChange(of: overview?.projects.map(\.id) ?? []) { pickAdded() }
         .onChange(of: awaiting) { pickAdded() }
+        .onChange(of: writerKind) { resetTuning() }
+        .onChange(of: account) { resetTuning() }
+        .onChange(of: chosenModel) { resetTuning() }
+        .onChange(of: takesModel) { resetTuning() }
     }
 
     private func pickAdded() {
@@ -225,6 +244,43 @@ struct NewTaskView: View {
         .background(Palette.raised, in: .rect(cornerRadius: 14))
     }
 
+    private func controls(_ info: ModelOverview) -> some View {
+        let t = model.t
+        let steps = info.efforts.filter { $0 != "persistent" }
+        let level = persistent ? "persistent" : effort ?? info.defaultEffort
+        let key = "model.effort." + (level ?? "")
+        let label = level.map { t(key) == key ? $0 : t(key) } ?? t("model.default")
+        return VStack(spacing: 4) {
+            HStack {
+                if let inherited = info.defaultFast {
+                    Toggle(t("model.fast"), isOn: Binding(get: { fast ?? inherited }, set: { fast = $0 }))
+                        .toggleStyle(.button).accessibilityHint(t("model.fastHint"))
+                }
+                Spacer()
+                if !steps.isEmpty { Text(label).foregroundStyle(Palette.muted) }
+                Spacer()
+                Button(action: resetTuning) {
+                    Image(systemName: "arrow.counterclockwise").frame(width: 44, height: 44)
+                }.accessibilityLabel(t("model.effort.reset"))
+            }
+            HStack {
+                if steps.count > 1 {
+                    Slider(value: Binding(
+                        get: { Double(steps.firstIndex(of: level ?? "") ?? (persistent ? steps.count - 1 : 0)) },
+                        set: { effort = steps[Int($0)]; persistent = false }
+                    ), in: 0...Double(steps.count - 1), step: 1)
+                    .accessibilityLabel(t("model.effort")).accessibilityValue(label)
+                } else if let only = steps.first {
+                    Button(t("model.effort")) { effort = only; persistent = false }
+                }
+                if info.efforts.contains("persistent") {
+                    Toggle(isOn: $persistent) { Image(systemName: "infinity").frame(minHeight: 32) }
+                        .toggleStyle(.button).accessibilityLabel(t("model.effort.persistent"))
+                }
+            }
+        }.font(.app(15, relativeTo: .subheadline)).padding(.vertical, 6)
+    }
+
     private var whoCard: some View {
         let t = model.t
         let hasMore = accounts != nil || overview?.reviewsDisabled != true
@@ -234,6 +290,10 @@ struct NewTaskView: View {
                 divider
                 row(t("model.title"), modelShown) { sheet = .model }
                     .task(id: writerKind) { await model.loadModels(writerKind) }
+                if let info = tuning, !info.efforts.isEmpty || info.defaultFast != nil {
+                    divider
+                    controls(info)
+                }
             }
             if hasMore {
                 divider
@@ -331,7 +391,11 @@ struct NewTaskView: View {
                 title: t("model.title"), search: t("model.search"),
                 choices: [Choice(id: "", title: t("model.default"))] + (list ?? []).map { Choice(id: $0.id, title: $0.label, detail: $0.description.isEmpty ? nil : $0.description) },
                 chosen: chosenModel ?? "", typed: { t("model.use", ["model": $0]) },
-                note: list == nil ? t("model.loading") : list?.isEmpty == true ? t("model.hintNoList") : nil
+                note: list == nil ? t("model.loading") : list?.isEmpty == true ? t("model.hintNoList") : nil,
+                pinned: tuning.flatMap { info in
+                    info.efforts.isEmpty && info.defaultFast == nil ? nil : AnyView(controls(info))
+                },
+                staysOpen: true
             ) { chosenModel = $0.isEmpty ? nil : $0 }
         case .account:
             let list = accounts ?? []
@@ -391,11 +455,14 @@ struct NewTaskView: View {
         // The first repository's base goes as the task's; the others' only to a computer that takes them.
         let mainBase = mainRepo.map { bases[$0] } ?? base
         let otherBases = eachBase ? bases.filter { others.contains($0.key) } : [:]
+        let requested = persistent ? "persistent" : effort
         let command = Command.createTask(
             project: chosen.id, prompt: text, base: hasGit ? mainBase : nil, writer: selectedAgent(writer),
             reviewer: overview?.reviewsDisabled == true ? nil : selectedAgent(reviewer), images: images,
             account: accounts == nil ? nil : account, repo: mainRepo, branch: multi && !named.isEmpty ? named : nil,
-            repos: others, model: takesModel ? chosenModel : nil, bases: otherBases)
+            repos: others, model: takesModel ? chosenModel : nil, bases: otherBases,
+            effort: requested.flatMap { tuning?.efforts.contains($0) == true ? $0 : nil },
+            fast: tuning?.defaultFast == nil ? nil : fast)
         Task {
             let ok = await model.submit(command)
             sending = false
@@ -420,7 +487,7 @@ struct Choice: Identifiable {
 }
 
 /// A list to choose one from: searchable when long, or when what is wanted may be typed (`typed` words the row that
-/// uses the words searched for). Chosen closes it.
+/// uses the words searched for).
 struct ChoiceSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -432,6 +499,7 @@ struct ChoiceSheet: View {
     var note: String? = nil
     /// An action kept in view above the list however long it is, such as adding a project.
     var pinned: AnyView? = nil
+    var staysOpen = false
     let choose: (String) -> Void
 
     @State private var query = ""
@@ -449,7 +517,11 @@ struct ChoiceSheet: View {
             HStack {
                 Text(title).font(.app(17, .semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
-                IconButton(icon: "x", label: t("common.cancel")) { dismiss() }
+                if staysOpen {
+                    Button(t("common.done")) { dismiss() }.frame(minWidth: 44, minHeight: 44)
+                } else {
+                    IconButton(icon: "x", label: t("common.cancel")) { dismiss() }
+                }
             }
             .padding(.leading, 20).padding(.trailing, 8).padding(.top, 8)
             if let pinned {
@@ -516,7 +588,12 @@ struct ChoiceSheet: View {
 
     private func pick(_ id: String) {
         choose(id)
-        dismiss()
+        if staysOpen {
+            query = ""
+            searching = false
+        } else {
+            dismiss()
+        }
     }
 }
 

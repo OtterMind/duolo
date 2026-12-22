@@ -165,6 +165,8 @@ pub async fn create_task(
     images: Option<Vec<Image>>,
     account: Option<String>,
     model: Option<String>,
+    effort: Option<String>,
+    fast: Option<bool>,
     dir: Option<String>,
     repos: Option<Vec<String>>,
     bases: Option<std::collections::BTreeMap<String, String>>,
@@ -172,7 +174,7 @@ pub async fn create_task(
     blocking(app, move |state| {
         host::create_task(
             state, project, prompt, repo, base, branch, writer, reviewer, surface, issue, permission, images, account,
-            model, dir, repos, bases,
+            model, effort, fast, dir, repos, bases,
         )
     })
     .await

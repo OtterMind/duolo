@@ -101,6 +101,8 @@ pub enum UserError {
     AccountNotFound,
     #[error("the model does not support that reasoning effort")]
     UnsupportedEffort,
+    #[error("the model does not support speed selection")]
+    UnsupportedSpeed,
     #[error("not a model name")]
     ModelInvalid,
     #[error("cannot safely resume this session after changing model settings")]
@@ -406,6 +408,7 @@ impl UserError {
             Self::AgentFilesFailed { .. } => "agentFilesFailed",
             Self::AccountNotFound => "accountNotFound",
             Self::UnsupportedEffort => "unsupportedEffort",
+            Self::UnsupportedSpeed => "unsupportedSpeed",
             Self::ModelInvalid => "modelInvalid",
             Self::ModelRestartUnsafe => "modelRestartUnsafe",
             Self::UsageResetNotOffered => "usageResetNotOffered",
@@ -800,6 +803,7 @@ mod tests {
             UserError::AgentFilesFailed { path: "p".into(), detail: "d".into() },
             UserError::AccountNotFound,
             UserError::UnsupportedEffort,
+            UserError::UnsupportedSpeed,
             UserError::ModelInvalid,
             UserError::ModelRestartUnsafe,
             UserError::UsageResetNotOffered,

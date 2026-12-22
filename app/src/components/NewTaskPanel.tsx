@@ -54,7 +54,7 @@ import {
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
 import { useModalFocus } from "../lib/modal";
-import { agentEnabled, checksOn, loadHostAgents, pluginName, pluginOf, usePluginsRevision } from "../lib/plugins";
+import { agentEnabled, checksOn, loadHostAgents, pluginName, pluginOf, pluginsOn, usePluginsRevision } from "../lib/plugins";
 import { AgentIcon } from "./AgentIcon";
 import { AgentList, CopyCommand, Popover } from "./AgentMenu";
 import { BranchName, RepoBranchMenu } from "./BranchMenu";
@@ -119,7 +119,7 @@ function lastModel(key: string | null): ModelChoice | null {
 
 function rememberModel(key: string, model: ModelChoice | null) {
   try {
-    if (model) localStorage.setItem(key, JSON.stringify(model));
+    if (model?.id) localStorage.setItem(key, JSON.stringify({ id: model.id, typed: model.typed, chatOnly: model.chatOnly }));
     else localStorage.removeItem(key);
   } catch {
     // The task already has its model even if the next one cannot remember it.
@@ -359,9 +359,10 @@ export function NewTaskPanel(props: Props) {
     }, () => {});
     return () => { active = false; };
   }, [visible]);
-  const chatCapable = pluginOf(choice.writer)?.chat === true;
+  const writerPlugin = pluginsOn(host).find((p) => p.id === choice.writer) ?? pluginOf(choice.writer);
+  const chatCapable = writerPlugin?.chat === true;
   // An ACP agent without a terminal interface: always chat mode, nothing to switch.
-  const chatOnly = pluginOf(choice.writer)?.chatOnly === true;
+  const chatOnly = writerPlugin?.chatOnly === true;
   // Where the writer will run, as far as the panel can tell.
   const runSurface: Surface = chatOnly ? "chat" : chatCapable ? surface : "terminal";
   // 这个任务的权限，null 时按设置。
@@ -417,7 +418,7 @@ export function NewTaskPanel(props: Props) {
   // 选「终端」不需要装任何 Agent。
   const shell = choice.writer === "shell";
   // A model can be chosen where it runs: in chat mode always, in the terminal when the agent says how.
-  const picksModel = !shell && (runSurface === "chat" || pluginOf(choice.writer)?.models === true);
+  const picksModel = !shell && (runSurface === "chat" || writerPlugin?.models === true);
   const selected = picked === undefined ? remembered : picked;
   const model = runSurface === "terminal" && selected?.chatOnly ? null : selected;
   // Over everything while open: images dropped anywhere come here, unless the task is a plain terminal.
@@ -459,7 +460,9 @@ export function NewTaskPanel(props: Props) {
         // A remote host's accounts are its own: this computer's folder means nothing there.
         account: shell || projectOn(project) ? null : account,
         // One picked in chat mode isn't kept after switching to a terminal that can't take it.
-        model: picksModel ? model?.id ?? null : null,
+        model: picksModel ? model?.id || null : null,
+        effort: picksModel ? model?.effort ?? null : null,
+        fast: picksModel ? model?.fast ?? null : null,
         // Taken off the draft: the panel closing doesn't delete them.
         images,
       }, keepOpen);
@@ -467,6 +470,10 @@ export function NewTaskPanel(props: Props) {
         rememberChoice(choice);
         if (picksModel && modelKey && picked !== undefined) rememberModel(modelKey, model);
         if (keepOpen) {
+          // Keep the model but never carry a speed or reasoning override into a different task.
+          if (model?.fast != null || model?.effort) {
+            setSelection({ owner, model: model.id ? { ...model, fast: null, effort: null } : null });
+          }
           // Ready for the next task: the request and its issue go, where and who stay.
           filled.current = null;
           savedIssue.current = null;
@@ -807,13 +814,12 @@ export function NewTaskPanel(props: Props) {
                 onAutoAccount={onAutoAccount}
                 signedOut={signedIn === false}
                 surface={runSurface}
-                // A remote host lists its agents' models there: typed in only.
-                listed={!projectOn(project)}
+                host={host}
+                listed
                 value={model}
                 onPick={(m) => {
                   pickedAgents.current = true;
                   setSelection({ owner, model: m });
-                  refocus();
                 }}
               />
             )}

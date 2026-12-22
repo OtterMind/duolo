@@ -309,6 +309,8 @@ class WireContractTest {
                 }
                 is DesktopMessage.Models -> "models".also {
                     assertTrue(m.agent == "claude" && m.request == "r6" && m.models.map { it.id } == listOf("opus", "sonnet") && m.models[0].default)
+                    assertTrue(m.models[0].efforts == listOf("one", "deep") && m.models[0].defaultEffort == "one")
+                    assertTrue(m.models[0].defaultFast == false && m.models[1].defaultFast == null && m.models[1].efforts.isEmpty())
                     assertTrue(m.models[0].label == "Opus" && m.models[1].label == "sonnet" && !m.models[1].default)
                 }
                 is DesktopMessage.AgentIconCame -> "agentIcon".also {

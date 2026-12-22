@@ -171,6 +171,17 @@ impl Plugin {
         hooks::format(&spec.format).map(|f| f.settings(command, &events))
     }
 
+    /// Keep per-launch overrides in the same temporary document as hooks when the flag accepts a single file.
+    pub fn launch_settings(&self, command: &str, version: Option<&str>, fast: Option<bool>) -> Option<String> {
+        let settings = self.hook_settings(command, version)?;
+        let (Some(name), Some(enabled)) = (self.speed_setting(), fast) else { return Some(settings) };
+        let Ok(mut object) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&settings) else {
+            return Some(settings);
+        };
+        object.insert(name.to_owned(), enabled.into());
+        Some(serde_json::Value::Object(object).to_string())
+    }
+
     /// Its hooks go into its own hooks file (`hooks.file`): merges Duolo's in, running `program` (and records them
     /// as approved, `hooks.approve`). `home` is the agent's, with the variables it starts with (another account's
     /// config folder). False when it takes them otherwise, or as for `hook_targets`.
@@ -694,17 +705,18 @@ impl Plugin {
 
     /// The selected surface can use the effort levels listed for a model.
     pub fn picks_effort(&self, chat: bool) -> bool {
-        let Some(spec) = &self.manifest.models else { return false };
         if chat {
-            spec.chat_effort.is_some()
+            self.chat_checks_effort()
+                || self.manifest.models.as_ref().is_some_and(|m| m.chat_effort == Some(ChatEffort::Args))
         } else {
-            !spec.effort_args.is_empty()
+            self.manifest.models.as_ref().is_some_and(|m| !m.effort_args.is_empty())
         }
     }
 
-    /// Its chat driver sends the level with each turn and checks it against the session's model itself.
+    /// ACP discovers effort through session config options, even without terminal model arguments.
     pub fn chat_checks_effort(&self) -> bool {
-        self.manifest.models.as_ref().is_some_and(|spec| spec.chat_effort == Some(ChatEffort::Protocol))
+        self.manifest.chat.as_ref().is_some_and(|c| c.protocol == "acp")
+            || self.manifest.models.as_ref().is_some_and(|spec| spec.chat_effort == Some(ChatEffort::Protocol))
     }
 
     /// An explicit level wins. For a general configuration flag, match only the key it sets.
@@ -720,13 +732,21 @@ impl Plugin {
         self.manifest.models.as_ref().is_some_and(|spec| !spec.speed_args.is_empty())
     }
 
+    pub fn speed_setting(&self) -> Option<&str> {
+        self.manifest.models.as_ref()?.speed_setting.as_deref()
+    }
+
     pub fn speed_args(&self, fast: bool, extra_args: &[String]) -> Vec<String> {
         let Some(spec) = &self.manifest.models else { return Vec::new() };
         if self.sets_speed(extra_args) {
             return Vec::new();
         }
-        let speed = if fast { "fast" } else { "default" };
-        spec.speed_args.iter().map(|arg| arg.replace(SPEED, speed)).collect()
+        let speed = match self.speed_setting() {
+            Some(key) => serde_json::json!({(key): fast}).to_string(),
+            None if fast => "fast".to_owned(),
+            None => "default".to_owned(),
+        };
+        spec.speed_args.iter().map(|arg| arg.replace(SPEED, &speed)).collect()
     }
 
     /// Arguments to add before the prompt or resume subcommand. Some chat protocols take effort per turn.
@@ -1733,6 +1753,12 @@ mod tests {
             assert!(claude.effort_args("high", &["--effort".into(), "low".into()], chat).is_empty());
             assert!(claude.effort_args("--help", &[], chat).is_empty());
         }
+        assert_eq!(claude.speed_args(true, &[]), ["--settings", r#"{"fastMode":true}"#]);
+        assert!(claude.speed_args(false, &["--settings".into(), "mine.json".into()]).is_empty());
+        let settings = claude.launch_settings("test", Some("9.0.0"), Some(false)).unwrap();
+        let settings: serde_json::Value = serde_json::from_str(&settings).unwrap();
+        assert!(settings["hooks"].is_object());
+        assert_eq!(settings["fastMode"], false);
         assert!(codex.effort_args("high", &[], true).is_empty(), "sent by the chat protocol");
         let own = ["-c".into(), "something_else=false".into()];
         assert_eq!(codex.effort_args("xhigh", &own, false), ["-c", "model_reasoning_effort=xhigh"]);

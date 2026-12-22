@@ -946,6 +946,7 @@
   "account.resume": "Durduruldun ve aynı hesapla yeniden başlatıldın. Kaldığın yerden devam et.",
   "error.accountNotFound": "Bu hesap artık yok. Hesap listesini yeniden açıp tekrar deneyin.",
   "error.unsupportedEffort": "Bu model seçilen akıl yürütme düzeyini desteklemiyor. Model listesini yenileyip başka bir düzey seçin.",
+  "error.unsupportedSpeed": "Bu modelde hız seçilemez. Model listesini yenileyin veya varsayılan hızı kullanın.",
   "error.modelInvalid": "Bu bir model adı değil: “-” ile başlıyor ya da boşluk veya kontrol karakteri içeriyor. Listeden bir model seçin.",
   "error.modelRestartUnsafe": "Duolo bu oturumu güvenle sürdüremiyor. Modeli veya akıl yürütme düzeyini değiştirmeden önce ajanı durdurun.",
   "error.usageResetNotOffered": "Bu Agent’ın sağlayıcısı kullanım sıfırlama sunmuyor.",

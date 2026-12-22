@@ -345,6 +345,10 @@ pub enum Command {
         /// The writer's model ([`crate::wire::feature::TASK_MODEL`]); absent: its default.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fast: Option<bool>,
         /// The branch each of `repos` starts from, by name ([`crate::wire::feature::REPO_BASES`]); one not here starts
         /// from the project's default for it, else the one checked out in it. The main one's is `base`.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]

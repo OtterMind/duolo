@@ -916,7 +916,8 @@ fn claude_lists_its_models_and_refuses_one_it_does_not_have() {
     // Its own "default" entry is left out: the one it stands for is marked.
     assert_eq!(models_of(&updates), [("opus".into(), true), ("haiku".into(), false)]);
     assert!(!c.can_set_model());
-    assert!(updates.iter().any(|u| matches!(u, Update::Models(list) if list[0].efforts == ["low", "high", "max"])));
+    assert!(updates.iter().any(|u| matches!(u, Update::Models(list)
+        if list[0].efforts == ["low", "high", "max"] && list[0].fast_tier.is_some() && list[1].fast_tier.is_none())));
     assert_eq!(refused(&updates), ["nope"]);
     c.stop();
 }
@@ -1031,6 +1032,17 @@ fn codex_is_given_only_a_model_it_lists() {
     let updates = until(&mut c, "the thread", |c, _| c.status() == Status::Idle);
     assert!(models_of(&updates).is_empty());
     assert!(refused(&updates).is_empty());
+    c.stop();
+}
+
+#[test]
+fn acp_uses_the_new_models_own_effort_option_after_switching() {
+    let spec = Spec { model: Some("two".into()), effort: Some("deep".into()), ..Spec::default() };
+    let mut c = chat("models-acp-effort.txt", spec);
+    let updates = until(&mut c, "the session", |c, _| c.status() == Status::Idle);
+    assert!(updates.iter().any(|u| matches!(u, Update::Models(list)
+        if list[0].efforts == ["small"] && list[1].efforts == ["normal","deep"] && list[1].default_effort.as_deref() == Some("normal"))));
+    assert_eq!(c.draft().text, "new-budget deep");
     c.stop();
 }
 

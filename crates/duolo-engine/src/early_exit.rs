@@ -34,7 +34,7 @@ impl Engine {
         let mut prefs = self.launch_prefs(key);
         // The model it was started on: a model it doesn't know is one reason it quits at once.
         let model = self.terminal_model(key).model;
-        prefs.args.extend(self.terminal_tuning_args(key, model.as_deref(), &prefs.args));
+        prefs.args.extend(self.terminal_tuning_args(key, model.as_deref(), &prefs.args, false));
         let launch = plugin.launch(Start {
             role: agent.role,
             resume: false,

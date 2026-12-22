@@ -7,7 +7,7 @@ import { QUICK } from "./quick";
 /** An empty prompt does not make a task with pinned launch settings interchangeable with a fresh one. */
 export function reusableTask(project: Project | undefined, prompt: string, opts: NewTaskOptions) {
   if (!project || prompt || opts.images?.length || opts.issue || opts.base || opts.branch ||
-      opts.model || opts.account != null || opts.permission || opts.dir || opts.repos?.length) return;
+      opts.model || opts.effort || opts.fast != null || opts.account != null || opts.permission || opts.dir || opts.repos?.length) return;
   const norm = (path: string) => path.replace(/\\/g, "/");
   return project.tasks.find((task) => {
     if (!task.untitled || task.model || task.modelControls?.effort || task.modelControls?.fast != null ||

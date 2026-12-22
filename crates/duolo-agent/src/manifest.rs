@@ -314,6 +314,8 @@ pub struct ModelsSpec {
     pub effort_args: Vec<String>,
     /// Optional terminal arguments for Fast or standard speed, independent of effort.
     pub speed_args: Vec<String>,
+    /// A boolean JSON setting, shared with the per-launch hooks file when present.
+    pub speed_setting: Option<String>,
     /// How chat applies an effort level, if supported.
     pub chat_effort: Option<ChatEffort>,
     /// The command listing the models, run with the account's environment in an empty folder; empty: none.

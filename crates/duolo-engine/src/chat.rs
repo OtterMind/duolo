@@ -34,8 +34,8 @@ impl Engine {
         self.agents.get(kind).is_ok_and(|p| p.chat().is_some())
     }
 
-    /// 新的写代码的 Agent 用什么方式运行：想要聊天但它不支持时用终端。
-    pub(crate) fn surface_for(&self, kind: &AgentKind, wanted: Surface) -> Surface {
+    /// Resolve the requested surface for a new writer, including chat-only agents.
+    pub fn surface_for(&self, kind: &AgentKind, wanted: Surface) -> Surface {
         match wanted {
             _ if self.chat_only(kind) => Surface::Chat,
             Surface::Chat if self.supports_chat(kind) => Surface::Chat,
@@ -238,6 +238,10 @@ impl Engine {
             && self.can_name(task)
             && self.chat_never_started(key.task);
         let model = self.chosen_model(key);
+        let fast = self.chosen_fast(key);
+        if let Some(enabled) = fast.filter(|_| plugin.speed_setting().is_some()) {
+            launch.args.extend(plugin.speed_args(enabled, &launch.args));
+        }
         let effort = self.chosen_effort(key);
         if let Some(level) = &effort {
             launch.args.extend(plugin.effort_args(level, &launch.args, true));
@@ -269,7 +273,7 @@ impl Engine {
             allow_unlisted_model: self.accounts.used.get(&key).is_some_and(|account| !plugin.strict_models(account)),
             model,
             effort,
-            fast: self.chosen_fast(key),
+            fast,
         };
         let session_env = self.tool_session(key);
         if protocol == Protocol::Acp && !session_env.is_empty() {

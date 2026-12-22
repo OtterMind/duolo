@@ -7291,7 +7291,8 @@ html[data-page-hidden] :is(
 .task-models .menu-item .check { flex: none; margin-left: auto; order: 1; color: var(--text); }
 .task-models .menu-item[aria-pressed="true"] { font-weight: 500; }
 .task-models .menu-item:not(:hover)[aria-pressed="true"] { background: var(--chip-hover); }
-.task-models .dropdown:has(.effort-panel) {
+.model-picker .dropdown:has(.effort-panel) { width: min(256px, 100vw - 20px); }
+:is(.task-models, .model-picker) .dropdown:has(.effort-panel) {
   --menu-width: min(256px, 100% - 20px);
   border: 1px solid rgba(var(--tint-rgb), .14);
   border-radius: 17px;

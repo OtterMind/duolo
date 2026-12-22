@@ -946,6 +946,7 @@
   "account.resume": "剛才停下後用同一個帳號重新啟動了。請接著剛才的進度繼續。",
   "error.accountNotFound": "這個帳號已經不在了。重新打開帳號列表再試。",
   "error.unsupportedEffort": "這個模型不支援所選的思考強度。請重新整理模型清單，選擇其他強度。",
+  "error.unsupportedSpeed": "目前的模型無法選擇速度。請重新整理模型清單或使用預設速度。",
   "error.modelInvalid": "這不是模型名稱：它以「-」開頭，或包含空格、控制字元。請從清單中選擇模型。",
   "error.modelRestartUnsafe": "Duolo 無法確保重新啟動後能接回目前的工作階段。請先停止 Agent，再變更模型或思考強度。",
   "error.usageResetNotOffered": "這個 Agent 的服務商沒有額度重設。",

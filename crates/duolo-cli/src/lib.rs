@@ -73,6 +73,10 @@ enum Cmd {
         account: Option<String>,
         #[arg(long)]
         model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+        #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
+        fast: Option<bool>,
     },
     Switch {
         task: u64,
@@ -445,6 +449,8 @@ fn localized_command() -> clap::Command {
                 .mut_arg("reviewer", |a| a.help(t("cli.help.reviewer")))
                 .mut_arg("account", |a| a.help(t("cli.help.account")))
                 .mut_arg("model", |a| a.help(t("cli.help.model")))
+                .mut_arg("effort", |a| a.help(t("model.effort")))
+                .mut_arg("fast", |a| a.help(t("model.fastHint")))
         })
         .mut_subcommand("switch", |c| {
             c.about(t("cli.help.switch"))
@@ -854,7 +860,20 @@ fn run(cli: Cli) -> Result<()> {
             println!("{}", tf("cli.projectAdded", &[("id", &id)]));
             Ok(())
         }
-        Some(Cmd::New { prompt, project, issue, no_project, dir, repos, writer, reviewer, account, model }) => {
+        Some(Cmd::New {
+            prompt,
+            project,
+            issue,
+            no_project,
+            dir,
+            repos,
+            writer,
+            reviewer,
+            account,
+            model,
+            effort,
+            fast,
+        }) => {
             let mut engine = open_engine(paths)?;
             let project = match project {
                 _ if no_project => engine.scratch_project()?,
@@ -864,8 +883,21 @@ fn run(cli: Cli) -> Result<()> {
             let writer = writer.map(AgentKind);
             let account = account.map(|given| account_named(&engine, writer.as_ref(), &given)).transpose()?;
             let dir = dir.map(|d| if d.is_absolute() { d } else { cwd.join(d) });
-            let mut opts =
-                TaskOptions { writer, reviewer: reviewer.map(AgentKind), account, model, dir, ..Default::default() };
+            if effort.is_some() || fast.is_some() {
+                let kind = writer.clone().unwrap_or_else(|| engine.default_writer());
+                let target = engine.model_target(&kind, account.as_deref())?;
+                engine.model_cache().list(&target, duolo_engine::models::Refresh::IfStale);
+            }
+            let mut opts = TaskOptions {
+                writer,
+                reviewer: reviewer.map(AgentKind),
+                account,
+                model,
+                effort,
+                fast,
+                dir,
+                ..Default::default()
+            };
             if !repos.is_empty() {
                 // `--repo` names repositories of the project: by folder name or path. The first is the main one.
                 let mut chosen = repos_named(&engine, &project, &repos)?.into_iter();
@@ -1558,6 +1590,17 @@ mod tests {
     use unicode_width::UnicodeWidthStr;
 
     use super::{clip, pad};
+
+    #[test]
+    fn new_keeps_speed_and_effort_independent() {
+        use clap::Parser;
+        for (options, expected) in [(vec![], None), (vec!["--fast"], Some(true)), (vec!["--fast=false"], Some(false))] {
+            let args = ["duolo", "new", "--effort", "deep"].into_iter().chain(options).chain(["test"]);
+            let parsed = super::Cli::try_parse_from(args).unwrap();
+            assert!(matches!(parsed.command, Some(super::Cmd::New { model: None, effort: Some(level), fast, .. })
+                if level == "deep" && fast == expected));
+        }
+    }
 
     /// A title wider than its column (a CJK one) is cut to it, so the columns after it stay in line.
     #[test]

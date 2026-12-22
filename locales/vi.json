@@ -946,6 +946,7 @@
   "account.resume": "Bạn đã được dừng và khởi động lại với cùng tài khoản. Hãy tiếp tục từ chỗ đang dở.",
   "error.accountNotFound": "Tài khoản này không còn nữa. Mở lại danh sách tài khoản rồi thử lại.",
   "error.unsupportedEffort": "Mô hình này không hỗ trợ mức độ suy luận đã chọn. Hãy làm mới danh sách mô hình và chọn mức khác.",
+  "error.unsupportedSpeed": "Không thể chọn tốc độ cho mô hình này. Hãy làm mới danh sách mô hình hoặc dùng tốc độ mặc định.",
   "error.modelInvalid": "Đây không phải tên mô hình: nó bắt đầu bằng “-” hoặc chứa khoảng trắng hay ký tự điều khiển. Hãy chọn một mô hình trong danh sách.",
   "error.modelRestartUnsafe": "Duolo không thể tiếp tục phiên này một cách an toàn. Hãy dừng tác nhân trước khi thay đổi mô hình hoặc mức độ suy luận.",
   "error.usageResetNotOffered": "Nhà cung cấp của Agent này không có đặt lại mức dùng.",

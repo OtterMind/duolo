@@ -204,3 +204,5 @@ env = { DISABLE_AUTOUPDATER = "1" }
 args = ["--model", "{model}"]
 effort_args = ["--effort", "{effort}"]
 chat_effort = "args"
+speed_args = ["--settings", "{speed}"]
+speed_setting = "fastMode"

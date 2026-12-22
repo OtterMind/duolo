@@ -714,7 +714,6 @@ mod tests {
     use super::*;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
-    #[cfg(unix)]
     use std::path::PathBuf;
 
     /// A fake command line: its arguments (and standard input) go into `<name>.log`; `answers` maps a word found in

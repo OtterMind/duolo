@@ -1,12 +1,14 @@
-# Tencent CodeBuddy Code (`codebuddy`). Fields are described in docs/agents.md; how it keeps working across upgrades
-# in docs/agent-compat.md. Checked against 2.189.0 (`codebuddy --help`, real launches, a resumed session and an ACP
-# turn, using a DeepSeek model from ~/.codebuddy/models.json).
+# Tencent WorkBuddy Code, formerly CodeBuddy (renamed on 2026-12-14 with the 5.0 desktop release). The CLI kept its
+# package (@tencent-ai/codebuddy-code), command (`codebuddy`) and folders (~/.codebuddy), so the id stays.
+# Fields are described in docs/agents.md; how it keeps working across upgrades in docs/agent-compat.md. Checked
+# against 2.189.0 (`codebuddy --help`, real launches, a resumed session and an ACP turn, using a DeepSeek model from
+# ~/.codebuddy/models.json), and the options again on 2.191.3.
 #
 # No conversation reading yet: its session files (~/.codebuddy/projects/<folder>/<id>.jsonl) use their own format.
 # Reviews in the background ([review]); no quick jobs yet.
 schema = 1
 id = "codebuddy"
-name = "CodeBuddy"
+name = "WorkBuddy Code"
 command = "codebuddy"
 icon_color = "#6c5cf5"
 
@@ -17,8 +19,13 @@ npm = "@tencent-ai/codebuddy-code"
 
 [account]
 # Its desktop app uses the same account: with it installed and this CLI not, Duolo offers to install the CLI.
+# From 5.0 the app is "WorkBuddy Code.app" ("WorkBuddy Code CN.app" for the China edition; same bundle ids,
+# com.tencent.codebuddy / com.tencent.codebuddycn), read from the 5.1.0 downloads. On Windows its product.json
+# keeps the folder and program names (win32DirName and nameShort "CodeBuddy" / "CodeBuddy CN"). The 4.x names
+# stay for those not updated yet.
 apps = [
-  { name = "CodeBuddy", macos = ["/Applications/CodeBuddy.app", "~/Applications/CodeBuddy.app"], windows = ["{LOCALAPPDATA}/Programs/CodeBuddy/CodeBuddy.exe"] },
+  { name = "WorkBuddy Code", macos = ["/Applications/WorkBuddy Code.app", "~/Applications/WorkBuddy Code.app", "/Applications/CodeBuddy.app", "~/Applications/CodeBuddy.app"], windows = ["{LOCALAPPDATA}/Programs/CodeBuddy/CodeBuddy.exe"] },
+  { name = "WorkBuddy Code CN", macos = ["/Applications/WorkBuddy Code CN.app", "~/Applications/WorkBuddy Code CN.app", "/Applications/CodeBuddy CN.app", "~/Applications/CodeBuddy CN.app"], windows = ["{LOCALAPPDATA}/Programs/CodeBuddy CN/CodeBuddy CN.exe"] },
 ]
 
 [history]

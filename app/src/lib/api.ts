@@ -1090,6 +1090,8 @@ export interface AgentPlugin {
   name: string;
   /** 单色 SVG，没有时显示首字母。 */
   icon: string | null;
+  /** Optional multicolor SVG logo used on desktop when available. */
+  logo?: string;
   /** 图标的颜色，没有时跟随文字颜色。 */
   color: string | null;
   /** 能不能用来审阅。 */

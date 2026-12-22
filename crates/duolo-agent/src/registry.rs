@@ -10,51 +10,62 @@ use duolo_core::{AgentKind, Config, UserError};
 use crate::manifest::Manifest;
 use crate::plugin::Plugin;
 
+macro_rules! builtin_logo {
+    ($id:literal, logo) => {
+        Some(include_str!(concat!("../agents/", $id, "/logo.svg")))
+    };
+    ($id:literal) => {
+        None
+    };
+}
+
 /// 内置插件。界面按这个顺序列出；起名、整理这样的小事用第一个装了的，所以快的在前面。
 macro_rules! builtin {
-    ($($id:literal),* $(,)?) => {
-        const BUILTIN: &[(&str, &str, &str, &str)] = &[$((
-            $id, concat!("duolo.agent-", $id),
+    ($($id:literal $(+ $logo:ident)?),* $(,)?) => {
+        const BUILTIN: &[(&str, &str, &str, &str, Option<&str>)] = &[$((
+            $id,
+            concat!("duolo.agent-", $id),
             include_str!(concat!("../agents/", $id, "/agent.toml")),
             include_str!(concat!("../agents/", $id, "/icon.svg")),
+            builtin_logo!($id $(, $logo)?),
         )),*];
     };
 }
 builtin!(
-    "claude",
+    "claude" + logo,
     "codex",
     "opencode",
     "pi",
     "grok",
-    "antigravity",
-    "dsh",
+    "antigravity" + logo,
+    "dsh" + logo,
     "hermes",
-    "qwen",
-    "kilo",
+    "qwen" + logo,
+    "kilo" + logo,
     "goose",
     "copilot",
-    "gemini",
+    "gemini" + logo,
     "kimi",
-    "codebuddy",
+    "codebuddy" + logo,
     "cline",
     // Basic adapters (docs/agents.md): launch, first message and permissions, without screens or transcripts.
     "cursor-cli",
     "droid",
-    "kiro",
-    "qoder",
-    "qoder-cn",
+    "kiro" + logo,
+    "qoder" + logo,
+    "qoder-cn" + logo,
     "auggie",
-    "devin",
-    "amp",
+    "devin" + logo,
+    "amp" + logo,
     "aider",
-    "crush",
-    "openclaude",
-    "omp",
+    "crush" + logo,
+    "openclaude" + logo,
+    "omp" + logo,
     "mimo",
-    "minimax",
-    "mistral-vibe",
-    "muse",
-    "rovo",
+    "minimax" + logo,
+    "mistral-vibe" + logo,
+    "muse" + logo,
+    "rovo" + logo,
     "command-code",
     "continue-cli",
     "codebuff",
@@ -62,9 +73,9 @@ builtin!(
     "ante",
     "autohand",
     "prime-agent",
-    "reasonix",
+    "reasonix" + logo,
     "jcode",
-    "openclaw"
+    "openclaw" + logo
 );
 
 /// 复制很便宜，可以带到别的线程用。
@@ -117,9 +128,13 @@ impl Registry {
     /// Adapters compiled from the shipped agent manifests in display order.
     pub fn builtin() -> Self {
         let mut registry = Self { shell: Some(Arc::new(Plugin::new(Manifest::shell(), None))), ..Self::default() };
-        for (id, package, manifest, icon) in BUILTIN {
+        for (id, package, manifest, icon, logo) in BUILTIN {
             match Manifest::parse(manifest) {
-                Ok(manifest) => registry.put(Plugin::new(manifest, Some((*icon).to_string())).bundled(package)),
+                Ok(manifest) => registry.put(
+                    Plugin::new(manifest, Some((*icon).to_string()))
+                        .with_logo(logo.map(str::to_string))
+                        .bundled(package),
+                ),
                 // 内置的写错了测试会发现，见 tests/conformance.rs。
                 Err(err) => debug_assert!(false, "built-in agent {id}: {err:#}"),
             }
@@ -217,7 +232,8 @@ fn read(dir: &Path) -> Result<Plugin> {
     let manifest = Manifest::parse(&text)?;
     let name = dir.file_name().unwrap_or_default().to_string_lossy();
     ensure!(manifest.id == name, "id is {:?} but the folder is {name:?}", manifest.id);
-    Ok(Plugin::new(manifest, std::fs::read_to_string(dir.join("icon.svg")).ok()))
+    Ok(Plugin::new(manifest, std::fs::read_to_string(dir.join("icon.svg")).ok())
+        .with_logo(std::fs::read_to_string(dir.join("logo.svg")).ok()))
 }
 
 #[cfg(test)]
@@ -276,7 +292,7 @@ mod tests {
     fn only_checked_agents_take_messages_while_working() {
         let taking: Vec<&str> = super::BUILTIN
             .iter()
-            .filter(|(_, _, text, _)| super::Manifest::parse(text).unwrap().keys.takes_messages_while_working)
+            .filter(|(_, _, text, _, _)| super::Manifest::parse(text).unwrap().keys.takes_messages_while_working)
             .map(|(id, ..)| *id)
             .collect();
         assert_eq!(taking, ["claude", "codex"]);
@@ -284,7 +300,7 @@ mod tests {
 
     #[test]
     fn builtins_declare_an_install_command() {
-        for (id, _, text, _) in super::BUILTIN {
+        for (id, _, text, _, _) in super::BUILTIN {
             let install = super::Manifest::parse(text).unwrap().install;
             assert!(!install.default.is_empty(), "{id} has no default install command");
         }
@@ -443,6 +459,17 @@ mod tests {
         let (registry, _) = Registry::load(&Config::default(), dir.path());
         assert_eq!(ids(&registry), builtin(), "换掉内置的，不是多一个");
         assert_eq!(registry.name(&AgentKind("codex".into())), "My Codex");
+    }
+
+    #[test]
+    fn user_plugin_loads_optional_logo_svg() {
+        let dir = tempfile::tempdir().unwrap();
+        install(dir.path(), "toy", TOY);
+        let logo = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"6\" fill=\"#2bd17e\"/></svg>";
+        std::fs::write(dir.path().join("toy/logo.svg"), logo).unwrap();
+        let (registry, problems) = Registry::load(&Config::default(), dir.path());
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(registry.get(&AgentKind("toy".into())).unwrap().logo(), Some(logo));
     }
 
     #[test]

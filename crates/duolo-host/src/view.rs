@@ -862,6 +862,9 @@ pub struct PluginView {
     pub name: String,
     /// 单色 SVG，界面当作遮罩用；没有时显示首字母。
     pub icon: Option<String>,
+    /// Optional multicolor SVG logo used on desktop when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
     /// 图标的颜色，没有时跟随文字颜色。
     pub color: Option<String>,
     /// 能不能用来审阅。
@@ -898,6 +901,7 @@ impl PluginView {
             package: plugin.package(),
             name: plugin.name().into(),
             icon: plugin.icon().map(Into::into),
+            logo: plugin.logo().map(Into::into),
             color: plugin.icon_color().map(Into::into),
             reviews: engine.reviews_in_background(&plugin.kind()),
             chat: plugin.chat().is_some(),

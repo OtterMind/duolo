@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Made from the plugin's icon.svg by mobile/scripts/gen-agent-icons.mjs -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="16dp" android:height="16dp" android:viewportWidth="16" android:viewportHeight="16">
-    <path android:strokeColor="#FF000000" android:strokeWidth="1.5" android:strokeLineCap="round" android:pathData="M2.5 5h11M5.5 5v8M10.5 5v6.5c0 1 .5 1.5 1.5 1.5" />
-    <path android:strokeColor="#FF000000" android:strokeWidth="1.5" android:strokeLineCap="round" android:pathData="M14 2.5A1 1 0 1 0 12 2.5A1 1 0 1 0 14 2.5Z" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="64dp" android:height="64dp" android:viewportWidth="64" android:viewportHeight="64">
+    <path android:fillColor="#FF000000" android:pathData="M10 14h45v9h-9v33h-9V23h-9v22h-9V23h-9z" />
 </vector>

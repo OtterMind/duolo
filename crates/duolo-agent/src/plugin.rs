@@ -22,6 +22,7 @@ use crate::usage::UsageLocation;
 pub struct Plugin {
     manifest: Manifest,
     icon: Option<String>,
+    logo: Option<String>,
     package: Option<&'static str>,
     /// config.toml 里整条换掉的审阅命令。
     review_command: Option<Vec<String>>,
@@ -80,7 +81,12 @@ impl Plugin {
             .as_deref()
             .filter(|_| manifest.added_in_settings)
             .and_then(|svg| crate::icon::shapes(&manifest.id, svg));
-        Self { manifest, icon, package: None, review_command: None, phone_icon }
+        Self { manifest, icon, logo: None, package: None, review_command: None, phone_icon }
+    }
+
+    pub(crate) fn with_logo(mut self, logo: Option<String>) -> Self {
+        self.logo = logo;
+        self
     }
 
     /// 套用 config.toml 里 `[agents.<id>]` 的修改，没写的沿用原来的。
@@ -457,6 +463,11 @@ impl Plugin {
     /// 单色的 SVG 图标。
     pub fn icon(&self) -> Option<&str> {
         self.icon.as_deref()
+    }
+
+    /// Optional multicolor SVG logo used on desktop surfaces.
+    pub fn logo(&self) -> Option<&str> {
+        self.logo.as_deref()
     }
 
     pub fn icon_color(&self) -> Option<&str> {

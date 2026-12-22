@@ -722,6 +722,11 @@ body.is-resizing * {
   flex: none;
   color: var(--muted);
 }
+.agent-logo {
+  display: inline-block;
+  flex-shrink: 0;
+  object-fit: contain;
+}
 .agent-mask {
   display: inline-block;
 }

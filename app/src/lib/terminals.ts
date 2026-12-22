@@ -439,6 +439,20 @@ function create(ref: AgentRef): Entry {
       }
       return false;
     }
+    // Map Backspace editing shortcuts that xterm.js does not translate:
+    // - macOS Cmd+Backspace -> Ctrl+U (\x15), clearing to the start of the line.
+    // - Ctrl+Backspace (all platforms) -> Ctrl+W (\x17), deleting the previous word (xterm defaults to \b).
+    if (e.key === "Backspace" && !e.altKey && !e.shiftKey) {
+      const seq = isMac && e.metaKey && !e.ctrlKey ? "\x15" : e.ctrlKey && !e.metaKey ? "\x17" : null;
+      if (seq) {
+        if (e.type === "keydown" && !e.isComposing) {
+          e.preventDefault();
+          if (seq === "\x15" && term.textarea && !term.hasSelection()) term.textarea.value = "";
+          term.input(seq, true);
+        }
+        return false;
+      }
+    }
     if (pcClipboard(term, e) || isAppShortcut(e)) return false;
     // macOS WKWebView emits a synthetic `Unidentified` (keyCode 0, isComposing: true) keydown ~10ms after
     // CapsLock switches a Chinese IME to English, ~100ms before `compositionend`. xterm's `CompositionHelper.keydown`

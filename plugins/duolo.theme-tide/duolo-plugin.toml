@@ -1,0 +1,21 @@
+# Tide: a teal-tinted canvas, light and dark.
+schema = 1
+id = "duolo.theme-tide"
+name = "Duolo Tide"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.themes]]
+id = "light"
+label = "%theme.tide%"
+base = "light"
+family = "tide"
+colors = { bg = "#f1f8f8", text = "#0f2529", accent = "#0d9488", on-accent = "#ffffff", accent-strong = "#0f766e", link = "#0f766e", link-strong = "#115e59", review = "#5b6ee1", review-soft = "#8f9df0" }
+
+[[contributes.themes]]
+id = "dark"
+label = "%theme.tide%"
+base = "dark"
+family = "tide"
+colors = { bg = "#0a1a1c", text = "#e3f0ef", accent = "#2ed3bd", on-accent = "#042320", accent-strong = "#16b3a0", link = "#63e6d4", link-strong = "#a5f3e8", review = "#9aa8f7", review-soft = "#c3cbfb" }
+terminal = { black = "#162022", red = "#e5726f", green = "#7fd1a8", yellow = "#dfc06a", blue = "#6fb1e0", magenta = "#b99ae8", cyan = "#4fd1c5", white = "#cfdcdb", bright-black = "#5c7074", bright-red = "#f29490", bright-green = "#9be3c0", bright-yellow = "#efd48d", bright-blue = "#92c6ec", bright-magenta = "#d0b7f3", bright-cyan = "#7fe3d9", bright-white = "#eaf5f4" }

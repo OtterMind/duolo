@@ -502,6 +502,18 @@ pub async fn set_appearance(app: AppHandle, theme: String, theme_light: String, 
     .await
 }
 
+/// Saves how much contrast borders and secondary text have, and how solid floating surfaces are (percent).
+#[tauri::command]
+pub fn set_interface(state: State<'_, AppState>, contrast: u8, glass: u8) -> Res<()> {
+    let path = state.engine().paths().settings_file();
+    Settings::update(&path, |s| {
+        s.appearance_contrast =
+            Some(contrast.clamp(Settings::MIN_APPEARANCE_CONTRAST, Settings::MAX_APPEARANCE_CONTRAST));
+        s.glass_opacity = Some(glass.clamp(Settings::MIN_GLASS_OPACITY, Settings::MAX_GLASS_OPACITY));
+    })?;
+    Ok(())
+}
+
 /// Saves the volume (0–100) of plugin sounds and whether they are muted.
 #[tauri::command]
 pub fn set_sound(state: State<'_, AppState>, volume: u8, muted: bool) -> Res<()> {

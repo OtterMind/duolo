@@ -1,0 +1,20 @@
+# Graphite: a neutral canvas with no tint at all, light and dark.
+schema = 1
+id = "duolo.theme-graphite"
+name = "Duolo Graphite"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.themes]]
+id = "light"
+label = "%theme.graphite%"
+base = "light"
+family = "graphite"
+colors = { bg = "#f6f6f7", text = "#18181b", accent = "#18181b", on-accent = "#ffffff", accent-strong = "#27272a", link = "#3b6496", link-strong = "#234469", review = "#5b6f91", review-soft = "#8fa1bd", code = "#4a5a78" }
+
+[[contributes.themes]]
+id = "dark"
+label = "%theme.graphite%"
+base = "dark"
+family = "graphite"
+colors = { bg = "#18181b", text = "#e6e6e9", accent = "#e2e2e6", on-accent = "#121214", accent-strong = "#d4d4d9", link = "#a9c2ea", link-strong = "#cbdaef", review = "#8fa3c4", review-soft = "#b9c6dc", code = "#aebcd4" }

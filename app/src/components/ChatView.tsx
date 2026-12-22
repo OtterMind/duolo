@@ -238,7 +238,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
     const el = input.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, []);
   useLayoutEffect(fitInput, [text, fitInput]);
   useLayoutEffect(() => {
@@ -512,52 +512,57 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
         <DraftImages images={pics.images} onRemove={pics.remove} />
         <div className={`chat-input ${recording ? "is-recording" : ""}`} data-focus-home>
           {picker.bar}
+          <textarea
+            ref={input}
+            rows={1}
+            value={recording || stopping ? voice.heard : text}
+            placeholder={voiceHint ?? (bot ? t("bot.placeholder") : t("chat.placeholder", { agent: agent.name }))}
+            onChange={(e) => bot ? setText(e.target.value) : picker.change(e.currentTarget)}
+            onKeyDown={onKey}
+            onPaste={(e) => {
+              // Copied cells and file names come with a picture of themselves: the text is what was meant.
+              const files = pastedImages(e.clipboardData);
+              if (files.length === 0 || e.clipboardData.getData("text/plain").trim()) return;
+              e.preventDefault();
+              pics.addFiles(files);
+            }}
+            readOnly={recording || stopping}
+          />
+          {/* The text above, its tools under it: what goes with the message on the left, what sends it on the right. */}
           <div className="chat-input-row">
-            {bot && (
-              <button className="icon-btn chat-more" title={t("bot.panelCan")} aria-label={t("bot.panelCan")} onClick={() => showBotPanel("can")}>
-                <Plus size={15} strokeWidth={1.9} />
-              </button>
-            )}
-            <textarea
-              ref={input}
-              rows={1}
-              value={recording || stopping ? voice.heard : text}
-              placeholder={voiceHint ?? (bot ? t("bot.placeholder") : t("chat.placeholder", { agent: agent.name }))}
-              onChange={(e) => bot ? setText(e.target.value) : picker.change(e.currentTarget)}
-              onKeyDown={onKey}
-              onPaste={(e) => {
-                // Copied cells and file names come with a picture of themselves: the text is what was meant.
-                const files = pastedImages(e.clipboardData);
-                if (files.length === 0 || e.clipboardData.getData("text/plain").trim()) return;
-                e.preventDefault();
-                pics.addFiles(files);
-              }}
-              readOnly={recording || stopping}
-            />
-            {bot || recording || stopping ? (
-              <button className="icon-btn" title={t("chat.addImage")} aria-label={t("chat.addImage")} onClick={() => void pickImages()}>
-                <ImagePlus size={15} strokeWidth={1.75} />
-              </button>
-            ) : picker.button}
-            {voice.ready && (
-              <button
-                className={`icon-btn ${recording || voiceStarting ? "is-on" : ""}`}
-                disabled={stopping || voice.phase.kind === "processing"}
-                title={voiceStarting ? t("voice.discard") : t(recording ? "voice.insert" : "voice.title", { key: talkKey })}
-                onClick={voice.toggle}
-              >
-                <Mic size={15} strokeWidth={1.75} />
-              </button>
-            )}
-            {running && !text.trim() && pics.images.length === 0 ? (
-              <button className="icon-btn chat-send" title={`${t("chat.stop")} (Esc)`} onClick={stop}>
-                <Square size={12} strokeWidth={2.5} fill="currentColor" />
-              </button>
-            ) : (
-              <button className="icon-btn chat-send" title={`${t("chat.send")} (↵)`} disabled={!sendable} onClick={() => void send()}>
-                <ArrowUp size={15} strokeWidth={2} />
-              </button>
-            )}
+            <div className="chat-input-tools">
+              {bot && (
+                <button className="icon-btn chat-more" title={t("bot.panelCan")} aria-label={t("bot.panelCan")} onClick={() => showBotPanel("can")}>
+                  <Plus size={15} strokeWidth={1.9} />
+                </button>
+              )}
+              {bot || recording || stopping ? (
+                <button className="icon-btn" title={t("chat.addImage")} aria-label={t("chat.addImage")} onClick={() => void pickImages()}>
+                  <ImagePlus size={15} strokeWidth={1.75} />
+                </button>
+              ) : picker.button}
+            </div>
+            <div className="chat-input-actions">
+              {voice.ready && (
+                <button
+                  className={`icon-btn ${recording || voiceStarting ? "is-on" : ""}`}
+                  disabled={stopping || voice.phase.kind === "processing"}
+                  title={voiceStarting ? t("voice.discard") : t(recording ? "voice.insert" : "voice.title", { key: talkKey })}
+                  onClick={voice.toggle}
+                >
+                  <Mic size={15} strokeWidth={1.75} />
+                </button>
+              )}
+              {running && !text.trim() && pics.images.length === 0 ? (
+                <button className="icon-btn chat-send" title={`${t("chat.stop")} (Esc)`} onClick={stop}>
+                  <Square size={12} strokeWidth={2.5} fill="currentColor" />
+                </button>
+              ) : (
+                <button className="icon-btn chat-send" title={`${t("chat.send")} (↵)`} disabled={!sendable} onClick={() => void send()}>
+                  <ArrowUp size={15} strokeWidth={2} />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

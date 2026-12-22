@@ -1,7 +1,7 @@
 import { setVoiceEnabled, setVoiceShortcut, useTalkKey, useVoiceEnabled } from "../lib/voiceSwitch";
 import { useAccountPlugins } from "../lib/accountPlugins";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Info, Mic, Minus, Palette, Plus, Puzzle, Search, Server, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
+import { Bot, ChevronRight, Info, Mic, Minus, Palette, Plus, Puzzle, Search, Server, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
 
 import { LOCALES, useI18n, type LanguagePref, type MessageKey } from "../i18n";
 import { pollVisible } from "../lib/visibility";
@@ -61,7 +61,15 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
     "settings.launchAtLogin",
     "settings.keepAwake",
   ],
-  appearance: ["appearance.theme", "appearance.sounds", "appearance.volume"],
+  appearance: [
+    "appearance.colorScheme",
+    "appearance.themes",
+    "appearance.interface",
+    "appearance.contrast",
+    "appearance.glass",
+    "appearance.sounds",
+    "appearance.volume",
+  ],
   agents: ["agentSettings.permission", "agentSettings.args", "agentSettings.env"],
   accounts: ["account.autoSwitch", "account.freshSession", "account.add", "usage.title"],
   voice: ["settings.voiceOn", "settings.hotkey", "settings.voiceWords"],
@@ -111,28 +119,40 @@ export function SettingsDialog({
   const ref = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
   const hasAccounts = allPlugins().some((p) => p.accounts);
-  // Groups, separated by a line: the app, agents and their accounts, input and the phone, plugins and about.
-  const groups: { id: Tab; label: string; icon: typeof Mic }[][] = [
-    [
-      { id: "general", label: t("settings.general"), icon: SlidersHorizontal },
-      { id: "appearance", label: t("settings.appearance"), icon: Palette },
-    ],
-    [
-      { id: "agents", label: t("agentSettings.title"), icon: Bot },
-      ...(hasAccounts ? [{ id: "accounts" as const, label: t("account.title"), icon: UserRound }] : []),
-    ],
-    [
-      { id: "voice", label: t("settings.voice"), icon: Mic },
-      { id: "phone", label: t("settings.phone"), icon: Smartphone },
-      // WSL exists only on Windows; elsewhere the page isn't there at all.
-      ...(isWindows ? [{ id: "wsl" as const, label: t("settings.wsl"), icon: Server }] : []),
-    ],
-    [
-      { id: "plugins", label: t("settings.plugins"), icon: Puzzle },
-      { id: "about", label: t("settings.about"), icon: Info },
-    ],
+  // Groups, each under its own heading: the app, agents and their accounts, input and the phone, plugins and about.
+  const groups: { title: MessageKey; items: { id: Tab; label: string; icon: typeof Mic }[] }[] = [
+    {
+      title: "settings.groupApp",
+      items: [
+        { id: "general", label: t("settings.general"), icon: SlidersHorizontal },
+        { id: "appearance", label: t("settings.appearance"), icon: Palette },
+      ],
+    },
+    {
+      title: "settings.groupAgents",
+      items: [
+        { id: "agents", label: t("agentSettings.title"), icon: Bot },
+        ...(hasAccounts ? [{ id: "accounts" as const, label: t("account.title"), icon: UserRound }] : []),
+      ],
+    },
+    {
+      title: "settings.groupInput",
+      items: [
+        { id: "voice", label: t("settings.voice"), icon: Mic },
+        { id: "phone", label: t("settings.phone"), icon: Smartphone },
+        // WSL exists only on Windows; elsewhere the page isn't there at all.
+        ...(isWindows ? [{ id: "wsl" as const, label: t("settings.wsl"), icon: Server }] : []),
+      ],
+    },
+    {
+      title: "settings.groupSystem",
+      items: [
+        { id: "plugins", label: t("settings.plugins"), icon: Puzzle },
+        { id: "about", label: t("settings.about"), icon: Info },
+      ],
+    },
   ];
-  const tabs = groups.flat();
+  const tabs = groups.flatMap((g) => g.items);
   const [tab, setTab] = useState<Tab>(() => {
     const saved = readTab();
     return tabs.some((x) => x.id === saved) ? saved! : "general";
@@ -145,7 +165,7 @@ export function SettingsDialog({
   ];
   const matching = (x: { id: Tab; label: string }) =>
     !needle || [x.label, ...words(x.id)].some((w) => w.toLowerCase().includes(needle));
-  const shown = groups.map((g) => g.filter(matching)).filter((g) => g.length > 0);
+  const shown = groups.map((g) => ({ title: g.title, items: g.items.filter(matching) })).filter((g) => g.items.length > 0);
 
   useEffect(() => ref.current?.focus(), []);
   useEffect(() => {
@@ -183,7 +203,7 @@ export function SettingsDialog({
   /** ↑ and ↓ move between the pages shown. */
   const step = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const list = shown.flat();
+    const list = shown.flatMap((g) => g.items);
     const at = list.findIndex((x) => x.id === tab);
     const next = list[(at + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length];
     if (!next) return;
@@ -197,7 +217,6 @@ export function SettingsDialog({
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={ref} tabIndex={-1} className="dialog settings-dialog" role="dialog" aria-label={t("settings.title")}>
         <nav ref={nav} className="settings-nav" onKeyDown={step}>
-          <div className="settings-title">{t("settings.title")}</div>
           <label className="settings-search">
             <Search size={12} strokeWidth={2} />
             <input
@@ -209,9 +228,10 @@ export function SettingsDialog({
             />
           </label>
           {shown.length === 0 && <span className="settings-hint settings-no-match">{t("settings.noMatch")}</span>}
-          {shown.map((group, i) => (
-            <div key={i} className="settings-tab-group">
-              {group.map(({ id, label, icon: Icon }) => (
+          {shown.map((group) => (
+            <div key={group.title} className="settings-tab-group">
+              <h3 className="settings-tab-title">{t(group.title)}</h3>
+              {group.items.map(({ id, label, icon: Icon }) => (
                 <button
                   key={id}
                   data-tab={id}
@@ -230,7 +250,11 @@ export function SettingsDialog({
         <section className="settings-body">
           <header className="settings-body-head">
             <div className="grow">
-              <h2>{tabs.find((x) => x.id === tab)?.label}</h2>
+              <h2 className="settings-crumb">
+                <span className="settings-crumb-root">{t("settings.title")}</span>
+                <ChevronRight size={13} strokeWidth={2} />
+                {tabs.find((x) => x.id === tab)?.label}
+              </h2>
               {intro && <p>{t(intro)}</p>}
             </div>
             <button className="icon-btn" title={t("common.collapse")} aria-label={t("common.collapse")} onClick={onClose}>

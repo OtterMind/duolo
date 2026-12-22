@@ -1,0 +1,20 @@
+# Moss: a green-tinted canvas, light and dark.
+schema = 1
+id = "duolo.theme-moss"
+name = "Duolo Moss"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.themes]]
+id = "light"
+label = "%theme.moss%"
+base = "light"
+family = "moss"
+colors = { bg = "#f5f8f5", text = "#1c2a21", accent = "#2f9e63" }
+
+[[contributes.themes]]
+id = "dark"
+label = "%theme.moss%"
+base = "dark"
+family = "moss"
+colors = { bg = "#101613", text = "#e6efe8", accent = "#4cc38a" }

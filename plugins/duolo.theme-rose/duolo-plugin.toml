@@ -1,0 +1,21 @@
+# Rose: a warm rose-tinted canvas, light and dark.
+schema = 1
+id = "duolo.theme-rose"
+name = "Duolo Rose"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.themes]]
+id = "light"
+label = "%theme.rose%"
+base = "light"
+family = "rose"
+colors = { bg = "#fcf5f7", text = "#2d1920", accent = "#d13d6e", on-accent = "#ffffff", accent-strong = "#c23563", link = "#b83260", link-strong = "#8f2248", review = "#7c5cf0", review-soft = "#a98bf5", code = "#9c2f57" }
+
+[[contributes.themes]]
+id = "dark"
+label = "%theme.rose%"
+base = "dark"
+family = "rose"
+colors = { bg = "#171014", text = "#f4e9ec", accent = "#f0709a", on-accent = "#2a0f18", accent-strong = "#d94a78", link = "#f79ab8", link-strong = "#fbc6d6", review = "#c0a2f5", review-soft = "#d9c6fb", code = "#f2b6c0" }
+terminal = { black = "#1c1417", red = "#e8717f", green = "#93c98d", yellow = "#e3b871", blue = "#8aa5e0", magenta = "#e58fbe", cyan = "#7cc4c9", white = "#d9cfd3", bright-black = "#6b5f64", bright-red = "#f2949f", bright-green = "#aad9a4", bright-yellow = "#f0cf94", bright-blue = "#a5bcec", bright-magenta = "#f2b0d2", bright-cyan = "#99d5d9", bright-white = "#f4ecef" }

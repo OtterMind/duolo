@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Project, Task } from "./api";
-import { openTaskPanel, reusableTask, selectAddedProject } from "./newTaskDraft";
+import { hideTaskPanel, openTaskPanel, reusableTask, selectAddedProject } from "./newTaskDraft";
 import { QUICK } from "./quick";
 
 it("only reuses a blank task if neither side has launch overrides", () => {
@@ -46,4 +46,12 @@ it("opens a quick task without projects, or when asked for one", () => {
   expect(openTaskPanel(quick, [], undefined, null, 4)).toEqual({ ...quick, visible: true });
   const a = { id: "a", root: "/a" } as Project;
   expect(openTaskPanel(null, [a], QUICK, a.id, 5)).toEqual({ project: QUICK, root: "", visible: true, key: 5 });
+});
+
+it("hides the right-pane new-task canvas without discarding its project, key, or seed", () => {
+  const visible = { project: "a", root: "/work/a", visible: true, key: 7, seed: { text: "Draft", n: 1 } };
+  expect(hideTaskPanel(visible)).toEqual({ ...visible, visible: false });
+  const hidden = { ...visible, visible: false };
+  expect(hideTaskPanel(hidden)).toBe(hidden);
+  expect(hideTaskPanel(null)).toBeNull();
 });

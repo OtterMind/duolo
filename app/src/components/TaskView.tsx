@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CircleDot, Folder, GitBranch, GripVertical } from "lucide-react";
+import { CircleDot, GripVertical } from "lucide-react";
 
 import { useT } from "../i18n";
 
@@ -37,9 +37,11 @@ import { ModelNoteBar } from "./ModelNoteBar";
 import { QueuedMessagesBar } from "./QueuedMessagesBar";
 import { PhoneWatchingBar } from "./PhoneWatchingBar";
 import { FreshSessionBar } from "./FreshSessionBar";
+import { WorktreeMeta } from "./WorktreePopover";
 
 interface Props {
   project: string;
+  projectName?: string;
   task: Task;
   voice: Voice;
   /** 聊天模式下，语音文字插到对话的输入框里。 */
@@ -162,33 +164,8 @@ function TaskBody(props: Props) {
         <StatusIcon status={agent.logins?.length ? "needs_input" : agent.status} />
         {props.bot ? (
           <BotMeta bot={props.bot} />
-        ) : task.inPlace ? (
-          // 没有用 git：没有分支，也算不出改了多少。
-          <span className="topbar-meta" data-tauri-drag-region title={task.worktree}>
-            <Folder size={12} strokeWidth={1.75} />
-            {t("task.inFolder")}
-          </span>
         ) : (
-          <span
-            className="topbar-meta"
-            data-tauri-drag-region
-            title={
-              task.checkouts?.length
-                ? task.checkouts.map((c) => t("task.checkoutBasedOn", { repo: c.name, branch: c.branch, base: c.base })).join("\n")
-                : t("task.basedOn", { base: task.base })
-            }
-          >
-            <GitBranch size={12} strokeWidth={1.75} />
-            {task.checkouts?.length ? `${task.checkouts[0].name} · ` : task.repo && `${task.repo} · `}
-            {task.branch}
-            {task.checkouts && task.checkouts.length > 1 && <span className="dim"> +{task.checkouts.length - 1}</span>}
-            {diff && diff.files > 0 && (
-              <>
-                {"  "}
-                <span className="ins">+{diff.insertions}</span> <span className="del">−{diff.deletions}</span>
-              </>
-            )}
-          </span>
+          <WorktreeMeta task={task} projectName={props.projectName} diff={diff} onError={onError} />
         )}
         {task.issue && (
           <button

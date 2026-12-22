@@ -2104,7 +2104,8 @@ body.is-resizing * {
 .pane-divider.is-row::after {
   inset: -4px 0;
 }
-.topbar.is-compact .topbar-meta {
+.topbar.is-compact .topbar-meta,
+.topbar.is-compact .topbar-meta-wrap {
   display: none;
 }
 .pane-grip {
@@ -2334,6 +2335,19 @@ body.is-dragging-pane * {
   font-weight: 500;
   max-width: 40%;
 }
+.topbar-meta-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.topbar-meta-anchor {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
 .topbar-meta {
   display: inline-flex;
   align-items: center;
@@ -2345,11 +2359,148 @@ body.is-dragging-pane * {
   text-overflow: ellipsis;
   min-width: 0;
 }
-.topbar-meta .ins {
+.topbar-meta-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.topbar-meta-btn:hover,
+.topbar-meta-btn.is-open {
+  background: var(--hover);
+  border-color: var(--line);
+  color: var(--text);
+}
+.topbar-meta-btn.is-open {
+  box-shadow: 0 0 0 1px rgba(var(--focus-rgb), 0.35);
+}
+.topbar-meta-caret {
+  flex: none;
+  opacity: 0.7;
+  transition: transform 0.15s;
+}
+.topbar-meta-btn.is-open .topbar-meta-caret {
+  transform: rotate(180deg);
+}
+.topbar-diff {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 11.5px var(--mono);
+  white-space: nowrap;
+}
+.topbar-meta .ins,
+.topbar-diff .ins {
   color: var(--ins);
 }
-.topbar-meta .del {
+.topbar-meta .del,
+.topbar-diff .del {
   color: var(--del);
+}
+.topbar .worktree-popover {
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(380px, calc(100vw - 32px));
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wt-head {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.wt-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wt-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+  font-size: 12px;
+}
+.wt-label {
+  color: var(--dim);
+  white-space: nowrap;
+}
+.wt-value {
+  color: var(--text);
+  min-width: 0;
+  user-select: text;
+}
+.wt-value.mono,
+.wt-repo-base.mono {
+  font: 11.5px var(--mono);
+}
+.wt-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.wt-action {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.wt-action.is-copied {
+  color: var(--pass);
+}
+.wt-multi {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wt-section-label {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--dim);
+}
+.wt-repo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.wt-repo-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+}
+.wt-repo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.wt-repo-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-strong);
+}
+.wt-repo-base {
+  color: var(--dim);
+  font-size: 11px;
+}
+.wt-repo-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  font-size: 11.5px;
 }
 /* Let the header lay out its original controls directly whenever they fit. */
 .task-toolbar, .toolbar-entry { display: contents; }
@@ -3284,7 +3435,7 @@ body.is-dragging-pane * {
   background: var(--selection);
 }
 
-/* 新建任务面板（⌘N） */
+/* New task workspace canvas inside the right pane (⌘N) */
 .panel-scrim {
   justify-content: flex-start;
   align-items: flex-start;
@@ -3295,18 +3446,42 @@ body.is-dragging-pane * {
 .panel-scrim > * {
   align-self: center;
 }
+.new-task-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.new-task-topbar {
+  border-bottom-color: transparent;
+}
+.new-task-advanced-btn.is-on {
+  background: var(--active);
+  color: var(--text-strong);
+}
+.new-task-canvas {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px 32px 10vh;
+}
 .new-task {
-  width: min(600px, calc(100vw - 32px));
+  width: min(620px, 100%);
   background: var(--sunken);
   border: 1px solid var(--border);
   border-radius: 14px;
-  box-shadow: 0 24px 64px rgba(var(--shadow-rgb), 0.55);
+  box-shadow: 0 12px 32px rgba(var(--shadow-rgb), 0.25);
 }
 .new-task-input {
   display: block;
   width: 100%;
-  min-height: 84px;
-  padding: 8px 16px 8px;
+  min-height: 88px;
+  padding: 14px 16px 8px;
   resize: none;
   border: 0;
   outline: none;
@@ -3316,7 +3491,7 @@ body.is-dragging-pane * {
   user-select: text;
 }
 .new-task > .draft-images {
-  padding: 0 16px;
+  padding: 0 16px 8px;
 }
 .new-task-input::placeholder {
   color: var(--placeholder);
@@ -3329,22 +3504,22 @@ body.is-dragging-pane * {
   color: var(--muted);
   font-size: 12.5px;
 }
-/* New task, top to bottom: the project (or a quick task) and closing, the request, where and who a row each, then
-   what goes with the request and starting. */
 .new-task-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 10px 10px 0 10px;
+  justify-content: center;
+  gap: 6px 8px;
+  max-width: min(620px, 100%);
 }
 .new-task-head .project-chip {
-  height: 26px;
-  padding: 0 8px;
+  height: 28px;
+  padding: 0 10px;
   gap: 6px;
   background: none;
   border-color: transparent;
   color: var(--text-strong);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
 }
 .new-task-head .project-chip:hover,
@@ -3353,6 +3528,58 @@ body.is-dragging-pane * {
 }
 .new-task-head .project-chip svg {
   color: var(--dim);
+}
+.new-task-overrides {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.new-task-override-tag {
+  max-width: 180px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--side);
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 16px;
+}
+.new-task-drawer {
+  border-top: 1px solid var(--line);
+}
+.new-task-drawer[hidden],
+.field-row[hidden] {
+  display: none;
+}
+.new-task-drawer .new-task-fields {
+  border-top: 0;
+  padding-top: 8px;
+  padding-bottom: 4px;
+}
+.new-task-drawer .permission-anchor > .dropdown {
+  left: 0;
+  right: auto;
+}
+.drawer-foot {
+  display: flex;
+  align-items: center;
+  padding: 4px 16px 10px;
+}
+.new-task-foot .agent-picker .chip {
+  height: 28px;
+  padding: 0 8px;
+  background: none;
+  border-color: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.new-task-foot .agent-picker .chip:hover,
+.new-task-foot .agent-picker .chip.is-open {
+  background: var(--control);
+  color: var(--text);
+  box-shadow: none;
 }
 .new-task-issue {
   padding: 10px 16px 0;
@@ -3496,9 +3723,8 @@ body.is-dragging-pane * {
 .new-task-foot {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 8px 10px 10px 10px;
-  border-top: 1px solid var(--line);
+  gap: 4px;
+  padding: 6px 10px 10px 10px;
 }
 .new-task-foot .again-toggle {
   margin-right: 10px;

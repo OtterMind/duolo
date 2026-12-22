@@ -41,7 +41,7 @@ import { TokenPage } from "./components/TokenPage";
 import { useAccountPlugins } from "./lib/accountPlugins";
 import { Notice } from "./components/Notice";
 import { SessionHistoryDialog } from "./components/SessionHistoryDialog";
-import { openTaskPanel, reusableTask, selectAddedProject, type TaskPanelState } from "./lib/newTaskDraft";
+import { hideTaskPanel, openTaskPanel, reusableTask, selectAddedProject, type TaskPanelState } from "./lib/newTaskDraft";
 import { NewTaskPanel } from "./components/NewTaskPanel";
 import { PaneGrid } from "./components/PaneGrid";
 import { PaneDragGhost } from "./components/PaneDragGhost";
@@ -218,6 +218,7 @@ export function App() {
         : grid.map((id) => findTask(snap, id)).filter((p) => p != null);
   const handoffTask = handoff != null ? (findTask(snap, handoff)?.task ?? null) : null;
   const openAutomations = (project: string | null) => {
+    hidePanel();
     const v = viewRef.current;
     const near = v.kind === "task" ? (findTask(snapRef.current, v.task)?.project.id ?? null) : v.kind === "automations" ? v.near : null;
     setView({ kind: "automations", project, near });
@@ -237,7 +238,8 @@ export function App() {
   // ---- 打开和新建任务 ----
 
   const pendingOpen = useRef<number | null>(null);
-  const openTask = useCallback((task: number) => {
+  const hidePanel = useCallback(() => setPanel((current) => hideTaskPanel(current)), []);
+  const activateTask = useCallback((task: number) => {
     if (!findTask(snapRef.current, task)) return;
     pendingOpen.current = null;
     const [v, g] = [viewRef.current, gridRef.current];
@@ -247,6 +249,13 @@ export function App() {
     if (g.includes(task)) setZoom((z) => (z != null && z !== task ? task : z));
     setView({ kind: "task", task });
   }, []);
+  const openTask = useCallback(
+    (task: number) => {
+      hidePanel();
+      activateTask(task);
+    },
+    [hidePanel, activateTask],
+  );
 
   useEffect(() => {
     const task = pendingOpen.current;
@@ -302,6 +311,7 @@ export function App() {
     (projectId: string) => {
       const project = snapRef.current?.projects.find((p) => p.id === projectId);
       if (!project || project.tasks.length === 0) return;
+      hidePanel();
       const rank = (task: Task) =>
         task.state === "needs_you" ? 0 : isLive(writerOf(task)?.status ?? "not_started") ? 1 : 2;
       const ordered = [...project.tasks].sort((a, b) => rank(a) - rank(b));
@@ -314,7 +324,7 @@ export function App() {
         flash(t("pane.someLeft", { shown: shown.length, more: ordered.length - shown.length }));
       }
     },
-    [flash, t],
+    [flash, hidePanel, t],
   );
 
   /** 并排时换到前一格或后一格（⌘⌥← / ⌘⌥→）。 */
@@ -348,11 +358,12 @@ export function App() {
 
   /** Reuse a blank task only when there is no request or launch override to apply. */
   const createTask = useCallback(
-    async (project: string, prompt: string, opts: NewTaskOptions = {}): Promise<boolean> => {
+    async (project: string, prompt: string, opts: NewTaskOptions = {}, keepPanel = false): Promise<boolean> => {
       const p = snapRef.current?.projects.find((x) => x.id === project);
       const blank = reusableTask(p, prompt, opts);
       if (blank) {
-        openTask(blank.id);
+        activateTask(blank.id);
+        if (!keepPanel) hidePanel();
         return true;
       }
       setCreating(true);
@@ -377,7 +388,7 @@ export function App() {
       }
       return created;
     },
-    [openTask, refresh, fail],
+    [activateTask, hidePanel, refresh, fail],
   );
 
   /** ⌘N：打开新建任务面板。 */
@@ -903,7 +914,7 @@ export function App() {
     { id: "next-task", label: t("menu.nextTask"), keys: "⌘⌥↓", run: run("next-task") },
     ...(snap?.dispatch ? [{ id: "bot-panel", label: t("bot.panelPending"), keys: "⌘⇧Y", run: run("bot-panel") }] : []),
     { id: "automations", label: t("command.automations"), run: () => openAutomations(null) },
-    ...(accountPlugins.tokens ? [{ id: "tokens", label: t("tokens.title"), run: () => setView({ kind: "tokens" }) }] : []),
+    ...(accountPlugins.tokens ? [{ id: "tokens", label: t("tokens.title"), run: () => { hidePanel(); setView({ kind: "tokens" }); } }] : []),
     ...(snap?.dispatch
       ? [
           {
@@ -1070,7 +1081,10 @@ export function App() {
         onShowProject={showProject}
         onRemoveProject={requestRemoveProject}
         onAutomations={openAutomations}
-        onTokens={() => setView({ kind: "tokens" })}
+        onTokens={() => {
+          hidePanel();
+          setView({ kind: "tokens" });
+        }}
         onClosePane={closePane}
         onOpenShell={(task) => {
           openTask(task);
@@ -1087,7 +1101,30 @@ export function App() {
         onError={fail}
       />
       <main className="main">
-        {view.kind === "task" && current ? (
+        {panel && snap && (
+          <NewTaskPanel
+            key={panel.key}
+            visible={panel.visible}
+            seed={panel.seed}
+            onProjectChange={(project, root) => setPanel({ ...panel, project, root })}
+            snap={snap}
+            project={panel.project}
+            voice={voice}
+            setVoiceTarget={setPanelTarget}
+            env={env}
+            defaults={agentDefaults}
+            onRefreshEnv={refreshEnv}
+            onCreate={async (project, prompt, opts, keepOpen) => {
+              const created = await createTask(project, prompt, opts, keepOpen);
+              if (created && !keepOpen) setPanel((current) => current?.key === panel.key ? null : current);
+              return created;
+            }}
+            onAddProject={openAddProject}
+            onError={fail}
+            onClose={hidePanel}
+          />
+        )}
+        {panel?.visible ? null : view.kind === "task" && current ? (
           <PaneGrid
             tasks={panes.map((p) => p.task.id)}
             active={current.task.id}
@@ -1101,6 +1138,7 @@ export function App() {
                 <TaskView
                   key={task.id}
                   project={project.id}
+                  projectName={project.name}
                   task={task}
                   bot={
                     snap && task.id === snap.bot
@@ -1204,29 +1242,6 @@ export function App() {
             setSetup(null);
             refreshEnv();
           }}
-        />
-      )}
-      {panel && snap && (
-        <NewTaskPanel
-          key={panel.key}
-          visible={panel.visible}
-          seed={panel.seed}
-          onProjectChange={(project, root) => setPanel({ ...panel, project, root })}
-          snap={snap}
-          project={panel.project}
-          voice={voice}
-          setVoiceTarget={setPanelTarget}
-          env={env}
-          defaults={agentDefaults}
-          onRefreshEnv={refreshEnv}
-          onCreate={async (project, prompt, opts, keepOpen) => {
-            const created = await createTask(project, prompt, opts);
-            if (created && !keepOpen) setPanel((current) => current?.key === panel.key ? null : current);
-            return created;
-          }}
-          onAddProject={openAddProject}
-          onError={fail}
-          onClose={() => setPanel({ ...panel, visible: false })}
         />
       )}
       {history && snap && (

@@ -24,7 +24,7 @@ import { useI18n, useT } from "../i18n";
 import { useDiff } from "../lib/useDiff";
 import { closeShell } from "../lib/terminals";
 import { api, type AppUpdate, type NativeView, type PluginEntry, type Snapshot, type Task } from "../lib/api";
-import { findTask, listOf, reviewState, userProjects, writerOf } from "../lib/format";
+import { findTask, listOf, reviewState, showSidebarState, sidebarRepoTag, userProjects, writerOf } from "../lib/format";
 import type { ConfirmSpec } from "./Confirm";
 import type { View } from "../App";
 import { AgentIcon } from "./AgentIcon";
@@ -677,6 +677,10 @@ function TaskRow({
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const live = useDiff(current && !task.inPlace ? task.id : null);
   const stat = (current && live) || task.diff;
+  const repoTag = sidebarRepoTag(task);
+  const showState = showSidebarState(task);
+  const hasDiff = !!(stat && stat.files > 0);
+  const hasReview = reviewState(task) !== null;
 
   const entries: MenuEntry[] = [
     panes.includes(task.id)
@@ -738,30 +742,28 @@ function TaskRow({
           ) : (
             <span className={`grow ellipsis task-title ${untitled ? "untitled" : ""}`}>{title}</span>
           )}
-          {task.repo && <span className="repo-tag">{task.repo}</span>}
+          {repoTag && (
+            <span className="repo-tag" title={task.checkouts?.map((c) => c.name).join(", ") || repoTag}>
+              {repoTag}
+            </span>
+          )}
           {task.automation != null && (
             <span className="automation-tag" title={t("automation.taskTag")}>
               <AlarmClock size={12} strokeWidth={1.75} />
             </span>
           )}
         </div>
-        {/* 第二行：分支和改了多少（选中的任务用现算的，其余用最近记下的）；直接在项目文件夹里运行的没有分支，写状态。 */}
-        <div className={`task-meta ${untitled && task.state !== "needs_you" ? "is-faded" : ""}`}>
-          {task.inPlace ? (
-            <span className={`task-state tone-${stateTone(task.state)}`}>{stateLabel}</span>
-          ) : (
-            <span className="ellipsis">
-              {task.branch.replace(/^duolo\//, "")}
-              {task.checkouts && task.checkouts.length > 1 && ` +${task.checkouts.length - 1}`}
-            </span>
-          )}
-          {stat && stat.files > 0 && (
-            <span className="task-diff">
-              <span className="ins">+{stat.insertions}</span> <span className="del">−{stat.deletions}</span>
-            </span>
-          )}
-          <ReviewMeta task={task} />
-        </div>
+        {(showState || hasDiff || hasReview) && (
+          <div className={`task-meta ${untitled && task.state !== "needs_you" ? "is-faded" : ""}`}>
+            {showState && <span className={`task-state tone-${stateTone(task.state)}`}>{stateLabel}</span>}
+            {hasDiff && (
+              <span className="task-diff">
+                <span className="ins">+{stat.insertions}</span> <span className="del">−{stat.deletions}</span>
+              </span>
+            )}
+            <ReviewMeta task={task} />
+          </div>
+        )}
       </div>
       {/* 右边：状态；有审阅时点它看审阅。指上去换成更多和关闭。 */}
       <span className="task-end">

@@ -130,10 +130,12 @@ export function CopyCommand({ command }: { command: string }) {
 /** 挂在按钮下面的下拉框，点别处或按 Esc 关闭。 */
 export function Popover({
   children,
+  className,
   style,
   onClose,
 }: {
   children: React.ReactNode;
+  className?: string;
   /** Placement measured by the caller, e.g. which way to open and how tall it may grow. */
   style?: React.CSSProperties;
   onClose(): void;
@@ -147,7 +149,7 @@ export function Popover({
   return (
     <div
       ref={ref}
-      className="menu dropdown"
+      className={className ? `menu dropdown ${className}` : "menu dropdown"}
       style={style}
       onKeyDown={(e) => {
         if (e.key === "Escape") {

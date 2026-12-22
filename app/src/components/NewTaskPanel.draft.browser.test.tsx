@@ -323,7 +323,7 @@ describe("new task panel draft", () => {
     act(() => input(host).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(close).toHaveBeenCalledOnce();
     await draw(false);
-    expect(host.querySelector(".scrim")).toBeNull();
+    expect(host.querySelector(".new-task-pane")).toBeNull();
     expect(target).toHaveBeenLastCalledWith(null);
     expect(dropImages(["other.png"])).toBe(false);
     const image = { id: "image-000000000001", mime: "image/png" } as Image;
@@ -545,6 +545,7 @@ describe("new task panel draft", () => {
     reposA = ["/work/a/api", "/work/a/web"];
     const onCreate = vi.fn(async () => true);
     const host = await open(onCreate);
+    act(() => host.querySelector<HTMLButtonElement>(".new-task-advanced-btn")!.click());
     act(() => host.querySelector<HTMLButtonElement>(".new-task-fields .chip[title='Repositories to change']")!.click());
     act(() => host.querySelector<HTMLButtonElement>(".scope-branch .branch-chip")!.click());
     // Only the menu's field turns into a box: two would take the focus from each other and both close.
@@ -570,11 +571,29 @@ describe("new task panel draft", () => {
     const host = await open();
     await pick(host, "Quick task");
     expect(host.querySelector(".new-task-head .project-chip")?.textContent).toBe("Quick task");
-    expect([...host.querySelectorAll(".field-label")].map((l) => l.textContent)).toEqual(["Folder", "Agent"]);
+    expect([...host.querySelectorAll(".field-label")].map((l) => l.textContent)).toEqual(["Folder"]);
+    expect(host.querySelector(".new-task-foot .agent-picker")).toBeTruthy();
     act(() => host.querySelector<HTMLButtonElement>(".new-task-head .project-chip")!.click());
     act(() => [...host.querySelectorAll<HTMLButtonElement>(".menu-item")].find((m) => m.textContent?.trim() === "b")!.click());
     await act(async () => await new Promise((r) => setTimeout(r, 20)));
     expect(host.querySelector(".new-task-head .project-chip")?.textContent).toBe("b");
+  });
+
+  it("collapses advanced settings by default and shows override tags only after manual changes", async () => {
+    const host = await open();
+    const drawer = host.querySelector<HTMLElement>(".new-task-drawer")!;
+    expect(drawer.hidden).toBe(true);
+    expect(host.querySelectorAll(".new-task-override-tag")).toHaveLength(0);
+    act(() => host.querySelector<HTMLButtonElement>(".new-task-advanced-btn")!.click());
+    expect(drawer.hidden).toBe(false);
+    act(() => host.querySelector<HTMLButtonElement>(".branch-chip")!.click());
+    const box = host.querySelector<HTMLInputElement>(".branch-input")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, "feat/minimal-canvas");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect([...host.querySelectorAll(".new-task-override-tag")].map((el) => el.textContent)).toContain("feat/minimal-canvas");
   });
 
   it("changes only the first of a folder of many repositories until more are chosen", async () => {

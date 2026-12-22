@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   CircleDot,
+  Ellipsis,
   Folder,
   FolderGit2,
   FolderPlus,
@@ -53,7 +54,6 @@ import {
 } from "../lib/agents";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
-import { useModalFocus } from "../lib/modal";
 import { agentEnabled, checksOn, loadHostAgents, pluginName, pluginOf, usePluginsRevision } from "../lib/plugins";
 import { AgentIcon } from "./AgentIcon";
 import { AgentList, CopyCommand, Popover } from "./AgentMenu";
@@ -64,7 +64,7 @@ import { Waveform } from "./VoiceBar";
 import { useTalkKey } from "../lib/voiceSwitch";
 import { folderName, listOf, userProjects } from "../lib/format";
 import { projectOn } from "../lib/hosts";
-import { AccountPicker, accountLabel } from "./AccountPicker";
+import { AccountPicker } from "./AccountPicker";
 import { agentPermission, permissionName, permissionsOf } from "../lib/permissions";
 import { ModelMenu, type ModelChoice } from "./ModelMenu";
 import { newTaskDraftKey, readNewTaskDraft, saveNewTaskDraft, takeNewTaskDraft, type NewTaskDraft } from "../lib/newTaskDraft";
@@ -170,10 +170,9 @@ export function NewTaskPanel(props: Props) {
   const [creating, setCreating] = useState(false);
   // "Create another": the panel stays while the task is made, for the next one.
   const [again, setAgain] = useState(false);
-  const [more, setMore] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
   const visible = (props.visible ?? true) && !(creating && !again);
   const [open, setOpen] = useState<Menu>(null);
-  const outside = useRef(false);
   useEffect(() => {
     if (!visible) setOpen(null);
   }, [visible]);
@@ -184,12 +183,17 @@ export function NewTaskPanel(props: Props) {
   const { repos, repo, setRepo, reload: reloadRepos } = useRepos(quick ? null : project, visible, props.onError);
   // The other repositories the task changes too (a multi-repo task): only those still in the project, not the main.
   const [extraChosen, setExtraChosen] = useState<string[]>(() => (project ? readLastExtra(project) ?? [] : []));
-  useEffect(() => setExtraChosen(project ? readLastExtra(project) ?? [] : []), [project]);
+  const [reposOverridden, setReposOverridden] = useState(false);
+  useEffect(() => {
+    setExtraChosen(project ? readLastExtra(project) ?? [] : []);
+    setReposOverridden(false);
+  }, [project]);
   const extra = quick ? [] : extraChosen.filter((p) => p !== repo && (repos ?? []).some((r) => r.path === p));
   // The repositories the task changes, in order: the first is the main one (issues, the title's repository).
   const chosen = repo ? [repo, ...extra] : [];
-  const choose = (paths: string[]) => {
+  const choose = (paths: string[], manual = true) => {
     if (paths.length === 0) return;
+    if (manual) setReposOverridden(true);
     if (paths[0] !== repo) setRepo(paths[0]);
     setExtraChosen(paths.slice(1));
     if (project) writeLastExtra(project, paths.slice(1));
@@ -368,11 +372,12 @@ export function NewTaskPanel(props: Props) {
   const [permission, setPermission] = useState<Permission | null>(null);
   const launchSettings = useLaunchSettings();
 
-  useModalFocus(input, visible);
-  // A restored draft is written on from its end, in view (after the focus above and the height below).
+  // Focus the request input when the right-pane canvas becomes visible without trapping focus away from the sidebar.
   useEffect(() => {
+    if (!visible) return;
     const el = input.current;
     if (!el) return;
+    el.focus();
     el.setSelectionRange(el.value.length, el.value.length);
     el.scrollTop = el.scrollHeight;
   }, [visible]);
@@ -642,7 +647,7 @@ export function NewTaskPanel(props: Props) {
             // The project's first: the one the task changes. Another: also changed by it, the main one kept.
             if (!repo) void reloadRepos(path);
             else void reloadRepos(undefined, repo).then(() => {
-              if (path !== repo && !extra.includes(path)) choose([...chosen, path]);
+              if (path !== repo && !extra.includes(path)) choose([...chosen, path], false);
             });
           }}
           onDone={() => {
@@ -684,111 +689,163 @@ export function NewTaskPanel(props: Props) {
     const wanted = permission ?? agentPermission(launchSettings, choice.writer);
     return permissionsOf(choice.writer, runSurface).includes(wanted) ? wanted : "own";
   })();
-  const accountAt = accounts && account ? accounts.findIndex((a) => a.id === account) : -1;
-  const summary = [
-    showSurface && t(runSurface === "chat" ? "newTask.surfaceChatShort" : "newTask.surfaceTerminalShort"),
-    showPermission && permissionNow && permissionName(t, permissionNow),
-    accountsShown && (accountAt >= 0 ? accountLabel(t, accounts![accountAt], accountAt) : t("accountPick.auto")),
-  ].filter((x): x is string => !!x);
-  const hasMore = showSurface || showPermission || showAccount;
+
+  // Show quiet read-only micro-tags beside the project selector only when the user explicitly overrides defaults.
+  const modelOverride = picksModel && picked ? picked.id : null;
+  const baseOverrides = !quick
+    ? chosen
+        .filter((p) => chosenBases[p])
+        .map((p) => {
+          const item = repos?.find((r) => r.path === p);
+          return chosen.length > 1 && item ? `${repoLabel(item)}:${chosenBases[p]}` : chosenBases[p];
+        })
+    : [];
+  const overrideTags = [
+    quick && dir ? folderName(dir) : null,
+    !quick && reposOverridden && chosenRepos.length > 0 ? chosenRepos.map(repoLabel).join(", ") : null,
+    ...baseOverrides,
+    !quick && branch.edited && branch.value ? branch.value : null,
+    modelOverride,
+    !shell && permission !== null ? permissionName(t, permission) : null,
+  ].filter((tag): tag is string => !!tag);
 
   return (
     <div
-      className="scrim panel-scrim"
-      onMouseDown={(e) => { outside.current = e.target === e.currentTarget; }}
-      onClick={(e) => outside.current && e.target === e.currentTarget && onClose()}
+      className="new-task-pane"
       onKeyDown={(e) => {
         if (e.key !== "Escape" || composing(e.nativeEvent)) return;
         if (open) setOpen(null);
         else if (!branch.editing && voice.phase.kind === "idle") onClose();
       }}
     >
-      <div className="new-task" role="dialog" aria-label={t("sidebar.newTask")}>
+      <header className="topbar new-task-topbar" data-tauri-drag-region>
+        <span className="grow" data-tauri-drag-region />
+        <button
+          className={`icon-btn new-task-advanced-btn ${advanced ? "is-on" : ""}`}
+          aria-expanded={advanced}
+          title={t(advanced ? "newTask.fewerSettings" : "newTask.moreSettings")}
+          aria-label={t(advanced ? "newTask.fewerSettings" : "newTask.moreSettings")}
+          onClick={() => setAdvanced((was) => !was)}
+        >
+          <Ellipsis size={15} strokeWidth={1.75} />
+        </button>
+      </header>
+      <div className="new-task-canvas">
         <div className="new-task-head">
           {projectSlot}
-          <span className="grow" />
-          <button className="icon-btn" title={t("common.collapse")} onClick={onClose}>
-            <X size={15} strokeWidth={1.75} />
-          </button>
+          {overrideTags.length > 0 && (
+            <div className="new-task-overrides" aria-label={t("newTask.moreSettings")}>
+              {overrideTags.map((tag, i) => (
+                <span key={`${tag}-${i}`} className="new-task-override-tag ellipsis" title={tag}>
+                  {tag}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
-
-        {issuesEnabled && issue && (
-          <div className="new-task-issue">
-            <span className="chip issue-chip" title={issue.issue.url}>
-              <CircleDot size={13} strokeWidth={1.75} className="issue-open" />
-              <span className="ellipsis">
-                #{issue.issue.number} {issue.issue.title}
+        <div className="new-task" role="region" aria-label={t("sidebar.newTask")}>
+          {issuesEnabled && issue && (
+            <div className="new-task-issue">
+              <span className="chip issue-chip" title={issue.issue.url}>
+                <CircleDot size={13} strokeWidth={1.75} className="issue-open" />
+                <span className="ellipsis">
+                  #{issue.issue.number} {issue.issue.title}
+                </span>
+                <button className="chip-x" title={t("issue.remove")} onClick={dropIssue}>
+                  <X size={12} strokeWidth={1.75} />
+                </button>
               </span>
-              <button className="chip-x" title={t("issue.remove")} onClick={dropIssue}>
-                <X size={12} strokeWidth={1.75} />
+            </div>
+          )}
+
+          <textarea
+            ref={input}
+            className="new-task-input"
+            rows={3}
+            value={prompt}
+            placeholder={shell ? t("newTask.shellPlaceholder") : t("newTask.placeholder")}
+            onChange={(e) => setPrompt(e.target.value)}
+            onPaste={(e) => {
+              const text = e.clipboardData.getData("text/plain").trim();
+              const files = shell ? [] : pastedImages(e.clipboardData);
+              if (files.length > 0 && !text) {
+                e.preventDefault();
+                pics.addFiles(files);
+                return;
+              }
+              // An issue link pasted into the empty box: the issue is read in.
+              if (!issuesEnabled || issue || !repo || prompt.trim() || !text.includes("/issues/") || !looksLikeIssue(text)) return;
+              e.preventDefault();
+              void loadIssue(text);
+            }}
+            onKeyDown={(e) => {
+              if (composing(e.nativeEvent)) return;
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void submit();
+              } else if (e.key === "Tab" && !e.altKey && !e.metaKey && !e.ctrlKey) {
+                e.preventDefault();
+                cycleWriter(e.shiftKey ? -1 : 1);
+              }
+            }}
+          />
+          {listening && (
+            <div className="new-task-voice">
+              {voice.phase.kind === "connecting" ? (
+                <>
+                  <span className="rec-dot" />
+                  <span className="grow">{t("voice.recordingConnecting")}</span>
+                </>
+              ) : voice.phase.kind === "recording" ? (
+                <>
+                  <span className="rec-dot" />
+                  <Waveform levels={voice.levels} silent={voice.notice === "silent"} />
+                  <span className="grow ellipsis">{voice.notice === "silent" ? t("voice.silent") : voice.heard}</span>
+                </>
+              ) : (
+                <>
+                  <span className="status status-running" />
+                  <span className="grow">{t(voice.phase.kind === "starting" ? "common.pleaseWait" : "voice.processing")}</span>
+                </>
+              )}
+            </div>
+          )}
+
+          {!shell && <DraftImages images={pics.images} onRemove={pics.remove} />}
+
+          {/* Single-line bottom bar: attachments, voice, issue, agent picker, and submit. */}
+          <div className="new-task-foot">
+            <button className="tool-btn" title={t("newTask.attach")} aria-label={t("newTask.attach")} onClick={() => void attach()}>
+              <Paperclip size={14} strokeWidth={1.75} />
+            </button>
+            {voice.enabled && (
+              <button
+                className={`tool-btn ${recording ? "is-recording" : ""}`}
+                disabled={voice.phase.kind === "stopping" || voice.phase.kind === "processing"}
+                title={voice.phase.kind === "starting" ? t("voice.discard") : t(recording ? "voice.insert" : "voice.title", { key: talkKey })}
+                onClick={voice.toggle}
+              >
+                <Mic size={14} strokeWidth={1.75} />
               </button>
-            </span>
-          </div>
-        )}
-
-        <textarea
-          ref={input}
-          className="new-task-input"
-          rows={3}
-          value={prompt}
-          placeholder={shell ? t("newTask.shellPlaceholder") : t("newTask.placeholder", { agent: pluginName(choice.writer) })}
-          onChange={(e) => setPrompt(e.target.value)}
-          onPaste={(e) => {
-            const text = e.clipboardData.getData("text/plain").trim();
-            const files = shell ? [] : pastedImages(e.clipboardData);
-            if (files.length > 0 && !text) {
-              e.preventDefault();
-              pics.addFiles(files);
-              return;
-            }
-            // An issue link pasted into the empty box: the issue is read in.
-            if (!issuesEnabled || issue || !repo || prompt.trim() || !text.includes("/issues/") || !looksLikeIssue(text)) return;
-            e.preventDefault();
-            void loadIssue(text);
-          }}
-          onKeyDown={(e) => {
-            if (composing(e.nativeEvent)) return;
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              void submit();
-            } else if (e.key === "Tab" && !e.altKey && !e.metaKey && !e.ctrlKey) {
-              e.preventDefault();
-              cycleWriter(e.shiftKey ? -1 : 1);
-            }
-          }}
-        />
-        {listening && (
-          <div className="new-task-voice">
-            {voice.phase.kind === "connecting" ? (
-              <>
-                <span className="rec-dot" />
-                <span className="grow">{t("voice.recordingConnecting")}</span>
-              </>
-            ) : voice.phase.kind === "recording" ? (
-              <>
-                <span className="rec-dot" />
-                <Waveform levels={voice.levels} silent={voice.notice === "silent"} />
-                <span className="grow ellipsis">{voice.notice === "silent" ? t("voice.silent") : voice.heard}</span>
-              </>
-            ) : (
-              <>
-                <span className="status status-running" />
-                <span className="grow">{t(voice.phase.kind === "starting" ? "common.pleaseWait" : "voice.processing")}</span>
-              </>
             )}
-          </div>
-        )}
-
-        {!shell && <DraftImages images={pics.images} onRemove={pics.remove} />}
-
-        {/* Where and who: a row each, a short label and what's chosen, which opens its menu under it. */}
-        <section className="new-task-fields">
-          {whereRows.map(([label, value]) => (
-            <Field key={label} label={label}>
-              {value}
-            </Field>
-          ))}
-          <Field label={t("newTask.fieldAgent")}>
+            {repo && issuesEnabled && (
+              <div className="dropdown-anchor issue-anchor">
+                <button className={`tool-btn ${open === "issue" ? "is-on" : ""}`} title={t("issue.fromIssue")} onClick={() => toggle("issue")}>
+                  {loadingIssue ? <span className="status status-running" /> : <CircleDot size={14} strokeWidth={1.75} />}
+                </button>
+                {open === "issue" && issuesPlugin && (
+                  <IssueMenu
+                    ctx={panelContext(issuesPlugin)}
+                    repo={repo}
+                    onPick={(ref) => {
+                      setOpen(null);
+                      void loadIssue(ref);
+                    }}
+                    onClose={() => setOpen(null)}
+                  />
+                )}
+              </div>
+            )}
             <AgentPicker
               agents={agents}
               selected={choice.writer}
@@ -799,164 +856,128 @@ export function NewTaskPanel(props: Props) {
                 refocus();
               }}
             />
-            {picksModel && project && (
-              <ModelMenu
-                key={JSON.stringify([choice.writer, account, host])}
-                agent={choice.writer}
-                account={listAccount}
-                onAutoAccount={onAutoAccount}
-                signedOut={signedIn === false}
-                surface={runSurface}
-                // A remote host lists its agents' models there: typed in only.
-                listed={!projectOn(project)}
-                value={model}
-                onPick={(m) => {
-                  pickedAgents.current = true;
-                  setSelection({ owner, model: m });
-                  refocus();
-                }}
-              />
-            )}
             <span className="grow" />
-            {hasMore && (
-              <button
-                className={`chip more-chip ${more ? "is-open" : ""}`}
-                aria-expanded={more}
-                title={t(more ? "newTask.fewerSettings" : "newTask.moreSettings")}
-                onClick={() => setMore(!more)}
-              >
-                <Settings2 size={13} strokeWidth={1.75} />
-                <span className="ellipsis">{summary.length > 0 ? summary.join(" · ") : t("newTask.moreSettings")}</span>
-                <ChevronDown size={12} strokeWidth={1.75} className={more ? "is-flipped" : ""} />
-              </button>
-            )}
-          </Field>
-          {/* Hidden, not unmounted: the account picker resolves which account Auto is, for the model above. */}
-          <div className="new-task-more" hidden={!more}>
-            {showSurface && (
-              <div className="more-row">
-                <span className="more-label">{t("newTask.surface")}</span>
-                <div className="segmented" role="group">
-                  <button
-                    className={`icon-btn ${surface === "terminal" ? "is-on" : ""}`}
-                    title={t("newTask.surfaceTerminal", { agent: pluginName(choice.writer) })}
-                    onClick={() => {
-                      pickedSurface.current = true;
-                      setSurface("terminal");
-                      refocus();
-                    }}
-                  >
-                    <SquareTerminal {...ICON} />
-                  </button>
-                  <button
-                    className={`icon-btn ${surface === "chat" ? "is-on" : ""}`}
-                    title={t("newTask.surfaceChat", { agent: pluginName(choice.writer) })}
-                    onClick={() => {
-                      pickedSurface.current = true;
-                      setSurface("chat");
-                      refocus();
-                    }}
-                  >
-                    <MessagesSquare {...ICON} />
-                  </button>
-                </div>
-                <span className="dim">{t(runSurface === "chat" ? "newTask.surfaceChatShort" : "newTask.surfaceTerminalShort")}</span>
-              </div>
-            )}
-            {showPermission && launchSettings && (
-              <div className="more-row">
-                <span className="more-label">{t("newTask.permission")}</span>
-                <PermissionMenu
-                  agent={choice.writer}
-                  surface={runSurface}
-                  chosen={permission}
-                  settings={launchSettings}
-                  onPick={(p) => {
-                    setPermission(p);
-                    refocus();
-                  }}
-                />
-                {permissionNow && <span className="dim">{permissionName(t, permissionNow)}</span>}
-              </div>
-            )}
-            {/* A remote host's accounts are its own: picked there. Shown with two accounts or more. */}
-            {showAccount && (
-              <div className="more-row" hidden={!accountsShown}>
-                <span className="more-label">{t("newTask.account")}</span>
-                <AccountPicker
-                  agent={choice.writer}
-                  value={account}
-                  onAccounts={onAccounts}
-                  onPick={(id) => {
-                    pickedAgents.current = true;
-                    setAccount(id);
-                    refocus();
-                  }}
-                />
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* What goes with the request (files, the voice, an issue), then starting. */}
-        <div className="new-task-foot">
-          <button className="tool-btn" title={t("newTask.attach")} aria-label={t("newTask.attach")} onClick={() => void attach()}>
-            <Paperclip size={14} strokeWidth={1.75} />
-          </button>
-          {voice.enabled && (
             <button
-              className={`tool-btn ${recording ? "is-recording" : ""}`}
-              disabled={voice.phase.kind === "stopping" || voice.phase.kind === "processing"}
-              title={voice.phase.kind === "starting" ? t("voice.discard") : t(recording ? "voice.insert" : "voice.title", { key: talkKey })}
-              onClick={voice.toggle}
+              className="send-btn"
+              title={prompt.trim() ? t("newTask.start") : t("newTask.startBlank")}
+              disabled={!canStart}
+              onClick={() => void submit()}
             >
-              <Mic size={14} strokeWidth={1.75} />
+              {creating && <span className="status status-running" />}
+              <span>{t(prompt.trim() ? "newTask.startButton" : "newTask.startBlankButton")}</span>
+              <kbd className="send-key">↵</kbd>
             </button>
-          )}
-          {repo && issuesEnabled && (
-            <div className="dropdown-anchor issue-anchor">
-              <button className={`tool-btn ${open === "issue" ? "is-on" : ""}`} title={t("issue.fromIssue")} onClick={() => toggle("issue")}>
-                {loadingIssue ? <span className="status status-running" /> : <CircleDot size={14} strokeWidth={1.75} />}
-              </button>
-              {open === "issue" && issuesPlugin && (
-                <IssueMenu
-                  ctx={panelContext(issuesPlugin)}
-                  repo={repo}
-                  onPick={(ref) => {
-                    setOpen(null);
-                    void loadIssue(ref);
-                  }}
-                  onClose={() => setOpen(null)}
-                />
+          </div>
+
+          {/* Collapsible advanced configuration drawer: hidden (not unmounted) so model & account auto-resolution stays active. */}
+          <div className="new-task-drawer" hidden={!advanced}>
+            <section className="new-task-fields">
+              {whereRows.map(([label, value]) => (
+                <Field key={label} label={label}>
+                  {value}
+                </Field>
+              ))}
+              {picksModel && project && (
+                <Field label={t("newTask.fieldModel")}>
+                  <ModelMenu
+                    key={JSON.stringify([choice.writer, account, host])}
+                    agent={choice.writer}
+                    account={listAccount}
+                    onAutoAccount={onAutoAccount}
+                    signedOut={signedIn === false}
+                    surface={runSurface}
+                    // A remote host lists its agents' models there: typed in only.
+                    listed={!projectOn(project)}
+                    value={model}
+                    onPick={(m) => {
+                      pickedAgents.current = true;
+                      setSelection({ owner, model: m });
+                      refocus();
+                    }}
+                  />
+                </Field>
               )}
+              {showSurface && (
+                <Field label={t("newTask.surface")}>
+                  <div className="segmented" role="group">
+                    <button
+                      className={`icon-btn ${surface === "terminal" ? "is-on" : ""}`}
+                      title={t("newTask.surfaceTerminal", { agent: pluginName(choice.writer) })}
+                      onClick={() => {
+                        pickedSurface.current = true;
+                        setSurface("terminal");
+                        refocus();
+                      }}
+                    >
+                      <SquareTerminal {...ICON} />
+                    </button>
+                    <button
+                      className={`icon-btn ${surface === "chat" ? "is-on" : ""}`}
+                      title={t("newTask.surfaceChat", { agent: pluginName(choice.writer) })}
+                      onClick={() => {
+                        pickedSurface.current = true;
+                        setSurface("chat");
+                        refocus();
+                      }}
+                    >
+                      <MessagesSquare {...ICON} />
+                    </button>
+                  </div>
+                  <span className="dim">{t(runSurface === "chat" ? "newTask.surfaceChatShort" : "newTask.surfaceTerminalShort")}</span>
+                </Field>
+              )}
+              {showPermission && launchSettings && (
+                <Field label={t("newTask.permission")}>
+                  <PermissionMenu
+                    agent={choice.writer}
+                    surface={runSurface}
+                    chosen={permission}
+                    settings={launchSettings}
+                    onPick={(p) => {
+                      setPermission(p);
+                      refocus();
+                    }}
+                  />
+                  {permissionNow && <span className="dim">{permissionName(t, permissionNow)}</span>}
+                </Field>
+              )}
+              {/* A remote host's accounts are its own: picked there. Shown with two accounts or more. */}
+              {showAccount && (
+                <div className="field-row" hidden={!accountsShown}>
+                  <span className="field-label">{t("newTask.account")}</span>
+                  <div className="field-value">
+                    <AccountPicker
+                      agent={choice.writer}
+                      value={account}
+                      onAccounts={onAccounts}
+                      onPick={(id) => {
+                        pickedAgents.current = true;
+                        setAccount(id);
+                        refocus();
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </section>
+            <div className="drawer-foot">
+              <button className="again-toggle" role="switch" aria-checked={again} title={t("newTask.againHint")} onClick={() => setAgain(!again)}>
+                <span className={`switch ${again ? "is-on" : ""}`} />
+                {t("newTask.again")}
+              </button>
             </div>
-          )}
-          <span className="grow" />
-          <button className="again-toggle" role="switch" aria-checked={again} title={t("newTask.againHint")} onClick={() => setAgain(!again)}>
-            <span className={`switch ${again ? "is-on" : ""}`} />
-            {t("newTask.again")}
-          </button>
-          <button
-            className="send-btn"
-            title={prompt.trim() ? t("newTask.start") : t("newTask.startBlank")}
-            disabled={!canStart}
-            onClick={() => void submit()}
-          >
-            {creating && <span className="status status-running" />}
-            <span>{t(prompt.trim() ? "newTask.startButton" : "newTask.startBlankButton")}</span>
-            <kbd className="send-key">↵</kbd>
-          </button>
+          </div>
         </div>
+        {manageDialog}
+        {noAgent ? (
+          <NoAgentNotice
+            agents={agents}
+            onRecheck={host ? () => void loadHostAgents(host).catch(() => {}) : props.onRefreshEnv}
+          />
+        ) : (
+          <SetupHint agents={agents} writer={choice.writer} />
+        )}
       </div>
-      {manageDialog}
-      {noAgent ? (
-        <NoAgentNotice
-          agents={agents}
-          onRecheck={host ? () => void loadHostAgents(host).catch(() => {}) : props.onRefreshEnv}
-        />
-      ) : (
-        <SetupHint agents={agents} writer={choice.writer} />
-      )}
     </div>
   );
 }

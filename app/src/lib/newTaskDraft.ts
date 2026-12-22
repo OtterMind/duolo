@@ -50,6 +50,11 @@ export function selectAddedProject(panel: TaskPanelState | null, key: number, pr
   return { ...panel, project: project.id, root: project.root };
 }
 
+/** Hide the right-pane new-task canvas while keeping the mounted draft and attachments intact. */
+export function hideTaskPanel(panel: TaskPanelState | null): TaskPanelState | null {
+  return panel?.visible ? { ...panel, visible: false } : panel;
+}
+
 export interface NewTaskDraft {
   /** The project it's for (`newTaskDraftKey`). */
   project: string;

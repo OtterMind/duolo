@@ -1,5 +1,28 @@
-import type { Agent, Finding, Project, Review, Snapshot, Status, Task } from "./api";
+import type { Agent, Finding, Project, Review, Snapshot, Status, Task, TaskState } from "./api";
 import type { MessageKey } from "../i18n";
+
+const SIDEBAR_META_STATES = new Set<TaskState>([
+  "needs_you",
+  "issues",
+  "review_failed",
+  "crashed",
+  "writing",
+  "reviewing",
+]);
+
+/** Compact repository badge shown on the right of a sidebar task row. */
+export function sidebarRepoTag(task: Pick<Task, "repo" | "checkouts">): string {
+  if (task.checkouts && task.checkouts.length > 1) {
+    const primary = task.repo || task.checkouts[0].name;
+    return `${primary} +${task.checkouts.length - 1}`;
+  }
+  return task.repo;
+}
+
+/** Show the state label in the sidebar metadata row only for in-place tasks or active/attention/error states. */
+export function showSidebarState(task: Pick<Task, "inPlace" | "state">): boolean {
+  return task.inPlace || SIDEBAR_META_STATES.has(task.state);
+}
 
 /** Agent 状态对应的文案键。 */
 export const statusKey = (s: Status) => `status.${s}` as MessageKey;

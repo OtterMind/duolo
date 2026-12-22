@@ -406,10 +406,14 @@ impl FeatureGate {
         let with = |names: &[String]| -> Vec<String> {
             self.list.iter().cloned().chain(names.iter().flat_map(|name| self.args_for(name))).collect()
         };
-        if names.is_empty() || probe_fresh(program, &with(&names), run, dir).is_some() {
+        if names.is_empty() || fresh_takes(program, &with(&names), run, dir) != Some(false) {
+            // A probe that did not finish decides nothing, as in `accepted`: the settings stay in, so a wrong
+            // one fails the run loudly rather than leave a server silently out of the sandbox.
             return names;
         }
-        Self::refusing(program, names, &|part: &[String]| probe_fresh(program, &with(part), run, dir).is_some())
+        Self::refusing(program, names, true, &|part: &[String]| {
+            fresh_takes(program, &with(part), run, dir) != Some(false)
+        })
     }
 
     /// The features in `names` the program lets these arguments turn off: the listing is run again with all of them
@@ -431,7 +435,7 @@ impl FeatureGate {
             // Didn't finish: run as before, with all of them, and don't wait for it again on every run.
             None => names,
             Some(false) => {
-                Self::refusing(program, names, &|part: &[String]| takes(program, &with(part)) != Some(false))
+                Self::refusing(program, names, false, &|part: &[String]| takes(program, &with(part)) != Some(false))
             }
         };
         cache.lock().unwrap_or_else(|p| p.into_inner()).insert(key, kept.clone());
@@ -439,10 +443,12 @@ impl FeatureGate {
     }
 
     /// `names` without the ones `ok` refuses, the whole set having been refused already: halves that pass are kept
-    /// whole, so finding the one or two refused takes a few runs, not one per feature. When every one is refused the
-    /// check itself is what fails (a broken config, a listing that won't take settings), so all of them stay in and
-    /// the run fails as it would have, rather than start with everything on.
-    fn refusing(program: &str, names: Vec<String>, ok: &dyn Fn(&[String]) -> bool) -> Vec<String> {
+    /// whole, so finding the one or two refused takes a few runs, not one per feature. When every one is refused:
+    /// for a version-keyed listing the check itself is what fails (a broken config, a listing that won't take
+    /// settings), so all of them stay in and the run fails as it would have; a fresh listing names only what the
+    /// program itself just listed, so a refusal means the settings do not apply to them, and they are all left as
+    /// they are rather than fail the run.
+    fn refusing(program: &str, names: Vec<String>, fresh: bool, ok: &dyn Fn(&[String]) -> bool) -> Vec<String> {
         fn split(names: &[String], ok: &dyn Fn(&[String]) -> bool) -> Vec<String> {
             if names.len() == 1 {
                 return Vec::new();
@@ -453,6 +459,10 @@ impl FeatureGate {
         }
         let kept = split(&names, ok);
         if kept.is_empty() && names.len() > 1 {
+            if fresh {
+                eprintln!("{program} refused every setting to turn these off; leaving them as they are");
+                return Vec::new();
+            }
             eprintln!("{program} refused every setting to turn features off; turning them off anyway");
             return names;
         }
@@ -484,12 +494,24 @@ fn accepted_cache() -> &'static AcceptedCache {
     CACHE.get_or_init(Default::default)
 }
 
-/// Like [`probe`], without remembering: asked again every time, with `run`'s environment and in `dir`.
+/// Like [`fresh_takes`], with its output.
 fn probe_fresh(program: &str, args: &[String], run: &OneShot, dir: Option<&std::path::Path>) -> Option<String> {
+    let (ok, out) = fresh_run(program, args, run, dir)?;
+    ok.then_some(out)
+}
+
+/// Whether `program args` runs and succeeds, asked with `run`'s environment and in `dir`, every time, like
+/// [`takes`] without remembering: the listing follows the user's settings. None when it did not finish (it
+/// could not start, or the wait ran out): nothing was decided, unlike a finished run that failed.
+fn fresh_takes(program: &str, args: &[String], run: &OneShot, dir: Option<&std::path::Path>) -> Option<bool> {
+    fresh_run(program, args, run, dir).map(|(ok, _out)| ok)
+}
+
+fn fresh_run(program: &str, args: &[String], run: &OneShot, dir: Option<&std::path::Path>) -> Option<(bool, String)> {
     let argv: Vec<String> = std::iter::once(program.to_string()).chain(args.iter().cloned()).collect();
     let ask = OneShot { argv, env: run.env.clone(), env_remove: run.env_remove.clone(), ..OneShot::default() };
     let (status, out) = output_within(Prompted::new_in(&ask, None, dir)?, PROBE_TIMEOUT).ok()?;
-    status.success().then_some(out)
+    Some((status.success(), out))
 }
 
 /// 问程序一件事（版本号、功能列表）最长等多久。
@@ -1225,6 +1247,68 @@ mod tests {
         assert_eq!(args, "-c mcp_servers.seo.enabled=false");
         // Asked again (as on the next run), the answer is the same.
         assert_eq!(gate.disable_args("sh", &run, Some(&work)).join(" "), args);
+    }
+
+    /// A fresh listing may name only servers the program's config has no entry for (a Codex desktop profile whose
+    /// only listed servers are the bundled plugins'): every setting is refused, and all of them are left as they
+    /// are so the run starts, unlike a version-keyed listing where a full refusal means the check itself failed.
+    #[cfg(unix)]
+    #[test]
+    fn a_fresh_listing_refused_entirely_leaves_every_server_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("account");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("servers"), r#"[{"name":"cua","enabled":true},{"name":"app","enabled":true}]"#)
+            .unwrap();
+        // A fake agent: `mcp` lists its account's servers; a setting for any of them fails the run, as the real
+        // one does for a server its config has no entry for.
+        let prog = dir.path().join("agent.sh");
+        let script = "case \"$*\" in *enabled=false*) echo 'invalid transport' >&2; exit 1;; esac\n\
+                      if [ \"$1\" = mcp ]; then cat \"$AGENT_HOME/servers\"; else echo \"$*\"; fi\n";
+        std::fs::write(&prog, script).unwrap();
+        let gate = FeatureGate {
+            list: vec![prog.display().to_string(), "mcp".into(), "list".into()],
+            allow: Vec::new(),
+            disable: vec!["-c".into(), "mcp_servers.{feature}.enabled=false".into()],
+            fresh: true,
+        };
+        let run = OneShot {
+            argv: vec!["sh".into(), prog.display().to_string(), "exec".into()],
+            env: vec![("AGENT_HOME".into(), home.display().to_string())],
+            ..Default::default()
+        };
+        assert_eq!(gate.disable_args("sh", &run, None), Vec::<String>::new());
+    }
+
+    /// A fresh probe that does not finish decides nothing: the settings stay in, so a wrong one fails the run
+    /// loudly rather than leave a server silently out of the sandbox.
+    #[cfg(unix)]
+    #[test]
+    fn a_fresh_check_that_does_not_finish_keeps_the_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("account");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("servers"), r#"[{"name":"cua","enabled":true}]"#).unwrap();
+        // The listing answers at once; a check with a setting to answer hangs past the wait.
+        let prog = dir.path().join("agent.sh");
+        let script = "if [ \"$1\" = mcp ]; then\n\
+                        if [ \"$#\" -gt 2 ]; then sleep 12; else cat \"$AGENT_HOME/servers\"; fi\n\
+                      else\n\
+                        echo \"$*\"\n\
+                      fi\n";
+        std::fs::write(&prog, script).unwrap();
+        let gate = FeatureGate {
+            list: vec![prog.display().to_string(), "mcp".into(), "list".into()],
+            allow: Vec::new(),
+            disable: vec!["-c".into(), "mcp_servers.{feature}.enabled=false".into()],
+            fresh: true,
+        };
+        let run = OneShot {
+            argv: vec!["sh".into(), prog.display().to_string(), "exec".into()],
+            env: vec![("AGENT_HOME".into(), home.display().to_string())],
+            ..Default::default()
+        };
+        assert_eq!(gate.disable_args("sh", &run, None), vec!["-c", "mcp_servers.cua.enabled=false"]);
     }
 
     #[test]

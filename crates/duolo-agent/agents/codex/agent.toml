@@ -104,7 +104,9 @@ allow = [
 disable = ["--disable", "{feature}"]
 
 # `-c mcp_servers={}` above merges into the user's config instead of replacing it, so the servers they added still
-# start: list them each run and turn every one off.
+# start: list them each run and turn every one off. A listed server their config has no entry for (the desktop app
+# lists its bundled plugins' servers) refuses the setting, which fails the whole run; Duolo probes first and leaves
+# such a server as it is.
 [review.mcp_servers]
 list = ["mcp", "list", "--json"]
 disable = ["-c", "mcp_servers.{feature}.enabled=false"]

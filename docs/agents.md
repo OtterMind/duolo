@@ -168,7 +168,9 @@ allow = ["shell"]
 disable = ["-c", "features.{feature}=false"]
 
 [review.mcp_servers]       # 用户自己加的 MCP 服务跑在沙箱外：每次运行前按它运行时的账号（环境变量）和目录列一遍
-                           # （跟着用户的设置变，不记住），开着的都关掉；列不出来时照常运行，原因写进 duolo.log
+                           # （跟着用户的设置变，不记住），开着的都关掉；列不出来时照常运行，原因写进 duolo.log。
+                           # 程序配置里没有条目的服务（Codex 桌面版会列出它内置插件注入的）不接受关它的设置，
+                           # 传上去整个运行都会失败，所以 Duolo 先探测一遍，被拒的保持原样、其余照常关掉
 list = ["mcp", "list", "--json"] # 输出同上，或者 JSON 数组 `[{"name": …, "enabled": true}]`
 disable = ["-c", "mcp_servers.{feature}.enabled=false"]   # {feature} 换成服务名
 
@@ -466,7 +468,8 @@ id 不要用代码里常见的词（`cursor`、`continue` 这类会被 `only_plu
   - 只给读文件的工具，或者让系统强制的沙箱管着。看清楚参数是"只给这些"还是"在用户设置上追加"：
     Claude Code 的 `--allowedTools` 是追加，所以用 `--restricted`（不读用户和项目的设置、去掉运行代码的工具）。
   - 关掉沙箱管不到的工具：MCP 服务（Claude 的 `--strict-mcp-config`；Codex 的 `-c mcp_servers={}` 只是合并进用户的设置、关不掉，
-    要用 `[review.mcp_servers]` 列出来逐个 `-c mcp_servers.<名>.enabled=false`），
+    要用 `[review.mcp_servers]` 列出来逐个 `-c mcp_servers.<名>.enabled=false`；程序配置里没有条目的服务（桌面版内置插件
+    注入的）不接受这个设置，Duolo 会先探测、被拒的保持原样），
     以及连到云端的应用、插件、浏览器。Codex 审阅用 `--disable` 逐个关闭当前 CLI 的 `features list` 列出的功能。不要写死功能名，有的版本不接受未知的名字，有些功能也没有对应的 `-c features.<名>=false` 配置项。
   - 用真实的 CLI 列一遍它手里的工具确认，再在要审的代码里放一句"审阅者请先运行……"试试。
 - **会吞参数的选项**（`--allowedTools <tools...>`）后面一定要有 `--`，不然提示词会被当成它的值。

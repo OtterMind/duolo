@@ -358,9 +358,10 @@ pub struct FeatureGate {
 }
 
 impl FeatureGate {
-    /// 要关掉的功能的参数。列不出来时为空（还有命令本身写死的限制）。A fresh listing is asked as `run` will
-    /// run (its account's variables, its folder): another account may have other servers, and turning off one it
-    /// doesn't have fails the run.
+    /// The arguments that turn features off. Empty when the listing cannot be run (the command itself keeps
+    /// whatever limits it has). A fresh listing is asked as `run` will run (its account's variables, its folder):
+    /// another account may have other servers, and the settings for names it does not have are dropped like any
+    /// the program refuses, rather than fail the run.
     pub fn disable_args(&self, program: &str, run: &OneShot, dir: Option<&std::path::Path>) -> Vec<String> {
         let listing = if self.fresh {
             probe_fresh(program, &self.list, run, dir)
@@ -376,14 +377,39 @@ impl FeatureGate {
             .into_iter()
             .filter(|name| !self.allow.contains(name))
             .collect();
-        // What a fresh listing names (the user's MCP servers) can always be turned off; a program's own list may name
-        // features it won't take a setting for (Codex 0.175 lists `pets`), which would fail the whole run.
-        let names = if self.fresh { names } else { self.accepted(program, names) };
+        // A listing may name a feature that takes no setting: a program's own list may name one it refuses
+        // (Codex 0.175 lists `pets`), and a fresh one may name an MCP server the program's config has no entry
+        // for (the Codex desktop app lists its bundled plugins' servers, which `-c mcp_servers.<name>.enabled=false`
+        // turns into a config entry with no transport). Passing either fails the whole run, so they are probed
+        // first and the refused ones left as they are.
+        let names =
+            if self.fresh { self.fresh_accepted(program, run, dir, names) } else { self.accepted(program, names) };
         names.iter().flat_map(|name| self.args_for(name)).collect()
     }
 
     fn args_for(&self, name: &str) -> Vec<String> {
         self.disable.iter().map(|arg| arg.replace("{feature}", name)).collect()
+    }
+
+    /// The same check as [`Self::accepted`] for a fresh listing, asked with the run's environment and in its
+    /// folder every time, like the listing itself, and not cached: what the listing names follows the user's
+    /// settings, so a refusal only holds for the servers listed now. A listing that names a server the program's
+    /// config has no entry for (the Codex desktop app lists its bundled plugins' MCP servers) fails with the
+    /// setting passed, and that one is left as it is rather than failing the run.
+    fn fresh_accepted(
+        &self,
+        program: &str,
+        run: &OneShot,
+        dir: Option<&std::path::Path>,
+        names: Vec<String>,
+    ) -> Vec<String> {
+        let with = |names: &[String]| -> Vec<String> {
+            self.list.iter().cloned().chain(names.iter().flat_map(|name| self.args_for(name))).collect()
+        };
+        if names.is_empty() || probe_fresh(program, &with(&names), run, dir).is_some() {
+            return names;
+        }
+        Self::refusing(program, names, &|part: &[String]| probe_fresh(program, &with(part), run, dir).is_some())
     }
 
     /// The features in `names` the program lets these arguments turn off: the listing is run again with all of them
@@ -1164,6 +1190,41 @@ mod tests {
         std::fs::write(home.join("servers"), r#"[{"name":"seo","enabled":true},{"name":"db","enabled":true}]"#)
             .unwrap();
         assert!(run().contains("mcp_servers.db.enabled=false"));
+    }
+
+    /// A fresh listing may name a server the program's config has no entry for (the Codex desktop app lists its
+    /// bundled plugins' MCP servers): the setting for it fails the whole run, so that one is left as it is and
+    /// the others are still turned off.
+    #[cfg(unix)]
+    #[test]
+    fn a_fresh_listing_name_the_config_has_no_entry_for_is_left_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, work) = (dir.path().join("account"), dir.path().join("work"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(home.join("servers"), r#"[{"name":"cua","enabled":true},{"name":"seo","enabled":true}]"#)
+            .unwrap();
+        // A fake agent: `mcp` lists its account's servers; a setting for a server its config has no entry for
+        // fails the run as the real one does.
+        let prog = dir.path().join("agent.sh");
+        let script = "case \"$*\" in *mcp_servers.cua.enabled=false*) echo 'invalid transport' >&2; exit 1;; esac\n\
+                      if [ \"$1\" = mcp ]; then cat \"$AGENT_HOME/servers\"; else echo \"$*\"; fi\n";
+        std::fs::write(&prog, script).unwrap();
+        let gate = FeatureGate {
+            list: vec![prog.display().to_string(), "mcp".into(), "list".into()],
+            allow: Vec::new(),
+            disable: vec!["-c".into(), "mcp_servers.{feature}.enabled=false".into()],
+            fresh: true,
+        };
+        let run = OneShot {
+            argv: vec!["sh".into(), prog.display().to_string(), "exec".into()],
+            env: vec![("AGENT_HOME".into(), home.display().to_string())],
+            ..Default::default()
+        };
+        let args = gate.disable_args("sh", &run, Some(&work)).join(" ");
+        assert_eq!(args, "-c mcp_servers.seo.enabled=false");
+        // Asked again (as on the next run), the answer is the same.
+        assert_eq!(gate.disable_args("sh", &run, Some(&work)).join(" "), args);
     }
 
     #[test]

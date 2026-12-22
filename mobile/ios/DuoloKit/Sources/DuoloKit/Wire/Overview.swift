@@ -968,6 +968,8 @@ public struct AccountOverview: Codable, Hashable, Sendable, Identifiable {
     public var windows: [UsageWindowOverview]
     public var extra: ExtraUsageOverview?
     public var resetCredits: Int?
+    /// When the subscription renews (Unix milliseconds).
+    public var renewsAt: Int64?
     /// When the usage shown was read (Unix milliseconds); nil while it is being checked.
     public var checkedAt: Int64?
     /// `signedOut` or `failed`.
@@ -986,6 +988,7 @@ public struct AccountOverview: Codable, Hashable, Sendable, Identifiable {
         windows = try c.value(.windows, or: [])
         extra = try c.decodeIfPresent(ExtraUsageOverview.self, forKey: .extra)
         resetCredits = try c.decodeIfPresent(Int.self, forKey: .resetCredits)
+        renewsAt = try c.decodeIfPresent(Int64.self, forKey: .renewsAt)
         checkedAt = try c.decodeIfPresent(Int64.self, forKey: .checkedAt)
         problem = try c.decodeIfPresent(String.self, forKey: .problem)
     }
@@ -1010,6 +1013,8 @@ public struct UsageWindowOverview: Codable, Hashable, Sendable {
 public enum ExtraUsageOverview: Codable, Hashable, Sendable {
     case spend(currency: String, spent: Double, limit: Double?)
     case credits(balance: Double, unlimited: Bool)
+    /// Money paid in ahead and left.
+    case balance(currency: String, balance: Double)
     case unknown
 
     private enum Keys: String, CodingKey { case kind, currency, spent, limit, balance, unlimited }
@@ -1023,6 +1028,8 @@ public enum ExtraUsageOverview: Codable, Hashable, Sendable {
                 limit: try c.decodeIfPresent(Double.self, forKey: .limit))
         case "credits":
             self = .credits(balance: try c.decode(Double.self, forKey: .balance), unlimited: try c.value(.unlimited, or: false))
+        case "balance":
+            self = .balance(currency: try c.decode(String.self, forKey: .currency), balance: try c.decode(Double.self, forKey: .balance))
         default: self = .unknown
         }
     }
@@ -1039,6 +1046,10 @@ public enum ExtraUsageOverview: Codable, Hashable, Sendable {
             try c.encode("credits", forKey: .kind)
             try c.encode(balance, forKey: .balance)
             try c.encode(unlimited, forKey: .unlimited)
+        case .balance(let currency, let balance):
+            try c.encode("balance", forKey: .kind)
+            try c.encode(currency, forKey: .currency)
+            try c.encode(balance, forKey: .balance)
         case .unknown:
             try c.encode("unknown", forKey: .kind)
         }

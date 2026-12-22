@@ -635,6 +635,9 @@ pub struct AccountOverview {
     /// Codex: usage resets left.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset_credits: Option<u32>,
+    /// When the subscription renews (Unix milliseconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renews_at: Option<u64>,
     /// When the usage shown was read (Unix milliseconds); absent while it is being checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked_at: Option<u64>,
@@ -684,6 +687,8 @@ pub enum ExtraUsageOverview {
         #[serde(default)]
         unlimited: bool,
     },
+    /// Money paid in ahead and left (DeepSeek, Kimi). Phones that don't know it show nothing.
+    Balance { currency: String, balance: f64 },
 }
 
 /// 一条推送通知：哪个任务、现在什么状态、显示哪句话。文字由手机按自己的语言拼（`state.<code>`）。

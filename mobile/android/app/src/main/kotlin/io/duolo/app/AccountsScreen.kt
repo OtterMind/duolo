@@ -250,6 +250,12 @@ private fun AccountCard(agent: AgentAccounts, account: AccountOverview, index: I
                 }
             }
         }
+        // After the resets left, as on the computer.
+        account.renewsAt?.let { renews ->
+            val pattern = android.text.format.DateFormat.getBestDateTimePattern(t.locale, "MMMd")
+            val date = java.text.SimpleDateFormat(pattern, t.locale).format(java.util.Date(renews))
+            Label(t("usage.renews", "date" to date), size = 13.sp, color = palette.muted)
+        }
         if (agent.usage) {
             Label(account.checkedAt?.let { t("usage.updated", "time" to Times.ago(t, it)) } ?: t("usage.checking"), size = 12.sp, color = palette.dim)
         }
@@ -261,17 +267,27 @@ private fun UsageBar(window: UsageWindowOverview) {
     val t = LocalModel.current.t
     val runsOut = window.runsOutAt
     val resets = window.resetsAt
+    // When it resets, how long until then and the day and time (the computer shows the time on hover); a window not
+    // used yet has no reset time.
     val caption = when {
-        runsOut != null && window.percent >= 100 && resets != null -> t("usage.paceUsedUp", "time" to Times.clock(t, resets))
-        runsOut != null -> t("usage.paceFast", "time" to Times.clock(t, runsOut))
-        resets != null -> t("usage.resetsIn", "duration" to Usage.duration(t, (resets - System.currentTimeMillis()) / 1000))
+        resets != null ->
+            "${t("usage.resetsIn", "duration" to Usage.duration(t, (resets - System.currentTimeMillis()) / 1000))} · ${Times.clock(t, resets)}"
         window.percent > 0 -> null
         else -> t("usage.notStarted")
+    }
+    // Whether it lasts until then, as on the computer: only for the account's own windows once they're in use. Used up
+    // says so whatever the pace: the computer has none early in a window or once its reset time has passed.
+    val usedUp = window.percent >= 100
+    val pace = when {
+        window.model != null || resets == null || window.percent <= 0 -> null
+        usedUp -> t("usage.paceUsedUp", "time" to Times.clock(t, resets))
+        runsOut != null -> t("usage.paceFast", "time" to Times.clock(t, runsOut))
+        else -> t("usage.paceSteady")
     }
     val name = Usage.windowName(t, window.minutes, window.model)
     val percent = "${Math.round(window.percent)}%"
     val color = levelColor(window.level)
-    Column(Modifier.clearAndSetSemantics { contentDescription = listOfNotNull(name, percent, caption).joinToString(", ") }, Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.clearAndSetSemantics { contentDescription = listOfNotNull(name, percent, caption, pace).joinToString(", ") }, Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Label(name, Modifier.weight(1f), size = 13.sp, weight = FontWeight.Medium)
             Label(percent, size = 13.sp, weight = FontWeight.SemiBold, color = color)
@@ -280,6 +296,7 @@ private fun UsageBar(window: UsageWindowOverview) {
             Box(Modifier.fillMaxHeight().fillMaxWidth((window.percent / 100).toFloat().coerceIn(0f, 1f)).clip(RoundedCornerShape(3.dp)).background(color))
         }
         caption?.let { Label(it, size = 12.sp, color = palette.muted) }
+        pace?.let { Label(it, size = 12.sp, color = if (usedUp || runsOut != null) palette.wait else palette.muted) }
     }
 }
 
@@ -319,6 +336,10 @@ private fun extra(t: io.duolo.app.core.Localizer, extra: ExtraUsageOverview?): S
     "credits" -> {
         val text = if (extra.unlimited) t("usage.creditsUnlimited") else t("usage.creditsBalance", "n" to NumberFormat.getNumberInstance(t.locale).format(extra.balance))
         "${t("usage.extraCredits")}: $text"
+    }
+    "balance" -> {
+        val money = NumberFormat.getCurrencyInstance(t.locale).apply { runCatching { currency = Currency.getInstance(extra.currency) } }
+        "${t("usage.extraBalance")}: ${money.format(extra.balance)}"
     }
     else -> null
 }

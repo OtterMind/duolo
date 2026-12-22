@@ -174,17 +174,87 @@ fn phone_account(
                     .collect()
             })
             .unwrap_or_default(),
-        extra: usage.and_then(|u| u.extra.as_ref()).and_then(|extra| match extra {
+        extra: usage.and_then(|u| u.extra.as_ref()).map(|extra| match extra {
             ExtraUsageView::Spend { currency, spent, limit } => {
-                Some(ExtraUsageOverview::Spend { currency: currency.clone(), spent: *spent, limit: *limit })
+                ExtraUsageOverview::Spend { currency: currency.clone(), spent: *spent, limit: *limit }
             }
             ExtraUsageView::Credits { balance, unlimited } => {
-                Some(ExtraUsageOverview::Credits { balance: *balance, unlimited: *unlimited })
+                ExtraUsageOverview::Credits { balance: *balance, unlimited: *unlimited }
             }
-            ExtraUsageView::Balance { .. } => None,
+            ExtraUsageView::Balance { currency, balance } => {
+                ExtraUsageOverview::Balance { currency: currency.clone(), balance: *balance }
+            }
         }),
         reset_credits: usage.and_then(|u| u.reset_credits),
+        renews_at: usage.and_then(|u| u.renews_at).map(|s| s * 1000),
         checked_at: usage.and_then(|u| u.checked_at).map(|s| s * 1000),
         problem: usage.and_then(|u| u.problem).map(str::to_string),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::view::{AccountView, UsageWindowView};
+
+    fn usage(extra: Option<ExtraUsageView>, renews_at: Option<u64>) -> UsageView {
+        UsageView {
+            agent: "codex".into(),
+            account: String::new(),
+            source: "default".into(),
+            email: "a@example.com".into(),
+            plan: Some("Plus".into()),
+            renews_at,
+            windows: vec![UsageWindowView {
+                minutes: 10080,
+                model: None,
+                percent: 61.5,
+                resets_at: Some(1_796_126_400),
+                level: "normal",
+                runs_out_at: Some(1_796_000_000),
+            }],
+            extra,
+            reset_credits: Some(2),
+            checked_at: Some(1_795_369_900),
+            problem: None,
+        }
+    }
+
+    fn account() -> AccountView {
+        AccountView {
+            id: String::new(),
+            source: "default".into(),
+            email: String::new(),
+            signed_in: Some(true),
+            chosen: true,
+        }
+    }
+
+    #[test]
+    fn phones_get_times_in_milliseconds_and_every_kind_of_extra_usage() {
+        let balance = ExtraUsageView::Balance { currency: "CNY".into(), balance: 42.5 };
+        let phone = phone_account(account(), Some(&usage(Some(balance), Some(1_797_753_600))), 1, None);
+        assert_eq!(phone.email, "a@example.com", "the usage's email when the sign-in has none");
+        assert_eq!(phone.renews_at, Some(1_797_753_600_000));
+        assert_eq!(phone.checked_at, Some(1_795_369_900_000));
+        assert_eq!(phone.windows[0].resets_at, Some(1_796_126_400_000));
+        assert_eq!(phone.windows[0].runs_out_at, Some(1_796_000_000_000));
+        assert_eq!(phone.extra, Some(ExtraUsageOverview::Balance { currency: "CNY".into(), balance: 42.5 }));
+
+        let spend = ExtraUsageView::Spend { currency: "USD".into(), spent: 12.5, limit: Some(50.0) };
+        let phone = phone_account(account(), Some(&usage(Some(spend), None)), 0, None);
+        assert_eq!(phone.renews_at, None);
+        assert_eq!(
+            phone.extra,
+            Some(ExtraUsageOverview::Spend { currency: "USD".into(), spent: 12.5, limit: Some(50.0) })
+        );
+
+        let phone = phone_account(account(), None, 0, None);
+        assert!(
+            phone.windows.is_empty()
+                && phone.extra.is_none()
+                && phone.renews_at.is_none()
+                && phone.checked_at.is_none()
+        );
     }
 }

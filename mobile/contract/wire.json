@@ -399,6 +399,7 @@
                 "chosen": true,
                 "inUse": 2,
                 "windows": [{ "minutes": 300, "percent": 82.5, "resetsAt": 1795371800000, "level": "warning", "runsOutAt": 1795370900000 }],
+                "extra": { "kind": "balance", "currency": "CNY", "balance": 42.5 },
                 "checkedAt": 1795369900000
               },
               { "id": "60303ae22b998861", "source": "Orca", "signedIn": false, "problem": "signedOut" }
@@ -407,7 +408,7 @@
           {
             "agent": { "kind": "codex", "name": "Codex", "reviews": true },
             "usage": true,
-            "accounts": [{ "id": "", "source": "default", "chosen": true, "plan": "Plus", "extra": { "kind": "credits", "balance": 3.75, "unlimited": false }, "resetCredits": 2, "problem": "expired" }]
+            "accounts": [{ "id": "", "source": "default", "chosen": true, "plan": "Plus", "extra": { "kind": "credits", "balance": 3.75, "unlimited": false }, "resetCredits": 2, "renewsAt": 1797753600000, "problem": "expired" }]
           }
         ]
       }

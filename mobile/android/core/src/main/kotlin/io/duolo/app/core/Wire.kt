@@ -549,6 +549,8 @@ data class AccountOverview(
     val windows: List<UsageWindowOverview> = emptyList(),
     val extra: ExtraUsageOverview? = null,
     val resetCredits: Int? = null,
+    /** When the subscription renews (Unix milliseconds). */
+    val renewsAt: Long? = null,
     /** When the usage shown was read (Unix milliseconds); null while it is being checked. */
     val checkedAt: Long? = null,
     /** `signedOut` or `failed`. */
@@ -571,7 +573,7 @@ data class UsageWindowOverview(
     val runsOutAt: Long? = null,
 )
 
-/** Usage paid for beyond the plan: [kind] `spend` (this month, and the cap) or `credits`. */
+/** Usage paid for beyond the plan: [kind] `spend` (this month, and the cap), `credits`, or `balance` (money paid in ahead). */
 @Serializable
 data class ExtraUsageOverview(
     val kind: String,

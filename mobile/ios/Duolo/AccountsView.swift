@@ -157,6 +157,11 @@ struct AccountsView: View {
                     }
                 }
             }
+            // After the resets left, as on the computer.
+            if let renews = account.renewsAt {
+                let date = Date(timeIntervalSince1970: Double(renews) / 1000).formatted(.dateTime.month(.abbreviated).day().locale(t.locale))
+                Text(t("usage.renews", ["date": date])).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+            }
             if agent.usage {
                 Text(account.checkedAt.map { t("usage.updated", ["time": model.ago($0)]) } ?? t("usage.checking"))
                     .font(.app(12, relativeTo: .caption)).foregroundStyle(Palette.dim)
@@ -170,14 +175,28 @@ struct AccountsView: View {
     private func bar(_ window: UsageWindowOverview) -> some View {
         let t = model.t
         let now = Int64(Date.now.timeIntervalSince1970)
+        // When it resets, how long until then and the day and time (the computer shows the time on hover); a window
+        // not used yet has no reset time.
         let caption: String? =
-            if let runsOut = window.runsOutAt {
-                window.percent >= 100 && window.resetsAt != nil
-                    ? t("usage.paceUsedUp", ["time": model.clock(window.resetsAt!)]) : t("usage.paceFast", ["time": model.clock(runsOut)])
-            } else if let resets = window.resetsAt {
-                t("usage.resetsIn", ["duration": Usage.duration(t, seconds: resets / 1000 - now)])
+            if let resets = window.resetsAt {
+                "\(t("usage.resetsIn", ["duration": Usage.duration(t, seconds: resets / 1000 - now)])) · \(model.clock(resets))"
             } else {
                 window.percent > 0 ? nil : t("usage.notStarted")
+            }
+        // Whether it lasts until then, as on the computer: only for the account's own windows once they're in use. Used up
+        // says so whatever the pace: the computer has none early in a window or once its reset time has passed.
+        let usedUp = window.percent >= 100
+        let pace: String? =
+            if window.model == nil, let resets = window.resetsAt, window.percent > 0 {
+                if usedUp {
+                    t("usage.paceUsedUp", ["time": model.clock(resets)])
+                } else if let runsOut = window.runsOutAt {
+                    t("usage.paceFast", ["time": model.clock(runsOut)])
+                } else {
+                    t("usage.paceSteady")
+                }
+            } else {
+                nil
             }
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
@@ -193,6 +212,9 @@ struct AccountsView: View {
             }
             .frame(height: 6)
             if let caption { Text(caption).font(.app(12, relativeTo: .caption)).foregroundStyle(Palette.muted) }
+            if let pace {
+                Text(pace).font(.app(12, relativeTo: .caption)).foregroundStyle(usedUp || window.runsOutAt != nil ? Palette.wait : Palette.muted)
+            }
         }
         .accessibilityElement(children: .combine)
     }
@@ -246,6 +268,8 @@ struct AccountsView: View {
         case .credits(let balance, let unlimited):
             let text = unlimited ? t("usage.creditsUnlimited") : t("usage.creditsBalance", ["n": balance.formatted(.number.locale(t.locale))])
             return "\(t("usage.extraCredits")): \(text)"
+        case .balance(let currency, let balance):
+            return "\(t("usage.extraBalance")): \(balance.formatted(.currency(code: currency).locale(t.locale)))"
         case .unknown, nil: return nil
         }
     }

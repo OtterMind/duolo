@@ -1249,6 +1249,16 @@ pub async fn file_diff(
     blocking(app, move |state| host::file_diff(&state.host, task, from, to, path, old_path)).await
 }
 
+#[tauri::command]
+pub async fn task_files(app: AppHandle, task: u64) -> Res<view::TaskFilesView> {
+    blocking(app, move |state| host::task_files(&state.host, task)).await
+}
+
+#[tauri::command]
+pub async fn read_task_file(app: AppHandle, task: u64, path: String) -> Res<view::TaskFileContentView> {
+    blocking(app, move |state| host::read_task_file(&state.host, task, path)).await
+}
+
 /// A call from a plugin's own panel, on its behalf (`Host::ui_call`): the plugin's capabilities apply. Takes as
 /// long as the method needs (diffs, reviews), so off the main thread.
 #[tauri::command]

@@ -60,6 +60,11 @@ interface Props {
   changesOpen: boolean;
   onChangesToggle(): void;
   shellOpen: boolean;
+  /** Unified right side panel controls (non-bot tasks). */
+  sidePanel?: {
+    open: boolean;
+    onToggle(): void;
+  };
   /** Not split: open another task beside this one (⌘\). */
   onSplit?(): void;
   /** Split: zoom and close this pane. */
@@ -98,7 +103,17 @@ export function TaskToolbar(props: Props) {
   };
 
   const toolbar = useRef<HTMLDivElement>(null);
-  const shown = visible(entries, context, prefs, task.grants);
+  // When the unified right side panel is active, Changes / Review / Shell and task-panel plugins live inside its tab bar.
+  const inSidePanel = (entry: AnyToolbarEntry) => {
+    if (!props.sidePanel) return false;
+    if (entry.id === "changes" || entry.id === "review" || entry.id === "shell") return true;
+    if (isPluginEntry(entry)) {
+      const p = entry.action.panel;
+      if (p && (!p.native || TASK_VIEWS.has(p.native))) return true;
+    }
+    return false;
+  };
+  const shown = visible(entries, context, prefs, task.grants).filter((e) => !inSidePanel(e));
   const signature = JSON.stringify(shown.map((entry) => entry.id));
   const [overflow, setOverflow] = useState<string[]>([]);
   useLayoutEffect(() => {
@@ -228,6 +243,19 @@ export function TaskToolbar(props: Props) {
         setCustomize({ x: e.clientX, y: e.clientY });
       }}
     >
+      {props.sidePanel && !props.sidePanel.open && (
+        <div className="toolbar-entry" data-entry="side.toggle" data-fixed="true">
+          <button
+            type="button"
+            className="icon-btn"
+            title={`${t("sidePanel.show")} (${kbd("⌘⌥B")})`}
+            aria-label={t("sidePanel.show")}
+            onClick={props.sidePanel.onToggle}
+          >
+            <PanelRight size={15} strokeWidth={1.75} />
+          </button>
+        </div>
+      )}
       {shown.map((entry) => (
         <div key={entry.id} className="toolbar-entry" data-entry={entry.id}
           data-fixed={entry.fixed || undefined} data-overflow={overflow.includes(entry.id) || undefined}>

@@ -178,6 +178,9 @@ These are the macOS keys. On Windows and Linux `⌘` is `Ctrl` and `⌥` is `Alt
 | `⌘N` | New task (press Enter with nothing typed for a blank one) |
 | `⌘K` | Search tasks |
 | `⌘B` | Hide or show the sidebar |
+| `⌘⌥B` | Hide or show the task side panel (Changes, Files, Terminal, Review, and plugin panels) |
+| `⌘D` | Show or hide the Changes tab in the task side panel |
+| `⌘⇧E` | Show or hide the Files tab in the task side panel |
 | `⌘⌥N` | New quick task (no project, no git) |
 | `⌥↓` | Next task waiting for you |
 | `⌘O` | Add a project |

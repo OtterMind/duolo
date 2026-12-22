@@ -473,6 +473,8 @@ fn main() {
             commands::diff_stat,
             commands::task_changes,
             commands::file_diff,
+            commands::task_files,
+            commands::read_task_file,
             commands::send_comments,
             commands::plugin_call,
             commands::merge_task,

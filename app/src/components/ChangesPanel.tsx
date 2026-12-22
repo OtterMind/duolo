@@ -70,6 +70,7 @@ export function ChangesPanel({
   task,
   stamp,
   width,
+  embedded = false,
   onClose,
   onCloseTask,
   onSent,
@@ -78,6 +79,7 @@ export function ChangesPanel({
   task: Task;
   stamp: string;
   width: string;
+  embedded?: boolean;
   onClose(): void;
   onCloseTask(): void;
   onSent(): void;
@@ -167,7 +169,7 @@ export function ChangesPanel({
   // Merging or opening a pull request waits for the list of what it would bring.
   const nothing = changes == null || (changes.files.length === 0 && changes.commits === 0);
   return (
-    <aside className="changes-panel" style={{ width }}>
+    <aside className={`changes-panel ${embedded ? "is-embedded" : ""}`} style={embedded ? undefined : { width }}>
       <div className="review-head">
         {/* One line: in a narrow pane its counts give way to the repository filter and buttons, not the line. */}
         <span className="grow ellipsis" title={changes?.uncommitted ? t("changes.uncommitted") : undefined}>
@@ -184,9 +186,11 @@ export function ChangesPanel({
         <button className="icon-btn" title={t("changes.refresh")} onClick={load} disabled={loading}>
           <RefreshCw size={13} strokeWidth={1.75} className={loading ? "spin" : ""} />
         </button>
-        <button className="icon-btn" title={t("common.collapse")} onClick={onClose}>
-          <X size={14} strokeWidth={1.75} />
-        </button>
+        {!embedded && (
+          <button className="icon-btn" title={t("common.collapse")} onClick={onClose}>
+            <X size={14} strokeWidth={1.75} />
+          </button>
+        )}
       </div>
       <div className="changes-body">
         {changes == null && failure ? (

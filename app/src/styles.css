@@ -226,6 +226,7 @@ kbd {
 .dock,
 .review-panel,
 .changes-panel,
+.side-panel,
 .bot-panel,
 .settings-segmented,
 .segmented,
@@ -2425,7 +2426,8 @@ body.is-resizing * {
   background: var(--need);
 }
 .app.is-sidebar-collapsed .main > :not(.panes) > .topbar,
-.app.is-sidebar-collapsed .main > .panes > .pane-row:first-of-type > .pane:first-of-type > .task > .topbar {
+.app.is-sidebar-collapsed .main > :not(.panes) > .task-col > .topbar,
+.app.is-sidebar-collapsed .main > .panes > .pane-row:first-of-type > .pane:first-of-type > .task > .task-col > .topbar {
   padding-left: 44px;
 }
 /* On macOS the traffic lights occupy the top-left of the window when the sidebar is hidden. */
@@ -2433,7 +2435,8 @@ body.is-resizing * {
   left: 78px;
 }
 .mac .app.is-sidebar-collapsed .main > :not(.panes) > .topbar,
-.mac .app.is-sidebar-collapsed .main > .panes > .pane-row:first-of-type > .pane:first-of-type > .task > .topbar {
+.mac .app.is-sidebar-collapsed .main > :not(.panes) > .task-col > .topbar,
+.mac .app.is-sidebar-collapsed .main > .panes > .pane-row:first-of-type > .pane:first-of-type > .task > .task-col > .topbar {
   padding-left: 112px;
 }
 
@@ -8454,4 +8457,450 @@ html[data-page-hidden] :is(
   font-size: 12px;
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+/* ── Unified task right side panel (Claude Desktop flat layout: flush 38px tab bar, zero bubble cards) ── */
+.task.has-side-panel {
+  flex-direction: row;
+  min-width: 0;
+}
+.task-col {
+  flex: 1 1 0;
+  min-width: 240px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.side-panel {
+  flex: 0 1 auto;
+  min-width: 280px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--side);
+}
+.side-panel[hidden] {
+  display: none;
+}
+.sp-header {
+  flex: none;
+  height: 38px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.sp-tabs-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.sp-tabs {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sp-tabs::-webkit-scrollbar {
+  display: none;
+}
+.sp-add-anchor {
+  flex: none;
+}
+.sp-add-anchor > .dropdown {
+  width: max-content;
+  min-width: 210px;
+  max-width: calc(100vw - 24px);
+}
+.sp-tab {
+  flex: none;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.sp-tab:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.sp-tab.is-on {
+  background: var(--raised);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.sp-tab-ico {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+}
+.sp-tab.is-on .sp-tab-ico {
+  color: var(--text);
+}
+.sp-tab-close {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+.sp-tab:not(.is-on) .sp-tab-close {
+  display: none;
+}
+.sp-tab-close:hover {
+  background: var(--active);
+  color: var(--text);
+}
+.sp-head-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.sp-add-menu {
+  min-width: 196px;
+}
+.sp-menu-ico {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+}
+.sp-body {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sp-empty {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.sp-empty-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 210px;
+}
+.sp-empty-item {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+}
+.sp-empty-item:hover {
+  background: var(--hover);
+}
+.sp-empty-ico {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+}
+.sp-empty-stat {
+  display: inline-flex;
+  gap: 5px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sp-empty-stat .ins { color: var(--ins); }
+.sp-empty-stat .del { color: var(--del); }
+.sp-subbar {
+  flex: none;
+  height: 34px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+
+/* Embedded panel overrides inside SidePanel: fill width, no duplicate outer border */
+.changes-panel.is-embedded,
+.review-panel.is-embedded,
+.plugin-task-panel.is-embedded,
+.native-task-panel.is-embedded {
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  border-left: 0;
+}
+
+/* Workspace Files tab (left read-only code viewer, right filterable tree with git dots) */
+.files-panel {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.files-split {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+}
+.files-resizer {
+  position: relative;
+  flex: none;
+  width: 1px;
+  background: var(--line);
+  cursor: col-resize;
+}
+.files-resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+  z-index: 5;
+}
+.files-resizer:hover,
+.files-resizer.is-dragging {
+  background: var(--focus);
+}
+.files-split.is-tree-left .files-tree-col {
+  order: -2;
+}
+.files-split.is-tree-left .files-resizer {
+  order: -1;
+}
+.files-crumb {
+  font-size: 12px;
+}
+.files-crumb-sep {
+  color: var(--dim);
+}
+.files-crumb-name {
+  color: var(--text);
+  font-weight: 500;
+}
+.files-viewer {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+}
+.files-empty {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 20px;
+  text-align: center;
+}
+.files-empty-title {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+.files-empty-hint {
+  color: var(--dim);
+  font-size: 12px;
+  max-width: 220px;
+  line-height: 1.45;
+}
+.tok-cmt { color: var(--dim); font-style: italic; }
+.tok-kw { color: var(--term-magenta); }
+.tok-str { color: var(--term-green); }
+.tok-num { color: var(--term-yellow); }
+.tok-type { color: var(--term-cyan); }
+.tok-fn { color: var(--term-blue); }
+.tok-tag { color: var(--term-red); }
+.tok-attr { color: var(--term-yellow); }
+.tok-ws { color: var(--dim); opacity: 0.5; }
+.files-code {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text);
+}
+.files-code.is-scroll-past-end {
+  padding-bottom: 50vh;
+}
+.files-code.is-nowrap .files-code-text {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.files-more-menu {
+  min-width: 204px;
+}
+.files-menu-check {
+  flex: none;
+  width: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--focus);
+}
+.files-menu-val {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted);
+}
+.files-tree-row[data-context="true"] {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.files-code-line {
+  display: flex;
+  padding: 0 12px;
+}
+.files-code-line:hover {
+  background: var(--hover);
+}
+.files-code-ln {
+  flex: none;
+  width: 38px;
+  padding-right: 12px;
+  text-align: right;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.files-code-text {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.files-status-letter {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.files-status-letter.is-added {
+  color: var(--pass);
+}
+.files-status-letter.is-modified {
+  color: var(--need);
+}
+.files-tree-col {
+  flex: none;
+  width: var(--files-tree-width, 220px);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--side);
+}
+.files-filter-wrap {
+  flex: none;
+  position: relative;
+  padding: 8px;
+}
+.files-filter-ico {
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--dim);
+  pointer-events: none;
+}
+.files-filter {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px 0 26px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.files-filter:focus {
+  border-color: var(--focus);
+}
+.files-tree {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 4px 8px;
+}
+.files-tree-row {
+  width: 100%;
+  height: 26px;
+  padding-right: 8px;
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+}
+.files-tree-row:hover {
+  background: var(--hover);
+}
+.files-tree-row.is-on {
+  background: var(--active);
+}
+.files-tree-row.is-added .files-tree-name {
+  color: var(--pass);
+}
+.files-tree-row.is-modified .files-tree-name {
+  color: var(--need-text);
+}
+.files-tree-chev {
+  display: inline-flex;
+  align-items: center;
+  color: var(--dim);
+  flex: none;
+}
+.files-tree-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.files-status-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+.files-status-dot.is-added {
+  background: var(--pass);
+}
+.files-status-dot.is-modified {
+  background: var(--need);
+}
+.files-tree-more {
+  padding: 6px 10px;
+  font-size: 11px;
 }

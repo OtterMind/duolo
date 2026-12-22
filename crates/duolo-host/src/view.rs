@@ -1886,6 +1886,48 @@ impl From<duolo_git::FileDiff> for FileDiffView {
     }
 }
 
+/// One entry in a task's workspace file tree.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskFileEntryView {
+    pub path: String,
+    pub dir: bool,
+}
+
+/// Workspace file listing for the Files tab in the task side panel.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskFilesView {
+    pub entries: Vec<TaskFileEntryView>,
+    pub truncated: bool,
+}
+
+impl From<duolo_engine::ops::TaskFiles> for TaskFilesView {
+    fn from(f: duolo_engine::ops::TaskFiles) -> Self {
+        Self {
+            entries: f.entries.into_iter().map(|e| TaskFileEntryView { path: e.path, dir: e.dir }).collect(),
+            truncated: f.truncated,
+        }
+    }
+}
+
+/// Read-only preview of a single file in a task's workspace.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskFileContentView {
+    pub path: String,
+    pub content: String,
+    pub binary: bool,
+    pub too_large: bool,
+    pub truncated: bool,
+}
+
+impl From<duolo_engine::ops::TaskFileContent> for TaskFileContentView {
+    fn from(f: duolo_engine::ops::TaskFileContent) -> Self {
+        Self { path: f.path, content: f.content, binary: f.binary, too_large: f.too_large, truncated: f.truncated }
+    }
+}
+
 /// 合并的结果。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

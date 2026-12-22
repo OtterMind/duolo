@@ -904,6 +904,16 @@ host_commands! {
         Ok(ops::task_file_diff(&host.engine, TaskId(task), &from, &to, &path, old_path.as_deref())?.into())
     }
 
+    /// Lists files and directories in the task's workspace.
+    fn task_files(host, task: u64) -> view::TaskFilesView {
+        Ok(ops::task_files(&host.engine, TaskId(task))?.into())
+    }
+
+    /// Reads one file from the task's workspace for read-only preview.
+    fn read_task_file(host, task: u64, path: String) -> view::TaskFileContentView {
+        Ok(ops::task_read_file(&host.engine, TaskId(task), &path)?.into())
+    }
+
     /// Sends the comments on the diff to the writing agent.
     fn send_comments(host, task: u64, comments: Vec<LineComment>) -> () {
         ops::send_comments(&host.engine, TaskId(task), &comments)

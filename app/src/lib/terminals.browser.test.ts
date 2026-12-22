@@ -632,3 +632,23 @@ it("holds alignBottom steady across synchronized output and horizontal resize re
     host.remove();
   }
 });
+
+it("keeps shell terminals top-aligned when mounted with bottomAlign disabled", async () => {
+  const ref = { task: 111, agent: 1 };
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  host.style.cssText = "width: 600px; height: 320px";
+  const unmount = mount(ref, host, false, false);
+  const { term } = terminalFor(ref)!;
+  try {
+    fit(ref);
+    await new Promise<void>((resolve) => term.write("prompt% ", resolve));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const screen = host.querySelector<HTMLElement>(".xterm-screen")!;
+    expect(screen.style.transform).toBe("");
+  } finally {
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+  }
+});

@@ -121,6 +121,8 @@ interface Entry {
   composing: boolean;
   /** Reflow the cursor's line when the terminal gets narrower (see `reflowsCursorLine`); set by `mount`. */
   reflowCursorLine: boolean;
+  /** Keep the prompt pinned to the bottom (agent TUIs); disabled for normal interactive shells. */
+  bottomAlign: boolean;
 }
 
 const pool = new Map<string, Entry>();
@@ -502,6 +504,7 @@ function create(ref: AgentRef): Entry {
     paintFrame: null, deferredPaint: false, attachment: null, webgl: null, follow: true,
     blockListeners: new Set(), shift: 0, lastRows: 0, holdShiftUntil: 0, shiftTimer: null,
     hint: null, sent: [], composing: false, reflowCursorLine: false,
+    bottomAlign: true,
   };
   term.onData((data) => {
     entry.sent.push({ data, at: performance.now() });
@@ -559,13 +562,14 @@ function cancelPaint(entry: Entry) {
  * A terminal taken out keeps receiving the agent's output, but gives back its WebGL context (so does a shown one while
  * the window is hidden); it gets a new one when shown, redrawing the whole screen.
  */
-export function mount(ref: AgentRef, container: HTMLElement, remote = false): () => void {
+export function mount(ref: AgentRef, container: HTMLElement, remote = false, bottomAlign = true): () => void {
   const entry = terminalFor(ref);
   if (!entry) return () => {};
   const { term } = entry;
   // Left alone, the prompt line was cut off at the narrower width (see `reflowsCursorLine`). A shell on another host
   // (WSL, SSH) redraws it itself.
   entry.reflowCursorLine = reflowsCursorLine && !remote;
+  entry.bottomAlign = bottomAlign;
   container.appendChild(entry.el);
   if (!entry.opened) {
     entry.opened = true;
@@ -838,6 +842,17 @@ function emptyInput(term: Terminal, first: number, last: number, screen: HTMLEle
  * 有回滚历史时不挪（上面空出来的地方没法显示历史），这时内容一般已经占满一屏。
  */
 function alignBottom(entry: Entry, screen: HTMLElement, rowHeight: number, force = false) {
+  if (!entry.bottomAlign) {
+    if (entry.shiftTimer !== null) {
+      window.clearTimeout(entry.shiftTimer);
+      entry.shiftTimer = null;
+    }
+    if (entry.shift !== 0) {
+      entry.shift = 0;
+      screen.style.transform = "";
+    }
+    return;
+  }
   const { term } = entry;
   const rowsChanged = entry.lastRows !== term.rows;
   entry.lastRows = term.rows;

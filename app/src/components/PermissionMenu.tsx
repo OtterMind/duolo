@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 
 import { useT } from "../i18n";
 import type { LaunchSettings, Permission, Surface } from "../lib/api";
@@ -29,16 +29,14 @@ export function useLaunchSettings() {
   return settings;
 }
 
-/**
- * 选这个任务的权限：一个图标按钮（现在用的那一档），点开列出能选的。`chosen` 为 null 时按设置，
- * 第一项"按设置"回到这样。只列出在 `surface`（终端或聊天模式）下能设的。`up` 时菜单往上开（输入框在窗口底部）。
- */
+/** Choose a permission supported on this surface. A null choice follows the agent's settings. */
 export function PermissionMenu({
   agent,
   surface,
   chosen,
   settings,
   up,
+  withLabel,
   onPick,
 }: {
   agent: string;
@@ -46,6 +44,7 @@ export function PermissionMenu({
   chosen: Permission | null;
   settings: LaunchSettings;
   up?: boolean;
+  withLabel?: boolean;
   onPick(permission: Permission | null): void;
 }) {
   const t = useT();
@@ -67,9 +66,16 @@ export function PermissionMenu({
         className={`icon-btn ${current === "full" ? "permission-full" : ""} ${open ? "is-on" : ""}`}
         title={t("permission.title", { mode: permissionName(t, current) })}
         aria-label={t("permission.title", { mode: permissionName(t, current) })}
+        aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <Icon size={14} strokeWidth={1.75} />
+        <Icon size={withLabel ? 16 : 14} strokeWidth={1.75} />
+        {withLabel && (
+          <>
+            <span className="ellipsis">{permissionName(t, current)}</span>
+            <ChevronDown size={12} strokeWidth={1.75} />
+          </>
+        )}
       </button>
       {open && (
         <Popover onClose={() => setOpen(false)}>

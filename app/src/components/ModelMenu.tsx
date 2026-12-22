@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronLeft, Cpu, RefreshCw, Search } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, RefreshCw, Search } from "lucide-react";
 
 import { useT } from "../i18n";
 import { api, type AgentModels, type ModelInfo, type Surface } from "../lib/api";
@@ -108,7 +108,7 @@ export function ModelMenu({
   }, [surface, value, models?.terminal]);
 
   const chosen = value && list.find((m) => m.id === value.id);
-  const label = value ? (chosen ? modelName(chosen) : value.id) : t("model.default");
+  const label = value ? (chosen ? modelName(chosen) : value.id) : t("newTask.defaultModel");
   const pick = (model: ModelChoice | null) => {
     setOpen(false);
     onPick(model);
@@ -122,8 +122,7 @@ export function ModelMenu({
         title={t("model.tooltip")}
         onClick={() => setOpen(!open)}
       >
-        <Cpu size={13} strokeWidth={1.75} />
-        <span className="ellipsis">{label}</span>
+        <span className="ellipsis" title={value ? label : undefined}>{label}</span>
         <ChevronDown size={12} strokeWidth={1.75} className="dim" />
       </button>
       {open && (

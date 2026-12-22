@@ -1,6 +1,7 @@
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { clearMocks, mockIPC, mockConvertFileSrc } from "@tauri-apps/api/mocks";
+import { page } from "@vitest/browser/context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "../styles.css";
@@ -121,7 +122,7 @@ function type(host: HTMLElement, value: string) {
 
 /** Opens the repositories the task changes (a project with several), then Manage repositories: the project's. */
 function manage(host: HTMLElement) {
-  act(() => host.querySelector<HTMLButtonElement>(".new-task-fields .chip[title='Repositories to change']")!.click());
+  act(() => host.querySelector<HTMLButtonElement>(".task-context .repos-chip")!.click());
   act(() => host.querySelector<HTMLButtonElement>(".menu-foot .menu-item")!.click());
   expect(document.querySelector(".project-repos")).toBeTruthy();
 }
@@ -139,8 +140,11 @@ async function draftPanel() {
   mockConvertFileSrc("macos");
   localStorage.setItem("duolo.lastAgents", JSON.stringify({ writer: "demo" }));
   vi.spyOn(api, "agentPlugins").mockResolvedValue([
-    { id: "demo", name: "Demo", chat: true, models: true } as Awaited<ReturnType<typeof api.agentPlugins>>[number],
+    {
+      id: "demo", name: "Demo", chat: true, models: true, permissions: ["ask"], chatPermissions: ["ask", "auto"],
+    } as Awaited<ReturnType<typeof api.agentPlugins>>[number],
   ]);
+  vi.spyOn(api, "launchSettings").mockResolvedValue({ permission: "ask", agentPermissions: {}, agentArgs: {}, agentEnv: {} });
   await loadPlugins();
   let auto = "a";
   let surface: Surface = "terminal";
@@ -184,6 +188,87 @@ async function draftPanel() {
 }
 
 describe("new task panel draft", () => {
+  it("keeps the controls visible and the start button in place when the request changes", async () => {
+    const { host } = await draftPanel();
+    const rect = (selector: string) => host.querySelector(selector)!.getBoundingClientRect();
+    const panel = rect(".new-task");
+    for (const selector of [
+      ".task-context .project-chip", ".task-context .branch-chip",
+      ".task-editor .task-tools [title='Attach files']", ".task-tools .issue-anchor button",
+      ".task-tools .agent-picker .chip", ".task-tools .model-picker .chip", ".task-tools .account-picker:not(.model-picker) .chip",
+      ".task-actions .segmented .is-on", ".task-actions .permission-anchor > button", ".task-actions .again-toggle", ".task-actions .send-btn",
+    ]) {
+      const bounds = rect(selector);
+      expect(bounds.width, selector).toBeGreaterThan(0);
+      expect(bounds.left, selector).toBeGreaterThanOrEqual(panel.left);
+      expect(bounds.right, selector).toBeLessThanOrEqual(panel.right);
+    }
+    const start = host.querySelector<HTMLButtonElement>(".send-btn")!;
+    const filled = start.getBoundingClientRect();
+    const again = rect(".again-toggle");
+    expect(start.textContent).toContain("Start");
+    expect(start.textContent).not.toContain("Start blank");
+    type(host, "");
+    expect(input(host).placeholder).toBe("What should Demo do?");
+    expect(start.textContent).toContain("Start blank");
+    expect(start.getBoundingClientRect().width).toBe(filled.width);
+    expect(start.getBoundingClientRect().left).toBe(filled.left);
+    expect(rect(".again-toggle").left).toBe(again.left);
+  });
+
+  it("keeps the header, editor and footer menus in the smallest desktop window", async () => {
+    const { innerWidth, innerHeight } = window;
+    try {
+      await page.viewport(760, 480);
+      const { host, click } = await draftPanel();
+      for (const selector of [
+        ".project-chip", ".agent-picker .chip", ".model-picker .chip",
+        ".account-picker:not(.model-picker) .chip", ".permission-anchor > button",
+      ]) {
+        await click(selector);
+        const menu = host.querySelector<HTMLElement>(".menu.dropdown")!;
+        const rect = menu.getBoundingClientRect();
+        expect(rect.left, selector).toBeGreaterThanOrEqual(0);
+        expect(rect.top, selector).toBeGreaterThanOrEqual(0);
+        expect(rect.right, selector).toBeLessThanOrEqual(window.innerWidth);
+        expect(rect.bottom, selector).toBeLessThanOrEqual(window.innerHeight);
+        await act(async () => { menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+        expect(host.querySelector(".menu.dropdown")).toBeNull();
+      }
+    } finally {
+      await page.viewport(innerWidth, innerHeight);
+    }
+  });
+
+  it("switches modes and chooses a chat permission from the footer without losing the draft", async () => {
+    const { host, click, create } = await draftPanel();
+    const mode = () => host.querySelector(".task-actions .segmented .is-on")?.textContent;
+    const permission = ".task-actions .permission-anchor > button";
+    expect(mode()).toBe("Terminal");
+    await click(".segmented button:last-child");
+    expect(mode()).toBe("Chat");
+    expect(host.querySelector(permission)?.textContent).toContain("Ask every time");
+    expect(host.querySelector(`${permission} > .lucide-hand`)).toBeTruthy();
+    await click(permission);
+    expect(host.querySelector(".permission-item:last-child .lucide-sparkles")).toBeTruthy();
+    await click(".permission-item:last-child");
+    expect(host.querySelector(permission)?.textContent).toContain("Approve for me");
+    expect(host.querySelector(`${permission} > .lucide-sparkles`)).toBeTruthy();
+    expect(document.activeElement).toBe(input(host));
+    await click(".send-btn");
+    expect(create.mock.calls[0]).toMatchObject(["a", "Keep this draft", { surface: "chat", permission: "auto" }, false]);
+  });
+
+  it("drops the agent settings when switching to a plain terminal", async () => {
+    const { host, click } = await draftPanel();
+    await click(".agent-picker .chip");
+    await click(".agent-picker .menu-item:last-child");
+    expect(host.querySelector(".model-picker, .account-picker, .segmented, .permission-anchor")).toBeNull();
+    expect(input(host).placeholder).toContain("Command to run");
+    expect(input(host).value).toBe("Keep this draft");
+    expect(document.activeElement).toBe(input(host));
+  });
+
   it("uses the new Auto account even when sign-in checks are slow", async () => {
     const { host, create, draw, changeAuto, click } = await draftPanel();
     await click(".model-picker .chip");
@@ -256,8 +341,8 @@ describe("new task panel draft", () => {
     if (from === "hidden panel") {
       await draw(false);
     } else {
-      await click(".new-task-head .project-chip");
-      await click(".new-task-head .menu-foot .menu-item:last-child");
+      await click(".task-context .project-chip");
+      await click(".task-context .menu-foot .menu-item:last-child");
       expect(addProject).toHaveBeenCalledOnce();
     }
     await draw(true, "b");
@@ -461,7 +546,7 @@ describe("new task panel draft", () => {
   it("keeps the project's repositories open while adding one turns one repository into several", async () => {
     const host = await open();
     // One repository: from the project menu.
-    act(() => host.querySelector<HTMLButtonElement>(".new-task-head .project-chip")!.click());
+    act(() => host.querySelector<HTMLButtonElement>(".task-context .project-chip")!.click());
     act(() => [...host.querySelectorAll<HTMLButtonElement>(".menu-item")].find((m) => m.textContent?.trim() === "Manage repositories…")!.click());
     const dialog = document.querySelector(".project-repos");
     expect(dialog).toBeTruthy();
@@ -499,7 +584,7 @@ describe("new task panel draft", () => {
     reposA = ["/work/a/api", "/work/a/web", "/work/a/docs"];
     const onCreate = vi.fn(async () => true);
     const host = await open(onCreate);
-    const reposSlot = () => host.querySelector<HTMLButtonElement>(".new-task-fields .chip[title='Repositories to change']")!;
+    const reposSlot = () => host.querySelector<HTMLButtonElement>(".task-context .repos-chip")!;
     const pills = () => [...reposSlot().querySelectorAll(".repo-pill")].map((p) => p.firstChild!.textContent);
     expect(pills()).toEqual(["api", "web", "docs"]);
     act(() => reposSlot().click());
@@ -529,7 +614,7 @@ describe("new task panel draft", () => {
     reposA = ["/work/a/api", "/work/a/web"];
     const onCreate = vi.fn(async () => true);
     const host = await open(onCreate);
-    act(() => host.querySelector<HTMLButtonElement>(".new-task-fields .chip[title='Repositories to change']")!.click());
+    act(() => host.querySelector<HTMLButtonElement>(".task-context .repos-chip")!.click());
     const row = (name: string) =>
       [...host.querySelectorAll<HTMLElement>(".scope-repo")].find((r) => r.querySelector(".scope-check")?.textContent === name)!;
     act(() => row("web").querySelector<HTMLButtonElement>(".scope-base")!.click());
@@ -545,7 +630,7 @@ describe("new task panel draft", () => {
     reposA = ["/work/a/api", "/work/a/web"];
     const onCreate = vi.fn(async () => true);
     const host = await open(onCreate);
-    act(() => host.querySelector<HTMLButtonElement>(".new-task-fields .chip[title='Repositories to change']")!.click());
+    act(() => host.querySelector<HTMLButtonElement>(".task-context .repos-chip")!.click());
     act(() => host.querySelector<HTMLButtonElement>(".scope-branch .branch-chip")!.click());
     // Only the menu's field turns into a box: two would take the focus from each other and both close.
     expect(host.querySelectorAll(".branch-input")).toHaveLength(1);
@@ -556,12 +641,12 @@ describe("new task panel draft", () => {
       box.dispatchEvent(new Event("input", { bubbles: true }));
     });
     act(() => box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    expect(host.querySelector(".field-value .branch-chip")?.textContent).toContain("feat/csv");
+    expect(host.querySelector(".task-context .branch-chip")?.textContent).toContain("feat/csv");
   });
 
   it("opens the project's repositories from the project menu, also with one repository", async () => {
     const host = await open();
-    act(() => host.querySelector<HTMLButtonElement>(".new-task-head .project-chip")!.click());
+    act(() => host.querySelector<HTMLButtonElement>(".task-context .project-chip")!.click());
     act(() => [...host.querySelectorAll<HTMLButtonElement>(".menu-item")].find((m) => m.textContent?.trim() === "Manage repositories…")!.click());
     expect(document.querySelector(".project-repos")).toBeTruthy();
   });
@@ -569,19 +654,22 @@ describe("new task panel draft", () => {
   it("turns into a quick task from the project menu, and back to a project from it", async () => {
     const host = await open();
     await pick(host, "Quick task");
-    expect(host.querySelector(".new-task-head .project-chip")?.textContent).toBe("Quick task");
-    expect([...host.querySelectorAll(".field-label")].map((l) => l.textContent)).toEqual(["Folder", "Agent"]);
-    act(() => host.querySelector<HTMLButtonElement>(".new-task-head .project-chip")!.click());
+    expect(host.querySelector(".task-context .project-chip")?.textContent).toBe("Quick task");
+    expect(host.querySelector(".task-context")?.textContent).toContain("a new empty folder");
+    expect(host.querySelector(".branch-chip, .repos-chip, .issue-anchor")).toBeNull();
+    expect(host.querySelector(".task-tools .agent-picker")).toBeTruthy();
+    act(() => host.querySelector<HTMLButtonElement>(".task-context .project-chip")!.click());
     act(() => [...host.querySelectorAll<HTMLButtonElement>(".menu-item")].find((m) => m.textContent?.trim() === "b")!.click());
     await act(async () => await new Promise((r) => setTimeout(r, 20)));
-    expect(host.querySelector(".new-task-head .project-chip")?.textContent).toBe("b");
+    expect(host.querySelector(".task-context .project-chip")?.textContent).toBe("b");
+    expect(host.querySelector(".task-context .branch-chip")).toBeTruthy();
   });
 
   it("changes only the first of a folder of many repositories until more are chosen", async () => {
     reposA = ["/work/a/r1", "/work/a/r2", "/work/a/r3", "/work/a/r4", "/work/a/r5"];
     const onCreate = vi.fn(async () => true);
     const host = await open(onCreate);
-    const pills = host.querySelectorAll(".new-task-fields .chip[title='Repositories to change'] .repo-pill");
+    const pills = host.querySelectorAll(".task-context .repos-chip .repo-pill");
     expect([...pills].map((p) => p.firstChild!.textContent)).toEqual(["r1"]);
     enter(host);
     await act(async () => {});
@@ -591,7 +679,7 @@ describe("new task panel draft", () => {
   it("keeps repository pills on one line when their names are long", async () => {
     reposA = ["/work/a/common-helms", "/work/a/common-logistics-rainbow", "/work/a/common-tms-compass"];
     const host = await open();
-    const slot = host.querySelector<HTMLButtonElement>(".new-task-fields .chip[title='Repositories to change']")!;
+    const slot = host.querySelector<HTMLButtonElement>(".task-context .repos-chip[title='Repositories to change']")!;
     const pills = [...slot.querySelectorAll<HTMLElement>(".repo-pill")];
     expect(pills).toHaveLength(3);
     const slotRect = slot.getBoundingClientRect();

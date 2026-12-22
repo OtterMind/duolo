@@ -3354,139 +3354,96 @@ body.is-dragging-pane * {
 .panel-scrim > * {
   align-self: center;
 }
+/* Keep the composer and any setup notice reachable with a short window or many attachments. */
+.new-task-scrim {
+  --panel-top: min(18vh, max(16px, 100vh - 420px));
+  padding: var(--panel-top) 0 16px;
+  overflow-y: auto;
+}
+.new-task,
+.new-task ~ .panel-notice {
+  flex: none;
+  width: min(700px, calc(100vw - 32px));
+}
 .new-task {
-  width: min(600px, calc(100vw - 32px));
-  background: var(--sunken);
+  padding: 0 9px;
+  background: var(--side);
   border: 1px solid var(--border);
   border-radius: 14px;
   box-shadow: 0 24px 64px rgba(var(--shadow-rgb), 0.55);
 }
-.new-task-input {
-  display: block;
-  width: 100%;
-  min-height: 84px;
-  padding: 8px 16px 8px;
-  resize: none;
-  border: 0;
-  outline: none;
-  background: none;
-  color: var(--text-strong);
-  font: 15px/1.55 var(--sans);
-  user-select: text;
-}
-.new-task > .draft-images {
-  padding: 0 16px;
-}
-.new-task-input::placeholder {
-  color: var(--placeholder);
-}
-.new-task-voice {
+.task-context,
+.task-writer,
+.task-tools,
+.task-actions,
+.task-start {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 0 16px 8px;
+}
+.task-context {
+  gap: 4px;
+  padding: 9px 1px;
   color: var(--muted);
-  font-size: 12.5px;
 }
-/* New task, top to bottom: the project (or a quick task) and closing, the request, where and who a row each, then
-   what goes with the request and starting. */
-.new-task-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 10px 0 10px;
+.task-context > .icon-btn {
+  margin-left: auto;
+  color: var(--muted);
 }
-.new-task-head .project-chip {
-  height: 26px;
-  padding: 0 8px;
+.task-context > .dropdown-anchor:first-child {
+  flex: none;
+  max-width: 23%;
+}
+.task-context > .dropdown-anchor:not(:first-child) {
+  max-width: 46%;
+}
+.task-context > svg,
+.task-context > .chip-x {
+  flex: none;
+}
+.task-divider {
+  color: var(--dim);
+  font-size: 15px;
+}
+.task-context > .chip,
+.task-context > .dropdown-anchor > .chip,
+.task-writer > .dropdown-anchor > .chip {
+  max-width: 100%;
+  min-width: 0;
   gap: 6px;
-  background: none;
-  border-color: transparent;
+  padding: 0 7px;
   color: var(--text-strong);
   font-size: 13px;
+  background: none;
+  border: 0;
+}
+.new-task .chip:not(.issue-chip):is(:hover, .is-open) {
+  background: var(--chip-hover);
+  box-shadow: none;
+}
+.task-context .project-chip {
   font-weight: 500;
 }
-.new-task-head .project-chip:hover,
-.new-task-head .project-chip.is-open {
-  background: var(--chip-hover);
+.task-context .chip > svg,
+.task-context > .branch-chip > svg:first-child,
+.task-writer .chip > svg {
+  color: var(--muted);
 }
-.new-task-head .project-chip svg {
-  color: var(--dim);
+.task-context > .chip.branch-chip {
+  color: var(--text-soft);
+  font-size: 12.5px;
 }
-.new-task-issue {
-  padding: 10px 16px 0;
-}
-.tool-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 7px;
-  border-radius: 6px;
-  color: var(--dim);
-  font-size: 12px;
-}
-.tool-btn:hover,
-.tool-btn.is-on {
-  background: var(--control);
-  color: var(--text);
-}
-.tool-btn.is-recording {
-  color: var(--need-text);
-}
-.tool-btn:disabled {
-  opacity: 0.5;
-}
-/* Where and who, a row each: a short label, then what's chosen, light until hovered; it opens its menu under it. */
-.new-task-fields {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  column-gap: 14px;
-  row-gap: 2px;
-  margin: 0 12px;
-  padding: 6px 0 8px 4px;
-  border-top: 1px solid var(--line);
-}
-.field-row {
-  display: contents;
-}
-.field-label {
-  align-self: center;
-  color: var(--dim);
-  font-size: 12px;
-  white-space: nowrap;
-}
-.field-value {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 2px;
+.task-context > .branch-input {
   min-width: 0;
-  min-height: 30px;
+  flex: 1;
 }
-.field-value > .menu.dropdown {
-  top: calc(100% + 2px);
-}
-.field-value > .menu.dropdown:has(.scope-menu) {
-  width: min(440px, calc(100vw - 48px));
-}
-.field-arrow {
-  padding: 0 2px;
-  font-size: 12px;
-}
-.new-task-fields .field-value .repos-chip {
-  gap: 6px;
-  padding: 0 4px;
-}
-.repo-pill {
+.task-context .repo-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
   height: 20px;
-  min-width: 0;
-  padding: 0 7px;
+  padding: 0 6px;
   border-radius: 5px;
-  border: 1px solid var(--chip-border);
   background: var(--control);
   color: var(--text);
   font-size: 12px;
@@ -3498,93 +3455,154 @@ body.is-dragging-pane * {
 .repo-pill-base {
   display: inline-flex;
   min-width: 0;
-  color: var(--dim);
+  color: var(--muted);
   font: 11px var(--mono);
 }
-.new-task-fields .field-value .more-chip {
-  color: var(--dim);
-  font-size: 12px;
+.task-editor {
+  background: var(--input);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
 }
-.new-task-fields .field-value .chip {
-  max-width: 100%;
-  height: 26px;
-  padding: 0 6px;
-  gap: 5px;
+.task-editor:focus-within {
+  border-color: var(--line-focus);
+}
+.new-task-input {
+  display: block;
+  width: 100%;
+  min-height: 120px;
+  padding: 12px 14px;
+  resize: none;
+  border: 0;
+  outline: none;
   background: none;
-  border-color: transparent;
   color: var(--text-strong);
-  font-size: 13px;
+  caret-color: var(--link-strong);
+  font: 15px/1.6 var(--sans);
+  user-select: text;
 }
-.new-task-fields .field-value .chip.mono {
-  font: 12.5px var(--mono);
+.new-task-input::placeholder {
+  color: var(--muted);
+  text-indent: 5px;
+  opacity: 1;
 }
-.new-task-fields .field-value .chip:hover,
-.new-task-fields .field-value .chip.is-open {
-  background: var(--chip-hover);
-  box-shadow: none;
+.task-editor > .draft-images {
+  padding: 0 14px;
+  max-height: 124px;
+  overflow-y: auto;
 }
-.new-task-fields .field-value .chip svg {
-  color: var(--dim);
-}
-.new-task-fields .field-value .branch-chip.is-auto {
-  color: var(--dim);
-}
-.new-task-fields .chip svg.is-flipped {
-  transform: rotate(180deg);
-}
-.chip-caret {
-  opacity: 0.7;
-}
-.new-task-more {
-  display: grid;
-  grid-column: 1 / -1;
-  gap: 6px;
-  margin-top: 8px;
-}
-.new-task-more[hidden],
-.more-row[hidden] {
-  display: none;
-}
-.more-row {
+.new-task-voice {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin: 0 14px 8px;
+  color: var(--muted);
   font-size: 12.5px;
 }
-.more-label {
+.new-task-issue {
+  padding: 12px 14px 0;
+}
+.task-tools {
+  gap: 3px;
+  padding: 2px 8px 11px;
+}
+.tool-btn {
+  display: grid;
   flex: none;
-  width: 84px;
-  color: var(--dim);
-}
-.more-row .segmented {
-  margin-right: 0;
-}
-.new-task-foot {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 8px 10px 10px 10px;
-  border-top: 1px solid var(--line);
-}
-.new-task-foot .again-toggle {
-  margin-right: 10px;
-}
-.new-task-foot .tool-btn {
+  place-items: center;
   width: 28px;
   height: 28px;
-  justify-content: center;
-  padding: 0;
+  border-radius: 6px;
+  color: var(--muted);
 }
-.send-key {
-  font: 11px var(--sans);
-  opacity: 0.55;
+.tool-btn:hover,
+.tool-btn.is-on {
+  background: var(--chip-hover);
+  color: var(--text);
+}
+.tool-btn.is-recording {
+  color: var(--need-text);
+}
+.tool-btn:disabled {
+  opacity: 0.5;
+}
+.task-writer {
+  position: relative;
+  min-width: 0;
+  margin-left: auto;
+}
+.task-writer > .dropdown-anchor {
+  position: static;
+  max-width: 228px;
+  display: flex;
+  align-items: center;
+}
+.task-writer > .agent-picker {
+  flex: none;
+  max-width: 160px;
+}
+.task-writer .chip .agent-icon {
+  color: inherit;
+}
+.task-writer > .dropdown-anchor + .dropdown-anchor::before {
+  content: "";
+  flex: none;
+  width: 1px;
+  height: 15px;
+  margin: 0 6px;
+  background: var(--line-focus);
+}
+.task-actions {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 14px 0 15px 7px;
+}
+.task-actions .segmented {
+  flex: none;
+  margin: 0;
+  border-radius: 9px;
+}
+.task-actions .segmented .icon-btn {
+  width: auto;
+  height: 28px;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.task-actions .segmented .icon-btn.is-on {
+  background: var(--control-hover);
+  color: var(--text-strong);
+}
+.task-actions .permission-anchor > .icon-btn {
+  width: auto;
+  max-width: 100%;
+  height: 32px;
+  gap: 6px;
+  padding: 0 6px;
+  color: var(--text-strong);
+}
+.task-actions .permission-anchor > .permission-full {
+  color: var(--need-text);
+}
+.task-actions .permission-anchor > .icon-btn.is-on {
+  background: var(--active);
+}
+.task-actions .permission-anchor > button > svg {
+  flex: none;
+}
+.task-actions .permission-anchor > button > svg:last-child {
+  color: var(--muted);
+}
+.task-start {
+  gap: 18px;
+  margin-left: auto;
 }
 .again-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  color: var(--dim);
-  font-size: 12px;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 12.5px;
 }
 .again-toggle:hover {
   color: var(--text);
@@ -3736,19 +3754,35 @@ body.is-dragging-pane * {
 .chip svg {
   flex: none;
 }
+/* Size the button to the longer translation without moving the switch when typing. */
 .send-btn {
-  flex: none;
-  height: 30px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 12px 0 10px;
-  font-size: 13px;
+  display: grid;
+  place-items: center;
+  min-width: 126px;
+  height: 34px;
+  padding: 0 13px;
+  font-size: 13.5px;
   font-weight: 600;
-  margin-left: 2px;
   border-radius: 8px;
   background: var(--inverse);
   color: var(--on-inverse);
+}
+.send-btn::before,
+.send-btn > span {
+  grid-area: 1 / 1;
+}
+.send-btn::before {
+  content: attr(data-blank);
+  padding-right: 22px;
+  visibility: hidden;
+}
+.send-btn > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.send-btn svg {
+  opacity: 0.55;
 }
 .send-btn:hover {
   background: var(--inverse-hover);
@@ -3763,6 +3797,37 @@ body.is-dragging-pane * {
   padding: 6px;
   background: var(--dropdown);
   border-color: var(--control-track);
+}
+/* The top row opens down. Lower controls open over the editor, towards the inside of the panel. */
+.new-task .menu.dropdown {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  max-height: calc(100vh - var(--panel-top) - 54px);
+}
+.new-task .dropdown > :not(.menu-list) {
+  flex: none;
+}
+.task-context .dropdown:has(.scope-menu) {
+  width: min(440px, calc(100vw - 48px));
+}
+.task-tools .menu.dropdown,
+.task-actions .menu.dropdown {
+  top: auto;
+  bottom: calc(100% + 4px);
+  left: 0;
+  right: auto;
+  max-height: calc(var(--panel-top) + 150px);
+}
+.task-writer .menu.dropdown {
+  left: auto;
+  right: 0;
+}
+.task-actions .menu.dropdown {
+  max-height: calc(var(--panel-top) + 200px);
+}
+.task-actions .permission-anchor .menu-list {
+  max-height: none;
 }
 .menu-search {
   display: flex;

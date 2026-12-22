@@ -23,7 +23,7 @@ const agent = (id: string): AgentOption => ({
   canSignIn: false,
 });
 
-/** More agents than fit in the panel's 600px next to the bar's other controls; every third isn't installed. */
+/** More agents than fit in the toolbar. Every third one isn't installed. */
 const many = Array.from({ length: 24 }, (_, i) => ({ ...agent(`agent-${i}`), installed: i % 3 !== 1 }));
 
 let root: Root | null = null;
@@ -34,46 +34,29 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-/** The new-task bar as the panel lays it out: the picker, the surface toggle, then attach, voice and send. */
-function renderBar(selected: string, menuOpen = false) {
+function renderPicker(selected: string, menuOpen = false) {
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
   const picks: string[] = [];
   act(() =>
     root!.render(
-      <div className="new-task">
-        <div className="new-task-bar">
-          <AgentPicker agents={many} selected={selected} menuOpen={menuOpen} onMenu={() => {}} onPick={(id) => picks.push(id)} />
-          <div className="segmented">
-            <button className="icon-btn">T</button>
-            <button className="icon-btn">C</button>
-          </div>
-          <span className="grow" />
-          <button className="icon-btn">A</button>
-          <button className="icon-btn">M</button>
-          <button className="send-btn">S</button>
-        </div>
-      </div>,
+      <AgentPicker agents={many} selected={selected} menuOpen={menuOpen} onMenu={() => {}} onPick={(id) => picks.push(id)} />,
     ),
   );
   return picks;
 }
 
 describe("AgentPicker", () => {
-  it("is one dropdown that keeps the send button inside the panel", () => {
-    renderBar("agent-0");
-    const panel = document.querySelector<HTMLElement>(".new-task")!.getBoundingClientRect();
-    const send = document.querySelector<HTMLElement>(".send-btn")!.getBoundingClientRect();
-    expect(send.right, "the send button is inside the panel").toBeLessThanOrEqual(panel.right);
-    expect(send.width, "the send button keeps its size").toBeGreaterThan(20);
+  it("shows only the selected agent until the menu opens", () => {
+    renderPicker("agent-0");
     const picker = document.querySelector<HTMLElement>(".agent-picker")!;
     expect(picker.querySelectorAll("button")).toHaveLength(1);
     expect(picker.textContent).toContain("Agent agent-0");
   });
 
   it("lists installed agents first, then the rest, then the terminal", () => {
-    const picks = renderBar("agent-5", true);
+    const picks = renderPicker("agent-5", true);
     const installed = many.filter((a) => a.installed).length;
     // Many not installed: folded behind one row until asked for.
     const folded = [...document.querySelectorAll<HTMLElement>(".agent-picker .menu-item")];

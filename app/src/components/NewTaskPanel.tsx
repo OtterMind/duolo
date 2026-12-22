@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowRight,
   ArrowUpToLine,
   Check,
   ChevronDown,
   CircleDot,
+  CornerDownLeft,
   Folder,
   FolderGit2,
   FolderPlus,
@@ -64,11 +66,10 @@ import { Waveform } from "./VoiceBar";
 import { useTalkKey } from "../lib/voiceSwitch";
 import { folderName, listOf, userProjects } from "../lib/format";
 import { projectOn } from "../lib/hosts";
-import { AccountPicker, accountLabel } from "./AccountPicker";
-import { agentPermission, permissionName, permissionsOf } from "../lib/permissions";
+import { AccountPicker } from "./AccountPicker";
 import { ModelMenu, type ModelChoice } from "./ModelMenu";
 import { newTaskDraftKey, readNewTaskDraft, saveNewTaskDraft, takeNewTaskDraft, type NewTaskDraft } from "../lib/newTaskDraft";
-import { composing } from "../lib/platform";
+import { composing, modKey } from "../lib/platform";
 import { QUICK, isQuick, projectFor } from "../lib/quick";
 
 interface Props {
@@ -132,13 +133,7 @@ function rememberModel(key: string, model: ModelChoice | null) {
  */
 type Menu = "project" | "scope" | "manage" | "writer" | "issue" | `base:${string}` | null;
 
-
-/**
- * New task (a project's +, or ⌘N), top to bottom: what to do (the request, with files, voice or an issue), where (one
- * sentence: the project, the repositories it changes, the branches they start from and the task's branch), and who
- * (the agent and its model, the rest under "More settings"). Everything has a default: write the request and press ↵;
- * ↵ with nothing written starts a blank task.
- */
+/** Choose the project and branches, write the request, then start. An empty request opens a blank task. */
 export function NewTaskPanel(props: Props) {
   const { snap, voice, setVoiceTarget, defaults, onCreate, onClose } = props;
   const t = useT();
@@ -170,7 +165,6 @@ export function NewTaskPanel(props: Props) {
   const [creating, setCreating] = useState(false);
   // "Create another": the panel stays while the task is made, for the next one.
   const [again, setAgain] = useState(false);
-  const [more, setMore] = useState(false);
   const visible = (props.visible ?? true) && !(creating && !again);
   const [open, setOpen] = useState<Menu>(null);
   const outside = useRef(false);
@@ -538,16 +532,18 @@ export function NewTaskPanel(props: Props) {
       )}
     </div>
   );
-  // The repositories the task changes, each with the branch it starts from; they open the repositories menu.
+  // Keep repository names readable in the header. The scope menu shows every starting branch.
   const chosenRepos = chosen.map((p) => repos?.find((r) => r.path === p)).filter((r): r is Repo => !!r);
   const reposSlot = (
     <button className={`chip repos-chip ${open === "scope" ? "is-open" : ""}`} title={t("newTask.scopeRepos")} onClick={() => toggle("scope")}>
       {chosenRepos.slice(0, 3).map((r) => (
-        <span key={r.path} className="repo-pill">
+        <span key={r.path} className="repo-pill" title={r.path}>
           <span className="ellipsis">{repoLabel(r)}</span>
-          <span className="repo-pill-base mono">
-            <BranchName repo={r.path} project={project!} base={bases[r.path] ?? null} />
-          </span>
+          {chosenRepos.length === 1 && (
+            <span className="repo-pill-base mono">
+              <BranchName repo={r.path} project={project!} base={bases[r.path] ?? null} />
+            </span>
+          )}
         </span>
       ))}
       {chosenRepos.length > 3 && <span className="dim">+{chosenRepos.length - 3}</span>}
@@ -593,7 +589,7 @@ export function NewTaskPanel(props: Props) {
       <span className="ellipsis">{t("newTask.setUpGit")}</span>
     </button>
   );
-  // The menus a row opens, shown under it.
+  // The project scope and its base branch menu share one anchor.
   const scopeMenus = (
     <>
       {open === "scope" && project && repos && (
@@ -630,7 +626,7 @@ export function NewTaskPanel(props: Props) {
       })()}
     </>
   );
-  // Not in a row: adding or taking off a repository changes which rows there are, and it would open again from the start.
+  // Keep the dialog mounted when adding a repository changes the scope controls.
   const manageDialog = (
     <>
       {open === "manage" && project && (
@@ -656,45 +652,23 @@ export function NewTaskPanel(props: Props) {
       )}
     </>
   );
-  // Where, a row each and only those that apply: several repositories show which, one its branch, none setting up git.
-  const whereRows: [string, ReactNode][] = quick
-    ? [[t("newTask.fieldFolder"), folderSlot]]
-    : !repos
-      ? []
-      : repos.length === 0
-        ? [[t("newTask.fieldGit"), <>{setupSlot}{scopeMenus}</>]]
-        : repos.length === 1
-          ? [[t("newTask.fieldBranch"), (
-            <>
-              {baseSlot}
-              <span className="dim field-arrow">→</span>
-              {branchSlot}
-              {scopeMenus}
-            </>
-          )]]
-          : [[t("newTask.fieldRepos"), <>{reposSlot}{scopeMenus}</>], [t("newTask.fieldBranch"), branchSlot]];
-
-  // Who: the agent and its model; the rest folded under the settings at the row's end, summed up there.
+  const scope = quick ? folderSlot : !repos ? null : repos.length === 0 ? setupSlot : (
+    <>
+      <div className="dropdown-anchor">
+        {repos.length === 1 ? baseSlot : reposSlot}
+        {scopeMenus}
+      </div>
+      <ArrowRight size={14} strokeWidth={1.75} aria-hidden />
+      {branchSlot}
+    </>
+  );
   const showSurface = chatCapable && !chatOnly;
-  const showPermission = !shell && !!launchSettings;
-  const showAccount = !shell && !!project && !projectOn(project);
-  const accountsShown = showAccount && accounts !== null && accounts.length >= 2;
-  const permissionNow = (() => {
-    if (!launchSettings) return null;
-    const wanted = permission ?? agentPermission(launchSettings, choice.writer);
-    return permissionsOf(choice.writer, runSurface).includes(wanted) ? wanted : "own";
-  })();
-  const accountAt = accounts && account ? accounts.findIndex((a) => a.id === account) : -1;
-  const summary = [
-    showSurface && t(runSurface === "chat" ? "newTask.surfaceChatShort" : "newTask.surfaceTerminalShort"),
-    showPermission && permissionNow && permissionName(t, permissionNow),
-    accountsShown && (accountAt >= 0 ? accountLabel(t, accounts![accountAt], accountAt) : t("accountPick.auto")),
-  ].filter((x): x is string => !!x);
-  const hasMore = showSurface || showPermission || showAccount;
+  const showAccount = !shell && !!project && !host;
+  const blank = !prompt.trim();
 
   return (
     <div
-      className="scrim panel-scrim"
+      className="scrim panel-scrim new-task-scrim"
       onMouseDown={(e) => { outside.current = e.target === e.currentTarget; }}
       onClick={(e) => outside.current && e.target === e.currentTarget && onClose()}
       onKeyDown={(e) => {
@@ -704,185 +678,151 @@ export function NewTaskPanel(props: Props) {
       }}
     >
       <div className="new-task" role="dialog" aria-label={t("sidebar.newTask")}>
-        <div className="new-task-head">
+        <div className="task-context">
           {projectSlot}
-          <span className="grow" />
+          {scope && (
+            <>
+              <span className="task-divider" aria-hidden>/</span>
+              {scope}
+            </>
+          )}
           <button className="icon-btn" title={t("common.collapse")} onClick={onClose}>
-            <X size={15} strokeWidth={1.75} />
+            <X size={16} strokeWidth={1.75} />
           </button>
         </div>
 
-        {issuesEnabled && issue && (
-          <div className="new-task-issue">
-            <span className="chip issue-chip" title={issue.issue.url}>
-              <CircleDot size={13} strokeWidth={1.75} className="issue-open" />
-              <span className="ellipsis">
-                #{issue.issue.number} {issue.issue.title}
+        <div className="task-editor">
+          {issuesEnabled && issue && (
+            <div className="new-task-issue">
+              <span className="chip issue-chip" title={issue.issue.url}>
+                <CircleDot size={13} strokeWidth={1.75} className="issue-open" />
+                <span className="ellipsis">
+                  #{issue.issue.number} {issue.issue.title}
+                </span>
+                <button className="chip-x" title={t("issue.remove")} onClick={dropIssue}>
+                  <X size={12} strokeWidth={1.75} />
+                </button>
               </span>
-              <button className="chip-x" title={t("issue.remove")} onClick={dropIssue}>
-                <X size={12} strokeWidth={1.75} />
+            </div>
+          )}
+
+          <textarea
+            ref={input}
+            className="new-task-input"
+            rows={4}
+            value={prompt}
+            placeholder={shell ? t("newTask.shellPlaceholder") : t("newTask.placeholder", { agent: pluginName(choice.writer) })}
+            onChange={(e) => setPrompt(e.target.value)}
+            onPaste={(e) => {
+              const text = e.clipboardData.getData("text/plain").trim();
+              const files = shell ? [] : pastedImages(e.clipboardData);
+              if (files.length > 0 && !text) {
+                e.preventDefault();
+                pics.addFiles(files);
+                return;
+              }
+              // An issue link pasted into the empty box: the issue is read in.
+              if (!issuesEnabled || issue || !repo || prompt.trim() || !text.includes("/issues/") || !looksLikeIssue(text)) return;
+              e.preventDefault();
+              void loadIssue(text);
+            }}
+            onKeyDown={(e) => {
+              if (composing(e.nativeEvent)) return;
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void submit();
+              } else if (e.key === "Tab" && !e.altKey && !modKey(e.nativeEvent) && !e.ctrlKey) {
+                e.preventDefault();
+                cycleWriter(e.shiftKey ? -1 : 1);
+              }
+            }}
+          />
+          {listening && (
+            <div className="new-task-voice">
+              {voice.phase.kind === "connecting" ? (
+                <>
+                  <span className="rec-dot" />
+                  <span className="grow">{t("voice.recordingConnecting")}</span>
+                </>
+              ) : voice.phase.kind === "recording" ? (
+                <>
+                  <span className="rec-dot" />
+                  <Waveform levels={voice.levels} silent={voice.notice === "silent"} />
+                  <span className="grow ellipsis">{voice.notice === "silent" ? t("voice.silent") : voice.heard}</span>
+                </>
+              ) : (
+                <>
+                  <span className="status status-running" />
+                  <span className="grow">{t(voice.phase.kind === "starting" ? "common.pleaseWait" : "voice.processing")}</span>
+                </>
+              )}
+            </div>
+          )}
+
+          {!shell && <DraftImages images={pics.images} onRemove={pics.remove} />}
+
+          <div className="task-tools">
+            <button className="tool-btn" title={t("newTask.attach")} aria-label={t("newTask.attach")} onClick={() => void attach()}>
+              <Paperclip size={15} strokeWidth={1.75} />
+            </button>
+            {voice.enabled && (
+              <button
+                className={`tool-btn ${recording ? "is-recording" : ""}`}
+                disabled={voice.phase.kind === "stopping" || voice.phase.kind === "processing"}
+                title={voice.phase.kind === "starting" ? t("voice.discard") : t(recording ? "voice.insert" : "voice.title", { key: talkKey })}
+                onClick={voice.toggle}
+              >
+                <Mic size={15} strokeWidth={1.75} />
               </button>
-            </span>
-          </div>
-        )}
-
-        <textarea
-          ref={input}
-          className="new-task-input"
-          rows={3}
-          value={prompt}
-          placeholder={shell ? t("newTask.shellPlaceholder") : t("newTask.placeholder", { agent: pluginName(choice.writer) })}
-          onChange={(e) => setPrompt(e.target.value)}
-          onPaste={(e) => {
-            const text = e.clipboardData.getData("text/plain").trim();
-            const files = shell ? [] : pastedImages(e.clipboardData);
-            if (files.length > 0 && !text) {
-              e.preventDefault();
-              pics.addFiles(files);
-              return;
-            }
-            // An issue link pasted into the empty box: the issue is read in.
-            if (!issuesEnabled || issue || !repo || prompt.trim() || !text.includes("/issues/") || !looksLikeIssue(text)) return;
-            e.preventDefault();
-            void loadIssue(text);
-          }}
-          onKeyDown={(e) => {
-            if (composing(e.nativeEvent)) return;
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              void submit();
-            } else if (e.key === "Tab" && !e.altKey && !e.metaKey && !e.ctrlKey) {
-              e.preventDefault();
-              cycleWriter(e.shiftKey ? -1 : 1);
-            }
-          }}
-        />
-        {listening && (
-          <div className="new-task-voice">
-            {voice.phase.kind === "connecting" ? (
-              <>
-                <span className="rec-dot" />
-                <span className="grow">{t("voice.recordingConnecting")}</span>
-              </>
-            ) : voice.phase.kind === "recording" ? (
-              <>
-                <span className="rec-dot" />
-                <Waveform levels={voice.levels} silent={voice.notice === "silent"} />
-                <span className="grow ellipsis">{voice.notice === "silent" ? t("voice.silent") : voice.heard}</span>
-              </>
-            ) : (
-              <>
-                <span className="status status-running" />
-                <span className="grow">{t(voice.phase.kind === "starting" ? "common.pleaseWait" : "voice.processing")}</span>
-              </>
             )}
-          </div>
-        )}
-
-        {!shell && <DraftImages images={pics.images} onRemove={pics.remove} />}
-
-        {/* Where and who: a row each, a short label and what's chosen, which opens its menu under it. */}
-        <section className="new-task-fields">
-          {whereRows.map(([label, value]) => (
-            <Field key={label} label={label}>
-              {value}
-            </Field>
-          ))}
-          <Field label={t("newTask.fieldAgent")}>
-            <AgentPicker
-              agents={agents}
-              selected={choice.writer}
-              menuOpen={open === "writer"}
-              onMenu={(show) => setOpen(show ? "writer" : null)}
-              onPick={(id) => {
-                pickWriter(id);
-                refocus();
-              }}
-            />
-            {picksModel && project && (
-              <ModelMenu
-                key={JSON.stringify([choice.writer, account, host])}
-                agent={choice.writer}
-                account={listAccount}
-                onAutoAccount={onAutoAccount}
-                signedOut={signedIn === false}
-                surface={runSurface}
-                // A remote host lists its agents' models there: typed in only.
-                listed={!projectOn(project)}
-                value={model}
-                onPick={(m) => {
-                  pickedAgents.current = true;
-                  setSelection({ owner, model: m });
+            {repo && issuesEnabled && (
+              <div className="dropdown-anchor issue-anchor">
+                <button className={`tool-btn ${open === "issue" ? "is-on" : ""}`} title={t("issue.fromIssue")} onClick={() => toggle("issue")}>
+                  {loadingIssue ? <span className="status status-running" /> : <CircleDot size={15} strokeWidth={1.75} />}
+                </button>
+                {open === "issue" && issuesPlugin && (
+                  <IssueMenu
+                    ctx={panelContext(issuesPlugin)}
+                    repo={repo}
+                    onPick={(ref) => {
+                      setOpen(null);
+                      void loadIssue(ref);
+                    }}
+                    onClose={() => setOpen(null)}
+                  />
+                )}
+              </div>
+            )}
+            <div className="task-writer">
+              <AgentPicker
+                agents={agents}
+                selected={choice.writer}
+                menuOpen={open === "writer"}
+                onMenu={(show) => setOpen(show ? "writer" : null)}
+                onPick={(id) => {
+                  pickWriter(id);
                   refocus();
                 }}
               />
-            )}
-            <span className="grow" />
-            {hasMore && (
-              <button
-                className={`chip more-chip ${more ? "is-open" : ""}`}
-                aria-expanded={more}
-                title={t(more ? "newTask.fewerSettings" : "newTask.moreSettings")}
-                onClick={() => setMore(!more)}
-              >
-                <Settings2 size={13} strokeWidth={1.75} />
-                <span className="ellipsis">{summary.length > 0 ? summary.join(" · ") : t("newTask.moreSettings")}</span>
-                <ChevronDown size={12} strokeWidth={1.75} className={more ? "is-flipped" : ""} />
-              </button>
-            )}
-          </Field>
-          {/* Hidden, not unmounted: the account picker resolves which account Auto is, for the model above. */}
-          <div className="new-task-more" hidden={!more}>
-            {showSurface && (
-              <div className="more-row">
-                <span className="more-label">{t("newTask.surface")}</span>
-                <div className="segmented" role="group">
-                  <button
-                    className={`icon-btn ${surface === "terminal" ? "is-on" : ""}`}
-                    title={t("newTask.surfaceTerminal", { agent: pluginName(choice.writer) })}
-                    onClick={() => {
-                      pickedSurface.current = true;
-                      setSurface("terminal");
-                      refocus();
-                    }}
-                  >
-                    <SquareTerminal {...ICON} />
-                  </button>
-                  <button
-                    className={`icon-btn ${surface === "chat" ? "is-on" : ""}`}
-                    title={t("newTask.surfaceChat", { agent: pluginName(choice.writer) })}
-                    onClick={() => {
-                      pickedSurface.current = true;
-                      setSurface("chat");
-                      refocus();
-                    }}
-                  >
-                    <MessagesSquare {...ICON} />
-                  </button>
-                </div>
-                <span className="dim">{t(runSurface === "chat" ? "newTask.surfaceChatShort" : "newTask.surfaceTerminalShort")}</span>
-              </div>
-            )}
-            {showPermission && launchSettings && (
-              <div className="more-row">
-                <span className="more-label">{t("newTask.permission")}</span>
-                <PermissionMenu
+              {picksModel && project && (
+                <ModelMenu
+                  key={JSON.stringify([choice.writer, account, host])}
                   agent={choice.writer}
+                  account={listAccount}
+                  onAutoAccount={onAutoAccount}
+                  signedOut={signedIn === false}
                   surface={runSurface}
-                  chosen={permission}
-                  settings={launchSettings}
-                  onPick={(p) => {
-                    setPermission(p);
+                  // A remote host lists its agents' models there: typed in only.
+                  listed={!projectOn(project)}
+                  value={model}
+                  onPick={(m) => {
+                    pickedAgents.current = true;
+                    setSelection({ owner, model: m });
                     refocus();
                   }}
                 />
-                {permissionNow && <span className="dim">{permissionName(t, permissionNow)}</span>}
-              </div>
-            )}
-            {/* A remote host's accounts are its own: picked there. Shown with two accounts or more. */}
-            {showAccount && (
-              <div className="more-row" hidden={!accountsShown}>
-                <span className="more-label">{t("newTask.account")}</span>
+              )}
+              {showAccount && (
                 <AccountPicker
                   agent={choice.writer}
                   value={account}
@@ -893,59 +833,70 @@ export function NewTaskPanel(props: Props) {
                     refocus();
                   }}
                 />
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* What goes with the request (files, the voice, an issue), then starting. */}
-        <div className="new-task-foot">
-          <button className="tool-btn" title={t("newTask.attach")} aria-label={t("newTask.attach")} onClick={() => void attach()}>
-            <Paperclip size={14} strokeWidth={1.75} />
-          </button>
-          {voice.enabled && (
-            <button
-              className={`tool-btn ${recording ? "is-recording" : ""}`}
-              disabled={voice.phase.kind === "stopping" || voice.phase.kind === "processing"}
-              title={voice.phase.kind === "starting" ? t("voice.discard") : t(recording ? "voice.insert" : "voice.title", { key: talkKey })}
-              onClick={voice.toggle}
-            >
-              <Mic size={14} strokeWidth={1.75} />
-            </button>
-          )}
-          {repo && issuesEnabled && (
-            <div className="dropdown-anchor issue-anchor">
-              <button className={`tool-btn ${open === "issue" ? "is-on" : ""}`} title={t("issue.fromIssue")} onClick={() => toggle("issue")}>
-                {loadingIssue ? <span className="status status-running" /> : <CircleDot size={14} strokeWidth={1.75} />}
-              </button>
-              {open === "issue" && issuesPlugin && (
-                <IssueMenu
-                  ctx={panelContext(issuesPlugin)}
-                  repo={repo}
-                  onPick={(ref) => {
-                    setOpen(null);
-                    void loadIssue(ref);
-                  }}
-                  onClose={() => setOpen(null)}
-                />
               )}
             </div>
+          </div>
+        </div>
+
+        <div className="task-actions">
+          {showSurface && (
+            <div className="segmented" role="group" aria-label={t("newTask.surface")}>
+              {(["terminal", "chat"] as const).map((mode) => {
+                const active = surface === mode;
+                const terminal = mode === "terminal";
+                const Icon = terminal ? SquareTerminal : MessagesSquare;
+                const label = t(terminal ? "newTask.surfaceTerminalShort" : "newTask.surfaceChatShort");
+                return (
+                  <button
+                    key={mode}
+                    className={`icon-btn ${active ? "is-on" : ""}`}
+                    title={t(terminal ? "newTask.surfaceTerminal" : "newTask.surfaceChat", { agent: pluginName(choice.writer) })}
+                    aria-label={label}
+                    aria-pressed={active}
+                    onClick={() => {
+                      pickedSurface.current = true;
+                      setSurface(mode);
+                      refocus();
+                    }}
+                  >
+                    <Icon {...ICON} />
+                    {active && label}
+                  </button>
+                );
+              })}
+            </div>
           )}
-          <span className="grow" />
-          <button className="again-toggle" role="switch" aria-checked={again} title={t("newTask.againHint")} onClick={() => setAgain(!again)}>
-            <span className={`switch ${again ? "is-on" : ""}`} />
-            {t("newTask.again")}
-          </button>
-          <button
-            className="send-btn"
-            title={prompt.trim() ? t("newTask.start") : t("newTask.startBlank")}
-            disabled={!canStart}
-            onClick={() => void submit()}
-          >
-            {creating && <span className="status status-running" />}
-            <span>{t(prompt.trim() ? "newTask.startButton" : "newTask.startBlankButton")}</span>
-            <kbd className="send-key">↵</kbd>
-          </button>
+          {!shell && launchSettings && (
+            <PermissionMenu
+              withLabel
+              agent={choice.writer}
+              surface={runSurface}
+              chosen={permission}
+              settings={launchSettings}
+              onPick={(p) => {
+                setPermission(p);
+                refocus();
+              }}
+            />
+          )}
+          <div className="task-start">
+            <button className="again-toggle" role="switch" aria-checked={again} title={t("newTask.againHint")} onClick={() => setAgain(!again)}>
+              <span className={`switch ${again ? "is-on" : ""}`} />
+              {t("newTask.again")}
+            </button>
+            <button
+              className="send-btn"
+              title={t(blank ? "newTask.startBlank" : "newTask.start")}
+              data-blank={t("newTask.startBlankButton")}
+              disabled={!canStart}
+              onClick={() => void submit()}
+            >
+              <span>
+                {t(blank ? "newTask.startBlankButton" : "newTask.startButton")}
+                {creating ? <span className="status status-running" /> : <CornerDownLeft {...ICON} aria-hidden />}
+              </span>
+            </button>
+          </div>
         </div>
       </div>
       {manageDialog}
@@ -1147,7 +1098,7 @@ function BranchField({ branch, auto, namingEnabled, slot }: {
       ) : (
         namingEnabled && !branch.edited && <Sparkles size={12} strokeWidth={1.75} />
       )}
-      <span className="ellipsis">{branch.value ?? auto ?? t("newTask.branchAuto")}</span>
+      <span className="ellipsis" title={branch.value ?? auto ?? undefined}>{branch.value ?? auto ?? t("newTask.branchAutoShort")}</span>
       <Pencil size={11} strokeWidth={1.75} className="dim" />
     </button>
   );
@@ -1381,16 +1332,6 @@ function ScopeMenu({
         </button>
       </div>
     </Popover>
-  );
-}
-
-/** One choice in the new-task panel: a short label, then what is chosen (which opens its menu). */
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="field-row">
-      <span className="field-label">{label}</span>
-      <div className="field-value">{children}</div>
-    </div>
   );
 }
 

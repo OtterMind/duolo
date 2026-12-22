@@ -364,3 +364,74 @@ it("marks alternate-screen wheel arrows as scroll input while keyboard Up stays 
     host.remove();
   }
 });
+
+it("commits English switched via CapsLock in a Chinese IME once and clears stale textarea text", () => {
+  const ref = { task: 25, agent: 0 };
+  const host = document.body.appendChild(document.createElement("div"));
+  host.style.cssText = "width: 600px; height: 200px";
+  const spy = vi.spyOn(api, "write").mockResolvedValue();
+  const unmount = mount(ref, host);
+  const { term } = terminalFor(ref)!;
+  const textarea = term.textarea!;
+  const sent = () => spy.mock.calls.map(([, data]) => data);
+  vi.useFakeTimers();
+  try {
+    term.focus();
+
+    // Case 1: Real macOS WKWebView CapsLock IME-switch sequence — CapsLock (20) is followed ~10ms later by
+    // a synthetic `Unidentified` (keyCode 0, isComposing: true) keydown ~100ms before `compositionend`.
+    // Must not prematurely flush the syllable-spaced preedit ("de e") or duplicate the committed word ("dee").
+    textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    textarea.value = "de e";
+    textarea.dispatchEvent(new CompositionEvent("compositionupdate", { data: "de e", bubbles: true }));
+    textarea.dispatchEvent(new KeyboardEvent("keyup", { key: "e", code: "KeyE", keyCode: 69, isComposing: true, bubbles: true }));
+    vi.advanceTimersByTime(1);
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "CapsLock", code: "CapsLock", keyCode: 20, isComposing: true, bubbles: true }));
+    vi.advanceTimersByTime(10);
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Unidentified", code: "Unidentified", keyCode: 0, isComposing: true, bubbles: true }));
+    expect(sent()).toEqual([]);
+    vi.advanceTimersByTime(100);
+    textarea.value = "";
+    textarea.dispatchEvent(new InputEvent("input", { inputType: "deleteCompositionText", data: null, isComposing: true, bubbles: true }));
+    textarea.value = "dee";
+    textarea.dispatchEvent(new InputEvent("input", { inputType: "insertFromComposition", data: "dee", isComposing: true, bubbles: true }));
+    textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "dee", bubbles: true }));
+    vi.advanceTimersByTime(30);
+    expect(sent()).toEqual(["dee"]);
+    expect(textarea.value).toBe("");
+    spy.mockClear();
+
+    // Case 2: Back-to-back compositions (second starts before first flushes) still send both in order.
+    textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    textarea.value = "abc";
+    textarea.dispatchEvent(new CompositionEvent("compositionupdate", { data: "abc", bubbles: true }));
+    textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "abc", bubbles: true }));
+    textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    textarea.value = "abcdef";
+    textarea.dispatchEvent(new CompositionEvent("compositionupdate", { data: "def", bubbles: true }));
+    textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "def", bubbles: true }));
+    vi.advanceTimersByTime(30);
+    expect(sent().join("")).toBe("abcdef");
+    expect(textarea.value).toBe("");
+    spy.mockClear();
+
+    // Case 3: Direct-commit Shift+punctuation recovery outside composition still works.
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", code: "ShiftLeft", keyCode: 16, shiftKey: true, bubbles: true }));
+    textarea.value = "\uff1f";
+    textarea.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "\uff1f", composed: true, bubbles: true }));
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Process", code: "Slash", keyCode: 229, shiftKey: true, bubbles: true }));
+    vi.advanceTimersByTime(30);
+    expect(sent()).toEqual(["\uff1f"]);
+    spy.mockClear();
+
+    // Case 4: Ctrl+C is still delivered even if a browser marks `isComposing: true`.
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "c", code: "KeyC", keyCode: 67, ctrlKey: true, isComposing: true, bubbles: true }));
+    expect(sent()).toEqual(["\x03"]);
+  } finally {
+    vi.useRealTimers();
+    spy.mockRestore();
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+  }
+});

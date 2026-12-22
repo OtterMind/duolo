@@ -362,11 +362,14 @@ pub struct TaskAccount {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskModel {
     pub agent: AgentKind,
-    /// The chosen id or alias. Empty when only the effort was set, leaving the model up to the agent.
+    /// The chosen id or alias. Empty when the model is left up to the agent.
     pub id: String,
     /// A level advertised by this model. None keeps the agent's own setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// None inherits the agent's speed. Some(false) explicitly selects standard speed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast: Option<bool>,
     /// The task's last event when this was chosen: an agent refusing the model before that refused an earlier
     /// choice of it.
     #[serde(default, skip_serializing_if = "is_zero")]

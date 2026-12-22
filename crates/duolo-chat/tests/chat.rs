@@ -928,34 +928,37 @@ fn codex_changes_models_between_turns_and_restores_defaults() {
         prompt: Some("List the files".into()),
         model: Some("gpt-a".into()),
         effort: Some("high".into()),
+        fast: Some(true),
         ..Spec::default()
     };
     let mut c = chat("models-codex-turns.txt", spec);
     let updates = until(&mut c, "the question", |c, _| c.status() == Status::Asking);
     assert!(c.can_set_model());
     assert!(updates.iter().any(|u| matches!(u, Update::Models(list)
-        if list[0].efforts == ["medium", "high"] && list[0].default_effort.as_deref() == Some("medium"))));
+        if list[0].fast_tier.as_deref() == Some("priority") && list[0].efforts == ["medium", "high"] && list[0].default_effort.as_deref() == Some("medium"))));
     let ask = c.ask().unwrap();
     // The next prompt is already queued. The first turn and its approval must be left alone.
     c.send("Now summarize");
-    c.set_model(Some("gpt-b".into()), Some("high".into()));
+    c.set_model(Some("gpt-b".into()), Some("persistent".into()), Some(true));
     assert!(c.answer(ask.id, 0));
     let updates = until(&mut c, "both replies", |c, u| {
         c.status() == Status::Idle && u.iter().filter(|u| matches!(u, Update::Entry(Entry::Agent(_)))).count() == 2
     });
-    assert!(updates.contains(&Update::Entry(Entry::Agent("gpt-a high".into()))), "{updates:?}");
-    assert!(updates.contains(&Update::Entry(Entry::Agent("gpt-b high".into()))), "{updates:?}");
+    assert!(updates.contains(&Update::Entry(Entry::Agent("gpt-a high [priority]".into()))), "{updates:?}");
+    assert!(updates.contains(&Update::Entry(Entry::Agent("gpt-b persistent [priority]".into()))), "{updates:?}");
     assert_eq!(models_of(&updates), [("gpt-a".into(), true), ("gpt-b".into(), false)]);
 
-    for (model, expected) in [(Some("gpt-b".into()), "gpt-b low"), (None, "gpt-a medium")] {
-        c.set_model(model, None);
+    for (model, fast, expected) in
+        [(Some("gpt-b".into()), Some(false), "gpt-b low [default]"), (None, None, "gpt-a medium []")]
+    {
+        c.set_model(model, None, fast);
         c.send("Summarize again");
         let updates = until(&mut c, "the next turn", |c, u| {
             c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
         });
         assert!(updates.contains(&Update::Entry(Entry::Agent(expected.into()))), "{updates:?}");
     }
-    c.set_model(Some("unknown".into()), Some("high".into()));
+    c.set_model(Some("unknown".into()), Some("high".into()), Some(true));
     let updates = until(&mut c, "the refusal", |_, u| !refused(u).is_empty());
     assert_eq!(refused(&updates), ["unknown"]);
 }
@@ -967,19 +970,19 @@ fn codex_restores_the_resumed_threads_configured_model_and_effort() {
     let mut c = chat("models-codex-turns.txt", spec);
     let updates = until(&mut c, "the thread", |c, u| c.status() == Status::Idle && !u.is_empty());
     assert!(models_of(&updates).is_empty(), "An unchanged session skips the catalog lookup");
-    assert_eq!(c.model_defaults(), (Some("personal".into()), Some("high".into())));
-    c.set_model(Some("gpt-a".into()), Some("medium".into()));
+    assert_eq!(c.model_defaults(), (Some("personal".into()), Some("high".into()), Some(true)));
+    c.set_model(Some("gpt-a".into()), Some("medium".into()), Some(false));
     c.send("List the files");
     until(&mut c, "the question", |c, _| c.status() == Status::Asking);
     let ask = c.ask().unwrap();
-    c.set_model(None, None);
+    c.set_model(None, None, None);
     c.send("Now summarize");
     assert!(c.answer(ask.id, 0));
     let updates = until(&mut c, "both replies", |c, u| {
         c.status() == Status::Idle && u.iter().filter(|u| matches!(u, Update::Entry(Entry::Agent(_)))).count() == 2
     });
-    assert!(updates.contains(&Update::Entry(Entry::Agent("gpt-a medium".into()))), "{updates:?}");
-    assert!(updates.contains(&Update::Entry(Entry::Agent("personal high".into()))), "{updates:?}");
+    assert!(updates.contains(&Update::Entry(Entry::Agent("gpt-a medium [default]".into()))), "{updates:?}");
+    assert!(updates.contains(&Update::Entry(Entry::Agent("personal high []".into()))), "{updates:?}");
 }
 
 #[test]
@@ -987,8 +990,8 @@ fn codex_goes_back_to_the_configured_default_after_starting_on_a_chosen_model() 
     let spec = Spec { protocol: Protocol::Codex, model: Some("gpt-a".into()), ..Spec::default() };
     let mut c = chat("models-codex-configured.txt", spec);
     until(&mut c, "the thread", |c, u| c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Session(_))));
-    assert_eq!(c.model_defaults(), (Some("personal".into()), Some("high".into())), "as its config says");
-    c.set_model(None, None);
+    assert_eq!(c.model_defaults(), (Some("personal".into()), Some("high".into()), None), "as its config says");
+    c.set_model(None, None, None);
     c.send("Summarize");
     let updates = until(&mut c, "the turn", |c, u| {
         c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))

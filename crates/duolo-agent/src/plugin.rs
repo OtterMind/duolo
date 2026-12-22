@@ -12,7 +12,7 @@ use crate::accounts::{self, Account};
 use crate::hooks::{self, HookEvent};
 use crate::manifest::{
     AskSpec, ChatEffort, HeadlessSpec, Keys, Manifest, PromptVia, Screen, TrustScope, TrustSpec, EFFORT, INSTRUCTIONS,
-    INSTRUCTIONS_JSON, SESSION, SETTINGS,
+    INSTRUCTIONS_JSON, SESSION, SETTINGS, SPEED,
 };
 use crate::transcript::{self, Home, Sessions, Watch};
 use crate::trust;
@@ -709,20 +709,24 @@ impl Plugin {
 
     /// An explicit level wins. For a general configuration flag, match only the key it sets.
     pub fn sets_effort(&self, args: &[String]) -> bool {
-        let Some(spec) = &self.manifest.models else { return false };
-        let Some(name) = option_name(&spec.effort_args, EFFORT) else { return false };
-        if name.starts_with('-') {
-            return args.iter().any(|a| a.split('=').next() == Some(name));
+        self.manifest.models.as_ref().is_some_and(|spec| sets_option(&spec.effort_args, EFFORT, args))
+    }
+
+    pub fn sets_speed(&self, args: &[String]) -> bool {
+        self.manifest.models.as_ref().is_some_and(|spec| sets_option(&spec.speed_args, SPEED, args))
+    }
+
+    pub fn picks_speed(&self) -> bool {
+        self.manifest.models.as_ref().is_some_and(|spec| !spec.speed_args.is_empty())
+    }
+
+    pub fn speed_args(&self, fast: bool, extra_args: &[String]) -> Vec<String> {
+        let Some(spec) = &self.manifest.models else { return Vec::new() };
+        if self.sets_speed(extra_args) {
+            return Vec::new();
         }
-        let short = spec.effort_args.iter().find(|a| a.starts_with('-') && a.len() == 2);
-        args.iter().any(|a| {
-            // Accept a separate key=value, --option=key=value and -okey=value.
-            let value = match a.split_once('=') {
-                Some((flag, rest)) if flag.starts_with('-') && rest.contains('=') => rest,
-                _ => short.and_then(|flag| a.strip_prefix(flag)).unwrap_or(a),
-            };
-            value.split_once('=').is_some_and(|(key, _)| key.trim() == name)
-        })
+        let speed = if fast { "fast" } else { "default" };
+        spec.speed_args.iter().map(|arg| arg.replace(SPEED, speed)).collect()
     }
 
     /// Arguments to add before the prompt or resume subcommand. Some chat protocols take effort per turn.
@@ -1266,6 +1270,23 @@ fn option_name<'a>(args: &'a [String], placeholder: &str) -> Option<&'a str> {
     name.or_else(|| args[..at].iter().rev().find(|a| a.starts_with('-')).map(String::as_str))
 }
 
+/// For general configuration flags, match only the key set by this template.
+fn sets_option(template: &[String], placeholder: &str, args: &[String]) -> bool {
+    let Some(name) = option_name(template, placeholder) else { return false };
+    if name.starts_with('-') {
+        return args.iter().any(|a| a.split('=').next() == Some(name));
+    }
+    let short = template.iter().find(|a| a.starts_with('-') && a.len() == 2);
+    args.iter().any(|a| {
+        // Accept a separate key=value, --option=key=value and -okey=value.
+        let value = match a.split_once('=') {
+            Some((flag, rest)) if flag.starts_with('-') && rest.contains('=') => rest,
+            _ => short.and_then(|flag| a.strip_prefix(flag)).unwrap_or(a),
+        };
+        value.split_once('=').is_some_and(|(key, _)| key.trim() == name)
+    })
+}
+
 /// `args` with the instructions in place of `{instructions}`, and quoted as a JSON string in place of
 /// `{instructions_json}`. Each arg is read once, so a placeholder in the text itself stays as it is.
 fn fill_instructions(args: &[String], text: &str) -> Vec<String> {
@@ -1715,6 +1736,10 @@ mod tests {
         assert!(codex.effort_args("high", &[], true).is_empty(), "sent by the chat protocol");
         let own = ["-c".into(), "something_else=false".into()];
         assert_eq!(codex.effort_args("xhigh", &own, false), ["-c", "model_reasoning_effort=xhigh"]);
+        assert_eq!(codex.speed_args(true, &own), ["-c", "service_tier=fast"]);
+        assert_eq!(codex.speed_args(false, &own), ["-c", "service_tier=default"]);
+        assert!(codex.speed_args(true, &["--config=service_tier=default".into()]).is_empty());
+        assert!(other.speed_args(true, &own).is_empty());
         for args in [
             vec!["-c".into(), "model_reasoning_effort=low".into()],
             vec!["--config".into(), "model_reasoning_effort = low".into()],

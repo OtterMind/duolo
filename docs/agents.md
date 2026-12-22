@@ -265,6 +265,7 @@ args = ["--model", "{model}"]  # 在终端里启动写代码的 Agent 时加上�
 # until = "2.0.0"          # From this version on the terminal takes no args (OpenCode 2's TUI); it starts on its own default
 flags = ["-m"]             # 也是选模型的参数（别名）：用户在设置里多带的参数里有了 args 或 flags 里的，Duolo 就不加
 effort_args = ["--effort", "{effort}"]  # Optional. Use a level from the model catalog.
+speed_args = ["-c", "service_tier={speed}"]  # Optional. Use "fast" or "default" when the model offers Fast.
 chat_effort = "args"       # Optional. Reuse effort_args in chat, or use "protocol" for per-turn support.
 list = ["models"]          # 列出模型的命令，在一个空的临时目录里带着账号的环境变量运行；没有就不写
 format = "lines"           # lines, tsv, kiro (JSON), or pi (RPC response)
@@ -320,7 +321,9 @@ Claude 可以逐段返回文本，Codex 普通审阅按消息返回。原生自�
   ACP 用 `session/set_config_option` 或 `session/set_model`。明确拒绝模型时使用默认模型并显示提示。
 - 思考强度的选项来自当前模型的列表。终端模式按 `effort_args` 添加参数。用户已用额外参数设置强度时沿用用户的值，
   例如 `-c model_reasoning_effort=low` 会覆盖任务选择，其他 `-c` 配置不受影响。聊天模式下，Claude 使用相同的启动参数，
-  Codex 通过 `turn/start` 传入模型和强度，改动从下一轮生效。
+  Codex 通过 `turn/start` 传入模型和强度，改动从下一轮生效。模型提供 `persistent` 时，界面将它单独显示为 ∞。
+- 速度独立于思考强度。仅在模型列表提供 Fast 时显示开关，终端按 `speed_args` 传参并保留用户已有的设置。
+  Codex 聊天通过 `serviceTierForTurn` 为新一轮指定速度，恢复默认时省略该字段，沿用会话设置。
 
 只有 `schema`、`id`、`name`、`command` 必填。写了不认识的字段会报错，免得拼错了没发现。
 图标是单色 SVG（16×16），当作遮罩用，颜色取 `icon_color`；没有图标时显示首字母。

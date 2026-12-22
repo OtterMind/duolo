@@ -40,12 +40,14 @@ impl Models {
     }
 
     fn supports(&self, choice: &ModelSelection) -> bool {
-        self.find(choice.model.as_deref())
-            .is_some_and(|m| choice.effort.as_ref().is_none_or(|effort| m.efforts.contains(effort)))
+        self.find(choice.model.as_deref()).is_some_and(|m| {
+            choice.effort.as_ref().is_none_or(|effort| m.efforts.contains(effort))
+                && (choice.fast.is_none() || m.fast_tier.is_some())
+        })
     }
 
     fn select(&mut self, link: &Link, mut choice: ModelSelection, opening: bool) {
-        if opening && choice.model.is_none() && choice.effort.is_none() {
+        if opening && choice.model.is_none() && choice.effort.is_none() && choice.fast.is_none() {
             return;
         }
         // The menu may have refreshed since this session opened. Recheck an unfamiliar choice.
@@ -66,10 +68,10 @@ impl Models {
             }
         }
         if !opening {
-            if !self.offered.is_empty() && !self.supports(&choice) {
-                choice.effort = None;
-            }
             let info = self.find(choice.model.as_deref());
+            if !self.offered.is_empty() {
+                choice.effort = choice.effort.filter(|level| info.is_some_and(|m| m.efforts.contains(level)));
+            }
             // turn/start overrides persist across turns. Omitting either field would keep its old value.
             if choice.model.is_none() {
                 choice.model = self.defaults.model.clone().or_else(|| info.map(|m| m.id.clone()));
@@ -96,12 +98,16 @@ impl Models {
             })
         };
         if let Some((model, effort)) = configured {
-            self.defaults = ModelSelection { model, effort };
-            link.inner().model_defaults = self.defaults.clone();
+            self.defaults.model = model;
+            self.defaults.effort = effort;
         }
+        self.defaults.fast = reply["serviceTier"].as_str().map(is_fast);
+        link.inner().model_defaults = self.defaults.clone();
         // A configured or resumed model can differ from the catalog default.
-        if !self.offered.is_empty() && !self.supports(&self.selected) {
-            self.selected.effort = None;
+        if !self.offered.is_empty() {
+            let level = self.selected.effort.take();
+            let info = self.find(self.selected.model.as_deref());
+            self.selected.effort = level.filter(|e| info.is_some_and(|m| m.efforts.contains(e)));
         }
     }
 }
@@ -181,7 +187,11 @@ impl Driver for Codex {
         link.rpc.notify("initialized", Value::Null);
         let mut models = lock(&self.models);
         models.allow_unlisted = spec.allow_unlisted_model;
-        models.select(link, ModelSelection { model: spec.model.clone(), effort: spec.effort.clone() }, true);
+        models.select(
+            link,
+            ModelSelection { model: spec.model.clone(), effort: spec.effort.clone(), fast: spec.fast },
+            true,
+        );
         let cwd = spec.cwd.display().to_string();
         let earlier = match &spec.session {
             Some(id) => Some(id.clone()),
@@ -238,6 +248,13 @@ impl Driver for Codex {
             if let Some(effort) = &models.selected.effort {
                 start["effort"] = json!(effort);
             }
+            // Scope speed to each new turn. Clearing the override inherits the original thread tier.
+            if let Some(fast) = models.selected.fast {
+                let info = models.find(models.selected.model.as_deref());
+                if let Some(tier) = info.and_then(|m| m.fast_tier.as_deref()) {
+                    start["serviceTierForTurn"] = json!(if fast { tier } else { "default" });
+                }
+            }
         }
         if let Some((approval, sandbox, reviewer)) = policy(link.permission()) {
             start["approvalPolicy"] = json!(approval);
@@ -271,6 +288,19 @@ impl Driver for Codex {
     }
 }
 
+fn is_fast(id: &str) -> bool {
+    matches!(id, "priority" | "fast")
+}
+
+fn fast_tier(model: &Value) -> Option<String> {
+    let tier = if let Some(tiers) = model["serviceTiers"].as_array() {
+        tiers.iter().filter_map(|t| t["id"].as_str()).find(|id| is_fast(id))
+    } else {
+        model["additionalSpeedTiers"].as_array()?.iter().filter_map(Value::as_str).find(|id| is_fast(id))
+    };
+    tier.map(str::to_owned)
+}
+
 /// The models it offers (`model/list`), every page of them.
 fn models_of(link: &Link) -> Result<Vec<ModelInfo>, Failure> {
     let mut models = Vec::new();
@@ -295,6 +325,8 @@ fn models_of(link: &Link) -> Result<Vec<ModelInfo>, Failure> {
                 description: m["description"].as_str().unwrap_or_default().to_string(),
                 default: m["isDefault"] == true,
                 hidden: m["hidden"] == true,
+                fast_tier: fast_tier(m),
+                default_fast: m["defaultServiceTier"].as_str().is_some_and(is_fast),
                 efforts: crate::efforts(&m["supportedReasoningEfforts"], |entry| entry["reasoningEffort"].as_str()),
                 default_effort: m["defaultReasoningEffort"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
             });
@@ -483,6 +515,15 @@ mod tests {
     use super::*;
 
     const CODEX: &str = include_str!("../tests/fixtures/codex-0.169.1.txt");
+
+    #[test]
+    fn speed_tiers_are_discovered_independently_of_effort() {
+        assert_eq!(fast_tier(&json!({"additionalSpeedTiers":["fast"]})).as_deref(), Some("fast"));
+        assert_eq!(fast_tier(&json!({"serviceTiers":[], "additionalSpeedTiers":["fast"]})), None);
+        assert_eq!(fast_tier(&json!({"serviceTiers":[{"id":"flex"}]})), None);
+        let tiers = json!({"serviceTiers":[{"id":"flex"},{"id":"priority"}]});
+        assert_eq!(fast_tier(&tiers).as_deref(), Some("priority"));
+    }
 
     fn messages() -> Vec<Value> {
         CODEX.lines().filter_map(|l| l.strip_prefix("<< ")).map(|l| serde_json::from_str(l).unwrap()).collect()

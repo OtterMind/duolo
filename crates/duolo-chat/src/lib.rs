@@ -150,6 +150,8 @@ pub struct Spec {
     pub model: Option<String>,
     /// Reasoning effort requested for this model, where supported.
     pub effort: Option<String>,
+    /// A speed override independent of reasoning effort.
+    pub fast: Option<bool>,
     /// Optional ACP extension for session-free model discovery.
     pub acp_model_list: Option<String>,
     /// The selected provider may accept models outside its advertised catalog.
@@ -160,6 +162,7 @@ pub struct Spec {
 struct ModelSelection {
     model: Option<String>,
     effort: Option<String>,
+    fast: Option<bool>,
 }
 
 /// Effort ids are protocol values. Keep the agent's order and ignore empty and duplicate entries.
@@ -664,15 +667,15 @@ impl Chat {
     }
 
     /// Defaults reported when opening this conversation without a model override.
-    pub fn model_defaults(&self) -> (Option<String>, Option<String>) {
+    pub fn model_defaults(&self) -> (Option<String>, Option<String>, Option<bool>) {
         let defaults = &self.link.inner().model_defaults;
-        (defaults.model.clone(), defaults.effort.clone())
+        (defaults.model.clone(), defaults.effort.clone(), defaults.fast)
     }
 
     /// Schedule a model change without interrupting a turn or waiting for protocol requests.
-    pub fn set_model(&self, model: Option<String>, effort: Option<String>) {
+    pub fn set_model(&self, model: Option<String>, effort: Option<String>, fast: Option<bool>) {
         if self.can_set_model() {
-            self.link.inner().pending_model = Some(ModelSelection { model, effort });
+            self.link.inner().pending_model = Some(ModelSelection { model, effort, fast });
             self.link.shared.wake.notify_all();
         }
     }

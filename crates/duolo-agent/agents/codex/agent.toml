@@ -194,5 +194,6 @@ args = ["app-server", "-c", "check_for_update_on_startup=false"]
 args = ["--model", "{model}"]
 flags = ["-m"]
 effort_args = ["-c", "model_reasoning_effort={effort}"]
+speed_args = ["-c", "service_tier={speed}"]
 chat_effort = "protocol"
 strict = true

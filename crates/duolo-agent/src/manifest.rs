@@ -23,6 +23,7 @@ pub(crate) const INSTRUCTIONS_JSON: &str = "{instructions_json}";
 pub(crate) const MODEL: &str = "{model}";
 /// Replaced by the chosen reasoning level in `models.effort_args`.
 pub(crate) const EFFORT: &str = "{effort}";
+pub(crate) const SPEED: &str = "{speed}";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -311,6 +312,8 @@ pub struct ModelsSpec {
     pub until: Option<String>,
     /// Optional terminal arguments for levels reported by the model catalog.
     pub effort_args: Vec<String>,
+    /// Optional terminal arguments for Fast or standard speed, independent of effort.
+    pub speed_args: Vec<String>,
     /// How chat applies an effort level, if supported.
     pub chat_effort: Option<ChatEffort>,
     /// The command listing the models, run with the account's environment in an empty folder; empty: none.
@@ -1025,6 +1028,10 @@ impl Manifest {
             ensure!(
                 models.effort_args.is_empty() || models.effort_args.iter().any(|a| a.contains(EFFORT)),
                 "models.effort_args must contain {EFFORT}"
+            );
+            ensure!(
+                models.speed_args.is_empty() || models.speed_args.iter().any(|a| a.contains(SPEED)),
+                "models.speed_args must contain {SPEED}"
             );
             ensure!(models.chat_effort.is_none() || self.chat.is_some(), "models.chat_effort requires chat");
             ensure!(

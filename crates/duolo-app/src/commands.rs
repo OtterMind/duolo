@@ -919,9 +919,10 @@ pub async fn set_task_model(
     agent: u32,
     model: Option<String>,
     effort: Option<String>,
+    fast: Option<bool>,
     restart: bool,
 ) -> Res<()> {
-    blocking(app, move |state| host::set_task_model(state, task, agent, model, effort, restart)).await
+    blocking(app, move |state| host::set_task_model(state, task, agent, model, effort, fast, restart)).await
 }
 
 /// 设置里的权限和每种 Agent 多带的参数、环境变量。

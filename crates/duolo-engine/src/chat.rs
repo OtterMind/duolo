@@ -234,6 +234,7 @@ impl Engine {
             allow_unlisted_model: self.accounts.used.get(&key).is_some_and(|account| !plugin.strict_models(account)),
             model,
             effort,
+            fast: self.chosen_fast(key),
         };
         let session_env = self.tool_session(key);
         if protocol == Protocol::Acp && !session_env.is_empty() {

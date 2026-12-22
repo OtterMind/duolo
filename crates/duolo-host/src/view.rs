@@ -275,6 +275,9 @@ pub struct ModelControlsView {
     pub effort: Option<String>,
     pub default_model: Option<String>,
     pub default_effort: Option<String>,
+    pub fast: Option<bool>,
+    pub default_fast: Option<bool>,
+    pub supports_speed: bool,
 }
 
 /// An agent started without the model chosen for its task: the event's number (closing the note remembers it), the
@@ -924,6 +927,7 @@ pub struct ModelsView {
     /// Terminal preferences set by the user's own launch arguments.
     pub model_overridden: bool,
     pub effort_overridden: bool,
+    pub speed_overridden: bool,
 }
 
 /// 设置里的权限，和每种 Agent（插件 id）多带的参数、环境变量。
@@ -1357,10 +1361,13 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             return None;
         }
         let live = engine.can_set_model_live(key);
-        let (default_model, default_effort) = engine.model_defaults(key);
+        let (default_model, default_effort, default_fast) = engine.model_defaults(key);
         Some(ModelControlsView {
             default_model,
             default_effort,
+            default_fast,
+            supports_speed: chat || plugin.picks_speed(),
+            fast: selected.and_then(|m| m.fast),
             supports_effort: plugin.picks_effort(chat),
             live,
             // The account whose models apply: the running chat's, else the one it starts with next. Without one

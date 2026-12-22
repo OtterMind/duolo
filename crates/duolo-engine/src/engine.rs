@@ -283,7 +283,7 @@ pub(crate) fn check_repo_in(root: &Path, repo: &Path) -> Result<()> {
 /// The model chosen for a new task's writer, `kind`.
 fn model_of(opts: &TaskOptions, kind: &AgentKind) -> Option<duolo_core::TaskModel> {
     let id = opts.model.as_deref().map(str::trim).filter(|m| !m.is_empty())?;
-    Some(duolo_core::TaskModel { agent: kind.clone(), id: id.to_string(), effort: None, since: 0 })
+    Some(duolo_core::TaskModel { agent: kind.clone(), id: id.to_string(), effort: None, fast: None, since: 0 })
 }
 
 /// 新任务的标题：选项里给了就用它，否则取需求的第一行。
@@ -3154,7 +3154,7 @@ impl Engine {
         let mut args = prefs.args.clone();
         args.extend(self.tool_args(key, plugin));
         let model = self.terminal_model(key).model;
-        args.extend(self.terminal_effort_args(key, model.as_deref(), &prefs.args));
+        args.extend(self.terminal_tuning_args(key, model.as_deref(), &prefs.args));
         let start = Start {
             role: agent.role,
             resume,

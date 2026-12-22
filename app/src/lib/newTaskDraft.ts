@@ -10,7 +10,8 @@ export function reusableTask(project: Project | undefined, prompt: string, opts:
       opts.model || opts.account != null || opts.permission || opts.dir || opts.repos?.length) return;
   const norm = (path: string) => path.replace(/\\/g, "/");
   return project.tasks.find((task) => {
-    if (!task.untitled || task.model || task.modelControls?.effort || task.account != null || task.permission || task.checkouts?.length) return false;
+    if (!task.untitled || task.model || task.modelControls?.effort || task.modelControls?.fast != null ||
+        task.account != null || task.permission || task.checkouts?.length) return false;
     const repo = task.repo ? `${project.root}/${task.repo}` : project.root;
     const writer = writerOf(task);
     return (!opts.repo || norm(opts.repo) === norm(repo)) &&

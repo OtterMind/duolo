@@ -31,14 +31,20 @@ interface PanelProps {
   name: string;
   options: string[];
   level: string | null;
+  fast: boolean | null;
+  onSpeed(fast: boolean): void;
+  onReset(): void;
+  onPersistent(): void;
   keyboard: boolean;
   pending: boolean;
   onModels(): void;
-  onPick(level: string | null): void;
+  onPick(level: string): void;
   onDone(): void;
 }
 
-function EffortPanel({ name, options, level, keyboard, pending, onModels, onPick, onDone }: PanelProps) {
+function EffortPanel({
+  name, options, level, fast, keyboard, pending, onModels, onPick, onSpeed, onReset, onPersistent, onDone,
+}: PanelProps) {
   const t = useT();
   const [showFocus, setShowFocus] = useState(keyboard);
   const [preview, setPreview] = useState<string | null>(null);
@@ -77,18 +83,20 @@ function EffortPanel({ name, options, level, keyboard, pending, onModels, onPick
       }}
     >
       <div className="effort-heading">
-        <button
-          type="button"
-          className="effort-lowest"
-          aria-label={t("model.effort.lowest")}
-          title={t("model.effort.lowest")}
-          disabled={!steps.length}
-          onClick={() => onPick(steps[0])}
-        >
-          <Zap size={15} strokeWidth={1.65} />
-        </button>
+        {fast !== null && (
+          <button
+            type="button"
+            className="effort-fast"
+            aria-pressed={fast}
+            title={t("model.fastHint")}
+            onClick={() => onSpeed(!fast)}
+          >
+            <Zap size={13} strokeWidth={1.8} />
+            {t("model.fast")}
+          </button>
+        )}
         <div className="effort-center">
-          <div className="effort-value ellipsis" title={label}>{label}</div>
+          {options.length > 0 && <div className="effort-value ellipsis" title={label}>{label}</div>}
           <button
             type="button"
             className="effort-model"
@@ -106,7 +114,7 @@ function EffortPanel({ name, options, level, keyboard, pending, onModels, onPick
           className="effort-reset"
           aria-label={t("model.effort.reset")}
           title={t("model.effort.reset")}
-          onClick={() => onPick(null)}
+          onClick={onReset}
         >
           <RotateCcw size={15} strokeWidth={1.7} />
         </button>
@@ -154,7 +162,7 @@ function EffortPanel({ name, options, level, keyboard, pending, onModels, onPick
             title={t("model.effort.persistent")}
             aria-label={t("model.effort.persistent")}
             aria-pressed={persistent}
-            onClick={() => onPick(persistent ? null : "persistent")}
+            onClick={onPersistent}
           >
             <InfinityIcon size={17} strokeWidth={1.6} />
           </button>
@@ -179,6 +187,7 @@ interface Menu {
   keyboard: boolean;
   model: string | null;
   effort: string | null;
+  fast: boolean | null;
 }
 
 /** A single picker for the writer's model and the levels offered by its current account. */
@@ -194,14 +203,18 @@ export function TaskModelMenu({ task, agent, controls, onConfirm, onError }: Pro
   }, [models, terminal, controls.defaultModel]);
   const modelLocked = terminal && models?.modelOverridden;
   const effortLocked = terminal && models?.effortOverridden;
+  const speedLocked = terminal && models?.speedOverridden;
   const restart = isLive(agent.status) && !controls.live;
   const [menu, setMenu] = useState<Menu | null>(null);
   const [saving, setSaving] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
+  const beforePersistent = useRef<{ model: string; effort: string | null } | null>(null);
   const requested = task.model ?? null;
   const id = task.modelNote ? null : requested;
   const find = (key: string | null) => list.find((m) => key ? m.id === key : m.default);
   const options = (key: string | null) => controls.supportsEffort && !effortLocked ? find(key)?.efforts ?? [] : [];
+  const hasSpeed = (key: string | null) => controls.supportsSpeed && !speedLocked && !!find(key)?.fastTier;
+  const defaultFast = (key: string | null) => controls.defaultFast ?? find(key)?.defaultFast ?? false;
   const nameOf = (key: string | null) => {
     const info = find(key);
     return info ? modelName(info) : key ?? controls.defaultModel ?? t("model.default");
@@ -209,22 +222,28 @@ export function TaskModelMenu({ task, agent, controls, onConfirm, onError }: Pro
   const defaultLevel = (key: string | null) => (!key ? controls.defaultEffort : null) ?? find(key)?.defaultEffort ?? null;
   const available = options(id);
   const effort = !task.modelNote && controls.effort && available.includes(controls.effort) ? controls.effort : null;
+  const fast = !task.modelNote && hasSpeed(id) ? controls.fast ?? null : null;
   const name = nameOf(id);
   const hasEffort = !modelLocked && available.length > 0;
-  const level = menu && !restart && menu.model === id ? menu.effort : effort;
+  const hasPanel = hasEffort || hasSpeed(id);
+  const current = menu && !restart && menu.model === id ? menu : { effort, fast };
+  const level = current.effort;
+  const accelerated = !modelLocked && hasSpeed(id) && (current.fast ?? defaultFast(id));
   const label = hasEffort ? effortName(t, level ?? defaultLevel(id)) : null;
   const title = modelLocked ? t("model.fromSettings")
-    : [t(hasEffort ? "model.effort.choose" : "model.title"), name, label].filter(Boolean).join(" · ");
+    : [t(hasEffort ? "model.effort.choose" : "model.title"), name, label, accelerated && t("model.fast")].filter(Boolean).join(" · ");
   const choices = menu ? options(menu.model) : [];
+  const canToggle = menu && hasSpeed(menu.model);
   const close = () => {
     setMenu(null);
     opener.current?.focus({ preventScroll: true });
   };
-  const apply = (model: string | null, next: string | null) => {
+  const apply = (model: string | null, next: string | null, speed: boolean | null) => {
     const keepOpen = menu?.page === "effort" && !restart;
     if (!keepOpen) close();
-    if (requested === model && (keepOpen ? menu.effort : controls.effort) === next) return;
-    const run = () => api.setTaskModel(task.id, agent.id, model, next, restart);
+    const before = keepOpen ? menu : controls;
+    if (requested === model && before.effort === next && (before.fast ?? null) === speed) return;
+    const run = () => api.setTaskModel(task.id, agent.id, model, next, speed, restart);
     if (restart) {
       onConfirm({
         title: t("permission.restartTitle", { agent: agent.name }),
@@ -233,7 +252,7 @@ export function TaskModelMenu({ task, agent, controls, onConfirm, onError }: Pro
         run,
       });
     } else {
-      if (keepOpen) setMenu({ ...menu, effort: next });
+      if (keepOpen) setMenu({ ...menu, effort: next, fast: speed });
       setSaving(true);
       void run().catch((error) => {
         setMenu(null);
@@ -245,12 +264,29 @@ export function TaskModelMenu({ task, agent, controls, onConfirm, onError }: Pro
     if (!menu) return;
     const supported = options(model);
     const next = menu.effort && supported.includes(menu.effort) ? menu.effort : null;
-    // Pick both settings before asking to restart a running terminal.
-    if (supported.length && (restart || requested === model)) {
-      setMenu({ ...menu, page: "effort", model, effort: next });
+    const speed = hasSpeed(model) ? menu.fast : null;
+    // Pick settings before asking to restart a running terminal.
+    if ((supported.length || hasSpeed(model)) && (restart || requested === model)) {
+      setMenu({ ...menu, page: "effort", model, effort: next, fast: speed });
     } else {
-      apply(model, next);
+      apply(model, next, speed);
     }
+  };
+
+  const togglePersistent = () => {
+    if (!menu) return;
+    const model = find(menu.model)?.id;
+    if (!model) return;
+    const fallback = defaultLevel(menu.model);
+    if ((menu.effort ?? fallback) !== "persistent") {
+      beforePersistent.current = { model, effort: menu.effort };
+      apply(menu.model, "persistent", menu.fast);
+      return;
+    }
+    const saved = beforePersistent.current;
+    const last = saved?.model === model ? saved.effort : null;
+    const normal = fallback === "persistent" ? choices.find((e) => e !== "persistent") ?? null : null;
+    apply(menu.model, last && choices.includes(last) ? last : normal, menu.fast);
   };
 
   return (
@@ -281,10 +317,10 @@ export function TaskModelMenu({ task, agent, controls, onConfirm, onError }: Pro
           catalog.onOpen();
           const button = e.currentTarget;
           const right = button.getBoundingClientRect().right - button.closest("footer")!.getBoundingClientRect().left;
-          setMenu({ page: hasEffort ? "effort" : "model", right, keyboard: !e.detail, model: id, effort });
+          setMenu({ page: hasPanel ? "effort" : "model", right, keyboard: !e.detail, model: id, effort, fast });
         }}
       >
-        <Cpu size={14} strokeWidth={1.75} />
+        {accelerated ? <Zap className="model-fast" size={14} strokeWidth={1.8} /> : <Cpu size={14} strokeWidth={1.75} />}
         <span className="model-name ellipsis">{modelLocked ? t("model.title") : name}</span>
         {label && <span className="effort-name ellipsis">{label}</span>}
       </button>
@@ -293,7 +329,7 @@ export function TaskModelMenu({ task, agent, controls, onConfirm, onError }: Pro
           onClose={close}
           style={{ left: `clamp(10px, ${menu.right}px - var(--menu-width), 100% - var(--menu-width) - 10px)` }}
         >
-          {menu.page === "effort" && choices.length ? (
+          {menu.page === "effort" && (choices.length || canToggle) ? (
             <EffortPanel
               name={nameOf(menu.model)}
               options={choices}
@@ -301,8 +337,12 @@ export function TaskModelMenu({ task, agent, controls, onConfirm, onError }: Pro
               level={menu.effort ?? defaultLevel(menu.model)}
               pending={restart && menu.model !== requested}
               onModels={() => setMenu({ ...menu, page: "model" })}
-              onPick={(choice) => apply(menu.model, choice)}
-              onDone={() => apply(menu.model, menu.effort)}
+              fast={canToggle ? menu.fast ?? defaultFast(menu.model) : null}
+              onSpeed={(speed) => apply(menu.model, menu.effort, speed)}
+              onPick={(choice) => apply(menu.model, choice, menu.fast)}
+              onPersistent={togglePersistent}
+              onReset={() => apply(menu.model, null, null)}
+              onDone={() => apply(menu.model, menu.effort, menu.fast)}
             />
           ) : (
             <ModelOptions
@@ -310,8 +350,8 @@ export function TaskModelMenu({ task, agent, controls, onConfirm, onError }: Pro
               list={list.filter((m) => !m.hidden)}
               selected={menu.model ?? undefined}
               pick={(m) => selectModel(m?.id ?? null)}
-              hint={t(effortLocked ? "model.fromSettings" : controls.live ? "model.nextTurn" : "model.taskHint")}
-              onBack={choices.length ? () => setMenu({ ...menu, page: "effort" }) : undefined}
+              hint={t(effortLocked || speedLocked ? "model.fromSettings" : controls.live ? "model.nextTurn" : "model.taskHint")}
+              onBack={choices.length || canToggle ? () => setMenu({ ...menu, page: "effort" }) : undefined}
             />
           )}
         </Popover>

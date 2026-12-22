@@ -2810,5 +2810,9 @@
   "projectRepos.resetBase": "改回从当前检出的分支开始",
   "projectRepos.remove": "移除",
   "projectRepos.done": "完成",
-  "sidebar.cloning": "克隆中 {percent}%"
+  "sidebar.cloning": "克隆中 {percent}%",
+  "crash.window": "窗口出了问题，无法显示。",
+  "crash.pane": "这个任务的页面出了问题，无法显示。其他任务不受影响。",
+  "crash.reload": "重新加载窗口",
+  "crash.retry": "重试"
 }

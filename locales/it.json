@@ -2810,5 +2810,9 @@
   "projectRepos.resetBase": "Riparti dal branch attivo",
   "projectRepos.remove": "Rimuovi",
   "projectRepos.done": "Fatto",
-  "sidebar.cloning": "Clonazione {percent}%"
+  "sidebar.cloning": "Clonazione {percent}%",
+  "crash.window": "La finestra ha riscontrato un problema e non può essere mostrata.",
+  "crash.pane": "La pagina di questa attività ha riscontrato un problema e non può essere mostrata. Le altre attività funzionano ancora.",
+  "crash.reload": "Ricarica finestra",
+  "crash.retry": "Riprova"
 }

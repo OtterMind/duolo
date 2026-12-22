@@ -2810,5 +2810,9 @@
   "projectRepos.resetBase": "Repartir de la branche extraite",
   "projectRepos.remove": "Retirer",
   "projectRepos.done": "Terminé",
-  "sidebar.cloning": "Clonage {percent} %"
+  "sidebar.cloning": "Clonage {percent} %",
+  "crash.window": "La fenêtre a rencontré un problème et ne peut pas s'afficher.",
+  "crash.pane": "La page de cette tâche a rencontré un problème et ne peut pas s'afficher. Les autres tâches fonctionnent toujours.",
+  "crash.reload": "Recharger la fenêtre",
+  "crash.retry": "Réessayer"
 }

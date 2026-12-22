@@ -2810,5 +2810,9 @@
   "projectRepos.resetBase": "Start from the checked-out branch again",
   "projectRepos.remove": "Remove",
   "projectRepos.done": "Done",
-  "sidebar.cloning": "Cloning {percent}%"
+  "sidebar.cloning": "Cloning {percent}%",
+  "crash.window": "This window ran into a problem and couldn't be shown.",
+  "crash.pane": "This task's page ran into a problem and couldn't be shown. Other tasks still work.",
+  "crash.reload": "Reload window",
+  "crash.retry": "Try again"
 }

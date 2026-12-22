@@ -2810,5 +2810,9 @@
   "projectRepos.resetBase": "Yeniden çalışılan daldan başla",
   "projectRepos.remove": "Kaldır",
   "projectRepos.done": "Bitti",
-  "sidebar.cloning": "Klonlanıyor %{percent}"
+  "sidebar.cloning": "Klonlanıyor %{percent}",
+  "crash.window": "Pencerede bir sorun oluştu ve gösterilemiyor.",
+  "crash.pane": "Bu görevin sayfasında bir sorun oluştu ve gösterilemiyor. Diğer görevler çalışmaya devam ediyor.",
+  "crash.reload": "Pencereyi yeniden yükle",
+  "crash.retry": "Tekrar dene"
 }

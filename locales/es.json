@@ -2810,5 +2810,9 @@
   "projectRepos.resetBase": "Volver a partir de la rama actual",
   "projectRepos.remove": "Quitar",
   "projectRepos.done": "Listo",
-  "sidebar.cloning": "Clonando {percent} %"
+  "sidebar.cloning": "Clonando {percent} %",
+  "crash.window": "La ventana tuvo un problema y no se puede mostrar.",
+  "crash.pane": "La página de esta tarea tuvo un problema y no se puede mostrar. Las demás tareas siguen funcionando.",
+  "crash.reload": "Recargar ventana",
+  "crash.retry": "Reintentar"
 }

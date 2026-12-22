@@ -2810,5 +2810,9 @@
   "projectRepos.resetBase": "Kembali mulai dari branch yang aktif",
   "projectRepos.remove": "Hapus",
   "projectRepos.done": "Selesai",
-  "sidebar.cloning": "Mengkloning {percent}%"
+  "sidebar.cloning": "Mengkloning {percent}%",
+  "crash.window": "Jendela mengalami masalah dan tidak dapat ditampilkan.",
+  "crash.pane": "Halaman tugas ini mengalami masalah dan tidak dapat ditampilkan. Tugas lain tetap berjalan.",
+  "crash.reload": "Muat ulang jendela",
+  "crash.retry": "Coba lagi"
 }

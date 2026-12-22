@@ -24,6 +24,7 @@ import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
 import { useVoice, type VoiceTarget } from "./lib/voice";
 import { cloneOverall, useProjectAdder } from "./lib/projects";
 import { AddProject } from "./components/AddProject";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { agentOptions, noAgentInstalled, type AgentChoice, type AgentOption } from "./lib/agents";
 import { useEnvironment } from "./lib/useEnvironment";
 import { Sidebar, type PreparingTask, type SearchCommand } from "./components/Sidebar";
@@ -1104,47 +1105,49 @@ export function App() {
             render={(id) => {
               const { task, project } = panes.find((p) => p.task.id === id)!;
               const active = id === current.task.id;
+              // One task failing to render leaves the sidebar and the other panes working.
               return (
-                <TaskView
-                  key={task.id}
-                  project={project.id}
-                  task={task}
-                  bot={
-                    snap && task.id === snap.bot
-                      ? {
-                          plans: snap.plans,
-                          ask: snap.botAsk,
-                          tasks: userProjects(snap).flatMap((p) => p.tasks),
-                          projects: userProjects(snap).length,
-                          onOpenTask: openTask,
-                        }
-                      : undefined
-                  }
-                  voice={voice}
-                  setVoiceTarget={active ? setChatTarget : noVoiceTarget}
-                  reviewOpen={reviewOpen === task.id}
-                  agents={agentOptions(checksOn(task.host, env))}
-                  envStatus={envStatus}
-                  compact={panes.length >= 3}
-                  pane={
-                    split
-                      ? {
-                          zoomed: zoom === task.id,
-                          onZoom: () => {
-                            openTask(task.id);
-                            setZoom((z) => (z === task.id ? null : task.id));
-                          },
-                          onClose: () => closePane(task.id),
-                        }
-                      : undefined
-                  }
-                  onReviewOpenChange={(open) => setReviewOpen(open ? task.id : null)}
-                  onHandoff={() => setHandoff(task.id)}
-                  onSplit={split ? undefined : toggleSplit}
-                  onConfirm={setConfirm}
-                  onClose={() => requestClose(task.id)}
-                  onError={fail}
-                />
+                <ErrorBoundary key={task.id} scope="pane">
+                  <TaskView
+                    project={project.id}
+                    task={task}
+                    bot={
+                      snap && task.id === snap.bot
+                        ? {
+                            plans: snap.plans,
+                            ask: snap.botAsk,
+                            tasks: userProjects(snap).flatMap((p) => p.tasks),
+                            projects: userProjects(snap).length,
+                            onOpenTask: openTask,
+                          }
+                        : undefined
+                    }
+                    voice={voice}
+                    setVoiceTarget={active ? setChatTarget : noVoiceTarget}
+                    reviewOpen={reviewOpen === task.id}
+                    agents={agentOptions(checksOn(task.host, env))}
+                    envStatus={envStatus}
+                    compact={panes.length >= 3}
+                    pane={
+                      split
+                        ? {
+                            zoomed: zoom === task.id,
+                            onZoom: () => {
+                              openTask(task.id);
+                              setZoom((z) => (z === task.id ? null : task.id));
+                            },
+                            onClose: () => closePane(task.id),
+                          }
+                        : undefined
+                    }
+                    onReviewOpenChange={(open) => setReviewOpen(open ? task.id : null)}
+                    onHandoff={() => setHandoff(task.id)}
+                    onSplit={split ? undefined : toggleSplit}
+                    onConfirm={setConfirm}
+                    onClose={() => requestClose(task.id)}
+                    onError={fail}
+                  />
+                </ErrorBoundary>
               );
             }}
           />

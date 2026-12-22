@@ -89,6 +89,13 @@ function key(key: string, init: KeyboardEventInit = {}) {
 const finish = () => click(".add-primary");
 const settle = () => act(async () => await new Promise((r) => setTimeout(r, 10)));
 const folderNames = () => [...host.querySelectorAll(".add-folder .repo-name")].map((r) => r.textContent);
+function clickBackdrop() {
+  const backdrop = host.querySelector<HTMLElement>(".scrim")!;
+  act(() => {
+    backdrop.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    backdrop.click();
+  });
+}
 
 it("starts a new project from a name, kept across dismissal and failure, then cleared after success", async () => {
   const open = host.querySelector<HTMLElement>("#open")!;
@@ -198,6 +205,25 @@ it("adds a chosen folder that isn't a repository with the repositories in it, on
   add.mockResolvedValueOnce("work");
   await finish();
   expect(add).toHaveBeenCalledWith("/Users/me/work", null);
+});
+
+it("keeps the dropped folder open on backdrop clicks until the user dismisses or removes it", async () => {
+  await act(async () => root.render(<StrictMode><Window start={{ path: "/work/drop", n: 1 }} /></StrictMode>));
+  await click("#open");
+  clickBackdrop();
+  expect(folderNames()).toEqual(["drop"]);
+  expect(hint()).toContain("server, client");
+  expect(add).not.toHaveBeenCalled();
+  key("Escape");
+  expect(host.querySelector(".scrim")).toBeNull();
+
+  await click("#open");
+  await click(".add-head .icon-btn");
+  expect(host.querySelector(".scrim")).toBeNull();
+  await click("#open");
+  await click(".add-folder .icon-btn");
+  clickBackdrop();
+  expect(host.querySelector(".scrim")).toBeNull();
 });
 
 it("opens with a folder dropped on the window, its repositories listed, and goes back to the box without it", async () => {

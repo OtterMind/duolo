@@ -246,6 +246,14 @@ pub async fn export_csv(app: AppHandle, data: String) -> Res<()> {
     blocking(app.clone(), move |_| crate::platform::export_csv(&app, data)).await
 }
 
+/// Hand the PNG bytes to the native save picker off the UI thread.
+#[tauri::command]
+pub async fn export_diagram(app: AppHandle, request: tauri::ipc::Request<'_>) -> Res<()> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err(UserError::ImageUnavailable.into()) };
+    let data = data.clone();
+    blocking(app.clone(), move |_| crate::platform::export_diagram(&app, &data)).await
+}
+
 /// Keeps an image file picked or dropped into a message, for sending with it.
 #[tauri::command]
 pub async fn save_image_file(app: AppHandle, path: String) -> Res<Image> {

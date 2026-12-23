@@ -5,9 +5,20 @@
 // 点击就不经过输入法；指针回来、或者开始打字时（期间没有点别处），把焦点还给它。
 // 指针停在外面时按的第一个键已经发给了页面：字会跟着输入法进到输入框，回车、方向键这类会丢一次。
 
-/** 暂时拿走焦点的输入框。 */
+import { modKey } from "./platform";
+
+/** The input that temporarily gave up focus. */
 let parked: HTMLElement | null = null;
 
+/** Return true when the key belongs to a page selection and restoring focus would clear it. */
+function keepSelection(e: KeyboardEvent): boolean {
+  if (document.activeElement !== document.body) return false;
+  const modifier = ["Meta", "Control", "Alt", "Shift"].includes(e.key);
+  const copy = modKey(e) && e.code === "KeyC";
+  return (modifier || copy) && document.getSelection()?.type === "Range";
+}
+
+/** Park the focused input while the pointer is away and restore it on return or typing. */
 export function parkFocusOffInput() {
   document.addEventListener(
     "pointerover",
@@ -31,10 +42,12 @@ export function parkFocusOffInput() {
     },
     true,
   );
-  // 指针还在外面就开始打字：先把焦点还回去。
+  // Restore focus on typing, but let WebKit copy a page selection. Focusing a textarea
+  // clears that selection on the modifier keydown, before the native Copy command runs.
   document.addEventListener(
     "keydown",
-    () => {
+    (e) => {
+      if (keepSelection(e)) return;
       if (parked?.isConnected && document.activeElement === document.body) parked.focus({ preventScroll: true });
       parked = null;
     },

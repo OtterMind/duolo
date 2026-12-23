@@ -1,0 +1,56 @@
+diff --git a/dist/text/label.js b/dist/text/label.js
+--- a/dist/text/label.js
++++ b/dist/text/label.js
+@@ -471,7 +471,8 @@
+ const OPEN_BEFORE = `\\s<${OPEN}`;
+ const CURRENCY = '€£¥¢°±‰';
+-const RE_BREAK = new RegExp(`(?<=[^${OPEN_BEFORE}-])-(?=[^\\d$${NO_START}-])|` +
+-    `(?:(?<=[^${OPEN_BEFORE}])[${DASH_AFTER}]|…)(?=[^-${NO_START}])|` +
+-    `(?=[^${OPEN_BEFORE}—]—).|—(?=[^-—${NO_START}])|\\?(?=[^${NO_START}])|` +
++// Safari 15 has no lookbehind. Check the preceding character only for dash candidates.
++const OPEN_OR_SPACE = new RegExp('[' + OPEN_BEFORE + ']');
++const RE_BREAK = new RegExp(`(?=[^${OPEN_BEFORE}—]—).|—(?=[^-—${NO_START}])|\\?(?=[^${NO_START}])|` +
++    `(-)(?=[^\\d$${NO_START}-])|([${DASH_AFTER}])(?=[^-${NO_START}])|…(?=[^-${NO_START}])|` +
+     `[!"#%&)-,.:;=>\\\\\\]|}~](?=[([{<])|` +
+     `\\$(?=[%${CURRENCY}])|[%${CURRENCY}](?=[$%${CURRENCY}])|` +
+@@ -486,5 +487,12 @@
+     while (at <= from || (at === from + 1 && `-${DASH_AFTER}`.includes(s[from]))) {
+         RE_BREAK.lastIndex = at;
+-        at = (RE_BREAK.exec(s)?.index ?? Infinity) + 1;
++        let match = RE_BREAK.exec(s);
++        while (match && (match[1] || match[2])) {
++            const prev = s[match.index - 1];
++            if (prev && !OPEN_OR_SPACE.test(prev) && !(match[1] && prev === '-'))
++                break;
++            match = RE_BREAK.exec(s);
++        }
++        at = (match?.index ?? Infinity) + 1;
+     }
+     return at;
+diff --git a/dist/text/markdown-warning.js b/dist/text/markdown-warning.js
+--- a/dist/text/markdown-warning.js
++++ b/dist/text/markdown-warning.js
+@@ -19,5 +19,6 @@
+ // or a file extension, and neither next to a blank or another mark. So `snake_case`,
+ // `my_file_name.ts`, `__init__.py`, `2*3*4`, `a * b * c`, `[*]` and a lone `*` are text.
+-const RE_PAIR = /\$\$[\s\S]*?\$\$|`[^`]*`|(?<!\w)(\*\*?|__?)[^\s*_][^\n]*?(?<![\s*_])\1(?!\.?\w)/g;
++// At a non-word prefix, '*' has no word boundary and '_' has one.
++const RE_PAIR = /\$\$[\s\S]*?\$\$|`[^`]*`|(?:(?=\*)\B|(?=_)\b)(\*\*?|__?)(?=[^\s*_])[^\n]*?[^\s*_]\1(?!\.?\w)/g;
+ // A pair's match starts with its mark, `*` or `_`, which sort between math's `$` and a code
+ // span's backtick. Plain labels without `*` or `_` skip the regex altogether.
+@@ -131,6 +132,6 @@
+ // cspell:disable-next-line
+ const HTML_ONLY_TAGS = new Set('blockquote button code dd div dl dt font form h1 h2 h3 h4 h5 h6 header hr iframe input kbd label li main mark nav ol p pre script section small span style svg table tbody td th thead tr ul'.split(' '));
+-const RE_HTML = /\$\$[\s\S]*?\$\$|`[^`\r\n]*`|(?<!<)<(\/?)([a-z][a-z0-9]*)(?=[\s/>])([^<>]*)>/gi;
+-const RE_HTML_MD = /\\[!-/:-@[-`{-~]|\$\$[\s\S]*?\$\$|`[^`\r\n]*`|(?<!<)<(\/?)([a-z][a-z0-9]*)(?=[\s/>])([^<>]*)>/gi;
++const RE_HTML = /\$\$[\s\S]*?\$\$|`[^`\r\n]*`|<(\/?)([a-z][a-z0-9]*)(?=[\s/>])([^<>]*)>/gi;
++const RE_HTML_MD = /\\[!-/:-@[-`{-~]|\$\$[\s\S]*?\$\$|`[^`\r\n]*`|<(\/?)([a-z][a-z0-9]*)(?=[\s/>])([^<>]*)>/gi;
+ function linkMetaToken(line, i, marks) {
+     const ch = line[i];
+@@ -179,5 +180,5 @@
+     for (let m = re.exec(scan); m; m = re.exec(scan)) {
+         const name = m[2];
+-        if (name === undefined)
++        if (name === undefined || scan[m.index - 1] === '<')
+             continue;
+         const tag = name.toLowerCase();

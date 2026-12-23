@@ -1,0 +1,2 @@
+patchedDependencies:
+  '@mermaid-js/core@13.0.0': patches/mermaid-core-safari15.patch

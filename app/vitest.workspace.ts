@@ -38,5 +38,7 @@ export default defineWorkspace([
       css: { include: [/styles\.css/, /src\/plugins\/[^/]+\/[^/]+\.css/] },
       browser: { enabled: true, provider: "playwright", name: "webkit", headless: true, viewport: { width: 1280, height: 800 } },
     },
+    // A late dependency optimization would reload WebKit during the first diagram test.
+    optimizeDeps: { include: ["@mermaid-js/mermaid-base", "@mermaid-js/diagram-sequence", "@mermaid-js/diagram-flowchart"] },
   },
 ]);

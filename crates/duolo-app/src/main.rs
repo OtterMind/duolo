@@ -336,6 +336,7 @@ fn main() {
             commands::session_preview,
             commands::resume_command,
             commands::export_csv,
+            commands::export_diagram,
             commands::save_image,
             commands::save_image_file,
             commands::discard_image,

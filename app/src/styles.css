@@ -3067,6 +3067,7 @@ body.is-dragging-pane * {
 .md ul,
 .md ol,
 .md pre,
+.md .md-sequence,
 .md blockquote,
 .md .md-table {
   margin: 0 0 12px;
@@ -3151,6 +3152,64 @@ body.is-dragging-pane * {
   color: var(--text);
   font-size: 0.86em;
   line-height: 1.6;
+}
+.diagram-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+  user-select: none;
+}
+.diagram-tools .icon-btn:not(:disabled) { color: var(--muted); }
+.diagram-tools .icon-btn:not(:disabled):hover { color: var(--text); }
+.diagram-error { color: var(--del); font-size: 12px; }
+.md-sequence pre {
+  margin: 0;
+  max-height: 75vh;
+  overflow: auto;
+}
+.md-sequence img {
+  display: block;
+  margin: 0 auto;
+  cursor: zoom-in;
+}
+.diagram-scrim { padding: 24px; }
+.diagram-dialog {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--code-block);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.diagram-dialog .diagram-tools {
+  justify-content: center;
+  padding: 6px;
+  background: var(--side);
+  border-bottom: 1px solid var(--line);
+}
+.diagram-percent {
+  width: 5ch;
+  font-variant-numeric: tabular-nums;
+}
+.diagram-viewport {
+  flex: 1;
+  display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
+  user-select: none;
+  cursor: grab;
+  touch-action: none;
+}
+.diagram-viewport:active { cursor: grabbing; }
+.diagram-viewport img {
+  flex: none;
+  margin: auto;
+  align-self: flex-start;
 }
 .md blockquote {
   padding: 0 0 0 12px;

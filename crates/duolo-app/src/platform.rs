@@ -5,17 +5,32 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The destination comes exclusively from a native save dialog. No caller-supplied paths or overwrites.
+/// Let the user choose a new CSV file for the exported text.
 pub fn export_csv(app: &tauri::AppHandle, data: String) -> anyhow::Result<()> {
+    export_file(app, "export.csv", "csv", data.as_bytes())
+}
+
+/// Save a raster diagram so that opening it outside the WebView cannot run SVG content.
+pub fn export_diagram(app: &tauri::AppHandle, data: &[u8]) -> anyhow::Result<()> {
+    anyhow::ensure!(data.starts_with(b"\x89PNG\r\n\x1a\n"), "invalid PNG");
+    export_file(app, "diagram.png", "png", data)
+}
+
+/// Only the native picker selects the destination. Never overwrite an existing file.
+fn export_file(app: &tauri::AppHandle, name: &str, ext: &str, data: &[u8]) -> anyhow::Result<()> {
     use std::io::Write;
     use tauri_plugin_dialog::DialogExt;
-    let Some(file) = app.dialog().file().add_filter("CSV", &["csv"]).set_file_name("export.csv").blocking_save_file()
-    else {
+    let picker = app.dialog().file().add_filter(ext.to_ascii_uppercase(), &[ext]).set_file_name(name);
+    let Some(file) = picker.blocking_save_file() else {
         return Ok(());
     };
-    let path = file.into_path()?.with_extension("csv");
-    let mut out = std::fs::OpenOptions::new().create_new(true).write(true).open(path)?;
-    out.write_all(data.as_bytes())?;
+    let path = file.into_path()?.with_extension(ext);
+    let mut out = std::fs::OpenOptions::new().create_new(true).write(true).open(&path)?;
+    if let Err(err) = out.write_all(data) {
+        drop(out);
+        let _ = std::fs::remove_file(path);
+        return Err(err.into());
+    }
     Ok(())
 }
 

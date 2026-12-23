@@ -1632,6 +1632,7 @@ export const api = {
   /** Keeps an image for a message on this computer; the body goes as raw bytes. */
   saveImage: (data: Uint8Array) => invokeLocal<Image>("save_image", data),
   exportCsv: (data: string) => invokeLocal<void>("export_csv", { data }),
+  exportDiagram: (png: Uint8Array) => invokeLocal<void>("export_diagram", png),
   saveImageFile: (path: string) => invokeLocal<Image>("save_image_file", { path }),
   /** Deletes an image taken out of a message before it was sent; never one a task has. */
   discardImage: (id: string) => void invokeLocal<void>("discard_image", { id }).catch(() => {}),

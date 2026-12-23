@@ -101,7 +101,7 @@ const AGENTS = [
   { id: "kilo", name: "Kilo Code" },
   { id: "cline", name: "Cline" },
   { id: "goose", name: "goose" },
-  { id: "codebuddy", name: "CodeBuddy" },
+  { id: "codebuddy", name: "WorkBuddy Code" },
   { id: "dsh", name: "DeepSeek Harness" },
   { id: "hermes", name: "Hermes" },
   { id: "antigravity", name: "Antigravity" },

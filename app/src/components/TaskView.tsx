@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CircleDot, Folder, GitBranch, GripVertical } from "lucide-react";
+import { Folder, GitBranch, GripVertical } from "lucide-react";
 
 import { useT } from "../i18n";
 
@@ -30,6 +30,9 @@ import { beginPaneDrag } from "../lib/paneDrag";
 import { openViewFor } from "../lib/viewRequests";
 import { PluginTaskPanel } from "./PluginTaskPanel";
 import { PaneDivider } from "./PaneDivider";
+import { IssueActions } from "../plugins/views";
+import { panelContext } from "../lib/pluginContext";
+import { useNativePlugin } from "../lib/bundledPlugins";
 import { TaskToolbar } from "./TaskToolbar";
 import { AgentTerminal } from "./AgentTerminal";
 import { AccountNoteBar } from "./AccountNoteBar";
@@ -78,6 +81,7 @@ function TaskBody(props: Props) {
   const { active, setActive } = useTaskContext();
   const { task, voice, reviewOpen, agents, onReviewOpenChange, onClose, onError } = props;
   const t = useT();
+  const issuesPlugin = useNativePlugin("task_sources", "github_issues");
   const agent = writerOf(task) ?? task.agents[0];
   const chat = agent.surface === "chat";
   // Remote hosts do not provide the tool session required to resolve references.
@@ -191,13 +195,13 @@ function TaskBody(props: Props) {
           </span>
         )}
         {task.issue && (
-          <button
-            className="topbar-issue"
-            title={t("issue.openInBrowser", { number: task.issue.number, title: task.issue.title })}
-            onClick={() => void api.openUrl(task.issue!.url).catch(onError)}
-          >
-            <CircleDot size={12} strokeWidth={1.75} className="issue-open" />#{task.issue.number}
-          </button>
+          <IssueActions
+            // Another computer's task: its checkout isn't here for gh or glab to run in.
+            ctx={issuesPlugin && !task.host ? panelContext(issuesPlugin) : null}
+            repo={task.checkouts?.length ? `${task.worktree}/${task.checkouts[0].name}` : task.worktree}
+            issue={task.issue}
+            onOpen={() => void api.openUrl(task.issue!.url).catch(onError)}
+          />
         )}
         <span className="grow" data-tauri-drag-region />
         <TaskToolbar

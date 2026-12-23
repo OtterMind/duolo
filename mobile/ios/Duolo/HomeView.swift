@@ -140,7 +140,9 @@ struct HomeView: View {
         case _ where model.overview == nil:
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.bg)
         case .tasks:
-            TaskListView(open: open, newTask: { newTask = NewTask() }, barHidden: $barHidden)
+            // Only while it is the tab shown: kept alive under another, its list still moves (a sheet closing, rows coming
+            // in), which would hide the bar on a tab with no way to bring it back.
+            TaskListView(open: open, newTask: { newTask = NewTask() }, barHidden: shown == .tasks ? $barHidden : .constant(false))
         case .bot:
             if let bot = model.botRow {
                 // "All tasks" under the tasks at work means all of them, whatever project the list picked last.

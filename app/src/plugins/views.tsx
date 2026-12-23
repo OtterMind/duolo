@@ -4,7 +4,8 @@
 import type { ComponentType } from "react";
 import type { PluginWindowProps, PluginTaskProps } from "../ui";
 
-export { IssueMenu, looksLikeIssue } from "./github-issues/IssueMenu";
+export { IssueMenu, looksLikeIssueLink } from "./github-issues/IssueMenu";
+export { IssueActions } from "./github-issues/IssueActions";
 
 type PluginUi = { taskViews?: Record<string, ComponentType<PluginTaskProps>>; views?: Record<string, ComponentType<PluginWindowProps>> };
 

@@ -29,10 +29,10 @@ struct SettingsView: View {
                 if let account = model.homeAccount {
                     Section(t("mobile.duoloAccount.title")) {
                         HStack(spacing: 12) {
-                            Icon("mail").foregroundStyle(Palette.muted)
-                            Text(account.email).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle)
+                            Icon("mail").foregroundStyle(Color.secondary)
+                            Text(account.email).foregroundStyle(Color.primary).lineLimit(1).truncationMode(.middle)
                         }
-                        Button(t("mobile.duoloAccount.signOut")) { confirmSignOut = true }.foregroundStyle(Palette.text)
+                        Button(t("mobile.duoloAccount.signOut")) { confirmSignOut = true }.foregroundStyle(Color.primary)
                         Button(t("mobile.duoloAccount.delete"), role: .destructive) { confirmDelete = true }.foregroundStyle(Palette.bad)
                     }
                 }
@@ -40,7 +40,7 @@ struct SettingsView: View {
                     // The computer's AI accounts; greyed out with why on a computer that can't tell.
                     let accounts = model.availability(Feature.accounts)
                     row("person", t("account.title")) {
-                        if let why = accounts.explanation(t) { note(why, Palette.dim) }
+                        if let why = accounts.explanation(t) { note(why, Color.secondary) }
                     } action: {
                         if accounts.isAvailable { showAccounts = true }
                     }
@@ -59,8 +59,7 @@ struct SettingsView: View {
                             Text(t("mobile.settings.dark")).tag("dark")
                         }
                     }
-                    .tint(Palette.muted)
-                    Toggle(t("mobile.settings.followTheme"), isOn: $model.followTheme)
+                    .tint(Color.secondary)
                 }
                 SystemAccess()
                 if let computer = model.current {
@@ -74,12 +73,14 @@ struct SettingsView: View {
                             .foregroundStyle(Palette.greenText)
                     }
                     PrivacyPolicyLink()
-                    Button(t("mobile.settings.licenses")) { showLicenses = true }.foregroundStyle(Palette.text)
+                    Button(t("mobile.settings.licenses")) { showLicenses = true }.foregroundStyle(Color.primary)
                 } footer: {
                     Text(t("mobile.settings.version", ["version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""]))
                 }
             }
         }
+        // Form supplies its own grouped surfaces, independent of the desktop palette.
+        .foregroundStyle(Color.primary)
         .background(Color(uiColor: .systemGroupedBackground))
         .environment(\.locale, t.locale)
         .alert(
@@ -136,7 +137,7 @@ struct SettingsView: View {
         let current = computer.id == model.current?.id
         return row("device-desktop", computer.name) {
             if current {
-                note(linkLabel(t), model.computerOnline ? Palette.greenText : Palette.dim)
+                note(linkLabel(t), model.computerOnline ? Palette.greenText : Color.secondary)
                 if model.computers.count > 1 { Icon("check", size: 14).foregroundStyle(Palette.greenText) }
             }
         } action: {
@@ -161,8 +162,8 @@ struct SettingsView: View {
         let trailing = trailing()
         return Button(action: action) {
             HStack(spacing: 12) {
-                Icon(icon).foregroundStyle(Palette.muted)
-                Text(label).foregroundStyle(Palette.text).lineLimit(1)
+                Icon(icon).foregroundStyle(Color.secondary)
+                Text(label).foregroundStyle(Color.primary).lineLimit(1)
                 Spacer(minLength: 8)
                 trailing
             }

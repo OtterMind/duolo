@@ -10,16 +10,19 @@ use duolo_core::UserError;
 mod include;
 pub use include::{build_dirs, copy_ignored, ignored_to_copy, INCLUDE_FILE};
 mod changes;
-mod github;
+mod hosting;
 mod merge;
 
 pub use changes::{
-    changed_files, diff_text, file_diff, ChangeKind, Changes, DiffLine, FileChange, FileDiff, Hunk, LineKind,
+    changed_files, diff_text, file_diff, parse_patch, ChangeKind, Changes, DiffLine, FileChange, FileDiff, Hunk,
+    LineKind,
 };
-pub use github::{
-    account_repos, create_pull_request, github_repo, merge_unpushed, pr_status, pr_target, pull_request_body,
-    push_check, push_merged, set_pull_request_body, AccountRepo, Checks, Gh, GitHubRepo, PrStatus, PrTarget,
-    PullRequest, PullRequestDraft,
+pub use hosting::{
+    account_repos, create_pull_request, diagnose, github_repo, hosting, identify, locate, merge_unpushed, pr_target,
+    pull_request_body, push_check, push_merged, review_bases, review_for_branch, set_pull_request_body, stack_of,
+    template, AccountRepo, Check, Checks, Diagnosis, Forge, ForgeRepo, Gh, GitHubRepo, GitLabRepo, Glab, Hosting,
+    Identity, LineAt, Located, MergeHow, Mergeable, Note, Person, PrTarget, PullRequest, PullRequestDraft, RateLimit,
+    RemoteFile, RemoteFiles, Review, ReviewEdit, ReviewState, StackEntry, Thread,
 };
 pub use merge::{check_merge, commit_changes, merge_check, merge_into_base, MergeCheck, Merged};
 
@@ -167,7 +170,7 @@ fn split_remote<'a>(name: &'a str, remotes: &[String]) -> Option<(&'a str, &'a s
 }
 
 /// How long fetching from a remote may take before it is given up (a server that doesn't answer, a dead connection).
-const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+pub(crate) const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Fetches the remotes' branches (`git fetch --all --prune`), never asking for a password. Takes seconds and needs the
 /// network: never while holding the engine's lock. Given up after [`FETCH_TIMEOUT`].
@@ -246,7 +249,7 @@ pub fn branches_can_be_made(root: &Path, names: &[&str]) -> bool {
 }
 
 /// Runs git that talks to a remote: never asking for a password, and ended with all it started after `timeout`.
-fn git_within(dir: &Path, args: &[&str], timeout: std::time::Duration) -> Result<()> {
+pub(crate) fn git_within(dir: &Path, args: &[&str], timeout: std::time::Duration) -> Result<()> {
     let mut cmd = git_command();
     cmd.arg("-C").arg(dir).args(args);
     cmd.env("GIT_TERMINAL_PROMPT", "0").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());

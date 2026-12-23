@@ -1724,6 +1724,7 @@ impl Engine {
             model: model_of(opts, &writer_kind),
             root,
             companions,
+            review_watches: Vec::new(),
         };
         Ok(NewTask { task, repo, like: None, make_dir: false, links, skip_setup: false })
     }
@@ -1777,6 +1778,7 @@ impl Engine {
             model: model_of(opts, &writer_kind),
             root: None,
             companions: Vec::new(),
+            review_watches: Vec::new(),
         };
         Ok(NewTask { task, repo: folder, like: None, make_dir: false, links: Vec::new(), skip_setup: false })
     }
@@ -3943,7 +3945,12 @@ pub(crate) mod tests {
         engine.start_agent(key).unwrap();
         engine.relaunch(key).unwrap();
         let restarted = engine.session_id(key).unwrap();
-        thread::sleep(Duration::from_millis(300));
+        // Until the resume has quit (a loaded machine, a Windows runner, takes more than a moment to start `sh`).
+        let until = Instant::now() + Duration::from_secs(10);
+        while engine.early_exit(key).is_none() && Instant::now() < until {
+            assert!(engine.retry_failed_resumes().is_empty(), "not started again with the request");
+            thread::sleep(Duration::from_millis(50));
+        }
         assert!(engine.retry_failed_resumes().is_empty(), "not started again with the request");
         assert_eq!(engine.session_id(key), Some(restarted));
         assert!(engine.early_exit(key).is_some(), "said to have quit at once");

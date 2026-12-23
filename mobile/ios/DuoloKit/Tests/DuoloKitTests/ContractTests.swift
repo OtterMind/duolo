@@ -116,9 +116,10 @@ extension JSONValue {
                 #expect(claude[0].exhaustedAt == 1_795_369_000_000 && claude[0].windows[0].level == "critical" && claude[0].windows[1].model == "Opus")
                 #expect(claude[0].extra == .spend(currency: "USD", spent: 12.5, limit: 50.25) && claude[0].plan == "Max 5x")
                 #expect(claude[1].inUse == 2 && claude[1].windows[0].percent == 82.5 && claude[1].windows[0].runsOutAt == 1_795_370_900_000)
+                #expect(claude[1].extra == .balance(currency: "CNY", balance: 42.5) && claude[0].renewsAt == nil)
                 #expect(claude[2].signedIn == false && claude[2].problem == "signedOut" && claude[2].email.isEmpty && claude[2].checkedAt == nil)
                 let codex = a.agents[1].accounts[0]
-                #expect(codex.extra == .credits(balance: 3.75, unlimited: false) && codex.resetCredits == 2 && codex.windows.isEmpty && codex.problem == "expired")
+                #expect(codex.extra == .credits(balance: 3.75, unlimited: false) && codex.resetCredits == 2 && codex.renewsAt == 1_797_753_600_000 && codex.windows.isEmpty && codex.problem == "expired")
             case .tokenUsage(let r) where r.request == nil:
                 kinds.append("tokenUsage")
                 #expect(r.hourly && r.days == 1 && r.total.total == 0 && r.agents.isEmpty && r.buckets.isEmpty)
@@ -548,6 +549,18 @@ extension JSONValue {
                 default: nil
                 }
             #expect(summary == expected, "\(c["name"].string)")
+        }
+    }
+
+    @Test func folds() throws {
+        let c = contract["folds"]
+        let (rows, folds) = TaskRow.fold(TaskRow.rows(try c["tasks"].array.map(task)))
+        #expect(rows.map(\.id) == c["rows"].array.compactMap(\.int))
+        #expect(folds.map(\.name) == c["folds"].array.map { $0["name"].string })
+        #expect(folds.map(\.project) == c["folds"].array.map { $0["project"].string })
+        for (fold, want) in zip(folds, c["folds"].array) {
+            #expect(fold.rows.map(\.id) == want["rows"].array.compactMap(\.int), "\(fold.name)")
+            #expect(Int64(fold.active) == want["active"].int, "\(fold.name)")
         }
     }
 

@@ -1,8 +1,19 @@
 import { useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { ChevronRight, Plus, Trash2, TriangleAlert } from "lucide-react";
 
 import { useT } from "../i18n";
-import { api, type AcpListing, type CustomAgent, type LaunchSettings, type Permission } from "../lib/api";
+import {
+  api,
+  type AcpListing,
+  type AgentUpdates,
+  type Check,
+  type CustomAgent,
+  type LaunchSettings,
+  type Permission,
+} from "../lib/api";
+import { agentOptions, canSetUp, type AgentOption } from "../lib/agents";
+import { isOlder, requestAgentUpdate, versionFor } from "../lib/agentUpdates";
 import {
   agentPermission,
   loadLaunchSettings,
@@ -15,18 +26,38 @@ import {
 } from "../lib/permissions";
 import { useHosts } from "../lib/hosts";
 import { agentEnabled, allPlugins, loadHostAgents, loadPlugins, pluginsOn, usePluginsRevision } from "../lib/plugins";
+import { requestSetup } from "../lib/setup";
 import { AgentIcon } from "./AgentIcon";
+import { CopyCommand, FOLD_MISSING } from "./AgentMenu";
 
 /**
- * 设置里的"Agent"：不问你能做多少事（所有 Agent 一起设，五档直接列出来），每种 Agent 单独的权限、启动时多带的参数和
- * 环境变量（收起时一行摘要，点开再改）。规则见 `crates/duolo-engine/src/permissions.rs`。
+ * Settings' "Agents": how much agents may do without asking (one setting for all, the levels listed), and for each
+ * agent its own permission, extra arguments and environment variables (a one-line summary, opened to edit). Each row
+ * also says whether the agent is installed, which version and whether a newer one is out, and offers to install,
+ * update or sign in (as the guide's first step does): installed ones first, those not installed folded behind one row
+ * when many. The newest releases are the background check's (`agent_updates.rs`), not asked again here: opening the
+ * page costs no network. Rules in `crates/duolo-engine/src/permissions.rs`.
  */
-export function AgentSettings({ onError }: { onError(err: unknown): void }) {
+export function AgentSettings({ env, onError }: { env: Check[] | null; onError(err: unknown): void }) {
   const t = useT();
   const [settings, setSettings] = useState<LaunchSettings | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [releases, setReleases] = useState<AgentUpdates | null>(null);
+  const [checkUpdates, setCheckUpdates] = useState<boolean | null>(null);
   usePluginsRevision();
-  const agents = allPlugins().filter((p) => p.id !== "shell" && agentEnabled(p.id));
+  // What the environment check found for each one; none while it runs, or for an agent it doesn't list.
+  const options = new Map(agentOptions(env).map((a) => [a.id, a]));
+  const checks = new Map((env ?? []).filter((c) => c.kind === "agent").map((c) => [c.agent, c]));
+  const rank = (o: AgentOption | undefined) => (!o || o.installed ? 0 : o.app || o.tooOld ? 1 : 2);
+  const agents = allPlugins()
+    .filter((p) => p.id !== "shell" && agentEnabled(p.id))
+    .sort((a, b) => rank(options.get(a.id)) - rank(options.get(b.id)));
+  // Folded: those not installed, except one too old, one whose desktop app is installed, and the one opened.
+  const kept = (id: string) => rank(options.get(id)) < 2 || id === open;
+  const folded = agents.filter((p) => !kept(p.id)).length;
+  const showMissing = expanded || folded < FOLD_MISSING || agents.every((p) => options.get(p.id)?.installed === false);
+  const shown = showMissing ? agents : agents.filter((p) => kept(p.id));
   // Agents are added on this computer, or on a connected remote host (which has agents of its own).
   const connected = useHosts().filter((h) => h.status.state === "connected");
   const [where, setWhere] = useState<string | undefined>(undefined);
@@ -34,7 +65,14 @@ export function AgentSettings({ onError }: { onError(err: unknown): void }) {
 
   useEffect(() => {
     loadLaunchSettings().then(setSettings, onError);
+    api.checkAgentUpdates().then(setCheckUpdates, onError);
   }, [onError]);
+  // The background check's newest releases, and each later check's.
+  useEffect(() => {
+    const unlisten = listen<AgentUpdates>("agent-updates", (e) => setReleases(e.payload));
+    void api.agentUpdates().then(setReleases, () => {});
+    return () => void unlisten.then((f) => f());
+  }, []);
 
   const save = (next: LaunchSettings) => {
     setSettings(next);
@@ -70,10 +108,13 @@ export function AgentSettings({ onError }: { onError(err: unknown): void }) {
       <p className="settings-hint settings-after">{t("agentSettings.scheduled")}</p>
       <div className="settings-group-title">{t("agentSettings.each")}</div>
       <div className="settings-card settings-folds">
-        {agents.map((p) => (
+        {shown.map((p) => (
           <AgentLaunch
             key={p.id}
             agent={p.id}
+            option={options.get(p.id)}
+            check={checks.get(p.id)}
+            latest={releases?.enabled ? versionFor(releases.latest, p.id) : undefined}
             name={p.name}
             custom={p.custom}
             chatOnly={p.chatOnly}
@@ -84,6 +125,34 @@ export function AgentSettings({ onError }: { onError(err: unknown): void }) {
             onError={onError}
           />
         ))}
+        {!showMissing && (
+          <div className="settings-fold">
+            <button className="settings-fold-head" onClick={() => setExpanded(true)}>
+              <ChevronRight size={14} strokeWidth={1.75} className="dim" />
+              <span className="grow settings-hint">{t("newTask.moreAgents", { count: folded })}</span>
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="settings-card">
+        <label className="settings-row">
+          <span className="grow">
+            {t("update.agentCheck")}
+            <span className="settings-hint">{t("update.agentCheckHint")}</span>
+          </span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={checkUpdates ?? false}
+            disabled={checkUpdates === null}
+            onChange={(e) => {
+              const on = e.target.checked;
+              setCheckUpdates(on);
+              setReleases((r) => r && { ...r, enabled: on });
+              api.setCheckAgentUpdates(on).catch(onError);
+            }}
+          />
+        </label>
       </div>
       {connected.length > 0 && (
         <>
@@ -342,6 +411,9 @@ function AcpRegistry({ host, onAdded, onError }: { host?: string; onAdded(id: st
 
 function AgentLaunch({
   agent,
+  option,
+  check,
+  latest: newest,
   name,
   custom,
   chatOnly,
@@ -352,6 +424,12 @@ function AgentLaunch({
   onError,
 }: {
   agent: string;
+  /** What the environment check found; undefined while it runs or for one it doesn't list. */
+  option: AgentOption | undefined;
+  /** The same check as it came, for the installed version and whether Duolo can run its own update. */
+  check: Check | undefined;
+  /** Its newest release, when the background check is on and found one. */
+  latest: string | undefined;
   name: string;
   custom: boolean;
   /** Its extra arguments would go only to a terminal it doesn't have. */
@@ -407,19 +485,63 @@ function AgentLaunch({
   ]
     .filter(Boolean)
     .join(" · ");
+  // Not installed at all (one too old is installed, only behind).
+  const missing = !!option && !option.installed && !option.tooOld;
+  const version = option?.installed ? (check?.version ?? "") : "";
+  const newer = !!version && !!newest && isOlder(version, newest);
+  const status = !option
+    ? summary
+    : option.tooOld
+      ? t("newTask.tooOld", option.tooOld)
+      : !option.installed
+        ? option.app
+          ? t("newTask.appInstalled", { app: option.app })
+          : t("newTask.notInstalled")
+        : [
+            option.signedIn === false && t("setup.notSignedIn"),
+            newer ? t("settings.agentNewer", { version, latest: newest! }) : version,
+            summary,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+  // One thing to do, the most needed first: install or update one too old, sign in, then update to a newer release.
+  const action = !option
+    ? null
+    : canSetUp(option)
+      ? option.tooOld
+        ? { label: t("setup.update"), title: t("setup.updateTitle", { agent: name }), run: () => requestSetup(agent) }
+        : { label: t("setup.install"), title: t("setup.installTitle", { agent: name }), run: () => requestSetup(agent) }
+      : option.installed && option.signedIn === false && option.canSignIn
+        ? { label: t("setup.signIn"), title: t("setup.signInTitle", { agent: name }), run: () => requestSetup(agent) }
+        : newer && check?.updatable
+          ? { label: t("setup.update"), title: t("setup.updateTitle", { agent: name }), run: () => requestAgentUpdate(agent) }
+          : null;
 
   return (
-    <div className="settings-fold">
-      <button className="settings-fold-head" aria-expanded={open} onClick={onToggle}>
-        <AgentIcon kind={agent} size={14} />
-        <span className="grow">
-          {name}
-          <span className="settings-hint">{summary}</span>
-        </span>
-        <ChevronRight size={13} strokeWidth={2} className={open ? "is-open" : ""} />
-      </button>
+    <div className={`settings-fold ${missing ? "is-missing" : ""}`}>
+      <div className="settings-fold-top">
+        <button className="settings-fold-head" aria-expanded={open} onClick={onToggle}>
+          <AgentIcon kind={agent} size={14} />
+          <span className="grow">
+            {name}
+            <span className="settings-hint">{status}</span>
+          </span>
+          <ChevronRight size={13} strokeWidth={2} className={open ? "is-open" : ""} />
+        </button>
+        {action && (
+          <button className="btn small" title={action.title} aria-label={action.title} onClick={action.run}>
+            {action.label}
+          </button>
+        )}
+      </div>
       {open && (
         <div className="settings-fold-body">
+          {missing && option.install && (
+            <div className="settings-row">
+              <code className="grow settings-install">{option.install}</code>
+              <CopyCommand command={option.install} />
+            </div>
+          )}
           <label className="settings-row">
             <span className="grow">{t("agentSettings.permissionOf", { agent: name })}</span>
             <select value={own ?? ""} onChange={(e) => setPermission(e.target.value)}>

@@ -4,7 +4,8 @@ import type { PanelContext } from "../../ui";
 
 export type DatabaseTarget =
   | { kind: "sqlite"; path: string }
-  | { kind: "postgres" | "mysql" | "mariadb"; host: string; port: number; database: string; user: string; tls: boolean };
+  /** Oracle: `database` is the service name. */
+  | { kind: "postgres" | "mysql" | "mariadb" | "oracle"; host: string; port: number; database: string; user: string; tls: boolean };
 
 /** For local connection and approval controls only. Never include the target in a reference. */
 export function targetAddress(target: DatabaseTarget) {
@@ -47,6 +48,20 @@ export interface DatabaseActivity {
   pending: { id: string; connection: string | null; operation: (DatabaseOperation & {paramsText: string}) | null; reason: string } | null;
 }
 export interface DatabaseRecord { id: string; complete: boolean; parameterized: boolean; task: number | null; time: number; sql: string; action: DatabaseOperation["action"]; success: boolean }
+/** Oracle's client library (Instant Client), which the Oracle driver loads: there (`ready`), being installed, or
+ *  `missing` with why. `package`: what "Download" installs on this platform (none where Oracle builds none).
+ *  `setup` (Linux): what only the administrator can do, as commands to run; empty when done and Duolo needs a
+ *  restart. */
+export interface OracleClientStatus {
+  state: "ready" | "missing" | "installing";
+  version: string | null;
+  folder: string | null;
+  error: string | null;
+  install: { running: boolean; done: number; total: number; error: string | null };
+  package: { version: string; size: number; url: string } | null;
+  setup: string[] | null;
+}
+export type OracleClientSource = { from: "download" } | { from: "file" | "folder"; path: string };
 export type DatabaseApi = ReturnType<typeof databaseApi>;
 
 export function databaseApi(ctx: PanelContext) {
@@ -87,5 +102,12 @@ export function databaseApi(ctx: PanelContext) {
   inherit: (task: number, id: string) => ctx.command<void>("inherit", { task, id }),
   /** Database addresses in the project's `.env` files. */
   detect: (root: string) => ctx.command<DatabaseFound[]>("detect", { root }),
+  oracleClient: () => ctx.command<OracleClientStatus>("oracleClient"),
+  /** Starts installing (it answers at once; follow it with `oracleClient`), or uses a folder with a client in it. */
+  installOracleClient: (source: OracleClientSource) => ctx.command<OracleClientStatus>("installOracleClient", source),
+  /** A web page in the user's browser (Oracle's license). */
+  openUrl: (url: string) => ctx.call<void>("url/open", { url }),
+  /** Text to one of a task's agents, as if the user typed it. */
+  askAgent: (task: number, agent: number, text: string) => ctx.call<void>("message/send", { task, agent, text }),
   };
 }

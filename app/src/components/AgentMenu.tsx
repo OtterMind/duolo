@@ -9,7 +9,7 @@ import { requestSetup } from "../lib/setup";
 import { AgentIcon } from "./AgentIcon";
 
 /** Fewer agents than this not installed are listed right away; more are folded behind one row. */
-const FOLD_MISSING = 4;
+export const FOLD_MISSING = 4;
 
 /**
  * Lists every agent: those not installed can't be picked and show how to install them (folded when many). Those whose

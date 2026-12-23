@@ -9,7 +9,7 @@ use rusqlite::limits::Limit;
 use rusqlite::types::{Value, ValueRef};
 use rusqlite::{params_from_iter, Batch, Connection, OpenFlags};
 
-use super::{hex, statement, Output, TIMEOUT};
+use super::{hex, statement, Output, Paging, TIMEOUT};
 
 pub(super) fn run(path: &Path, op: &Operation) -> Result<Output> {
     ensure!(path.is_absolute() && path.is_file(), "Select an existing SQLite database file");
@@ -39,7 +39,7 @@ fn execute(db: &Connection, op: &Operation) -> Result<Output> {
     let write = op.action == Action::Execute;
     let (sql, values) = statement(op,
         "SELECT 'main' AS schema, name, type FROM sqlite_schema WHERE type IN ('table','view') AND name NOT GLOB 'sqlite_*' ORDER BY name",
-        "SELECT name, type, \"notnull\", pk FROM pragma_table_xinfo(?1) ORDER BY cid", None, "instr(lower(name), lower(?1)) > 0");
+        "SELECT name, type, \"notnull\", pk FROM pragma_table_xinfo(?1) ORDER BY cid", None, "instr(lower(name), lower(?1)) > 0", Paging::Limit);
     if op.action != Action::Schema {
         db.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
             AuthAction::Attach { .. }

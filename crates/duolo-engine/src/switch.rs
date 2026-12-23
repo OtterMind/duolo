@@ -297,6 +297,7 @@ carry over, so you get this handoff instead."
             model,
             root,
             companions,
+            review_watches: Vec::new(),
         };
         Ok(NewTask { task, repo, like: Some(parent.worktree), make_dir: false, links, skip_setup: false })
     }

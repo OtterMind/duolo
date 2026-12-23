@@ -613,6 +613,10 @@ pub struct AppearanceView {
     /// 0–100.
     pub sound_volume: u8,
     pub sound_muted: bool,
+    /// Contrast of borders and secondary text, in percent.
+    pub appearance_contrast: u8,
+    /// How solid floating surfaces are, in percent.
+    pub glass_opacity: u8,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -633,6 +637,8 @@ pub struct ThemeView {
     pub plugin: String,
     /// `light` or `dark`: the page's `color-scheme`.
     pub base: &'static str,
+    /// Groups the variants of one look into one card; `None` means the plugin groups them.
+    pub family: Option<String>,
     /// CSS variable (without `--`) → value.
     pub vars: BTreeMap<String, String>,
     pub wallpaper: Option<WallpaperView>,
@@ -676,6 +682,7 @@ pub fn appearance(paths: &Paths, registry: &duolo_plugin_host::Registry) -> Appe
             label: t.label,
             plugin: t.plugin,
             base: t.base.name(),
+            family: t.family,
             vars: t.resolved.vars,
             wallpaper: t.wallpaper.map(|w| WallpaperView {
                 plugin: w.plugin,
@@ -715,6 +722,8 @@ pub fn appearance(paths: &Paths, registry: &duolo_plugin_host::Registry) -> Appe
             .collect(),
         sound_volume: settings.sound_volume(),
         sound_muted: settings.sound_muted(),
+        appearance_contrast: settings.appearance_contrast(),
+        glass_opacity: settings.glass_opacity(),
     }
 }
 
@@ -2237,10 +2246,13 @@ mod tests {
             &duolo_plugin_host::Registry::load(&paths, &duolo_plugin_host::Builtins::new(duolo_builtins::manifests())),
         );
         let ids: Vec<&str> = view.themes.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["duolo.theme-dark/dark", "duolo.theme-light/light", "acme.sakura/sakura"]);
-        let sakura = &view.themes[2];
+        assert_eq!(ids[0], "duolo.theme-dark/dark");
+        assert_eq!(ids.last().copied(), Some("acme.sakura/sakura"));
+        let sakura = view.themes.iter().find(|t| t.id == "acme.sakura/sakura").unwrap();
         assert_eq!((sakura.base, sakura.vars["bg"].as_str()), ("light", "#fff5f7"));
-        assert_eq!(view.themes[0].vars["bg"], "#161616");
+        assert_eq!(sakura.family, None, "a theme without a family is grouped by its plugin");
+        assert_eq!(view.themes[0].vars["bg"], "#0a0a0c");
+        assert_eq!((view.appearance_contrast, view.glass_opacity), (100, 80));
         assert_eq!(
             (view.theme.as_str(), view.theme_light.as_str(), view.theme_dark.as_str()),
             ("auto", "acme.sakura/sakura", "duolo.theme-dark/dark")

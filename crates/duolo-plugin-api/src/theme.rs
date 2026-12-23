@@ -79,50 +79,50 @@ use Rule::{Accent, AccentMix, Fixed, Input, Neutral, Tint};
 
 /// Every color, in the order of `styles.css`. Additive-only: themes and the phone app depend on the names.
 pub const TOKENS: &[Token] = &[
-    token("bg", Surface, Input, "#161616", "#ffffff"),
-    token("side", Surface, Neutral, "#1b1b1b", "#f6f8fa"),
-    token("sunken", Surface, Neutral, "#1f1f1f", "#f6f8fa"),
-    token("code-block", Surface, Rule::Variant("sunken"), "#1d1d1d", "#f6f8fa"),
-    token("composer", Surface, Rule::Variant("sunken"), "#1e1e1e", "#f6f8fa"),
-    token("raised", Surface, Neutral, "#222222", "#ffffff"),
-    token("input", Surface, Neutral, "#232323", "#f6f8fa"),
-    token("hover", Surface, Neutral, "#262626", "#eff2f5"),
-    token("popover", Surface, Neutral, "#262626", "#ffffff"),
-    token("dropdown", Surface, Rule::Variant("popover"), "#252525", "#ffffff"),
-    token("control", Surface, Neutral, "#2a2a2a", "#eff2f5"),
-    token("active", Surface, Neutral, "#2e2e2e", "#e6eaef"),
-    token("control-hover", Surface, Neutral, "#343434", "#e1e5ea"),
-    token("scroll-thumb", Surface, Rule::Variant("control-hover"), "#333333", "#e1e5ea"),
-    token("chip-hover", Surface, Rule::Variant("control-hover"), "#313131", "#e1e5ea"),
-    token("button-hover", Surface, Rule::Variant("control-hover"), "#353535", "#e1e5ea"),
-    token("line", Surface, Neutral, "#2a2a2a", "#e7eaee"),
-    token("border", Surface, Neutral, "#343434", "#d8dee4"),
-    token("picker-border", Surface, Rule::Variant("border"), "#303030", "#d8dee4"),
-    token("menu-divider", Surface, Rule::Variant("border"), "#333333", "#d8dee4"),
-    token("chip-border", Surface, Rule::Variant("border"), "#353535", "#d8dee4"),
-    token("line-strong", Surface, Neutral, "#383838", "#d0d7de"),
-    token("control-track", Surface, Rule::Variant("line-strong"), "#3a3a3a", "#d0d7de"),
-    token("line-focus", Surface, Neutral, "#4a4a4a", "#afb8c1"),
-    token("selection", Surface, AccentMix, "#34507a", "#ddf4ff"),
-    token("text-strong", Text, Neutral, "#f2f2f2", "#0d1117"),
-    token("text", Text, Input, "#e4e4e4", "#1f2328"),
-    token("chip-text", Text, Neutral, "#dcdcdc", "#1f2328"),
-    token("text-soft", Text, Neutral, "#cfcfcf", "#31363c"),
-    token("muted", Text, Neutral, "#a3a3a3", "#59636e"),
-    token("dim", Text, Neutral, "#767676", "#6e7781"),
-    token("placeholder", Text, Neutral, "#6f6f6f", "#8c959f"),
-    token("voice-hint", Text, Rule::Variant("placeholder"), "#6b6b6b", "#8c959f"),
-    token("faint", Text, Neutral, "#555555", "#afb8c1"),
+    token("bg", Surface, Input, "#0a0a0c", "#ffffff"),
+    token("side", Surface, Neutral, "#0e0e11", "#f6f8fa"),
+    token("sunken", Surface, Neutral, "#111114", "#f6f8fa"),
+    token("code-block", Surface, Rule::Variant("sunken"), "#101013", "#f6f8fa"),
+    token("composer", Surface, Rule::Variant("sunken"), "#121215", "#f6f8fa"),
+    token("raised", Surface, Neutral, "#151518", "#ffffff"),
+    token("input", Surface, Neutral, "#161619", "#f6f8fa"),
+    token("hover", Surface, Neutral, "#1a1a1e", "#eff2f5"),
+    token("popover", Surface, Neutral, "#1a1a1e", "#ffffff"),
+    token("dropdown", Surface, Rule::Variant("popover"), "#19191d", "#ffffff"),
+    token("control", Surface, Neutral, "#1e1e22", "#eff2f5"),
+    token("active", Surface, Neutral, "#222227", "#e6eaef"),
+    token("control-hover", Surface, Neutral, "#28282d", "#e1e5ea"),
+    token("scroll-thumb", Surface, Rule::Variant("control-hover"), "#27272c", "#e1e5ea"),
+    token("chip-hover", Surface, Rule::Variant("control-hover"), "#26262b", "#e1e5ea"),
+    token("button-hover", Surface, Rule::Variant("control-hover"), "#29292e", "#e1e5ea"),
+    token("line", Surface, Neutral, "#1c1c21", "#e7eaee"),
+    token("border", Surface, Neutral, "#26262c", "#d8dee4"),
+    token("picker-border", Surface, Rule::Variant("border"), "#242429", "#d8dee4"),
+    token("menu-divider", Surface, Rule::Variant("border"), "#25252b", "#d8dee4"),
+    token("chip-border", Surface, Rule::Variant("border"), "#28282e", "#d8dee4"),
+    token("line-strong", Surface, Neutral, "#2e2e35", "#d0d7de"),
+    token("control-track", Surface, Rule::Variant("line-strong"), "#303038", "#d0d7de"),
+    token("line-focus", Surface, Neutral, "#3d3d47", "#afb8c1"),
+    token("selection", Surface, AccentMix, "#22365c", "#ddf4ff"),
+    token("text-strong", Text, Neutral, "#f6f7f9", "#0d1117"),
+    token("text", Text, Input, "#e9eaee", "#1f2328"),
+    token("chip-text", Text, Neutral, "#dfe0e5", "#1f2328"),
+    token("text-soft", Text, Neutral, "#cfd0d6", "#31363c"),
+    token("muted", Text, Neutral, "#9a9ba3", "#59636e"),
+    token("dim", Text, Neutral, "#6c6d76", "#6e7781"),
+    token("placeholder", Text, Neutral, "#63646c", "#8c959f"),
+    token("voice-hint", Text, Rule::Variant("placeholder"), "#606169", "#8c959f"),
+    token("faint", Text, Neutral, "#4b4c54", "#afb8c1"),
     token("code", Text, Fixed, "#e8c08a", "#953800"),
     token("link", Text, Accent, "#8fb2f7", "#0969da"),
     token("link-strong", Text, Accent, "#c9d8fb", "#0550ae"),
     with_rgb("focus", Text, Input, "#6e9bf5", "#0969da"),
     token("accent-strong", Text, Accent, "#1f6feb", "#0969da"),
-    token("inverse", Surface, Neutral, "#e8e8e8", "#1f2328"),
-    token("primary-button", Surface, Rule::Variant("inverse"), "#e4e4e4", "#1f2328"),
+    token("inverse", Surface, Neutral, "#e9eaee", "#1f2328"),
+    token("primary-button", Surface, Rule::Variant("inverse"), "#e5e6ea", "#1f2328"),
     token("inverse-hover", Surface, Neutral, "#ffffff", "#0d1117"),
-    token("on-inverse", Text, Neutral, "#141414", "#ffffff"),
-    token("on-primary-button", Text, Rule::Variant("on-inverse"), "#161616", "#ffffff"),
+    token("on-inverse", Text, Neutral, "#0b0b0d", "#ffffff"),
+    token("on-primary-button", Text, Rule::Variant("on-inverse"), "#0d0d10", "#ffffff"),
     token("on-accent", Text, Fixed, "#ffffff", "#ffffff"),
     token("on-status", Text, Fixed, "#0d1117", "#ffffff"),
     with_rgb("need", Status, Fixed, "#d29922", "#9a6700"),
@@ -149,13 +149,13 @@ pub const TOKENS: &[Token] = &[
     rgb_only("diff-hunk", Status, Fixed, "#388bfd", "#0969da"),
     rgb_only("tint", Surface, Tint, "#ffffff", "#000000"),
     rgb_only("shadow", Surface, Fixed, "#000000", "#000000"),
-    token("term-foreground", Terminal, Neutral, "#d6d6d6", "#1f2328"),
-    token("term-cursor", Terminal, Neutral, "#d6d6d6", "#1f2328"),
-    token("term-cursor-accent", Terminal, Neutral, "#161616", "#ffffff"),
-    token("term-selection", Terminal, Neutral, "#3a3a3a", "#c8e1ff"),
-    token("term-scrollbar", Terminal, Neutral, "#333333", "#d0d7de"),
-    token("term-scrollbar-hover", Terminal, Neutral, "#444444", "#afb8c1"),
-    token("term-scrollbar-active", Terminal, Neutral, "#4d4d4d", "#8c959f"),
+    token("term-foreground", Terminal, Neutral, "#d9dbe0", "#1f2328"),
+    token("term-cursor", Terminal, Neutral, "#d9dbe0", "#1f2328"),
+    token("term-cursor-accent", Terminal, Neutral, "#0a0a0c", "#ffffff"),
+    token("term-selection", Terminal, Neutral, "#2a2b31", "#c8e1ff"),
+    token("term-scrollbar", Terminal, Neutral, "#26262c", "#d0d7de"),
+    token("term-scrollbar-hover", Terminal, Neutral, "#33343b", "#afb8c1"),
+    token("term-scrollbar-active", Terminal, Neutral, "#3c3d45", "#8c959f"),
     token("term-black", Terminal, Fixed, "#1e1e1e", "#24292f"),
     token("term-red", Terminal, Fixed, "#e0716c", "#cf222e"),
     token("term-green", Terminal, Fixed, "#8fc286", "#116329"),
@@ -502,11 +502,13 @@ mod tests {
         let css = include_str!("../../../app/src/styles.css");
         let start = css.find(":root {").expect(":root block");
         let block = &css[start..start + css[start..].find("\n}").expect("end of :root")];
+        // Sizes, fonts and the glass settings, not theme colors.
+        const NOT_COLORS: &[&str] =
+            &["radius", "foot-h", "sans", "mono", "glass-opacity", "glass-blur", "glass-saturation"];
         let mut in_css: BTreeMap<String, String> = BTreeMap::new();
         for line in block.lines().map(str::trim) {
             if let Some((name, value)) = line.strip_prefix("--").and_then(|l| l.split_once(':')) {
-                // Sizes and fonts, not theme colors.
-                if !matches!(name, "radius" | "foot-h" | "sans" | "mono") {
+                if !NOT_COLORS.contains(&name) {
                     in_css.insert(name.to_string(), value.trim().trim_end_matches(';').to_string());
                 }
             }
@@ -571,11 +573,11 @@ mod tests {
 
     #[test]
     fn default_task_surface_shades_and_custom_parent_overrides() {
-        let mut colors = map(&[("bg", "#161616"), ("text", "#e4e4e4"), ("accent", "#6e9bf5")]);
+        let mut colors = colors_of(Base::Dark);
         let resolved = resolve("dark", Base::Dark, &colors, &BTreeMap::new()).vars;
-        assert_eq!(resolved["composer"], "#1e1e1e");
-        assert_eq!(resolved["code-block"], "#1d1d1d");
-        assert_eq!(resolved["chip-text"], "#dcdcdc");
+        assert_eq!(resolved["composer"], Base::Dark.named("composer").hex());
+        assert_eq!(resolved["code-block"], Base::Dark.named("code-block").hex());
+        assert_eq!(resolved["chip-text"], Base::Dark.named("chip-text").hex());
         colors.insert("sunken".into(), "#292939".into());
         colors.insert("code-block".into(), "#303040".into());
         let custom = resolve("custom", Base::Dark, &colors, &BTreeMap::new()).vars;
@@ -611,7 +613,7 @@ mod tests {
         let vars = resolve("x", Base::Dark, &theme, &terminal).vars;
         assert_eq!((vars["side"].as_str(), vars["term-foreground"].as_str()), ("#101010", "#aaaaaa"));
         assert_eq!(vars["term-bright-red"], "#ff0000");
-        assert_eq!(vars["raised"], "#222222", "others are unaffected");
+        assert_eq!(vars["raised"], Base::Dark.named("raised").hex(), "others are unaffected");
     }
 
     #[test]

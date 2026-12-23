@@ -360,6 +360,7 @@ fn main() {
             commands::plugin_run,
             commands::task_actions,
             commands::set_sound,
+            commands::set_interface,
             commands::agent_defaults,
             commands::set_default_reviewer,
             commands::set_default_surface,

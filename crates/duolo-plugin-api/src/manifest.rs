@@ -501,6 +501,10 @@ pub struct ThemeSpec {
     pub label: String,
     #[serde(default)]
     pub base: Base,
+    /// Groups the light and the dark variant of one look into a single card in Settings → Appearance
+    /// (for example `lilac`). Themes without one are grouped by their plugin.
+    #[serde(default)]
+    pub family: Option<String>,
     pub colors: BTreeMap<String, String>,
     /// Keys are the names after `term-` (`foreground`, `bright-red`, …).
     #[serde(default)]

@@ -15,6 +15,15 @@ pub const AUTO: &str = "auto";
 pub const DEFAULT_DARK: &str = "duolo.theme-dark/dark";
 pub const DEFAULT_LIGHT: &str = "duolo.theme-light/light";
 
+/// The built-in theme a gone choice falls back to: the mode its id names (`…/light` or `…/dark`).
+fn built_in_of(id: &str) -> &'static str {
+    if id.ends_with("/light") {
+        DEFAULT_LIGHT
+    } else {
+        DEFAULT_DARK
+    }
+}
+
 /// One theme a plugin offers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThemeInfo {
@@ -24,6 +33,8 @@ pub struct ThemeInfo {
     /// In the current language.
     pub label: String,
     pub base: Base,
+    /// Groups the variants of one look; `None` means the plugin groups them.
+    pub family: Option<String>,
     pub resolved: Resolved,
     pub wallpaper: Option<WallpaperInfo>,
 }
@@ -82,6 +93,7 @@ pub fn themes(registry: &Registry) -> Vec<ThemeInfo> {
                 plugin: manifest.id.clone(),
                 label: plugin.text(&spec.label),
                 base: spec.base,
+                family: spec.family.clone(),
                 resolved: resolve(&spec.id, spec.base, &spec.colors, &spec.terminal),
                 wallpaper: spec.wallpaper.as_ref().and_then(|w| WallpaperInfo::new(&manifest.id, w)),
             });
@@ -209,12 +221,12 @@ impl Choice {
     }
 
     /// The theme to show given the system's mode. A theme that no longer exists (its plugin was removed or
-    /// turned off) falls back to the built-in one of the same mode.
+    /// turned off) falls back to the built-in one of the mode its id names.
     pub fn pick<'a>(&self, system_dark: bool, available: &'a [ThemeInfo]) -> Option<&'a ThemeInfo> {
         let (wanted, fallback) = match self.theme.as_str() {
             AUTO if system_dark => (self.dark.as_str(), DEFAULT_DARK),
             AUTO => (self.light.as_str(), DEFAULT_LIGHT),
-            theme => (theme, DEFAULT_DARK),
+            theme => (theme, built_in_of(theme)),
         };
         let find = |id: &str| available.iter().find(|t| t.id == id);
         let base = if fallback == DEFAULT_LIGHT { Base::Light } else { Base::Dark };
@@ -249,11 +261,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let list = themes(&registry(dir.path(), PluginState::default()));
         let ids: Vec<&str> = list.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, [DEFAULT_DARK, DEFAULT_LIGHT, "acme.sakura/sakura"]);
-        let sakura = &list[2];
-        assert_eq!((sakura.label.as_str(), sakura.base), ("Sakura", Base::Light));
+        assert_eq!(ids[0], DEFAULT_DARK, "the default dark theme comes first");
+        assert_eq!(ids.last().copied(), Some("acme.sakura/sakura"), "plugins come after the built-ins");
+        assert!(ids.contains(&DEFAULT_LIGHT));
+        // Every built-in theme names its family, so Appearance shows one card per look.
+        assert!(list.iter().filter(|t| t.plugin.starts_with("duolo.")).all(|t| t.family.is_some()));
+        let sakura = list.iter().find(|t| t.id == "acme.sakura/sakura").unwrap();
+        assert_eq!((sakura.label.as_str(), sakura.base, sakura.family.as_deref()), ("Sakura", Base::Light, None));
         assert_eq!(sakura.resolved.vars["bg"], "#fff5f7");
-        assert_eq!(list[0].resolved.vars["bg"], "#161616", "the default dark theme is today's look");
+        assert_eq!(list[0].resolved.vars["bg"], "#0a0a0c", "the default dark theme is the near-black canvas");
+    }
+
+    #[test]
+    fn built_in_themes_resolve_without_warnings() {
+        let dir = tempfile::tempdir().unwrap();
+        for theme in themes(&registry(dir.path(), PluginState::default())) {
+            assert_eq!(theme.resolved.problems, [], "{} has colors that are hard to read", theme.id);
+        }
     }
 
     #[test]
@@ -282,7 +306,8 @@ mod tests {
         let manifest = format!("{THEME}wallpaper = {{ image = \"assets/sky.webp\", behind = [\"sidebar\"] }}\n");
         std::fs::write(path.join(duolo_plugin_api::MANIFEST_FILE), manifest).unwrap();
         let list = themes(&Registry::load_from(dir.path(), PluginState::default(), &crate::registry::test_builtins()));
-        let wallpaper = list[2].wallpaper.as_ref().expect("wallpaper");
+        let wallpaper =
+            list.iter().find(|t| t.id == "acme.sakura/sakura").unwrap().wallpaper.as_ref().expect("wallpaper");
         assert_eq!((wallpaper.plugin.as_str(), wallpaper.file.as_str()), ("acme.sakura", "assets/sky.webp"));
         assert!(list[0].wallpaper.is_none());
     }
@@ -309,12 +334,13 @@ mod tests {
     fn phone_palettes() {
         let dir = tempfile::tempdir().unwrap();
         let list = themes(&registry(dir.path(), PluginState::default()));
-        let dark = phone_palette(&list[0].resolved.vars);
-        assert_eq!((dark["bg"].as_str(), dark["text"].as_str()), ("#161616", "#e4e4e4"));
+        let theme = |id: &str| list.iter().find(|t| t.id == id).unwrap();
+        let dark = phone_palette(&theme(DEFAULT_DARK).resolved.vars);
+        assert_eq!((dark["bg"].as_str(), dark["text"].as_str()), ("#0a0a0c", "#e9eaee"));
         assert_eq!((dark["green"].as_str(), dark["greenText"].as_str()), ("#07c160", "#07c160"));
         assert_eq!(dark["wait"], "#d29922");
         assert_eq!(dark.len(), 17, "every phone color: {dark:?}");
-        let light = phone_palette(&list[1].resolved.vars);
+        let light = phone_palette(&theme(DEFAULT_LIGHT).resolved.vars);
         assert_eq!((light["bg"].as_str(), light["button"].as_str()), ("#ffffff", "#e1e5ea"));
         assert_ne!(light["greenText"], "#07c160", "the brand green is too faint for text on white");
     }
@@ -330,7 +356,7 @@ mod tests {
         assert_eq!(theme.light, theme.dark, "one theme for both modes");
         let auto = Settings { theme: Some(AUTO.into()), ..Default::default() };
         let theme = phone_theme(&list, &auto).unwrap();
-        assert_eq!((theme.light["bg"].as_str(), theme.dark["bg"].as_str()), ("#ffffff", "#161616"));
+        assert_eq!((theme.light["bg"].as_str(), theme.dark["bg"].as_str()), ("#ffffff", "#0a0a0c"));
     }
 
     #[test]
@@ -338,18 +364,26 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut state = PluginState::default();
         state.plugins.insert("acme.sakura".into(), StateEntry { enabled: Some(false), ..Default::default() });
-        assert_eq!(themes(&registry(dir.path(), state)).len(), 2);
+        let ids: Vec<String> = themes(&registry(dir.path(), state)).iter().map(|t| t.id.clone()).collect();
+        assert!(!ids.iter().any(|id| id == "acme.sakura/sakura"), "a turned-off plugin offers no theme: {ids:?}");
     }
 
     #[test]
     fn disabled_builtins_stay_listed_but_offer_no_theme() {
         let tmp = tempfile::tempdir().unwrap();
         let paths = duolo_core::Paths::at(tmp.path());
-        for id in ["duolo.theme-dark", "duolo.theme-light"] {
+        // Every built-in plugin that offers themes, whatever it is called.
+        let offering: Vec<String> = Registry::load(&paths, &crate::registry::test_builtins())
+            .iter()
+            .filter(|p| p.manifest.as_ref().is_some_and(|m| !m.contributes.themes.is_empty()))
+            .map(|p| p.id().to_string())
+            .collect();
+        assert!(offering.len() > 2, "the built-in themes: {offering:?}");
+        for id in &offering {
             crate::state::set_enabled(&paths.plugin_state_file(), id, false).unwrap();
         }
         let registry = Registry::load(&paths, &crate::registry::test_builtins());
-        assert!(registry.get("duolo.theme-light").is_some() && registry.get("duolo.theme-dark").is_some());
+        assert!(offering.iter().all(|id| registry.get(id).is_some()), "still listed");
         assert!(themes(&registry).is_empty());
         crate::state::set_enabled(&paths.plugin_state_file(), "duolo.theme-light", true).unwrap();
         let available = themes(&Registry::load(&paths, &crate::registry::test_builtins()));
@@ -379,5 +413,8 @@ mod tests {
 
         let gone = Settings { theme: Some(AUTO.into()), theme_light: Some("removed/x".into()), ..Default::default() };
         assert_eq!(pick(&gone, false), DEFAULT_LIGHT, "a removed theme falls back to the built-in of that mode");
+
+        let gone_fixed = Settings { theme: Some("removed/light".into()), ..Default::default() };
+        assert_eq!(pick(&gone_fixed, false), DEFAULT_LIGHT, "a removed fixed light theme stays light");
     }
 }

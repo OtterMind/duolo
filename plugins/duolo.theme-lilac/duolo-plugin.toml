@@ -1,0 +1,20 @@
+# Lilac: a violet-tinted canvas, light and dark.
+schema = 1
+id = "duolo.theme-lilac"
+name = "Duolo Lilac"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.themes]]
+id = "light"
+label = "%theme.lilac%"
+base = "light"
+family = "lilac"
+colors = { bg = "#f7f6fb", text = "#241b33", accent = "#6b4fe0" }
+
+[[contributes.themes]]
+id = "dark"
+label = "%theme.lilac%"
+base = "dark"
+family = "lilac"
+colors = { bg = "#17141f", text = "#ece9f5", accent = "#8b74f5" }

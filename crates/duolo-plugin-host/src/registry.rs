@@ -363,8 +363,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let registry = Registry::load_from(dir.path(), PluginState::default(), &crate::registry::test_builtins());
         let dark = registry.get("duolo.theme-dark").unwrap();
-        assert_eq!(dark.text("%theme.dark%"), duolo_core::t("theme.dark"));
-        assert_ne!(dark.text("%theme.dark%"), "theme.dark");
+        assert_eq!(dark.text("%theme.duolo%"), duolo_core::t("theme.duolo"));
+        assert_ne!(dark.text("%theme.duolo%"), "theme.duolo");
         assert_eq!(dark.text("Plain"), "Plain");
     }
 

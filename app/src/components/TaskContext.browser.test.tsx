@@ -407,7 +407,9 @@ it("keeps the chat text flush left and previews selected context inside the comp
   const input = one(".chat-input textarea") as HTMLTextAreaElement;
   const rect = (selector: string) => one(selector).getBoundingClientRect();
   expect(rect(".chat-input textarea").left - rect(".chat-input").left).toBeLessThan(18);
-  expect(rect(".chat-attach").left).toBeGreaterThan(rect(".chat-input textarea").right);
+  // The attach button sits under the text, at the left of the tools row.
+  expect(rect(".chat-attach").top).toBeGreaterThan(rect(".chat-input textarea").bottom);
+  expect(rect(".chat-attach").left).toBeLessThan(rect(".chat-input textarea").right);
   const emptyHeight = rect(".chat-input").height;
   await type("Inspect ");
   await click(".chat-attach");

@@ -1,0 +1,20 @@
+# Saffron: an orange-tinted canvas, light and dark.
+schema = 1
+id = "duolo.theme-saffron"
+name = "Duolo Saffron"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.themes]]
+id = "light"
+label = "%theme.saffron%"
+base = "light"
+family = "saffron"
+colors = { bg = "#fbf7f4", text = "#2a1e17", accent = "#d9733a" }
+
+[[contributes.themes]]
+id = "dark"
+label = "%theme.saffron%"
+base = "dark"
+family = "saffron"
+colors = { bg = "#17110d", text = "#f2ebe4", accent = "#f0955a" }

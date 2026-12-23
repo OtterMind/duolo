@@ -867,6 +867,10 @@ export interface Appearance {
   /** 0–100. */
   soundVolume: number;
   soundMuted: boolean;
+  /** Contrast of borders and secondary text, in percent (50–200). */
+  appearanceContrast?: number;
+  /** How solid floating surfaces are, in percent (40–100). */
+  glassOpacity?: number;
 }
 
 export type SoundEvent = "needs_you" | "done" | "failed";
@@ -883,6 +887,8 @@ export interface ThemeView {
   label: string;
   plugin: string;
   base: "light" | "dark";
+  /** Groups the variants of one look into one card; missing means the plugin groups them. */
+  family?: string | null;
   /** CSS variable (without `--`) → value. */
   vars: Record<string, string>;
   wallpaper: Wallpaper | null;
@@ -1678,6 +1684,8 @@ export const api = {
   /** Toolbar buttons and "More" menu items of the plugins that are on; read again on `plugins-changed`. */
   taskActions: () => invoke<TaskAction[]>("task_actions"),
   setSound: (volume: number, muted: boolean) => invoke<void>("set_sound", { volume, muted }),
+  /** Settings → Appearance → Interface: contrast (50–200) and glass opacity (40–100), both in percent. */
+  setInterface: (contrast: number, glass: number) => invoke<void>("set_interface", { contrast, glass }),
   agentDefaults: () => invoke<{ writer: string; reviewer: string; surface: Surface }>("agent_defaults"),
   renameTask: (task: number, title: string) => invoke<void>("rename_task", { task, title }),
   /** The branches a task can start from: local ones (the current one first), then remote ones with no local twin.

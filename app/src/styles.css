@@ -4,50 +4,50 @@
   /* Color variables: these are what theme plugins change (see docs/plugin-p0.md, "Appearance").
      The values match theme::DARK in duolo-plugin-api; a test keeps them in sync.
      No color literals outside this block (checked by pnpm build); write translucent colors as rgba(var(--x-rgb), 0.1). */
-  --bg: #161616;
-  --side: #1b1b1b;
-  --sunken: #1f1f1f;
-  --code-block: #1d1d1d;
-  --composer: #1e1e1e;
-  --raised: #222222;
-  --input: #232323;
-  --hover: #262626;
-  --popover: #262626;
-  --dropdown: #252525;
-  --control: #2a2a2a;
-  --active: #2e2e2e;
-  --control-hover: #343434;
-  --scroll-thumb: #333333;
-  --chip-hover: #313131;
-  --button-hover: #353535;
-  --line: #2a2a2a;
-  --border: #343434;
-  --picker-border: #303030;
-  --menu-divider: #333333;
-  --chip-border: #353535;
-  --line-strong: #383838;
-  --control-track: #3a3a3a;
-  --line-focus: #4a4a4a;
-  --selection: #34507a;
-  --text-strong: #f2f2f2;
-  --text: #e4e4e4;
-  --chip-text: #dcdcdc;
-  --text-soft: #cfcfcf;
-  --muted: #a3a3a3;
-  --dim: #767676;
-  --placeholder: #6f6f6f;
-  --voice-hint: #6b6b6b;
-  --faint: #555555;
+  --bg: #0a0a0c;
+  --side: #0e0e11;
+  --sunken: #111114;
+  --code-block: #101013;
+  --composer: #121215;
+  --raised: #151518;
+  --input: #161619;
+  --hover: #1a1a1e;
+  --popover: #1a1a1e;
+  --dropdown: #19191d;
+  --control: #1e1e22;
+  --active: #222227;
+  --control-hover: #28282d;
+  --scroll-thumb: #27272c;
+  --chip-hover: #26262b;
+  --button-hover: #29292e;
+  --line: #1c1c21;
+  --border: #26262c;
+  --picker-border: #242429;
+  --menu-divider: #25252b;
+  --chip-border: #28282e;
+  --line-strong: #2e2e35;
+  --control-track: #303038;
+  --line-focus: #3d3d47;
+  --selection: #22365c;
+  --text-strong: #f6f7f9;
+  --text: #e9eaee;
+  --chip-text: #dfe0e5;
+  --text-soft: #cfd0d6;
+  --muted: #9a9ba3;
+  --dim: #6c6d76;
+  --placeholder: #63646c;
+  --voice-hint: #606169;
+  --faint: #4b4c54;
   --code: #e8c08a;
   --link: #8fb2f7;
   --link-strong: #c9d8fb;
   --focus: #6e9bf5;
   --accent-strong: #1f6feb;
-  --inverse: #e8e8e8;
-  --primary-button: #e4e4e4;
+  --inverse: #e9eaee;
+  --primary-button: #e5e6ea;
   --inverse-hover: #ffffff;
-  --on-inverse: #141414;
-  --on-primary-button: #161616;
+  --on-inverse: #0b0b0d;
+  --on-primary-button: #0d0d10;
   --on-accent: #ffffff;
   --on-status: #0d1117;
   /* Status colors follow GitHub Primer (dark): attention, danger, success; shared with the status icons and the phone app. */
@@ -83,13 +83,13 @@
   --tint-rgb: 255, 255, 255;
   --shadow-rgb: 0, 0, 0;
   /* Terminal (xterm.js colors, see lib/terminals.ts). The background is transparent; the surrounding element paints it. */
-  --term-foreground: #d6d6d6;
-  --term-cursor: #d6d6d6;
-  --term-cursor-accent: #161616;
-  --term-selection: #3a3a3a;
-  --term-scrollbar: #333333;
-  --term-scrollbar-hover: #444444;
-  --term-scrollbar-active: #4d4d4d;
+  --term-foreground: #d9dbe0;
+  --term-cursor: #d9dbe0;
+  --term-cursor-accent: #0a0a0c;
+  --term-selection: #2a2b31;
+  --term-scrollbar: #26262c;
+  --term-scrollbar-hover: #33343b;
+  --term-scrollbar-active: #3c3d45;
   --term-black: #1e1e1e;
   --term-red: #e0716c;
   --term-green: #8fc286;
@@ -106,7 +106,12 @@
   --term-bright-magenta: #d4aade;
   --term-bright-cyan: #8dd0d0;
   --term-bright-white: #f2f2f2;
-  --radius: 8px;
+  --radius: 10px;
+  /* Floating surfaces (dialogs, menus, dropdowns) let the window behind show through, blurred: --glass-opacity
+     is the share of their own color (Settings → Appearance, written by lib/theme.ts). */
+  --glass-opacity: 80%;
+  --glass-blur: 12px;
+  --glass-saturation: 1.1;
   /* The bars along the window's bottom (sidebar, terminal, side panels) share one height, so their top lines align. */
   --foot-h: 34px;
   /* Roboto 没有的字（中日韩等）落到各系统自己的字体。 */
@@ -177,13 +182,15 @@ kbd {
   margin-left: 8px;
 }
 
+/* The regions of the window sit side by side, each on its own background color: the sidebar and the docked
+   panel on the sidebar color, the tasks on the canvas. No lines and no gaps between them. */
 .app {
   display: flex;
   height: 100%;
   overflow: hidden;
 }
 
-/* ---- 侧边栏 ---- */
+/* ---- Sidebar ---- */
 
 .sidebar {
   position: relative;
@@ -192,8 +199,8 @@ kbd {
   min-width: 220px;
   display: flex;
   flex-direction: column;
-  background: var(--side);
-  border-right: 1px solid var(--line);
+  /* A soft light from the theme's accent, top left. A theme's wallpaper, when it has one, is painted over it. */
+  background: radial-gradient(120% 70% at 0% 0%, rgba(var(--focus-rgb), 0.1), transparent 62%), var(--side);
 }
 .sidebar-resizer {
   position: absolute;
@@ -795,11 +802,6 @@ body.is-resizing * {
   background: rgba(var(--tint-rgb), 0.025);
   border-right: 1px solid var(--line);
 }
-.settings-title {
-  padding: 0 10px 10px;
-  font-size: 14px;
-  font-weight: 600;
-}
 .settings-search {
   display: flex;
   align-items: center;
@@ -831,6 +833,16 @@ body.is-resizing * {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+.settings-tab-title {
+  margin: 10px 10px 4px;
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.settings-tab-group:first-of-type .settings-tab-title {
+  margin-top: 2px;
 }
 .settings-tab-group + .settings-tab-group {
   margin-top: 6px;
@@ -1528,6 +1540,16 @@ body.is-resizing * {
   margin: 0;
   font-size: 16px;
 }
+/* The page title is a breadcrumb: Settings, then the page. */
+.dialog .settings-body-head h2.settings-crumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.settings-crumb-root {
+  color: var(--dim);
+  font-weight: 500;
+}
 .dialog .settings-body-head p {
   margin: 4px 0 0;
   color: var(--dim);
@@ -1550,7 +1572,7 @@ body.is-resizing * {
   flex-direction: column;
   padding: 4px 12px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 12px;
   background: rgba(var(--tint-rgb), 0.02);
 }
 .settings-card > .settings-row + .settings-row {
@@ -1587,17 +1609,173 @@ body.is-resizing * {
   outline: none;
   border-color: var(--focus);
 }
-/* Settings → Appearance: theme cards drawn in each theme's own colors, the preview bar, plugin problems. */
-.theme-preview-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(var(--focus-rgb), 0.45);
-  background: rgba(var(--focus-rgb), 0.12);
-  font-size: 12.5px;
+/* Settings → Appearance: the color-scheme cards (a little window per mode), the theme cards (one per look,
+   a circle per variant) and the Interface sliders. Everything is drawn in the colors of the theme it shows. */
+.scheme-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
 }
+.scheme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 6px 7px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  text-align: left;
+}
+.scheme-card:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.scheme-card.is-on {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
+  color: var(--text);
+}
+.scheme-name {
+  padding: 0 4px;
+}
+/* The little window: one pane per variant, the system card clipping the light one and the dark one side by side. */
+.theme-wire {
+  position: relative;
+  display: block;
+  height: 104px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.theme-wire-pane {
+  position: absolute;
+  inset: 0;
+}
+.theme-wire-canvas {
+  position: absolute;
+  inset: 0;
+}
+.theme-wire-side {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 30%;
+  border-right: 1px solid rgba(var(--shadow-rgb), 0.12);
+}
+.theme-wire-chip {
+  position: absolute;
+  left: 5%;
+  top: 11%;
+  width: 19%;
+  height: 6px;
+  border-radius: 3px;
+}
+.theme-wire-row {
+  position: absolute;
+  left: 5%;
+  height: 5px;
+  border-radius: 3px;
+}
+.theme-wire-row.is-accent {
+  top: 27%;
+  width: 20%;
+}
+.theme-wire-row:not(.is-accent):not(.is-faint) {
+  top: 38%;
+  width: 15%;
+}
+.theme-wire-row.is-faint {
+  top: 49%;
+  width: 11%;
+  opacity: 0.6;
+}
+.theme-wire-bubble {
+  position: absolute;
+  left: 36%;
+  top: 15%;
+  width: 40%;
+  height: 17px;
+  border-radius: 6px;
+}
+.theme-wire-line {
+  position: absolute;
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--muted) 35%, transparent);
+}
+.theme-wire-line.is-long {
+  left: 36%;
+  top: 45%;
+  width: 38%;
+}
+.theme-wire-line.is-short {
+  left: 36%;
+  top: 53%;
+  width: 24%;
+}
+.theme-wire-input {
+  position: absolute;
+  left: 36%;
+  right: 6%;
+  bottom: 8%;
+  height: 18px;
+  border-radius: 6px;
+  border: 1px solid rgba(var(--shadow-rgb), 0.14);
+}
+.theme-wire-line.is-pill {
+  left: 6px;
+  top: 50%;
+  width: 44%;
+  transform: translateY(-50%);
+}
+.theme-wire-send {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  transform: translateY(-50%);
+}
+.theme-wire-card {
+  position: absolute;
+  left: 50%;
+  right: 5%;
+  top: 27%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(var(--shadow-rgb), 0.16);
+  box-shadow: 0 6px 14px rgba(var(--shadow-rgb), 0.28);
+}
+.theme-wire-card-row {
+  position: relative;
+  display: block;
+  height: 6px;
+}
+.theme-wire-dot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.theme-wire-dot.is-pass {
+  background: var(--pass);
+}
+.theme-wire-dot.is-need {
+  background: var(--need);
+}
+.theme-wire-card-row .theme-wire-line {
+  left: 12px;
+  top: 50%;
+  width: 62%;
+  transform: translateY(-50%);
+}
+/* One card per look, a circle per variant: the variant's own canvas with a bloom of its accent. */
 .theme-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
@@ -1606,11 +1784,10 @@ body.is-resizing * {
 .theme-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 6px;
-  border-radius: 9px;
+  gap: 9px;
+  padding: 12px 10px 8px;
+  border-radius: var(--radius);
   border: 1px solid var(--line);
-  text-align: left;
 }
 .theme-card:hover {
   border-color: var(--line-strong);
@@ -1619,53 +1796,92 @@ body.is-resizing * {
   border-color: var(--focus);
   box-shadow: 0 0 0 1px var(--focus);
 }
+.theme-circles {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+.theme-circle-btn {
+  position: relative;
+  display: inline-flex;
+  border-radius: 50%;
+}
+.theme-circle {
+  display: block;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  overflow: hidden;
+}
+.theme-circle-btn:hover .theme-circle {
+  border-color: var(--focus);
+}
+.theme-circle-btn[aria-pressed="true"] .theme-circle {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px rgba(var(--focus-rgb), 0.35);
+}
+.theme-circle.is-light {
+  --preview-light: #ffffff; /* fixed: the clean end a light variant's canvas fades to, never the app's own theme */
+}
+.theme-circle.is-dark {
+  --preview-dark: #09090b; /* fixed: the clean end a dark variant's canvas fades to, never the app's own theme */
+}
+.theme-circle-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+.theme-circle-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 1px solid var(--raised);
+  background: var(--focus);
+  color: var(--on-accent);
+}
 .theme-card-name {
   display: flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
   min-width: 0;
+  color: var(--muted);
   font-size: 12px;
 }
-.theme-card-name svg {
+.theme-card-name:hover {
+  color: var(--text);
+}
+
+/* Interface: two sliders. The reset button keeps its place when the value is the default, so nothing moves. */
+.iface-row {
+  gap: 12px;
+}
+.iface-title {
+  font-size: 12.5px;
+}
+.iface-value {
   flex: none;
-  color: var(--focus);
+  width: 40px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
-.theme-thumb {
-  display: flex;
-  height: 64px;
-  border-radius: 6px;
-  border: 1px solid;
-  overflow: hidden;
+.iface-slider {
+  flex: none;
+  width: 180px;
+  accent-color: var(--focus);
 }
-.theme-thumb i {
-  display: block;
-  height: 4px;
-  border-radius: 2px;
-}
-.theme-thumb-side {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  width: 30%;
-  padding: 7px 6px;
-  border-right: 1px solid;
-}
-.theme-thumb-main {
-  position: relative;
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 5px;
-  padding: 7px 8px;
-}
-.theme-thumb-input {
-  position: absolute;
-  left: 6px;
-  right: 6px;
-  bottom: 6px;
-  height: 12px;
-  border-radius: 3px;
-  border: 1px solid;
+.iface-reset:disabled {
+  visibility: hidden;
 }
 .theme-problems .settings-row {
   align-items: baseline;
@@ -2111,7 +2327,6 @@ body.is-resizing * {
   display: flex;
   flex-direction: column;
   background: var(--side);
-  border-left: 1px solid var(--line);
   overflow: hidden;
 }
 .dock-resizer {
@@ -2130,7 +2345,8 @@ body.is-resizing * {
   background: var(--active);
 }
 
-/* 分屏：两个任务并排，各占一半。正在操作的那一格标题亮一些、顶栏下有一条蓝线。 */
+/* Split view: two tasks side by side, each half of the main area. The active one has a brighter title and a
+   blue line under its top bar. Two panes share the canvas color, so the line between them stays. */
 .panes {
   flex: 1;
   min-height: 0;
@@ -2149,7 +2365,7 @@ body.is-resizing * {
   background: var(--line-strong);
   cursor: col-resize;
 }
-/* 线只有 1px，加宽能抓住的范围。 */
+/* The line is only 1px wide; a wider strip is easier to grab. */
 .pane-divider::after {
   content: "";
   position: absolute;
@@ -2313,7 +2529,9 @@ body.is-dragging-pane * {
 .menu {
   position: absolute;
   z-index: 20;
-  background: var(--popover);
+  background: color-mix(in srgb, var(--popover) var(--glass-opacity), transparent);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   padding: 4px;
@@ -3216,9 +3434,11 @@ body.is-dragging-pane * {
 }
 .dialog {
   width: 400px;
-  background: var(--raised);
+  background: color-mix(in srgb, var(--raised) var(--glass-opacity), transparent);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  border-radius: 14px;
   padding: 20px;
   box-shadow: 0 20px 48px rgba(var(--shadow-rgb), 0.5);
 }
@@ -3785,7 +4005,7 @@ body.is-dragging-pane * {
   left: 0;
   width: 340px;
   padding: 6px;
-  background: var(--dropdown);
+  background: color-mix(in srgb, var(--dropdown) var(--glass-opacity), transparent);
   border-color: var(--control-track);
 }
 .menu-search {
@@ -5055,6 +5275,74 @@ body.is-dragging-pane * {
 }
 .chat-input .icon-btn.is-on {
   color: var(--focus);
+}
+/* The task composer: the text on top, its tools under it. What goes with the message sits at the bottom left,
+   what sends it at the bottom right. */
+.chat-composer .chat-input {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 12px 10px 16px;
+  border-radius: 16px;
+  /* A panel, not an input: a shade off the canvas behind it, lighter in a dark theme and greyer in a light one. */
+  background: color-mix(in srgb, var(--text) 9%, var(--bg));
+  box-shadow: 0 6px 20px rgba(var(--shadow-rgb), 0.18);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.chat-composer .chat-input:focus-within {
+  border-color: var(--line-focus);
+  box-shadow: 0 0 0 3px rgba(var(--focus-rgb), 0.16), 0 6px 20px rgba(var(--shadow-rgb), 0.18);
+}
+.chat-composer .chat-input > .ctx-bar:empty {
+  display: none;
+}
+.chat-composer .chat-input textarea {
+  flex: none;
+  min-height: 46px;
+  padding: 0;
+  max-height: 200px;
+}
+.chat-composer .chat-input-row {
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.chat-input-tools,
+.chat-input-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.chat-composer .chat-input-row .icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+.chat-composer .chat-input .chat-more {
+  margin-left: 0;
+  align-self: center;
+}
+.chat-composer .chat-input .ctx-chips {
+  padding-bottom: 0;
+}
+.chat-composer .chat-input .ctx-menu.from-button {
+  left: 0;
+  right: auto;
+}
+.chat-composer .chat-input-row .chat-send {
+  border-radius: 50%;
+  background: var(--inverse);
+  color: var(--on-inverse);
+}
+.chat-composer .chat-input-row .chat-send:hover {
+  background: var(--inverse-hover);
+  color: var(--on-inverse);
+}
+.chat-composer .chat-input-row .chat-send:disabled {
+  background: var(--active);
+  color: var(--dim);
+  opacity: 1;
 }
 /* Images going with the message being written, and those sent with one (components/Images.tsx). */
 .draft-images {

@@ -1523,9 +1523,10 @@ mod tests {
             .map(|_| {
                 let (base, together) = (base.path().to_path_buf(), together.clone());
                 std::thread::spawn(move || {
-                    // Changed each time, so every one of them writes.
                     let dir = write_files(&base, &together).unwrap();
-                    std::fs::write(dir.join("together.json"), "changed").unwrap();
+                    // Changed each time, so every one of them writes. Windows refuses it while another thread is
+                    // replacing the file, which is then being written anyway.
+                    let _ = std::fs::write(dir.join("together.json"), "changed");
                     write_files(&base, &together).unwrap()
                 })
             })

@@ -3655,6 +3655,10 @@ pub(crate) mod tests {
 
     use super::*;
 
+    /// How long a review's command gets: only a review that never ends uses it up. A few seconds is not enough on a
+    /// busy machine or a Windows runner, which can take that long to start `sh` and git.
+    const REVIEW_WAIT: Duration = Duration::from_secs(60);
+
     #[test]
     fn a_task_folder_goes_with_its_links_only() {
         let dir = tempfile::tempdir().unwrap();
@@ -4212,7 +4216,7 @@ pub(crate) mod tests {
         let mut engine = Engine::open(Paths::at(&home)).unwrap();
         engine.start_review(id).unwrap();
         assert!(engine.review_started_at(id).is_some());
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + REVIEW_WAIT;
         while engine.poll_reviews().is_empty() {
             assert!(Instant::now() < deadline, "review timed out");
             thread::sleep(Duration::from_millis(50));
@@ -4238,7 +4242,7 @@ pub(crate) mod tests {
         std::fs::write(home.join("config.toml"), format!("review_command = [\"sh\", \"-c\", {script:?}]\n")).unwrap();
         let mut engine = Engine::open(Paths::at(&home)).unwrap();
         let finish = |engine: &mut Engine| {
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + REVIEW_WAIT;
             while engine.poll_reviews().is_empty() {
                 assert!(Instant::now() < deadline, "review timed out");
                 thread::sleep(Duration::from_millis(50));
@@ -4321,7 +4325,7 @@ fi"#;
         std::fs::write(home.join("config.toml"), format!("review_command = [\"sh\", \"-c\", {script:?}]\n")).unwrap();
         let mut engine = Engine::open(Paths::at(&home)).unwrap();
         let finish = |engine: &mut Engine| {
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + REVIEW_WAIT;
             while engine.poll_reviews().is_empty() {
                 assert!(Instant::now() < deadline, "review timed out");
                 thread::sleep(Duration::from_millis(50));
@@ -4392,7 +4396,7 @@ fi"#;
         assert!(engine.start_self_review(key).is_err());
         assert_eq!(engine.running_reviewer(id), Some(&author));
         let wait = |engine: &mut Engine| {
-            let until = Instant::now() + Duration::from_secs(10);
+            let until = Instant::now() + REVIEW_WAIT;
             while engine.poll_reviews().is_empty() {
                 assert!(Instant::now() < until, "review timed out");
                 thread::sleep(Duration::from_millis(20));
@@ -4466,7 +4470,7 @@ fi"#;
         std::fs::write(home.join("config.toml"), format!("review_command = [\"sh\", \"-c\", {script:?}]\n")).unwrap();
         let mut engine = Engine::open(Paths::at(&home)).unwrap();
         engine.start_review(id).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + REVIEW_WAIT;
         while engine.poll_reviews().is_empty() {
             assert!(Instant::now() < deadline, "review timed out");
             thread::sleep(Duration::from_millis(50));
@@ -4554,7 +4558,7 @@ fi"#;
         std::fs::write(home.join("config.toml"), format!("review_command = [\"sh\", \"-c\", {script:?}]\n")).unwrap();
         let mut engine = Engine::open(Paths::at(&home)).unwrap();
         engine.start_review(id).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + REVIEW_WAIT;
         while engine.poll_reviews().is_empty() {
             assert!(Instant::now() < deadline, "review timed out");
             thread::sleep(Duration::from_millis(50));
@@ -4653,7 +4657,7 @@ fi"#;
         .unwrap();
         let mut engine = Engine::open(Paths::at(&home)).unwrap();
         engine.start_review(id).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + REVIEW_WAIT;
         while engine.poll_reviews().is_empty() {
             assert!(Instant::now() < deadline, "review timed out");
             thread::sleep(Duration::from_millis(50));

@@ -2139,7 +2139,9 @@ mod tests {
         let (_dir, repo, wt) = repo_with_worktree();
         let main = current_branch(&repo).unwrap();
         let stamp = refs_stamp(&wt, &main).unwrap();
-        assert!(!stamp.settled(), "the repository was just made");
+        // Taken as its files were written: on a busy machine making the repository can take longer than RACY_WRITE.
+        let stamp = RefsStamp { taken: stamp.newest.unwrap(), ..stamp };
+        assert!(!stamp.settled(), "its files were just written");
         let later = RefsStamp { taken: stamp.taken + RACY_WRITE, ..stamp.clone() };
         assert!(later.settled());
         assert_eq!(later, stamp, "when it was taken doesn't count");

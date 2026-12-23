@@ -854,7 +854,10 @@ impl Engine {
                     state.automations.iter_mut().for_each(|a| a.enabled = false);
                     store.save(&state)?;
                 }
-                crate::automation::forget_old_plugin(&paths)?;
+                // Only tidying up: a plugins.json that can't be written must not keep Duolo from starting.
+                if let Err(err) = crate::automation::forget_old_plugin(&paths) {
+                    eprintln!("cannot tidy up plugins.json: {err:#}");
+                }
             }
             (state, store.stamp())
         };

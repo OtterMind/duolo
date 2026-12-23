@@ -14,6 +14,7 @@ pub mod hooks;
 pub mod host;
 pub mod install;
 pub mod log;
+pub mod native_program;
 pub mod node;
 pub mod process;
 pub mod queue;

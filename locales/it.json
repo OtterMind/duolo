@@ -2998,6 +2998,7 @@
   "watch.sent": "{review}: controlli falliti inviati all'agente",
   "crash.window": "La finestra ha riscontrato un problema e non può essere mostrata.",
   "crash.pane": "La pagina di questa attività ha riscontrato un problema e non può essere mostrata. Le altre attività funzionano ancora.",
+  "crash.plugin": "Questo plugin ha riscontrato un problema e non può essere mostrato. Il resto di Duolo funziona ancora.",
   "crash.reload": "Ricarica finestra",
   "crash.retry": "Riprova"
 }

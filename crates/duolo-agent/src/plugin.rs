@@ -538,6 +538,12 @@ impl Plugin {
         process::find(self.command()).is_some()
     }
 
+    /// [`Plugin::is_installed`] as last looked up (`process::find_known`): for every agent at once, or under the
+    /// engine's lock.
+    pub fn known_installed(&self) -> bool {
+        process::find_known(self.command()).is_some()
+    }
+
     /// Its first message goes in as it starts (an argument or an option), not pasted once its screen is ready.
     pub fn takes_first_message(&self) -> bool {
         self.manifest.start.prompt != PromptVia::Paste && !process::runs_through_cmd(self.command())
@@ -827,7 +833,7 @@ impl Plugin {
         };
         let meta = chat && self.manifest.chat.as_ref().is_some_and(|c| c.instructions_meta.is_some());
         match () {
-            _ if !args.is_empty() && !process::runs_through_cmd(self.command()) => InstructionsVia::Options,
+            _ if !args.is_empty() && !process::known_through_cmd(self.command()) => InstructionsVia::Options,
             _ if meta => InstructionsVia::Meta,
             _ if self.instructions_file().is_some() => InstructionsVia::File,
             _ => InstructionsVia::Message,
@@ -933,6 +939,11 @@ impl Plugin {
         }
     }
 
+    /// [`Plugin::review`] is some, without putting the command together (that reads the agent's version).
+    fn has_review_command(&self) -> bool {
+        self.review_command.is_some() || self.manifest.review.is_some()
+    }
+
     /// Its review command can only be asked not to change anything (`[review] may_write`), or is one of the user's own,
     /// which Duolo can't tell reads only.
     pub fn review_may_write(&self) -> bool {
@@ -942,12 +953,12 @@ impl Plugin {
     /// It can review: with its review command, or in a terminal (`duolo_engine`'s `reviewer`), which a chat-only one
     /// doesn't have. Not the built-in shell, which would run the prompt as commands.
     pub fn reviews(&self) -> bool {
-        self.review().is_some() || !(self.chat_only() || self.kind().is_shell())
+        self.has_review_command() || !(self.chat_only() || self.kind().is_shell())
     }
 
     /// It reviews with a read-only command; otherwise it is told not to change anything and checked afterwards.
     pub fn reviews_read_only(&self) -> bool {
-        self.review().is_some() && !self.review_may_write()
+        self.has_review_command() && !self.review_may_write()
     }
 
     /// An overridden review command need not understand the plugin's native subcommand.

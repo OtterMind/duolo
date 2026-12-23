@@ -38,6 +38,7 @@ pub use state::HostState;
 
 use duolo_core::{Settings, TaskEvent, TaskId};
 use duolo_engine::Engine;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::{thread, time::Duration};
 
@@ -136,6 +137,57 @@ const SLOW_SNAPSHOT: Duration = Duration::from_millis(100);
 /// The plan loop's look when nothing woke it: plans are started when the state changes (see [`spawn_plan_loop`]).
 const PLAN_CHECK_EVERY: Duration = Duration::from_secs(30);
 
+/// Whether the agents' commands were looked for already, which the phones' overview needs. If not, looks for them on
+/// a thread of its own, once at a time, and raises a round when done.
+fn agents_known(state: &Arc<Runtime>, agents: duolo_engine::Registry) -> bool {
+    static LOOKING: AtomicBool = AtomicBool::new(false);
+    if agents.commands_known() {
+        return true;
+    }
+    if let Some(looking) = Claim::take(&LOOKING) {
+        let state = state.clone();
+        thread::spawn(move || {
+            agents.look_up_commands();
+            drop(looking);
+            state.changed();
+        });
+    }
+    false
+}
+
+/// Holds a flag up until dropped, a panic included: work done once at a time that failed can start again.
+struct Claim(&'static AtomicBool);
+
+impl Claim {
+    /// None while another has it.
+    fn take(flag: &'static AtomicBool) -> Option<Self> {
+        (!flag.swap(true, Ordering::AcqRel)).then(|| Self(flag))
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// Looks for the commands of the tasks' agents that weren't yet, without the engine's lock: the snapshot asks for their
+/// versions under it. Nothing to do before the first environment check, when no version is known. Returns the agents,
+/// and how long it waited for the lock.
+pub(crate) fn before_snapshot(host: &HostState) -> (duolo_engine::Registry, Duration) {
+    let asked = std::time::Instant::now();
+    let engine = host.engine();
+    let waited = asked.elapsed();
+    let agents = engine.agents().clone();
+    let kinds: std::collections::HashSet<_> = match duolo_core::process::anything_probed() {
+        true => engine.state().tasks.iter().flat_map(|t| &t.agents).map(|a| a.kind.clone()).collect(),
+        false => Default::default(),
+    };
+    drop(engine);
+    duolo_core::process::look_up(kinds.iter().filter_map(|kind| agents.get(kind).ok()).map(|p| p.command()));
+    (agents, waited)
+}
+
 /// Builds the snapshot and pushes it to the UI when it changed, and to phones while any are online. Rounds run when
 /// something changed, not on a fixed beat (see [`pace`]).
 fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_core::wake::Signal>) {
@@ -149,12 +201,18 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_co
         let mut notice_at = 0;
         let mut notice_states = Vec::new();
         let mut counted: Option<(u32, u64)> = None;
+        // Events phones haven't had yet, while the agents' commands were being looked for.
+        let mut held_events = Vec::new();
         loop {
             let link = state.link.get();
             let phones = |link: Option<&(duolo_link::Link, Arc<phone::AppHost>)>| {
                 link.map(|(link, _)| (link.wants_updates(), link.holds_pushes()))
             };
             let looked = phones(link);
+            let online = link.is_some_and(|(link, _)| link.wants_updates());
+            // Phones wait for the look through the PATH; this round, which the window shows, doesn't.
+            let (agents, waited_before) = before_snapshot(&state);
+            let for_phones = online && agents_known(&state, agents);
             let held = std::time::Instant::now();
             let (snapshot, events, overview, due, pushes, accounts, busy, quiet, seen, starting, waited) = {
                 let mut engine = state.engine();
@@ -164,9 +222,7 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_co
                 let accounts = engine.accounts_rev();
                 let (snapshot, events) =
                     live::poll(&mut engine, state.projects_by_recent.load(std::sync::atomic::Ordering::Relaxed));
-                let overview = link
-                    .filter(|(link, _)| link.wants_updates())
-                    .map(|(_, host)| host.overview(&mut engine, &snapshot));
+                let overview = link.filter(|_| for_phones).map(|(_, host)| host.overview(&mut engine, &snapshot));
                 // Reminders plugins asked for since the last snapshot (when to remind is theirs, see `alerts`):
                 // a system notification here, a push to the phone.
                 let due = std::mem::take(&mut *state.pending.lock().unwrap_or_else(|p| p.into_inner()));
@@ -192,8 +248,9 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_co
             live::write_live(&mut live, &paths, &snapshot);
             // While the lock is held, every key press and phone command waits: a long hold is logged, to find why the
             // UI or the phone got slow. The wait for the lock is told apart: then someone else held it that long.
-            if held.elapsed() > SLOW_SNAPSHOT {
-                eprintln!("snapshot: held the engine for {:?} (of which waiting for it {waited:?})", held.elapsed());
+            let (held, waited) = (held.elapsed() + waited_before, waited + waited_before);
+            if held > SLOW_SNAPSHOT {
+                eprintln!("snapshot: held the engine for {held:?} (of which waiting for it {waited:?})");
             }
             // The remote hosts' tasks: reminded, pushed and counted like this computer's.
             let remote = state.remote.states();
@@ -244,8 +301,12 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_co
                 overview.notice_at = if current { notice_at } else { 0 };
                 overview.badge = Some(badge);
                 overview.badge_at = counted.map_or(states.at, |(_, at)| at);
-                let all: Vec<_> = events.iter().chain(&remote_events).cloned().collect();
-                link.publish(overview, &all);
+                held_events.extend(events.iter().chain(&remote_events).cloned());
+                link.publish(overview, &std::mem::take(&mut held_events));
+            } else if online {
+                held_events.extend(events.iter().chain(&remote_events).cloned());
+            } else {
+                held_events.clear();
             }
             // Plugins get the same events, queued per plugin; the engine lock is already released here. The states
             // go every round, changed or not: plugins settle reminders by the time in them.
@@ -323,4 +384,58 @@ fn spawn_automation_loop(state: Arc<Runtime>) {
             thread::sleep(duolo_engine::automation::CHECK_EVERY);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Without a phone, only the tasks' agents are looked for, and before the snapshot takes the engine's lock.
+    #[test]
+    fn a_snapshot_finds_its_tasks_agents_looked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = Engine::open(duolo_core::Paths::at(dir.path().join("home"))).unwrap();
+        let folder = dir.path().join("project");
+        std::fs::create_dir(&folder).unwrap();
+        let project = engine.add_project(&folder).unwrap();
+        // One whose chat mode depends on its version.
+        let kind = duolo_core::AgentKind("pi".into());
+        let opts = duolo_engine::TaskOptions { writer: Some(kind.clone()), ..Default::default() };
+        engine.create_task_with(&project, "", &opts).unwrap();
+        let command = engine.agents().get(&kind).unwrap().command().to_string();
+        let host = HostState::new(engine);
+        duolo_core::process::remember("duolo-test-checked", &["--version".into()], "1.0.0");
+        let searches = |prepare: bool| {
+            // Other tests adding places to look in forget what is known: the best of a few tries.
+            (0..20)
+                .map(|_| {
+                    duolo_core::process::forget(&command);
+                    if prepare {
+                        before_snapshot(&host);
+                    }
+                    let mut engine = host.engine();
+                    let before = duolo_core::process::searches();
+                    view::snapshot(&mut engine, false);
+                    duolo_core::process::searches() - before
+                })
+                .min()
+                .unwrap()
+        };
+        assert_eq!(searches(false), 1, "the snapshot asks for the agent's version");
+        assert_eq!(searches(true), 0);
+    }
+
+    /// Work that panics can be started again: phones would get nothing more otherwise.
+    #[test]
+    fn a_claim_is_given_back_after_a_panic() {
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        let claim = Claim::take(&BUSY).unwrap();
+        assert!(Claim::take(&BUSY).is_none(), "one at a time");
+        let failed = thread::spawn(move || {
+            let _claim = claim;
+            panic!("a look through the PATH that fails");
+        });
+        assert!(failed.join().is_err());
+        assert!(Claim::take(&BUSY).is_some());
+    }
 }

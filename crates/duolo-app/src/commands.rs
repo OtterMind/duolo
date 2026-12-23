@@ -437,8 +437,8 @@ pub async fn task_actions(app: AppHandle) -> Res<Vec<view::TaskActionView>> {
 
 /// The agents on this computer: names and icons.
 #[tauri::command]
-pub fn agent_plugins(state: State<'_, AppState>) -> Res<Vec<PluginView>> {
-    Ok(host::agent_plugins(&state.host)?)
+pub async fn agent_plugins(app: AppHandle) -> Res<Vec<PluginView>> {
+    blocking(app, |state| host::agent_plugins(&state.host)).await
 }
 
 /// Settings → Agents: adds an agent of the user's own; returns its id.

@@ -894,8 +894,9 @@ pub struct PluginView {
 }
 
 impl PluginView {
-    /// `plugin` as `engine` runs it: whether and how it reviews also depends on a `review_command` in config.toml.
-    pub fn new(plugin: &Plugin, engine: &Engine) -> Self {
+    /// `custom_review`: a `review_command` in config.toml reviews in every agent's place ([`Engine::custom_review`]).
+    /// Without the engine, so its lock isn't held for all of them.
+    pub fn new(plugin: &Plugin, custom_review: bool) -> Self {
         Self {
             id: plugin.id().into(),
             package: plugin.package(),
@@ -903,9 +904,9 @@ impl PluginView {
             icon: plugin.icon().map(Into::into),
             logo: plugin.logo().map(Into::into),
             color: plugin.icon_color().map(Into::into),
-            reviews: engine.reviews_in_background(&plugin.kind()),
+            reviews: custom_review || plugin.reviews(),
             chat: plugin.chat().is_some(),
-            reviews_read_only: engine.reviews_read_only(&plugin.kind()),
+            reviews_read_only: !custom_review && plugin.reviews_read_only(),
             accounts: plugin.account_env().is_some(),
             permissions: plugin.permissions(),
             chat_permissions: duolo_engine::chat_permissions(plugin),

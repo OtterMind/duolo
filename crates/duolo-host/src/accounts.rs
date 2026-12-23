@@ -67,12 +67,13 @@ pub fn phone_accounts(host: &HostState, force: bool, checked: bool, known: &Know
         accounts: Vec<Account>,
         targets: Vec<duolo_engine::usage::UsageTarget>,
     }
+    crate::phone::look_up_agents(host);
     let (registry, agents) = {
         let engine = host.engine();
         let kinds: Vec<AgentKind> = engine
             .available_agents()
             .iter()
-            .filter(|p| p.is_installed() && p.account_env().is_some())
+            .filter(|p| p.known_installed() && p.account_env().is_some())
             .map(|p| AgentKind(p.id().to_string()))
             .collect();
         let agents: Vec<Agent> = kinds

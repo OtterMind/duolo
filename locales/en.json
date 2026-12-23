@@ -2999,6 +2999,7 @@
   "watch.sent": "{review}: sent the failed checks to the agent",
   "crash.window": "This window ran into a problem and couldn't be shown.",
   "crash.pane": "This task's page ran into a problem and couldn't be shown. Other tasks still work.",
+  "crash.plugin": "This plugin ran into a problem and couldn't be shown. The rest of Duolo still works.",
   "crash.reload": "Reload window",
   "crash.retry": "Try again"
 }

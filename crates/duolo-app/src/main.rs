@@ -116,6 +116,11 @@ fn main() {
     if std::env::args_os().nth(1).is_some_and(|arg| arg == duolo_core::hook::HOOK_ARG) {
         return duolo_core::hook::run();
     }
+    // A built-in plugin's own process (`NativeEntry::own_process`), started by the plugin host: no window either.
+    let args: Vec<_> = std::env::args_os().collect();
+    if let Some(code) = duolo_plugin_host::native_program::run_if_asked(&args, duolo_builtins::natives) {
+        std::process::exit(i32::from(code != std::process::ExitCode::SUCCESS));
+    }
     // `duolo` in an agent's conversation runs this program too (the script on its PATH adds `__cli`, see
     // platform::install_cli): act as the command line without opening any window. A `duolo` link (Homebrew)
     // has no `__cli` and is recognized by its name (platform::invoked_as_cli).

@@ -642,6 +642,10 @@ pub struct HooksSpec {
     /// Hooks in `file` run only once approved: which code records Duolo's as approved (see the `hooks` module).
     #[serde(default)]
     pub approve: Option<String>,
+    /// Where the approval is recorded, relative to the folder of the hooks file; the format's own file there when
+    /// left out (Codex: `config.toml`).
+    #[serde(default)]
+    pub approve_file: Option<String>,
     /// Run the hook host with this task's environment when the agent normally uses a shared service.
     #[serde(default)]
     pub private_server: Option<PrivateServer>,
@@ -982,6 +986,13 @@ impl Manifest {
             if let Some(approve) = &hooks.approve {
                 ensure!(crate::hooks::approval(approve).is_some(), "unknown hooks.approve {approve:?}");
                 ensure!(hooks.file.is_some(), "hooks.approve needs hooks.file");
+            }
+            if let Some(file) = &hooks.approve_file {
+                ensure!(
+                    hooks.approve.as_deref() == Some("codex"),
+                    "hooks.approve_file is for hooks.approve = \"codex\""
+                );
+                ensure!(!Path::new(file).is_absolute(), "hooks.approve_file is relative to the hooks file's folder");
             }
             for event in hooks.matchers.keys() {
                 ensure!(hooks.events.contains_key(event), "hooks.matchers.{event} is not in hooks.events");

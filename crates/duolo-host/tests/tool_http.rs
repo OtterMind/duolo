@@ -110,7 +110,12 @@ env = {{ DUOLO_TEST_WRITER = "1" }}
         ),
     )
     .unwrap();
-    let entry = NativeEntry { id: "acme.keys".into(), manifest: Some(MANIFEST), make: Arc::new(|| Box::new(Keys)) };
+    let entry = NativeEntry {
+        id: "acme.keys".into(),
+        manifest: Some(MANIFEST),
+        make: Arc::new(|| Box::new(Keys)),
+        own_process: false,
+    };
     let options = HostOptions { schedules: false, natives: vec![entry], ..HostOptions::default() };
     let mut engine = Engine::open(paths.clone()).unwrap();
     let folder = temp.path().join("project");

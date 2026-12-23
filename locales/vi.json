@@ -2999,6 +2999,7 @@
   "watch.sent": "{review}: đã gửi các kiểm tra thất bại cho agent",
   "crash.window": "Cửa sổ gặp sự cố và không thể hiển thị.",
   "crash.pane": "Trang của tác vụ này gặp sự cố và không thể hiển thị. Các tác vụ khác vẫn hoạt động.",
+  "crash.plugin": "Plugin này gặp sự cố và không thể hiển thị. Các phần khác của Duolo vẫn hoạt động.",
   "crash.reload": "Tải lại cửa sổ",
   "crash.retry": "Thử lại"
 }

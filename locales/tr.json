@@ -2999,6 +2999,7 @@
   "watch.sent": "{review}: başarısız denetimler ajana gönderildi",
   "crash.window": "Pencerede bir sorun oluştu ve gösterilemiyor.",
   "crash.pane": "Bu görevin sayfasında bir sorun oluştu ve gösterilemiyor. Diğer görevler çalışmaya devam ediyor.",
+  "crash.plugin": "Bu eklentide bir sorun oluştu ve gösterilemiyor. Duolo'nun geri kalanı çalışmaya devam ediyor.",
   "crash.reload": "Pencereyi yeniden yükle",
   "crash.retry": "Tekrar dene"
 }

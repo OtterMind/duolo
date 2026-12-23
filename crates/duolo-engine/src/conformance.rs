@@ -234,6 +234,7 @@ fn session_file(id: &str, worktree: &str) -> PathBuf {
     match id {
         "claude" => Path::new(".claude/projects").join(worktree.replace('/', "-")).join(format!("{SESSION}.jsonl")),
         "codex" => PathBuf::from(format!(".codex/sessions/2026/11/22/rollout-2026-11-22T10-00-00-{SESSION}.jsonl")),
+        "trae" => PathBuf::from(format!(".trae/cli/sessions/2026/11/22/rollout-2026-11-22T10-00-00-{SESSION}.jsonl")),
         "pi" => Path::new(".pi/agent/sessions")
             .join(format!("--{}--", worktree.trim_start_matches('/').replace('/', "-")))
             .join(format!("2026-11-22T10-00-00-000Z_{SESSION}.jsonl")),

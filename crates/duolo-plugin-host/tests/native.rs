@@ -118,6 +118,7 @@ fn host(options: HostOptions) -> (tempfile::TempDir, Arc<FakeDesk>, Host, Arc<At
         id: "test.echo".into(),
         manifest: Some(MANIFEST),
         make: Arc::new(move || Box::new(Echo { host: None, events: 0, starts: made.clone() })),
+        own_process: false,
     };
     let desk = Arc::new(FakeDesk::default());
     let options = HostOptions {

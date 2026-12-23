@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "../styles.css";
 import { loadAccountPlugins } from "../lib/accountPlugins";
@@ -20,6 +20,7 @@ import {
 import { loadBundledPlugins } from "../lib/bundledPlugins";
 import { loadPlugins } from "../lib/plugins";
 import { WINDOWS } from "../plugins/views";
+import { loadPluginWindows } from "./PluginGuard";
 import { Sidebar } from "./Sidebar";
 import { TaskContext } from "./TaskContext";
 import { TaskFooter } from "./TaskFooter";
@@ -132,6 +133,7 @@ async function waitFrame() {
   });
 }
 
+beforeAll(loadPluginWindows);
 beforeEach(async () => {
   localStorage.clear();
   localStorage.setItem("duolo.phoneCardDismissed", "1");

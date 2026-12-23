@@ -20,7 +20,12 @@ pub const PLUGIN_ID: &str = "duolo.notifications";
 
 /// The plugin's code, for the host.
 pub fn entry() -> NativeEntry {
-    NativeEntry { id: PLUGIN_ID.into(), manifest: None, make: Arc::new(|| Box::new(Reminders::default())) }
+    NativeEntry {
+        id: PLUGIN_ID.into(),
+        manifest: None,
+        make: Arc::new(|| Box::new(Reminders::default())),
+        own_process: false,
+    }
 }
 
 #[derive(Default)]

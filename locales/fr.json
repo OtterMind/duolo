@@ -2999,6 +2999,7 @@
   "watch.sent": "{review} : vérifications en échec envoyées à l'agent",
   "crash.window": "La fenêtre a rencontré un problème et ne peut pas s'afficher.",
   "crash.pane": "La page de cette tâche a rencontré un problème et ne peut pas s'afficher. Les autres tâches fonctionnent toujours.",
+  "crash.plugin": "Ce plugin a rencontré un problème et ne peut pas s'afficher. Le reste de Duolo fonctionne toujours.",
   "crash.reload": "Recharger la fenêtre",
   "crash.retry": "Réessayer"
 }

@@ -2999,6 +2999,7 @@
   "watch.sent": "{review}: verificações com falha enviadas ao agente",
   "crash.window": "A janela teve um problema e não pode ser exibida.",
   "crash.pane": "A página desta tarefa teve um problema e não pode ser exibida. As outras tarefas continuam funcionando.",
+  "crash.plugin": "Este plugin teve um problema e não pode ser exibido. O restante do Duolo continua funcionando.",
   "crash.reload": "Recarregar janela",
   "crash.retry": "Tentar novamente"
 }

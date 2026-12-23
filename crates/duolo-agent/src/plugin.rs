@@ -195,7 +195,8 @@ impl Plugin {
         let placed = format.install(&path, &hooks::shared_command(program), &events)?;
         if let Some(approval) = spec.approve.as_deref().and_then(hooks::approval) {
             let folder = path.parent().unwrap_or(Path::new("."));
-            approval.approve(folder, &path, &placed)?;
+            let record = spec.approve_file.as_ref().map(|name| folder.join(name));
+            approval.approve(folder, &path, record.as_deref(), &placed)?;
         }
         Ok(true)
     }

@@ -2999,6 +2999,7 @@
   "watch.sent": "{review}: fehlgeschlagene Checks an den Agent gesendet",
   "crash.window": "Im Fenster ist ein Problem aufgetreten, es kann nicht angezeigt werden.",
   "crash.pane": "Auf der Seite dieser Aufgabe ist ein Problem aufgetreten, sie kann nicht angezeigt werden. Andere Aufgaben funktionieren weiterhin.",
+  "crash.plugin": "In diesem Plugin ist ein Problem aufgetreten, es kann nicht angezeigt werden. Der Rest von Duolo funktioniert weiterhin.",
   "crash.reload": "Fenster neu laden",
   "crash.retry": "Erneut versuchen"
 }

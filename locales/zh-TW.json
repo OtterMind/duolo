@@ -2999,6 +2999,7 @@
   "watch.sent": "{review}：已把失敗的檢查交給 Agent",
   "crash.window": "視窗發生問題，無法顯示。",
   "crash.pane": "這個任務的頁面發生問題，無法顯示。其他任務不受影響。",
+  "crash.plugin": "這個外掛發生問題，無法顯示。Duolo 的其他功能不受影響。",
   "crash.reload": "重新載入視窗",
   "crash.retry": "重試"
 }

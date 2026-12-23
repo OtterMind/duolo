@@ -197,7 +197,11 @@ impl Connection {
         if let Some(worker) = &self.worker {
             message.insert("worker".into(), json!(worker));
         }
-        let text = Value::Object(message).to_string();
+        self.send_line(Value::Object(message).to_string())
+    }
+
+    /// Queues a message that is already written out.
+    pub(crate) fn send_line(&self, text: String) -> bool {
         let out = lock(&self.out);
         let Some(out) = out.as_ref() else { return false };
         self.backlog.queued();

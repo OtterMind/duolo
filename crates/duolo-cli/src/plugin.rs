@@ -600,6 +600,7 @@ pub(crate) fn fetch_from_task_source(
     let options = duolo_plugin_host::HostOptions {
         schedules: false,
         natives: duolo_builtins::natives(),
+        native_program: std::env::current_exe().ok(),
         builtins: crate::builtins().clone(),
         ..Default::default()
     };

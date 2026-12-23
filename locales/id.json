@@ -2999,6 +2999,7 @@
   "watch.sent": "{review}: pemeriksaan gagal dikirim ke agent",
   "crash.window": "Jendela mengalami masalah dan tidak dapat ditampilkan.",
   "crash.pane": "Halaman tugas ini mengalami masalah dan tidak dapat ditampilkan. Tugas lain tetap berjalan.",
+  "crash.plugin": "Plugin ini mengalami masalah dan tidak dapat ditampilkan. Bagian lain Duolo tetap berjalan.",
   "crash.reload": "Muat ulang jendela",
   "crash.retry": "Coba lagi"
 }

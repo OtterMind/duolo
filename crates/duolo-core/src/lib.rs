@@ -13,6 +13,7 @@ pub mod github;
 pub mod gitlab;
 pub mod hook;
 pub mod i18n;
+pub mod keep;
 pub mod log;
 pub mod model;
 pub mod models;

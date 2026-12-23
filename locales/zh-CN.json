@@ -2999,6 +2999,7 @@
   "watch.sent": "{review}：已把失败的检查交给 Agent",
   "crash.window": "窗口出了问题，无法显示。",
   "crash.pane": "这个任务的页面出了问题，无法显示。其他任务不受影响。",
+  "crash.plugin": "这个插件出了问题，无法显示。Duolo 的其他功能不受影响。",
   "crash.reload": "重新加载窗口",
   "crash.retry": "重试"
 }

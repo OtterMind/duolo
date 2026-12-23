@@ -281,11 +281,12 @@ fn read_worktree_file(root: &std::path::Path, rel: &str) -> Result<TaskFileConte
     if !target.starts_with(&canonical_root) {
         anyhow::bail!("path escapes task workspace");
     }
-    let file = std::fs::File::open(&target)?;
-    let meta = file.metadata()?;
+    // Asked before opening: opening a named pipe waits for someone to write to it.
+    let meta = std::fs::metadata(&target)?;
     if !meta.is_file() {
         anyhow::bail!("not a regular file");
     }
+    let file = std::fs::File::open(&target)?;
     if meta.len() > MAX_FILE_READ_BYTES {
         return Ok(TaskFileContent {
             path: rel.to_string(),
@@ -913,6 +914,10 @@ mod tests {
         {
             std::os::unix::fs::symlink(dir.path().join("secret.txt"), root.join("escape.txt")).unwrap();
             assert!(read_worktree_file(&root, "escape.txt").is_err());
+            // Refused at once: opening it would wait for a writer.
+            let pipe = root.join("pipe");
+            assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+            assert!(read_worktree_file(&root, "pipe").is_err());
         }
 
         let big = vec![b'a'; (MAX_FILE_READ_BYTES + 1) as usize];

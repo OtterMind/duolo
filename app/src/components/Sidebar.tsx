@@ -592,37 +592,40 @@ export function Sidebar(props: Props) {
             props.onOpenSettings();
           }}
         />
-        {phone.button}
-        {dockEntries.map((entry) => {
-          const Icon = pluginIcon(entry.icon);
-          return (
-            <button
-              key={entry.id}
-              className={`icon-btn ${docked === entry.id ? "strong is-on" : ""}`}
-              title={entry.title}
-              aria-label={entry.title}
-              aria-pressed={docked === entry.id}
-              onClick={() => toggleDock(entry.id)}
-            >
-              <Icon {...ICON} />
-            </button>
-          );
-        })}
-        {footerEntries.map((entry) => {
-          // Only built-in plugins open windows from here, and they have no folder for an icon of their own.
-          const Icon = pluginIcon(entry.icon);
-          return (
-            <button
-              key={entry.id}
-              className="icon-btn"
-              title={entry.title}
-              aria-label={entry.title}
-              onClick={() => openWindow(entry, null, null)}
-            >
-              <Icon {...ICON} />
-            </button>
-          );
-        })}
+        {/* Plugins can add any number of these: past the footer's width they scroll, and Settings stays in view. */}
+        <div className="foot-icons">
+          {phone.button}
+          {dockEntries.map((entry) => {
+            const Icon = pluginIcon(entry.icon);
+            return (
+              <button
+                key={entry.id}
+                className={`icon-btn ${docked === entry.id ? "strong is-on" : ""}`}
+                title={entry.title}
+                aria-label={entry.title}
+                aria-pressed={docked === entry.id}
+                onClick={() => toggleDock(entry.id)}
+              >
+                <Icon {...ICON} />
+              </button>
+            );
+          })}
+          {footerEntries.map((entry) => {
+            // Only built-in plugins open windows from here, and they have no folder for an icon of their own.
+            const Icon = pluginIcon(entry.icon);
+            return (
+              <button
+                key={entry.id}
+                className="icon-btn"
+                title={entry.title}
+                aria-label={entry.title}
+                onClick={() => openWindow(entry, null, null)}
+              >
+                <Icon {...ICON} />
+              </button>
+            );
+          })}
+        </div>
         <button className="icon-btn" title={`${t("settings.title")} (${kbd("⌘,")})`} onClick={props.onOpenSettings}>
           <Settings {...ICON} />
         </button>

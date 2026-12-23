@@ -105,7 +105,9 @@ const appUpdate: AppUpdate = {
 };
 
 function visibleLeafItems(container: HTMLElement): HTMLElement[] {
-  return [...container.children].filter((el): el is HTMLElement => {
+  // The footer's phone and plugin buttons sit in one scrolling group; count them one by one.
+  const children = [...container.children].flatMap((el) => (el.classList.contains("foot-icons") ? [...el.children] : [el]));
+  return children.filter((el): el is HTMLElement => {
     if (!(el instanceof HTMLElement)) return false;
     if (el.classList.contains("grow")) return false;
     const style = getComputedStyle(el);
@@ -526,6 +528,47 @@ describe("Sidebar footer & Plan B UsageMeter geometry", () => {
     );
     expect(visibleRows).toHaveLength(1);
     expect(visibleRows[0].textContent).toContain("97%");
+  });
+
+  it("keeps Settings in view and the rest reachable when plugins add more footer buttons than fit", async () => {
+    const nativeView = [...WINDOWS.keys()][0] ?? "database";
+    const entries = Array.from({ length: 8 }, (_, n) => ({
+      id: `dock-${n}`,
+      plugin: "builtin-dock",
+      slot: "app.dock",
+      title: `Dock ${n}`,
+      icon: "database",
+      panel: { native: nativeView, title: `Dock ${n}`, blocks: [] },
+    })) as unknown as PluginEntry[];
+    vi.spyOn(api, "plugins").mockResolvedValue({
+      plugins: [],
+      widgets: [],
+      views: [{ view: nativeView, plugin: "builtin-dock" }],
+      entries,
+      natives: [],
+    } as unknown as Awaited<ReturnType<typeof api.plugins>>);
+    await loadBundledPlugins();
+    await renderShell(null, { running: 12 });
+    const sidebar = document.querySelector<HTMLElement>(".sidebar")!;
+    const foot = document.querySelector<HTMLElement>(".sidebar-foot")!;
+    const icons = foot.querySelector<HTMLElement>(".foot-icons")!;
+    const settings = foot.lastElementChild as HTMLButtonElement;
+    for (const width of [220, 272]) {
+      sidebar.style.width = `${width}px`;
+      await waitFrame();
+      const rect = settings.getBoundingClientRect();
+      expect(rect.right, `Settings at ${width}px`).toBeLessThanOrEqual(foot.getBoundingClientRect().right);
+      expect(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)?.closest("button")).toBe(
+        settings,
+      );
+      expect(icons.scrollWidth, `scrolls at ${width}px`).toBeGreaterThan(icons.clientWidth);
+    }
+    const last = icons.querySelector<HTMLElement>("[aria-label='Dock 7']")!;
+    icons.scrollLeft = icons.scrollWidth;
+    await waitFrame();
+    const box = last.getBoundingClientRect();
+    expect(box.right).toBeLessThanOrEqual(icons.getBoundingClientRect().right + 0.5);
+    expect(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest("button")).toBe(last);
   });
 
   it("shows four account-wide windows when the sidebar has room and only the most urgent one when narrow", async () => {

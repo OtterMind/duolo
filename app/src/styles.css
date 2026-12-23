@@ -856,14 +856,38 @@ body.is-resizing * {
   min-width: 0;
   overflow: hidden;
 }
+/* Phone and plugin buttons: they scroll when plugins add more than fit, so Settings after them stays reachable. */
+.foot-icons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  /* Shrinks only once the status shortcuts are gone: they are optional, and the launcher opens every widget. */
+  flex: 0 0.001 auto;
+  min-width: 0;
+  overflow-x: auto;
+  /* Room for focus rings, which a scrolling box would clip. */
+  padding-block: 4px;
+  margin-block: -4px;
+  scrollbar-width: none;
+}
+.foot-icons::-webkit-scrollbar {
+  display: none;
+}
+.foot-icons:empty {
+  display: none;
+}
 @container sidebar-foot (max-width: 256px) {
   .sidebar-foot > .foot-stats {
     margin-left: -4px;
   }
-  .sidebar-foot > .icon-btn {
+  .sidebar-foot > .icon-btn,
+  .foot-icons > .icon-btn {
     width: 22px;
   }
-  .sidebar-foot > .icon-btn + .icon-btn {
+  .sidebar-foot > .icon-btn + .icon-btn,
+  .sidebar-foot > .icon-btn + .foot-icons,
+  .sidebar-foot > .foot-icons + .icon-btn,
+  .foot-icons > .icon-btn + .icon-btn {
     margin-left: -2px;
   }
 }

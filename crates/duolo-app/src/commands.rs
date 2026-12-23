@@ -108,7 +108,7 @@ pub fn projects_by_recent(state: State<'_, AppState>) -> bool {
 
 #[tauri::command]
 pub fn set_projects_by_recent(state: State<'_, AppState>, on: bool) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::update(&path, |s| s.projects_by_recent = Some(on))?;
     state.projects_by_recent.store(on, Ordering::Relaxed);
     Ok(())
@@ -124,7 +124,7 @@ pub fn dispatch_enabled(state: State<'_, AppState>) -> bool {
 #[tauri::command]
 pub async fn set_dispatch_enabled(app: AppHandle, on: bool) -> Res<()> {
     blocking(app, move |state| {
-        let path = state.engine().paths().settings_file();
+        let path = state.paths().settings_file();
         Settings::update(&path, |s| s.dispatch_enabled = Some(on))?;
         duolo_engine::dispatch::suspend_if_disabled(&state.engine);
         Ok(())
@@ -135,13 +135,13 @@ pub async fn set_dispatch_enabled(app: AppHandle, on: bool) -> Res<()> {
 /// The task toolbar as the user arranged it: hidden buttons and their order.
 #[tauri::command]
 pub fn task_toolbar(state: State<'_, AppState>) -> TaskToolbar {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::load(&path).unwrap_or_default().task_toolbar.normalized()
 }
 
 #[tauri::command]
 pub fn set_task_toolbar(state: State<'_, AppState>, toolbar: TaskToolbar) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::update(&path, |s| s.task_toolbar = toolbar.normalized())?;
     Ok(())
 }
@@ -250,7 +250,7 @@ pub async fn export_csv(app: AppHandle, data: String) -> Res<()> {
 #[tauri::command]
 pub async fn save_image_file(app: AppHandle, path: String) -> Res<Image> {
     blocking(app, move |state| {
-        let paths = state.engine().paths().clone();
+        let paths = state.paths().clone();
         let data = duolo_engine::attachments::read_image_file(std::path::Path::new(&path))?;
         duolo_engine::attachments::save_image(&paths, &data)
     })
@@ -263,7 +263,7 @@ pub async fn save_image(app: AppHandle, request: tauri::ipc::Request<'_>) -> Res
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err(UserError::ImageUnavailable.into()) };
     let data = data.clone();
     blocking(app, move |state| {
-        let paths = state.engine().paths().clone();
+        let paths = state.paths().clone();
         duolo_engine::attachments::save_image(&paths, &data)
     })
     .await
@@ -300,7 +300,7 @@ pub fn reported_usage(state: State<'_, AppState>) -> Res<Vec<duolo_plugin_host::
 pub async fn plugins(app: AppHandle) -> Res<view::PluginsView> {
     blocking(app, |state| {
         let host = plugin_host(state)?;
-        let dir = state.engine().paths().plugins().display().to_string();
+        let dir = state.paths().plugins().display().to_string();
         let plugins: Vec<view::PluginInfoView> = host.plugins().into_iter().map(Into::into).collect();
         let node = plugins.iter().any(|p| p.info.needs_node).then(|| host.node());
         Ok(view::PluginsView {
@@ -322,7 +322,7 @@ pub async fn plugins(app: AppHandle) -> Res<view::PluginsView> {
 #[tauri::command]
 pub async fn plugin_catalog(app: AppHandle, query: String, refresh: bool) -> Res<view::CatalogView> {
     blocking(app, move |state| {
-        let paths = state.engine().paths().clone();
+        let paths = state.paths().clone();
         let catalogs = duolo_plugin_host::catalog::from_settings(&paths, refresh);
         let installed: Vec<duolo_plugin_host::PluginInfo> = plugin_host(state)?.plugins();
         let entries = catalogs
@@ -345,7 +345,7 @@ pub async fn plugin_catalog(app: AppHandle, query: String, refresh: bool) -> Res
 pub async fn plugin_add(app: AppHandle, id: Option<String>, source: Option<String>) -> Res<view::InstalledView> {
     let notify = app.clone();
     blocking(app, move |state| {
-        let paths = state.engine().paths().clone();
+        let paths = state.paths().clone();
         let installed = match (id, source) {
             (Some(id), _) => duolo_plugin_host::catalog::install(
                 &paths,
@@ -375,7 +375,7 @@ pub async fn plugin_add(app: AppHandle, id: Option<String>, source: Option<Strin
 #[tauri::command]
 pub async fn plugin_remove(app: AppHandle, id: String) -> Res<()> {
     blocking(app, move |state| {
-        duolo_plugin_host::install::remove(state.engine().paths(), &id)?;
+        duolo_plugin_host::install::remove(state.paths(), &id)?;
         plugin_host(state)?.reload();
         Ok(())
     })
@@ -437,8 +437,8 @@ pub async fn task_actions(app: AppHandle) -> Res<Vec<view::TaskActionView>> {
 
 /// The agents on this computer: names and icons.
 #[tauri::command]
-pub fn agent_plugins(state: State<'_, AppState>) -> Res<Vec<PluginView>> {
-    Ok(host::agent_plugins(&state.host)?)
+pub async fn agent_plugins(app: AppHandle) -> Res<Vec<PluginView>> {
+    blocking(app, |state| host::agent_plugins(&state.host)).await
 }
 
 /// Settings → Agents: adds an agent of the user's own; returns its id.
@@ -469,7 +469,7 @@ pub fn remove_agent(state: State<'_, AppState>, agent: String) -> Res<()> {
 #[tauri::command]
 pub async fn appearance(app: AppHandle) -> Res<AppearanceView> {
     blocking(app, |state| {
-        let paths = state.engine().paths().clone();
+        let paths = state.paths().clone();
         let registry = duolo_plugin_host::Registry::for_mode(
             &paths,
             state.plugins.get().is_some_and(|h| h.safe_mode()),
@@ -485,7 +485,7 @@ pub async fn appearance(app: AppHandle) -> Res<AppearanceView> {
 #[tauri::command]
 pub async fn set_appearance(app: AppHandle, theme: String, theme_light: String, theme_dark: String) -> Res<()> {
     blocking(app, move |state| {
-        let paths = state.engine().paths().clone();
+        let paths = state.paths().clone();
         Settings::update(&paths.settings_file(), |s| {
             s.theme = Some(theme);
             s.theme_light = Some(theme_light);
@@ -502,10 +502,22 @@ pub async fn set_appearance(app: AppHandle, theme: String, theme_light: String, 
     .await
 }
 
+/// Saves how much contrast borders and secondary text have, and how solid floating surfaces are (percent).
+#[tauri::command]
+pub fn set_interface(state: State<'_, AppState>, contrast: u8, glass: u8) -> Res<()> {
+    let path = state.paths().settings_file();
+    Settings::update(&path, |s| {
+        s.appearance_contrast =
+            Some(contrast.clamp(Settings::MIN_APPEARANCE_CONTRAST, Settings::MAX_APPEARANCE_CONTRAST));
+        s.glass_opacity = Some(glass.clamp(Settings::MIN_GLASS_OPACITY, Settings::MAX_GLASS_OPACITY));
+    })?;
+    Ok(())
+}
+
 /// Saves the volume (0–100) of plugin sounds and whether they are muted.
 #[tauri::command]
 pub fn set_sound(state: State<'_, AppState>, volume: u8, muted: bool) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::update(&path, |s| {
         s.sound_volume = Some(volume.min(100));
         s.sound_muted = Some(muted);
@@ -580,6 +592,19 @@ pub fn auto_check_updates(app: AppHandle) -> bool {
 #[tauri::command]
 pub fn set_auto_check_updates(app: AppHandle, on: bool) -> Res<()> {
     Ok(crate::updater::set_auto_check(&app, on)?)
+}
+
+/// Whether a new task gets a git worktree and a branch of its own (on when never set).
+#[tauri::command]
+pub fn worktree_for_new_tasks(state: State<'_, AppState>) -> bool {
+    Settings::load(&state.paths().settings_file()).unwrap_or_default().worktree_for_new_tasks()
+}
+
+#[tauri::command]
+pub fn set_worktree_for_new_tasks(state: State<'_, AppState>, on: bool) -> Res<()> {
+    let path = state.paths().settings_file();
+    Settings::update(&path, |s| s.worktree_for_new_tasks = Some(on))?;
+    Ok(())
 }
 
 /// What the background check knows about the agents' releases (also sent as `agent-updates`).
@@ -693,6 +718,11 @@ pub async fn setup_preview(app: AppHandle, project: String) -> Res<SetupPreview>
 #[tauri::command]
 pub async fn branches(app: AppHandle, repo: String) -> Res<Vec<host::BranchView>> {
     blocking(app, move |state| host::branches(&state.host, repo)).await
+}
+
+#[tauri::command]
+pub async fn review_bases(app: AppHandle, repo: String) -> Res<Vec<view::ReviewBase>> {
+    blocking(app, move |state| host::review_bases(&state.host, repo)).await
 }
 
 #[tauri::command]
@@ -927,13 +957,13 @@ pub async fn set_task_model(
 /// 设置里的权限和每种 Agent 多带的参数、环境变量。
 #[tauri::command]
 pub fn launch_settings(state: State<'_, AppState>) -> view::LaunchSettingsView {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::load(&path).unwrap_or_default().into()
 }
 
 #[tauri::command]
 pub fn set_launch_settings(state: State<'_, AppState>, settings: view::LaunchSettingsView) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Ok(Settings::update(&path, |s| {
         s.permission = Some(settings.permission);
         s.agent_permissions = settings.agent_permissions;
@@ -1053,7 +1083,7 @@ pub async fn run_patrol(app: AppHandle) -> Res<usize> {
 /// Turn one patrol on or off; also counts as answering "turn on patrols?" on the home.
 #[tauri::command]
 pub fn set_patrol_enabled(state: State<'_, AppState>, id: String, on: bool) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Ok(Settings::update(&path, |s| {
         s.patrols.insert(id, on);
         s.patrols_asked = Some(true);
@@ -1063,7 +1093,7 @@ pub fn set_patrol_enabled(state: State<'_, AppState>, id: String, on: bool) -> R
 /// "Turn on patrols?" on the home: `on` keeps all on (the default), otherwise turns all off; not asked again.
 #[tauri::command]
 pub fn answer_patrols(state: State<'_, AppState>, on: bool) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Ok(Settings::update(&path, |s| {
         for p in duolo_engine::patrol::patrols() {
             s.patrols.insert(p.id().to_string(), on);
@@ -1081,13 +1111,13 @@ pub fn cancel_wake(state: State<'_, AppState>, id: u64) -> Res<()> {
 /// Whether each risk level needs your approval before the bot does it (Settings → Duolo Bot).
 #[tauri::command]
 pub fn bot_autonomy(state: State<'_, AppState>) -> duolo_core::Autonomy {
-    Settings::load(&state.engine().paths().settings_file()).unwrap_or_default().bot_autonomy()
+    Settings::load(&state.paths().settings_file()).unwrap_or_default().bot_autonomy()
 }
 
 /// Choosing a level replaces any per-risk switches saved by older versions, so the level is what applies.
 #[tauri::command]
 pub fn set_bot_autonomy(state: State<'_, AppState>, level: duolo_core::Autonomy) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Ok(Settings::update(&path, |s| {
         s.bot_autonomy = Some(level);
         s.bot_approval.clear();
@@ -1219,6 +1249,16 @@ pub async fn file_diff(
     blocking(app, move |state| host::file_diff(&state.host, task, from, to, path, old_path)).await
 }
 
+#[tauri::command]
+pub async fn task_files(app: AppHandle, task: u64) -> Res<view::TaskFilesView> {
+    blocking(app, move |state| host::task_files(&state.host, task)).await
+}
+
+#[tauri::command]
+pub async fn read_task_file(app: AppHandle, task: u64, path: String) -> Res<view::TaskFileContentView> {
+    blocking(app, move |state| host::read_task_file(&state.host, task, path)).await
+}
+
 /// A call from a plugin's own panel, on its behalf (`Host::ui_call`): the plugin's capabilities apply. Takes as
 /// long as the method needs (diffs, reviews), so off the main thread.
 #[tauri::command]
@@ -1267,6 +1307,21 @@ pub async fn merge_check(app: AppHandle, task: u64) -> Res<view::MergeCheckView>
 #[tauri::command]
 pub async fn pr_target(app: AppHandle, task: u64) -> Res<view::PrTargetView> {
     blocking(app, move |state| host::pr_target(&state.host, task)).await
+}
+
+#[tauri::command]
+pub async fn hosting_check(app: AppHandle, task: u64) -> Res<Vec<view::HostingCheckView>> {
+    blocking(app, move |state| host::hosting_check(&state.host, task)).await
+}
+
+#[tauri::command]
+pub async fn hosted_review(
+    app: AppHandle,
+    task: u64,
+    target: duolo_engine::hosted::Target,
+    action: duolo_engine::hosted::Action,
+) -> Res<view::HostedResult> {
+    blocking(app, move |state| host::hosted_review(&state.host, task, target, action)).await
 }
 
 #[tauri::command]
@@ -1420,13 +1475,13 @@ pub async fn link_unpair(app: AppHandle, id: String) -> Res<()> {
 /// 配好对的手机能不能打开这台电脑本机的网页。
 #[tauri::command]
 pub fn link_localhost(state: State<'_, AppState>) -> bool {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     crate::phone::localhost_enabled(&Settings::load(&path).unwrap_or_default())
 }
 
 #[tauri::command]
 pub fn set_link_localhost(state: State<'_, AppState>, on: bool) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::update(&path, |s| s.phone_localhost = Some(on))?;
     if let Some((_, host)) = state.link.get() {
         host.set_localhost(on);
@@ -1437,13 +1492,13 @@ pub fn set_link_localhost(state: State<'_, AppState>, on: bool) -> Res<()> {
 /// Whether paired phones can see the tasks' terminals and type into them.
 #[tauri::command]
 pub fn link_terminal(state: State<'_, AppState>) -> bool {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::load(&path).unwrap_or_default().phone_terminal()
 }
 
 #[tauri::command]
 pub fn set_link_terminal(state: State<'_, AppState>, on: bool) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::update(&path, |s| s.phone_terminal = Some(on))?;
     if let Some((_, host)) = state.link.get() {
         host.set_terminal(on);
@@ -1526,7 +1581,7 @@ pub fn get_voice_settings(state: State<'_, AppState>) -> Res<VoiceSettings> {
 
 #[tauri::command]
 pub fn set_voice_settings(app: AppHandle, state: State<'_, AppState>, voice: VoiceSettings) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     let mut settings = Settings::load(&path)?;
     settings.voice_organize = Some(voice.organize);
     settings.voice_words = duolo_voice::clean_words(&voice.words);
@@ -1614,7 +1669,7 @@ pub async fn voice_start(
         if control.is_cancelled() {
             return Err(UserError::NotRecording.into());
         }
-        let words = Settings::load(&state.engine().paths().settings_file()).unwrap_or_default().voice_words;
+        let words = Settings::load(&state.paths().settings_file()).unwrap_or_default().voice_words;
         // A remote host's project is named here by its own id.
         let project = project.map(|p| duolo_host::hosts::project_on(&p).map_or(p.clone(), |(_, id)| id.to_string()));
         // A WSL host's task: its words come from its host (asked before taking the engine's lock).
@@ -1747,13 +1802,13 @@ pub struct VoiceResult {
 /// 用户选择的界面语言：`auto` 或语言代码。
 #[tauri::command]
 pub fn get_language(state: State<'_, AppState>) -> Res<String> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Ok(Settings::load(&path)?.language)
 }
 
 #[tauri::command]
 pub fn set_language(state: State<'_, AppState>, language: String) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     let mut settings = Settings::load(&path)?;
     settings.language = language;
     Ok(settings.save(&path)?)
@@ -1777,7 +1832,8 @@ pub fn log(message: String) {
     eprintln!("[ui] {message}");
 }
 
-/// 界面收到了退出请求，会自己处理（见 `request_quit`）。
+/// The UI got the request to quit and handles it (see `request_quit`). Waits its turn behind the other commands
+/// (`crate::in_order`), as the `quit_options` it asks for next: while those are stuck, the system's dialog must ask.
 #[tauri::command]
 pub fn quit_seen(state: State<'_, AppState>) {
     state.quit_seen.store(true, Ordering::Relaxed);
@@ -1836,14 +1892,14 @@ pub fn quit(app: AppHandle, remember: Option<bool>) -> Res<()> {
 /// What quitting does from now on: `None` asks each time again (Settings → General).
 #[tauri::command]
 pub fn set_quit_to_background(app: AppHandle, background: Option<bool>) -> Res<()> {
-    let path = app.state::<AppState>().engine().paths().settings_file();
+    let path = app.state::<AppState>().paths().settings_file();
     Ok(Settings::update(&path, |s| s.quit_to_background = background)?)
 }
 
 /// Starting at login and staying awake (Settings → General).
 #[tauri::command]
 pub fn background_settings(app: AppHandle) -> view::BackgroundSettingsView {
-    let path = app.state::<AppState>().engine().paths().settings_file();
+    let path = app.state::<AppState>().paths().settings_file();
     let settings = Settings::load(&path).unwrap_or_default();
     view::BackgroundSettingsView {
         launch_at_login: crate::platform::launch_at_login(&app.config().identifier),
@@ -1861,7 +1917,7 @@ pub fn set_launch_at_login(app: AppHandle, on: bool) -> Res<()> {
 /// The question about starting at login (asked once, after the first phone pairs) was answered.
 #[tauri::command]
 pub fn set_login_asked(app: AppHandle) -> Res<()> {
-    let path = app.state::<AppState>().engine().paths().settings_file();
+    let path = app.state::<AppState>().paths().settings_file();
     Ok(Settings::update(&path, |s| {
         s.login_asked = Some(true);
         s.login_offer_pending = false;
@@ -1871,7 +1927,7 @@ pub fn set_login_asked(app: AppHandle) -> Res<()> {
 #[tauri::command]
 pub fn set_keep_awake(app: AppHandle, on: bool) -> Res<()> {
     let state = app.state::<AppState>();
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::update(&path, |s| s.keep_awake = Some(on))?;
     state.keep_awake.store(on, Ordering::Relaxed);
     Ok(())
@@ -1880,12 +1936,12 @@ pub fn set_keep_awake(app: AppHandle, on: bool) -> Res<()> {
 /// Why this computer was offline for phones in the last 30 days (Settings → Phone).
 #[tauri::command]
 pub fn offline_summary(state: State<'_, AppState>) -> crate::uptime::OfflineSummary {
-    let root = state.engine().paths().root().to_path_buf();
+    let root = state.paths().root().to_path_buf();
     crate::uptime::summary(&root)
 }
 
 fn remember_quit_choice(app: &AppHandle, background: bool) -> anyhow::Result<()> {
-    let path = app.state::<AppState>().engine().paths().settings_file();
+    let path = app.state::<AppState>().paths().settings_file();
     Settings::update(&path, |s| s.quit_to_background = Some(background))
 }
 
@@ -1997,7 +2053,7 @@ pub async fn notification_settings(app: AppHandle) -> Res<NotificationSettings> 
 #[tauri::command]
 pub fn set_notification_settings(state: State<'_, AppState>, prefs: crate::alerts::NotifyPrefs) -> Res<()> {
     state.alerts.set_prefs(prefs);
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Ok(Settings::update(&path, |s| {
         s.notify_needs_you = Some(prefs.needs_you);
         s.notify_done = Some(prefs.done);
@@ -2045,7 +2101,7 @@ pub async fn next_desktop_prompt(app: AppHandle) -> Res<Option<view::DesktopProm
             state.confirmations.finish(&request);
         }
         if state.link.get().is_some_and(|(link, _)| link.has_phones()) {
-            let path = state.engine().paths().settings_file();
+            let path = state.paths().settings_file();
             if Settings::load(&path)?.login_offer_pending && !crate::platform::launch_at_login(&app_id) {
                 return Ok(Some(view::DesktopPrompt::Login));
             }

@@ -56,6 +56,12 @@ fn has_what_the_interface_shows() {
         let icon = p.icon().unwrap();
         assert!(icon.starts_with("<svg") && icon.contains("viewBox") && icon.contains("xmlns"), "{} 的图标", p.id());
         assert!(!icon.contains("<script"), "{} 的图标", p.id());
+        assert!(duolo_agent::icon::shapes(p.id(), icon).is_some(), "{} icon shapes", p.id());
+        if let Some(logo) = p.logo() {
+            assert!(logo.starts_with("<svg") && logo.contains("viewBox") && logo.contains("xmlns"), "{} logo", p.id());
+            assert!(!logo.contains("<script"), "{} logo script", p.id());
+            assert!(!logo.contains("currentColor"), "{} logo currentColor", p.id());
+        }
         assert!(!p.keys().interrupt.is_empty() && !p.keys().newline.is_empty(), "{} 的按键", p.id());
         let screen = p.screen();
         for word in screen.approval.iter().chain(&screen.busy).chain(&screen.choosing) {
@@ -228,6 +234,7 @@ fn session_file(id: &str, worktree: &str) -> PathBuf {
     match id {
         "claude" => Path::new(".claude/projects").join(worktree.replace('/', "-")).join(format!("{SESSION}.jsonl")),
         "codex" => PathBuf::from(format!(".codex/sessions/2026/11/22/rollout-2026-11-22T10-00-00-{SESSION}.jsonl")),
+        "trae" => PathBuf::from(format!(".trae/cli/sessions/2026/11/22/rollout-2026-11-22T10-00-00-{SESSION}.jsonl")),
         "pi" => Path::new(".pi/agent/sessions")
             .join(format!("--{}--", worktree.trim_start_matches('/').replace('/', "-")))
             .join(format!("2026-11-22T10-00-00-000Z_{SESSION}.jsonl")),

@@ -1,9 +1,11 @@
 //! The database plugin (docs/plugin-database.md): a project's connections, the SQL editor's commands and the
 //! agents' database tools, on the generic plugin interface. The drivers below run one statement at a time with
 //! the same limits for the editor and the agents.
+mod client;
 mod detect;
 mod model;
 mod mysql;
+mod oracle;
 mod pg;
 mod plugin;
 mod sqlite;
@@ -88,11 +90,21 @@ pub fn run(connection: &Connection, password: &str, op: &Operation, access: Acce
             Target::Postgres { host, port, database, user, tls } => {
                 pg::run(host, *port, database, user, *tls, password, op)
             }
+            Target::Oracle { host, port, database, user, tls } => {
+                oracle::run(host, *port, database, user, *tls, password, op)
+            }
         }
     })();
     let mut output = result.map_err(|e: anyhow::Error| Refusal::failed(format!("{e:#}")))?;
     output.elapsed_ms = start.elapsed().as_millis() as u64;
     Ok(output)
+}
+
+/// How a dialect pages: `LIMIT … OFFSET …`, or the standard's `OFFSET … ROWS FETCH NEXT … ROWS ONLY` (Oracle).
+#[derive(Clone, Copy)]
+enum Paging {
+    Limit,
+    OffsetFetch,
 }
 
 /// Only plugin-owned metadata statements receive paging clauses. The lookahead row
@@ -103,13 +115,15 @@ fn statement(
     columns: &str,
     schema: Option<&str>,
     predicate: &str,
+    paging: Paging,
 ) -> (String, Vec<Value>) {
     if op.action != Action::Schema {
         return (op.sql.clone(), op.params.clone());
     }
     let (sql, params) = match &op.table {
         None if !op.search.is_empty() => (
-            format!("SELECT * FROM ({tables}) AS catalog WHERE {predicate} ORDER BY 1,2"),
+            // No `AS` before a derived table's alias: Oracle refuses it, the others don't need it.
+            format!("SELECT * FROM ({tables}) catalog WHERE {predicate} ORDER BY 1,2"),
             vec![Value::String(op.search.clone())],
         ),
         None => (tables.to_owned(), vec![]),
@@ -121,7 +135,11 @@ fn statement(
             (columns.to_owned(), params)
         }
     };
-    (format!("{sql} LIMIT {} OFFSET {}", MAX_ROWS + 1, op.offset), params)
+    let sql = match paging {
+        Paging::Limit => format!("{sql} LIMIT {} OFFSET {}", MAX_ROWS + 1, op.offset),
+        Paging::OffsetFetch => format!("{sql} OFFSET {} ROWS FETCH NEXT {} ROWS ONLY", op.offset, MAX_ROWS + 1),
+    };
+    (sql, params)
 }
 
 fn hex(bytes: &[u8]) -> String {

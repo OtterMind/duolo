@@ -22,6 +22,7 @@ use crate::usage::UsageLocation;
 pub struct Plugin {
     manifest: Manifest,
     icon: Option<String>,
+    logo: Option<String>,
     package: Option<&'static str>,
     /// config.toml 里整条换掉的审阅命令。
     review_command: Option<Vec<String>>,
@@ -80,7 +81,12 @@ impl Plugin {
             .as_deref()
             .filter(|_| manifest.added_in_settings)
             .and_then(|svg| crate::icon::shapes(&manifest.id, svg));
-        Self { manifest, icon, package: None, review_command: None, phone_icon }
+        Self { manifest, icon, logo: None, package: None, review_command: None, phone_icon }
+    }
+
+    pub(crate) fn with_logo(mut self, logo: Option<String>) -> Self {
+        self.logo = logo;
+        self
     }
 
     /// 套用 config.toml 里 `[agents.<id>]` 的修改，没写的沿用原来的。
@@ -189,7 +195,8 @@ impl Plugin {
         let placed = format.install(&path, &hooks::shared_command(program), &events)?;
         if let Some(approval) = spec.approve.as_deref().and_then(hooks::approval) {
             let folder = path.parent().unwrap_or(Path::new("."));
-            approval.approve(folder, &path, &placed)?;
+            let record = spec.approve_file.as_ref().map(|name| folder.join(name));
+            approval.approve(folder, &path, record.as_deref(), &placed)?;
         }
         Ok(true)
     }
@@ -250,6 +257,12 @@ impl Plugin {
     /// and installing the CLI of their own puts a newer one ahead of it (as Orca does).
     pub fn runs_from_app(&self) -> bool {
         self.has_app_commands() && process::found_in_app(self.command())
+    }
+
+    /// Updated by installing it again rather than with its own updater: the command a desktop app carries (the
+    /// user's own CLI goes ahead of it), or one that says so (`[install].update_reinstalls`).
+    pub fn updates_by_installing(&self) -> bool {
+        (self.manifest.install.update_reinstalls && self.install_runnable().is_some()) || self.runs_from_app()
     }
 
     /// Desktop apps may carry the command, see `[install].bundled`.
@@ -453,6 +466,11 @@ impl Plugin {
         self.icon.as_deref()
     }
 
+    /// Optional multicolor SVG logo used on desktop surfaces.
+    pub fn logo(&self) -> Option<&str> {
+        self.logo.as_deref()
+    }
+
     pub fn icon_color(&self) -> Option<&str> {
         self.manifest.icon_color.as_deref()
     }
@@ -519,6 +537,12 @@ impl Plugin {
     /// 本机找得到它的命令（不保证能运行）。
     pub fn is_installed(&self) -> bool {
         process::find(self.command()).is_some()
+    }
+
+    /// [`Plugin::is_installed`] as last looked up (`process::find_known`): for every agent at once, or under the
+    /// engine's lock.
+    pub fn known_installed(&self) -> bool {
+        process::find_known(self.command()).is_some()
     }
 
     /// Its first message goes in as it starts (an argument or an option), not pasted once its screen is ready.
@@ -810,7 +834,7 @@ impl Plugin {
         };
         let meta = chat && self.manifest.chat.as_ref().is_some_and(|c| c.instructions_meta.is_some());
         match () {
-            _ if !args.is_empty() && !process::runs_through_cmd(self.command()) => InstructionsVia::Options,
+            _ if !args.is_empty() && !process::known_through_cmd(self.command()) => InstructionsVia::Options,
             _ if meta => InstructionsVia::Meta,
             _ if self.instructions_file().is_some() => InstructionsVia::File,
             _ => InstructionsVia::Message,
@@ -916,6 +940,11 @@ impl Plugin {
         }
     }
 
+    /// [`Plugin::review`] is some, without putting the command together (that reads the agent's version).
+    fn has_review_command(&self) -> bool {
+        self.review_command.is_some() || self.manifest.review.is_some()
+    }
+
     /// Its review command can only be asked not to change anything (`[review] may_write`), or is one of the user's own,
     /// which Duolo can't tell reads only.
     pub fn review_may_write(&self) -> bool {
@@ -925,12 +954,12 @@ impl Plugin {
     /// It can review: with its review command, or in a terminal (`duolo_engine`'s `reviewer`), which a chat-only one
     /// doesn't have. Not the built-in shell, which would run the prompt as commands.
     pub fn reviews(&self) -> bool {
-        self.review().is_some() || !(self.chat_only() || self.kind().is_shell())
+        self.has_review_command() || !(self.chat_only() || self.kind().is_shell())
     }
 
     /// It reviews with a read-only command; otherwise it is told not to change anything and checked afterwards.
     pub fn reviews_read_only(&self) -> bool {
-        self.review().is_some() && !self.review_may_write()
+        self.has_review_command() && !self.review_may_write()
     }
 
     /// An overridden review command need not understand the plugin's native subcommand.
@@ -2404,6 +2433,25 @@ disable = ["--disable", "{feature}"]
         assert_eq!(changed.update_command(Some("1.3.0")).unwrap(), ["x", "update"]);
         let brew = changed.with(&AgentOverride { install: Some("brew install x".into()), ..Default::default() });
         assert_eq!(brew.install_runnable().is_some(), !cfg!(windows), "no Homebrew on Windows");
+    }
+
+    #[test]
+    fn an_agent_can_be_updated_by_installing_it_again() {
+        let manifest = |extra: &str| {
+            let text = format!(
+                "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[install]\ndefault = \"npm install -g x\"\n{extra}"
+            );
+            Plugin::new(Manifest::parse(&text).unwrap(), None)
+        };
+        assert!(manifest("update_reinstalls = true\n").updates_by_installing());
+        assert!(!manifest("update_args = [\"update\"]\n").updates_by_installing(), "its own updater");
+        // Nothing to run again where the install can only be copied.
+        let piped = "default = \"curl -fsSL https://x.dev/i.sh | sh\"\nupdate_reinstalls = true\n";
+        let text = format!("schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[install]\n{piped}");
+        assert_eq!(Plugin::new(Manifest::parse(&text).unwrap(), None).updates_by_installing(), !cfg!(windows));
+        // The built-in DeepSeek Harness: its own updater needs pnpm.
+        let builtin = crate::Registry::builtin();
+        assert!(builtin.get(&duolo_core::model::AgentKind("dsh".into())).unwrap().updates_by_installing());
     }
 
     /// An argument only newer versions take is left out for an older one, which would refuse to run with it; kept

@@ -35,7 +35,7 @@ Duolo 是一個平行執行程式設計 Agent 的桌面應用程式。每個任�
 
 ### 所有 Agent，都在同一個地方
 
-- **所有命令列 Agent、所有 ACP Agent，跑的都是它本身。** 內建 43 種：Claude Code、Codex、Gemini CLI、Cursor、GitHub Copilot、OpenCode、Grok、Qwen Code、Kimi Code、Droid、Kiro、Aider、Amp 等等。其他命令列 Agent 在「設定 → Agent」裡填上指令就能加入，或者寫[一個檔案](docs/agents.md)。支援 [Agent Client Protocol](https://agentclientprotocol.com) 的 Agent 也在那裡加入：填它的指令，或者在 ACP Registry 裡點一下。每個都照它自己的樣子執行，可以用它自己的終端機，也可以切到同一個工作階段的聊天檢視；模型按任務挑。
+- **所有命令列 Agent、所有 ACP Agent，跑的都是它本身。** 內建 44 種：Claude Code、Codex、Gemini CLI、Cursor、GitHub Copilot、OpenCode、Grok、Qwen Code、Kimi Code、Droid、Kiro、Aider、Amp 等等。其他命令列 Agent 在「設定 → Agent」裡填上指令就能加入，或者寫[一個檔案](docs/agents.md)。支援 [Agent Client Protocol](https://agentclientprotocol.com) 的 Agent 也在那裡加入：填它的指令，或者在 ACP Registry 裡點一下。每個都照它自己的樣子執行，可以用它自己的終端機，也可以切到同一個工作階段的聊天檢視；模型按任務挑。
 - **所有任務並排跑。** 每個任務有自己的分支和 worktree，Agent 之間互不干擾，也不碰你自己那份程式碼。最多同時看六個。
 - **任務大小隨工作走。** 一個任務可以同時改好幾個儲存庫，都在同一個分支上，合併、開 PR 也一次涵蓋全部。臨時的小事用快速任務：不要專案也不要 git，它有自己的空資料夾，以後想留下來也能轉成專案。
 - **接著上次的做。** 在 Duolo 之外開的工作階段，不管是哪個已安裝的 Agent、在哪個資料夾，都能匯入進來，原地接著它自己的歷史繼續。
@@ -59,7 +59,7 @@ Duolo 是 Rust 寫的核心加上 Tauri 外殼，用系統內建的 WebView；�
 
 - **聽得懂程式碼的語音輸入。** 按 `⌥Space` 說話。辨識時認得任務裡的檔名和程式碼裡的名稱，拆開說的名稱會拼回去（"use state" → `useState`）。手機上也一樣。
 - **指給 Agent 看的，就是你想說的那個。** 在聊天裡打 `@`，或在終端機裡按 `⌘⇧U`，就能附上檔案、任務的變更、分支、資料表，或者查詢結果裡你選中的那幾列。Agent 收到的就是你選的內容，當作資料而不是指令；你不送出，什麼都不會送出去。
-- **Agent 能查你的資料庫。** 替專案加入 SQLite、PostgreSQL、MySQL 或 MariaDB 連線，再按任務決定權限：唯讀、每次寫入都要你確認、或者可讀可寫。Agent 權限不夠時會來問你；任務旁邊能看到它跑過的每條查詢，結果可以看表格也可以看圖表。密碼存在系統的憑證儲存區裡。
+- **Agent 能查你的資料庫。** 替專案加入 SQLite、PostgreSQL、MySQL、MariaDB 或 Oracle 連線，再按任務決定權限：唯讀、每次寫入都要你確認、或者可讀可寫。Agent 權限不夠時會來問你；任務旁邊能看到它跑過的每條查詢，結果可以看表格也可以看圖表。密碼存在系統的憑證儲存區裡。
 - **外掛。** 從外掛目錄裡安裝，或者讓 Duolo Bot 替你做一個。要執行程式碼的外掛，在你同意它能做什麼之前一直是關著的。
 - **額度用完不停工。** 可以登入多個 Claude 或 ChatGPT 帳號，一個用完，任務換到下一個，接著原來的對話做。
 - **token 花在哪裡一目了然。** 一個頁面列出 Agent 最近一天、一週、最多 90 天用了多少 token，按 Agent 和模型分開，在 Duolo 之外跑的工作階段也算進去。

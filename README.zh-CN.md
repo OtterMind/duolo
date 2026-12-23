@@ -35,7 +35,7 @@ Duolo 是一个并行运行编程 Agent 的桌面应用。每个任务有自己�
 
 ### 所有 Agent，都在一个地方
 
-- **所有命令行 Agent、所有 ACP Agent，跑的都是它本身。** 内置 43 种：Claude Code、Codex、Gemini CLI、Cursor、GitHub Copilot、OpenCode、Grok、Qwen Code、Kimi Code、Droid、Kiro、Aider、Amp 等等。别的命令行 Agent 在「设置 → Agent」里填上命令就能加，或者写[一个文件](docs/agents.md)。支持 [Agent Client Protocol](https://agentclientprotocol.com) 的 Agent 也在那里加：填它的命令，或者在 ACP Registry 里点一下。每个都按它自己的样子运行，可以用它自己的终端，也可以切到同一个会话的聊天视图；模型按任务挑。
+- **所有命令行 Agent、所有 ACP Agent，跑的都是它本身。** 内置 44 种：Claude Code、Codex、Gemini CLI、Cursor、GitHub Copilot、OpenCode、Grok、Qwen Code、Kimi Code、Droid、Kiro、Aider、Amp 等等。别的命令行 Agent 在「设置 → Agent」里填上命令就能加，或者写[一个文件](docs/agents.md)。支持 [Agent Client Protocol](https://agentclientprotocol.com) 的 Agent 也在那里加：填它的命令，或者在 ACP Registry 里点一下。每个都按它自己的样子运行，可以用它自己的终端，也可以切到同一个会话的聊天视图；模型按任务挑。
 - **所有任务并排跑。** 每个任务有自己的分支和 worktree，Agent 之间互不干扰，也不碰你自己那份代码。最多同时看六个。
 - **任务大小随活走。** 一个任务可以同时改几个仓库，都在同一个分支上，合并、提 PR 也一次覆盖全部。临时的小活用快速任务：不要项目也不要 git，它有自己的空文件夹，以后想留下来也能转成项目。
 - **接着上次的做。** 在 Duolo 之外开的会话，不管是哪个已安装的 Agent、在哪个文件夹，都能导入进来，原地接着它自己的历史继续。
@@ -59,7 +59,7 @@ Duolo 是 Rust 写的内核加 Tauri 外壳，用系统自带的 WebView；手�
 
 - **听得懂代码的语音输入。** 按 `⌥Space` 说话。识别时认得任务里的文件名和代码里的名字，拆开说的名字会拼回去（"use state" → `useState`）。手机上也一样。
 - **指给 Agent 看的，就是你想说的那个。** 在 Chat 里打 `@`，或在终端里按 `⌘⇧U`，就能附上文件、任务的改动、分支、数据表，或者查询结果里你选中的那几行。Agent 收到的就是你选的内容，当作数据而不是指令；你不发送，什么都不会发出去。
-- **Agent 能查你的数据库。** 给项目添加 SQLite、PostgreSQL、MySQL 或 MariaDB 连接，再按任务决定权限：只读、每次写入都要你确认、或者可读可写。Agent 权限不够时会来问你；任务旁边能看到它跑过的每条查询，结果可以看表格也可以看图表。密码存在系统的凭据库里。
+- **Agent 能查你的数据库。** 给项目添加 SQLite、PostgreSQL、MySQL、MariaDB 或 Oracle 连接，再按任务决定权限：只读、每次写入都要你确认、或者可读可写。Agent 权限不够时会来问你；任务旁边能看到它跑过的每条查询，结果可以看表格也可以看图表。密码存在系统的凭据库里。
 - **插件。** 从插件目录里装，或者让 Duolo Bot 给你做一个。要运行代码的插件，你同意它能做什么之前一直是关着的。
 - **额度用完不停工。** 可以登录多个 Claude 或 ChatGPT 账号，一个用完，任务换到下一个，接着原来的对话做。
 - **token 花在哪儿一目了然。** 一个页面列出 Agent 最近一天、一周、最多 90 天用了多少 token，按 Agent 和模型分开，在 Duolo 之外跑的会话也算进去。

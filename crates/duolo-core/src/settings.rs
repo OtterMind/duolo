@@ -81,6 +81,14 @@ pub struct Settings {
     /// The theme used in dark mode when `theme` is `auto`.
     #[serde(default)]
     pub theme_dark: Option<String>,
+    /// Contrast of borders and secondary text, in percent; unset is
+    /// [`Settings::DEFAULT_APPEARANCE_CONTRAST`].
+    #[serde(default)]
+    pub appearance_contrast: Option<u8>,
+    /// How solid floating surfaces (dialogs, menus, dropdowns) are, in percent; unset is
+    /// [`Settings::DEFAULT_GLASS_OPACITY`].
+    #[serde(default)]
+    pub glass_opacity: Option<u8>,
     /// 每天几点把定时任务的结果汇总给调度 bot（0–23，这台电脑的时区）；没有设置过时早上 9 点。
     #[serde(default)]
     pub automation_digest_hour: Option<u8>,
@@ -151,6 +159,10 @@ pub struct Settings {
     /// Keep the computer from idle sleep while an agent is working; on when unset.
     #[serde(default)]
     pub keep_awake: Option<bool>,
+    /// A new task gets a git worktree and a branch of its own; on when unset. Off: the task runs in the repository's
+    /// own folder, on the branch checked out there (see `Task::in_place`).
+    #[serde(default)]
+    pub worktree_for_new_tasks: Option<bool>,
 }
 
 /// Common build-output and dependency directory names. Directories with `CACHEDIR.TAG` count too (see `duolo_git::build_dirs`).
@@ -223,6 +235,8 @@ impl Default for Settings {
             theme: None,
             theme_light: None,
             theme_dark: None,
+            appearance_contrast: None,
+            glass_opacity: None,
             automation_digest_hour: None,
             automation_archive_days: None,
             task_toolbar: TaskToolbar::default(),
@@ -245,6 +259,7 @@ impl Default for Settings {
             login_asked: None,
             login_offer_pending: false,
             keep_awake: None,
+            worktree_for_new_tasks: None,
         }
     }
 }
@@ -370,6 +385,29 @@ impl Settings {
 
     pub const DEFAULT_SOUND_VOLUME: u8 = 60;
 
+    /// Borders and secondary text as the theme paints them.
+    pub const DEFAULT_APPEARANCE_CONTRAST: u8 = 100;
+    pub const MIN_APPEARANCE_CONTRAST: u8 = 50;
+    pub const MAX_APPEARANCE_CONTRAST: u8 = 200;
+    /// Floating surfaces keep this much of their color; the rest shows what is behind them, blurred.
+    pub const DEFAULT_GLASS_OPACITY: u8 = 80;
+    pub const MIN_GLASS_OPACITY: u8 = 40;
+    pub const MAX_GLASS_OPACITY: u8 = 100;
+
+    /// The contrast slider's value, inside its range.
+    pub fn appearance_contrast(&self) -> u8 {
+        self.appearance_contrast
+            .unwrap_or(Self::DEFAULT_APPEARANCE_CONTRAST)
+            .clamp(Self::MIN_APPEARANCE_CONTRAST, Self::MAX_APPEARANCE_CONTRAST)
+    }
+
+    /// The glass slider's value, inside its range.
+    pub fn glass_opacity(&self) -> u8 {
+        self.glass_opacity
+            .unwrap_or(Self::DEFAULT_GLASS_OPACITY)
+            .clamp(Self::MIN_GLASS_OPACITY, Self::MAX_GLASS_OPACITY)
+    }
+
     pub fn sound_volume(&self) -> u8 {
         self.sound_volume.unwrap_or(Self::DEFAULT_SOUND_VOLUME).min(100)
     }
@@ -398,6 +436,11 @@ impl Settings {
 
     pub fn keep_awake(&self) -> bool {
         self.keep_awake.unwrap_or(true)
+    }
+
+    /// Whether a new task gets a git worktree and a branch of its own; on when unset.
+    pub fn worktree_for_new_tasks(&self) -> bool {
+        self.worktree_for_new_tasks.unwrap_or(true)
     }
 
     pub fn projects_by_recent(&self) -> bool {
@@ -484,6 +527,18 @@ mod tests {
         let loaded = Settings::load(&path).unwrap();
         assert_eq!(loaded.language, "ja");
         assert_eq!(loaded.voice_organize, None);
+    }
+
+    #[test]
+    fn a_new_task_gets_a_worktree_unless_the_switch_is_off() {
+        // Never set, and files written before the switch existed: on.
+        assert!(Settings::default().worktree_for_new_tasks());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"language": "en"}"#).unwrap();
+        assert!(Settings::load(&path).unwrap().worktree_for_new_tasks());
+        Settings::update(&path, |s| s.worktree_for_new_tasks = Some(false)).unwrap();
+        assert!(!Settings::load(&path).unwrap().worktree_for_new_tasks());
     }
 
     #[test]

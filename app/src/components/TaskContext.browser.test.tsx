@@ -2,7 +2,7 @@ import { emit } from "@tauri-apps/api/event";
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, type Agent, type Task, type TaskAction, type TaskEvent } from "../lib/api";
 import { onSetupRequest, type SetupRequest } from "../lib/setup";
 import { remoteTask } from "../lib/hosts";
@@ -11,9 +11,10 @@ import { isMac } from "../lib/platform";
 import { toggleTaskPanel } from "../lib/taskPanels";
 import type { Voice } from "../lib/voice";
 import { ChatView } from "./ChatView";
+import { loadPluginWindows } from "./PluginGuard";
 import { PluginTaskPanel } from "./PluginTaskPanel";
 import { TaskFooter } from "./TaskFooter";
-import { TaskContext, useTaskContext, mentionAt, UserMessage, withReferences } from "./TaskContext";
+import { forgetDrafts, TaskContext, useTaskContext, mentionAt, UserMessage, withReferences } from "./TaskContext";
 import "../styles.css";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -44,6 +45,7 @@ const result = {
 };
 const onError = vi.fn();
 
+beforeAll(loadPluginWindows);
 beforeEach(() => {
   pending = null;
   configured = true;
@@ -103,6 +105,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  forgetDrafts();
   clearMocks();
   vi.restoreAllMocks();
   document.body.innerHTML = "";
@@ -362,6 +365,32 @@ it("inserts only references into the native prompt and preserves the separate ch
   expect((one(".chat-input textarea") as HTMLTextAreaElement).value).toBe("Inspect ");
 });
 
+it("keeps each task's unsent chat text when another task is opened and back", async () => {
+  const reopen = async (on: Task) => {
+    await act(async () => root.unmount());
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await render(true, "idle", agent, on);
+  };
+  const input = () => (one(".chat-input textarea") as HTMLTextAreaElement).value;
+  const other = { ...task, id: 8 } as Task;
+  await render(true);
+  await type("Half-written thought");
+  // Another task: the page goes away, and that task's input starts empty.
+  await reopen(other);
+  expect(input()).toBe("");
+  await type("Other task's words");
+  // Back to each: what was typed there is still there.
+  await reopen(task);
+  expect(input()).toBe("Half-written thought");
+  await reopen(other);
+  expect(input()).toBe("Other task's words");
+  // Cleared input stays cleared.
+  await type("");
+  await reopen(task);
+  await reopen(other);
+  expect(input()).toBe("");
+});
+
 it("runs the read-only editor and attaches just the selected row to chat, restoring on failure", async () => {
   const send = vi.spyOn(api, "execute").mockRejectedValueOnce(new Error("offline"));
   await render(true);
@@ -407,7 +436,9 @@ it("keeps the chat text flush left and previews selected context inside the comp
   const input = one(".chat-input textarea") as HTMLTextAreaElement;
   const rect = (selector: string) => one(selector).getBoundingClientRect();
   expect(rect(".chat-input textarea").left - rect(".chat-input").left).toBeLessThan(18);
-  expect(rect(".chat-attach").left).toBeGreaterThan(rect(".chat-input textarea").right);
+  // The attach button sits under the text, at the left of the tools row.
+  expect(rect(".chat-attach").top).toBeGreaterThan(rect(".chat-input textarea").bottom);
+  expect(rect(".chat-attach").left).toBeLessThan(rect(".chat-input textarea").right);
   const emptyHeight = rect(".chat-input").height;
   await type("Inspect ");
   await click(".chat-attach");

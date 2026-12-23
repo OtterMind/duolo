@@ -30,10 +30,10 @@
         "hiddenTitle": true,
         "acceptFirstMouse": true,
         "trafficLightPosition": {
-          "x": 14,
-          "y": 13
+          "x": 9,
+          "y": 18
         },
-        "backgroundColor": "#161616"
+        "backgroundColor": "#0a0a0c"
       }
     ],
     "security": {

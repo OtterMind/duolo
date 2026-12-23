@@ -7,6 +7,7 @@ execution = "data"
 
 [[contributes.themes]]
 id = "light"
-label = "%theme.light%"
+label = "%theme.duolo%"
 base = "light"
+family = "duolo"
 colors = { bg = "#ffffff", text = "#1f2328", accent = "#0969da" }

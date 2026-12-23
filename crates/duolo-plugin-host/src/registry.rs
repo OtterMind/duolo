@@ -26,9 +26,13 @@ impl Builtins {
     }
 }
 
+/// One with a mistake is listed with its problems and never active, like an installed one: it must not keep Duolo from
+/// starting, in any build. The test `built_ins_are_valid_and_start_on` keeps one from shipping.
 fn builtin(text: &str) -> Plugin {
     let checked = check_builtin(text);
-    debug_assert!(checked.ok(), "built-in plugin: {:?}", checked.problems);
+    if !checked.ok() {
+        eprintln!("built-in plugin turned off: {:?}", checked.problems);
+    }
     Plugin::new(Origin::Builtin, None, checked)
 }
 
@@ -165,12 +169,12 @@ impl Registry {
             let description_key = "agentSettings.packageDescription";
             duolo_agent::Registry::builtin()
                 .iter()
-                .map(|agent| {
-                    let id = agent.package().expect("a bundled adapter has a package");
-                    builtin(&format!(
+                .filter_map(|agent| {
+                    let id = agent.package()?;
+                    Some(builtin(&format!(
                         "schema = 1\nid = {id:?}\nname = {:?}\ndescription = \"%{description_key}%\"\nversion = {:?}\nexecution = \"data\"\n[[contributes.agents]]\nnative = {:?}\n",
                         agent.name(), env!("CARGO_PKG_VERSION"), agent.id()
-                    ))
+                    )))
                 })
                 .collect()
         });
@@ -363,8 +367,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let registry = Registry::load_from(dir.path(), PluginState::default(), &crate::registry::test_builtins());
         let dark = registry.get("duolo.theme-dark").unwrap();
-        assert_eq!(dark.text("%theme.dark%"), duolo_core::t("theme.dark"));
-        assert_ne!(dark.text("%theme.dark%"), "theme.dark");
+        assert_eq!(dark.text("%theme.duolo%"), duolo_core::t("theme.duolo"));
+        assert_ne!(dark.text("%theme.duolo%"), "theme.duolo");
         assert_eq!(dark.text("Plain"), "Plain");
     }
 
@@ -414,6 +418,16 @@ mod tests {
         assert_eq!(registry.active().map(Plugin::id).collect::<Vec<_>>(), builtin_ids());
         let broken: Vec<String> = registry.iter().filter(|p| !p.ok()).map(Plugin::id).collect();
         assert_eq!(broken, ["broken", "acme.sakura"]);
+    }
+
+    #[test]
+    fn a_broken_built_in_costs_only_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut manifests = duolo_builtins::manifests();
+        manifests.insert(0, "schema = 1\nid = ");
+        let registry = Registry::load_from(dir.path(), PluginState::default(), &Builtins::new(manifests));
+        assert_eq!(registry.iter().filter(|p| !p.ok()).count(), 1);
+        assert_eq!(registry.active().map(Plugin::id).collect::<Vec<_>>(), builtin_ids());
     }
 
     #[test]

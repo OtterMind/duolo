@@ -205,6 +205,56 @@ describe("SetupDialog", () => {
     await settle();
   });
 
+  it.each([
+    { step: "update", helper: false, signedIn: false, login: false },
+    { step: "update", helper: true, signedIn: false, login: false },
+    { step: "update", helper: false, signedIn: null, login: false },
+    { step: "install", helper: false, signedIn: false, login: true },
+    { step: "install", helper: true, signedIn: null, login: true },
+    { step: "install", helper: false, signedIn: true, login: false },
+  ] as const)("after $step (helper=$helper, signedIn=$signedIn) starts login=$login", async ({ step, helper, signedIn, login }) => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+    let run = 0;
+    const start = vi.spyOn(api, "setupStart").mockImplementation(async () => ({ run: ++run, account: null }));
+    vi.spyOn(api, "setupStop").mockResolvedValue();
+    vi.spyOn(api, "setupResize").mockResolvedValue();
+    vi.spyOn(api, "setupAiPrompt").mockResolvedValue("help");
+    const ready = vi.fn();
+    const stop = onSetupReady(ready);
+    const initial = { ...agent("reviewer-a", "Reviewer A", step === "update"), canSignIn: true };
+    const fresh = { ...initial, ok: true, version: "2.0.0", signedIn };
+    const checkEnv = async () => [agent("writer-agent", "Writer", true), run === 1 && helper ? initial : fresh];
+    try {
+      root = createRoot(document.body.appendChild(document.createElement("div")));
+      act(() =>
+        root!.render(<SetupDialog agent={agentOptions([initial])[0]} step={step} checkEnv={checkEnv} onClose={() => {}} />),
+      );
+      await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+      if (helper) {
+        await act(() => emit("setup-exit", { run, success: false, helpers: ["writer-agent"] }));
+        const help = () => document.querySelector<HTMLButtonElement>(".setup-help button");
+        await vi.waitFor(() => expect(help()?.textContent).toContain("Let Writer install it"));
+        act(() => help()!.click());
+        await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+      }
+      await act(() => emit("setup-exit", { run, success: true }));
+      const steps = helper ? [step, "fix"] : [step];
+      if (login) {
+        await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(steps.length + 1));
+        expect(ready).not.toHaveBeenCalled();
+      } else {
+        await vi.waitFor(() => expect(ready).toHaveBeenCalledWith(initial.agent));
+        if (step === "update") expect(document.querySelector(".setup-result")?.textContent).toContain("Reviewer A is installed.");
+      }
+      expect(start.mock.calls.map((call) => call[1])).toEqual(login ? [...steps, "login"] : steps);
+    } finally {
+      stop();
+      act(() => root?.unmount());
+      root = null;
+      await settle();
+    }
+  });
+
   // The old version still runs: an update that failed, and a helper that failed too, didn't make it ready.
   it("doesn't call a failed update done while the old version is there", async () => {
     mockIPC(() => undefined, { shouldMockEvents: true });

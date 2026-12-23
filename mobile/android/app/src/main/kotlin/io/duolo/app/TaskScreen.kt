@@ -11,6 +11,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import io.duolo.app.core.ComposerHint
+import io.duolo.app.core.EmptyConversation
 import io.duolo.app.core.NextStep
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -536,6 +537,53 @@ private fun EarlierButton(show: () -> Unit) {
     }
 }
 
+/** In place of a conversation with nothing in it ([EmptyConversation]): it spins only while its events are on their way.
+ *  [stored]: the last of them on the phone. */
+@Composable
+private fun NoConversation(row: TaskRow, stored: Long, sending: Boolean) {
+    val model = LocalModel.current
+    val t = model.t
+    val online = model.computerOnline
+    var waited by remember(row.id) { mutableStateOf(false) }
+    // Counts the times it was asked for again: each waits anew.
+    var tries by remember(row.id) { mutableIntStateOf(0) }
+    val missing = stored < row.task.seq
+    // Waited for anew once the computer is back: it is asked again then.
+    LaunchedEffect(row.id, missing, online, tries) {
+        waited = false
+        if (!missing) return@LaunchedEffect
+        delay(EmptyConversation.WAIT_MS)
+        waited = true
+        model.conversationLate(row.id)
+    }
+    val note: @Composable (String) -> Unit = { Label(it, size = 15.sp, color = palette.muted, align = TextAlign.Center) }
+    val shown = EmptyConversation.of(row.task.seq, stored, row.state, waited, sending)
+    if (shown == EmptyConversation.None) return
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = if (shown == EmptyConversation.Loading) 40.dp else 24.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally,
+    ) {
+        when (shown) {
+            EmptyConversation.None -> {}
+            EmptyConversation.Loading -> CircularProgressIndicator(color = palette.green)
+            EmptyConversation.NotLoaded -> {
+                note(t(if (online) "mobile.conversation.notLoaded" else "error.offlineToView"))
+                if (online) {
+                    Box(
+                        Modifier.heightIn(min = 44.dp).clickable(role = Role.Button) {
+                            tries++
+                            model.reloadConversation(row.id)
+                        }.padding(horizontal = 16.dp),
+                        Alignment.Center,
+                    ) { Label(t("mobile.retry"), size = 15.sp, color = palette.greenText, weight = FontWeight.Medium) }
+                }
+            }
+            EmptyConversation.Crashed -> note(t("mobile.conversation.crashed", "agent" to row.task.writer.name))
+            EmptyConversation.Nothing -> note(t("mobile.conversation.empty"))
+        }
+    }
+}
+
 /**
  * [bot]: Duolo Bot's chat. Its plans aren't in it: they wait in the entry above the input. [showEarlier] puts its earlier
  * conversations first; [offerEarlier] offers them.
@@ -563,10 +611,11 @@ private fun Conversation(
     val items = all.takeLast(shown)
     val earlier = all.size > shown
     val list = rememberLazyListState()
-    val spinner = timeline.items.isEmpty() && !showEarlier && row.task.seq > 0 && !row.task.repliesUnseen
+    // In place of a conversation with nothing in it (NoConversation, below).
+    val emptyRow = timeline.items.isEmpty() && !showEarlier && !row.task.repliesUnseen
     // The rows above the conversation's lines, as the list below puts them.
     val head = (if (earlier) 1 else 0) + (if (offerEarlier != null && !earlier) 1 else 0) +
-        (if (row.task.repliesUnseen && !earlier) 1 else 0) + (if (spinner) 1 else 0)
+        (if (row.task.repliesUnseen && !earlier) 1 else 0) + (if (emptyRow) 1 else 0)
     val count = head + items.size + sent.size + pending.size
     // Not by what's on screen: by the time this runs the list may already show the lines that came, from the top.
     LaunchedEffect(items, head, all.isEmpty(), sends) {
@@ -628,8 +677,8 @@ private fun Conversation(
         }
         if (offerEarlier != null && !earlier) item("conversations") { EarlierButton(offerEarlier) }
         if (row.task.repliesUnseen && !earlier) item("unseen") { RepliesUnseenLine(row.task.writer.name) }
-        if (spinner) item {
-            Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
+        if (emptyRow) item("empty") {
+            NoConversation(row, stored = model.opened?.takeIf { it.id == row.id }?.stored ?: 0, sending = sent.isNotEmpty() || pending.isNotEmpty())
         }
         items(items, { "seq:" + it.seq }) { item ->
             when (item) {
@@ -852,12 +901,15 @@ private fun PendingBubble(item: OutboxItem) {
         (item.command as? Command.SendMessage)?.let {
             if (images.isNotEmpty()) MessageImages(images, Modifier.alpha(0.6f).padding(start = 0.dp))
             val stroke = Stroke(3f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 9f)))
-            if (it.text.isNotEmpty()) Label(
-                it.text,
-                Modifier.drawBehind { drawRoundRect(outline, style = stroke, cornerRadius = CornerRadius(20.dp.toPx())) }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                color = palette.muted,
-            )
+            // Not delivered yet, or failed: selectable, to copy it, change it and send again.
+            if (it.text.isNotEmpty()) SelectionContainer {
+                Label(
+                    it.text,
+                    Modifier.drawBehind { drawRoundRect(outline, style = stroke, cornerRadius = CornerRadius(20.dp.toPx())) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    color = palette.muted,
+                )
+            }
         }
         Label(
             when {

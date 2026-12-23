@@ -233,10 +233,11 @@ class WireContractTest {
                     assertTrue(claude[0].exhaustedAt == 1_795_369_000_000 && claude[0].windows[0].level == "critical" && claude[0].windows[1].model == "Opus")
                     assertEquals(ExtraUsageOverview("spend", currency = "USD", spent = 12.5, limit = 50.25), claude[0].extra)
                     assertTrue(claude[1].inUse == 2 && claude[1].windows[0].percent == 82.5 && claude[1].windows[0].runsOutAt == 1_795_370_900_000)
+                    assertEquals(ExtraUsageOverview("balance", currency = "CNY", balance = 42.5), claude[1].extra)
                     assertTrue(claude[2].signedIn == false && claude[2].problem == "signedOut" && claude[2].email.isEmpty() && claude[2].checkedAt == null)
                     val codex = a.agents[1].accounts[0]
                     assertEquals(ExtraUsageOverview("credits", balance = 3.75), codex.extra)
-                    assertTrue(codex.resetCredits == 2 && codex.windows.isEmpty() && codex.plan == "Plus" && codex.problem == "expired")
+                    assertTrue(codex.resetCredits == 2 && codex.renewsAt == 1_797_753_600_000L && codex.windows.isEmpty() && codex.plan == "Plus" && codex.problem == "expired")
                 }
                 is DesktopMessage.Changes -> "changes".also {
                     val changes = m.changes
@@ -624,6 +625,19 @@ class BehaviorContractTest {
                 CrewSummary(CrewSummary.Kind.valueOf(it.getValue("kind").jsonPrimitive.content.replaceFirstChar(Char::uppercase)), it.getValue("count").jsonPrimitive.int)
             }
             assertEquals(c.at("name").string, want, summary)
+        }
+    }
+
+    @Test
+    fun folds() {
+        val c = contract.at("folds")
+        val (rows, folds) = TaskRow.fold(TaskRow.rows(c.at("tasks").jsonArray.map(::task)))
+        assertEquals(c.at("rows").jsonArray.map { it.jsonPrimitive.long }, rows.map { it.id })
+        assertEquals(c.at("folds").jsonArray.map { it.at("name").string }, folds.map { it.name })
+        assertEquals(c.at("folds").jsonArray.map { it.at("project").string }, folds.map { it.project })
+        for ((fold, want) in folds.zip(c.at("folds").jsonArray)) {
+            assertEquals(fold.name, want.at("rows").jsonArray.map { it.jsonPrimitive.long }, fold.rows.map { it.id })
+            assertEquals(fold.name, want.at("active").jsonPrimitive.int, fold.active)
         }
     }
 

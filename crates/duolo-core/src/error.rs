@@ -136,6 +136,9 @@ pub enum UserError {
     TaskNotFound,
     #[error("the task is being closed")]
     TaskClosing,
+    /// Duolo is stopping everything to quit: nothing starts any more.
+    #[error("Duolo is quitting")]
+    Quitting,
     #[error("project not found")]
     ProjectNotFound,
     #[error("the project still has tasks")]
@@ -233,6 +236,28 @@ pub enum UserError {
     GhFailed { detail: String },
     #[error("gh did not answer within {seconds} s")]
     GhTimedOut { seconds: u64 },
+    #[error("the GitLab CLI (glab) is not installed or not on PATH")]
+    GlabMissing,
+    #[error("the GitLab CLI (glab) is not signed in to {host}")]
+    GlabSignedOut { host: String },
+    #[error("glab failed: {detail}")]
+    GlabFailed { detail: String },
+    #[error("glab did not answer within {seconds} s")]
+    GlabTimedOut { seconds: u64 },
+    /// The remote is on a host Duolo can only push to (not GitHub, not a GitLab `glab` knows).
+    #[error("{host} is not GitHub or a GitLab that glab is signed in to")]
+    NoCodeHost { host: String },
+    /// The task's branch has no pull request (merge request) yet.
+    #[error("{branch} has no pull request")]
+    NoPullRequest { branch: String },
+    /// Nothing failed in the pull request's checks, or no review comment is open: nothing to hand the agent.
+    #[error("nothing to fix in the pull request")]
+    NothingToFix,
+    #[error("refresh the pull request")]
+    RefreshPr,
+    /// The host won't merge the review now: still working out whether it can, a conflict, or a rule that blocks it.
+    #[error("the review can't be merged now")]
+    ReviewNotMergeable,
     #[error("nothing to merge into {base}")]
     NothingToMerge { base: String },
     /// A multi-repo task's merge that went into some repositories (`merged`, their names) and then failed in `repo`.
@@ -422,6 +447,7 @@ impl UserError {
             Self::TaskChanged => "taskChanged",
             Self::TaskNotFound => "taskNotFound",
             Self::TaskClosing => "taskClosing",
+            Self::Quitting => "quitting",
             Self::ProjectNotFound => "projectNotFound",
             Self::ProjectHasTasks => "projectHasTasks",
             Self::Cancelled => "cancelled",
@@ -469,6 +495,15 @@ impl UserError {
             Self::NotGitHubRepo { .. } => "notGitHubRepo",
             Self::GhFailed { .. } => "ghFailed",
             Self::GhTimedOut { .. } => "ghTimedOut",
+            Self::GlabMissing => "glabMissing",
+            Self::GlabSignedOut { .. } => "glabSignedOut",
+            Self::GlabFailed { .. } => "glabFailed",
+            Self::GlabTimedOut { .. } => "glabTimedOut",
+            Self::NoCodeHost { .. } => "noCodeHost",
+            Self::NoPullRequest { .. } => "noPullRequest",
+            Self::NothingToFix => "nothingToFix",
+            Self::RefreshPr => "refreshPr",
+            Self::ReviewNotMergeable => "reviewNotMergeable",
             Self::NothingToMerge { .. } => "nothingToMerge",
             Self::MergedPartly { .. } => "mergedPartly",
             Self::PrOpenedPartly { .. } => "prOpenedPartly",
@@ -612,11 +647,20 @@ impl UserError {
             Self::NotGitHubRepo { path } => {
                 params.insert("path", path.clone());
             }
-            Self::SaveChangesFailed { detail } | Self::CannotStart { detail } | Self::GhFailed { detail } => {
+            Self::SaveChangesFailed { detail }
+            | Self::CannotStart { detail }
+            | Self::GhFailed { detail }
+            | Self::GlabFailed { detail } => {
                 params.insert("detail", detail.clone());
             }
-            Self::GhTimedOut { seconds } => {
+            Self::GhTimedOut { seconds } | Self::GlabTimedOut { seconds } => {
                 params.insert("seconds", seconds.to_string());
+            }
+            Self::GlabSignedOut { host } | Self::NoCodeHost { host } => {
+                params.insert("host", host.clone());
+            }
+            Self::NoPullRequest { branch } => {
+                params.insert("branch", branch.clone());
             }
             Self::ConfigInvalid { path, detail } | Self::AgentPluginInvalid { path, detail } => {
                 params.insert("path", path.clone());
@@ -810,6 +854,7 @@ mod tests {
             UserError::EarlierSessionGone,
             UserError::TaskNotFound,
             UserError::TaskClosing,
+            UserError::Quitting,
             UserError::ProjectNotFound,
             UserError::ProjectHasTasks,
             UserError::Cancelled,
@@ -857,6 +902,15 @@ mod tests {
             UserError::NotGitHubRepo { path: "/x".into() },
             UserError::GhFailed { detail: "d".into() },
             UserError::GhTimedOut { seconds: 20 },
+            UserError::GlabMissing,
+            UserError::GlabSignedOut { host: "h".into() },
+            UserError::GlabFailed { detail: "d".into() },
+            UserError::GlabTimedOut { seconds: 20 },
+            UserError::NoCodeHost { host: "h".into() },
+            UserError::NoPullRequest { branch: "b".into() },
+            UserError::NothingToFix,
+            UserError::RefreshPr,
+            UserError::ReviewNotMergeable,
             UserError::NothingToMerge { base: "b".into() },
             UserError::MergedPartly { merged: "api".into(), repo: "web".into(), detail: "d".into() },
             UserError::PrOpenedPartly { opened: "u".into(), repo: "web".into(), detail: "d".into() },

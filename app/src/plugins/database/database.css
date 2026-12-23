@@ -10,6 +10,38 @@
 .db-layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); height: min(680px, 82vh); }
 .db-layout > nav { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; overflow: auto; border-right: 1px solid var(--line); background: var(--side); }
 .db-layout > main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+/* On the sidebar color: the canvas ladder moved by the step to it (see the block after `.app` in styles.css). */
+.db-layout > nav,
+.db-kinds,
+.db-access {
+  --sunken: var(--side-sunken);
+  --code-block: var(--side-code-block);
+  --composer: var(--side-composer);
+  --raised: var(--side-raised);
+  --input: var(--side-input);
+  --hover: var(--side-hover);
+  --popover: var(--side-popover);
+  --dropdown: var(--side-dropdown);
+  --control: var(--side-control);
+  --active: var(--side-active);
+  --control-hover: var(--side-control-hover);
+  --scroll-thumb: var(--side-scroll-thumb);
+  --chip-hover: var(--side-chip-hover);
+  --button-hover: var(--side-button-hover);
+  --line: var(--side-line);
+  --border: var(--side-border);
+  --picker-border: var(--side-picker-border);
+  --menu-divider: var(--side-menu-divider);
+  --chip-border: var(--side-chip-border);
+  --line-strong: var(--side-line-strong);
+  --control-track: var(--side-control-track);
+  --line-focus: var(--side-line-focus);
+  --muted: var(--side-muted);
+  --dim: var(--side-dim);
+  --placeholder: var(--side-placeholder);
+  --voice-hint: var(--side-voice-hint);
+  --faint: var(--side-faint);
+}
 .db-nav-title { padding: 4px 10px 6px; font-size: 11.5px; color: var(--dim); }
 .db-nav-filter { height: 28px; margin: 0 4px 6px; padding: 0 6px; border-radius: 7px; border: 1px solid var(--line-strong); background: var(--input); color: var(--text); font-size: 12.5px; }
 .db-crumb { display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 6px; border-radius: 6px; color: var(--muted); font-size: 12.5px; }
@@ -224,3 +256,12 @@
 .db-approval p { overflow-wrap: anywhere; }
 .db-latest { display: flex; justify-content: space-between; gap: 8px; margin: 10px 14px 0; padding: 6px 8px;
   background: var(--hover); color: var(--link); border-radius: 6px; }
+
+/* Oracle's client library: there, being installed, or what to do. */
+.db-client { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 12.5px; }
+.db-client strong { font-weight: 600; }
+.db-client-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.db-client-actions .btn { display: inline-flex; align-items: center; gap: 5px; }
+.db-client-command { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 6px; background: var(--hover); }
+.db-client-command code { font-size: 11.5px; overflow-wrap: anywhere; }
+.db-client-ready { display: inline-flex; align-items: center; gap: 4px; }

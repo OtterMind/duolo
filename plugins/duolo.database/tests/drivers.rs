@@ -370,3 +370,124 @@ fn mysql_family_server() {
     assert_eq!(read("SELECT ts FROM delayed_write", vec![]).rows, [[Some("2026-02-01 12:34:56".into())]]);
     write("DROP TABLE delayed_write").unwrap();
 }
+
+/// For example `docker run -p 1521:1521 -e ORACLE_PASSWORD=… -e APP_USER=duolo -e APP_USER_PASSWORD=…
+/// gvenzl/oracle-free:23-slim-faststart`, then DUOLO_TEST_ORACLE_PORT and DUOLO_TEST_ORACLE_PASSWORD. The driver needs
+/// Oracle Instant Client: the system's, or one the ignored `client` test installed under DUOLO_HOME.
+#[test]
+#[ignore = "requires an isolated Oracle database with DUOLO_TEST_ORACLE_PORT and DUOLO_TEST_ORACLE_PASSWORD"]
+fn oracle_server() {
+    let password = std::env::var("DUOLO_TEST_ORACLE_PASSWORD").unwrap();
+    let port = std::env::var("DUOLO_TEST_ORACLE_PORT").unwrap().parse::<u16>().unwrap();
+    let make = |tls| Connection {
+        projects: Vec::new(),
+        id: "test".into(),
+        name: "oracle".into(),
+        target: serde_json::from_value(
+            json!({"kind":"oracle","port":port,"database":"FREEPDB1","host":"127.0.0.1","user":"duolo","tls":tls}),
+        )
+        .unwrap(),
+    };
+    let c = make(false);
+    assert_eq!(c.target.driver().parameter, ":1");
+    let probe = op(Action::Query, "SELECT 1 FROM dual", vec![]);
+    assert!(run(&make(true), &password, &probe, Access::Read).is_err());
+    assert!(run(&c, "wrong password", &probe, Access::Read).is_err());
+    let read = |sql: &str, params| run(&c, &password, &op(Action::Query, sql, params), Access::Read);
+    let write = |sql: &str, params| run(&c, &password, &op(Action::Execute, sql, params), Access::Write);
+    let _ = write("DROP TABLE driver_rows", vec![]);
+
+    write(
+        "CREATE TABLE driver_rows (id NUMBER(10) PRIMARY KEY, name VARCHAR2(40), note CLOB, raw_data RAW(4))",
+        vec![],
+    )
+    .unwrap();
+    let insert =
+        op(Action::Execute, "INSERT INTO driver_rows (id, name) VALUES (:1, :2);", vec![json!(1), json!("O'Brien")]);
+    assert!(run(&c, &password, &insert, Access::Read).is_err());
+    assert_eq!(run(&c, &password, &insert, Access::Write).unwrap().affected, Some(1));
+
+    // A read runs one query in a read-only transaction: no change, no DDL, no PL/SQL gets through.
+    for sql in [
+        "DELETE FROM driver_rows",
+        "SELECT * FROM driver_rows FOR UPDATE",
+        "DROP TABLE driver_rows",
+        "BEGIN DELETE FROM driver_rows; END;",
+    ] {
+        assert!(read(sql, vec![]).is_err(), "{sql}");
+    }
+    assert_eq!(read("SELECT COUNT(*) FROM driver_rows", vec![]).unwrap().rows, [[Some("1".into())]]);
+
+    // The structure: tables of the account's schema, searched and paged; columns and the primary key.
+    let mut schema = op(Action::Schema, "", vec![]);
+    let tables = run(&c, &password, &schema, Access::Read).unwrap();
+    assert_eq!(tables.columns, ["schema", "name", "type"]);
+    assert!(tables.rows.iter().any(|r| r[0].as_deref() == Some("DUOLO") && r[1].as_deref() == Some("DRIVER_ROWS")));
+    schema.search = "driver_r".into();
+    let found = run(&c, &password, &schema, Access::Read).unwrap();
+    assert_eq!(found.rows.len(), 1);
+    schema.offset = 1;
+    assert!(run(&c, &password, &schema, Access::Read).unwrap().rows.is_empty());
+    schema.offset = 0;
+    schema.search.clear();
+    schema.table = Some("DRIVER_ROWS".into());
+    let columns = run(&c, &password, &schema, Access::Read).unwrap();
+    assert_eq!(columns.columns, ["name", "type", "nullable", "pk"]);
+    assert_eq!(columns.rows[0], ["ID", "NUMBER(10,0)", "NO", "1"].map(|v| Some(v.into())));
+    assert_eq!(columns.rows[1], ["NAME", "VARCHAR2(40)", "YES", "0"].map(|v| Some(v.into())));
+    schema.schema = Some("DUOLO".into());
+    assert_eq!(run(&c, &password, &schema, Access::Read).unwrap().rows.len(), 4);
+
+    // Values as text: NUMBER keeps its digits, NULL stays NULL, RAW in hex, CLOB as text.
+    write(
+        "UPDATE driver_rows SET note = :1, raw_data = HEXTORAW('00FF') WHERE id = :2",
+        vec![json!("long text"), json!(1)],
+    )
+    .unwrap();
+    let row = read(
+        "-- a comment first\nSELECT id, name, NULL, note, raw_data, CAST(123.4500 AS NUMBER(10,4)), 12345678901234567890123, DATE '2026-02-01' FROM driver_rows WHERE name = :1",
+        vec![json!("O'Brien")],
+    )
+    .unwrap();
+    assert_eq!(row.columns[0], "ID");
+    assert_eq!(
+        row.rows[0][..5],
+        [Some("1".into()), Some("O'Brien".into()), None, Some("long text".into()), Some("0x00ff".into())]
+    );
+    // NUMBER keeps no trailing zeros (123.4500 is 123.45).
+    assert_eq!(row.rows[0][5].as_deref(), Some("123.45"));
+    assert_eq!(row.rows[0][6].as_deref(), Some("12345678901234567890123"));
+    let types = read(
+        "SELECT CAST(1.5 AS BINARY_DOUBLE), INTERVAL '1 02:03:04.5' DAY TO SECOND, INTERVAL '1-2' YEAR TO MONTH, TIMESTAMP '2026-01-02 03:04:05 +08:00', ROWID FROM driver_rows",
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(
+        types.rows[0][..4],
+        ["1.5", "+01 02:03:04.500000", "+01-02", "2026-01-02 03:04:05.000000000 +08:00"].map(|v| Some(v.into()))
+    );
+    assert_eq!(types.rows[0][4].as_ref().map(String::len), Some(18), "ROWID in its base64 form");
+    let nulls = read("SELECT NULL, NULL FROM dual", vec![]).unwrap();
+    assert_eq!(nulls.rows, [[None, None]]);
+    let err = read("SELECT * FROM no_such_table", vec![]).unwrap_err();
+    assert!(format!("{err:#}").contains("ORA-00942: table or view"), "{err:#}");
+    assert!(row.rows[0][7].as_deref().unwrap().starts_with("2026-02-01"), "{:?}", row.rows[0][7]);
+
+    // At most 200 rows, more marked truncated; an empty result keeps its columns.
+    let many = read("SELECT level AS n FROM dual CONNECT BY level <= 250", vec![]).unwrap();
+    assert_eq!(many.rows.len(), 200);
+    assert!(many.truncated);
+    let exact = read("SELECT level AS n FROM dual CONNECT BY level <= 200", vec![]).unwrap();
+    assert_eq!((exact.rows.len(), exact.truncated), (200, false));
+    let empty = read("SELECT 1 AS n FROM dual WHERE 1 = 0", vec![]).unwrap();
+    assert_eq!(empty.columns, ["N"]);
+    assert!(empty.rows.is_empty());
+    assert!(read("SELECT :1 FROM dual", vec![]).is_err());
+
+    // A write commits; one that fails changes nothing.
+    assert!(write("INSERT INTO driver_rows (id, name) VALUES (:1, :2)", vec![json!(1), json!("again")]).is_err());
+    let block = write("BEGIN UPDATE driver_rows SET name = 'Block' WHERE id = 1; END;", vec![]).unwrap();
+    assert!(block.columns.is_empty());
+    assert_eq!(read("SELECT name FROM driver_rows", vec![]).unwrap().rows, [[Some("Block".into())]]);
+    write("DROP TABLE driver_rows", vec![]).unwrap();
+}

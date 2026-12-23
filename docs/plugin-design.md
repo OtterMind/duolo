@@ -304,7 +304,7 @@ Linux 的 Landlock），但不能把还没有的保护写进文案。
 
 **外观**（详见「个性化」一节）
 
-- ★ `themes`：整个 Duolo 的配色，桌面、终端、手机一起换。
+- ★ `themes` 控制桌面和终端的配色。
 - `terminal_themes`、`icon_themes`、`fonts`、`sounds`、`wallpapers`、`styles`（自定义 CSS）。
 
 **手机**
@@ -440,7 +440,7 @@ opacity = 0.35
 - **对比度检查**：表示状态的颜色（等你确认、出错、删掉的行）在背景上看不清时，自动换回默认值。主题能改得好看，但不能让人看不到"等你确认"。
 - **直接导入 VS Code 主题**：`duolo theme import <VS Code 主题.json>` 把它的 `colors` 换算成 Duolo 的变量，生成一个主题插件。
   现成的 VS Code 主题有上万个，这样一上来就有很多可选。
-- **手机端也跟着换**：主题随数据一起发给手机，iOS 和 Android 按同一张变量表映射到原生的颜色（规则写进 `mobile/contract/`）。壁纸只在桌面上有。
+- **手机端独立设置外观**。iOS 和 Android 使用手机本地的配色。桌面主题和壁纸只在电脑生效。
 - **装之前能预览**：在插件页上点一下就先套用 30 秒，不喜欢自动换回去。
 - **跟随系统**：一个主题插件可以同时带浅色和深色两套，跟着系统切换。
 
@@ -602,7 +602,7 @@ media = ["audio"]                    # 要放声音
 
 | 现在在哪 | 是什么 | 拆开以后 |
 |---|---|---|
-| `duolo-db`（驱动：SQLite、PostgreSQL、MySQL/MariaDB） | 执行 SQL、查表结构、结果上限 | **进插件**，作为插件的程序（Rust 写的可执行文件，随 Duolo 一起发布） |
+| `duolo-db`（驱动：SQLite、PostgreSQL、MySQL/MariaDB、Oracle） | 执行 SQL、查表结构、结果上限 | **进插件**，作为插件的程序（Rust 写的可执行文件，随 Duolo 一起发布） |
 | `duolo-core/src/database.rs`（`Target`、`DRIVERS`） | 连接的格式、驱动目录 | **进插件**；驱动改成插件自己的扩展点，别人能加 |
 | `app/src/components/DatabaseDialog.tsx`（961 行） | 连接设置、SQL 编辑器、结果表 | **进插件**，做成网页面板（`web` 级）。太复杂，组件树画不了 |
 | `duolo-cli/src/database.rs`（`duolo db`、`db mcp`） | 命令行和 MCP 工具 | **进插件**：命令用 `commands`，MCP 用 `mcp_servers` |
@@ -679,7 +679,7 @@ P0 的细化方案见 [plugin-p0.md](plugin-p0.md)。
 | 阶段 | 内容 | 做完的标志 |
 |---|---|---|
 | P0 地基 | `duolo-plugin-api`（从现有的 `Command`、事件、快照整理出来，只挪类型不改行为）；插件宿主放在桌面应用里：清单和校验、加载和停用、单独的进程、激活事件、能力授权和同意框；`commands`、旁观事件、少量拦截和改写钩子、`schedule`；安全模式、每个插件的日志；内核和内置插件互不引用的测试；插件自带语言包；TypeScript SDK；`duolo plugin new/dev/check` | 外面的人半小时内写出一个"任务完成发飞书"的插件 |
-| P0 外观 | 写死的颜色全部换成变量、公开变量表、`data-part` 名字；`themes`（推导、对比度检查、预览、浅色）、`terminal_themes`、`wallpapers`、`sounds`；VS Code 主题导入；手机端套用主题 | 不改 Duolo 代码就能做出一套浅色主题，桌面、终端、手机一起换 |
+| P0 外观 | 写死的颜色全部换成变量、公开变量表、`data-part` 名字；`themes`（推导、对比度检查、预览、浅色）、`terminal_themes`、`wallpapers`、`sounds`；VS Code 主题导入 | 不改 Duolo 代码就能做出一套浅色主题，桌面和终端一起换 |
 | P1 用量 | 统一的用量格式、`usage_sources`、宿主替插件用凭据（`credentials:*`）、额度快用完 / 撞到上限 / 重置的事件；`usage.rs`、`accounts.rs` 迁成内置插件，左下角的显示改成默认的浮层 | 加一个 DeepSeek 余额只写一份声明；额度重置后排队的任务自动接着干 |
 | P1 工具栏和面板 | 工具栏按钮能打开面板（`panel:<id>`）、按钮的角标和状态；终端旁边的面板槽位（网页和组件树）；`terminal:open`；内置插件 `duolo.terminal` | 一个第三方插件在工具栏上加"启动开发服务器"，点了在下方开终端跑 `npm run dev`，角标显示端口 |
 | P1 浮层 | `widgets`：网页浮层（单独来源、CSP、拖动、贴边、穿透、收起）、状态栏和侧边栏的固定位置、`media`、`agent:read`；确认框永远在上层 | 音乐播放器、2048、服务器监控三个示例插件能跑，游戏在 Agent 等你时会暂停 |

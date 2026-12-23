@@ -1,4 +1,5 @@
-Update Duolo on your computer to v0.2.47 to get these improvements when working from your phone.
-• Messages waiting to be sent stay queued when an agent restarts or switches accounts.
-• Task history stays in order when the desktop app and command line record updates at the same time.
-• OpenCode 2 can start in a terminal without an unsupported model option.
+• Repeated runs of an automation are folded together at the end of the task list; tap to show them.
+• Long press a message to copy it, or select just part of it.
+• The AI accounts page shows when each usage window resets.
+• Light, dark or system appearance is set on the phone itself, whatever theme the computer uses.
+• With Duolo v0.2.49 on your computer: review and merge GitHub and GitLab merge requests, self-hosted GitLab included.

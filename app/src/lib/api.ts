@@ -867,6 +867,10 @@ export interface Appearance {
   /** 0–100. */
   soundVolume: number;
   soundMuted: boolean;
+  /** Contrast of borders and secondary text, in percent (50–200). */
+  appearanceContrast?: number;
+  /** How solid floating surfaces are, in percent (40–100). */
+  glassOpacity?: number;
 }
 
 export type SoundEvent = "needs_you" | "done" | "failed";
@@ -883,6 +887,8 @@ export interface ThemeView {
   label: string;
   plugin: string;
   base: "light" | "dark";
+  /** Groups the variants of one look into one card; missing means the plugin groups them. */
+  family?: string | null;
   /** CSS variable (without `--`) → value. */
   vars: Record<string, string>;
   wallpaper: Wallpaper | null;
@@ -1084,6 +1090,8 @@ export interface AgentPlugin {
   name: string;
   /** 单色 SVG，没有时显示首字母。 */
   icon: string | null;
+  /** Optional multicolor SVG logo used on desktop when available. */
+  logo?: string;
   /** 图标的颜色，没有时跟随文字颜色。 */
   color: string | null;
   /** 能不能用来审阅。 */
@@ -1218,6 +1226,24 @@ export interface FileDiff {
   truncated: boolean;
 }
 
+export interface TaskFileEntry {
+  path: string;
+  dir: boolean;
+}
+
+export interface TaskFiles {
+  entries: TaskFileEntry[];
+  truncated: boolean;
+}
+
+export interface TaskFileContent {
+  path: string;
+  content: string;
+  binary: boolean;
+  tooLarge: boolean;
+  truncated: boolean;
+}
+
 export interface Hunk {
   section: string;
   oldStart: number;
@@ -1269,30 +1295,41 @@ export interface MergeCheck {
 }
 
 /** PR 能合并到远程的哪些分支，默认哪个。 */
+export interface ReviewBase { branch: string; title: string; number: number; forge: Forge }
+
+export type Forge = "github" | "gitlab";
+
 export interface PrTarget {
+  forge?: Forge | null;
+  template?: string | null;
   remote: string;
   /** 任务所在的分支。 */
   head: string;
   branches: string[];
   base: string;
-  /** The remote's host when it isn't on GitHub: the branch is only pushed, with no pull request to describe. */
+  /** The remote's host when only git push is available: the branch is only pushed, with no pull request to describe. */
   pushedOnly?: string | null;
 }
 
 export interface PullRequest {
+  forge?: Forge | null;
   url: string;
   /** 本来就有开着的 PR，只推送了新提交。 */
   existed: boolean;
-  /** The remote's host when it isn't on GitHub: only the branch was pushed, `url` is its server's link or empty. */
+  /** The remote's host when only git push is available: only the branch was pushed, `url` is its server's link or empty. */
   pushedOnly?: string | null;
 }
 
 /** 一个 git 仓库。在项目里时 `name` 是相对项目文件夹的路径（项目本身就是仓库时为空）。 */
-/** A task's repository and its branch's pull request, as GitHub has it now. */
+/** A task's repository and its branch's pull request, as the code host has it now. */
 export interface RepoPr {
   name: string;
   branch: string;
   pr: {
+    forge?: Forge;
+    head?: string;
+    base?: string;
+    mergeable?: "yes" | "blocked" | "conflicts" | "unknown";
     number: number;
     url: string;
     title: string;
@@ -1300,8 +1337,70 @@ export interface RepoPr {
     draft: boolean;
     checks: "failure" | "pending" | "success" | "neutral";
   } | null;
-  /** Asking GitHub failed: why. */
+  /** Asking the code host failed: why. */
   error: string | null;
+  /** No remote, or one on a host Duolo only pushes to: no reviews to show. */
+  unhosted?: boolean;
+}
+
+export type HostedAction =
+  | { kind: "details" | "retry" | "cancelAuto" }
+  | { kind: "log" | "retryJob"; job: string }
+  | { kind: "removeReviewer"; name: string }
+  | { kind: "fix"; ci: boolean; threads: string[]; conflicts: boolean }
+  | { kind: "reply"; thread: string; body: string }
+  | { kind: "resolve"; thread: string }
+  | { kind: "comment"; body: string }
+  | { kind: "line"; path: string; line: number; body: string }
+  | { kind: "edit"; title?: string; body?: string; reviewers: string[] }
+  | { kind: "draft"; draft: boolean }
+  | { kind: "open"; open: boolean }
+  | { kind: "merge"; how: "merge" | "squash" | "rebase"; auto: boolean }
+  | { kind: "files" | "people" }
+  | { kind: "viewed"; path: string; viewed: boolean }
+  | { kind: "watch"; on: boolean; fixCi: boolean };
+/** A file of a pull request as its host has it. `viewed` is null where the host keeps no such mark (GitLab). */
+export interface RemoteFile {
+  file: FileChange;
+  diff: FileDiff;
+  viewed: boolean | null;
+}
+/** What checking a repository's code host found (`duolo pr doctor`). */
+export interface HostingCheck {
+  name: string;
+  remote: string;
+  host: string;
+  forge: "github" | "gitlab" | null;
+  cli: string | null;
+  account: string | null;
+  server: string | null;
+  rate: { remaining: number; limit: number; reset: number } | null;
+  problem: string | null;
+}
+export interface StackEntry { number: number; url: string; title: string; branch: string; base: string }
+export interface HostedResult {
+  reviewers: string[];
+  /** Who can be asked to review (the "people" action). */
+  people: { login: string; name: string }[];
+  /** Open reviews under this one in a stack (nearest last), and those stacked directly on it. */
+  below: StackEntry[];
+  above: StackEntry[];
+  /** After a merge: the reviews moved down onto the merged one's base. */
+  retargeted: number[];
+  /** Watched in the background (null: not watched); true when failed checks go to the agent. */
+  watching: boolean | null;
+  /** The "files" action: up to 300; `more` when it changes more. */
+  files: { files: RemoteFile[]; more: boolean } | null;
+  autoMerge: boolean;
+  checks: { name: string; group: string; state: NonNullable<RepoPr["pr"]>["checks"]; url: string; job: string; run: string }[];
+  threads: {
+    id: string; path?: string; line?: number; resolved: boolean; resolvable: boolean; outdated: boolean;
+    notes: { author: string; body: string }[];
+  }[];
+  body: string | null;
+  log: string | null;
+  merged: boolean | null;
+  errors: string[];
 }
 
 export interface Repo {
@@ -1313,8 +1412,10 @@ export interface Repo {
   base?: string;
 }
 
-/** One of the signed-in user's GitHub repositories (`gh repo list`), offered to clone. */
+/** One of the signed-in user's repositories, offered to clone. */
 export interface AccountRepo {
+  forge?: Forge;
+  host?: string;
   /** `owner/name`. */
   name: string;
   url: string;
@@ -1603,20 +1704,23 @@ export const api = {
   /** Toolbar buttons and "More" menu items of the plugins that are on; read again on `plugins-changed`. */
   taskActions: () => invoke<TaskAction[]>("task_actions"),
   setSound: (volume: number, muted: boolean) => invoke<void>("set_sound", { volume, muted }),
+  /** Settings → Appearance → Interface: contrast (50–200) and glass opacity (40–100), both in percent. */
+  setInterface: (contrast: number, glass: number) => invoke<void>("set_interface", { contrast, glass }),
   agentDefaults: () => invoke<{ writer: string; reviewer: string; surface: Surface }>("agent_defaults"),
   renameTask: (task: number, title: string) => invoke<void>("rename_task", { task, title }),
   /** The branches a task can start from: local ones (the current one first), then remote ones with no local twin.
    *  `project` is the repository's project: a remote host's repository is read on that host. */
   branches: (repo: string, project: string) => invoke<BaseBranch[]>("branches", { repo, project }),
   /** `branches` after fetching the remotes (seconds; the earlier fetch's when it fails). */
+  reviewBases: (repo: string, project: string) => invoke<ReviewBase[]>("review_bases", { repo, project }),
   fetchBranches: (repo: string, project: string) => invoke<BaseBranch[]>("fetch_branches", { repo, project }),
-  /** 仓库（origin 在 GitHub 上）打开着的 issue，用 gh 取，要联网。 */
+  /** The issue task source uses the repository's origin. */
   /** 读一个 issue（编号、#123 或链接），拼好需求。 */
   githubIssue: (repo: string, issue: string) => invoke<IssueDraft>("github_issue", { repo, issue }),
   discoverRepos: () => invoke<Repo[]>("discover_repos"),
   /** The git repositories in a folder about to be added as a project (the folder itself when it is one). */
   folderRepos: (path: string) => invoke<Repo[]>("folder_repos", { path }),
-  /** The signed-in user's GitHub repositories, those pushed to last first (asks GitHub through `gh`). */
+  /** The signed-in user's repositories, grouped by code host. */
   githubRepos: () => invoke<AccountRepo[]>("github_repos"),
   /** The branch new tasks start from in one of the project's repositories; null: the one checked out in it. */
   setRepoBase: (project: string, repo: string, base: string | null) =>
@@ -1735,6 +1839,8 @@ export const api = {
   taskChanges: (task: number) => invoke<Changes>("task_changes", { task }),
   fileDiff: (task: number, from: string, to: string, path: string, oldPath: string | null) =>
     invoke<FileDiff>("file_diff", { task, from, to, path, oldPath }),
+  taskFiles: (task: number) => invoke<TaskFiles>("task_files", { task }),
+  readTaskFile: (task: number, path: string) => invoke<TaskFileContent>("read_task_file", { task, path }),
   /** 把 diff 上的留言组成一条消息发给写代码的 Agent。 */
   sendComments: (task: number, comments: LineComment[]) => invoke<void>("send_comments", { task, comments }),
   /** 提交没提交的改动，合并进基准分支。不能快进时 `mergeCommit` 为 true 才建合并提交。 */
@@ -1746,9 +1852,12 @@ export const api = {
   pushMerge: (task: number, into?: string) => invoke<string>("push_merge", { task, into: into ?? null }),
   /** What merging into the base would do now: local git only, a moment. */
   mergeCheck: (task: number) => invoke<MergeCheck>("merge_check", { task }),
-  /** 提交没提交的改动，推送分支，用 gh 创建 PR。 */
+  /** Remote branches, code host and proposed review template. */
   prTarget: (task: number) => invoke<PrTarget>("pr_target", { task }),
-  /** Each of the task's repositories with its pull request; asks GitHub (when shown, never polled). */
+  /** One action on a specific revision of a pull request or merge request. */
+  hostedReview: (task: number, repo: string, pr: NonNullable<RepoPr["pr"]>, action: HostedAction) =>
+    invoke<HostedResult>("hosted_review", { task, target: { repo, number: pr.number, url: pr.url, head: pr.head, base: pr.base }, action }),
+  hostingCheck: (task: number) => invoke<HostingCheck[]>("hosting_check", { task }),
   taskPullRequests: (task: number) => invoke<RepoPr[]>("task_pull_requests", { task }),
   createPr: (task: number, message: string, title: string, body: string, base: string, draft = false) =>
     invoke<PullRequest>("create_pr", { task, message, title, body, base, draft }),
@@ -1768,6 +1877,9 @@ export const api = {
   installUpdate: () => invoke<void>("install_update"),
   autoCheckUpdates: () => invoke<boolean>("auto_check_updates"),
   setAutoCheckUpdates: (on: boolean) => invoke<void>("set_auto_check_updates", { on }),
+  /** Whether a new task gets a git worktree and a branch of its own; on when never set. */
+  worktreeForNewTasks: () => invoke<boolean>("worktree_for_new_tasks"),
+  setWorktreeForNewTasks: (on: boolean) => invoke<void>("set_worktree_for_new_tasks", { on }),
   agentUpdates: () => invoke<AgentUpdates>("agent_updates"),
   dismissAgentUpdate: (agent: string, version: string) => invoke<void>("dismiss_agent_update", { agent, version }),
   checkAgentUpdates: () => invoke<boolean>("check_agent_updates"),

@@ -262,6 +262,7 @@ mod tests {
         assert_eq!(name_and_tag("@scope/name@next"), ("@scope/name", "next"));
         assert_eq!(name_and_tag("@scope/name"), ("@scope/name", "latest"));
         assert_eq!(name_and_tag("openclaw@2.1.0"), ("openclaw", "2.1.0"));
+        assert_eq!(name_and_tag("@deepseek-ai/dsh@0.3.0-rc.2"), ("@deepseek-ai/dsh", "0.3.0-rc.2"));
     }
 
     #[test]

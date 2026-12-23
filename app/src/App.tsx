@@ -2,6 +2,7 @@ import { PhoneApproval } from "./components/PhoneApproval";
 import { useBundledPlugins } from "./lib/bundledPlugins";
 import { agentPackages, allPlugins, checksOn, pluginOf, usePluginsRevision } from "./lib/plugins";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { PanelLeft } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
@@ -24,6 +25,7 @@ import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
 import { useVoice, type VoiceTarget } from "./lib/voice";
 import { cloneOverall, useProjectAdder } from "./lib/projects";
 import { AddProject } from "./components/AddProject";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { agentOptions, noAgentInstalled, type AgentChoice, type AgentOption } from "./lib/agents";
 import { useEnvironment } from "./lib/useEnvironment";
 import { Sidebar, type PreparingTask, type SearchCommand } from "./components/Sidebar";
@@ -55,8 +57,11 @@ import { showBotPanel, toggleBotPanel } from "./lib/botPanel";
 import { loadLayout, MAX_PANES, saveLayout, type PaneSizes } from "./lib/layout";
 import { setDropHandler, type DropZone } from "./lib/paneDrag";
 import { requestShell } from "./lib/shellPanel";
-import { isMac, matches } from "./lib/platform";
+import { forgetSidePanelState, requestSidePanel } from "./lib/sidePanel";
+import { isMac, kbd, matches } from "./lib/platform";
 import { QUICK } from "./lib/quick";
+
+const SIDEBAR_COLLAPSED_KEY = "duolo.sidebarCollapsed";
 
 /** 右侧显示什么：某个任务的某个 Agent，或者没有任务时的空状态。 */
 /** 和原生菜单（crates/duolo-app/src/main.rs 的 build_menu）里一样的快捷键。 */
@@ -71,10 +76,14 @@ const MENU_SHORTCUTS: [string, string][] = [
   ["close-task", "⌘⇧W"],
 ];
 
-/** 菜单里不列的快捷键：⌘1…⌘9 跳到第 n 个任务，⌘K 搜索任务，⌥↓ 跳到下一个等你确认的任务，⌘\ 开关分屏，⌘, 设置。 */
+/** Shortcuts outside the native menu: ⌘1–⌘9 switch tasks, ⌘K searches, ⌘B toggles the sidebar, ⌥↓ jumps to the next waiting task, ⌘\ toggles split view, ⌘, opens settings. */
 const EXTRA_SHORTCUTS: [string, string][] = [
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): [string, string] => [`task-${n}`, `⌘${n}`]),
   ["search", "⌘K"],
+  ["toggle-sidebar", "⌘B"],
+  ["toggle-right-panel", "⌘⌥B"],
+  ["changes", "⌘D"],
+  ["files", "⌘⇧E"],
   ["quick-task", "⌘⌥N"],
   ["next-waiting", "⌥↓"],
   ["split", "⌘\\"],
@@ -167,8 +176,27 @@ export function App() {
   const [panel, setPanel] = useState<TaskPanelState | null>(null);
   /** 正在把文件夹拖进窗口。 */
   const [dragging, setDragging] = useState(false);
-  /** ⌘K：每次加一，侧边栏把焦点放到搜索框。 */
+  /** Incremented on ⌘K so the sidebar opens and focuses its search box. */
   const [focusSearch, setFocusSearch] = useState(0);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setSidebar = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    setSidebarCollapsed((prev) => {
+      const collapsed = typeof next === "function" ? next(prev) : next;
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "1" : "0");
+      } catch {
+        // Persistence is best-effort when storage is unavailable.
+      }
+      return collapsed;
+    });
+  }, []);
+  const toggleSidebar = useCallback(() => setSidebar((collapsed) => !collapsed), [setSidebar]);
   const snapRef = useRef(snap);
   snapRef.current = snap;
 
@@ -347,11 +375,22 @@ export function App() {
     return (here !== s?.botProject ? here : undefined) ?? userProjects(s)[0]?.id ?? null;
   }, [view]);
 
+  /** Whether new tasks get a git worktree of their own (Settings → General); null until it is read. */
+  const worktreeRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    void api.worktreeForNewTasks().then(
+      (on) => {
+        worktreeRef.current = on;
+      },
+      () => {},
+    );
+  }, []);
+
   /** Reuse a blank task only when there is no request or launch override to apply. */
   const createTask = useCallback(
     async (project: string, prompt: string, opts: NewTaskOptions = {}): Promise<boolean> => {
       const p = snapRef.current?.projects.find((x) => x.id === project);
-      const blank = reusableTask(p, prompt, opts);
+      const blank = reusableTask(p, prompt, opts, worktreeRef.current);
       if (blank) {
         openTask(blank.id);
         return true;
@@ -745,6 +784,7 @@ export function App() {
         });
         disposeTask(task);
         firstPrompt.forget(task);
+        forgetSidePanelState(task);
         if (savedTo) flash(t("task.savedTo", { branch: savedTo }));
         else if (leftAt) flash(t("task.leftAt", { path: leftAt }));
         await refresh();
@@ -778,6 +818,7 @@ export function App() {
           project.tasks.forEach((task) => {
             disposeTask(task.id);
             firstPrompt.forget(task.id);
+            forgetSidePanelState(task.id);
           });
           const saved = closed.filter((c) => c.savedTo).length;
           flash(saved > 0 ? t("project.removedSaved", { project: project.name, count: saved }) : t("project.removed", { project: project.name }));
@@ -877,7 +918,23 @@ export function App() {
     .slice(0, 9)
     .forEach((t, i) => (handlers.current[`task-${i + 1}`] = () => openTask(t.id)));
 
-  handlers.current["search"] = () => setFocusSearch((n) => n + 1);
+  handlers.current["search"] = () => {
+    setSidebar(false);
+    setFocusSearch((n) => n + 1);
+  };
+  handlers.current["toggle-sidebar"] = toggleSidebar;
+  handlers.current["toggle-right-panel"] = () => {
+    const v = viewRef.current;
+    if (v.kind === "task") requestSidePanel(v.task, { type: "toggle-panel" });
+  };
+  handlers.current["changes"] = () => {
+    const v = viewRef.current;
+    if (v.kind === "task") requestSidePanel(v.task, { type: "toggle", tab: "changes" });
+  };
+  handlers.current["files"] = () => {
+    const v = viewRef.current;
+    if (v.kind === "task") requestSidePanel(v.task, { type: "toggle", tab: "files" });
+  };
   handlers.current["next-waiting"] = jumpToWaiting;
   handlers.current["split"] = toggleSplit;
   handlers.current["zoom-pane"] = toggleZoom;
@@ -902,6 +959,7 @@ export function App() {
     { id: "quick-task", label: t("quick.newTask"), keys: "⌘⌥N", run: run("quick-task") },
     ...(snap ? [{ id: "session-history", label: t("history.title"), run: () => setHistory({ project: currentProject() }) }] : []),
     { id: "add-project", label: t("menu.addProject"), keys: "⌘O", run: run("add-project") },
+    { id: "toggle-sidebar", label: t(sidebarCollapsed ? "sidebar.show" : "sidebar.hide"), keys: "⌘B", run: run("toggle-sidebar") },
     { id: "next-waiting", label: t("command.nextWaiting"), keys: "⌥↓", run: run("next-waiting") },
     { id: "prev-task", label: t("menu.prevTask"), keys: "⌘⌥↑", run: run("prev-task") },
     { id: "settings", label: t("settings.title"), keys: "⌘,", run: run("settings") },
@@ -947,6 +1005,9 @@ export function App() {
                 { id: "prev-pane", label: t("command.prevPane"), keys: "⌘⌥←", run: run("prev-pane") },
               ]
             : []),
+          { id: "toggle-right-panel", label: t("sidePanel.toggle"), keys: "⌘⌥B", run: run("toggle-right-panel") },
+          ...(!current.task.inPlace ? [{ id: "changes", label: t("changes.title"), keys: "⌘D", run: run("changes") }] : []),
+          { id: "files", label: t("files.title"), keys: "⌘⇧E", run: run("files") },
           ...(!current.task.inPlace ? [{ id: "review", label: t("menu.review"), keys: "⌘⇧R", run: run("review") }] : []),
           { id: "handoff", label: t("command.handoff"), run: () => setHandoff(current.task.id) },
           { id: "shell", label: t("shell.toggle"), keys: "⌃`", run: () => requestShell(current.task.id, "toggle") },
@@ -1043,10 +1104,16 @@ export function App() {
     };
   }, []);
 
+  const waitingCount = userProjects(snap)
+    .flatMap((p) => p.tasks)
+    .filter((task) => writerOf(task)?.status === "needs_input").length;
+  const sidebarToggleLabel = t(sidebarCollapsed ? "sidebar.show" : "sidebar.hide");
   const addDialogProjects = addingProject?.known ?? (adder.wslOffer ? knownProjects() : null);
   return (
-    <div className="app">
+    <div className={`app ${sidebarCollapsed ? "is-sidebar-collapsed" : ""}`}>
       <Sidebar
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={toggleSidebar}
         snap={snap}
         preparing={preparing}
         cloning={adder.cloning && adder.cloneName ? { name: adder.cloneName, percent: cloneOverall(adder.cloning) } : null}
@@ -1094,6 +1161,19 @@ export function App() {
         onError={fail}
       />
       <main className="main">
+        {sidebarCollapsed && (
+          <button
+            className="icon-btn sidebar-toggle"
+            title={`${sidebarToggleLabel} (${kbd("⌘B")})`}
+            aria-label={sidebarToggleLabel}
+            aria-expanded={false}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={toggleSidebar}
+          >
+            <PanelLeft size={15} strokeWidth={1.75} />
+            {waitingCount > 0 && <span className="sidebar-toggle-dot" aria-hidden="true" />}
+          </button>
+        )}
         {view.kind === "task" && current ? (
           <PaneGrid
             tasks={panes.map((p) => p.task.id)}
@@ -1104,47 +1184,49 @@ export function App() {
             render={(id) => {
               const { task, project } = panes.find((p) => p.task.id === id)!;
               const active = id === current.task.id;
+              // One task failing to render leaves the sidebar and the other panes working.
               return (
-                <TaskView
-                  key={task.id}
-                  project={project.id}
-                  task={task}
-                  bot={
-                    snap && task.id === snap.bot
-                      ? {
-                          plans: snap.plans,
-                          ask: snap.botAsk,
-                          tasks: userProjects(snap).flatMap((p) => p.tasks),
-                          projects: userProjects(snap).length,
-                          onOpenTask: openTask,
-                        }
-                      : undefined
-                  }
-                  voice={voice}
-                  setVoiceTarget={active ? setChatTarget : noVoiceTarget}
-                  reviewOpen={reviewOpen === task.id}
-                  agents={agentOptions(checksOn(task.host, env))}
-                  envStatus={envStatus}
-                  compact={panes.length >= 3}
-                  pane={
-                    split
-                      ? {
-                          zoomed: zoom === task.id,
-                          onZoom: () => {
-                            openTask(task.id);
-                            setZoom((z) => (z === task.id ? null : task.id));
-                          },
-                          onClose: () => closePane(task.id),
-                        }
-                      : undefined
-                  }
-                  onReviewOpenChange={(open) => setReviewOpen(open ? task.id : null)}
-                  onHandoff={() => setHandoff(task.id)}
-                  onSplit={split ? undefined : toggleSplit}
-                  onConfirm={setConfirm}
-                  onClose={() => requestClose(task.id)}
-                  onError={fail}
-                />
+                <ErrorBoundary key={task.id} scope="pane">
+                  <TaskView
+                    project={project.id}
+                    task={task}
+                    bot={
+                      snap && task.id === snap.bot
+                        ? {
+                            plans: snap.plans,
+                            ask: snap.botAsk,
+                            tasks: userProjects(snap).flatMap((p) => p.tasks),
+                            projects: userProjects(snap).length,
+                            onOpenTask: openTask,
+                          }
+                        : undefined
+                    }
+                    voice={voice}
+                    setVoiceTarget={active ? setChatTarget : noVoiceTarget}
+                    reviewOpen={reviewOpen === task.id}
+                    agents={agentOptions(checksOn(task.host, env))}
+                    envStatus={envStatus}
+                    compact={panes.length >= 3}
+                    pane={
+                      split
+                        ? {
+                            zoomed: zoom === task.id,
+                            onZoom: () => {
+                              openTask(task.id);
+                              setZoom((z) => (z === task.id ? null : task.id));
+                            },
+                            onClose: () => closePane(task.id),
+                          }
+                        : undefined
+                    }
+                    onReviewOpenChange={(open) => setReviewOpen(open ? task.id : null)}
+                    onHandoff={() => setHandoff(task.id)}
+                    onSplit={split ? undefined : toggleSplit}
+                    onConfirm={setConfirm}
+                    onClose={() => requestClose(task.id)}
+                    onError={fail}
+                  />
+                </ErrorBoundary>
               );
             }}
           />

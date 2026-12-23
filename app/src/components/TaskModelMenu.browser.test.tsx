@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import "../styles.css";
 import { api, type Agent, type AgentModels, type Task } from "../lib/api";
 import type { ConfirmSpec } from "./Confirm";
-import { TaskContext, useTaskContext } from "./TaskContext";
+import { forgetDrafts, TaskContext, useTaskContext } from "./TaskContext";
 import { TaskFooter } from "./TaskFooter";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -25,6 +25,7 @@ const catalog: AgentModels = {
 
 let root: Root;
 afterEach(() => {
+  forgetDrafts();
   act(() => root.unmount());
   document.body.innerHTML = "";
   clearMocks();

@@ -167,6 +167,9 @@ pub struct Install {
     pub update_args: Vec<String>,
     /// 从哪个版本起才有 `update_args`；更旧的只能手动升级。
     pub update_since: Option<String>,
+    /// Updated by running the install command again, when its own updater needs what users may not have (dsh-TUI's
+    /// needs pnpm) or can't repair what the install can. Takes the place of `update_args`.
+    pub update_reinstalls: bool,
     /// 在 npm 上发布的包名，用来查最新版本（设置的"关于"里显示有没有新版本）。没写时不查。
     pub npm: Option<String>,
 }
@@ -639,6 +642,10 @@ pub struct HooksSpec {
     /// Hooks in `file` run only once approved: which code records Duolo's as approved (see the `hooks` module).
     #[serde(default)]
     pub approve: Option<String>,
+    /// Where the approval is recorded, relative to the folder of the hooks file; the format's own file there when
+    /// left out (Codex: `config.toml`).
+    #[serde(default)]
+    pub approve_file: Option<String>,
     /// Run the hook host with this task's environment when the agent normally uses a shared service.
     #[serde(default)]
     pub private_server: Option<PrivateServer>,
@@ -979,6 +986,13 @@ impl Manifest {
             if let Some(approve) = &hooks.approve {
                 ensure!(crate::hooks::approval(approve).is_some(), "unknown hooks.approve {approve:?}");
                 ensure!(hooks.file.is_some(), "hooks.approve needs hooks.file");
+            }
+            if let Some(file) = &hooks.approve_file {
+                ensure!(
+                    hooks.approve.as_deref() == Some("codex"),
+                    "hooks.approve_file is for hooks.approve = \"codex\""
+                );
+                ensure!(!Path::new(file).is_absolute(), "hooks.approve_file is relative to the hooks file's folder");
             }
             for event in hooks.matchers.keys() {
                 ensure!(hooks.events.contains_key(event), "hooks.matchers.{event} is not in hooks.events");

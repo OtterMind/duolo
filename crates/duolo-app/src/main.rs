@@ -10,6 +10,7 @@ mod commands;
 mod host_ui;
 mod hosts;
 mod image_files;
+mod in_order;
 mod platform;
 mod plugin_files;
 mod plugins;
@@ -115,6 +116,11 @@ fn main() {
     if std::env::args_os().nth(1).is_some_and(|arg| arg == duolo_core::hook::HOOK_ARG) {
         return duolo_core::hook::run();
     }
+    // A built-in plugin's own process (`NativeEntry::own_process`), started by the plugin host: no window either.
+    let args: Vec<_> = std::env::args_os().collect();
+    if let Some(code) = duolo_plugin_host::native_program::run_if_asked(&args, duolo_builtins::natives) {
+        std::process::exit(i32::from(code != std::process::ExitCode::SUCCESS));
+    }
     // `duolo` in an agent's conversation runs this program too (the script on its PATH adds `__cli`, see
     // platform::install_cli): act as the command line without opening any window. A `duolo` link (Homebrew)
     // has no `__cli` and is recognized by its name (platform::invoked_as_cli).
@@ -214,7 +220,7 @@ fn main() {
             agent_updates::init(app.handle());
             // Here, not in `main`: a second launch handed to the running one by the single-instance plugin never
             // gets this far, and must not look like the running one having crashed.
-            uptime::start(app.state::<AppState>().engine().paths().root().to_path_buf());
+            uptime::start(app.state::<AppState>().paths().root().to_path_buf());
             first_launch_size(app);
             themed_background(app);
             // The window starts hidden (tauri.conf.json): started at login it stays in the background.
@@ -236,9 +242,9 @@ fn main() {
             if let Err(e) = duolo_host::tools::listen(&host) {
                 eprintln!("tool listener: {e}");
             }
-            let voice = app.state::<AppState>().engine().voice_enabled();
-            let settings = app.state::<AppState>().engine().paths().settings_file();
-            let chosen = duolo_core::Settings::load(&settings).ok().and_then(|s| s.voice_shortcut);
+            let settings = duolo_core::Settings::load(&app.state::<AppState>().paths().settings_file());
+            let voice = settings.as_ref().map_or(true, duolo_core::Settings::voice_enabled);
+            let chosen = settings.ok().and_then(|s| s.voice_shortcut);
             voice_key::set_preset(voice_key::Preset::from_id(chosen.as_deref()));
             refresh_menu(app.handle());
             commands::apply_voice_switch(app.handle(), voice);
@@ -250,7 +256,7 @@ fn main() {
             thread::spawn(move || {
                 // With the user's variables, read from the login shell in the meantime.
                 duolo_core::process::await_shell_env();
-                let resumed = handle.state::<AppState>().engine().resume_after_restart();
+                let resumed = duolo_engine::ops::resume_after_restart(&handle.state::<AppState>().engine);
                 if !resumed.is_empty() {
                     eprintln!("resumed {} agents after the restart", resumed.len());
                 }
@@ -267,6 +273,8 @@ fn main() {
             voice_key::start(app.handle().clone());
             updater::start(app.handle());
             agent_updates::start(app.handle());
+            // From here on this thread draws the window.
+            duolo_engine::held::watch_window_thread();
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -284,7 +292,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(with_changes(tauri::generate_handler![
+        .invoke_handler(in_order::off_main(with_changes(tauri::generate_handler![
             commands::snapshot,
             commands::page_visible,
             hosts::hosts_list,
@@ -360,6 +368,7 @@ fn main() {
             commands::plugin_run,
             commands::task_actions,
             commands::set_sound,
+            commands::set_interface,
             commands::agent_defaults,
             commands::set_default_reviewer,
             commands::set_default_surface,
@@ -369,6 +378,8 @@ fn main() {
             commands::install_update,
             commands::auto_check_updates,
             commands::set_auto_check_updates,
+            commands::worktree_for_new_tasks,
+            commands::set_worktree_for_new_tasks,
             commands::agent_updates,
             commands::dismiss_agent_update,
             commands::check_agent_updates,
@@ -378,6 +389,7 @@ fn main() {
             commands::rename_task,
             commands::branches,
             commands::fetch_branches,
+            commands::review_bases,
             commands::github_issue,
             commands::discover_repos,
             commands::clone_project,
@@ -469,6 +481,8 @@ fn main() {
             commands::diff_stat,
             commands::task_changes,
             commands::file_diff,
+            commands::task_files,
+            commands::read_task_file,
             commands::send_comments,
             commands::plugin_call,
             commands::merge_task,
@@ -477,6 +491,8 @@ fn main() {
             commands::send_dictated,
             commands::pr_target,
             commands::task_pull_requests,
+            commands::hosted_review,
+            commands::hosting_check,
             commands::create_pr,
             commands::reveal,
             commands::open_document,
@@ -515,7 +531,7 @@ fn main() {
             commands::notification_settings,
             commands::set_notification_settings,
             commands::set_viewing,
-        ]))
+        ])))
         .build({
             let context = context();
             // 要在建窗口之前：窗口一建好，WebKit 就在新位置开始存东西了。
@@ -529,8 +545,9 @@ fn main() {
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show_main_window(app),
         RunEvent::Exit => {
+            duolo_engine::held::window_closing();
             let state = app.state::<AppState>();
-            uptime::stopped(state.engine().paths().root(), uptime::Kind::Quit);
+            uptime::stopped(state.paths().root(), uptime::Kind::Quit);
             if let Some(plugins) = state.plugins.get() {
                 plugins.shutdown();
             }
@@ -629,21 +646,40 @@ fn request_quit(app: &AppHandle) {
     let _ = app.emit("menu", "quit");
     thread::spawn(move || {
         thread::sleep(QUIT_REPLY);
-        let state = app.state::<AppState>();
-        if state.quit_seen.load(Ordering::Relaxed) || state.asking_quit.swap(true, Ordering::Relaxed) {
-            return;
+        if !app.state::<AppState>().quit_seen.load(Ordering::Relaxed) {
+            ask_to_force_quit(&app);
         }
-        let buttons =
-            MessageDialogButtons::OkCancelCustom(duolo_core::t("confirm.quitAction"), duolo_core::t("common.cancel"));
-        let dialog = app.dialog().message(duolo_core::t("quit.notResponding")).title("Duolo").buttons(buttons);
-        let handle = app.clone();
-        dialog.kind(MessageDialogKind::Warning).show(move |yes| {
-            handle.state::<AppState>().asking_quit.store(false, Ordering::Relaxed);
-            if yes {
-                force_quit(handle);
-            }
-        });
     });
+}
+
+/// Asks with the system's dialog whether to quit though Duolo doesn't answer.
+fn ask_to_force_quit(app: &AppHandle) {
+    if app.state::<AppState>().asking_quit.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let buttons =
+        MessageDialogButtons::OkCancelCustom(duolo_core::t("confirm.quitAction"), duolo_core::t("common.cancel"));
+    let dialog = app.dialog().message(duolo_core::t("quit.notResponding")).title("Duolo").buttons(buttons);
+    let handle = app.clone();
+    dialog.kind(MessageDialogKind::Warning).show(move |yes| {
+        handle.state::<AppState>().asking_quit.store(false, Ordering::Relaxed);
+        if yes {
+            force_quit(handle);
+        }
+    });
+}
+
+/// Whether the engine's lock can be had within [`FORCE_QUIT_AFTER`]: quitting must not wait for one that is stuck.
+fn engine_answers(app: &AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    let deadline = std::time::Instant::now() + FORCE_QUIT_AFTER;
+    while matches!(state.host.engine.try_lock(), Err(std::sync::TryLockError::WouldBlock)) {
+        if std::time::Instant::now() > deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    true
 }
 
 /// 尽量先停下 Agent 再退出；后端也卡住时不再等。
@@ -675,16 +711,26 @@ pub(crate) fn quit_now(app: &AppHandle) {
     let app = app.clone();
     // Waits for the agents' processes to go, off the UI thread.
     thread::spawn(move || {
+        if !engine_answers(&app) {
+            return force_quit(app);
+        }
         updater::install_on_quit(&app);
         app.exit(0);
     });
 }
 
-/// Both the window and the tray use this policy for a full quit that has not been confirmed.
+/// Both the window and the tray use this policy for a full quit that has not been confirmed. Asks the engine on a
+/// thread of its own: this is called on the main thread.
 #[tauri::command]
 fn request_full_quit(app: AppHandle) {
-    let state = app.state::<AppState>();
-    let options = commands::current_quit_options(&state);
+    thread::spawn(move || confirm_full_quit(app));
+}
+
+fn confirm_full_quit(app: AppHandle) {
+    if !engine_answers(&app) {
+        return ask_to_force_quit(&app);
+    }
+    let options = commands::current_quit_options(&app.state::<AppState>());
     if !options.confirm_full_quit() {
         return quit_now(&app);
     }
@@ -792,9 +838,15 @@ fn build_menu(app: &AppHandle, locale: &str) -> tauri::Result<Menu<tauri::Wry>> 
 
 /// Rebuilds the native menu (macOS), e.g. to show another voice shortcut.
 pub fn refresh_menu(app: &AppHandle) {
+    // Menus belong to the main thread; the language is the one of when it gets to it.
     #[cfg(target_os = "macos")]
-    if let Err(err) = set_menu(app, duolo_core::i18n::locale()) {
-        eprintln!("menu: {err}");
+    {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Err(err) = set_menu(&handle, duolo_core::i18n::locale()) {
+                eprintln!("menu: {err}");
+            }
+        });
     }
     #[cfg(not(target_os = "macos"))]
     let _ = app;
@@ -804,12 +856,9 @@ pub fn refresh_menu(app: &AppHandle) {
 fn set_menu(app: &AppHandle, locale: &str) -> tauri::Result<()> {
     app.set_menu(build_menu(app, locale)?)?;
     if app.state::<AppState>().plugins.get().is_some() {
-        update_native_menu_item(
-            app,
-            "duolo-edit-menu",
-            "duolo:voice",
-            app.state::<AppState>().engine().voice_enabled(),
-        );
+        let settings = duolo_core::Settings::load(&app.state::<AppState>().paths().settings_file());
+        let voice = settings.as_ref().map_or(true, duolo_core::Settings::voice_enabled);
+        update_native_menu_item(app, "duolo-edit-menu", "duolo:voice", voice);
     }
     Ok(())
 }
@@ -817,8 +866,7 @@ fn set_menu(app: &AppHandle, locale: &str) -> tauri::Result<()> {
 /// 切换界面语言：重建菜单，审阅结论也改用这种语言。
 pub fn apply_locale(app: &AppHandle, locale: &str) -> tauri::Result<()> {
     duolo_core::i18n::set_locale(locale);
-    #[cfg(target_os = "macos")]
-    set_menu(app, locale)?;
+    refresh_menu(app);
     let state = app.state::<AppState>();
     state.engine().set_reply_language(duolo_core::i18n::language_name(locale));
     if let Some(host) = state.plugins.get() {

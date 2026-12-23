@@ -501,6 +501,10 @@ pub struct ThemeSpec {
     pub label: String,
     #[serde(default)]
     pub base: Base,
+    /// Groups the light and the dark variant of one look into a single card in Settings → Appearance
+    /// (for example `lilac`). Themes without one are grouped by their plugin.
+    #[serde(default)]
+    pub family: Option<String>,
     pub colors: BTreeMap<String, String>,
     /// Keys are the names after `term-` (`foreground`, `bright-red`, …).
     #[serde(default)]
@@ -602,8 +606,26 @@ pub const MAX_BLOCK_CHARS: usize = 4096;
 
 /// Shortcuts Duolo itself uses (`MENU_SHORTCUTS` and `EXTRA_SHORTCUTS` in app/src/App.tsx) and the editing
 /// ones every app uses. Written the macOS way, modifiers in the order ⌘⌥⇧.
-pub const RESERVED_SHORTCUTS: &[&str] =
-    &["⌘⇧R", "⌘⌥↑", "⌘⌥↓", "⌘⇧F", "⌘⇧W", "⌘⇧↵", "⌘⌥←", "⌘⌥→", "⌘⇧Z", "⌘⇧N", "⌘⇧T", "⌘⌥I", "⌘⌥J", "⌘⇧Y", "⌘⇧U", "⌘⌥N"];
+pub const RESERVED_SHORTCUTS: &[&str] = &[
+    "⌘⇧R",
+    "⌘⌥↑",
+    "⌘⌥↓",
+    "⌘⇧F",
+    "⌘⇧W",
+    "⌘⇧↵",
+    "⌘⌥←",
+    "⌘⌥→",
+    "⌘⇧Z",
+    "⌘⇧N",
+    "⌘⇧T",
+    "⌘⌥I",
+    "⌘⌥J",
+    "⌘⇧Y",
+    "⌘⇧U",
+    "⌘⌥N",
+    "⌘⌥B",
+    "⌘⇧E",
+];
 
 /// A shortcut a plugin's button or menu item may claim: ⌘ with ⌥ and/or ⇧, then one letter, digit, arrow or
 /// ↵, and not one in [`RESERVED_SHORTCUTS`]. Plain ⌘ plus a key is for Duolo and the system (copy, paste,

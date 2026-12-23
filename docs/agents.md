@@ -59,13 +59,13 @@ Droid 的配对码）。接回旧会话（`session/load`、`session/resume`、`s
 
 学 Orca（"任何 CLI Agent"）的做法：终端本身对谁都能用，内置清单分档，加一种很便宜。
 
-- **完整支持**：有真实画面的 `fixtures/`、会话记录或会话列表、钩子、信任文件夹、聊天模式、审阅……前 16 种（claude 到 cline）。
+- **完整支持**：有真实画面的 `fixtures/`、会话记录或会话列表、钩子、信任文件夹、聊天模式、审阅……前 17 种（claude 到 trae）。
 - **基础支持**：只声明安装、启动（`always_args` 关掉启动时会抢第一句话的问题）、第一句话怎么给、权限参数，有的还有按目录恢复和
   追加说明。不写 `[screen]`（用通用的字），也就不要 `fixtures/`；conformance 只查声明了的（恢复、按编号恢复、画面）。
   状态靠 OSC 7501、终端标题里的转圈（见 [agent-compat.md](agent-compat.md)）或者最近有没有输出。
   Cursor CLI、Droid、Kiro、Qoder、Auggie、OpenClaw 用真实的 CLI 启动过（带着 Duolo 拼的参数，停在登录上）；
   其余的照官方文档和 Orca 的清单写，插件开头注明"not yet run against a real install"，装上以后按下面「加一个内置插件」核对再往上加。
-  ZCode（没有公开的安装方式）、TRAE CLI（安装脚本只在第三方页面上）没有内置，用设置里的"添加 Agent"。
+  ZCode（没有公开的安装方式）没有内置，用设置里的"添加 Agent"。
 - 新任务选 Agent 时，没装的超过 4 个就先收起（"还有 N 个未安装"），一个都没装时全部列出。
 
 ## 声明
@@ -87,6 +87,7 @@ bin_dirs = ["~/.local/bin", "{LOCALAPPDATA}/Toy/bin"]  # 安装脚本把命令�
 bundled = ["/Applications/Toy.app/Contents/Resources/toy", "{package:Toy.Desktop_8wekyb3d8bbwe}/app/toy.exe"]  # 桌面客户端里自带的这个命令（完整路径）：用户自己没装时才用，装了客户端就不用另装；只用来找这一个命令，不加进 PATH；`{package:包系列名}` 是微软商店应用的安装位置
 update_args = ["update"]   # 太旧时一键升级：用它自己的升级命令，照原来的安装方式（npm、Homebrew、脚本）来，不会再装一份
 update_since = "0.126.0"   # 从这个版本起才有 update_args；更旧的只能手动升级
+# update_reinstalls = true # Instead of update_args: one-click update runs the install command again (after the same Node check), for an agent whose own updater needs what users may not have
 npm = "@openai/codex"      # Package name on npm: Duolo looks up its newest release twice a day (and in Settings → About); with update_args, the sidebar update button offers it
 
 [account]                  # 账号：一键登录，以及认出用同一个账号的桌面客户端
@@ -229,6 +230,7 @@ args = ["--settings", "{settings}"]   # Pass settings at launch, or use file bel
 # env = "TOY_HOME"          # When set, use env_file relative to this account's home.
 # env_file = "hooks.json"
 # approve = "codex"         # Record approval of Duolo's own hooks (codex or hermes, see Approval).
+# approve_file = "../toy.toml"  # With codex: where it is recorded, relative to the hooks file's folder (default config.toml there).
 # private_server = { flag = "--standalone", since = "2.0.0", server_flag = "--server" }
 # Use a per-task server for terminal hooks from this version on, unless the user chose a server.
 # Minimum versions per event. Skip events on older or unknown versions.

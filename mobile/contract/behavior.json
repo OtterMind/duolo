@@ -61,6 +61,7 @@
     ],
     "order": [4, 3, 5, 2, 6, 1]
   },
+  "emptyConversation": {"comment": "What an open task with nothing in its conversation shows instead. `seq`: the overview's last event of the task; `stored`: the last one on the phone (0: none), behind `seq` when the rest is still to come; `waited`: it was waited for `waitMs`; `sending`: a message of the user's shows below. Only `loading` spins.", "waitMs": 15000, "cases": [{"name": "a task just made", "seq": 0, "stored": 0, "state": "writing", "waited": false, "sending": false, "out": "none"}, {"name": "its events are on their way", "seq": 3, "stored": 0, "state": "crashed", "waited": false, "sending": false, "out": "loading"}, {"name": "they don't come", "seq": 3, "stored": 0, "state": "crashed", "waited": true, "sending": false, "out": "notLoaded"}, {"name": "they don't come, whatever is waiting to be sent", "seq": 3, "stored": 0, "state": "written", "waited": true, "sending": true, "out": "notLoaded"}, {"name": "the agent failed to start: only its state was recorded", "seq": 3, "stored": 3, "state": "crashed", "waited": false, "sending": false, "out": "crashed"}, {"name": "it failed, and a message waits for it", "seq": 3, "stored": 3, "state": "crashed", "waited": true, "sending": true, "out": "crashed"}, {"name": "it finished without a word", "seq": 3, "stored": 3, "state": "written", "waited": false, "sending": false, "out": "nothing"}, {"name": "never started", "seq": 1, "stored": 1, "state": "not_started", "waited": false, "sending": false, "out": "nothing"}, {"name": "a message on its way is the conversation", "seq": 3, "stored": 3, "state": "written", "waited": false, "sending": true, "out": "none"}, {"name": "at work: the line below says so", "seq": 3, "stored": 3, "state": "writing", "waited": false, "sending": false, "out": "none"}, {"name": "being reviewed: the line below says so", "seq": 3, "stored": 3, "state": "reviewing", "waited": false, "sending": false, "out": "none"}, {"name": "waiting for the user: the question is below", "seq": 3, "stored": 3, "state": "needs_you", "waited": false, "sending": false, "out": "none"}, {"name": "fetched when it was just made, finished since: the rest is on its way", "seq": 60, "stored": 2, "state": "written", "waited": false, "sending": false, "out": "loading"}, {"name": "fetched when it was just made, failed since: what it said may be in the rest", "seq": 60, "stored": 2, "state": "crashed", "waited": false, "sending": false, "out": "loading"}, {"name": "the rest doesn't come", "seq": 60, "stored": 2, "state": "written", "waited": true, "sending": false, "out": "notLoaded"}, {"name": "the events came before the overview that counts them", "seq": 2, "stored": 3, "state": "crashed", "waited": false, "sending": false, "out": "crashed"}]},
   "timeline": [
     {
       "name": "tools between messages become one group; status, prompt and diff do not break it",
@@ -426,6 +427,28 @@
       { "name": "nothing at work: how many need you", "tasks": [{ "id": 3, "status": "needs_input", "state": "needs_you", "updatedAt": 1 }, { "id": 4, "status": "idle", "state": "passed", "updatedAt": 1 }], "summary": { "kind": "attention", "count": 1 } },
       { "name": "only finished ones", "tasks": [{ "id": 4, "status": "idle", "state": "passed", "updatedAt": 1 }, { "id": 5, "status": "idle", "state": "written", "updatedAt": 1 }], "summary": { "kind": "done", "count": 2 } },
       { "name": "no tasks, no line", "tasks": [], "summary": null }
+    ]
+  },
+  "folds": {
+    "comment": "手机任务列表里定时任务建的任务（automation 是定时任务的名字）按定时任务折叠成一组，免得一跑多次把别的任务挤下去：同一个定时任务（同一个项目里的同一个名字，不同项目的定时任务可以同名）有两个及以上不用你处理的任务才折叠；要你处理的留在原组（要处理组里的，和审阅里有等你定的问题的：同 pending 的 review-<任务>，状态可能已经回到 written），只有一个的也照旧。折叠起来的组按里面最近的 updatedAt 新的在前，一样时按名字、再按项目；组里的顺序同 sort。搜索时不折叠。",
+    "tasks": [
+      { "id": 1, "status": "idle", "state": "written", "updatedAt": 100, "automation": "Nightly" },
+      { "id": 2, "status": "running", "state": "writing", "updatedAt": 50, "automation": "Nightly" },
+      { "id": 3, "status": "needs_input", "state": "needs_you", "updatedAt": 10, "automation": "Nightly" },
+      { "id": 4, "status": "idle", "state": "written", "updatedAt": 200, "automation": "Weekly" },
+      { "id": 5, "status": "idle", "state": "written", "updatedAt": 300 },
+      { "id": 6, "status": "idle", "state": "written", "updatedAt": 20, "automation": "Deps" },
+      { "id": 7, "status": "exited", "state": "ended", "updatedAt": 30, "automation": "Deps" },
+      { "id": 8, "status": "idle", "state": "written", "updatedAt": 40, "automation": "Nightly", "project": "blog" },
+      { "id": 9, "status": "idle", "state": "written", "updatedAt": 15, "automation": "Nightly", "project": "blog" },
+      { "id": 10, "status": "idle", "state": "written", "updatedAt": 250, "automation": "Weekly", "project": "blog" },
+      { "id": 11, "status": "idle", "state": "written", "updatedAt": 5, "automation": "Nightly", "review": { "finishedAt": 1, "ok": true, "verdict": "issues", "issues": 1, "summary": "", "brief": { "findings": 1, "waiting": 1, "unlooked": 1, "answered": true, "v": "a" } } }
+    ],
+    "rows": [3, 5, 10, 4, 11],
+    "folds": [
+      { "project": "shop", "name": "Nightly", "rows": [2, 1], "active": 1 },
+      { "project": "blog", "name": "Nightly", "rows": [8, 9], "active": 0 },
+      { "project": "shop", "name": "Deps", "rows": [7, 6], "active": 0 }
     ]
   },
   "greeting": {

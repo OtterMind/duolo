@@ -1,0 +1,20 @@
+# Fjord: a blue-tinted canvas, light and dark.
+schema = 1
+id = "duolo.theme-fjord"
+name = "Duolo Fjord"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.themes]]
+id = "light"
+label = "%theme.fjord%"
+base = "light"
+family = "fjord"
+colors = { bg = "#f5f8fc", text = "#16212e", accent = "#2f7de1" }
+
+[[contributes.themes]]
+id = "dark"
+label = "%theme.fjord%"
+base = "dark"
+family = "fjord"
+colors = { bg = "#0e1420", text = "#e6ecf5", accent = "#5b9cf5" }

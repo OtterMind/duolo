@@ -11,6 +11,9 @@ const KEY = "duolo.theme";
 export interface CachedTheme {
   vars: Record<string, string>;
   base: "light" | "dark";
+  /** The Interface sliders, so the first paint matches the saved ones. Older caches have neither. */
+  contrast?: number;
+  glass?: number;
 }
 
 interface Cache {
@@ -30,17 +33,21 @@ function storage(): Store | null {
 
 function valid(entry: unknown): entry is CachedTheme {
   if (!entry || typeof entry !== "object") return false;
-  const { vars, base } = entry as Partial<CachedTheme>;
+  const { vars, base, contrast, glass } = entry as Partial<CachedTheme>;
   return (base === "light" || base === "dark")
     && !!vars && typeof vars === "object" && !Array.isArray(vars)
-    && Object.values(vars).every((v) => typeof v === "string");
+    && Object.values(vars).every((v) => typeof v === "string")
+    && (contrast === undefined || typeof contrast === "number")
+    && (glass === undefined || typeof glass === "number");
 }
 
 /** Remembers the themes `appearance` shows in light and in dark mode. */
 export function writeThemeCache(appearance: Appearance, store: Store | null = storage()) {
   const entry = (dark: boolean): CachedTheme | undefined => {
     const theme = pickTheme(appearance, dark);
-    return theme ? { vars: theme.vars, base: theme.base } : undefined;
+    return theme
+      ? { vars: theme.vars, base: theme.base, contrast: appearance.appearanceContrast, glass: appearance.glassOpacity }
+      : undefined;
   };
   try {
     store?.setItem(KEY, JSON.stringify({ light: entry(false), dark: entry(true) } satisfies Cache));

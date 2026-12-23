@@ -1,7 +1,7 @@
 import { setVoiceEnabled, setVoiceShortcut, useTalkKey, useVoiceEnabled } from "../lib/voiceSwitch";
 import { useAccountPlugins } from "../lib/accountPlugins";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Info, Mic, Minus, Palette, Plus, Puzzle, Search, Server, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
+import { Bot, ChevronRight, Info, Mic, Minus, Palette, Plus, Puzzle, Search, Server, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
 
 import { LOCALES, useI18n, type LanguagePref, type MessageKey } from "../i18n";
 import { pollVisible } from "../lib/visibility";
@@ -22,13 +22,10 @@ import {
 import { agentOptions, defaultChoice, rememberChoice } from "../lib/agents";
 import { composing, isMac, isWindows, kbd, VOICE_SHORTCUTS } from "../lib/platform";
 import { agentEnabled, allPlugins, pluginName, pluginOf } from "../lib/plugins";
-import { requestSetup } from "../lib/setup";
-import { isOlder, requestAgentUpdate, versionFor } from "../lib/agentUpdates";
 import { FONT_SIZES, setTerminalFontSize, terminalFontSize } from "../lib/terminalFont";
 import { AccessRows } from "./SystemAccess";
 import { AccountSettings } from "./AccountSettings";
 import { AgentSettings } from "./AgentSettings";
-import { AgentIcon } from "./AgentIcon";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { PhoneSettings } from "./PhoneSettings";
 import { WslSettings } from "./WslSettings";
@@ -61,8 +58,24 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
     "settings.launchAtLogin",
     "settings.keepAwake",
   ],
-  appearance: ["appearance.theme", "appearance.sounds", "appearance.volume"],
-  agents: ["agentSettings.permission", "agentSettings.args", "agentSettings.env"],
+  appearance: [
+    "appearance.colorScheme",
+    "appearance.themes",
+    "appearance.interface",
+    "appearance.contrast",
+    "appearance.glass",
+    "appearance.sounds",
+    "appearance.volume",
+  ],
+  agents: [
+    "agentSettings.permission",
+    "agentSettings.args",
+    "agentSettings.env",
+    "setup.install",
+    "setup.update",
+    "update.agentCheck",
+    "settings.agentVersions",
+  ],
   accounts: ["account.autoSwitch", "account.freshSession", "account.add", "usage.title"],
   voice: ["settings.voiceOn", "settings.hotkey", "settings.voiceWords"],
   phone: ["phone.pair", "phone.paired", "phone.localhost", "phone.hidePreviews"],
@@ -71,10 +84,8 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
   about: [
     "settings.checkUpdates",
     "update.autoCheck",
-    "update.agentCheck",
     "settings.configFile",
     "settings.dataDir",
-    "settings.agentVersions",
   ],
 };
 
@@ -111,28 +122,40 @@ export function SettingsDialog({
   const ref = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
   const hasAccounts = allPlugins().some((p) => p.accounts);
-  // Groups, separated by a line: the app, agents and their accounts, input and the phone, plugins and about.
-  const groups: { id: Tab; label: string; icon: typeof Mic }[][] = [
-    [
-      { id: "general", label: t("settings.general"), icon: SlidersHorizontal },
-      { id: "appearance", label: t("settings.appearance"), icon: Palette },
-    ],
-    [
-      { id: "agents", label: t("agentSettings.title"), icon: Bot },
-      ...(hasAccounts ? [{ id: "accounts" as const, label: t("account.title"), icon: UserRound }] : []),
-    ],
-    [
-      { id: "voice", label: t("settings.voice"), icon: Mic },
-      { id: "phone", label: t("settings.phone"), icon: Smartphone },
-      // WSL exists only on Windows; elsewhere the page isn't there at all.
-      ...(isWindows ? [{ id: "wsl" as const, label: t("settings.wsl"), icon: Server }] : []),
-    ],
-    [
-      { id: "plugins", label: t("settings.plugins"), icon: Puzzle },
-      { id: "about", label: t("settings.about"), icon: Info },
-    ],
+  // Groups, each under its own heading: the app, agents and their accounts, input and the phone, plugins and about.
+  const groups: { title: MessageKey; items: { id: Tab; label: string; icon: typeof Mic }[] }[] = [
+    {
+      title: "settings.groupApp",
+      items: [
+        { id: "general", label: t("settings.general"), icon: SlidersHorizontal },
+        { id: "appearance", label: t("settings.appearance"), icon: Palette },
+      ],
+    },
+    {
+      title: "settings.groupAgents",
+      items: [
+        { id: "agents", label: t("agentSettings.title"), icon: Bot },
+        ...(hasAccounts ? [{ id: "accounts" as const, label: t("account.title"), icon: UserRound }] : []),
+      ],
+    },
+    {
+      title: "settings.groupInput",
+      items: [
+        { id: "voice", label: t("settings.voice"), icon: Mic },
+        { id: "phone", label: t("settings.phone"), icon: Smartphone },
+        // WSL exists only on Windows; elsewhere the page isn't there at all.
+        ...(isWindows ? [{ id: "wsl" as const, label: t("settings.wsl"), icon: Server }] : []),
+      ],
+    },
+    {
+      title: "settings.groupSystem",
+      items: [
+        { id: "plugins", label: t("settings.plugins"), icon: Puzzle },
+        { id: "about", label: t("settings.about"), icon: Info },
+      ],
+    },
   ];
-  const tabs = groups.flat();
+  const tabs = groups.flatMap((g) => g.items);
   const [tab, setTab] = useState<Tab>(() => {
     const saved = readTab();
     return tabs.some((x) => x.id === saved) ? saved! : "general";
@@ -145,7 +168,7 @@ export function SettingsDialog({
   ];
   const matching = (x: { id: Tab; label: string }) =>
     !needle || [x.label, ...words(x.id)].some((w) => w.toLowerCase().includes(needle));
-  const shown = groups.map((g) => g.filter(matching)).filter((g) => g.length > 0);
+  const shown = groups.map((g) => ({ title: g.title, items: g.items.filter(matching) })).filter((g) => g.items.length > 0);
 
   useEffect(() => ref.current?.focus(), []);
   useEffect(() => {
@@ -183,7 +206,7 @@ export function SettingsDialog({
   /** ↑ and ↓ move between the pages shown. */
   const step = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const list = shown.flat();
+    const list = shown.flatMap((g) => g.items);
     const at = list.findIndex((x) => x.id === tab);
     const next = list[(at + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length];
     if (!next) return;
@@ -197,7 +220,6 @@ export function SettingsDialog({
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={ref} tabIndex={-1} className="dialog settings-dialog" role="dialog" aria-label={t("settings.title")}>
         <nav ref={nav} className="settings-nav" onKeyDown={step}>
-          <div className="settings-title">{t("settings.title")}</div>
           <label className="settings-search">
             <Search size={12} strokeWidth={2} />
             <input
@@ -209,9 +231,10 @@ export function SettingsDialog({
             />
           </label>
           {shown.length === 0 && <span className="settings-hint settings-no-match">{t("settings.noMatch")}</span>}
-          {shown.map((group, i) => (
-            <div key={i} className="settings-tab-group">
-              {group.map(({ id, label, icon: Icon }) => (
+          {shown.map((group) => (
+            <div key={group.title} className="settings-tab-group">
+              <h3 className="settings-tab-title">{t(group.title)}</h3>
+              {group.items.map(({ id, label, icon: Icon }) => (
                 <button
                   key={id}
                   data-tab={id}
@@ -230,7 +253,11 @@ export function SettingsDialog({
         <section className="settings-body">
           <header className="settings-body-head">
             <div className="grow">
-              <h2>{tabs.find((x) => x.id === tab)?.label}</h2>
+              <h2 className="settings-crumb">
+                <span className="settings-crumb-root">{t("settings.title")}</span>
+                <ChevronRight size={13} strokeWidth={2} />
+                {tabs.find((x) => x.id === tab)?.label}
+              </h2>
               {intro && <p>{t(intro)}</p>}
             </div>
             <button className="icon-btn" title={t("common.collapse")} aria-label={t("common.collapse")} onClick={onClose}>
@@ -241,13 +268,13 @@ export function SettingsDialog({
             {tab === "general" && <General env={env} onError={onError} accessPath={accessPath} />}
             {tab === "appearance" && <AppearanceSettings onError={onError} />}
             {tab === "about" && (
-              <About env={env} appUpdate={appUpdate} updating={updating} onInstallUpdate={onInstallUpdate} onError={onError} />
+              <About appUpdate={appUpdate} updating={updating} onInstallUpdate={onInstallUpdate} onError={onError} />
             )}
             {tab === "voice" && <Voice onError={onError} />}
             {tab === "phone" && <PhoneSettings onError={onError} />}
             {tab === "wsl" && <WslSettings onError={onError} />}
             {tab === "accounts" && <AccountSettings key={accountPlugins.revision} onError={onError} />}
-            {tab === "agents" && <AgentSettings onError={onError} />}
+            {tab === "agents" && <AgentSettings env={env} onError={onError} />}
             {tab === "plugins" && <PluginSettings onError={onError} />}
           </div>
         </section>
@@ -279,11 +306,13 @@ function General({ env, onError, accessPath }: { env: Check[] | null; onError(er
   const [defaults, setDefaults] = useState<{ writer: string; reviewer: string; surface: Surface } | null>(null);
   const [byRecent, setByRecent] = useState<boolean | null>(null);
   const [dispatch, setDispatch] = useState<boolean | null>(null);
+  const [worktree, setWorktree] = useState<boolean | null>(null);
   const installed = agentOptions(env).filter((a) => a.installed);
 
   useEffect(() => {
     api.projectsByRecent().then(setByRecent, onError);
     api.dispatchEnabled().then(setDispatch, onError);
+    api.worktreeForNewTasks().then(setWorktree, onError);
   }, [onError]);
   useEffect(() => {
     api.agentDefaults().then(
@@ -430,6 +459,23 @@ function General({ env, onError, accessPath }: { env: Check[] | null; onError(er
           >
             {defaults && options(defaults.reviewer, (id) => allPlugins().find((p) => p.id === id)?.reviews ?? true, true)}
           </select>
+        </label>
+        <label className="settings-row">
+          <span className="grow">
+            {t("settings.worktreeForNewTasks")}
+            <span className="settings-hint">{t("settings.worktreeForNewTasksHint")}</span>
+          </span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={worktree ?? true}
+            disabled={worktree === null}
+            onChange={(e) => {
+              const on = e.target.checked;
+              setWorktree(on);
+              api.setWorktreeForNewTasks(on).catch(onError);
+            }}
+          />
         </label>
         <label className="settings-row">
           <span className="grow">
@@ -656,13 +702,11 @@ export function Notifications({ onError, accessPath }: { onError(err: unknown): 
 }
 
 function About({
-  env,
   appUpdate,
   updating,
   onInstallUpdate,
   onError,
 }: {
-  env: Check[] | null;
   appUpdate: AppUpdate | null;
   updating: boolean;
   onInstallUpdate(): void;
@@ -671,7 +715,6 @@ function About({
   const { t } = useI18n();
   const [info, setInfo] = useState<{ version: string; dataDir: string; configFile: string } | null>(null);
   const [autoCheck, setAutoCheck] = useState<boolean | null>(null);
-  const [agentCheck, setAgentCheck] = useState<boolean | null>(null);
   /** null：正在查。 */
   const [updates, setUpdates] = useState<Updates | null>(null);
   const check = useCallback(() => {
@@ -683,13 +726,11 @@ function About({
   useEffect(() => {
     api.appInfo().then(setInfo, onError);
     api.autoCheckUpdates().then(setAutoCheck, onError);
-    api.checkAgentUpdates().then(setAgentCheck, onError);
   }, [onError]);
   // 打开这一页就查一次。
   useEffect(check, [check]);
 
   const reveal = t(isMac ? "task.reveal" : "task.openFolder");
-  const agents = (env ?? []).filter((c) => c.kind === "agent" && c.agent && agentEnabled(c.agent));
   return (
     <>
       <div className="settings-card">
@@ -739,33 +780,7 @@ function About({
             }}
           />
         </label>
-        <label className="settings-row">
-          <span className="grow">
-            {t("update.agentCheck")}
-            <span className="settings-hint">{t("update.agentCheckHint")}</span>
-          </span>
-          <input
-            type="checkbox"
-            className="switch"
-            checked={agentCheck ?? false}
-            disabled={agentCheck === null}
-            onChange={(e) => {
-              setAgentCheck(e.target.checked);
-              api.setCheckAgentUpdates(e.target.checked).catch(onError);
-            }}
-          />
-        </label>
       </div>
-      {agents.length > 0 && (
-        <>
-          <div className="settings-group-title">{t("settings.agentVersions")}</div>
-          <div className="settings-card">
-            {agents.map((c) => (
-              <AgentVersion key={c.agent} check={c} latest={versionFor(updates?.agents, c.agent)} />
-            ))}
-          </div>
-        </>
-      )}
       <div className="settings-card">
         <div className="settings-row">
           <span className="grow">
@@ -787,36 +802,6 @@ function About({
         </div>
       </div>
     </>
-  );
-}
-
-/** 一个 Agent 装的版本：有新版本时能一键升级，没装的能一键安装。 */
-function AgentVersion({ check, latest }: { check: Check; latest: string | undefined }) {
-  const { t } = useI18n();
-  const newer = check.ok && !!latest && isOlder(check.version, latest);
-  const hint = !check.ok
-    ? t("newTask.notInstalled")
-    : newer
-      ? t("settings.agentNewer", { version: check.version, latest: latest! })
-      : check.version;
-  return (
-    <div className="settings-row">
-      <AgentIcon kind={check.agent} size={14} />
-      <span className="grow">
-        {check.name}
-        <span className="settings-hint">{hint}</span>
-      </span>
-      {newer && check.updatable && (
-        <button className="btn small" onClick={() => requestAgentUpdate(check.agent)}>
-          {t("setup.update")}
-        </button>
-      )}
-      {!check.ok && check.canInstall && (
-        <button className="btn small" onClick={() => requestSetup(check.agent)}>
-          {t("setup.install")}
-        </button>
-      )}
-    </div>
   );
 }
 

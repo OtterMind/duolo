@@ -8,9 +8,12 @@ pub mod config;
 pub mod dispatch;
 pub mod error;
 pub mod event;
+pub mod forge;
 pub mod github;
+pub mod gitlab;
 pub mod hook;
 pub mod i18n;
+pub mod keep;
 pub mod log;
 pub mod model;
 pub mod models;
@@ -44,8 +47,8 @@ pub use i18n::{t, tf};
 pub use model::{
     AgentKey, AgentKind, AgentRole, AgentSpec, Automation, AutomationId, AutomationRun, Checkout, CheckoutRef,
     Decision, Departure, Finding, FindingReply, IssueRef, Permission, Project, ProjectId, QueuedAnswer, Review,
-    RunOutcome, RunResult, RunStatus, RunTrigger, Severity, State, Surface, Task, TaskAccount, TaskId, TaskModel,
-    Verdict,
+    ReviewSeen, ReviewWatch, RunOutcome, RunResult, RunStatus, RunTrigger, Severity, State, Surface, Task, TaskAccount,
+    TaskId, TaskModel, Verdict,
 };
 pub use paths::Paths;
 pub use settings::{Settings, TaskToolbar};

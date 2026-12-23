@@ -9,7 +9,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 
 import { agentKey, api, type AgentRef } from "./api";
 import { documentPath, registerDocumentLabels, registerDocuments, requestDocument, trackDirectories } from "./documentLinks";
-import { forcesTerminalSelection, isMac, reflowsCursorLine } from "./platform";
+import { composing, forcesTerminalSelection, isMac, isWindows, reflowsCursorLine } from "./platform";
 import { onTerminalFontSizeChange, terminalFontSize } from "./terminalFont";
 
 /** Reads a color variable: the `:root` block in styles.css, or the theme set on top of it (lib/theme.ts). */
@@ -74,6 +74,10 @@ export const FONT_FAMILY =
 const INPUT_PAD_Y = 12;
 /** 只在光标上下这么多行里找输入框的分隔线。 */
 const INPUT_SEARCH_ROWS = 24;
+/** Window after a horizontal resize during which transient `alignBottom` shifts wait for PTY redraws to settle. */
+const RESIZE_SHIFT_HOLD_MS = 250;
+/** Delay before committing a downward/post-resize `alignBottom` jump so multi-chunk screen clears do not bounce. */
+const ALIGN_SETTLE_MS = 80;
 
 interface Entry {
   term: Terminal;
@@ -88,6 +92,8 @@ interface Entry {
   /** xterm 要在元素挂到页面上之后才能初始化渲染（需要测量字符尺寸）。 */
   opened: boolean;
   paintFrame: number | null;
+  /** A paint was skipped while DEC mode 2026 synchronized output was active; flush it on the next render. */
+  deferredPaint: boolean;
   /** Only the current attachment may write into this terminal. */
   attachment: { session: number } | null;
   /**
@@ -101,6 +107,12 @@ interface Entry {
   blockListeners: Set<() => void>;
   /** 画面往下挪了多少像素，见 `alignBottom`。 */
   shift: number;
+  /** Row count from the last `alignBottom` pass; vertical resizes realign immediately. */
+  lastRows: number;
+  /** Timestamp until which `alignBottom` waits for horizontal-resize redraws to settle before shifting. */
+  holdShiftUntil: number;
+  /** Pending settle timer for deferred `alignBottom` shifts. */
+  shiftTimer: number | null;
   /** 输入框空着（连 Agent 的灰字提示都没有）时，提示文字放在哪；不该显示时为 null。 */
   hint: { left: number; top: number; height: number } | null;
   /** 最近发给 Agent 的几段输入，见 `recoverDroppedInput`。 */
@@ -109,6 +121,8 @@ interface Entry {
   composing: boolean;
   /** Reflow the cursor's line when the terminal gets narrower (see `reflowsCursorLine`); set by `mount`. */
   reflowCursorLine: boolean;
+  /** Keep the prompt pinned to the bottom (agent TUIs); disabled for normal interactive shells. */
+  bottomAlign: boolean;
 }
 
 const pool = new Map<string, Entry>();
@@ -175,10 +189,20 @@ function recoverDroppedInput(entry: Entry, textarea: HTMLTextAreaElement) {
 
 /**
  * The input method's unfinished text (pinyin, say) is drawn over the input line at the cursor and reaches the agent
- * only once chosen: while composing, the line still looks empty, so the hint is hidden by hand.
+ * only once chosen: while composing, the line still looks empty, so the hint is hidden by hand. After a composition
+ * commits, clear xterm's hidden textarea once xterm's own deferred flush has read it so stale letters do not trigger
+ * macOS Pinyin's automatic English spacing on the next commit.
  */
 function followComposition(entry: Entry, textarea: HTMLTextAreaElement) {
+  let clearTimer: number | null = null;
+  const cancelClear = () => {
+    if (clearTimer !== null) {
+      window.clearTimeout(clearTimer);
+      clearTimer = null;
+    }
+  };
   textarea.addEventListener("compositionstart", () => {
+    cancelClear();
     entry.composing = true;
     hideHint(entry);
   });
@@ -187,9 +211,22 @@ function followComposition(entry: Entry, textarea: HTMLTextAreaElement) {
     entry.composing = false;
     schedulePaint(entry);
   };
-  textarea.addEventListener("compositionend", end);
+  textarea.addEventListener("compositionend", () => {
+    end();
+    cancelClear();
+    // Registered after `term.open`, so this `setTimeout(0)` runs strictly after xterm's own flush reads `textarea.value`.
+    clearTimer = window.setTimeout(() => {
+      clearTimer = null;
+      if (textarea.isConnected && !entry.composing && !entry.term.hasSelection() && textarea.value) {
+        textarea.value = "";
+      }
+    }, 0);
+  });
   // Some input methods end without saying so when the terminal loses focus.
-  textarea.addEventListener("blur", end);
+  textarea.addEventListener("blur", () => {
+    cancelClear();
+    end();
+  });
 }
 
 /** Hides the hint until the input line is drawn again (see `paintInputBlock`). */
@@ -416,8 +453,46 @@ function create(ref: AgentRef): Entry {
       }
       return false;
     }
+    // Map Backspace editing shortcuts that xterm.js does not translate:
+    // - macOS Cmd+Backspace -> Ctrl+U (\x15), clearing to the start of the line.
+    // - Ctrl+Backspace (all platforms) -> Ctrl+W (\x17), deleting the previous word (xterm defaults to \b).
+    if (e.key === "Backspace" && !e.altKey && !e.shiftKey) {
+      const seq = isMac && e.metaKey && !e.ctrlKey ? "\x15" : e.ctrlKey && !e.metaKey ? "\x17" : null;
+      if (seq) {
+        if (e.type === "keydown" && !composing(e)) {
+          e.preventDefault();
+          if (seq === "\x15" && term.textarea && !term.hasSelection()) term.textarea.value = "";
+          term.input(seq, true);
+        }
+        return false;
+      }
+    }
+    // Map horizontal cursor navigation shortcuts:
+    // - macOS Cmd+Left/Right -> Ctrl+A (\x01) / Ctrl+E (\x05), jumping to the start or end of the line.
+    // - macOS Option+Left/Right and Linux Ctrl+Left/Right -> ESC b (\x1bb) / ESC f (\x1bf), jumping by word
+    //   (macOS and Windows Ctrl+Left/Right keep xterm's native \x1b[1;5D / \x1b[1;5C for tmux/vim and PSReadLine).
+    if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !e.shiftKey) {
+      const left = e.key === "ArrowLeft";
+      const lineBound = isMac && e.metaKey && !e.ctrlKey && !e.altKey;
+      const wordJump = isMac
+        ? e.altKey && !e.metaKey && !e.ctrlKey
+        : !isWindows && e.ctrlKey && !e.metaKey && !e.altKey;
+      const seq = lineBound ? (left ? "\x01" : "\x05") : wordJump ? (left ? "\x1bb" : "\x1bf") : null;
+      if (seq) {
+        if (e.type === "keydown" && !composing(e)) {
+          e.preventDefault();
+          term.input(seq, true);
+        }
+        return false;
+      }
+    }
     if (pcClipboard(term, e) || isAppShortcut(e)) return false;
-    // ⇧↵ 换行：各个 Agent 的按键不同，由插件决定。
+    // macOS WKWebView emits a synthetic `Unidentified` (keyCode 0, isComposing: true) keydown ~10ms after
+    // CapsLock switches a Chinese IME to English, ~100ms before `compositionend`. xterm's `CompositionHelper.keydown`
+    // only ignores keyCodes 16/17/18/20/229 and flushes the syllable-spaced preedit immediately on any other keydown,
+    // causing duplicate text and stray spaces once `compositionend` commits.
+    if (e.type === "keydown" && e.isComposing && (!e.ctrlKey || e.keyCode === 0)) return false;
+    // Shift+Enter newline: each agent takes a different key sequence, defined by its plugin.
     if (e.type === "keydown" && e.key === "Enter" && e.shiftKey) {
       void api.newline(ref).catch(() => {});
       return false;
@@ -426,8 +501,10 @@ function create(ref: AgentRef): Entry {
   });
   const entry: Entry = {
     term, directories, disposeLabels, fit, el, input: { key: "", decorations: [] }, block, opened: false,
-    paintFrame: null, attachment: null, webgl: null, follow: true,
-    blockListeners: new Set(), shift: 0, hint: null, sent: [], composing: false, reflowCursorLine: false,
+    paintFrame: null, deferredPaint: false, attachment: null, webgl: null, follow: true,
+    blockListeners: new Set(), shift: 0, lastRows: 0, holdShiftUntil: 0, shiftTimer: null,
+    hint: null, sent: [], composing: false, reflowCursorLine: false,
+    bottomAlign: true,
   };
   term.onData((data) => {
     entry.sent.push({ data, at: performance.now() });
@@ -440,22 +517,42 @@ function create(ref: AgentRef): Entry {
     void (fromWheel ? api.write(ref, data, true) : api.write(ref, data)).catch(() => {});
   });
   term.onWriteParsed(() => schedulePaint(entry));
+  term.onRender(() => {
+    if (!entry.deferredPaint || entry.term.modes.synchronizedOutputMode) return;
+    entry.deferredPaint = false;
+    if (entry.el.isConnected && !document.hidden) paintInputBlock(entry);
+  });
   term.onResize(() => schedulePaint(entry));
   return entry;
 }
 
 // Keep parsing output for scrollback while hidden, but only scan lines and measure the visible terminal.
 function schedulePaint(entry: Entry) {
-  if (entry.paintFrame !== null || !entry.el.isConnected || document.hidden) return;
+  if (!entry.el.isConnected || document.hidden) return;
+  if (entry.term.modes.synchronizedOutputMode) {
+    entry.deferredPaint = true;
+    return;
+  }
+  if (entry.paintFrame !== null) return;
   entry.paintFrame = requestAnimationFrame(() => {
     entry.paintFrame = null;
-    if (entry.el.isConnected && !document.hidden) paintInputBlock(entry);
+    if (!entry.el.isConnected || document.hidden) return;
+    if (entry.term.modes.synchronizedOutputMode) {
+      entry.deferredPaint = true;
+      return;
+    }
+    paintInputBlock(entry);
   });
 }
 
 function cancelPaint(entry: Entry) {
   if (entry.paintFrame !== null) cancelAnimationFrame(entry.paintFrame);
   entry.paintFrame = null;
+  entry.deferredPaint = false;
+  if (entry.shiftTimer !== null) {
+    window.clearTimeout(entry.shiftTimer);
+    entry.shiftTimer = null;
+  }
 }
 
 /**
@@ -465,13 +562,14 @@ function cancelPaint(entry: Entry) {
  * A terminal taken out keeps receiving the agent's output, but gives back its WebGL context (so does a shown one while
  * the window is hidden); it gets a new one when shown, redrawing the whole screen.
  */
-export function mount(ref: AgentRef, container: HTMLElement, remote = false): () => void {
+export function mount(ref: AgentRef, container: HTMLElement, remote = false, bottomAlign = true): () => void {
   const entry = terminalFor(ref);
   if (!entry) return () => {};
   const { term } = entry;
   // Left alone, the prompt line was cut off at the narrower width (see `reflowsCursorLine`). A shell on another host
   // (WSL, SSH) redraws it itself.
   entry.reflowCursorLine = reflowsCursorLine && !remote;
+  entry.bottomAlign = bottomAlign;
   container.appendChild(entry.el);
   if (!entry.opened) {
     entry.opened = true;
@@ -585,9 +683,14 @@ export async function attach(ref: AgentRef, session: number) {
 export function fit(ref: AgentRef): { rows: number; cols: number } | null {
   const entry = pool.get(agentKey(ref));
   if (!entry || isClosedShell(ref) || !entry.opened || !entry.el.isConnected) return null;
+  const dims = entry.fit.proposeDimensions();
+  if (!dims || (dims.cols === entry.term.cols && dims.rows === entry.term.rows)) {
+    return { rows: entry.term.rows, cols: entry.term.cols };
+  }
   const follow = atBottom(entry.term);
-  const cols = entry.fit.proposeDimensions()?.cols ?? entry.term.cols;
-  const reflow = entry.reflowCursorLine && cols < entry.term.cols;
+  const horizontalOnly = dims.rows === entry.term.rows && dims.cols !== entry.term.cols;
+  if (horizontalOnly) entry.holdShiftUntil = performance.now() + RESIZE_SHIFT_HOLD_MS;
+  const reflow = entry.reflowCursorLine && dims.cols < entry.term.cols;
   const cell = reflow ? cursorCell(entry.term) : null;
   entry.term.options.reflowCursorLine = reflow;
   entry.fit.fit();
@@ -629,7 +732,7 @@ function placeCursor(term: Terminal, cell: number) {
  * Claude Code 用上下两条横线（─）围出输入框。这里在光标上下找到这两条线：输入块覆盖中间的输入行，
  * 上下再留出内边距；横线染成输入块的颜色，正好落在内边距里看不出来。找不到横线时隐藏输入块。
  */
-function paintInputBlock(entry: Entry) {
+function paintInputBlock(entry: Entry, forceAlign = false) {
   const { term, block } = entry;
   const buf = term.buffer.active;
   const cursor = buf.baseY + buf.cursorY;
@@ -658,7 +761,7 @@ function paintInputBlock(entry: Entry) {
   const screen = entry.el.querySelector<HTMLElement>(".xterm-screen");
   const before = `${block.style.display}:${block.style.top}:${block.style.height}:${JSON.stringify(entry.hint)}`;
   const rowHeight = screen && term.rows > 0 ? screen.offsetHeight / term.rows : 0;
-  if (screen && rowHeight) alignBottom(entry, screen, rowHeight);
+  if (screen && rowHeight) alignBottom(entry, screen, rowHeight, forceAlign);
   if (found && screen && rowHeight) {
     const first = top + 1 - buf.viewportY;
     const rows = bottom - top - 1;
@@ -738,8 +841,21 @@ function emptyInput(term: Terminal, first: number, last: number, screen: HTMLEle
  * 只挪画面，终端的行数不变，Agent 看到的尺寸也不变；点击和选中按挪过的位置算，xterm 自己会换算。
  * 有回滚历史时不挪（上面空出来的地方没法显示历史），这时内容一般已经占满一屏。
  */
-function alignBottom(entry: Entry, screen: HTMLElement, rowHeight: number) {
+function alignBottom(entry: Entry, screen: HTMLElement, rowHeight: number, force = false) {
+  if (!entry.bottomAlign) {
+    if (entry.shiftTimer !== null) {
+      window.clearTimeout(entry.shiftTimer);
+      entry.shiftTimer = null;
+    }
+    if (entry.shift !== 0) {
+      entry.shift = 0;
+      screen.style.transform = "";
+    }
+    return;
+  }
   const { term } = entry;
+  const rowsChanged = entry.lastRows !== term.rows;
+  entry.lastRows = term.rows;
   const buf = term.buffer.active;
   let rows = 0;
   if (buf.baseY === 0) {
@@ -753,7 +869,27 @@ function alignBottom(entry: Entry, screen: HTMLElement, rowHeight: number) {
     rows = term.rows - 1 - last;
   }
   const shift = Math.round(rows * rowHeight);
-  if (shift === entry.shift) return;
+  if (shift === entry.shift) {
+    if (entry.shiftTimer !== null) {
+      window.clearTimeout(entry.shiftTimer);
+      entry.shiftTimer = null;
+    }
+    return;
+  }
+  // Hold the current offset briefly while a horizontal resize or screen clear redraws across multiple chunks,
+  // so partial frames do not bounce the terminal content down and back up.
+  if (!force && !rowsChanged && (performance.now() < entry.holdShiftUntil || shift > entry.shift)) {
+    if (entry.shiftTimer !== null) window.clearTimeout(entry.shiftTimer);
+    entry.shiftTimer = window.setTimeout(() => {
+      entry.shiftTimer = null;
+      if (entry.el.isConnected && !document.hidden) paintInputBlock(entry, true);
+    }, ALIGN_SETTLE_MS);
+    return;
+  }
+  if (entry.shiftTimer !== null) {
+    window.clearTimeout(entry.shiftTimer);
+    entry.shiftTimer = null;
+  }
   entry.shift = shift;
   screen.style.transform = shift ? `translateY(${shift}px)` : "";
 }

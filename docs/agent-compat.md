@@ -336,6 +336,26 @@ Qoder（`qodercli --acp`）的聊天模式按 ACP Registry 给的命令接上了
 `qodercli login`）。Devin、Autohand、Muse、Mistral Vibe 的终端接不回会话，切换会丢对话，没接聊天模式，要用聊天就从 ACP Registry 加。
 Devin CLI 3000.16.16 在测试机上启动后不输出任何东西（连 `--help` 也是），原因还没查清。
 
+### TRAE CLI
+
+最后验证：2026-12-23，macOS，0.225.0。没有 TRAE 账号：装在隔离的目录里，模型用本地的模拟服务（`[model_providers]`）。
+它和 Codex 的参数、配置、会话记录一样，只是文件夹和文件名不同，所以声明照 Codex 写，读会话记录、信任、批准钩子用的是同一份代码。
+
+| | TRAE CLI |
+|---|---|
+| 状态 | OSC 7501（不用先问就报告；确认框报 `blocked`） |
+| 会话编号 | 钩子（`SessionStart`），没有时从会话记录里认。它的 `--session-id` 只是给会话起名，不是编号，不能用 |
+| 恢复会话 | `resume <id>`，不知道时 `resume --last` |
+| 信任文件夹 | `~/.trae/traecli.toml`（或 `$TRAE_HOME` 下），记主仓库，worktree 里不再问 |
+| 升级提示 | `-c check_for_update_on_startup=false`（用 0.224.0 对比过：不带就在后台升级） |
+| 启动时的对话框 | 第一次全屏启动的介绍页会扣住第一句话，用 `--no-alt-screen` 避开；没登录时停在登录页：认出来，不发消息 |
+| 钩子 | 并进 `~/.trae/cli/hooks.json`，批准记在上一级的 `traecli.toml`（`approve_file`），哈希和 Codex 的算法一样：`SessionStart`、`PermissionRequest` |
+| 只读审阅 | 和 Codex 一样的只读沙箱、关掉 MCP、功能白名单（实测运行命令、`Write` 工具写文件都被拒绝） |
+| 聊天模式 | ACP（`traecli acp serve`），说明用 `-c developer_instructions=…` |
+
+还没验证的：登录、真实模型的对话、额度用完时的报错、终端里的提问表单、Windows。没做多账号：不知道登录凭据是不是跟着 `TRAE_HOME` 走。
+只设了 `TRAECLI_HOME`（没设 `TRAE_HOME`）时钩子装不到它读的地方，会话编号改从会话记录里认。
+
 ### 和 Orca 比
 
 Orca 的 Agent 多（几十种），大多只是"在终端里启动"；Duolo 每接一种都要有真实的画面（空闲、确认框、忙）做成测试素材，

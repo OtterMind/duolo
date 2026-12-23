@@ -8,6 +8,7 @@ import { X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "../i18n";
 import { api, type TaskPanel } from "../lib/api";
+import { pluginTabId, requestSidePanel } from "../lib/sidePanel";
 import { onTaskPanel } from "../lib/taskPanels";
 import { usePluginActions } from "../lib/usePluginActions";
 
@@ -15,16 +16,21 @@ export function PluginTaskPanel({
   task,
   project,
   enabled,
+  embedded = false,
+  activeOverride,
   onNative,
 }: {
   project: string;
   enabled: boolean;
   task: number;
+  embedded?: boolean;
+  activeOverride?: string | null;
   onNative(view: NonNullable<TaskPanel["native"]>): void;
 }) {
   const t = useT();
   const actions = usePluginActions();
-  const { active, setActive } = useTaskContext();
+  const { active: ctxActive, setActive } = useTaskContext();
+  const active = embedded ? (activeOverride ?? null) : ctxActive;
   const [width, setWidth] = useState(0.42);
   const panel = actions.find((a) => a.id === active)?.panel;
   useEffect(
@@ -32,16 +38,19 @@ export function PluginTaskPanel({
       onTaskPanel(task, (id) => {
         const target = actions.find((a) => a.id === id)?.panel;
         if (target?.native && !TASK_VIEWS.has(target.native)) onNative(target.native);
-        else if (target) setActive((old) => (old === id ? null : id));
+        else if (target) {
+          if (embedded) requestSidePanel(task, { type: "toggle", tab: pluginTabId(id) });
+          else setActive((old) => (old === id ? null : id));
+        }
       }),
-    [task, actions, onNative],
+    [task, actions, onNative, embedded, setActive],
   );
   useEffect(() => {
-    if (active && !panel) setActive(null);
-  }, [active, panel]);
+    if (!embedded && ctxActive && !panel) setActive(null);
+  }, [embedded, ctxActive, panel, setActive]);
   return (
     <>
-      {panel?.native && TASK_VIEWS.has(panel.native) && (
+      {!embedded && panel?.native && TASK_VIEWS.has(panel.native) && (
         <PaneDivider
           vertical
           onDrag={(d) => setWidth((w) => Math.min(0.75, Math.max(0.25, w - d)))}
@@ -61,17 +70,21 @@ export function PluginTaskPanel({
                 name={a.panel.native}
                 plugin={a.plugin}
                 width={width}
+                embedded={embedded}
+                activeId={active}
                 onManage={() => onNative(a.panel!.native!)}
               />
             ),
         )}
       {panel && !panel.native && (
-        <aside className="changes-panel plugin-task-panel" aria-label={panel.title}>
+        <aside className={`changes-panel plugin-task-panel ${embedded ? "is-embedded" : ""}`} aria-label={panel.title}>
           <div className="review-head">
             <strong className="grow ellipsis">{panel.title}</strong>
-            <button className="icon-btn" title={t("common.collapse")} onClick={() => setActive(null)}>
-              <X size={14} />
-            </button>
+            {!embedded && (
+              <button className="icon-btn" title={t("common.collapse")} onClick={() => setActive(null)}>
+                <X size={14} />
+              </button>
+            )}
           </div>
           <div className="plugin-task-content selectable">
             {panel.blocks.map((block, i) => {
@@ -98,6 +111,8 @@ function NativeTaskSlot({
   project,
   plugin,
   width,
+  embedded,
+  activeId,
   onManage,
 }: {
   id: string;
@@ -106,9 +121,11 @@ function NativeTaskSlot({
   project: string;
   plugin: string;
   width: number;
+  embedded: boolean;
+  activeId: string | null;
   onManage(): void;
 }) {
-  const { publish, attach, active, task, setActive } = useTaskContext();
+  const { publish, attach, task, setActive } = useTaskContext();
   const register = useCallback((s: TaskSource | null) => publish(id, s && { ...s, title }), [publish, id, title]);
   useEffect(() => () => register(null), [register]);
   const [activityRevision, setActivityRevision] = useState(0);
@@ -136,9 +153,9 @@ function NativeTaskSlot({
   const View = TASK_VIEWS.get(name)!;
   return (
     <aside
-      className="changes-panel native-task-panel"
-      hidden={active !== id}
-      style={{ width: width * 100 + "%" }}
+      className={`changes-panel native-task-panel ${embedded ? "is-embedded" : ""}`}
+      hidden={activeId !== id}
+      style={embedded ? undefined : { width: width * 100 + "%" }}
       aria-label={title}
     >
       <View
@@ -146,7 +163,7 @@ function NativeTaskSlot({
         project={project}
         task={task.id}
         activityRevision={activityRevision}
-        open={active === id}
+        open={activeId === id}
         onSource={register}
         exportCsv={api.exportCsv}
         onReference={attach}

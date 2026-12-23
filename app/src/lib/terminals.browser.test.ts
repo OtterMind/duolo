@@ -4,7 +4,7 @@ import { emit } from "@tauri-apps/api/event";
 import "../styles.css";
 import { api } from "./api";
 import { bindDocuments, type DocumentChoice } from "./documentLinks";
-import { isMac } from "./platform";
+import { isMac, isWindows } from "./platform";
 import { attach, closeShell, disposeTask, fit, inputBlock, mount, terminalFor } from "./terminals";
 
 it("opens OSC 8 targets and wrapped file paths on click but not on drag", async () => {
@@ -359,6 +359,294 @@ it("marks alternate-screen wheel arrows as scroll input while keyboard Up stays 
     expect(spy).toHaveBeenCalledWith(ref, "\x1b[A");
   } finally {
     spy.mockRestore();
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+  }
+});
+
+it("commits English switched via CapsLock in a Chinese IME once and clears stale textarea text", () => {
+  const ref = { task: 25, agent: 0 };
+  const host = document.body.appendChild(document.createElement("div"));
+  host.style.cssText = "width: 600px; height: 200px";
+  const spy = vi.spyOn(api, "write").mockResolvedValue();
+  const unmount = mount(ref, host);
+  const { term } = terminalFor(ref)!;
+  const textarea = term.textarea!;
+  const sent = () => spy.mock.calls.map(([, data]) => data);
+  vi.useFakeTimers();
+  try {
+    term.focus();
+
+    // Case 1: Real macOS WKWebView CapsLock IME-switch sequence — CapsLock (20) is followed ~10ms later by
+    // a synthetic `Unidentified` (keyCode 0, isComposing: true) keydown ~100ms before `compositionend`.
+    // Must not prematurely flush the syllable-spaced preedit ("de e") or duplicate the committed word ("dee").
+    textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    textarea.value = "de e";
+    textarea.dispatchEvent(new CompositionEvent("compositionupdate", { data: "de e", bubbles: true }));
+    textarea.dispatchEvent(new KeyboardEvent("keyup", { key: "e", code: "KeyE", keyCode: 69, isComposing: true, bubbles: true }));
+    vi.advanceTimersByTime(1);
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "CapsLock", code: "CapsLock", keyCode: 20, isComposing: true, bubbles: true }));
+    vi.advanceTimersByTime(10);
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Unidentified", code: "Unidentified", keyCode: 0, isComposing: true, bubbles: true }));
+    expect(sent()).toEqual([]);
+    vi.advanceTimersByTime(100);
+    textarea.value = "";
+    textarea.dispatchEvent(new InputEvent("input", { inputType: "deleteCompositionText", data: null, isComposing: true, bubbles: true }));
+    textarea.value = "dee";
+    textarea.dispatchEvent(new InputEvent("input", { inputType: "insertFromComposition", data: "dee", isComposing: true, bubbles: true }));
+    textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "dee", bubbles: true }));
+    vi.advanceTimersByTime(30);
+    expect(sent()).toEqual(["dee"]);
+    expect(textarea.value).toBe("");
+    spy.mockClear();
+
+    // Case 2: Back-to-back compositions (second starts before first flushes) still send both in order.
+    textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    textarea.value = "abc";
+    textarea.dispatchEvent(new CompositionEvent("compositionupdate", { data: "abc", bubbles: true }));
+    textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "abc", bubbles: true }));
+    textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    textarea.value = "abcdef";
+    textarea.dispatchEvent(new CompositionEvent("compositionupdate", { data: "def", bubbles: true }));
+    textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "def", bubbles: true }));
+    vi.advanceTimersByTime(30);
+    expect(sent().join("")).toBe("abcdef");
+    expect(textarea.value).toBe("");
+    spy.mockClear();
+
+    // Case 3: Direct-commit Shift+punctuation recovery outside composition still works.
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", code: "ShiftLeft", keyCode: 16, shiftKey: true, bubbles: true }));
+    textarea.value = "\uff1f";
+    textarea.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "\uff1f", composed: true, bubbles: true }));
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Process", code: "Slash", keyCode: 229, shiftKey: true, bubbles: true }));
+    vi.advanceTimersByTime(30);
+    expect(sent()).toEqual(["\uff1f"]);
+    spy.mockClear();
+
+    // Case 4: Ctrl+C is still delivered even if a browser marks `isComposing: true`.
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "c", code: "KeyC", keyCode: 67, ctrlKey: true, isComposing: true, bubbles: true }));
+    expect(sent()).toEqual(["\x03"]);
+  } finally {
+    vi.useRealTimers();
+    spy.mockRestore();
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+  }
+});
+
+it("maps Ctrl+Backspace to Ctrl+W (\\x17) and macOS Cmd+Backspace to Ctrl+U (\\x15)", () => {
+  const ref = { task: 26, agent: 0 };
+  const host = document.body.appendChild(document.createElement("div"));
+  host.style.cssText = "width: 600px; height: 200px";
+  const spy = vi.spyOn(api, "write").mockResolvedValue();
+  const unmount = mount(ref, host);
+  const { term } = terminalFor(ref)!;
+  const textarea = term.textarea!;
+  const sent = () => spy.mock.calls.map(([, data]) => data);
+  try {
+    term.focus();
+
+    // Ctrl+Backspace deletes the previous word on all platforms.
+    const ctrlBs = new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 8, ctrlKey: true, bubbles: true, cancelable: true });
+    textarea.dispatchEvent(ctrlBs);
+    expect(ctrlBs.defaultPrevented).toBe(true);
+    expect(sent()).toEqual(["\x17"]);
+    spy.mockClear();
+
+    // Composing Ctrl+Backspace (including WebKit's post-composition keyCode 229) must not emit `\x17`.
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 8, ctrlKey: true, isComposing: true, bubbles: true, cancelable: true }));
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 229, ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(sent()).toEqual([]);
+    spy.mockClear();
+
+    if (isMac) {
+      textarea.value = "stale";
+      const cmdBs = new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 8, metaKey: true, bubbles: true, cancelable: true });
+      textarea.dispatchEvent(cmdBs);
+      expect(cmdBs.defaultPrevented).toBe(true);
+      expect(sent()).toEqual(["\x15"]);
+      expect(textarea.value).toBe("");
+      spy.mockClear();
+
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 8, metaKey: true, isComposing: true, bubbles: true, cancelable: true }));
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 229, metaKey: true, bubbles: true, cancelable: true }));
+      expect(sent()).toEqual([]);
+      spy.mockClear();
+    }
+
+    // Plain Backspace still sends DEL (`\x7f`), and Alt/Option+Backspace still sends ESC+DEL (`\x1b\x7f`).
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 8, bubbles: true, cancelable: true }));
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 8, altKey: true, bubbles: true, cancelable: true }));
+    expect(sent()).toEqual(["\x7f", "\x1b\x7f"]);
+  } finally {
+    spy.mockRestore();
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+  }
+});
+
+it("maps Cmd+Left/Right to line bounds and Option/Linux Ctrl+Left/Right to word jumps", () => {
+  const ref = { task: 110, agent: 0 };
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  host.style.cssText = "width: 600px; height: 200px";
+  const spy = vi.spyOn(api, "write").mockResolvedValue();
+  const unmount = mount(ref, host);
+  const { term } = terminalFor(ref)!;
+  const textarea = term.textarea!;
+  const sent = () => spy.mock.calls.map(([, data]) => data);
+  const press = (key: "ArrowLeft" | "ArrowRight", init: KeyboardEventInit = {}) => {
+    const ev = new KeyboardEvent("keydown", {
+      key,
+      code: key,
+      keyCode: key === "ArrowLeft" ? 37 : 39,
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    textarea.dispatchEvent(ev);
+    return ev;
+  };
+  try {
+    term.focus();
+
+    if (isMac) {
+      // Cmd+Left/Right jumps to line start/end.
+      const cmdLeft = press("ArrowLeft", { metaKey: true });
+      const cmdRight = press("ArrowRight", { metaKey: true });
+      expect(cmdLeft.defaultPrevented).toBe(true);
+      expect(cmdRight.defaultPrevented).toBe(true);
+      expect(sent()).toEqual(["\x01", "\x05"]);
+      spy.mockClear();
+
+      // Option+Left/Right jumps by word.
+      const optLeft = press("ArrowLeft", { altKey: true });
+      const optRight = press("ArrowRight", { altKey: true });
+      expect(optLeft.defaultPrevented).toBe(true);
+      expect(optRight.defaultPrevented).toBe(true);
+      expect(sent()).toEqual(["\x1bb", "\x1bf"]);
+      spy.mockClear();
+
+      // Ctrl+Left/Right keeps xterm's native sequences on macOS (for tmux/vim).
+      press("ArrowLeft", { ctrlKey: true });
+      press("ArrowRight", { ctrlKey: true });
+      expect(sent()).toEqual(["\x1b[1;5D", "\x1b[1;5C"]);
+      spy.mockClear();
+
+      // Cmd+Option+Left/Right stays reserved for pane switching (`prev-pane` / `next-pane`).
+      press("ArrowLeft", { metaKey: true, altKey: true });
+      press("ArrowRight", { metaKey: true, altKey: true });
+      expect(sent()).toEqual([]);
+      spy.mockClear();
+    } else if (!isWindows) {
+      // Ctrl+Left/Right jumps by word on Linux.
+      const ctrlLeft = press("ArrowLeft", { ctrlKey: true });
+      const ctrlRight = press("ArrowRight", { ctrlKey: true });
+      expect(ctrlLeft.defaultPrevented).toBe(true);
+      expect(ctrlRight.defaultPrevented).toBe(true);
+      expect(sent()).toEqual(["\x1bb", "\x1bf"]);
+      spy.mockClear();
+    } else {
+      // Ctrl+Left/Right keeps xterm's native sequences on Windows.
+      press("ArrowLeft", { ctrlKey: true });
+      press("ArrowRight", { ctrlKey: true });
+      expect(sent()).toEqual(["\x1b[1;5D", "\x1b[1;5C"]);
+      spy.mockClear();
+    }
+
+    // Composing events (including WebKit keyCode 229 after compositionend) must not emit cursor jump sequences.
+    if (isMac) {
+      press("ArrowLeft", { metaKey: true, isComposing: true });
+      press("ArrowRight", { metaKey: true, keyCode: 229 });
+      press("ArrowRight", { altKey: true, isComposing: true });
+      press("ArrowLeft", { altKey: true, keyCode: 229 });
+    } else if (!isWindows) {
+      press("ArrowLeft", { ctrlKey: true, isComposing: true });
+      press("ArrowRight", { ctrlKey: true, keyCode: 229 });
+    }
+    expect(sent()).toEqual([]);
+    spy.mockClear();
+
+    // Plain arrows still emit standard CSI cursor movement.
+    press("ArrowLeft");
+    press("ArrowRight");
+    expect(sent()).toEqual(["\x1b[D", "\x1b[C"]);
+  } finally {
+    spy.mockRestore();
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+  }
+});
+
+it("holds alignBottom steady across synchronized output and horizontal resize redraws", async () => {
+  const ref = { task: 109, agent: 0 };
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  host.style.cssText = "width: 600px; height: 400px";
+  const unmount = mount(ref, host);
+  const entry = terminalFor(ref)!;
+  const { term } = entry;
+  const write = (data: string) => new Promise<void>((resolve) => term.write(data, resolve));
+  const waitFrames = () =>
+    new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  try {
+    fit(ref);
+    await write("line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\nline 6\r\nline 7\r\nline 8");
+    await waitFrames();
+    const screen = host.querySelector<HTMLElement>(".xterm-screen")!;
+    const initialTransform = screen.style.transform;
+    expect(initialTransform).toMatch(/^translateY\(\d+px\)$/);
+
+    // Mid-synchronized-output screen clear must not jump `alignBottom` before `\x1b[?2026l`.
+    await write("\x1b[?2026h\x1b[2J\x1b[Hheader");
+    await waitFrames();
+    expect(screen.style.transform).toBe(initialTransform);
+
+    await write("\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\nline 6\r\nline 7\r\nline 8\x1b[?2026l");
+    await waitFrames();
+    expect(screen.style.transform).toBe(initialTransform);
+
+    // Horizontal resize followed by a multi-chunk clear + redraw holds the offset steady.
+    host.style.width = "820px";
+    fit(ref);
+    await write("\x1b[2J\x1b[Hheader");
+    await waitFrames();
+    expect(screen.style.transform).toBe(initialTransform);
+
+    await write("\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\nline 6\r\nline 7\r\nline 8");
+    await waitFrames();
+    expect(screen.style.transform).toBe(initialTransform);
+
+    // A genuine screen clear that stays short still settles to the bottom after ALIGN_SETTLE_MS.
+    await write("\x1b[2J\x1b[Honly one line");
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    expect(screen.style.transform).not.toBe(initialTransform);
+    expect(screen.style.transform).toMatch(/^translateY\(\d+px\)$/);
+  } finally {
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+  }
+});
+
+it("keeps shell terminals top-aligned when mounted with bottomAlign disabled", async () => {
+  const ref = { task: 111, agent: 1 };
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  host.style.cssText = "width: 600px; height: 320px";
+  const unmount = mount(ref, host, false, false);
+  const { term } = terminalFor(ref)!;
+  try {
+    fit(ref);
+    await new Promise<void>((resolve) => term.write("prompt% ", resolve));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const screen = host.querySelector<HTMLElement>(".xterm-screen")!;
+    expect(screen.style.transform).toBe("");
+  } finally {
     unmount();
     disposeTask(ref.task);
     host.remove();

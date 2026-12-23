@@ -7,7 +7,7 @@ import "../styles.css";
 import type { Task } from "../lib/api";
 import type { AgentOption } from "../lib/agents";
 import { HandoffDialog } from "./HandoffDialog";
-import { TaskContext } from "./TaskContext";
+import { forgetDrafts, TaskContext } from "./TaskContext";
 import { TaskFooter } from "./TaskFooter";
 import { TaskToolbar } from "./TaskToolbar";
 
@@ -24,6 +24,7 @@ const task = {
 
 let root: Root;
 afterEach(() => {
+  forgetDrafts();
   act(() => root.unmount());
   document.body.innerHTML = "";
   clearMocks();

@@ -5,7 +5,8 @@
 //!
 //! The host calls a native plugin on a thread of its own, one call at a time, and treats a panic as a crash
 //! and a call that never returns as a hang, as it does for programs. So a built-in plugin can no more take
-//! Duolo down than a third-party one. Work that takes a while (a database query) is a [`Job`]: it runs on a
+//! Duolo down than a third-party one; one calling libraries that aren't Rust runs in a process of its own for that
+//! ([`NativeEntry::own_process`]). Work that takes a while (a database query) is a [`Job`]: it runs on a
 //! thread of its own, so the plugin's other calls don't wait behind it.
 
 use std::sync::Arc;
@@ -140,6 +141,9 @@ pub struct NativeEntry {
     pub id: String,
     pub manifest: Option<&'static str>,
     pub make: NativeFactory,
+    /// Runs in a process of its own: for a plugin calling libraries that aren't Rust, whose crash no `catch_unwind`
+    /// holds and which would end Duolo.
+    pub own_process: bool,
 }
 
 impl std::fmt::Debug for NativeEntry {

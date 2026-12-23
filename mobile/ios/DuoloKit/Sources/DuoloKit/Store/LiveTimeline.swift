@@ -10,6 +10,9 @@ public struct LiveTimeline: Sendable {
     /// `LocalStore.restarts` when they were read.
     private var restarts: Int64 = 0
 
+    /// The last event read, whether or not it shows in the conversation; 0 when there is none.
+    public var last: Int64 { read?.upperBound ?? 0 }
+
     public init(task: Int64) { self.task = task }
 
     /// Reads what was stored since the last time. Reads it all again when the stored events no longer go on from what was

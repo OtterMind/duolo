@@ -38,6 +38,7 @@ import io.duolo.app.core.VoiceWarmer
 import io.duolo.app.core.wireName
 import io.duolo.app.core.Command
 import io.duolo.app.core.Computer
+import io.duolo.app.core.EmptyConversation
 import io.duolo.app.core.LiveTimeline
 import io.duolo.app.core.LocalStore
 import io.duolo.app.core.Localizer
@@ -48,7 +49,6 @@ import io.duolo.app.core.ServerApi
 import io.duolo.app.core.OkHttpTransport
 import io.duolo.app.core.OutboxItem
 import io.duolo.app.core.Overview
-import io.duolo.app.core.PhoneTheme
 import io.duolo.app.core.Pairing
 import io.duolo.app.core.PairingLink
 import io.duolo.app.core.ProjectOverview
@@ -117,6 +117,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         val review: StoredReview?,
         val rounds: Map<Int, StoredRound> = emptyMap(),
         val unavailable: Set<Int> = emptySet(),
+        /** [LiveTimeline.last]. */
+        val stored: Long = 0,
     )
 
     /** 一句送到了电脑的话：`after` 是那时手机上这个任务最后一条事件的编号，之后的对话里出现了同样的话就不再单独显示。 */
@@ -222,12 +224,6 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     var appearance by mutableStateOf(prefs.getString("appearance", "dark") ?: "dark")
         private set
 
-    /** Use the colors of the theme picked on the computer (on by default). */
-    var followTheme by mutableStateOf(prefs.getBoolean("followTheme", true))
-        private set
-
-    /** The theme colors the palette is drawn with. */
-    val themeColors: PhoneTheme.Colors? get() = PhoneTheme.colors(overview?.theme, followTheme)
     var t by mutableStateOf(localizer())
         private set
     private var project by mutableStateOf<String?>(null)
@@ -372,11 +368,6 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     fun setAppearancePreference(value: String) {
         appearance = value
         prefs.edit { putString("appearance", value) }
-    }
-
-    fun setFollowThemePreference(value: Boolean) {
-        followTheme = value
-        prefs.edit { putBoolean("followTheme", value) }
     }
 
     /** 系统语言变了（应用重新建界面时调用）。 */
@@ -1028,6 +1019,18 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         scope.launch { engine?.open(null) }
     }
 
+    /** The open task's conversation didn't come ([EmptyConversation.WAIT_MS]). */
+    fun conversationLate(id: Long) {
+        Log.i(LOG, "conversation of task $id didn't come, link $link")
+    }
+
+    /** Asks for the open task's conversation again. */
+    fun reloadConversation(id: Long) {
+        if (opened?.id != id) return
+        Log.i(LOG, "conversation of task $id asked for again")
+        scope.launch { engine?.open(id) }
+    }
+
     /** Reads only the events stored since the last time, and changes [opened] only when something in it did: a new overview
      *  that leaves the conversation alone doesn't redraw it (docs/design/realtime-sync.md, D1). */
     private fun reloadTask() {
@@ -1043,7 +1046,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             }
             val rounds = withContext(Dispatchers.IO) { earlier.mapNotNull { round -> store.reviewRound(computer.id, id, round)?.let { round to it } }.toMap() }
             val before = opened?.takeIf { it.id == id } ?: return@launch
-            val next = before.copy(timeline = timeline.timeline, review = review, rounds = rounds, unavailable = before.unavailable - rounds.keys)
+            val next = before.copy(timeline = timeline.timeline, review = review, rounds = rounds, unavailable = before.unavailable - rounds.keys, stored = timeline.last)
+            if (next.stored > 0 && before.stored == 0L) Log.i(LOG, "conversation of task $id read up to ${next.stored}: ${next.timeline.items.size} items")
             if (next != before) opened = next
             // In the conversation now: no longer shown on its own.
             val arrived = arrived(echoes.filter { it.computer == computer.id && it.task == id }, next.timeline)

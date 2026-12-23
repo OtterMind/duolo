@@ -311,7 +311,10 @@ impl Run {
         failed: &Mutex<Option<(String, String)>>,
     ) -> Result<Outcome, String> {
         let agents = self.agents();
-        if let (SetupStep::Install, Some(npm)) = (step, npm_install_of(&agents, kind)) {
+        // An update that installs again needs the same Node.
+        let installs = step == SetupStep::Install
+            || (step == SetupStep::Update && agents.get(kind).is_ok_and(|p| p.updates_by_installing()));
+        if let (true, Some(npm)) = (installs, npm_install_of(&agents, kind)) {
             self.output.say(&t("setup.checkingNode"));
             let ranges = install::node_ranges(&npm.packages);
             let mut have = install::user_node();
@@ -372,7 +375,7 @@ impl Run {
     ) -> Result<Outcome, String> {
         let agents = self.agents();
         let prompt = fix_prompt(&agents, kind, failed);
-        let dir = self.app.state::<AppState>().engine().paths().root().join("setup-help");
+        let dir = self.app.state::<AppState>().paths().root().join("setup-help");
         let session = start_fix(&agents, helper, &prompt, &dir, self.size, self.output.sink(self.size))
             .map_err(|e| e.to_string())?;
         let outcome = self.wait(session).ok_or_default()?;

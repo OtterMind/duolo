@@ -276,6 +276,12 @@ host_commands! {
         Ok(duolo_git::base_branches(&repo)?.into_iter().map(BranchView::from).collect())
     }
 
+    fn review_bases(_host, repo: String) -> Vec<view::ReviewBase> {
+        Ok(duolo_git::review_bases(Path::new(&repo))?.into_iter().map(|r| view::ReviewBase {
+            branch: format!("origin/{}",r.branch), title:r.title, forge:r.forge, number:r.number,
+        }).collect())
+    }
+
     /// Git repositories in the usual code folders on this computer that aren't projects yet.
     fn discover_repos(host) -> Vec<RepoView> {
         let added: Vec<_> = host.engine().state().projects.iter().filter_map(|p| duolo_git::file_id(&p.root)).collect();
@@ -319,8 +325,11 @@ host_commands! {
 
     /// The agents on this host: names, icons and what each can do.
     fn agent_plugins(host) -> Vec<view::PluginView> {
-        let engine = host.engine();
-        Ok(engine.agents().iter().map(|plugin| view::PluginView::new(plugin, &engine)).collect())
+        let (agents, custom_review) = {
+            let engine = host.engine();
+            (engine.agents().clone(), engine.custom_review())
+        };
+        Ok(agents.iter().map(|plugin| view::PluginView::new(plugin, custom_review)).collect())
     }
 
     /// Whether each agent on this host is installed, signed in and new enough (runs their `--version` at once).
@@ -415,6 +424,7 @@ host_commands! {
 
     /// What phones see of this host, for the desktop to merge with its own (docs/design/wsl-host.md, section 9).
     fn phone_overview(host) -> duolo_core::wire::Overview {
+        crate::phone::look_up_agents(host);
         let mut engine = host.engine();
         let snapshot = view::snapshot(&mut engine, false);
         Ok(host.phone.overview(&mut engine, &snapshot))
@@ -463,7 +473,7 @@ host_commands! {
     /// own name in this user's Duolo folder (`/tmp` may hold another user's folder of the same name), and its path
     /// is what the agent gets.
     fn save_paste(host, name: String, data: String) -> String {
-        let dir = host.engine().paths().root().join("pastes");
+        let dir = host.paths().root().join("pastes");
         write_paste(&dir, &name, &data)
     }
 
@@ -472,7 +482,7 @@ host_commands! {
     fn put_image(host, image: duolo_core::Image, data: String) -> () {
         use base64::Engine as _;
         let data = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| UserError::ImageUnavailable)?;
-        let paths = host.engine().paths().clone();
+        let paths = host.paths().clone();
         duolo_engine::attachments::keep_image(&paths, &image, &data)
     }
 
@@ -534,11 +544,11 @@ host_commands! {
     /// it may not have been read at startup, or the agent was just installed.
     fn start_agent(host, task: u64, agent: u32) -> () {
         launches();
-        let result = host.engine().start_agent(key(task, agent));
+        let result = ops::start_agent(&host.engine, key(task, agent));
         if let Err(err) = &result {
             let not_found = err.chain().any(|e| matches!(e.downcast_ref(), Some(UserError::CommandNotFound { .. })));
             if not_found && crate::agent_path::refresh_path() {
-                return host.engine().start_agent(key(task, agent));
+                return ops::start_agent(&host.engine, key(task, agent));
             }
         }
         result
@@ -547,6 +557,7 @@ host_commands! {
     /// Runs the writing agent another way, `terminal` or `chat`, continuing the same session.
     fn set_surface(host, task: u64, surface: String) -> () {
         launches();
+        ops::find_writer(&host.engine, TaskId(task));
         let surface = if surface == "chat" { Surface::Chat } else { Surface::Terminal };
         host.engine().set_surface(TaskId(task), surface)
     }
@@ -554,6 +565,9 @@ host_commands! {
     /// Changes the task's permission (`null` goes back to the setting): right away in chat; a terminal agent gets it
     /// on its next start, or now with `restart`.
     fn set_task_permission(host, task: u64, permission: Option<Permission>, restart: bool) -> () {
+        if restart {
+            ops::find_writer(&host.engine, TaskId(task));
+        }
         host.engine().set_task_permission(TaskId(task), permission, restart)
     }
 
@@ -561,6 +575,7 @@ host_commands! {
     fn set_task_model(host, task: u64, agent: u32, model: Option<String>, effort: Option<String>, restart: bool) -> () {
         if restart {
             launches();
+            ops::find_writer(&host.engine, TaskId(task));
         }
         host.engine().set_task_model(key(task, agent), model, effort, restart)
     }
@@ -594,6 +609,7 @@ host_commands! {
     /// now (docs/design/task-accounts.md).
     fn restart_agent(host, task: u64) -> () {
         launches();
+        ops::find_writer(&host.engine, TaskId(task));
         host.engine().restart_agent(TaskId(task))
     }
 
@@ -601,6 +617,7 @@ host_commands! {
     /// session again.
     fn chat_sign_in(host, task: u64, method: String) -> () {
         launches();
+        ops::find_writer(&host.engine, TaskId(task));
         host.engine().chat_sign_in(TaskId(task), &method)
     }
 
@@ -608,6 +625,7 @@ host_commands! {
     /// conversation so far.
     fn chat_new_session(host, task: u64) -> () {
         launches();
+        ops::find_writer(&host.engine, TaskId(task));
         host.engine().chat_new_session(TaskId(task))
     }
 
@@ -615,6 +633,9 @@ host_commands! {
     /// start, or now when `restart` (docs/design/task-accounts.md).
     fn set_task_account(host, task: u64, account: Option<String>, restart: bool) -> () {
         launches();
+        if restart {
+            ops::find_writer(&host.engine, TaskId(task));
+        }
         host.engine().set_task_account(TaskId(task), account.as_deref(), restart)
     }
 
@@ -898,6 +919,16 @@ host_commands! {
         Ok(ops::task_file_diff(&host.engine, TaskId(task), &from, &to, &path, old_path.as_deref())?.into())
     }
 
+    /// Lists files and directories in the task's workspace.
+    fn task_files(host, task: u64) -> view::TaskFilesView {
+        Ok(ops::task_files(&host.engine, TaskId(task))?.into())
+    }
+
+    /// Reads one file from the task's workspace for read-only preview.
+    fn read_task_file(host, task: u64, path: String) -> view::TaskFileContentView {
+        Ok(ops::task_read_file(&host.engine, TaskId(task), &path)?.into())
+    }
+
     /// Sends the comments on the diff to the writing agent.
     fn send_comments(host, task: u64, comments: Vec<LineComment>) -> () {
         ops::send_comments(&host.engine, TaskId(task), &comments)
@@ -946,7 +977,7 @@ host_commands! {
         })
     }
 
-    /// Each of the task's repositories with its branch's pull request and how its checks went. Asks GitHub: called
+    /// Each of the task's repositories with its branch's pull request and how its checks went. Called
     /// when the user looks, not polled.
     fn task_pull_requests(host, task: u64) -> Vec<view::RepoPrView> {
         Ok(duolo_engine::changes::task_pull_requests(&host.engine, TaskId(task))?
@@ -958,13 +989,31 @@ host_commands! {
                     number: p.number,
                     url: p.url,
                     title: p.title,
-                    state: p.state,
+                    forge: p.forge,
+                    head: p.head,
+                    base: p.base,
+                    mergeable: p.mergeable.code(),
+                    state: p.state.code().into(),
                     draft: p.draft,
                     checks: p.checks.code(),
                 }),
                 error: r.error,
+                unhosted: r.unhosted,
             })
             .collect())
+    }
+
+    /// What stands between the task's repositories and their code host (see `duolo_git::diagnose`). Asked for by
+    /// the user.
+    fn hosting_check(host, task: u64) -> Vec<view::HostingCheckView> {
+        Ok(duolo_engine::hosted::diagnose(&host.engine, TaskId(task))?
+            .into_iter()
+            .map(|(name, diagnosis)| view::HostingCheckView { name, diagnosis })
+            .collect())
+    }
+
+    fn hosted_review(host, task: u64, target: duolo_engine::hosted::Target, action: duolo_engine::hosted::Action) -> view::HostedResult {
+        duolo_engine::hosted::run(&host.engine, TaskId(task), &target, action).map(view::HostedResult::from)
     }
 
     /// Which remote branches a pull request can go to, and the default.
@@ -972,6 +1021,8 @@ host_commands! {
         let target = ops::pr_target(&host.engine, TaskId(task))?;
         Ok(view::PrTargetView {
             remote: target.remote,
+            forge: target.forge,
+            template: target.template,
             head: target.head,
             branches: target.branches,
             base: target.base,
@@ -994,7 +1045,7 @@ host_commands! {
             ops::pull_request(&host.engine, TaskId(task), &message, &title, &body, Some(&base), draft.unwrap_or(false))?;
         // The main repository's: the others show in the task's pull requests.
         let pr = prs.into_iter().next().ok_or(duolo_core::UserError::TaskNotFound)?;
-        Ok(view::PullRequestView { url: pr.url, existed: pr.existed, pushed_only: pr.pushed_only })
+        Ok(view::PullRequestView { forge: pr.forge, url: pr.url, existed: pr.existed, pushed_only: pr.pushed_only })
     }
 }
 
@@ -1167,6 +1218,43 @@ mod tests {
         dispatch(&host, "remove_agent", json!({ "agent": "toy" })).unwrap().unwrap();
         let plugins = dispatch(&host, "agent_plugins", json!(null)).unwrap().unwrap();
         assert!(!plugins.as_array().unwrap().iter().any(|p| p["id"] == "toy"));
+    }
+
+    /// Listing the agents and the phones' overview tell what is installed from what is known already: under the
+    /// engine's lock, a look through the PATH for each of them froze the window for 20 seconds.
+    #[test]
+    fn listing_agents_does_not_look_through_the_path_again() {
+        let (_dir, host) = host();
+        // As after the first environment check: before it no version is known, and nothing is looked for.
+        duolo_core::process::remember("duolo-test-checked", &["--version".into()], "1.0.0");
+        let searches = |ask: &dyn Fn()| {
+            // Other tests adding places to look in forget what is known: the best of a few tries.
+            (0..20)
+                .map(|_| {
+                    crate::phone::look_up_agents(&host);
+                    let before = duolo_core::process::searches();
+                    ask();
+                    duolo_core::process::searches() - before
+                })
+                .min()
+                .unwrap()
+        };
+        assert_eq!(searches(&|| drop(dispatch(&host, "agent_plugins", json!(null)).unwrap().unwrap())), 0);
+        let overview = || {
+            let mut engine = host.engine();
+            let snapshot = view::snapshot(&mut engine, false);
+            host.phone.overview(&mut engine, &snapshot);
+        };
+        assert_eq!(searches(&overview), 0);
+        // The default writer's package is off: another is chosen among all the installed ones, each time.
+        {
+            let mut engine = host.engine();
+            let writer = engine.config().writer.clone();
+            let off = engine.agents().get(&writer).unwrap().package().expect("a built-in agent").to_string();
+            engine.set_agent_packages(move |package| package != off);
+            assert_ne!(engine.default_writer(), writer, "another agent stands in");
+        }
+        assert_eq!(searches(&overview), 0);
     }
 
     /// An agent added with an icon (from the ACP Registry) has it sent to phones: its hash in the overview, the shapes

@@ -3,11 +3,12 @@
 //! Windows 上 npm 装的 `claude`、`codex` 实际是 `claude.cmd`，直接 `Command::new("claude")` 只会找 `.exe`，
 //! 会报找不到命令。这里用 `which` 按 PATH 和 PATHEXT 查找，找不到时原样交给系统（报错由调用方处理）。
 
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::{Condvar, Mutex, RwLock};
+use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, Instant};
 
 use crate::proctree::ProcessTree;
@@ -84,6 +85,7 @@ pub fn expect_shell_env() {
 /// What the login shell set, for the processes started from now on; also settles the first read.
 pub fn set_shell_env(path: Option<OsString>, vars: Vec<(OsString, OsString)>, removed: Vec<OsString>) {
     *shell_env() = ShellEnv { path, vars, removed, settled: true };
+    forget_found(None);
     SHELL_SETTLED.notify_all();
 }
 
@@ -146,20 +148,29 @@ fn base_path() -> OsString {
 /// Also looks in these directories, see [`EXTRA_DIRS`].
 pub fn add_search_dirs(dirs: impl IntoIterator<Item = PathBuf>) {
     let mut extra = EXTRA_DIRS.write().unwrap_or_else(|p| p.into_inner());
+    let before = extra.len();
     for dir in dirs {
         if !dir.as_os_str().is_empty() && !extra.contains(&dir) {
             extra.push(dir);
         }
+    }
+    let added = extra.len() > before;
+    drop(extra);
+    if added {
+        forget_found(None);
     }
 }
 
 /// Finds `program` at the first of the paths `locate` gives that exists, when it is found nowhere else; replaces
 /// what was given for it before. See [`FALLBACKS`].
 pub fn set_fallback(program: impl Into<OsString>, locate: impl Fn() -> Vec<PathBuf> + Send + Sync + 'static) {
-    let fallback = Fallback { program: program.into(), locate: Box::new(locate), found: Mutex::new(None) };
+    let program = program.into();
+    let fallback = Fallback { program: program.clone(), locate: Box::new(locate), found: Mutex::new(None) };
     let mut fallbacks = FALLBACKS.write().unwrap_or_else(|p| p.into_inner());
     fallbacks.retain(|f| f.program != fallback.program);
     fallbacks.push(fallback);
+    drop(fallbacks);
+    forget_found(Some(&program));
 }
 
 /// Whether `program` is found only where a desktop app carries it ([`set_fallback`]): it isn't the user's own to
@@ -188,9 +199,119 @@ pub fn search_path() -> Option<OsString> {
     (late || dirs.len() > before).then(|| std::env::join_paths(dirs).ok()).flatten()
 }
 
-/// The full path of an executable; None when it isn't found.
+/// Where programs were found (or that they weren't) when last looked for. Looking for one tries every directory of the
+/// PATH with every extension: 100 ms and more on some Windows computers, longest for a program that isn't there.
+/// Nothing looks again on a timer: every [`find`] (an environment check, a start) leaves its answer here.
+#[derive(Default)]
+struct Found {
+    /// Raised by [`forget_found`]: a search that started before it doesn't leave its answer.
+    generation: u64,
+    /// When each was looked for (the search's start), and the answer.
+    programs: HashMap<OsString, (Instant, Option<PathBuf>)>,
+}
+
+impl Found {
+    /// Keeps the answer of a search that began at `started`, in `generation`; not over one that began later: a program
+    /// installed in between would be missing again.
+    fn keep(&mut self, program: &OsStr, generation: u64, started: Instant, path: Option<PathBuf>) {
+        let newer = self.programs.get(program).is_some_and(|(at, _)| *at > started);
+        if self.generation == generation && !newer {
+            self.programs.insert(program.to_os_string(), (started, path));
+        }
+    }
+}
+
+/// How long [`resolve`] trusts where a program was found: starting an agent asks for the same one several times over.
+const JUST_FOUND: Duration = Duration::from_secs(10);
+
+fn found_cache() -> MutexGuard<'static, Found> {
+    static FOUND: LazyLock<Mutex<Found>> = LazyLock::new(Default::default);
+    FOUND.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The places looked in changed, for `only` this program or for all: they are looked for again when next asked for.
+fn forget_found(only: Option<&OsStr>) {
+    let mut found = found_cache();
+    found.generation += 1;
+    match only {
+        Some(program) => drop(found.programs.remove(program)),
+        None => found.programs.clear(),
+    }
+}
+
+/// `program` may have just been installed or moved: looked for again when next asked for. Looks for nothing itself.
+pub fn forget(program: impl AsRef<OsStr>) {
+    found_cache().programs.remove(program.as_ref());
+}
+
+/// Each of `programs` was looked for already: [`find_known`] answers at once.
+pub fn all_known<'a>(programs: impl IntoIterator<Item = &'a str>) -> bool {
+    let found = found_cache();
+    programs.into_iter().all(|p| found.programs.contains_key(OsStr::new(p)))
+}
+
+/// The full path of an executable; None when it isn't found. Looks through the PATH every time: for every agent at
+/// once, or under the engine's lock, use [`find_known`].
 pub fn find(program: impl AsRef<OsStr>) -> Option<PathBuf> {
     let program = program.as_ref();
+    let (generation, started) = (found_cache().generation, Instant::now());
+    let path = search(program);
+    found_cache().keep(program, generation, started, path.clone());
+    path
+}
+
+/// [`find`] as last answered: looks through the PATH only for a program never looked for, or gone from where it was.
+/// One installed since is missed until something asks [`find`].
+pub fn find_known(program: impl AsRef<OsStr>) -> Option<PathBuf> {
+    let program = program.as_ref();
+    let known = found_cache().programs.get(program).map(|(_, path)| path.clone());
+    match known {
+        Some(path) if path.as_ref().is_none_or(|path| path.is_file()) => path,
+        _ => find(program),
+    }
+}
+
+/// Looks for those of `programs` never looked for, a few at once, so that [`find_known`] answers at once afterwards:
+/// called before taking the engine's lock. Costs next to nothing once they are known.
+pub fn look_up<'a>(programs: impl IntoIterator<Item = &'a str>) {
+    const AT_ONCE: usize = 4;
+    /// Two callers at once don't look for the same ones twice.
+    static LOOKING: Mutex<()> = Mutex::new(());
+    let unknown = |programs: Vec<&'a str>| -> Vec<&'a str> {
+        let found = found_cache();
+        programs.into_iter().filter(|p| !found.programs.contains_key(OsStr::new(p))).collect()
+    };
+    let asked = unknown(programs.into_iter().collect());
+    if asked.is_empty() {
+        return;
+    }
+    let _looking = LOOKING.lock().unwrap_or_else(|p| p.into_inner());
+    let asked = unknown(asked);
+    std::thread::scope(|scope| {
+        for part in asked.chunks(asked.len().div_ceil(AT_ONCE).max(1)) {
+            scope.spawn(move || part.iter().for_each(|program| drop(find(program))));
+        }
+    });
+}
+
+thread_local! {
+    static SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static COMMANDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often this thread looked through the PATH, for tests of what must not.
+pub fn searches() -> usize {
+    SEARCHES.get()
+}
+
+/// How often this thread looked through the PATH or got a program ready to run ([`command`]): what must not happen
+/// under the engine's lock (`duolo_engine::held` counts it).
+pub fn slow_calls() -> usize {
+    SEARCHES.get() + COMMANDS.get()
+}
+
+fn search(program: &OsStr) -> Option<PathBuf> {
+    SEARCHES.set(SEARCHES.get() + 1);
     let late = shell_env().path.clone();
     let in_late = late.and_then(|path| which::which_in(program, Some(path), std::env::current_dir().ok()?).ok());
     in_late
@@ -243,15 +364,31 @@ fn package_family(full_name: &str) -> Option<String> {
     Some(format!("{name}_{publisher}"))
 }
 
-/// The full path of an executable; the name as given when it isn't found.
+/// The full path of an executable; the name as given when it isn't found. One just found is not looked for again
+/// ([`JUST_FOUND`]); one that wasn't always is, as it may have been installed since.
 pub fn resolve(program: impl AsRef<OsStr>) -> PathBuf {
     let program = program.as_ref();
-    find(program).unwrap_or_else(|| PathBuf::from(program))
+    find_to_run(program).unwrap_or_else(|| PathBuf::from(program))
+}
+
+/// Finds `program` and what it runs through (node, for an npm shim) before it is started under the engine's lock:
+/// there [`resolve`] then has them at hand.
+pub fn find_before_start(program: impl AsRef<OsStr>) {
+    npm_shim(&resolve(program));
+}
+
+fn find_to_run(program: &OsStr) -> Option<PathBuf> {
+    let known = found_cache().programs.get(program).cloned();
+    match known {
+        Some((at, Some(path))) if at.elapsed() < JUST_FOUND && path.is_file() => Some(path),
+        _ => find(program),
+    }
 }
 
 /// As `Command::new`, but finds the executable by the system's rules first, and gives it the login shell's variables
 /// read late (see [`ShellEnv`]); on Windows, no console window pops up.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
+    COMMANDS.set(COMMANDS.get() + 1);
     let program = resolve(program);
     #[allow(unused_mut)]
     let mut cmd = match npm_shim(&program) {
@@ -478,8 +615,14 @@ fn probe_cache() -> &'static ProbeCache {
     CACHE.get_or_init(Default::default)
 }
 
+/// Some program's answer is remembered. Before that [`probed`] looks for nothing.
+pub fn anything_probed() -> bool {
+    !probe_cache().lock().unwrap_or_else(|p| p.into_inner()).is_empty()
+}
+
 fn probe_key(program: &str, args: &[String]) -> (PathBuf, Option<std::time::SystemTime>, Vec<String>) {
-    let path = resolve(program);
+    // Asked under the engine's lock, for every agent: never through the PATH for one known to be missing.
+    let path = find_known(program).unwrap_or_else(|| PathBuf::from(program));
     let real = std::fs::canonicalize(&path).unwrap_or(path);
     let modified = std::fs::metadata(&real).and_then(|m| m.modified()).ok();
     (real, modified, args.to_vec())
@@ -497,7 +640,12 @@ pub fn probe(program: &str, args: &[String], timeout: Duration) -> Option<String
 
 /// 只看记住的，不运行（拿着锁的时候用）。
 pub fn probed(program: &str, args: &[String]) -> Option<String> {
-    probe_cache().lock().unwrap_or_else(|p| p.into_inner()).get(&probe_key(program, args)).cloned()
+    // Before the first check there is nothing to look for the program for: the window opens without waiting.
+    if !anything_probed() {
+        return None;
+    }
+    let key = probe_key(program, args);
+    probe_cache().lock().unwrap_or_else(|p| p.into_inner()).get(&key).cloned()
 }
 
 /// 记住别处运行得到的输出（例如环境检查里的 `--version`），返回它。
@@ -783,6 +931,16 @@ pub fn runs_through_cmd(program: impl AsRef<OsStr>) -> bool {
     is_batch_file(&program) && npm_shim(&program).is_none()
 }
 
+/// [`runs_through_cmd`] as far as known, for showing what an agent can do rather than starting it: false for a program
+/// never looked for, which isn't looked for now either.
+pub fn known_through_cmd(program: impl AsRef<OsStr>) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    let known = found_cache().programs.get(program.as_ref()).and_then(|(_, path)| path.clone());
+    known.is_some_and(|path| is_batch_file(&path) && npm_shim(&path).is_none())
+}
+
 /// What a Windows npm shim (`claude.cmd` from `npm i -g`, written by npm's cmd-shim) runs: node, and the package's
 /// script. The shim only does `node "%dp0%\node_modules\…\cli.js" %*`, so Duolo starts node itself and the
 /// arguments reach the script as they are, line breaks included. None for any other file, and on other systems.
@@ -792,7 +950,7 @@ pub fn npm_shim(program: &std::path::Path) -> Option<(PathBuf, PathBuf)> {
     }
     let dir = program.parent()?;
     let script = dir.join(shim_script(&std::fs::read_to_string(program).ok()?)?);
-    let node = Some(dir.join("node.exe")).filter(|n| n.is_file()).or_else(|| find("node"))?;
+    let node = Some(dir.join("node.exe")).filter(|n| n.is_file()).or_else(|| find_to_run(OsStr::new("node")))?;
     script.is_file().then_some((node, script))
 }
 
@@ -968,6 +1126,89 @@ mod tests {
         // 子进程也找得到。
         let path = search_path().unwrap();
         assert!(std::env::split_paths(&path).any(|d| d == dir.path()));
+    }
+
+    /// What is asked under the engine's lock doesn't look through the PATH again, for a missing program neither.
+    #[test]
+    fn known_programs_are_not_looked_for_again() {
+        // Other tests change the places looked in, which forgets every answer: tried again when that got in between.
+        let looked = |program: &str, ask: &dyn Fn()| {
+            (0..100)
+                .map(|_| {
+                    find(program);
+                    let before = searches();
+                    ask();
+                    searches() - before
+                })
+                .min()
+                .unwrap()
+        };
+        let missing = "duolo-test-missing-program";
+        // Something was checked already: before that, nothing is looked for at all.
+        remember("duolo-test-checked", &["--version".into()], "1.0.0");
+        assert_eq!(looked(missing, &|| assert_eq!(find_known(missing), None)), 0);
+        assert_eq!(looked(missing, &|| assert_eq!(probed(missing, &["--version".into()]), None)), 0);
+        assert_eq!(looked(missing, &|| look_up([missing])), 0);
+        // About to run: it may have been installed since.
+        assert_eq!(looked(missing, &|| assert_eq!(resolve(missing), PathBuf::from(missing))), 1);
+        assert_eq!(looked(missing, &|| assert_eq!(find(missing), None)), 1);
+        // Asked for several times over as an agent starts: looked for once.
+        let there = if cfg!(windows) { "cmd" } else { "sh" };
+        assert_eq!(looked(there, &|| (0..5).for_each(|_| drop(resolve(there)))), 0);
+    }
+
+    /// A search that began before an install and ends after the check that found it doesn't make it missing again.
+    #[test]
+    fn a_slow_search_does_not_undo_a_later_one() {
+        let program = OsStr::new("agent");
+        let path = Some(PathBuf::from("/bin/agent"));
+        let before = Instant::now();
+        let after = before + Duration::from_millis(1);
+        let mut found = Found::default();
+        found.keep(program, 0, after, path.clone());
+        found.keep(program, 0, before, None);
+        assert_eq!(found.programs[program].1, path);
+        // Nor does one that looked in the places from before they changed.
+        found.generation += 1;
+        found.keep(program, 0, after + Duration::from_millis(1), None);
+        assert_eq!(found.programs[program].1, path);
+        found.keep(program, 1, after + Duration::from_millis(1), None);
+        assert_eq!(found.programs[program].1, None, "uninstalled");
+    }
+
+    /// A known place is trusted only while the program is there; new places to look in forget what was missing.
+    #[test]
+    fn known_programs_follow_installs_and_removals() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |folder: &str| {
+            let name = if cfg!(windows) { "duolo-test-moving.exe" } else { "duolo-test-moving" };
+            let path = dir.path().join(folder).join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            path
+        };
+        let program = "duolo-test-moving";
+        assert_eq!(find_known(program), None);
+        let (first, second) = (file("a"), file("b"));
+        add_search_dirs([dir.path().join("a"), dir.path().join("b")]);
+        assert_eq!(find_known(program), Some(first.clone()));
+        std::fs::remove_file(&first).unwrap();
+        assert_eq!(find_known(program), Some(second.clone()));
+        std::fs::remove_file(&second).unwrap();
+        assert_eq!(find_known(program), None);
+        // Installed again: running it finds it, and so it is known.
+        file("b");
+        assert_eq!(resolve(program), second);
+        assert_eq!(find_known(program), Some(second));
+        // Then one that goes ahead of it: a check finds that one.
+        file("a");
+        assert_eq!(find(program), Some(first.clone()));
+        assert_eq!(find_known(program), Some(first));
     }
 
     /// A program a desktop app carries: found only by its name, and only when nothing else is; its folder stays off

@@ -4,6 +4,7 @@ import { api, type Agent, type Task } from "../lib/api";
 import { isLive } from "../lib/format";
 import { onSetupReady, requestSetup } from "../lib/setup";
 import { requestShell } from "../lib/shellPanel";
+import { createTerminalResizeController } from "../lib/paneResize";
 import { onTerminalFontSizeChange } from "../lib/terminalFont";
 import * as terminals from "../lib/terminals";
 import { WallpaperLayer } from "./WallpaperLayer";
@@ -45,7 +46,7 @@ export function AgentTerminal({ task, agent, onHandoff, onError }: {
   useEffect(() => {
     const el = host.current;
     if (!el || terminals.isClosedShell(ref)) return;
-    const unmount = terminals.mount(ref, el, task.host != null);
+    const unmount = terminals.mount(ref, el, task.host != null, agent.role !== "shell");
     let last = "";
     const resize = () => {
       const size = terminals.fit(ref);
@@ -59,18 +60,23 @@ export function AgentTerminal({ task, agent, onHandoff, onError }: {
     resize();
     terminals.terminalFor(ref)?.term.focus();
     // Resize once after a drag so repeated redraws do not corrupt the scrollback.
-    let timer = 0;
-    const observer = new ResizeObserver(() => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(resize, RESIZE_SETTLE_MS);
-    });
+    const resizeController = createTerminalResizeController(resize, RESIZE_SETTLE_MS);
+    const observer = new ResizeObserver(() => resizeController.notifyContainerResize());
     observer.observe(el);
     // A font size change also changes the dimensions in cells.
-    const refit = () => { requestAnimationFrame(resize); };
+    let fontFrame = 0;
+    const refit = () => {
+      if (fontFrame) window.cancelAnimationFrame(fontFrame);
+      fontFrame = window.requestAnimationFrame(() => {
+        fontFrame = 0;
+        resize();
+      });
+    };
     const offFontSize = onTerminalFontSizeChange(refit);
     window.addEventListener("duolo:terminal-font", refit);
     return () => {
-      window.clearTimeout(timer);
+      resizeController.dispose();
+      if (fontFrame) window.cancelAnimationFrame(fontFrame);
       observer.disconnect();
       offFontSize();
       window.removeEventListener("duolo:terminal-font", refit);

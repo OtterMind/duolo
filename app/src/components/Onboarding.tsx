@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Check as CheckIcon, Eye, Folder, QrCode, Smartphone, Upload } from "lucide-react";
+import { Check as CheckIcon, Eye, Folder, QrCode, Smartphone } from "lucide-react";
 
 import { useT } from "../i18n";
 import { api, AUTONOMY, type Autonomy, type BotHome, type Check, type Snapshot } from "../lib/api";
@@ -316,12 +316,8 @@ function ProjectStep({ snap, dragging, adder }: { snap: Snapshot; dragging: bool
           ))}
         </div>
       )}
-      <div className={`dropzone onboard-drop ${dragging ? "is-over" : ""}`}>
-        <Upload size={18} strokeWidth={1.75} />
-        <span>{t("welcome.drop")}</span>
-      </div>
       {/* Added projects show above; they're opened when the guide ends, so no task is started from here. */}
-      <AddProject adder={adder} onAdded={() => {}} finishLabel={t("addProject.title")} />
+      <AddProject adder={adder} onAdded={() => {}} finishLabel={t("addProject.title")} dropzone dragging={dragging} />
     </>
   );
 }

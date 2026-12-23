@@ -8,7 +8,7 @@
 
 | 位置 | 做什么 | 越界 |
 |---|---|---|
-| `plugins/duolo.database/src/`（`duolo-db`） | 驱动：SQLite、PostgreSQL、MySQL/MariaDB，单条语句、结果上限 | 桌面应用直接依赖它 |
+| `plugins/duolo.database/src/`（`duolo-db`） | 驱动：SQLite、PostgreSQL、MySQL/MariaDB、Oracle，单条语句、结果上限 | 桌面应用直接依赖它 |
 | `plugins/duolo.database/cli.rs` | `duolo db list/schema/query/execute` 和 `duolo db mcp`（stdio MCP） | 命令行用 `#[path]` 编进来 |
 | `duolo-core/src/database.rs` | `Connection`、`Target`、`Access`、驱动目录、请求格式；写死 `duolo.database` | 插件 id 写在 core 里 |
 | `duolo-core/src/model.rs` | `Project.databases`（连接和"项目里的任务默认"）、`Task.databases`（任务单独设的授权） | 数据存在 `state.json` |
@@ -138,6 +138,15 @@ input_schema = "tools/db_query.json"    # JSON Schema 文件
 - **错误**：插件说明失败原因（`commandFailed`）时，宿主原样转给界面（错误码 `plain`）或 Agent，不再包成"插件出错了"。
 - **工具栏条件**：新增 `task.grants`（这个任务能用按钮所属插件的几个资源），`task.databases` 作为旧名字保留，值相同。
 - 连接测试和 SQL 执行通过插件的后台作业处理。审批请求立即返回，等待用户期间不占用执行线程。
+- **Oracle 的客户端库**（`src/client.rs`）：驱动是 `oracle` crate（ODPI-C），第一次连接时才加载 Oracle Instant Client，一个进程只加载一次。
+  查找顺序：用户选的文件夹（`plugin-data/duolo.database/oracle-client/location`）→ 系统已有的 → Duolo 装的（`oracle-client/client/`）。
+  命令 `oracleClient` 返回状态（顺便尝试加载）；`installOracleClient` 从三种来源安装（`download`、`file`、`folder`）并立即返回，
+  下载和解压在单独的线程里进行（插件调用有 30 秒超时），面板在安装期间每 0.7 秒查一次进度。下载的是写死版本的 Basic 包，
+  按 Oracle 公布的大小和 SHA-256 校验；Basic Light 不支持 ZHS16GBK 等字符集，所以不用它。macOS 的包是 dmg，用 `hdiutil` 只读挂载后拷出来。
+  Linux 的库文件之间按名字互相引用（没有 RUNPATH，`libnnz.so` 也没有 SONAME），只能从系统的库搜索路径里找到，
+  所以要用 sudo 把客户端目录写进 `/etc/ld.so.conf.d/duolo-oracle.conf` 并运行 `ldconfig`，缺 `libaio`（或 Ubuntu 24.04 只有改了名的 `libaio.so.1t64`）
+  时也给出命令；glibc 一个进程只读一次库缓存，所以改完要重启 Duolo。用户点按钮时插件用 `message/send`（`agent:send` 能力）把命令交给窗口所属任务的写代码 Agent。
+  macOS 签名开了加固运行时，`Entitlements.plist` 加了 `com.apple.security.cs.disable-library-validation`，否则不能加载 Oracle 签名的库。
 
 ## 连接库和项目关联
 

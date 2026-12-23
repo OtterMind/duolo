@@ -23,6 +23,7 @@ import {
 import { useModalFocus } from "../../lib/modal";
 import { composing, kbd, matches } from "../../lib/platform";
 import type { PanelContext } from "../../ui";
+import { AgentOfTask, OracleClient } from "./OracleClient";
 
 /** The plugin's commands, called as the plugin drawing this window. */
 export const Db = createContext<DatabaseApi | null>(null);
@@ -191,8 +192,15 @@ export function DatabaseDialog({
     }
   }, [scope, project]);
   const filterValue = filter.kind === "project" ? `p:${filter.id}` : filter.kind;
+  /** The task the window was opened from, by its writer: a command the user can't run here can go to it. */
+  const agentOfTask = useMemo(() => {
+    if (initialTask === null) return null;
+    const writer = openedFor?.tasks.find((task) => task.id === initialTask)?.agents.find((a) => a.role === "writer");
+    return writer ? { task: initialTask, agent: writer.id } : null;
+  }, [openedFor, initialTask]);
   return createPortal(
     <Db.Provider value={db}>
+      <AgentOfTask.Provider value={agentOfTask}>
       <div className="scrim">
         <section role="dialog" aria-modal="true" aria-labelledby="database-title" className="dialog db-dialog">
           <header>
@@ -371,6 +379,7 @@ export function DatabaseDialog({
           </div>
         </section>
       </div>
+      </AgentOfTask.Provider>
     </Db.Provider>,
     document.body,
   );
@@ -395,6 +404,7 @@ const SCHEMES: Record<string, Kind> = {
   postgresql: "postgres",
   mysql: "mysql",
   mariadb: "mariadb",
+  oracle: "oracle",
   sqlite: "sqlite",
 };
 
@@ -710,6 +720,7 @@ function Connect({
               </button>
             ))}
           </div>
+          {fields.kind === "oracle" && <OracleClient />}
 
           {sqlite ? (
             <label className="db-field">
@@ -761,8 +772,15 @@ function Connect({
               </div>
               <div className="db-grid2">
                 <label className="db-field">
-                  <span className="db-label">{t("db.database")}</span>
-                  <input required className="text-input" value={fields.database} spellCheck={false} onChange={(e) => set({ database: e.target.value })} />
+                  <span className="db-label">{t(fields.kind === "oracle" ? "db.serviceName" : "db.database")}</span>
+                  <input
+                    required
+                    className="text-input"
+                    value={fields.database}
+                    spellCheck={false}
+                    placeholder={fields.kind === "oracle" ? "ORCLPDB1" : undefined}
+                    onChange={(e) => set({ database: e.target.value })}
+                  />
                 </label>
                 <label className="db-field">
                   <span className="db-label">{t("db.user")}</span>
@@ -1436,7 +1454,8 @@ export function QueryPane({
   };
   const preview = (p: TableItem) => {
     if (running.current) return;
-    const text = `SELECT * FROM ${qualified(p)} LIMIT 100`;
+    const text =
+      c.target.kind === "oracle" ? `SELECT * FROM ${qualified(p)} FETCH FIRST 100 ROWS ONLY` : `SELECT * FROM ${qualified(p)} LIMIT 100`;
     setSql(text);
     dock?.editor();
     void run("query", text);
@@ -1505,6 +1524,7 @@ export function QueryPane({
         </div>
       </aside>
       <section hidden={dock?.tables} className="db-editor">
+        {c.target.kind === "oracle" && active && <OracleClient quiet />}
         <div className="db-sql-box">
         <pre className="db-sql db-sql-colors" aria-hidden="true" ref={colors}>
           {highlight(sql)}

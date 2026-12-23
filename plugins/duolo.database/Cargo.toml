@@ -24,11 +24,16 @@ native-tls = "0.2"
 rusqlite = { version = "0.37", features = ["bundled", "hooks", "limits", "extra_check"] }
 fallible-iterator = "0.2"
 
-# 直接使用同版 SQLx 组件，避免其可选 SQLite 依赖与现有 rusqlite 争用系统库。
+# SQLx's components at one version directly, so its optional SQLite doesn't compete with rusqlite for the system library.
 sqlx-core = { version = "=0.8.6", features = ["_rt-tokio", "_tls-native-tls"] }
 sqlx-mysql = { version = "=0.8.6", features = ["chrono"] }
 tokio = { version = "1", features = ["rt", "time"] }
 futures-util = "0.3"
+# Oracle's own client library (Instant Client) through ODPI-C, which loads it at run time: Duolo starts without it,
+# and `client` finds or installs it when an Oracle connection is first used.
+oracle = "0.6.3"
+ureq.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 # OpenSSL linked in on Linux, so the duolo command starts where libssl isn't installed (a fresh WSL distro). It
 # still uses the system's certificates (native-tls finds them).

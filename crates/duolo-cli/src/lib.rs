@@ -161,7 +161,10 @@ enum Cmd {
         #[arg(long)]
         merge_commit: bool,
     },
+    #[command(args_conflicts_with_subcommands = true, disable_help_subcommand = true, disable_help_flag = true)]
     Pr {
+        #[command(subcommand)]
+        action: Option<PrCmd>,
         task: Option<u64>,
         #[arg(short, long)]
         title: Option<String>,
@@ -207,6 +210,28 @@ enum Cmd {
 enum PlanCmd {
     Propose { file: PathBuf },
     Ls,
+}
+
+#[derive(Debug, Subcommand)]
+enum PrCmd {
+    Status {
+        task: Option<u64>,
+    },
+    Doctor {
+        task: Option<u64>,
+    },
+    Fix {
+        task: Option<u64>,
+        #[arg(long)]
+        repo: Option<String>,
+    },
+    Merge {
+        task: Option<u64>,
+        #[arg(long)]
+        repo: Option<String>,
+        #[arg(long)]
+        auto: bool,
+    },
 }
 
 /// `duolo review reply`：写代码的 Agent 逐条回应审阅。
@@ -332,6 +357,10 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     if args.get(1).is_some_and(|arg| arg == duolo_core::hook::HOOK_ARG) {
         duolo_core::hook::run();
         return ExitCode::SUCCESS;
+    }
+    // A built-in plugin's own process, started by the plugin host.
+    if let Some(code) = duolo_plugin_host::native_program::run_if_asked(&args, duolo_builtins::natives) {
+        return code;
     }
     // 命令行和终端界面跟随用户在 Duolo 里选的语言，没选过时跟随系统语言。
     if let Ok(paths) = Paths::discover() {
@@ -531,6 +560,23 @@ fn localized_command() -> clap::Command {
                 .mut_arg("message", |a| a.help(t("cli.help.commitMessage")))
                 .mut_arg("base", |a| a.help(t("cli.help.prBase")))
                 .mut_arg("draft", |a| a.help(t("cli.help.prDraft")))
+                .mut_subcommand("status", |c| {
+                    c.about(t("cli.help.prStatus")).mut_arg("task", |a| a.help(t("cli.help.taskOrHere")))
+                })
+                .mut_subcommand("doctor", |c| {
+                    c.about(t("cli.help.prDoctor")).mut_arg("task", |a| a.help(t("cli.help.taskOrHere")))
+                })
+                .mut_subcommand("fix", |c| {
+                    c.about(t("cli.help.prFix"))
+                        .mut_arg("task", |a| a.help(t("cli.help.taskOrHere")))
+                        .mut_arg("repo", |a| a.help(t("cli.choosePrRepo")))
+                })
+                .mut_subcommand("merge", |c| {
+                    c.about(t("plan.merge"))
+                        .mut_arg("task", |a| a.help(t("cli.help.taskOrHere")))
+                        .mut_arg("repo", |a| a.help(t("cli.choosePrRepo")))
+                        .mut_arg("auto", |a| a.help(t("hosted.auto")))
+                })
         })
         .mut_subcommand("review", |c| {
             c.about(t("cli.help.review"))
@@ -832,6 +878,118 @@ pub(crate) fn open_engine(paths: Paths) -> Result<Engine> {
         eprintln!("duolo: {}", notice.localized());
     }
     Ok(engine)
+}
+
+/// `duolo pr doctor`: one block per repository, each line a step, the first that failed last.
+fn print_diagnosis(name: &str, d: &duolo_git::Diagnosis) {
+    let unknown = || t("doctor.unknown");
+    if !name.is_empty() {
+        println!("{name}");
+    }
+    let forge = match d.forge {
+        Some(duolo_git::Forge::GitHub) => "GitHub".to_string(),
+        Some(duolo_git::Forge::GitLab) => "GitLab".to_string(),
+        None => t("doctor.pushOnly"),
+    };
+    println!("  {}  {}", t("doctor.remote"), if d.remote.is_empty() { unknown() } else { d.remote.clone() });
+    println!("  {}  {} · {}", t("doctor.host"), d.host, forge);
+    if d.forge.is_some() {
+        println!("  {}  {}", t("doctor.cli"), d.cli.clone().unwrap_or_else(|| t("doctor.missing")));
+        println!("  {}  {}", t("doctor.account"), d.account.clone().unwrap_or_else(unknown));
+    }
+    if let Some(server) = &d.server {
+        println!("  {}  {server}", t("doctor.server"));
+    }
+    if let Some(rate) = d.rate {
+        println!("  {}  {}/{}", t("doctor.rate"), rate.remaining, rate.limit);
+    }
+    match &d.problem {
+        Some(problem) => println!("  {}  {problem}", t("doctor.problem")),
+        None => println!("  {}", t("doctor.ok")),
+    }
+}
+
+fn hosted_action(engine: Engine, id: TaskId, action: PrCmd, by_bot: bool) -> Result<()> {
+    use duolo_engine::hosted;
+    use duolo_git::{Checks, ReviewState};
+    let engine = Mutex::new(engine);
+    if let PrCmd::Doctor { .. } = action {
+        for (name, d) in hosted::diagnose(&engine, id)? {
+            print_diagnosis(&name, &d);
+        }
+        return Ok(());
+    }
+    let repos = duolo_engine::changes::task_pull_requests(&engine, id)?;
+    let repo = match &action {
+        PrCmd::Status { .. } => {
+            for r in repos {
+                let Some(pr) = r.pr else {
+                    println!("{}  {}", r.branch, r.error.unwrap_or_else(|| t("changes.noPr")));
+                    continue;
+                };
+                let state = match pr.state {
+                    ReviewState::Merged => t("changes.prMerged"),
+                    ReviewState::Closed => t("changes.prClosed"),
+                    ReviewState::Open if pr.draft => t("changes.prDraftShort"),
+                    ReviewState::Open => t("hosted.ready"),
+                };
+                let checks = match pr.checks {
+                    Checks::Failure => "sidebar.reviewFailed",
+                    Checks::Pending => "hosted.pending",
+                    Checks::Success => "hosted.success",
+                    Checks::Neutral => "hosted.neutral",
+                };
+                let ci = tf("hosted.ci", &[("status", &t(checks))]);
+                println!("{}  {}  {}  {}  {}", r.name, pr.url, state, ci, pr.head);
+            }
+            return Ok(());
+        }
+        PrCmd::Fix { repo, .. } | PrCmd::Merge { repo, .. } => repo,
+        PrCmd::Doctor { .. } => unreachable!("answered above"),
+    };
+    let row = repos
+        .iter()
+        .find(|r| repo.as_ref().map_or(repos.len() == 1, |name| name == &r.name))
+        .ok_or_else(|| Plain(t("cli.choosePrRepo")))?;
+    if let Some(error) = &row.error {
+        bail!(Plain(error.clone()));
+    }
+    let pr = row
+        .pr
+        .as_ref()
+        .filter(|p| p.state == ReviewState::Open)
+        .ok_or_else(|| UserError::NoPullRequest { branch: row.branch.clone() })?;
+    if let PrCmd::Merge { auto, .. } = action {
+        if by_bot {
+            bail!(UserError::ActionNeedsApproval { kind: "pr merge".into() });
+        }
+        let target = hosted::Target {
+            repo: row.name.clone(),
+            number: pr.number,
+            url: pr.url.clone(),
+            head: pr.head.clone(),
+            base: pr.base.clone(),
+        };
+        let result =
+            hosted::run(&engine, id, &target, hosted::Action::Merge { how: duolo_git::MergeHow::Merge, auto })?;
+        println!("{}  {}", pr.url, t(if result.merged == Some(true) { "changes.prMerged" } else { "hosted.pending" }));
+    } else {
+        let mut engine = engine.into_inner().unwrap_or_else(|p| p.into_inner());
+        let task = engine.state().task(id).ok_or(UserError::TaskNotFound)?;
+        let work = task
+            .checkouts()
+            .into_iter()
+            .find(|c| c.name.unwrap_or_default() == row.name)
+            .ok_or(UserError::RefreshPr)?;
+        let host = duolo_git::hosting(work.worktree, work.branch)?;
+        let threads: Vec<_> =
+            host.threads(pr)?.into_iter().filter(|t| !t.resolved && !t.outdated).map(|t| t.id).collect();
+        let text = hosted::fix_prompt(host.as_ref(), pr, &row.name, pr.checks == Checks::Failure, &threads, true)?;
+        engine.post_message(id, &text, by_bot)?;
+        let open = duolo_engine::dispatch::read_live(engine.paths()).is_some();
+        println!("{}", tf(if open { "cli.sent" } else { "cli.sentLater" }, &[("id", &id)]));
+    }
+    Ok(())
 }
 
 fn run(cli: Cli) -> Result<()> {
@@ -1196,7 +1354,19 @@ fn run(cli: Cli) -> Result<()> {
             println!("  {}", tf("cli.mergedHint", &[("id", &id)]));
             Ok(())
         }
-        Some(Cmd::Pr { task, title, body, message, base, draft }) => {
+        Some(Cmd::Pr { action: Some(action), .. }) => {
+            let engine = open_engine(paths)?;
+            let task = match &action {
+                PrCmd::Status { task }
+                | PrCmd::Doctor { task }
+                | PrCmd::Fix { task, .. }
+                | PrCmd::Merge { task, .. } => *task,
+            };
+            let id = task_arg(&engine, &cwd, task)?;
+            let by_bot = run_by_bot(&engine, &cwd);
+            hosted_action(engine, id, action, by_bot)
+        }
+        Some(Cmd::Pr { action: None, task, title, body, message, base, draft }) => {
             let engine = open_engine(paths)?;
             let id = task_arg(&engine, &cwd, task)?;
             let engine = Mutex::new(engine);
@@ -1216,10 +1386,13 @@ fn run(cli: Cli) -> Result<()> {
             )?;
             // One line for each repository's pull request, the main one's first.
             for pr in prs {
+                let gitlab = pr.forge == Some(duolo_git::Forge::GitLab);
                 let key = match &pr.pushed_only {
                     Some(_) if pr.url.is_empty() => "cli.prPushedNoLink",
                     Some(_) => "cli.prPushed",
+                    None if pr.existed && gitlab => "cli.mrExisted",
                     None if pr.existed => "cli.prExisted",
+                    None if gitlab => "cli.mrCreated",
                     None => "cli.prCreated",
                 };
                 let host = pr.pushed_only.as_deref().unwrap_or_default();

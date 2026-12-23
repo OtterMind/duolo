@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import "../styles.css";
 import type { Agent, MergeCheck, Task } from "../lib/api";
-import { TaskContext } from "./TaskContext";
+import { forgetDrafts, TaskContext } from "./TaskContext";
 import { TaskFooter } from "./TaskFooter";
 import { MergeDialog, PrDialog } from "./PublishDialogs";
 
@@ -25,6 +25,7 @@ const task = {
 
 let root: Root;
 afterEach(() => {
+  forgetDrafts();
   act(() => root.unmount());
   document.body.innerHTML = "";
   clearMocks();
@@ -328,7 +329,7 @@ it("says the branch was only pushed when the remote isn't on GitHub, with its se
     await act(async () => document.querySelector<HTMLButtonElement>(".dialog .btn.primary")!.click());
     const dialog = document.querySelector<HTMLElement>(".dialog")!;
     expect(dialog.textContent).toContain("Branch pushed");
-    expect(dialog.textContent).toContain("10.1.160.67 isn't GitHub");
+    expect(dialog.textContent).toContain("Branch pushed to 10.1.160.67");
     expect(dialog.querySelector("a")?.getAttribute("href") ?? "").toBe(url);
     act(() => root.unmount());
     document.body.innerHTML = "";
@@ -341,4 +342,42 @@ it("says the branch was only pushed when the remote isn't on GitHub, with its se
   act(() => root.unmount());
   document.body.innerHTML = "";
   root = createRoot(document.body.appendChild(document.createElement("div")));
+});
+
+it("publishes a GitLab draft with the repository template and keeps the issue link", async () => {
+  const create = vi.fn();
+  mockIPC((cmd, args) => {
+    if (cmd === "pr_target") return { remote: "origin", head: task.branch, branches: ["main"], base: "main", forge: "gitlab", template: "## Summary" };
+    if (cmd === "create_pr") {
+      create(args);
+      return { forge: "gitlab", url: "https://gitlab.com/a/b/-/merge_requests/9", existed: false };
+    }
+    return null;
+  }, { shouldMockEvents: true });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const issue = { number: 8, title: "Fix login", url: "https://gitlab.com/a/b/-/issues/8" };
+  await act(async () => root.render(<PrDialog task={{ ...task, issue }} uncommitted={false} onDone={vi.fn()} />));
+  const dialog = document.querySelector(".dialog")!;
+  expect(dialog.textContent).toContain("Create merge request");
+  const draft = dialog.querySelector<HTMLInputElement>("input[type=checkbox]")!;
+  if (!draft.checked) act(() => draft.click());
+  await act(async () => dialog.querySelector<HTMLButtonElement>(".btn.primary")!.click());
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ body: "## Summary\n\nFixes " + issue.url, draft: true }));
+  expect(document.querySelector(".dialog")!.textContent).toContain("Merge request created");
+  localStorage.removeItem("duolo.prDraft");
+});
+
+it("names a pull or merge request only once it knows which host the remote is", async () => {
+  let answer!: (target: unknown) => void;
+  mockIPC((cmd) => {
+    if (cmd === "pr_target") return new Promise((resolve) => (answer = resolve));
+    return null;
+  }, { shouldMockEvents: true });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root.render(<PrDialog task={task} uncommitted={false} onDone={vi.fn()} />));
+  const heading = () => document.querySelector(".dialog h2")!.textContent!.trim();
+  // Not yet known: not "pull request" for what may turn out a merge request.
+  expect(heading()).toBe("");
+  await act(async () => answer({ remote: "origin", head: "duolo/7-x", branches: ["main"], base: "main", forge: "gitlab" }));
+  expect(heading()).toBe("Create merge request");
 });

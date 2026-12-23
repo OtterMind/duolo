@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use duolo_plugin_api::protocol::{
     method, CommandRunParams, ErrorCode, GrantInheritParams, GrantSetParams, GrantsGetParams, InitializeResult,
@@ -33,7 +34,12 @@ const HISTORY: usize = 100;
 
 /// The plugin's code, for the host.
 pub fn entry() -> NativeEntry {
-    NativeEntry { id: PLUGIN_ID.into(), manifest: None, make: Arc::new(|| Box::new(Database::default())) }
+    NativeEntry {
+        id: PLUGIN_ID.into(),
+        manifest: None,
+        make: Arc::new(|| Box::new(Database::default())),
+        own_process: true,
+    }
 }
 
 /// One statement run on a connection, for the history tab.
@@ -572,6 +578,29 @@ impl Database {
         }))
     }
 
+    /// Whether Oracle's client library is there (loading it takes a moment, hence a job), and an install's progress.
+    fn oracle_client(&self, _args: Value) -> Result<Job, PluginError> {
+        Ok(Box::new(|| Ok(crate::client::status())))
+    }
+
+    /// Starts installing Oracle's client library, or uses a folder that has one; answers with [`Self::oracle_client`].
+    fn install_oracle_client(&self, args: Value) -> Result<Job, PluginError> {
+        let source: crate::client::Source = parse(args)?;
+        let host = self.host()?.clone();
+        Ok(Box::new(move || {
+            let started = crate::client::install(source).map_err(|e| failed(format!("{e:#}")))?;
+            // Duolo stops a plugin it hears nothing from for a few minutes, and the download with it: with the panel
+            // closed, nobody asks how far it is.
+            std::thread::spawn(move || {
+                while crate::client::installing() {
+                    host.log(duolo_plugin_api::protocol::LogLevel::Info, "installing Oracle's client");
+                    std::thread::sleep(Duration::from_secs(60));
+                }
+            });
+            Ok(started)
+        }))
+    }
+
     /// Deletes a connection from the library: its links, grants, password and saved queries with it.
     fn delete(&mut self, id: &str) -> Result<(), PluginError> {
         let c = self.saved(id)?;
@@ -733,6 +762,8 @@ fn check(c: &Connection, password: &str) -> Result<Value, PluginError> {
         Target::Sqlite { .. } => "SELECT sqlite_version()",
         Target::Postgres { .. } => "SHOW server_version",
         Target::Mysql { .. } | Target::Mariadb { .. } => "SELECT VERSION()",
+        // Readable by every account, unlike `v$version`.
+        Target::Oracle { .. } => "SELECT version FROM product_component_version WHERE product LIKE 'Oracle%'",
     };
     let run = |action, sql: &str| {
         let op = Operation {
@@ -770,7 +801,10 @@ fn same_account(a: &Target, b: &Target) -> bool {
         | (
             Target::Mariadb { host: h1, port: p1, user: u1, .. },
             Target::Mariadb { host: h2, port: p2, user: u2, .. },
-        ) => h1 == h2 && p1 == p2 && u1 == u2,
+        )
+        | (Target::Oracle { host: h1, port: p1, user: u1, .. }, Target::Oracle { host: h2, port: p2, user: u2, .. }) => {
+            h1 == h2 && p1 == p2 && u1 == u2
+        }
         _ => false,
     }
 }
@@ -781,7 +815,8 @@ fn default_name(target: &Target) -> String {
         Target::Sqlite { path } => path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
         Target::Postgres { host, database, .. }
         | Target::Mysql { host, database, .. }
-        | Target::Mariadb { host, database, .. } => {
+        | Target::Mariadb { host, database, .. }
+        | Target::Oracle { host, database, .. } => {
             if database.is_empty() {
                 host.clone()
             } else {
@@ -812,6 +847,8 @@ const COMMANDS: &[&str] = &[
     "setDefault",
     "inherit",
     "detect",
+    "oracleClient",
+    "installOracleClient",
 ];
 
 impl NativePlugin for Database {
@@ -832,6 +869,8 @@ impl NativePlugin for Database {
         let prepare = match params.command.as_str() {
             "run" => Self::run_statement,
             "test" => Self::test,
+            "oracleClient" => Self::oracle_client,
+            "installOracleClient" => Self::install_oracle_client,
             _ => return None,
         };
         Some(as_job(command_args(params).and_then(|args| prepare(self, args))))
@@ -886,6 +925,8 @@ impl NativePlugin for Database {
             "add" => self.add(args),
             "update" => self.update(args),
             "test" => self.test(args)?(),
+            "oracleClient" => self.oracle_client(args)?(),
+            "installOracleClient" => self.install_oracle_client(args)?(),
             // Out of the library, from every project.
             "remove" => {
                 let IdArgs { id } = parse(args)?;

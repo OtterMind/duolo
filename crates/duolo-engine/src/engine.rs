@@ -333,6 +333,135 @@ pub struct NewTask {
     /// A multi-repo task's: the instruction files at the top of the project folder, linked into the task's folder
     /// so its agents read them as they would in the project (see [`LINKED_FILES`]).
     pub(crate) links: Vec<PathBuf>,
+    /// The project has a setup command, and this task must not run it: it runs in the project's own folder, which
+    /// that command was not meant for (a new task made without a worktree of its own).
+    pub(crate) skip_setup: bool,
+    /// Its branch has the name Duolo gives, not yet known to be free (see [`NewTask::name_branch`]).
+    pub(crate) auto_branch: bool,
+}
+
+/// What a new task starts from, as the engine knows it ([`Engine::task_ground`]).
+#[derive(Debug)]
+pub(crate) struct TaskGround {
+    pub(crate) project: Project,
+    /// The project of quick tasks.
+    scratch: bool,
+    /// New tasks get a worktree of their own ([`Engine::new_task_worktree`]).
+    pub(crate) worktree: bool,
+}
+
+/// [`TaskGround`] with what git says of the repositories.
+#[derive(Debug)]
+pub(crate) struct LookedTask {
+    ground: TaskGround,
+    place: Place,
+}
+
+/// Where a new task runs.
+#[derive(Debug)]
+enum Place {
+    /// A quick task's folder.
+    Quick,
+    /// In a folder as it is.
+    Folder { folder: PathBuf, skip_setup: bool },
+    /// In worktrees of its repositories, the main one and `others`, each from its base.
+    Worktree { repo: PathBuf, base: String, others: Vec<(PathBuf, String)> },
+}
+
+impl TaskGround {
+    /// Checks the task's repository and, when that has commits, the branch name the user chose and the base. The
+    /// repository the task is made in; None when the project has none (git is optional: without a repository, or one
+    /// without commits to branch from, the task runs in the folder itself).
+    pub(crate) fn check(&self, opts: &TaskOptions) -> Result<Option<PathBuf>> {
+        // A quick task looks for no repository: it runs in a folder, without git.
+        if self.scratch {
+            if let Some(dir) = &opts.dir {
+                crate::scratch::check_chosen_dir(dir)?;
+            }
+            return Ok(None);
+        }
+        let repo = match &opts.repo {
+            Some(repo) => Some(repo.clone()),
+            None => project_repos(&self.project).into_iter().next(),
+        };
+        // One of the project's: in its folder, or added from elsewhere.
+        let check = |repo: &Path| -> Result<()> {
+            match self.project.extra_repos.iter().any(|r| duolo_core::paths::same_folder(r, repo)) {
+                true if duolo_git::is_repo_root(repo) => Ok(()),
+                _ => check_repo_in(&self.project.root, repo),
+            }
+        };
+        if let Some(repo) = &repo {
+            check(repo)?;
+        }
+        // Without a worktree of its own the task runs in the repository as it is: no branch is made, so there is
+        // nothing to name or to start from, and the other repositories it was asked for stay as they are.
+        if !self.worktree {
+            return Ok(repo);
+        }
+        // The other repositories of a multi-repo task: each in the project, with commits to branch from.
+        let others = companion_repos(repo.as_deref(), &opts.repos);
+        let committed = repo.as_ref().filter(|r| duolo_git::has_commits(r));
+        if !others.is_empty() && committed.is_none() {
+            return Err(UserError::NoRepository.into());
+        }
+        for other in &others {
+            check(other)?;
+            if !duolo_git::has_commits(other) {
+                return Err(UserError::NoRepository.into());
+            }
+        }
+        if let Some(repo) = committed {
+            // The name the user chose: one git refuses, or that exists (in any of the task's repositories), is said
+            // at once.
+            if let Some(name) = opts.branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+                if !duolo_git::is_valid_branch_name(repo, name) {
+                    return Err(UserError::InvalidBranch { name: name.into() }.into());
+                }
+                if std::iter::once(repo).chain(&others).any(|r| duolo_git::branch_exists(r, name)) {
+                    return Err(UserError::BranchExists { name: name.into() }.into());
+                }
+            }
+            // The base goes to git's command line as it is: one starting with `-` would be taken for an option.
+            let chosen = opts.base.iter().chain(opts.bases.iter().map(|(_, b)| b));
+            if let Some(base) = chosen.map(|b| b.trim()).find(|b| b.starts_with('-')) {
+                return Err(UserError::InvalidBranch { name: base.into() }.into());
+            }
+        }
+        Ok(repo)
+    }
+
+    /// [`TaskGround::check`], and where the task runs: with the branch each repository has checked out as its base,
+    /// unless one was chosen.
+    pub(crate) fn look(self, opts: &TaskOptions) -> Result<LookedTask> {
+        let repo = self.check(opts)?;
+        if self.scratch {
+            return Ok(LookedTask { ground: self, place: Place::Quick });
+        }
+        let folder = repo.clone().unwrap_or_else(|| self.project.root.clone());
+        // The switch is off: the task runs in the repository's own folder, on the branch checked out there. It makes
+        // no branch and no worktree, so the project's setup command (meant for a folder of its own) is left alone.
+        if !self.worktree {
+            return Ok(LookedTask { ground: self, place: Place::Folder { folder, skip_setup: true } });
+        }
+        let Some(repo) = repo.filter(|r| duolo_git::has_commits(r)) else {
+            return Ok(LookedTask { ground: self, place: Place::Folder { folder, skip_setup: false } });
+        };
+        let base_of = |repo: &Path, chosen: Option<&str>| match chosen.map(str::trim).filter(|b| !b.is_empty()) {
+            Some(base) => Ok(base.to_string()),
+            None => duolo_git::current_branch(repo),
+        };
+        let base = base_of(&repo, opts.base.as_deref())?;
+        let others = companion_repos(Some(&repo), &opts.repos)
+            .into_iter()
+            .map(|other| {
+                let chosen = opts.bases.iter().find(|(r, _)| duolo_core::paths::same_folder(r, &other));
+                let base = base_of(&other, chosen.map(|(_, base)| base.as_str()))?;
+                Ok((other, base))
+            })
+            .collect::<Result<_>>()?;
+        Ok(LookedTask { ground: self, place: Place::Worktree { repo, base, others } })
+    }
 }
 
 /// Files at the top of a folder of repositories that agents read for instructions: a multi-repo task's folder links
@@ -411,6 +540,21 @@ impl NewTask {
     /// The project folder a multi-repo task's links point into.
     pub(crate) fn linked_from(&self) -> Option<&Path> {
         self.links.first().and_then(|link| link.parent())
+    }
+
+    /// Settles the name Duolo gives the task's branch: with a suffix when it is taken in one of the repositories. Runs
+    /// git: not under the engine's lock. The folder's name doesn't change with it.
+    pub(crate) fn name_branch(&mut self) {
+        if !std::mem::take(&mut self.auto_branch) {
+            return;
+        }
+        let others = self.task.companions.iter().map(|c| c.repo.as_path());
+        let repos: Vec<&Path> = std::iter::once(self.repo.as_path()).chain(others).collect();
+        let branch = unique_branch_in(&repos, &self.task.branch);
+        for companion in &mut self.task.companions {
+            companion.branch.clone_from(&branch);
+        }
+        self.task.branch = branch;
     }
 
     /// 建分支和 worktree，再把被 git 忽略、又要带过去的文件（`.env` 这些，见 [`duolo_git::copy_ignored`]）
@@ -793,6 +937,8 @@ pub struct Engine {
     pub(crate) diffs: Diffs,
     /// Tasks being closed: their agents start no more.
     pub(crate) closing: HashSet<TaskId>,
+    /// Its agents are being stopped for good ([`Engine::take_shutdown`]).
+    pub(crate) quitting: bool,
     /// 事件流和远程命令用到的状态，见 `live.rs`。
     pub(crate) live: LiveState,
     /// Hooks that may change a new task's request or a message before it is used (see `hooks.rs`).
@@ -851,7 +997,10 @@ impl Engine {
                     state.automations.iter_mut().for_each(|a| a.enabled = false);
                     store.save(&state)?;
                 }
-                crate::automation::forget_old_plugin(&paths)?;
+                // Only tidying up: a plugins.json that can't be written must not keep Duolo from starting.
+                if let Err(err) = crate::automation::forget_old_plugin(&paths) {
+                    eprintln!("cannot tidy up plugins.json: {err:#}");
+                }
             }
             (state, store.stamp())
         };
@@ -907,6 +1056,7 @@ impl Engine {
             changes,
             refs_paths: Default::default(),
             closing: HashSet::new(),
+            quitting: false,
             live,
             prompt_hooks: None,
         })
@@ -925,6 +1075,12 @@ impl Engine {
     /// The dispatch bot is on (Settings → General). Cheap, like [`Engine::voice_enabled`].
     pub fn dispatch_enabled(&self) -> bool {
         self.switch(&self.dispatch, Settings::dispatch_enabled)
+    }
+
+    /// Whether a new task gets a git worktree and a branch of its own (Settings → General); on when unset. Read
+    /// while a task is made, so the file is read as it is now.
+    pub fn new_task_worktree(&self) -> bool {
+        Settings::load(&self.paths.settings_file()).unwrap_or_default().worktree_for_new_tasks()
     }
 
     /// The dispatch bot's actions fail with `dispatchOff` while it is off.
@@ -1031,9 +1187,10 @@ impl Engine {
                 .iter()
                 .filter(|p| !reviewing || !self.config.review_command.is_empty() || p.reviews())
                 .collect();
-            // Installed first, then a reviewer that only reads; the first of those otherwise.
+            // Installed first, then a reviewer that only reads; the first of those otherwise. As known: asked for every
+            // overview, under the lock.
             if let Some(plugin) =
-                choices.iter().min_by_key(|p| (!p.is_installed(), reviewing && !self.reviews_read_only(&p.kind())))
+                choices.iter().min_by_key(|p| (!p.known_installed(), reviewing && !self.reviews_read_only(&p.kind())))
             {
                 return plugin.kind();
             }
@@ -1404,6 +1561,13 @@ impl Engine {
         })
     }
 
+    /// What `ops::start_unattended` starts: the task's writer, and the terminals of its setup command.
+    pub(crate) fn unattended(&self, id: TaskId) -> Result<Vec<AgentKey>> {
+        let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
+        let setup = task.agents.iter().filter(|a| a.setup && !a.launched).map(|a| task.key(a.id));
+        Ok(std::iter::once(self.writer_key(id)?).chain(setup).collect())
+    }
+
     /// 任务里还没启动过的初始化终端（见 [`Engine::finish_task`]）：启动它们。没人在电脑前打开任务时
     /// （手机上建的、定时任务建的）和写代码的 Agent 一起启动。
     pub fn start_setup(&mut self, id: TaskId) -> Result<()> {
@@ -1510,14 +1674,10 @@ impl Engine {
         self.finish_task(new)
     }
 
-    /// 新建任务的第一步：检查选择、定好名字、占住编号。之后用 [`NewTask::check_out`] 建 worktree（大仓库要好几秒，
-    /// 不用拿着引擎），再用 [`Engine::finish_task`] 登记。
-    /// What creating a task checks before anything is made, so a task that can't be made touches nothing (a remote
-    /// base moves the local branch tracking it first, `ops::local_base`): its agents, its account, its repository and,
-    /// when that has commits, the branch name the user chose and the base. The repository the task is made in; None
-    /// when the project has none (git is optional: without a repository, or one without commits to branch from, the
-    /// task runs in the folder itself).
-    pub(crate) fn check_task(&self, project: &ProjectId, opts: &TaskOptions) -> Result<Option<PathBuf>> {
+    /// The first of what creating a task checks before anything is made, so a task that can't be made touches nothing:
+    /// its agents, its account and its model. Only what the engine knows: [`TaskGround::check`] and [`TaskGround::look`]
+    /// go on with the repositories, whose git takes a while, without the engine (so without its lock).
+    pub(crate) fn task_ground(&self, project: &ProjectId, opts: &TaskOptions) -> Result<TaskGround> {
         let writer = opts.writer.clone().unwrap_or_else(|| self.default_writer());
         for kind in std::iter::once(&writer).chain(opts.reviewer.as_ref()) {
             self.available_agent(kind)?;
@@ -1531,89 +1691,43 @@ impl Engine {
         if model_of(opts, &writer).is_some_and(|m| !duolo_agent::is_model_name(&m.id)) {
             return Err(UserError::ModelInvalid.into());
         }
-        // A quick task looks for no repository: it runs in a folder, without git.
-        if self.is_scratch(project) {
-            if let Some(dir) = &opts.dir {
-                crate::scratch::check_chosen_dir(dir)?;
-            }
-            return Ok(None);
-        }
-        let repo = match &opts.repo {
-            Some(repo) => Some(repo.clone()),
-            None => self.repos_of(project)?.into_iter().next(),
-        };
-        let found = self.state.project(project).ok_or(UserError::ProjectNotFound)?;
-        let root = &found.root;
-        // One of the project's: in its folder, or added from elsewhere.
-        let check = |repo: &Path| -> Result<()> {
-            match found.extra_repos.iter().any(|r| duolo_core::paths::same_folder(r, repo)) {
-                true if duolo_git::is_repo_root(repo) => Ok(()),
-                _ => check_repo_in(root, repo),
-            }
-        };
-        if let Some(repo) = &repo {
-            check(repo)?;
-        }
-        // The other repositories of a multi-repo task: each in the project, with commits to branch from.
-        let others = companion_repos(repo.as_deref(), &opts.repos);
-        if !others.is_empty() && !repo.as_ref().is_some_and(|r| duolo_git::has_commits(r)) {
-            return Err(UserError::NoRepository.into());
-        }
-        for other in &others {
-            check(other)?;
-            if !duolo_git::has_commits(other) {
-                return Err(UserError::NoRepository.into());
-            }
-        }
-        if let Some(repo) = repo.as_ref().filter(|r| duolo_git::has_commits(r)) {
-            // The name the user chose: one git refuses, or that exists (in any of the task's repositories), is said
-            // at once.
-            if let Some(name) = opts.branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-                if !duolo_git::is_valid_branch_name(repo, name) {
-                    return Err(UserError::InvalidBranch { name: name.into() }.into());
-                }
-                if std::iter::once(repo).chain(&others).any(|r| duolo_git::branch_exists(r, name)) {
-                    return Err(UserError::BranchExists { name: name.into() }.into());
-                }
-            }
-            // The base goes to git's command line as it is: one starting with `-` would be taken for an option.
-            let chosen = opts.base.iter().chain(opts.bases.iter().map(|(_, b)| b));
-            if let Some(base) = chosen.map(|b| b.trim()).find(|b| b.starts_with('-')) {
-                return Err(UserError::InvalidBranch { name: base.into() }.into());
-            }
-        }
-        Ok(repo)
+        Ok(TaskGround {
+            project: self.state.project(project).cloned().ok_or(UserError::ProjectNotFound)?,
+            scratch: self.is_scratch(project),
+            worktree: self.new_task_worktree(),
+        })
     }
 
+    /// The first step of a new task: checks the choices, looks at the repositories and takes a number. Then
+    /// [`NewTask::check_out`] makes the worktree and [`Engine::finish_task`] adds the task. With the engine shared,
+    /// `ops::create_task` does the same, holding its lock only for what needs it.
     pub fn prepare_task(&mut self, project: &ProjectId, prompt: &str, opts: &TaskOptions) -> Result<NewTask> {
+        let looked = self.task_ground(project, opts)?.look(opts)?;
+        let mut new = self.prepare_looked(looked, prompt, opts)?;
+        new.name_branch();
+        Ok(new)
+    }
+
+    /// Takes a number and puts the task together from what [`TaskGround::look`] found, without git: its branch gets
+    /// its name from [`NewTask::name_branch`] afterwards. The choices are checked again, as the lock may have been let
+    /// go since.
+    pub(crate) fn prepare_looked(&mut self, looked: LookedTask, prompt: &str, opts: &TaskOptions) -> Result<NewTask> {
         let prompt = prompt.trim();
+        let project = self.task_ground(&looked.ground.project.id, opts)?.project;
         let writer = opts.writer.clone().unwrap_or_else(|| self.default_writer());
         // The reviewer is kept on the task only when one was chosen; otherwise it is decided when needed (the one
         // called last time, the configured default), see `reviewer_of`.
         let reviewer = opts.reviewer.clone();
-        let repo = self.check_task(project, opts)?;
-        let project = self.state.project(project).cloned().ok_or(UserError::ProjectNotFound)?;
-        if self.is_scratch(&project.id) {
-            return self.prepare_quick(&project, prompt, writer, reviewer, opts);
-        }
-        let repo = match repo {
-            Some(repo) if duolo_git::has_commits(&repo) => repo,
-            folder => {
-                return self.prepare_in_place(
-                    folder.unwrap_or_else(|| project.root.clone()),
-                    &project,
-                    prompt,
-                    writer,
-                    reviewer,
-                    opts,
-                )
+        let (repo, base, others) = match looked.place {
+            Place::Quick => return self.prepare_quick(&project, prompt, writer, reviewer, opts),
+            Place::Folder { folder, skip_setup } => {
+                let mut new = self.prepare_in_place(folder, &project, prompt, writer, reviewer, opts)?;
+                new.skip_setup = skip_setup;
+                return Ok(new);
             }
+            Place::Worktree { repo, base, others } => (repo, base, others),
         };
         let chosen = opts.branch.as_deref().map(str::trim).filter(|b| !b.is_empty());
-        let base = match opts.base.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-            Some(base) => base.to_string(),
-            None => duolo_git::current_branch(&repo)?,
-        };
         // 先占住编号再建 worktree，别的进程不会拿到同一个。
         let id = self.update(|state| Ok(state.allocate_task_id()))?;
         let title = title_of(prompt, opts);
@@ -1622,12 +1736,8 @@ impl Engine {
             Some(issue) => issue.branch_label(),
             None => slug(&derive_title(prompt)),
         };
-        let others = companion_repos(Some(&repo), &opts.repos);
-        let all: Vec<&Path> = std::iter::once(repo.as_path()).chain(others.iter().map(PathBuf::as_path)).collect();
-        let branch = match chosen {
-            Some(name) => name.to_string(),
-            None => unique_branch_in(&all, &format!("{AUTO_BRANCH_PREFIX}{id}-{auto}")),
-        };
+        let all: Vec<&Path> = std::iter::once(repo.as_path()).chain(others.iter().map(|(r, _)| r.as_path())).collect();
+        let branch = chosen.map_or_else(|| format!("{AUTO_BRANCH_PREFIX}{id}-{auto}"), str::to_string);
         // 工作目录名：自己定了分支名时取分支名的最后一段，否则和自动起的分支名一样。
         let label = match chosen {
             Some(_) => slug(branch.rsplit('/').next().unwrap_or(&branch)),
@@ -1642,15 +1752,12 @@ impl Engine {
             let names = checkout_names(&all);
             worktree = root.join(&names[0]);
             let mut companions = Vec::new();
-            for (other, name) in others.iter().zip(&names[1..]) {
+            for ((other, base), name) in others.iter().zip(&names[1..]) {
                 companions.push(duolo_core::Checkout {
                     repo: other.clone(),
                     name: name.clone(),
                     branch: branch.clone(),
-                    base: match opts.bases.iter().find(|(r, _)| duolo_core::paths::same_folder(r, other)) {
-                        Some((_, base)) if !base.trim().is_empty() => base.trim().to_string(),
-                        _ => duolo_git::current_branch(other)?,
-                    },
+                    base: base.clone(),
                     worktree: root.join(name),
                 });
             }
@@ -1696,8 +1803,10 @@ impl Engine {
             model: model_of(opts, &writer_kind),
             root,
             companions,
+            review_watches: Vec::new(),
         };
-        Ok(NewTask { task, repo, like: None, make_dir: false, links })
+        let auto_branch = chosen.is_none();
+        Ok(NewTask { task, repo, like: None, make_dir: false, links, skip_setup: false, auto_branch })
     }
 
     /// Work directly in an existing folder, including imported sessions in a Git repository.
@@ -1749,8 +1858,17 @@ impl Engine {
             model: model_of(opts, &writer_kind),
             root: None,
             companions: Vec::new(),
+            review_watches: Vec::new(),
         };
-        Ok(NewTask { task, repo: folder, like: None, make_dir: false, links: Vec::new() })
+        Ok(NewTask {
+            task,
+            repo: folder,
+            like: None,
+            make_dir: false,
+            links: Vec::new(),
+            skip_setup: false,
+            auto_branch: false,
+        })
     }
 
     /// A quick task (see `crate::scratch`): in the folder the user chose, or in a new folder of its own named after its
@@ -1787,12 +1905,12 @@ impl Engine {
     /// 新建任务的最后一步：登记。项目设了初始化命令的，任务里另开一个终端运行它（界面打开任务时启动，
     /// 见 [`Engine::start_setup`]），Agent 照常启动、不等它。
     pub fn finish_task(&mut self, new: NewTask) -> Result<TaskId> {
-        let NewTask { mut task, .. } = new;
+        let NewTask { mut task, skip_setup, .. } = new;
         let id = task.id;
         self.update(|state| {
             // The project may have been removed while the worktree was made.
             let setup = state.project(&task.project).ok_or(UserError::ProjectNotFound)?.setup.clone();
-            if let Some(command) = setup.filter(|c| !c.trim().is_empty()) {
+            if let Some(command) = setup.filter(|_| !skip_setup).filter(|c| !c.trim().is_empty()) {
                 let shell = AgentSpec::new(task.next_agent_id(), AgentKind::shell(), AgentRole::Shell);
                 task.agents.push(AgentSpec { prompt: Some(command), setup: true, ..shell });
             }
@@ -2018,13 +2136,18 @@ impl Engine {
     /// `kind` can review in the background: with its review command, in a terminal ([`crate::reviewer`]), or with the
     /// custom one from config.toml.
     pub fn reviews_in_background(&self, kind: &AgentKind) -> bool {
-        !self.config.review_command.is_empty() || self.agents.get(kind).is_ok_and(Plugin::reviews)
+        self.custom_review() || self.agents.get(kind).is_ok_and(Plugin::reviews)
     }
 
     /// `kind` reviews in the background with a read-only command of its own: not with the custom one from config.toml,
     /// which Duolo can't tell only reads.
     pub fn reviews_read_only(&self, kind: &AgentKind) -> bool {
-        self.config.review_command.is_empty() && self.agents.get(kind).is_ok_and(Plugin::reviews_read_only)
+        !self.custom_review() && self.agents.get(kind).is_ok_and(Plugin::reviews_read_only)
+    }
+
+    /// config.toml has a review command of the user's own, used whichever agent reviews.
+    pub fn custom_review(&self) -> bool {
+        !self.config.review_command.is_empty()
     }
 
     /// How `kind` reviews without a read-only review command, as `account`.
@@ -2103,6 +2226,7 @@ impl Engine {
         if self.reviews.contains_key(&id) {
             return Ok(());
         }
+        self.check_staying()?;
         self.check_open(id)?;
         self.needs_git(id)?;
         let (reviewer, account) = match identity {
@@ -2535,6 +2659,22 @@ impl Engine {
         self.spawn(key, false)
     }
 
+    /// The programs starting `key` runs, to be found before the engine's lock is taken for it (`ops::start_agent`):
+    /// for the way it runs now, or for both ways (`either`) when that is about to change. None while it runs, unless
+    /// it is to be started again (`either`).
+    pub(crate) fn programs_of(&mut self, key: AgentKey, either: bool) -> Vec<String> {
+        if !either && self.is_running(key) {
+            return Vec::new();
+        }
+        let in_chat = self.runs_in_chat(key);
+        let Ok(plugin) = self.plugin_of(key) else { return Vec::new() };
+        let chat = plugin.chat().filter(|_| in_chat || either).map(|chat| chat.program);
+        let terminal = (!in_chat || either).then(|| plugin.command().to_string());
+        let mut programs: Vec<String> = chat.into_iter().chain(terminal).collect();
+        programs.dedup();
+        programs
+    }
+
     /// 恢复会话很快就异常退出时（通常是上次还没产生对话就被关掉了），改为带着需求重新开始。
     /// 界面定期调用，返回重新开始的 Agent。
     pub fn retry_failed_resumes(&mut self) -> Vec<AgentKey> {
@@ -2623,6 +2763,14 @@ impl Engine {
         Ok(())
     }
 
+    /// Nothing starts any more once Duolo is stopping everything to quit ([`Engine::take_shutdown`]).
+    pub(crate) fn check_staying(&self) -> Result<()> {
+        match self.quitting {
+            true => Err(UserError::Quitting.into()),
+            false => Ok(()),
+        }
+    }
+
     /// 任务从基准分支分出来的提交（算不出来时用基准分支的名字）。
     pub(crate) fn fork_of(&self, task: &Task) -> String {
         duolo_git::fork_point(&task.worktree, &task.base).unwrap_or_else(|_| task.base.clone())
@@ -2630,6 +2778,7 @@ impl Engine {
 
     /// 启动进程。`fresh` 为真时不恢复会话，重新带上需求。
     pub(crate) fn spawn(&mut self, key: AgentKey, fresh: bool) -> Result<()> {
+        self.check_staying()?;
         let keep_session = self.keep_session.remove(&key);
         self.require_task_plugin(key.task)?;
         self.check_open(key.task)?;
@@ -2995,8 +3144,10 @@ impl Engine {
     }
 
     /// Detach the owned processes under the engine lock, then run the stop outside it. Reviews that already
-    /// finished are saved first: their outcome may not have been collected yet.
+    /// finished are saved first: their outcome may not have been collected yet. No agent starts from here on: a start
+    /// waiting for the lock meanwhile would leave one running with nobody to stop it.
     pub fn take_shutdown(&mut self) -> impl FnOnce() + Send + 'static + use<> {
+        self.quitting = true;
         self.poll_reviews();
         let sessions = self.sessions.drain().map(|(_, session)| session).collect();
         let chats = self.chats.drain().map(|(_, chat)| chat).collect();
@@ -3200,7 +3351,7 @@ impl Engine {
         // An agent that trusts a repository (`scope = "repo"`) asks about the folder itself when it is in none (a
         // multi-repo task's folder, a quick task's).
         let folder = task.folder();
-        let repo = if duolo_git::repo_root(folder).is_ok() { repo } else { folder.to_path_buf() };
+        let repo = if duolo_git::in_repo(folder) { repo } else { folder.to_path_buf() };
         let _ = plugin.trust(&self.home_of(key), folder, &repo);
     }
 
@@ -3662,6 +3813,46 @@ pub(crate) mod tests {
         engine.shutdown();
     }
 
+    /// With "new tasks get a git worktree" off in Settings: a task runs in the repository's current branch, with no
+    /// branch or worktree of its own, the project's setup commands are not run, and closing it leaves everything as
+    /// it is. With the switch on, nothing changes.
+    #[test]
+    fn new_tasks_can_run_without_a_worktree() {
+        let (_dir, mut engine, project) = engine_with_repo();
+        let root = engine.state().project(&project).unwrap().root.clone();
+        engine.set_project_setup(&project, Some("echo ready > setup.txt")).unwrap();
+        let settings = engine.paths().settings_file();
+
+        std::fs::write(&settings, r#"{"worktree_for_new_tasks": false}"#).unwrap();
+        let id = engine.create_task(&project, "Export orders as CSV").unwrap();
+        let task = engine.state().task(id).unwrap().clone();
+        assert!(task.in_place);
+        assert_eq!(task.worktree, root, "runs in the repository's current branch");
+        assert!(task.branch.is_empty() && task.base.is_empty());
+        assert!(
+            task.agents.iter().all(|a| !a.setup),
+            "the project's setup commands are not run in the main working directory"
+        );
+        let listed = git_out(&root, &["worktree", "list", "--porcelain"]);
+        assert_eq!(listed.matches("worktree ").count(), 1, "no new worktree");
+
+        // A branch name means nothing here, and an existing one is not refused: no branch is made.
+        let named = TaskOptions { branch: Some("main".into()), ..TaskOptions::default() };
+        let second = engine.create_task_with(&project, "Another one", &named).unwrap();
+        assert!(engine.state().task(second).unwrap().in_place);
+
+        let closed = engine.close_task(id).unwrap();
+        assert_eq!(closed, Closed::default(), "closing leaves everything as it is");
+        assert!(root.is_dir() && !root.join("setup.txt").exists());
+
+        // The switch back on: a new task has its own worktree again.
+        std::fs::write(&settings, r#"{"worktree_for_new_tasks": true}"#).unwrap();
+        let third = engine.create_task(&project, "With a worktree").unwrap();
+        let third = engine.state().task(third).unwrap().clone();
+        assert!(!third.in_place && third.worktree.exists() && third.branch.starts_with(AUTO_BRANCH_PREFIX));
+        engine.shutdown();
+    }
+
     /// 测试里的假 Agent 按位置看参数：不加权限参数（默认是都不问，会多一个参数）。
     pub(crate) fn own_permissions(home: &Path) {
         std::fs::write(home.join("settings.json"), r#"{"permission": "own"}"#).unwrap();
@@ -3875,7 +4066,12 @@ pub(crate) mod tests {
         engine.start_agent(key).unwrap();
         engine.relaunch(key).unwrap();
         let restarted = engine.session_id(key).unwrap();
-        thread::sleep(Duration::from_millis(300));
+        // Until the resume has quit (a loaded machine, a Windows runner, takes more than a moment to start `sh`).
+        let until = Instant::now() + Duration::from_secs(10);
+        while engine.early_exit(key).is_none() && Instant::now() < until {
+            assert!(engine.retry_failed_resumes().is_empty(), "not started again with the request");
+            thread::sleep(Duration::from_millis(50));
+        }
         assert!(engine.retry_failed_resumes().is_empty(), "not started again with the request");
         assert_eq!(engine.session_id(key), Some(restarted));
         assert!(engine.early_exit(key).is_some(), "said to have quit at once");

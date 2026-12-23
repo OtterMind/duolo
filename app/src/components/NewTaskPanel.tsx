@@ -30,7 +30,7 @@ import { DraftImages } from "./Images";
 import { useI18n, useT } from "../i18n";
 import { useNative, useNativePlugin } from "../lib/bundledPlugins";
 import { panelContext } from "../lib/pluginContext";
-import { looksLikeIssue, IssueMenu } from "../plugins/views";
+import { looksLikeIssueLink, IssueMenu } from "../plugins/views";
 import {
   api,
   type AgentAccount,
@@ -172,6 +172,21 @@ export function NewTaskPanel(props: Props) {
   const [again, setAgain] = useState(false);
   const [more, setMore] = useState(false);
   const visible = (props.visible ?? true) && !(creating && !again);
+  // New tasks without a worktree of their own (Settings → General): there is no repository or branch to pick.
+  const [worktreeOn, setWorktreeOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    void api.worktreeForNewTasks().then(
+      (on) => {
+        if (active) setWorktreeOn(on);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [visible]);
   const [open, setOpen] = useState<Menu>(null);
   const outside = useRef(false);
   useEffect(() => {
@@ -266,8 +281,26 @@ export function NewTaskPanel(props: Props) {
       if (request === issueRequest.current) setLoadingIssue(false);
     }
   };
+  // A task that reviews a pull or merge request: its prompt only. Not linked as the task's issue, so publishing
+  // this task never says it fixes that review.
+  const loadReview = async (number: number) => {
+    if (!repo || !issuesPlugin) return;
+    const request = ++issueRequest.current;
+    setLoadingIssue(true);
+    try {
+      const result = await panelContext(issuesPlugin).run<{ prompt: string }>("review", [repo, String(number)]);
+      if (request === issueRequest.current) {
+        setPrompt((had) => (had.trim() ? `${result.prompt.trimEnd()}\n\n${had.trim()}` : result.prompt));
+        refocus();
+      }
+    } catch (err) {
+      if (request === issueRequest.current) props.onError(err);
+    } finally {
+      if (request === issueRequest.current) setLoadingIssue(false);
+    }
+  };
   // A quick task has no branch to name.
-  const branch = useBranchName(prompt, issue !== null || quick || !namingEnabled, visible);
+  const branch = useBranchName(prompt, issue !== null || quick || !namingEnabled || worktreeOn === false, visible);
 
   const draft = (project: string): NewTaskDraft => ({
     project,
@@ -659,7 +692,9 @@ export function NewTaskPanel(props: Props) {
   // Where, a row each and only those that apply: several repositories show which, one its branch, none setting up git.
   const whereRows: [string, ReactNode][] = quick
     ? [[t("newTask.fieldFolder"), folderSlot]]
-    : !repos
+    : worktreeOn === false
+      ? [[t("newTask.fieldGit"), <span className="dim">{t("newTask.inPlaceHint")}</span>]]
+      : !repos
       ? []
       : repos.length === 0
         ? [[t("newTask.fieldGit"), <>{setupSlot}{scopeMenus}</>]]
@@ -742,7 +777,7 @@ export function NewTaskPanel(props: Props) {
               return;
             }
             // An issue link pasted into the empty box: the issue is read in.
-            if (!issuesEnabled || issue || !repo || prompt.trim() || !text.includes("/issues/") || !looksLikeIssue(text)) return;
+            if (!issuesEnabled || issue || !repo || prompt.trim() || !looksLikeIssueLink(text)) return;
             e.preventDefault();
             void loadIssue(text);
           }}
@@ -925,6 +960,10 @@ export function NewTaskPanel(props: Props) {
                   onPick={(ref) => {
                     setOpen(null);
                     void loadIssue(ref);
+                  }}
+                  onReview={(number) => {
+                    setOpen(null);
+                    void loadReview(number);
                   }}
                   onClose={() => setOpen(null)}
                 />
@@ -1272,6 +1311,7 @@ function ScopeMenu({
   const [dragging, setDragging] = useState<{ path: string; before: string | null } | null>(null);
   const rows = [...chosen.flatMap((p) => repos.filter((r) => r.path === p)), ...repos.filter((r) => !chosen.includes(r.path))];
   const names = chosen.map((p) => repos.find((r) => r.path === p)).filter((r): r is Repo => !!r).map(label);
+  const allChosen = repos.length > 0 && repos.every((r) => chosen.includes(r.path));
   /** Hold a chosen repository's handle and drag: dropped before the chosen row whose middle is under the pointer. */
   const startDrag = (e: React.MouseEvent, path: string) => {
     if (e.button !== 0) return;
@@ -1301,7 +1341,19 @@ function ScopeMenu({
   return (
     <Popover onClose={onClose}>
       <div className="scope-menu">
-        <div className="menu-title">{t("newTask.scopeRepos")}</div>
+        <div className="menu-title row">
+          <span className="grow">{t("newTask.scopeRepos")}</span>
+          {repos.length > 1 && (
+            <button
+              className="link-btn"
+              onClick={() =>
+                onOrder(allChosen ? [chosen[0]] : [...chosen, ...repos.filter((r) => !chosen.includes(r.path)).map((r) => r.path)])
+              }
+            >
+              {t(allChosen ? "newTask.keepFirstRepo" : "newTask.selectAllRepos")}
+            </button>
+          )}
+        </div>
         <div className={`menu-list scope-repos ${dragging ? "is-dragging" : ""}`}>
           {rows.map((r) => {
             const on = chosen.includes(r.path);

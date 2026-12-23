@@ -113,13 +113,6 @@ final class AppModel {
     }
     /// `auto` (follow the system), `light` or `dark`; dark until the user picks.
     var appearance: String { didSet { defaults.set(appearance, forKey: "appearance") } }
-    /// Use the colors of the theme picked on the computer (on by default).
-    var followTheme: Bool {
-        didSet {
-            defaults.set(followTheme, forKey: "followTheme")
-            applyTheme()
-        }
-    }
     private(set) var t: Localizer
     /// 首页只看这个项目；为空时看全部项目。
     private(set) var project: String? { didSet { defaults.set(project, forKey: "scope.\(current?.id ?? "")") } }
@@ -162,7 +155,6 @@ final class AppModel {
         store = Self.openStore()
         language = UserDefaults.standard.string(forKey: "language") ?? "auto"
         appearance = UserDefaults.standard.string(forKey: "appearance") ?? "dark"
-        followTheme = UserDefaults.standard.object(forKey: "followTheme") as? Bool ?? true
         t = Self.localizer(UserDefaults.standard.string(forKey: "language") ?? "auto")
         loadAppUpdate()
         reloadComputers()
@@ -224,12 +216,6 @@ final class AppModel {
     private static func localizer(_ language: String) -> Localizer {
         let code = language == "auto" ? Localizer.match(Locale.preferredLanguages) : Localizer.match([language])
         return Localizer(code: code, directory: Bundle.main.bundleURL.appending(path: "locales"))
-    }
-
-    private func applyTheme() {
-        // Views that drew with `Palette` redraw in place (see `ThemeColors`).
-        let colors = PhoneTheme.colors(overview?.theme, follow: followTheme)
-        if colors != ThemeColors.shared.colors { ThemeColors.shared.colors = colors }
     }
 
     var colorScheme: ColorScheme? {
@@ -669,7 +655,6 @@ final class AppModel {
         overview = current.flatMap { try? store.overview($0.id) }
         if overview?.voice.disabled == true { voice.disable() }
         warmVoice()
-        applyTheme()
         // 调度 bot 置顶，不放进任务列表。
         let all = TaskRow.rows(overview?.tasks ?? [])
         rows = all.filter { $0.id != overview?.bot }
@@ -809,6 +794,18 @@ final class AppModel {
         focus(id)
     }
 
+    /// The open task's conversation didn't come (`EmptyConversation.wait`).
+    func conversationLate(_ id: Int64) {
+        log.notice("conversation of task \(id, privacy: .public) didn't come, link \(String(describing: self.link), privacy: .public)")
+    }
+
+    /// Asks for the open task's conversation again.
+    func reloadConversation(_ id: Int64) {
+        guard opened?.id == id else { return }
+        log.notice("conversation of task \(id, privacy: .public) asked for again")
+        focus(id)
+    }
+
     /// Tells the engine which task is open, after what it was told before.
     private func focus(_ id: Int64?) {
         let before = focusing
@@ -838,6 +835,9 @@ final class AppModel {
         let id = before.id
         var next = before
         let grew = (try? next.live.refresh(from: store, computer: current.id)) ?? false
+        if next.live.last > 0, before.live.last == 0 {
+            log.notice("conversation of task \(id, privacy: .public) read up to \(next.live.last, privacy: .public): \(next.timeline.items.count, privacy: .public) items")
+        }
         var rounds: [Int: (review: ReviewOverview?, output: String)] = [:]
         for round in row(id)?.task.review?.earlier ?? [] {
             if let stored = try? store.reviewRound(current.id, id, round) { rounds[round] = stored }

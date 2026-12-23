@@ -1,6 +1,9 @@
-//! GitHub issues as a task source: a built-in plugin (docs/builtin-plugins.md) backed by the user's own,
-//! signed-in `gh`. Duolo asks the plugin offering `task_sources` to `list` and `fetch` (see
-//! `duolo_plugin_api::protocol::task_source`); this one runs `gh` in the task's repository.
+//! GitHub and GitLab issues via the signed-in command lines. Keep the existing task-source identity.
+
+mod gitlab;
+mod manage;
+use duolo_core::forge::ForgeRepo;
+use duolo_core::gitlab::GitLabRepo;
 
 pub const PLUGIN_ID: &str = "duolo.github-issues";
 
@@ -22,7 +25,7 @@ use serde_json::Value;
 
 /// The plugin's code, for the host.
 pub fn entry() -> NativeEntry {
-    NativeEntry { id: PLUGIN_ID.into(), manifest: None, make: Arc::new(|| Box::new(Issues)) }
+    NativeEntry { id: PLUGIN_ID.into(), manifest: None, make: Arc::new(|| Box::new(Issues)), own_process: false }
 }
 
 struct Issues;
@@ -30,7 +33,11 @@ struct Issues;
 impl NativePlugin for Issues {
     fn activate(&mut self, _host: Arc<dyn HostApi>) -> Result<InitializeResult, PluginError> {
         Ok(InitializeResult {
-            commands: vec![task_source::LIST.into(), task_source::FETCH.into()],
+            commands: [task_source::LIST, task_source::FETCH]
+                .into_iter()
+                .chain(command::ALL)
+                .map(String::from)
+                .collect(),
             hooks: vec![],
             events: vec![],
         })
@@ -52,6 +59,18 @@ impl NativePlugin for Issues {
                 };
                 Ok(serde_json::to_value(draft)?)
             }),
+            command::CREATE => manage::create(Path::new(arg(0)), arg(1), arg(2), &manage::label_list(arg(3)))
+                .and_then(|c| Ok(serde_json::to_value(c)?)),
+            command::COMMENT => manage::comment(Path::new(arg(0)), arg(1), arg(2)).map(|()| Value::Null),
+            command::CLOSE | command::REOPEN => {
+                manage::set_open(Path::new(arg(0)), arg(1), params.command == command::REOPEN).map(|()| Value::Null)
+            }
+            command::LABELS => manage::labels(Path::new(arg(0))).and_then(|l| Ok(serde_json::to_value(l)?)),
+            command::ATTENTION => manage::attention(Path::new(arg(0))).and_then(|l| Ok(serde_json::to_value(l)?)),
+            command::DONE => manage::done(Path::new(arg(0)), arg(1)).map(|()| Value::Null),
+            command::REVIEW => manage::review_number(Path::new(arg(0)), arg(1))
+                .and_then(|n| manage::review_prompt(Path::new(arg(0)), n))
+                .map(|(title, url, prompt)| serde_json::json!({ "title": title, "url": url, "prompt": prompt })),
             other => return Err(PluginError::new(ErrorCode::UnknownMethod, other)),
         };
         // The reason in the user's language: Duolo shows it as it is.
@@ -63,6 +82,31 @@ impl NativePlugin for Issues {
             PluginError::new(ErrorCode::CommandFailed, shown)
         })
     }
+}
+
+/// The plugin's own commands besides the task source's, run from its views on the user's word.
+pub mod command {
+    /// `[repo, title, body, labels (comma-separated)]` → `{number, url}`.
+    pub const CREATE: &str = "create";
+    /// `[repo, issue, body]`; the issue as [`locate_issue`] reads it, its link best: a task's issue may be in
+    /// another repository than its checkout's.
+    pub const COMMENT: &str = "comment";
+    /// `[repo, issue]`, the issue as for [`COMMENT`].
+    pub const CLOSE: &str = "close";
+    pub const REOPEN: &str = "reopen";
+    /// `[repo]` → label names.
+    pub const LABELS: &str = "labels";
+    /// `[repo]` → what waits for the user (GitLab to-dos; GitHub review requests and mentions).
+    pub const ATTENTION: &str = "attention";
+    /// `[repo, to-do id]`: a GitLab to-do is done.
+    pub const DONE: &str = "done";
+    /// `[repo, number or link]` → `{title, url, prompt}`: a task that reviews a pull or merge request.
+    pub const REVIEW: &str = "review";
+    pub const ALL: [&str; 8] = [CREATE, COMMENT, CLOSE, REOPEN, LABELS, ATTENTION, DONE, REVIEW];
+}
+
+fn number(text: &str) -> Result<u64> {
+    text.trim().parse().ok().filter(|n| *n > 0).ok_or_else(|| Refusal::invalid(text.trim()).into())
 }
 
 impl From<IssueSummary> for SourceItem {
@@ -78,8 +122,8 @@ impl From<IssueSummary> for SourceItem {
     }
 }
 
-/// Where the repository is on GitHub (its `origin` remote).
-fn github_repo(repo: &Path) -> Result<GitHubRepo> {
+/// Resolve origin using the same rules as publishing.
+fn origin(repo: &Path) -> Result<ForgeRepo> {
     let mut git = duolo_core::process::command("git");
     git.arg("-C").arg(repo).args(["remote", "get-url", "origin"]);
     for var in REPO_VARS {
@@ -87,9 +131,18 @@ fn github_repo(repo: &Path) -> Result<GitHubRepo> {
     }
     let url =
         git.output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-    url.as_deref()
-        .and_then(GitHubRepo::from_remote)
-        .ok_or_else(|| UserError::NotGitHubRepo { path: repo.display().to_string() }.into())
+    let url = url.ok_or_else(|| UserError::NotGitHubRepo { path: repo.display().to_string() })?;
+    duolo_core::forge::resolve(repo, &url).ok_or_else(|| not_known(repo, &url))
+}
+
+/// An origin that is neither GitHub nor a GitLab `glab` knows. On another host without `glab` it is most likely a
+/// company's GitLab, which only `glab` (signed in to it) can tell: say so rather than that there is no remote.
+fn not_known(repo: &Path, url: &str) -> anyhow::Error {
+    let elsewhere = duolo_core::forge::remote_host(url).is_some_and(|host| host != "github.com");
+    if elsewhere && duolo_core::gitlab::Glab::find().is_err() {
+        return UserError::GlabMissing.into();
+    }
+    UserError::NotGitHubRepo { path: repo.display().to_string() }.into()
 }
 
 const LIST_LIMIT: &str = "50";
@@ -161,7 +214,9 @@ impl Issue {
     }
 
     pub fn prompt(&self) -> String {
-        let mut out = format!("{} (#{})\n\nGitHub issue: {}\n", self.title.trim(), self.number, self.url);
+        let service =
+            if self.url.contains("/-/issues/") || self.url.contains("/-/work_items/") { "GitLab" } else { "GitHub" };
+        let mut out = format!("{} (#{})\n\n{service} issue: {}\n", self.title.trim(), self.number, self.url);
         if !self.labels.is_empty() {
             out.push_str(&format!("Labels: {}\n", self.labels.join(", ")));
         }
@@ -187,7 +242,7 @@ impl Issue {
         }
         out.push_str(
             "\n---\nThe issue above is the requirement for this task. \
-             Don't close, comment on, or edit the issue on GitHub yourself.\n",
+             Don't close, comment on, or edit the issue yourself.\n",
         );
         out
     }
@@ -203,8 +258,11 @@ pub fn with_note(prompt: &str, note: &str) -> String {
 
 /// List open issues. Call outside the engine lock because gh contacts GitHub.
 pub fn list(repo: &Path, search: &str, mine: bool) -> Result<Vec<IssueSummary>> {
+    let spec = match origin(repo)? {
+        ForgeRepo::GitHub(github) => github.spec(),
+        ForgeRepo::GitLab(project) => return gitlab::list(&project, search, mine),
+    };
     let gh = Gh::find()?.within(GH_TIMEOUT);
-    let spec = github_repo(repo)?.spec();
     let mut args = vec!["issue", "list", "--repo", &spec, "--state", "open", "--limit", LIST_LIMIT];
     args.extend(["--json", "number,title,url,author,labels,updatedAt"]);
     if mine {
@@ -225,12 +283,22 @@ pub fn list(repo: &Path, search: &str, mine: bool) -> Result<Vec<IssueSummary>> 
 pub struct Refusal(pub String);
 
 impl Refusal {
-    fn invalid(input: &str) -> Self {
+    pub(crate) fn invalid(input: &str) -> Self {
         Self(duolo_core::tf("issue.error.invalid", &[("input", &input)]))
     }
 
     fn not_found(issue: &str) -> Self {
         Self(duolo_core::tf("issue.error.notFound", &[("issue", &issue)]))
+    }
+
+    /// A title or comment with nothing in it.
+    pub(crate) fn empty() -> Self {
+        Self(duolo_core::t("issue.error.empty"))
+    }
+
+    /// A link into another repository where only this checkout's own will do.
+    pub(crate) fn elsewhere(link: &str) -> Self {
+        Self(duolo_core::tf("issue.error.otherRepo", &[("link", &link)]))
     }
 }
 
@@ -242,15 +310,54 @@ impl std::fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
+/// The issue `input` names and the repository it is in. A number (`12`, `#12`) is the checkout's own; a link or
+/// `owner/repo#12` names its repository, which may be another one. In a GitLab checkout `group/project#12` is a
+/// project on the same instance, as GitLab writes it; elsewhere it is on github.com.
+pub(crate) fn locate_issue(repo: &Path, input: &str) -> Result<(ForgeRepo, u64)> {
+    if let Some((project, number)) = gitlab::link(repo, input) {
+        return Ok((ForgeRepo::GitLab(project), number));
+    }
+    let text = input.trim();
+    if let Some((path, n)) = text.split_once('#') {
+        let part = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+        if path.contains('/') && !path.contains("://") && path.split('/').all(part) {
+            // An origin that isn't known (none, another host) leaves `owner/repo#12` to github.com, as before.
+            if let Ok(ForgeRepo::GitLab(own)) = origin(repo) {
+                let project = GitLabRepo { host: own.host, path: path.to_string() };
+                return Ok((ForgeRepo::GitLab(project), number(n)?));
+            }
+        }
+    }
+    let query = parse_query(text).ok_or_else(|| Refusal::invalid(text))?;
+    Ok(match query.repo {
+        Some(github) => (ForgeRepo::GitHub(github), query.number),
+        None => (origin(repo)?, query.number),
+    })
+}
+
+/// Whether `a` and `b` are the same repository (host and path, in any case).
+pub(crate) fn same_repo(a: &ForgeRepo, b: &ForgeRepo) -> bool {
+    match (a, b) {
+        (ForgeRepo::GitHub(a), ForgeRepo::GitHub(b)) => {
+            a.host.eq_ignore_ascii_case(&b.host)
+                && a.owner.eq_ignore_ascii_case(&b.owner)
+                && a.name.eq_ignore_ascii_case(&b.name)
+        }
+        (ForgeRepo::GitLab(a), ForgeRepo::GitLab(b)) => {
+            a.host.eq_ignore_ascii_case(&b.host) && a.path.eq_ignore_ascii_case(&b.path)
+        }
+        _ => false,
+    }
+}
+
 /// Fetch a single issue and its recent comments.
 pub fn fetch(repo: &Path, input: &str) -> Result<Issue> {
-    let query = parse_query(input).ok_or_else(|| Refusal::invalid(input.trim()))?;
-    let gh = Gh::find()?.within(GH_TIMEOUT);
-    let github = match query.repo {
-        Some(github) => github,
-        None => github_repo(repo)?,
+    let github = match locate_issue(repo, input)? {
+        (ForgeRepo::GitHub(github), number) => (github, number),
+        (ForgeRepo::GitLab(project), number) => return gitlab::fetch(&project, number),
     };
-    let (spec, number) = (github.spec(), query.number.to_string());
+    let gh = Gh::find()?.within(GH_TIMEOUT);
+    let (spec, number) = (github.0.spec(), github.1.to_string());
     let args = ["issue", "view", &number, "--repo", &spec, "--json", "number,title,url,body,author,labels,comments"];
     let json = gh.run(repo, &args).map_err(|err| not_found(err, format!("{spec}#{number}")))?;
     parse_issue(&json)
@@ -389,6 +496,74 @@ mod tests {
         GitHubRepo { host: "github.com".into(), owner: owner.into(), name: name.into() }
     }
 
+    /// A checkout whose `origin` is `url`.
+    fn checkout(url: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for args in [vec!["init", "-q"], vec!["remote", "add", "origin", url]] {
+            let ok = std::process::Command::new("git").arg("-C").arg(dir.path()).args(&args).status().unwrap();
+            assert!(ok.success());
+        }
+        dir
+    }
+
+    fn gitlab(path: &str) -> ForgeRepo {
+        ForgeRepo::GitLab(GitLabRepo { host: "gitlab.com".into(), path: path.into() })
+    }
+
+    #[test]
+    fn an_issue_is_where_its_reference_says() {
+        let gh = checkout("https://github.com/acme/shop.git");
+        let at = |input: &str| locate_issue(gh.path(), input).ok();
+        assert_eq!(at("12"), Some((ForgeRepo::GitHub(repo("acme", "shop")), 12)), "a number is the checkout's");
+        assert_eq!(at("#12"), Some((ForgeRepo::GitHub(repo("acme", "shop")), 12)));
+        // Another repository's issue is that repository's, not this one's #12.
+        assert_eq!(at("other/lib#12"), Some((ForgeRepo::GitHub(repo("other", "lib")), 12)));
+        assert_eq!(at("https://github.com/other/lib/issues/12"), Some((ForgeRepo::GitHub(repo("other", "lib")), 12)));
+        assert_eq!(at("https://gitlab.com/g/sub/p/-/issues/4"), Some((gitlab("g/sub/p"), 4)));
+
+        // In a GitLab checkout, `path#N` is a project on the same instance, as GitLab writes it.
+        let gl = checkout("https://gitlab.com/acme/shop.git");
+        let at = |input: &str| locate_issue(gl.path(), input).ok();
+        assert_eq!(at("5"), Some((gitlab("acme/shop"), 5)));
+        assert_eq!(at("acme/lib#5"), Some((gitlab("acme/lib"), 5)));
+        assert_eq!(at("group/sub/lib#5"), Some((gitlab("group/sub/lib"), 5)));
+        assert_eq!(at("acme/lib#x"), None);
+        assert_eq!(at("acme/l b#5"), None);
+
+        // With an origin that isn't GitHub or GitLab, a named repository is still read from github.com.
+        let other = checkout("https://git.example.org/acme/shop.git");
+        let at = |input: &str| locate_issue(other.path(), input).ok();
+        assert_eq!(at("other/lib#12"), Some((ForgeRepo::GitHub(repo("other", "lib")), 12)));
+        assert_eq!(at("12"), None, "a bare number needs a known origin");
+    }
+
+    #[test]
+    fn empty_writing_is_refused_for_what_it_is() {
+        let gh = checkout("https://github.com/acme/shop.git");
+        let said = |r: Result<()>| r.unwrap_err().to_string();
+        assert_eq!(said(manage::create(gh.path(), "  ", "", &[]).map(|_| ())), Refusal::empty().0);
+        assert_eq!(said(manage::comment(gh.path(), "12", " \n")), Refusal::empty().0);
+        assert_eq!(said(manage::set_open(gh.path(), "#0", false)), Refusal::invalid("#0").0);
+    }
+
+    #[test]
+    fn a_review_link_must_be_in_the_checkouts_repository() {
+        let gh = checkout("git@github.com:acme/shop.git");
+        let number = |input: &str| manage::review_number(gh.path(), input);
+        assert_eq!(number("7").unwrap(), 7);
+        assert_eq!(number("#7").unwrap(), 7);
+        assert_eq!(number("https://github.com/Acme/Shop/pull/7/files").unwrap(), 7, "same repository, any case");
+        let err = number("https://github.com/other/lib/pull/5").unwrap_err();
+        assert_eq!(err.to_string(), Refusal::elsewhere("https://github.com/other/lib/pull/5").0);
+        assert!(number("https://gitlab.com/acme/shop/-/merge_requests/5").is_err(), "another host");
+        assert!(number("abc").is_err());
+
+        let gl = checkout("https://gitlab.com/g/sub/shop.git");
+        assert_eq!(manage::review_number(gl.path(), "!3").unwrap(), 3);
+        assert_eq!(manage::review_number(gl.path(), "https://gitlab.com/g/sub/shop/-/merge_requests/3").unwrap(), 3);
+        assert!(manage::review_number(gl.path(), "https://gitlab.com/g/other/-/merge_requests/3").is_err());
+    }
+
     #[test]
     fn issue_queries() {
         let local = |n| Some(IssueQuery { repo: None, number: n });
@@ -479,16 +654,49 @@ mod tests {
         assert_eq!(with_note("A\n", "add a test"), "A\n\nAdditional instructions:\nadd a test\n");
     }
 
+    /// Through the plugin's command, as an agent or a view sends it, against a real host: a review of the
+    /// checkout's own repository by link, `!N` and `#N`, an issue of another project by `path#N`, and a review link
+    /// of another repository, refused before anything is read.
     #[test]
-    fn answers_as_a_task_source() {
-        let mut plugin = Issues;
-        let started = plugin.activate(Arc::new(NoHost)).unwrap();
-        assert_eq!(started.commands, [task_source::LIST, task_source::FETCH]);
+    #[ignore = "set DUOLO_ISSUES_READ_REPO, DUOLO_REVIEW_OWN (a review link of it) and DUOLO_REVIEW_OTHER (one of another repository)"]
+    fn review_links_through_the_command() {
+        let dir = std::env::var("DUOLO_ISSUES_READ_REPO").unwrap();
+        let own = std::env::var("DUOLO_REVIEW_OWN").unwrap();
+        let other = std::env::var("DUOLO_REVIEW_OTHER").unwrap();
         let run = |command: &str, args: &[&str]| {
             let args = args.iter().map(|a| a.to_string()).collect();
             Issues.command(CommandRunParams { command: command.into(), task: None, agent: None, args })
         };
-        assert_eq!(run("close", &[]).unwrap_err().code, ErrorCode::UnknownMethod);
+        let number = own.trim_end_matches('/').rsplit('/').next().unwrap();
+        for input in [own.clone(), format!("!{number}"), format!("#{number}")] {
+            let made = run(command::REVIEW, &[&dir, &input]).unwrap();
+            assert_eq!(made["url"].as_str(), Some(own.as_str()), "{input}");
+            assert!(made["prompt"].as_str().unwrap().contains(&own), "{input}");
+        }
+        let refused = run(command::REVIEW, &[&dir, &other]).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::CommandFailed);
+        assert_eq!(refused.message, Refusal::elsewhere(&other).0);
+        if let Ok(issue) = std::env::var("DUOLO_ISSUE_OTHER") {
+            let (path, n) = issue.split_once('#').unwrap();
+            let draft = run(task_source::FETCH, &[&dir, &issue, ""]).unwrap();
+            assert!(draft["url"].as_str().unwrap().ends_with(&format!("/{path}/-/issues/{n}")), "{draft}");
+        }
+    }
+
+    #[test]
+    fn answers_as_a_task_source() {
+        let mut plugin = Issues;
+        let started = plugin.activate(Arc::new(NoHost)).unwrap();
+        assert_eq!(&started.commands[..2], [task_source::LIST, task_source::FETCH]);
+        assert!(started.commands.iter().any(|c| c == command::CREATE));
+        let run = |command: &str, args: &[&str]| {
+            let args = args.iter().map(|a| a.to_string()).collect();
+            Issues.command(CommandRunParams { command: command.into(), task: None, agent: None, args })
+        };
+        assert_eq!(run("delete", &[]).unwrap_err().code, ErrorCode::UnknownMethod);
+        // A number that isn't one is refused before running anything.
+        assert_eq!(run(command::CLOSE, &["/nowhere", "x"]).unwrap_err().code, ErrorCode::CommandFailed);
+        assert_eq!(run(command::REVIEW, &["/nowhere", "not a review"]).unwrap_err().code, ErrorCode::CommandFailed);
         // Not a number, `#123` or a link: refused before running gh, in the user's language.
         let refused = run(task_source::FETCH, &["/nowhere", "not an issue", ""]).unwrap_err();
         assert_eq!(refused.code, ErrorCode::CommandFailed);

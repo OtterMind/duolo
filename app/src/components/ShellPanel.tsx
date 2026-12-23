@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, Plus, X } from "lucide-react";
+import { ChevronDown, PanelRight, Plus, X } from "lucide-react";
 import { useT } from "../i18n";
 import { closeShell } from "../lib/terminals";
 import { api, type Agent, type Task } from "../lib/api";
@@ -9,25 +9,48 @@ import { StatusIcon } from "../ui";
 import { AgentTerminal } from "./AgentTerminal";
 
 /** The task's shell panel: which shells it has, whether it is open, and the requests to open it. */
-export function useShellPanel(task: Task, onError: (err: unknown) => void) {
+export function useShellPanel(
+  task: Task,
+  onError: (err: unknown) => void,
+  onExternalRequest?: (
+    what: "toggle" | "new" | { show: number },
+    shells: Agent[],
+    newShell: () => Promise<number | undefined>,
+  ) => boolean,
+) {
   const shells = task.agents.filter((a) => a.role === "shell");
   const [shellOpen, setShellOpen] = useState(() =>
     shells.some((s) => isLive(s.status) || (s.setupPending && s.status === "not_started")),
   );
   const [shellHeight, setShellHeight] = useState(0.4);
   const [shellPicked, setShellPicked] = useState<number | null>(null);
+  const openNewShell = (): Promise<number | undefined> =>
+    api.openShell(task.id).then(
+      (id) => {
+        setShellPicked(id);
+        return id;
+      },
+      (err) => {
+        onError(err);
+        return undefined;
+      },
+    );
   const newShell = () => {
     setShellOpen(true);
-    api.openShell(task.id).then(setShellPicked, onError);
+    openNewShell();
   };
   useShellRequests(task.id, (what) => {
+    if (onExternalRequest?.(what, shells, openNewShell)) {
+      if (typeof what === "object") setShellPicked(what.show);
+      return;
+    }
     if (typeof what === "object") {
       setShellOpen(true);
       setShellPicked(what.show);
     } else if (what === "new" || (what === "toggle" && !shellOpen && shells.length === 0)) newShell();
     else setShellOpen((o) => !o);
   });
-  return { shells, shellOpen, setShellOpen, shellHeight, setShellHeight, shellPicked, setShellPicked, newShell };
+  return { shells, shellOpen, setShellOpen, shellHeight, setShellHeight, shellPicked, setShellPicked, newShell, openNewShell };
 }
 
 export function ShellPanel({
@@ -38,6 +61,7 @@ export function ShellPanel({
   onPick,
   onNew,
   onHide,
+  onUndock,
   onError,
 }: {
   task: Task;
@@ -47,6 +71,7 @@ export function ShellPanel({
   onPick(agent: number): void;
   onNew(): void;
   onHide(): void;
+  onUndock?(): void;
   onError(err: unknown): void;
 }) {
   const t = useT();
@@ -86,6 +111,11 @@ export function ShellPanel({
           <Plus size={14} strokeWidth={1.75} />
         </button>
         <span className="grow" />
+        {onUndock && (
+          <button className="icon-btn" title={t("sidePanel.dockRight")} onClick={onUndock}>
+            <PanelRight size={14} strokeWidth={1.75} />
+          </button>
+        )}
         <button className="icon-btn" title={t("shell.hide")} onClick={onHide}>
           <ChevronDown size={14} strokeWidth={1.75} />
         </button>

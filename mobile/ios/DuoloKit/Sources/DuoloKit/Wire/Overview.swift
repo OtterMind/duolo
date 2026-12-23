@@ -734,7 +734,7 @@ public struct Overview: Codable, Hashable, Sendable {
     public var plans: [PlanOverview]
     /// 定时任务。
     public var automations: [AutomationOverview]
-    /// Colors of the theme picked on the computer; nil when the computer uses its built-in look.
+    /// Legacy payload retained for older computers and cached overviews. Never applied to the UI.
     public var theme: PhoneTheme?
     /// What the bot can do and its follow-ups, for the + by its input; nil from computers that don't send it.
     public var botHome: BotHomeOverview?
@@ -885,18 +885,6 @@ public struct PhoneTheme: Codable, Hashable, Sendable {
         (dark ? self.dark : light).compactMapValues(Self.rgb)
     }
 
-    /// Readable colors of both appearances.
-    public struct Colors: Hashable, Sendable {
-        public var light: [String: UInt32]
-        public var dark: [String: UInt32]
-    }
-
-    /// The colors the phone draws with: the computer's theme when it sent one and the user follows it, otherwise nil (built-in colors).
-    public static func colors(_ theme: PhoneTheme?, follow: Bool) -> Colors? {
-        guard follow, let theme else { return nil }
-        return Colors(light: theme.colors(dark: false), dark: theme.colors(dark: true))
-    }
-
     /// `#rrggbb` → `0xRRGGBB`; anything else is nil.
     public static func rgb(_ hex: String) -> UInt32? {
         guard hex.hasPrefix("#"), hex.count == 7, hex.dropFirst().allSatisfy(\.isHexDigit) else { return nil }
@@ -980,6 +968,8 @@ public struct AccountOverview: Codable, Hashable, Sendable, Identifiable {
     public var windows: [UsageWindowOverview]
     public var extra: ExtraUsageOverview?
     public var resetCredits: Int?
+    /// When the subscription renews (Unix milliseconds).
+    public var renewsAt: Int64?
     /// When the usage shown was read (Unix milliseconds); nil while it is being checked.
     public var checkedAt: Int64?
     /// `signedOut` or `failed`.
@@ -998,6 +988,7 @@ public struct AccountOverview: Codable, Hashable, Sendable, Identifiable {
         windows = try c.value(.windows, or: [])
         extra = try c.decodeIfPresent(ExtraUsageOverview.self, forKey: .extra)
         resetCredits = try c.decodeIfPresent(Int.self, forKey: .resetCredits)
+        renewsAt = try c.decodeIfPresent(Int64.self, forKey: .renewsAt)
         checkedAt = try c.decodeIfPresent(Int64.self, forKey: .checkedAt)
         problem = try c.decodeIfPresent(String.self, forKey: .problem)
     }
@@ -1022,6 +1013,8 @@ public struct UsageWindowOverview: Codable, Hashable, Sendable {
 public enum ExtraUsageOverview: Codable, Hashable, Sendable {
     case spend(currency: String, spent: Double, limit: Double?)
     case credits(balance: Double, unlimited: Bool)
+    /// Money paid in ahead and left.
+    case balance(currency: String, balance: Double)
     case unknown
 
     private enum Keys: String, CodingKey { case kind, currency, spent, limit, balance, unlimited }
@@ -1035,6 +1028,8 @@ public enum ExtraUsageOverview: Codable, Hashable, Sendable {
                 limit: try c.decodeIfPresent(Double.self, forKey: .limit))
         case "credits":
             self = .credits(balance: try c.decode(Double.self, forKey: .balance), unlimited: try c.value(.unlimited, or: false))
+        case "balance":
+            self = .balance(currency: try c.decode(String.self, forKey: .currency), balance: try c.decode(Double.self, forKey: .balance))
         default: self = .unknown
         }
     }
@@ -1051,6 +1046,10 @@ public enum ExtraUsageOverview: Codable, Hashable, Sendable {
             try c.encode("credits", forKey: .kind)
             try c.encode(balance, forKey: .balance)
             try c.encode(unlimited, forKey: .unlimited)
+        case .balance(let currency, let balance):
+            try c.encode("balance", forKey: .kind)
+            try c.encode(currency, forKey: .currency)
+            try c.encode(balance, forKey: .balance)
         case .unknown:
             try c.encode("unknown", forKey: .kind)
         }

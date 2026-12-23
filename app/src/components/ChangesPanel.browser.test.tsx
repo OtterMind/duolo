@@ -96,3 +96,99 @@ it("picks a file of the repository shown when the one shown goes", async () => {
   await act(async () => render("later"));
   expect(diffed()).toBe("web/list.ts");
 });
+
+it("opens one GitLab MR, sends only selected feedback and confirms a merge against the displayed head", async () => {
+  const pr = { ...prs[0].pr!, forge: "gitlab" as const, url: "http://localhost:8929/a/b/-/merge_requests/12", head: "abcdef1234", base: "main" };
+  vi.mocked(api.taskPullRequests).mockResolvedValue([{ ...prs[0], name: "", pr }]);
+  const action = vi.spyOn(api, "hostedReview").mockResolvedValue({
+    people: [], files: null, below: [], above: [], retargeted: [], watching: null, reviewers: ["alice"], autoMerge: false, body: "Example", merged: null, log: null, errors: [],
+    threads: [{ id: "abc", resolved: false, resolvable: true, outdated: false, path: "form.ts", line: 12, notes: [{ author: "alice", body: "Check validation" }] }],
+    checks: [{ name: "test", group: "unit", state: "failure", job: "8", run: "5", url: "" }],
+  });
+  const single = { ...task, checkouts: undefined };
+  await act(async () => root.render(<ChangesPanel task={single} stamp="" width="600px" onClose={vi.fn()} onCloseTask={vi.fn()} onSent={vi.fn()} onError={vi.fn()} />));
+  act(() => chip("1/1").click());
+  await act(async () => host.querySelector<HTMLButtonElement>(".pr-row button")!.click());
+  expect(action).toHaveBeenCalledWith(3, "", pr, { kind: "details" });
+  const dialog = document.querySelector<HTMLElement>(".dialog")!;
+  const click = async (text: string) => {
+    const button = [...dialog.querySelectorAll("button")].find((b) => b.textContent?.startsWith(text))!;
+    await act(async () => button.click());
+  };
+  expect(dialog.textContent).toContain("!12");
+  expect(dialog.textContent).toContain("Check validation");
+  await click("Ask agent to fix CI");
+  expect(action).toHaveBeenLastCalledWith(3, "", pr, { kind: "fix", ci: true, threads: [], conflicts: false });
+  act(() => dialog.querySelector<HTMLInputElement>("details .check-row input")!.click());
+  await click("Send feedback to agent");
+  expect(action).toHaveBeenLastCalledWith(3, "", pr, { kind: "fix", ci: false, threads: ["abc"], conflicts: false });
+  await click("Merge →");
+  expect(action).toHaveBeenCalledTimes(3);
+  await click("Merge !12");
+  expect(action).toHaveBeenLastCalledWith(3, "", pr, { kind: "merge", how: "merge", auto: false });
+});
+
+it("watches a review in the background, and sends its failed checks to the agent only when asked", async () => {
+  const pr = { ...prs[0].pr!, forge: "github" as const, head: "abcd012345", base: "main" };
+  vi.mocked(api.taskPullRequests).mockResolvedValue([{ ...prs[0], pr }]);
+  const result = {
+    people: [], files: null, below: [], above: [], retargeted: [], watching: null as boolean | null, reviewers: [], autoMerge: false, body: "", merged: null, log: null, errors: [], threads: [], checks: [],
+  };
+  const action = vi.spyOn(api, "hostedReview").mockResolvedValue(result);
+  await act(async () => root.render(<ChangesPanel task={task} stamp="" width="600px" onClose={vi.fn()} onCloseTask={vi.fn()} onSent={vi.fn()} onError={vi.fn()} />));
+  act(() => chip("1/1").click());
+  await act(async () => host.querySelector<HTMLButtonElement>(".pr-row button")!.click());
+  const toggles = () => [...document.querySelectorAll<HTMLInputElement>(".hosted-body .check-row input")]
+    .filter((i) => /background|agent/.test(i.parentElement!.textContent ?? ""));
+  // Not watched: only the watch toggle; sending failed checks needs a watch.
+  expect(toggles().length).toBe(1);
+  action.mockResolvedValue({ ...result, watching: false });
+  await act(async () => toggles()[0].click());
+  expect(action).toHaveBeenCalledWith(3, "api", pr, { kind: "watch", on: true, fixCi: false });
+  expect(toggles().length).toBe(2);
+  await act(async () => toggles()[1].click());
+  expect(action).toHaveBeenCalledWith(3, "api", pr, { kind: "watch", on: true, fixCi: true });
+  // Nothing is sent from the panel itself: the background watch does it, once per commit.
+  expect(action.mock.calls.some((c) => c[3].kind === "fix")).toBe(false);
+});
+
+it("keeps an open review on the commit shown, and takes a newer push only when asked", async () => {
+  const pr = { ...prs[0].pr!, forge: "gitlab" as const, url: "http://localhost:8930/a/b/-/merge_requests/4", head: "aaaa1111", base: "main" };
+  vi.mocked(api.taskPullRequests).mockResolvedValue([{ ...prs[0], name: "", pr }]);
+  const action = vi.spyOn(api, "hostedReview").mockResolvedValue({
+    people: [], files: null, below: [], above: [], retargeted: [], watching: null, reviewers: [], autoMerge: false, body: "", merged: null, log: null, errors: [], threads: [], checks: [],
+  });
+  const single = { ...task, checkouts: undefined };
+  await act(async () => root.render(<ChangesPanel task={single} stamp="" width="600px" onClose={vi.fn()} onCloseTask={vi.fn()} onSent={vi.fn()} onError={vi.fn()} />));
+  act(() => chip("1/1").click());
+  await act(async () => host.querySelector<HTMLButtonElement>(".pr-row button")!.click());
+  const dialog = () => document.querySelector<HTMLElement>(".dialog")!;
+  expect(dialog().textContent).not.toContain("New commits");
+  // A push: the dialog's own refresh looks at the branch again.
+  const pushed = { ...pr, head: "bbbb2222" };
+  vi.mocked(api.taskPullRequests).mockResolvedValue([{ ...prs[0], name: "", pr: pushed }]);
+  // The host turns down the revision shown: the notice says why, not a second error.
+  action.mockRejectedValueOnce({ code: "refreshPr" });
+  await act(async () => dialog().querySelector<HTMLButtonElement>(`.hosted-row button[title="Refresh"]`)!.click());
+  expect(dialog().textContent).toContain("New commits were pushed: it is now at bbbb2222 → main");
+  expect(action).toHaveBeenLastCalledWith(3, "", pr, { kind: "details" });
+  expect(dialog().querySelector('[role="alert"]')).toBeNull();
+  const load = [...dialog().querySelectorAll("button")].find((b) => b.textContent === "Load new commits")!;
+  await act(async () => load.click());
+  expect(action).toHaveBeenLastCalledWith(3, "", pushed, { kind: "details" });
+  expect(dialog().textContent).not.toContain("New commits");
+});
+
+it("shows no review chip for a repository with nowhere to open one", async () => {
+  const single = { ...task, checkouts: undefined };
+  const render = () => root.render(<ChangesPanel task={single} stamp="" width="600px" onClose={vi.fn()} onCloseTask={vi.fn()} onSent={vi.fn()} onError={vi.fn()} />);
+  vi.mocked(api.taskPullRequests).mockResolvedValue([{ name: "", branch: "x", pr: null, error: "This repository has no remote.", unhosted: true }]);
+  await act(async () => render());
+  expect(chip("PR")).toBeUndefined();
+  // A host that failed to answer is still said.
+  act(() => root.unmount());
+  root = createRoot(host);
+  vi.mocked(api.taskPullRequests).mockResolvedValue([{ name: "", branch: "x", pr: null, error: "gh failed", unhosted: false }]);
+  await act(async () => render());
+  expect(chip("PR").querySelector(".warn")).not.toBeNull();
+});

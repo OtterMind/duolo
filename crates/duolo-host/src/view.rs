@@ -613,6 +613,10 @@ pub struct AppearanceView {
     /// 0–100.
     pub sound_volume: u8,
     pub sound_muted: bool,
+    /// Contrast of borders and secondary text, in percent.
+    pub appearance_contrast: u8,
+    /// How solid floating surfaces are, in percent.
+    pub glass_opacity: u8,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -633,6 +637,8 @@ pub struct ThemeView {
     pub plugin: String,
     /// `light` or `dark`: the page's `color-scheme`.
     pub base: &'static str,
+    /// Groups the variants of one look into one card; `None` means the plugin groups them.
+    pub family: Option<String>,
     /// CSS variable (without `--`) → value.
     pub vars: BTreeMap<String, String>,
     pub wallpaper: Option<WallpaperView>,
@@ -676,6 +682,7 @@ pub fn appearance(paths: &Paths, registry: &duolo_plugin_host::Registry) -> Appe
             label: t.label,
             plugin: t.plugin,
             base: t.base.name(),
+            family: t.family,
             vars: t.resolved.vars,
             wallpaper: t.wallpaper.map(|w| WallpaperView {
                 plugin: w.plugin,
@@ -715,6 +722,8 @@ pub fn appearance(paths: &Paths, registry: &duolo_plugin_host::Registry) -> Appe
             .collect(),
         sound_volume: settings.sound_volume(),
         sound_muted: settings.sound_muted(),
+        appearance_contrast: settings.appearance_contrast(),
+        glass_opacity: settings.glass_opacity(),
     }
 }
 
@@ -853,6 +862,9 @@ pub struct PluginView {
     pub name: String,
     /// 单色 SVG，界面当作遮罩用；没有时显示首字母。
     pub icon: Option<String>,
+    /// Optional multicolor SVG logo used on desktop when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
     /// 图标的颜色，没有时跟随文字颜色。
     pub color: Option<String>,
     /// 能不能用来审阅。
@@ -882,17 +894,19 @@ pub struct PluginView {
 }
 
 impl PluginView {
-    /// `plugin` as `engine` runs it: whether and how it reviews also depends on a `review_command` in config.toml.
-    pub fn new(plugin: &Plugin, engine: &Engine) -> Self {
+    /// `custom_review`: a `review_command` in config.toml reviews in every agent's place ([`Engine::custom_review`]).
+    /// Without the engine, so its lock isn't held for all of them.
+    pub fn new(plugin: &Plugin, custom_review: bool) -> Self {
         Self {
             id: plugin.id().into(),
             package: plugin.package(),
             name: plugin.name().into(),
             icon: plugin.icon().map(Into::into),
+            logo: plugin.logo().map(Into::into),
             color: plugin.icon_color().map(Into::into),
-            reviews: engine.reviews_in_background(&plugin.kind()),
+            reviews: custom_review || plugin.reviews(),
             chat: plugin.chat().is_some(),
-            reviews_read_only: engine.reviews_read_only(&plugin.kind()),
+            reviews_read_only: !custom_review && plugin.reviews_read_only(),
             accounts: plugin.account_env().is_some(),
             permissions: plugin.permissions(),
             chat_permissions: duolo_engine::chat_permissions(plugin),
@@ -1765,29 +1779,59 @@ pub struct FileChangeView {
 
 impl From<duolo_git::Changes> for ChangesView {
     fn from(c: duolo_git::Changes) -> Self {
-        use duolo_git::ChangeKind;
-        let files = c
-            .files
-            .into_iter()
-            .map(|f| FileChangeView {
-                kind: match f.kind {
-                    ChangeKind::Added => "added",
-                    ChangeKind::Modified => "modified",
-                    ChangeKind::Deleted => "deleted",
-                    ChangeKind::Renamed => "renamed",
-                },
-                path: f.path,
-                old_path: f.old_path,
-                insertions: f.insertions,
-                deletions: f.deletions,
-                binary: f.binary,
-            })
-            .collect();
+        let files = c.files.into_iter().map(FileChangeView::from).collect();
         Self { from: c.from, to: c.to, files, more: c.more, uncommitted: c.uncommitted, commits: c.commits }
     }
 }
 
-/// 一个文件的 diff。
+impl From<duolo_git::FileChange> for FileChangeView {
+    fn from(f: duolo_git::FileChange) -> Self {
+        use duolo_git::ChangeKind;
+        FileChangeView {
+            kind: match f.kind {
+                ChangeKind::Added => "added",
+                ChangeKind::Modified => "modified",
+                ChangeKind::Deleted => "deleted",
+                ChangeKind::Renamed => "renamed",
+            },
+            path: f.path,
+            old_path: f.old_path,
+            insertions: f.insertions,
+            deletions: f.deletions,
+            binary: f.binary,
+        }
+    }
+}
+
+/// One file of a pull request on its host (see `duolo_git::RemoteFile`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteFileView {
+    pub file: FileChangeView,
+    pub diff: FileDiffView,
+    /// null where the host keeps no "viewed" mark (GitLab).
+    pub viewed: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteFilesView {
+    pub files: Vec<RemoteFileView>,
+    pub more: bool,
+}
+
+impl From<duolo_git::RemoteFiles> for RemoteFilesView {
+    fn from(r: duolo_git::RemoteFiles) -> Self {
+        let files = r
+            .files
+            .into_iter()
+            .map(|f| RemoteFileView { file: f.change.into(), diff: f.diff.into(), viewed: f.viewed })
+            .collect();
+        Self { files, more: r.more }
+    }
+}
+
+/// The diff of one file.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDiffView {
@@ -1843,6 +1887,48 @@ impl From<duolo_git::FileDiff> for FileDiffView {
     }
 }
 
+/// One entry in a task's workspace file tree.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskFileEntryView {
+    pub path: String,
+    pub dir: bool,
+}
+
+/// Workspace file listing for the Files tab in the task side panel.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskFilesView {
+    pub entries: Vec<TaskFileEntryView>,
+    pub truncated: bool,
+}
+
+impl From<duolo_engine::ops::TaskFiles> for TaskFilesView {
+    fn from(f: duolo_engine::ops::TaskFiles) -> Self {
+        Self {
+            entries: f.entries.into_iter().map(|e| TaskFileEntryView { path: e.path, dir: e.dir }).collect(),
+            truncated: f.truncated,
+        }
+    }
+}
+
+/// Read-only preview of a single file in a task's workspace.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskFileContentView {
+    pub path: String,
+    pub content: String,
+    pub binary: bool,
+    pub too_large: bool,
+    pub truncated: bool,
+}
+
+impl From<duolo_engine::ops::TaskFileContent> for TaskFileContentView {
+    fn from(f: duolo_engine::ops::TaskFileContent) -> Self {
+        Self { path: f.path, content: f.content, binary: f.binary, too_large: f.too_large, truncated: f.truncated }
+    }
+}
+
 /// 合并的结果。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1875,6 +1961,8 @@ pub struct MergeCheckView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrTargetView {
+    pub forge: Option<duolo_git::Forge>,
+    pub template: Option<String>,
     pub remote: String,
     pub head: String,
     pub branches: Vec<String>,
@@ -1886,11 +1974,43 @@ pub struct PrTargetView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestView {
+    pub forge: Option<duolo_git::Forge>,
     pub url: String,
     /// 这个分支本来就有开着的 PR，只推送了新提交。
     pub existed: bool,
     /// The remote's host when it isn't on GitHub: the branch was only pushed (`url`: the server's link, or empty).
     pub pushed_only: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReviewBase {
+    pub branch: String,
+    pub title: String,
+    pub forge: duolo_git::Forge,
+    pub number: u64,
+}
+
+/// One repository of a task and what checking its code host found.
+#[derive(Debug, Serialize)]
+pub struct HostingCheckView {
+    pub name: String,
+    #[serde(flatten)]
+    pub diagnosis: duolo_git::Diagnosis,
+}
+
+/// What a review action returns: the engine's outcome, with the remote files in the client's diff shape.
+#[derive(Debug, Serialize)]
+pub struct HostedResult {
+    #[serde(flatten)]
+    pub outcome: duolo_engine::hosted::Outcome,
+    pub files: Option<RemoteFilesView>,
+}
+
+impl From<duolo_engine::hosted::Outcome> for HostedResult {
+    fn from(mut outcome: duolo_engine::hosted::Outcome) -> Self {
+        let files = outcome.files.take().map(RemoteFilesView::from);
+        Self { outcome, files }
+    }
 }
 
 /// A task's repository and its branch's pull request (see `changes::task_pull_requests`).
@@ -1901,11 +2021,17 @@ pub struct RepoPrView {
     pub branch: String,
     pub pr: Option<PrStatusView>,
     pub error: Option<String>,
+    /// No remote, or one on a host Duolo only pushes to: no reviews to show.
+    pub unhosted: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrStatusView {
+    pub forge: duolo_git::Forge,
+    pub head: String,
+    pub base: String,
+    pub mergeable: &'static str,
     pub number: u64,
     pub url: String,
     pub title: String,
@@ -2167,10 +2293,13 @@ mod tests {
             &duolo_plugin_host::Registry::load(&paths, &duolo_plugin_host::Builtins::new(duolo_builtins::manifests())),
         );
         let ids: Vec<&str> = view.themes.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["duolo.theme-dark/dark", "duolo.theme-light/light", "acme.sakura/sakura"]);
-        let sakura = &view.themes[2];
+        assert_eq!(ids[0], "duolo.theme-dark/dark");
+        assert_eq!(ids.last().copied(), Some("acme.sakura/sakura"));
+        let sakura = view.themes.iter().find(|t| t.id == "acme.sakura/sakura").unwrap();
         assert_eq!((sakura.base, sakura.vars["bg"].as_str()), ("light", "#fff5f7"));
-        assert_eq!(view.themes[0].vars["bg"], "#161616");
+        assert_eq!(sakura.family, None, "a theme without a family is grouped by its plugin");
+        assert_eq!(view.themes[0].vars["bg"], "#0a0a0c");
+        assert_eq!((view.appearance_contrast, view.glass_opacity), (100, 80));
         assert_eq!(
             (view.theme.as_str(), view.theme_light.as_str(), view.theme_dark.as_str()),
             ("auto", "acme.sakura/sakura", "duolo.theme-dark/dark")

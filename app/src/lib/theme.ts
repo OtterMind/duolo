@@ -1,6 +1,7 @@
 // The theme: CSS variables from a theme plugin, set on top of the defaults in styles.css (see
 // docs/plugin-p0.md, "Appearance"). The backend resolves every color; this file picks the theme for the
-// system's light or dark mode, applies it, and handles previews from Settings → Appearance.
+// system's light or dark mode, applies it together with the two Interface sliders, and remembers all of it
+// so the next start paints the same thing before the backend answers.
 
 import { api, type Appearance, type ThemeView } from "./api";
 import { applyVisuals } from "./visuals";
@@ -8,20 +9,22 @@ import { refreshTerminalColors } from "./terminals";
 
 import { AUTO, pickTheme } from "./themeChoice";
 import { readThemeCache, writeThemeCache } from "./themeCache";
+import { CONTRAST_TOKENS, DEFAULT_CONTRAST, DEFAULT_GLASS, withContrast } from "./interface";
 
 export { AUTO, DEFAULT_DARK, DEFAULT_LIGHT, pickTheme } from "./themeChoice";
 
 let appearance: Appearance | null = null;
-let preview: ThemeView | null = null;
 let appliedVars: Record<string, string> = {};
 let appearanceRequest = 0;
 let savedSettingsVersion = 0;
+/** The Interface sliders while they are being dragged, before they are saved. */
+let interfacePreview: { contrast: number; glass: number } | null = null;
 const listeners = new Set<() => void>();
 const media = window.matchMedia("(prefers-color-scheme: dark)");
 
-/** The theme on screen: the one being previewed, or the user's choice. */
+/** The theme on screen: the user's choice for the system's mode. */
 export function shownTheme(): ThemeView | undefined {
-  return preview ?? (appearance ? pickTheme(appearance, media.matches) : undefined);
+  return appearance ? pickTheme(appearance, media.matches) : undefined;
 }
 
 export function currentAppearance() {
@@ -38,18 +41,32 @@ function setVars(vars: Record<string, string>, base: string) {
   root.style.colorScheme = base;
 }
 
+/** The Interface sliders as they are on screen: the ones being dragged, else the saved ones. */
+function interfaceValues() {
+  return interfacePreview ?? {
+    contrast: appearance?.appearanceContrast ?? DEFAULT_CONTRAST,
+    glass: appearance?.glassOpacity ?? DEFAULT_GLASS,
+  };
+}
+
+function paint(vars: Record<string, string>, base: string, contrast: number, glass: number) {
+  setVars(withContrast(vars, base === "light" ? "light" : "dark", contrast), base);
+  document.documentElement.style.setProperty("--glass-opacity", `${glass}%`);
+}
+
 /** Paints the theme remembered from the last run, synchronously, so a light theme doesn't start dark while
  *  `loadAppearance` waits for the backend. */
 export function applyCachedTheme() {
   const cached = readThemeCache(media.matches);
-  if (cached) setVars(cached.vars, cached.base);
+  if (cached) paint(cached.vars, cached.base, cached.contrast ?? DEFAULT_CONTRAST, cached.glass ?? DEFAULT_GLASS);
 }
 
 function apply() {
   const theme = shownTheme();
-  setVars(theme?.vars ?? {}, theme?.base ?? "");
-  // Remember the choice, not a preview, for the next start.
-  if (appearance && !preview) writeThemeCache(appearance);
+  const { contrast, glass } = interfaceValues();
+  paint(theme?.vars ?? {}, theme?.base ?? "", contrast, glass);
+  // Remember the choice for the next start.
+  if (appearance) writeThemeCache(appearance);
   applyVisuals(appearance?.visuals ?? [], theme?.plugin);
   refreshTerminalColors();
   listeners.forEach((listener) => listener());
@@ -64,20 +81,35 @@ export async function loadAppearance(): Promise<void> {
   // A plugin change can overlap a settings write. Read both together after the write.
   if (version !== savedSettingsVersion) return loadAppearance();
   appearance = next;
-  if (preview) preview = next.themes.find((t) => t.id === preview?.id) ?? null;
   apply();
 }
 media.addEventListener("change", () => appearance?.theme === AUTO && apply());
 
-/** Shows a theme without saving it, until `keepPreview` or `endPreview`. */
-export function previewTheme(theme: ThemeView) {
-  preview = theme;
+/** Shows the Interface sliders while they are dragged, until `saveInterface` or `endInterfacePreview`.
+ *  Only the variables the sliders write are repainted, so a drag stays cheap. */
+export function previewInterface(contrast: number, glass: number) {
+  interfacePreview = { contrast, glass };
+  const theme = shownTheme();
+  const vars = withContrast(theme?.vars ?? {}, theme?.base === "light" ? "light" : "dark", contrast);
+  const root = document.documentElement;
+  for (const name of CONTRAST_TOKENS) {
+    if (vars[name]) root.style.setProperty(`--${name}`, vars[name]);
+  }
+  root.style.setProperty("--glass-opacity", `${glass}%`);
+}
+
+export function endInterfacePreview() {
+  if (!interfacePreview) return;
+  interfacePreview = null;
   apply();
 }
 
-export function endPreview() {
-  if (!preview) return;
-  preview = null;
+/** Saves the two Interface sliders and shows them. */
+export async function saveInterface(contrast: number, glass: number) {
+  await api.setInterface(contrast, glass);
+  ++savedSettingsVersion;
+  interfacePreview = null;
+  if (appearance) appearance = { ...appearance, appearanceContrast: contrast, glassOpacity: glass };
   apply();
 }
 
@@ -86,7 +118,6 @@ export async function saveAppearance(theme: string, themeLight: string, themeDar
   await api.setAppearance(theme, themeLight, themeDark);
   ++savedSettingsVersion;
   if (appearance) appearance = { ...appearance, theme, themeLight, themeDark };
-  preview = null;
   apply();
 }
 

@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { X } from "lucide-react";
 
 import { useT } from "../i18n";
 import type { Image } from "../lib/api";
 import type { DraftImage } from "../lib/images";
 import { imageUrl } from "../lib/platform";
+import { ImageViewer } from "./ImageViewer";
 
 /** The images waiting to go with the message being written, each with a button to take it out. */
 export function DraftImages({ images, onRemove }: { images: DraftImage[]; onRemove(key: number): void }) {
@@ -37,25 +38,7 @@ export function MessageImages({ images }: { images: Image[] }) {
           </button>
         ))}
       </div>
-      {open && <ImageViewer image={open} onClose={() => setOpen(null)} />}
+      {open && <ImageViewer src={imageUrl(open)} alt={t("chat.image")} onClose={() => setOpen(null)} />}
     </>
-  );
-}
-
-function ImageViewer({ image, onClose }: { image: Image; onClose(): void }) {
-  const t = useT();
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
-  return (
-    <div className="scrim image-viewer" role="dialog" aria-label={t("chat.image")} onMouseDown={onClose}>
-      <img src={imageUrl(image)} alt={t("chat.image")} />
-    </div>
   );
 }

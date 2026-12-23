@@ -635,6 +635,9 @@ pub struct AccountOverview {
     /// Codex: usage resets left.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset_credits: Option<u32>,
+    /// When the subscription renews (Unix milliseconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renews_at: Option<u64>,
     /// When the usage shown was read (Unix milliseconds); absent while it is being checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked_at: Option<u64>,
@@ -684,6 +687,8 @@ pub enum ExtraUsageOverview {
         #[serde(default)]
         unlimited: bool,
     },
+    /// Money paid in ahead and left (DeepSeek, Kimi). Phones that don't know it show nothing.
+    Balance { currency: String, balance: f64 },
 }
 
 /// 一条推送通知：哪个任务、现在什么状态、显示哪句话。文字由手机按自己的语言拼（`state.<code>`）。
@@ -826,8 +831,7 @@ pub struct Overview {
     /// The bot asks you to pick one of a few options (see [`crate::BotAsk`]): one more thing waiting for you. Old phones ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_ask: Option<BotAskOverview>,
-    /// The computer's theme, when the user picked one there; the phone uses it unless its own setting says
-    /// not to. Old phones ignore it.
+    /// Legacy desktop colors. New hosts omit this field and phones choose their own appearance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<PhoneTheme>,
     /// What this computer can do beyond the first version, by name ([`feature`]); phones grey out the rest and say
@@ -966,10 +970,7 @@ pub struct BotWakeOverview {
     pub when: String,
 }
 
-/// Phone palette colors (`#rrggbb`) by name, for light and dark mode (the same when the theme has one mode).
-/// Names: `bg`, `raised`, `bubble`, `button`, `text`, `muted`, `dim`, `line`, `green`, `onGreen`,
-/// `greenText`, `greenSoft`, `wait`, `bad`, `write`, `review`, `gray` (see docs/mobile.md). Unknown names are
-/// ignored and missing ones keep the phone's own color.
+/// Legacy palette retained for wire and cached overview compatibility.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhoneTheme {

@@ -2,55 +2,32 @@ import DuoloKit
 import SwiftUI
 import UIKit
 
-/// The computer's theme colors (nil: the built-in pairs). `Palette` reads them while a view draws, so Observation
-/// redraws the views that use them in place when they change, like Compose does on Android. The view tree is not
-/// rebuilt, so navigation and drafts survive a theme change.
-@Observable final class ThemeColors: @unchecked Sendable {
-    static let shared = ThemeColors()
-    var colors: PhoneTheme.Colors?
-}
-
-/// 颜色，浅色和深色成对，跟随系统。和 Android 的 Theme.kt 一致。
-/// When the computer sends its theme (and the user follows it), the theme's color of the same name replaces the built-in one.
-/// Read these inside a view's body (not into a stored constant), so the view redraws when the theme changes.
+/// Phone colors depend only on the local appearance, including when paired with older desktops.
 enum Palette {
-    static var bg: Color { pair("bg", 0xFFFFFF, 0x161616) }
-    static var raised: Color { pair("raised", 0xF3F5F7, 0x222222) }
-    static var bubble: Color { pair("bubble", 0xEEF1F4, 0x262626) }
-    static var button: Color { pair("button", 0xE1E5EA, 0x2E2E2E) }
-    static var text: Color { pair("text", 0x1C2127, 0xE4E4E4) }
-    static var muted: Color { pair("muted", 0x57606E, 0xA3A3A3) }
-    static var dim: Color { pair("dim", 0x66707E, 0x8C8C8C) }
-    static var line: Color { pair("line", 0xE7EAEE, 0x2A2A2A) }
+    static let bg = pair(0xFFFFFF, 0x161616)
+    static let raised = pair(0xF3F5F7, 0x222222)
+    static let bubble = pair(0xEEF1F4, 0x262626)
+    static let button = pair(0xE1E5EA, 0x2E2E2E)
+    static let text = pair(0x1C2127, 0xE4E4E4)
+    static let muted = pair(0x57606E, 0xA3A3A3)
+    static let dim = pair(0x66707E, 0x8C8C8C)
+    static let line = pair(0xE7EAEE, 0x2A2A2A)
 
-    static var green: Color { pair("green", 0x07C160, 0x07C160) }
+    static let green = pair(0x07C160, 0x07C160)
     /// 绿色按钮上的字。
-    static var onGreen: Color { pair("onGreen", 0x04210F, 0x04210F) }
+    static let onGreen = pair(0x04210F, 0x04210F)
     /// 写成文字的绿：浅色主题用深一档，不然看不清。
-    static var greenText: Color { pair("greenText", 0x007A3A, 0x07C160) }
-    static var greenSoft: Color { pair("greenSoft", 0xE6F8EF, 0x14301F) }
+    static let greenText = pair(0x007A3A, 0x07C160)
+    static let greenSoft = pair(0xE6F8EF, 0x14301F)
 
     /// 状态色，参照 GitHub（Primer）：浅色主题暗一档、深色主题亮一档；状态图标和状态文字用同一组，和电脑一致。
-    static var wait: Color { pair("wait", 0x9A6700, 0xD29922) }
-    static var bad: Color { pair("bad", 0xD1242F, 0xF85149) }
-    static var write: Color { pair("write", 0x0969DA, 0x4493F8) }
-    static var review: Color { pair("review", 0x8250DF, 0xAB7DF8) }
-    static var gray: Color { pair("gray", 0x59636E, 0x9198A1) }
+    static let wait = pair(0x9A6700, 0xD29922)
+    static let bad = pair(0xD1242F, 0xF85149)
+    static let write = pair(0x0969DA, 0x4493F8)
+    static let review = pair(0x8250DF, 0xAB7DF8)
+    static let gray = pair(0x59636E, 0x9198A1)
     /// The tab bar's icons not shown: brighter than `dim` in the dark, over the glass (docs/design/mobile-tabbar).
-    static var tabIcon: Color { pair("tabIcon", 0x59636E, 0xD1D7E0) }
-
-    private static func pair(_ name: String, _ light: UInt32, _ dark: UInt32) -> Color {
-        // Read now, while the caller draws: this is what Observation tracks.
-        let theme = ThemeColors.shared.colors
-        return Color(uiColor: UIColor {
-            $0.userInterfaceStyle == .dark ? rgb(theme?.dark[name] ?? dark) : rgb(theme?.light[name] ?? light)
-        })
-    }
-
-    private static func rgb(_ hex: UInt32) -> UIColor {
-        UIColor(
-            red: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
-    }
+    static let tabIcon = pair(0x59636E, 0xD1D7E0)
 }
 
 extension Font {
@@ -195,15 +172,15 @@ enum StateFill {
     static let faint = pair(0x818B98, 0x656C76)
     /// 实心圆上的感叹号、数字。
     static let ink = pair(0xFFFFFF, 0x0D1117)
+}
 
-    private static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
-        Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? rgb(dark) : rgb(light) })
-    }
-
-    private static func rgb(_ hex: UInt32) -> UIColor {
-        UIColor(
+/// Resolve at draw time so changing the phone appearance also updates existing views.
+private func pair(_ light: UInt32, _ dark: UInt32) -> Color {
+    Color(uiColor: UIColor { traits in
+        let hex = traits.userInterfaceStyle == .dark ? dark : light
+        return UIColor(
             red: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
-    }
+    })
 }
 
 struct StatusStyle {

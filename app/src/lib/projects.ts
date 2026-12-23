@@ -246,7 +246,7 @@ export type AddPlan =
   /** Several lines that are not all URLs. */
   | { kind: "mixed" };
 
-const URL_LIKE = /^(?:(?:https?|ssh|git|file):\/\/\S+|[\w.-]+@[\w.-]+:\S+|[\w-]+(?:\.[\w-]+)+\/[^\s/]+\/[^\s/]+\/?)$/i;
+const URL_LIKE = /^(?:(?:https?|ssh|git|file):\/\/\S+|[\w.-]+@[\w.-]+:\S+|[\w-]+(?:\.[\w-]+)+(?::\d+)?(?:\/[^\s/]+){2,}\/?)$/i;
 const PATH_LIKE = /^(?:\/|[a-z]:[\\/]|\\\\)/i;
 
 /** Reads the Add Project box: a URL without its scheme (`github.com/owner/repo`) is cloned over https. */
@@ -254,7 +254,7 @@ export function addPlanOf(text: string): AddPlan {
   const lines = text.split(/\s*\n\s*/).map((l) => l.trim()).filter(Boolean);
   if (lines.length === 0) return { kind: "empty" };
   if (lines.every((l) => URL_LIKE.test(l))) {
-    return { kind: "clone", urls: lines.map((l) => (/^[\w-]+(?:\.[\w-]+)+\//.test(l) ? `https://${l}` : l)) };
+    return { kind: "clone", urls: lines.map((l) => (/^[\w-]+(?:\.[\w-]+)+(?::\d+)?\//.test(l) ? `https://${l}` : l)) };
   }
   if (lines.length > 1) return { kind: "mixed" };
   if (PATH_LIKE.test(lines[0])) return { kind: "folder", path: lines[0] };

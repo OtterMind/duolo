@@ -24,6 +24,7 @@ describe("pickTheme", () => {
     expect(pickTheme(choice(AUTO, "removed/x"), false)?.id).toBe(DEFAULT_LIGHT);
     expect(pickTheme(choice(AUTO, DEFAULT_LIGHT, "removed/x"), true)?.id).toBe(DEFAULT_DARK);
     expect(pickTheme(choice("removed/x"), false)?.id).toBe(DEFAULT_DARK);
+    expect(pickTheme(choice("removed/light"), false)?.id).toBe(DEFAULT_LIGHT);
   });
 
   it("uses an enabled theme when the built-in fallback is off", () => {

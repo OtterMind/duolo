@@ -94,7 +94,10 @@ struct TaskView: View {
         return links
     }
 
-    var body: some View {
+    // The Select Text sheet hangs here, not on the message: a message can leave the shown window while it is open.
+    var body: some View { screen.hostsSelectText() }
+
+    @ViewBuilder private var screen: some View {
         let t = model.t
         VStack(spacing: 0) {
             if isBot, let home {
@@ -144,9 +147,9 @@ struct TaskView: View {
             Text(t("confirm.closeBody", ["branch": row?.task.branch ?? ""]))
         }
         .sheet(isPresented: $reviewing) {
-            if let row { ReviewSheet(task: row.task).showsProblems().environment(model).presentationDetents([.medium]) }
+            if let row { ReviewSheet(task: row.task).hostsSelectText().showsProblems().environment(model).presentationDetents([.medium]) }
         }
-        .sheet(isPresented: $reviewPage) { ReviewPage(id: id).showsProblems().environment(model) }
+        .sheet(isPresented: $reviewPage) { ReviewPage(id: id).hostsSelectText().showsProblems().environment(model) }
         .onChange(of: model.reviewIntent, initial: true) { _, next in
             guard next == id else { return }
             model.reviewIntent = nil
@@ -393,7 +396,7 @@ struct TaskView: View {
             }
             if row.task.repliesUnseen && all.count <= shown { repliesUnseenLine(row) }
             if timeline.items.isEmpty && !showEarlier && !row.task.repliesUnseen {
-                ProgressView().frame(maxWidth: .infinity).padding(40).opacity(row.task.seq > 0 ? 1 : 0)
+                NoConversation(row: row, stored: model.opened(id)?.live.last ?? 0, sending: !sent.isEmpty || !model.pending(for: id).isEmpty)
             }
             ForEach(items) { entry in
                 Group {
@@ -845,8 +848,10 @@ struct Bubble: View {
         VStack(alignment: .trailing, spacing: 6) {
             if !images.isEmpty { MessageImages(images: images) }
             if !text.isEmpty {
-                Text(text).textSelection(.enabled).padding(.horizontal, 16).padding(.vertical, 10)
+                Text(text).padding(.horizontal, 16).padding(.vertical, 10)
                     .background(Palette.bubble, in: .rect(cornerRadius: 20))
+                    .contentShape(.contextMenuPreview, .rect(cornerRadius: 20))
+                    .copyMenu(text)
                     .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 48)
             }
         }
@@ -937,6 +942,9 @@ struct PendingBubble: View {
                 if !text.isEmpty {
                     Text(text).foregroundStyle(Palette.muted).padding(.horizontal, 16).padding(.vertical, 10)
                         .overlay(RoundedRectangle(cornerRadius: 20).stroke(failed ? Palette.bad : Palette.dim, style: .init(lineWidth: 1, dash: [4, 3])))
+                        .contentShape(.contextMenuPreview, .rect(cornerRadius: 20))
+                        // Not delivered yet, or failed: copy it to change and send again.
+                        .copyMenu(text)
                 }
             }
             // Looked at again every few seconds: past a while it says the network is slow.
@@ -1444,9 +1452,11 @@ private enum ParsedMarkdown {
 }
 
 struct MarkdownText: View {
+    private let markdown: String
     private let blocks: [MarkdownBlock]
 
     init(_ markdown: String) {
+        self.markdown = markdown
         blocks = ParsedMarkdown.blocks(markdown)
     }
 
@@ -1470,8 +1480,8 @@ struct MarkdownText: View {
                 }
             }
         }
-        .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .copyMenu(markdown)
     }
 
     private static func inline(_ text: String) -> AttributedString {
@@ -1526,6 +1536,108 @@ struct MarkdownText: View {
             .background(header ? Palette.raised : Palette.bg)
     }
 
+}
+
+extension View {
+    /// Long press: copy the whole message, or open it where any part of it can be selected. SwiftUI's own text
+    /// selection only copies a `Text` whole, and a message is many of them.
+    func copyMenu(_ text: String) -> some View { modifier(CopyMenu(text: text)) }
+}
+
+extension View {
+    /// Shows the Select Text sheet for the messages inside, with the text as it was when asked: a message that scrolls out
+    /// of the shown window, or grows as the agent writes, neither closes it nor clears the selection. Every sheet with
+    /// messages hosts its own: one inherits its presenter's, which can't present over it.
+    func hostsSelectText() -> some View { modifier(SelectTextHost()) }
+}
+
+private struct SelectedText: Identifiable {
+    let id = UUID()
+    let text: String
+}
+
+private struct SelectTextKey: EnvironmentKey {
+    static let defaultValue: (@MainActor @Sendable (String) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    fileprivate var selectText: (@MainActor @Sendable (String) -> Void)? {
+        get { self[SelectTextKey.self] }
+        set { self[SelectTextKey.self] = newValue }
+    }
+}
+
+private struct SelectTextHost: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @State private var selected: SelectedText?
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.selectText) { selected = SelectedText(text: $0) }
+            .sheet(item: $selected) { SelectTextSheet(text: $0.text).environment(model) }
+    }
+}
+
+private struct CopyMenu: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Environment(\.selectText) private var hosted
+    let text: String
+    /// Outside a host (review pages): the sheet hangs on the message itself, which stays put there.
+    @State private var selecting: SelectedText?
+
+    func body(content: Content) -> some View {
+        content
+            .contextMenu {
+                Button { UIPasteboard.general.string = text } label: { Label(model.t("menu.copy"), systemImage: "doc.on.doc") }
+                Button {
+                    if let hosted { hosted(text) } else { selecting = SelectedText(text: text) }
+                } label: { Label(model.t("mobile.selectText"), systemImage: "selection.pin.in.out") }
+            }
+            .sheet(item: $selecting) { SelectTextSheet(text: $0.text).environment(model) }
+    }
+}
+
+/// A message on its own, as plain text: drag the handles to select any part of it and copy that.
+private struct SelectTextSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let text: String
+
+    var body: some View {
+        let t = model.t
+        NavigationStack {
+            SelectableText(text: text)
+                .background(Palette.bg)
+                .navigationTitle(t("mobile.selectText"))
+                .navigationBarTitleDisplayMode(.inline)
+                // No copy button: the selection's own menu copies what is selected, the long press copied the whole.
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("common.done")) { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// UITextView, because a SwiftUI `Text` can't select part of itself.
+private struct SelectableText: UIViewRepresentable {
+    let text: String
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false
+        view.isSelectable = true
+        view.backgroundColor = .clear
+        view.textColor = .label
+        let font = UIFont(name: "Mona Sans", size: 16) ?? .systemFont(ofSize: 16)
+        view.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: font)
+        view.adjustsFontForContentSizeCategory = true
+        view.textContainerInset = UIEdgeInsets(top: 16, left: 12, bottom: 32, right: 12)
+        view.alwaysBounceVertical = true
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        if view.text != text { view.text = text }
+    }
 }
 
 /// 表格的格子按行依次排：每列和这一列最宽的格子一样宽（最宽 240pt，再长折行），每行和这一行最高的格子一样高。
@@ -1588,5 +1700,63 @@ enum ChangesAvailability {
         case .needsGit: t("mobile.changes.inPlace")
         case .feature(let availability): availability.explanation(t)
         }
+    }
+}
+
+/// In place of a conversation with nothing in it (`EmptyConversation`): it spins only while its events are on their way.
+private struct NoConversation: View {
+    @Environment(AppModel.self) private var model
+    let row: TaskRow
+    /// The last of its events on the phone.
+    let stored: Int64
+    let sending: Bool
+    @State private var waited = false
+    /// Counts the times it was asked for again: each waits anew.
+    @State private var tries = 0
+
+    private var missing: Bool { stored < row.task.seq }
+
+    private struct Wait: Hashable {
+        let missing, online: Bool
+        let tries: Int
+    }
+
+    var body: some View {
+        let t = model.t
+        // A container of its own, not a Group: the wait below must outlive the change of what is shown.
+        ZStack {
+            switch EmptyConversation.of(seq: row.task.seq, stored: stored, state: row.state, waited: waited, sending: sending) {
+            case .none: EmptyView()
+            case .loading: ProgressView().padding(40)
+            case .notLoaded:
+                VStack(spacing: 12) {
+                    note(t(model.computerOnline ? "mobile.conversation.notLoaded" : "error.offlineToView"))
+                    if model.computerOnline {
+                        Button(t("mobile.retry")) {
+                            tries += 1
+                            model.reloadConversation(row.id)
+                        }
+                        .font(.app(15, .medium)).foregroundStyle(Palette.greenText).frame(minHeight: 44)
+                    }
+                }
+                .padding(.vertical, 24)
+            case .crashed: note(t("mobile.conversation.crashed", ["agent": row.task.writer.name])).padding(.vertical, 24)
+            case .nothing: note(t("mobile.conversation.empty")).padding(.vertical, 24)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        // Waited for anew once the computer is back: it is asked again then.
+        .task(id: Wait(missing: missing, online: model.computerOnline, tries: tries)) {
+            waited = false
+            guard missing else { return }
+            try? await Task.sleep(for: EmptyConversation.wait)
+            guard !Task.isCancelled else { return }
+            waited = true
+            model.conversationLate(row.id)
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(.app(15)).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
     }
 }

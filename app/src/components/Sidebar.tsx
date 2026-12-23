@@ -10,6 +10,7 @@ import {
   FolderOpen,
   FolderPlus,
   LayoutGrid,
+  PanelLeft,
   Plus,
   Search,
   Server,
@@ -46,6 +47,7 @@ import { decideCount } from "./Bot";
 import { DuoloMark } from "./DuoloMark";
 import { composing, isMac, kbd, modKey } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
+import { startEdgeResize } from "../lib/paneResize";
 import { onViewRequest } from "../lib/viewRequests";
 import { WallpaperLayer } from "./WallpaperLayer";
 import { onWindowsDrive, useHosts } from "../lib/hosts";
@@ -67,6 +69,8 @@ export interface PreparingTask {
 }
 
 interface Props {
+  collapsed?: boolean;
+  onToggleCollapse?(): void;
   snap: Snapshot | null;
   preparing: PreparingTask[];
   cloning: CloningProjectView | null;
@@ -139,7 +143,7 @@ export function Sidebar(props: Props) {
   const accountPlugins = useAccountPlugins();
   const { snap, view, onNewTask, onAddProject, onJumpToWaiting } = props;
   const t = useT();
-  const [width, startResize] = useResizableWidth();
+  const [width, startResize] = useResizableWidth(props.collapsed);
   const [query, setQuery] = useState("");
   // The search box is folded into a button until it's used (clicked, ⌘K): the top row has room for the entries.
   const [searching, setSearching] = useState(false);
@@ -176,7 +180,17 @@ export function Sidebar(props: Props) {
     { sep: true },
     { label: t("project.remove"), danger: true, run: () => props.onRemoveProject(project.id) },
   ];
+  const sidebarRef = useRef<HTMLElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (
+      props.collapsed &&
+      document.activeElement instanceof HTMLElement &&
+      sidebarRef.current?.contains(document.activeElement)
+    ) {
+      document.activeElement.blur();
+    }
+  }, [props.collapsed]);
   // 后端排好了项目和任务（任务按你最近动过的排，项目按你拖好的顺序或最近动过的）。鼠标停在侧边栏上或正在拖时
   // 先保持原来的顺序，免得正要点的那一行换了位置；拖好的顺序只有你自己改，不用等。
   const [hovering, setHovering] = useState(false);
@@ -268,13 +282,28 @@ export function Sidebar(props: Props) {
 
   return (
     <aside
-      className="sidebar" data-part="sidebar"
+      ref={sidebarRef}
+      className={`sidebar ${props.collapsed ? "is-collapsed" : ""}`} data-part="sidebar"
       style={{ width }}
+      aria-hidden={props.collapsed || undefined}
       onMouseEnter={() => setHovering(true)}
       onMouseLeave={() => setHovering(false)}
     >
-      <WallpaperLayer region="sidebar" />
-      <div className="sidebar-top" data-tauri-drag-region />
+      {!props.collapsed && <WallpaperLayer region="sidebar" />}
+      <div className="sidebar-top" data-tauri-drag-region>
+        {isMac && props.onToggleCollapse && (
+          <button
+            className="icon-btn sidebar-collapse"
+            title={`${t("sidebar.hide")} (${kbd("⌘B")})`}
+            aria-label={t("sidebar.hide")}
+            aria-expanded={!props.collapsed}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={props.onToggleCollapse}
+          >
+            <PanelLeft size={15} strokeWidth={1.75} />
+          </button>
+        )}
+      </div>
       <div className="side-search">
         {!searching && (
           <button
@@ -357,6 +386,18 @@ export function Sidebar(props: Props) {
         <button className="square-btn" title={t("sidebar.addProjectShortcut")} onClick={onAddProject}>
           <FolderPlus {...ICON} />
         </button>
+        {!isMac && props.onToggleCollapse && (
+          <button
+            className="square-btn sidebar-collapse"
+            title={`${t("sidebar.hide")} (${kbd("⌘B")})`}
+            aria-label={t("sidebar.hide")}
+            aria-expanded={!props.collapsed}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={props.onToggleCollapse}
+          >
+            <PanelLeft {...ICON} />
+          </button>
+        )}
       </div>
 
       <div className="side-scroll">
@@ -507,10 +548,27 @@ export function Sidebar(props: Props) {
       </div>
 
       <SidebarWidgets />
-      {accountPlugins.meter && <ProviderUsageRows />}
       {phone.card}
+      {accountPlugins.meter && <ProviderUsageRows />}
+      {accountPlugins.meter && (
+        <UsageMeter
+          key={accountPlugins.revision}
+          task={view.kind === "task" ? view.task : null}
+          taskAccount={(view.kind === "task" && findTask(snap, view.task)?.task.account) || null}
+          running={(() => {
+            const writer = view.kind === "task" ? findTask(snap, view.task)?.task : undefined;
+            const status = writer && writerOf(writer)?.status;
+            return status === "running" || status === "needs_input" || status === "idle";
+          })()}
+          onConfirm={props.onConfirm}
+          onManage={() => {
+            rememberSettingsTab("accounts");
+            props.onOpenSettings();
+          }}
+        />
+      )}
       <footer className="sidebar-foot">
-        <span className="grow foot-stats">
+        <span className="foot-stats">
           {snap && snap.running > 0 && (
             <span title={t("sidebar.running", { count: snap.running })}>
               <RunningIcon label={t("sidebar.running", { count: snap.running })} />
@@ -518,24 +576,8 @@ export function Sidebar(props: Props) {
             </span>
           )}
         </span>
+        <span className="grow" />
         <WidgetLauncher />
-        {accountPlugins.meter && (
-          <UsageMeter
-            key={accountPlugins.revision}
-            task={view.kind === "task" ? view.task : null}
-            taskAccount={(view.kind === "task" && findTask(snap, view.task)?.task.account) || null}
-            running={(() => {
-              const writer = view.kind === "task" ? findTask(snap, view.task)?.task : undefined;
-              const status = writer && writerOf(writer)?.status;
-              return status === "running" || status === "needs_input" || status === "idle";
-            })()}
-            onConfirm={props.onConfirm}
-            onManage={() => {
-              rememberSettingsTab("accounts");
-              props.onOpenSettings();
-            }}
-          />
-        )}
         <UpdatesButton
           appUpdate={props.appUpdate}
           updating={props.updating}
@@ -550,37 +592,40 @@ export function Sidebar(props: Props) {
             props.onOpenSettings();
           }}
         />
-        {phone.button}
-        {dockEntries.map((entry) => {
-          const Icon = pluginIcon(entry.icon);
-          return (
-            <button
-              key={entry.id}
-              className={`icon-btn ${docked === entry.id ? "strong is-on" : ""}`}
-              title={entry.title}
-              aria-label={entry.title}
-              aria-pressed={docked === entry.id}
-              onClick={() => toggleDock(entry.id)}
-            >
-              <Icon {...ICON} />
-            </button>
-          );
-        })}
-        {footerEntries.map((entry) => {
-          // Only built-in plugins open windows from here, and they have no folder for an icon of their own.
-          const Icon = pluginIcon(entry.icon);
-          return (
-            <button
-              key={entry.id}
-              className="icon-btn"
-              title={entry.title}
-              aria-label={entry.title}
-              onClick={() => openWindow(entry, null, null)}
-            >
-              <Icon {...ICON} />
-            </button>
-          );
-        })}
+        {/* Plugins can add any number of these: past the footer's width they scroll, and Settings stays in view. */}
+        <div className="foot-icons">
+          {phone.button}
+          {dockEntries.map((entry) => {
+            const Icon = pluginIcon(entry.icon);
+            return (
+              <button
+                key={entry.id}
+                className={`icon-btn ${docked === entry.id ? "strong is-on" : ""}`}
+                title={entry.title}
+                aria-label={entry.title}
+                aria-pressed={docked === entry.id}
+                onClick={() => toggleDock(entry.id)}
+              >
+                <Icon {...ICON} />
+              </button>
+            );
+          })}
+          {footerEntries.map((entry) => {
+            // Only built-in plugins open windows from here, and they have no folder for an icon of their own.
+            const Icon = pluginIcon(entry.icon);
+            return (
+              <button
+                key={entry.id}
+                className="icon-btn"
+                title={entry.title}
+                aria-label={entry.title}
+                onClick={() => openWindow(entry, null, null)}
+              >
+                <Icon {...ICON} />
+              </button>
+            );
+          })}
+        </div>
         <button className="icon-btn" title={`${t("settings.title")} (${kbd("⌘,")})`} onClick={props.onOpenSettings}>
           <Settings {...ICON} />
         </button>
@@ -983,7 +1028,7 @@ function useFoldOverrides(): [Record<string, FoldOverride>, (id: string, fold: F
 }
 
 /** 侧边栏宽度：拖右边缘调整，双击恢复默认，记在本机。 */
-function useResizableWidth(): [number, (e: React.MouseEvent | null) => void] {
+function useResizableWidth(collapsed?: boolean): [number, (e: React.MouseEvent | null) => void] {
   const DEFAULT = 272;
   const [width, setWidth] = useState(() => {
     try {
@@ -995,6 +1040,11 @@ function useResizableWidth(): [number, (e: React.MouseEvent | null) => void] {
   });
   const widthRef = useRef(width);
   widthRef.current = width;
+  const stopDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopDrag.current?.(), []);
+  useEffect(() => {
+    if (collapsed) stopDrag.current?.();
+  }, [collapsed]);
 
   const save = (w: number) => {
     try {
@@ -1006,24 +1056,21 @@ function useResizableWidth(): [number, (e: React.MouseEvent | null) => void] {
 
   const start = (e: React.MouseEvent | null) => {
     if (!e) {
+      stopDrag.current?.();
       setWidth(DEFAULT);
       save(DEFAULT);
       return;
     }
-    e.preventDefault();
-    const startX = e.clientX;
     const startWidth = widthRef.current;
-    document.body.classList.add("is-resizing");
-    const move = (ev: MouseEvent) =>
-      setWidth(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startWidth + ev.clientX - startX)));
-    const up = () => {
-      document.body.classList.remove("is-resizing");
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
-      save(widthRef.current);
-    };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
+    stopDrag.current?.();
+    stopDrag.current = startEdgeResize(
+      e,
+      (dx) => setWidth(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startWidth + dx))),
+      () => {
+        stopDrag.current = null;
+        save(widthRef.current);
+      },
+    );
   };
   return [width, start];
 }

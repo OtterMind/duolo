@@ -906,6 +906,32 @@ it("shows who signed in when the browser sign-in is cancelled after it finished"
   expect($("textarea")).not.toBeNull();
 });
 
+it("opens a picture over the window, zooms it on a click and closes it", async () => {
+  const fake = plugin(person("alice", "Alice"), { attachment: () => ({ mime: "image/png", parts: 1, data: "" }) });
+  fake.state.latest = [
+    message(1, "", { attachments: [{ id: "00000000-0000-4000-9000-000000000001", name: "a.png", mime: "image/png", kind: "image", size: 9 }] }),
+  ];
+  await show(fake.ctx);
+  await settle();
+  expect($(".image-viewer")).toBeNull();
+  await userEvent.click($(".community-picture")!);
+  await settle();
+  const viewer = $(".image-viewer")!;
+  expect(viewer).not.toBeNull();
+  expect(viewer.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,");
+  // A click on the picture itself zooms it and leaves the view open.
+  await act(async () => viewer.querySelector("img")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+  expect(viewer.className).toContain("is-zoomed");
+  // A click outside it closes the view; so does Escape, once opened again.
+  await act(async () => viewer.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+  expect($(".image-viewer")).toBeNull();
+  await userEvent.click($(".community-picture")!);
+  await settle();
+  expect($(".image-viewer")).not.toBeNull();
+  await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect($(".image-viewer")).toBeNull();
+});
+
 it("opens nothing for a browser sign-in cancelled while it starts", async () => {
   let release = () => {};
   const answered = new Promise<void>((resolve) => (release = resolve));

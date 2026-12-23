@@ -292,6 +292,9 @@
   border: 1px solid var(--line);
   object-fit: contain;
 }
+.community-picture[role="button"] {
+  cursor: zoom-in;
+}
 .community-picture.is-loading {
   width: 160px;
   height: 100px;

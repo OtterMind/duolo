@@ -348,11 +348,22 @@ export function App() {
     return (here !== s?.botProject ? here : undefined) ?? userProjects(s)[0]?.id ?? null;
   }, [view]);
 
+  /** Whether new tasks get a git worktree of their own (Settings → General); null until it is read. */
+  const worktreeRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    void api.worktreeForNewTasks().then(
+      (on) => {
+        worktreeRef.current = on;
+      },
+      () => {},
+    );
+  }, []);
+
   /** Reuse a blank task only when there is no request or launch override to apply. */
   const createTask = useCallback(
     async (project: string, prompt: string, opts: NewTaskOptions = {}): Promise<boolean> => {
       const p = snapRef.current?.projects.find((x) => x.id === project);
-      const blank = reusableTask(p, prompt, opts);
+      const blank = reusableTask(p, prompt, opts, worktreeRef.current);
       if (blank) {
         openTask(blank.id);
         return true;

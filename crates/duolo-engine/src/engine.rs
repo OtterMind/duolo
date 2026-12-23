@@ -333,6 +333,9 @@ pub struct NewTask {
     /// A multi-repo task's: the instruction files at the top of the project folder, linked into the task's folder
     /// so its agents read them as they would in the project (see [`LINKED_FILES`]).
     pub(crate) links: Vec<PathBuf>,
+    /// The project has a setup command, and this task must not run it: it runs in the project's own folder, which
+    /// that command was not meant for (a new task made without a worktree of its own).
+    pub(crate) skip_setup: bool,
 }
 
 /// Files at the top of a folder of repositories that agents read for instructions: a multi-repo task's folder links
@@ -925,6 +928,12 @@ impl Engine {
     /// The dispatch bot is on (Settings → General). Cheap, like [`Engine::voice_enabled`].
     pub fn dispatch_enabled(&self) -> bool {
         self.switch(&self.dispatch, Settings::dispatch_enabled)
+    }
+
+    /// Whether a new task gets a git worktree and a branch of its own (Settings → General); on when unset. Read
+    /// while a task is made, so the file is read as it is now.
+    pub fn new_task_worktree(&self) -> bool {
+        Settings::load(&self.paths.settings_file()).unwrap_or_default().worktree_for_new_tasks()
     }
 
     /// The dispatch bot's actions fail with `dispatchOff` while it is off.
@@ -1554,6 +1563,11 @@ impl Engine {
         if let Some(repo) = &repo {
             check(repo)?;
         }
+        // Without a worktree of its own the task runs in the repository as it is: no branch is made, so there is
+        // nothing to name or to start from, and the other repositories it was asked for stay as they are.
+        if !self.new_task_worktree() {
+            return Ok(repo);
+        }
         // The other repositories of a multi-repo task: each in the project, with commits to branch from.
         let others = companion_repos(repo.as_deref(), &opts.repos);
         if !others.is_empty() && !repo.as_ref().is_some_and(|r| duolo_git::has_commits(r)) {
@@ -1595,6 +1609,20 @@ impl Engine {
         let project = self.state.project(project).cloned().ok_or(UserError::ProjectNotFound)?;
         if self.is_scratch(&project.id) {
             return self.prepare_quick(&project, prompt, writer, reviewer, opts);
+        }
+        // The switch is off: the task runs in the repository's own folder, on the branch checked out there. It makes
+        // no branch and no worktree, so the project's setup command (meant for a folder of its own) is left alone.
+        if !self.new_task_worktree() {
+            let mut new = self.prepare_in_place(
+                repo.unwrap_or_else(|| project.root.clone()),
+                &project,
+                prompt,
+                writer,
+                reviewer,
+                opts,
+            )?;
+            new.skip_setup = true;
+            return Ok(new);
         }
         let repo = match repo {
             Some(repo) if duolo_git::has_commits(&repo) => repo,
@@ -1697,7 +1725,7 @@ impl Engine {
             root,
             companions,
         };
-        Ok(NewTask { task, repo, like: None, make_dir: false, links })
+        Ok(NewTask { task, repo, like: None, make_dir: false, links, skip_setup: false })
     }
 
     /// Work directly in an existing folder, including imported sessions in a Git repository.
@@ -1750,7 +1778,7 @@ impl Engine {
             root: None,
             companions: Vec::new(),
         };
-        Ok(NewTask { task, repo: folder, like: None, make_dir: false, links: Vec::new() })
+        Ok(NewTask { task, repo: folder, like: None, make_dir: false, links: Vec::new(), skip_setup: false })
     }
 
     /// A quick task (see `crate::scratch`): in the folder the user chose, or in a new folder of its own named after its
@@ -1787,12 +1815,12 @@ impl Engine {
     /// 新建任务的最后一步：登记。项目设了初始化命令的，任务里另开一个终端运行它（界面打开任务时启动，
     /// 见 [`Engine::start_setup`]），Agent 照常启动、不等它。
     pub fn finish_task(&mut self, new: NewTask) -> Result<TaskId> {
-        let NewTask { mut task, .. } = new;
+        let NewTask { mut task, skip_setup, .. } = new;
         let id = task.id;
         self.update(|state| {
             // The project may have been removed while the worktree was made.
             let setup = state.project(&task.project).ok_or(UserError::ProjectNotFound)?.setup.clone();
-            if let Some(command) = setup.filter(|c| !c.trim().is_empty()) {
+            if let Some(command) = setup.filter(|_| !skip_setup).filter(|c| !c.trim().is_empty()) {
                 let shell = AgentSpec::new(task.next_agent_id(), AgentKind::shell(), AgentRole::Shell);
                 task.agents.push(AgentSpec { prompt: Some(command), setup: true, ..shell });
             }
@@ -3659,6 +3687,46 @@ pub(crate) mod tests {
         let project = engine.add_project(&fresh).unwrap();
         let id = engine.create_task(&project, "First steps").unwrap();
         assert!(engine.state().task(id).unwrap().in_place);
+        engine.shutdown();
+    }
+
+    /// With "new tasks get a git worktree" off in Settings: a task runs in the repository's current branch, with no
+    /// branch or worktree of its own, the project's setup commands are not run, and closing it leaves everything as
+    /// it is. With the switch on, nothing changes.
+    #[test]
+    fn new_tasks_can_run_without_a_worktree() {
+        let (_dir, mut engine, project) = engine_with_repo();
+        let root = engine.state().project(&project).unwrap().root.clone();
+        engine.set_project_setup(&project, Some("echo ready > setup.txt")).unwrap();
+        let settings = engine.paths().settings_file();
+
+        std::fs::write(&settings, r#"{"worktree_for_new_tasks": false}"#).unwrap();
+        let id = engine.create_task(&project, "Export orders as CSV").unwrap();
+        let task = engine.state().task(id).unwrap().clone();
+        assert!(task.in_place);
+        assert_eq!(task.worktree, root, "runs in the repository's current branch");
+        assert!(task.branch.is_empty() && task.base.is_empty());
+        assert!(
+            task.agents.iter().all(|a| !a.setup),
+            "the project's setup commands are not run in the main working directory"
+        );
+        let listed = git_out(&root, &["worktree", "list", "--porcelain"]);
+        assert_eq!(listed.matches("worktree ").count(), 1, "no new worktree");
+
+        // A branch name means nothing here, and an existing one is not refused: no branch is made.
+        let named = TaskOptions { branch: Some("main".into()), ..TaskOptions::default() };
+        let second = engine.create_task_with(&project, "Another one", &named).unwrap();
+        assert!(engine.state().task(second).unwrap().in_place);
+
+        let closed = engine.close_task(id).unwrap();
+        assert_eq!(closed, Closed::default(), "closing leaves everything as it is");
+        assert!(root.is_dir() && !root.join("setup.txt").exists());
+
+        // The switch back on: a new task has its own worktree again.
+        std::fs::write(&settings, r#"{"worktree_for_new_tasks": true}"#).unwrap();
+        let third = engine.create_task(&project, "With a worktree").unwrap();
+        let third = engine.state().task(third).unwrap().clone();
+        assert!(!third.in_place && third.worktree.exists() && third.branch.starts_with(AUTO_BRANCH_PREFIX));
         engine.shutdown();
     }
 

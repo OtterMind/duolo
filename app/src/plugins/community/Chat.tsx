@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { Check, CornerUpLeft, RotateCw, Send, Trash2, X } from "lucide-react";
 import { errorMessage, useI18n } from "../../i18n";
 import { composing } from "../../lib/platform";
+import { ImageViewer } from "../../ui";
 import { linkify, merge, newClientId, type CommunityApi, type Message, type Room, type Status } from "./api";
 
 /** How often new messages are looked for while the panel shows (as ReadmeX's phone apps do), after a failure, and
@@ -577,8 +578,10 @@ function Avatar({ name, url, origin, ai }: { name: string; url: string | null; o
 
 /** A picture of a message: downloaded by the plugin, with the session it needs. */
 function Picture({ id, name, api }: { id: string; name: string; api: CommunityApi }) {
+  const { t } = useI18n();
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     let live = true;
     let loading = images.get(id);
@@ -603,5 +606,23 @@ function Picture({ id, name, api }: { id: string; name: string; api: CommunityAp
   }, [api, id]);
   if (failed) return <span className="community-picture is-missing dim">{name}</span>;
   if (!src) return <span className="community-picture is-loading" />;
-  return <img className="community-picture" src={src} alt={name} />;
+  return (
+    <>
+      <img
+        className="community-picture"
+        src={src}
+        alt={name}
+        role="button"
+        tabIndex={0}
+        title={t("chat.openImage")}
+        onClick={() => setOpen(true)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          e.preventDefault();
+          setOpen(true);
+        }}
+      />
+      {open && <ImageViewer src={src} alt={name} onClose={() => setOpen(false)} />}
+    </>
+  );
 }

@@ -594,6 +594,19 @@ pub fn set_auto_check_updates(app: AppHandle, on: bool) -> Res<()> {
     Ok(crate::updater::set_auto_check(&app, on)?)
 }
 
+/// Whether a new task gets a git worktree and a branch of its own (on when never set).
+#[tauri::command]
+pub fn worktree_for_new_tasks(state: State<'_, AppState>) -> bool {
+    Settings::load(&state.engine().paths().settings_file()).unwrap_or_default().worktree_for_new_tasks()
+}
+
+#[tauri::command]
+pub fn set_worktree_for_new_tasks(state: State<'_, AppState>, on: bool) -> Res<()> {
+    let path = state.engine().paths().settings_file();
+    Settings::update(&path, |s| s.worktree_for_new_tasks = Some(on))?;
+    Ok(())
+}
+
 /// What the background check knows about the agents' releases (also sent as `agent-updates`).
 #[tauri::command]
 pub fn agent_updates(app: AppHandle) -> AgentUpdatesView {

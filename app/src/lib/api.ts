@@ -1776,6 +1776,9 @@ export const api = {
   installUpdate: () => invoke<void>("install_update"),
   autoCheckUpdates: () => invoke<boolean>("auto_check_updates"),
   setAutoCheckUpdates: (on: boolean) => invoke<void>("set_auto_check_updates", { on }),
+  /** Whether a new task gets a git worktree and a branch of its own; on when never set. */
+  worktreeForNewTasks: () => invoke<boolean>("worktree_for_new_tasks"),
+  setWorktreeForNewTasks: (on: boolean) => invoke<void>("set_worktree_for_new_tasks", { on }),
   agentUpdates: () => invoke<AgentUpdates>("agent_updates"),
   dismissAgentUpdate: (agent: string, version: string) => invoke<void>("dismiss_agent_update", { agent, version }),
   checkAgentUpdates: () => invoke<boolean>("check_agent_updates"),

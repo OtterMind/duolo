@@ -193,9 +193,7 @@ fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
     Rgb(channel(a.0, b.0), channel(a.1, b.1), channel(a.2, b.2))
 }
 
-/// The theme to send to the phone: `None` until the user picks a theme on the computer, so phones keep their
-/// own light and dark look by default. Following the system sends the light and the dark theme; a fixed
-/// theme is used for both.
+/// Legacy palette used locally for the desktop window background. Fixed themes use both slots.
 pub fn phone_theme(themes: &[ThemeInfo], settings: &Settings) -> Option<PhoneTheme> {
     settings.theme.as_ref()?;
     let choice = Choice::from_settings(settings);
@@ -348,10 +346,10 @@ mod tests {
     }
 
     #[test]
-    fn phones_follow_only_a_theme_the_user_picked() {
+    fn window_palette_respects_fixed_and_automatic_themes() {
         let dir = tempfile::tempdir().unwrap();
         let list = themes(&registry(dir.path(), PluginState::default()));
-        assert_eq!(phone_theme(&list, &Settings::default()), None, "untouched: phones keep their own look");
+        assert_eq!(phone_theme(&list, &Settings::default()), None, "untouched: keep the default window background");
         let fixed = Settings { theme: Some("acme.sakura/sakura".into()), ..Default::default() };
         let theme = phone_theme(&list, &fixed).unwrap();
         assert_eq!(theme.light["bg"], "#fff5f7");

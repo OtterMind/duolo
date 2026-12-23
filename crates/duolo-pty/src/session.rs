@@ -306,7 +306,9 @@ impl Session {
         cmd.env("PWD", &spec.cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
-        if let Some(path) = duolo_core::process::search_path() {
+        // Always given: on Windows portable-pty would otherwise put the registry's PATH in place of Duolo's, losing
+        // what the one Duolo was started with has on top (a Node put first by the terminal it was started from).
+        if let Some(path) = duolo_core::process::search_path().or_else(|| std::env::var_os("PATH")) {
             cmd.env("PATH", path);
         }
         // The login shell's variables read after startup (API keys, proxies); the spec's own still win.

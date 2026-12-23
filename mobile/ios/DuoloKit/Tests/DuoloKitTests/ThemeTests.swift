@@ -3,7 +3,7 @@ import Testing
 
 @testable import DuoloKit
 
-/// The computer's theme on the phone: the cases in mobile/contract/wire.json (`theme`), shared with Android ThemeTest.
+/// Legacy desktop theme decoding: the cases in mobile/contract/wire.json (`theme`), shared with Android ThemeTest.
 struct ThemeTests {
     let contract = try! Repo.json("mobile/contract/wire.json")["theme"]
 
@@ -15,16 +15,21 @@ struct ThemeTests {
         for bad in contract["hex"]["invalid"].array { #expect(PhoneTheme.rgb(bad.string) == nil, "\(bad.string)") }
     }
 
-    @Test func overviewThemesBecomeTheSameColorsAsOnAndroid() throws {
+    @Test func legacyOverviewsRemainReadable() throws {
         func set(_ colors: JSONValue) -> [String: UInt32] {
             guard case .object(let entries) = colors else { return [:] }
             return entries.mapValues { PhoneTheme.rgb($0.string)! }
         }
         for c in contract["overviews"].array {
             let overview = try c["overview"].decoded(Overview.self)
-            let expected: PhoneTheme.Colors? =
-                c["colors"] == .null ? nil : PhoneTheme.Colors(light: set(c["colors"]["light"]), dark: set(c["colors"]["dark"]))
-            #expect(PhoneTheme.colors(overview.theme, follow: c["follow"].bool) == expected, "\(c["name"].string)")
+            let colors = c["colors"]
+            if colors == .null {
+                #expect(overview.theme == nil)
+            } else {
+                let theme = try #require(overview.theme)
+                #expect(theme.colors(dark: false) == set(colors["light"]))
+                #expect(theme.colors(dark: true) == set(colors["dark"]))
+            }
         }
     }
 }

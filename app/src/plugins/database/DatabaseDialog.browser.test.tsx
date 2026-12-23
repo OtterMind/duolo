@@ -316,6 +316,19 @@ it("takes a relative SQLite path from the project's folder, and never from the f
   expect(parseDatabaseUrl("sqlite:/abs/data.db", "", drivers)).toEqual({ kind: "sqlite", path: "/abs/data.db" });
 });
 
+it("reads an Oracle URL's path as the service name, on the default port when it has none", () => {
+  const drivers = [{ kind: "oracle" as const, name: "Oracle", defaultPort: 1521, parameter: ":1" }];
+  expect(parseDatabaseUrl("oracle://app:secret@db.example/ORCLPDB1", "", drivers)).toEqual({
+    kind: "oracle",
+    host: "db.example",
+    port: "1521",
+    database: "ORCLPDB1",
+    user: "app",
+    password: "secret",
+    tls: true,
+  });
+});
+
 it("synchronizes pins in split panes and restores both queries after reopening", async () => {
   const queries = new Set<string>();
   const ctx = {

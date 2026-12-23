@@ -346,20 +346,20 @@ Chat 和终端共享选中的引用。Chat 可以直接输入 `@` 引用内容�
 
 数据库是默认启用的内置插件 `duolo.database`。在「设置 → 插件」关闭后，项目和任务的数据库入口会收起，已打开的窗口会关闭。正在运行的 Agent 的数据库请求随即被拒绝；之后启动的 Agent 不会附带数据库 MCP 配置或令牌。重新启用后可使用原来的连接和任务授权。关闭期间启动的 Agent 需要重新启动才能取得令牌。
 
-在桌面侧边栏打开项目的「⋯ → 数据库」，添加连接。选择 SQLite 时指定一个已有文件；PostgreSQL、MySQL 和 MariaDB 使用主机、端口、库名和用户名连接。PostgreSQL 默认端口为 5432，MySQL 和 MariaDB 为 3306。Duolo 默认验证服务器的 TLS 证书和主机名，在本机连接未启用 TLS 的开发库时可以取消 TLS。连接测试成功后才会保存。网络数据库的密码存在系统凭据库，Linux 桌面需要可用的 Secret Service。
+在桌面侧边栏打开项目的「⋯ → 数据库」，添加连接。选择 SQLite 时指定一个已有文件；PostgreSQL、MySQL、MariaDB 和 Oracle 使用主机、端口、库名（Oracle 为服务名，例如 `ORCLPDB1`）和用户名连接。PostgreSQL 默认端口为 5432，MySQL 和 MariaDB 为 3306，Oracle 为 1521（支持 12c 及以上）。Duolo 默认验证服务器的 TLS 证书和主机名，在本机连接未启用 TLS 的开发库时可以取消 TLS。连接测试成功后才会保存。网络数据库的密码存在系统凭据库，Linux 桌面需要可用的 Secret Service。
 
-选中保存的连接后，在「查询」页运行只读查询（⌘↵）或执行写入，在「表结构」页浏览表与列，在「执行记录」页把执行过的 SQL 放回查询页。每次执行打开一个独立连接并运行一条 SQL。需要事务一致性的改动须放在同一条语句内。每次最多展示 200 行，结果数据预算为 512 KiB；截断会显示在结果中。MySQL 和 MariaDB 的部分 DDL 会按服务器规则隐式提交。执行记录只保存在当前桌面进程的内存里。
+选中保存的连接后，在「查询」页运行只读查询（⌘↵）或执行写入，在「表结构」页浏览表与列，在「执行记录」页把执行过的 SQL 放回查询页。每次执行打开一个独立连接并运行一条 SQL。需要事务一致性的改动须放在同一条语句内。每次最多展示 200 行，结果数据预算为 512 KiB；截断会显示在结果中。MySQL 和 MariaDB 的部分 DDL 会按服务器规则隐式提交，Oracle 的 DDL 总是隐式提交。执行记录只保存在当前桌面进程的内存里。
 
 项目设置中的「Agent 权限」可以设置项目默认权限，初始为不可用。任务可以单独指定不可用、只读、写入前确认或读写，也可以恢复继承。授权由宿主的插件授权接口保存，撤销影响后续请求。已有的读写权限仍然允许直接执行。需要逐条批准写入时，选择「写入前确认」。数据库用户本身的权限仍然生效。
 
 配置连接后，本地任务工具栏会显示数据库入口，可在右侧切换连接、授权、查看 Agent 最近的操作、浏览表并执行只读查询。SQL、报错、结果样例等随消息发送后可能进入会话记录和模型上下文。详见[任务面板与上下文](plugin-database.md#任务面板与上下文)。
 
-「只读」由 Duolo 把查询放进只读事务（SQLite 用只读方式打开并拦下 `ATTACH`、`PRAGMA`、扩展）、并要求查询返回结果列来保证，挡得住误操作，
-但不是数据库的权限边界：只读事务里仍能调用有副作用的函数（例如 PostgreSQL 的 `pg_terminate_backend`）；Agent 和 Duolo 以同一个用户运行，
+「只读」由 Duolo 把查询放进只读事务（SQLite 用只读方式打开并拦下 `ATTACH`、`PRAGMA`、扩展）、并要求查询返回结果列来保证，挡得住误操作；Oracle 的 DDL 会先提交、PL/SQL 块能开自治事务，只读事务拦不住，所以 Oracle 的只读查询只接受 `SELECT` 和 `WITH`。
+这些都不是数据库的权限边界：只读事务里仍能调用有副作用的函数（例如 PostgreSQL 的 `pg_terminate_backend`）；Agent 和 Duolo 以同一个用户运行，
 在没有按程序区分访问的凭据库上（Linux 的 Secret Service）也能直接读出密码，项目里的 `.env` 通常也写着连接串。
 真正要防住 Agent 改数据时，给这个连接配一个只有只读权限的数据库账号。
 
 - 数据库是内置插件 `duolo.database`（`plugins/duolo.database`，见 [plugin-database.md](plugin-database.md)），只通过插件接口和内核打交道：连接存在插件自己的存储，密码用 `secrets:own`，授权用 `grants:own`。
-- 桌面编辑器和任务工具共用 `duolo-db` 的执行入口。驱动目录在插件的 `DRIVERS`，SQLite 使用 rusqlite，PostgreSQL 使用 postgres，MySQL 与 MariaDB 共用 SQLx 的 MySQL 驱动。扩展驱动时需实现连接参数、结构查询和执行，并通过同一组权限和结果测试。
+- 桌面编辑器和任务工具共用 `duolo-db` 的执行入口。驱动目录在插件的 `DRIVERS`，SQLite 使用 rusqlite，PostgreSQL 使用 postgres，MySQL 与 MariaDB 共用 SQLx 的 MySQL 驱动，Oracle 使用 `oracle` crate（Oracle 官方的 ODPI-C，运行时才加载 Instant Client：没装也能编译、启动，只有用 Oracle 连接时才需要它；查找和安装见 `src/client.rs`）。扩展驱动时需实现连接参数、结构查询和执行，并通过同一组权限和结果测试。
 - 桌面进程在回环地址接受插件工具的请求（通用的工具网关，`duolo-host/src/tools.rs`），带着 Agent 进程的令牌。每次请求检查写代码的 Agent 是否仍在运行，再把任务的授权交给插件；不拿着引擎的锁等插件。
-- 插件提供 `db_list_connections`、`db_describe`、`db_query`、`db_execute`、`db_request_access`、`db_request_status` 六个工具。ACP 会话使用 stdio 桥。Claude、Codex 默认通过桌面应用的本机 HTTP 接口使用 MCP，共用工具端口并按 Agent 进程验证令牌。stdio 兼容方式见 [插件工具](plugin-database.md)。写代码的 Agent 也可以运行 `duolo tool ls`，再用 `duolo tool call db_query '{"connection":"<连接ID>","sql":"SELECT $1::int","params":[42]}'` 查询 PostgreSQL。SQLite 可用 `SELECT ?1`，MySQL 和 MariaDB 用 `SELECT ?`，每个问号绑定一个值。手机通过原有任务对话使用桌面 Agent 的授权，连接配置和 SQL 编辑器位于桌面端。
+- 插件提供 `db_list_connections`、`db_describe`、`db_query`、`db_execute`、`db_request_access`、`db_request_status` 六个工具。ACP 会话使用 stdio 桥。Claude、Codex 默认通过桌面应用的本机 HTTP 接口使用 MCP，共用工具端口并按 Agent 进程验证令牌。stdio 兼容方式见 [插件工具](plugin-database.md)。写代码的 Agent 也可以运行 `duolo tool ls`，再用 `duolo tool call db_query '{"connection":"<连接ID>","sql":"SELECT $1::int","params":[42]}'` 查询 PostgreSQL。SQLite 可用 `SELECT ?1`，MySQL 和 MariaDB 用 `SELECT ?`，每个问号绑定一个值，Oracle 用 `SELECT :1 FROM dual`。手机通过原有任务对话使用桌面 Agent 的授权，连接配置和 SQL 编辑器位于桌面端。

@@ -19,13 +19,41 @@ pub struct Connection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Target {
-    Sqlite { path: PathBuf },
-    Postgres { host: String, port: u16, database: String, user: String, tls: bool },
-    Mysql { host: String, port: u16, database: String, user: String, tls: bool },
-    Mariadb { host: String, port: u16, database: String, user: String, tls: bool },
+    Sqlite {
+        path: PathBuf,
+    },
+    Postgres {
+        host: String,
+        port: u16,
+        database: String,
+        user: String,
+        tls: bool,
+    },
+    Mysql {
+        host: String,
+        port: u16,
+        database: String,
+        user: String,
+        tls: bool,
+    },
+    Mariadb {
+        host: String,
+        port: u16,
+        database: String,
+        user: String,
+        tls: bool,
+    },
+    /// `database`: the service name the listener knows the database by (a pluggable database's, for one).
+    Oracle {
+        host: String,
+        port: u16,
+        database: String,
+        user: String,
+        tls: bool,
+    },
 }
 
-/// 桌面、CLI 和 MCP 从同一份驱动目录读取名称、默认端口和参数占位符。
+/// The driver catalog the desktop, the CLI and MCP all read names, default ports and parameter placeholders from.
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Driver {
@@ -39,7 +67,8 @@ const POSTGRES: Driver = Driver { kind: "postgres", name: "PostgreSQL", default_
 const SQLITE: Driver = Driver { kind: "sqlite", name: "SQLite", default_port: None, parameter: "?1" };
 const MYSQL: Driver = Driver { kind: "mysql", name: "MySQL", default_port: Some(3306), parameter: "?" };
 const MARIADB: Driver = Driver { kind: "mariadb", name: "MariaDB", ..MYSQL };
-pub const DRIVERS: &[Driver] = &[POSTGRES, SQLITE, MYSQL, MARIADB];
+const ORACLE: Driver = Driver { kind: "oracle", name: "Oracle", default_port: Some(1521), parameter: ":1" };
+pub const DRIVERS: &[Driver] = &[POSTGRES, SQLITE, MYSQL, MARIADB, ORACLE];
 
 impl Target {
     pub fn needs_password(&self) -> bool {
@@ -52,6 +81,7 @@ impl Target {
             Self::Sqlite { .. } => SQLITE,
             Self::Mysql { .. } => MYSQL,
             Self::Mariadb { .. } => MARIADB,
+            Self::Oracle { .. } => ORACLE,
         }
     }
 }

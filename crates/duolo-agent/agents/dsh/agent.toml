@@ -1,7 +1,8 @@
 # DeepSeek Harness, in the terminal through dsh-TUI (`dsh-tui`, which boots `dsh --profile dsh-tui`).
 # Fields are described in docs/agents.md; how it keeps working across upgrades in docs/agent-compat.md.
 # Checked against dsh 0.2.2-rc.5 and dsh-tui 0.20.2 (`dsh --help`, `dsh-tui --help`, a real launch and the ACP
-# handshake); Orca's integration was the reference. The Node they need is read from npm before installing
+# handshake), and again against dsh 0.3.0-rc.2 and dsh-tui 0.21.3 (install, profile, `--profile acp` / `headless`);
+# Orca's integration was the reference. The Node they need is read from npm before installing
 # (`engines.node`: dsh 0.3 wants ^24.22.3 || >=26.13.1): when the user's is older, Duolo says which Node to install.
 #
 # Reviews in the background with dsh's headless profile in the read-only sandbox ([review]); no quick jobs yet
@@ -15,9 +16,16 @@ icon_color = "#4d6bfe"
 minimum_version = "0.20.0"
 
 [install]
-default = "npm install -g --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs @deepseek-ai/dsh @deepseek-harness-tui/dsh-tui"
-# Aligns dsh-TUI, the dsh engine and the launcher in one go.
-update_args = ["update"]
+# dsh is pinned to the newest release dsh-TUI declares (its peerDependencies): the two packages are released apart,
+# and dsh's `latest` can run ahead. dsh-TUI 0.21.3 declares up to 0.3.0-rc.2, while dsh's `latest` is 0.3.0-rc.4: with
+# both at `latest`, dsh-TUI's first launch can't add its profile ("Plugin @deepseek-harness-tui/dsh-tui@0.21.3 is
+# incompatible with dsh 0.3.0-rc.4") and it doesn't start. `dsh-tui update` would keep dsh within that range afterwards,
+# but can't repair an install that is already past it; running this command again does. Move the pin when dsh-TUI
+# declares a newer dsh.
+default = "npm install -g --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs @deepseek-ai/dsh@0.3.0-rc.2 @deepseek-harness-tui/dsh-tui"
+# Updated by running the install again: `dsh-tui update` needs pnpm, which most users don't have (checked on
+# Windows: "pnpm not found"), and can't repair an install already past the pin, which the install does.
+update_reinstalls = true
 npm = "@deepseek-harness-tui/dsh-tui"
 
 [account]

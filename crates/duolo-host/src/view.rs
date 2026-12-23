@@ -1774,29 +1774,59 @@ pub struct FileChangeView {
 
 impl From<duolo_git::Changes> for ChangesView {
     fn from(c: duolo_git::Changes) -> Self {
-        use duolo_git::ChangeKind;
-        let files = c
-            .files
-            .into_iter()
-            .map(|f| FileChangeView {
-                kind: match f.kind {
-                    ChangeKind::Added => "added",
-                    ChangeKind::Modified => "modified",
-                    ChangeKind::Deleted => "deleted",
-                    ChangeKind::Renamed => "renamed",
-                },
-                path: f.path,
-                old_path: f.old_path,
-                insertions: f.insertions,
-                deletions: f.deletions,
-                binary: f.binary,
-            })
-            .collect();
+        let files = c.files.into_iter().map(FileChangeView::from).collect();
         Self { from: c.from, to: c.to, files, more: c.more, uncommitted: c.uncommitted, commits: c.commits }
     }
 }
 
-/// 一个文件的 diff。
+impl From<duolo_git::FileChange> for FileChangeView {
+    fn from(f: duolo_git::FileChange) -> Self {
+        use duolo_git::ChangeKind;
+        FileChangeView {
+            kind: match f.kind {
+                ChangeKind::Added => "added",
+                ChangeKind::Modified => "modified",
+                ChangeKind::Deleted => "deleted",
+                ChangeKind::Renamed => "renamed",
+            },
+            path: f.path,
+            old_path: f.old_path,
+            insertions: f.insertions,
+            deletions: f.deletions,
+            binary: f.binary,
+        }
+    }
+}
+
+/// One file of a pull request on its host (see `duolo_git::RemoteFile`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteFileView {
+    pub file: FileChangeView,
+    pub diff: FileDiffView,
+    /// null where the host keeps no "viewed" mark (GitLab).
+    pub viewed: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteFilesView {
+    pub files: Vec<RemoteFileView>,
+    pub more: bool,
+}
+
+impl From<duolo_git::RemoteFiles> for RemoteFilesView {
+    fn from(r: duolo_git::RemoteFiles) -> Self {
+        let files = r
+            .files
+            .into_iter()
+            .map(|f| RemoteFileView { file: f.change.into(), diff: f.diff.into(), viewed: f.viewed })
+            .collect();
+        Self { files, more: r.more }
+    }
+}
+
+/// The diff of one file.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDiffView {
@@ -1884,6 +1914,8 @@ pub struct MergeCheckView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrTargetView {
+    pub forge: Option<duolo_git::Forge>,
+    pub template: Option<String>,
     pub remote: String,
     pub head: String,
     pub branches: Vec<String>,
@@ -1895,11 +1927,43 @@ pub struct PrTargetView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestView {
+    pub forge: Option<duolo_git::Forge>,
     pub url: String,
     /// 这个分支本来就有开着的 PR，只推送了新提交。
     pub existed: bool,
     /// The remote's host when it isn't on GitHub: the branch was only pushed (`url`: the server's link, or empty).
     pub pushed_only: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReviewBase {
+    pub branch: String,
+    pub title: String,
+    pub forge: duolo_git::Forge,
+    pub number: u64,
+}
+
+/// One repository of a task and what checking its code host found.
+#[derive(Debug, Serialize)]
+pub struct HostingCheckView {
+    pub name: String,
+    #[serde(flatten)]
+    pub diagnosis: duolo_git::Diagnosis,
+}
+
+/// What a review action returns: the engine's outcome, with the remote files in the client's diff shape.
+#[derive(Debug, Serialize)]
+pub struct HostedResult {
+    #[serde(flatten)]
+    pub outcome: duolo_engine::hosted::Outcome,
+    pub files: Option<RemoteFilesView>,
+}
+
+impl From<duolo_engine::hosted::Outcome> for HostedResult {
+    fn from(mut outcome: duolo_engine::hosted::Outcome) -> Self {
+        let files = outcome.files.take().map(RemoteFilesView::from);
+        Self { outcome, files }
+    }
 }
 
 /// A task's repository and its branch's pull request (see `changes::task_pull_requests`).
@@ -1910,11 +1974,17 @@ pub struct RepoPrView {
     pub branch: String,
     pub pr: Option<PrStatusView>,
     pub error: Option<String>,
+    /// No remote, or one on a host Duolo only pushes to: no reviews to show.
+    pub unhosted: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrStatusView {
+    pub forge: duolo_git::Forge,
+    pub head: String,
+    pub base: String,
+    pub mergeable: &'static str,
     pub number: u64,
     pub url: String,
     pub title: String,

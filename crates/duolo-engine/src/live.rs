@@ -3298,13 +3298,18 @@ mod tests {
         let key = engine.writer_key(task).unwrap();
         engine.start_agent(key).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
+        // The screen once it has settled: read as soon as "Blue" shows, the rest of its line may still be on the way,
+        // and a key pressed against that screen would be refused as answering another.
+        let mut last = None;
         let screen = loop {
             engine.poll_events();
-            if let Some(screen) = engine.waiting_screen(task).filter(|s| s.contains("Blue")) {
-                break screen;
+            let now = engine.waiting_screen(task).filter(|s| s.contains("Blue"));
+            if let Some(settled) = now.as_ref().filter(|_| now == last) {
+                break settled.clone();
             }
-            assert!(Instant::now() < deadline, "没拿到画面");
-            thread::sleep(Duration::from_millis(20));
+            last = now;
+            assert!(Instant::now() < deadline, "no screen to answer from");
+            thread::sleep(Duration::from_millis(100));
         };
         assert!(screen.contains("Pick a color") && screen.contains("❯ Red"), "{screen}");
         let changed = |r: Result<()>| matches!(r.unwrap_err().downcast_ref(), Some(UserError::PromptChanged));

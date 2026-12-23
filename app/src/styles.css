@@ -2088,6 +2088,30 @@ body.is-resizing * {
   text-align: left;
   font-size: 12.5px;
 }
+/* The row's head and, beside it, installing, updating or signing in (not inside the head's button). */
+.settings-fold-top {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.settings-fold-top > .settings-fold-head {
+  flex: 1;
+}
+.settings-fold-top > .btn {
+  flex: none;
+  margin-right: 12px;
+}
+.settings-fold.is-missing .settings-fold-head > :first-child {
+  opacity: 0.55;
+}
+.settings-install {
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .settings-fold-head > svg {
   flex: none;
   color: var(--dim);
@@ -6082,6 +6106,41 @@ body.is-dragging-pane * {
 .topbar-issue:hover {
   color: var(--text);
 }
+.topbar-issue-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+/* A list row with an action beside it (a GitLab to-do and its "done" check). */
+.menu-item-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.menu-item-row .menu-item {
+  min-width: 0;
+}
+/* Writing an issue or a comment on one, inside a popover. */
+.issue-new {
+  display: grid;
+  gap: 8px;
+  /* As wide as the popover it is in (`.dropdown` sets that), never past its edge. */
+  min-width: 0;
+  padding: 4px;
+}
+.issue-new textarea {
+  resize: vertical;
+}
+.issue-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 96px;
+  overflow: auto;
+}
+.issue-labels .chip.is-on {
+  box-shadow: 0 0 0 2px rgba(var(--focus-rgb), 0.45);
+}
 
 /* 任务页的"改动"面板：左边文件列表，右边 diff，底部留言、合并、提 PR */
 .changes-panel {
@@ -8178,6 +8237,35 @@ html[data-page-hidden] :is(
   color: var(--danger);
 }
 
+.dialog.changes-dialog:has(.hosted-body) {
+  width: 640px;
+  max-height: calc(100vh - 36px);
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.hosted-body {
+  min-inline-size: 0;
+  overflow: auto;
+  border: none;
+  margin: 8px 0 0;
+  padding: 0 6px;
+  font-size: 13px;
+}
+.hosted-body section, .hosted-body details {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.hosted-body summary { cursor: pointer; }
+.hosted-body strong { display: block; margin-bottom: 10px; }
+.hosted-body p { white-space: pre-wrap; user-select: text; }
+.hosted-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
+.hosted-row textarea { min-width: 180px; resize: vertical; }
+.hosted-row select { width: auto; }
+.changes-file-row { display: flex; align-items: center; gap: 8px; }
+.changes-file-row .changes-file { flex: 1; min-width: 0; }
+.hosted-log { max-height: 220px; padding: 10px; background: var(--raised); overflow: auto; white-space: pre-wrap; user-select: text; }
 /* What failed to render (ErrorBoundary): the whole window, or one task's page in place of it. */
 .crashed {
   flex: 1 1 auto;

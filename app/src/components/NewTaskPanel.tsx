@@ -30,7 +30,7 @@ import { DraftImages } from "./Images";
 import { useI18n, useT } from "../i18n";
 import { useNative, useNativePlugin } from "../lib/bundledPlugins";
 import { panelContext } from "../lib/pluginContext";
-import { looksLikeIssue, IssueMenu } from "../plugins/views";
+import { looksLikeIssueLink, IssueMenu } from "../plugins/views";
 import {
   api,
   type AgentAccount,
@@ -260,6 +260,24 @@ export function NewTaskPanel(props: Props) {
     try {
       const result = await api.githubIssue(repo, ref);
       if (request === issueRequest.current) applyIssue(result);
+    } catch (err) {
+      if (request === issueRequest.current) props.onError(err);
+    } finally {
+      if (request === issueRequest.current) setLoadingIssue(false);
+    }
+  };
+  // A task that reviews a pull or merge request: its prompt only. Not linked as the task's issue, so publishing
+  // this task never says it fixes that review.
+  const loadReview = async (number: number) => {
+    if (!repo || !issuesPlugin) return;
+    const request = ++issueRequest.current;
+    setLoadingIssue(true);
+    try {
+      const result = await panelContext(issuesPlugin).run<{ prompt: string }>("review", [repo, String(number)]);
+      if (request === issueRequest.current) {
+        setPrompt((had) => (had.trim() ? `${result.prompt.trimEnd()}\n\n${had.trim()}` : result.prompt));
+        refocus();
+      }
     } catch (err) {
       if (request === issueRequest.current) props.onError(err);
     } finally {
@@ -742,7 +760,7 @@ export function NewTaskPanel(props: Props) {
               return;
             }
             // An issue link pasted into the empty box: the issue is read in.
-            if (!issuesEnabled || issue || !repo || prompt.trim() || !text.includes("/issues/") || !looksLikeIssue(text)) return;
+            if (!issuesEnabled || issue || !repo || prompt.trim() || !looksLikeIssueLink(text)) return;
             e.preventDefault();
             void loadIssue(text);
           }}
@@ -925,6 +943,10 @@ export function NewTaskPanel(props: Props) {
                   onPick={(ref) => {
                     setOpen(null);
                     void loadIssue(ref);
+                  }}
+                  onReview={(number) => {
+                    setOpen(null);
+                    void loadReview(number);
                   }}
                   onClose={() => setOpen(null)}
                 />

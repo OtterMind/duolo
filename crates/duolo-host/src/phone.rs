@@ -1,6 +1,6 @@
 //! What phones see of a host (`duolo_core::wire::Overview`): its projects, tasks, agents, plans and automations, as
 //! the desktop sends them. A remote host computes its own (the `phone_overview` command) and the desktop merges them
-//! with this computer's (docs/design/wsl-host.md, section 9). The theme and reminders stay the desktop's.
+//! with this computer's (docs/design/wsl-host.md, section 9). Reminders stay on the desktop. Appearance stays on the phone.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -342,8 +342,7 @@ impl PhoneView {
             .collect()
     }
 
-    /// 总览：快照里已经有的直接用，其余的（最后一句话、在等的提示、改动统计）从引擎的事件摘要拿。
-    /// The overview without the desktop's theme (the desktop adds it).
+    /// Combine the snapshot with event summaries for previews, pending prompts and changes.
     pub fn overview(&self, engine: &mut Engine, snapshot: &Snapshot) -> Overview {
         let option = agent_option;
         let automations = snapshot.automations_project.clone();
@@ -956,11 +955,9 @@ impl AppHost {
         self.terminals.on.store(on, Ordering::Relaxed);
     }
 
-    /// This computer's overview, with the phone theme the desktop chose.
+    /// Omit the legacy theme even for older phones that still follow the desktop.
     pub fn overview(&self, engine: &mut Engine, snapshot: &Snapshot) -> Overview {
-        let mut overview = self.state.phone.overview(engine, snapshot);
-        overview.theme = crate::phone_theme::current();
-        overview
+        self.state.phone.overview(engine, snapshot)
     }
 }
 
@@ -1427,6 +1424,23 @@ pub fn localhost_enabled(settings: &duolo_core::Settings) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_appearance_stays_out_of_phone_overviews() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = duolo_core::Paths::at(dir.path().join(".duolo"));
+        let engine = Engine::open(paths.clone()).unwrap();
+        let settings =
+            duolo_core::Settings { theme: Some(duolo_plugin_host::themes::DEFAULT_LIGHT.into()), ..Default::default() };
+        settings.save(&paths.settings_file()).unwrap();
+        let builtins = duolo_plugin_host::Builtins::new(duolo_builtins::manifests());
+        crate::phone_theme::refresh(&paths, &duolo_plugin_host::Registry::load(&paths, &builtins));
+        assert_eq!(crate::phone_theme::window_background(true), Some([255, 255, 255]));
+
+        let host = AppHost::new(Arc::new(HostState::new(engine)), &settings, || {});
+        let overview = duolo_link::Host::overview(&host);
+        assert!(serde_json::to_value(overview).unwrap().get("theme").is_none());
+    }
 
     /// The folders a phone browses: by name, hidden ones left out, repositories marked, the one above it given.
     #[test]

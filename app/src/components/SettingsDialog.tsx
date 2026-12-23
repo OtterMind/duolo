@@ -22,13 +22,10 @@ import {
 import { agentOptions, defaultChoice, rememberChoice } from "../lib/agents";
 import { composing, isMac, isWindows, kbd, VOICE_SHORTCUTS } from "../lib/platform";
 import { agentEnabled, allPlugins, pluginName, pluginOf } from "../lib/plugins";
-import { requestSetup } from "../lib/setup";
-import { isOlder, requestAgentUpdate, versionFor } from "../lib/agentUpdates";
 import { FONT_SIZES, setTerminalFontSize, terminalFontSize } from "../lib/terminalFont";
 import { AccessRows } from "./SystemAccess";
 import { AccountSettings } from "./AccountSettings";
 import { AgentSettings } from "./AgentSettings";
-import { AgentIcon } from "./AgentIcon";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { PhoneSettings } from "./PhoneSettings";
 import { WslSettings } from "./WslSettings";
@@ -70,7 +67,15 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
     "appearance.sounds",
     "appearance.volume",
   ],
-  agents: ["agentSettings.permission", "agentSettings.args", "agentSettings.env"],
+  agents: [
+    "agentSettings.permission",
+    "agentSettings.args",
+    "agentSettings.env",
+    "setup.install",
+    "setup.update",
+    "update.agentCheck",
+    "settings.agentVersions",
+  ],
   accounts: ["account.autoSwitch", "account.freshSession", "account.add", "usage.title"],
   voice: ["settings.voiceOn", "settings.hotkey", "settings.voiceWords"],
   phone: ["phone.pair", "phone.paired", "phone.localhost", "phone.hidePreviews"],
@@ -79,10 +84,8 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
   about: [
     "settings.checkUpdates",
     "update.autoCheck",
-    "update.agentCheck",
     "settings.configFile",
     "settings.dataDir",
-    "settings.agentVersions",
   ],
 };
 
@@ -265,13 +268,13 @@ export function SettingsDialog({
             {tab === "general" && <General env={env} onError={onError} accessPath={accessPath} />}
             {tab === "appearance" && <AppearanceSettings onError={onError} />}
             {tab === "about" && (
-              <About env={env} appUpdate={appUpdate} updating={updating} onInstallUpdate={onInstallUpdate} onError={onError} />
+              <About appUpdate={appUpdate} updating={updating} onInstallUpdate={onInstallUpdate} onError={onError} />
             )}
             {tab === "voice" && <Voice onError={onError} />}
             {tab === "phone" && <PhoneSettings onError={onError} />}
             {tab === "wsl" && <WslSettings onError={onError} />}
             {tab === "accounts" && <AccountSettings key={accountPlugins.revision} onError={onError} />}
-            {tab === "agents" && <AgentSettings onError={onError} />}
+            {tab === "agents" && <AgentSettings env={env} onError={onError} />}
             {tab === "plugins" && <PluginSettings onError={onError} />}
           </div>
         </section>
@@ -680,13 +683,11 @@ export function Notifications({ onError, accessPath }: { onError(err: unknown): 
 }
 
 function About({
-  env,
   appUpdate,
   updating,
   onInstallUpdate,
   onError,
 }: {
-  env: Check[] | null;
   appUpdate: AppUpdate | null;
   updating: boolean;
   onInstallUpdate(): void;
@@ -695,7 +696,6 @@ function About({
   const { t } = useI18n();
   const [info, setInfo] = useState<{ version: string; dataDir: string; configFile: string } | null>(null);
   const [autoCheck, setAutoCheck] = useState<boolean | null>(null);
-  const [agentCheck, setAgentCheck] = useState<boolean | null>(null);
   /** null：正在查。 */
   const [updates, setUpdates] = useState<Updates | null>(null);
   const check = useCallback(() => {
@@ -707,13 +707,11 @@ function About({
   useEffect(() => {
     api.appInfo().then(setInfo, onError);
     api.autoCheckUpdates().then(setAutoCheck, onError);
-    api.checkAgentUpdates().then(setAgentCheck, onError);
   }, [onError]);
   // 打开这一页就查一次。
   useEffect(check, [check]);
 
   const reveal = t(isMac ? "task.reveal" : "task.openFolder");
-  const agents = (env ?? []).filter((c) => c.kind === "agent" && c.agent && agentEnabled(c.agent));
   return (
     <>
       <div className="settings-card">
@@ -763,33 +761,7 @@ function About({
             }}
           />
         </label>
-        <label className="settings-row">
-          <span className="grow">
-            {t("update.agentCheck")}
-            <span className="settings-hint">{t("update.agentCheckHint")}</span>
-          </span>
-          <input
-            type="checkbox"
-            className="switch"
-            checked={agentCheck ?? false}
-            disabled={agentCheck === null}
-            onChange={(e) => {
-              setAgentCheck(e.target.checked);
-              api.setCheckAgentUpdates(e.target.checked).catch(onError);
-            }}
-          />
-        </label>
       </div>
-      {agents.length > 0 && (
-        <>
-          <div className="settings-group-title">{t("settings.agentVersions")}</div>
-          <div className="settings-card">
-            {agents.map((c) => (
-              <AgentVersion key={c.agent} check={c} latest={versionFor(updates?.agents, c.agent)} />
-            ))}
-          </div>
-        </>
-      )}
       <div className="settings-card">
         <div className="settings-row">
           <span className="grow">
@@ -811,36 +783,6 @@ function About({
         </div>
       </div>
     </>
-  );
-}
-
-/** 一个 Agent 装的版本：有新版本时能一键升级，没装的能一键安装。 */
-function AgentVersion({ check, latest }: { check: Check; latest: string | undefined }) {
-  const { t } = useI18n();
-  const newer = check.ok && !!latest && isOlder(check.version, latest);
-  const hint = !check.ok
-    ? t("newTask.notInstalled")
-    : newer
-      ? t("settings.agentNewer", { version: check.version, latest: latest! })
-      : check.version;
-  return (
-    <div className="settings-row">
-      <AgentIcon kind={check.agent} size={14} />
-      <span className="grow">
-        {check.name}
-        <span className="settings-hint">{hint}</span>
-      </span>
-      {newer && check.updatable && (
-        <button className="btn small" onClick={() => requestAgentUpdate(check.agent)}>
-          {t("setup.update")}
-        </button>
-      )}
-      {!check.ok && check.canInstall && (
-        <button className="btn small" onClick={() => requestSetup(check.agent)}>
-          {t("setup.install")}
-        </button>
-      )}
-    </div>
   );
 }
 

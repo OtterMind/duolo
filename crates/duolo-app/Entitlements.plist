@@ -5,5 +5,8 @@
 <dict>
   <key>com.apple.security.device.audio-input</key>
   <true/>
+  <!-- The database plugin loads Oracle's client library (Instant Client), signed by Oracle, not by us. -->
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
 </dict>
 </plist>

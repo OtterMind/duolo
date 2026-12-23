@@ -1,12 +1,19 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { page, userEvent } from "@vitest/browser/context";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
+
+// No Tauri in the browser: later releases from the background check never arrive here.
+vi.mock("@tauri-apps/api/event", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/event")>()),
+  listen: async () => () => {},
+}));
 
 import "../styles.css";
-import { api, type AgentPlugin, type LaunchSettings } from "../lib/api";
+import { api, type AgentPlugin, type Check, type LaunchSettings } from "../lib/api";
 import { setHostStatus } from "../lib/hosts";
 import { loadPlugins } from "../lib/plugins";
+import { onSetupRequest, type SetupRequest } from "../lib/setup";
 import { AgentSettings } from "./AgentSettings";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -30,6 +37,12 @@ const mine: AgentPlugin = {
   models: false,
 };
 
+// The background check's newest releases and its switch, which the page reads when it opens.
+beforeEach(() => {
+  vi.spyOn(api, "checkAgentUpdates").mockResolvedValue(true);
+  vi.spyOn(api, "agentUpdates").mockResolvedValue({ enabled: true, latest: {}, dismissed: {} });
+});
+
 const click = (element: Element) => act(async () => (element as HTMLButtonElement).click());
 
 it("adds an agent of the user's own, lists it, and removes it on a second click", async () => {
@@ -45,7 +58,7 @@ it("adds an agent of the user's own, lists it, and removes it on a second click"
     plugins.mockResolvedValue([]);
   });
   try {
-    await act(async () => root.render(<AgentSettings onError={(err) => { throw err; }} />));
+    await act(async () => root.render(<AgentSettings env={null} onError={(err) => { throw err; }} />));
     await act(async () => page.getByRole("button", { name: "Add agent" }).element().dispatchEvent(new MouseEvent("click", { bubbles: true })));
     const confirm = page.getByRole("button", { name: "Add", exact: true });
     expect((confirm.element() as HTMLButtonElement).disabled).toBe(true);
@@ -83,7 +96,7 @@ it("adds an agent that only speaks ACP, with no terminal options to fill in", as
   vi.spyOn(api, "agentPlugins").mockResolvedValue([]);
   const add = vi.spyOn(api, "addAgent").mockResolvedValue("junie");
   try {
-    await act(async () => root.render(<AgentSettings onError={(err) => { throw err; }} />));
+    await act(async () => root.render(<AgentSettings env={null} onError={(err) => { throw err; }} />));
     await click(page.getByRole("button", { name: "Add agent" }).element());
     await userEvent.fill(page.getByPlaceholder("My Agent"), "Junie");
     // With no terminal command, how the first message is given there doesn't matter.
@@ -120,7 +133,7 @@ it("lists the ACP Registry, adds one of its agents, and can add it again once re
     plugins.mockResolvedValue([toy]);
   });
   try {
-    await act(async () => root.render(<AgentSettings onError={(err) => { throw err; }} />));
+    await act(async () => root.render(<AgentSettings env={null} onError={(err) => { throw err; }} />));
     await click(page.getByRole("button", { name: "Browse the ACP Registry" }).element());
     expect(div.textContent).toContain("Already available");
     expect(div.textContent).toContain("Not available for this system");
@@ -148,7 +161,7 @@ it("offers no terminal arguments for an agent that runs only in chat", async () 
   vi.spyOn(api, "agentPlugins").mockResolvedValue([{ ...mine, chat: true, chatOnly: true }]);
   try {
     await loadPlugins();
-    await act(async () => root.render(<AgentSettings onError={(err) => { throw err; }} />));
+    await act(async () => root.render(<AgentSettings env={null} onError={(err) => { throw err; }} />));
     await click([...div.querySelectorAll(".settings-fold-head")].find((b) => b.textContent?.includes("My Agent"))!);
     expect(div.textContent).toContain("Environment variables");
     expect(div.textContent).not.toContain("Extra arguments");
@@ -177,7 +190,7 @@ it("adds and removes agents on a connected remote host, which has agents of its 
   try {
     await loadPlugins();
     setHostStatus({ id: "wsl:Ubuntu", name: "Ubuntu", status: { state: "connected", os: "linux", arch: "x86_64" } });
-    await act(async () => root.render(<AgentSettings onError={(err) => { throw err; }} />));
+    await act(async () => root.render(<AgentSettings env={null} onError={(err) => { throw err; }} />));
     const where = page.getByRole("combobox", { name: "Add agents on" });
     await act(async () => userEvent.selectOptions(where.element(), "wsl:Ubuntu"));
     await click(page.getByRole("button", { name: "Add agent" }).element());
@@ -193,6 +206,94 @@ it("adds and removes agents on a connected remote host, which has agents of its 
     expect(div.textContent).not.toContain("Far Agent");
   } finally {
     setHostStatus({ id: "wsl:Ubuntu", name: "Ubuntu", status: { state: "stopped" } });
+    act(() => root.unmount());
+    div.remove();
+    vi.restoreAllMocks();
+  }
+});
+
+it("says which agents are installed and offers to install, update or sign in, folding those not installed", async () => {
+  const div = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(div);
+  vi.spyOn(api, "launchSettings").mockResolvedValue(settings);
+  const builtin = (id: string, name: string): AgentPlugin => ({ ...mine, id, name, custom: false });
+  const missing = ["m1", "m2", "m3", "m4", "m5"];
+  // Not installed ones first in the plugins' order: the page puts installed ones first.
+  vi.spyOn(api, "agentPlugins").mockResolvedValue([
+    ...missing.map((id) => builtin(id, `Missing ${id}`)),
+    builtin("app", "From App"),
+    builtin("old", "Old One"),
+    builtin("out", "Signed Out"),
+    builtin("ready", "Ready One"),
+  ]);
+  const check = (id: string, name: string, over: Partial<Check>): Check => ({
+    kind: "agent",
+    agent: id,
+    install: `npm install -g ${id}`,
+    name,
+    ok: true,
+    command: id,
+    version: "1.0.0",
+    minimum: "",
+    app: "",
+    signedIn: true,
+    canInstall: true,
+    canUpdate: false,
+    canSignIn: true,
+    updatable: false,
+    ...over,
+  });
+  const env = [
+    check("ready", "Ready One", { updatable: true }),
+    check("out", "Signed Out", { signedIn: false }),
+    check("old", "Old One", { ok: false, version: "0.1.0", minimum: "0.2.0", canUpdate: true }),
+    check("app", "From App", { ok: false, version: "", signedIn: null, app: "From App Desktop" }),
+    ...missing.map((id) => check(id, `Missing ${id}`, { ok: false, version: "", signedIn: null })),
+  ];
+  // Newer releases of Ready One (Duolo can run its update) and of Missing m1 (not installed, so nothing to update).
+  vi.spyOn(api, "agentUpdates").mockResolvedValue({ enabled: true, latest: { ready: "1.2.0", m1: "9.0.0" }, dismissed: {} });
+  const setCheck = vi.spyOn(api, "setCheckAgentUpdates").mockResolvedValue();
+  const requests: SetupRequest[] = [];
+  const stop = onSetupRequest((r) => requests.push(r));
+  try {
+    await loadPlugins();
+    await act(async () => root.render(<AgentSettings env={env} onError={(err) => { throw err; }} />));
+    const names = () => [...div.querySelectorAll(".settings-fold-head")].map((e) => e.textContent ?? "");
+    // Installed first, then too old and the one whose desktop app is installed; the rest folded behind one row.
+    // Among installed ones the plugins' order stays.
+    expect(names()[0]).toContain("Signed Out");
+    expect(names()[0]).toContain("Not signed in");
+    expect(names()[0]).toContain("1.0.0");
+    expect(names()[1]).toContain("Ready One");
+    expect(names()[1]).toContain("1.0.0 · 1.2.0 available");
+    expect(names().some((n) => n.includes("Old One") && n.includes("0.1.0, too old (needs 0.2.0 or later)"))).toBe(true);
+    expect(names().some((n) => n.includes("From App") && n.includes("You have From App Desktop"))).toBe(true);
+    expect(div.textContent).not.toContain("Missing m1");
+    expect(div.textContent).toContain("5 more not installed");
+    // Not signed in comes before its update (it has none here anyway); one too old is updated in the setup window,
+    // one merely behind runs its own update.
+    expect(page.getByRole("button", { name: "Sign in to Signed Out" }).elements()).toHaveLength(1);
+    await click(page.getByRole("button", { name: "Update Old One" }).element());
+    expect(requests).toEqual([{ agent: "old" }]);
+    await click(page.getByRole("button", { name: "Update Ready One" }).element());
+    expect(requests[1]).toEqual({ agent: "ready", step: "update" });
+
+    await click(page.getByRole("button", { name: "5 more not installed" }).element());
+    expect(div.textContent).toContain("Missing m1");
+    // From App and the five not installed.
+    expect(page.getByRole("button", { name: /^Install / }).elements()).toHaveLength(6);
+    await click(page.getByRole("button", { name: "Install Missing m5" }).element());
+    expect(requests[requests.length - 1]).toEqual({ agent: "m5" });
+    // Opened, one not installed shows its install command to copy.
+    await click([...div.querySelectorAll(".settings-fold-head")].find((e) => e.textContent?.includes("Missing m2"))!);
+    expect(div.querySelector(".settings-install")?.textContent).toBe("npm install -g m2");
+    expect(page.getByRole("button", { name: "Copy install command: npm install -g m2" }).elements()).toHaveLength(1);
+    // With the check turned off, newer releases are no longer offered.
+    await click(page.getByRole("checkbox", { name: /Check for agent updates/ }).element());
+    expect(setCheck).toHaveBeenCalledWith(false);
+    expect(page.getByRole("button", { name: "Update Ready One" }).elements()).toHaveLength(0);
+  } finally {
+    stop();
     act(() => root.unmount());
     div.remove();
     vi.restoreAllMocks();

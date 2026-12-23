@@ -5,10 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import "../styles.css";
 import { api, type Changes, type Task, type TaskAction } from "../lib/api";
-import { kbd } from "../lib/platform";
+import { isMac, kbd } from "../lib/platform";
 import { initialSidePanelState, openTab, closeTab, type SidePanelState } from "../lib/sidePanel";
 import { FilesPanel } from "./FilesPanel";
-import { SidePanel } from "./SidePanel";
+import { SidePanel, shortcutParts } from "./SidePanel";
 import { TaskContext, useTaskContext } from "./TaskContext";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -159,14 +159,20 @@ it("renders empty launcher when no tabs are open, opens tabs via launcher/+ menu
   expect(launcher.textContent).toContain("Terminal");
   expect(launcher.textContent).toContain("Review");
 
-  const shortcutFor = (label: string) =>
-    [...host.querySelectorAll<HTMLButtonElement>(".sp-empty-item")]
-      .find((b) => b.querySelector(".sp-empty-label")?.textContent === label)
-      ?.querySelector<HTMLElement>("kbd.sp-empty-kbd")?.textContent ?? null;
-  expect(shortcutFor("Changes")).toBe(kbd("⌘D"));
-  expect(shortcutFor("Files")).toBe(kbd("⌘⇧E"));
-  expect(shortcutFor("Terminal")).toBe(kbd("⌃`"));
-  expect(shortcutFor("Review Changes")).toBe(kbd("⌘⇧R"));
+  const shortcutPartsFor = (label: string) =>
+    [
+      ...([...host.querySelectorAll<HTMLButtonElement>(".sp-empty-item")]
+        .find((b) => b.querySelector(".sp-empty-label")?.textContent === label)
+        ?.querySelectorAll<HTMLElement>(".sp-empty-keys kbd.sp-empty-kbd") ?? []),
+    ].map((el) => el.textContent);
+  expect(shortcutPartsFor("Changes")).toEqual(isMac ? ["⌘", "D"] : ["Ctrl", "Shift", "D"]);
+  expect(shortcutPartsFor("Files")).toEqual(isMac ? ["⌘", "⇧", "E"] : ["Ctrl", "Shift", "E"]);
+  expect(shortcutPartsFor("Terminal")).toEqual(isMac ? ["⌃", "`"] : ["Ctrl", "`"]);
+  expect(shortcutPartsFor("Review Changes")).toEqual(isMac ? ["⌘", "⇧", "R"] : ["Ctrl", "Shift", "R"]);
+  expect(shortcutParts("Ctrl+Shift+E")).toEqual(["Ctrl", "Shift", "E"]);
+  expect(shortcutParts("Ctrl+`")).toEqual(["Ctrl", "`"]);
+  expect(shortcutParts("⌘⇧E")).toEqual(["⌘", "⇧", "E"]);
+  expect(shortcutParts("⌃`")).toEqual(["⌃", "`"]);
 
   // Clicking Files opens the Files tab cleanly.
   const filesLauncher = [...host.querySelectorAll<HTMLButtonElement>(".sp-empty-item")].find((b) => b.textContent?.includes("Files"))!;
@@ -530,13 +536,17 @@ it("renders shortcut badges on plugin empty-state items only when defined and ke
       (b) => b.querySelector(".sp-empty-label")?.textContent === label,
     )!;
 
-  expect(itemByLabel("Alpha Panel").querySelector("kbd.sp-empty-kbd")?.textContent).toBe(kbd("⌘⇧A"));
+  expect(
+    [...itemByLabel("Alpha Panel").querySelectorAll<HTMLElement>(".sp-empty-keys kbd.sp-empty-kbd")].map(
+      (el) => el.textContent,
+    ),
+  ).toEqual(shortcutParts(kbd("⌘⇧A")));
   expect(itemByLabel("Beta Panel").querySelector("kbd")).toBeNull();
 
   const changesBtn = itemByLabel("Changes");
   const statRect = changesBtn.querySelector(".sp-empty-stat")!.getBoundingClientRect();
-  const changesKbdRect = changesBtn.querySelector("kbd.sp-empty-kbd")!.getBoundingClientRect();
-  const filesKbdRect = itemByLabel("Files").querySelector("kbd.sp-empty-kbd")!.getBoundingClientRect();
-  expect(changesKbdRect.left).toBeGreaterThan(statRect.right);
-  expect(Math.abs(changesKbdRect.right - filesKbdRect.right)).toBeLessThanOrEqual(1);
+  const changesKeysRect = changesBtn.querySelector(".sp-empty-keys")!.getBoundingClientRect();
+  const filesKeysRect = itemByLabel("Files").querySelector(".sp-empty-keys")!.getBoundingClientRect();
+  expect(changesKeysRect.left).toBeGreaterThan(statRect.right);
+  expect(Math.abs(changesKeysRect.right - filesKeysRect.right)).toBeLessThanOrEqual(1);
 });

@@ -178,7 +178,7 @@ button {
 }
 
 kbd {
-  font: 11px var(--sans);
+  font: 11px -apple-system, BlinkMacSystemFont, var(--sans);
   color: var(--dim);
   padding: 0 4px;
   border: 1px solid var(--line-strong);
@@ -8641,19 +8641,30 @@ html[data-page-hidden] :is(
 }
 .sp-empty-stat .ins { color: var(--ins); }
 .sp-empty-stat .del { color: var(--del); }
-.sp-empty-kbd {
-  flex: none;
+.sp-empty-keys {
   margin-left: auto;
-  margin-right: 0;
-  padding: 1px 5px;
-  font: 11px/1.35 var(--mono);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+.sp-empty-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  margin: 0;
+  font: 11.5px/1 -apple-system, BlinkMacSystemFont, var(--sans);
   color: var(--dim);
-  background: var(--sunken);
-  border: 1px solid var(--line-strong);
-  border-radius: 4px;
+  background: var(--hover);
+  border: 1px solid var(--line);
+  border-radius: 5px;
 }
 .sp-empty-item:hover .sp-empty-kbd {
   color: var(--text);
+  border-color: var(--line-strong);
 }
 .sp-subbar {
   flex: none;

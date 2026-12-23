@@ -773,6 +773,18 @@ final class AppModel {
         focus(id)
     }
 
+    /// The open task's conversation didn't come (`EmptyConversation.wait`).
+    func conversationLate(_ id: Int64) {
+        log.notice("conversation of task \(id, privacy: .public) didn't come, link \(String(describing: self.link), privacy: .public)")
+    }
+
+    /// Asks for the open task's conversation again.
+    func reloadConversation(_ id: Int64) {
+        guard opened?.id == id else { return }
+        log.notice("conversation of task \(id, privacy: .public) asked for again")
+        focus(id)
+    }
+
     /// Tells the engine which task is open, after what it was told before.
     private func focus(_ id: Int64?) {
         let before = focusing
@@ -802,6 +814,9 @@ final class AppModel {
         let id = before.id
         var next = before
         let grew = (try? next.live.refresh(from: store, computer: current.id)) ?? false
+        if next.live.last > 0, before.live.last == 0 {
+            log.notice("conversation of task \(id, privacy: .public) read up to \(next.live.last, privacy: .public): \(next.timeline.items.count, privacy: .public) items")
+        }
         var rounds: [Int: (review: ReviewOverview?, output: String)] = [:]
         for round in row(id)?.task.review?.earlier ?? [] {
             if let stored = try? store.reviewRound(current.id, id, round) { rounds[round] = stored }

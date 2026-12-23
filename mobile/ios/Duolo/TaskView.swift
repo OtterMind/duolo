@@ -342,7 +342,7 @@ struct TaskView: View {
             }
             if row.task.repliesUnseen && all.count <= shown { repliesUnseenLine(row) }
             if timeline.items.isEmpty && !showEarlier && !row.task.repliesUnseen {
-                ProgressView().frame(maxWidth: .infinity).padding(40).opacity(row.task.seq > 0 ? 1 : 0)
+                NoConversation(row: row, stored: model.opened(id)?.live.last ?? 0, sending: !sent.isEmpty || !model.pending(for: id).isEmpty)
             }
             ForEach(items) { entry in
                 Group {
@@ -1611,5 +1611,63 @@ enum ChangesAvailability {
         case .needsGit: t("mobile.changes.inPlace")
         case .feature(let availability): availability.explanation(t)
         }
+    }
+}
+
+/// In place of a conversation with nothing in it (`EmptyConversation`): it spins only while its events are on their way.
+private struct NoConversation: View {
+    @Environment(AppModel.self) private var model
+    let row: TaskRow
+    /// The last of its events on the phone.
+    let stored: Int64
+    let sending: Bool
+    @State private var waited = false
+    /// Counts the times it was asked for again: each waits anew.
+    @State private var tries = 0
+
+    private var missing: Bool { stored < row.task.seq }
+
+    private struct Wait: Hashable {
+        let missing, online: Bool
+        let tries: Int
+    }
+
+    var body: some View {
+        let t = model.t
+        // A container of its own, not a Group: the wait below must outlive the change of what is shown.
+        ZStack {
+            switch EmptyConversation.of(seq: row.task.seq, stored: stored, state: row.state, waited: waited, sending: sending) {
+            case .none: EmptyView()
+            case .loading: ProgressView().padding(40)
+            case .notLoaded:
+                VStack(spacing: 12) {
+                    note(t(model.computerOnline ? "mobile.conversation.notLoaded" : "error.offlineToView"))
+                    if model.computerOnline {
+                        Button(t("mobile.retry")) {
+                            tries += 1
+                            model.reloadConversation(row.id)
+                        }
+                        .font(.app(15, .medium)).foregroundStyle(Palette.greenText).frame(minHeight: 44)
+                    }
+                }
+                .padding(.vertical, 24)
+            case .crashed: note(t("mobile.conversation.crashed", ["agent": row.task.writer.name])).padding(.vertical, 24)
+            case .nothing: note(t("mobile.conversation.empty")).padding(.vertical, 24)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        // Waited for anew once the computer is back: it is asked again then.
+        .task(id: Wait(missing: missing, online: model.computerOnline, tries: tries)) {
+            waited = false
+            guard missing else { return }
+            try? await Task.sleep(for: EmptyConversation.wait)
+            guard !Task.isCancelled else { return }
+            waited = true
+            model.conversationLate(row.id)
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(.app(15)).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
     }
 }

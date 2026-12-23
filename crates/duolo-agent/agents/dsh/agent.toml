@@ -19,12 +19,13 @@ minimum_version = "0.20.0"
 # dsh is pinned to the newest release dsh-TUI declares (its peerDependencies): the two packages are released apart,
 # and dsh's `latest` can run ahead. dsh-TUI 0.21.3 declares up to 0.3.0-rc.2, while dsh's `latest` is 0.3.0-rc.4: with
 # both at `latest`, dsh-TUI's first launch can't add its profile ("Plugin @deepseek-harness-tui/dsh-tui@0.21.3 is
-# incompatible with dsh 0.3.0-rc.4") and it doesn't start. `dsh-tui update` keeps dsh within that range afterwards,
+# incompatible with dsh 0.3.0-rc.4") and it doesn't start. `dsh-tui update` would keep dsh within that range afterwards,
 # but can't repair an install that is already past it; running this command again does. Move the pin when dsh-TUI
 # declares a newer dsh.
 default = "npm install -g --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs @deepseek-ai/dsh@0.3.0-rc.2 @deepseek-harness-tui/dsh-tui"
-# Aligns dsh-TUI, the dsh engine and the launcher in one go.
-update_args = ["update"]
+# Updated by running the install again: `dsh-tui update` needs pnpm, which most users don't have (checked on
+# Windows: "pnpm not found"), and can't repair an install already past the pin, which the install does.
+update_reinstalls = true
 npm = "@deepseek-harness-tui/dsh-tui"
 
 [account]

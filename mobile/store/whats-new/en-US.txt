@@ -1,3 +1,5 @@
-Update Duolo on your computer to v0.2.48 to get these improvements.
-• On macOS 12 and early macOS 13, opening a chat no longer leaves the Duolo window blank.
-• If a task's page fails to show, Duolo shows what went wrong in its place and the other tasks keep working.
+• Repeated runs of an automation are folded together at the end of the task list; tap to show them.
+• Long press a message to copy it, or select just part of it.
+• The AI accounts page shows when each usage window resets.
+• Light, dark or system appearance is set on the phone itself, whatever theme the computer uses.
+• With Duolo v0.2.49 on your computer: review and merge GitHub and GitLab merge requests, self-hosted GitLab included.

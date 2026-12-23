@@ -131,9 +131,18 @@ fn origin(repo: &Path) -> Result<ForgeRepo> {
     }
     let url =
         git.output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-    url.as_deref()
-        .and_then(|url| duolo_core::forge::resolve(repo, url))
-        .ok_or_else(|| UserError::NotGitHubRepo { path: repo.display().to_string() }.into())
+    let url = url.ok_or_else(|| UserError::NotGitHubRepo { path: repo.display().to_string() })?;
+    duolo_core::forge::resolve(repo, &url).ok_or_else(|| not_known(repo, &url))
+}
+
+/// An origin that is neither GitHub nor a GitLab `glab` knows. On another host without `glab` it is most likely a
+/// company's GitLab, which only `glab` (signed in to it) can tell: say so rather than that there is no remote.
+fn not_known(repo: &Path, url: &str) -> anyhow::Error {
+    let elsewhere = duolo_core::forge::remote_host(url).is_some_and(|host| host != "github.com");
+    if elsewhere && duolo_core::gitlab::Glab::find().is_err() {
+        return UserError::GlabMissing.into();
+    }
+    UserError::NotGitHubRepo { path: repo.display().to_string() }.into()
 }
 
 const LIST_LIMIT: &str = "50";

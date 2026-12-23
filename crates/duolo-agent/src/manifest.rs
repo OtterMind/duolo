@@ -167,6 +167,9 @@ pub struct Install {
     pub update_args: Vec<String>,
     /// 从哪个版本起才有 `update_args`；更旧的只能手动升级。
     pub update_since: Option<String>,
+    /// Updated by running the install command again, when its own updater needs what users may not have (dsh-TUI's
+    /// needs pnpm) or can't repair what the install can. Takes the place of `update_args`.
+    pub update_reinstalls: bool,
     /// 在 npm 上发布的包名，用来查最新版本（设置的"关于"里显示有没有新版本）。没写时不查。
     pub npm: Option<String>,
 }

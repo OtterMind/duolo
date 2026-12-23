@@ -252,6 +252,12 @@ impl Plugin {
         self.has_app_commands() && process::found_in_app(self.command())
     }
 
+    /// Updated by installing it again rather than with its own updater: the command a desktop app carries (the
+    /// user's own CLI goes ahead of it), or one that says so (`[install].update_reinstalls`).
+    pub fn updates_by_installing(&self) -> bool {
+        (self.manifest.install.update_reinstalls && self.install_runnable().is_some()) || self.runs_from_app()
+    }
+
     /// Desktop apps may carry the command, see `[install].bundled`.
     pub fn has_app_commands(&self) -> bool {
         !self.manifest.install.bundled.is_empty()
@@ -2404,6 +2410,25 @@ disable = ["--disable", "{feature}"]
         assert_eq!(changed.update_command(Some("1.3.0")).unwrap(), ["x", "update"]);
         let brew = changed.with(&AgentOverride { install: Some("brew install x".into()), ..Default::default() });
         assert_eq!(brew.install_runnable().is_some(), !cfg!(windows), "no Homebrew on Windows");
+    }
+
+    #[test]
+    fn an_agent_can_be_updated_by_installing_it_again() {
+        let manifest = |extra: &str| {
+            let text = format!(
+                "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[install]\ndefault = \"npm install -g x\"\n{extra}"
+            );
+            Plugin::new(Manifest::parse(&text).unwrap(), None)
+        };
+        assert!(manifest("update_reinstalls = true\n").updates_by_installing());
+        assert!(!manifest("update_args = [\"update\"]\n").updates_by_installing(), "its own updater");
+        // Nothing to run again where the install can only be copied.
+        let piped = "default = \"curl -fsSL https://x.dev/i.sh | sh\"\nupdate_reinstalls = true\n";
+        let text = format!("schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[install]\n{piped}");
+        assert_eq!(Plugin::new(Manifest::parse(&text).unwrap(), None).updates_by_installing(), !cfg!(windows));
+        // The built-in DeepSeek Harness: its own updater needs pnpm.
+        let builtin = crate::Registry::builtin();
+        assert!(builtin.get(&duolo_core::model::AgentKind("dsh".into())).unwrap().updates_by_installing());
     }
 
     /// An argument only newer versions take is left out for an older one, which would refuse to run with it; kept

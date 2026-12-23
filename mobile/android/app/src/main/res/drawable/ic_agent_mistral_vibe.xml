@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Made from the plugin's icon.svg by mobile/scripts/gen-agent-icons.mjs -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="16dp" android:height="16dp" android:viewportWidth="16" android:viewportHeight="16">
-    <path android:fillColor="#FF000000" android:pathData="M2 2.5h2.4v2.4H2zm9.6 0H14v2.4h-2.4zM2 4.9h4.8v2.4H2zm7.2 0H14v2.4H9.2zM2 7.3h12v2.4H2zm0 2.4h2.4v2.4H2zm4.8 0h2.4v2.4H6.8zm4.8 0H14v2.4h-2.4zM.8 12.1h4.8v2.4H.8zm9.6 0h4.8v2.4h-4.8z" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="28dp" android:height="28dp" android:viewportWidth="28" android:viewportHeight="28">
+    <path android:fillColor="#FF000000" android:pathData="M8.8147 5.35803H5.35791V8.46914H8.8147V5.35803Z" />
+    <path android:fillColor="#FF000000" android:pathData="M22.6419 5.35803H19.1851V8.46914H22.6419V5.35803Z" />
+    <path android:fillColor="#FF000000" android:pathData="M15.7283 15.7284H12.2715V18.8395H15.7283V15.7284Z" />
+    <path android:fillColor="#FF000000" android:pathData="M8.8147 15.7284H5.35791V18.8395H8.8147V15.7284Z" />
+    <path android:fillColor="#FF000000" android:pathData="M22.6419 15.7284H19.1851V18.8395H22.6419V15.7284Z" />
+    <path android:fillColor="#FF000000" android:pathData="M12.2715 8.81482H5.35791V11.9259H12.2715V8.81482Z" />
+    <path android:fillColor="#FF000000" android:pathData="M12.2718 19.1852H1.90137V22.2963H12.2718V19.1852Z" />
+    <path android:fillColor="#FF000000" android:pathData="M26.0989 19.1852H15.7285V22.2963H26.0989V19.1852Z" />
+    <path android:fillColor="#FF000000" android:pathData="M22.6419 12.2716H5.35791V15.3827H22.6419V12.2716Z" />
+    <path android:fillColor="#FF000000" android:pathData="M22.6421 8.81482H15.7285V11.9259H22.6421V8.81482Z" />
 </vector>

@@ -90,8 +90,9 @@ impl Engine {
         })
     }
 
-    /// When Duolo starts: resumes the agents [`Engine::prepare_restart`] marked, once. Returns the ones started.
-    pub fn resume_after_restart(&mut self) -> Vec<AgentKey> {
+    /// The agents [`Engine::prepare_restart`] marked, to be started now (`ops::resume_after_restart`), once: the marks
+    /// are taken off.
+    pub(crate) fn take_restart_marks(&mut self) -> Vec<AgentKey> {
         let marked: Vec<AgentKey> = self
             .state
             .tasks
@@ -113,14 +114,11 @@ impl Engine {
             return Vec::new();
         }
         marked
-            .into_iter()
-            .filter(|&key| match self.start_agent(key) {
-                Ok(()) => true,
-                Err(err) => {
-                    eprintln!("resume after restart: task {} agent {}: {err:#}", key.task, key.agent);
-                    false
-                }
-            })
-            .collect()
+    }
+
+    /// `ops::resume_after_restart` for tests with an engine of their own.
+    #[cfg(test)]
+    pub(crate) fn resume_after_restart(&mut self) -> Vec<AgentKey> {
+        self.take_restart_marks().into_iter().filter(|&key| self.start_agent(key).is_ok()).collect()
     }
 }

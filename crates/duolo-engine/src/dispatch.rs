@@ -1059,20 +1059,22 @@ fn start_item(engine: &Mutex<Engine>, plan: &Plan, item: &PlanItem) -> Result<Ta
     };
     let since = now_millis();
     let task = crate::ops::create_task(engine, &project, &item.prompt, &opts)?;
-    let mut engine = lock(engine);
-    engine.update(|state| {
+    let mut held = lock(engine);
+    held.update(|state| {
         if let Some(t) = state.task_mut(task) {
             t.plan = Some(plan.id);
         }
         Ok(())
     })?;
-    let key = engine.writer_key(task)?;
-    engine.start_agent(key)?;
+    let key = held.writer_key(task)?;
+    drop(held);
+    crate::ops::start_agent(engine, key)?;
+    let mut held = lock(engine);
     if follow {
-        engine.follow(task, since);
+        held.follow(task, since);
     }
     // 初始化命令没跑起来不影响 Agent 干活，打开任务时还能在终端里看到、重新运行。
-    let _ = engine.start_setup(task);
+    let _ = held.start_setup(task);
     Ok(task)
 }
 

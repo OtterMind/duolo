@@ -235,17 +235,19 @@ fn launch_one(engine: &Mutex<Engine>, launch: &Launch) -> Result<TaskId> {
         ..TaskOptions::default()
     };
     let task = crate::ops::create_task(engine, &automation.project, &automation.prompt, &opts)?;
-    let mut engine = lock(engine);
-    engine.update(|state| {
+    let mut held = lock(engine);
+    held.update(|state| {
         if let Some(task) = state.task_mut(task) {
             task.automation = Some(automation.id);
         }
         Ok(())
     })?;
-    let key = engine.writer_key(task)?;
-    engine.start_agent(key)?;
+    let key = held.writer_key(task)?;
+    drop(held);
+    crate::ops::start_agent(engine, key)?;
+    let mut held = lock(engine);
     // 初始化命令没跑起来不影响 Agent 干活，打开任务时还能在终端里看到、重新运行。
-    let _ = engine.start_setup(task);
+    let _ = held.start_setup(task);
     Ok(task)
 }
 

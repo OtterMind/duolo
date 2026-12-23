@@ -28,7 +28,7 @@ pub fn serve(input: impl BufRead, output: impl std::io::Write + Send + 'static, 
     // Agents that were running when the desktop restarted to update pick up where they were, as the desktop's own.
     let h = host.clone();
     thread::spawn(move || {
-        let resumed = h.engine().resume_after_restart();
+        let resumed = duolo_engine::ops::resume_after_restart(&h.engine);
         if !resumed.is_empty() {
             eprintln!("resumed {} agents after the restart", resumed.len());
         }

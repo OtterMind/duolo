@@ -12,11 +12,23 @@ use crate::Engine;
 /// Holds longer than this are logged.
 pub const SLOW_HOLD: Duration = Duration::from_secs(1);
 
+thread_local! {
+    static SLOW_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often this thread looked through the PATH or ran a program while it held the engine, for tests of what must
+/// not: either can take 100 ms and more on a slow computer, and everything else waits meanwhile.
+pub fn slow_calls() -> usize {
+    SLOW_CALLS.get()
+}
+
 /// The engine, locked; see [`lock`].
 #[derive(Debug)]
 pub struct Held<'a> {
     guard: MutexGuard<'a, Engine>,
     since: Instant,
+    /// `process::slow_calls` when it was taken.
+    calls: usize,
     at: &'static Location<'static>,
 }
 
@@ -25,7 +37,7 @@ pub struct Held<'a> {
 pub fn lock(engine: &Mutex<Engine>) -> Held<'_> {
     let at = Location::caller();
     let guard = engine.lock().unwrap_or_else(|p| p.into_inner());
-    Held { guard, since: Instant::now(), at }
+    Held { guard, since: Instant::now(), calls: duolo_core::process::slow_calls(), at }
 }
 
 impl Deref for Held<'_> {
@@ -44,6 +56,7 @@ impl DerefMut for Held<'_> {
 
 impl Drop for Held<'_> {
     fn drop(&mut self) {
+        SLOW_CALLS.set(SLOW_CALLS.get() + duolo_core::process::slow_calls() - self.calls);
         let held = self.since.elapsed();
         if held > SLOW_HOLD {
             eprintln!("engine: held for {held:?}, taken at {}:{}", self.at.file(), self.at.line());

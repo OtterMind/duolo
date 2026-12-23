@@ -251,7 +251,7 @@ fn main() {
             thread::spawn(move || {
                 // With the user's variables, read from the login shell in the meantime.
                 duolo_core::process::await_shell_env();
-                let resumed = handle.state::<AppState>().engine().resume_after_restart();
+                let resumed = duolo_engine::ops::resume_after_restart(&handle.state::<AppState>().engine);
                 if !resumed.is_empty() {
                     eprintln!("resumed {} agents after the restart", resumed.len());
                 }

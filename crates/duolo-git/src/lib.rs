@@ -93,6 +93,13 @@ pub fn repo_root(path: &Path) -> Result<PathBuf> {
         .map_err(|_| UserError::NotGitRepo { path: path.display().to_string() }.into())
 }
 
+/// Whether `path` is in a repository or a worktree, by looking for `.git` in it and the folders above, as git does.
+/// Without running git: for where that would take too long (under the engine's lock).
+pub fn in_repo(path: &Path) -> bool {
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    path.ancestors().any(|dir| dir.join(".git").exists())
+}
+
 /// 当前分支名；处于分离头指针时返回提交号。
 pub fn current_branch(root: &Path) -> Result<String> {
     let branch = git(root, &["rev-parse", "--abbrev-ref", "HEAD"])?;

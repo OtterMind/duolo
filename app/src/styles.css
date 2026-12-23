@@ -4676,7 +4676,7 @@ body.is-dragging-pane * {
   flex: 0 1 auto;
   min-width: 0;
 }
-.account-picker-usage {
+.account-picker-usage.meta {
   flex: 0 2 auto;
   min-width: 0;
   max-width: 48%;

@@ -2865,6 +2865,8 @@
   "newTask.setUpGit": "Configurer git…",
   "newTask.newEmptyFolder": "un nouveau dossier vide",
   "newTask.scopeRepos": "Dépôts à modifier",
+  "newTask.selectAllRepos": "Tout sélectionner",
+  "newTask.keepFirstRepo": "Garder seulement le premier",
   "newTask.scopeFirst": "premier",
   "newTask.scopeFirstHint": "L’issue et le titre de la tâche suivent le premier dépôt. Faites glisser pour réordonner.",
   "newTask.moveFirst": "Mettre en premier",

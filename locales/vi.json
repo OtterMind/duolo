@@ -2865,6 +2865,8 @@
   "newTask.setUpGit": "Thiết lập git…",
   "newTask.newEmptyFolder": "một thư mục trống mới",
   "newTask.scopeRepos": "Các kho cần sửa",
+  "newTask.selectAllRepos": "Chọn tất cả",
+  "newTask.keepFirstRepo": "Chỉ giữ lại đầu tiên",
   "newTask.scopeFirst": "đầu tiên",
   "newTask.scopeFirstHint": "Issue và tiêu đề của tác vụ theo kho đầu tiên. Kéo để sắp xếp lại.",
   "newTask.moveFirst": "Đưa lên đầu",

@@ -2865,6 +2865,8 @@
   "newTask.setUpGit": "Настроить git…",
   "newTask.newEmptyFolder": "новой пустой папке",
   "newTask.scopeRepos": "Какие репозитории менять",
+  "newTask.selectAllRepos": "Выбрать все",
+  "newTask.keepFirstRepo": "Оставить только первый",
   "newTask.scopeFirst": "первый",
   "newTask.scopeFirstHint": "Issue и название задачи берутся из первого репозитория. Перетащите, чтобы изменить порядок.",
   "newTask.moveFirst": "Сделать первым",

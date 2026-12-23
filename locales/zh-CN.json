@@ -2865,6 +2865,8 @@
   "newTask.setUpGit": "设置 git…",
   "newTask.newEmptyFolder": "一个新的空文件夹",
   "newTask.scopeRepos": "要改的仓库",
+  "newTask.selectAllRepos": "全选",
+  "newTask.keepFirstRepo": "仅保留第一个",
   "newTask.scopeFirst": "第一个",
   "newTask.scopeFirstHint": "任务的 issue 和标题跟着第一个仓库。拖动可以调整顺序。",
   "newTask.moveFirst": "放到第一个",

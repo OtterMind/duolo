@@ -2865,6 +2865,8 @@
   "newTask.setUpGit": "Set up git…",
   "newTask.newEmptyFolder": "a new empty folder",
   "newTask.scopeRepos": "Repositories to change",
+  "newTask.selectAllRepos": "Select all",
+  "newTask.keepFirstRepo": "Keep first only",
   "newTask.scopeFirst": "first",
   "newTask.scopeFirstHint": "The task’s issue and title go with the first repository. Drag to reorder.",
   "newTask.moveFirst": "Make first",

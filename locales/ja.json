@@ -2865,6 +2865,8 @@
   "newTask.setUpGit": "git を設定…",
   "newTask.newEmptyFolder": "新しい空のフォルダー",
   "newTask.scopeRepos": "変更するリポジトリ",
+  "newTask.selectAllRepos": "すべて選択",
+  "newTask.keepFirstRepo": "最初の1つだけ残す",
   "newTask.scopeFirst": "最初",
   "newTask.scopeFirstHint": "タスクの issue とタイトルは最初のリポジトリに従います。ドラッグで並べ替え。",
   "newTask.moveFirst": "最初にする",

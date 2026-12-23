@@ -2865,6 +2865,8 @@
   "newTask.setUpGit": "Git einrichten…",
   "newTask.newEmptyFolder": "einem neuen leeren Ordner",
   "newTask.scopeRepos": "Zu ändernde Repositorys",
+  "newTask.selectAllRepos": "Alle auswählen",
+  "newTask.keepFirstRepo": "Nur das erste behalten",
   "newTask.scopeFirst": "erstes",
   "newTask.scopeFirstHint": "Issue und Titel der Aufgabe richten sich nach dem ersten Repository. Zum Sortieren ziehen.",
   "newTask.moveFirst": "An erste Stelle",

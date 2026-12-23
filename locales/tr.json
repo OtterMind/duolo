@@ -2865,6 +2865,8 @@
   "newTask.setUpGit": "Git’i kur…",
   "newTask.newEmptyFolder": "yeni boş bir klasör",
   "newTask.scopeRepos": "Değiştirilecek depolar",
+  "newTask.selectAllRepos": "Tümünü seç",
+  "newTask.keepFirstRepo": "Yalnızca ilkini tut",
   "newTask.scopeFirst": "ilk",
   "newTask.scopeFirstHint": "Görevin issue’su ve başlığı ilk depoya göre belirlenir. Sıralamak için sürükleyin.",
   "newTask.moveFirst": "İlk yap",

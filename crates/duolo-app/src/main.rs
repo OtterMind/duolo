@@ -641,21 +641,40 @@ fn request_quit(app: &AppHandle) {
     let _ = app.emit("menu", "quit");
     thread::spawn(move || {
         thread::sleep(QUIT_REPLY);
-        let state = app.state::<AppState>();
-        if state.quit_seen.load(Ordering::Relaxed) || state.asking_quit.swap(true, Ordering::Relaxed) {
-            return;
+        if !app.state::<AppState>().quit_seen.load(Ordering::Relaxed) {
+            ask_to_force_quit(&app);
         }
-        let buttons =
-            MessageDialogButtons::OkCancelCustom(duolo_core::t("confirm.quitAction"), duolo_core::t("common.cancel"));
-        let dialog = app.dialog().message(duolo_core::t("quit.notResponding")).title("Duolo").buttons(buttons);
-        let handle = app.clone();
-        dialog.kind(MessageDialogKind::Warning).show(move |yes| {
-            handle.state::<AppState>().asking_quit.store(false, Ordering::Relaxed);
-            if yes {
-                force_quit(handle);
-            }
-        });
     });
+}
+
+/// Asks with the system's dialog whether to quit though Duolo doesn't answer.
+fn ask_to_force_quit(app: &AppHandle) {
+    if app.state::<AppState>().asking_quit.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let buttons =
+        MessageDialogButtons::OkCancelCustom(duolo_core::t("confirm.quitAction"), duolo_core::t("common.cancel"));
+    let dialog = app.dialog().message(duolo_core::t("quit.notResponding")).title("Duolo").buttons(buttons);
+    let handle = app.clone();
+    dialog.kind(MessageDialogKind::Warning).show(move |yes| {
+        handle.state::<AppState>().asking_quit.store(false, Ordering::Relaxed);
+        if yes {
+            force_quit(handle);
+        }
+    });
+}
+
+/// Whether the engine's lock can be had within [`FORCE_QUIT_AFTER`]: quitting must not wait for one that is stuck.
+fn engine_answers(app: &AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    let deadline = std::time::Instant::now() + FORCE_QUIT_AFTER;
+    while matches!(state.host.engine.try_lock(), Err(std::sync::TryLockError::WouldBlock)) {
+        if std::time::Instant::now() > deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    true
 }
 
 /// 尽量先停下 Agent 再退出；后端也卡住时不再等。
@@ -687,6 +706,9 @@ pub(crate) fn quit_now(app: &AppHandle) {
     let app = app.clone();
     // Waits for the agents' processes to go, off the UI thread.
     thread::spawn(move || {
+        if !engine_answers(&app) {
+            return force_quit(app);
+        }
         updater::install_on_quit(&app);
         app.exit(0);
     });
@@ -700,6 +722,9 @@ fn request_full_quit(app: AppHandle) {
 }
 
 fn confirm_full_quit(app: AppHandle) {
+    if !engine_answers(&app) {
+        return ask_to_force_quit(&app);
+    }
     let options = commands::current_quit_options(&app.state::<AppState>());
     if !options.confirm_full_quit() {
         return quit_now(&app);

@@ -1100,6 +1100,8 @@ mod tests {
     /// as other tests change the places looked in, which forgets what was found.
     fn slow_calls_held(mut work: impl FnMut()) -> usize {
         let mut once = || {
+            // Not at hand from the last time.
+            duolo_core::process::forget("cat");
             let before = crate::held::slow_calls();
             work();
             crate::held::slow_calls() - before
@@ -1166,6 +1168,16 @@ mod tests {
             assert!(resume_after_restart(&engine).is_empty(), "only once");
         };
         assert_eq!(slow_calls_held(resume), 0, "resuming after a restart");
+        make(&both[..1], false);
+        let task = made.borrow_mut().pop().unwrap();
+        start_unattended(&engine, task).unwrap();
+        let key = lock(&engine).writer_key(task).unwrap();
+        let restart = || {
+            find_writer(&engine, task);
+            lock(&engine).restart_now(key).unwrap();
+            assert!(lock(&engine).is_running(key));
+        };
+        assert_eq!(slow_calls_held(restart), 0, "restarting");
         // As a phone or an automation makes one: its agent and the project's setup command start with it.
         let setup = |state: &mut duolo_core::State| {
             state.project_mut(&project).unwrap().setup = Some("true".into());

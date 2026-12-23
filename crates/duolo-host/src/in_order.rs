@@ -42,7 +42,23 @@ pub fn is_input(method: &str) -> bool {
 /// records the code with git. They only start in the lane, once what was typed before them is in, or no terminal would
 /// take a key meanwhile.
 pub fn is_quick(method: &str, params: &Value) -> bool {
+    is_quick_when(method, params, duolo_core::process::wait_for_shell_env(std::time::Duration::ZERO))
+}
+
+/// Those that start an agent: just after Duolo opened, they first wait for the login shell's variables (up to 5 s).
+const LAUNCHES: &[&str] = &[
+    "restart_agent",
+    "resume_earlier_session",
+    "chat_new_session",
+    "chat_sign_in",
+    "set_task_account",
+    "set_surface",
+    "set_task_model",
+];
+
+fn is_quick_when(method: &str, params: &Value, shell_env_read: bool) -> bool {
     match method {
+        _ if !shell_env_read && LAUNCHES.contains(&method) => false,
         "send_dictated" | "send_chat_context" | "switch_writer" => false,
         "send_text" => params["submit"] == false,
         _ => true,
@@ -91,6 +107,12 @@ mod tests {
         assert!(!is_quick("send_dictated", &json!({ "text": "hi" })));
         assert!(!is_quick("send_chat_context", &json!({ "text": "hi" })));
         assert!(!is_quick("switch_writer", &json!({ "kind": "x" })));
+        for method in LAUNCHES {
+            assert!(COMMANDS.contains(method));
+            assert!(is_quick_when(method, &json!({}), true));
+            assert!(!is_quick_when(method, &json!({}), false), "{method} waits for the login shell first");
+        }
+        assert!(is_quick_when("write", &json!({}), false));
         for method in [
             "write",
             "restart_agent",

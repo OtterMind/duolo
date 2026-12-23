@@ -25,7 +25,9 @@ const ON_MAIN: &[&str] = &[
     // Must work while the others are stuck. The second asks the engine on a thread of its own.
     "quit",
     "request_full_quit",
-    // Asked many times a second while the user speaks, or ends that at once.
+    // Asked many times a second while the user speaks, or ends that at once: a cancel must find the start before it.
+    // The start is async, so it only begins here.
+    "voice_start",
     "voice_status",
     "voice_stop_capture",
     "voice_cancel",
@@ -63,7 +65,7 @@ pub fn off_main(
         let mut lanes = lanes.lock().unwrap_or_else(|p| p.into_inner());
         if !lanes.contains_key(&lane) {
             let in_lane = handler.clone();
-            match Lane::start(move |invoke| run(invoke, &*in_lane)) {
+            match Lane::start(move |invoke| run(invoke, &in_lane)) {
                 Ok(started) => drop(lanes.insert(lane.clone(), started)),
                 Err(err) => {
                     eprintln!("commands: no thread for {lane:?}: {err}");
@@ -97,14 +99,26 @@ fn place_of(command: &str, args: &Value) -> Option<Place> {
     }
 }
 
-fn run(invoke: Invoke, handler: &impl Fn(Invoke) -> bool) {
+fn run<H: Fn(Invoke) -> bool + Send + Sync + 'static>(invoke: Invoke, handler: &Arc<H>) {
     let command = invoke.message.command();
     if command == "host_call" && matches!(place_of(command, arguments(&invoke)), Some(Place::Host(_))) {
         send_to_host(invoke);
     } else if ASYNC.contains(&command) && is_quick(command, arguments(&invoke)) {
         run_here(invoke);
+    } else if is_input(command) && !is_quick(command, arguments(&invoke)) {
+        // It only starts here: what is typed meanwhile doesn't wait for it.
+        let handler = handler.clone();
+        std::thread::spawn(move || handle(invoke, &*handler));
     } else {
-        handler(invoke);
+        handle(invoke, &**handler);
+    }
+}
+
+/// The command as the UI's handler runs it, answered with an error when it panics.
+fn handle(invoke: Invoke, handler: &impl Fn(Invoke) -> bool) {
+    let (command, resolver) = (invoke.message.command().to_string(), invoke.resolver.clone());
+    if let Err(err) = answered(&command, || Ok(handler(invoke))) {
+        resolver.reject(err);
     }
 }
 
@@ -205,8 +219,13 @@ mod tests {
             let (source, start) = start.unwrap_or_else(|| panic!("no command {name}"));
             source[start..].split("\n}\n").next().unwrap()
         };
+        let registered_async =
+            |name: &str| sources.iter().any(|s| s.contains(&format!("#[tauri::command]\npub async fn {name}(")));
         for command in ON_MAIN {
             let body = body(command);
+            if registered_async(command) {
+                continue;
+            }
             for taken in [".engine()", "state.host", "host::", "current_quit_options"] {
                 let on_a_thread = body.find("thread::spawn").is_some_and(|at| !body[..at].contains(taken));
                 assert!(!body.contains(taken) || on_a_thread, "{command} uses {taken} on the main thread");

@@ -37,7 +37,10 @@ pub fn serve(input: impl BufRead, output: impl std::io::Write + Send + 'static, 
     let run = {
         let (host, out) = (host.clone(), out.clone());
         move |id: u64, method: &str, params: Value| {
-            let result = handle(&host, &out, method, params);
+            // Answered even when it panics: the desktop would wait for minutes.
+            let work = std::panic::AssertUnwindSafe(|| handle(&host, &out, method, params));
+            let result =
+                std::panic::catch_unwind(work).unwrap_or_else(|_| Err(Error::internal(format!("{method} panicked"))));
             let _ = out.respond(id, result);
             // What it changed shows in the next snapshot now, not at the idle pace.
             if !crate::QUIET_COMMANDS.contains(&method) {

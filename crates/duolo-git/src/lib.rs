@@ -578,13 +578,28 @@ pub fn add_worktree(root: &Path, path: &Path, branch: &str, base: &str) -> Resul
     }
     let path_str = path.to_str().context("worktree path is not valid UTF-8")?;
     let turn = worktrees_turn(root);
-    let _turn = turn.lock().unwrap_or_else(|p| p.into_inner());
-    git(root, &["worktree", "add", "-b", branch, path_str, base])?;
+    std::thread::scope(|scope| {
+        let turn = turn.lock().unwrap_or_else(|p| p.into_inner());
+        let adding = scope.spawn(|| git(root, &["worktree", "add", "-b", branch, path_str, base]));
+        while !adding.is_finished() && !is_recorded(path) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // Its files and the repository's hooks take as long as they take: the next one doesn't wait for them.
+        drop(turn);
+        adding.join().unwrap_or_else(|_| Err(anyhow::anyhow!("git worktree add panicked")))
+    })?;
     Ok(())
 }
 
-/// One worktree at a time is added to a repository or removed from it: git reads the others' records as it does, and
-/// fails on one half written. Other repositories don't wait.
+/// The repository's record of the worktree at `path` is written: other gits can read it.
+fn is_recorded(path: &Path) -> bool {
+    let Ok(link) = std::fs::read_to_string(path.join(".git")) else { return false };
+    let Some(record) = link.strip_prefix("gitdir:").map(|dir| path.join(dir.trim())) else { return false };
+    std::fs::read(record.join("commondir")).is_ok_and(|text| text.ends_with(b"\n"))
+}
+
+/// One worktree at a time is recorded in a repository or removed from it: git reads the others' records as it does,
+/// and fails on one half written. Other repositories don't wait.
 fn worktrees_turn(root: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
     use std::collections::HashMap;
     use std::sync::{Arc, LazyLock, Mutex};
@@ -1297,8 +1312,6 @@ fn parse_shortstat(text: &str) -> DiffStat {
 mod tests {
     use super::*;
 
-    /// Remote branches with no local twin are listed after the local ones; `origin/HEAD` and remote twins of local
-    /// branches aren't. Picking one fetches what was pushed since and makes a local branch tracking it.
     /// Many tasks made at once in one repository, others closed meanwhile.
     #[test]
     fn worktrees_made_and_removed_at_once_do_not_trip_over_each_other() {
@@ -1342,6 +1355,35 @@ mod tests {
         assert!(in_repo(&tree) && in_repo(&repo) && !in_repo(&empty));
     }
 
+    /// A checkout that takes long, here for its hook, holds up no other in the repository.
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_checkout_holds_up_no_other() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo).unwrap();
+        let base = current_branch(&repo).unwrap();
+        let hook = repo.join(".git/hooks/post-checkout");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\nsleep 2\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let began = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            for n in 0..5 {
+                let (repo, base, dir) = (&repo, &base, dir.path());
+                scope.spawn(move || {
+                    add_worktree(repo, &dir.join(format!("tree-{n}")), &format!("topic-{n}"), base).unwrap()
+                });
+            }
+        });
+        let took = began.elapsed().as_secs();
+        assert!((2..8).contains(&took), "side by side, not 10 s one after another: {took} s");
+    }
+
+    /// Remote branches with no local twin are listed after the local ones; `origin/HEAD` and remote twins of local
+    /// branches aren't. Picking one fetches what was pushed since and makes a local branch tracking it.
     #[test]
     fn remote_branches_can_be_picked_and_are_fetched_first() {
         let dir = tempfile::tempdir().unwrap();

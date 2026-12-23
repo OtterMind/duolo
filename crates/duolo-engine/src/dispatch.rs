@@ -1066,10 +1066,14 @@ fn start_item(engine: &Mutex<Engine>, plan: &Plan, item: &PlanItem) -> Result<Ta
         }
         Ok(())
     })?;
-    drop(held);
-    crate::ops::start_unattended(engine, task)?;
+    // Before it starts: it may stop again before the lock is had once more, and the bot must hear of it.
     if follow {
-        lock(engine).follow(task, since);
+        held.follow(task, since);
+    }
+    drop(held);
+    if let Err(err) = crate::ops::start_unattended(engine, task) {
+        lock(engine).live.dispatched.remove(&task);
+        return Err(err);
     }
     Ok(task)
 }

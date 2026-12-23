@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { CircleCheck, Download, FolderGit2, FolderOpen, Github, Lock, Search, Square, SquareCheck, X } from "lucide-react";
+import { CircleCheck, Download, FolderGit2, FolderOpen, Github, Lock, Search, Square, SquareCheck, Upload, X } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
 import { errorMessage, useT } from "../i18n";
@@ -23,6 +23,10 @@ interface Props {
   start?: { path: string; n: number };
   /** What the button says, whatever the project is made from. */
   finishLabel?: string;
+  /** Show a clickable dropzone at the top instead of the footer Open Folder button (used in Onboarding). */
+  dropzone?: boolean;
+  /** A drag is hovering over the window; highlights the dropzone when shown. */
+  dragging?: boolean;
 }
 
 /** A folder chosen to add. `repos`: null while looked for, or where they can't be looked for (a remote host). */
@@ -42,7 +46,7 @@ const isRepo = (f: Picked) => f.repos?.length === 1 && trimSlash(f.repos[0].path
  * name to start an empty one, or choose or drop a folder already on this computer. The line under the box says what
  * will happen before anything is made.
  */
-export function AddProject({ adder, onAdded, visible = true, onClose, start, finishLabel }: Props) {
+export function AddProject({ adder, onAdded, visible = true, onClose, start, finishLabel, dropzone = false, dragging = false }: Props) {
   const t = useT();
   const [text, setText] = useState("");
   // Folders chosen or dropped; several repositories make one project.
@@ -83,6 +87,7 @@ export function AddProject({ adder, onAdded, visible = true, onClose, start, fin
 
   /** Adds a chosen folder to those listed: one that isn't a repository is added on its own. */
   const pick = async (path: string, here: boolean) => {
+    setGithub(false);
     const chosen: Picked = { path, repos: null, here };
     setFolders((had) => (had.length && had.every(isRepo) ? [...had.filter((f) => f.path !== path), chosen] : [chosen]));
     const repos = await adder.scan(path);
@@ -130,6 +135,11 @@ export function AddProject({ adder, onAdded, visible = true, onClose, start, fin
       void submit(urls.length > 1 ? adder.cloneMany(urls, groupName) : adder.clone(urls[0]));
     }
   };
+  const canAddMore = folders.length > 0 && folders.every(isRepo);
+  const pickFromDialog = async () => {
+    const path = await adder.pickFolder();
+    if (path) await pick(path, !adder.host);
+  };
   const label =
     finishLabel ??
     (plan.kind === "clone" ? t("addProject.cloneAction") : plan.kind === "scratch" ? t("addProject.createAction") : t("addProject.add"));
@@ -149,6 +159,18 @@ export function AddProject({ adder, onAdded, visible = true, onClose, start, fin
         finish();
       }}
     >
+      {dropzone && (
+        <button
+          type="button"
+          className={`dropzone onboard-drop ${dragging ? "is-over" : ""}`}
+          disabled={adder.busy || !!adder.cloning}
+          onClick={() => void pickFromDialog()}
+        >
+          <Upload size={18} strokeWidth={1.75} />
+          <span>{canAddMore ? t("onboard.dropAnother") : t("onboard.dropOrChoose")}</span>
+        </button>
+      )}
+
       {folders.length > 0 ? (
         <div className="add-box add-folders">
           {folders.map((f) => (
@@ -205,6 +227,7 @@ export function AddProject({ adder, onAdded, visible = true, onClose, start, fin
         groupName={groupName}
         place={(name) => `${where}${sep}${name}`}
         cloneHome={(name) => `${tildify(home)}${sep}${name}`}
+        dropzone={dropzone}
         onChangeLocation={() =>
           void openDialog({ directory: true, title: t("addProject.chooseLocation") }).then(
             (dir) => typeof dir === "string" && setParent(dir),
@@ -212,7 +235,7 @@ export function AddProject({ adder, onAdded, visible = true, onClose, start, fin
         }
       />
 
-      {github && !adder.host && <GithubRepos chosen={urls} onToggle={toggleUrl} />}
+      {github && !adder.host && folders.length === 0 && <GithubRepos chosen={urls} onToggle={toggleUrl} />}
 
       {adder.cloning && adder.cloneStep && (
         <span className="meta">{t("addProject.cloneStep", { at: adder.cloneStep.at, of: adder.cloneStep.of })}</span>
@@ -222,18 +245,17 @@ export function AddProject({ adder, onAdded, visible = true, onClose, start, fin
       <div className="add-foot">
         {!adder.cloning && (
           <>
-            <button
-              type="button"
-              className="link-btn"
-              disabled={adder.busy}
-              onClick={async () => {
-                const path = await adder.pickFolder();
-                if (path) await pick(path, !adder.host);
-              }}
-            >
-              <FolderOpen size={13} strokeWidth={1.75} />
-              {folders.length > 0 && folders.every(isRepo) ? t("addProject.addFolder") : t("addProject.open")}
-            </button>
+            {!dropzone && (
+              <button
+                type="button"
+                className="link-btn"
+                disabled={adder.busy}
+                onClick={() => void pickFromDialog()}
+              >
+                <FolderOpen size={13} strokeWidth={1.75} />
+                {canAddMore ? t("addProject.addFolder") : t("addProject.open")}
+              </button>
+            )}
             {!adder.host && folders.length === 0 && (
               <button type="button" className="link-btn" disabled={adder.busy} onClick={() => setGithub(!github)}>
                 <Github size={13} strokeWidth={1.75} />
@@ -280,7 +302,7 @@ export function AddProject({ adder, onAdded, visible = true, onClose, start, fin
 }
 
 /** The line under the box: what will be made from what is in it, and where. */
-function AddHint({ adder, plan, folders, urls, group, setGroup, groupName, place, cloneHome, onChangeLocation }: {
+function AddHint({ adder, plan, folders, urls, group, setGroup, groupName, place, cloneHome, dropzone, onChangeLocation }: {
   adder: ProjectAdder;
   plan: AddPlan;
   folders: Picked[];
@@ -292,6 +314,7 @@ function AddHint({ adder, plan, folders, urls, group, setGroup, groupName, place
   place(name: string): string;
   /** Where a clone named so goes. */
   cloneHome(name: string): string;
+  dropzone: boolean;
   onChangeLocation(): void;
 }) {
   const t = useT();
@@ -308,7 +331,11 @@ function AddHint({ adder, plan, folders, urls, group, setGroup, groupName, place
     return <p className="meta add-hint">{text}</p>;
   }
   if (plan.kind === "empty") {
-    return <p className="meta add-hint">{adder.host ? t("addProject.inputHintHost") : t("addProject.inputHint")}</p>;
+    return (
+      <p className="meta add-hint">
+        {adder.host ? t("addProject.inputHintHost") : dropzone ? t("onboard.inputHint") : t("addProject.inputHint")}
+      </p>
+    );
   }
   if (plan.kind === "mixed") return <p className="meta add-hint is-warn">{t("addProject.hintMixed")}</p>;
   if (plan.kind === "folder") return <p className="meta add-hint">{t("addProject.hintFolder")}</p>;

@@ -14,7 +14,8 @@ let parked: HTMLElement | null = null;
 function keepSelection(e: KeyboardEvent): boolean {
   if (document.activeElement !== document.body) return false;
   const modifier = ["Meta", "Control", "Alt", "Shift"].includes(e.key);
-  const copy = modKey(e) && e.code === "KeyC";
+  // The typed letter covers layouts that move C (Dvorak); the key position covers non-Latin ones.
+  const copy = modKey(e) && (e.key.toLowerCase() === "c" || e.code === "KeyC");
   return (modifier || copy) && document.getSelection()?.type === "Range";
 }
 

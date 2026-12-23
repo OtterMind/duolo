@@ -13,7 +13,11 @@ beforeAll(() => {
   parkFocusOffInput();
 });
 
-afterEach(() => document.getSelection()?.removeAllRanges());
+afterEach(() => {
+  document.getSelection()?.removeAllRanges();
+  // An ordinary key ends any parking a test left behind.
+  press("Escape");
+});
 
 /** Focus the input, move the pointer to the reply so the input is parked, and select part of the reply. */
 function parkAndSelect() {
@@ -41,6 +45,14 @@ it("keeps a page selection through the modifier and the copy shortcut, and gives
   // The input is still parked: the next ordinary key returns focus to it.
   press("a", { code: "KeyA" });
   expect(document.activeElement).toBe(input);
+});
+
+it("keeps the selection when copying on a layout that moves C (Dvorak sends it from the I key)", () => {
+  parkAndSelect();
+  press(isMac ? "Meta" : "Control", mod);
+  press("c", { code: "KeyI", ...mod });
+  expect(document.activeElement).toBe(document.body);
+  expect(document.getSelection()!.toString()).toBe("completed");
 });
 
 it("gives focus back on a modifier when nothing on the page is selected", () => {

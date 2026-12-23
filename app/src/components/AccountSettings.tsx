@@ -177,11 +177,16 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
 
   // Columns: every window any account reports, shortest first.
   const columns = [...new Map([...usage.values()].flatMap((u) => u.windows.map((w) => [windowKey(w), w] as const))).values()]
-    .sort((a, b) => a.minutes - b.minutes || (a.model ?? "").localeCompare(b.model ?? ""))
-    .slice(0, 3);
+    .sort((a, b) => a.minutes - b.minutes || (a.model ?? "").localeCompare(b.model ?? ""));
   // Without usage columns the middle one holds the sign-in notice (or stays empty), so the row still has three.
-  const middle = columns.length ? columns.map(() => "128px").join(" ") : "auto";
-  const grid = { gridTemplateColumns: `minmax(0, 1fr) ${middle} 28px` };
+  const colWidth = 128;
+  const middle = columns.length ? columns.map(() => `${colWidth}px`).join(" ") : "auto";
+  // Keep every column and the account name readable when a provider reports 4+ windows; the card scrolls horizontally.
+  const minRowWidth = columns.length ? 180 + columns.length * colWidth + 28 + (columns.length + 1) * 12 + 20 : undefined;
+  const grid = {
+    gridTemplateColumns: columns.length ? `minmax(180px, 1fr) ${middle} 28px` : "minmax(0, 1fr) auto 28px",
+    minWidth: minRowWidth ? `${minRowWidth}px` : undefined,
+  };
   // Unknown stays usable: some agents have no sign-in check, and a usage source may cover one provider only
   // (OpenCode's is OpenCode Go). An agent whose command is missing reports signed out.
   const status = (a: AgentAccount) => {
@@ -220,10 +225,15 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
       <div className="settings-card account-table">
         {columns.length > 0 && (
           <div className="account-row account-columns" style={grid}>
-            <span className="account-col-name">{t("account.column")}</span>
-            {columns.map((w) => (
-              <span key={windowKey(w)}>{windowName(t, w)}</span>
-            ))}
+            <span className="account-col-name ellipsis">{t("account.column")}</span>
+            {columns.map((w) => {
+              const colLabel = windowName(t, w);
+              return (
+                <span key={windowKey(w)} className="account-col-window ellipsis" title={colLabel}>
+                  {colLabel}
+                </span>
+              );
+            })}
             <span />
           </div>
         )}

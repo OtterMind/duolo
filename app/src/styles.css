@@ -1439,6 +1439,7 @@ body.is-resizing * {
 }
 .settings-card.account-table {
   padding: 0;
+  overflow-x: auto;
 }
 .account-row {
   display: grid;
@@ -1462,8 +1463,15 @@ body.is-resizing * {
   color: var(--dim);
   font-size: 11.5px;
 }
+.account-row.account-columns > span {
+  min-width: 0;
+}
 .account-col-name {
   padding-left: 26px;
+}
+.account-col-window {
+  display: block;
+  min-width: 0;
 }
 .account-row.is-chosen {
   background: rgba(var(--tint-rgb), 0.035);
@@ -4654,6 +4662,19 @@ body.is-dragging-pane * {
 /* Which account a task uses: a chip like the agent's, beside it in the new-task bar. */
 .account-picker {
   min-width: 0;
+}
+.account-picker-item > svg {
+  flex: none;
+}
+.account-picker-name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.account-picker-usage {
+  flex: 0 2 auto;
+  min-width: 0;
+  max-width: 48%;
+  font-variant-numeric: tabular-nums;
 }
 /* Which model a task uses: the same chip; the menu's title ends with its spinner and refresh button. */
 .model-title {

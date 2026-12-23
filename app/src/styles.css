@@ -756,9 +756,13 @@ body.is-resizing * {
 .sidebar-foot > .grow {
   margin-inline: -2px;
 }
-.sidebar-foot .widget-status {
+.widget-shortcuts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
   flex: 0 1 auto;
   min-width: 0;
+  overflow: hidden;
 }
 @container sidebar-foot (max-width: 256px) {
   .sidebar-foot > .foot-stats {
@@ -7369,7 +7373,14 @@ body.is-dragging-pane * {
 .widget-head { margin-bottom: 10px; }
 .widget-head select { flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--raised); border: 0; }
 .widget-grip { display: inline-flex; cursor: grab; touch-action: none; padding: 5px; color: var(--muted); }
-.widget-status { max-width: 6em; overflow: hidden; text-overflow: ellipsis; }
+.btn.widget-status {
+  flex: none;
+  max-width: 6em;
+  padding-inline: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .widget-blocks { overflow-wrap: anywhere; user-select: text; }
 .widget-blocks pre { white-space: pre-wrap; }
 

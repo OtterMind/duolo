@@ -169,7 +169,10 @@ beforeEach(async () => {
     } as unknown as PluginEntry,
   ];
   const widgets: PluginWidget[] = [
-    { id: "w-1", plugin: "builtin-widget", label: "Widget", placement: "float", blocks: [] } as unknown as PluginWidget,
+    { id: "w-1", label: "Widget", placement: "float", blocks: [] },
+    ...[1, 2, 3].map((n): PluginWidget => ({
+      id: `status-${n}`, label: `Status ${n}`, placement: "dock:statusbar", blocks: [],
+    })),
   ];
   vi.spyOn(api, "plugins").mockResolvedValue({
     plugins: [],
@@ -375,6 +378,40 @@ const CASES: { name: string; usage: AccountUsage }[] = [
 ];
 
 describe("Sidebar footer & Plan B UsageMeter geometry", () => {
+  it("keeps Settings clickable and all three status widgets available through the launcher", async () => {
+    await renderShell(null, { running: 12 });
+    const sidebar = document.querySelector<HTMLElement>(".sidebar")!;
+    const foot = document.querySelector<HTMLElement>(".sidebar-foot")!;
+    const settings = foot.lastElementChild as HTMLButtonElement;
+    const launcher = foot.querySelector<HTMLButtonElement>(".widget-launcher")!;
+    for (const width of [...WIDTHS, 220]) {
+      sidebar.style.width = `${width}px`;
+      await waitFrame();
+      const rect = settings.getBoundingClientRect();
+      expect(rect.right, `Settings at ${width}px`).toBeLessThan(foot.getBoundingClientRect().right - 3);
+      expect(document.elementFromPoint(rect.left + 2, rect.top + 13)?.closest("button")).toBe(settings);
+      const buttons = [...foot.querySelectorAll("button")].filter(
+        (button) => button.offsetWidth && getComputedStyle(button).visibility === "visible",
+      );
+      assertNoHorizontalOverlap(buttons, `footer at ${width}px`);
+      const shortcuts = buttons.filter((button) => button.classList.contains("widget-status"));
+      if (width === 220) expect(shortcuts).toHaveLength(0);
+      if (width === 360) {
+        expect(shortcuts.length).toBeGreaterThan(0);
+        expect(shortcuts.length).toBeLessThan(3);
+      }
+      if (width === 440) expect(shortcuts).toHaveLength(3);
+    }
+    await act(async () => launcher.click());
+    const picker = document.querySelector<HTMLSelectElement>(".widget-head select")!;
+    expect([...picker.options].map((option) => option.value)).toEqual(["w-1", "status-1", "status-2", "status-3"]);
+    await act(async () => {
+      picker.value = "status-3";
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(document.querySelector(".widget-float")?.getAttribute("aria-label")).toBe("Status 3");
+  });
+
   it.each(CASES)("keeps footer and usage strip aligned with zero overlap across 220–440px: $name", async ({ name, usage }) => {
     await renderShell(usage, { running: 12 });
     const sidebar = document.querySelector<HTMLElement>(".sidebar")!;

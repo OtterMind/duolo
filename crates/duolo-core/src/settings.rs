@@ -159,6 +159,10 @@ pub struct Settings {
     /// Keep the computer from idle sleep while an agent is working; on when unset.
     #[serde(default)]
     pub keep_awake: Option<bool>,
+    /// A new task gets a git worktree and a branch of its own; on when unset. Off: the task runs in the repository's
+    /// own folder, on the branch checked out there (see `Task::in_place`).
+    #[serde(default)]
+    pub worktree_for_new_tasks: Option<bool>,
 }
 
 /// Common build-output and dependency directory names. Directories with `CACHEDIR.TAG` count too (see `duolo_git::build_dirs`).
@@ -255,6 +259,7 @@ impl Default for Settings {
             login_asked: None,
             login_offer_pending: false,
             keep_awake: None,
+            worktree_for_new_tasks: None,
         }
     }
 }
@@ -433,6 +438,11 @@ impl Settings {
         self.keep_awake.unwrap_or(true)
     }
 
+    /// Whether a new task gets a git worktree and a branch of its own; on when unset.
+    pub fn worktree_for_new_tasks(&self) -> bool {
+        self.worktree_for_new_tasks.unwrap_or(true)
+    }
+
     pub fn projects_by_recent(&self) -> bool {
         self.projects_by_recent.unwrap_or(false)
     }
@@ -517,6 +527,18 @@ mod tests {
         let loaded = Settings::load(&path).unwrap();
         assert_eq!(loaded.language, "ja");
         assert_eq!(loaded.voice_organize, None);
+    }
+
+    #[test]
+    fn a_new_task_gets_a_worktree_unless_the_switch_is_off() {
+        // Never set, and files written before the switch existed: on.
+        assert!(Settings::default().worktree_for_new_tasks());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"language": "en"}"#).unwrap();
+        assert!(Settings::load(&path).unwrap().worktree_for_new_tasks());
+        Settings::update(&path, |s| s.worktree_for_new_tasks = Some(false)).unwrap();
+        assert!(!Settings::load(&path).unwrap().worktree_for_new_tasks());
     }
 
     #[test]

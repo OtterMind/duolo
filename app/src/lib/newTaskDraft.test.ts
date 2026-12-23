@@ -22,6 +22,23 @@ it("only reuses a blank task if neither side has launch overrides", () => {
   }
 });
 
+it("reuses a blank task only when it was made the way the worktree switch makes one now", () => {
+  const blank = {
+    untitled: true, repo: "repo", permission: null, account: null, inPlace: false,
+    agents: [{ role: "writer", kind: "demo", surface: "chat" }],
+  } as Task;
+  const inPlace = { ...blank, inPlace: true } as Task;
+  const project = { root: "/work", tasks: [blank] } as Project;
+  const opts = { repo: "/work/repo", writer: "demo", surface: "chat" } as const;
+  expect(reusableTask(project, "", opts, true)).toBe(blank);
+  expect(reusableTask(project, "", opts, false)).toBeUndefined();
+  expect(reusableTask(project, "", opts, null)).toBe(blank);
+  expect(reusableTask({ ...project, tasks: [inPlace] }, "", opts, true)).toBeUndefined();
+  expect(reusableTask({ ...project, tasks: [inPlace] }, "", opts, false)).toBe(inPlace);
+  // Without a repository chosen (no git in the project), the switch decides nothing.
+  expect(reusableTask({ ...project, tasks: [inPlace] }, "", {}, true)).toBe(inPlace);
+});
+
 it("selects the new project without remounting or redirecting a later draft", () => {
   const original = { project: "a", root: "/work/a", visible: true, key: 1 };
   const next: Project = { id: "b", name: "b", root: "/work/b", tasks: [], setup: null };

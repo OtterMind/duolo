@@ -18,9 +18,12 @@ const BORDERS = [
 const SECONDARY = ["chip-text", "text-soft", "muted", "dim", "placeholder", "voice-hint", "faint"];
 /** The main text never fades: it only moves toward the far end when the slider goes up. */
 const PRIMARY = ["text", "text-strong", "term-foreground", "term-cursor"];
+/** The same hairlines and quiet text inside the panels beside the canvas: they fade toward the panel, not the canvas. */
+const SIDE_BORDERS = BORDERS.map((name) => `side-${name}`);
+const SIDE_SECONDARY = ["side-muted", "side-dim", "side-placeholder", "side-voice-hint", "side-faint"];
 
 /** Every variable the slider writes, so a drag can repaint just these. */
-export const CONTRAST_TOKENS = [...BORDERS, ...SECONDARY, ...PRIMARY];
+export const CONTRAST_TOKENS = [...BORDERS, ...SIDE_BORDERS, ...SECONDARY, ...SIDE_SECONDARY, ...PRIMARY];
 
 type Rgb = [number, number, number];
 
@@ -42,9 +45,10 @@ function mix(from: Rgb, to: Rgb, amount: number): Rgb {
 
 /**
  * `vars` with the contrast slider applied. 100% is the theme as it is. Lower fades borders and secondary text
- * toward the background (halfway at 50%); higher pulls borders toward the text a quarter as far, so hairlines
- * stay hairlines, and text toward the far end (white on a dark theme, black on a light one). Colors the
- * function cannot read, and themes without a background or text, are left alone.
+ * toward the background (halfway at 50%; toward the panel in the panels beside the canvas); higher pulls borders
+ * toward the text a quarter as far, so hairlines stay hairlines, and text toward the far end (white on a dark
+ * theme, black on a light one). Colors the function cannot read, and themes without a background or text, are
+ * left alone.
  */
 export function withContrast(
   vars: Record<string, string>,
@@ -57,16 +61,21 @@ export function withContrast(
   if (!bg || !text) return vars;
   const fade = Math.min(0.5, Math.max(0, (DEFAULT_CONTRAST - contrast) / 100));
   const boost = Math.min(1, Math.max(0, (contrast - DEFAULT_CONTRAST) / 100));
+  const side = parse(vars.side ?? "");
   const far: Rgb = base === "dark" ? [255, 255, 255] : [0, 0, 0];
   const out = { ...vars };
-  const adjust = (name: string, towards: Rgb, amount: number, fades: boolean) => {
+  const adjust = (name: string, towards: Rgb, amount: number, fades: boolean, fadeTo: Rgb = bg) => {
     const from = parse(vars[name] ?? "");
     if (!from) return;
-    const faded = fades ? mix(from, bg, fade) : from;
+    const faded = fades ? mix(from, fadeTo, fade) : from;
     out[name] = format(mix(faded, towards, amount));
   };
   for (const name of BORDERS) adjust(name, text, boost / 4, true);
   for (const name of SECONDARY) adjust(name, far, boost * 0.6, true);
   for (const name of PRIMARY) adjust(name, far, boost * 0.6, false);
+  if (side) {
+    for (const name of SIDE_BORDERS) adjust(name, text, boost / 4, true, side);
+    for (const name of SIDE_SECONDARY) adjust(name, far, boost * 0.6, true, side);
+  }
   return out;
 }

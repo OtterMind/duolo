@@ -306,11 +306,13 @@ function General({ env, onError, accessPath }: { env: Check[] | null; onError(er
   const [defaults, setDefaults] = useState<{ writer: string; reviewer: string; surface: Surface } | null>(null);
   const [byRecent, setByRecent] = useState<boolean | null>(null);
   const [dispatch, setDispatch] = useState<boolean | null>(null);
+  const [worktree, setWorktree] = useState<boolean | null>(null);
   const installed = agentOptions(env).filter((a) => a.installed);
 
   useEffect(() => {
     api.projectsByRecent().then(setByRecent, onError);
     api.dispatchEnabled().then(setDispatch, onError);
+    api.worktreeForNewTasks().then(setWorktree, onError);
   }, [onError]);
   useEffect(() => {
     api.agentDefaults().then(
@@ -457,6 +459,23 @@ function General({ env, onError, accessPath }: { env: Check[] | null; onError(er
           >
             {defaults && options(defaults.reviewer, (id) => allPlugins().find((p) => p.id === id)?.reviews ?? true, true)}
           </select>
+        </label>
+        <label className="settings-row">
+          <span className="grow">
+            {t("settings.worktreeForNewTasks")}
+            <span className="settings-hint">{t("settings.worktreeForNewTasksHint")}</span>
+          </span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={worktree ?? true}
+            disabled={worktree === null}
+            onChange={(e) => {
+              const on = e.target.checked;
+              setWorktree(on);
+              api.setWorktreeForNewTasks(on).catch(onError);
+            }}
+          />
         </label>
         <label className="settings-row">
           <span className="grow">

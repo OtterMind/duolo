@@ -172,6 +172,21 @@ export function NewTaskPanel(props: Props) {
   const [again, setAgain] = useState(false);
   const [more, setMore] = useState(false);
   const visible = (props.visible ?? true) && !(creating && !again);
+  // New tasks without a worktree of their own (Settings → General): there is no repository or branch to pick.
+  const [worktreeOn, setWorktreeOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    void api.worktreeForNewTasks().then(
+      (on) => {
+        if (active) setWorktreeOn(on);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [visible]);
   const [open, setOpen] = useState<Menu>(null);
   const outside = useRef(false);
   useEffect(() => {
@@ -285,7 +300,7 @@ export function NewTaskPanel(props: Props) {
     }
   };
   // A quick task has no branch to name.
-  const branch = useBranchName(prompt, issue !== null || quick || !namingEnabled, visible);
+  const branch = useBranchName(prompt, issue !== null || quick || !namingEnabled || worktreeOn === false, visible);
 
   const draft = (project: string): NewTaskDraft => ({
     project,
@@ -677,7 +692,9 @@ export function NewTaskPanel(props: Props) {
   // Where, a row each and only those that apply: several repositories show which, one its branch, none setting up git.
   const whereRows: [string, ReactNode][] = quick
     ? [[t("newTask.fieldFolder"), folderSlot]]
-    : !repos
+    : worktreeOn === false
+      ? [[t("newTask.fieldGit"), <span className="dim">{t("newTask.inPlaceHint")}</span>]]
+      : !repos
       ? []
       : repos.length === 0
         ? [[t("newTask.fieldGit"), <>{setupSlot}{scopeMenus}</>]]

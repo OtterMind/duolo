@@ -5,7 +5,7 @@
      The values match theme::DARK in duolo-plugin-api; a test keeps them in sync.
      No color literals outside this block (checked by pnpm build); write translucent colors as rgba(var(--x-rgb), 0.1). */
   --bg: #0a0a0c;
-  --side: #0e0e11;
+  --side: #232325;
   --sunken: #111114;
   --code-block: #101013;
   --composer: #121215;
@@ -29,6 +29,29 @@
   --control-track: #303038;
   --line-focus: #3d3d47;
   --selection: #22365c;
+  /* The same ladder for the panels beside the canvas (--side): each color moved by the step from --bg to --side. */
+  --side-sunken: #2a2a2d;
+  --side-code-block: #29292c;
+  --side-composer: #2b2b2e;
+  --side-raised: #2e2e31;
+  --side-input: #2f2f32;
+  --side-hover: #333337;
+  --side-popover: #333337;
+  --side-dropdown: #323236;
+  --side-control: #37373b;
+  --side-active: #3b3b40;
+  --side-control-hover: #414146;
+  --side-scroll-thumb: #404045;
+  --side-chip-hover: #3f3f44;
+  --side-button-hover: #424247;
+  --side-line: #35353a;
+  --side-border: #3f3f45;
+  --side-picker-border: #3d3d42;
+  --side-menu-divider: #3e3e44;
+  --side-chip-border: #414147;
+  --side-line-strong: #47474e;
+  --side-control-track: #494951;
+  --side-line-focus: #565660;
   --text-strong: #f6f7f9;
   --text: #e9eaee;
   --chip-text: #dfe0e5;
@@ -38,6 +61,12 @@
   --placeholder: #63646c;
   --voice-hint: #606169;
   --faint: #4b4c54;
+  /* The quiet text of those panels, moved by the same step. */
+  --side-muted: #b3b4bc;
+  --side-dim: #85868f;
+  --side-placeholder: #7c7d85;
+  --side-voice-hint: #797a82;
+  --side-faint: #64656d;
   --code: #e8c08a;
   --link: #8fb2f7;
   --link-strong: #c9d8fb;
@@ -188,6 +217,50 @@ kbd {
   display: flex;
   height: 100%;
   overflow: hidden;
+}
+
+/* Everything painted on the sidebar color (the sidebar, the docked and side panels, and the small segmented
+   controls and lists that sit on it) stands a step away from the canvas, so the canvas ladder would vanish into
+   it: inside them every surface and every quiet text color is the canvas one moved by that step (--side-*). */
+.sidebar,
+.dock,
+.review-panel,
+.changes-panel,
+.bot-panel,
+.settings-segmented,
+.segmented,
+.automation-segments,
+.automation-table-head,
+.github-repos,
+.add-repos,
+.project-repos-list {
+  --sunken: var(--side-sunken);
+  --code-block: var(--side-code-block);
+  --composer: var(--side-composer);
+  --raised: var(--side-raised);
+  --input: var(--side-input);
+  --hover: var(--side-hover);
+  --popover: var(--side-popover);
+  --dropdown: var(--side-dropdown);
+  --control: var(--side-control);
+  --active: var(--side-active);
+  --control-hover: var(--side-control-hover);
+  --scroll-thumb: var(--side-scroll-thumb);
+  --chip-hover: var(--side-chip-hover);
+  --button-hover: var(--side-button-hover);
+  --line: var(--side-line);
+  --border: var(--side-border);
+  --picker-border: var(--side-picker-border);
+  --menu-divider: var(--side-menu-divider);
+  --chip-border: var(--side-chip-border);
+  --line-strong: var(--side-line-strong);
+  --control-track: var(--side-control-track);
+  --line-focus: var(--side-line-focus);
+  --muted: var(--side-muted);
+  --dim: var(--side-dim);
+  --placeholder: var(--side-placeholder);
+  --voice-hint: var(--side-voice-hint);
+  --faint: var(--side-faint);
 }
 
 /* ---- Sidebar ---- */
@@ -438,12 +511,16 @@ body.is-resizing * {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  /* 2px above and below: 4px between two rows, so a hovered row and the open one read as two blocks. */
+  margin: 2px 0;
   padding: 0 6px 0 10px;
   border-radius: 7px;
   outline: none;
 }
-/* 项目下的任务往右缩进，模型图标和项目名对齐（文件夹图标在 10～24，项目名从 30 开始）；
-   左边一条竖线对着文件夹图标的中间，一眼看出任务属于哪个项目。 */
+/* A project's tasks are indented so the model icon lines up with the project name (the folder icon sits at
+   10–24, the name starts at 30). A vertical line runs down the middle of the folder icon, so you can see at a
+   glance which project a task belongs to. Rows keep 2px above and below them; the line reaches across that
+   gap, so it stays one line. */
 .side-project .task-row {
   margin-left: 18px;
   padding-left: 12px;
@@ -451,14 +528,16 @@ body.is-resizing * {
 .side-project .task-row::before {
   content: "";
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: -2px;
+  bottom: -2px;
   left: -1px;
   width: 1px;
   background: var(--line);
 }
-/* 当前打开的任务那一段竖线亮一点。 */
+/* The open task's stretch of the line is brighter, and spans the row alone. */
 .side-project .task-row.is-current::before {
+  top: 0;
+  bottom: 0;
   background: var(--muted);
 }
 /* 另开的终端和任务名字对齐：缩进 12 + 模型图标 12 + 间距 6。 */
@@ -832,7 +911,8 @@ body.is-resizing * {
 .settings-tab-group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  /* Enough room between two rows that a hovered row and the open one read as two blocks, not one. */
+  gap: 4px;
 }
 .settings-tab-title {
   margin: 10px 10px 4px;
@@ -4170,7 +4250,7 @@ body.is-dragging-pane * {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 .onboard-step {
   width: 100%;
@@ -4709,6 +4789,7 @@ body.is-dragging-pane * {
 .github-list {
   display: flex;
   flex-direction: column;
+  gap: 4px;
   max-height: 220px;
   overflow-y: auto;
 }
@@ -5410,15 +5491,30 @@ body.is-dragging-pane * {
   max-height: 140px;
   object-fit: cover;
 }
+/* A picture over the whole window (components/ImageViewer.tsx): fitted to it, or at its own size after a click,
+   which scrolls. Auto margins centre it without cutting off the top and the left of a picture larger than the window. */
 .image-viewer {
   cursor: zoom-out;
   padding: 32px;
+  overflow: auto;
 }
 .image-viewer img {
   max-width: 100%;
   max-height: 100%;
+  margin: auto;
   object-fit: contain;
   border-radius: 6px;
+  cursor: zoom-in;
+}
+.image-viewer.is-zoomed {
+  /* A picture larger than the window starts at the padding edge, so that its top and left can be scrolled to. */
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+.image-viewer.is-zoomed img {
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
 }
 .chat-send {
   background: var(--active);
@@ -5553,7 +5649,7 @@ body.is-dragging-pane * {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   height: 32px;
   padding: 0 8px;
   border-bottom: 1px solid var(--line);
@@ -6195,6 +6291,7 @@ body.is-dragging-pane * {
   align-items: center;
   gap: 6px;
   width: 100%;
+  margin: 2px 0;
   padding: 4px 10px;
   border: 0;
   background: none;
@@ -8051,6 +8148,7 @@ html[data-page-hidden] :is(
 .history-row {
   width: 100%;
   text-align: left;
+  margin: 2px 0;
   padding: 9px 10px;
   border-radius: 7px;
   background: none;

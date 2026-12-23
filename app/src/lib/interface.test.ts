@@ -50,6 +50,15 @@ describe("withContrast", () => {
     expect(luminance(high.line)).toBeLessThan(luminance(light.line));
   });
 
+  it("fades the panels' own borders and quiet text toward the panel, not the canvas", () => {
+    const panel = { ...vars, side: "#232325", "side-line": "#35353a", "side-muted": "#b3b4bc" }; // fixed: a test theme's own colors
+    const low = withContrast(panel, "dark", 50);
+    // Halfway between the panel's hairline and the panel, not between the hairline and the canvas.
+    expect(low["side-line"]).toBe("#2c2c30"); // fixed: halfway between the panel's hairline and the panel
+    expect(low["side-muted"]).toBe("#6b6c71"); // fixed: halfway between the panel's quiet text and the panel
+    expect(low.line).toBe("#131317"); // fixed: halfway between the canvas hairline and the canvas
+  });
+
   it("leaves alone what it cannot read", () => {
     expect(withContrast({ bg: "red", text: "blue", muted: "#9a9ba3" }, "dark", 150)).toEqual({ // fixed: what it cannot read
       bg: "red",

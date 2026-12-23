@@ -250,9 +250,16 @@ pub fn create_task(engine: &Mutex<Engine>, project: &ProjectId, prompt: &str, op
     // the task, so it goes ahead with the branch the user asked for. Also when made meanwhile (while the base was
     // fetched), then with the base already resolved.
     let own = |opts_now: &TaskOptions| TaskOptions { branch: opts.branch.clone(), ..opts_now.clone() };
-    let ready = match local_base(engine, project, &hooked) {
-        Err(err) if hooked.branch != opts.branch && branch_refused(&err) => local_base(engine, project, &own(&hooked))?,
-        other => other?,
+    // Without a worktree of its own the task starts from no base and makes no branch: nothing to fetch or move.
+    let ready = if lock(engine).new_task_worktree() {
+        match local_base(engine, project, &hooked) {
+            Err(err) if hooked.branch != opts.branch && branch_refused(&err) => {
+                local_base(engine, project, &own(&hooked))?
+            }
+            other => other?,
+        }
+    } else {
+        hooked
     };
     confirm_model(engine, opts);
     // Bound first: a guard in the `match` head would live through the arms, which lock again.

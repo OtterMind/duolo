@@ -34,6 +34,11 @@ pub enum Rule {
     Input,
     /// A neutral between the background and the text: keeps its position between the two from the base palette.
     Neutral,
+    /// The panel beside the canvas (`side`): from the background toward the text, as far as [`SIDE_CONTRAST`].
+    Beside,
+    /// The canvas color `of`, moved by the step from `bg` to `by` (`side`): what a panel beside the canvas
+    /// paints its own surfaces with, so its lines and states stay visible on the panel color.
+    Shifted(&'static str, &'static str),
     /// Uses an explicitly configured parent color, otherwise scales its own base shade.
     Variant(&'static str),
     /// Moves with the accent by the same amount.
@@ -75,12 +80,12 @@ const fn rgb_only(name: &'static str, group: Group, rule: Rule, dark: &'static s
 }
 
 use Group::{Status, Surface, Terminal, Text};
-use Rule::{Accent, AccentMix, Fixed, Input, Neutral, Tint};
+use Rule::{Accent, AccentMix, Beside, Fixed, Input, Neutral, Shifted, Tint};
 
 /// Every color, in the order of `styles.css`. Additive-only: themes and the phone app depend on the names.
 pub const TOKENS: &[Token] = &[
     token("bg", Surface, Input, "#0a0a0c", "#ffffff"),
-    token("side", Surface, Neutral, "#0e0e11", "#f6f8fa"),
+    token("side", Surface, Beside, "#232325", "#e4e5e5"),
     token("sunken", Surface, Neutral, "#111114", "#f6f8fa"),
     token("code-block", Surface, Rule::Variant("sunken"), "#101013", "#f6f8fa"),
     token("composer", Surface, Rule::Variant("sunken"), "#121215", "#f6f8fa"),
@@ -104,6 +109,30 @@ pub const TOKENS: &[Token] = &[
     token("control-track", Surface, Rule::Variant("line-strong"), "#303038", "#d0d7de"),
     token("line-focus", Surface, Neutral, "#3d3d47", "#afb8c1"),
     token("selection", Surface, AccentMix, "#22365c", "#ddf4ff"),
+    // The ladder again for the panels beside the canvas (`side`): every surface moved by the step from `bg` to
+    // `side`, so a panel's lines, rows and menus stay visible on the panel color.
+    token("side-sunken", Surface, Shifted("sunken", "side"), "#2a2a2d", "#dbdee0"),
+    token("side-code-block", Surface, Shifted("code-block", "side"), "#29292c", "#dbdee0"),
+    token("side-composer", Surface, Shifted("composer", "side"), "#2b2b2e", "#dbdee0"),
+    token("side-raised", Surface, Shifted("raised", "side"), "#2e2e31", "#e4e5e5"),
+    token("side-input", Surface, Shifted("input", "side"), "#2f2f32", "#dbdee0"),
+    token("side-hover", Surface, Shifted("hover", "side"), "#333337", "#d4d8db"),
+    token("side-popover", Surface, Shifted("popover", "side"), "#333337", "#e4e5e5"),
+    token("side-dropdown", Surface, Shifted("dropdown", "side"), "#323236", "#e4e5e5"),
+    token("side-control", Surface, Shifted("control", "side"), "#37373b", "#d4d8db"),
+    token("side-active", Surface, Shifted("active", "side"), "#3b3b40", "#cbd0d5"),
+    token("side-control-hover", Surface, Shifted("control-hover", "side"), "#414146", "#c6cbd0"),
+    token("side-scroll-thumb", Surface, Shifted("scroll-thumb", "side"), "#404045", "#c6cbd0"),
+    token("side-chip-hover", Surface, Shifted("chip-hover", "side"), "#3f3f44", "#c6cbd0"),
+    token("side-button-hover", Surface, Shifted("button-hover", "side"), "#424247", "#c6cbd0"),
+    token("side-line", Surface, Shifted("line", "side"), "#35353a", "#ccd0d4"),
+    token("side-border", Surface, Shifted("border", "side"), "#3f3f45", "#bdc4ca"),
+    token("side-picker-border", Surface, Shifted("picker-border", "side"), "#3d3d42", "#bdc4ca"),
+    token("side-menu-divider", Surface, Shifted("menu-divider", "side"), "#3e3e44", "#bdc4ca"),
+    token("side-chip-border", Surface, Shifted("chip-border", "side"), "#414147", "#bdc4ca"),
+    token("side-line-strong", Surface, Shifted("line-strong", "side"), "#47474e", "#b5bdc4"),
+    token("side-control-track", Surface, Shifted("control-track", "side"), "#494951", "#b5bdc4"),
+    token("side-line-focus", Surface, Shifted("line-focus", "side"), "#565660", "#949ea7"),
     token("text-strong", Text, Neutral, "#f6f7f9", "#0d1117"),
     token("text", Text, Input, "#e9eaee", "#1f2328"),
     token("chip-text", Text, Neutral, "#dfe0e5", "#1f2328"),
@@ -113,6 +142,12 @@ pub const TOKENS: &[Token] = &[
     token("placeholder", Text, Neutral, "#63646c", "#8c959f"),
     token("voice-hint", Text, Rule::Variant("placeholder"), "#606169", "#8c959f"),
     token("faint", Text, Neutral, "#4b4c54", "#afb8c1"),
+    // The quiet text of those panels, moved by the same step so it reads on the panel as it does on the canvas.
+    token("side-muted", Text, Shifted("muted", "side"), "#b3b4bc", "#3e4954"),
+    token("side-dim", Text, Shifted("dim", "side"), "#85868f", "#535d67"),
+    token("side-placeholder", Text, Shifted("placeholder", "side"), "#7c7d85", "#717b85"),
+    token("side-voice-hint", Text, Shifted("voice-hint", "side"), "#797a82", "#717b85"),
+    token("side-faint", Text, Shifted("faint", "side"), "#64656d", "#949ea7"),
     token("code", Text, Fixed, "#e8c08a", "#953800"),
     token("link", Text, Accent, "#8fb2f7", "#0969da"),
     token("link-strong", Text, Accent, "#c9d8fb", "#0550ae"),
@@ -184,6 +219,10 @@ const ALIASES: &[(&str, &str)] = &[("accent", "focus")];
 pub const TEXT_CONTRAST: f64 = 4.5;
 /// Colors that carry meaning ("needs you", errors, added and removed lines) must stay visible.
 pub const STATUS_CONTRAST: f64 = 3.0;
+/// How far the panels beside the canvas (`side`) stand from it, as a WCAG contrast ratio. It is the one step
+/// between two flat colors that meet in the window, so it is the same in every theme: about the step of the
+/// ChatGPT desktop app's sidebar (1.27:1).
+pub const SIDE_CONTRAST: f64 = 1.26;
 const STATUS_TOKENS: &[&str] = &["need", "danger", "ins", "del"];
 
 pub fn token_named(name: &str) -> Option<&'static Token> {
@@ -343,6 +382,8 @@ pub fn resolve(
                 Rule::Neutral | Rule::Variant(_) => {
                     between(base.value(token), base.named("bg"), base.named("text"), bg, text)
                 }
+                Rule::Beside => beside(bg, text),
+                Rule::Shifted(of, by) => shift(values[of], bg, values[by]),
                 Rule::AccentMix => between(base.value(token), base.named("bg"), base.named("focus"), bg, accent),
                 Rule::Accent => shift(base.value(token), base.named("focus"), accent),
                 Rule::Tint if text.luminance() > bg.luminance() => Rgb(255, 255, 255),
@@ -387,6 +428,20 @@ fn between(value: Rgb, from: Rgb, to: Rgb, new_from: Rgb, new_to: Rgb) -> Rgb {
         channel(value.1, from.1, to.1, new_from.1, new_to.1),
         channel(value.2, from.2, to.2, new_from.2, new_to.2),
     )
+}
+
+/// The first color on the way from `bg` to `text` that stands [`SIDE_CONTRAST`] apart from `bg`. Every theme
+/// gets the same step between its canvas and the panels beside it, however close the two used to be.
+fn beside(bg: Rgb, text: Rgb) -> Rgb {
+    let lerp =
+        |a: u8, b: u8, t: f64| (f64::from(a) + t * (f64::from(b) - f64::from(a))).round().clamp(0.0, 255.0) as u8;
+    (0..=1000)
+        .map(|step| {
+            let t = f64::from(step) / 1000.0;
+            Rgb(lerp(bg.0, text.0, t), lerp(bg.1, text.1, t), lerp(bg.2, text.2, t))
+        })
+        .find(|color| contrast(*color, bg) >= SIDE_CONTRAST)
+        .unwrap_or(text)
 }
 
 /// `value` moved by the same amount as `from` → `to`.
@@ -591,11 +646,17 @@ mod tests {
         let vars = resolve("mocha", Base::Dark, &theme, &BTreeMap::new()).vars;
         let rgb = |name: &str| Rgb::parse(&vars[name]).unwrap();
         let (bg, text) = (rgb("bg").luminance(), rgb("text").luminance());
-        // Neutrals keep their order between the background and the text.
-        let order = ["bg", "side", "raised", "line-strong", "dim", "muted", "text-soft", "text", "text-strong"];
+        // Neutrals keep their order between the background and the text; the panel beside the canvas is the
+        // first step of the ladder, the panel's own ladder the same ladder moved by that step.
+        let order = ["bg", "side", "line-strong", "dim", "muted", "text-soft", "text", "text-strong"];
         let lum: Vec<f64> = order.iter().map(|n| rgb(n).luminance()).collect();
         assert!(lum.windows(2).all(|w| w[0] <= w[1] + 1e-9), "{order:?} {lum:?}");
         assert!(bg < rgb("side").luminance() && rgb("muted").luminance() < text);
+        assert!(contrast(rgb("side"), rgb("bg")) >= SIDE_CONTRAST);
+        for name in ["sunken", "raised", "hover", "active", "line", "border", "muted", "dim"] {
+            let panel = rgb(&format!("side-{name}"));
+            assert_eq!(panel, shift(rgb(name), rgb("bg"), rgb("side")), "{name}");
+        }
         // The blue tint of the background carries over to derived surfaces.
         assert!(rgb("raised").2 > rgb("raised").0);
         // Accent-relative colors move with the accent; status colors stay.
@@ -603,6 +664,42 @@ mod tests {
         assert_ne!(vars["link"], "#8fb2f7");
         assert_eq!(vars["need"], "#d29922");
         assert_eq!(vars["tint-rgb"], "255, 255, 255");
+    }
+
+    /// Every theme gets the same step between its canvas and the panels beside it, and a theme can still set
+    /// `side` (and any of the panel's own colors) itself.
+    #[test]
+    fn panels_beside_the_canvas_stand_the_same_step_away_from_it() {
+        let themes = [
+            (Base::Dark, map(&[("bg", "#0a0a0c"), ("text", "#e9eaee"), ("accent", "#6e9bf5")])),
+            (Base::Light, map(&[("bg", "#ffffff"), ("text", "#1f2328"), ("accent", "#0969da")])),
+            (Base::Dark, map(&[("bg", "#1e1e2e"), ("text", "#cdd6f4"), ("accent", "#89b4fa")])),
+            (Base::Dark, map(&[("bg", "#18181b"), ("text", "#e6e6e9"), ("accent", "#e2e2e6")])),
+            (Base::Light, map(&[("bg", "#f7f6fb"), ("text", "#241b33"), ("accent", "#6b4fe0")])),
+            (Base::Light, map(&[("bg", "#f1f8f8"), ("text", "#0f2529"), ("accent", "#0d9488")])),
+        ];
+        for (base, theme) in themes {
+            let vars = resolve("x", base, &theme, &BTreeMap::new()).vars;
+            let rgb = |name: &str| Rgb::parse(&vars[name]).unwrap();
+            let (bg, side, text) = (rgb("bg"), rgb("side"), rgb("text"));
+            assert!(contrast(side, bg) >= SIDE_CONTRAST, "{base:?} {}", vars["side"]);
+            // The step is toward the text, so the panel keeps the theme's own tint.
+            let within = |channel: u8, from: u8, to: u8| channel >= from.min(to) && channel <= from.max(to);
+            assert!(within(side.0, bg.0, text.0) && within(side.1, bg.1, text.1) && within(side.2, bg.2, text.2));
+            // A theme's own colors still win, on the canvas and in the panel.
+            let mut own = theme.clone();
+            own.insert("side".into(), "#101010".into());
+            own.insert("side-active".into(), "#202020".into());
+            own.insert("active".into(), "#181818".into());
+            let vars = resolve("x", base, &own, &BTreeMap::new()).vars;
+            assert_eq!((vars["side"].as_str(), vars["side-active"].as_str()), ("#101010", "#202020"));
+            let (bg, hover) = (Rgb::parse(&vars["bg"]).unwrap(), Rgb::parse(&vars["hover"]).unwrap());
+            assert_eq!(
+                vars["side-hover"],
+                shift(hover, bg, Rgb(16, 16, 16)).hex(),
+                "the panel's ladder still follows its own colors"
+            );
+        }
     }
 
     #[test]

@@ -212,7 +212,9 @@ cron = "0 18 * * 1-5"
 | 组 | 变量 | 必填 | 没写时怎么来 |
 |---|---|---|---|
 | 底色 | `bg` | ✓ | |
-| | `side`、`raised`、`hover`、`active` | | 从 `bg` 往 `text` 方向依次调亮（深色）或调暗（浅色） |
+| | `side` | | 从 `bg` 往 `text` 方向走，走到和 `bg` 的对比度 1.26:1 为止（所有主题同一个台阶，量的是 ChatGPT 桌面端侧栏和主区的差） |
+| | `raised`、`hover`、`active` | | 从 `bg` 往 `text` 方向依次调亮（深色）或调暗（浅色） |
+| | `side-*`（`side-raised`、`side-line`、`side-muted`…） | | 侧栏、停靠面板这些画在 `--side` 上的区域里用的同一套：每个颜色按 `bg` → `side` 的差整体平移，面板里的线、hover、菜单才不会被面板底色吃掉 |
 | | `line`、`line-strong` | | 同上，再多一档 |
 | 文字 | `text` | ✓ | |
 | | `muted`、`dim`、`faint` | | `text` 和 `bg` 之间按比例取 |
@@ -227,7 +229,7 @@ cron = "0 18 * * 1-5"
 Linux 上的 WebKitGTK 版本参差不齐。
 
 **对比度检查**：`text` 对 `bg` 至少 4.5:1；`need`、`danger`、`ins`、`del` 对 `bg` 至少 3:1。达不到的换回基础主题的值，
-`duolo plugin check` 报出来。主题能改得好看，但不能让人看不见"等你确认"。
+`duolo plugin check` 报出来。主题能改得好看，但不能让人看不见"等你确认"。`side` 不参与检查：它离 `bg` 固定 1.26:1，是规则不是警告。
 
 ### 2. 清理写死的颜色
 
@@ -245,6 +247,7 @@ Linux 上的 WebKitGTK 版本参差不齐。
   选的主题不在了（插件删了、关了）时退回同一明暗的内置主题。
 - 推导规则写在颜色表的每一项上（`theme::Rule`）：中性灰按它在基础主题里"背景到文字之间的位置"重新混合，
   强调色系跟着 `accent` 平移，选中色在背景和 `accent` 之间混合，`tint` 按明暗取白或黑，状态色、ANSI 色、品牌色沿用基础主题。
+  侧栏色 `side` 单独一档：从 `bg` 朝 `text` 走到对比度 1.26:1；画在 `--side` 上的面板用 `side-*`，即画布上的那个颜色按 `bg` → `side` 的差平移。
   内置主题只写三个颜色就能精确还原自己的整套调色板（有测试）。对比度不够时先换基础主题的颜色，还不够再换另一套的。
 - 宿主算出完整的颜色表，通过 `view.rs` 发给界面；`lib/theme.ts` 写到 `document.documentElement.style`，同时设 `color-scheme`。
 - 内置两个主题插件 `plugins/duolo.theme-dark`（就是现在的颜色）、`plugins/duolo.theme-light`（新做，颜色参照手机端的浅色）。

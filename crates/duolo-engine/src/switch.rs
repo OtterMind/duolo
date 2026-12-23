@@ -299,7 +299,7 @@ carry over, so you get this handoff instead."
             companions,
             review_watches: Vec::new(),
         };
-        Ok(NewTask { task, repo, like: Some(parent.worktree), make_dir: false, links })
+        Ok(NewTask { task, repo, like: Some(parent.worktree), make_dir: false, links, skip_setup: false })
     }
 
     /// 换审阅的 Agent，下一次审阅起生效。正在进行的审阅不受影响。

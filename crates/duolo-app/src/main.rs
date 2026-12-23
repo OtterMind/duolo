@@ -370,6 +370,8 @@ fn main() {
             commands::install_update,
             commands::auto_check_updates,
             commands::set_auto_check_updates,
+            commands::worktree_for_new_tasks,
+            commands::set_worktree_for_new_tasks,
             commands::agent_updates,
             commands::dismiss_agent_update,
             commands::check_agent_updates,

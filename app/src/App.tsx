@@ -2,7 +2,7 @@ import { PhoneApproval } from "./components/PhoneApproval";
 import { useBundledPlugins } from "./lib/bundledPlugins";
 import { agentPackages, allPlugins, checksOn, pluginOf, usePluginsRevision } from "./lib/plugins";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { PanelLeftOpen } from "lucide-react";
+import { PanelLeft } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
@@ -1149,7 +1149,7 @@ export function App() {
             onMouseDown={(e) => e.preventDefault()}
             onClick={toggleSidebar}
           >
-            <PanelLeftOpen size={15} strokeWidth={1.75} />
+            <PanelLeft size={15} strokeWidth={1.75} />
             {waitingCount > 0 && <span className="sidebar-toggle-dot" aria-hidden="true" />}
           </button>
         )}

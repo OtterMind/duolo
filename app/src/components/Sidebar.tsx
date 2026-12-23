@@ -10,7 +10,7 @@ import {
   FolderOpen,
   FolderPlus,
   LayoutGrid,
-  PanelLeftClose,
+  PanelLeft,
   Plus,
   Search,
   Server,
@@ -300,7 +300,7 @@ export function Sidebar(props: Props) {
             onMouseDown={(e) => e.preventDefault()}
             onClick={props.onToggleCollapse}
           >
-            <PanelLeftClose size={15} strokeWidth={1.75} />
+            <PanelLeft size={15} strokeWidth={1.75} />
           </button>
         )}
       </div>
@@ -395,7 +395,7 @@ export function Sidebar(props: Props) {
             onMouseDown={(e) => e.preventDefault()}
             onClick={props.onToggleCollapse}
           >
-            <PanelLeftClose {...ICON} />
+            <PanelLeft {...ICON} />
           </button>
         )}
       </div>

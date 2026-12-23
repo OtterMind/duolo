@@ -159,6 +159,13 @@ function useWorkspace(task: Task) {
     },
     [t],
   );
+  const appendText = useCallback((snippet: string) => {
+    setText((prev) => {
+      const glue = prev && !/\s$/.test(prev) ? " " : "";
+      return `${prev}${glue}${snippet}`;
+    });
+    setFocus((i) => i + 1);
+  }, []);
   const message = (value: string) => withReferences(value, refs, t("context.heading"));
   const take = () => {
     setRefs([]);
@@ -179,6 +186,7 @@ function useWorkspace(task: Task) {
     message,
     text,
     setText,
+    appendText,
     active,
     setActive,
     recent: recent.filter((ref) => !provider(ref)?.unavailable),
@@ -195,6 +203,9 @@ export function useTaskSources() {
 }
 export function useTaskContext() {
   return useContext(Workspace)!;
+}
+export function useOptionalTaskContext() {
+  return useContext(Workspace);
 }
 
 interface Menu {

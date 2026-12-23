@@ -2,6 +2,8 @@
 //!
 //! git 要好几秒（大仓库、推送、`gh` 联网），都不拿着引擎的锁做：先拿锁读出任务的 worktree 和基准分支，再放开锁干活。
 
+use std::collections::VecDeque;
+use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -16,7 +18,15 @@ fn lock(engine: &Mutex<Engine>) -> crate::held::Held<'_> {
     crate::held::lock(engine)
 }
 
-/// 任务的 worktree 和基准分支；任务正在关闭时报错。
+/// The task's working directory (works for both git worktrees and in-place folder tasks).
+fn task_worktree(engine: &Mutex<Engine>, id: TaskId) -> Result<PathBuf> {
+    let engine = lock(engine);
+    engine.check_open(id)?;
+    let task = engine.state().task(id).ok_or(UserError::TaskNotFound)?;
+    Ok(task.worktree.clone())
+}
+
+/// The task's worktree and base branch; fails while the task is closing.
 fn task_place(engine: &Mutex<Engine>, id: TaskId) -> Result<(PathBuf, String)> {
     let engine = lock(engine);
     engine.check_open(id)?;
@@ -158,6 +168,166 @@ pub fn task_changes(engine: &Mutex<Engine>, id: TaskId) -> Result<Changes> {
     all.from = format!("{MULTI}{}", serde_json::to_string(&places)?);
     all.to = MULTI.to_string();
     Ok(all)
+}
+
+/// One entry in a task's workspace file tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskFileEntry {
+    /// Forward-slash relative path from the task's worktree root.
+    pub path: String,
+    pub dir: bool,
+}
+
+/// Listing of files and directories inside a task's worktree.
+#[derive(Debug, Clone)]
+pub struct TaskFiles {
+    pub entries: Vec<TaskFileEntry>,
+    pub truncated: bool,
+}
+
+/// Read-only preview of a single file inside a task's worktree.
+#[derive(Debug, Clone)]
+pub struct TaskFileContent {
+    pub path: String,
+    pub content: String,
+    pub binary: bool,
+    pub too_large: bool,
+    pub truncated: bool,
+}
+
+const SKIP_DIRS: &[&str] =
+    &[".git", "node_modules", "target", ".next", "dist", "build", ".turbo", ".cache", "__pycache__", ".venv", "venv"];
+const MAX_TASK_FILES: usize = 4000;
+const MAX_FILE_READ_BYTES: u64 = 512 * 1024;
+const MAX_FILE_READ_LINES: usize = 2000;
+
+/// Lists files and directories in a task's working directory (skipping heavy build/VCS folders).
+pub fn task_files(engine: &Mutex<Engine>, id: TaskId) -> Result<TaskFiles> {
+    let worktree = task_worktree(engine, id)?;
+    list_worktree_files(&worktree)
+}
+
+fn list_worktree_files(root: &std::path::Path) -> Result<TaskFiles> {
+    list_worktree_files_with_limit(root, MAX_TASK_FILES)
+}
+
+fn list_worktree_files_with_limit(root: &std::path::Path, max_files: usize) -> Result<TaskFiles> {
+    let mut entries = Vec::new();
+    let mut truncated = false;
+    // Traverse breadth-first so root and shallow directories are never starved by deep subtrees.
+    let mut queue: VecDeque<(PathBuf, String)> = VecDeque::from([(root.to_path_buf(), String::new())]);
+    while let Some((dir, prefix)) = queue.pop_front() {
+        let read_dir = if prefix.is_empty() {
+            std::fs::read_dir(&dir)?
+        } else {
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            rd
+        };
+        let mut children: Vec<(String, PathBuf, bool)> = Vec::new();
+        for item in read_dir.flatten() {
+            let name = item.file_name().to_string_lossy().into_owned();
+            let Ok(ft) = item.file_type() else { continue };
+            // Never follow symlinked directories to avoid cycles or escaping the worktree.
+            if ft.is_symlink() {
+                continue;
+            }
+            let is_dir = ft.is_dir();
+            if is_dir && SKIP_DIRS.contains(&name.as_str()) {
+                continue;
+            }
+            children.push((name, item.path(), is_dir));
+        }
+        // Directories first, then files, case-insensitively.
+        children.sort_by(|a, b| {
+            b.2.cmp(&a.2).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())).then_with(|| a.0.cmp(&b.0))
+        });
+        for (name, path, is_dir) in children {
+            if entries.len() >= max_files {
+                truncated = true;
+                break;
+            }
+            let rel = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
+            entries.push(TaskFileEntry { path: rel.clone(), dir: is_dir });
+            if is_dir {
+                queue.push_back((path, rel));
+            }
+        }
+        if truncated {
+            break;
+        }
+    }
+    Ok(TaskFiles { entries, truncated })
+}
+
+/// Reads a single file from a task's working directory for read-only preview.
+pub fn task_read_file(engine: &Mutex<Engine>, id: TaskId, path: &str) -> Result<TaskFileContent> {
+    let worktree = task_worktree(engine, id)?;
+    read_worktree_file(&worktree, path)
+}
+
+fn read_worktree_file(root: &std::path::Path, rel: &str) -> Result<TaskFileContent> {
+    use std::path::Component;
+    if rel.is_empty() {
+        anyhow::bail!("empty file path");
+    }
+    let rel_path = std::path::Path::new(rel);
+    if rel_path.is_absolute()
+        || rel_path.components().any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+    {
+        anyhow::bail!("path escapes task workspace");
+    }
+    let canonical_root = std::fs::canonicalize(root)?;
+    let target = std::fs::canonicalize(canonical_root.join(rel_path))?;
+    if !target.starts_with(&canonical_root) {
+        anyhow::bail!("path escapes task workspace");
+    }
+    let file = std::fs::File::open(&target)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        anyhow::bail!("not a regular file");
+    }
+    if meta.len() > MAX_FILE_READ_BYTES {
+        return Ok(TaskFileContent {
+            path: rel.to_string(),
+            content: String::new(),
+            binary: false,
+            too_large: true,
+            truncated: false,
+        });
+    }
+    // Bound the read on the opened handle itself so concurrent file growth cannot cause unbounded allocation.
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE_READ_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_FILE_READ_BYTES {
+        return Ok(TaskFileContent {
+            path: rel.to_string(),
+            content: String::new(),
+            binary: false,
+            too_large: true,
+            truncated: false,
+        });
+    }
+    let sample = &bytes[..bytes.len().min(8192)];
+    if sample.contains(&0) {
+        return Ok(TaskFileContent {
+            path: rel.to_string(),
+            content: String::new(),
+            binary: true,
+            too_large: false,
+            truncated: false,
+        });
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines = Vec::new();
+    let mut truncated = false;
+    for (i, line) in text.lines().enumerate() {
+        if i >= MAX_FILE_READ_LINES {
+            truncated = true;
+            break;
+        }
+        lines.push(line);
+    }
+    Ok(TaskFileContent { path: rel.to_string(), content: lines.join("\n"), binary: false, too_large: false, truncated })
 }
 
 /// 一个文件的 diff，`from` / `to` 是 [`task_changes`] 给的。
@@ -709,5 +879,93 @@ mod tests {
         assert!(text.contains("\n1. src/a.rs (line 3)\n```\nlet x = 1;\n```\nUse a constant\n"), "{text}");
         assert!(text.contains("2. README.md (lines 10-12, removed lines"), "{text}");
         assert!(text.contains("````\n```sh\nrun\n```\n````\nWhy was this removed?"), "{text}");
+    }
+
+    #[test]
+    fn worktree_files_lists_skips_ignored_and_guards_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("ws");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+        std::fs::write(root.join("README.md"), "hello\nworld\n").unwrap();
+        std::fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(root.join("node_modules/pkg/index.js"), "module.exports = 1;\n").unwrap();
+        std::fs::write(root.join("bin.dat"), [0u8, 1, 2, 3]).unwrap();
+        std::fs::write(dir.path().join("secret.txt"), "outside").unwrap();
+
+        let listed = list_worktree_files(&root).unwrap();
+        assert!(!listed.truncated);
+        let paths: Vec<_> = listed.entries.iter().map(|e| (e.path.as_str(), e.dir)).collect();
+        assert_eq!(paths, vec![("src", true), ("bin.dat", false), ("README.md", false), ("src/main.rs", false)]);
+
+        let ok = read_worktree_file(&root, "src/main.rs").unwrap();
+        assert_eq!(ok.content, "fn main() {}");
+        assert!(!ok.binary && !ok.too_large && !ok.truncated);
+
+        let bin = read_worktree_file(&root, "bin.dat").unwrap();
+        assert!(bin.binary);
+
+        assert!(read_worktree_file(&root, "../secret.txt").is_err());
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path().join("secret.txt"), root.join("escape.txt")).unwrap();
+            assert!(read_worktree_file(&root, "escape.txt").is_err());
+        }
+
+        let big = vec![b'a'; (MAX_FILE_READ_BYTES + 1) as usize];
+        std::fs::write(root.join("big.txt"), big).unwrap();
+        let big_res = read_worktree_file(&root, "big.txt").unwrap();
+        assert!(big_res.too_large);
+    }
+
+    #[test]
+    fn worktree_files_bfs_prevents_shallow_starvation() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("ws");
+        std::fs::create_dir_all(root.join("aaa_heavy/nested")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        for i in 0..20 {
+            std::fs::write(root.join(format!("aaa_heavy/nested/f{i:02}.txt")), "x").unwrap();
+        }
+        std::fs::write(root.join("src/lib.rs"), "pub fn ok() {}\n").unwrap();
+        std::fs::write(root.join("zzz_root.toml"), "[pkg]\n").unwrap();
+
+        let listed = list_worktree_files_with_limit(&root, 6).unwrap();
+        assert!(listed.truncated);
+        let paths: Vec<_> = listed.entries.iter().map(|e| e.path.as_str()).collect();
+        // Root directories and root files are visited before nested files inside aaa_heavy.
+        assert!(paths.contains(&"aaa_heavy"), "{paths:?}");
+        assert!(paths.contains(&"src"), "{paths:?}");
+        assert!(paths.contains(&"zzz_root.toml"), "{paths:?}");
+        assert!(paths.contains(&"src/lib.rs"), "{paths:?}");
+    }
+
+    #[test]
+    fn in_place_task_lists_and_reads_project_files_without_worktree() {
+        let (_dir, mut engine, project) = crate::engine::tests::engine_with_repo();
+        let root = engine.state().project(&project).unwrap().root.clone();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("README.md"), "# In-place repo\n").unwrap();
+        std::fs::write(root.join("src/app.rs"), "pub fn run() {}\n").unwrap();
+
+        std::fs::write(engine.paths().settings_file(), r#"{"worktree_for_new_tasks": false}"#).unwrap();
+        let id = engine.create_task(&project, "Browse in-place files").unwrap();
+        let task = engine.state().task(id).unwrap().clone();
+        assert!(task.in_place);
+        assert_eq!(task.worktree, root);
+
+        let engine = Mutex::new(engine);
+        let listed = task_files(&engine, id).unwrap();
+        let paths: Vec<_> = listed.entries.iter().map(|e| e.path.as_str()).collect();
+        assert!(paths.contains(&"README.md"), "{paths:?}");
+        assert!(paths.contains(&"src/app.rs"), "{paths:?}");
+        assert!(!paths.iter().any(|p| p == &".git" || p.starts_with(".git/")), "{paths:?}");
+
+        let content = task_read_file(&engine, id, "src/app.rs").unwrap();
+        assert_eq!(content.content, "pub fn run() {}");
+        assert!(task_changes(&engine, id).is_err());
     }
 }

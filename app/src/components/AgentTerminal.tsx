@@ -46,7 +46,7 @@ export function AgentTerminal({ task, agent, onHandoff, onError }: {
   useEffect(() => {
     const el = host.current;
     if (!el || terminals.isClosedShell(ref)) return;
-    const unmount = terminals.mount(ref, el, task.host != null);
+    const unmount = terminals.mount(ref, el, task.host != null, agent.role !== "shell");
     let last = "";
     const resize = () => {
       const size = terminals.fit(ref);

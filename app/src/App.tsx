@@ -57,6 +57,7 @@ import { showBotPanel, toggleBotPanel } from "./lib/botPanel";
 import { loadLayout, MAX_PANES, saveLayout, type PaneSizes } from "./lib/layout";
 import { setDropHandler, type DropZone } from "./lib/paneDrag";
 import { requestShell } from "./lib/shellPanel";
+import { forgetSidePanelState, requestSidePanel } from "./lib/sidePanel";
 import { isMac, kbd, matches } from "./lib/platform";
 import { QUICK } from "./lib/quick";
 
@@ -80,6 +81,9 @@ const EXTRA_SHORTCUTS: [string, string][] = [
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): [string, string] => [`task-${n}`, `⌘${n}`]),
   ["search", "⌘K"],
   ["toggle-sidebar", "⌘B"],
+  ["toggle-right-panel", "⌘⌥B"],
+  ["changes", "⌘D"],
+  ["files", "⌘⇧E"],
   ["quick-task", "⌘⌥N"],
   ["next-waiting", "⌥↓"],
   ["split", "⌘\\"],
@@ -780,6 +784,7 @@ export function App() {
         });
         disposeTask(task);
         firstPrompt.forget(task);
+        forgetSidePanelState(task);
         if (savedTo) flash(t("task.savedTo", { branch: savedTo }));
         else if (leftAt) flash(t("task.leftAt", { path: leftAt }));
         await refresh();
@@ -813,6 +818,7 @@ export function App() {
           project.tasks.forEach((task) => {
             disposeTask(task.id);
             firstPrompt.forget(task.id);
+            forgetSidePanelState(task.id);
           });
           const saved = closed.filter((c) => c.savedTo).length;
           flash(saved > 0 ? t("project.removedSaved", { project: project.name, count: saved }) : t("project.removed", { project: project.name }));
@@ -917,6 +923,18 @@ export function App() {
     setFocusSearch((n) => n + 1);
   };
   handlers.current["toggle-sidebar"] = toggleSidebar;
+  handlers.current["toggle-right-panel"] = () => {
+    const v = viewRef.current;
+    if (v.kind === "task") requestSidePanel(v.task, { type: "toggle-panel" });
+  };
+  handlers.current["changes"] = () => {
+    const v = viewRef.current;
+    if (v.kind === "task") requestSidePanel(v.task, { type: "toggle", tab: "changes" });
+  };
+  handlers.current["files"] = () => {
+    const v = viewRef.current;
+    if (v.kind === "task") requestSidePanel(v.task, { type: "toggle", tab: "files" });
+  };
   handlers.current["next-waiting"] = jumpToWaiting;
   handlers.current["split"] = toggleSplit;
   handlers.current["zoom-pane"] = toggleZoom;
@@ -987,6 +1005,9 @@ export function App() {
                 { id: "prev-pane", label: t("command.prevPane"), keys: "⌘⌥←", run: run("prev-pane") },
               ]
             : []),
+          { id: "toggle-right-panel", label: t("sidePanel.toggle"), keys: "⌘⌥B", run: run("toggle-right-panel") },
+          ...(!current.task.inPlace ? [{ id: "changes", label: t("changes.title"), keys: "⌘D", run: run("changes") }] : []),
+          { id: "files", label: t("files.title"), keys: "⌘⇧E", run: run("files") },
           ...(!current.task.inPlace ? [{ id: "review", label: t("menu.review"), keys: "⌘⇧R", run: run("review") }] : []),
           { id: "handoff", label: t("command.handoff"), run: () => setHandoff(current.task.id) },
           { id: "shell", label: t("shell.toggle"), keys: "⌃`", run: () => requestShell(current.task.id, "toggle") },

@@ -1226,6 +1226,24 @@ export interface FileDiff {
   truncated: boolean;
 }
 
+export interface TaskFileEntry {
+  path: string;
+  dir: boolean;
+}
+
+export interface TaskFiles {
+  entries: TaskFileEntry[];
+  truncated: boolean;
+}
+
+export interface TaskFileContent {
+  path: string;
+  content: string;
+  binary: boolean;
+  tooLarge: boolean;
+  truncated: boolean;
+}
+
 export interface Hunk {
   section: string;
   oldStart: number;
@@ -1821,6 +1839,8 @@ export const api = {
   taskChanges: (task: number) => invoke<Changes>("task_changes", { task }),
   fileDiff: (task: number, from: string, to: string, path: string, oldPath: string | null) =>
     invoke<FileDiff>("file_diff", { task, from, to, path, oldPath }),
+  taskFiles: (task: number) => invoke<TaskFiles>("task_files", { task }),
+  readTaskFile: (task: number, path: string) => invoke<TaskFileContent>("read_task_file", { task, path }),
   /** 把 diff 上的留言组成一条消息发给写代码的 Agent。 */
   sendComments: (task: number, comments: LineComment[]) => invoke<void>("send_comments", { task, comments }),
   /** 提交没提交的改动，合并进基准分支。不能快进时 `mergeCommit` 为 true 才建合并提交。 */

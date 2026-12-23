@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Folder, GitBranch, GripVertical } from "lucide-react";
 
 import { useT } from "../i18n";
@@ -7,14 +7,34 @@ import { api, type Task } from "../lib/api";
 import { bindDocuments, type DocumentChoice } from "../lib/documentLinks";
 import { useDiff } from "../lib/useDiff";
 import type { AgentOption, EnvStatus } from "../lib/agents";
-import { writerOf } from "../lib/format";
+import { isLive, writerOf } from "../lib/format";
 import * as terminals from "../lib/terminals";
 import type { Voice, VoiceTarget } from "../lib/voice";
+import {
+  closeTab,
+  dockTerminalToBottom,
+  isShellTab,
+  loadSidePanelState,
+  openTab,
+  reconcileShellTabs,
+  resolveTerminalTab,
+  saveSidePanelState,
+  shellAgentId,
+  shellTabId,
+  toggleExpand,
+  togglePanel,
+  toggleTab,
+  undockTerminalToSide,
+  useSidePanelRequests,
+  type SidePanelState,
+  type SideTabId,
+} from "../lib/sidePanel";
+import { usePluginActions } from "../lib/usePluginActions";
+import { TASK_VIEWS } from "../plugins/views";
 import { ContextMenu } from "./ContextMenu";
-import { ChangesPanel } from "./ChangesPanel";
-import { ReviewPanel } from "./ReviewPanel";
 import { ShellPanel, useShellPanel } from "./ShellPanel";
-import { TaskContext, useTaskContext } from "./TaskContext";
+import { SidePanel } from "./SidePanel";
+import { TaskContext, useTaskSources } from "./TaskContext";
 import { TaskFooter } from "./TaskFooter";
 import { ChatView } from "./ChatView";
 import { StatusIcon } from "./StatusIcon";
@@ -28,7 +48,6 @@ import { DuoloMark } from "./DuoloMark";
 import { VoiceBar } from "./VoiceBar";
 import { beginPaneDrag } from "../lib/paneDrag";
 import { openViewFor } from "../lib/viewRequests";
-import { PluginTaskPanel } from "./PluginTaskPanel";
 import { PaneDivider } from "./PaneDivider";
 import { IssueActions } from "../plugins/views";
 import { panelContext } from "../lib/pluginContext";
@@ -68,52 +87,168 @@ interface Props {
   bot?: BotContext;
 }
 
-/** Below this width the agent, the changes and the review don't each get a comfortable width side by side (360 + 320 + 380). */
-const BOTH_PANELS_MIN = 1060;
-
-/** 任务页：顶部一行任务信息和审阅入口，下面就是写代码的 Agent 自己的命令行。 */
+/** Task page: topbar + main agent terminal on the left, unified multi-tab SidePanel on the right. */
 export function TaskView(props: Props) {
   const writer = writerOf(props.task) ?? props.task.agents[0];
   return <TaskContext key={writer.id} task={props.task}><TaskBody {...props} /></TaskContext>;
 }
 
 function TaskBody(props: Props) {
-  const { active, setActive } = useTaskContext();
   const { task, voice, reviewOpen, agents, onReviewOpenChange, onClose, onError } = props;
   const t = useT();
   const issuesPlugin = useNativePlugin("task_sources", "github_issues");
   const agent = writerOf(task) ?? task.agents[0];
   const chat = agent.surface === "chat";
+  const useSide = props.bot == null;
   // Remote hosts do not provide the tool session required to resolve references.
   const localAgent = !task.host && !props.bot && agent.kind !== "shell";
   const ref = { task: task.id, agent: agent.id };
   const diff = useDiff(task.inPlace ? null : task.id);
-  const [changesOpen, setChangesOpen] = useState(false);
-  const [changesWidth, setChangesWidth] = useState(0.55);
-  // In a narrow window opening one side panel closes the other, so the agent never gets squeezed out of sight.
+  const initialLiveShell = task.agents.some(
+    (a) => a.role === "shell" && (isLive(a.status) || (a.setupPending && a.status === "not_started")),
+  );
+  const [sideState, setSideState] = useState<SidePanelState>(() => loadSidePanelState(task.id, initialLiveShell));
+  const [sideWidth, setSideWidth] = useState(0.42);
+  const sideRef = useRef(sideState);
+  sideRef.current = sideState;
+
+  const updateSide = useCallback(
+    (fn: (prev: SidePanelState) => SidePanelState) => {
+      setSideState((prev) => {
+        const next = fn(prev);
+        saveSidePanelState(task.id, next);
+        return next;
+      });
+    },
+    [task.id],
+  );
+
+  // Reload per-task side panel state when switching tasks.
+  useEffect(() => {
+    setSideState(loadSidePanelState(task.id, initialLiveShell));
+  }, [task.id]);
+
+  // Keep App-owned `reviewOpen` (menu / ⌘⇧R) synchronized with the unified side panel's Review tab.
+  const prevReviewOpen = useRef(reviewOpen);
+  useEffect(() => {
+    if (!useSide || task.inPlace) return;
+    if (reviewOpen && !prevReviewOpen.current) {
+      updateSide((s) => openTab(s, "review"));
+    } else if (!reviewOpen && prevReviewOpen.current) {
+      updateSide((s) => (s.open && s.active === "review" ? { ...s, open: false } : s));
+    }
+    prevReviewOpen.current = reviewOpen;
+  }, [reviewOpen, useSide, task.inPlace, updateSide]);
+
+  useEffect(() => {
+    if (!useSide) return;
+    const isReviewShown = sideState.open && sideState.active === "review";
+    if (isReviewShown !== prevReviewOpen.current) {
+      prevReviewOpen.current = isReviewShown;
+      onReviewOpenChange(isReviewShown);
+    }
+  }, [sideState.open, sideState.active, useSide, onReviewOpenChange]);
+
+  const sources = useTaskSources();
+  const pluginActions = usePluginActions();
+  const panelActions = pluginActions.filter((a) => {
+    const p = a.panel;
+    if (!p) return false;
+    return !p.native || (TASK_VIEWS.has(p.native) && !!sources[a.id]);
+  });
+
   const body = useRef<HTMLDivElement>(null);
   const [choice, setChoice] = useState<DocumentChoice | null>(null);
   useEffect(() => {
     if (body.current) return bindDocuments(body.current, { worktree: task.worktree, host: task.host }, onError, setChoice);
   }, [task.worktree, task.host, onError]);
-  const narrow = () => (body.current?.clientWidth ?? Infinity) < BOTH_PANELS_MIN;
+
+  const { shells, shellOpen, setShellOpen, shellHeight, setShellHeight, shellPicked, setShellPicked, newShell, openNewShell } =
+    useShellPanel(task, onError, (what, currentShells, spawnShell) => {
+      if (!useSide) return false;
+      const cur = sideRef.current;
+      // If the user explicitly docked Terminal to the bottom, keep bottom dock behavior.
+      if (cur.terminalDocked) return false;
+      if (typeof what === "object") {
+        updateSide((s) => openTab(s, shellTabId(what.show)));
+        return true;
+      }
+      if (what === "new") {
+        void spawnShell().then((id) => {
+          updateSide((s) => resolveTerminalTab(s, id));
+        });
+        return true;
+      }
+      // Toggle shell tab inside the right side panel; create a shell on first open if none exists.
+      if (cur.open && isShellTab(cur.active)) {
+        updateSide((s) => ({ ...s, open: false }));
+        return true;
+      }
+      const target = currentShells.find((s) => s.id === shellPicked) ?? currentShells[currentShells.length - 1];
+      if (target) {
+        updateSide((s) => openTab(s, shellTabId(target.id)));
+      } else {
+        updateSide((s) => openTab(s, "terminal"));
+        void spawnShell().then((id) => {
+          updateSide((s) => resolveTerminalTab(s, id));
+        });
+      }
+      return true;
+    });
+
+  const shellIdsKey = shells.map((s) => s.id).join(",");
   useEffect(() => {
-    if (reviewOpen && changesOpen && narrow()) setChangesOpen(false);
-  }, [reviewOpen]);
-  useEffect(() => {
-    if (changesOpen && reviewOpen && narrow()) onReviewOpenChange(false);
-  }, [changesOpen]);
-  useEffect(() => {
-    if (active && narrow()) {
-      setChangesOpen(false);
-      if (reviewOpen) onReviewOpenChange(false);
+    if (!useSide) return;
+    const ids = shellIdsKey ? shellIdsKey.split(",").map(Number) : [];
+    updateSide((s) => reconcileShellTabs(s, ids));
+  }, [shellIdsKey, useSide, updateSide]);
+
+  const openNewShellTab = useCallback(() => {
+    void openNewShell().then((id) => {
+      updateSide((s) => resolveTerminalTab(s, id));
+    });
+  }, [openNewShell, updateSide]);
+
+  const openSideTab = useCallback(
+    (tab: SideTabId) => {
+      if (tab === "terminal") {
+        const existing = shells.find((s) => s.id === shellPicked) ?? shells[shells.length - 1];
+        if (existing) {
+          updateSide((s) => openTab(s, shellTabId(existing.id)));
+        } else {
+          updateSide((s) => openTab(s, "terminal"));
+          openNewShellTab();
+        }
+        return;
+      }
+      const id = shellAgentId(tab);
+      if (id !== null) setShellPicked(id);
+      updateSide((s) => openTab(s, tab));
+    },
+    [shells, shellPicked, openNewShellTab, setShellPicked, updateSide],
+  );
+
+  useSidePanelRequests(task.id, (req) => {
+    if (!useSide) return;
+    if (req.type === "toggle-panel") {
+      updateSide(togglePanel);
+    } else if (req.type === "open") {
+      if (req.tab === "changes" && task.inPlace) return;
+      if (req.tab === "review" && task.inPlace) return;
+      openSideTab(req.tab);
+    } else if (req.type === "toggle") {
+      if (req.tab === "changes" && task.inPlace) return;
+      if (req.tab === "review" && task.inPlace) return;
+      if (req.tab === "terminal") {
+        const cur = sideRef.current;
+        if (cur.open && isShellTab(cur.active)) updateSide((s) => ({ ...s, open: false }));
+        else openSideTab("terminal");
+        return;
+      }
+      updateSide((s) => toggleTab(s, req.tab));
     }
-  }, [active]);
-  useEffect(() => {
-    if ((changesOpen || reviewOpen) && narrow()) setActive(null);
-  }, [changesOpen, reviewOpen]);
-  const { shells, shellOpen, setShellOpen, shellHeight, setShellHeight, shellPicked, setShellPicked, newShell } =
-    useShellPanel(task, onError);
+  });
+
   const focusTerminal = () => {
     if (!chat) terminals.terminalFor(ref)?.term.focus();
   };
@@ -124,8 +259,11 @@ function TaskBody(props: Props) {
     if (pendingKeys && noticeNew(pendingKeys.split(" "))) showBotPanel("pending");
   }, [pendingKeys]);
 
+  const showBottomShell = useSide ? sideState.terminalDocked && shellOpen : shellOpen;
+  const effectiveWidth = `${(sideState.expanded ? Math.max(sideWidth, 0.62) : sideWidth) * 100}%`;
+
   return (
-    <div className="task">
+    <div className={`task ${useSide ? "has-side-panel" : ""}`}>
       {choice && (
         <ContextMenu
           className="document-choices"
@@ -134,6 +272,7 @@ function TaskBody(props: Props) {
           onDismiss={() => setChoice(null)}
         />
       )}
+      <div className="task-col">
       <header className={`topbar ${props.compact ? "is-compact" : ""}`} data-part="toolbar" data-tauri-drag-region>
         {props.pane && (
           <span
@@ -207,11 +346,19 @@ function TaskBody(props: Props) {
         <TaskToolbar
           task={task}
           agent={agent}
-          reviewOpen={reviewOpen}
-          onReviewToggle={() => onReviewOpenChange(!reviewOpen)}
-          changesOpen={changesOpen}
-          onChangesToggle={() => setChangesOpen((o) => !o)}
-          shellOpen={shellOpen}
+          reviewOpen={useSide ? sideState.open && sideState.active === "review" : reviewOpen}
+          onReviewToggle={() => (useSide ? updateSide((s) => toggleTab(s, "review")) : onReviewOpenChange(!reviewOpen))}
+          changesOpen={useSide ? sideState.open && sideState.active === "changes" : false}
+          onChangesToggle={() => updateSide((s) => toggleTab(s, "changes"))}
+          shellOpen={useSide ? (sideState.open && isShellTab(sideState.active)) || showBottomShell : shellOpen}
+          sidePanel={
+            useSide
+              ? {
+                  open: sideState.open,
+                  onToggle: () => updateSide(togglePanel),
+                }
+              : undefined
+          }
           onSplit={props.onSplit}
           pane={props.pane}
           compact={props.compact}
@@ -223,7 +370,7 @@ function TaskBody(props: Props) {
 
       <div className="task-body" ref={body}>
         <div className="task-main">
-          <div className="task-top" style={{ flex: `${shellOpen ? 1 - shellHeight : 1} 1 0` }}>
+          <div className="task-top" style={{ flex: `${showBottomShell ? 1 - shellHeight : 1} 1 0` }}>
           <FreshSessionBar task={task} onError={onError} />
           <AccountNoteBar task={task} onError={onError} />
           <ModelNoteBar task={task} />
@@ -253,7 +400,7 @@ function TaskBody(props: Props) {
             </>
           )}
           </div>
-          {shellOpen && (
+          {showBottomShell && (
             <>
               <PaneDivider
                 vertical={false}
@@ -267,7 +414,24 @@ function TaskBody(props: Props) {
                 height={shellHeight}
                 onPick={setShellPicked}
                 onNew={newShell}
-                onHide={() => setShellOpen(false)}
+                onHide={() => {
+                  setShellOpen(false);
+                  if (useSide) updateSide((s) => ({ ...s, terminalDocked: false }));
+                }}
+                onUndock={
+                  useSide
+                    ? () => {
+                        setShellOpen(false);
+                        updateSide((s) =>
+                          undockTerminalToSide(
+                            s,
+                            shells.map((sh) => sh.id),
+                            shellPicked,
+                          ),
+                        );
+                      }
+                    : undefined
+                }
                 onError={onError}
               />
             </>
@@ -283,44 +447,64 @@ function TaskBody(props: Props) {
             onError={onError}
           />
         </div>
-        <PluginTaskPanel key={task.id} project={props.project} enabled={localAgent} task={task.id} onNative={(view) => openViewFor(view, task.id)} />
-        {changesOpen && !task.inPlace && (
-          <>
-            <PaneDivider
-              vertical
-              onDrag={(d) => setChangesWidth((w) => Math.min(0.85, Math.max(0.25, w - d)))}
-              onEven={() => setChangesWidth(0.5)}
-            />
-            <ChangesPanel
-              task={task}
-              stamp={diff ? `${diff.files}:${diff.insertions}:${diff.deletions}` : ""}
-              width={`${changesWidth * 100}%`}
-              onClose={() => {
-                setChangesOpen(false);
-                focusTerminal();
-              }}
-              onCloseTask={onClose}
-              onSent={focusTerminal}
-              onError={onError}
-            />
-          </>
-        )}
         {props.bot && panel.open && (
           <BotPanel bot={props.bot} botTask={task.id} chat={chat} tab={panel.tab} onError={onError} />
         )}
-        {reviewOpen && (
-          <ReviewPanel
-            task={task}
-            agents={agents}
-            envStatus={props.envStatus}
-            onError={onError}
-            onClose={() => {
-              onReviewOpenChange(false);
-              focusTerminal();
-            }}
-          />
-        )}
       </div>
+      </div>
+      {useSide && sideState.open && (
+        <PaneDivider
+          vertical
+          onDrag={(d) =>
+            setSideWidth((w) => {
+              const base = sideState.expanded ? Math.max(w, 0.62) : w;
+              return Math.min(0.82, Math.max(0.24, base - d));
+            })
+          }
+          onEven={() => {
+            setSideWidth(0.5);
+            if (sideState.expanded) updateSide(toggleExpand);
+          }}
+        />
+      )}
+      {useSide && (
+        <SidePanel
+          task={task}
+          project={props.project}
+          agents={agents}
+          envStatus={props.envStatus}
+          diff={diff}
+          localAgent={localAgent}
+          panelActions={panelActions}
+          state={sideState}
+          width={effectiveWidth}
+          shells={shells}
+          onSelectTab={(tab) => openSideTab(tab)}
+          onOpenTab={(tab) => openSideTab(tab)}
+          onNewShellTab={openNewShellTab}
+          onCloseTab={(tab) => {
+            const id = shellAgentId(tab);
+            if (id !== null) void terminals.closeShell(task.id, id).catch(onError);
+            updateSide((s) => closeTab(s, tab));
+          }}
+          onToggleExpand={() => updateSide(toggleExpand)}
+          onCollapse={() => {
+            updateSide((s) => ({ ...s, open: false }));
+            focusTerminal();
+          }}
+          onDockTerminal={() => {
+            const activeId = shellAgentId(sideRef.current.active);
+            if (activeId !== null) setShellPicked(activeId);
+            setShellOpen(true);
+            if (shells.length === 0) void openNewShell();
+            updateSide(dockTerminalToBottom);
+          }}
+          onCloseTask={onClose}
+          onSent={focusTerminal}
+          onNative={(view) => openViewFor(view, task.id)}
+          onError={onError}
+        />
+      )}
     </div>
   );
 }

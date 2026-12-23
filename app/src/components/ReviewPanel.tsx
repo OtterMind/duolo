@@ -13,12 +13,14 @@ export function ReviewPanel({
   task,
   agents,
   envStatus,
+  embedded = false,
   onError,
   onClose,
 }: {
   task: Task;
   agents: AgentOption[];
   envStatus: EnvStatus;
+  embedded?: boolean;
   onError(err: unknown): void;
   onClose(): void;
 }) {
@@ -82,7 +84,7 @@ export function ReviewPanel({
   const anyFixed = !!review?.findings.some((f) => f.reply?.fixed);
   const rework = review?.ok && review.verdict === "rework";
   return (
-    <aside className="review-panel">
+    <aside className={`review-panel ${embedded ? "is-embedded" : ""}`}>
       <div className="review-head">
         <span className="grow">
           {!running && !review ? t("menu.review") : t("review.panelTitle", { agent: reviewer.name })}
@@ -94,9 +96,11 @@ export function ReviewPanel({
                 : ""}
           </span>
         </span>
-        <button className="icon-btn" title={t("common.collapse")} onClick={onClose}>
-          <X size={14} strokeWidth={1.75} />
-        </button>
+        {!embedded && (
+          <button className="icon-btn" title={t("common.collapse")} onClick={onClose}>
+            <X size={14} strokeWidth={1.75} />
+          </button>
+        )}
       </div>
       <div className="review-body">
         {running && (

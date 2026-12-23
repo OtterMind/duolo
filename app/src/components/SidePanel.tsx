@@ -42,6 +42,24 @@ interface TabDescriptor {
   plugin?: boolean;
 }
 
+const MAC_MODS = new Set(["⌘", "⌥", "⇧", "⌃"]);
+
+/** Split a formatted shortcut string into per-keycap display tokens. */
+export function shortcutParts(shortcut: string): string[] {
+  if (!shortcut) return [];
+  if (shortcut.includes("+") && shortcut.length > 1 && !MAC_MODS.has(shortcut[0])) {
+    return shortcut.split("+").filter(Boolean);
+  }
+  const parts: string[] = [];
+  let i = 0;
+  while (i < shortcut.length && MAC_MODS.has(shortcut[i])) {
+    parts.push(shortcut[i]);
+    i++;
+  }
+  if (i < shortcut.length) parts.push(shortcut.slice(i));
+  return parts;
+}
+
 export function SidePanel({
   task,
   project,
@@ -333,11 +351,20 @@ export function SidePanel({
                   onClick={() => onOpenTab(item.id)}
                 >
                   <span className="sp-empty-ico">{item.icon}</span>
-                  <span>{item.label}</span>
+                  <span className="sp-empty-label">{item.label}</span>
                   {item.id === "changes" && diff && diff.files > 0 && (
                     <span className="sp-empty-stat mono">
                       <span className="ins">+{diff.insertions}</span>
                       <span className="del">−{diff.deletions}</span>
+                    </span>
+                  )}
+                  {item.shortcut && (
+                    <span className="sp-empty-keys">
+                      {shortcutParts(item.shortcut).map((part, i) => (
+                        <kbd key={i} className="sp-empty-kbd">
+                          {part}
+                        </kbd>
+                      ))}
                     </span>
                   )}
                 </button>

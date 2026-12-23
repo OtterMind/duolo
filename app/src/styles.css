@@ -178,7 +178,7 @@ button {
 }
 
 kbd {
-  font: 11px var(--sans);
+  font: 11px -apple-system, BlinkMacSystemFont, var(--sans);
   color: var(--dim);
   padding: 0 4px;
   border: 1px solid var(--line-strong);
@@ -8603,7 +8603,8 @@ html[data-page-hidden] :is(
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 210px;
+  min-width: min(248px, 100%);
+  max-width: 100%;
 }
 .sp-empty-item {
   height: 34px;
@@ -8620,11 +8621,19 @@ html[data-page-hidden] :is(
   background: var(--hover);
 }
 .sp-empty-ico {
+  flex: none;
   display: inline-flex;
   align-items: center;
   color: var(--muted);
 }
+.sp-empty-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .sp-empty-stat {
+  flex: none;
   display: inline-flex;
   gap: 5px;
   font-size: 12px;
@@ -8632,6 +8641,31 @@ html[data-page-hidden] :is(
 }
 .sp-empty-stat .ins { color: var(--ins); }
 .sp-empty-stat .del { color: var(--del); }
+.sp-empty-keys {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+.sp-empty-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  margin: 0;
+  font: 11.5px/1 -apple-system, BlinkMacSystemFont, var(--sans);
+  color: var(--dim);
+  background: var(--hover);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+.sp-empty-item:hover .sp-empty-kbd {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
 .sp-subbar {
   flex: none;
   height: 34px;

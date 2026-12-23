@@ -14,6 +14,7 @@ pub const SLOW_HOLD: Duration = Duration::from_secs(1);
 
 thread_local! {
     static SLOW_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static ON_WINDOW_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// How often this thread looked through the PATH or ran a program while it held the engine, for tests of what must
@@ -32,11 +33,29 @@ pub struct Held<'a> {
     at: &'static Location<'static>,
 }
 
+/// This thread draws the window: whatever it waits for, the window doesn't answer. It shouldn't take the lock at all,
+/// so doing it is logged with where: in a debug build every time, otherwise when it waited longer than
+/// [`WINDOW_WAIT`].
+pub fn watch_window_thread() {
+    ON_WINDOW_THREAD.set(true);
+}
+
+/// The window is closing for good: its thread may wait for the agents to stop.
+pub fn window_closing() {
+    ON_WINDOW_THREAD.set(false);
+}
+
+const WINDOW_WAIT: Duration = Duration::from_millis(50);
+
 /// Locks the engine, a poisoned lock included (a panic elsewhere leaves the state as it was saved).
 #[track_caller]
 pub fn lock(engine: &Mutex<Engine>) -> Held<'_> {
     let at = Location::caller();
+    let asked = Instant::now();
     let guard = engine.lock().unwrap_or_else(|p| p.into_inner());
+    if ON_WINDOW_THREAD.get() && (cfg!(debug_assertions) || asked.elapsed() > WINDOW_WAIT) {
+        eprintln!("engine: the window waited {:?} for the lock, at {}:{}", asked.elapsed(), at.file(), at.line());
+    }
     Held { guard, since: Instant::now(), calls: duolo_core::process::slow_calls(), at }
 }
 

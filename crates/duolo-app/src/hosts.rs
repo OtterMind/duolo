@@ -39,7 +39,7 @@ impl std::fmt::Debug for Terminals {
 /// Creates the connections and connects the hosts in `hosts.json` (none for whoever never added one).
 pub fn start(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let paths = state.engine().paths().clone();
+    let paths = state.paths().clone();
     let handle = app.clone();
     let hosts = Hosts::new(paths.clone(), move |event| on_event(&handle, event));
     let _ = state.hosts.set(hosts.clone());
@@ -151,7 +151,7 @@ pub async fn host_call(app: AppHandle, host: String, method: String, args: Value
 pub async fn host_put_images(app: AppHandle, host: String, images: Vec<duolo_core::Image>) -> Res<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let paths = state.engine().paths().clone();
+        let paths = state.paths().clone();
         hosts(&state)?.send_images(&host, &paths, &images)
     })
     .await
@@ -184,7 +184,7 @@ pub async fn host_attach(
 pub async fn host_reconnect(app: AppHandle, host: String) -> Res<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let file = HostsFile::load(state.engine().paths())?;
+        let file = HostsFile::load(state.paths())?;
         let entry = file.hosts.into_iter().find(|h| h.id == host);
         let entry = entry.ok_or_else(|| duolo_host::Error::internal(format!("no host {host}")))?;
         hosts(&state)?.connect(entry);
@@ -199,7 +199,7 @@ static HOSTS_FILE: Mutex<()> = Mutex::new(());
 
 fn edit_hosts_file(state: &AppState, change: impl FnOnce(&mut HostsFile)) -> Res<()> {
     let _one = HOSTS_FILE.lock().unwrap_or_else(|p| p.into_inner());
-    let paths = state.engine().paths().clone();
+    let paths = state.paths().clone();
     let (mut file, aside) = HostsFile::load_or_set_aside(&paths);
     if let Some(aside) = aside {
         eprintln!("hosts: hosts.json was broken; kept as {} and started over", aside.display());

@@ -193,7 +193,7 @@ pub(crate) fn before_snapshot(host: &HostState) -> (duolo_engine::Registry, Dura
 /// something changed, not on a fixed beat (see [`pace`]).
 fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_core::wake::Signal>) {
     thread::spawn(move || {
-        let paths = state.engine().paths().clone();
+        let paths = state.paths().clone();
         let mut live = duolo_engine::dispatch::LiveWriter::open(&paths);
         let mut pace = pace::Pace::new(std::time::Instant::now());
         let mut last = None;

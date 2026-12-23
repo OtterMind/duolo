@@ -473,7 +473,7 @@ host_commands! {
     /// own name in this user's Duolo folder (`/tmp` may hold another user's folder of the same name), and its path
     /// is what the agent gets.
     fn save_paste(host, name: String, data: String) -> String {
-        let dir = host.engine().paths().root().join("pastes");
+        let dir = host.paths().root().join("pastes");
         write_paste(&dir, &name, &data)
     }
 
@@ -482,7 +482,7 @@ host_commands! {
     fn put_image(host, image: duolo_core::Image, data: String) -> () {
         use base64::Engine as _;
         let data = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| UserError::ImageUnavailable)?;
-        let paths = host.engine().paths().clone();
+        let paths = host.paths().clone();
         duolo_engine::attachments::keep_image(&paths, &image, &data)
     }
 

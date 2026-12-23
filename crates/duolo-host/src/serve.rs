@@ -140,7 +140,7 @@ fn attach(host: &HostState, out: &Arc<Out>, params: Value) -> Result<Value, Erro
 }
 
 fn projects_by_recent(host: &HostState) -> bool {
-    let path = host.engine().paths().settings_file();
+    let path = host.paths().settings_file();
     duolo_core::Settings::load(&path).unwrap_or_default().projects_by_recent()
 }
 
@@ -153,7 +153,7 @@ fn spawn_loops(host: &Arc<HostState>, out: &Arc<Out>, stop: &Arc<AtomicBool>) {
     thread::spawn(move || {
         let mut last = None;
         let mut last_states = None;
-        let paths = h.engine().paths().clone();
+        let paths = h.paths().clone();
         let mut live = duolo_engine::dispatch::LiveWriter::open(&paths);
         let mut pace = crate::pace::Pace::new(Instant::now());
         let by_recent = projects_by_recent(&h);

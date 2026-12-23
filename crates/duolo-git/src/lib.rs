@@ -577,8 +577,22 @@ pub fn add_worktree(root: &Path, path: &Path, branch: &str, base: &str) -> Resul
         std::fs::create_dir_all(parent)?;
     }
     let path_str = path.to_str().context("worktree path is not valid UTF-8")?;
+    let turn = worktrees_turn(root);
+    let _turn = turn.lock().unwrap_or_else(|p| p.into_inner());
     git(root, &["worktree", "add", "-b", branch, path_str, base])?;
     Ok(())
+}
+
+/// One worktree at a time is added to a repository or removed from it: git reads the others' records as it does, and
+/// fails on one half written. Other repositories don't wait.
+fn worktrees_turn(root: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, LazyLock, Mutex};
+    static TURNS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = LazyLock::new(Default::default);
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let mut turns = TURNS.lock().unwrap_or_else(|p| p.into_inner());
+    turns.retain(|_, turn| Arc::strong_count(turn) > 1);
+    turns.entry(root).or_default().clone()
 }
 
 /// 照着另一个 worktree 的样子新建一个：`snapshot`（[`snapshot_commit`] 记下的）的父提交上新建分支 `branch`，
@@ -603,6 +617,8 @@ pub fn remove_worktree(root: &Path, path: &Path, force: bool) -> Result<()> {
     if force {
         args.push("--force");
     }
+    let turn = worktrees_turn(root);
+    let _turn = turn.lock().unwrap_or_else(|p| p.into_inner());
     git(root, &args)?;
     Ok(())
 }
@@ -1283,6 +1299,29 @@ mod tests {
 
     /// Remote branches with no local twin are listed after the local ones; `origin/HEAD` and remote twins of local
     /// branches aren't. Picking one fetches what was pushed since and makes a local branch tracking it.
+    /// Many tasks made at once in one repository, others closed meanwhile.
+    #[test]
+    fn worktrees_made_and_removed_at_once_do_not_trip_over_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo).unwrap();
+        let base = current_branch(&repo).unwrap();
+        std::thread::scope(|scope| {
+            for n in 0..12 {
+                let (repo, base, dir) = (&repo, &base, dir.path());
+                scope.spawn(move || {
+                    let tree = dir.join(format!("tree-{n}"));
+                    add_worktree(repo, &tree, &format!("topic-{n}"), base).unwrap();
+                    if n % 2 == 0 {
+                        remove_worktree(repo, &tree, true).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!((0..12).filter(|n| dir.path().join(format!("tree-{n}/.git")).exists()).count(), 6);
+    }
+
     /// Told without git what git would say: also past a `.git` that is none.
     #[test]
     fn in_repo_agrees_with_git() {

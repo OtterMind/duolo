@@ -1,6 +1,8 @@
-//! What the user types into a terminal, off the main thread. These commands wait for the engine's lock, and the main
-//! thread waiting for it freezes the whole window. They run on a thread of their own in the order they came
-//! ([`duolo_host::in_order`]): one for this computer, and one for each remote host, so one that hangs holds up no other.
+//! The UI's commands, off the main thread. They wait for the engine's lock, and the main thread waiting for it freezes
+//! the whole window: it must never do that, however long someone holds the lock. So a command runs on a thread of
+//! [`duolo_host::in_order`]'s, in the order they came, unless it is listed in [`ON_MAIN`]. What is typed into terminals
+//! has a thread to itself, so no other command holds it up, and each remote host has one, so one that hangs holds up
+//! no other.
 
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -17,6 +19,31 @@ use crate::{AppState, Error, OrInternal, Res};
 /// The quick commands of the input that are async here: run by the UI's handler they would only start in the lane.
 const ASYNC: &[&str] = &["insert_context", "send_text", "set_surface", "set_task_permission", "set_task_model"];
 
+/// Commands that run right where they come in, on the main thread. Only what never takes the engine's lock, and has a
+/// reason not to wait behind the other commands.
+const ON_MAIN: &[&str] = &[
+    // Must work while the others are stuck. The second asks the engine on a thread of its own.
+    "quit",
+    "request_full_quit",
+    // Asked many times a second while the user speaks, or ends that at once.
+    "voice_status",
+    "voice_stop_capture",
+    "voice_cancel",
+    // Only note something down.
+    "page_visible",
+    "log",
+];
+
+/// Where a command waits its turn.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Place {
+    /// What goes into this computer's terminals.
+    Typing,
+    /// What goes into a remote host's.
+    Host(String),
+    Commands,
+}
+
 /// The arguments of `hosts::host_call`.
 #[derive(Deserialize)]
 struct HostCall {
@@ -25,21 +52,21 @@ struct HostCall {
     args: Value,
 }
 
-/// `handler`, with the terminals' input run in lanes; the UI gets its answers as before.
-pub fn terminal_input(
+/// `handler`, with the commands run in lanes; the UI gets its answers as before. An async command only starts there.
+pub fn off_main(
     handler: impl Fn(Invoke) -> bool + Send + Sync + 'static,
 ) -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
     let handler = Arc::new(handler);
-    let lanes: Mutex<HashMap<String, Lane<Invoke>>> = Mutex::default();
+    let lanes: Mutex<HashMap<Place, Lane<Invoke>>> = Mutex::default();
     move |invoke| {
-        let Some(lane) = lane_of(invoke.message.command(), arguments(&invoke)) else { return handler(invoke) };
+        let Some(lane) = place_of(invoke.message.command(), arguments(&invoke)) else { return handler(invoke) };
         let mut lanes = lanes.lock().unwrap_or_else(|p| p.into_inner());
         if !lanes.contains_key(&lane) {
             let in_lane = handler.clone();
             match Lane::start(move |invoke| run(invoke, &*in_lane)) {
                 Ok(started) => drop(lanes.insert(lane.clone(), started)),
                 Err(err) => {
-                    eprintln!("terminal input: no thread for it: {err}");
+                    eprintln!("commands: no thread for {lane:?}: {err}");
                     return handler(invoke);
                 }
             }
@@ -56,17 +83,23 @@ fn arguments(invoke: &Invoke) -> &Value {
     }
 }
 
-/// The lane a command waits in: a remote host's id, or an empty one for this computer. None: it isn't input.
-fn lane_of(command: &str, args: &Value) -> Option<String> {
-    if command == "host_call" {
-        return args["method"].as_str().filter(|m| is_input(m)).and_then(|_| args["host"].as_str()).map(Into::into);
+/// None: it runs right here.
+fn place_of(command: &str, args: &Value) -> Option<Place> {
+    if command == "host_call" && args["method"].as_str().is_some_and(is_input) {
+        if let Some(host) = args["host"].as_str() {
+            return Some(Place::Host(host.into()));
+        }
     }
-    is_input(command).then(String::new)
+    match command {
+        _ if is_input(command) => Some(Place::Typing),
+        _ if ON_MAIN.contains(&command) => None,
+        _ => Some(Place::Commands),
+    }
 }
 
 fn run(invoke: Invoke, handler: &impl Fn(Invoke) -> bool) {
     let command = invoke.message.command();
-    if command == "host_call" {
+    if command == "host_call" && matches!(place_of(command, arguments(&invoke)), Some(Place::Host(_))) {
         send_to_host(invoke);
     } else if ASYNC.contains(&command) && is_quick(command, arguments(&invoke)) {
         run_here(invoke);
@@ -150,14 +183,34 @@ mod tests {
     }
 
     #[test]
-    fn each_host_has_a_lane_of_its_own() {
+    fn commands_wait_where_they_hold_up_nothing_else() {
         let on =
-            |host: &str, method: &str| lane_of("host_call", &json!({ "host": host, "method": method, "args": {} }));
-        assert_eq!(lane_of("write", &json!({ "task": 1 })), Some(String::new()));
-        assert_eq!(on("wsl:Ubuntu", "write"), Some("wsl:Ubuntu".into()));
-        assert_eq!(on("ssh:box", "send_text"), Some("ssh:box".into()));
-        assert_eq!(on("wsl:Ubuntu", "merge_task"), None, "takes long, and nothing typed waits for it");
-        assert_eq!(lane_of("host_call", &Value::Null), None);
-        assert_eq!(lane_of("snapshot", &json!({})), None);
+            |host: &str, method: &str| place_of("host_call", &json!({ "host": host, "method": method, "args": {} }));
+        assert_eq!(place_of("write", &json!({ "task": 1 })), Some(Place::Typing));
+        assert_eq!(on("wsl:Ubuntu", "write"), Some(Place::Host("wsl:Ubuntu".into())));
+        assert_eq!(on("ssh:box", "send_text"), Some(Place::Host("ssh:box".into())));
+        assert_eq!(on("wsl:Ubuntu", "merge_task"), Some(Place::Commands), "nothing typed waits for it");
+        assert_eq!(place_of("snapshot", &json!({})), Some(Place::Commands));
+        assert_eq!(place_of("a_command_added_later", &Value::Null), Some(Place::Commands), "off the main thread");
+        assert_eq!(place_of("quit", &json!({})), None);
+    }
+
+    /// What stays on the main thread never takes the engine's lock, by its source: neither it nor what it calls in the
+    /// files here.
+    #[test]
+    fn nothing_on_the_main_thread_takes_the_engine() {
+        let sources = [include_str!("commands.rs"), include_str!("main.rs")];
+        let body = |name: &str| {
+            let start = sources.iter().find_map(|s| Some((*s, s.find(&format!("fn {name}("))?)));
+            let (source, start) = start.unwrap_or_else(|| panic!("no command {name}"));
+            source[start..].split("\n}\n").next().unwrap()
+        };
+        for command in ON_MAIN {
+            let body = body(command);
+            for taken in [".engine()", "state.host", "host::", "current_quit_options"] {
+                let on_a_thread = body.find("thread::spawn").is_some_and(|at| !body[..at].contains(taken));
+                assert!(!body.contains(taken) || on_a_thread, "{command} uses {taken} on the main thread");
+            }
+        }
     }
 }

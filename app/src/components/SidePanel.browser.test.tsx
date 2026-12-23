@@ -4,7 +4,8 @@ import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import "../styles.css";
-import { api, type Changes, type Task } from "../lib/api";
+import { api, type Changes, type Task, type TaskAction } from "../lib/api";
+import { kbd } from "../lib/platform";
 import { initialSidePanelState, openTab, closeTab, type SidePanelState } from "../lib/sidePanel";
 import { FilesPanel } from "./FilesPanel";
 import { SidePanel } from "./SidePanel";
@@ -150,13 +151,22 @@ it("renders empty launcher when no tabs are open, opens tabs via launcher/+ menu
     );
 
   await act(async () => rerender());
-  // Empty state shows launcher with live +15 -2 diff counts next to Changes.
+  // Empty state shows launcher with live +15 -2 diff counts next to Changes and shortcut badges.
   const launcher = host.querySelector(".sp-empty-list")!;
   expect(launcher.textContent).toContain("Changes");
   expect(launcher.textContent).toContain("+15");
   expect(launcher.textContent).toContain("Files");
   expect(launcher.textContent).toContain("Terminal");
   expect(launcher.textContent).toContain("Review");
+
+  const shortcutFor = (label: string) =>
+    [...host.querySelectorAll<HTMLButtonElement>(".sp-empty-item")]
+      .find((b) => b.querySelector(".sp-empty-label")?.textContent === label)
+      ?.querySelector<HTMLElement>("kbd.sp-empty-kbd")?.textContent ?? null;
+  expect(shortcutFor("Changes")).toBe(kbd("⌘D"));
+  expect(shortcutFor("Files")).toBe(kbd("⌘⇧E"));
+  expect(shortcutFor("Terminal")).toBe(kbd("⌃`"));
+  expect(shortcutFor("Review Changes")).toBe(kbd("⌘⇧R"));
 
   // Clicking Files opens the Files tab cleanly.
   const filesLauncher = [...host.querySelectorAll<HTMLButtonElement>(".sp-empty-item")].find((b) => b.textContent?.includes("Files"))!;
@@ -447,4 +457,86 @@ it("hides git-only tabs and browses files without calling taskChanges for in-pla
   expect(launcherText).toContain("Terminal");
   expect(launcherText).not.toContain("Changes");
   expect(launcherText).not.toContain("Review");
+});
+
+it("renders shortcut badges on plugin empty-state items only when defined and keeps large diff stats uncrowded", async () => {
+  const pluginActions: TaskAction[] = [
+    {
+      id: "plugin:acme.alpha:open",
+      plugin: "acme.alpha",
+      pluginName: "Alpha",
+      action: "open",
+      command: "alpha.open",
+      title: "Alpha",
+      icon: "globe",
+      iconSvg: null,
+      when: null,
+      shortcut: "⌘⇧A",
+      group: "view",
+      order: 10,
+      menu: false,
+      panel: { id: "alpha", title: "Alpha Panel", blocks: [] },
+    },
+    {
+      id: "plugin:acme.beta:open",
+      plugin: "acme.beta",
+      pluginName: "Beta",
+      action: "open",
+      command: "beta.open",
+      title: "Beta",
+      icon: "globe",
+      iconSvg: null,
+      when: null,
+      shortcut: null,
+      group: "view",
+      order: 20,
+      menu: false,
+      panel: { id: "beta", title: "Beta Panel", blocks: [] },
+    },
+  ];
+
+  await act(async () => {
+    root.render(
+      <TaskContext task={task}>
+        <SidePanel
+          task={task}
+          project="duolo"
+          agents={[]}
+          envStatus="done"
+          diff={{ files: 42, insertions: 8309, deletions: 407 }}
+          localAgent={false}
+          panelActions={pluginActions}
+          state={{ ...initialSidePanelState(), open: true }}
+          width="360px"
+          shells={[]}
+          onSelectTab={() => {}}
+          onOpenTab={() => {}}
+          onNewShellTab={() => {}}
+          onCloseTab={() => {}}
+          onToggleExpand={() => {}}
+          onCollapse={() => {}}
+          onDockTerminal={() => {}}
+          onCloseTask={() => {}}
+          onSent={() => {}}
+          onNative={() => {}}
+          onError={() => {}}
+        />
+      </TaskContext>,
+    );
+  });
+
+  const itemByLabel = (label: string) =>
+    [...host.querySelectorAll<HTMLButtonElement>(".sp-empty-item")].find(
+      (b) => b.querySelector(".sp-empty-label")?.textContent === label,
+    )!;
+
+  expect(itemByLabel("Alpha Panel").querySelector("kbd.sp-empty-kbd")?.textContent).toBe(kbd("⌘⇧A"));
+  expect(itemByLabel("Beta Panel").querySelector("kbd")).toBeNull();
+
+  const changesBtn = itemByLabel("Changes");
+  const statRect = changesBtn.querySelector(".sp-empty-stat")!.getBoundingClientRect();
+  const changesKbdRect = changesBtn.querySelector("kbd.sp-empty-kbd")!.getBoundingClientRect();
+  const filesKbdRect = itemByLabel("Files").querySelector("kbd.sp-empty-kbd")!.getBoundingClientRect();
+  expect(changesKbdRect.left).toBeGreaterThan(statRect.right);
+  expect(Math.abs(changesKbdRect.right - filesKbdRect.right)).toBeLessThanOrEqual(1);
 });

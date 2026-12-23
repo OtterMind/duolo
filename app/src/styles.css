@@ -8603,7 +8603,8 @@ html[data-page-hidden] :is(
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 210px;
+  min-width: min(248px, 100%);
+  max-width: 100%;
 }
 .sp-empty-item {
   height: 34px;
@@ -8620,11 +8621,19 @@ html[data-page-hidden] :is(
   background: var(--hover);
 }
 .sp-empty-ico {
+  flex: none;
   display: inline-flex;
   align-items: center;
   color: var(--muted);
 }
+.sp-empty-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .sp-empty-stat {
+  flex: none;
   display: inline-flex;
   gap: 5px;
   font-size: 12px;
@@ -8632,6 +8641,20 @@ html[data-page-hidden] :is(
 }
 .sp-empty-stat .ins { color: var(--ins); }
 .sp-empty-stat .del { color: var(--del); }
+.sp-empty-kbd {
+  flex: none;
+  margin-left: auto;
+  margin-right: 0;
+  padding: 1px 5px;
+  font: 11px/1.35 var(--mono);
+  color: var(--dim);
+  background: var(--sunken);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+}
+.sp-empty-item:hover .sp-empty-kbd {
+  color: var(--text);
+}
 .sp-subbar {
   flex: none;
   height: 34px;

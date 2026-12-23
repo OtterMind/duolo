@@ -333,13 +333,14 @@ export function SidePanel({
                   onClick={() => onOpenTab(item.id)}
                 >
                   <span className="sp-empty-ico">{item.icon}</span>
-                  <span>{item.label}</span>
+                  <span className="sp-empty-label">{item.label}</span>
                   {item.id === "changes" && diff && diff.files > 0 && (
                     <span className="sp-empty-stat mono">
                       <span className="ins">+{diff.insertions}</span>
                       <span className="del">−{diff.deletions}</span>
                     </span>
                   )}
+                  {item.shortcut && <kbd className="sp-empty-kbd">{item.shortcut}</kbd>}
                 </button>
               ))}
             </div>

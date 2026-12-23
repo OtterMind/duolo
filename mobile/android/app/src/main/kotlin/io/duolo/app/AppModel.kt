@@ -146,6 +146,22 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** The open task's timeline as read so far, and the computer it is on. */
     private var live: Pair<String, LiveTimeline>? = null
 
+    /** Where each conversation was read up to when it was left, by computer and task: coming back to it (switching between
+     *  Duolo Bot and a task) shows that spot again instead of the latest lines. Not kept for one left at its end. Lives as long
+     *  as the app. */
+    private val readingAt = mutableMapOf<Pair<String, Long>, ReadingAt>()
+
+    fun readingAt(task: Long): ReadingAt? = current?.let { readingAt[it.id to task] }
+
+    /** [at] null: read to its end, nothing to keep. */
+    fun keepReadingAt(task: Long, at: ReadingAt?) {
+        val key = (current ?: return).id to task
+        if (at == null) readingAt.remove(key) else readingAt[key] = at
+    }
+
+    /** [seq]: the event at the top of the screen; [offset]: how far it was scrolled past (px); [shown]: how many lines were loaded. */
+    data class ReadingAt(val seq: Long, val offset: Int, val shown: Int)
+
     /** 刚送到电脑、对话里还没出现的话（见 [sent]）。 */
     var echoes by mutableStateOf<List<Echo>>(emptyList())
 

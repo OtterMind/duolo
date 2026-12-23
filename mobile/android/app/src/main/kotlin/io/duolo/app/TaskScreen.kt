@@ -90,6 +90,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -520,6 +522,11 @@ private fun copy(context: Context, text: String) =
 /** 一次多显示多少段对话，更早的点了再加。和 iOS 一样。 */
 private const val PAGE = 60
 
+/** The rows a conversation was placed with (`Conversation`): not drawn, so not observed. */
+private class PlacedWith {
+    var lines: Pair<Int, Long?>? = null
+}
+
 /** Shows Duolo Bot's earlier conversations. */
 @Composable
 private fun EarlierButton(show: () -> Unit) {
@@ -543,17 +550,73 @@ private fun Conversation(
     // Delivered, not in the conversation yet: shown anyway, so it doesn't flash away once sent.
     val sent = model.sent(row.id, timeline)
     val all = if (showEarlier) timeline.earlier + timeline.items else timeline.items
-    var shown by rememberSaveable(row.id) { mutableIntStateOf(PAGE) }
+    // Where this conversation was read up to when it was last left (switching between Duolo Bot and a task): shown again
+    // once its lines are read back, instead of jumping to the latest.
+    val readingAt = remember(row.id) { model.readingAt(row.id) }
+    // Said something since it was opened: back to the end, not to where it was read up to.
+    val sendsAtOpen = remember(row.id) { sends }
+    // Placed once its lines are first there: at that spot, or else at the latest. Until then new lines don't move it.
+    var placed by remember(row.id) { mutableStateOf(false) }
+    // What it was placed with: only lines that come after move it.
+    val placedWith = remember(row.id) { PlacedWith() }
+    var shown by rememberSaveable(row.id) { mutableIntStateOf(maxOf(PAGE, readingAt?.shown ?: 0)) }
     val items = all.takeLast(shown)
     val earlier = all.size > shown
     val list = rememberLazyListState()
-    val count = (if (earlier) 1 else 0) + (if (offerEarlier != null && !earlier) 1 else 0) + items.size + sent.size + pending.size
-    // 有新内容就滚到底；往上翻着看的时候不动。自己发了话一定回到底部。
-    LaunchedEffect(count, timeline.items.lastOrNull()?.seq) {
+    val spinner = timeline.items.isEmpty() && !showEarlier && row.task.seq > 0 && !row.task.repliesUnseen
+    // The rows above the conversation's lines, as the list below puts them.
+    val head = (if (earlier) 1 else 0) + (if (offerEarlier != null && !earlier) 1 else 0) +
+        (if (row.task.repliesUnseen && !earlier) 1 else 0) + (if (spinner) 1 else 0)
+    val count = head + items.size + sent.size + pending.size
+    // Not by what's on screen: by the time this runs the list may already show the lines that came, from the top.
+    LaunchedEffect(items, head, all.isEmpty(), sends) {
+        // Waits for its lines, unless it has none to read.
+        if (placed || (all.isEmpty() && row.task.seq > 0)) return@LaunchedEffect
+        val kept = readingAt?.takeIf { sends == sendsAtOpen }
+        val at = kept?.let { r -> items.indexOfFirst { it.seq == r.seq } } ?: -1
+        val inAll = kept?.let { r -> all.indexOfFirst { it.seq == r.seq } } ?: -1
+        when {
+            kept != null && at >= 0 -> list.scrollToItem(head + at, kept.offset)
+            // Further up than the lines shown: show back to it, and this runs again with them.
+            inAll >= 0 && all.size - inAll > shown -> {
+                shown = all.size - inAll
+                return@LaunchedEffect
+            }
+            // Gone from the conversation, or nothing kept: the latest.
+            count > 0 -> list.scrollToItem(count - 1, Int.MAX_VALUE / 2)
+        }
+        placedWith.lines = count to timeline.items.lastOrNull()?.seq
+        placed = true
+    }
+    // New lines scroll to the end, unless reading further up. Sending something always goes back to the end.
+    LaunchedEffect(count, timeline.items.lastOrNull()?.seq, placed) {
+        // Its lines are placed first; what's shown before they come (messages going out) follows as usual.
+        if (!placed && all.isNotEmpty()) return@LaunchedEffect
+        if (placed && placedWith.lines == (count to timeline.items.lastOrNull()?.seq)) return@LaunchedEffect
         val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
         if (count > 0 && (last == 0 || last >= list.layoutInfo.totalItemsCount - 3)) list.scrollToItem(count - 1, Int.MAX_VALUE / 2)
     }
+    // Keeps where it's read up to, while its lines are on screen (not while another task's open empties them on the way out).
+    val keeping by rememberUpdatedState(placed && all.isNotEmpty())
+    val shownNow by rememberUpdatedState(shown)
+    LaunchedEffect(row.id, list) {
+        snapshotFlow { list.layoutInfo }.collect { info ->
+            if (!keeping) return@collect
+            val visible = info.visibleItemsInfo
+            // Right at the end, not just near it: reading up within a long last line is kept too.
+            val atEnd = !list.canScrollForward
+            val top = visible.firstOrNull { (it.key as? String)?.startsWith("seq:") == true }
+            val seq = (top?.key as? String)?.removePrefix("seq:")?.toLongOrNull()
+            if (atEnd || seq == null) {
+                model.keepReadingAt(row.id, null)
+            } else {
+                val offset = if (top.index == list.firstVisibleItemIndex) list.firstVisibleItemScrollOffset else 0
+                model.keepReadingAt(row.id, AppModel.ReadingAt(seq, offset, shownNow))
+            }
+        }
+    }
     LaunchedEffect(sends) {
+        if (sends > sendsAtOpen) model.keepReadingAt(row.id, null)
         if (sends > 0 && count > 0) list.animateScrollToItem(count - 1, Int.MAX_VALUE / 2)
     }
     LazyColumn(modifier.fillMaxWidth(), list, PaddingValues(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -565,7 +628,7 @@ private fun Conversation(
         }
         if (offerEarlier != null && !earlier) item("conversations") { EarlierButton(offerEarlier) }
         if (row.task.repliesUnseen && !earlier) item("unseen") { RepliesUnseenLine(row.task.writer.name) }
-        if (timeline.items.isEmpty() && !showEarlier && row.task.seq > 0 && !row.task.repliesUnseen) item {
+        if (spinner) item {
             Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
         }
         items(items, { "seq:" + it.seq }) { item ->

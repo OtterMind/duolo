@@ -40,6 +40,27 @@ final class AppModel {
     }
     /// 刚送到电脑、对话里还没出现的话（见 `sent(for:)`）。
     private(set) var echoes: [Echo] = []
+    /// Where each conversation was read up to when it was left, by computer and task: coming back to it (switching between
+    /// Duolo Bot and a task) shows that spot again instead of the latest lines. Not kept for one left at its end. Lives as
+    /// long as the app.
+    @ObservationIgnored private var readingAtByTask: [String: ReadingAt] = [:]
+    /// `entry`: the line at the top of the screen (`TaskView.Entry.id`), `offset` past its top (≤ 0), its `height` and the
+    /// screen's `viewport` height then; `shown`: how many lines were loaded.
+    struct ReadingAt {
+        let entry: String
+        let offset: CGFloat
+        let height: CGFloat
+        let viewport: CGFloat
+        let shown: Int
+    }
+
+    func readingAt(_ task: Int64) -> ReadingAt? { current.flatMap { readingAtByTask["\($0.id)/\(task)"] } }
+
+    /// `at` nil: read to its end, nothing to keep.
+    func keepReadingAt(_ task: Int64, _ at: ReadingAt?) {
+        guard let current else { return }
+        readingAtByTask["\(current.id)/\(task)"] = at
+    }
     /// Queued messages whose images are going up now, and how many are up (`SyncEngine.uploading`).
     private(set) var uploading: [String: Int] = [:]
     /// 要告诉用户的错误，显示几秒。

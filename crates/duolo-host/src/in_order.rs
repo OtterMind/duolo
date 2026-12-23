@@ -27,6 +27,10 @@ pub const COMMANDS: &[&str] = &[
     "set_task_account",
     "new_bot_conversation",
     "set_bot_agent",
+    "set_surface",
+    "set_task_permission",
+    "set_task_model",
+    "switch_writer",
 ];
 
 pub fn is_input(method: &str) -> bool {
@@ -34,11 +38,12 @@ pub fn is_input(method: &str) -> bool {
 }
 
 /// Whether one of [`COMMANDS`] is over as fast as a key press, so it runs in the lane and what is typed after it comes
-/// after it. The others send a message: they wait for the plugins' prompt hooks (seconds), so they only start in the
-/// lane, or no terminal would take a key meanwhile.
+/// after it. The others take seconds: a message to send waits for the plugins' prompt hooks, switching the writer
+/// records the code with git. They only start in the lane, once what was typed before them is in, or no terminal would
+/// take a key meanwhile.
 pub fn is_quick(method: &str, params: &Value) -> bool {
     match method {
-        "send_dictated" | "send_chat_context" => false,
+        "send_dictated" | "send_chat_context" | "switch_writer" => false,
         "send_text" => params["submit"] == false,
         _ => true,
     }
@@ -78,14 +83,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_message_to_send_does_not_hold_up_typing() {
+    fn what_takes_seconds_does_not_hold_up_typing() {
         assert!(is_quick("write", &json!({ "data": "x" })));
         assert!(is_quick("insert_context", &json!({})));
         assert!(is_quick("send_text", &json!({ "text": "@a.rs ", "submit": false })), "only pasted");
         assert!(!is_quick("send_text", &json!({ "text": "hi", "submit": true })));
         assert!(!is_quick("send_dictated", &json!({ "text": "hi" })));
         assert!(!is_quick("send_chat_context", &json!({ "text": "hi" })));
-        for method in ["write", "restart_agent", "chat_new_session", "resume_earlier_session"] {
+        assert!(!is_quick("switch_writer", &json!({ "kind": "x" })));
+        for method in [
+            "write",
+            "restart_agent",
+            "chat_new_session",
+            "resume_earlier_session",
+            "set_surface",
+            "set_task_permission",
+            "set_task_model",
+            "switch_writer",
+        ] {
             assert!(is_input(method), "{method} must keep its place among the typed keys");
         }
         assert!(!is_input("create_task"));

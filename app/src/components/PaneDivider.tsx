@@ -35,11 +35,26 @@ export function PaneDivider({
         const total = vertical ? box.width : box.height;
         let last = vertical ? e.clientX : e.clientY;
         const finishPaneResize = beginPaneResize();
-        el.setPointerCapture?.(e.pointerId);
+        let captured = false;
+        if (el.setPointerCapture) {
+          try {
+            el.setPointerCapture(e.pointerId);
+            captured = el.hasPointerCapture ? el.hasPointerCapture(e.pointerId) : true;
+          } catch {}
+        }
         el.classList.add("is-dragging");
         let done = false;
-        const move = (ev: PointerEvent) => {
-          const at = vertical ? ev.clientX : ev.clientY;
+        let sawButtons = (e.buttons ?? 0) !== 0;
+        const target: EventTarget = captured ? el : window;
+        const move = (ev: Event) => {
+          const pe = ev as PointerEvent;
+          if (pe.buttons !== 0) sawButtons = true;
+          // Recover if pointerup was missed (e.g. released outside the window).
+          if (sawButtons && pe.buttons === 0) {
+            up();
+            return;
+          }
+          const at = vertical ? pe.clientX : pe.clientY;
           if (total > 0 && at !== last) onDrag((at - last) / total);
           last = at;
         };
@@ -48,21 +63,21 @@ export function PaneDivider({
           done = true;
           stopDrag.current = null;
           el.classList.remove("is-dragging");
-          el.removeEventListener("pointermove", move);
-          el.removeEventListener("pointerup", up);
-          el.removeEventListener("pointercancel", up);
-          el.removeEventListener("lostpointercapture", up);
+          target.removeEventListener("pointermove", move);
+          target.removeEventListener("pointerup", up);
+          target.removeEventListener("pointercancel", up);
+          if (captured) el.removeEventListener("lostpointercapture", up);
           window.removeEventListener("blur", up);
-          if (el.hasPointerCapture?.(e.pointerId)) {
+          if (captured && el.hasPointerCapture?.(e.pointerId)) {
             try { el.releasePointerCapture(e.pointerId); } catch {}
           }
           finishPaneResize();
         };
         stopDrag.current = up;
-        el.addEventListener("pointermove", move);
-        el.addEventListener("pointerup", up);
-        el.addEventListener("pointercancel", up);
-        el.addEventListener("lostpointercapture", up);
+        target.addEventListener("pointermove", move);
+        target.addEventListener("pointerup", up);
+        target.addEventListener("pointercancel", up);
+        if (captured) el.addEventListener("lostpointercapture", up);
         window.addEventListener("blur", up);
       }}
     />

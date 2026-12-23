@@ -131,8 +131,11 @@ export function startEdgeResize(
     window.removeEventListener("mousemove", move);
     window.removeEventListener("mouseup", stop);
     window.removeEventListener("blur", stop);
-    onEnd();
-    finishPaneResize();
+    try {
+      onEnd();
+    } finally {
+      finishPaneResize();
+    }
   };
   const move = (ev: MouseEvent) => {
     if (ev.buttons !== 0) sawButtons = true;

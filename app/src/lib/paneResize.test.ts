@@ -224,3 +224,20 @@ it("recovers from window blur and released mouse buttons during edge drag", () =
   expect(bodyClasses.has("is-resizing")).toBe(false);
   expect(onEnd).toHaveBeenCalledTimes(2);
 });
+
+it("restores isPaneResizing to false even if onEnd throws in startEdgeResize", () => {
+  const onMove = vi.fn();
+  const onEnd = vi.fn(() => {
+    throw new Error("save failed");
+  });
+  const preventDefault = vi.fn();
+  const stop = startEdgeResize({ button: 0, buttons: 1, clientX: 100, preventDefault }, onMove, onEnd)!;
+  activeCleanups.push(stop);
+  expect(isPaneResizing()).toBe(true);
+  expect(bodyClasses.has("is-resizing")).toBe(true);
+
+  expect(() => stop()).toThrow("save failed");
+  expect(isPaneResizing()).toBe(false);
+  expect(bodyClasses.has("is-resizing")).toBe(false);
+  expect(onEnd).toHaveBeenCalledTimes(1);
+});

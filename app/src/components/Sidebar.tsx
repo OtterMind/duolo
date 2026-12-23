@@ -143,7 +143,7 @@ export function Sidebar(props: Props) {
   const accountPlugins = useAccountPlugins();
   const { snap, view, onNewTask, onAddProject, onJumpToWaiting } = props;
   const t = useT();
-  const [width, startResize] = useResizableWidth();
+  const [width, startResize] = useResizableWidth(props.collapsed);
   const [query, setQuery] = useState("");
   // The search box is folded into a button until it's used (clicked, ⌘K): the top row has room for the entries.
   const [searching, setSearching] = useState(false);
@@ -1024,7 +1024,7 @@ function useFoldOverrides(): [Record<string, FoldOverride>, (id: string, fold: F
 }
 
 /** 侧边栏宽度：拖右边缘调整，双击恢复默认，记在本机。 */
-function useResizableWidth(): [number, (e: React.MouseEvent | null) => void] {
+function useResizableWidth(collapsed?: boolean): [number, (e: React.MouseEvent | null) => void] {
   const DEFAULT = 272;
   const [width, setWidth] = useState(() => {
     try {
@@ -1038,6 +1038,9 @@ function useResizableWidth(): [number, (e: React.MouseEvent | null) => void] {
   widthRef.current = width;
   const stopDrag = useRef<(() => void) | null>(null);
   useEffect(() => () => stopDrag.current?.(), []);
+  useEffect(() => {
+    if (collapsed) stopDrag.current?.();
+  }, [collapsed]);
 
   const save = (w: number) => {
     try {

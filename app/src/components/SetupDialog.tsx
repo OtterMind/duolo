@@ -36,8 +36,8 @@ const CAUSE = {
 
 /**
  * One-click install, update and sign-in: runs the commands the plugin declares in a terminal in the window (as T3
- * Code and Orca do). One not installed is installed first (one too old updated with its own command), then checked;
- * one not signed in is signed in next, which opens the browser, and an authorization code is pasted into the terminal.
+ * Code and Orca do). Only a first install can lead into sign-in. Updates end after the version check, even when
+ * the agent is signed out.
  * When it fails, the terminal's output stays, showing why.
  * An install that failed (docs/design/agent-auto-setup.md) can be handed to another agent on this computer, in this
  * same terminal, or copied for the user's own AI.
@@ -62,9 +62,11 @@ export function SetupDialog({
   onClose(): void;
 }) {
   const t = useT();
+  // A helper can repair either operation, and the environment check can change the agent's reported status.
+  const [initialStep] = useState(() => step ?? (account === undefined ? firstSetupStep(agent) : "login"));
   /** 第几次运行哪一步：换一步、重试都是新的一次，开一个新终端。 */
   const [run, setRun] = useState<{ step: SetupStep; n: number; helper?: string }>({
-    step: step ?? (account === undefined ? firstSetupStep(agent) : "login"),
+    step: initialStep,
     n: 0,
   });
   /** 登录的账号：新添加的开始后换成它的文件夹，重试时还登录这一个。 */
@@ -201,12 +203,7 @@ export function SetupDialog({
       const why = fresh?.tooOld ? t("newTask.tooOld", fresh.tooOld) : t("setup.notFound", { agent: agent.name });
       return setPhase({ kind: "failed", why, helpers: installing ? (exit.helpers ?? []) : undefined });
     }
-    // 刚装好的接着登录（查不出登录状态的也登录一次：刚装的不可能登录过）；升级完只有确实没登录的才登录。
-    const needsSignIn =
-      fresh.canSignIn &&
-      (finished === "install" || finished === "fix"
-        ? fresh.signedIn !== true
-        : finished === "update" && fresh.signedIn === false);
+    const needsSignIn = initialStep === "install" && installing && fresh.canSignIn && fresh.signedIn !== true;
     if (needsSignIn) return setRun((r) => ({ step: "login", n: r.n + 1 }));
     if (finished === "login" && fresh.signedIn === false) return setPhase({ kind: "failed", why: t("setup.failed") });
     setPhase({ kind: "done" });
@@ -286,8 +283,7 @@ export function SetupDialog({
                 ? "setup.chatLoginDone"
                 : account !== undefined
                   ? "account.addedBody"
-                  : // Signed in only where it has a sign-in of its own.
-                    agent.canSignIn
+                  : initialStep !== "update" && agent.canSignIn
                     ? "setup.readyBody"
                     : "setup.readyInstalledBody",
               { agent: agent.name },

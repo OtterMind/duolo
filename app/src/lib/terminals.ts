@@ -175,10 +175,20 @@ function recoverDroppedInput(entry: Entry, textarea: HTMLTextAreaElement) {
 
 /**
  * The input method's unfinished text (pinyin, say) is drawn over the input line at the cursor and reaches the agent
- * only once chosen: while composing, the line still looks empty, so the hint is hidden by hand.
+ * only once chosen: while composing, the line still looks empty, so the hint is hidden by hand. After a composition
+ * commits, clear xterm's hidden textarea once xterm's own deferred flush has read it so stale letters do not trigger
+ * macOS Pinyin's automatic English spacing on the next commit.
  */
 function followComposition(entry: Entry, textarea: HTMLTextAreaElement) {
+  let clearTimer: number | null = null;
+  const cancelClear = () => {
+    if (clearTimer !== null) {
+      window.clearTimeout(clearTimer);
+      clearTimer = null;
+    }
+  };
   textarea.addEventListener("compositionstart", () => {
+    cancelClear();
     entry.composing = true;
     hideHint(entry);
   });
@@ -187,9 +197,22 @@ function followComposition(entry: Entry, textarea: HTMLTextAreaElement) {
     entry.composing = false;
     schedulePaint(entry);
   };
-  textarea.addEventListener("compositionend", end);
+  textarea.addEventListener("compositionend", () => {
+    end();
+    cancelClear();
+    // Registered after `term.open`, so this `setTimeout(0)` runs strictly after xterm's own flush reads `textarea.value`.
+    clearTimer = window.setTimeout(() => {
+      clearTimer = null;
+      if (textarea.isConnected && !entry.composing && !entry.term.hasSelection() && textarea.value) {
+        textarea.value = "";
+      }
+    }, 0);
+  });
   // Some input methods end without saying so when the terminal loses focus.
-  textarea.addEventListener("blur", end);
+  textarea.addEventListener("blur", () => {
+    cancelClear();
+    end();
+  });
 }
 
 /** Hides the hint until the input line is drawn again (see `paintInputBlock`). */
@@ -417,7 +440,12 @@ function create(ref: AgentRef): Entry {
       return false;
     }
     if (pcClipboard(term, e) || isAppShortcut(e)) return false;
-    // ⇧↵ 换行：各个 Agent 的按键不同，由插件决定。
+    // macOS WKWebView emits a synthetic `Unidentified` (keyCode 0, isComposing: true) keydown ~10ms after
+    // CapsLock switches a Chinese IME to English, ~100ms before `compositionend`. xterm's `CompositionHelper.keydown`
+    // only ignores keyCodes 16/17/18/20/229 and flushes the syllable-spaced preedit immediately on any other keydown,
+    // causing duplicate text and stray spaces once `compositionend` commits.
+    if (e.type === "keydown" && e.isComposing && (!e.ctrlKey || e.keyCode === 0)) return false;
+    // Shift+Enter newline: each agent takes a different key sequence, defined by its plugin.
     if (e.type === "keydown" && e.key === "Enter" && e.shiftKey) {
       void api.newline(ref).catch(() => {});
       return false;

@@ -325,8 +325,11 @@ host_commands! {
 
     /// The agents on this host: names, icons and what each can do.
     fn agent_plugins(host) -> Vec<view::PluginView> {
-        let engine = host.engine();
-        Ok(engine.agents().iter().map(|plugin| view::PluginView::new(plugin, &engine)).collect())
+        let (agents, custom_review) = {
+            let engine = host.engine();
+            (engine.agents().clone(), engine.custom_review())
+        };
+        Ok(agents.iter().map(|plugin| view::PluginView::new(plugin, custom_review)).collect())
     }
 
     /// Whether each agent on this host is installed, signed in and new enough (runs their `--version` at once).
@@ -421,6 +424,7 @@ host_commands! {
 
     /// What phones see of this host, for the desktop to merge with its own (docs/design/wsl-host.md, section 9).
     fn phone_overview(host) -> duolo_core::wire::Overview {
+        crate::phone::look_up_agents(host);
         let mut engine = host.engine();
         let snapshot = view::snapshot(&mut engine, false);
         Ok(host.phone.overview(&mut engine, &snapshot))
@@ -1203,6 +1207,43 @@ mod tests {
         dispatch(&host, "remove_agent", json!({ "agent": "toy" })).unwrap().unwrap();
         let plugins = dispatch(&host, "agent_plugins", json!(null)).unwrap().unwrap();
         assert!(!plugins.as_array().unwrap().iter().any(|p| p["id"] == "toy"));
+    }
+
+    /// Listing the agents and the phones' overview tell what is installed from what is known already: under the
+    /// engine's lock, a look through the PATH for each of them froze the window for 20 seconds.
+    #[test]
+    fn listing_agents_does_not_look_through_the_path_again() {
+        let (_dir, host) = host();
+        // As after the first environment check: before it no version is known, and nothing is looked for.
+        duolo_core::process::remember("duolo-test-checked", &["--version".into()], "1.0.0");
+        let searches = |ask: &dyn Fn()| {
+            // Other tests adding places to look in forget what is known: the best of a few tries.
+            (0..20)
+                .map(|_| {
+                    crate::phone::look_up_agents(&host);
+                    let before = duolo_core::process::searches();
+                    ask();
+                    duolo_core::process::searches() - before
+                })
+                .min()
+                .unwrap()
+        };
+        assert_eq!(searches(&|| drop(dispatch(&host, "agent_plugins", json!(null)).unwrap().unwrap())), 0);
+        let overview = || {
+            let mut engine = host.engine();
+            let snapshot = view::snapshot(&mut engine, false);
+            host.phone.overview(&mut engine, &snapshot);
+        };
+        assert_eq!(searches(&overview), 0);
+        // The default writer's package is off: another is chosen among all the installed ones, each time.
+        {
+            let mut engine = host.engine();
+            let writer = engine.config().writer.clone();
+            let off = engine.agents().get(&writer).unwrap().package().expect("a built-in agent").to_string();
+            engine.set_agent_packages(move |package| package != off);
+            assert_ne!(engine.default_writer(), writer, "another agent stands in");
+        }
+        assert_eq!(searches(&overview), 0);
     }
 
     /// An agent added with an icon (from the ACP Registry) has it sent to phones: its hash in the overview, the shapes

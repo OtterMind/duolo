@@ -10,6 +10,7 @@ mod commands;
 mod host_ui;
 mod hosts;
 mod image_files;
+mod in_order;
 mod platform;
 mod plugin_files;
 mod plugins;
@@ -284,7 +285,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(with_changes(tauri::generate_handler![
+        .invoke_handler(in_order::terminal_input(with_changes(tauri::generate_handler![
             commands::snapshot,
             commands::page_visible,
             hosts::hosts_list,
@@ -523,7 +524,7 @@ fn main() {
             commands::notification_settings,
             commands::set_notification_settings,
             commands::set_viewing,
-        ]))
+        ])))
         .build({
             let context = context();
             // 要在建窗口之前：窗口一建好，WebKit 就在新位置开始存东西了。

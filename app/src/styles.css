@@ -194,6 +194,8 @@ kbd {
 
 .sidebar {
   position: relative;
+  /* Wallpaper isolation traps the resizer in this stacking context. Keep its outer 3px above the task area. */
+  z-index: 1;
   /* Narrower than its width when a docked panel and the tasks need the room (.dock). */
   flex: 0 1 auto;
   min-width: 220px;

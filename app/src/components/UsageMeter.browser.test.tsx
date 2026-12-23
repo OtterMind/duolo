@@ -412,6 +412,10 @@ describe("Sidebar footer & Plan B UsageMeter geometry", () => {
       expect(resizerRect.width, ctx).toBe(6);
       expect(resizerRect.left, ctx).toBeLessThan(sideRect.right);
       expect(resizerRect.right, ctx).toBeGreaterThan(sideRect.right);
+      // A correctly sized handle can still be covered by the adjacent task footer.
+      for (let x = resizerRect.left; x < resizerRect.right; x++) {
+        expect(document.elementFromPoint(x, footRect.top + 17), ctx).toBe(resizer);
+      }
 
       // 3. Footer items: 6 icon buttons + running count, zero overlap, clear of resizer left edge.
       const footItems = visibleLeafItems(foot);
@@ -537,9 +541,11 @@ describe("Sidebar footer & Plan B UsageMeter geometry", () => {
     expect(panel).not.toBeNull();
 
     // Drag the 6px sidebar resizer handle from 272px -> 220px -> 440px.
-    const startX = resizer.getBoundingClientRect().left + 3;
+    const startX = resizer.getBoundingClientRect().right - 1;
+    const hit = document.elementFromPoint(startX, meter.getBoundingClientRect().bottom + 10);
+    expect(hit).toBe(resizer);
     await act(async () => {
-      resizer.dispatchEvent(new MouseEvent("mousedown", { clientX: startX, bubbles: true, cancelable: true }));
+      hit!.dispatchEvent(new MouseEvent("mousedown", { clientX: startX, bubbles: true, cancelable: true }));
     });
     for (const delta of [-52, 168]) {
       await act(async () => {

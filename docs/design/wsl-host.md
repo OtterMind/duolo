@@ -128,6 +128,8 @@ WSL 里要不要 Node（都要），以及是不是一开始就这么做（Orca 
   - `--exec` 不读 profile，所以 `serve` 启动时自己读一遍登录 shell 的环境，复用 `shell_env.rs`（现在只在 macOS 上用，改成所有 unix 都能用）。
 - **进程**：桌面用 `duolo_core::process` 启动它，放进作业对象，和别的子进程一样管理。标准错误写进桌面的日志文件 `~/.duolo/logs/host-wsl-<发行版>.log`。
 - **格式**：一行一条 JSON-RPC 2.0（和 MCP 的 stdio 传输、我们插件宿主的协议同一种）。
+- **顺序**：命令各在自己的线程上跑，互不等待；终端输入（`duolo_host::in_order::COMMANDS`）例外，两端都按到达的先后一条条
+  处理，否则连着按的两个键会乱序。桌面只排"发出去"，不等回复；要等插件钩子的（发送消息、口述）只排开始，不挡住后面的按键。
   - 请求和响应：方法名沿用 `commands.rs` 里的命令名，参数结构不变。
   - 主机主动推送：`snapshot`（`view.rs` 的快照，带 `rev`，只在变化时推）、`task-events`、`terminal-output`、`notify`、`open-url` 等。
   - 终端输出用 base64 放在通知里，按 16 毫秒合并一批再发。先这么做，测完吞吐量再决定要不要改成二进制帧。

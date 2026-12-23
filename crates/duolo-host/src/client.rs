@@ -102,14 +102,14 @@ impl Remote {
 
     /// Sends a request and waits at most `timeout` for its answer; after that the answer is no longer waited for.
     pub fn call_timeout(&self, method: &str, params: Value, timeout: Duration) -> Res<Value> {
+        self.start_call(method, params)?.wait(timeout)
+    }
+
+    /// Sends a request and returns once it is on its way: those sent one after another reach the host in that order,
+    /// without waiting for each other's answers.
+    pub fn start_call(&self, method: &str, params: Value) -> Res<Answer> {
         let (id, answer) = self.request(method, params)?;
-        answer.recv_timeout(timeout).unwrap_or_else(|err| {
-            lock(&self.pending).remove(&id);
-            match err {
-                mpsc::RecvTimeoutError::Timeout => Err(Error::timed_out(format!("{method}: no answer in {timeout:?}"))),
-                mpsc::RecvTimeoutError::Disconnected => Err(disconnected()),
-            }
-        })
+        Ok(Answer { id, answer, method: method.to_string(), pending: self.pending.clone() })
     }
 
     fn send(&self, method: &str, params: Value) -> Res<mpsc::Receiver<Res<Value>>> {
@@ -158,6 +158,32 @@ impl Remote {
     }
 }
 
+/// The answer to come to a request ([`Remote::start_call`]); dropped, it is no longer waited for.
+#[derive(Debug)]
+pub struct Answer {
+    id: u64,
+    answer: mpsc::Receiver<Res<Value>>,
+    method: String,
+    pending: Arc<Pending>,
+}
+
+impl Answer {
+    pub fn wait(self, timeout: Duration) -> Res<Value> {
+        self.answer.recv_timeout(timeout).unwrap_or_else(|err| match err {
+            mpsc::RecvTimeoutError::Timeout => {
+                Err(Error::timed_out(format!("{}: no answer in {timeout:?}", self.method)))
+            }
+            mpsc::RecvTimeoutError::Disconnected => Err(disconnected()),
+        })
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        lock(&self.pending).remove(&self.id);
+    }
+}
+
 impl std::fmt::Debug for Remote {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Remote").field("closed", &self.is_closed()).finish_non_exhaustive()
@@ -193,6 +219,10 @@ mod tests {
     fn connect() -> Connected {
         let dir = tempfile::tempdir().unwrap();
         let engine = duolo_engine::Engine::open(duolo_core::Paths::at(dir.path().join(".duolo"))).unwrap();
+        serve(engine, dir)
+    }
+
+    fn serve(engine: duolo_engine::Engine, dir: tempfile::TempDir) -> Connected {
         let host = Arc::new(HostState::new(engine));
         let (to_host_read, to_host_write) = std::io::pipe().unwrap();
         let (from_host_read, from_host_write) = std::io::pipe().unwrap();
@@ -312,6 +342,76 @@ mod tests {
         let states = wait_for(&c.notes, "task-states", |_| true);
         let report: crate::live::StatesReport = serde_json::from_value(states).unwrap();
         assert_eq!((report.running, report.needs_input), (0, 0));
+        c.remote.shutdown(Duration::from_secs(10)).unwrap();
+        c.served.join().unwrap();
+    }
+
+    /// Keys typed quickly, with files mentioned in between, reach a remote agent's terminal in the order they were
+    /// sent, though none waits for the one before to be answered.
+    #[cfg(unix)]
+    #[test]
+    fn typing_on_a_host_keeps_its_order() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (home, typed) = (dir.path().join("home"), dir.path().join("typed"));
+        // An agent that writes down every byte it gets.
+        let program = dir.path().join("recorder");
+        let script = format!("#!/bin/sh\nstty raw -echo\n: > '{0}'\nexec cat >> '{0}'\n", typed.display());
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let agent = home.join("agents/recorder");
+        std::fs::create_dir_all(&agent).unwrap();
+        let manifest = format!(
+            "schema = 1\nid = \"recorder\"\nname = \"Recorder\"\ncommand = {:?}\n",
+            program.display().to_string()
+        );
+        std::fs::write(agent.join("agent.toml"), manifest).unwrap();
+        let mut engine = duolo_engine::Engine::open(duolo_core::Paths::at(home)).unwrap();
+        let folder = dir.path().join("project");
+        std::fs::create_dir(&folder).unwrap();
+        let project = engine.add_project(&folder).unwrap();
+        let opts = duolo_engine::TaskOptions {
+            writer: Some(duolo_core::AgentKind("recorder".into())),
+            surface: Some(duolo_core::Surface::Terminal),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "", &opts).unwrap();
+        let agent = engine.state().task(task).unwrap().agents[0].id;
+        let c = serve(engine, dir);
+        let read = || std::fs::read_to_string(&typed);
+        let until = |done: &dyn Fn() -> bool| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while !done() && std::time::Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
+            }
+        };
+        c.remote.call("start_agent", json!({ "task": task.0, "agent": agent })).unwrap();
+        until(&|| read().is_ok());
+
+        let mut expected = String::new();
+        let answers: Vec<Answer> = (0..400)
+            .map(|n| {
+                let (method, text, params) = if n % 10 == 9 {
+                    let text = format!("@{n}.rs ");
+                    (
+                        "send_text",
+                        text.clone(),
+                        json!({ "task": task.0, "agent": agent, "text": text, "submit": false }),
+                    )
+                } else {
+                    let text = format!("{n} ");
+                    ("write", text.clone(), json!({ "task": task.0, "agent": agent, "data": text }))
+                };
+                expected.push_str(&text);
+                c.remote.start_call(method, params).unwrap()
+            })
+            .collect();
+        for answer in answers {
+            answer.wait(Duration::from_secs(20)).unwrap();
+        }
+        until(&|| read().is_ok_and(|text| text.len() >= expected.len()));
+        assert_eq!(read().unwrap(), expected);
+        assert_eq!(c.remote.waiting(), 0);
         c.remote.shutdown(Duration::from_secs(10)).unwrap();
         c.served.join().unwrap();
     }

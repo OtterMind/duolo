@@ -86,6 +86,8 @@
   "sidebar.reviewTitle": "{agent} 審閱",
   "sidebar.copyBranch": "複製分支名稱",
   "sidebar.addProjectShortcut": "新增專案（⌘O）",
+  "sidebar.hide": "收合側邊欄",
+  "sidebar.show": "展開側邊欄",
   "task.untitled": "新任務",
   "empty.preparing": "正在準備工作目錄…",
   "empty.noOpenTask": "沒有開啟的任務",

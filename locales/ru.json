@@ -86,6 +86,8 @@
   "sidebar.reviewTitle": "Ревью {agent}",
   "sidebar.copyBranch": "Скопировать имя ветки",
   "sidebar.addProjectShortcut": "Добавить проект (⌘O)",
+  "sidebar.hide": "Скрыть боковую панель",
+  "sidebar.show": "Показать боковую панель",
   "task.untitled": "Новая задача",
   "empty.preparing": "Готовим рабочий каталог…",
   "empty.noOpenTask": "Нет открытых задач",

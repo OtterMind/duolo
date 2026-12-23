@@ -74,6 +74,10 @@ export const FONT_FAMILY =
 const INPUT_PAD_Y = 12;
 /** 只在光标上下这么多行里找输入框的分隔线。 */
 const INPUT_SEARCH_ROWS = 24;
+/** Window after a horizontal resize during which transient `alignBottom` shifts wait for PTY redraws to settle. */
+const RESIZE_SHIFT_HOLD_MS = 250;
+/** Delay before committing a downward/post-resize `alignBottom` jump so multi-chunk screen clears do not bounce. */
+const ALIGN_SETTLE_MS = 80;
 
 interface Entry {
   term: Terminal;
@@ -88,6 +92,8 @@ interface Entry {
   /** xterm 要在元素挂到页面上之后才能初始化渲染（需要测量字符尺寸）。 */
   opened: boolean;
   paintFrame: number | null;
+  /** A paint was skipped while DEC mode 2026 synchronized output was active; flush it on the next render. */
+  deferredPaint: boolean;
   /** Only the current attachment may write into this terminal. */
   attachment: { session: number } | null;
   /**
@@ -101,6 +107,12 @@ interface Entry {
   blockListeners: Set<() => void>;
   /** 画面往下挪了多少像素，见 `alignBottom`。 */
   shift: number;
+  /** Row count from the last `alignBottom` pass; vertical resizes realign immediately. */
+  lastRows: number;
+  /** Timestamp until which `alignBottom` waits for horizontal-resize redraws to settle before shifting. */
+  holdShiftUntil: number;
+  /** Pending settle timer for deferred `alignBottom` shifts. */
+  shiftTimer: number | null;
   /** 输入框空着（连 Agent 的灰字提示都没有）时，提示文字放在哪；不该显示时为 null。 */
   hint: { left: number; top: number; height: number } | null;
   /** 最近发给 Agent 的几段输入，见 `recoverDroppedInput`。 */
@@ -487,8 +499,9 @@ function create(ref: AgentRef): Entry {
   });
   const entry: Entry = {
     term, directories, disposeLabels, fit, el, input: { key: "", decorations: [] }, block, opened: false,
-    paintFrame: null, attachment: null, webgl: null, follow: true,
-    blockListeners: new Set(), shift: 0, hint: null, sent: [], composing: false, reflowCursorLine: false,
+    paintFrame: null, deferredPaint: false, attachment: null, webgl: null, follow: true,
+    blockListeners: new Set(), shift: 0, lastRows: 0, holdShiftUntil: 0, shiftTimer: null,
+    hint: null, sent: [], composing: false, reflowCursorLine: false,
   };
   term.onData((data) => {
     entry.sent.push({ data, at: performance.now() });
@@ -501,22 +514,42 @@ function create(ref: AgentRef): Entry {
     void (fromWheel ? api.write(ref, data, true) : api.write(ref, data)).catch(() => {});
   });
   term.onWriteParsed(() => schedulePaint(entry));
+  term.onRender(() => {
+    if (!entry.deferredPaint || entry.term.modes.synchronizedOutputMode) return;
+    entry.deferredPaint = false;
+    if (entry.el.isConnected && !document.hidden) paintInputBlock(entry);
+  });
   term.onResize(() => schedulePaint(entry));
   return entry;
 }
 
 // Keep parsing output for scrollback while hidden, but only scan lines and measure the visible terminal.
 function schedulePaint(entry: Entry) {
-  if (entry.paintFrame !== null || !entry.el.isConnected || document.hidden) return;
+  if (!entry.el.isConnected || document.hidden) return;
+  if (entry.term.modes.synchronizedOutputMode) {
+    entry.deferredPaint = true;
+    return;
+  }
+  if (entry.paintFrame !== null) return;
   entry.paintFrame = requestAnimationFrame(() => {
     entry.paintFrame = null;
-    if (entry.el.isConnected && !document.hidden) paintInputBlock(entry);
+    if (!entry.el.isConnected || document.hidden) return;
+    if (entry.term.modes.synchronizedOutputMode) {
+      entry.deferredPaint = true;
+      return;
+    }
+    paintInputBlock(entry);
   });
 }
 
 function cancelPaint(entry: Entry) {
   if (entry.paintFrame !== null) cancelAnimationFrame(entry.paintFrame);
   entry.paintFrame = null;
+  entry.deferredPaint = false;
+  if (entry.shiftTimer !== null) {
+    window.clearTimeout(entry.shiftTimer);
+    entry.shiftTimer = null;
+  }
 }
 
 /**
@@ -646,9 +679,14 @@ export async function attach(ref: AgentRef, session: number) {
 export function fit(ref: AgentRef): { rows: number; cols: number } | null {
   const entry = pool.get(agentKey(ref));
   if (!entry || isClosedShell(ref) || !entry.opened || !entry.el.isConnected) return null;
+  const dims = entry.fit.proposeDimensions();
+  if (!dims || (dims.cols === entry.term.cols && dims.rows === entry.term.rows)) {
+    return { rows: entry.term.rows, cols: entry.term.cols };
+  }
   const follow = atBottom(entry.term);
-  const cols = entry.fit.proposeDimensions()?.cols ?? entry.term.cols;
-  const reflow = entry.reflowCursorLine && cols < entry.term.cols;
+  const horizontalOnly = dims.rows === entry.term.rows && dims.cols !== entry.term.cols;
+  if (horizontalOnly) entry.holdShiftUntil = performance.now() + RESIZE_SHIFT_HOLD_MS;
+  const reflow = entry.reflowCursorLine && dims.cols < entry.term.cols;
   const cell = reflow ? cursorCell(entry.term) : null;
   entry.term.options.reflowCursorLine = reflow;
   entry.fit.fit();
@@ -690,7 +728,7 @@ function placeCursor(term: Terminal, cell: number) {
  * Claude Code 用上下两条横线（─）围出输入框。这里在光标上下找到这两条线：输入块覆盖中间的输入行，
  * 上下再留出内边距；横线染成输入块的颜色，正好落在内边距里看不出来。找不到横线时隐藏输入块。
  */
-function paintInputBlock(entry: Entry) {
+function paintInputBlock(entry: Entry, forceAlign = false) {
   const { term, block } = entry;
   const buf = term.buffer.active;
   const cursor = buf.baseY + buf.cursorY;
@@ -719,7 +757,7 @@ function paintInputBlock(entry: Entry) {
   const screen = entry.el.querySelector<HTMLElement>(".xterm-screen");
   const before = `${block.style.display}:${block.style.top}:${block.style.height}:${JSON.stringify(entry.hint)}`;
   const rowHeight = screen && term.rows > 0 ? screen.offsetHeight / term.rows : 0;
-  if (screen && rowHeight) alignBottom(entry, screen, rowHeight);
+  if (screen && rowHeight) alignBottom(entry, screen, rowHeight, forceAlign);
   if (found && screen && rowHeight) {
     const first = top + 1 - buf.viewportY;
     const rows = bottom - top - 1;
@@ -799,8 +837,10 @@ function emptyInput(term: Terminal, first: number, last: number, screen: HTMLEle
  * 只挪画面，终端的行数不变，Agent 看到的尺寸也不变；点击和选中按挪过的位置算，xterm 自己会换算。
  * 有回滚历史时不挪（上面空出来的地方没法显示历史），这时内容一般已经占满一屏。
  */
-function alignBottom(entry: Entry, screen: HTMLElement, rowHeight: number) {
+function alignBottom(entry: Entry, screen: HTMLElement, rowHeight: number, force = false) {
   const { term } = entry;
+  const rowsChanged = entry.lastRows !== term.rows;
+  entry.lastRows = term.rows;
   const buf = term.buffer.active;
   let rows = 0;
   if (buf.baseY === 0) {
@@ -814,7 +854,27 @@ function alignBottom(entry: Entry, screen: HTMLElement, rowHeight: number) {
     rows = term.rows - 1 - last;
   }
   const shift = Math.round(rows * rowHeight);
-  if (shift === entry.shift) return;
+  if (shift === entry.shift) {
+    if (entry.shiftTimer !== null) {
+      window.clearTimeout(entry.shiftTimer);
+      entry.shiftTimer = null;
+    }
+    return;
+  }
+  // Hold the current offset briefly while a horizontal resize or screen clear redraws across multiple chunks,
+  // so partial frames do not bounce the terminal content down and back up.
+  if (!force && !rowsChanged && (performance.now() < entry.holdShiftUntil || shift > entry.shift)) {
+    if (entry.shiftTimer !== null) window.clearTimeout(entry.shiftTimer);
+    entry.shiftTimer = window.setTimeout(() => {
+      entry.shiftTimer = null;
+      if (entry.el.isConnected && !document.hidden) paintInputBlock(entry, true);
+    }, ALIGN_SETTLE_MS);
+    return;
+  }
+  if (entry.shiftTimer !== null) {
+    window.clearTimeout(entry.shiftTimer);
+    entry.shiftTimer = null;
+  }
   entry.shift = shift;
   screen.style.transform = shift ? `translateY(${shift}px)` : "";
 }

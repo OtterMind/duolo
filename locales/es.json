@@ -86,6 +86,8 @@
   "sidebar.reviewTitle": "Revisión de {agent}",
   "sidebar.copyBranch": "Copiar nombre de rama",
   "sidebar.addProjectShortcut": "Añadir proyecto (⌘O)",
+  "sidebar.hide": "Ocultar barra lateral",
+  "sidebar.show": "Mostrar barra lateral",
   "task.untitled": "Nueva tarea",
   "empty.preparing": "Preparando el espacio de trabajo…",
   "empty.noOpenTask": "No hay ninguna tarea abierta",

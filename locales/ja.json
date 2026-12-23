@@ -86,6 +86,8 @@
   "sidebar.reviewTitle": "{agent} レビュー",
   "sidebar.copyBranch": "ブランチ名をコピー",
   "sidebar.addProjectShortcut": "プロジェクトを追加（⌘O）",
+  "sidebar.hide": "サイドバーを隠す",
+  "sidebar.show": "サイドバーを表示",
   "task.untitled": "新規タスク",
   "empty.preparing": "作業ディレクトリを準備しています…",
   "empty.noOpenTask": "開いているタスクはありません",

@@ -177,6 +177,7 @@ These are the macOS keys. On Windows and Linux `⌘` is `Ctrl` and `⌥` is `Alt
 |---|---|
 | `⌘N` | New task (press Enter with nothing typed for a blank one) |
 | `⌘K` | Search tasks |
+| `⌘B` | Hide or show the sidebar |
 | `⌘⌥N` | New quick task (no project, no git) |
 | `⌥↓` | Next task waiting for you |
 | `⌘O` | Add a project |

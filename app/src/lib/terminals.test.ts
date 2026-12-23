@@ -4,6 +4,7 @@ vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     constructor(public options: object) {}
     unicode = {};
+    modes = { synchronizedOutputMode: false };
     parser = { registerOscHandler() {} };
     loadAddon() {}
     registerLinkProvider() { return { dispose: vi.fn() }; }
@@ -13,6 +14,7 @@ vi.mock("@xterm/xterm", () => ({
     }
     onData() {}
     onWriteParsed() {}
+    onRender() {}
     onResize() {}
     input = vi.fn();
     reset = vi.fn();

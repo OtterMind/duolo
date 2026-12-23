@@ -57,24 +57,34 @@ pub struct ModelList {
     /// Lists saved before effort discovery need one refresh even if the agent version is unchanged.
     #[serde(default)]
     pub includes_efforts: bool,
+    #[serde(default)]
+    pub includes_speed: bool,
 }
 
 impl ModelList {
     /// It may be out of date: listed by another version of the agent, or a day ago.
     pub fn stale(&self, version: Option<&str>, now: u64) -> bool {
         let other_version = matches!((self.version.as_deref(), version), (Some(then), Some(now)) if then != now);
-        !self.includes_efforts || other_version || now.saturating_sub(self.checked_at) >= FRESH_FOR.as_secs()
+        !self.includes_efforts
+            || !self.includes_speed
+            || other_version
+            || now.saturating_sub(self.checked_at) >= FRESH_FOR.as_secs()
     }
 
     pub fn has(&self, model: &str) -> bool {
         self.models.iter().any(|m| m.id == model)
     }
 
+    fn info(&self, model: Option<&str>) -> Option<&ModelInfo> {
+        self.models.iter().find(|m| model.map_or(m.default, |id| m.id == id))
+    }
+
     fn supports_effort(&self, model: Option<&str>, effort: &str) -> bool {
-        self.models
-            .iter()
-            .find(|m| model.map_or(m.default, |id| m.id == id))
-            .is_some_and(|m| m.efforts.iter().any(|level| level == effort))
+        self.info(model).is_some_and(|m| m.efforts.iter().any(|level| level == effort))
+    }
+
+    fn supports_speed(&self, model: Option<&str>) -> bool {
+        self.info(model).is_some_and(|m| m.fast_tier.is_some())
     }
 }
 
@@ -142,9 +152,13 @@ pub struct ModelTarget {
     env: Vec<(String, String)>,
     env_remove: Vec<String>,
     version: Option<String>,
-    /// User-supplied terminal arguments take precedence over both task controls.
+    /// User-supplied terminal arguments take precedence over task controls.
     pub model_overridden: bool,
     pub effort_overridden: bool,
+    pub speed_overridden: bool,
+    pub terminal_effort: bool,
+    pub terminal_speed: bool,
+    pub chat_effort: bool,
 }
 
 impl ModelTarget {
@@ -214,6 +228,7 @@ impl ModelTarget {
             source,
             terminal,
             includes_efforts: true,
+            includes_speed: true,
         })
     }
 }
@@ -392,6 +407,10 @@ impl Engine {
         Ok(ModelTarget {
             model_overridden: plugin.sets_model(&args),
             effort_overridden: plugin.sets_effort(&args),
+            speed_overridden: plugin.sets_speed(&args),
+            terminal_effort: plugin.picks_effort(false),
+            terminal_speed: plugin.picks_speed(),
+            chat_effort: plugin.picks_effort(true),
             plugin,
             account,
             env,
@@ -435,14 +454,43 @@ impl Engine {
         Some(effort.to_owned())
     }
 
-    /// Never apply a level to a different model when an override or a fallback replaced the selection.
-    pub(crate) fn terminal_effort_args(&self, key: AgentKey, model: Option<&str>, extra: &[String]) -> Vec<String> {
-        let Some(effort) = self.chosen_effort(key) else { return Vec::new() };
+    pub(crate) fn chosen_fast(&self, key: AgentKey) -> Option<bool> {
+        let settings = self.model_settings(key)?;
+        let fast = settings.fast?;
+        let chat = self.runs_in_chat(key);
+        if chat && self.plugin_of(key).ok()?.speed_setting().is_none() {
+            // The driver checks the actual model on open, including resumed threads.
+            return Some(fast);
+        }
+        let account = self.accounts.used.get(&key).map(Account::id).unwrap_or_default();
+        let model = (!settings.id.is_empty()).then_some(settings.id.as_str());
+        let mut cache = self.models.lock();
+        let list = cache.lists().get(&key_of(&settings.agent, &account))?;
+        ((chat || list.terminal) && list.supports_speed(model)).then_some(fast)
+    }
+
+    /// Never apply settings to a different model after a fallback or a command-line override.
+    pub(crate) fn terminal_tuning_args(
+        &self,
+        key: AgentKey,
+        model: Option<&str>,
+        extra: &[String],
+        settings_file: bool,
+    ) -> Vec<String> {
         let Ok(plugin) = self.plugin_of(key) else { return Vec::new() };
         if plugin.sets_model(extra) || self.chosen_model(key).as_deref() != model {
             return Vec::new();
         }
-        plugin.effort_args(&effort, extra, false)
+        let mut args = Vec::new();
+        if let Some(effort) = self.chosen_effort(key) {
+            args.extend(plugin.effort_args(&effort, extra, false));
+        }
+        if !settings_file || plugin.speed_setting().is_none() {
+            if let Some(fast) = self.chosen_fast(key) {
+                args.extend(plugin.speed_args(fast, extra));
+            }
+        }
+        args
     }
 
     /// Whether the running chat takes new model settings at the next turn boundary.
@@ -450,17 +498,41 @@ impl Engine {
         self.chats.get(&key).is_some_and(Chat::can_set_model)
     }
 
-    pub fn model_defaults(&self, key: AgentKey) -> (Option<String>, Option<String>) {
+    pub fn model_defaults(&self, key: AgentKey) -> (Option<String>, Option<String>, Option<bool>) {
         self.chats.get(&key).map(Chat::model_defaults).unwrap_or_default()
     }
 
-    /// Apply both choices together, only to the writer the menu was opened for. An active process that
+    /// Both creation and later edits must use the selected account's advertised options.
+    pub(crate) fn check_model_controls(
+        &self,
+        plugin: &Plugin,
+        account: &str,
+        chat: bool,
+        model: Option<&str>,
+        effort: Option<&str>,
+        fast: Option<bool>,
+    ) -> Result<()> {
+        let mut cache = self.models.lock();
+        let list = cache.lists().get(&key_of(&plugin.kind(), account)).filter(|l| chat || l.terminal);
+        if let Some(level) = effort {
+            if !plugin.picks_effort(chat) || !list.is_some_and(|l| l.supports_effort(model, level)) {
+                return Err(UserError::UnsupportedEffort.into());
+            }
+        }
+        if fast.is_some() && ((!chat && !plugin.picks_speed()) || !list.is_some_and(|l| l.supports_speed(model))) {
+            return Err(UserError::UnsupportedSpeed.into());
+        }
+        Ok(())
+    }
+
+    /// Apply model settings together, only to the writer the menu was opened for. An active process that
     /// cannot change in place must have a confirmed restart, even if it started while the menu was open.
     pub fn set_task_model(
         &mut self,
         key: AgentKey,
         model: Option<String>,
         effort: Option<String>,
+        fast: Option<bool>,
         restart: bool,
     ) -> Result<()> {
         self.check_open(key.task)?;
@@ -482,22 +554,13 @@ impl Engine {
         if model.as_deref().is_some_and(|m| !duolo_agent::is_model_name(m)) {
             return Err(UserError::ModelInvalid.into());
         }
-        if let Some(level) = &effort {
+        if effort.is_some() || fast.is_some() {
             let account =
                 if running && !relaunch { self.accounts.used.get(&key).cloned() } else { self.account_to_use(key) };
             let account = account.as_ref().map(Account::id).unwrap_or_default();
-            let (default_model, _) = self.model_defaults(key);
+            let (default_model, _, _) = self.model_defaults(key);
             let effective = model.as_deref().or(default_model.as_deref());
-            if !plugin.picks_effort(chat)
-                || !self
-                    .models
-                    .lock()
-                    .lists()
-                    .get(&key_of(&kind, &account))
-                    .is_some_and(|l| (chat || l.terminal) && l.supports_effort(effective, level))
-            {
-                return Err(UserError::UnsupportedEffort.into());
-            }
+            self.check_model_controls(plugin, &account, chat, effective, effort.as_deref(), fast)?;
         }
         if relaunch {
             self.available_agent(&kind)?;
@@ -517,13 +580,16 @@ impl Engine {
             if !task.agent(key.agent).is_some_and(|a| a.role == AgentRole::Writer && a.kind == kind) {
                 return Err(UserError::TaskChanged.into());
             }
-            let next = (model.is_some() || effort.is_some()).then(|| TaskModel {
+            let next = (model.is_some() || effort.is_some() || fast.is_some()).then(|| TaskModel {
                 agent: kind,
                 id: model.clone().unwrap_or_default(),
                 effort: effort.clone(),
+                fast,
                 since,
             });
-            let same = |a: &TaskModel, b: &TaskModel| (&a.agent, &a.id, &a.effort) == (&b.agent, &b.id, &b.effort);
+            let same = |a: &TaskModel, b: &TaskModel| {
+                (&a.agent, &a.id, &a.effort, a.fast) == (&b.agent, &b.id, &b.effort, b.fast)
+            };
             let changed = match (&task.model, &next) {
                 (Some(a), Some(b)) => !same(a, b),
                 (a, b) => a.is_some() != b.is_some(),
@@ -537,7 +603,7 @@ impl Engine {
             self.relaunch(key)?;
         } else if changed && running {
             if let Some(chat) = self.chats.get(&key) {
-                chat.set_model(model, effort);
+                chat.set_model(model, effort, fast);
             }
         }
         Ok(())
@@ -592,6 +658,7 @@ impl Engine {
             source: ListSource::Session,
             terminal: plugin.chat_model_ids(),
             includes_efforts: true,
+            includes_speed: true,
         };
         self.models.put(&plugin.kind(), &account, list);
     }
@@ -614,6 +681,7 @@ mod tests {
             source: ListSource::Command,
             terminal: true,
             includes_efforts: true,
+            includes_speed: true,
         }
     }
 
@@ -632,10 +700,40 @@ mod tests {
         assert!(old.stale(None, now), "refresh a pre-effort catalog once");
         let previous: TaskModel = serde_json::from_str(r#"{"agent":"demo","id":"a"}"#).unwrap();
         assert_eq!(previous.effort, None);
+        assert_eq!(previous.fast, None);
     }
 
     #[test]
-    fn changing_both_settings_is_atomic_and_only_changes_the_selected_writer() {
+    fn a_new_task_validates_and_applies_speed_and_effort_before_the_first_launch() {
+        let (_dir, mut engine, project) = crate::engine::tests::engine_with_repo();
+        let kind = AgentKind("claude".into());
+        let mut supported = list(&["main", "other"], unix_now(), None);
+        supported.models[0].default = true;
+        supported.models[0].efforts = vec!["medium".into(), "high".into()];
+        supported.models[0].fast_tier = Some("fast".into());
+        engine.models.put(&kind, "", supported);
+        let mut opts = crate::TaskOptions {
+            writer: Some(kind),
+            effort: Some("high".into()),
+            fast: Some(true),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "x", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        assert_eq!(engine.chosen_model(key), None);
+        let args = engine.session_spec(key, true, None).unwrap().0.args;
+        assert!(args.windows(2).any(|w| w == ["--effort", "high"]));
+        assert!(args.windows(2).any(|w| w == ["--settings", r#"{"fastMode":true}"#]));
+        opts.model = Some("other".into());
+        let invalid = engine.create_task_with(&project, "y", &opts).unwrap_err();
+        assert_eq!(invalid.downcast_ref::<UserError>(), Some(&UserError::UnsupportedEffort));
+        opts.effort = None;
+        assert!(engine.create_task_with(&project, "z", &opts).is_err());
+        engine.shutdown();
+    }
+
+    #[test]
+    fn changing_model_settings_is_atomic_and_only_changes_the_selected_writer() {
         let (_dir, mut engine, project) = crate::engine::tests::engine_with_repo();
         let kind = AgentKind("codex".into());
         let opts = crate::TaskOptions { writer: Some(kind.clone()), ..Default::default() };
@@ -643,6 +741,7 @@ mod tests {
         let key = engine.writer_key(task).unwrap();
         let mut catalog = list(&["base", "fast"], unix_now(), None);
         catalog.models[0].default = true;
+        catalog.models[0].fast_tier = Some("priority".into());
         catalog.models[0].efforts = vec!["medium".into(), "high".into()];
         catalog.models[1].efforts = vec!["low".into()];
         engine.models.put(&kind, "", catalog);
@@ -655,38 +754,47 @@ mod tests {
             Some(&UserError::ModelInvalid),
             "not saved for a new task either"
         );
-        let refused = engine.set_task_model(key, Some("--yolo".into()), None, false).unwrap_err();
+        let refused = engine.set_task_model(key, Some("--yolo".into()), None, None, false).unwrap_err();
         assert_eq!(refused.downcast_ref::<UserError>(), Some(&UserError::ModelInvalid));
-        engine.set_task_model(key, None, Some("high".into()), false).unwrap();
-        assert_eq!(engine.chosen_model(key), None, "effort alone does not pin the default model");
+        engine.set_task_model(key, None, None, Some(false), false).unwrap();
+        assert_eq!(engine.chosen_model(key), None);
+        assert!(args(&engine).contains(&"service_tier=default".to_string()));
+        engine.set_task_model(key, None, None, Some(true), false).unwrap();
+        assert_eq!(engine.chosen_effort(key), None);
+        assert!(args(&engine).contains(&"service_tier=fast".to_string()));
+        engine.set_task_model(key, None, Some("high".into()), Some(true), false).unwrap();
+        assert!(args(&engine).contains(&"service_tier=fast".to_string()));
+        assert!(engine.set_task_model(key, Some("fast".into()), None, Some(true), false).is_err());
+        assert_eq!(engine.chosen_model(key), None, "speed and effort do not pin the default model");
         assert!(args(&engine).contains(&"model_reasoning_effort=high".to_string()));
-        let refused = engine.set_task_model(key, Some("fast".into()), Some("high".into()), false).unwrap_err();
+        let refused = engine.set_task_model(key, Some("fast".into()), Some("high".into()), None, false).unwrap_err();
         assert_eq!(refused.downcast_ref::<UserError>(), Some(&UserError::UnsupportedEffort));
         assert_eq!(engine.chosen_model(key), None);
         assert_eq!(engine.chosen_effort(key).as_deref(), Some("high"));
 
-        engine.set_task_model(key, Some(" fast ".into()), Some("low".into()), false).unwrap();
+        engine.set_task_model(key, Some(" fast ".into()), Some("low".into()), None, false).unwrap();
         // Refused, then chosen again after another: that refusal was of the earlier choice.
         engine.model_unavailable(key, "fast".into());
         let refused_at = engine.digest(task).model_unavailable.unwrap().0;
         let since = |engine: &Engine| engine.state().task(task).unwrap().model.as_ref().unwrap().since;
         assert!(since(&engine) < refused_at);
         let unchanged = since(&engine);
-        engine.set_task_model(key, Some("fast".into()), Some("low".into()), false).unwrap();
+        engine.set_task_model(key, Some("fast".into()), Some("low".into()), None, false).unwrap();
         assert_eq!(since(&engine), unchanged, "the same choice again changes nothing");
-        engine.set_task_model(key, Some("base".into()), None, false).unwrap();
-        engine.set_task_model(key, Some("fast".into()), Some("low".into()), false).unwrap();
+        engine.set_task_model(key, Some("base".into()), None, None, false).unwrap();
+        engine.set_task_model(key, Some("fast".into()), Some("low".into()), None, false).unwrap();
         assert!(since(&engine) >= refused_at);
         let command = args(&engine);
         assert!(command.windows(2).any(|pair| pair == ["--model", "fast"]));
+        assert!(!command.iter().any(|arg| arg.starts_with("service_tier=")));
         assert!(command.windows(2).any(|pair| pair == ["-c", "model_reasoning_effort=low"]));
         assert!(!engine.is_running(key), "changing an unstarted task must not start it");
         let wrong = AgentKey { agent: key.agent + 1, ..key };
-        assert!(engine.set_task_model(wrong, None, None, false).is_err());
+        assert!(engine.set_task_model(wrong, None, None, None, false).is_err());
         assert_eq!(engine.chosen_model(key).as_deref(), Some("fast"));
         engine.models.put(&kind, "", list(&["base"], unix_now(), None));
         assert!(!args(&engine).iter().any(|arg| arg.starts_with("model_reasoning_effort=")));
-        engine.set_task_model(key, None, None, false).unwrap();
+        engine.set_task_model(key, None, None, None, false).unwrap();
         assert_eq!(engine.state().task(task).unwrap().model, None);
         engine.shutdown();
     }
@@ -698,14 +806,14 @@ mod tests {
         let key = engine.writer_key(task).unwrap();
         engine.start_agent(key).unwrap();
         let before = engine.session_id(key).unwrap();
-        assert!(engine.set_task_model(key, Some("fast".into()), None, false).is_err());
+        assert!(engine.set_task_model(key, Some("fast".into()), None, None, false).is_err());
         assert_eq!(engine.session_id(key), Some(before));
         assert_eq!(engine.chosen_model(key), None);
-        engine.set_task_model(key, Some("fast".into()), None, true).unwrap();
+        engine.set_task_model(key, Some("fast".into()), None, None, true).unwrap();
         assert_ne!(engine.session_id(key).unwrap(), before);
         assert_eq!(engine.chosen_model(key).as_deref(), Some("fast"));
         let after = engine.session_id(key);
-        engine.set_task_model(key, Some("fast".into()), None, true).unwrap();
+        engine.set_task_model(key, Some("fast".into()), None, None, true).unwrap();
         assert_eq!(engine.session_id(key), after);
         engine.shutdown();
     }
@@ -729,7 +837,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let err = engine.set_task_model(key, Some("fast".into()), None, true).unwrap_err();
+        let err = engine.set_task_model(key, Some("fast".into()), None, None, true).unwrap_err();
         assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::ModelRestartUnsafe));
         assert_eq!(engine.session_id(key), Some(before));
         assert_eq!(engine.chosen_model(key), None);
@@ -744,7 +852,10 @@ mod tests {
         let key = engine.writer_key(task).unwrap();
         let claude = AgentKind("claude".into());
         let chosen = engine.state().task(task).unwrap().model.clone();
-        assert_eq!(chosen, Some(TaskModel { agent: claude.clone(), id: "opus".into(), effort: None, since: 0 }));
+        assert_eq!(
+            chosen,
+            Some(TaskModel { agent: claude.clone(), id: "opus".into(), effort: None, fast: None, since: 0 })
+        );
         let model_arg = |engine: &Engine| {
             let (spec, _) = engine.session_spec(key, true, None).unwrap();
             spec.args.windows(2).find(|w| w[0] == "--model").map(|w| w[1].clone())

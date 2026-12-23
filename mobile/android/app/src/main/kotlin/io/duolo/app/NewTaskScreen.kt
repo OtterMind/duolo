@@ -1,5 +1,6 @@
 package io.duolo.app
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -33,7 +33,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,6 +60,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -69,8 +73,11 @@ import io.duolo.app.core.AddingProject
 import io.duolo.app.core.AgentOption
 import io.duolo.app.core.Command
 import io.duolo.app.core.Feature
+import io.duolo.app.core.Localizer
 import io.duolo.app.core.MessageImage
+import io.duolo.app.core.ModelOverview
 import io.duolo.app.core.ProjectOverview
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 /** What a row of the new task opens. */
@@ -141,6 +148,9 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
     val projectBase = chosen?.takeIf { it.repos.isEmpty() }?.repoBases?.values?.firstOrNull()
     val takesModel = model.availability(Feature.TASK_MODEL).isAvailable && chosen?.host == null
     val models = model.models(writerKind)
+    var effort by rememberSaveable(writerKind, account, chosenModel, takesModel) { mutableStateOf<String?>(null) }
+    var fast by rememberSaveable(writerKind, account, chosenModel, takesModel) { mutableStateOf<Boolean?>(null) }
+    var persistent by rememberSaveable(writerKind, account, chosenModel, takesModel) { mutableStateOf(false) }
     // Quick tasks are a project the computer lists: the switch at the top goes to it and back.
     // Quick tasks: the one open, else this computer's. One on another host (WSL) is picked from the project list.
     val quicks = overview?.projects.orEmpty().filter { it.quick }
@@ -150,6 +160,19 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
     val accounts = model.accounts?.agents?.firstOrNull { it.agent.kind == writerKind }?.accounts.orEmpty()
         .takeIf { it.size > 1 && chosen?.host == null && model.availability(Feature.TASK_ACCOUNT).isAvailable }
     LaunchedEffect(Unit) { model.loadAccounts() }
+    // Only the current account's catalog is available on the phone.
+    val tuning = models?.firstOrNull { if (chosenModel == null) it.default else it.id == chosenModel }
+        ?.takeIf { takesModel && (account == null || accounts?.any { a -> a.id == account && a.chosen } == true) }
+    val tuningPanel: (@Composable () -> Unit)? = if (tuning != null && (tuning.efforts.isNotEmpty() || tuning.defaultFast != null)) {
+        {
+            Column {
+                ModelControls(t, tuning, effort, fast, persistent,
+                    pick = { effort = it; persistent = false }, speed = { fast = it },
+                    toggle = { persistent = !persistent }, reset = { effort = null; fast = null; persistent = false })
+            }
+        }
+    } else null
+
     fun chooseProject(id: String) {
         if (id == project) return
         project = id
@@ -192,6 +215,8 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
                         account = account.takeIf { accounts != null }, repo = mainRepo,
                         branch = named.takeIf { multi && hasGit && it.isNotEmpty() },
                         repos = others, model = chosenModel.takeIf { takesModel },
+                        effort = (if (persistent) "persistent" else effort)?.takeIf { tuning?.efforts?.contains(it) == true },
+                        fast = fast.takeIf { tuning?.defaultFast != null },
                         bases = if (eachBase) bases.filterKeys { it in others } else emptyMap(),
                     )
                     model.submit(command) { ok ->
@@ -284,6 +309,10 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
                     OptionDivider()
                     val shown = chosenModel?.let { id -> models?.firstOrNull { it.id == id }?.label ?: id } ?: t("model.default")
                     OptionRow(t("model.title"), shown) { sheet = Pick.Model }
+                    if (tuningPanel != null) {
+                        OptionDivider()
+                        tuningPanel()
+                    }
                 }
                 val reviews = overview?.reviewsDisabled != true
                 if (accounts != null || reviews) {
@@ -369,6 +398,7 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
                 models.isEmpty() -> t("model.hintNoList")
                 else -> null
             },
+            pinned = tuningPanel, staysOpen = true,
         ) { chosenModel = it.ifEmpty { null } }
         Pick.Account -> ChoiceSheet(
             t("accountPick.title"),
@@ -401,6 +431,48 @@ private fun <T> Segmented(options: List<Pair<T, String>>, chosen: T, modifier: M
     }
 
 
+@Composable
+private fun ModelControls(
+    t: Localizer, info: ModelOverview, effort: String?, fast: Boolean?, persistent: Boolean,
+    pick: (String) -> Unit, speed: (Boolean) -> Unit, toggle: () -> Unit, reset: () -> Unit,
+) {
+    val steps = info.efforts.filterNot { it == "persistent" }
+    val level = if (persistent) "persistent" else effort ?: info.defaultEffort
+    val label = level?.let {
+        val key = "model.effort.$it"
+        t(key).takeUnless { name -> name == key } ?: it
+    } ?: t("model.default")
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        info.defaultFast?.let { inherited ->
+            Label(t("model.fast"), size = 15.sp)
+            Switch(fast ?: inherited, speed, Modifier.padding(start = 6.dp).semantics { contentDescription = t("model.fastHint") })
+        }
+        Spacer(Modifier.weight(1f))
+        if (steps.isNotEmpty()) Label(label, color = palette.muted, size = 15.sp)
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = reset, modifier = Modifier.semantics { contentDescription = t("model.effort.reset") }) {
+            Text("↺", fontSize = 22.sp)
+        }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (steps.size > 1) {
+            Slider(
+                value = (if (persistent) steps.lastIndex else steps.indexOfFirst { it == level }.coerceAtLeast(0)).toFloat(),
+                onValueChange = { pick(steps[it.roundToInt()]) }, steps = steps.size - 2,
+                valueRange = 0f..steps.lastIndex.toFloat(),
+                modifier = Modifier.weight(1f).semantics { contentDescription = t("model.effort"); stateDescription = label },
+            )
+        } else if (steps.isNotEmpty()) {
+            TextButton(onClick = { pick(steps.first()) }) { Text(t("model.effort")) }
+        }
+        if ("persistent" in info.efforts) {
+            TextButton(onClick = toggle, modifier = Modifier.semantics { contentDescription = t("model.effort.persistent"); selected = persistent }) {
+                Text("∞", fontSize = 22.sp, color = if (persistent) palette.green else palette.muted)
+            }
+        }
+    }
+}
+
 /** "Auto" in the account picker: no account is the empty id (the default account's). */
 private const val AUTO = "\u0000auto"
 
@@ -429,7 +501,7 @@ private data class ChoiceItem(val id: String, val title: String, val detail: Str
 
 /**
  * A list to choose one from: searchable when long, or when what is wanted may be typed ([typed] words the row that uses the
- * words searched for). Choosing closes it.
+ * words searched for).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -443,6 +515,7 @@ private fun ChoiceSheet(
     note: String? = null,
     /** An action kept in view above the list however long it is, such as adding a project. */
     pinned: (@Composable () -> Unit)? = null,
+    staysOpen: Boolean = false,
     choose: (String) -> Unit,
 ) {
     val t = LocalModel.current.t
@@ -459,14 +532,22 @@ private fun ChoiceSheet(
             runCatching { searching.requestFocus() }
         }
     }
+    val focus = LocalFocusManager.current
     val pick = { id: String ->
         choose(id)
-        dismiss()
+        if (staysOpen) {
+            query = ""
+            focus.clearFocus()
+        } else dismiss()
     }
     DuoloSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = items.size > 7 || typed != null)) {
         Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Label(title, Modifier.weight(1f).semantics { heading() }, size = 18.sp, weight = FontWeight.SemiBold)
-            IconButton(R.drawable.ic_x, t("common.cancel"), onClick = dismiss)
+            if (staysOpen) {
+                TextButton(onClick = dismiss) { Text(t("common.done")) }
+            } else {
+                IconButton(R.drawable.ic_x, t("common.cancel"), onClick = dismiss)
+            }
         }
         if (pinned != null) {
             Box(Modifier.padding(horizontal = 24.dp)) { pinned() }

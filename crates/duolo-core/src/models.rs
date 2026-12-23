@@ -24,6 +24,11 @@ pub struct ModelInfo {
     pub efforts: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_effort: Option<String>,
+    /// The agent's Fast service tier, absent when the model has no speed selector.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast_tier: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default_fast: bool,
 }
 
 impl ModelInfo {

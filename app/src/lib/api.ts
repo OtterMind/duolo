@@ -170,6 +170,9 @@ export interface Task {
     account: string | null;
     live: boolean;
     supportsEffort: boolean;
+    supportsSpeed?: boolean;
+    fast?: boolean | null;
+    defaultFast?: boolean | null;
     effort: string | null;
     defaultModel?: string | null;
     defaultEffort?: string | null;
@@ -1123,6 +1126,8 @@ export interface ModelInfo {
   hidden?: boolean;
   efforts?: string[];
   defaultEffort?: string;
+  fastTier?: string;
+  defaultFast?: boolean;
 }
 
 /** The models an agent offers with an account (`view.rs` `ModelsView`). */
@@ -1140,6 +1145,10 @@ export interface AgentModels {
   stale: boolean;
   modelOverridden?: boolean;
   effortOverridden?: boolean;
+  speedOverridden?: boolean;
+  terminalEffort?: boolean;
+  terminalSpeed?: boolean;
+  chatEffort?: boolean;
 }
 
 /** An agent of the user's own, as filled in under Settings → Agents. */
@@ -1478,6 +1487,8 @@ export interface NewTaskOptions {
   account?: string | null;
   /** The model the writer runs on, as the agent takes it; none: the agent's own default. */
   model?: string | null;
+  effort?: string | null;
+  fast?: boolean | null;
   /** A quick task's folder: one of the user's, used as it is; none: a new folder of its own. */
   dir?: string | null;
   /** The other repositories of the project the task changes too, besides `repo`. */
@@ -1617,6 +1628,8 @@ export const api = {
       images: opts.images?.length ? opts.images : null,
       account: opts.account ?? null,
       model: opts.model ?? null,
+      effort: opts.effort ?? null,
+      fast: opts.fast ?? null,
       dir: opts.dir ?? null,
       repos: opts.repos?.length ? opts.repos : null,
       bases: opts.bases && Object.keys(opts.bases).length ? opts.bases : null,
@@ -1759,8 +1772,8 @@ export const api = {
   /** `restart`：在终端里运行的马上接着同一次会话重新启动（否则下次启动生效）。 */
   setTaskPermission: (task: number, permission: Permission | null, restart = false) =>
     invoke<void>("set_task_permission", { task, permission, restart }),
-  setTaskModel: (task: number, agent: number, model: string | null, effort: string | null, restart: boolean) =>
-    invoke<void>("set_task_model", { task, agent, model, effort, restart }),
+  setTaskModel: (task: number, agent: number, model: string | null, effort: string | null, fast: boolean | null, restart: boolean) =>
+    invoke<void>("set_task_model", { task, agent, model, effort, fast, restart }),
   launchSettings: () => invoke<LaunchSettings>("launch_settings"),
   setLaunchSettings: (settings: LaunchSettings) => invoke<void>("set_launch_settings", { settings }),
   setReviewer: (task: number, kind: string) => invoke<void>("set_reviewer", { task, kind }),
@@ -1971,8 +1984,10 @@ export const api = {
   /** An agent's accounts; with a remote `task`, those on its host (a WSL distro has its own sign-ins). */
   agentAccounts: (agent: string, task?: number) => onHostOf<AgentAccount[]>(task, "agent_accounts", { agent }),
   /** The models an agent offers with an account; `refresh` other than `never` may list them again (seconds). */
-  agentModels: (agent: string, account: string | null, refresh: "never" | "stale" | "now", task?: number) =>
-    onHostOf<AgentModels>(task, "agent_models", { agent, account, refresh }),
+  agentModels: (agent: string, account: string | null, refresh: "never" | "stale" | "now", target?: number | string) =>
+    typeof target === "string"
+      ? onHost<AgentModels>(target, "agent_models", { agent, account, refresh })
+      : onHostOf<AgentModels>(target, "agent_models", { agent, account, refresh }),
   chooseAccount: (agent: string, id: string, task?: number) => onHostOf<void>(task, "choose_account", { agent, id }),
   removeAccount: (agent: string, id: string) => invoke<void>("remove_account", { agent, id }),
   /** Spends one of the account's usage-limit resets (Codex's); what it did. */

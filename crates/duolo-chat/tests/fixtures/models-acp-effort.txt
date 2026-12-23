@@ -1,0 +1,9 @@
+>> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+<< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}
+>> {"jsonrpc":"2.0","id":2,"method":"session/new","params":{}}
+<< {"jsonrpc":"2.0","id":2,"result":{"sessionId":"s","configOptions":[{"id":"model","type":"select","category":"model","currentValue":"one","options":[{"value":"one"},{"value":"two"}]},{"id":"budget","type":"select","category":"thought_level","currentValue":"small","options":[{"value":"small"}]}]}}
+>> {"jsonrpc":"2.0","id":3,"method":"session/set_config_option","params":{}}
+<< {"jsonrpc":"2.0","id":3,"result":{"configOptions":[{"id":"new-budget","type":"select","category":"thought_level","currentValue":"normal","options":[{"group":"sizes","options":[{"value":"normal"},{"value":"deep"},{"value":"deep"}]}]}]}}
+>> {"jsonrpc":"2.0","id":4,"method":"session/set_config_option","params":{}}
+<< {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"{configId} {value}"}}}}
+<< {"jsonrpc":"2.0","id":4,"result":{}}

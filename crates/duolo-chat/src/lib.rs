@@ -129,6 +129,8 @@ pub struct Spec {
     /// chat stops with that reason instead of opening a new one and sending the first prompt again (the
     /// conversation stays where it is, for the terminal to resume).
     pub require_session: bool,
+    /// A saved startup id without any turns may be replaced if the server explicitly reports no record.
+    pub recover_empty_session: bool,
     /// ACP: the `_meta` sent when opening, loading or resuming the session (Duolo's instructions, for an agent
     /// that takes them there).
     pub session_meta: Option<serde_json::Value>,
@@ -150,6 +152,8 @@ pub struct Spec {
     pub model: Option<String>,
     /// Reasoning effort requested for this model, where supported.
     pub effort: Option<String>,
+    /// A speed override independent of reasoning effort.
+    pub fast: Option<bool>,
     /// Optional ACP extension for session-free model discovery.
     pub acp_model_list: Option<String>,
     /// The selected provider may accept models outside its advertised catalog.
@@ -160,6 +164,7 @@ pub struct Spec {
 struct ModelSelection {
     model: Option<String>,
     effort: Option<String>,
+    fast: Option<bool>,
 }
 
 /// Effort ids are protocol values. Keep the agent's order and ignore empty and duplicate entries.
@@ -319,6 +324,8 @@ pub enum Entry {
 pub enum Update {
     /// 这次用的会话编号：新开的，或者接回的。
     Session(String),
+    /// The server confirmed that this empty task's saved startup id has no backing record.
+    EmptySession(String),
     /// A message of the user's that went to the agent just now, with its images.
     Sent {
         text: String,
@@ -664,15 +671,15 @@ impl Chat {
     }
 
     /// Defaults reported when opening this conversation without a model override.
-    pub fn model_defaults(&self) -> (Option<String>, Option<String>) {
+    pub fn model_defaults(&self) -> (Option<String>, Option<String>, Option<bool>) {
         let defaults = &self.link.inner().model_defaults;
-        (defaults.model.clone(), defaults.effort.clone())
+        (defaults.model.clone(), defaults.effort.clone(), defaults.fast)
     }
 
     /// Schedule a model change without interrupting a turn or waiting for protocol requests.
-    pub fn set_model(&self, model: Option<String>, effort: Option<String>) {
+    pub fn set_model(&self, model: Option<String>, effort: Option<String>, fast: Option<bool>) {
         if self.can_set_model() {
-            self.link.inner().pending_model = Some(ModelSelection { model, effort });
+            self.link.inner().pending_model = Some(ModelSelection { model, effort, fast });
             self.link.shared.wake.notify_all();
         }
     }

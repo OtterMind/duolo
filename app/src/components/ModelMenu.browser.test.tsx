@@ -53,6 +53,43 @@ const chip = () => document.querySelector<HTMLButtonElement>(".model-picker .chi
 const items = () => [...document.querySelectorAll<HTMLButtonElement>(".model-picker .menu-item")];
 
 describe("ModelMenu", () => {
+  it("uses the project host's default model and only its advertised controls", async () => {
+    const remote = vi.fn();
+    mockIPC((cmd, args) => {
+      if (cmd !== "host_call") return;
+      remote(args);
+      return models({ terminal: false, chatEffort: true, models: [
+        { id: "test", default: true, efforts: ["one", "two"], defaultEffort: "one" },
+      ] });
+    }, { shouldMockEvents: true });
+    const pick = vi.fn();
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root!.render(
+      <ModelMenu agent="remote" account={null} host="wsl:Test" surface="chat" listed value={null} onPick={pick} />,
+    ));
+    expect(remote).toHaveBeenCalledWith({
+      host: "wsl:Test", method: "agent_models", args: { agent: "remote", account: null, refresh: "never" },
+    });
+    act(() => chip().click());
+    expect(document.querySelector(".effort-fast, .effort-persistent")).toBeNull();
+    const slider = document.querySelector<HTMLInputElement>(".effort-track input")!;
+    expect(slider.max).toBe("1");
+    act(() => {
+      slider.value = "1";
+      slider.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(pick).toHaveBeenCalledWith({ id: "", typed: false, effort: "two", fast: null });
+  });
+
+  it("drops chat-only tuning exactly once when switching to a terminal", async () => {
+    const value = { id: "opus", typed: false, effort: "deep", fast: true };
+    const { picks, redraw } = await render(models({
+      terminal: false, chatEffort: true, models: [{ id: "opus", efforts: ["deep"], fastTier: "fast" }],
+    }), "chat", value);
+    await redraw("terminal", value);
+    expect(picks).toEqual([null]);
+  });
+
   it("starts on Default and picks one of the agent's models", async () => {
     const { picks } = await render(models(), "terminal", null);
     expect(chip().textContent).toContain("Default");
@@ -65,6 +102,7 @@ describe("ModelMenu", () => {
     ]);
     act(() => items()[2].click());
     expect(picks).toEqual([{ id: "haiku", typed: false }]);
+    expect(chip().getAttribute("aria-expanded")).toBe("true");
   });
 
   it("looks a stale list up again in the background", async () => {

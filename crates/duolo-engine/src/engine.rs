@@ -142,6 +142,9 @@ pub struct TaskOptions {
     pub account: Option<String>,
     /// The model the writer uses, as the agent takes it, see [`Task::model`]; None: the agent's own default.
     pub model: Option<String>,
+    /// Optional overrides for the first turn, independent of pinning a model.
+    pub effort: Option<String>,
+    pub fast: Option<bool>,
     /// A quick task's folder (scratch project only): an existing folder of the user's to run in, as it is. None: a new
     /// empty folder of its own inside the scratch project.
     pub dir: Option<PathBuf>,
@@ -282,8 +285,14 @@ pub(crate) fn check_repo_in(root: &Path, repo: &Path) -> Result<()> {
 
 /// The model chosen for a new task's writer, `kind`.
 fn model_of(opts: &TaskOptions, kind: &AgentKind) -> Option<duolo_core::TaskModel> {
-    let id = opts.model.as_deref().map(str::trim).filter(|m| !m.is_empty())?;
-    Some(duolo_core::TaskModel { agent: kind.clone(), id: id.to_string(), effort: None, since: 0 })
+    let id = opts.model.as_deref().unwrap_or_default().trim();
+    (!id.is_empty() || opts.effort.is_some() || opts.fast.is_some()).then(|| duolo_core::TaskModel {
+        agent: kind.clone(),
+        id: id.to_owned(),
+        effort: opts.effort.clone(),
+        fast: opts.fast,
+        since: 0,
+    })
 }
 
 /// 新任务的标题：选项里给了就用它，否则取需求的第一行。
@@ -1528,8 +1537,23 @@ impl Engine {
             }
         }
         // Kept only if it can go on its command line, as when changed in the footer.
-        if model_of(opts, &writer).is_some_and(|m| !duolo_agent::is_model_name(&m.id)) {
-            return Err(UserError::ModelInvalid.into());
+        if let Some(choice) = model_of(opts, &writer) {
+            if !choice.id.is_empty() && !duolo_agent::is_model_name(&choice.id) {
+                return Err(UserError::ModelInvalid.into());
+            }
+            if choice.fast.is_some() || choice.effort.is_some() {
+                let account = opts.account.clone().unwrap_or_else(|| self.chosen_account(&writer).id());
+                let surface = self.surface_for(&writer, opts.surface.unwrap_or_else(|| self.default_surface()));
+                let model = (!choice.id.is_empty()).then_some(choice.id.as_str());
+                self.check_model_controls(
+                    self.agents.get(&writer)?,
+                    &account,
+                    surface == Surface::Chat,
+                    model,
+                    choice.effort.as_deref(),
+                    choice.fast,
+                )?;
+            }
         }
         // A quick task looks for no repository: it runs in a folder, without git.
         if self.is_scratch(project) {
@@ -3084,12 +3108,12 @@ impl Engine {
     /// Gets its hooks ready: clears the events left from last time, and writes the settings file handed over at its
     /// start (its path), or merges Duolo's hooks into the agent's own file (the events' folder then). None without
     /// hooks.
-    fn prepare_hooks(&self, key: AgentKey, plugin: &Plugin) -> Option<String> {
+    fn prepare_hooks(&self, key: AgentKey, plugin: &Plugin, fast: Option<bool>) -> Option<String> {
         let program = self.hook_program.as_ref()?;
         let command = format!("\"{}\" {}", program.display(), duolo_core::hook::HOOK_ARG);
         let version = plugin.version();
         let dir = self.hook_dir(key);
-        if let Some(settings) = plugin.hook_settings(&command, version.as_deref()) {
+        if let Some(settings) = plugin.launch_settings(&command, version.as_deref(), fast) {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).ok()?;
             let file = dir.with_extension("settings.json");
@@ -3141,7 +3165,12 @@ impl Engine {
         };
         let prompt = prompt.map(|p| if images.is_empty() { p } else { plugin.with_image_refs(&p, &images) });
         let session = if resume { agent.session.as_deref() } else { assigned };
-        let hooks = self.prepare_hooks(key, plugin);
+        let prefs = self.launch_prefs(key);
+        let model = self.terminal_model(key).model;
+        let fast = plugin.speed_setting().and_then(|_| self.chosen_fast(key)).filter(|_| {
+            !plugin.sets_speed(&prefs.args) && !plugin.sets_model(&prefs.args) && self.chosen_model(key) == model
+        });
+        let hooks = self.prepare_hooks(key, plugin, fast);
         let text = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer);
         let instructions =
             text.clone().filter(|_| !plugin.instructions_option().is_some_and(|o| self.refuses(Some(&agent.kind), o)));
@@ -3152,11 +3181,9 @@ impl Engine {
         let brief = self.prepare_bot_instructions(key, plugin, false, text.as_deref(), passed)?;
         let rebrief = Self::with_bot_brief(brief, None).filter(|_| resume);
         let prompt = if resume { prompt } else { Self::with_bot_brief(brief, prompt) };
-        let prefs = self.launch_prefs(key);
         let mut args = prefs.args.clone();
         args.extend(self.tool_args(key, plugin));
-        let model = self.terminal_model(key).model;
-        args.extend(self.terminal_effort_args(key, model.as_deref(), &prefs.args));
+        args.extend(self.terminal_tuning_args(key, model.as_deref(), &prefs.args, hooks.is_some()));
         let start = Start {
             role: agent.role,
             resume,

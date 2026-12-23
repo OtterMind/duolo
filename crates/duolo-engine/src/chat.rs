@@ -34,8 +34,8 @@ impl Engine {
         self.agents.get(kind).is_ok_and(|p| p.chat().is_some())
     }
 
-    /// 新的写代码的 Agent 用什么方式运行：想要聊天但它不支持时用终端。
-    pub(crate) fn surface_for(&self, kind: &AgentKind, wanted: Surface) -> Surface {
+    /// Resolve the requested surface for a new writer, including chat-only agents.
+    pub fn surface_for(&self, kind: &AgentKind, wanted: Surface) -> Surface {
         match wanted {
             _ if self.chat_only(kind) => Surface::Chat,
             Surface::Chat if self.supports_chat(kind) => Surface::Chat,
@@ -55,7 +55,7 @@ impl Engine {
     /// 换个方式运行写代码的 Agent：结束现在的进程，接着同一次会话在新的方式下启动。记下这次的选择，新任务照着用。
     pub fn set_surface(&mut self, task: TaskId, surface: Surface) -> Result<()> {
         let key = self.writer_key(task)?;
-        let kind = self.check_surface(task, surface)?;
+        let (kind, fresh) = self.check_surface(task, surface)?;
         if self.surface_of(key) != surface {
             self.available_agent(&kind)?;
         }
@@ -64,16 +64,34 @@ impl Engine {
             return self.start_agent(key);
         }
         self.update(|state| {
-            if let Some(agent) = state.task_mut(task).and_then(|t| t.agent_mut(key.agent)) {
-                agent.surface = surface;
+            let task = state.task_mut(task).ok_or(UserError::TaskNotFound)?;
+            if fresh && !Self::blank_writer(task, key) {
+                return Err(UserError::TaskChanged.into());
             }
+            let agent = task.agent_mut(key.agent).ok_or(UserError::TaskChanged)?;
+            if fresh {
+                // Do not resume the folder's latest conversation for an empty terminal.
+                agent.launched = false;
+            }
+            agent.surface = surface;
             Ok(())
         })?;
         self.relaunch(key)
     }
 
-    /// Whether the writer can move to `surface` now; its kind.
-    fn check_surface(&mut self, task: TaskId, surface: Surface) -> Result<AgentKind> {
+    fn blank_writer(task: &duolo_core::Task, key: AgentKey) -> bool {
+        !Self::has_request(task)
+            && task.agent(key.agent).is_some_and(|a| {
+                a.role == duolo_core::AgentRole::Writer
+                    && !a.imported
+                    && a.session.is_none()
+                    && a.prompt.is_none()
+                    && a.resume_note.is_none()
+            })
+    }
+
+    /// Returns the writer kind and whether to start fresh instead of resuming a launched terminal.
+    fn check_surface(&mut self, task: TaskId, surface: Surface) -> Result<(AgentKind, bool)> {
         let key = self.writer_key(task)?;
         let kind = self.state.task(task).and_then(|t| t.agent(key.agent)).map(|a| a.kind.clone()).context("agent")?;
         if surface == Surface::Chat && !self.supports_chat(&kind) {
@@ -88,6 +106,14 @@ impl Engine {
         let started = agent.is_some_and(|a| a.launched);
         let continues = self.agents.get(&kind).is_ok_and(|p| p.chat_continues_terminal());
         let moving = surface == Surface::Chat && self.surface_of(key) == Surface::Terminal && started;
+        // Some terminals only create a session on the first message. Waiting for its id cannot help yet.
+        if moving
+            && self.state.task(task).is_some_and(|t| self.can_name(t) && Self::blank_writer(t, key))
+            && self.terminal_untouched(key)
+            && self.chat_never_started(task)
+        {
+            return Ok((kind, true));
+        }
         if moving && !continues {
             return Err(UserError::ChatCannotContinue.into());
         }
@@ -123,7 +149,7 @@ impl Engine {
                 return Err(UserError::ChatCannotContinue.into());
             }
         }
-        Ok(kind)
+        Ok((kind, false))
     }
 
     /// 结束现在的进程，接着同一次会话重新启动（换了运行方式、换了权限）。
@@ -192,18 +218,30 @@ impl Engine {
         let prompt = agent.prompt.clone().or_else(|| Self::has_request(task).then(|| task.prompt.clone()));
         // Older versions saved ids from startup notifications, before a conversation
         // existed. Only discard one if both the transcript and the current turn history are empty.
-        let empty_session = !fresh
+        let startup_id = !fresh
             && !agent.imported
             && agent.launched
             && prompt.is_none()
             && agent.resume_note.is_none()
+            && agent.session.is_some();
+        let empty_session = startup_id
             && agent.session.as_deref().is_some_and(|id| {
                 let home = self.live.home.with_vars(env.iter().cloned());
                 plugin.session_file_missing(task.folder(), &home, id)
             })
             && self.chat_never_started(key.task);
         let resumed = !fresh && agent.launched && !empty_session;
+        // Some protocols can only establish that a startup id was never persisted by asking the server.
+        let recover_empty_session = resumed
+            && startup_id
+            && agent.role == AgentRole::Writer
+            && self.can_name(task)
+            && self.chat_never_started(key.task);
         let model = self.chosen_model(key);
+        let fast = self.chosen_fast(key);
+        if let Some(enabled) = fast.filter(|_| plugin.speed_setting().is_some()) {
+            launch.args.extend(plugin.speed_args(enabled, &launch.args));
+        }
         let effort = self.chosen_effort(key);
         if let Some(level) = &effort {
             launch.args.extend(plugin.effort_args(level, &launch.args, true));
@@ -223,6 +261,7 @@ impl Engine {
             // task works there (then it is not picked up, see `require_session`).
             resume_latest: resumed && agent.session.is_none() && !crate::live::shares_folder(&self.state, key),
             require_session: resumed,
+            recover_empty_session,
             session_meta,
             prompt: if resumed { prompt.clone() } else { Self::with_bot_brief(brief, prompt.clone()) },
             images: if resumed || prompt.is_none() { Vec::new() } else { self.request_images(key)? },
@@ -234,6 +273,7 @@ impl Engine {
             allow_unlisted_model: self.accounts.used.get(&key).is_some_and(|account| !plugin.strict_models(account)),
             model,
             effort,
+            fast,
         };
         let session_env = self.tool_session(key);
         if protocol == Protocol::Acp && !session_env.is_empty() {
@@ -303,7 +343,14 @@ impl Engine {
     fn chat_never_started(&self, task: TaskId) -> bool {
         let Ok(events) = self.live.log.since(task, 0) else { return false };
         matches!(
-            events.iter().rev().map(|e| &e.kind).find(|kind| !matches!(kind, EventKind::Status { .. })),
+            events.iter().rev().map(|e| &e.kind).find(|kind| !matches!(
+                kind,
+                EventKind::Status { .. }
+                    | EventKind::Diff { .. }
+                    | EventKind::WriterChanged { .. }
+                    | EventKind::TaskRenamed { .. }
+                    | EventKind::ModelUnavailable { .. }
+            )),
             Some(EventKind::TaskCreated { .. } | EventKind::ConversationStarted)
         )
     }
@@ -416,6 +463,23 @@ impl Engine {
         for update in updates {
             match update {
                 Update::Session(id) => self.chat_session(key, id),
+                Update::EmptySession(id) => {
+                    let _ = self.update(|state| {
+                        let task = state.task_mut(key.task).ok_or(UserError::TaskNotFound)?;
+                        if !Self::has_request(task) {
+                            if let Some(agent) = task.agent_mut(key.agent).filter(|a| {
+                                a.session.as_ref() == Some(&id)
+                                    && !a.imported
+                                    && a.prompt.is_none()
+                                    && a.resume_note.is_none()
+                            }) {
+                                agent.session = None;
+                                agent.launched = false;
+                            }
+                        }
+                        Ok(())
+                    });
+                }
                 Update::Sent { text, delivery, .. } if self.take_notice(key.task, &text) => {
                     self.chat_delivered(key, delivery);
                     self.record(key.task, EventKind::Notice { agent: key.agent, text });
@@ -764,6 +828,114 @@ mod tests {
     fn idle_terminal_fixture() {
         println!("\x1b[?2004h");
         std::thread::sleep(Duration::from_secs(30));
+    }
+
+    fn blank_terminal() -> (tempfile::TempDir, Engine, AgentKey) {
+        let (dir, mut engine, project) = engine_with_protocol(
+            "claude-empty.txt",
+            "claude",
+            r#"[start]
+args = ["chat::tests::idle_terminal_fixture", "--exact", "--ignored", "--nocapture"]
+[transcript]
+format = "claude"
+home = ".fake"
+"#,
+        );
+        let opts = crate::TaskOptions {
+            writer: Some(AgentKind("fake".into())),
+            surface: Some(Surface::Terminal),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        assert!(engine.state().task(task).unwrap().agent(key.agent).unwrap().launched);
+        (dir, engine, key)
+    }
+
+    #[test]
+    fn blank_terminal_switches_to_chat_before_the_first_message() {
+        let (_dir, mut engine, key) = blank_terminal();
+        engine.record(key.task, EventKind::Diff { files: 0, insertions: 0, deletions: 0 });
+        engine.record(key.task, EventKind::WriterChanged { from: 0, to: key.agent, kind: "fake".into() });
+        engine.record(key.task, EventKind::Status { agent: key.agent, status: "idle".into() });
+        engine.set_surface(key.task, Surface::Chat).unwrap();
+        assert_eq!(engine.surface_of(key), Surface::Chat);
+        assert!(!engine.state().task(key.task).unwrap().agent(key.agent).unwrap().launched);
+        engine.queue_message(key, "Hello");
+        let engine = Mutex::new(engine);
+        let events = wait_for(&engine, "first reply", |e| message(e, Speaker::Agent, "Hi"));
+        assert!(message(&events, Speaker::User, "Hello"));
+        engine.lock().unwrap().shutdown();
+    }
+
+    #[test]
+    fn empty_chat_survives_a_terminal_round_trip_and_recovers_a_legacy_startup_id() {
+        let (_dir, mut engine, project) = engine_with_protocol(
+            "codex-resume-fails.txt",
+            "codex",
+            r#"[start]
+args = ["chat::tests::idle_terminal_fixture", "--exact", "--ignored", "--nocapture"]
+resume_session_args = ["{session}"]
+[transcript]
+format = "codex"
+home = ".fake"
+"#,
+        );
+        let opts = crate::TaskOptions {
+            writer: Some(AgentKind("fake".into())),
+            surface: Some(Surface::Chat),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let ready = |engine: &mut Engine| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while engine.chats.get_mut(&key).unwrap().status() != duolo_chat::Status::Idle {
+                assert!(!engine.chat_session_lost(key) && Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            engine.poll_events();
+            let agent = engine.state().task(task).unwrap().agent(key.agent).unwrap();
+            assert!(!agent.launched && agent.session.is_none());
+        };
+        engine.start_agent(key).unwrap();
+        ready(&mut engine);
+        for legacy in [false, true] {
+            if legacy {
+                engine.chat_session(key, "t-1".into());
+            }
+            engine.set_surface(task, Surface::Terminal).unwrap();
+            assert!(engine.sessions.contains_key(&key));
+            engine.set_surface(task, Surface::Chat).unwrap();
+            ready(&mut engine);
+        }
+        // The same server error must not replace a thread with a recorded message.
+        engine.chat_session(key, "t-1".into());
+        engine.record(task, event_of(key, Entry::User("Keep this conversation".into())));
+        engine.set_surface(task, Surface::Terminal).unwrap();
+        engine.set_surface(task, Surface::Chat).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !engine.chat_session_lost(key) {
+            engine.poll_events();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(engine.state().task(task).unwrap().agent(key.agent).unwrap().session.as_deref(), Some("t-1"));
+        engine.shutdown();
+    }
+
+    #[test]
+    fn terminal_input_waits_for_a_session_even_before_the_first_report() {
+        let (_dir, mut engine, key) = blank_terminal();
+        for bytes in [b"draft".as_slice(), b"\r"] {
+            engine.write(key, bytes).unwrap();
+            let err = engine.set_surface(key.task, Surface::Chat).unwrap_err();
+            assert_eq!(err.downcast_ref(), Some(&UserError::SessionNotKnownYet));
+            assert_eq!(engine.surface_of(key), Surface::Terminal);
+            assert!(engine.sessions.contains_key(&key));
+        }
+        engine.shutdown();
     }
 
     #[test]

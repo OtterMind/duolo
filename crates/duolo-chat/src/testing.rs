@@ -135,9 +135,9 @@ fn serve(fixture: &str, input: impl BufRead, output: &mut impl Write) {
             }
             let encoded = json!(answer).to_string();
             let mut text = message.to_string().replace("{answer}", &encoded[1..encoded.len() - 1]);
-            // Let a recorded response echo the model and effort sent with this turn.
-            if kind == "turn/start" {
-                for field in ["model", "effort"] {
+            // Let a recorded response echo the model settings sent with this turn.
+            if matches!(kind.as_str(), "turn/start" | "session/set_config_option") {
+                for field in ["model", "effort", "serviceTierForTurn", "configId", "value"] {
                     let encoded = json!(received["params"][field].as_str().unwrap_or_default()).to_string();
                     text = text.replace(&format!("{{{field}}}"), &encoded[1..encoded.len() - 1]);
                 }

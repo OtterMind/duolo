@@ -122,6 +122,9 @@ data class ModelOverview(
     val description: String = "",
     /** The one used when none is chosen. */
     val default: Boolean = false,
+    val efforts: List<String> = emptyList(),
+    val defaultEffort: String? = null,
+    val defaultFast: Boolean? = null,
 ) {
     /** What the lists show. */
     val label: String get() = name.ifEmpty { id }
@@ -873,6 +876,8 @@ sealed interface Command {
         @EncodeDefault(EncodeDefault.Mode.NEVER) val repos: List<String> = emptyList(),
         /** The writer's model ([ModelOverview.id]); null: its default. Needs [Feature.TASK_MODEL]. */
         @EncodeDefault(EncodeDefault.Mode.NEVER) val model: String? = null,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val effort: String? = null,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val fast: Boolean? = null,
         /** The branch each of [repos] starts from, by name; one not here starts from the project's default. Needs
          *  [Feature.REPO_BASES]. */
         @EncodeDefault(EncodeDefault.Mode.NEVER) val bases: Map<String, String> = emptyMap(),
@@ -1108,7 +1113,7 @@ sealed interface Command {
                 images.isNotEmpty() -> Feature.IMAGES
                 bases.isNotEmpty() -> Feature.REPO_BASES
                 repo != null || branch != null || repos.isNotEmpty() -> Feature.MULTI_REPO
-                model != null -> Feature.TASK_MODEL
+                model != null || effort != null || fast != null -> Feature.TASK_MODEL
                 else -> null
             }
             is CreateProject -> if (urls.isNotEmpty() || path != null) Feature.PROJECT_SOURCES else Feature.CREATE_PROJECT

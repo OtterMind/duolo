@@ -165,6 +165,8 @@ pub async fn create_task(
     images: Option<Vec<Image>>,
     account: Option<String>,
     model: Option<String>,
+    effort: Option<String>,
+    fast: Option<bool>,
     dir: Option<String>,
     repos: Option<Vec<String>>,
     bases: Option<std::collections::BTreeMap<String, String>>,
@@ -172,7 +174,7 @@ pub async fn create_task(
     blocking(app, move |state| {
         host::create_task(
             state, project, prompt, repo, base, branch, writer, reviewer, surface, issue, permission, images, account,
-            model, dir, repos, bases,
+            model, effort, fast, dir, repos, bases,
         )
     })
     .await
@@ -924,9 +926,10 @@ pub async fn set_task_model(
     agent: u32,
     model: Option<String>,
     effort: Option<String>,
+    fast: Option<bool>,
     restart: bool,
 ) -> Res<()> {
-    blocking(app, move |state| host::set_task_model(state, task, agent, model, effort, restart)).await
+    blocking(app, move |state| host::set_task_model(state, task, agent, model, effort, fast, restart)).await
 }
 
 /// 设置里的权限和每种 Agent 多带的参数、环境变量。

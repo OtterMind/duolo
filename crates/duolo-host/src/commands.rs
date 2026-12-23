@@ -563,12 +563,12 @@ host_commands! {
         host.engine().set_task_permission(TaskId(task), permission, restart)
     }
 
-    /// Updates the model and reasoning effort together, with at most one confirmed restart.
-    fn set_task_model(host, task: u64, agent: u32, model: Option<String>, effort: Option<String>, restart: bool) -> () {
+    /// Updates the model, effort and speed together, with at most one confirmed restart.
+    fn set_task_model(host, task: u64, agent: u32, model: Option<String>, effort: Option<String>, fast: Option<bool>, restart: bool) -> () {
         if restart {
             launches();
         }
-        host.engine().set_task_model(key(task, agent), model, effort, restart)
+        host.engine().set_task_model(key(task, agent), model, effort, fast, restart)
     }
 
     fn start_reviewer(host, task: u64) -> u32 {
@@ -648,6 +648,10 @@ host_commands! {
             account: target.account_id(),
             model_overridden: target.model_overridden,
             effort_overridden: target.effort_overridden,
+            speed_overridden: target.speed_overridden,
+            terminal_effort: target.terminal_effort,
+            terminal_speed: target.terminal_speed,
+            chat_effort: target.chat_effort,
             terminal: list.as_ref().is_some_and(|l| l.terminal),
             checked_at: list.as_ref().map(|l| l.checked_at),
             models: list.map(|l| l.models).unwrap_or_default(),
@@ -675,6 +679,8 @@ host_commands! {
         images: Option<Vec<duolo_core::Image>>,
         account: Option<String>,
         model: Option<String>,
+        effort: Option<String>,
+        fast: Option<bool>,
         dir: Option<String>,
         repos: Option<Vec<String>>,
         bases: Option<std::collections::BTreeMap<String, String>>,
@@ -695,6 +701,8 @@ host_commands! {
             origin: None,
             images: images.unwrap_or_default(),
             model,
+            effort,
+            fast,
             dir: dir.map(PathBuf::from),
             repos: repos.unwrap_or_default().into_iter().map(PathBuf::from).collect(),
             bases: bases.unwrap_or_default().into_iter().map(|(repo, base)| (PathBuf::from(repo), base)).collect(),

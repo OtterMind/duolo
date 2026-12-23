@@ -265,6 +265,8 @@ extension JSONValue {
                 kinds.append("models")
                 #expect(agent == "claude" && request == "r6" && models.map(\.id) == ["opus", "sonnet"] && models[0].default && models[0].label == "Opus")
                 #expect(models[1].label == "sonnet" && !models[1].default)
+                #expect(models[0].efforts == ["one", "deep"] && models[0].defaultEffort == "one")
+                #expect(models[0].defaultFast == false && models[1].defaultFast == nil && models[1].efforts.isEmpty)
             case .agentIcon(let icon, let request):
                 kinds.append("agentIcon")
                 #expect(request == "r7" && icon.kind == "my-agent" && icon.icon == "3f2a9c0b1d4e5f60" && icon.width == 24.5 && icon.height == 16.5)

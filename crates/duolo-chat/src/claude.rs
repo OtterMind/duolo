@@ -100,7 +100,7 @@ impl Driver for Claude {
             return Err(crate::not_picked_up());
         }
         let init = wait(&link.rpc.request("initialize", json!({})), Some(SETUP_TIMEOUT))?;
-        link.models(models(&init["models"]));
+        link.models(models(&init, spec.fast.is_none()));
         if let Some(model) = &spec.model {
             // It refuses one it doesn't know, staying on the one it was on.
             let set = link.rpc.request("set_model", json!({"model": model}));
@@ -142,7 +142,7 @@ impl Driver for Claude {
 
     fn list_models(&self, link: &Link, _spec: &Spec) -> Result<Vec<ModelInfo>, Failure> {
         let init = wait(&link.rpc.request("initialize", json!({})), Some(SETUP_TIMEOUT))?;
-        Ok(models(&init["models"]))
+        Ok(models(&init, true))
     }
 
     fn interrupt(&self, link: &Link) {
@@ -161,8 +161,9 @@ impl Driver for Claude {
 
 /// The models `initialize` lists. Its `default` entry is left out (Duolo offers the default itself): the one it
 /// stands for is marked instead.
-fn models(list: &Value) -> Vec<ModelInfo> {
-    let list = list.as_array().map(Vec::as_slice).unwrap_or_default();
+fn models(init: &Value, inherited: bool) -> Vec<ModelInfo> {
+    let list = init["models"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let available = matches!(init["fast_mode_disabled_reason"].as_str(), None | Some("sdk_opt_in_required"));
     let default = list.iter().find(|m| m["value"] == "default").and_then(|m| m["resolvedModel"].as_str());
     let mut marked = false;
     list.iter()
@@ -176,6 +177,9 @@ fn models(list: &Value) -> Vec<ModelInfo> {
                 description: m["description"].as_str().unwrap_or_default().to_string(),
                 default: is_default,
                 efforts: crate::efforts(&m["supportedEffortLevels"], Value::as_str),
+                default_effort: m["defaultEffortLevel"].as_str().map(str::to_owned),
+                fast_tier: (available && m["supportsFastMode"] == true).then(|| "fast".into()),
+                default_fast: inherited && m["supportsFastMode"] == true && init["fast_mode_state"] == "on",
                 ..ModelInfo::default()
             })
         })

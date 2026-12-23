@@ -12,7 +12,8 @@ public enum Command: Codable, Hashable, Sendable {
     /// `Feature.repoBases`.
     case createTask(
         project: String, prompt: String, base: String?, writer: String?, reviewer: String?, images: [MessageImage] = [], account: String? = nil,
-        repo: String? = nil, branch: String? = nil, repos: [String] = [], model: String? = nil, bases: [String: String] = [:])
+        repo: String? = nil, branch: String? = nil, repos: [String] = [], model: String? = nil, bases: [String: String] = [:],
+        effort: String? = nil, fast: Bool? = nil)
     /// Adds a project to the computer's projects folder: a clone of `url` (into a folder `name`, else named after it), or
     /// an empty repository `name`. A clone's progress is in `Overview.adding`. Needs `Feature.createProject`; `urls`
     /// (cloned one after another into the folder `name`, one project) and `path` (a folder on the computer, as
@@ -129,15 +130,16 @@ public enum Command: Codable, Hashable, Sendable {
         case .resetUsageLimit: Feature.resetLimits
         case .decideFindingSeen: Feature.decideSeen
         case .findingsLooked: Feature.findingsLooked
-        case .setTaskAccount, .createTask(_, _, _, _, _, _, .some, _, _, _, _, _): Feature.taskAccount
+        case .setTaskAccount, .createTask(_, _, _, _, _, _, .some, _, _, _, _, _, _, _): Feature.taskAccount
         case .restartAgent: Feature.restartAgent
         case .setSurface: Feature.setSurface
         case .createPr, .mergeTask: Feature.deliver
         case .sendMessage(_, _, let images) where !images.isEmpty: Feature.images
-        case .createTask(_, _, _, _, _, let images, _, _, _, _, _, _) where !images.isEmpty: Feature.images
-        case .createTask(_, _, _, _, _, _, _, _, _, _, _, let bases) where !bases.isEmpty: Feature.repoBases
-        case .createTask(_, _, _, _, _, _, _, let repo, let branch, let repos, _, _) where repo != nil || branch != nil || !repos.isEmpty: Feature.multiRepo
-        case .createTask(_, _, _, _, _, _, _, _, _, _, .some, _): Feature.taskModel
+        case .createTask(_, _, _, _, _, let images, _, _, _, _, _, _, _, _) where !images.isEmpty: Feature.images
+        case .createTask(_, _, _, _, _, _, _, _, _, _, _, let bases, _, _) where !bases.isEmpty: Feature.repoBases
+        case .createTask(_, _, _, _, _, _, _, let repo, let branch, let repos, _, _, _, _) where repo != nil || branch != nil || !repos.isEmpty: Feature.multiRepo
+        case .createTask(_, _, _, _, _, _, _, _, _, _, let model, _, let effort, let fast)
+            where model != nil || effort != nil || fast != nil: Feature.taskModel
         case .createProject(_, _, let urls, let path) where !urls.isEmpty || path != nil: Feature.projectSources
         case .createProject: Feature.createProject
         default: nil
@@ -147,7 +149,7 @@ public enum Command: Codable, Hashable, Sendable {
     /// The images that go with it.
     public var images: [MessageImage] {
         switch self {
-        case .sendMessage(_, _, let images), .createTask(_, _, _, _, _, let images, _, _, _, _, _, _): images
+        case .sendMessage(_, _, let images), .createTask(_, _, _, _, _, let images, _, _, _, _, _, _, _, _): images
         default: []
         }
     }
@@ -155,7 +157,7 @@ public enum Command: Codable, Hashable, Sendable {
     private enum Keys: String, CodingKey {
         case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option, keys, screen, plan, item, decision
         case automation, enabled, items, wake, focus, agent, run, round, to, mode, request, seen, account, on, revision, previous, version, expected, fixer
-        case images, restart, answers, repos, model, name, url, bases, urls, path, surface, draft
+        case images, restart, answers, repos, model, effort, fast, name, url, bases, urls, path, surface, draft
         case mergeCommit = "merge_commit", push
     }
 
@@ -172,7 +174,8 @@ public enum Command: Codable, Hashable, Sendable {
                 account: try c.decodeIfPresent(String.self, forKey: .account),
                 repo: try c.decodeIfPresent(String.self, forKey: .repo), branch: try c.decodeIfPresent(String.self, forKey: .branch),
                 repos: try c.decodeIfPresent([String].self, forKey: .repos) ?? [], model: try c.decodeIfPresent(String.self, forKey: .model),
-                bases: try c.decodeIfPresent([String: String].self, forKey: .bases) ?? [:])
+                bases: try c.decodeIfPresent([String: String].self, forKey: .bases) ?? [:],
+                effort: try c.decodeIfPresent(String.self, forKey: .effort), fast: try c.decodeIfPresent(Bool.self, forKey: .fast))
         case "create_project":
             self = .createProject(
                 name: try c.decodeIfPresent(String.self, forKey: .name), url: try c.decodeIfPresent(String.self, forKey: .url),
@@ -248,7 +251,7 @@ public enum Command: Codable, Hashable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
         switch self {
-        case .createTask(let project, let prompt, let base, let writer, let reviewer, let images, let account, let repo, let branch, let repos, let model, let bases):
+        case .createTask(let project, let prompt, let base, let writer, let reviewer, let images, let account, let repo, let branch, let repos, let model, let bases, let effort, let fast):
             try c.encode("create_task", forKey: .type)
             try c.encode(project, forKey: .project)
             try c.encode(prompt, forKey: .prompt)
@@ -262,6 +265,8 @@ public enum Command: Codable, Hashable, Sendable {
             try c.encodeIfPresent(account, forKey: .account)
             if !repos.isEmpty { try c.encode(repos, forKey: .repos) }
             try c.encodeIfPresent(model, forKey: .model)
+            try c.encodeIfPresent(effort, forKey: .effort)
+            try c.encodeIfPresent(fast, forKey: .fast)
             if !bases.isEmpty { try c.encode(bases, forKey: .bases) }
         case .createProject(let name, let url, let urls, let path):
             try c.encode("create_project", forKey: .type)

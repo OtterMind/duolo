@@ -7328,6 +7328,7 @@ html[data-page-hidden] :is(
 }
 .foot-model .effort-name { color: var(--muted); max-width: 112px; }
 .foot-model > svg { display: none; flex: none; }
+.foot-model > .model-fast { display: block; color: var(--link); fill: currentColor; }
 .foot-model:is(:hover, [aria-expanded="true"]):enabled {
   color: var(--text-strong);
   background: rgba(var(--tint-rgb), .055);
@@ -7349,7 +7350,8 @@ html[data-page-hidden] :is(
 .task-models .menu-item .check { flex: none; margin-left: auto; order: 1; color: var(--text); }
 .task-models .menu-item[aria-pressed="true"] { font-weight: 500; }
 .task-models .menu-item:not(:hover)[aria-pressed="true"] { background: var(--chip-hover); }
-.task-models .dropdown:has(.effort-panel) {
+.model-picker .dropdown:has(.effort-panel) { width: min(256px, 100vw - 20px); }
+:is(.task-models, .model-picker) .dropdown:has(.effort-panel) {
   --menu-width: min(256px, 100% - 20px);
   border: 1px solid rgba(var(--tint-rgb), .14);
   border-radius: 17px;
@@ -7364,7 +7366,8 @@ html[data-page-hidden] :is(
   align-items: start;
   margin-inline: -6px;
 }
-.effort-center { min-width: 0; text-align: center; }
+.effort-heading:has(.effort-fast) { grid-template-columns: 50px minmax(0, 1fr) 50px; }
+.effort-center { grid-column: 2; min-width: 0; text-align: center; }
 .effort-value { color: color-mix(in srgb, var(--link) 78%, var(--text)); font-size: 14px; font-weight: 430; line-height: 20px; }
 .effort-model {
   display: inline-flex;
@@ -7379,7 +7382,7 @@ html[data-page-hidden] :is(
   vertical-align: top;
 }
 .effort-model svg { flex: none; color: var(--dim); }
-.effort-lowest, .effort-reset, .effort-persistent {
+.effort-reset, .effort-persistent {
   display: grid;
   place-items: center;
   width: 28px;
@@ -7387,7 +7390,21 @@ html[data-page-hidden] :is(
   color: var(--dim);
   border-radius: 50%;
 }
-.effort-lowest, .effort-reset { margin-top: -4px; }
+.effort-reset { margin-top: -4px; justify-self: end; }
+.effort-fast {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  margin-top: -2px;
+  height: 24px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.effort-fast[aria-pressed="true"] svg { fill: currentColor; }
+.effort-controls:empty { display: none; }
 .effort-panel button:enabled:hover { color: var(--text); background: rgba(var(--tint-rgb), .06); }
 .effort-controls { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .effort-persistent { color: var(--muted); border: 1px solid rgba(var(--tint-rgb), .13); }

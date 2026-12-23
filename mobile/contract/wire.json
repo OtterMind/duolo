@@ -18,6 +18,7 @@
     { "name": "branches", "json": {"v": 1, "type": "branches", "project": "shop"} },
     { "name": "branches of a repository", "json": {"v": 1, "type": "branches", "project": "shop", "repo": "web"} },
     { "name": "models", "json": {"v": 1, "type": "models", "agent": "claude"} },
+    { "name": "create a task with separate speed and effort", "json": { "v": 1, "type": "command", "id": "c-tune", "at": 1, "command": { "type": "create_task", "project": "shop", "prompt": "Check export", "repo": null, "base": null, "branch": null, "writer": "claude", "reviewer": null, "effort": "deep", "fast": false } } },
     { "name": "create a task across repositories with a model", "json": { "v": 1, "type": "command", "id": "c-multi", "at": 1, "command": { "type": "create_task", "project": "shop", "prompt": "Add the export to the API and the web app", "repo": "api", "base": null, "branch": "feat/export", "writer": "claude", "reviewer": null, "repos": ["web"], "model": "opus" } } },
     { "name": "create a quick task", "json": { "v": 1, "type": "command", "id": "c-quick", "at": 1, "command": { "type": "create_task", "project": "@quick", "prompt": "Draft a note", "repo": null, "base": null, "branch": null, "writer": null, "reviewer": null } } },
     { "name": "clone a project", "json": { "v": 1, "type": "command", "id": "c-clone", "at": 1, "command": { "type": "create_project", "url": "https://github.com/acme/shop.git" } } },
@@ -463,7 +464,7 @@
     { "name": "folders", "json": {"v": 1, "type": "folders", "path": "/Users/me/code", "parent": "/Users/me", "folders": [{"name": "notes", "path": "/Users/me/code/notes"}, {"name": "shop", "path": "/Users/me/code/shop", "repo": true}], "request": "f2"} },
     { "name": "folders that can't be read", "json": {"v": 1, "type": "folders", "path": "/gone", "folders": [], "error": "notAFolder"} },
     { "name": "branches of a repository", "json": {"v": 1, "type": "branches", "project": "shop", "repo": "web", "request": "r5", "branch": "main", "branches": ["main", "next"]} },
-    { "name": "models", "json": {"v": 1, "type": "models", "agent": "claude", "request": "r6", "models": [{"id": "opus", "name": "Opus", "description": "Most capable", "default": true}, {"id": "sonnet"}]} },
+    { "name": "models", "json": {"v": 1, "type": "models", "agent": "claude", "request": "r6", "models": [{"id": "opus", "name": "Opus", "description": "Most capable", "default": true, "efforts": ["one", "deep"], "defaultEffort": "one", "defaultFast": false}, {"id": "sonnet"}]} },
     { "name": "agent icon", "json": {"v": 1, "type": "agent_icon", "kind": "my-agent", "icon": "3f2a9c0b1d4e5f60", "request": "r7", "width": 24.5, "height": 16.5, "paths": [{"d": "M0 0h4v4z", "evenOdd": true}, {"d": "M1 2L3 4", "stroke": 1.5, "cap": "round"}]} },
     { "name": "sync again", "json": {"v": 1, "type": "sync_again"} }
   ],

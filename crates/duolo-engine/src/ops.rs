@@ -748,6 +748,8 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
             account,
             repos,
             model,
+            effort,
+            fast,
             bases,
         } => {
             let writer = writer.map(AgentKind);
@@ -795,6 +797,8 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
                         images,
                         account,
                         model: model.filter(|m| !m.trim().is_empty()),
+                        effort,
+                        fast,
                         dir: None,
                         repos,
                         bases,
@@ -1201,6 +1205,8 @@ mod tests {
             images: Vec::new(),
             repos: vec!["web".into()],
             model: None,
+            effort: None,
+            fast: None,
             bases: bases.iter().map(|(r, b)| (r.to_string(), b.to_string())).collect(),
         };
         let unknown = execute(&engine, task(&[("docs", "main")]));
@@ -1662,6 +1668,8 @@ mod tests {
             images: Vec::new(),
             repos: Vec::new(),
             model: None,
+            effort: None,
+            fast: None,
             bases: Default::default(),
         };
         let result = execute_from(&engine, Some("c-quick"), create);
@@ -1702,6 +1710,8 @@ mod tests {
             images: Vec::new(),
             repos: Vec::new(),
             model: None,
+            effort: None,
+            fast: None,
             bases: Default::default(),
         };
         let result = execute_from(&engine, Some("c-1"), create);

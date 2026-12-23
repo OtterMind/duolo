@@ -1,28 +1,28 @@
 >> {"id":1,"method":"initialize","params":{}}
 << {"id":1,"result":{"userAgent":"codex"}}
 >> {"id":2,"method":"model/list","params":{}}
-<< {"id":2,"result":{"data":[{"id":"gpt-a","isDefault":true,"defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"medium"},{"reasoningEffort":"high"}]},{"id":"personal","defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"high"}]}]}}
+<< {"id":2,"result":{"data":[{"id":"gpt-a","isDefault":true,"serviceTiers":[{"id":"priority","name":"Fast"}],"defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"medium"},{"reasoningEffort":"high"}]},{"id":"personal","defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"high"}]}]}}
 >> {"id":9,"method":"thread/resume","params":{"threadId":"thread"}}
-<< {"id":9,"result":{"thread":{"id":"thread"},"model":"personal","reasoningEffort":"high"}}
+<< {"id":9,"result":{"thread":{"id":"thread"},"model":"personal","reasoningEffort":"high","serviceTier":"priority"}}
 >> {"id":3,"method":"thread/start","params":{}}
 << {"id":3,"result":{"thread":{"id":"thread"},"model":"gpt-a","reasoningEffort":"medium"}}
 >> {"id":4,"method":"turn/start","params":{}}
 << {"id":4,"result":{"turn":{"id":"turn-1"}}}
 << {"method":"item/commandExecution/requestApproval","id":10,"params":{"itemId":"cmd","command":"ls"}}
 >> {"id":10,"result":{"decision":"accept"}}
-<< {"method":"item/completed","params":{"item":{"type":"agentMessage","id":"msg-1","text":"{model} {effort}"}}}
+<< {"method":"item/completed","params":{"item":{"type":"agentMessage","id":"msg-1","text":"{model} {effort} [{serviceTierForTurn}]"}}}
 << {"method":"turn/completed","params":{"turn":{"id":"turn-1","status":"completed"}}}
 >> {"id":5,"method":"model/list","params":{}}
-<< {"id":5,"result":{"data":[{"id":"gpt-a","isDefault":true,"defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"medium"},{"reasoningEffort":"high"}]},{"id":"gpt-b","defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"high"}]}]}}
+<< {"id":5,"result":{"data":[{"id":"gpt-a","isDefault":true,"serviceTiers":[{"id":"priority","name":"Fast"}],"defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"medium"},{"reasoningEffort":"high"}]},{"id":"gpt-b","serviceTiers":[{"id":"priority"}],"defaultServiceTier":"priority","defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"high"},{"reasoningEffort":"persistent"}]}]}}
 >> {"id":6,"method":"turn/start","params":{}}
 << {"id":6,"result":{"turn":{"id":"turn-2"}}}
-<< {"method":"item/completed","params":{"item":{"type":"agentMessage","id":"msg-2","text":"{model} {effort}"}}}
+<< {"method":"item/completed","params":{"item":{"type":"agentMessage","id":"msg-2","text":"{model} {effort} [{serviceTierForTurn}]"}}}
 << {"method":"turn/completed","params":{"turn":{"id":"turn-2","status":"completed"}}}
 >> {"id":7,"method":"turn/start","params":{}}
 << {"id":7,"result":{"turn":{"id":"turn-3"}}}
-<< {"method":"item/completed","params":{"item":{"type":"agentMessage","id":"msg-3","text":"{model} {effort}"}}}
+<< {"method":"item/completed","params":{"item":{"type":"agentMessage","id":"msg-3","text":"{model} {effort} [{serviceTierForTurn}]"}}}
 << {"method":"turn/completed","params":{"turn":{"id":"turn-3","status":"completed"}}}
 >> {"id":8,"method":"turn/start","params":{}}
 << {"id":8,"result":{"turn":{"id":"turn-4"}}}
-<< {"method":"item/completed","params":{"item":{"type":"agentMessage","id":"msg-4","text":"{model} {effort}"}}}
+<< {"method":"item/completed","params":{"item":{"type":"agentMessage","id":"msg-4","text":"{model} {effort} [{serviceTierForTurn}]"}}}
 << {"method":"turn/completed","params":{"turn":{"id":"turn-4","status":"completed"}}}

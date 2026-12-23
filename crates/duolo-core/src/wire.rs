@@ -908,6 +908,13 @@ pub struct ModelOverview {
     /// The one used when none is chosen.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub default: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub efforts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+    /// Absent when this model or surface cannot accept a speed override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_fast: Option<bool>,
 }
 
 /// The bot's home for the phone: capabilities by group (already translated), shortcuts, follow-ups.

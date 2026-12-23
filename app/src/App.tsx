@@ -793,7 +793,10 @@ export function App() {
       if (found.task.untitled) return void close().catch(fail);
       setConfirm({
         title: t("confirm.closeTitle", { title: found.task.title }),
-        body: t("confirm.closeBody", { branch: found.task.branch }),
+        // A task run right in a folder has no worktree or branch: closing leaves the folder as it is.
+        body: found.task.inPlace
+          ? t("confirm.closeBodyInPlace", { path: found.task.worktree })
+          : t("confirm.closeBody", { branch: found.task.branch }),
         action: t("confirm.closeAction"),
         danger: true,
         run: close,

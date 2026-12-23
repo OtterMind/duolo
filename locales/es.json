@@ -249,6 +249,7 @@
   "voice.undo": "Deshacer (⌘Z)",
   "confirm.closeTitle": "¿Cerrar «{title}»?",
   "confirm.closeBody": "Se detienen los agentes de la tarea y se borra su directorio de trabajo. Antes, los cambios sin confirmar se guardan con un commit en la rama {branch}. Los archivos que git ignora, como .env, se borran.",
+  "confirm.closeBodyInPlace": "Se detienen los agentes de la tarea. {path} y todo lo que contiene se quedan como están.",
   "confirm.closeAction": "Cerrar tarea",
   "notice.title": "Hay algo que debes revisar",
   "notice.ok": "Aceptar",

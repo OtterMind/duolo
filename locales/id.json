@@ -249,6 +249,7 @@
   "voice.undo": "Urungkan (⌘Z)",
   "confirm.closeTitle": "Tutup “{title}”?",
   "confirm.closeBody": "Agent tugas ini akan dihentikan dan direktori kerjanya dihapus. Perubahan yang belum di-commit akan di-commit dulu ke branch {branch}. Berkas yang diabaikan git, seperti .env, akan dihapus.",
+  "confirm.closeBodyInPlace": "Agent tugas ini akan dihentikan. {path} dan semua isinya tetap seperti semula.",
   "confirm.closeAction": "Tutup Tugas",
   "notice.title": "Ada yang perlu diperhatikan",
   "notice.ok": "OK",

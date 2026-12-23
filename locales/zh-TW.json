@@ -249,6 +249,7 @@
   "voice.undo": "復原（⌘Z）",
   "confirm.closeTitle": "關閉「{title}」？",
   "confirm.closeBody": "會結束這個任務的 Agent 並刪除工作目錄。尚未提交的變更會先提交到分支 {branch}。被 git 忽略的檔案（例如 .env）會刪除。",
+  "confirm.closeBodyInPlace": "會結束這個任務的 Agent。{path} 和裡面的檔案保持原樣，什麼都不刪。",
   "confirm.closeAction": "關閉任務",
   "notice.title": "有需要你留意的情況",
   "notice.ok": "知道了",

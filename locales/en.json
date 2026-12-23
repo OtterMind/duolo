@@ -249,6 +249,7 @@
   "voice.undo": "Undo (⌘Z)",
   "confirm.closeTitle": "Close “{title}”?",
   "confirm.closeBody": "This stops the task's agents and deletes its working directory. Uncommitted changes are committed to branch {branch} first. Files ignored by git, such as .env, are deleted.",
+  "confirm.closeBodyInPlace": "This stops the task's agents. {path} and everything in it stay as they are.",
   "confirm.closeAction": "Close Task",
   "notice.title": "Something needs your attention",
   "notice.ok": "OK",

@@ -249,6 +249,7 @@
   "voice.undo": "取り消す（⌘Z）",
   "confirm.closeTitle": "「{title}」を閉じますか？",
   "confirm.closeBody": "このタスクの Agent を停止し、作業ディレクトリを削除します。未コミットの変更は先にブランチ {branch} にコミットします。git が無視しているファイル（.env など）は削除されます。",
+  "confirm.closeBodyInPlace": "このタスクの Agent を停止します。{path} とその中のファイルはそのまま残り、何も削除されません。",
   "confirm.closeAction": "タスクを閉じる",
   "notice.title": "確認が必要です",
   "notice.ok": "OK",

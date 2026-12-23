@@ -249,6 +249,7 @@
   "voice.undo": "Annuler (⌘Z)",
   "confirm.closeTitle": "Fermer « {title} » ?",
   "confirm.closeBody": "Les agents de la tâche seront arrêtés et son répertoire de travail supprimé. Les modifications non commitées sont d’abord commitées sur la branche {branch}. Les fichiers ignorés par git, comme .env, sont supprimés.",
+  "confirm.closeBodyInPlace": "Les agents de la tâche seront arrêtés. {path} et tout son contenu restent tels quels.",
   "confirm.closeAction": "Fermer la tâche",
   "notice.title": "Un point demande votre attention",
   "notice.ok": "OK",

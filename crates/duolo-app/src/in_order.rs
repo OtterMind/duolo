@@ -213,9 +213,10 @@ mod tests {
     /// files here.
     #[test]
     fn nothing_on_the_main_thread_takes_the_engine() {
-        let sources = [include_str!("commands.rs"), include_str!("main.rs")];
+        // A Windows checkout has CRLF line ends: without this a body runs on to the end of the file.
+        let sources = [include_str!("commands.rs"), include_str!("main.rs")].map(|s| s.replace("\r\n", "\n"));
         let body = |name: &str| {
-            let start = sources.iter().find_map(|s| Some((*s, s.find(&format!("fn {name}("))?)));
+            let start = sources.iter().find_map(|s| Some((s.as_str(), s.find(&format!("fn {name}("))?)));
             let (source, start) = start.unwrap_or_else(|| panic!("no command {name}"));
             source[start..].split("\n}\n").next().unwrap()
         };

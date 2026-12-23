@@ -249,6 +249,7 @@
   "voice.undo": "Widerrufen (⌘Z)",
   "confirm.closeTitle": "„{title}“ schließen?",
   "confirm.closeBody": "Die Agents der Aufgabe werden gestoppt und ihr Arbeitsverzeichnis gelöscht. Nicht committete Änderungen werden vorher im Branch {branch} committet. Von git ignorierte Dateien wie .env werden gelöscht.",
+  "confirm.closeBodyInPlace": "Die Agents der Aufgabe werden gestoppt. {path} und alles darin bleibt, wie es ist.",
   "confirm.closeAction": "Aufgabe schließen",
   "notice.title": "Bitte beachten",
   "notice.ok": "OK",

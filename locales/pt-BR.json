@@ -249,6 +249,7 @@
   "voice.undo": "Desfazer (⌘Z)",
   "confirm.closeTitle": "Fechar “{title}”?",
   "confirm.closeBody": "Isso para os agentes da tarefa e apaga o diretório de trabalho. Antes, as alterações sem commit são commitadas na branch {branch}. Arquivos ignorados pelo git, como .env, são apagados.",
+  "confirm.closeBodyInPlace": "Isso para os agentes da tarefa. {path} e tudo o que há nela ficam como estão.",
   "confirm.closeAction": "Fechar tarefa",
   "notice.title": "Algo precisa da sua atenção",
   "notice.ok": "OK",

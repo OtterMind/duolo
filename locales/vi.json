@@ -249,6 +249,7 @@
   "voice.undo": "Hoàn tác (⌘Z)",
   "confirm.closeTitle": "Đóng “{title}”?",
   "confirm.closeBody": "Các agent của tác vụ sẽ dừng và thư mục làm việc bị xóa. Thay đổi chưa commit sẽ được commit vào nhánh {branch} trước. Các tệp git bỏ qua, như .env, sẽ bị xóa.",
+  "confirm.closeBodyInPlace": "Các agent của tác vụ sẽ dừng. {path} và mọi thứ bên trong vẫn giữ nguyên.",
   "confirm.closeAction": "Đóng tác vụ",
   "notice.title": "Có điều cần bạn chú ý",
   "notice.ok": "OK",

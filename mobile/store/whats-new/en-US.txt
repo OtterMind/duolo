@@ -1,5 +1,4 @@
-• Repeated runs of an automation are folded together at the end of the task list; tap to show them.
-• Long press a message to copy it, or select just part of it.
-• The AI accounts page shows when each usage window resets.
-• Light, dark or system appearance is set on the phone itself, whatever theme the computer uses.
-• With Duolo v0.2.49 on your computer: review and merge GitHub and GitLab merge requests, self-hosted GitLab included.
+• Switching between Duolo Bot and a task keeps your place in the conversation instead of jumping to the end.
+• A task with no conversation says why (the agent stopped, or nothing was said yet) instead of loading forever.
+• Agents show their official icons, and TRAE CLI joins the built-in agents.
+• Fixed a rare crash on iPhone when a voice message was answered twice.

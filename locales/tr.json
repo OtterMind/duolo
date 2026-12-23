@@ -249,6 +249,7 @@
   "voice.undo": "Geri al (⌘Z)",
   "confirm.closeTitle": "“{title}” kapatılsın mı?",
   "confirm.closeBody": "Görevin agent'ları durdurulur ve çalışma dizini silinir. Commit edilmemiş değişiklikler önce {branch} dalına commit edilir. git'in yok saydığı dosyalar (.env gibi) silinir.",
+  "confirm.closeBodyInPlace": "Görevin agent'ları durdurulur. {path} ve içindeki her şey olduğu gibi kalır.",
   "confirm.closeAction": "Görevi Kapat",
   "notice.title": "Dikkat etmeniz gereken bir durum var",
   "notice.ok": "Tamam",

@@ -435,3 +435,55 @@ it("commits English switched via CapsLock in a Chinese IME once and clears stale
     host.remove();
   }
 });
+
+it("maps Ctrl+Backspace to Ctrl+W (\\x17) and macOS Cmd+Backspace to Ctrl+U (\\x15)", () => {
+  const ref = { task: 26, agent: 0 };
+  const host = document.body.appendChild(document.createElement("div"));
+  host.style.cssText = "width: 600px; height: 200px";
+  const spy = vi.spyOn(api, "write").mockResolvedValue();
+  const unmount = mount(ref, host);
+  const { term } = terminalFor(ref)!;
+  const textarea = term.textarea!;
+  const sent = () => spy.mock.calls.map(([, data]) => data);
+  try {
+    term.focus();
+
+    // Ctrl+Backspace deletes the previous word on all platforms.
+    const ctrlBs = new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 8, ctrlKey: true, bubbles: true, cancelable: true });
+    textarea.dispatchEvent(ctrlBs);
+    expect(ctrlBs.defaultPrevented).toBe(true);
+    expect(sent()).toEqual(["\x17"]);
+    spy.mockClear();
+
+    // Composing Ctrl+Backspace (including WebKit's post-composition keyCode 229) must not emit `\x17`.
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 8, ctrlKey: true, isComposing: true, bubbles: true, cancelable: true }));
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 229, ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(sent()).toEqual([]);
+    spy.mockClear();
+
+    if (isMac) {
+      textarea.value = "stale";
+      const cmdBs = new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 8, metaKey: true, bubbles: true, cancelable: true });
+      textarea.dispatchEvent(cmdBs);
+      expect(cmdBs.defaultPrevented).toBe(true);
+      expect(sent()).toEqual(["\x15"]);
+      expect(textarea.value).toBe("");
+      spy.mockClear();
+
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 8, metaKey: true, isComposing: true, bubbles: true, cancelable: true }));
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 229, metaKey: true, bubbles: true, cancelable: true }));
+      expect(sent()).toEqual([]);
+      spy.mockClear();
+    }
+
+    // Plain Backspace still sends DEL (`\x7f`), and Alt/Option+Backspace still sends ESC+DEL (`\x1b\x7f`).
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 8, bubbles: true, cancelable: true }));
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 8, altKey: true, bubbles: true, cancelable: true }));
+    expect(sent()).toEqual(["\x7f", "\x1b\x7f"]);
+  } finally {
+    spy.mockRestore();
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+  }
+});

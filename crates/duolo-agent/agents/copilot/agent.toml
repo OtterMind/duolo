@@ -74,7 +74,9 @@ format = "copilot"
 file = ".copilot/hooks/duolo.json"
 env = "COPILOT_HOME"
 env_file = "hooks/duolo.json"
-events = { SessionStart = "1.0.22", Notification = "1.0.26" }
+# Stop, UserPromptSubmit: when a turn ends and the next starts. It reports working (OSC 7501) until the commands it left
+# in the background end, though it has answered (seen on 1.0.121).
+events = { SessionStart = "1.0.22", Notification = "1.0.26", UserPromptSubmit = "1.0.121", Stop = "1.0.121" }
 matchers = { Notification = "permission_prompt" }
 
 [screen]

@@ -1,4 +1,6 @@
-• Switching between Duolo Bot and a task keeps your place in the conversation instead of jumping to the end.
-• A task with no conversation says why (the agent stopped, or nothing was said yet) instead of loading forever.
-• Agents show their official icons, and TRAE CLI joins the built-in agents.
+• A task that has answered no longer looks busy while a command it started still runs in the background.
+• Conversations show the updates agents give between steps, and no longer show a summary as if you had sent it.
+• Switching between Duolo Bot and a task keeps your place.
+• A task with no conversation says why instead of loading forever.
+• Official agent icons, and TRAE CLI joins the built-in agents.
 • Fixed a rare crash on iPhone when a voice message was answered twice.

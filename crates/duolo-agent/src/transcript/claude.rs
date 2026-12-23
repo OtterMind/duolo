@@ -82,6 +82,15 @@ impl Format for Claude {
                     Some("text") => {
                         item["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(|t| Entry::Agent(t.into()))
                     }
+                    // What it tells the user between tool calls may come as a `thinking` block shown as "updates" (seen
+                    // on 2.1.345): its terminal prints it like text. Its real thinking is left empty in that mode.
+                    // `thinking_display` in its stream-json.
+                    Some("thinking") if v["thinkingDisplay"] == "updates" || v["thinking_display"] == "updates" => item
+                        ["thinking"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|t| !t.is_empty())
+                        .map(|t| Entry::Agent(t.into())),
                     Some("tool_use") => Some(Entry::Tool {
                         tool: item["name"].as_str().unwrap_or("tool").into(),
                         target: tool_target(&item["input"]),
@@ -244,6 +253,22 @@ mod tests {
         assert!(Claude
             .parse(&serde_json::json!({"type": "attachment", "attachment": {"type": "edited_text_file"}}))
             .is_empty());
+    }
+
+    #[test]
+    fn updates_between_tool_calls_are_shown() {
+        let said = |display: &str, text: &str| {
+            Claude.parse(&serde_json::json!({
+                "type": "assistant", "thinkingDisplay": display,
+                "message": {"content": [{"type": "thinking", "thinking": text, "signature": "x"}]}
+            }))
+        };
+        assert_eq!(
+            said("updates", "Reading the config next.\n\n"),
+            vec![Entry::Agent("Reading the config next.".into())]
+        );
+        assert!(said("updates", "").is_empty());
+        assert!(said("summarized", "Maybe the config is wrong").is_empty(), "its thinking stays out");
     }
 
     #[test]

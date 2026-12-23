@@ -885,6 +885,11 @@ impl Engine {
                     HookEvent::Failed(error) => {
                         self.agent_failed(key, &error);
                     }
+                    HookEvent::TurnStarted | HookEvent::TurnOver => {
+                        if let Some(session) = self.sessions.get(&key) {
+                            session.set_turn_over(event == HookEvent::TurnOver);
+                        }
+                    }
                     HookEvent::ToolStarted { id, tool, input } => {
                         if plugin.ask().is_some_and(|ask| ask.tools.contains(&tool)) {
                             // Some agents omit call ids. Even then a new call needs its own prompt sequence.
@@ -5938,6 +5943,37 @@ mod tests {
         assert_eq!(engine.state().task(task).unwrap().agents[0].session.as_deref(), Some("zz-1"));
         engine.close_task(task).unwrap();
         assert!(!std::path::Path::new(&settings_file).exists(), "关任务时清掉");
+    }
+
+    /// Claude Code reports working until its background commands end: its Stop hook says the turn is over, so the
+    /// task doesn't look busy, and the next prompt makes it busy again.
+    #[cfg(unix)]
+    #[test]
+    fn a_turn_over_with_commands_left_is_not_running() {
+        let (_dir, mut engine, project) = engine("printf '\\033]7501;state=working\\007'; cat");
+        let task = engine.create_task(&project, "Watch CI").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let until = |engine: &mut Engine, status: AgentStatus| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while engine.agent_status(key) != status {
+                assert!(Instant::now() < deadline, "never {status:?}");
+                engine.poll_events();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        until(&mut engine, AgentStatus::Running);
+        let hook = |engine: &Engine, event: &str| {
+            std::fs::create_dir_all(engine.hook_dir(key)).unwrap();
+            std::fs::write(engine.hook_dir(key).join("1.json"), event).unwrap();
+        };
+        hook(
+            &engine,
+            r#"{"hook_event_name":"Stop","background_tasks":[{"id":"b1","type":"shell","status":"running"}]}"#,
+        );
+        until(&mut engine, AgentStatus::Idle);
+        hook(&engine, r#"{"hook_event_name":"UserPromptSubmit","prompt":"<task-notification>"}"#);
+        until(&mut engine, AgentStatus::Running);
     }
 
     /// 额度用完（钩子报的 StopFailure）：换下一个账号，接着同一次会话启动，让它继续；之后新启动的也用这个账号。

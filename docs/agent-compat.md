@@ -58,6 +58,13 @@ Codex 的钩子写进用户的 `~/.codex/hooks.json`，而 Codex 的钩子要用
 这时也不替用户发消息（`Session::state`、`Engine::accepts_message`）。Claude Code 2.1.311 的 auto 模式拿不准、弹框问用户时
 就是这样：没报 blocked，也没触发 PermissionRequest 钩子，Duolo 以为它还在干活，手机上看不到选项，发过去的消息回车会选中"1. Yes"。
 
+另一个例外：一轮已经答完，后台还有它启动的命令（跑构建、等 CI）时，Claude Code（2.1.345）和 Copilot（1.0.121）一直报告
+working，到命令结束才报 done。只看报告，侧边栏和手机会一直转圈。所以给它们装 `Stop` 和 `UserPromptSubmit` 钩子：
+Claude 的 `Stop` 带着 `background_tasks`，剩下的全是命令和监控就算这一轮结束（还有子 Agent 在干活仍算在工作，同 Orca）；
+Copilot 的 `Stop` 不说还剩什么，来了就算结束。下一轮开始（用户发消息，或者后台命令结束把它叫醒）时 `UserPromptSubmit` 会说，
+它报告别的状态时也清掉（`Session::set_turn_over`）。同样的场景 Qwen Code 0.29.5、Kimi 2.9.0、Hermes 答完就报 done，不用处理；
+Codex、Grok、Antigravity、DeepSeek Harness 还没测到。Windows 收不到 OSC 7501，按标题和画面判断，不受影响。
+
 ### 2. 对话框：不让它出现
 
 - 信任文件夹：插件的 `[trust]`，启动前写进 Agent 自己的配置（`duolo-agent/src/trust.rs`）。
@@ -249,7 +256,7 @@ Pi 的 `ctx.ui.custom()` 不通过 RPC 发送界面，这类扩展要在终端�
 | 升级提示 | `DISABLE_AUTOUPDATER=1` | `-c check_for_update_on_startup=false` | `OPENCODE_DISABLE_AUTOUPDATE=true` | `PI_SKIP_VERSION_CHECK=1` | 没见过启动时的升级提示 | `AGY_CLI_DISABLE_AUTO_UPDATE=1`（关掉后台自动更新） |
 | 确认框 | 带编号，手机上能回答 | 带编号 | **不带编号**，按回车就是"允许一次"，手机可照画面按键 | 不要求确认 | 单选框写法 `3 (●) Yes, proceed`，编号不连续：按画面上的编号回答，手机上能答 | 还没实测（账号没通过资格检查），先靠它报告的 `blocked` 状态 |
 | 只读审阅 | `--restricted`、`--strict-mcp-config`、只给读文件的工具 | 只读沙箱、关掉 MCP 和联网搜索、功能白名单 | 临时定义的 agent：工具先全关（`"*": false`），只开读文件、搜索的；写、运行命令、联网、项目外的目录一律拒绝 | `--tools read,grep,find,ls`，不连 MCP、不加载扩展和技能 | `--tools read_file,grep,list_dir`（只给这些）、`dontAsk`、关掉 MCP、子代理、联网搜索和记忆（实测写不了文件） | `--print` 加 plan 模式、`--sandbox`、不读斜杠命令，`--settings` 里拒绝写文件、命令、MCP、联网，不出副本（只在用户选它当审阅者时跑）；终端里当审阅者用 `--mode plan` |
-| 钩子 | `SessionStart`、`PermissionRequest`、`StopFailure`；`PreToolUse` / `PostToolUse`（只对 AskUserQuestion，终端里的表单） | 并进 `~/.codex/hooks.json` 并记下批准：`SessionStart`、`PermissionRequest`、`PreToolUse` / `PostToolUse`（只对 request_user_input） | 插件 `duolo-hooks.js`：会话、授权、出错、question 工具（终端里的表单） | 扩展 `duolo-hooks.js`：会话编号 | `~/.grok/hooks/duolo.json`：`SessionStart`、`StopFailure` | `~/.gemini/config/hooks.json` 里 Duolo 的一组：`SessionStart`、ask_permission 当授权 |
+| 钩子 | `SessionStart`、`PermissionRequest`、`StopFailure`、`Stop` / `UserPromptSubmit`（一轮的结束和开始）；`PreToolUse` / `PostToolUse`（只对 AskUserQuestion，终端里的表单） | 并进 `~/.codex/hooks.json` 并记下批准：`SessionStart`、`PermissionRequest`、`PreToolUse` / `PostToolUse`（只对 request_user_input） | 插件 `duolo-hooks.js`：会话、授权、出错、question 工具（终端里的表单） | 扩展 `duolo-hooks.js`：会话编号 | `~/.grok/hooks/duolo.json`：`SessionStart`、`StopFailure` | `~/.gemini/config/hooks.json` 里 Duolo 的一组：`SessionStart`、ask_permission 当授权 |
 | 最低版本 | 不设（各功能有退路） | 0.136.0 | 不设 | 不设 | 1.0.92 | 1.5.16 |
 | 聊天模式 | stream-json | app-server | ACP（`opencode acp`） | 原生 RPC（`pi --mode rpc`） | ACP（`grok agent stdio`） | ACP（`agy acp`，握手和新建会话实测通过） |
 

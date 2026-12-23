@@ -36,14 +36,47 @@ impl Format for Claude {
             "StopFailure" => event["error"].as_str().map(|e| HookEvent::Failed(e.to_string())),
             "PreToolUse" => Some(HookEvent::ToolStarted { id: id(), tool: tool(), input: event["tool_input"].clone() }),
             "PostToolUse" | "PostToolUseFailure" => Some(HookEvent::ToolEnded { id: id(), tool: tool() }),
+            "UserPromptSubmit" => Some(HookEvent::TurnStarted),
+            "Stop" => only_commands_left(&event["background_tasks"]).then_some(HookEvent::TurnOver),
             _ => None,
         }
     }
 }
 
+/// Whether a turn ended (`Stop`) with something still running in the background, all of it commands and monitors:
+/// `[{"id": …, "type": "shell", "status": "running", …}]`. An agent of its own at work (or a kind not known) is still
+/// the task's work. With nothing left Claude Code reports that it is done by itself; and a user's hook may have
+/// refused the stop, so the turn goes on.
+fn only_commands_left(tasks: &Value) -> bool {
+    let mut running = tasks
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t["status"] == "running")
+        .map(|t| t["type"].as_str())
+        .peekable();
+    running.peek().is_some() && running.all(|kind| matches!(kind, Some("shell" | "monitor")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As Claude Code 2.1.345 gives it.
+    #[test]
+    fn a_turn_over_with_commands_left() {
+        let task =
+            |kind: &str, status: &str| json!({"id": "b1", "type": kind, "status": status, "command": "sleep 45"});
+        let stop = |tasks: Value| Claude.parse(&json!({"hook_event_name": "Stop", "background_tasks": tasks}));
+        assert_eq!(stop(json!([task("shell", "running")])), Some(HookEvent::TurnOver));
+        assert_eq!(stop(json!([task("shell", "running"), task("monitor", "running")])), Some(HookEvent::TurnOver));
+        assert_eq!(stop(json!([task("shell", "running"), task("subagent", "running")])), None, "an agent at work");
+        assert_eq!(stop(json!([task("shell", "completed")])), None);
+        assert_eq!(stop(json!([])), None);
+        assert_eq!(stop(Value::Null), None, "an older version");
+        let prompt = json!({"hook_event_name": "UserPromptSubmit", "prompt": "hi"});
+        assert_eq!(Claude.parse(&prompt), Some(HookEvent::TurnStarted));
+    }
 
     #[test]
     fn claude_settings_and_events() {

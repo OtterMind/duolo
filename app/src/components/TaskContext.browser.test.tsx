@@ -13,7 +13,7 @@ import type { Voice } from "../lib/voice";
 import { ChatView } from "./ChatView";
 import { PluginTaskPanel } from "./PluginTaskPanel";
 import { TaskFooter } from "./TaskFooter";
-import { TaskContext, useTaskContext, mentionAt, UserMessage, withReferences } from "./TaskContext";
+import { forgetDrafts, TaskContext, useTaskContext, mentionAt, UserMessage, withReferences } from "./TaskContext";
 import "../styles.css";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -103,6 +103,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  forgetDrafts();
   clearMocks();
   vi.restoreAllMocks();
   document.body.innerHTML = "";
@@ -360,6 +361,32 @@ it("inserts only references into the native prompt and preserves the separate ch
   expect(document.querySelector(".ctx-chips")).toBeNull();
   await render(true);
   expect((one(".chat-input textarea") as HTMLTextAreaElement).value).toBe("Inspect ");
+});
+
+it("keeps each task's unsent chat text when another task is opened and back", async () => {
+  const reopen = async (on: Task) => {
+    await act(async () => root.unmount());
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await render(true, "idle", agent, on);
+  };
+  const input = () => (one(".chat-input textarea") as HTMLTextAreaElement).value;
+  const other = { ...task, id: 8 } as Task;
+  await render(true);
+  await type("Half-written thought");
+  // Another task: the page goes away, and that task's input starts empty.
+  await reopen(other);
+  expect(input()).toBe("");
+  await type("Other task's words");
+  // Back to each: what was typed there is still there.
+  await reopen(task);
+  expect(input()).toBe("Half-written thought");
+  await reopen(other);
+  expect(input()).toBe("Other task's words");
+  // Cleared input stays cleared.
+  await type("");
+  await reopen(task);
+  await reopen(other);
+  expect(input()).toBe("");
 });
 
 it("runs the read-only editor and attaches just the selected row to chat, restoring on failure", async () => {

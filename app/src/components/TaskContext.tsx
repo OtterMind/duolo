@@ -21,6 +21,17 @@ import type { ContextChoice, Reference, TaskSource } from "../ui";
 type Source = TaskSource & { title: string };
 type Sources = Record<string, Source>;
 
+/**
+ * Unsent composer text by task. The task page unmounts when another task is opened (and remounts when the
+ * writing agent changes), so what was typed must outlive it until it is sent or cleared. References are not
+ * kept: they point at versions a mounted panel publishes, so they would come back as expired.
+ */
+const drafts = new Map<number, string>();
+/** Tests only: start every test without the drafts of the previous one. */
+export function forgetDrafts() {
+  drafts.clear();
+}
+
 export function mentionAt(text: string, caret: number) {
   const match = text.slice(0, caret).match(/(?:^|[\s(\[，。]|[\u3040-\u9fff])@([^\s@]*)$/u);
   return match ? { start: caret - match[1].length - 1, caret, term: match[1] } : null;
@@ -120,7 +131,11 @@ function useWorkspace(task: Task) {
   const setRefs = (next: Reference[] | ((old: Reference[]) => Reference[])) =>
     update((s) => ({ ...s, refs: typeof next === "function" ? next(s.refs) : next }));
   const setNotice = (value: string) => update((s) => ({ ...s, notice: value }));
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => drafts.get(task.id) ?? "");
+  useEffect(() => {
+    if (text) drafts.set(task.id, text);
+    else drafts.delete(task.id);
+  }, [task.id, text]);
 
   const [focus, setFocus] = useState(0);
   const publish = useCallback((id: string, source: Source | null) => {

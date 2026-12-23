@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import "../styles.css";
 import type { Agent, MergeCheck, Task } from "../lib/api";
-import { TaskContext } from "./TaskContext";
+import { forgetDrafts, TaskContext } from "./TaskContext";
 import { TaskFooter } from "./TaskFooter";
 import { MergeDialog, PrDialog } from "./PublishDialogs";
 
@@ -25,6 +25,7 @@ const task = {
 
 let root: Root;
 afterEach(() => {
+  forgetDrafts();
   act(() => root.unmount());
   document.body.innerHTML = "";
   clearMocks();

@@ -12,6 +12,7 @@ pub mod commands;
 pub mod confirmations;
 mod error;
 pub mod hosts;
+pub mod in_order;
 pub mod live;
 mod pace;
 #[doc(hidden)]

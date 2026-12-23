@@ -1,105 +1,163 @@
 //! What the user types into a terminal, off the main thread. These commands wait for the engine's lock, and the main
-//! thread waiting for it freezes the whole window. Async commands run on many threads, where two key presses could
-//! change places: these run on one thread, in the order they came.
+//! thread waiting for it freezes the whole window. They run on a thread of their own in the order they came
+//! ([`duolo_host::in_order`]): one for this computer, and one for each remote host, so one that hangs holds up no other.
 
+use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::mpsc::{channel, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use tauri::ipc::Invoke;
+use duolo_host::in_order::{is_input, is_quick, Lane};
+use serde::Deserialize;
+use serde_json::Value;
+use tauri::ipc::{Invoke, InvokeBody};
+use tauri::Manager;
 
-/// Everything that goes into an agent's terminal, and its size: also the async ones, which start only once what was
-/// typed before them is in. And what starts another session in its place: ahead of what was typed before it, those keys
-/// would go to the new one.
-const COMMANDS: &[&str] = &[
-    "write",
-    "newline",
-    "resize",
-    "flush_queued",
-    "clear_queued",
-    "insert_context",
-    "send_chat_context",
-    "send_text",
-    "send_dictated",
-    "restart_agent",
-    "resume_earlier_session",
-    "chat_new_session",
-    "chat_sign_in",
-    "set_task_account",
-    "new_bot_conversation",
-    "set_bot_agent",
-];
+use crate::{AppState, Error, OrInternal, Res};
 
-/// `handler`, with [`COMMANDS`] run on a thread of their own; they answer the UI as before.
+/// The quick commands of the input that are async here: run by the UI's handler they would only start in the lane.
+const ASYNC: &[&str] = &["insert_context", "send_text", "set_surface", "set_task_permission", "set_task_model"];
+
+/// The arguments of `hosts::host_call`.
+#[derive(Deserialize)]
+struct HostCall {
+    host: String,
+    method: String,
+    args: Value,
+}
+
+/// `handler`, with the terminals' input run in lanes; the UI gets its answers as before.
 pub fn terminal_input(
     handler: impl Fn(Invoke) -> bool + Send + Sync + 'static,
 ) -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
     let handler = Arc::new(handler);
-    let run = handler.clone();
-    let queue = queue(move |invoke| {
-        run(invoke);
-    });
+    let lanes: Mutex<HashMap<String, Lane<Invoke>>> = Mutex::default();
     move |invoke| {
-        if !COMMANDS.contains(&invoke.message.command()) {
-            return handler(invoke);
+        let Some(lane) = lane_of(invoke.message.command(), arguments(&invoke)) else { return handler(invoke) };
+        let mut lanes = lanes.lock().unwrap_or_else(|p| p.into_inner());
+        if !lanes.contains_key(&lane) {
+            let in_lane = handler.clone();
+            match Lane::start(move |invoke| run(invoke, &*in_lane)) {
+                Ok(started) => drop(lanes.insert(lane.clone(), started)),
+                Err(err) => {
+                    eprintln!("terminal input: no thread for it: {err}");
+                    return handler(invoke);
+                }
+            }
         }
-        match &queue {
-            Some(queue) => queue.send(invoke).map_or_else(|back| handler(back.0), |()| true),
-            None => handler(invoke),
-        }
+        lanes[&lane].send(invoke);
+        true
     }
 }
 
-/// A thread that runs `each` on what it is sent, one after another. None when it can't be started.
-fn queue<T: Send + 'static>(each: impl Fn(T) + Send + 'static) -> Option<Sender<T>> {
-    let (queue, items) = channel::<T>();
-    let run = move || {
-        for item in items {
-            // One command failing badly must not end typing for good.
-            let _ = catch_unwind(AssertUnwindSafe(|| each(item)));
-        }
-    };
-    std::thread::Builder::new().name("terminal-input".into()).spawn(run).ok().map(|_| queue)
+fn arguments(invoke: &Invoke) -> &Value {
+    match invoke.message.payload() {
+        InvokeBody::Json(args) => args,
+        InvokeBody::Raw(_) => &Value::Null,
+    }
+}
+
+/// The lane a command waits in: a remote host's id, or an empty one for this computer. None: it isn't input.
+fn lane_of(command: &str, args: &Value) -> Option<String> {
+    if command == "host_call" {
+        return args["method"].as_str().filter(|m| is_input(m)).and_then(|_| args["host"].as_str()).map(Into::into);
+    }
+    is_input(command).then(String::new)
+}
+
+fn run(invoke: Invoke, handler: &impl Fn(Invoke) -> bool) {
+    let command = invoke.message.command();
+    if command == "host_call" {
+        send_to_host(invoke);
+    } else if ASYNC.contains(&command) && is_quick(command, arguments(&invoke)) {
+        run_here(invoke);
+    } else {
+        handler(invoke);
+    }
+}
+
+/// Runs a command to its end on this thread, though the UI's command of that name is async.
+fn run_here(invoke: Invoke) {
+    let app = invoke.message.webview_ref().app_handle().clone();
+    let state = app.state::<AppState>();
+    let command = invoke.message.command();
+    let result = answered(command, || {
+        duolo_host::commands::dispatch(&state.host, command, arguments(&invoke).clone())
+            .unwrap_or_else(|| Err(anyhow::anyhow!("unknown command {command}")))
+    });
+    state.changed();
+    match result {
+        Ok(value) => invoke.resolver.resolve(value),
+        Err(err) => invoke.resolver.reject(err),
+    }
+}
+
+/// What `work` returns, or an error when it panics: the UI would wait for its answer forever.
+fn answered<T>(command: &str, work: impl FnOnce() -> anyhow::Result<T>) -> Res<T> {
+    match catch_unwind(AssertUnwindSafe(work)) {
+        Ok(result) => Ok(result?),
+        Err(_) => Err(Error::internal(format!("{command} panicked"))),
+    }
+}
+
+/// `hosts::host_call`, with the request on its way to the host when this returns; its answer is waited for elsewhere.
+fn send_to_host(invoke: Invoke) {
+    let app = invoke.message.webview_ref().app_handle().clone();
+    let started = (|| -> Res<_> {
+        let HostCall { host, method, args } =
+            HostCall::deserialize(arguments(&invoke)).map_err(|err| Error::internal(err.to_string()))?;
+        crate::hosts::hosts(&app.state::<AppState>())?.start_call(&host, &method, args)
+    })();
+    match started {
+        Ok(answer) => invoke.resolver.respond_async(async move {
+            let answered = tauri::async_runtime::spawn_blocking(move || answer.wait()).await.or_internal();
+            Ok(answered.and_then(|result| result)?)
+        }),
+        Err(err) => invoke.resolver.reject(err),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use serde_json::json;
 
-    /// Each is a command the UI has, by its name, and every one that types or replaces a session is here.
+    use super::*;
+
+    /// Each is a command the UI has, by its name.
     #[test]
     fn the_commands_are_the_uis() {
         let registered = include_str!("main.rs");
-        for command in super::COMMANDS {
+        for command in duolo_host::in_order::COMMANDS {
             assert!(registered.contains(&format!("commands::{command},")), "{command} is not a command");
         }
-        for command in ["write", "restart_agent", "chat_new_session", "resume_earlier_session"] {
-            assert!(super::COMMANDS.contains(&command), "{command} must keep its place among the typed keys");
+        for command in ASYNC {
+            assert!(is_input(command) && duolo_host::commands::METHODS.contains(command), "{command}");
+        }
+        // A quick one that is async and not listed would be overtaken by the keys typed after it.
+        let source = include_str!("commands.rs");
+        for command in duolo_host::in_order::COMMANDS {
+            if source.contains(&format!("pub async fn {command}(")) && is_quick(command, &json!({ "submit": false })) {
+                assert!(ASYNC.contains(command), "{command} is async");
+            }
         }
     }
 
-    /// While the engine is held, sending returns at once; what was sent goes through in order once it is free, a
-    /// panic in between included.
     #[test]
-    fn runs_in_order_without_making_the_sender_wait() {
-        let engine = Arc::new(Mutex::new(()));
-        let (done, order) = std::sync::mpsc::channel();
-        let held = engine.lock().unwrap();
-        let queue = super::queue({
-            let engine = engine.clone();
-            move |n: u32| {
-                drop(engine.lock().unwrap());
-                assert_ne!(n, 50, "a command that panics");
-                done.send(n).unwrap();
-            }
-        })
-        .unwrap();
-        // Would never get past the first were it run here: this thread holds the lock.
-        (0..100).for_each(|n| queue.send(n).unwrap());
-        assert!(order.try_recv().is_err());
-        drop(held);
-        let ran: Vec<u32> = (0..99).map(|_| order.recv_timeout(Duration::from_secs(10)).unwrap()).collect();
-        assert_eq!(ran, (0..100).filter(|n| *n != 50).collect::<Vec<_>>());
+    fn a_command_that_panics_is_answered() {
+        assert_eq!(answered("write", || Ok(1)).unwrap(), 1);
+        assert!(answered::<()>("write", || Err(anyhow::anyhow!("no terminal"))).is_err());
+        let err = answered::<()>("write", || panic!("on purpose")).unwrap_err();
+        assert_eq!((err.code(), err.to_string().contains("write")), ("internal", true));
+    }
+
+    #[test]
+    fn each_host_has_a_lane_of_its_own() {
+        let on =
+            |host: &str, method: &str| lane_of("host_call", &json!({ "host": host, "method": method, "args": {} }));
+        assert_eq!(lane_of("write", &json!({ "task": 1 })), Some(String::new()));
+        assert_eq!(on("wsl:Ubuntu", "write"), Some("wsl:Ubuntu".into()));
+        assert_eq!(on("ssh:box", "send_text"), Some("ssh:box".into()));
+        assert_eq!(on("wsl:Ubuntu", "merge_task"), None, "takes long, and nothing typed waits for it");
+        assert_eq!(lane_of("host_call", &Value::Null), None);
+        assert_eq!(lane_of("snapshot", &json!({})), None);
     }
 }

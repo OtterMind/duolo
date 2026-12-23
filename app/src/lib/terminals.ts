@@ -9,7 +9,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 
 import { agentKey, api, type AgentRef } from "./api";
 import { documentPath, registerDocumentLabels, registerDocuments, requestDocument, trackDirectories } from "./documentLinks";
-import { forcesTerminalSelection, isMac, reflowsCursorLine } from "./platform";
+import { composing, forcesTerminalSelection, isMac, reflowsCursorLine } from "./platform";
 import { onTerminalFontSizeChange, terminalFontSize } from "./terminalFont";
 
 /** Reads a color variable: the `:root` block in styles.css, or the theme set on top of it (lib/theme.ts). */
@@ -445,7 +445,7 @@ function create(ref: AgentRef): Entry {
     if (e.key === "Backspace" && !e.altKey && !e.shiftKey) {
       const seq = isMac && e.metaKey && !e.ctrlKey ? "\x15" : e.ctrlKey && !e.metaKey ? "\x17" : null;
       if (seq) {
-        if (e.type === "keydown" && !e.isComposing) {
+        if (e.type === "keydown" && !composing(e)) {
           e.preventDefault();
           if (seq === "\x15" && term.textarea && !term.hasSelection()) term.textarea.value = "";
           term.input(seq, true);

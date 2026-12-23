@@ -455,8 +455,9 @@ it("maps Ctrl+Backspace to Ctrl+W (\\x17) and macOS Cmd+Backspace to Ctrl+U (\\x
     expect(sent()).toEqual(["\x17"]);
     spy.mockClear();
 
-    // Composing Ctrl+Backspace must not emit `\x17`.
+    // Composing Ctrl+Backspace (including WebKit's post-composition keyCode 229) must not emit `\x17`.
     textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 8, ctrlKey: true, isComposing: true, bubbles: true, cancelable: true }));
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 229, ctrlKey: true, bubbles: true, cancelable: true }));
     expect(sent()).toEqual([]);
     spy.mockClear();
 
@@ -470,6 +471,7 @@ it("maps Ctrl+Backspace to Ctrl+W (\\x17) and macOS Cmd+Backspace to Ctrl+U (\\x
       spy.mockClear();
 
       textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 8, metaKey: true, isComposing: true, bubbles: true, cancelable: true }));
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 229, metaKey: true, bubbles: true, cancelable: true }));
       expect(sent()).toEqual([]);
       spy.mockClear();
     }

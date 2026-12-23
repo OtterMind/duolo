@@ -11,6 +11,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import io.duolo.app.core.ComposerHint
+import io.duolo.app.core.EmptyConversation
 import io.duolo.app.core.NextStep
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -529,6 +530,53 @@ private fun EarlierButton(show: () -> Unit) {
     }
 }
 
+/** In place of a conversation with nothing in it ([EmptyConversation]): it spins only while its events are on their way.
+ *  [stored]: the last of them on the phone. */
+@Composable
+private fun NoConversation(row: TaskRow, stored: Long, sending: Boolean) {
+    val model = LocalModel.current
+    val t = model.t
+    val online = model.computerOnline
+    var waited by remember(row.id) { mutableStateOf(false) }
+    // Counts the times it was asked for again: each waits anew.
+    var tries by remember(row.id) { mutableIntStateOf(0) }
+    val missing = stored < row.task.seq
+    // Waited for anew once the computer is back: it is asked again then.
+    LaunchedEffect(row.id, missing, online, tries) {
+        waited = false
+        if (!missing) return@LaunchedEffect
+        delay(EmptyConversation.WAIT_MS)
+        waited = true
+        model.conversationLate(row.id)
+    }
+    val note: @Composable (String) -> Unit = { Label(it, size = 15.sp, color = palette.muted, align = TextAlign.Center) }
+    val shown = EmptyConversation.of(row.task.seq, stored, row.state, waited, sending)
+    if (shown == EmptyConversation.None) return
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = if (shown == EmptyConversation.Loading) 40.dp else 24.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally,
+    ) {
+        when (shown) {
+            EmptyConversation.None -> {}
+            EmptyConversation.Loading -> CircularProgressIndicator(color = palette.green)
+            EmptyConversation.NotLoaded -> {
+                note(t(if (online) "mobile.conversation.notLoaded" else "error.offlineToView"))
+                if (online) {
+                    Box(
+                        Modifier.heightIn(min = 44.dp).clickable(role = Role.Button) {
+                            tries++
+                            model.reloadConversation(row.id)
+                        }.padding(horizontal = 16.dp),
+                        Alignment.Center,
+                    ) { Label(t("mobile.retry"), size = 15.sp, color = palette.greenText, weight = FontWeight.Medium) }
+                }
+            }
+            EmptyConversation.Crashed -> note(t("mobile.conversation.crashed", "agent" to row.task.writer.name))
+            EmptyConversation.Nothing -> note(t("mobile.conversation.empty"))
+        }
+    }
+}
+
 /**
  * [bot]: Duolo Bot's chat. Its plans aren't in it: they wait in the entry above the input. [showEarlier] puts its earlier
  * conversations first; [offerEarlier] offers them.
@@ -565,8 +613,8 @@ private fun Conversation(
         }
         if (offerEarlier != null && !earlier) item("conversations") { EarlierButton(offerEarlier) }
         if (row.task.repliesUnseen && !earlier) item("unseen") { RepliesUnseenLine(row.task.writer.name) }
-        if (timeline.items.isEmpty() && !showEarlier && row.task.seq > 0 && !row.task.repliesUnseen) item {
-            Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
+        if (timeline.items.isEmpty() && !showEarlier && !row.task.repliesUnseen) item("empty") {
+            NoConversation(row, stored = model.opened?.takeIf { it.id == row.id }?.stored ?: 0, sending = sent.isNotEmpty() || pending.isNotEmpty())
         }
         items(items, { "seq:" + it.seq }) { item ->
             when (item) {

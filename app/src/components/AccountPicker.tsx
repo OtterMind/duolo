@@ -4,7 +4,7 @@ import { Check, ChevronDown, Repeat, UserRound } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { AgentAccount, AccountUsage } from "../lib/api";
 import { useAccountUsage } from "../lib/useAccountUsage";
-import { clock, shortName, summaryWindows } from "../lib/usage";
+import { clock, compactSummaryText } from "../lib/usage";
 import { Popover } from "./AgentMenu";
 
 /** Account lists that can't be read just leave the picker out. */
@@ -20,9 +20,7 @@ function usageLine(t: ReturnType<typeof useI18n>["t"], locale: string, usage: Ac
   if (!usage || usage.windows.length === 0) return "";
   const full = usage.windows.filter((w) => w.percent >= 100 && w.resetsAt != null);
   if (full.length > 0) return t("accountPick.backAt", { time: clock(Math.max(...full.map((w) => w.resetsAt!)), locale) });
-  return summaryWindows(usage.windows)
-    .map((w) => `${shortName(t, w)} ${Math.round(w.percent)}%`)
-    .join(" · ");
+  return compactSummaryText(t, usage.windows);
 }
 
 /**
@@ -83,15 +81,23 @@ export function AccountPicker({
               <span className="grow" />
               {at < 0 && <Check size={13} strokeWidth={2} />}
             </button>
-            {accounts.map((a, i) => (
-              <button key={a.id} className="menu-item" onClick={() => pick(a.id)}>
-                <UserRound size={14} strokeWidth={1.75} />
-                <span className="ellipsis">{accountLabel(t, a, i)}</span>
-                <span className="meta">{usageLine(t, locale, rows.find((r) => r.account === a.id))}</span>
-                <span className="grow" />
-                {i === at && <Check size={13} strokeWidth={2} />}
-              </button>
-            ))}
+            {accounts.map((a, i) => {
+              const label = accountLabel(t, a, i);
+              const summary = usageLine(t, locale, rows.find((r) => r.account === a.id));
+              return (
+                <button key={a.id} className="menu-item account-picker-item" onClick={() => pick(a.id)}>
+                  <UserRound size={14} strokeWidth={1.75} />
+                  <span className="account-picker-name ellipsis" title={label}>{label}</span>
+                  {summary && (
+                    <span className="account-picker-usage meta ellipsis" title={summary}>
+                      {summary}
+                    </span>
+                  )}
+                  <span className="grow" />
+                  {i === at && <Check size={13} strokeWidth={2} />}
+                </button>
+              );
+            })}
           </div>
           <div className="menu-hint">{t("accountPick.hint")}</div>
         </Popover>

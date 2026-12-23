@@ -38,6 +38,7 @@ import io.duolo.app.core.VoiceWarmer
 import io.duolo.app.core.wireName
 import io.duolo.app.core.Command
 import io.duolo.app.core.Computer
+import io.duolo.app.core.EmptyConversation
 import io.duolo.app.core.LiveTimeline
 import io.duolo.app.core.LocalStore
 import io.duolo.app.core.Localizer
@@ -116,6 +117,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         val review: StoredReview?,
         val rounds: Map<Int, StoredRound> = emptyMap(),
         val unavailable: Set<Int> = emptySet(),
+        /** [LiveTimeline.last]. */
+        val stored: Long = 0,
     )
 
     /** 一句送到了电脑的话：`after` 是那时手机上这个任务最后一条事件的编号，之后的对话里出现了同样的话就不再单独显示。 */
@@ -1000,6 +1003,18 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         scope.launch { engine?.open(null) }
     }
 
+    /** The open task's conversation didn't come ([EmptyConversation.WAIT_MS]). */
+    fun conversationLate(id: Long) {
+        Log.i(LOG, "conversation of task $id didn't come, link $link")
+    }
+
+    /** Asks for the open task's conversation again. */
+    fun reloadConversation(id: Long) {
+        if (opened?.id != id) return
+        Log.i(LOG, "conversation of task $id asked for again")
+        scope.launch { engine?.open(id) }
+    }
+
     /** Reads only the events stored since the last time, and changes [opened] only when something in it did: a new overview
      *  that leaves the conversation alone doesn't redraw it (docs/design/realtime-sync.md, D1). */
     private fun reloadTask() {
@@ -1015,7 +1030,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             }
             val rounds = withContext(Dispatchers.IO) { earlier.mapNotNull { round -> store.reviewRound(computer.id, id, round)?.let { round to it } }.toMap() }
             val before = opened?.takeIf { it.id == id } ?: return@launch
-            val next = before.copy(timeline = timeline.timeline, review = review, rounds = rounds, unavailable = before.unavailable - rounds.keys)
+            val next = before.copy(timeline = timeline.timeline, review = review, rounds = rounds, unavailable = before.unavailable - rounds.keys, stored = timeline.last)
+            if (next.stored > 0 && before.stored == 0L) Log.i(LOG, "conversation of task $id read up to ${next.stored}: ${next.timeline.items.size} items")
             if (next != before) opened = next
             // In the conversation now: no longer shown on its own.
             val arrived = arrived(echoes.filter { it.computer == computer.id && it.task == id }, next.timeline)

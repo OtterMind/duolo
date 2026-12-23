@@ -528,6 +528,27 @@ describe("Sidebar footer & Plan B UsageMeter geometry", () => {
     expect(visibleRows[0].textContent).toContain("97%");
   });
 
+  it("shows four account-wide windows when the sidebar has room and only the most urgent one when narrow", async () => {
+    await renderShell(
+      usageOf({ agent: "pool-windows", windows: [win(60, 12), win(300, 40), win(1440, 22), win(10080, 100)] }),
+    );
+    const sidebar = document.querySelector<HTMLElement>(".sidebar")!;
+    const items = document.querySelector<HTMLElement>(".usage-meter .usage-items")!;
+    const visible = () =>
+      [...items.querySelectorAll<HTMLElement>(".usage-row")].filter((el) => getComputedStyle(el).display !== "none");
+    for (const width of [360, 400, 440]) {
+      sidebar.style.width = `${width}px`;
+      await waitFrame();
+      expect(visible(), `rows at ${width}px`).toHaveLength(4);
+      expect(items.scrollWidth, `overflow at ${width}px`).toBeLessThanOrEqual(items.clientWidth);
+    }
+    for (const width of [220, 272, 320]) {
+      sidebar.style.width = `${width}px`;
+      await waitFrame();
+      expect(visible().map((el) => el.textContent), `rows at ${width}px`).toEqual([expect.stringContaining("100%")]);
+    }
+  });
+
   it("renders nothing when the task has no quota data", async () => {
     await renderShell(null);
     expect(document.querySelector(".usage-meter")).toBeNull();

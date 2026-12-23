@@ -1122,8 +1122,11 @@ body.is-resizing * {
 .usage-extra.usage-unknown .usage-extra-value {
   color: var(--dim);
 }
-.usage-items:has(.usage-row:nth-child(4)) .usage-row:not(.is-urgent) {
-  display: none;
+/* Four or more windows need about 320px; below that keep only the most urgent one. */
+@container usage-meter (max-width: 330px) {
+  .usage-items:has(.usage-row:nth-child(4)) .usage-row:not(.is-urgent) {
+    display: none;
+  }
 }
 @container usage-meter (max-width: 288px) {
   .usage-items.has-models {

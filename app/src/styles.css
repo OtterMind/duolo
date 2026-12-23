@@ -268,6 +268,8 @@ kbd {
 
 .sidebar {
   position: relative;
+  /* Wallpaper isolation traps the resizer in this stacking context. Keep its outer 3px above the task area. */
+  z-index: 1;
   /* Narrower than its width when a docked panel and the tasks need the room (.dock). */
   flex: 0 1 auto;
   min-width: 220px;
@@ -809,11 +811,16 @@ body.is-resizing * {
   }
 }
 .foot-stats {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 12px;
+  white-space: nowrap;
   color: var(--dim);
   font: 12px var(--mono);
+}
+.foot-stats:empty {
+  display: none;
 }
 .foot-stats > span {
   display: inline-flex;
@@ -831,8 +838,34 @@ body.is-resizing * {
   font-size: 12px;
 }
 .sidebar-foot {
+  container-type: inline-size;
+  container-name: sidebar-foot;
+  min-width: 0;
+  overflow: hidden;
   gap: 4px;
   padding: 0 8px 0 14px;
+}
+.sidebar-foot > .grow {
+  margin-inline: -2px;
+}
+.widget-shortcuts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+@container sidebar-foot (max-width: 256px) {
+  .sidebar-foot > .foot-stats {
+    margin-left: -4px;
+  }
+  .sidebar-foot > .icon-btn {
+    width: 22px;
+  }
+  .sidebar-foot > .icon-btn + .icon-btn {
+    margin-left: -2px;
+  }
 }
 .icon-btn {
   flex: none;
@@ -962,30 +995,69 @@ body.is-resizing * {
   color: var(--text);
 }
 /* 有能直接安装的新版本：侧边栏底部的小图标和设置里"关于"旁边的小点。 */
-/* 左下角的额度：一行很小的进度条（5h、7d），快用完变黄、用完变红；点一下打开详情。 */
+/* Dedicated account quota strip above the sidebar footer; click to open UsagePanel. */
 .usage-meter {
+  container-type: inline-size;
+  container-name: usage-meter;
   flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-right: 4px;
-  padding: 3px 5px;
-  border-radius: 5px;
-  font-size: 10px;
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  overflow: hidden;
+  padding: 0 10px 0 14px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  font-size: 11px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--dim);
+  text-align: left;
 }
 .usage-meter:hover,
 .usage-meter.is-open {
   background: var(--hover);
   color: var(--muted);
 }
+.usage-meter:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+.usage-prefix {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--muted);
+}
+.usage-items {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.usage-items.has-prefix {
+  margin-left: auto;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+.usage-items.has-models {
+  flex: 1 1 auto;
+  gap: 8px;
+}
 .usage-row {
   --usage: var(--muted);
+  flex: none;
   display: flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
+}
+/* Give each duration and percentage room even when one model name is much longer. */
+.usage-items.has-models .usage-row {
+  flex: 1 1 0;
+  min-width: 0;
 }
 .usage-row.usage-warning {
   --usage: var(--need);
@@ -993,15 +1065,26 @@ body.is-resizing * {
 .usage-row.usage-critical {
   --usage: var(--danger);
 }
+.usage-item-model {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--muted);
+}
 .usage-label {
+  flex: none;
   min-width: 14px;
+  white-space: nowrap;
 }
 .usage-bar {
+  flex: none;
   width: 28px;
   height: 3px;
   border-radius: 2px;
   background: var(--line-strong);
   overflow: hidden;
+}
+.usage-meter .usage-bar {
+  width: 26px;
 }
 .usage-bar > span {
   display: block;
@@ -1010,15 +1093,82 @@ body.is-resizing * {
   background: var(--usage);
 }
 .usage-pct {
+  flex: none;
   min-width: 24px;
   text-align: right;
+  white-space: nowrap;
 }
 .usage-warning .usage-pct,
 .usage-critical .usage-pct {
   color: var(--usage);
 }
-.usage-row.usage-unknown .usage-label {
+.usage-extra {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
   min-width: 0;
+}
+.usage-extra .usage-prefix {
+  flex: 1 1 0;
+  color: var(--dim);
+}
+.usage-extra .usage-extra-value {
+  flex: none;
+  white-space: nowrap;
+  text-align: right;
+  color: var(--muted);
+}
+.usage-extra.usage-unknown .usage-extra-value {
+  color: var(--dim);
+}
+.usage-items:has(.usage-row:nth-child(4)) .usage-row:not(.is-urgent) {
+  display: none;
+}
+@container usage-meter (max-width: 288px) {
+  .usage-items.has-models {
+    gap: 6px;
+  }
+  .usage-items.has-models .usage-bar {
+    display: none;
+  }
+  .usage-items.has-models .usage-row {
+    gap: 3px;
+  }
+  .usage-items.has-models .usage-pct {
+    min-width: 0;
+  }
+}
+@container usage-meter (max-width: 260px) {
+  .usage-items {
+    gap: 6px;
+  }
+  .usage-items.has-prefix .usage-bar {
+    width: 18px;
+  }
+  .usage-items.has-prefix .usage-row {
+    gap: 3px;
+  }
+  .usage-items.has-prefix .usage-pct {
+    min-width: 22px;
+  }
+  .usage-items:has(.usage-row:nth-child(3)) .usage-row:not(.is-urgent) {
+    display: none;
+  }
+}
+@container usage-meter (max-width: 236px) {
+  .usage-items .usage-bar {
+    width: 18px;
+  }
+  .usage-items .usage-row {
+    gap: 3px;
+  }
+  .usage-items.has-prefix:has(.usage-row:nth-child(2)) .usage-bar {
+    display: none;
+  }
+  .usage-items.has-prefix:has(.usage-row:nth-child(2)) .usage-pct {
+    min-width: 0;
+  }
 }
 
 /* 额度详情：从左下角往上弹出 */
@@ -1214,6 +1364,7 @@ body.is-resizing * {
   position: fixed;
   z-index: 40;
   width: 320px;
+  max-width: calc(100vw - 16px);
   max-height: calc(100vh - 80px);
   overflow-y: auto;
   background: var(--popover);
@@ -1387,6 +1538,7 @@ body.is-resizing * {
 }
 .settings-card.account-table {
   padding: 0;
+  overflow-x: auto;
 }
 .account-row {
   display: grid;
@@ -1410,8 +1562,15 @@ body.is-resizing * {
   color: var(--dim);
   font-size: 11.5px;
 }
+.account-row.account-columns > span {
+  min-width: 0;
+}
 .account-col-name {
   padding-left: 26px;
+}
+.account-col-window {
+  display: block;
+  min-width: 0;
 }
 .account-row.is-chosen {
   background: rgba(var(--tint-rgb), 0.035);
@@ -4655,6 +4814,19 @@ button.dropzone.is-over:hover:not(:disabled) {
 .account-picker {
   min-width: 0;
 }
+.account-picker-item > svg {
+  flex: none;
+}
+.account-picker-name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.account-picker-usage.meta {
+  flex: 0 2 auto;
+  min-width: 0;
+  max-width: 48%;
+  font-variant-numeric: tabular-nums;
+}
 /* Which model a task uses: the same chip; the menu's title ends with its spinner and refresh button. */
 .model-title {
   display: flex;
@@ -7363,11 +7535,18 @@ button.dropzone.is-over:hover:not(:disabled) {
 .widget-head { margin-bottom: 10px; }
 .widget-head select { flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--raised); border: 0; }
 .widget-grip { display: inline-flex; cursor: grab; touch-action: none; padding: 5px; color: var(--muted); }
-.widget-status { max-width: 6em; overflow: hidden; text-overflow: ellipsis; }
+.btn.widget-status {
+  flex: none;
+  max-width: 6em;
+  padding-inline: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .widget-blocks { overflow-wrap: anywhere; user-select: text; }
 .widget-blocks pre { white-space: pre-wrap; }
 
-.provider-usage { flex: none; max-height: 8rem; overflow: auto; padding: 4px 12px; }
+.provider-usage { flex: none; max-height: 8rem; overflow: auto; padding: 4px 12px; border-top: 1px solid var(--line); }
 .provider-usage-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: baseline; font-size: 11px; }
 
 /* Duolo Bot's side panel (docs/mobile-bot.md): what waits for you, the team, what it can do. The chat stays plain. */

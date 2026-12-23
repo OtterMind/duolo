@@ -548,10 +548,27 @@ export function Sidebar(props: Props) {
       </div>
 
       <SidebarWidgets />
-      {accountPlugins.meter && <ProviderUsageRows />}
       {phone.card}
+      {accountPlugins.meter && <ProviderUsageRows />}
+      {accountPlugins.meter && (
+        <UsageMeter
+          key={accountPlugins.revision}
+          task={view.kind === "task" ? view.task : null}
+          taskAccount={(view.kind === "task" && findTask(snap, view.task)?.task.account) || null}
+          running={(() => {
+            const writer = view.kind === "task" ? findTask(snap, view.task)?.task : undefined;
+            const status = writer && writerOf(writer)?.status;
+            return status === "running" || status === "needs_input" || status === "idle";
+          })()}
+          onConfirm={props.onConfirm}
+          onManage={() => {
+            rememberSettingsTab("accounts");
+            props.onOpenSettings();
+          }}
+        />
+      )}
       <footer className="sidebar-foot">
-        <span className="grow foot-stats">
+        <span className="foot-stats">
           {snap && snap.running > 0 && (
             <span title={t("sidebar.running", { count: snap.running })}>
               <RunningIcon label={t("sidebar.running", { count: snap.running })} />
@@ -559,24 +576,8 @@ export function Sidebar(props: Props) {
             </span>
           )}
         </span>
+        <span className="grow" />
         <WidgetLauncher />
-        {accountPlugins.meter && (
-          <UsageMeter
-            key={accountPlugins.revision}
-            task={view.kind === "task" ? view.task : null}
-            taskAccount={(view.kind === "task" && findTask(snap, view.task)?.task.account) || null}
-            running={(() => {
-              const writer = view.kind === "task" ? findTask(snap, view.task)?.task : undefined;
-              const status = writer && writerOf(writer)?.status;
-              return status === "running" || status === "needs_input" || status === "idle";
-            })()}
-            onConfirm={props.onConfirm}
-            onManage={() => {
-              rememberSettingsTab("accounts");
-              props.onOpenSettings();
-            }}
-          />
-        )}
         <UpdatesButton
           appUpdate={props.appUpdate}
           updating={props.updating}

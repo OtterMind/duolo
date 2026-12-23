@@ -11,23 +11,26 @@ use crate::manifest::Manifest;
 use crate::plugin::Plugin;
 
 macro_rules! builtin_logo {
+    ($id:literal) => {
+        None
+    };
     ($id:literal, logo) => {
         Some(include_str!(concat!("../agents/", $id, "/logo.svg")))
     };
-    ($id:literal) => {
-        None
+    ($id:literal, logo($shared:literal)) => {
+        Some(include_str!(concat!("../agents/", $shared, "/logo.svg")))
     };
 }
 
 /// 内置插件。界面按这个顺序列出；起名、整理这样的小事用第一个装了的，所以快的在前面。
 macro_rules! builtin {
-    ($($id:literal $(+ $logo:ident)?),* $(,)?) => {
+    ($($id:literal $(+ $logo:ident $(($shared:literal))?)?),* $(,)?) => {
         const BUILTIN: &[(&str, &str, &str, &str, Option<&str>)] = &[$((
             $id,
             concat!("duolo.agent-", $id),
             include_str!(concat!("../agents/", $id, "/agent.toml")),
             include_str!(concat!("../agents/", $id, "/icon.svg")),
-            builtin_logo!($id $(, $logo)?),
+            builtin_logo!($id $(, $logo $(($shared))?)?),
         )),*];
     };
 }
@@ -53,7 +56,7 @@ builtin!(
     "droid",
     "kiro" + logo,
     "qoder" + logo,
-    "qoder-cn" + logo,
+    "qoder-cn" + logo("qoder"),
     "auggie",
     "devin" + logo,
     "amp" + logo,

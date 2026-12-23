@@ -24,7 +24,7 @@ export function AgentIcon({ kind, size = 14, title }: { kind: string; size?: num
         src={svgDataUrl(plugin.logo)}
         width={size}
         height={size}
-        alt=""
+        alt={title ?? ""}
         title={title}
         draggable={false}
       />

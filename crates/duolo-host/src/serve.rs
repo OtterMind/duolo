@@ -135,6 +135,7 @@ fn spawn_loops(host: &Arc<HostState>, out: &Arc<Out>, stop: &Arc<AtomicBool>) {
         let mut pace = crate::pace::Pace::new(Instant::now());
         let by_recent = projects_by_recent(&h);
         while !s.load(Ordering::Relaxed) {
+            crate::before_snapshot(&h);
             let ((snapshot, events), count, busy, quiet, seen, starting) = {
                 let mut engine = h.engine();
                 // Before reading in: whatever another process changes from here on shows to the next look.

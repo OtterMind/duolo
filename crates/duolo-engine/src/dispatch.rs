@@ -241,11 +241,11 @@ impl Engine {
         }
         let writer = self.default_writer();
         let sure = |p: &Plugin| p.bot_surface().1 != InstructionsVia::Message;
-        if self.available_agent(&writer).is_ok_and(|p| sure(p) && p.is_installed()) {
+        if self.available_agent(&writer).is_ok_and(|p| p.is_installed() && sure(p)) {
             return writer;
         }
         let available = self.available_agents();
-        let found = available.iter().find(|p| sure(p) && p.is_installed()).map(|p| p.kind());
+        let found = available.iter().find(|p| p.known_installed() && sure(p)).map(|p| p.kind());
         found.unwrap_or(writer)
     }
 

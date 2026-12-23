@@ -342,7 +342,8 @@ impl PhoneView {
             .collect()
     }
 
-    /// Combine the snapshot with event summaries for previews, pending prompts and changes.
+    /// Combine the snapshot with event summaries for previews, pending prompts and changes. Call [`look_up_agents`]
+    /// before taking the engine's lock for it.
     pub fn overview(&self, engine: &mut Engine, snapshot: &Snapshot) -> Overview {
         let option = agent_option;
         let automations = snapshot.automations_project.clone();
@@ -480,7 +481,7 @@ impl PhoneView {
         let agents = engine
             .available_agents()
             .iter()
-            .filter(|p| p.is_installed())
+            .filter(|p| p.known_installed())
             .map(|p| option(engine, &AgentKind(p.id().to_string())))
             .collect();
         let available_id = |kind: AgentKind| engine.available_agent(&kind).map(|_| kind.0).unwrap_or_default();
@@ -961,6 +962,12 @@ impl AppHost {
     }
 }
 
+/// Looks for the agents' commands before the engine's lock is taken for an overview, which tells the installed ones.
+pub fn look_up_agents(host: &HostState) {
+    let agents = host.engine().agents().clone();
+    agents.look_up_commands();
+}
+
 /// An agent as phones show it.
 pub fn agent_option(engine: &Engine, kind: &AgentKind) -> AgentOption {
     AgentOption {
@@ -1185,6 +1192,7 @@ impl duolo_link::Host for AppHost {
 
     fn overview(&self) -> Overview {
         let state = &self.state;
+        look_up_agents(state);
         let mut overview = {
             let mut engine = state.engine();
             let snapshot = state.snapshot(&mut engine);

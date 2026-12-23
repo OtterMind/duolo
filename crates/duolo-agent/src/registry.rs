@@ -187,6 +187,17 @@ impl Registry {
         self.plugins.iter().map(Arc::as_ref)
     }
 
+    /// Looks for the agents' commands not looked for yet, which can take seconds: before taking the engine's lock, so
+    /// that what is asked of them under it is known (`process::find_known`).
+    pub fn look_up_commands(&self) {
+        duolo_core::process::look_up(self.iter().map(Plugin::command));
+    }
+
+    /// [`Registry::look_up_commands`] has nothing left to look for.
+    pub fn commands_known(&self) -> bool {
+        duolo_core::process::all_known(self.iter().map(Plugin::command))
+    }
+
     pub fn get(&self, kind: &AgentKind) -> Result<&Plugin, UserError> {
         self.find(&kind.0).map(Arc::as_ref).ok_or_else(|| UserError::UnknownAgent { kind: kind.0.clone() })
     }

@@ -170,6 +170,8 @@ pub(crate) fn signed_in(status: OneShot) -> Option<bool> {
 }
 
 fn command_check(kind: CheckKind, name: &str, command: &str) -> Check {
+    // Looked for anew: it may have just been installed, or updated to another place.
+    process::forget(command);
     check_within(kind, name, OneShot::from(vec![command.to_string(), "--version".into()]), VERSION_TIMEOUT)
 }
 
@@ -221,6 +223,21 @@ mod tests {
         assert_eq!(version_in("Hermes Agent v0.23.6 (2026.9.24) · stable").as_deref(), Some("0.23.6"));
         assert_eq!(version_in("@deepseek-harness-tui/dsh-tui 0.20.2 (launcher)").as_deref(), Some("0.20.2"));
         assert_eq!(version_in("no digits"), None);
+    }
+
+    /// Every agent is checked as the app starts: no more looks through the PATH than running the command takes.
+    #[test]
+    fn a_check_looks_for_its_command_once() {
+        let looked = |command: &str| {
+            let before = process::searches();
+            command_check(CheckKind::Agent, "x", command);
+            process::searches() - before
+        };
+        // A missing one is looked for again by each step on Windows (does it run through cmd.exe, then to run it).
+        let steps = if cfg!(windows) { 2 } else { 1 };
+        // Tests adding places to look in forget what was found: the best of a few tries.
+        assert_eq!((0..5).map(|_| looked("duolo-no-such-command")).min(), Some(steps));
+        assert_eq!((0..5).map(|_| looked("git")).min(), Some(1));
     }
 
     #[test]

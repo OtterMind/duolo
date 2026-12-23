@@ -278,6 +278,7 @@
   "error.blobQuotaExceeded": "等电脑收下的图片太多了。电脑在线、收下之后再发一次。",
   "error.taskNotFound": "这个任务已经不存在了。",
   "error.taskClosing": "这个任务正在关闭。",
+  "error.quitting": "Duolo 正在退出。",
   "error.projectNotFound": "这个项目已经不存在了。",
   "error.unknownAgent": "没有名为「{kind}」的 Agent。Agent 来自插件（内置的，或 {agents} 里的）和 {config} 里的 [agents.{kind}]。",
   "error.internal": "出错了：{message}",

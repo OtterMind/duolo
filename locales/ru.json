@@ -278,6 +278,7 @@
   "error.blobQuotaExceeded": "Слишком много изображений ждут компьютер. Отправьте ещё раз, когда он будет в сети и заберёт их.",
   "error.taskNotFound": "Этой задачи больше нет.",
   "error.taskClosing": "Эта задача закрывается.",
+  "error.quitting": "Duolo завершает работу.",
   "error.projectNotFound": "Этого проекта больше нет.",
   "error.unknownAgent": "Агента с именем «{kind}» нет. Агенты берутся из плагинов (встроенных или в {agents}) и из [agents.{kind}] в {config}.",
   "error.internal": "Что-то пошло не так: {message}",

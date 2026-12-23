@@ -278,6 +278,7 @@
   "error.blobQuotaExceeded": "Bilgisayarı bekleyen çok fazla görsel var. Bilgisayar çevrimiçi olup onları aldıktan sonra yeniden gönderin.",
   "error.taskNotFound": "Bu görev artık yok.",
   "error.taskClosing": "Bu görev kapatılıyor.",
+  "error.quitting": "Duolo kapanıyor.",
   "error.projectNotFound": "Bu proje artık yok.",
   "error.unknownAgent": "“{kind}” adında bir ajan yok. Ajanlar eklentilerden (yerleşik ya da {agents} içinde) ve {config} içindeki [agents.{kind}] bölümünden gelir.",
   "error.internal": "Bir sorun oluştu: {message}",

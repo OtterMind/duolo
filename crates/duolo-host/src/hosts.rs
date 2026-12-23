@@ -16,7 +16,7 @@ use duolo_plugin_host::node::HttpFetch;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::client::Remote;
+use crate::client::{Answer, Remote};
 use crate::{commands, wsl, Error, Res};
 
 /// One remote host as `hosts.json` lists it.
@@ -156,6 +156,29 @@ fn worth_retrying(error: &Error) -> bool {
 impl std::fmt::Debug for Hosts {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Hosts").field("hosts", &lock(&self.conns).keys().collect::<Vec<_>>()).finish()
+    }
+}
+
+/// A host's answer to come ([`Hosts::start_call`]).
+#[derive(Debug)]
+pub struct HostAnswer {
+    answer: Answer,
+    /// The host's name, for the error when it doesn't answer.
+    host: String,
+}
+
+impl HostAnswer {
+    /// Waits as long as [`Hosts::call`] does.
+    pub fn wait(self) -> Res<Value> {
+        self.wait_within(CALL_TIMEOUT)
+    }
+
+    fn wait_within(self, timeout: Duration) -> Res<Value> {
+        let Self { answer, host } = self;
+        answer.wait(timeout).map_err(|err| match err.code() {
+            crate::error::TIMED_OUT => UserError::HostNotResponding { host }.into(),
+            _ => err,
+        })
     }
 }
 
@@ -533,6 +556,11 @@ impl Hosts {
 
     /// The same, waiting at most `timeout`: for the desktop's own loops, which a host that hangs mustn't stop.
     pub fn call_within(&self, id: &str, method: &str, params: Value, timeout: Duration) -> Res<Value> {
+        self.start_call(id, method, params)?.wait_within(timeout)
+    }
+
+    /// The same, returning once the request is on its way (see [`Remote::start_call`]).
+    pub fn start_call(&self, id: &str, method: &str, params: Value) -> Res<HostAnswer> {
         if !(commands::METHODS.contains(&method) || method == "snapshot" || method == "attach") {
             return Err(Error::internal(format!("{method} doesn't run on a remote host")));
         }
@@ -541,12 +569,7 @@ impl Hosts {
             None => (None, id.to_string()),
         };
         match remote {
-            Some(remote) if !remote.is_closed() => {
-                remote.call_timeout(method, params, timeout).map_err(|err| match err.code() {
-                    crate::error::TIMED_OUT => UserError::HostNotResponding { host }.into(),
-                    _ => err,
-                })
-            }
+            Some(remote) if !remote.is_closed() => Ok(HostAnswer { answer: remote.start_call(method, params)?, host }),
             _ => Err(UserError::HostNotConnected { host }.into()),
         }
     }

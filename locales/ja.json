@@ -278,6 +278,7 @@
   "error.blobQuotaExceeded": "コンピュータの受け取りを待っている画像が多すぎます。コンピュータがオンラインになり受け取った後に、もう一度送信してください。",
   "error.taskNotFound": "このタスクはもう存在しません。",
   "error.taskClosing": "このタスクは閉じている途中です。",
+  "error.quitting": "Duolo を終了しています。",
   "error.projectNotFound": "このプロジェクトはもう存在しません。",
   "error.unknownAgent": "「{kind}」という Agent はありません。Agent はプラグイン（組み込み、または {agents} 内）と {config} の [agents.{kind}] から読み込まれます。",
   "error.internal": "問題が発生しました：{message}",

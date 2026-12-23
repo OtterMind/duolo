@@ -24,7 +24,7 @@ const ASK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
 /// Starts the host. Call after the phone link is set up: the overview comes from it.
 pub fn start(state: &Arc<Runtime>, ui: Arc<dyn Ui>, options: HostOptions) {
     let _ = state.activity_ui.set(Arc::downgrade(&ui));
-    let paths = state.engine().paths().clone();
+    let paths = state.paths().clone();
     // Read the saved choices now, so built-ins that are on stay on (for phone links already running) while the
     // host starts; `refresh_native_plugins` keeps them current afterwards.
     let registry = duolo_plugin_host::Registry::for_mode(&paths, options.safe, &options.builtins);
@@ -296,7 +296,7 @@ impl Desk for AppDesk {
 
     fn legacy_state(&self) -> serde_json::Value {
         let Some(state) = self.state.upgrade() else { return serde_json::Value::Null };
-        let file = state.engine().paths().state_file();
+        let file = state.paths().state_file();
         duolo_core::store::load_json(&file).unwrap_or_default()
     }
 

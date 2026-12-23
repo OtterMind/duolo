@@ -938,7 +938,7 @@ pub struct Engine {
     /// Tasks being closed: their agents start no more.
     pub(crate) closing: HashSet<TaskId>,
     /// Its agents are being stopped for good ([`Engine::take_shutdown`]).
-    quitting: bool,
+    pub(crate) quitting: bool,
     /// 事件流和远程命令用到的状态，见 `live.rs`。
     pub(crate) live: LiveState,
     /// Hooks that may change a new task's request or a message before it is used (see `hooks.rs`).
@@ -1556,6 +1556,13 @@ impl Engine {
             state.project_mut(id).ok_or(UserError::ProjectNotFound)?.setup = command;
             Ok(())
         })
+    }
+
+    /// What `ops::start_unattended` starts: the task's writer, and the terminals of its setup command.
+    pub(crate) fn unattended(&self, id: TaskId) -> Result<Vec<AgentKey>> {
+        let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
+        let setup = task.agents.iter().filter(|a| a.setup && !a.launched).map(|a| task.key(a.id));
+        Ok(std::iter::once(self.writer_key(id)?).chain(setup).collect())
     }
 
     /// 任务里还没启动过的初始化终端（见 [`Engine::finish_task`]）：启动它们。没人在电脑前打开任务时
@@ -2216,6 +2223,7 @@ impl Engine {
         if self.reviews.contains_key(&id) {
             return Ok(());
         }
+        self.check_staying()?;
         self.check_open(id)?;
         self.needs_git(id)?;
         let (reviewer, account) = match identity {
@@ -2752,6 +2760,14 @@ impl Engine {
         Ok(())
     }
 
+    /// Nothing starts any more once Duolo is stopping everything to quit ([`Engine::take_shutdown`]).
+    pub(crate) fn check_staying(&self) -> Result<()> {
+        match self.quitting {
+            true => Err(UserError::Quitting.into()),
+            false => Ok(()),
+        }
+    }
+
     /// 任务从基准分支分出来的提交（算不出来时用基准分支的名字）。
     pub(crate) fn fork_of(&self, task: &Task) -> String {
         duolo_git::fork_point(&task.worktree, &task.base).unwrap_or_else(|_| task.base.clone())
@@ -2759,7 +2775,7 @@ impl Engine {
 
     /// 启动进程。`fresh` 为真时不恢复会话，重新带上需求。
     pub(crate) fn spawn(&mut self, key: AgentKey, fresh: bool) -> Result<()> {
-        anyhow::ensure!(!self.quitting, "Duolo is quitting");
+        self.check_staying()?;
         let keep_session = self.keep_session.remove(&key);
         self.require_task_plugin(key.task)?;
         self.check_open(key.task)?;
@@ -3122,7 +3138,6 @@ impl Engine {
     /// Stop all agents and reviews and wait for their process trees.
     pub fn shutdown(&mut self) {
         self.take_shutdown()();
-        self.quitting = false;
     }
 
     /// Detach the owned processes under the engine lock, then run the stop outside it. Reviews that already

@@ -633,7 +633,9 @@ host_commands! {
     /// start, or now when `restart` (docs/design/task-accounts.md).
     fn set_task_account(host, task: u64, account: Option<String>, restart: bool) -> () {
         launches();
-        ops::find_writer(&host.engine, TaskId(task));
+        if restart {
+            ops::find_writer(&host.engine, TaskId(task));
+        }
         host.engine().set_task_account(TaskId(task), account.as_deref(), restart)
     }
 

@@ -278,6 +278,7 @@
   "error.blobQuotaExceeded": "Terlalu banyak gambar menunggu komputer. Kirim lagi setelah komputer online dan mengambilnya.",
   "error.taskNotFound": "Tugas ini sudah tidak ada.",
   "error.taskClosing": "Tugas ini sedang ditutup.",
+  "error.quitting": "Duolo sedang ditutup.",
   "error.projectNotFound": "Proyek ini sudah tidak ada.",
   "error.unknownAgent": "Tidak ada agent bernama “{kind}”. Agent berasal dari plugin (bawaan atau di {agents}) dan dari [agents.{kind}] di {config}.",
   "error.internal": "Terjadi kesalahan: {message}",

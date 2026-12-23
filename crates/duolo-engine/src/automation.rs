@@ -242,12 +242,8 @@ fn launch_one(engine: &Mutex<Engine>, launch: &Launch) -> Result<TaskId> {
         }
         Ok(())
     })?;
-    let key = held.writer_key(task)?;
     drop(held);
-    crate::ops::start_agent(engine, key)?;
-    let mut held = lock(engine);
-    // 初始化命令没跑起来不影响 Agent 干活，打开任务时还能在终端里看到、重新运行。
-    let _ = held.start_setup(task);
+    crate::ops::start_unattended(engine, task)?;
     Ok(task)
 }
 

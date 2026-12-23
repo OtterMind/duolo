@@ -278,6 +278,7 @@
   "error.blobQuotaExceeded": "Hay demasiadas imágenes esperando a la computadora. Vuelve a enviarlo cuando esté en línea y las haya recibido.",
   "error.taskNotFound": "Esta tarea ya no existe.",
   "error.taskClosing": "Esta tarea se está cerrando.",
+  "error.quitting": "Duolo se está cerrando.",
   "error.projectNotFound": "Este proyecto ya no existe.",
   "error.unknownAgent": "No hay ningún agente llamado “{kind}”. Los agentes vienen de plugins (integrados o en {agents}) y de [agents.{kind}] en {config}.",
   "error.internal": "Algo salió mal: {message}",

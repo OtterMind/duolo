@@ -855,12 +855,13 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
         Command::StartReview { task } => lock(engine).start_review(task).map(|()| None),
         Command::SwitchWriter { task, agent } => {
             // 和新建任务一样：没人在电脑前点开，直接启动接手的 Agent。
-            switch_writer(engine, task, AgentKind(agent), "")
-                .and_then(|key| lock(engine).start_agent(key))
-                .map(|()| None)
+            switch_writer(engine, task, AgentKind(agent), "").and_then(|key| start_agent(engine, key)).map(|()| None)
         }
         Command::ResumeSession { task } => lock(engine).resume_earlier_session(task).map(|_| None),
         Command::SetTaskAccount { task, account, restart } => {
+            if restart {
+                find_writer(engine, task);
+            }
             let mut engine = lock(engine);
             let id = match account {
                 Some(token) => engine
@@ -874,10 +875,12 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
         }
         Command::RestartAgent { task } => {
             duolo_core::process::await_shell_env();
+            find_writer(engine, task);
             lock(engine).restart_agent(task).map(|()| None)
         }
         Command::SetSurface { task, surface } => {
             duolo_core::process::await_shell_env();
+            find_writer(engine, task);
             lock(engine).set_surface(task, surface).map(|()| None)
         }
         // As the desktop's dialogs do with what they fill in: the task's title (its issue's) and request. Pushing and
@@ -1003,13 +1006,10 @@ pub fn start_agent(engine: &Mutex<Engine>, key: AgentKey) -> Result<()> {
 /// When Duolo starts: resumes the agents that ran when it restarted to update, once. Returns the ones started. The
 /// lock is let go between them: with many, the window would wait for them all as it opens.
 pub fn resume_after_restart(engine: &Mutex<Engine>) -> Vec<AgentKey> {
-    let marked = lock(engine).take_restart_marks();
-    let started = marked.into_iter().filter(|&key| match start_agent(engine, key) {
-        Ok(()) => true,
-        Err(err) => {
-            eprintln!("resume after restart: task {} agent {}: {err:#}", key.task, key.agent);
-            false
-        }
+    let marked = lock(engine).marked_for_restart();
+    let started = marked.into_iter().filter(|&key| {
+        find_programs(engine, key, false);
+        lock(engine).resume_marked(key)
     });
     started.collect()
 }
@@ -1030,13 +1030,17 @@ fn find_programs(engine: &Mutex<Engine>, key: AgentKey, either: bool) {
 }
 
 /// 手机上建的任务没人在电脑前点开，直接启动 Agent（已经在运行的不动）。
-fn start_unattended(engine: &Mutex<Engine>, id: TaskId) -> Result<()> {
-    let key = lock(engine).writer_key(id)?;
-    find_programs(engine, key, false);
+pub(crate) fn start_unattended(engine: &Mutex<Engine>, id: TaskId) -> Result<()> {
+    let keys = lock(engine).unattended(id)?;
+    keys.iter().for_each(|&key| find_programs(engine, key, false));
     let mut engine = lock(engine);
+    // Asked again: another writer may have taken over while the lock was let go.
+    let key = engine.writer_key(id)?;
     if !engine.agent_status(key).is_live() {
         engine.start_agent(key)?;
     }
+    // A setup command that doesn't run doesn't keep the agent from working: it shows in the task's terminal, to be run
+    // again there.
     let _ = engine.start_setup(id);
     Ok(())
 }
@@ -1162,6 +1166,19 @@ mod tests {
             assert!(resume_after_restart(&engine).is_empty(), "only once");
         };
         assert_eq!(slow_calls_held(resume), 0, "resuming after a restart");
+        // As a phone or an automation makes one: its agent and the project's setup command start with it.
+        let setup = |state: &mut duolo_core::State| {
+            state.project_mut(&project).unwrap().setup = Some("true".into());
+            Ok(())
+        };
+        lock(&engine).update(setup).unwrap();
+        let unattended = || {
+            make(&both[..1], false);
+            let task = made.borrow_mut().pop().unwrap();
+            start_unattended(&engine, task).unwrap();
+            assert!(lock(&engine).state().task(task).unwrap().agents.iter().all(|a| a.launched));
+        };
+        assert_eq!(slow_calls_held(unattended), 0, "with a setup command");
         let stop = lock(&engine).take_shutdown();
         stop();
     }
@@ -1210,11 +1227,27 @@ mod tests {
         thread::sleep(Duration::from_millis(200));
         assert_eq!(started(), 1, "started once");
 
+        // Quitting, as the window does and as an update does: what still waited for the lock doesn't start, reviews
+        // neither, and the agents to resume keep their marks for the next start.
         let late = lock(&engine).writer_key(tasks[1]).unwrap();
-        let stop = lock(&engine).take_shutdown();
-        assert!(start_agent(&engine, late).is_err());
-        stop();
-        assert!(!lock(&engine).is_running(key) && !lock(&engine).is_running(late));
+        let mark = |state: &mut duolo_core::State| {
+            state.task_mut(late.task).unwrap().agent_mut(late.agent).unwrap().resume_on_start = true;
+            Ok(())
+        };
+        lock(&engine).update(mark).unwrap();
+        for quit in [|engine: &mut Engine| engine.shutdown(), |engine: &mut Engine| engine.take_shutdown()()] {
+            quit(&mut lock(&engine));
+            let quitting = |err: anyhow::Error| matches!(err.downcast_ref(), Some(UserError::Quitting));
+            assert!(quitting(start_agent(&engine, late).unwrap_err()));
+            assert!(quitting(lock(&engine).start_review(late.task).unwrap_err()));
+            assert!(resume_after_restart(&engine).is_empty());
+            assert!(!lock(&engine).is_running(key) && !lock(&engine).is_running(late));
+            assert_eq!(lock(&engine).marked_for_restart(), [late]);
+            lock(&engine).stay();
+        }
+        assert_eq!(resume_after_restart(&engine), [late], "at the next start");
+        assert!(lock(&engine).marked_for_restart().is_empty());
+        lock(&engine).shutdown();
     }
 
     /// The name Duolo gives a branch gets a suffix when it is taken, in any of the task's repositories.

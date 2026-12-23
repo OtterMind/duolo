@@ -278,6 +278,7 @@
   "error.blobQuotaExceeded": "Troppe immagini attendono il computer. Invia di nuovo quando è online e le ha ricevute.",
   "error.taskNotFound": "Questa attività non esiste più.",
   "error.taskClosing": "Questa attività è in fase di chiusura.",
+  "error.quitting": "Duolo si sta chiudendo.",
   "error.projectNotFound": "Questo progetto non esiste più.",
   "error.unknownAgent": "Non esiste un agente chiamato “{kind}”. Gli agenti provengono dai plugin (integrati o in {agents}) e da [agents.{kind}] in {config}.",
   "error.internal": "Qualcosa è andato storto: {message}",

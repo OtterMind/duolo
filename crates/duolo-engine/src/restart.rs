@@ -90,35 +90,43 @@ impl Engine {
         })
     }
 
-    /// The agents [`Engine::prepare_restart`] marked, to be started now (`ops::resume_after_restart`), once: the marks
-    /// are taken off.
-    pub(crate) fn take_restart_marks(&mut self) -> Vec<AgentKey> {
-        let marked: Vec<AgentKey> = self
-            .state
-            .tasks
-            .iter()
-            .flat_map(|task| task.agents.iter().filter(|a| a.resume_on_start).map(|a| task.key(a.id)))
-            .collect();
-        if marked.is_empty() {
-            return Vec::new();
+    /// The agents [`Engine::prepare_restart`] marked, to be started now with [`Engine::resume_marked`].
+    pub(crate) fn marked_for_restart(&self) -> Vec<AgentKey> {
+        let marked = |task: &duolo_core::Task| -> Vec<AgentKey> {
+            task.agents.iter().filter(|a| a.resume_on_start).map(|a| task.key(a.id)).collect()
+        };
+        self.state.tasks.iter().flat_map(marked).collect()
+    }
+
+    /// Starts one of them, and takes its mark off; whether it started. The others keep theirs until their turn: Duolo
+    /// may restart again before it comes, and quitting takes none off.
+    pub(crate) fn resume_marked(&mut self, key: AgentKey) -> bool {
+        if self.check_staying().is_err() {
+            return false;
         }
-        // Cleared first: an agent that crashes Duolo on start must not be started again on every start.
+        // Before the start: an agent that crashes Duolo on start must not be started again on every start.
         let cleared = self.update(|state| {
-            for agent in state.tasks.iter_mut().flat_map(|t| t.agents.iter_mut()) {
-                agent.resume_on_start = false;
-            }
-            Ok(())
+            let agent = state.task_mut(key.task).and_then(|t| t.agent_mut(key.agent));
+            Ok(agent.is_some_and(|agent| std::mem::take(&mut agent.resume_on_start)))
         });
-        if let Err(err) = cleared {
-            eprintln!("resume after restart: {err:#}");
-            return Vec::new();
+        match cleared.and_then(|marked| if marked { self.start_agent(key).map(|()| true) } else { Ok(false) }) {
+            Ok(started) => started,
+            Err(err) => {
+                eprintln!("resume after restart: task {} agent {}: {err:#}", key.task, key.agent);
+                false
+            }
         }
-        marked
+    }
+
+    /// An engine stopped by `shutdown`, used as the next start's.
+    #[cfg(test)]
+    pub(crate) fn stay(&mut self) {
+        self.quitting = false;
     }
 
     /// `ops::resume_after_restart` for tests with an engine of their own.
     #[cfg(test)]
     pub(crate) fn resume_after_restart(&mut self) -> Vec<AgentKey> {
-        self.take_restart_marks().into_iter().filter(|&key| self.start_agent(key).is_ok()).collect()
+        self.marked_for_restart().into_iter().filter(|&key| self.resume_marked(key)).collect()
     }
 }

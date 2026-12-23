@@ -278,6 +278,7 @@
   "error.blobQuotaExceeded": "컴퓨터가 받기를 기다리는 이미지가 너무 많습니다. 컴퓨터가 온라인이 되어 받은 뒤 다시 보내세요.",
   "error.taskNotFound": "이 작업은 더 이상 존재하지 않습니다.",
   "error.taskClosing": "이 작업을 닫는 중입니다.",
+  "error.quitting": "Duolo를 종료하는 중입니다.",
   "error.projectNotFound": "이 프로젝트는 더 이상 존재하지 않습니다.",
   "error.unknownAgent": "“{kind}”라는 에이전트가 없습니다. 에이전트는 플러그인(내장 또는 {agents})과 {config}의 [agents.{kind}]에서 가져옵니다.",
   "error.internal": "문제가 발생했습니다: {message}",

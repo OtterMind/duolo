@@ -278,6 +278,7 @@
   "error.blobQuotaExceeded": "Too many images are waiting for the computer. Send this again once it's online and has taken them.",
   "error.taskNotFound": "This task no longer exists.",
   "error.taskClosing": "This task is being closed.",
+  "error.quitting": "Duolo is quitting.",
   "error.projectNotFound": "This project no longer exists.",
   "error.unknownAgent": "There's no agent named “{kind}”. Agents come from plugins (built in, or in {agents}) and from [agents.{kind}] in {config}.",
   "error.internal": "Something went wrong: {message}",

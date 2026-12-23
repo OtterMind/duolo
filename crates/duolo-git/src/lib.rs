@@ -97,7 +97,12 @@ pub fn repo_root(path: &Path) -> Result<PathBuf> {
 /// Without running git: for where that would take too long (under the engine's lock).
 pub fn in_repo(path: &Path) -> bool {
     let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    path.ancestors().any(|dir| dir.join(".git").exists())
+    // As git, past a `.git` that is none: a repository's folder has a `HEAD`, a worktree's file says where that is.
+    let is_git = |dot: std::path::PathBuf| match dot.is_dir() {
+        true => dot.join("HEAD").exists(),
+        false => std::fs::read(dot).is_ok_and(|text| text.starts_with(b"gitdir:")),
+    };
+    path.ancestors().any(|dir| is_git(dir.join(".git")))
 }
 
 /// 当前分支名；处于分离头指针时返回提交号。
@@ -1278,6 +1283,26 @@ mod tests {
 
     /// Remote branches with no local twin are listed after the local ones; `origin/HEAD` and remote twins of local
     /// branches aren't. Picking one fetches what was pushed since and makes a local branch tracking it.
+    /// Told without git what git would say: also past a `.git` that is none.
+    #[test]
+    fn in_repo_agrees_with_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |path: &str| {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(&path).unwrap();
+            path
+        };
+        let (plain, empty, repo) = (at("plain/inside"), at("empty/inside"), at("repo"));
+        at("empty/.git");
+        init_repo(&repo).unwrap();
+        let tree = dir.path().join("tree");
+        add_worktree(&repo, &tree, "topic", &current_branch(&repo).unwrap()).unwrap();
+        for path in [&plain, &empty, &repo, &at("repo/inside"), &tree] {
+            assert_eq!(in_repo(path), repo_root(path).is_ok(), "{}", path.display());
+        }
+        assert!(in_repo(&tree) && in_repo(&repo) && !in_repo(&empty));
+    }
+
     #[test]
     fn remote_branches_can_be_picked_and_are_fetched_first() {
         let dir = tempfile::tempdir().unwrap();

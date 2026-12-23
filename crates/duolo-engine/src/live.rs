@@ -6362,6 +6362,7 @@ mod tests {
         engine.start_agent(b).unwrap();
         engine.stage_restart(marks).unwrap();
         engine.shutdown();
+        engine.stay();
         assert_eq!(engine.resume_after_restart(), [b]);
         assert!(!engine.is_running(a));
         engine.shutdown();

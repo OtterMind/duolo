@@ -87,6 +87,7 @@ export function AddProject({ adder, onAdded, visible = true, onClose, start, fin
 
   /** Adds a chosen folder to those listed: one that isn't a repository is added on its own. */
   const pick = async (path: string, here: boolean) => {
+    setGithub(false);
     const chosen: Picked = { path, repos: null, here };
     setFolders((had) => (had.length && had.every(isRepo) ? [...had.filter((f) => f.path !== path), chosen] : [chosen]));
     const repos = await adder.scan(path);
@@ -234,7 +235,7 @@ export function AddProject({ adder, onAdded, visible = true, onClose, start, fin
         }
       />
 
-      {github && !adder.host && <GithubRepos chosen={urls} onToggle={toggleUrl} />}
+      {github && !adder.host && folders.length === 0 && <GithubRepos chosen={urls} onToggle={toggleUrl} />}
 
       {adder.cloning && adder.cloneStep && (
         <span className="meta">{t("addProject.cloneStep", { at: adder.cloneStep.at, of: adder.cloneStep.of })}</span>

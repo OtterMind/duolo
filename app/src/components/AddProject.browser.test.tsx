@@ -349,7 +349,7 @@ it("integrates a clickable dropzone in onboarding mode without the duplicate fol
   expect(dropzone().classList.contains("is-over")).toBe(false);
   expect(hint()).toBe("Paste several URLs, one a line, for one project.");
   expect(host.textContent).not.toContain("Open Folder…");
-  expect(host.textContent).toContain("Choose from my GitHub…");
+  expect(host.textContent).toContain("Choose from GitHub or GitLab…");
   expect(primary().textContent).toBe("Add Project");
 
   await click("button.dropzone.onboard-drop");
@@ -387,4 +387,29 @@ it("highlights onboarding dropzone while dragging and disables it while busy or 
     root.render(<AddProject adder={{ ...adder, cloning }} onAdded={added} finishLabel="Add Project" dropzone />),
   );
   expect(dropzone().disabled).toBe(true);
+});
+
+it("closes the GitHub list when choosing a folder from the onboarding dropzone and resets the label when removed", async () => {
+  adder.pickFolder.mockResolvedValueOnce("/Users/me/code/web");
+  adder.scan.mockResolvedValueOnce([{ name: "web", path: "/Users/me/code/web" }]);
+  await act(async () =>
+    root.render(<AddProject adder={adder} onAdded={added} finishLabel="Add Project" dropzone />),
+  );
+  const dropzone = () => host.querySelector<HTMLButtonElement>("button.dropzone.onboard-drop")!;
+
+  await clickText("Choose from GitHub or GitLab…");
+  await settle();
+  expect(host.querySelector(".github-repos")).toBeTruthy();
+
+  await click("button.dropzone.onboard-drop");
+  await settle();
+  expect(folderNames()).toEqual(["web"]);
+  expect(host.querySelector(".github-repos")).toBeNull();
+  expect(dropzone().textContent).toBe("Drop another folder here, or click to add");
+
+  await click(".add-folder .icon-btn");
+  expect(folderNames()).toEqual([]);
+  expect(host.querySelector(".github-repos")).toBeNull();
+  expect(dropzone().textContent).toBe("Drop a folder here, or click to choose");
+  expect(host.textContent).toContain("Choose from GitHub or GitLab…");
 });

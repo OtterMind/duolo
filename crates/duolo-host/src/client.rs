@@ -19,8 +19,11 @@ pub const HELLO_TIMEOUT: Duration = Duration::from_secs(60);
 
 type Pending = Mutex<HashMap<u64, mpsc::Sender<Res<Value>>>>;
 
+/// A request to write: its number, method and parameters.
+type Request = (u64, String, Value);
+
 pub struct Remote {
-    out: Out,
+    requests: mpsc::Sender<Request>,
     pending: Arc<Pending>,
     next: AtomicU64,
     closed: Arc<AtomicBool>,
@@ -86,7 +89,8 @@ impl Remote {
             }
             on_close();
         });
-        Arc::new(Self { out: Out::new(output), pending, next: AtomicU64::new(1), closed, stray })
+        let requests = write_requests(Out::new(output), pending.clone());
+        Arc::new(Self { requests, pending, next: AtomicU64::new(1), closed, stray })
     }
 
     /// What the host printed besides messages (the start of it), as text: why it ended, when it did before
@@ -105,8 +109,8 @@ impl Remote {
         self.start_call(method, params)?.wait(timeout)
     }
 
-    /// Sends a request and returns once it is on its way: those sent one after another reach the host in that order,
-    /// without waiting for each other's answers.
+    /// Queues a request and returns at once: those sent one after another reach the host in that order, without
+    /// waiting for each other's answers, nor for a host that stopped reading (the wait for the answer covers that).
     pub fn start_call(&self, method: &str, params: Value) -> Res<Answer> {
         let (id, answer) = self.request(method, params)?;
         Ok(Answer { id, answer, method: method.to_string(), pending: self.pending.clone() })
@@ -123,9 +127,9 @@ impl Remote {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         lock(&self.pending).insert(id, tx);
-        if let Err(err) = self.out.request(id, method, params) {
+        if self.requests.send((id, method.to_string(), params)).is_err() {
             lock(&self.pending).remove(&id);
-            return Err(Error::internal(format!("{method}: {err}")));
+            return Err(disconnected());
         }
         Ok((id, rx))
     }
@@ -156,6 +160,30 @@ impl Remote {
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
     }
+}
+
+/// Writes the requests on a thread of its own, in order: once a host that stopped reading has its pipe full, writing
+/// blocks for as long as it does. One whose caller gave up meanwhile isn't sent any more. The thread ends, and closes
+/// the host's input, with the [`Remote`].
+fn write_requests(out: Out, pending: Arc<Pending>) -> mpsc::Sender<Request> {
+    let (queue, requests) = mpsc::channel::<Request>();
+    thread::spawn(move || {
+        while let Ok((id, method, params)) = requests.recv() {
+            if !lock(&pending).contains_key(&id) {
+                continue;
+            }
+            if let Err(err) = out.request(id, &method, params) {
+                eprintln!("hosts: cannot send {method}: {err}");
+                break;
+            }
+        }
+        // First no more requests, then those waiting hear of it: none is left in between.
+        drop(requests);
+        for (_, waiting) in lock(&pending).drain() {
+            let _ = waiting.send(Err(disconnected()));
+        }
+    });
+    queue
 }
 
 /// The answer to come to a request ([`Remote::start_call`]); dropped, it is no longer waited for.
@@ -414,6 +442,45 @@ mod tests {
         assert_eq!(c.remote.waiting(), 0);
         c.remote.shutdown(Duration::from_secs(10)).unwrap();
         c.served.join().unwrap();
+    }
+
+    /// A host that stopped reading (a suspended distro) holds up nobody: requests are taken at once, and waiting for an
+    /// answer ends in time. When it reads again it gets the requests still waited for, in order.
+    #[test]
+    fn a_host_that_stops_reading_times_out() {
+        let (to_host_read, to_host_write) = std::io::pipe().unwrap();
+        let (from_host_read, _from_host_write) = std::io::pipe().unwrap();
+        let remote = Remote::start(BufReader::new(from_host_read), to_host_write, |_, _| {}, || {});
+        let started = std::time::Instant::now();
+        // More than a pipe holds: writing it blocks.
+        let big = remote.start_call("write", json!({ "data": "x".repeat(4 << 20) })).unwrap();
+        let given_up = remote.call_timeout("restart_agent", Value::Null, Duration::from_millis(200)).unwrap_err();
+        assert_eq!(given_up.code(), crate::error::TIMED_OUT);
+        let keys: Vec<Answer> = (0..50).map(|n| remote.start_call("write", json!({ "data": n })).unwrap()).collect();
+        assert!(started.elapsed() < Duration::from_secs(5), "nothing waits for the host to read");
+
+        let mut lines = BufReader::new(to_host_read).lines();
+        let mut next = || serde_json::from_str::<Value>(&lines.next().unwrap().unwrap()).unwrap();
+        assert_eq!(next()["params"]["data"].as_str().unwrap().len(), 4 << 20);
+        for n in 0..50 {
+            let request = next();
+            assert_eq!((&request["method"], &request["params"]["data"]), (&json!("write"), &json!(n)));
+        }
+        drop((big, keys));
+        assert_eq!(remote.waiting(), 0);
+    }
+
+    /// Whoever waits hears at once that the host's input is closed, though its output is still open.
+    #[test]
+    fn callers_hear_when_nothing_can_be_sent() {
+        let (to_host_read, to_host_write) = std::io::pipe().unwrap();
+        let (from_host_read, _from_host_write) = std::io::pipe().unwrap();
+        let remote = Remote::start(BufReader::new(from_host_read), to_host_write, |_, _| {}, || {});
+        drop(to_host_read);
+        for _ in 0..2 {
+            let err = remote.call_timeout("projects_home", Value::Null, Duration::from_secs(10)).unwrap_err();
+            assert_ne!(err.code(), crate::error::TIMED_OUT);
+        }
     }
 
     #[test]

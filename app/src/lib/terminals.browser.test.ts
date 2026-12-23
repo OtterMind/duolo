@@ -4,7 +4,7 @@ import { emit } from "@tauri-apps/api/event";
 import "../styles.css";
 import { api } from "./api";
 import { bindDocuments, type DocumentChoice } from "./documentLinks";
-import { isMac } from "./platform";
+import { isMac, isWindows } from "./platform";
 import { attach, closeShell, disposeTask, fit, inputBlock, mount, terminalFor } from "./terminals";
 
 it("opens OSC 8 targets and wrapped file paths on click but not on drag", async () => {
@@ -480,6 +480,100 @@ it("maps Ctrl+Backspace to Ctrl+W (\\x17) and macOS Cmd+Backspace to Ctrl+U (\\x
     textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 8, bubbles: true, cancelable: true }));
     textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", keyCode: 8, altKey: true, bubbles: true, cancelable: true }));
     expect(sent()).toEqual(["\x7f", "\x1b\x7f"]);
+  } finally {
+    spy.mockRestore();
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+  }
+});
+
+it("maps Cmd+Left/Right to line bounds and Option/Linux Ctrl+Left/Right to word jumps", () => {
+  const ref = { task: 110, agent: 0 };
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  host.style.cssText = "width: 600px; height: 200px";
+  const spy = vi.spyOn(api, "write").mockResolvedValue();
+  const unmount = mount(ref, host);
+  const { term } = terminalFor(ref)!;
+  const textarea = term.textarea!;
+  const sent = () => spy.mock.calls.map(([, data]) => data);
+  const press = (key: "ArrowLeft" | "ArrowRight", init: KeyboardEventInit = {}) => {
+    const ev = new KeyboardEvent("keydown", {
+      key,
+      code: key,
+      keyCode: key === "ArrowLeft" ? 37 : 39,
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    textarea.dispatchEvent(ev);
+    return ev;
+  };
+  try {
+    term.focus();
+
+    if (isMac) {
+      // Cmd+Left/Right jumps to line start/end.
+      const cmdLeft = press("ArrowLeft", { metaKey: true });
+      const cmdRight = press("ArrowRight", { metaKey: true });
+      expect(cmdLeft.defaultPrevented).toBe(true);
+      expect(cmdRight.defaultPrevented).toBe(true);
+      expect(sent()).toEqual(["\x01", "\x05"]);
+      spy.mockClear();
+
+      // Option+Left/Right jumps by word.
+      const optLeft = press("ArrowLeft", { altKey: true });
+      const optRight = press("ArrowRight", { altKey: true });
+      expect(optLeft.defaultPrevented).toBe(true);
+      expect(optRight.defaultPrevented).toBe(true);
+      expect(sent()).toEqual(["\x1bb", "\x1bf"]);
+      spy.mockClear();
+
+      // Ctrl+Left/Right keeps xterm's native sequences on macOS (for tmux/vim).
+      press("ArrowLeft", { ctrlKey: true });
+      press("ArrowRight", { ctrlKey: true });
+      expect(sent()).toEqual(["\x1b[1;5D", "\x1b[1;5C"]);
+      spy.mockClear();
+
+      // Cmd+Option+Left/Right stays reserved for pane switching (`prev-pane` / `next-pane`).
+      press("ArrowLeft", { metaKey: true, altKey: true });
+      press("ArrowRight", { metaKey: true, altKey: true });
+      expect(sent()).toEqual([]);
+      spy.mockClear();
+    } else if (!isWindows) {
+      // Ctrl+Left/Right jumps by word on Linux.
+      const ctrlLeft = press("ArrowLeft", { ctrlKey: true });
+      const ctrlRight = press("ArrowRight", { ctrlKey: true });
+      expect(ctrlLeft.defaultPrevented).toBe(true);
+      expect(ctrlRight.defaultPrevented).toBe(true);
+      expect(sent()).toEqual(["\x1bb", "\x1bf"]);
+      spy.mockClear();
+    } else {
+      // Ctrl+Left/Right keeps xterm's native sequences on Windows.
+      press("ArrowLeft", { ctrlKey: true });
+      press("ArrowRight", { ctrlKey: true });
+      expect(sent()).toEqual(["\x1b[1;5D", "\x1b[1;5C"]);
+      spy.mockClear();
+    }
+
+    // Composing events (including WebKit keyCode 229 after compositionend) must not emit cursor jump sequences.
+    if (isMac) {
+      press("ArrowLeft", { metaKey: true, isComposing: true });
+      press("ArrowRight", { metaKey: true, keyCode: 229 });
+      press("ArrowRight", { altKey: true, isComposing: true });
+      press("ArrowLeft", { altKey: true, keyCode: 229 });
+    } else if (!isWindows) {
+      press("ArrowLeft", { ctrlKey: true, isComposing: true });
+      press("ArrowRight", { ctrlKey: true, keyCode: 229 });
+    }
+    expect(sent()).toEqual([]);
+    spy.mockClear();
+
+    // Plain arrows still emit standard CSI cursor movement.
+    press("ArrowLeft");
+    press("ArrowRight");
+    expect(sent()).toEqual(["\x1b[D", "\x1b[C"]);
   } finally {
     spy.mockRestore();
     unmount();

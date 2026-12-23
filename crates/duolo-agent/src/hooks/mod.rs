@@ -178,8 +178,9 @@ pub(crate) fn install_json(file: &Path, hooks: &serde_json::Map<String, Value>) 
 
 /// How an agent records hooks the user approved.
 pub(crate) trait Approval: std::fmt::Debug + Send + Sync {
-    /// Records Duolo's hooks in `file` (placed there as `placed`) as approved, in the agent's config folder `home`.
-    fn approve(&self, home: &Path, file: &Path, placed: &[Placed]) -> Result<()>;
+    /// Records Duolo's hooks in `file` (placed there as `placed`) as approved, in the agent's config folder `home`:
+    /// in `record` when the plugin names a file (`hooks.approve_file`), else in the format's own.
+    fn approve(&self, home: &Path, file: &Path, record: Option<&Path>, placed: &[Placed]) -> Result<()>;
 }
 
 pub(crate) fn approval(name: &str) -> Option<&'static dyn Approval> {
@@ -235,12 +236,12 @@ impl CodexApproval {
 }
 
 impl Approval for CodexApproval {
-    fn approve(&self, home: &Path, file: &Path, placed: &[Placed]) -> Result<()> {
+    fn approve(&self, home: &Path, file: &Path, record: Option<&Path>, placed: &[Placed]) -> Result<()> {
         // Codex names the file by its folder's real path.
         let real = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
         let name = file.file_name().context("hooks file has no name")?;
         let source = real.join(name).display().to_string().replace('\\', "/");
-        let config = home.join("config.toml");
+        let config = record.map_or_else(|| home.join("config.toml"), Path::to_path_buf);
         retrying(|| {
             let before = match std::fs::read_to_string(&config) {
                 Ok(text) => text,
@@ -402,11 +403,11 @@ mod tests {
             entry: json!({"matcher": "ask", "hooks": [{"type": "command", "command": command, "timeout": 10}]}),
         };
         let original = std::fs::read_to_string(&config).unwrap();
-        CodexApproval.approve(home.path(), &file, &[place("a")]).unwrap();
+        CodexApproval.approve(home.path(), &file, None, &[place("a")]).unwrap();
         let first = std::fs::read_to_string(&config).unwrap();
-        CodexApproval.approve(home.path(), &file, &[place("a")]).unwrap();
+        CodexApproval.approve(home.path(), &file, None, &[place("a")]).unwrap();
         assert_eq!(std::fs::read_to_string(&config).unwrap(), first, "once");
-        CodexApproval.approve(home.path(), &file, &[place("b")]).unwrap();
+        CodexApproval.approve(home.path(), &file, None, &[place("b")]).unwrap();
         assert_eq!(std::fs::read_to_string(home.path().join("config.toml.duolo-backup")).unwrap(), original);
         let text = std::fs::read_to_string(&config).unwrap();
         let table: toml::Table = text.parse().unwrap();
@@ -419,6 +420,22 @@ mod tests {
         );
         assert_eq!(text.matches("[hooks.state.").count(), 1, "rewritten in place");
         assert_eq!(table["projects"]["/a"]["trust_level"].as_str(), Some("trusted"));
+    }
+
+    /// TRAE CLI keeps hooks.json in a folder below its config; it ran hooks approved this way (0.225.0).
+    #[test]
+    fn approvals_go_in_the_file_the_plugin_names() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("cli");
+        std::fs::create_dir(&folder).unwrap();
+        let entry = json!({"hooks": [{"type": "command", "command": "a", "timeout": 10}]});
+        let placed = [Placed { event: "SessionStart".into(), group: 0, handler: 0, entry }];
+        let record = folder.join("../agent.toml");
+        CodexApproval.approve(&folder, &folder.join("hooks.json"), Some(&record), &placed).unwrap();
+        let table: toml::Table = std::fs::read_to_string(home.path().join("agent.toml")).unwrap().parse().unwrap();
+        let file = std::fs::canonicalize(&folder).unwrap().join("hooks.json").display().to_string().replace('\\', "/");
+        assert_eq!(table["hooks"]["state"][&format!("{file}:session_start:0:0")]["enabled"].as_bool(), Some(true));
+        assert!(!folder.join("config.toml").exists());
     }
 
     #[test]

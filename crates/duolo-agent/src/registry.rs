@@ -51,6 +51,7 @@ builtin!(
     "kimi",
     "codebuddy" + logo,
     "cline",
+    "trae",
     // Basic adapters (docs/agents.md): launch, first message and permissions, without screens or transcripts.
     "cursor-cli",
     "droid",
@@ -309,7 +310,7 @@ mod tests {
             .filter(|(_, _, text, _, _)| super::Manifest::parse(text).unwrap().keys.takes_messages_while_working)
             .map(|(id, ..)| *id)
             .collect();
-        assert_eq!(taking, ["claude", "codex"]);
+        assert_eq!(taking, ["claude", "codex", "trae"]);
     }
 
     #[test]

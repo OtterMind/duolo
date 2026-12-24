@@ -22,6 +22,7 @@ import {
 import { agentOptions, defaultChoice, rememberChoice } from "../lib/agents";
 import { composing, isMac, isWindows, kbd, VOICE_SHORTCUTS } from "../lib/platform";
 import { agentEnabled, allPlugins, pluginName, pluginOf } from "../lib/plugins";
+import { filesOpenAside, setFilesOpenAside } from "../lib/openFiles";
 import { FONT_SIZES, setTerminalFontSize, terminalFontSize } from "../lib/terminalFont";
 import { AccessRows } from "./SystemAccess";
 import { AccountSettings } from "./AccountSettings";
@@ -307,6 +308,7 @@ function General({ env, onError, accessPath }: { env: Check[] | null; onError(er
   const [byRecent, setByRecent] = useState<boolean | null>(null);
   const [dispatch, setDispatch] = useState<boolean | null>(null);
   const [worktree, setWorktree] = useState<boolean | null>(null);
+  const [openAside, setOpenAside] = useState(filesOpenAside);
   const installed = agentOptions(env).filter((a) => a.installed);
 
   useEffect(() => {
@@ -389,6 +391,21 @@ function General({ env, onError, accessPath }: { env: Check[] | null; onError(er
             </button>
           </span>
         </div>
+        <label className="settings-row">
+          <span className="grow">
+            {t("settings.openFilesAside")}
+            <span className="settings-hint">{t("settings.openFilesAsideHint")}</span>
+          </span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={openAside}
+            onChange={(e) => {
+              setOpenAside(e.target.checked);
+              setFilesOpenAside(e.target.checked);
+            }}
+          />
+        </label>
         <label className="settings-row">
           <span className="grow">{t("settings.projectOrder")}</span>
           <select

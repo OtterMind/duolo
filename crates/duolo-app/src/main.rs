@@ -7,6 +7,7 @@ mod alerts;
 mod awake;
 mod background;
 mod commands;
+mod documents;
 mod host_ui;
 mod hosts;
 mod image_files;
@@ -68,6 +69,8 @@ pub struct AppState {
     /// The page is on screen (`document.hidden`, which covers a minimized, hidden or covered window): the snapshot loop
     /// waits longer while it isn't and no phone is connected.
     page_visible: AtomicBool,
+    /// The folders whose files the side panel's previews can load.
+    previews: documents::Previews,
 }
 
 impl AppState {
@@ -87,6 +90,7 @@ impl AppState {
             awake: platform::KeepAwake::default(),
             keep_awake: AtomicBool::new(settings.keep_awake()),
             page_visible: AtomicBool::new(true),
+            previews: Default::default(),
         }
     }
 }
@@ -167,6 +171,7 @@ fn main() {
     let state =
         AppState::new(engine, path_arg(std::env::args().skip(1), None).inspect(|p| eprintln!("open request: {p}")));
 
+    let previews = state.previews.clone();
     let builder = tauri::Builder::default()
         // 必须最先注册：第二次启动（例如 `duolo <目录>`）时把参数交给已运行的实例。
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
@@ -194,6 +199,10 @@ fn main() {
         .register_asynchronous_uri_scheme_protocol(image_files::SCHEME, move |_ctx, request, responder| {
             let paths = image_paths.clone();
             std::thread::spawn(move || responder.respond(image_files::respond(&paths, &request)));
+        })
+        .register_asynchronous_uri_scheme_protocol(documents::SCHEME, move |_ctx, request, responder| {
+            let previews = previews.clone();
+            std::thread::spawn(move || responder.respond(previews.respond(&request)));
         });
     // 原生菜单只在 macOS 上用（菜单在屏幕顶部）。Windows / Linux 上菜单会出现在窗口里，
     // 而且它的 Ctrl 快捷键会抢走终端的按键，所以那边的快捷键由界面自己处理（见 app/src/lib/platform.ts）。
@@ -475,7 +484,6 @@ fn main() {
             commands::task_changes,
             commands::file_diff,
             commands::task_files,
-            commands::read_task_file,
             commands::send_comments,
             commands::plugin_call,
             commands::merge_task,
@@ -489,6 +497,7 @@ fn main() {
             commands::create_pr,
             commands::reveal,
             commands::open_document,
+            commands::view_document,
             commands::path_readable,
             commands::open_terminal,
             commands::open_url,

@@ -47,6 +47,7 @@ mod tools;
 pub mod wake;
 pub use tools::ProjectGrants;
 mod task_status;
+mod text_file;
 mod updates;
 pub mod usage;
 

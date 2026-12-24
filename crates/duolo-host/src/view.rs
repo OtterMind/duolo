@@ -1912,21 +1912,37 @@ impl From<duolo_engine::ops::TaskFiles> for TaskFilesView {
     }
 }
 
-/// Read-only preview of a single file in a task's workspace.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TaskFileContentView {
-    pub path: String,
-    pub content: String,
-    pub binary: bool,
-    pub too_large: bool,
-    pub truncated: bool,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Preview {
+    Markdown,
+    Html,
+    Image,
 }
 
-impl From<duolo_engine::ops::TaskFileContent> for TaskFileContentView {
-    fn from(f: duolo_engine::ops::TaskFileContent) -> Self {
-        Self { path: f.path, content: f.content, binary: f.binary, too_large: f.too_large, truncated: f.truncated }
-    }
+/// A file as the side panel shows it. Neither `text` nor `preview`: only another app can open it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentView {
+    /// Relative to the task's folder (with `/`) when inside it, otherwise absolute. Opens the same file again.
+    pub path: String,
+    pub text: Option<DocumentText>,
+    pub preview: Option<Preview>,
+    /// Where the preview protocol serves the file: `/<token>/<file>`, and files next to it alike.
+    pub token: Option<String>,
+    pub file: Option<String>,
+    /// Changes when the file does.
+    pub version: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentText {
+    pub content: String,
+    pub first_line: usize,
+    pub shown_lines: usize,
+    pub total_lines: usize,
+    pub truncated: bool,
 }
 
 /// 合并的结果。

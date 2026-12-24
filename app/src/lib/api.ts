@@ -1236,12 +1236,18 @@ export interface TaskFiles {
   truncated: boolean;
 }
 
-export interface TaskFileContent {
+/** A file as the side panel shows it. Neither `text` nor `preview`: only another app can open it. */
+export interface DocumentView {
+  /** Relative to the task's folder when inside it, otherwise absolute; opens the same file again. */
   path: string;
-  content: string;
-  binary: boolean;
-  tooLarge: boolean;
-  truncated: boolean;
+  /** A long file's part around the line asked for. */
+  text: { content: string; firstLine: number; shownLines: number; totalLines: number; truncated: boolean } | null;
+  preview: "markdown" | "html" | "image" | null;
+  /** Where the file is served for its preview, see `previewUrl`. */
+  token: string | null;
+  file: string | null;
+  /** Changes when the file does. */
+  version: string;
 }
 
 export interface Hunk {
@@ -1840,7 +1846,6 @@ export const api = {
   fileDiff: (task: number, from: string, to: string, path: string, oldPath: string | null) =>
     invoke<FileDiff>("file_diff", { task, from, to, path, oldPath }),
   taskFiles: (task: number) => invoke<TaskFiles>("task_files", { task }),
-  readTaskFile: (task: number, path: string) => invoke<TaskFileContent>("read_task_file", { task, path }),
   /** 把 diff 上的留言组成一条消息发给写代码的 Agent。 */
   sendComments: (task: number, comments: LineComment[]) => invoke<void>("send_comments", { task, comments }),
   /** 提交没提交的改动，合并进基准分支。不能快进时 `mergeCommit` 为 true 才建合并提交。 */
@@ -1866,6 +1871,20 @@ export const api = {
     host ? invokeLocal<void>("host_reveal", { host, path }) : invokeLocal<void>("reveal", { path }),
   openDocument: (path: string, { worktree, host }: Pick<Task, "worktree" | "host">, terminal?: AgentRef) =>
     invokeLocal<void>("open_document", { path, worktree, host, task: terminal?.task, agent: terminal?.agent }),
+  revealDocument: (path: string, { worktree, host }: Pick<Task, "worktree" | "host">, terminal?: AgentRef) =>
+    invokeLocal<void>("open_document", { path, worktree, host, task: terminal?.task, agent: terminal?.agent, reveal: true }),
+  /**
+   * A file for the side panel; `path` is relative to `cwd`, else to `terminal`'s folder, else to the task's. `exact`:
+   * it is a `DocumentView.path` or from the file tree, not text an agent wrote.
+   */
+  viewDocument: (
+    path: string,
+    { worktree, host }: Pick<Task, "worktree" | "host">,
+    { cwd, terminal, line, exact }: { cwd?: string; terminal?: AgentRef; line?: number; exact?: boolean } = {},
+  ) =>
+    invokeLocal<DocumentView>("view_document", {
+      path, worktree, cwd, host, task: terminal?.task, agent: terminal?.agent, line, exact,
+    }),
   setDefaultReviewer: (agent: string) => invoke<void>("set_default_reviewer", { agent }),
   setDefaultSurface: (surface: Surface) => invoke<void>("set_default_surface", { surface }),
   /** 版本，数据和配置文件在哪里。 */

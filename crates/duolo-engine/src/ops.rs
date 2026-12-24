@@ -23,8 +23,9 @@ pub use history::{
 // 看改动、合并、提 PR：同样不拿着锁做，见 `changes.rs`。
 pub use crate::changes::{
     merge_check, merge_task, pr_target, pull_request, push_merge, set_base, task_branches, task_changes,
-    task_diff_text, task_file_diff, task_files, task_read_file, MergeResult, TaskFileContent, TaskFileEntry, TaskFiles,
+    task_diff_text, task_file_diff, task_files, MergeResult, TaskFileEntry, TaskFiles,
 };
+pub use crate::text_file::{read_text, TextFile};
 
 #[track_caller]
 fn lock(engine: &Mutex<Engine>) -> crate::held::Held<'_> {

@@ -21,7 +21,8 @@ import { allTasks, findTask, folderName, isLive, reviewState, userProjects, writ
 import * as firstPrompt from "./lib/firstPrompt";
 import { dropImages } from "./lib/images";
 import { rememberPluginNames } from "./lib/pluginNames";
-import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
+import { filesOpenAside } from "./lib/openFiles";
+import { disposeTask, setDocumentHint, setInputListener, setLinkHint } from "./lib/terminals";
 import { useVoice, type VoiceTarget } from "./lib/voice";
 import { cloneOverall, useProjectAdder } from "./lib/projects";
 import { AddProject } from "./components/AddProject";
@@ -689,8 +690,11 @@ export function App() {
     return () => setInputListener(null);
   }, [nameIfUntitled]);
 
-  // 终端里链接的悬停提示跟着界面语言。
-  useEffect(() => setLinkHint(t("terminal.openLink")), [t]);
+  // The hints shown over links in terminals follow the UI language.
+  useEffect(() => {
+    setLinkHint(t("terminal.openLink"));
+    setDocumentHint((aside) => aside ? t(filesOpenAside() ? "terminal.openFileAside" : "terminal.openFileOutside") : "");
+  }, [t]);
 
   // ---- 其他操作 ----
 

@@ -7,13 +7,14 @@
 //! Duolo meanwhile, so the Dock icon came, went and came back. It starts with what the last run read and the system
 //! offers, reads the shell in the background, and gives what it reads to the processes started after
 //! (`duolo_core::process::set_shell_env`); starting an agent or a terminal waits for that first read, a few seconds at
-//! most (`duolo_core::process::await_shell_env`). Without anything kept from a last run (the first start, the first since
+//! most (`duolo_core::process::await_shell_env`). Agents resumed after a restart wait for the second read too
+//! (`duolo_core::process::await_shell_env_to_resume`). Without anything kept from a last run (the first start, the first since
 //! an update) the shell is read once before the window, as it was before there was a cache: it may set where Duolo's
 //! data is (`DUOLO_HOME`).
 //!
 //! When the shell can't be read (a profile slow right after booting, a timeout), commands are still found:
 //! - the usual install places (Homebrew, ~/.local/bin, version managers) are always looked in too;
-//! - it is read again in the background, waiting longer, then retried a few times;
+//! - it is read again in the background at once, waiting longer, then retried a few times;
 //! - an agent whose command isn't found reads it again and tries once more (see `commands::start_agent`).
 //!
 //! `duolo serve` (a host in WSL, no window) reads it before anything else instead ([`load`]).
@@ -133,20 +134,42 @@ pub fn start() {
     duolo_core::process::expect_shell_env();
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
-        for attempt in 0..=RETRIES {
-            if read_and_publish(if attempt == 0 { TIMEOUT } else { SLOW_TIMEOUT }) {
-                eprintln!("shell env: read in {} ms", started.elapsed().as_millis());
-                return;
-            }
-            // Too slow the first time: what waits for it goes on with what there is.
-            if attempt == 0 {
+        let missed = |attempt| match attempt {
+            // Too slow the first time: what the user starts goes on with what there is.
+            0 => {
                 eprintln!("shell env: no answer in {} s, going on without it", TIMEOUT.as_secs());
                 duolo_core::process::settle_shell_env();
             }
-            std::thread::sleep(RETRY_EVERY);
+            // Agents to resume waited for this one too.
+            1 => duolo_core::process::give_up_shell_env(),
+            _ => {}
+        };
+        if read_until_answered(read_and_publish, missed, || std::thread::sleep(RETRY_EVERY)) {
+            eprintln!("shell env: read in {} ms", started.elapsed().as_millis());
+        } else {
+            eprintln!("shell env: cannot read the login shell");
         }
-        eprintln!("shell env: cannot read the login shell");
     });
+}
+
+/// Reads until there is an answer, a few times at most; whether there was one. `missed` is told of each read without
+/// one. The second read follows the first at once: a shell slow only just after the start answers then, and agents to
+/// resume wait for it. Later ones come after a `pause`.
+fn read_until_answered(
+    mut read: impl FnMut(Duration) -> bool,
+    mut missed: impl FnMut(u32),
+    mut pause: impl FnMut(),
+) -> bool {
+    for attempt in 0..=RETRIES {
+        if attempt > 1 {
+            pause();
+        }
+        if read(if attempt == 0 { TIMEOUT } else { SLOW_TIMEOUT }) {
+            return true;
+        }
+        missed(attempt);
+    }
+    false
 }
 
 /// What the last run kept ([`CACHED`]); the old file with only PATH when there's none yet.
@@ -503,6 +526,30 @@ mod tests {
         assert_eq!(vars[&OsString::from("MULTI")], "a\nb=c");
         assert!(parse(b"nothing").is_none());
         assert!(parse(format!("{BEGIN}oops{END}").as_bytes()).is_none());
+    }
+
+    #[test]
+    fn a_slow_shell_is_read_again_at_once_and_then_now_and_then() {
+        use std::cell::RefCell;
+        let run = |answers_at: Option<usize>| {
+            let log = RefCell::new(Vec::new());
+            let mut reads = 0;
+            let read = |timeout: Duration| {
+                log.borrow_mut().push(format!("read {}", timeout.as_secs()));
+                reads += 1;
+                Some(reads) == answers_at
+            };
+            let missed = |attempt| log.borrow_mut().push(format!("missed {attempt}"));
+            let answered = read_until_answered(read, missed, || log.borrow_mut().push("pause".into()));
+            (answered, log.into_inner())
+        };
+        assert_eq!(run(Some(1)), (true, vec!["read 5".into()]));
+        assert_eq!(run(Some(2)), (true, ["read 5", "missed 0", "read 30"].map(String::from).to_vec()));
+        let third = ["read 5", "missed 0", "read 30", "missed 1", "pause", "read 30"];
+        assert_eq!(run(Some(3)), (true, third.map(String::from).to_vec()));
+        let (answered, log) = run(None);
+        assert!(!answered);
+        assert_eq!(log.iter().filter(|line| line.starts_with("read")).count(), RETRIES as usize + 1);
     }
 
     #[test]

@@ -855,6 +855,7 @@
   "chat.allowAlways": "Sempre permitir",
   "chat.allowSession": "Permitir nesta sessão",
   "chat.deny": "Negar",
+  "chat.connectionLost": "A conexão com o modelo caiu e interrompeu sua última etapa. Verifique até onde você chegou (um arquivo pode estar editado pela metade ou um comando inacabado) e depois continue.",
   "chat.sessionNotPickedUp": "O modo chat não conseguiu retomar a conversa anterior e parou sem iniciar uma nova. Volte para o terminal para continuá-la lá, ou inicie uma nova conversa.",
   "chat.sessionNotPickedUpChatOnly": "Não foi possível retomar a conversa anterior, então o chat parou sem iniciar uma nova. Uma nova conversa recebe a tarefa e o que foi dito até agora.",
   "chat.newConversation": "Nova conversa",

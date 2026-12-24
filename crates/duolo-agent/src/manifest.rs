@@ -785,6 +785,12 @@ pub struct ChatSpec {
     /// loading and resuming a session.
     #[serde(default)]
     pub instructions_meta: Option<String>,
+    /// ACP: how the text begins that the agent ends a turn with when it lost the connection to its model and gave
+    /// up, reporting the turn as finished all the same (Cursor's `Error: RetriableError:`). Duolo then tells it to go
+    /// on, a few times at most. Only for an agent that has no other way to say so, and that sends this text as one
+    /// piece of its own: what the model writes comes in smaller ones and is never taken for it.
+    #[serde(default)]
+    pub connection_errors: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -923,6 +929,13 @@ impl Manifest {
         }
         if let Some(chat) = self.chat.as_ref().filter(|c| c.instructions_meta.is_some()) {
             ensure!(chat.protocol == "acp", "chat.instructions_meta is for the acp protocol only");
+        }
+        if let Some(chat) = self.chat.as_ref().filter(|c| !c.connection_errors.is_empty()) {
+            ensure!(chat.protocol == "acp", "chat.connection_errors is for the acp protocol only");
+            ensure!(
+                chat.connection_errors.iter().all(|e| !e.is_empty() && e.trim() == e),
+                "chat.connection_errors must not be empty or have spaces around"
+            );
         }
         if let Some(meta) = self.chat.as_ref().and_then(|c| c.instructions_meta.as_ref()) {
             let filled: Option<serde_json::Value> =
@@ -1137,6 +1150,12 @@ mod tests {
             ),
             "for the acp protocol only",
         );
+        fails(
+            &format!("{MINIMAL}[chat]\nprotocol = \"claude\"\nconnection_errors = [\"Error: Lost\"]\n"),
+            "chat.connection_errors is for the acp protocol only",
+        );
+        // An empty one would match every turn.
+        fails(&format!("{MINIMAL}[chat]\nprotocol = \"acp\"\nconnection_errors = [\"\"]\n"), "must not be empty");
         fails(&format!("{MINIMAL}[account]\nusage = \"\"\nhome_env = \"X\"\nhome = \"~/.x\"\n"), "provider id");
         fails(&format!("{MINIMAL}icon_color = \"red;}}\"\n"), "icon_color");
         fails(&format!("{MINIMAL}[transcript]\nformat = \"nope\"\nhome = \".x\"\n"), "transcript format");

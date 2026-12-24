@@ -34,11 +34,12 @@ const POINTER_INTRO: &str = "Read the handoff for this task before anything else
 /// What the user asked for along with a handoff or welcome back follows this, at the end.
 pub(crate) const REQUEST_INTRO: &str = "\n\nWhat the user wants you to do now:\n";
 
-/// Duolo said this to the agent (a handoff, a welcome back, "continue" after switching accounts), not the user.
+/// Duolo said this to the agent (a handoff, a welcome back, "continue" after switching accounts or a lost connection),
+/// not the user.
 /// "Continue" in any language: it was said in the one chosen then, which may since have changed.
 fn said_by_duolo(text: &str) -> bool {
     let text = text.trim();
-    let continues = ["account.continue", "account.moved", "account.resume"];
+    let continues = ["account.continue", "account.moved", "account.resume", "chat.connectionLost"];
     [TAKEOVER_INTRO, FRESH_INTRO, WELCOME_INTRO, POINTER_INTRO, crate::dispatch::BOT_BRIEF]
         .iter()
         .any(|intro| text.starts_with(intro))
@@ -497,6 +498,7 @@ mod tests {
         assert_eq!(user_words(&format!("{POINTER_INTRO}: /x.md")), None);
         assert_eq!(user_words(&t("account.continue")), None);
         assert_eq!(user_words(&t("account.resume")), None);
+        assert_eq!(user_words(&t("chat.connectionLost")), None);
         // Said in another language than the one chosen now.
         assert_eq!(user_words(&duolo_core::i18n::translate("zh-CN", "account.moved")), None);
         assert_eq!(user_words("You are taking too long"), Some("You are taking too long"));

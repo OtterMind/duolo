@@ -79,6 +79,91 @@ fn a_message_with_its_image_gone_raises_the_changes() {
     assert!(c.error().is_some());
 }
 
+/// Loses its connection in the first two turns, each reported as finished with the error as text (as Cursor does), and
+/// finishes the third. The errors are the ones Cursor's plugin declares.
+fn loses_connection(continue_after: &[Duration]) -> Chat {
+    let agents = Registry::builtin();
+    let cursor = agents.get(&AgentKind("cursor-cli".into())).unwrap();
+    let spec = Spec {
+        prompt: Some("Add a login form".into()),
+        connection_errors: cursor.chat_connection_errors().to_vec(),
+        continue_after: continue_after.to_vec(),
+        ..Spec::default()
+    };
+    chat("lost-connection.txt", spec)
+}
+
+const LOST: &str = "Error: RetriableError: [unavailable] PING timed out";
+
+fn sent(text: &str) -> Update {
+    Update::Sent { text: text.into(), images: vec![], delivery: None }
+}
+
+/// What the first turn leaves: its work, without the error.
+fn first_turn() -> Vec<Update> {
+    vec![
+        Update::Session("s-1".into()),
+        sent("Add a login form"),
+        Update::Entry(Entry::Tool { tool: "Edit".into(), target: "src/login.ts".into() }),
+        Update::Entry(Entry::Agent("Editing the form.".into())),
+    ]
+}
+
+#[test]
+fn a_turn_cut_short_by_a_lost_connection_goes_on() {
+    let mut c = loses_connection(&[Duration::from_millis(100); 3]);
+    let done = Update::Entry(Entry::Agent("All done.".into()));
+    let mut early = false;
+    let updates = until(&mut c, "the end", |c, updates| {
+        let idle = c.status() == Status::Idle;
+        early |= idle && updates.len() > 1 && !updates.contains(&done);
+        idle && updates.contains(&done)
+    });
+    let go_on = || sent(&duolo_core::t("chat.connectionLost"));
+    assert_eq!(updates, [first_turn(), vec![go_on(), go_on(), done]].concat());
+    assert_eq!(c.error(), None);
+    assert!(!early, "still working while it waits to go on");
+}
+
+#[test]
+fn a_connection_lost_too_often_fails_the_turn() {
+    let mut c = loses_connection(&[Duration::from_millis(50)]);
+    let failed = Update::TurnFailed(LOST.into());
+    let updates = until(&mut c, "the failure", |c, u| c.status() == Status::Idle && u.contains(&failed));
+    assert_eq!(updates, [first_turn(), vec![sent(&duolo_core::t("chat.connectionLost")), failed]].concat());
+    assert_eq!(c.error().as_deref(), Some(LOST));
+}
+
+/// Waits to go on for a minute: long enough to do something meanwhile.
+fn waiting_to_go_on() -> (Chat, Vec<Update>) {
+    let mut c = loses_connection(&[Duration::from_secs(60)]);
+    let updates = until(&mut c, "the first turn", |_, u| u.len() == first_turn().len());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(c.status(), Status::Working);
+    (c, updates)
+}
+
+#[test]
+fn a_stopped_turn_does_not_go_on() {
+    let (mut c, mut updates) = waiting_to_go_on();
+    let at = Instant::now();
+    c.cancel();
+    updates.extend(until(&mut c, "the stop", |c, _| c.status() == Status::Idle));
+    assert!(at.elapsed() < Duration::from_secs(30), "waited to go on");
+    assert_eq!(updates, [first_turn(), vec![Update::TurnFailed(LOST.into())]].concat());
+}
+
+#[test]
+fn what_the_user_says_meanwhile_goes_instead() {
+    let (mut c, mut updates) = waiting_to_go_on();
+    let at = Instant::now();
+    c.send("Leave it");
+    // The fake agent loses this turn too: a new one, which waits to go on again.
+    updates.extend(until(&mut c, "the message", |_, u| u.contains(&sent("Leave it"))));
+    assert!(at.elapsed() < Duration::from_secs(30), "waited to go on");
+    assert_eq!(updates, [first_turn(), vec![Update::TurnFailed(LOST.into()), sent("Leave it")]].concat());
+}
+
 #[test]
 fn first_prompt_runs_and_permission_is_answered() {
     let mut c = chat("permission.txt", Spec { prompt: Some("Run the tests".into()), ..Spec::default() });

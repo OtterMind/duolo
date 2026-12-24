@@ -234,6 +234,8 @@ impl Engine {
             allow_unlisted_model: self.accounts.used.get(&key).is_some_and(|account| !plugin.strict_models(account)),
             model,
             effort,
+            connection_errors: plugin.chat_connection_errors().to_vec(),
+            continue_after: duolo_chat::CONTINUE_AFTER.to_vec(),
         };
         let session_env = self.tool_session(key);
         if protocol == Protocol::Acp && !session_env.is_empty() {

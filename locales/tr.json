@@ -855,6 +855,7 @@
   "chat.allowAlways": "Her zaman izin ver",
   "chat.allowSession": "Bu oturum için izin ver",
   "chat.deny": "Reddet",
+  "chat.connectionLost": "Modelle bağlantı koptu ve son adımın yarıda kaldı. Önce nereye kadar geldiğini kontrol et (bir dosya yarım düzenlenmiş veya bir komut tamamlanmamış olabilir), sonra devam et.",
   "chat.sessionNotPickedUp": "Sohbet modu önceki konuşmayı devralamadı; yeni bir konuşma başlatmadan durdu. Devam etmek için terminale geri dönün ya da yeni bir konuşma başlatın.",
   "chat.sessionNotPickedUpChatOnly": "Önceki konuşma devralınamadı; sohbet yeni bir konuşma başlatmadan durdu. Yeni konuşmaya görev ve şimdiye kadar konuşulanlar iletilir.",
   "chat.newConversation": "Yeni konuşma",

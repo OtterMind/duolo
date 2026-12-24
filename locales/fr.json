@@ -855,6 +855,7 @@
   "chat.allowAlways": "Toujours autoriser",
   "chat.allowSession": "Autoriser pour cette session",
   "chat.deny": "Refuser",
+  "chat.connectionLost": "La connexion au modèle a été coupée, ce qui a interrompu ta dernière étape. Vérifie où tu en étais (un fichier peut être à moitié modifié ou une commande inachevée), puis continue.",
   "chat.sessionNotPickedUp": "Le mode chat n'a pas pu reprendre la conversation précédente : il s'est arrêté sans en commencer une nouvelle. Revenez au terminal pour la poursuivre, ou commencez une nouvelle conversation.",
   "chat.sessionNotPickedUpChatOnly": "La conversation précédente n'a pas pu être reprise : le chat s'est arrêté sans en commencer une nouvelle. Une nouvelle conversation reçoit la tâche et ce qui a été dit jusqu'ici.",
   "chat.newConversation": "Nouvelle conversation",

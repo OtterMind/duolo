@@ -855,6 +855,7 @@
   "chat.allowAlways": "总是允许",
   "chat.allowSession": "本次会话内允许",
   "chat.deny": "拒绝",
+  "chat.connectionLost": "和模型的连接断了，上一步被中断。请先检查做到了哪里（文件可能只改了一半，命令可能没运行完），再接着做。",
   "chat.sessionNotPickedUp": "聊天模式接不上之前的对话，已停下，没有新开对话。切回终端可以接着聊，也可以新开对话。",
   "chat.sessionNotPickedUpChatOnly": "接不上之前的对话，已停下，没有新开对话。新开的对话会知道这个任务和之前聊过的内容。",
   "chat.newConversation": "新开对话",

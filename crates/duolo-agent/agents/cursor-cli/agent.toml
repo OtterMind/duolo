@@ -58,6 +58,10 @@ separator = "--"
 protocol = "acp"
 args = ["acp"]
 registry = "cursor"
+# `cursor-agent acp` doesn't retry when the connection drops, unlike its terminal: it sends "\n\nError: " and the error
+# as one piece of text, then ends the turn as finished. RetriableError is its class for what is worth trying again;
+# signing in or paying is another one. Read from its bundle (2026.12.23); a user saw "[unavailable] PING timed out".
+connection_errors = ["Error: RetriableError:"]
 
 [models]
 args = ["--model", "{model}"]

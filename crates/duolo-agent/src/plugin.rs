@@ -859,6 +859,11 @@ impl Plugin {
         serde_json::from_str(&meta.replace(INSTRUCTIONS_JSON, &serde_json::Value::from(text).to_string())).ok()
     }
 
+    /// How the text begins that ends a turn cut short by a lost connection (`[chat].connection_errors`).
+    pub fn chat_connection_errors(&self) -> &[String] {
+        self.manifest.chat.as_ref().map_or(&[], |chat| &chat.connection_errors)
+    }
+
     /// What Duolo writes in [`Plugin::instructions_file`]: `text` in `instructions_file_text`, or alone.
     pub fn instructions_file_text(&self, text: &str) -> String {
         match &self.manifest.start.instructions_file_text {

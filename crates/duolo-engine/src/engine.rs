@@ -3149,6 +3149,8 @@ impl Engine {
     pub fn take_shutdown(&mut self) -> impl FnOnce() + Send + 'static + use<> {
         self.quitting = true;
         self.poll_reviews();
+        let cut: Vec<AgentKey> = self.chats.iter().filter(|(_, c)| c.is_cut_short()).map(|(key, _)| *key).collect();
+        cut.into_iter().for_each(|key| self.drain_chat(key));
         let sessions = self.sessions.drain().map(|(_, session)| session).collect();
         let chats = self.chats.drain().map(|(_, chat)| chat).collect();
         let reviews = self.reviews.drain().map(|(_, review)| review).collect::<Vec<_>>();

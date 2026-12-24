@@ -132,7 +132,13 @@ impl Engine {
         self.available_agent(&self.plugin_of(key)?.kind())?;
         // Queued again before the start (kept also when it fails: they go when it is started again), so the start
         // sees what still waits: a prompt it gives again replaces its copy, findings on one that waits stay with it.
+        // A turn cut short by a lost connection goes on in the new process, before anything else.
+        let cut = self.chats.get(&key).is_some_and(Chat::is_cut_short);
         self.preserve_unsent(key);
+        if cut {
+            let go_on = duolo_core::t("chat.connectionLost").into();
+            self.live.pending.entry(key).or_default().insert(0, go_on);
+        }
         self.sessions.remove(&key);
         self.chats.remove(&key);
         self.forget_runtime(key);
@@ -235,7 +241,12 @@ impl Engine {
             model,
             effort,
             connection_errors: plugin.chat_connection_errors().to_vec(),
-            continue_after: duolo_chat::CONTINUE_AFTER.to_vec(),
+            // Tests look at what happens meanwhile.
+            continue_after: if cfg!(test) {
+                vec![std::time::Duration::from_secs(60)]
+            } else {
+                duolo_chat::CONTINUE_AFTER.to_vec()
+            },
         };
         let session_env = self.tool_session(key);
         if protocol == Protocol::Acp && !session_env.is_empty() {
@@ -409,6 +420,10 @@ impl Engine {
             .collect();
         if !said.is_empty() {
             self.chat_updates(key, said);
+        }
+        // Its turn was cut short and won't go on here: said, or the work would look finished.
+        if let Some(text) = self.chats.get(&key).and_then(Chat::take_cut) {
+            self.record(key.task, EventKind::AgentError { agent: key.agent, text });
         }
     }
 
@@ -872,6 +887,36 @@ submit_delay_ms = 400
         wait_for(&engine, "the error", failed);
         assert_eq!(engine.lock().unwrap().digest(task).last, "Offline");
         engine.into_inner().unwrap().shutdown();
+    }
+
+    /// Replaced or ended while its turn, cut short by a lost connection, waits to go on: the task says so, and a new
+    /// process for the same session goes on.
+    #[test]
+    fn a_turn_cut_short_is_said_and_goes_on_in_the_next_process() {
+        let errors = "connection_errors = [\"Error: RetriableError: [unavailable]\"]\n";
+        let (_dir, mut engine, project) = engine_with_protocol("lost-connection.txt", "acp", errors);
+        let opts = crate::TaskOptions { writer: Some(AgentKind("fake".into())), ..Default::default() };
+        let mut tasks = Vec::new();
+        for title in ["Replaced", "Ended"] {
+            let task = engine.create_task_with(&project, title, &opts).unwrap();
+            engine.set_surface(task, Surface::Chat).unwrap();
+            tasks.push(engine.writer_key(task).unwrap());
+        }
+        let engine = Mutex::new(engine);
+        let cut = |key: &AgentKey| engine.lock().unwrap().chats.get(key).is_some_and(Chat::is_cut_short);
+        wait_for(&engine, "the lost connections", |_| tasks.iter().all(cut));
+        let mut engine = engine.into_inner().unwrap();
+        let said = |engine: &Engine, key: AgentKey| {
+            let text = "Error: RetriableError: [unavailable] PING timed out".to_string();
+            let error = EventKind::AgentError { agent: key.agent, text };
+            engine.live.log.since(key.task, 0).unwrap().iter().filter(|e| e.kind == error).count()
+        };
+        assert_eq!(said(&engine, tasks[0]), 0, "not while it waits");
+        engine.relaunch(tasks[0]).unwrap();
+        assert_eq!(said(&engine, tasks[0]), 1);
+        assert_eq!(engine.queued_texts(tasks[0]).unwrap(), [duolo_core::t("chat.connectionLost")]);
+        engine.shutdown();
+        assert_eq!(said(&engine, tasks[1]), 1);
     }
 
     /// Claude's AskUserQuestion in chat mode: asked as a form, answered all at once; an answer by an option (from

@@ -786,7 +786,7 @@ pub struct ChatSpec {
     #[serde(default)]
     pub instructions_meta: Option<String>,
     /// ACP: how the text begins that the agent ends a turn with when it lost the connection to its model and gave
-    /// up, reporting the turn as finished all the same (Cursor's `Error: RetriableError:`). Duolo then tells it to go
+    /// up, reporting the turn as finished all the same (Cursor's `Error: RetriableError: [unavailable]`). Duolo then tells it to go
     /// on, a few times at most. Only for an agent that has no other way to say so, and that sends this text as one
     /// piece of its own: what the model writes comes in smaller ones and is never taken for it.
     #[serde(default)]

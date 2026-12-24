@@ -143,14 +143,79 @@ fn waiting_to_go_on() -> (Chat, Vec<Update>) {
     (c, updates)
 }
 
+/// Losing the connection each time after some work isn't losing it in a row; it still ends at some point.
+#[test]
+fn work_done_in_between_starts_the_count_again_up_to_a_limit() {
+    let recorded = include_str!("fixtures/lost-connection.txt");
+    // The opening, then the first turn (it uses a tool) again and again.
+    let turn = recorded.find(">> {\"jsonrpc\":\"2.0\",\"id\":3").unwrap();
+    let next = recorded.find(">> {\"jsonrpc\":\"2.0\",\"id\":4").unwrap();
+    let file = std::env::temp_dir().join(format!("duolo-lost-connection-{}.txt", std::process::id()));
+    std::fs::write(&file, format!("{}{}", &recorded[..turn], recorded[turn..next].repeat(20))).unwrap();
+    let mut c = chat(
+        file.to_str().unwrap(),
+        Spec {
+            prompt: Some("Add a login form".into()),
+            connection_errors: vec!["Error: RetriableError: [unavailable]".into()],
+            continue_after: vec![Duration::from_millis(10)],
+            ..Spec::default()
+        },
+    );
+    let failed = Update::TurnFailed(LOST.into());
+    let updates = until(&mut c, "the failure", |c, u| c.status() == Status::Idle && u.contains(&failed));
+    let go_on = sent(&duolo_core::t("chat.connectionLost"));
+    assert_eq!(updates.iter().filter(|u| **u == go_on).count(), 10);
+    std::fs::remove_file(file).unwrap();
+}
+
+/// What Cursor calls retriable but isn't a lost connection is left as it is.
+#[test]
+fn only_a_lost_connection_goes_on() {
+    let agents = Registry::builtin();
+    let cursor = agents.get(&AgentKind("cursor-cli".into())).unwrap();
+    let lost = |said: &str| cursor.chat_connection_errors().iter().any(|e| said.starts_with(e.as_str()));
+    assert!(lost(LOST));
+    assert!(lost("Error: RetriableError: [canceled] http/2 stream closed with error code CANCEL (0x8)"));
+    assert!(lost("Error: RetriableError: Stream ended without turnEnded — connection likely dropped mid-stream"));
+    assert!(!lost("Error: RetriableError: WritableIterable is closed"));
+    assert!(!lost("Error: RetriableError: [internal] Failed to run step, exceeded max retries"));
+    assert!(!lost("Error: RetriableError: [resource_exhausted] Error"));
+}
+
+#[test]
+fn a_chat_replaced_while_it_waits_gives_its_error_once() {
+    let (mut c, mut updates) = waiting_to_go_on();
+    assert!(c.is_cut_short());
+    assert_eq!(c.take_cut().as_deref(), Some(LOST));
+    updates.extend(until(&mut c, "the end", |c, _| c.status() == Status::Idle));
+    assert!(!c.is_cut_short() && c.take_cut().is_none());
+    updates.extend(c.take_updates());
+    assert_eq!(updates, first_turn());
+}
+
 #[test]
 fn a_stopped_turn_does_not_go_on() {
     let (mut c, mut updates) = waiting_to_go_on();
     let at = Instant::now();
     c.cancel();
-    updates.extend(until(&mut c, "the stop", |c, _| c.status() == Status::Idle));
+    let failed = Update::TurnFailed(LOST.into());
+    updates.extend(until(&mut c, "the stop", |c, u| c.status() == Status::Idle && u.contains(&failed)));
     assert!(at.elapsed() < Duration::from_secs(30), "waited to go on");
-    assert_eq!(updates, [first_turn(), vec![Update::TurnFailed(LOST.into())]].concat());
+    assert_eq!(updates, [first_turn(), vec![failed]].concat());
+}
+
+/// Something already queued doesn't keep what the user says meanwhile from ending the wait.
+#[test]
+fn a_second_message_ends_the_wait_too() {
+    let mut c = loses_connection(&[Duration::from_secs(60)]);
+    c.send("Then run the tests");
+    until(&mut c, "the first turn", |c, _| c.is_cut_short());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(c.is_cut_short(), "what was queued before waits for the work to go on");
+    let at = Instant::now();
+    c.send("Stop, leave that file");
+    until(&mut c, "the queue", |_, u| u.contains(&sent("Then run the tests")));
+    assert!(at.elapsed() < Duration::from_secs(30), "waited to go on");
 }
 
 #[test]

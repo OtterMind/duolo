@@ -157,14 +157,18 @@ pub struct Spec {
     /// How the text begins that ends a turn cut short by a lost connection, for an agent that reports such a turn as
     /// finished (`[chat].connection_errors` of its plugin). It is then told to go on.
     pub connection_errors: Vec<String>,
-    /// How long to wait before each time in a row it is told to go on ([`CONTINUE_AFTER`]); after the last one the
-    /// turn failed.
+    /// How long to wait before each time in a row it is told to go on without getting any work done in between
+    /// ([`CONTINUE_AFTER`]); after the last one the turn failed.
     pub continue_after: Vec<Duration>,
 }
 
 /// [`Spec::continue_after`] as the app uses it: a connection that dropped is often back at once; one still gone after
 /// these is left to the user, as each time is a turn that uses up their quota.
 pub const CONTINUE_AFTER: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(10), Duration::from_secs(30)];
+
+/// The most times an agent is told to go on for one message, even when it got some work done each time: one that reads
+/// a few files and then loses its connection at the same step would go on for good.
+const GO_ON_AT_MOST: u32 = 10;
 
 #[derive(Debug, Clone, Default)]
 struct ModelSelection {
@@ -426,8 +430,11 @@ struct Inner {
     working: bool,
     /// The user stopped this turn: it isn't told to go on.
     cancelled: bool,
-    /// The turn was cut short and waits to be told to go on ([`Link::may_go_on`]): the agent does nothing meanwhile.
-    going_on: bool,
+    /// This turn used a tool: it got some work done.
+    worked: bool,
+    /// The connection was lost, with this error, and the agent waits to be told to go on ([`Link::goes_on`]): it does
+    /// nothing meanwhile. Whoever takes it says it, and the agent isn't told to go on any more.
+    cut: Option<String>,
     /// 协议自己的这一轮的编号（打断时用）。
     turn: Option<String>,
     /// 这一轮结束了（协议用通知告诉结束时）：成功，或者 Agent 说的原因。
@@ -453,6 +460,18 @@ struct Inner {
     /// What [`Chat::list_models`] waits for: the models, or why there are none.
     listed: Option<Result<Vec<ModelInfo>, String>>,
     stderr: VecDeque<String>,
+}
+
+impl Inner {
+    fn start_turn(&mut self) {
+        self.working = true;
+        self.cancelled = false;
+        self.worked = false;
+        self.cut = None;
+        self.error = None;
+        self.logins.clear();
+        self.turn_end = None;
+    }
 }
 
 #[derive(Debug)]
@@ -615,6 +634,19 @@ impl Chat {
         self.link.inner().queue.drain(..).collect()
     }
 
+    /// A turn cut short by a lost connection waits to be told to go on.
+    pub fn is_cut_short(&self) -> bool {
+        self.link.inner().cut.is_some()
+    }
+
+    /// The error of a turn that waits to be told to go on, which it then isn't: for a chat about to be replaced or
+    /// ended, so that whoever does can say what happened.
+    pub fn take_cut(&self) -> Option<String> {
+        let cut = self.link.inner().cut.take();
+        self.link.shared.wake.notify_all();
+        cut
+    }
+
     /// 打断：停下这一轮，排着的话也不发了，在问的问题当作取消。
     pub fn cancel(&self) {
         let mut inner = self.link.inner();
@@ -623,10 +655,10 @@ impl Chat {
             self.link.rpc.respond(pending.request, pending.cancel);
         }
         let working = inner.working;
-        let going_on = inner.going_on;
+        let waiting = inner.cut.is_some();
         inner.cancelled = working;
         drop(inner);
-        if going_on {
+        if waiting {
             self.link.shared.wake.notify_all();
         } else if working {
             self.driver.interrupt(&self.link);
@@ -930,6 +962,7 @@ fn for_each_line(reader: impl std::io::Read, mut on_line: impl FnMut(String)) {
 /// 写完的对话交出去；在重放以前的对话时先攒着。
 fn collect(inner: &mut Inner) {
     let done = inner.conversation.take();
+    inner.worked |= done.iter().any(|entry| matches!(entry, Entry::Tool { .. }));
     match &mut inner.history {
         Some(history) => history.extend(done),
         None => inner.updates.extend(done.into_iter().map(Update::Entry)),
@@ -955,15 +988,14 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
     }
     link.inner().ready = true;
     link.changed();
-    // What it is told after a lost connection, and how many times in a row it was.
+    // What it is told after a lost connection; how many times it was since it last got some work done, and in all.
     let mut go_on: Option<Outgoing> = None;
-    let mut lost = 0;
+    let (mut lost, mut told) = (0, 0);
     loop {
         let message = if let Some(message) = go_on.take() {
-            lost += 1;
             message
         } else {
-            lost = 0;
+            (lost, told) = (0, 0);
             let mut inner = link.inner();
             loop {
                 if inner.closed.is_some() {
@@ -994,11 +1026,10 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
                 link.changed();
                 continue;
             }
-            inner.working = true;
-            inner.cancelled = false;
-            inner.error = None;
-            inner.logins.clear();
-            inner.turn_end = None;
+            // One told to go on started its turn as it stopped waiting: a stop since then counts.
+            if told == 0 {
+                inner.start_turn();
+            }
         }
         link.changed();
         let mut result = driver.prompt(link, &message);
@@ -1007,15 +1038,24 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
         inner.conversation.finish_turn();
         collect(&mut inner);
         if let Some(error) = error {
+            if inner.worked {
+                lost = 0;
+            }
+            let wait = spec.continue_after.get(lost).copied().filter(|_| told < GO_ON_AT_MOST);
             // Still working meanwhile: the turn isn't over for whoever waits for it.
+            inner.cut = Some(error);
             drop(inner);
             link.changed();
-            if link.may_go_on(spec.continue_after.get(lost).copied()) {
+            if link.goes_on(wait) {
+                (lost, told) = (lost + 1, told + 1);
                 go_on = Some(duolo_core::t("chat.connectionLost").into());
                 continue;
             }
-            result = Err(error);
             inner = link.inner();
+            // Taken meanwhile: said by whoever took it.
+            if let Some(error) = inner.cut.take() {
+                result = Err(error);
+            }
         }
         inner.working = false;
         inner.turn = None;
@@ -1094,27 +1134,27 @@ impl Link {
         self.inner().session.clone()
     }
 
-    /// Waits `wait` before an agent whose turn was cut short is told to go on; whether to tell it. Not when it was
-    /// told often enough (None), when the user stops it, or when it is gone; nor when the user says something
-    /// meanwhile: that goes instead. What was waiting for the turn to end already goes on waiting.
-    fn may_go_on(&self, wait: Option<Duration>) -> bool {
+    /// Waits `wait` before an agent whose turn was cut short ([`Inner::cut`]) is told to go on, and starts that turn;
+    /// whether it did. Not when it was told often enough (None), when the user stops it, when the chat is replaced
+    /// ([`Chat::take_cut`]) or gone; nor when the user says something meanwhile: the queue goes instead. What was
+    /// queued before doesn't end the waiting: it waits for the turn to end, and this one didn't.
+    fn goes_on(&self, wait: Option<Duration>) -> bool {
         let Some(wait) = wait else { return false };
         let until = Instant::now() + wait;
         let mut inner = self.inner();
-        let queued = !inner.queue.is_empty();
-        inner.going_on = true;
-        let go = loop {
-            if inner.cancelled || inner.closed.is_some() || (!queued && !inner.queue.is_empty()) {
-                break false;
+        let mut queued = inner.queue.len();
+        loop {
+            if inner.cancelled || inner.closed.is_some() || inner.cut.is_none() || inner.queue.len() > queued {
+                return false;
             }
+            queued = inner.queue.len();
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                break true;
+                inner.start_turn();
+                return true;
             }
             inner = self.shared.wake.wait_timeout(inner, left).unwrap_or_else(|p| p.into_inner()).0;
-        };
-        inner.going_on = false;
-        go
+        }
     }
 
     /// The agent wants the user to sign in first, in one of these ways.

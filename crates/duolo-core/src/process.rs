@@ -296,11 +296,18 @@ pub fn look_up<'a>(programs: impl IntoIterator<Item = &'a str>) {
 
 thread_local! {
     static SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static COMMANDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// How often this thread looked through the PATH, for tests of what must not.
 pub fn searches() -> usize {
     SEARCHES.get()
+}
+
+/// How often this thread looked through the PATH or got a program ready to run ([`command`]): what must not happen
+/// under the engine's lock (`duolo_engine::held` counts it).
+pub fn slow_calls() -> usize {
+    SEARCHES.get() + COMMANDS.get()
 }
 
 fn search(program: &OsStr) -> Option<PathBuf> {
@@ -364,6 +371,12 @@ pub fn resolve(program: impl AsRef<OsStr>) -> PathBuf {
     find_to_run(program).unwrap_or_else(|| PathBuf::from(program))
 }
 
+/// Finds `program` and what it runs through (node, for an npm shim) before it is started under the engine's lock:
+/// there [`resolve`] then has them at hand.
+pub fn find_before_start(program: impl AsRef<OsStr>) {
+    npm_shim(&resolve(program));
+}
+
 fn find_to_run(program: &OsStr) -> Option<PathBuf> {
     let known = found_cache().programs.get(program).cloned();
     match known {
@@ -375,6 +388,7 @@ fn find_to_run(program: &OsStr) -> Option<PathBuf> {
 /// As `Command::new`, but finds the executable by the system's rules first, and gives it the login shell's variables
 /// read late (see [`ShellEnv`]); on Windows, no console window pops up.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
+    COMMANDS.set(COMMANDS.get() + 1);
     let program = resolve(program);
     #[allow(unused_mut)]
     let mut cmd = match npm_shim(&program) {
@@ -1509,9 +1523,10 @@ mod tests {
             .map(|_| {
                 let (base, together) = (base.path().to_path_buf(), together.clone());
                 std::thread::spawn(move || {
-                    // Changed each time, so every one of them writes.
                     let dir = write_files(&base, &together).unwrap();
-                    std::fs::write(dir.join("together.json"), "changed").unwrap();
+                    // Changed each time, so every one of them writes. Windows refuses it while another thread is
+                    // replacing the file, which is then being written anyway.
+                    let _ = std::fs::write(dir.join("together.json"), "changed");
                     write_files(&base, &together).unwrap()
                 })
             })

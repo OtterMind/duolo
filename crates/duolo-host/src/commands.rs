@@ -473,7 +473,7 @@ host_commands! {
     /// own name in this user's Duolo folder (`/tmp` may hold another user's folder of the same name), and its path
     /// is what the agent gets.
     fn save_paste(host, name: String, data: String) -> String {
-        let dir = host.engine().paths().root().join("pastes");
+        let dir = host.paths().root().join("pastes");
         write_paste(&dir, &name, &data)
     }
 
@@ -482,7 +482,7 @@ host_commands! {
     fn put_image(host, image: duolo_core::Image, data: String) -> () {
         use base64::Engine as _;
         let data = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| UserError::ImageUnavailable)?;
-        let paths = host.engine().paths().clone();
+        let paths = host.paths().clone();
         duolo_engine::attachments::keep_image(&paths, &image, &data)
     }
 
@@ -544,11 +544,11 @@ host_commands! {
     /// it may not have been read at startup, or the agent was just installed.
     fn start_agent(host, task: u64, agent: u32) -> () {
         launches();
-        let result = host.engine().start_agent(key(task, agent));
+        let result = ops::start_agent(&host.engine, key(task, agent));
         if let Err(err) = &result {
             let not_found = err.chain().any(|e| matches!(e.downcast_ref(), Some(UserError::CommandNotFound { .. })));
             if not_found && crate::agent_path::refresh_path() {
-                return host.engine().start_agent(key(task, agent));
+                return ops::start_agent(&host.engine, key(task, agent));
             }
         }
         result
@@ -557,6 +557,7 @@ host_commands! {
     /// Runs the writing agent another way, `terminal` or `chat`, continuing the same session.
     fn set_surface(host, task: u64, surface: String) -> () {
         launches();
+        ops::find_writer(&host.engine, TaskId(task));
         let surface = if surface == "chat" { Surface::Chat } else { Surface::Terminal };
         host.engine().set_surface(TaskId(task), surface)
     }
@@ -564,6 +565,9 @@ host_commands! {
     /// Changes the task's permission (`null` goes back to the setting): right away in chat; a terminal agent gets it
     /// on its next start, or now with `restart`.
     fn set_task_permission(host, task: u64, permission: Option<Permission>, restart: bool) -> () {
+        if restart {
+            ops::find_writer(&host.engine, TaskId(task));
+        }
         host.engine().set_task_permission(TaskId(task), permission, restart)
     }
 
@@ -571,6 +575,7 @@ host_commands! {
     fn set_task_model(host, task: u64, agent: u32, model: Option<String>, effort: Option<String>, restart: bool) -> () {
         if restart {
             launches();
+            ops::find_writer(&host.engine, TaskId(task));
         }
         host.engine().set_task_model(key(task, agent), model, effort, restart)
     }
@@ -604,6 +609,7 @@ host_commands! {
     /// now (docs/design/task-accounts.md).
     fn restart_agent(host, task: u64) -> () {
         launches();
+        ops::find_writer(&host.engine, TaskId(task));
         host.engine().restart_agent(TaskId(task))
     }
 
@@ -611,6 +617,7 @@ host_commands! {
     /// session again.
     fn chat_sign_in(host, task: u64, method: String) -> () {
         launches();
+        ops::find_writer(&host.engine, TaskId(task));
         host.engine().chat_sign_in(TaskId(task), &method)
     }
 
@@ -618,6 +625,7 @@ host_commands! {
     /// conversation so far.
     fn chat_new_session(host, task: u64) -> () {
         launches();
+        ops::find_writer(&host.engine, TaskId(task));
         host.engine().chat_new_session(TaskId(task))
     }
 
@@ -625,6 +633,9 @@ host_commands! {
     /// start, or now when `restart` (docs/design/task-accounts.md).
     fn set_task_account(host, task: u64, account: Option<String>, restart: bool) -> () {
         launches();
+        if restart {
+            ops::find_writer(&host.engine, TaskId(task));
+        }
         host.engine().set_task_account(TaskId(task), account.as_deref(), restart)
     }
 

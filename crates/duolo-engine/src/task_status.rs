@@ -205,9 +205,24 @@ mod tests {
     /// Waits until nobody holds the lock: a process another test starts may hold a copy of a dropped writer's
     /// lock for a moment, until it runs its program (which closes it).
     fn let_go(paths: &Paths) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while desktop_open(paths) {
             assert!(Instant::now() < deadline, "the lock is still held");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Writes with the try for the lock due, until it is taken. One try isn't sure to: [`let_go`] takes the lock to
+    /// look, and a process another test starts just then holds a copy of that too.
+    fn write_once_taken(writer: &mut LiveWriter, paths: &Paths, live: LiveTask) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            writer.at = None; // the next try is due
+            writer.write(paths, [(TaskId(1), live)]).unwrap();
+            if writer.due_in().is_none() {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the lock is never taken");
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -222,8 +237,7 @@ mod tests {
         drop(old);
         let_go(&paths);
         let idle = LiveTask { state: TaskState::Written, reviewing: false };
-        new.write(&paths, [(TaskId(1), idle)]).unwrap();
-        assert_eq!(new.due_in(), None, "taken at the next write");
+        write_once_taken(&mut new, &paths, idle);
     }
 
     #[test]
@@ -241,8 +255,7 @@ mod tests {
         old.write(&paths, [(TaskId(1), writing)]).unwrap();
         drop(old);
         let_go(&paths);
-        new.at = None; // the next try is due
-        new.write(&paths, [(TaskId(1), written)]).unwrap();
+        write_once_taken(&mut new, &paths, written);
         assert_eq!(read_live(&paths).unwrap()[&TaskId(1)], written, "the old process's states are not left behind");
     }
 
@@ -259,8 +272,8 @@ mod tests {
         new.write(&paths, [(TaskId(1), idle)]).unwrap();
         assert!(new.due_in().is_some_and(|due| due > Duration::from_secs(1)), "not tried again yet");
         new.at = Some(Instant::now() - Duration::from_millis(LIVE_EVERY_MS));
-        new.write(&paths, [(TaskId(1), idle)]).unwrap();
-        assert_eq!(new.due_in(), None, "taken when due");
+        assert_eq!(new.due_in(), Some(Duration::ZERO), "due");
+        write_once_taken(&mut new, &paths, idle);
     }
 
     /// A lock file this process can't open for writing: another process holds it all the same, so it writes nothing.

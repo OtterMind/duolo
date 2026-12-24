@@ -52,6 +52,8 @@
 - **引擎的锁只在改状态时拿**：界面的按键、快照循环的每一轮都要这把锁。建 worktree、关任务这类要几秒的事放在
   `duolo_engine::ops`，分成"准备（拿锁）→ 干活（不拿锁）→ 登记（拿锁）"；改动统计在后台线程算（`diffs.rs`），
   调用方只取最近一次的结果。写终端由 `duolo-pty` 的写线程做，Agent 不读输入也不会卡住调用方。
+- **主线程从不等引擎的锁**：界面命令都排到 `duolo-app/src/in_order.rs` 的线程上（终端输入一条、每台远程主机一条、其他命令一条），
+  所以就算有人拿着锁不放，最多是命令回得慢，窗口照样能动、能退出。`held::watch_window_thread` 盯着主线程，等了就记日志。
 - **结束进程就结束整棵树**：`duolo_core::proctree`。npm 装的 `codex` 外面包着一层 node，Claude Code 给每条命令开新的会话，
   只结束主进程会留下真正干活的。macOS / Linux 按父进程、会话、进程组一起找；Windows 用作业对象，有窗口的程序
   （Agent 打开的编辑器、浏览器）不动。后台命令用 `process::spawn_tree` 或 `process::Prompted` 启动；终端里的用 `Session::stop`。

@@ -1148,7 +1148,7 @@ pub fn remote_execute(state: &HostState, id: &str, command: &Command) -> Option<
         |code: &str| CommandResult { ok: false, task: None, error: Some(code.to_string()), ..Default::default() };
     // The images were received here (`duolo_link`); the task's agent reads them on its host.
     if let Command::SendMessage { images, .. } | Command::CreateTask { images, .. } = command {
-        let paths = state.engine().paths().clone();
+        let paths = state.paths().clone();
         if let Err(err) = hosts.send_images(&host, &paths, images) {
             eprintln!("phone: {host} put_image: {err}");
             return Some(failed(&remote_error(&err, command, hosts.entry(&host).map_or(host.clone(), |e| e.name))));
@@ -1200,7 +1200,7 @@ pub fn is_remote(task: Option<u64>, project: Option<&str>) -> bool {
 /// way; what a phone asks about a remote task goes to its host (docs/design/wsl-host.md, section 9).
 impl duolo_link::Host for AppHost {
     fn first_phone_paired(&self) {
-        let path = self.state.engine().paths().settings_file();
+        let path = self.state.paths().settings_file();
         match duolo_core::Settings::update(&path, |s| s.login_offer_pending = !s.login_asked.unwrap_or(false)) {
             Ok(()) => (self.paired)(),
             Err(err) => eprintln!("cannot save first pairing for login offer: {err:#}"),
@@ -1227,7 +1227,7 @@ impl duolo_link::Host for AppHost {
             return events;
         }
         // From the file, not through the engine: its lock is for running tasks, and reading takes a while for a long one.
-        let dir = self.state.engine().paths().events();
+        let dir = self.state.paths().events();
         duolo_engine::events_since(&dir, task, after).unwrap_or_default()
     }
 

@@ -12,6 +12,7 @@ pub mod commands;
 pub mod confirmations;
 mod error;
 pub mod hosts;
+pub mod in_order;
 pub mod live;
 mod pace;
 #[doc(hidden)]
@@ -192,7 +193,7 @@ pub(crate) fn before_snapshot(host: &HostState) -> (duolo_engine::Registry, Dura
 /// something changed, not on a fixed beat (see [`pace`]). After a panic it starts over and shows everything again.
 fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_core::wake::Signal>) {
     duolo_core::keep::running("snapshot loop", move || {
-        let paths = state.engine().paths().clone();
+        let paths = state.paths().clone();
         let mut live = duolo_engine::dispatch::LiveWriter::open(&paths);
         let mut pace = pace::Pace::new(std::time::Instant::now());
         let mut last = None;

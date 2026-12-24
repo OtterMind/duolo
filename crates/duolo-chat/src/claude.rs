@@ -402,6 +402,13 @@ fn said(c: &mut Conversation, kind: &str, message: &Value) {
             for block in message["message"]["content"].as_array().into_iter().flatten() {
                 match block["type"].as_str() {
                     Some("text") => c.said(id, block["text"].as_str().unwrap_or_default()),
+                    // What it tells the user between tool calls, as its terminal shows it (see the transcript's reader).
+                    Some("thinking") if message["thinking_display"] == "updates" => {
+                        let text = block["thinking"].as_str().unwrap_or_default().trim();
+                        if !text.is_empty() {
+                            c.said(id, text);
+                        }
+                    }
                     Some("tool_use") => tool_use(c, block),
                     _ => {}
                 }
@@ -628,6 +635,19 @@ mod tests {
             matches!(&entries[0], Entry::Tool { detail: Some(detail), .. } if detail.output == "Two files."),
             "{entries:?}"
         );
+    }
+
+    /// What it says between tool calls may come as a thinking block shown as "updates"; its thinking is not shown.
+    #[test]
+    fn updates_are_part_of_the_conversation() {
+        let mut c = Conversation::new(Path::new("/work/demo"));
+        for (display, text) in [("updates", ""), ("updates", "Reading the config next.\n\n"), ("summarized", "Hm")] {
+            let message = json!({"type": "assistant", "thinking_display": display,
+                "message": {"id": "m1", "content": [{"type": "thinking", "thinking": text}]}});
+            said(&mut c, "assistant", &message);
+        }
+        c.finish_turn();
+        assert_eq!(c.take(), [Entry::Agent("Reading the config next.".into())]);
     }
 
     /// As it asked (Claude Code 2.1.345, stream-json): the answers go back in the tool's input, by question.

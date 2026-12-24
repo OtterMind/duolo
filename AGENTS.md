@@ -12,7 +12,13 @@
   不靠认画面上的字：状态用 Agent 自己报告的、对话框提前避免，原则见 docs/agent-compat.md。
   替用户给 Agent 发消息用 `Engine::submit`，不直接粘贴加回车（会替用户选对话框里的选项）。
 - 持久化的模型字段只增不改，新增字段带 `#[serde(default)]`。
-- 拿着引擎的锁不做费时间的事（git、等进程退出、网络）；要几秒的操作放在 `duolo_engine::ops`。
+- **引擎的锁里只做两件事：查内存里的状态、登记改动。** 不跑 git、不找程序、不等进程、不联网、不扫文件夹；这些放在
+  `duolo_engine::ops`，按"拿锁取数据 → 放锁做慢事 → 拿锁再确认一次、登记"来写。启动时尤其如此：循环里一次处理多个的，每个之间放一次锁。
+  - 放锁期间任务可能关了、Agent 可能已经启动、Duolo 可能正在退出：登记前重新检查，不沿用放锁前的判断。
+  - 新加或改动拿锁的流程，用 `held::slow_calls` 写一条测试（照 `making_and_starting_a_task_runs_nothing_slow_under_the_lock`）。
+- **主线程不等引擎的锁**：它一等，整个窗口就"未响应"。界面命令默认在 `duolo-app/src/in_order.rs` 的线程上跑，只有列在 `ON_MAIN` 里、
+  碰不到引擎的留在主线程；菜单、托盘的回调要用引擎时另开线程。只要路径就用 `HostState::paths`，不为它拿锁。
+  日志里出现 `engine: the window waited` 就是有人破了这条。
 - 周期性的工作（轮询、起 git、界面的循环动画）先算清楚"每 N 秒 × 每个任务 × 每次的代价"：只在结果可能变时做、
   没变就退避、看不见就停；循环动画只动整个元素的 transform / opacity。量的时候算上主进程回收的子进程，见 docs/performance.md。
 - 启动外部命令用 `duolo_core::process`（`command`、`Prompted`、`spawn_tree`），结束时用 `ProcessTree` / `Session::stop` 结束整棵进程树。

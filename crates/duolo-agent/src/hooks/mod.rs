@@ -48,6 +48,11 @@ pub enum HookEvent {
     ToolStarted { id: String, tool: String, input: Value },
     /// A tool call ended (also failed): its id and the tool.
     ToolEnded { id: String, tool: String },
+    /// A turn starts: a message from the user, or a finished background task waking the agent.
+    TurnStarted,
+    /// The turn ended though the agent may go on reporting working, for commands it left running in the background:
+    /// it takes the next message. Claude Code says what is left: not this while an agent of its own still works.
+    TurnOver,
 }
 
 /// One event to install: its name, and the tools it is for (a matcher), if only some.

@@ -93,6 +93,18 @@ pub fn repo_root(path: &Path) -> Result<PathBuf> {
         .map_err(|_| UserError::NotGitRepo { path: path.display().to_string() }.into())
 }
 
+/// Whether `path` is in a repository or a worktree, by looking for `.git` in it and the folders above, as git does.
+/// Without running git: for where that would take too long (under the engine's lock).
+pub fn in_repo(path: &Path) -> bool {
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    // As git, past a `.git` that is none: a repository's folder has a `HEAD`, a worktree's file says where that is.
+    let is_git = |dot: std::path::PathBuf| match dot.is_dir() {
+        true => dot.join("HEAD").exists(),
+        false => std::fs::read(dot).is_ok_and(|text| text.starts_with(b"gitdir:")),
+    };
+    path.ancestors().any(|dir| is_git(dir.join(".git")))
+}
+
 /// 当前分支名；处于分离头指针时返回提交号。
 pub fn current_branch(root: &Path) -> Result<String> {
     let branch = git(root, &["rev-parse", "--abbrev-ref", "HEAD"])?;
@@ -565,8 +577,37 @@ pub fn add_worktree(root: &Path, path: &Path, branch: &str, base: &str) -> Resul
         std::fs::create_dir_all(parent)?;
     }
     let path_str = path.to_str().context("worktree path is not valid UTF-8")?;
-    git(root, &["worktree", "add", "-b", branch, path_str, base])?;
+    let turn = worktrees_turn(root);
+    std::thread::scope(|scope| {
+        let turn = turn.lock().unwrap_or_else(|p| p.into_inner());
+        let adding = scope.spawn(|| git(root, &["worktree", "add", "-b", branch, path_str, base]));
+        while !adding.is_finished() && !is_recorded(path) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // Its files and the repository's hooks take as long as they take: the next one doesn't wait for them.
+        drop(turn);
+        adding.join().unwrap_or_else(|_| Err(anyhow::anyhow!("git worktree add panicked")))
+    })?;
     Ok(())
+}
+
+/// The repository's record of the worktree at `path` is written: other gits can read it.
+fn is_recorded(path: &Path) -> bool {
+    let Ok(link) = std::fs::read_to_string(path.join(".git")) else { return false };
+    let Some(record) = link.strip_prefix("gitdir:").map(|dir| path.join(dir.trim())) else { return false };
+    std::fs::read(record.join("commondir")).is_ok_and(|text| text.ends_with(b"\n"))
+}
+
+/// One worktree at a time is recorded in a repository or removed from it: git reads the others' records as it does,
+/// and fails on one half written. Other repositories don't wait.
+fn worktrees_turn(root: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, LazyLock, Mutex};
+    static TURNS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = LazyLock::new(Default::default);
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let mut turns = TURNS.lock().unwrap_or_else(|p| p.into_inner());
+    turns.retain(|_, turn| Arc::strong_count(turn) > 1);
+    turns.entry(root).or_default().clone()
 }
 
 /// 照着另一个 worktree 的样子新建一个：`snapshot`（[`snapshot_commit`] 记下的）的父提交上新建分支 `branch`，
@@ -591,6 +632,8 @@ pub fn remove_worktree(root: &Path, path: &Path, force: bool) -> Result<()> {
     if force {
         args.push("--force");
     }
+    let turn = worktrees_turn(root);
+    let _turn = turn.lock().unwrap_or_else(|p| p.into_inner());
     git(root, &args)?;
     Ok(())
 }
@@ -1365,6 +1408,76 @@ fn parse_shortstat(text: &str) -> DiffStat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Many tasks made at once in one repository, others closed meanwhile.
+    #[test]
+    fn worktrees_made_and_removed_at_once_do_not_trip_over_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo).unwrap();
+        let base = current_branch(&repo).unwrap();
+        std::thread::scope(|scope| {
+            for n in 0..12 {
+                let (repo, base, dir) = (&repo, &base, dir.path());
+                scope.spawn(move || {
+                    let tree = dir.join(format!("tree-{n}"));
+                    add_worktree(repo, &tree, &format!("topic-{n}"), base).unwrap();
+                    if n % 2 == 0 {
+                        remove_worktree(repo, &tree, true).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!((0..12).filter(|n| dir.path().join(format!("tree-{n}/.git")).exists()).count(), 6);
+    }
+
+    /// Told without git what git would say: also past a `.git` that is none.
+    #[test]
+    fn in_repo_agrees_with_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |path: &str| {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(&path).unwrap();
+            path
+        };
+        let (plain, empty, repo) = (at("plain/inside"), at("empty/inside"), at("repo"));
+        at("empty/.git");
+        init_repo(&repo).unwrap();
+        let tree = dir.path().join("tree");
+        add_worktree(&repo, &tree, "topic", &current_branch(&repo).unwrap()).unwrap();
+        for path in [&plain, &empty, &repo, &at("repo/inside"), &tree] {
+            assert_eq!(in_repo(path), repo_root(path).is_ok(), "{}", path.display());
+        }
+        assert!(in_repo(&tree) && in_repo(&repo) && !in_repo(&empty));
+    }
+
+    /// A checkout that takes long, here for its hook, holds up no other in the repository.
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_checkout_holds_up_no_other() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo).unwrap();
+        let base = current_branch(&repo).unwrap();
+        let hook = repo.join(".git/hooks/post-checkout");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\nsleep 2\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let began = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            for n in 0..5 {
+                let (repo, base, dir) = (&repo, &base, dir.path());
+                scope.spawn(move || {
+                    add_worktree(repo, &dir.join(format!("tree-{n}")), &format!("topic-{n}"), base).unwrap()
+                });
+            }
+        });
+        let took = began.elapsed().as_secs();
+        assert!((2..8).contains(&took), "side by side, not 10 s one after another: {took} s");
+    }
 
     /// Remote branches with no local twin are listed after the local ones; `origin/HEAD` and remote twins of local
     /// branches aren't. Picking one fetches what was pushed since and makes a local branch tracking it.
@@ -2192,7 +2305,9 @@ mod tests {
         let (_dir, repo, wt) = repo_with_worktree();
         let main = current_branch(&repo).unwrap();
         let stamp = refs_stamp(&wt, &main).unwrap();
-        assert!(!stamp.settled(), "the repository was just made");
+        // Taken as its files were written: on a busy machine making the repository can take longer than RACY_WRITE.
+        let stamp = RefsStamp { taken: stamp.newest.unwrap(), ..stamp };
+        assert!(!stamp.settled(), "its files were just written");
         let later = RefsStamp { taken: stamp.taken + RACY_WRITE, ..stamp.clone() };
         assert!(later.settled());
         assert_eq!(later, stamp, "when it was taken doesn't count");

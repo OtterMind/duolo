@@ -142,6 +142,9 @@ pub enum UserError {
     TaskNotFound,
     #[error("the task is being closed")]
     TaskClosing,
+    /// Duolo is stopping everything to quit: nothing starts any more.
+    #[error("Duolo is quitting")]
+    Quitting,
     #[error("project not found")]
     ProjectNotFound,
     #[error("the project still has tasks")]
@@ -453,6 +456,7 @@ impl UserError {
             Self::TaskChanged => "taskChanged",
             Self::TaskNotFound => "taskNotFound",
             Self::TaskClosing => "taskClosing",
+            Self::Quitting => "quitting",
             Self::ProjectNotFound => "projectNotFound",
             Self::ProjectHasTasks => "projectHasTasks",
             Self::Cancelled => "cancelled",
@@ -865,6 +869,7 @@ mod tests {
             UserError::EarlierSessionGone,
             UserError::TaskNotFound,
             UserError::TaskClosing,
+            UserError::Quitting,
             UserError::ProjectNotFound,
             UserError::ProjectHasTasks,
             UserError::Cancelled,

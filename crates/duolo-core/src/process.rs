@@ -67,10 +67,12 @@ struct ShellEnv {
     removed: Vec<OsString>,
     /// False while the first read is still going (see [`wait_for_shell_env`]).
     settled: bool,
+    /// False until it was read, or the second read failed too (see [`await_shell_env_to_resume`]).
+    retried: bool,
 }
 
 static SHELL_ENV: Mutex<ShellEnv> =
-    Mutex::new(ShellEnv { path: None, vars: Vec::new(), removed: Vec::new(), settled: true });
+    Mutex::new(ShellEnv { path: None, vars: Vec::new(), removed: Vec::new(), settled: true, retried: true });
 static SHELL_SETTLED: Condvar = Condvar::new();
 
 fn shell_env() -> std::sync::MutexGuard<'static, ShellEnv> {
@@ -79,12 +81,14 @@ fn shell_env() -> std::sync::MutexGuard<'static, ShellEnv> {
 
 /// The login shell is being read in the background: [`wait_for_shell_env`] waits until it settles.
 pub fn expect_shell_env() {
-    shell_env().settled = false;
+    let mut env = shell_env();
+    env.settled = false;
+    env.retried = false;
 }
 
 /// What the login shell set, for the processes started from now on; also settles the first read.
 pub fn set_shell_env(path: Option<OsString>, vars: Vec<(OsString, OsString)>, removed: Vec<OsString>) {
-    *shell_env() = ShellEnv { path, vars, removed, settled: true };
+    *shell_env() = ShellEnv { path, vars, removed, settled: true, retried: true };
     forget_found(None);
     SHELL_SETTLED.notify_all();
 }
@@ -96,13 +100,25 @@ pub fn settle_shell_env() {
     SHELL_SETTLED.notify_all();
 }
 
+/// The second read is over without an answer too: agents to resume don't wait any longer; a later answer still comes
+/// through [`set_shell_env`].
+pub fn give_up_shell_env() {
+    let mut env = shell_env();
+    env.settled = true;
+    env.retried = true;
+    SHELL_SETTLED.notify_all();
+}
+
 /// Waits, at most `max`, until the login shell's first read has settled; whether it has. Called before starting what
 /// needs the user's variables (an agent, a terminal: API keys, proxies), never while holding the engine's lock.
 pub fn wait_for_shell_env(max: Duration) -> bool {
+    wait_for_shell(max, |env| env.settled)
+}
+
+fn wait_for_shell(max: Duration, over: fn(&ShellEnv) -> bool) -> bool {
     let guard = shell_env();
-    let (guard, _) =
-        SHELL_SETTLED.wait_timeout_while(guard, max, |env| !env.settled).unwrap_or_else(|p| p.into_inner());
-    guard.settled
+    let (guard, _) = SHELL_SETTLED.wait_timeout_while(guard, max, |env| !over(env)).unwrap_or_else(|p| p.into_inner());
+    over(&guard)
 }
 
 /// The longest starting an agent or a terminal waits for the login shell's first read ([`await_shell_env`]): the read
@@ -114,6 +130,22 @@ pub const SHELL_ENV_WAIT: Duration = Duration::from_secs(5);
 /// engine's lock.
 pub fn await_shell_env() -> bool {
     wait_for_shell_env(SHELL_ENV_WAIT)
+}
+
+/// The longest an agent to resume waits ([`await_shell_env_to_resume`]): both reads give up before (5 s and 30 s, see
+/// `duolo_host::shell_env`).
+const SHELL_ENV_RESUME_WAIT: Duration = Duration::from_secs(40);
+
+/// As [`await_shell_env`], but also waits for the second read when the first was too slow: before resuming the agents
+/// that ran when Duolo restarted. Nobody asked for them just now, and one started without the user's proxy or API keys
+/// keeps failing until it is started again, with nothing to say why.
+pub fn await_shell_env_to_resume() -> bool {
+    wait_for_shell(SHELL_ENV_RESUME_WAIT, |env| env.retried)
+}
+
+/// Whether the login shell's first or second read is still going: [`await_shell_env_to_resume`] would wait.
+pub fn is_shell_env_being_read() -> bool {
+    !shell_env().retried
 }
 
 /// The variables to give a child on top of this process's, and those to take out of it (see [`ShellEnv`]).
@@ -1054,7 +1086,15 @@ mod shell_env_tests {
     fn children_get_what_the_login_shell_set_late() {
         expect_shell_env();
         assert!(!wait_for_shell_env(Duration::from_millis(20)), "not read yet");
-        let waiting = std::thread::spawn(|| wait_for_shell_env(Duration::from_secs(5)));
+        // Both reads failed: agents to resume go on with what there is.
+        give_up_shell_env();
+        assert!(await_shell_env_to_resume() && !is_shell_env_being_read());
+        // The first read was too slow: what the user starts goes on, agents to resume wait for the second.
+        expect_shell_env();
+        settle_shell_env();
+        assert!(wait_for_shell_env(Duration::ZERO));
+        assert!(!wait_for_shell(Duration::from_millis(20), |env| env.retried) && is_shell_env_being_read());
+        let waiting = std::thread::spawn(await_shell_env_to_resume);
         std::thread::sleep(Duration::from_millis(50));
         set_shell_env(None, vec![("DUOLO_LATE_TEST".into(), "from the shell".into())], vec!["DUOLO_GONE_TEST".into()]);
         assert!(waiting.join().unwrap(), "settled as soon as it was read");

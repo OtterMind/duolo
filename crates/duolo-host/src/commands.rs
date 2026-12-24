@@ -11,7 +11,7 @@ use duolo_core::{Permission, Surface, UserError};
 use duolo_engine::{automation, ops, AutomationDraft, LineComment, Size};
 use serde::{Deserialize, Serialize};
 
-use crate::view::{self, DiffView};
+use crate::view::{self, ChatCommandView, DiffView, RewindPointView};
 use crate::HostState;
 
 /// Declares the host's commands: each becomes `pub fn name(host: &HostState, args…) -> Result<T>`, and
@@ -50,6 +50,24 @@ macro_rules! host_commands {
 /// keys, proxies); never while holding the engine's lock (see `duolo_core::process::await_shell_env`).
 fn launches() {
     duolo_core::process::await_shell_env();
+}
+
+/// Starts an agent; while its command isn't found, looks for it in each of these ways (whether there is something new
+/// to find it in) and tries again. The read of the login shell still going comes before another one: two at once slow
+/// each other down, and the new one waits less.
+fn start_looking_again(start: impl Fn() -> Result<()>, ways: [&dyn Fn() -> bool; 2]) -> Result<()> {
+    let mut result = start();
+    for look in ways {
+        let Err(err) = &result else { break };
+        let not_found = err.chain().any(|e| matches!(e.downcast_ref(), Some(UserError::CommandNotFound { .. })));
+        if !not_found {
+            break;
+        }
+        if look() {
+            result = start();
+        }
+    }
+    result
 }
 
 fn key(task: u64, agent: u32) -> AgentKey {
@@ -473,7 +491,7 @@ host_commands! {
     /// own name in this user's Duolo folder (`/tmp` may hold another user's folder of the same name), and its path
     /// is what the agent gets.
     fn save_paste(host, name: String, data: String) -> String {
-        let dir = host.engine().paths().root().join("pastes");
+        let dir = host.paths().root().join("pastes");
         write_paste(&dir, &name, &data)
     }
 
@@ -482,7 +500,7 @@ host_commands! {
     fn put_image(host, image: duolo_core::Image, data: String) -> () {
         use base64::Engine as _;
         let data = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| UserError::ImageUnavailable)?;
-        let paths = host.engine().paths().clone();
+        let paths = host.paths().clone();
         duolo_engine::attachments::keep_image(&paths, &image, &data)
     }
 
@@ -543,20 +561,25 @@ host_commands! {
     /// When the command isn't found, reads the PATH again (the login shell's, Windows's registry) and tries once more:
     /// it may not have been read at startup, or the agent was just installed.
     fn start_agent(host, task: u64, agent: u32) -> () {
-        launches();
-        let result = host.engine().start_agent(key(task, agent));
-        if let Err(err) = &result {
-            let not_found = err.chain().any(|e| matches!(e.downcast_ref(), Some(UserError::CommandNotFound { .. })));
-            if not_found && crate::agent_path::refresh_path() {
-                return host.engine().start_agent(key(task, agent));
-            }
+        // The task on screen starts its agent by itself: one to resume after a restart waits as the others do.
+        if ops::is_to_resume(&host.engine, key(task, agent)) {
+            duolo_core::process::await_shell_env_to_resume();
+        } else {
+            launches();
         }
-        result
+        let still_read = || {
+            duolo_core::process::is_shell_env_being_read() && duolo_core::process::await_shell_env_to_resume()
+        };
+        start_looking_again(
+            || ops::start_agent(&host.engine, key(task, agent)),
+            [&still_read, &crate::agent_path::refresh_path],
+        )
     }
 
     /// Runs the writing agent another way, `terminal` or `chat`, continuing the same session.
     fn set_surface(host, task: u64, surface: String) -> () {
         launches();
+        ops::find_writer(&host.engine, TaskId(task));
         let surface = if surface == "chat" { Surface::Chat } else { Surface::Terminal };
         host.engine().set_surface(TaskId(task), surface)
     }
@@ -564,6 +587,9 @@ host_commands! {
     /// Changes the task's permission (`null` goes back to the setting): right away in chat; a terminal agent gets it
     /// on its next start, or now with `restart`.
     fn set_task_permission(host, task: u64, permission: Option<Permission>, restart: bool) -> () {
+        if restart {
+            ops::find_writer(&host.engine, TaskId(task));
+        }
         host.engine().set_task_permission(TaskId(task), permission, restart)
     }
 
@@ -571,6 +597,7 @@ host_commands! {
     fn set_task_model(host, task: u64, agent: u32, model: Option<String>, effort: Option<String>, restart: bool) -> () {
         if restart {
             launches();
+            ops::find_writer(&host.engine, TaskId(task));
         }
         host.engine().set_task_model(key(task, agent), model, effort, restart)
     }
@@ -604,6 +631,7 @@ host_commands! {
     /// now (docs/design/task-accounts.md).
     fn restart_agent(host, task: u64) -> () {
         launches();
+        ops::find_writer(&host.engine, TaskId(task));
         host.engine().restart_agent(TaskId(task))
     }
 
@@ -611,6 +639,7 @@ host_commands! {
     /// session again.
     fn chat_sign_in(host, task: u64, method: String) -> () {
         launches();
+        ops::find_writer(&host.engine, TaskId(task));
         host.engine().chat_sign_in(TaskId(task), &method)
     }
 
@@ -618,6 +647,7 @@ host_commands! {
     /// conversation so far.
     fn chat_new_session(host, task: u64) -> () {
         launches();
+        ops::find_writer(&host.engine, TaskId(task));
         host.engine().chat_new_session(TaskId(task))
     }
 
@@ -625,6 +655,9 @@ host_commands! {
     /// start, or now when `restart` (docs/design/task-accounts.md).
     fn set_task_account(host, task: u64, account: Option<String>, restart: bool) -> () {
         launches();
+        if restart {
+            ops::find_writer(&host.engine, TaskId(task));
+        }
         host.engine().set_task_account(TaskId(task), account.as_deref(), restart)
     }
 
@@ -853,6 +886,51 @@ host_commands! {
         host.engine().clear_queued(key(task, agent))
     }
 
+    /// Takes a message waiting in the agent's chat back (`AgentView::waiting`); false when the agent had read it.
+    fn withdraw_waiting(host, task: u64, agent: u32, message: u64) -> bool {
+        Ok(ops::withdraw_message(&host.engine, key(task, agent), message))
+    }
+
+    /// Moves a message waiting in the agent's chat before `before`, or behind all; false when it was read meanwhile.
+    fn move_waiting(host, task: u64, agent: u32, message: u64, before: Option<u64>) -> bool {
+        Ok(host.engine().move_waiting(key(task, agent), message, before))
+    }
+
+    /// The commands and skills the agent takes in chat mode; may wait for it to tell.
+    fn chat_commands(host, task: u64, agent: u32) -> Vec<ChatCommandView> {
+        let commands = ops::chat_commands(&host.engine, key(task, agent)).into_iter();
+        Ok(commands
+            .map(|c| ChatCommandView { name: c.name, description: c.description, hint: c.hint })
+            .collect())
+    }
+
+    /// What a tool call was given and gave back; none when it isn't kept any more.
+    fn tool_detail(host, task: u64, agent: u32, call: String) -> Option<duolo_engine::ToolDetail> {
+        Ok(ops::tool_detail(&host.engine, key(task, agent), &call))
+    }
+
+    /// Stops a subagent or a command the agent runs in the background; false when it had ended.
+    fn stop_background(host, task: u64, agent: u32, id: String) -> bool {
+        Ok(host.engine().stop_background(key(task, agent), &id))
+    }
+
+    /// The messages the chat can go back to before.
+    fn rewind_points(host, task: u64, agent: u32) -> Vec<RewindPointView> {
+        let points = ops::rewind_points(&host.engine, key(task, agent)).into_iter();
+        Ok(points.map(|p| RewindPointView { seq: p.seq, files: p.files }).collect())
+    }
+
+    /// Takes the chat back to before the message `seq`, with the task's files when `files`. Says why when the
+    /// conversation went back and the files did not.
+    fn rewind_chat(host, task: u64, agent: u32, seq: u64, files: bool) -> Option<crate::Error> {
+        Ok(ops::rewind_chat(&host.engine, key(task, agent), seq, files)?.err().map(Into::into))
+    }
+
+    /// Stops what the agent does so that it reads this waiting message now.
+    fn send_waiting_now(host, task: u64, agent: u32, message: u64) -> () {
+        host.engine().send_waiting_now(key(task, agent), message)
+    }
+
     fn send_chat_context(host, task:u64, agent:u32, text:String, refs:Vec<serde_json::Value>,images:Vec<duolo_core::Image>) -> () {
         ops::send_chat_context(&host.engine,key(task,agent),&text,refs,&images)
     }
@@ -911,11 +989,6 @@ host_commands! {
     /// Lists files and directories in the task's workspace.
     fn task_files(host, task: u64) -> view::TaskFilesView {
         Ok(ops::task_files(&host.engine, TaskId(task))?.into())
-    }
-
-    /// Reads one file from the task's workspace for read-only preview.
-    fn read_task_file(host, task: u64, path: String) -> view::TaskFileContentView {
-        Ok(ops::task_read_file(&host.engine, TaskId(task), &path)?.into())
     }
 
     /// Sends the comments on the diff to the writing agent.
@@ -1151,6 +1224,42 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let engine = duolo_engine::Engine::open(duolo_core::Paths::at(dir.path().join(".duolo"))).unwrap();
         (dir, HostState::new(engine))
+    }
+
+    /// The read still going is waited for first; another one only when the command isn't found after it either.
+    #[test]
+    fn a_missing_command_is_looked_for_in_the_read_still_going_first() {
+        use std::cell::RefCell;
+        let run = |found_after: &str, reading: bool| {
+            let log = RefCell::new(vec!["start"]);
+            let start = || {
+                let looked = *log.borrow().last().unwrap();
+                if looked == found_after {
+                    return Ok(());
+                }
+                Err(UserError::CommandNotFound { program: "toy".into() }.into())
+            };
+            let still_read = || {
+                reading && {
+                    log.borrow_mut().push("waited");
+                    true
+                }
+            };
+            let read_again = || {
+                log.borrow_mut().push("read again");
+                true
+            };
+            let started = start_looking_again(start, [&still_read, &read_again]).is_ok();
+            (started, log.into_inner())
+        };
+        assert_eq!(run("start", true), (true, vec!["start"]));
+        assert_eq!(run("waited", true), (true, vec!["start", "waited"]));
+        assert_eq!(run("read again", true), (true, vec!["start", "waited", "read again"]));
+        assert_eq!(run("read again", false), (true, vec!["start", "read again"]));
+        assert_eq!(run("never", false), (false, vec!["start", "read again"]));
+        // Another failure isn't looked for again.
+        let looked = || panic!("looked again");
+        assert!(start_looking_again(|| Err(UserError::Quitting.into()), [&looked, &looked]).is_err());
     }
 
     /// A pasted file keeps its name (never a path that leaves the folder), and two of the same name don't meet.

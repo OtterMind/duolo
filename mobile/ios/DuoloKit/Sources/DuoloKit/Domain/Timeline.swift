@@ -151,6 +151,18 @@ public struct Timeline: Hashable, Sendable {
         case .noAccountLeft(let resetsAt):
             items.append(.account(seq: event.seq, note: "waiting", resetsAt: resetsAt))
             times[event.seq] = event.at
+        case .rewound(let to):
+            activity = nil
+            items = items.compactMap { item in
+                switch item {
+                case .user(let seq, _), .agent(let seq, _), .error(let seq, _): return seq < to ? item : nil
+                case .steps(let steps):
+                    let left = steps.filter { $0.seq < to }
+                    return left.isEmpty ? nil : .steps(left)
+                // What happened to the task itself stays.
+                case .review, .fresh, .account, .notices, .notice: return item
+                }
+            }
         case .taskClosed:
             closed = true
         case .conversationStarted:

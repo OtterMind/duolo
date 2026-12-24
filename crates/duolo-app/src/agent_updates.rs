@@ -30,7 +30,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 pub fn init(app: &AppHandle) {
-    let path = app.state::<AppState>().engine().paths().agent_updates_file();
+    let path = app.state::<AppState>().paths().agent_updates_file();
     let updates = AgentUpdates::load(&path);
     let schedule = UpdateSchedule::agents(updates.checked());
     app.manage(State { path, updates: Mutex::new(updates), schedule: Mutex::new(schedule) });
@@ -96,12 +96,12 @@ pub fn view(app: &AppHandle) -> AgentUpdatesView {
 
 /// "Check for agent updates in the background" (on when never set).
 pub fn enabled(app: &AppHandle) -> bool {
-    let path = app.state::<AppState>().engine().paths().settings_file();
+    let path = app.state::<AppState>().paths().settings_file();
     Settings::load(&path).unwrap_or_default().check_agent_updates()
 }
 
 pub fn set_enabled(app: &AppHandle, on: bool) -> Result<()> {
-    let path = app.state::<AppState>().engine().paths().settings_file();
+    let path = app.state::<AppState>().paths().settings_file();
     Settings::update(&path, |s| s.check_agent_updates = Some(on))?;
     let _ = app.emit("agent-updates", view(app));
     Ok(())

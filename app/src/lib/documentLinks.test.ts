@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { documentPath, printedDocuments } from "./documentLinks";
+import { documentLine, documentPath, printedDocuments } from "./documentLinks";
 
 it("decodes local paths once and strips editor locations", () => {
   for (const [link, path] of [
@@ -12,6 +12,17 @@ it("decodes local paths once and strips editor locations", () => {
     ["~/preview.html?version=1", "~/preview.html"],
     ["README.md", "README.md"],
   ]) expect(documentPath(link)).toBe(path);
+});
+
+it("reads the line a link points at", () => {
+  for (const [link, line] of [
+    ["./src/view.ts:42:5", 42], ["src/view.ts:7", 7], ["../docs/setup.md#L30-L32", 30], ["a.rs#L9C2", 9],
+    ["README.md", undefined], ["C:\\work\\a.png", undefined], ["a.md#start", undefined],
+  ] as const) expect(documentLine(link), link).toBe(line);
+  expect(printedDocuments("at src/Main.java:42:5, main.rs:7 and package.json, src/a.ts#L9").map(({ path, line }) => [path, line])).toEqual([
+    ["src/Main.java", 42], ["main.rs", 7], ["package.json", undefined], ["src/a.ts", 9],
+  ]);
+  expect(printedDocuments("Node.js console.log example.com:8080 server.js:3").map(({ path }) => path)).toEqual(["server.js"]);
 });
 
 it("keeps schemes, shares, invalid escapes and control characters out of file requests", () => {

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Hourglass, X } from "lucide-react";
+import { ArrowUp, Hourglass, X } from "lucide-react";
 
 import { useT } from "../i18n";
 import { api, type Agent } from "../lib/api";
@@ -25,21 +25,34 @@ export function QueuedMessagesBar({
   if (count <= 0) return null;
 
   const ref = { task, agent: agent.id };
-  const cancel = () => {
+  const act = (action: Promise<void>) => {
     setBusy(true);
-    api.clearQueued(ref).catch(onError).finally(() => setBusy(false));
+    action.catch(onError).finally(() => setBusy(false));
   };
 
   return (
     <div className="fresh-session" role="status">
       <Hourglass size={14} strokeWidth={1.75} className="dim" />
-      <span className="grow">{t("queued.waiting", { n: count })}</span>
+      <span className="grow">
+        {agent.queuedHeld ? t("chat.held", { agent: agent.name }) : t("queued.waiting", { n: count })}
+      </span>
+      {agent.queuedHeld && (
+        <button
+          className="icon-btn"
+          title={t("chat.send")}
+          aria-label={t("chat.send")}
+          disabled={busy}
+          onClick={() => act(api.flushQueued(ref))}
+        >
+          <ArrowUp size={14} strokeWidth={1.75} />
+        </button>
+      )}
       <button
         className="icon-btn"
         title={t("queued.cancel")}
         aria-label={t("queued.cancel")}
         disabled={busy}
-        onClick={cancel}
+        onClick={() => act(api.clearQueued(ref))}
       >
         <X size={14} strokeWidth={1.75} />
       </button>

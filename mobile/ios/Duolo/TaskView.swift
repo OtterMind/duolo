@@ -36,6 +36,14 @@ struct TaskView: View {
     @State private var shown = TaskView.page
     /// 正停在对话底部：有新内容时跟着滚到底；往上翻着看的时候不动。
     @State private var atBottom = true
+    /// Right at the end, not just near it: only then is there no reading spot to keep (as on Android).
+    @State private var atEnd = true
+    /// Where this conversation was read up to when it was last left (`AppModel.readingAt`), until it's shown again.
+    @State private var restoreTo: AppModel.ReadingAt?
+    /// Counts the times the page was shown, to go back to `restoreTo` each time.
+    @State private var appearances = 0
+    /// The line at the top of the screen, kept as it changes (not drawn, so not observed).
+    @State private var topLine = TopLine()
     /// Duolo Bot: what waits for you (and which item to open first), and the apps button by its input.
     /// Duolo Bot's earlier conversations, shown when asked for (`Timeline.earlier`).
     @State private var showEarlier = false
@@ -222,7 +230,12 @@ struct TaskView: View {
             localhost = target
             return .handled
         })
-        .onAppear { model.open(id) }
+        .onAppear {
+            // Also a page that stayed (Duolo Bot's, under a task): its conversation is read again, from empty.
+            restoreTo = model.readingAt(id)
+            model.open(id)
+            appearances += 1
+        }
         .task(id: row == nil) {
             guard row == nil else { return }
             try? await Task.sleep(for: Self.rowWait)
@@ -304,24 +317,65 @@ struct TaskView: View {
         return GeometryReader { box in
             ScrollViewReader { proxy in
                 ScrollView {
-                    messages(row, sent: sent, proxy: proxy).frame(minHeight: box.size.height, alignment: .top)
+                    messages(row, sent: sent, proxy: proxy, viewport: box.size.height).frame(minHeight: box.size.height, alignment: .top)
                 }
                 .coordinateSpace(name: Self.viewport)
                 .defaultScrollAnchor(.bottom)
                 .scrollDismissesKeyboard(.interactively)
                 // A tap on the conversation puts the keyboard away (on the home screen, the tab bar comes back with it).
                 .simultaneousGesture(TapGesture().onEnded { composing = false })
-                .modifier(FollowsBottom(atBottom: $atBottom, height: box.size.height))
+                .modifier(FollowsBottom(atBottom: $atBottom, atEnd: $atEnd, height: box.size.height))
                 .onChange(of: tail) {
-                    if atBottom { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.end, anchor: .bottom) } }
+                    if atBottom && restoreTo == nil { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.end, anchor: .bottom) } }
+                }
+                .onChange(of: entries.isEmpty, initial: true) { restore(proxy) }
+                .onChange(of: appearances) { restore(proxy) }
+                .onChange(of: atEnd) {
+                    // Not while it's empty (left for another task): that isn't reading to the end.
+                    if atEnd && restoreTo == nil && !entries.isEmpty { model.keepReadingAt(id, nil) } else { keepReadingAt() }
                 }
             }
         }
     }
 
+    /// Back to where it was read up to, once its lines are read: shows back to that line if it's further up than the lines
+    /// shown. Gone from the conversation: the latest, as usual.
+    private func restore(_ proxy: ScrollViewProxy) {
+        let all = entries
+        guard let at = restoreTo, !all.isEmpty else { return }
+        guard let index = all.firstIndex(where: { $0.id == at.entry }) else {
+            // Gone from the conversation: the latest, which following skipped while it waited.
+            restoreTo = nil
+            DispatchQueue.main.async { proxy.scrollTo(Self.end, anchor: .bottom) }
+            return
+        }
+        shown = max(shown, all.count - index)
+        // Once the lines added are laid out, as with the earlier ones.
+        DispatchQueue.main.async {
+            // Its point at `y` meets the screen's point at `y`: the one that puts its top `offset` above the screen's.
+            let span = at.viewport - at.height
+            proxy.scrollTo(at.entry, anchor: abs(span) < 1 ? .top : UnitPoint(x: 0.5, y: at.offset / span))
+            restoreTo = nil
+        }
+    }
+
+    /// Keeps the line at the top as where it's read up to: while reading further up, with its lines there.
+    private func keepReadingAt() {
+        guard !atEnd, restoreTo == nil, !entries.isEmpty, let line = topLine.entry else { return }
+        model.keepReadingAt(id, .init(entry: line, offset: topLine.offset, height: topLine.height, viewport: topLine.viewport, shown: shown))
+    }
+
+    /// What you said must show: back to the bottom, not to where it was read up to.
+    private func backToEnd() {
+        atBottom = true
+        atEnd = true
+        restoreTo = nil
+        model.keepReadingAt(id, nil)
+    }
+
     /// 只排最近的 `shown` 段，全部真的排出来（不是用到才排）：高度都是准的，停在底部时不会出现一片空白。
     /// 内容不满一屏时从顶部排。
-    private func messages(_ row: TaskRow, sent: [AppModel.Echo], proxy: ScrollViewProxy) -> some View {
+    private func messages(_ row: TaskRow, sent: [AppModel.Echo], proxy: ScrollViewProxy, viewport: CGFloat) -> some View {
         let all = entries
         let items = all.suffix(shown)
         return VStack(alignment: .leading, spacing: 18) {
@@ -342,7 +396,7 @@ struct TaskView: View {
             }
             if row.task.repliesUnseen && all.count <= shown { repliesUnseenLine(row) }
             if timeline.items.isEmpty && !showEarlier && !row.task.repliesUnseen {
-                ProgressView().frame(maxWidth: .infinity).padding(40).opacity(row.task.seq > 0 ? 1 : 0)
+                NoConversation(row: row, stored: model.opened(id)?.live.last ?? 0, sending: !row.task.unread.isEmpty || !sent.isEmpty || !model.pending(for: id).isEmpty)
             }
             ForEach(items) { entry in
                 Group {
@@ -376,8 +430,22 @@ struct TaskView: View {
                     }
                 }
                 .id(entry.id)
+                // The line at the top of the screen is where it's read up to, kept for opening it again.
+                // Only the line at the top changes it as it scrolls; the others stay nil.
+                .onGeometryChange(for: CGRect?.self) { g in
+                    let frame = g.frame(in: .named(Self.viewport))
+                    return frame.minY <= 0 && frame.maxY > 0 ? frame.integral : nil
+                } action: { frame in
+                    guard let frame else { return }
+                    topLine.entry = entry.id
+                    topLine.offset = frame.minY
+                    topLine.height = frame.height
+                    topLine.viewport = viewport
+                    keepReadingAt()
+                }
             }
             // Delivered, not in the conversation yet: shown anyway, so it doesn't flash away once sent.
+            ForEach(row.task.unread) { UnreadBubble(message: $0, task: row.task) }
             ForEach(sent) { EchoBubble(echo: $0, agent: row.task.writer.name, asks: row.task.status == "needs_input") }
             ForEach(model.pending(for: id)) { PendingBubble(item: $0) }
             Color.clear.frame(height: 1).id(Self.end)
@@ -572,7 +640,9 @@ struct TaskView: View {
                     .frame(minHeight: 44).contentShape(Rectangle())
                 }
                 if row.state == .writing {
-                    Button { Task { await model.submit(.interrupt(task: id)) } } label: {
+                    // What the agent has not read stays when it shows here.
+                    let keep = model.availability(Feature.waitingMessages, task: row.task).isAvailable
+                    Button { Task { await model.submit(.interrupt(task: id, keep: keep)) } } label: {
                         Icon("square-fill").frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .accessibilityLabel(t("mobile.stop"))
@@ -632,7 +702,7 @@ struct TaskView: View {
 
     /// Says something to the bot for you: picked from the guide or the +.
     private func say(_ text: String) {
-        atBottom = true
+        backToEnd()
         if home != nil { composing = false }
         Task { await model.submit(.sendMessage(task: id, text: text)) }
     }
@@ -665,7 +735,7 @@ struct TaskView: View {
                      moreDot: !isBot && delivering == nil && model.nextStepWaiting(row.task),
                      images: model.takesImages(row.task) ? $draftImages : nil, hints: isBot ? [] : hints(row)) { text in
                 // What you said must show: back to the bottom.
-                atBottom = true
+                backToEnd()
                 // Duolo Bot on the home screen: the keyboard goes once said, so the tab bar is back.
                 if home != nil { composing = false }
                 let images = draftImages
@@ -794,6 +864,40 @@ struct Bubble: View {
 /// A delivered message the conversation doesn't have yet. Past a few seconds the agent hasn't taken it (busy with
 /// a turn, it gets it once the turn ends), and it says so; while the agent `asks` the user something, the computer
 /// keeps it until they answer (an Enter would answer for them), which it says instead.
+/// A message the writer has not read yet, with what can be done about it. As on Android.
+private struct UnreadBubble: View {
+    @Environment(AppModel.self) private var model
+    let message: UnreadMessage
+    let task: TaskOverview
+
+    var body: some View {
+        let t = model.t
+        let agent = ["agent": task.writer.name]
+        let works = task.status == "running" || task.status == "needs_input"
+        VStack(alignment: .trailing, spacing: 2) {
+            if !message.text.isEmpty { Bubble(text: message.text).opacity(0.6) }
+            HStack(spacing: 0) {
+                if message.images > 0 { Icon("image", size: 13).padding(.trailing, 6) }
+                Text(t(message.held ? "chat.held" : "chat.waiting", agent)).font(.app(13, relativeTo: .footnote))
+                    .multilineTextAlignment(.trailing)
+                Button { Task { await model.submit(.sendMessageNow(task: task.id, message: message.id)) } } label: {
+                    Icon("arrow-up", size: 14).frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(works ? t("chat.sendNow", agent) : t("chat.send"))
+                if message.removable {
+                    Button { Task { await model.submit(.withdrawMessage(task: task.id, message: message.id)) } } label: {
+                        Icon("x", size: 14).frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(t("chat.removeWaiting"))
+                }
+            }
+            .foregroundStyle(Palette.muted)
+            .disabled(!model.computerOnline)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
 private struct EchoBubble: View {
     @Environment(AppModel.self) private var model
     let echo: AppModel.Echo
@@ -818,15 +922,29 @@ private struct EchoBubble: View {
 /// scrolling.
 private struct FollowsBottom: ViewModifier {
     @Binding var atBottom: Bool
+    /// Right at the end (within a couple of points).
+    @Binding var atEnd: Bool
     let height: CGFloat
+
+    private struct Ends: Equatable {
+        var near: Bool
+        var at: Bool
+    }
 
     func body(content: Content) -> some View {
         if #available(iOS 18, *) {
-            content.onScrollGeometryChange(for: Bool.self) { g in g.visibleRect.maxY >= g.contentSize.height - 80 } action: { _, now in
-                atBottom = now
+            content.onScrollGeometryChange(for: Ends.self) { g in
+                let left = g.contentSize.height - g.visibleRect.maxY
+                return Ends(near: left <= 80, at: left <= 2)
+            } action: { _, now in
+                atBottom = now.near
+                atEnd = now.at
             }
         } else {
-            content.onPreferenceChange(BottomEdge.self) { edge in atBottom = edge <= height + 80 }
+            content.onPreferenceChange(BottomEdge.self) { edge in
+                atBottom = edge <= height + 80
+                atEnd = edge <= height + 2
+            }
         }
     }
 }
@@ -835,6 +953,14 @@ private struct FollowsBottom: ViewModifier {
 private struct BottomEdge: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+/// The line at the top of a conversation's screen (`TaskView.topLine`).
+private final class TopLine {
+    var entry: String?
+    var offset: CGFloat = 0
+    var height: CGFloat = 0
+    var viewport: CGFloat = 0
 }
 
 /// A message not delivered yet, or that didn't go through.
@@ -1611,5 +1737,63 @@ enum ChangesAvailability {
         case .needsGit: t("mobile.changes.inPlace")
         case .feature(let availability): availability.explanation(t)
         }
+    }
+}
+
+/// In place of a conversation with nothing in it (`EmptyConversation`): it spins only while its events are on their way.
+private struct NoConversation: View {
+    @Environment(AppModel.self) private var model
+    let row: TaskRow
+    /// The last of its events on the phone.
+    let stored: Int64
+    let sending: Bool
+    @State private var waited = false
+    /// Counts the times it was asked for again: each waits anew.
+    @State private var tries = 0
+
+    private var missing: Bool { stored < row.task.seq }
+
+    private struct Wait: Hashable {
+        let missing, online: Bool
+        let tries: Int
+    }
+
+    var body: some View {
+        let t = model.t
+        // A container of its own, not a Group: the wait below must outlive the change of what is shown.
+        ZStack {
+            switch EmptyConversation.of(seq: row.task.seq, stored: stored, state: row.state, waited: waited, sending: sending) {
+            case .none: EmptyView()
+            case .loading: ProgressView().padding(40)
+            case .notLoaded:
+                VStack(spacing: 12) {
+                    note(t(model.computerOnline ? "mobile.conversation.notLoaded" : "error.offlineToView"))
+                    if model.computerOnline {
+                        Button(t("mobile.retry")) {
+                            tries += 1
+                            model.reloadConversation(row.id)
+                        }
+                        .font(.app(15, .medium)).foregroundStyle(Palette.greenText).frame(minHeight: 44)
+                    }
+                }
+                .padding(.vertical, 24)
+            case .crashed: note(t("mobile.conversation.crashed", ["agent": row.task.writer.name])).padding(.vertical, 24)
+            case .nothing: note(t("mobile.conversation.empty")).padding(.vertical, 24)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        // Waited for anew once the computer is back: it is asked again then.
+        .task(id: Wait(missing: missing, online: model.computerOnline, tries: tries)) {
+            waited = false
+            guard missing else { return }
+            try? await Task.sleep(for: EmptyConversation.wait)
+            guard !Task.isCancelled else { return }
+            waited = true
+            model.conversationLate(row.id)
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(.app(15)).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
     }
 }

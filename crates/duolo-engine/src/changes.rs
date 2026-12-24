@@ -3,7 +3,6 @@
 //! git 要好几秒（大仓库、推送、`gh` 联网），都不拿着引擎的锁做：先拿锁读出任务的 worktree 和基准分支，再放开锁干活。
 
 use std::collections::VecDeque;
-use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -185,21 +184,9 @@ pub struct TaskFiles {
     pub truncated: bool,
 }
 
-/// Read-only preview of a single file inside a task's worktree.
-#[derive(Debug, Clone)]
-pub struct TaskFileContent {
-    pub path: String,
-    pub content: String,
-    pub binary: bool,
-    pub too_large: bool,
-    pub truncated: bool,
-}
-
 const SKIP_DIRS: &[&str] =
     &[".git", "node_modules", "target", ".next", "dist", "build", ".turbo", ".cache", "__pycache__", ".venv", "venv"];
 const MAX_TASK_FILES: usize = 4000;
-const MAX_FILE_READ_BYTES: u64 = 512 * 1024;
-const MAX_FILE_READ_LINES: usize = 2000;
 
 /// Lists files and directories in a task's working directory (skipping heavy build/VCS folders).
 pub fn task_files(engine: &Mutex<Engine>, id: TaskId) -> Result<TaskFiles> {
@@ -257,77 +244,6 @@ fn list_worktree_files_with_limit(root: &std::path::Path, max_files: usize) -> R
         }
     }
     Ok(TaskFiles { entries, truncated })
-}
-
-/// Reads a single file from a task's working directory for read-only preview.
-pub fn task_read_file(engine: &Mutex<Engine>, id: TaskId, path: &str) -> Result<TaskFileContent> {
-    let worktree = task_worktree(engine, id)?;
-    read_worktree_file(&worktree, path)
-}
-
-fn read_worktree_file(root: &std::path::Path, rel: &str) -> Result<TaskFileContent> {
-    use std::path::Component;
-    if rel.is_empty() {
-        anyhow::bail!("empty file path");
-    }
-    let rel_path = std::path::Path::new(rel);
-    if rel_path.is_absolute()
-        || rel_path.components().any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
-    {
-        anyhow::bail!("path escapes task workspace");
-    }
-    let canonical_root = std::fs::canonicalize(root)?;
-    let target = std::fs::canonicalize(canonical_root.join(rel_path))?;
-    if !target.starts_with(&canonical_root) {
-        anyhow::bail!("path escapes task workspace");
-    }
-    let file = std::fs::File::open(&target)?;
-    let meta = file.metadata()?;
-    if !meta.is_file() {
-        anyhow::bail!("not a regular file");
-    }
-    if meta.len() > MAX_FILE_READ_BYTES {
-        return Ok(TaskFileContent {
-            path: rel.to_string(),
-            content: String::new(),
-            binary: false,
-            too_large: true,
-            truncated: false,
-        });
-    }
-    // Bound the read on the opened handle itself so concurrent file growth cannot cause unbounded allocation.
-    let mut bytes = Vec::new();
-    file.take(MAX_FILE_READ_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_FILE_READ_BYTES {
-        return Ok(TaskFileContent {
-            path: rel.to_string(),
-            content: String::new(),
-            binary: false,
-            too_large: true,
-            truncated: false,
-        });
-    }
-    let sample = &bytes[..bytes.len().min(8192)];
-    if sample.contains(&0) {
-        return Ok(TaskFileContent {
-            path: rel.to_string(),
-            content: String::new(),
-            binary: true,
-            too_large: false,
-            truncated: false,
-        });
-    }
-    let text = String::from_utf8_lossy(&bytes);
-    let mut lines = Vec::new();
-    let mut truncated = false;
-    for (i, line) in text.lines().enumerate() {
-        if i >= MAX_FILE_READ_LINES {
-            truncated = true;
-            break;
-        }
-        lines.push(line);
-    }
-    Ok(TaskFileContent { path: rel.to_string(), content: lines.join("\n"), binary: false, too_large: false, truncated })
 }
 
 /// 一个文件的 diff，`from` / `to` 是 [`task_changes`] 给的。
@@ -882,7 +798,7 @@ mod tests {
     }
 
     #[test]
-    fn worktree_files_lists_skips_ignored_and_guards_reads() {
+    fn worktree_files_lists_and_skips_ignored() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("ws");
         std::fs::create_dir_all(root.join("src")).unwrap();
@@ -893,32 +809,11 @@ mod tests {
         std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
         std::fs::write(root.join("node_modules/pkg/index.js"), "module.exports = 1;\n").unwrap();
         std::fs::write(root.join("bin.dat"), [0u8, 1, 2, 3]).unwrap();
-        std::fs::write(dir.path().join("secret.txt"), "outside").unwrap();
 
         let listed = list_worktree_files(&root).unwrap();
         assert!(!listed.truncated);
         let paths: Vec<_> = listed.entries.iter().map(|e| (e.path.as_str(), e.dir)).collect();
         assert_eq!(paths, vec![("src", true), ("bin.dat", false), ("README.md", false), ("src/main.rs", false)]);
-
-        let ok = read_worktree_file(&root, "src/main.rs").unwrap();
-        assert_eq!(ok.content, "fn main() {}");
-        assert!(!ok.binary && !ok.too_large && !ok.truncated);
-
-        let bin = read_worktree_file(&root, "bin.dat").unwrap();
-        assert!(bin.binary);
-
-        assert!(read_worktree_file(&root, "../secret.txt").is_err());
-
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(dir.path().join("secret.txt"), root.join("escape.txt")).unwrap();
-            assert!(read_worktree_file(&root, "escape.txt").is_err());
-        }
-
-        let big = vec![b'a'; (MAX_FILE_READ_BYTES + 1) as usize];
-        std::fs::write(root.join("big.txt"), big).unwrap();
-        let big_res = read_worktree_file(&root, "big.txt").unwrap();
-        assert!(big_res.too_large);
     }
 
     #[test]
@@ -964,8 +859,6 @@ mod tests {
         assert!(paths.contains(&"src/app.rs"), "{paths:?}");
         assert!(!paths.iter().any(|p| p == &".git" || p.starts_with(".git/")), "{paths:?}");
 
-        let content = task_read_file(&engine, id, "src/app.rs").unwrap();
-        assert_eq!(content.content, "pub fn run() {}");
         assert!(task_changes(&engine, id).is_err());
     }
 }

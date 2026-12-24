@@ -330,6 +330,20 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
                     list += Item.Account(event.seq, "waiting", kind.resetsAt)
                     at[event.seq] = event.at
                 }
+                is TaskEvent.Kind.Rewound -> {
+                    endGroup()
+                    activity = null
+                    val left = list.mapNotNull { item ->
+                        when (item) {
+                            is Item.User, is Item.Agent, is Item.Error -> item.takeIf { it.seq < kind.to }
+                            is Item.Steps -> item.steps.filter { it.seq < kind.to }.takeIf { it.isNotEmpty() }?.let { Item.Steps(it) }
+                            // What happened to the task itself stays.
+                            else -> item
+                        }
+                    }
+                    list.clear()
+                    list += left
+                }
                 TaskEvent.Kind.TaskClosed -> closed = true
                 TaskEvent.Kind.ConversationStarted -> {
                     endGroup()

@@ -25,7 +25,12 @@ public enum Command: Codable, Hashable, Sendable {
     case answerForm(task: Int64, prompt: Int64, answers: [FormAnswer])
     /// 照着电脑终端的画面按键（`keys` 见 `ScreenKey`）；`screen` 是按的时候看到的画面，电脑上的已经变了就不按。
     case pressKeys(task: Int64, keys: [String], screen: String)
-    case interrupt(task: Int64)
+    /// `keep` (needs `Feature.waitingMessages`): the messages the agent has not read stay, on hold.
+    case interrupt(task: Int64, keep: Bool = false)
+    /// Takes back a message the agent has not read (`TaskOverview.unread`), or stops the agent so that it reads it now.
+    /// Need `Feature.waitingMessages`.
+    case withdrawMessage(task: Int64, message: Int64)
+    case sendMessageNow(task: Int64, message: Int64)
     case startReview(task: Int64)
     case closeTask(task: Int64)
     /// 换账号时开了新会话（`fresh_session`）后，改为接回原来的会话。
@@ -109,7 +114,7 @@ public enum Command: Codable, Hashable, Sendable {
         case .createTask, .createProject, .openBot, .newBotConversation, .approvePlan, .discardPlan, .cancelWake, .setAutomationEnabled, .runAutomation,
             .chooseAccount, .changeAccount, .setAutoSwitchAccount, .resetUsageLimit:
             nil
-        case .sendMessage(let task, _, _), .answer(let task, _, _), .answerForm(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
+        case .sendMessage(let task, _, _), .answer(let task, _, _), .answerForm(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task, _), .withdrawMessage(let task, _), .sendMessageNow(let task, _), .startReview(let task),
             .closeTask(let task), .resumeSession(let task), .decideFinding(let task, _, _), .decideFindingSeen(let task, _, _, _, _), .reviewWith(let task, _, _),
             .findingsLooked(let task, _, _), .setTaskAccount(let task, _, _), .restartAgent(let task), .setSurface(let task, _),
             .createPr(let task, _), .mergeTask(let task, _, _),
@@ -132,6 +137,7 @@ public enum Command: Codable, Hashable, Sendable {
         case .setTaskAccount, .createTask(_, _, _, _, _, _, .some, _, _, _, _, _): Feature.taskAccount
         case .restartAgent: Feature.restartAgent
         case .setSurface: Feature.setSurface
+        case .withdrawMessage, .sendMessageNow, .interrupt(_, keep: true): Feature.waitingMessages
         case .createPr, .mergeTask: Feature.deliver
         case .sendMessage(_, _, let images) where !images.isEmpty: Feature.images
         case .createTask(_, _, _, _, _, let images, _, _, _, _, _, _) where !images.isEmpty: Feature.images
@@ -155,7 +161,7 @@ public enum Command: Codable, Hashable, Sendable {
     private enum Keys: String, CodingKey {
         case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option, keys, screen, plan, item, decision
         case automation, enabled, items, wake, focus, agent, run, round, to, mode, request, seen, account, on, revision, previous, version, expected, fixer
-        case images, restart, answers, repos, model, name, url, bases, urls, path, surface, draft
+        case images, keep, message, restart, answers, repos, model, name, url, bases, urls, path, surface, draft
         case mergeCommit = "merge_commit", push
     }
 
@@ -188,7 +194,9 @@ public enum Command: Codable, Hashable, Sendable {
                 task: try task(), prompt: try c.decode(Int64.self, forKey: .prompt), answers: try c.decode([FormAnswer].self, forKey: .answers))
         case "press_keys":
             self = .pressKeys(task: try task(), keys: try c.decode([String].self, forKey: .keys), screen: try c.decode(String.self, forKey: .screen))
-        case "interrupt": self = .interrupt(task: try task())
+        case "interrupt": self = .interrupt(task: try task(), keep: try c.decodeIfPresent(Bool.self, forKey: .keep) ?? false)
+        case "withdraw_message": self = .withdrawMessage(task: try task(), message: try c.decode(Int64.self, forKey: .message))
+        case "send_message_now": self = .sendMessageNow(task: try task(), message: try c.decode(Int64.self, forKey: .message))
         case "start_review": self = .startReview(task: try task())
         case "close_task": self = .closeTask(task: try task())
         case "resume_session": self = .resumeSession(task: try task())
@@ -289,9 +297,18 @@ public enum Command: Codable, Hashable, Sendable {
             try c.encode(task, forKey: .task)
             try c.encode(keys, forKey: .keys)
             try c.encode(screen, forKey: .screen)
-        case .interrupt(let task):
+        case .interrupt(let task, let keep):
             try c.encode("interrupt", forKey: .type)
             try c.encode(task, forKey: .task)
+            if keep { try c.encode(keep, forKey: .keep) }
+        case .withdrawMessage(let task, let message):
+            try c.encode("withdraw_message", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(message, forKey: .message)
+        case .sendMessageNow(let task, let message):
+            try c.encode("send_message_now", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(message, forKey: .message)
         case .startReview(let task):
             try c.encode("start_review", forKey: .type)
             try c.encode(task, forKey: .task)

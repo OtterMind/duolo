@@ -35,6 +35,8 @@ interface Picked {
   repos: Repo[] | null;
   /** Chosen on this computer (dropped or picked), whichever host projects are added on. */
   here: boolean;
+  /** Keep the drop confirmation open until the user explicitly dismisses it. */
+  dropped?: boolean;
 }
 
 const trimSlash = (p: string) => p.replace(/[\\/]+$/, "");
@@ -102,7 +104,7 @@ export function AddProject({ adder, onAdded, visible = true, onClose, start, fin
   useEffect(() => {
     if (!start || start.n === started.current) return;
     started.current = start.n;
-    setFolders([{ path: start.path, repos: null, here: true }]);
+    setFolders([{ path: start.path, repos: null, here: true, dropped: true }]);
     void api.folderRepos(start.path).then(
       (repos) => setFolders((had) => had.map((f) => (f.path === start.path ? { ...f, repos } : f))),
       () => setFolders((had) => had.map((f) => (f.path === start.path ? { ...f, repos: [] } : f))),
@@ -281,11 +283,15 @@ export function AddProject({ adder, onAdded, visible = true, onClose, start, fin
     </form>
   );
   if (!onClose) return form;
+  const hasDrop = folders.some((folder) => folder.dropped);
   return (
     <div
       className="scrim panel-scrim"
-      onMouseDown={(e) => { outside.current = e.target === e.currentTarget; }}
-      onClick={(e) => outside.current && e.target === e.currentTarget && onClose()}
+      onMouseDown={(e) => {
+        outside.current = e.target === e.currentTarget;
+        if (outside.current && hasDrop) e.preventDefault();
+      }}
+      onClick={(e) => !hasDrop && outside.current && e.target === e.currentTarget && onClose()}
       onKeyDown={(e) => e.key === "Escape" && !composing(e.nativeEvent) && onClose()}
     >
       <div ref={dialog} tabIndex={-1} className="dialog add-project-dialog" role="dialog" aria-label={t("addProject.title")}>

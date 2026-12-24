@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Folder, GitBranch, GripVertical } from "lucide-react";
 
-import { useT } from "../i18n";
+import { useT, type Translate } from "../i18n";
 
 import { api, type Task } from "../lib/api";
-import { bindDocuments, type DocumentChoice } from "../lib/documentLinks";
+import { bindDocuments, type DocumentChoice, type DocumentMenu } from "../lib/documentLinks";
 import { useDiff } from "../lib/useDiff";
 import type { AgentOption, EnvStatus } from "../lib/agents";
 import { isLive, writerOf } from "../lib/format";
+import { isMac } from "../lib/platform";
 import * as terminals from "../lib/terminals";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import {
@@ -15,7 +16,9 @@ import {
   dockTerminalToBottom,
   isShellTab,
   loadSidePanelState,
+  openFileTab,
   openTab,
+  pickFile,
   reconcileShellTabs,
   resolveTerminalTab,
   saveSidePanelState,
@@ -31,7 +34,7 @@ import {
 } from "../lib/sidePanel";
 import { usePluginActions } from "../lib/usePluginActions";
 import { TASK_VIEWS } from "../plugins/views";
-import { ContextMenu } from "./ContextMenu";
+import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { ShellPanel, useShellPanel } from "./ShellPanel";
 import { SidePanel } from "./SidePanel";
 import { TaskContext, useTaskSources } from "./TaskContext";
@@ -157,11 +160,14 @@ function TaskBody(props: Props) {
     return !p.native || (TASK_VIEWS.has(p.native) && !!sources[a.id]);
   });
 
-  const body = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const [choice, setChoice] = useState<DocumentChoice | null>(null);
   useEffect(() => {
-    if (body.current) return bindDocuments(body.current, { worktree: task.worktree, host: task.host }, onError, setChoice);
-  }, [task.worktree, task.host, onError]);
+    if (!root.current) return;
+    // The whole page: the side panel has terminals and documents with links too.
+    return bindDocuments(root.current, { worktree: task.worktree, host: task.host }, onError, setChoice,
+      useSide ? (document, line) => updateSide((s) => openFileTab(s, document.path, line)) : undefined);
+  }, [task.worktree, task.host, onError, useSide, updateSide]);
 
   const { shells, shellOpen, setShellOpen, shellHeight, setShellHeight, shellPicked, setShellPicked, newShell, openNewShell } =
     useShellPanel(task, onError, (what, currentShells, spawnShell) => {
@@ -263,12 +269,12 @@ function TaskBody(props: Props) {
   const effectiveWidth = `${(sideState.expanded ? Math.max(sideWidth, 0.62) : sideWidth) * 100}%`;
 
   return (
-    <div className={`task ${useSide ? "has-side-panel" : ""}`}>
+    <div className={`task ${useSide ? "has-side-panel" : ""}`} ref={root}>
       {choice && (
         <ContextMenu
           className="document-choices"
           at={choice.at}
-          entries={choice.paths.map((path) => ({ label: path, run: () => choice.open(path) }))}
+          entries={choice.menu ? documentEntries(t, choice.menu) : choice.paths.map((path) => ({ label: path, run: () => choice.open(path) }))}
           onDismiss={() => setChoice(null)}
         />
       )}
@@ -368,13 +374,14 @@ function TaskBody(props: Props) {
         />
       </header>
 
-      <div className="task-body" ref={body}>
+      <div className="task-body">
         <div className="task-main">
           <div className="task-top" style={{ flex: `${showBottomShell ? 1 - shellHeight : 1} 1 0` }}>
           <FreshSessionBar task={task} onError={onError} />
           <AccountNoteBar task={task} onError={onError} />
           <ModelNoteBar task={task} />
-          <QueuedMessagesBar task={task.id} agent={agent} onError={onError} />
+          {/* The chat shows them itself, one by one. */}
+          {!(chat && agent.waiting?.length) && <QueuedMessagesBar task={task.id} agent={agent} onError={onError} />}
           <PhoneWatchingBar agent={agent} />
           {chat ? (
             <ChatView
@@ -499,6 +506,7 @@ function TaskBody(props: Props) {
             if (shells.length === 0) void openNewShell();
             updateSide(dockTerminalToBottom);
           }}
+          onPickFile={(path) => updateSide((s) => pickFile(s, path))}
           onCloseTask={onClose}
           onSent={focusTerminal}
           onNative={(view) => openViewFor(view, task.id)}
@@ -507,6 +515,17 @@ function TaskBody(props: Props) {
       )}
     </div>
   );
+}
+
+/** The right-click menu of a file path in a terminal or the chat. */
+function documentEntries(t: Translate, menu: DocumentMenu): MenuEntry[] {
+  return [
+    ...(menu.aside ? [{ label: t("files.openAside"), run: menu.aside }] : []),
+    { label: t("files.openDefault"), run: menu.outside },
+    { label: t(isMac ? "task.reveal" : "task.openFolder"), run: menu.reveal },
+    { sep: true },
+    { label: t("files.copyPath"), run: menu.copy },
+  ];
 }
 
 /** Duolo Bot 的副标题：等你拍板的、在跑的，或者管着几个项目。 */

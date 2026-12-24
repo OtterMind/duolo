@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
   Check,
   ChevronDown,
   ChevronRight,
+  Code2,
   Copy,
+  ExternalLink,
+  Eye,
   FileCode2,
   FileText,
   Folder,
@@ -15,7 +18,7 @@ import {
 } from "lucide-react";
 
 import { errorMessage, useT } from "../i18n";
-import { api, type Task, type TaskFileContent, type TaskFileEntry } from "../lib/api";
+import { api, type DocumentView, type Task, type TaskFileEntry } from "../lib/api";
 import {
   clampTreeWidth,
   DEFAULT_TREE_WIDTH,
@@ -27,11 +30,14 @@ import {
 } from "../lib/filesTree";
 import { writerOf } from "../lib/format";
 import { highlightLines } from "../lib/highlight";
-import { isMac } from "../lib/platform";
+import { isMac, previewUrl } from "../lib/platform";
+import type { OpenFile } from "../lib/sidePanel";
 import { terminalFor } from "../lib/terminals";
 import { Popover } from "./AgentMenu";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { useOptionalTaskContext } from "./TaskContext";
+
+const DocumentMarkdown = lazy(() => import("./DocumentMarkdown"));
 
 const PREFS_KEY = "duolo.filesPanel.prefs";
 
@@ -40,6 +46,8 @@ interface ViewerPrefs {
   wordWrap: boolean;
   showWhitespace: boolean;
   scrollPastEnd: boolean;
+  /** Kinds of files last shown as source rather than previewed. */
+  asSource: NonNullable<DocumentView["preview"]>[];
 }
 
 const DEFAULT_PREFS: ViewerPrefs = {
@@ -47,6 +55,7 @@ const DEFAULT_PREFS: ViewerPrefs = {
   wordWrap: true,
   showWhitespace: false,
   scrollPastEnd: false,
+  asSource: [],
 };
 
 function loadPrefs(): ViewerPrefs {
@@ -58,6 +67,7 @@ function loadPrefs(): ViewerPrefs {
       wordWrap: typeof raw.wordWrap === "boolean" ? raw.wordWrap : true,
       showWhitespace: typeof raw.showWhitespace === "boolean" ? raw.showWhitespace : false,
       scrollPastEnd: typeof raw.scrollPastEnd === "boolean" ? raw.scrollPastEnd : false,
+      asSource: Array.isArray(raw.asSource) ? raw.asSource : [],
     };
   } catch {
     return DEFAULT_PREFS;
@@ -189,11 +199,14 @@ function filterTree(nodes: TreeNode[], query: string): TreeNode[] {
 export function FilesPanel({
   task,
   stamp,
+  file: opened,
   onSelectedChange,
   onError,
 }: {
   task: Task;
   stamp: string;
+  /** The file to show: one opened from a link, or picked here before the tab was hidden. */
+  file?: OpenFile | null;
   onSelectedChange?(path: string | null): void;
   onError(err: unknown): void;
 }) {
@@ -205,10 +218,17 @@ export function FilesPanel({
   const [statusMap, setStatusMap] = useState<Map<string, GitStatus>>(() => new Map());
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
-  const [file, setFile] = useState<TaskFileContent | null>(null);
+  const [selected, setSelected] = useState<string | null>(opened?.path ?? null);
+  const [line, setLine] = useState(opened?.line);
+  const [file, setFile] = useState<DocumentView | null>(null);
+  /** The line `file` was read for: a long file's part depends on it. */
+  const [readLine, setReadLine] = useState<number>();
+  /** For this file only: a link to a line shows the source, whatever its kind was last shown as. */
+  const [sourceOnce, setSourceOnce] = useState(opened?.line !== undefined);
+  const [reloads, setReloads] = useState(0);
   const [reading, setReading] = useState(false);
-  const [showTree, setShowTree] = useState(true);
+  // A file opened from a link gets the room; the tree is one click away.
+  const [showTree, setShowTree] = useState(!opened || !!opened.picked);
   const [prefs, setPrefs] = useState<ViewerPrefs>(loadPrefs);
   const [moreOpen, setMoreOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ at: { x: number; y: number }; node: TreeNode } | null>(null);
@@ -236,8 +256,17 @@ export function FilesPanel({
 
   const pickFile = (path: string | null) => {
     setSelected(path);
+    setLine(undefined);
+    setSourceOnce(false);
     onSelectedChange?.(path);
   };
+
+  useEffect(() => {
+    if (!opened) return;
+    setSelected(opened.path);
+    setLine(opened.line);
+    setSourceOnce(opened.line !== undefined);
+  }, [opened?.opened]);
 
   const load = () => {
     const call = ++latest.current;
@@ -287,10 +316,6 @@ export function FilesPanel({
     setStatusMap(new Map());
     setExpanded(new Set());
     setQuery("");
-    setSelected(null);
-    onSelectedChange?.(null);
-    setFile(null);
-    setReading(false);
     setContextMenu(null);
   }, [task.id]);
 
@@ -325,9 +350,11 @@ export function FilesPanel({
     const call = ++readLatest.current;
     setReading(true);
     api
-      .readTaskFile(task.id, selected)
+      .viewDocument(selected, task, { line, exact: true })
       .then((content) => {
-        if (call === readLatest.current) setFile(content);
+        if (call !== readLatest.current) return;
+        setFile(content);
+        setReadLine(line);
       })
       .catch((err) => {
         if (call === readLatest.current) {
@@ -338,7 +365,7 @@ export function FilesPanel({
       .finally(() => {
         if (call === readLatest.current) setReading(false);
       });
-  }, [task.id, selected, stamp]);
+  }, [task.id, task.worktree, task.host, selected, line, stamp, reloads]);
 
   const tree = useMemo(() => buildTree(entries ?? [], statusMap), [entries, statusMap]);
   const needle = query.trim().toLowerCase();
@@ -407,11 +434,57 @@ export function FilesPanel({
     });
 
   const lines = useMemo(
-    () => (file && !file.binary && !file.tooLarge ? highlightLines(file.content, file.path) : []),
+    () => (file?.text ? highlightLines(file.text.content, file.path) : []),
     [file],
   );
+  const firstLine = file?.text?.firstLine ?? 1;
+  const preview =
+    file?.preview && !(file.text && (sourceOnce || prefs.asSource.includes(file.preview))) ? file.preview : null;
+  const fileUrl = file?.token && file.file ? previewUrl(file.token, file.file) : null;
+  // The same address until the file changes, so a page isn't loaded again each time the task changes something else.
+  const freshUrl = fileUrl && `${fileUrl}?v=${file?.version}-${reloads}`;
+  const imageUrl = useCallback(
+    (address: string) => {
+      if (!fileUrl) return null;
+      // `img\logo.png`, as written on Windows; Markdown hands the backslash over escaped.
+      const src = address.replace(/\\|%5c/gi, "/");
+      // `/docs/logo.png` starts at the repository, as on GitHub.
+      const top = previewUrl(new URL(fileUrl).pathname.split("/")[1], "");
+      try {
+        const url = new URL(src.replace(/^\//, ""), src.startsWith("/") ? top : fileUrl);
+        if (url.protocol !== new URL(fileUrl).protocol) return null;
+        // Asked for again when the task's files change.
+        url.searchParams.set("v", `${stamp}-${reloads}`);
+        return url.href;
+      } catch {
+        return null;
+      }
+    },
+    [fileUrl, stamp, reloads],
+  );
+  const showAs = (source: boolean) => {
+    if (!file?.preview) return;
+    const kind = file.preview;
+    setSourceOnce(false);
+    // The part around a line may start in the middle of the document.
+    if (!source) setLine(undefined);
+    updatePrefs({ asSource: [...prefs.asSource.filter((k) => k !== kind), ...(source ? [kind] : [])] });
+  };
 
-  const segments = selected ? selected.split("/") : [];
+  const codeRef = useRef<HTMLDivElement>(null);
+  const scrolledTo = useRef("");
+  useEffect(() => {
+    if (!line || !file?.text || preview || file.path !== selected || readLine !== line) return;
+    const place = `${opened?.opened}:${file.path}:${line}`;
+    const row = codeRef.current?.children[Math.min(line, file.text.totalLines) - firstLine];
+    // Once per link: the file being read again leaves the user where they are.
+    if (scrolledTo.current === place || !row) return;
+    scrolledTo.current = place;
+    row.scrollIntoView({ block: "center" });
+  }, [file, readLine, line, preview, selected, opened?.opened, firstLine]);
+
+  const segments = selected ? selected.split(/[\\/]/).filter(Boolean) : [];
+  const openOutside = (path: string) => void api.openDocument(path, task).catch(onError);
   const copyPath = () => {
     if (!selected) return;
     void navigator.clipboard
@@ -465,7 +538,7 @@ export function FilesPanel({
     if (!node.dir) {
       items.push({
         label: t("files.openDefault"),
-        run: () => void api.openDocument(node.path, task).catch(onError),
+        run: () => openOutside(node.path),
       });
     }
     items.push({
@@ -536,6 +609,13 @@ export function FilesPanel({
     .filter(Boolean)
     .join(" ");
 
+  const range = file?.text;
+  const rangeNote = range?.truncated && (
+    <p className="review-note changes-empty">
+      {t("files.linesShown", { from: range.firstLine, to: range.firstLine + range.shownLines - 1, total: range.totalLines })}
+    </p>
+  );
+
   return (
     <div className="files-panel">
       <div className="sp-subbar">
@@ -547,10 +627,39 @@ export function FilesPanel({
             </span>
           ))}
         </span>
+        {file?.preview && file.text && (
+          <span className="segmented">
+            <button
+              type="button"
+              className={`icon-btn ${preview ? "is-on" : ""}`}
+              title={t("files.preview")}
+              aria-label={t("files.preview")}
+              aria-pressed={!!preview}
+              onClick={() => showAs(false)}
+            >
+              <Eye size={13} strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              className={`icon-btn ${preview ? "" : "is-on"}`}
+              title={t("files.source")}
+              aria-label={t("files.source")}
+              aria-pressed={!preview}
+              onClick={() => showAs(true)}
+            >
+              <Code2 size={13} strokeWidth={1.75} />
+            </button>
+          </span>
+        )}
         {selected && (
-          <button type="button" className="icon-btn" title={t("files.copyRelativePath")} onClick={copyPath}>
-            {copied ? <Check size={13} strokeWidth={1.75} /> : <Copy size={13} strokeWidth={1.75} />}
-          </button>
+          <>
+            <button type="button" className="icon-btn" title={t("files.openDefault")} onClick={() => openOutside(selected)}>
+              <ExternalLink size={13} strokeWidth={1.75} />
+            </button>
+            <button type="button" className="icon-btn" title={t("files.copyPath")} onClick={copyPath}>
+              {copied ? <Check size={13} strokeWidth={1.75} /> : <Copy size={13} strokeWidth={1.75} />}
+            </button>
+          </>
         )}
         <button
           type="button"
@@ -660,6 +769,7 @@ export function FilesPanel({
                   disabled={loading}
                   onClick={() => {
                     setMoreOpen(false);
+                    setReloads((n) => n + 1);
                     load();
                   }}
                 >
@@ -672,7 +782,7 @@ export function FilesPanel({
       </div>
       <div
         ref={splitRef}
-        className={`files-split ${treeHiddenCls}`}
+        className={`files-split ${treeHiddenCls} ${dragging ? "is-resizing" : ""}`}
         style={{ "--files-tree-width": `${effectiveTreeWidth}px` } as CSSProperties}
       >
         <div className="files-viewer">
@@ -684,15 +794,37 @@ export function FilesPanel({
             </div>
           ) : reading && !file ? (
             <p className="review-note changes-empty">{t("changes.loading")}</p>
-          ) : !file ? null : file.binary ? (
-            <p className="review-note changes-empty">{t("changes.binary")}</p>
-          ) : file.tooLarge ? (
-            <p className="review-note changes-empty">{t("changes.tooLarge")}</p>
+          ) : !file ? null : preview === "image" && freshUrl ? (
+            <div className="files-image">
+              <img src={freshUrl} alt={segments[segments.length - 1]} />
+            </div>
+          ) : preview === "html" && freshUrl ? (
+            <>
+              {/<script\b/i.test(file.text?.content ?? "") && <p className="files-note">{t("files.scriptsOff")}</p>}
+              {/* Never add allow-scripts or allow-same-origin: the page can come from anyone (see documents.rs). */}
+              <iframe className="files-page" sandbox="" referrerPolicy="no-referrer" src={freshUrl} title={segments[segments.length - 1]} />
+            </>
+          ) : preview === "markdown" && file.text ? (
+            <div className="files-doc selectable">
+              <Suspense fallback={null}>
+                <DocumentMarkdown
+                  text={file.text.content}
+                  folder={file.path.replace(/[\\/]?[^\\/]*$/, "")}
+                  imageUrl={imageUrl}
+                />
+              </Suspense>
+              {rangeNote}
+            </div>
+          ) : !file.text ? (
+            <div className="files-empty">
+              <div className="files-empty-hint">{t("files.noViewer")}</div>
+              <button type="button" className="btn" onClick={() => openOutside(file.path)}>{t("files.openDefault")}</button>
+            </div>
           ) : (
-            <div className={codeCls}>
+            <div className={codeCls} ref={codeRef}>
               {lines.map((tokens, i) => (
-                <div key={i} className="files-code-line">
-                  <span className="files-code-ln">{i + 1}</span>
+                <div key={i} className={`files-code-line ${firstLine + i === line ? "is-target" : ""}`}>
+                  <span className="files-code-ln">{firstLine + i}</span>
                   <span className="files-code-text">
                     {tokens.length === 0
                       ? " "
@@ -709,7 +841,7 @@ export function FilesPanel({
                   </span>
                 </div>
               ))}
-              {file.truncated && <p className="review-note changes-empty">{t("files.fileTruncated")}</p>}
+              {rangeNote}
             </div>
           )}
         </div>

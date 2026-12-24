@@ -25,7 +25,7 @@ use serde_json::Value;
 
 /// The plugin's code, for the host.
 pub fn entry() -> NativeEntry {
-    NativeEntry { id: PLUGIN_ID.into(), manifest: None, make: Arc::new(|| Box::new(Issues)) }
+    NativeEntry { id: PLUGIN_ID.into(), manifest: None, make: Arc::new(|| Box::new(Issues)), own_process: false }
 }
 
 struct Issues;

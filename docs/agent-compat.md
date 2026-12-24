@@ -58,6 +58,13 @@ Codex 的钩子写进用户的 `~/.codex/hooks.json`，而 Codex 的钩子要用
 这时也不替用户发消息（`Session::state`、`Engine::accepts_message`）。Claude Code 2.1.311 的 auto 模式拿不准、弹框问用户时
 就是这样：没报 blocked，也没触发 PermissionRequest 钩子，Duolo 以为它还在干活，手机上看不到选项，发过去的消息回车会选中"1. Yes"。
 
+另一个例外：一轮已经答完，后台还有它启动的命令（跑构建、等 CI）时，Claude Code（2.1.345）和 Copilot（1.0.121）一直报告
+working，到命令结束才报 done。只看报告，侧边栏和手机会一直转圈。所以给它们装 `Stop` 和 `UserPromptSubmit` 钩子：
+Claude 的 `Stop` 带着 `background_tasks`，剩下的全是命令和监控就算这一轮结束（还有子 Agent 在干活仍算在工作，同 Orca）；
+Copilot 的 `Stop` 不说还剩什么，来了就算结束。下一轮开始（用户发消息，或者后台命令结束把它叫醒）时 `UserPromptSubmit` 会说，
+它报告别的状态时也清掉（`Session::set_turn_over`）。同样的场景 Qwen Code 0.29.5、Kimi 2.9.0、Hermes 答完就报 done，不用处理；
+Codex、Grok、Antigravity、DeepSeek Harness 还没测到。Windows 收不到 OSC 7501，按标题和画面判断，不受影响。
+
 ### 2. 对话框：不让它出现
 
 - 信任文件夹：插件的 `[trust]`，启动前写进 Agent 自己的配置（`duolo-agent/src/trust.rs`）。
@@ -249,7 +256,7 @@ Pi 的 `ctx.ui.custom()` 不通过 RPC 发送界面，这类扩展要在终端�
 | 升级提示 | `DISABLE_AUTOUPDATER=1` | `-c check_for_update_on_startup=false` | `OPENCODE_DISABLE_AUTOUPDATE=true` | `PI_SKIP_VERSION_CHECK=1` | 没见过启动时的升级提示 | `AGY_CLI_DISABLE_AUTO_UPDATE=1`（关掉后台自动更新） |
 | 确认框 | 带编号，手机上能回答 | 带编号 | **不带编号**，按回车就是"允许一次"，手机可照画面按键 | 不要求确认 | 单选框写法 `3 (●) Yes, proceed`，编号不连续：按画面上的编号回答，手机上能答 | 还没实测（账号没通过资格检查），先靠它报告的 `blocked` 状态 |
 | 只读审阅 | `--restricted`、`--strict-mcp-config`、只给读文件的工具 | 只读沙箱、关掉 MCP 和联网搜索、功能白名单 | 临时定义的 agent：工具先全关（`"*": false`），只开读文件、搜索的；写、运行命令、联网、项目外的目录一律拒绝 | `--tools read,grep,find,ls`，不连 MCP、不加载扩展和技能 | `--tools read_file,grep,list_dir`（只给这些）、`dontAsk`、关掉 MCP、子代理、联网搜索和记忆（实测写不了文件） | `--print` 加 plan 模式、`--sandbox`、不读斜杠命令，`--settings` 里拒绝写文件、命令、MCP、联网，不出副本（只在用户选它当审阅者时跑）；终端里当审阅者用 `--mode plan` |
-| 钩子 | `SessionStart`、`PermissionRequest`、`StopFailure`；`PreToolUse` / `PostToolUse`（只对 AskUserQuestion，终端里的表单） | 并进 `~/.codex/hooks.json` 并记下批准：`SessionStart`、`PermissionRequest`、`PreToolUse` / `PostToolUse`（只对 request_user_input） | 插件 `duolo-hooks.js`：会话、授权、出错、question 工具（终端里的表单） | 扩展 `duolo-hooks.js`：会话编号 | `~/.grok/hooks/duolo.json`：`SessionStart`、`StopFailure` | `~/.gemini/config/hooks.json` 里 Duolo 的一组：`SessionStart`、ask_permission 当授权 |
+| 钩子 | `SessionStart`、`PermissionRequest`、`StopFailure`、`Stop` / `UserPromptSubmit`（一轮的结束和开始）；`PreToolUse` / `PostToolUse`（只对 AskUserQuestion，终端里的表单） | 并进 `~/.codex/hooks.json` 并记下批准：`SessionStart`、`PermissionRequest`、`PreToolUse` / `PostToolUse`（只对 request_user_input） | 插件 `duolo-hooks.js`：会话、授权、出错、question 工具（终端里的表单） | 扩展 `duolo-hooks.js`：会话编号 | `~/.grok/hooks/duolo.json`：`SessionStart`、`StopFailure` | `~/.gemini/config/hooks.json` 里 Duolo 的一组：`SessionStart`、ask_permission 当授权 |
 | 最低版本 | 不设（各功能有退路） | 0.136.0 | 不设 | 不设 | 1.0.92 | 1.5.16 |
 | 聊天模式 | stream-json | app-server | ACP（`opencode acp`） | 原生 RPC（`pi --mode rpc`） | ACP（`grok agent stdio`） | ACP（`agy acp`，握手和新建会话实测通过） |
 
@@ -334,7 +341,37 @@ Cursor（`cursor-agent acp`）、Droid（`droid exec --output-format acp`）、K
 Qoder（`qodercli --acp`）的聊天模式按 ACP Registry 给的命令接上了，`real_chat_commands` 的 ACP 握手都通过；还没登录，没跑过真实的对话
 （要用户先登录：`cursor-agent login`、`droid` 里登录或 `FACTORY_API_KEY`、`kiro-cli login` 或 `KIRO_API_KEY`、`auggie auth login`、
 `qodercli login`）。Devin、Autohand、Muse、Mistral Vibe 的终端接不回会话，切换会丢对话，没接聊天模式，要用聊天就从 ACP Registry 加。
+
+Cursor 的 ACP 断线后不重试（终端里会重试）：把 `\n\nError: RetriableError: …` 作为单独一块文字发出，然后照样返回 `end_turn`
+（读 2026.12.23 的包核对的，没在真实断线时跑过）。协议里没有别的信号，所以只有这一处看它说的字：`[chat].connection_errors`
+写明开头，只认这一轮最后、单独成块、空一行后只有一行的那段，模型自己写的话是一小段一小段来的，不会被当成它。只写确实是断线的几种：
+`RetriableError` 里还有重试也没用的（`[internal] Failed to run step`）、答完了才报的（`WritableIterable is closed`）。
+认出来就从对话里拿掉，等一会儿让它先检查做到哪里再接着做（`Link::waits_to_go_on`）；用户点停止就不再自动继续，这期间来的消息
+（用户的、Duolo 自己的通知）和干活时一样排到后面。连着三次什么都没做成、或者一句话里一共续了十次，算这一轮失败。
+等的时候换了进程（切到终端）由新进程接着做，退出了就把原因记进对话；新开的会话不带这句话。
+它改了措辞就退回到只显示那行字。等它自己会重试或返回错误，就删掉这一条。
+
 Devin CLI 3000.16.16 在测试机上启动后不输出任何东西（连 `--help` 也是），原因还没查清。
+
+### TRAE CLI
+
+最后验证：2026-12-23，macOS，0.225.0。没有 TRAE 账号：装在隔离的目录里，模型用本地的模拟服务（`[model_providers]`）。
+它和 Codex 的参数、配置、会话记录一样，只是文件夹和文件名不同，所以声明照 Codex 写，读会话记录、信任、批准钩子用的是同一份代码。
+
+| | TRAE CLI |
+|---|---|
+| 状态 | OSC 7501（不用先问就报告；确认框报 `blocked`） |
+| 会话编号 | 钩子（`SessionStart`），没有时从会话记录里认。它的 `--session-id` 只是给会话起名，不是编号，不能用 |
+| 恢复会话 | `resume <id>`，不知道时 `resume --last` |
+| 信任文件夹 | `~/.trae/traecli.toml`（或 `$TRAE_HOME` 下），记主仓库，worktree 里不再问 |
+| 升级提示 | `-c check_for_update_on_startup=false`（用 0.224.0 对比过：不带就在后台升级） |
+| 启动时的对话框 | 第一次全屏启动的介绍页会扣住第一句话，用 `--no-alt-screen` 避开；没登录时停在登录页：认出来，不发消息 |
+| 钩子 | 并进 `~/.trae/cli/hooks.json`，批准记在上一级的 `traecli.toml`（`approve_file`），哈希和 Codex 的算法一样：`SessionStart`、`PermissionRequest` |
+| 只读审阅 | 和 Codex 一样的只读沙箱、关掉 MCP、功能白名单（实测运行命令、`Write` 工具写文件都被拒绝） |
+| 聊天模式 | ACP（`traecli acp serve`），说明用 `-c developer_instructions=…` |
+
+还没验证的：登录、真实模型的对话、额度用完时的报错、终端里的提问表单、Windows。没做多账号：不知道登录凭据是不是跟着 `TRAE_HOME` 走。
+只设了 `TRAECLI_HOME`（没设 `TRAE_HOME`）时钩子装不到它读的地方，会话编号改从会话记录里认。
 
 ### 和 Orca 比
 

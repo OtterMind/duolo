@@ -59,13 +59,13 @@ Droid 的配对码）。接回旧会话（`session/load`、`session/resume`、`s
 
 学 Orca（"任何 CLI Agent"）的做法：终端本身对谁都能用，内置清单分档，加一种很便宜。
 
-- **完整支持**：有真实画面的 `fixtures/`、会话记录或会话列表、钩子、信任文件夹、聊天模式、审阅……前 16 种（claude 到 cline）。
+- **完整支持**：有真实画面的 `fixtures/`、会话记录或会话列表、钩子、信任文件夹、聊天模式、审阅……前 17 种（claude 到 trae）。
 - **基础支持**：只声明安装、启动（`always_args` 关掉启动时会抢第一句话的问题）、第一句话怎么给、权限参数，有的还有按目录恢复和
   追加说明。不写 `[screen]`（用通用的字），也就不要 `fixtures/`；conformance 只查声明了的（恢复、按编号恢复、画面）。
   状态靠 OSC 7501、终端标题里的转圈（见 [agent-compat.md](agent-compat.md)）或者最近有没有输出。
   Cursor CLI、Droid、Kiro、Qoder、Auggie、OpenClaw 用真实的 CLI 启动过（带着 Duolo 拼的参数，停在登录上）；
   其余的照官方文档和 Orca 的清单写，插件开头注明"not yet run against a real install"，装上以后按下面「加一个内置插件」核对再往上加。
-  ZCode（没有公开的安装方式）、TRAE CLI（安装脚本只在第三方页面上）没有内置，用设置里的"添加 Agent"。
+  ZCode（没有公开的安装方式）没有内置，用设置里的"添加 Agent"。
 - 新任务选 Agent 时，没装的超过 4 个就先收起（"还有 N 个未安装"），一个都没装时全部列出。
 
 ## 声明
@@ -231,6 +231,7 @@ args = ["--settings", "{settings}"]   # Pass settings at launch, or use file bel
 # env = "TOY_HOME"          # When set, use env_file relative to this account's home.
 # env_file = "hooks.json"
 # approve = "codex"         # Record approval of Duolo's own hooks (codex or hermes, see Approval).
+# approve_file = "../toy.toml"  # With codex: where it is recorded, relative to the hooks file's folder (default config.toml there).
 # private_server = { flag = "--standalone", since = "2.0.0", server_flag = "--server" }
 # Use a per-task server for terminal hooks from this version on, unless the user chose a server.
 # Minimum versions per event. Skip events on older or unknown versions.
@@ -284,6 +285,7 @@ env = { TOY_NO_UPDATE = "1" }
 # resume_session_args = ["--resume", "{session}"]  # 只有接回会话靠启动参数的协议（claude）要写
 # instructions_args = []                         # 聊天模式追加说明的参数；不写时用 [start] 的，命令不认的写成 []（例如 goose acp）
 # instructions_meta = '{"antigravity":{"systemPrompt":{"append":{instructions_json}}}}'  # ACP：开会话（新开、接回）时带的 _meta，说明换进 {instructions_json}
+# connection_errors = ["Error: RetriableError: [unavailable]"]  # ACP：断线后它把这一轮当正常结束、只留一段以此开头的文字时写（Cursor）：Duolo 等 2、10、30 秒让它接着做，连着三次什么都没做成才算失败。只写确实是断线的，这段文字要是它单独发出的一整块
 # continues_terminal = false                    # 聊天模式接不上终端里开的会话（只知道 Duolo 起的名字）：开始过的对话不切到聊天模式
 # ACP 接回会话：支持 session/load 的用它（带历史记录）；只支持 session/resume 的用它（不回放历史，接着对话）
 # resume_args = ["--continue"]                     # 同上，接回这个目录里最近的一次

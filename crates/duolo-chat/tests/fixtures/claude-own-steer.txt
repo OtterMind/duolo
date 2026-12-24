@@ -1,0 +1,17 @@
+>> {"type":"control_request","request_id":"r-initialize","request":{"subtype":"initialize"}}
+<< {"type":"control_response","response":{"subtype":"success","request_id":"r-initialize","response":{}}}
+>> {"type":"user","uuid":"u","message":{"role":"user","content":[{"type":"text","text":"Run it"}]}}
+<< {"type":"command_lifecycle","command_uuid":"{id}","state":"queued","session_id":"c-1"}
+<< {"type":"command_lifecycle","command_uuid":"{id}","state":"started","session_id":"c-1"}
+<< {"type":"system","subtype":"init","session_id":"c-1"}
+<< {"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sleep 7"}}]},"parent_tool_use_id":null,"session_id":"c-1"}
+>> {"type":"user","uuid":"u","message":{"role":"user","content":[{"type":"text","text":"Also lint"}]}}
+<< {"type":"command_lifecycle","command_uuid":"{id}","state":"queued","session_id":"c-1"}
+<< {"type":"result","subtype":"success","is_error":false,"session_id":"c-1"}
+<< {"type":"system","subtype":"init","session_id":"c-1"}
+<< {"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"The first one ended."}]},"parent_tool_use_id":null,"session_id":"c-1"}
+<< {"type":"result","subtype":"success","is_error":false,"session_id":"c-1","origin":{"kind":"task-notification"}}
+<< {"type":"system","subtype":"init","session_id":"c-1"}
+<< {"type":"command_lifecycle","command_uuid":"{id}","state":"started","session_id":"c-1"}
+<< {"type":"assistant","message":{"id":"m3","content":[{"type":"text","text":"Linted."}]},"parent_tool_use_id":null,"session_id":"c-1"}
+<< {"type":"result","subtype":"success","is_error":false,"session_id":"c-1","origin":{"kind":"task-notification"}}

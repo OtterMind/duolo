@@ -13,6 +13,11 @@ class LiveTimeline(val task: Long) {
     var timeline = Timeline()
         private set
 
+    /** The last event read, whether or not it shows in the conversation; 0 when there is none. */
+    @Volatile
+    var last = 0L
+        private set
+
     /** Reads what was stored since the last time. Reads it all again when the stored events no longer go on from what was
      *  read: the task started over on the computer, or earlier events came. Returns whether the timeline changed. */
     @Synchronized
@@ -24,13 +29,14 @@ class LiveTimeline(val task: Long) {
             if (events.isEmpty()) return false
             events.clear()
             timeline = Timeline()
+            last = 0
             return true
         }
         val first = events.firstOrNull()?.seq
-        val last = events.lastOrNull()?.seq
-        if (first != null && last != null && restarted == restarts && stored.first == first && stored.last >= last) {
-            if (stored.last == last) return false
-            val added = store.events(computer, task, after = last)
+        val until = events.lastOrNull()?.seq
+        if (first != null && until != null && restarted == restarts && stored.first == first && stored.last >= until) {
+            if (stored.last == until) return false
+            val added = store.events(computer, task, after = until)
             if (added.isEmpty()) return false
             events += added
         } else {
@@ -40,6 +46,7 @@ class LiveTimeline(val task: Long) {
         }
         // Built again from the events in memory: no reading or decoding of what was there before.
         timeline = Timeline(events.toList())
+        last = events.lastOrNull()?.seq ?: 0
         return true
     }
 }

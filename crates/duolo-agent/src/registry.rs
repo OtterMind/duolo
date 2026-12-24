@@ -22,10 +22,13 @@ macro_rules! builtin_logo {
     };
 }
 
+/// A shipped agent: id, package, manifest, icon, logo.
+type Shipped = (&'static str, &'static str, &'static str, &'static str, Option<&'static str>);
+
 /// 内置插件。界面按这个顺序列出；起名、整理这样的小事用第一个装了的，所以快的在前面。
 macro_rules! builtin {
     ($($id:literal $(+ $logo:ident $(($shared:literal))?)?),* $(,)?) => {
-        const BUILTIN: &[(&str, &str, &str, &str, Option<&str>)] = &[$((
+        const BUILTIN: &[Shipped] = &[$((
             $id,
             concat!("duolo.agent-", $id),
             include_str!(concat!("../agents/", $id, "/agent.toml")),
@@ -51,6 +54,7 @@ builtin!(
     "kimi",
     "codebuddy" + logo,
     "cline",
+    "trae",
     // Basic adapters (docs/agents.md): launch, first message and permissions, without screens or transcripts.
     "cursor-cli",
     "droid",
@@ -130,16 +134,21 @@ impl Registry {
 
     /// Adapters compiled from the shipped agent manifests in display order.
     pub fn builtin() -> Self {
+        Self::compiled(BUILTIN)
+    }
+
+    /// A manifest with a mistake costs only its own agent, in every build: Duolo and the other agents still start.
+    /// The test `every_builtin_manifest_is_valid` keeps one from shipping.
+    fn compiled(shipped: &[Shipped]) -> Self {
         let mut registry = Self { shell: Some(Arc::new(Plugin::new(Manifest::shell(), None))), ..Self::default() };
-        for (id, package, manifest, icon, logo) in BUILTIN {
+        for (id, package, manifest, icon, logo) in shipped {
             match Manifest::parse(manifest) {
                 Ok(manifest) => registry.put(
                     Plugin::new(manifest, Some((*icon).to_string()))
                         .with_logo(logo.map(str::to_string))
                         .bundled(package),
                 ),
-                // 内置的写错了测试会发现，见 tests/conformance.rs。
-                Err(err) => debug_assert!(false, "built-in agent {id}: {err:#}"),
+                Err(err) => eprintln!("built-in agent {id} skipped: {err:#}"),
             }
         }
         registry
@@ -309,7 +318,7 @@ mod tests {
             .filter(|(_, _, text, _, _)| super::Manifest::parse(text).unwrap().keys.takes_messages_while_working)
             .map(|(id, ..)| *id)
             .collect();
-        assert_eq!(taking, ["claude", "codex"]);
+        assert_eq!(taking, ["claude", "codex", "trae"]);
     }
 
     #[test]
@@ -452,6 +461,33 @@ mod tests {
         assert_eq!(replacement.package(), None);
         assert_eq!(replacement.command(), "custom-codex");
         assert_eq!(replacement.name(), "Local Codex");
+    }
+
+    #[test]
+    fn every_builtin_manifest_is_valid() {
+        for (id, _, manifest, ..) in BUILTIN {
+            let parsed = Manifest::parse(manifest).unwrap_or_else(|err| panic!("{id}: {err:#}"));
+            assert_eq!(parsed.id, *id);
+        }
+    }
+
+    #[test]
+    fn a_broken_builtin_costs_only_itself() {
+        let mut shipped = BUILTIN[..3].to_vec();
+        shipped[1].2 = "schema = 1\nid = ";
+        let registry = Registry::compiled(&shipped);
+        assert_eq!(ids(&registry), [BUILTIN[0].0, BUILTIN[2].0]);
+        assert!(registry.get(&AgentKind::shell()).is_ok());
+    }
+
+    #[test]
+    fn whichever_builtin_is_broken_all_others_stay() {
+        for broken in 0..BUILTIN.len() {
+            let mut shipped = BUILTIN.to_vec();
+            shipped[broken].2 = "schema = 1\nid = ";
+            let others: Vec<&str> = BUILTIN.iter().map(|b| b.0).filter(|id| *id != BUILTIN[broken].0).collect();
+            assert_eq!(ids(&Registry::compiled(&shipped)), others, "with {} broken", BUILTIN[broken].0);
+        }
     }
 
     #[test]

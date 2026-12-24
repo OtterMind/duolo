@@ -57,7 +57,12 @@ const PICTURE_PART: usize = 3 * 160 * 1024;
 
 /// The plugin's code, for the host.
 pub fn entry() -> NativeEntry {
-    NativeEntry { id: PLUGIN_ID.into(), manifest: None, make: Arc::new(|| Box::new(Community::default())) }
+    NativeEntry {
+        id: PLUGIN_ID.into(),
+        manifest: None,
+        make: Arc::new(|| Box::new(Community::default())),
+        own_process: false,
+    }
 }
 
 #[derive(Default)]

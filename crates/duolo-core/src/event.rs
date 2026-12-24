@@ -98,6 +98,63 @@ pub struct PromptTransform {
     pub plugins: Vec<String>,
 }
 
+/// A tool call in chat mode, beside what every client shows. What it was given and gave back is on the computer, by
+/// `id` (the desktop's `tool_detail`).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
+    /// Lines it changed in files.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub insertions: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub deletions: u32,
+    /// Each file it changed, when there are several: the event's target names only the first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ChangedFile>,
+}
+
+/// A file one tool call changed, relative to the task's folder.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ChangedFile {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub insertions: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub deletions: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// Leaves out what a chat took back ([`EventKind::Rewound`]). `events` are a task's, in order.
+pub fn without_rewound(events: Vec<TaskEvent>) -> Vec<TaskEvent> {
+    let mut kept: Vec<TaskEvent> = Vec::with_capacity(events.len());
+    for event in events {
+        if let EventKind::Rewound { to, .. } = event.kind {
+            // What happened to the task itself meanwhile stays.
+            kept.retain(|e| {
+                let said = matches!(
+                    e.kind,
+                    EventKind::Message { .. }
+                        | EventKind::Tool { .. }
+                        | EventKind::Thought { .. }
+                        | EventKind::Compacted { .. }
+                        | EventKind::Prompt { .. }
+                        | EventKind::AgentError { .. }
+                );
+                e.seq < to || !said
+            });
+        }
+        kept.push(event);
+    }
+    kept
+}
+
 /// One question of a form an agent asks in chat mode (Claude's AskUserQuestion, Codex's request_user_input):
 /// answered all at once, with [`Command::AnswerForm`].
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -196,11 +253,33 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<Image>,
     },
-    /// Agent 调用了一个工具。`tool` 是工具名（Read、Edit、Bash…），`target` 是文件路径或命令。
+    /// The agent used a tool: `tool` is its name (Read, Edit, Bash…), `target` a file's path or a command.
     Tool {
         agent: u32,
         tool: String,
         target: String,
+        /// In chat mode: what else is known of the call.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call: Option<ToolCall>,
+    },
+    /// What the agent thought before going on, in chat mode, for agents that tell. Clients that don't know it leave it
+    /// out.
+    Thought {
+        agent: u32,
+        text: String,
+    },
+    /// The agent summed up the conversation so far to make room in its context (chat mode).
+    Compacted {
+        agent: u32,
+    },
+    /// The user took the chat back to before the message `to` (its event's number): neither the agent nor clients have
+    /// anything from there up to this event any more.
+    Rewound {
+        agent: u32,
+        to: u64,
+        /// The task's files went back too: a commit of them as they were just before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saved: Option<String>,
     },
     /// Agent 的状态变了：`not_started`、`running`、`needs_input`、`idle`、`exited`、`failed`。
     Status {
@@ -396,9 +475,23 @@ pub enum Command {
         keys: Vec<String>,
         screen: String,
     },
-    /// 打断 Agent 正在做的事（相当于在终端里按 Esc）。
+    /// Stops what the agent is doing (as Esc in its terminal). `keep`: messages it has not read stay, on hold; from a
+    /// phone that doesn't show them ([`crate::wire::feature::WAITING_MESSAGES`]) they are dropped.
     Interrupt {
         task: TaskId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keep: bool,
+    },
+    /// Takes back a message the agent has not read ([`crate::wire::TaskOverview::unread`]); nothing to do when it has
+    /// read it meanwhile. Needs [`crate::wire::feature::WAITING_MESSAGES`], like the next.
+    WithdrawMessage {
+        task: TaskId,
+        message: u64,
+    },
+    /// Stops what the agent is doing, if anything, so that it reads this message now.
+    SendMessageNow {
+        task: TaskId,
+        message: u64,
     },
     StartReview {
         task: TaskId,
@@ -692,7 +785,7 @@ mod tests {
             task: TaskId(3),
             seq: 7,
             at: 1,
-            kind: EventKind::Tool { agent: 0, tool: "Edit".into(), target: "src/guard.ts".into() },
+            kind: EventKind::Tool { agent: 0, tool: "Edit".into(), target: "src/guard.ts".into(), call: None },
         };
         let json = serde_json::to_string(&event).unwrap();
         assert_eq!(json, r#"{"task":3,"seq":7,"at":1,"type":"tool","agent":0,"tool":"Edit","target":"src/guard.ts"}"#);

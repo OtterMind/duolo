@@ -147,6 +147,11 @@ fn progress(change: impl FnOnce(&mut Progress)) {
     change(&mut INSTALL.lock().unwrap_or_else(|p| p.into_inner()));
 }
 
+/// Whether an install is running.
+pub fn installing() -> bool {
+    INSTALL.lock().unwrap_or_else(|p| p.into_inner()).running
+}
+
 /// For the panel: whether a client is loaded (it tries to load one), an install's progress, and what to install.
 pub fn status() -> Value {
     let install = INSTALL.lock().unwrap_or_else(|p| p.into_inner()).clone();

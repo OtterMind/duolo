@@ -104,6 +104,8 @@ pub(crate) struct LiveState {
     pub(crate) typed: HashMap<AgentKey, String>,
     /// Original text and audit details for sent prompts awaiting their transcript echo.
     rewrites: HashMap<AgentKey, std::collections::VecDeque<(String, duolo_core::PromptTransform)>>,
+    /// The event of the last message each chat was sent.
+    pub(crate) last_sent: HashMap<AgentKey, u64>,
     /// 这次启动之后已经画出过输入框的 Agent。
     settled: HashSet<AgentKey>,
     /// Agent 的家目录：去哪里找它的会话记录、配置文件。
@@ -127,6 +129,8 @@ pub(crate) struct LiveState {
     pub(crate) forms: HashMap<AgentKey, HookForm>,
     /// A form's answers Duolo is pressing in an agent's terminal (see [`Typing`]).
     pub(crate) typing: HashMap<AgentKey, Typing>,
+    /// Keeps the waiting messages in a file (see `crate::waiting`); None in a process that doesn't run the agents.
+    pub(crate) waiting: Option<crate::waiting::Keeper>,
     /// Agents a test says take no message now, to have messages queue.
     #[cfg(test)]
     pub(crate) closed: HashSet<AgentKey>,
@@ -571,6 +575,7 @@ impl LiveState {
             sent_images: HashMap::new(),
             typed: HashMap::new(),
             rewrites: HashMap::new(),
+            last_sent: HashMap::new(),
             settled: HashSet::new(),
             home: agent_home(),
             digests: HashMap::new(),
@@ -582,6 +587,7 @@ impl LiveState {
             held: HashMap::new(),
             forms: HashMap::new(),
             typing: HashMap::new(),
+            waiting: None,
             #[cfg(test)]
             closed: HashSet::new(),
         }
@@ -605,6 +611,7 @@ impl Engine {
         self.follow_up_dispatched();
         self.follow_up_automations();
         self.poll_diffs();
+        self.save_waiting_messages();
         std::mem::take(&mut self.live.fresh)
     }
 
@@ -659,9 +666,7 @@ impl Engine {
         events.extend(written);
         events.extend(self.live.log.foreign(&tasks));
         for event in events {
-            if let Some(digest) = self.live.digests.get_mut(&event.task) {
-                digest.apply(&event);
-            }
+            self.digest_event(&event);
             self.live.fresh.push(event);
         }
     }
@@ -706,12 +711,21 @@ impl Engine {
     }
 
     /// 任务事件的摘要。第一次要时读一遍事件文件，之后跟着新事件更新。
+    fn digest_event(&mut self, event: &TaskEvent) {
+        if matches!(event.kind, EventKind::Rewound { .. }) {
+            // What came last is something from before: read again when asked for.
+            self.live.digests.remove(&event.task);
+        } else if let Some(digest) = self.live.digests.get_mut(&event.task) {
+            digest.apply(event);
+        }
+    }
+
     pub fn digest(&mut self, task: TaskId) -> Digest {
         if let Some(digest) = self.live.digests.get(&task) {
             return digest.clone();
         }
         let mut digest = Digest::default();
-        for event in self.live.log.since(task, 0).unwrap_or_default() {
+        for event in duolo_core::without_rewound(self.live.log.since(task, 0).unwrap_or_default()) {
             digest.apply(&event);
         }
         self.live.digests.insert(task, digest.clone());
@@ -798,9 +812,7 @@ impl Engine {
             }
         };
         let seq = event.seq;
-        if let Some(digest) = self.live.digests.get_mut(&task) {
-            digest.apply(&event);
-        }
+        self.digest_event(&event);
         self.live.fresh.push(event);
         // Recorded outside a snapshot round (a review started by a command): shown at the next one, now.
         self.changes.raise();
@@ -859,7 +871,7 @@ impl Engine {
                     agent: key.agent,
                     text,
                 },
-                Entry::Tool { tool, target } => EventKind::Tool { agent: key.agent, tool, target },
+                Entry::Tool { tool, target } => EventKind::Tool { agent: key.agent, tool, target, call: None },
             };
             self.record(key.task, kind);
         }
@@ -884,6 +896,11 @@ impl Engine {
                     }
                     HookEvent::Failed(error) => {
                         self.agent_failed(key, &error);
+                    }
+                    HookEvent::TurnStarted | HookEvent::TurnOver => {
+                        if let Some(session) = self.sessions.get(&key) {
+                            session.set_turn_over(event == HookEvent::TurnOver);
+                        }
                     }
                     HookEvent::ToolStarted { id, tool, input } => {
                         if plugin.ask().is_some_and(|ask| ask.tools.contains(&tool)) {
@@ -1064,9 +1081,22 @@ impl Engine {
             // Also while it works, for a terminal agent declared to keep a message typed mid-turn: a queued one need
             // not wait for the whole turn to end.
             let takes = status == AgentStatus::Idle || self.takes_messages_now(key, status);
-            if takes && self.live.pending.contains_key(&key) && self.accepts_message(key) {
+            if takes && self.has_pending(key) && self.accepts_message(key) {
                 let _ = self.deliver_pending(key);
             }
+        }
+    }
+
+    /// Whether messages wait in Duolo's queue to go to `key`. Those held since the user stopped it don't.
+    pub(crate) fn has_pending(&self, key: AgentKey) -> bool {
+        self.live.pending.get(&key).is_some_and(|q| q.iter().any(|m| !m.held))
+    }
+
+    /// The user goes on: what was held when they stopped `key` ([`Engine::interrupt`]) goes now.
+    fn release_held(&mut self, key: AgentKey) {
+        self.live.pending.get_mut(&key).into_iter().flatten().for_each(|m| m.held = false);
+        if let Some(chat) = self.chats.get(&key) {
+            chat.release();
         }
     }
 
@@ -1075,7 +1105,10 @@ impl Engine {
     fn deliver_pending(&mut self, key: AgentKey) -> Result<()> {
         if self.watches_submits(key) {
             // One at a time: the next once this one is known to be sent (see `accepts_message`).
-            let next = self.live.pending.get_mut(&key).and_then(|q| (!q.is_empty()).then(|| q.remove(0)));
+            let next = self.live.pending.get_mut(&key).and_then(|q| {
+                let at = q.iter().position(|m| !m.held)?;
+                Some(q.remove(at))
+            });
             if self.live.pending.get(&key).is_some_and(Vec::is_empty) {
                 self.live.pending.remove(&key);
             }
@@ -1088,10 +1121,14 @@ impl Engine {
                 self.changes.raise();
             }
         } else if let Some(queued) = self.live.pending.remove(&key) {
+            let (held, queued): (Vec<Outgoing>, Vec<Outgoing>) = queued.into_iter().partition(|m| m.held);
+            if !held.is_empty() {
+                self.live.pending.insert(key, held);
+            }
             let mut iter = queued.into_iter();
             while let Some(message) = iter.next() {
                 if let Err(err) = self.type_message(key, &message) {
-                    let mut remaining = Vec::with_capacity(1 + iter.len());
+                    let mut remaining = self.live.pending.remove(&key).unwrap_or_default();
                     remaining.push(message);
                     remaining.extend(iter);
                     self.live.pending.insert(key, remaining);
@@ -1109,8 +1146,124 @@ impl Engine {
         self.live.pending.get(&key).map_or(0, |q| q.iter().filter(|m| !self.is_own(m)).count())
     }
 
+    /// Some of them were held when the user stopped the agent in chat mode, before it moved to the terminal: they
+    /// don't go by themselves ([`Engine::flush_queued`] sends them).
+    pub fn queued_held(&self, key: AgentKey) -> bool {
+        self.live.pending.get(&key).is_some_and(|q| q.iter().any(|m| m.held))
+    }
+
     fn is_own(&self, message: &Outgoing) -> bool {
         message.delivery.is_some_and(|d| self.live.own_queued.contains(&d))
+    }
+
+    /// Whether the user knows of `message` to `key`: not one Duolo sends on its own (notes, what it tells the bot).
+    fn is_users(&self, key: AgentKey, message: &Outgoing) -> bool {
+        !self.is_own(message) && !self.is_notice(key.task, &message.text)
+    }
+
+    /// The user's messages an agent in chat mode has not read yet, in the order they go, in the user's own words
+    /// (not as the prompt hooks changed them): shown in the chat, where the user can take them back or have them read
+    /// now.
+    pub fn waiting_messages(&self, key: AgentKey) -> Vec<duolo_chat::Waiting> {
+        if self.surface_of(key) != duolo_core::Surface::Chat {
+            return Vec::new();
+        }
+        self.unread_messages(key).into_iter().map(|(waiting, _)| waiting).collect()
+    }
+
+    /// [`Engine::waiting_messages`] in either surface, each with what the prompt hooks made of it.
+    pub(crate) fn unread_messages(
+        &self,
+        key: AgentKey,
+    ) -> Vec<(duolo_chat::Waiting, Option<duolo_core::PromptTransform>)> {
+        let in_chat = self.chats.get(&key).map(duolo_chat::Chat::waiting).unwrap_or_default();
+        // Kept here until the chat has its session (see `Engine::chat_ready`).
+        let kept = self.live.pending.get(&key).into_iter().flatten().cloned();
+        let kept = kept.map(|message| duolo_chat::Waiting { message, removable: true, movable: true });
+        let waiting = in_chat.into_iter().chain(kept).filter(|w| self.is_users(key, &w.message));
+        let mut rewrites: Vec<_> = self.live.rewrites.get(&key).into_iter().flatten().collect();
+        waiting
+            .map(|mut waiting| {
+                // Each rewrite is one message's, in order: two that became the same words may have been different ones.
+                let at = rewrites.iter().position(|(_, t)| t.sent.trim() == waiting.message.text.trim());
+                let rewrite = at.map(|at| rewrites.remove(at).clone());
+                let transform = rewrite.map(|(original, transform)| {
+                    waiting.message.text = original;
+                    transform
+                });
+                (waiting, transform)
+            })
+            .collect()
+    }
+
+    /// Whether message `delivery` to `key` has review findings riding on it, or is the start's prompt.
+    pub(crate) fn rides_or_starts(&self, key: AgentKey, delivery: Option<u64>) -> bool {
+        delivery.is_some()
+            && (self.live.start_prompt.get(&key).copied() == delivery
+                || self.live.pending_findings.get(&key).is_some_and(|l| l.iter().any(|p| Some(p.delivery) == delivery)))
+    }
+
+    /// Takes the user's waiting message `id` ([`Engine::waiting_messages`]) back. None when it is not waiting any
+    /// more. When the agent has it already, it says later whether it gave it back (don't wait with the lock held).
+    pub(crate) fn withdraw_message(&mut self, key: AgentKey, id: u64) -> Option<duolo_chat::Withdrawal> {
+        if self.live.own_queued.contains(&id) {
+            return None;
+        }
+        let kept = self.live.pending.get_mut(&key).and_then(|queue| {
+            let at = queue.iter().position(|m| m.delivery == Some(id))?;
+            Some(queue.remove(at))
+        });
+        if self.live.pending.get(&key).is_some_and(Vec::is_empty) {
+            self.live.pending.remove(&key);
+        }
+        let withdrawal = match kept {
+            Some(message) => duolo_chat::Withdrawal::Done(message),
+            None => self.chats.get(&key)?.withdraw(id)?,
+        };
+        if let duolo_chat::Withdrawal::Done(message) = &withdrawal {
+            self.will_not_go(key, std::slice::from_ref(message));
+        }
+        self.changes.raise();
+        Some(withdrawal)
+    }
+
+    /// The agent hasn't said whether it gave message `id` back, and nobody waits for that any longer: the message
+    /// waits like before. False when the agent has said so meanwhile.
+    pub(crate) fn keep_message(&mut self, key: AgentKey, id: u64) -> bool {
+        self.changes.raise();
+        self.chats.get(&key).is_some_and(|chat| chat.keep(id))
+    }
+
+    /// The `dropped` messages will not be sent: what was kept for when they go is forgotten.
+    pub(crate) fn will_not_go(&mut self, key: AgentKey, dropped: &[Outgoing]) {
+        self.forget_rewrites(key, dropped);
+        self.drop_findings_of(key, dropped);
+    }
+
+    /// Stops what the agent does in chat mode so that it reads the user's waiting message `id` now; the others held
+    /// stay held. One that is not waiting any more is being read already.
+    pub fn send_waiting_now(&mut self, key: AgentKey, id: u64) -> Result<()> {
+        self.require_task_plugin(key.task)?;
+        let chat = self.chats.get_mut(&key).ok_or(UserError::AgentNotRunning)?;
+        if chat.is_closed() || matches!(chat.status(), duolo_chat::Status::Exited { .. }) {
+            return Err(UserError::AgentNotRunning.into());
+        }
+        // Kept here while the chat starts: the first to go once it is ready, after Duolo's own.
+        let own = &self.live.own_queued;
+        let kept = self.live.pending.get_mut(&key).is_some_and(|queue| {
+            let Some(at) = queue.iter().position(|m| m.delivery == Some(id)) else { return false };
+            let mut message = queue.remove(at);
+            message.held = false;
+            let first = queue.iter().position(|m| m.delivery.is_none_or(|d| !own.contains(&d)));
+            queue.insert(first.unwrap_or(queue.len()), message);
+            true
+        });
+        if kept || self.chats.get(&key).is_some_and(|chat| chat.send_now(id)) {
+            self.note_turn(key);
+            self.user_took_over(key);
+        }
+        self.changes.raise();
+        Ok(())
     }
 
     /// Whether the terminal input box may hold something Duolo didn't send (the next message goes after it).
@@ -1369,6 +1522,7 @@ impl Engine {
     /// way it was due ([`Engine::poll_submits`], which still never answers a dialog), and the queue follows.
     pub fn flush_queued(&mut self, key: AgentKey) -> Result<()> {
         self.require_task_plugin(key.task)?;
+        self.release_held(key);
         if let Some(held) = self.live.held.remove(&key) {
             match held.unsent {
                 Some(message) if held.process.is_some() && held.process == self.session_id(key) => {
@@ -1557,11 +1711,13 @@ impl Engine {
 
     /// Restore the queue before releasing the old process. Its cleanup keeps the delivery records only for
     /// findings that are still in the queue, including when the replacement fails to start.
-    pub(crate) fn preserve_unsent(&mut self, key: AgentKey) {
+    /// Whether a turn cut short by a lost connection waited to go on in it ([`Engine::say_cut_short`]).
+    pub(crate) fn preserve_unsent(&mut self, key: AgentKey) -> bool {
         let queued = self.take_unsent(key);
         if !queued.is_empty() {
             self.live.pending.insert(key, queued);
         }
+        self.say_cut_short(key)
     }
 
     /// Duolo's message known not to be sent from this process (pasted, its Enter never pressed), taken off: it goes
@@ -1610,6 +1766,7 @@ impl Engine {
         }
         self.drain_chat(key);
         let dropped = self.chats.get(&key).map(duolo_chat::Chat::take_queued).unwrap_or_default();
+        self.say_cut_short(key);
         self.forget_rewrites(key, &dropped);
         self.drop_findings_of(key, &dropped);
         self.requeue_findings(key, &[]);
@@ -1618,12 +1775,27 @@ impl Engine {
         self.start_prompt_goes(key, StartPrompt::None);
     }
 
+    /// The user's own messages still waiting in `key`'s chat, which sends nothing more, wait in Duolo's queue for the
+    /// next process. Those that carry review findings don't: the findings can be handed back again.
+    fn keep_unread(&mut self, key: AgentKey) {
+        self.drain_chat(key);
+        let Some(chat) = self.chats.get(&key) else { return };
+        let (dropped, kept): (Vec<Outgoing>, Vec<Outgoing>) =
+            chat.take_queued().into_iter().partition(|m| self.rides_or_starts(key, m.delivery));
+        self.forget_rewrites(key, &dropped);
+        self.drop_findings_of(key, &dropped);
+        if !kept.is_empty() {
+            self.live.pending.entry(key).or_default().splice(0..0, kept);
+        }
+    }
+
     /// A chat about to be replaced by a new process (it exited, or the agent moves to the terminal): what still waited
     /// in it goes first to the new one, with the findings riding on it.
     pub(crate) fn carry_chat_queue(&mut self, key: AgentKey) {
         self.drain_chat(key);
         let Some(chat) = self.chats.get(&key) else { return };
         let carried = chat.take_queued();
+        self.say_cut_short(key);
         self.requeue_findings(key, &carried);
         if !carried.is_empty() {
             let queue = self.live.pending.entry(key).or_default();
@@ -1682,6 +1854,7 @@ impl Engine {
         for key in keys {
             // An exited chat stays until it is stopped or started again, but sends nothing more.
             if self.chats.get_mut(&key).is_some_and(|c| matches!(c.status(), duolo_chat::Status::Exited { .. })) {
+                self.keep_unread(key);
                 self.release_chat(key);
             }
             let chat = self.chats.contains_key(&key);
@@ -2053,10 +2226,14 @@ impl Engine {
     /// 替用户发一句话（粘贴并回车）。Agent 停在要选的列表上（信任目录、是否升级、是否允许）时，
     /// 回车会变成替用户选，所以先排着，等用户选完再发。
     pub fn submit(&mut self, key: AgentKey, message: impl Into<Outgoing>) -> Result<()> {
-        let message = message.into();
+        let mut message = message.into();
         self.require_task_plugin(key.task)?;
         self.note_turn(key);
-        // 聊天模式下没有对话框会被回车选中：正在干活时排在后面，这一轮结束再发。
+        // A chat has no dialog an Enter could answer. While it works, the chat puts the message into the running turn
+        // or keeps it until that ends (see `Chat::send`); by its number the user can still take it back.
+        if self.chats.contains_key(&key) {
+            message.delivery.get_or_insert_with(|| self.new_delivery());
+        }
         if let Some(chat) = self.chats.get_mut(&key) {
             let status = chat.status();
             if chat.is_closed() || matches!(status, duolo_chat::Status::Exited { .. }) {
@@ -2064,6 +2241,9 @@ impl Engine {
             }
             // Spoken to: it no longer goes on by itself after a usage limit. Not when the message can't get there.
             self.user_took_over(key);
+            if message.in_person {
+                self.release_held(key);
+            }
             match status {
                 // Kept here until the chat has picked its session up, and after what was kept before (see
                 // `Engine::chat_ready`).
@@ -2080,6 +2260,7 @@ impl Engine {
                     if let Some(chat) = self.chats.get(&key) {
                         chat.send(message);
                         self.mark_findings_in_flight(key, delivery, FindingsDelivery::InChat);
+                        self.changes.raise();
                     }
                 }
             }
@@ -2088,8 +2269,11 @@ impl Engine {
         if self.session_mut(key).ok_or(UserError::AgentNotRunning)?.poll_exit().is_some() {
             return Err(UserError::AgentNotRunning.into());
         }
+        if message.in_person {
+            self.release_held(key);
+        }
         // Behind messages already waiting: they go first.
-        let waiting = self.live.pending.get(&key).is_some_and(|q| !q.is_empty());
+        let waiting = self.has_pending(key);
         if !waiting && self.accepts_message(key) {
             self.type_message(key, &message)?;
         } else {
@@ -2132,7 +2316,7 @@ impl Engine {
     /// [`Engine::dictate`] after the prompt hooks.
     fn type_for_user(&mut self, key: AgentKey, text: &str) -> Result<Option<Duration>> {
         if self.chats.contains_key(&key) || self.drops_input_now(key) {
-            self.submit(key, text)?;
+            self.submit(key, Outgoing { in_person: true, ..text.into() })?;
             return Ok(None);
         }
         // As `submit` does: an agent that has exited gets nothing typed, and the caller no wait for the paste.
@@ -2326,7 +2510,7 @@ impl Engine {
     /// [`Engine::send_message`] where the agent gets `sent` (the text after the prompt hooks) while the task is
     /// named after what the user wrote. A blank task's first message becomes its request as the user wrote it.
     pub(crate) fn send_message_as(&mut self, task: TaskId, text: &str, sent: &str) -> Result<()> {
-        self.send_message_with(task, text, sent, &[], vec![])
+        self.send_message_with(task, text, sent, &[], vec![], false)
     }
 
     /// Sends review findings to `task`'s writer and marks them sent only once delivered (immediately when the agent
@@ -2350,7 +2534,8 @@ impl Engine {
                 state: FindingsDelivery::Queued,
             });
         }
-        if let Err(err) = self.send_numbered(task, text, sent, &[], vec![], delivery) {
+        let message = Outgoing { text: sent.into(), delivery, ..Outgoing::default() };
+        if let Err(err) = self.send_numbered(task, text, &[], message) {
             self.take_findings(key, delivery);
             return Err(err);
         }
@@ -2366,7 +2551,8 @@ impl Engine {
         Ok(())
     }
 
-    /// [`Engine::send_message_as`] with images (files under `attachments/`); the text may then be empty.
+    /// [`Engine::send_message_as`] with images (files under `attachments/`); the text may then be empty. `in_person`:
+    /// see [`Outgoing::in_person`].
     pub(crate) fn send_message_with(
         &mut self,
         task: TaskId,
@@ -2374,20 +2560,15 @@ impl Engine {
         sent: &str,
         images: &[Image],
         references: Vec<duolo_chat::ContextReference>,
+        in_person: bool,
     ) -> Result<()> {
-        self.send_numbered(task, text, sent, images, references, None)
+        let message = Outgoing { text: sent.into(), references, in_person, ..Outgoing::default() };
+        self.send_numbered(task, text, images, message)
     }
 
-    /// [`Engine::send_message_with`] where the message carries the number `delivery` ([`Outgoing::delivery`]).
-    fn send_numbered(
-        &mut self,
-        task: TaskId,
-        text: &str,
-        sent: &str,
-        images: &[Image],
-        references: Vec<duolo_chat::ContextReference>,
-        delivery: Option<u64>,
-    ) -> Result<()> {
+    /// [`Engine::send_message_with`] where `message` may carry a number ([`Outgoing::delivery`]); it is given the
+    /// images here.
+    fn send_numbered(&mut self, task: TaskId, text: &str, images: &[Image], message: Outgoing) -> Result<()> {
         self.require_task_plugin(task)?;
         let text = text.trim();
         if text.is_empty() && images.is_empty() {
@@ -2407,7 +2588,7 @@ impl Engine {
             && t.agent(key.agent).is_some_and(|a| !a.launched)
             && self.state.bot != Some(task)
             && t.prompt.trim() == text;
-        let initial = (becomes_prompt && sent != text).then_some((key.agent, sent));
+        let initial = (becomes_prompt && message.text != text).then_some((key.agent, message.text.as_str()));
         if becomes_prompt && !images.is_empty() {
             self.update(|state| {
                 state.task_mut(task).ok_or(UserError::TaskNotFound)?.images = images.to_vec();
@@ -2415,7 +2596,8 @@ impl Engine {
             })?;
         }
         self.name_task_with_prompt(task, text, None, initial)?;
-        let message = Outgoing { text: sent.trim().to_string(), images: files, references, delivery };
+        let delivery = message.delivery;
+        let message = Outgoing { text: message.text.trim().to_string(), images: files, ..message };
         if self.is_running(key) {
             self.submit(key, message)
         } else {
@@ -2490,10 +2672,15 @@ impl Engine {
 
     /// 刚启动的 Agent 准备好之后再发这句话（并回车）。
     pub(crate) fn queue_message(&mut self, key: AgentKey, message: impl Into<Outgoing>) {
-        let message = message.into();
+        let mut message = message.into();
         self.note_turn(key);
-        // 聊天模式下由它自己排队：准备好、上一轮结束再发。Until it is ready, here: a chat that fails to start would
-        // lose them.
+        if message.in_person {
+            self.release_held(key);
+        }
+        if self.surface_of(key) == duolo_core::Surface::Chat {
+            message.delivery.get_or_insert_with(|| self.new_delivery());
+        }
+        // The chat keeps its own queue. Until it is ready, here: a chat that fails to start would lose them.
         let ready = self.chats.get_mut(&key).is_some_and(|c| {
             !c.is_closed() && !matches!(c.status(), duolo_chat::Status::Starting | duolo_chat::Status::Exited { .. })
         });
@@ -2502,6 +2689,7 @@ impl Engine {
             if let Some(chat) = self.chats.get(&key) {
                 chat.send(message);
                 self.mark_findings_in_flight(key, delivery, FindingsDelivery::InChat);
+                self.changes.raise();
             }
             return;
         }
@@ -2659,18 +2847,38 @@ impl Engine {
         self.press(key, bytes.as_bytes())
     }
 
-    /// 打断 Agent 正在做的事。
+    /// Stops what the agent is doing. In chat mode, what the user wrote meanwhile is held until they send it.
     pub fn interrupt(&mut self, task: TaskId) -> Result<()> {
+        self.interrupt_keeping(task, true)
+    }
+
+    /// The same from a phone of an older version. It doesn't show what is held ([`Engine::waiting_messages`]), so nothing it can't take
+    /// back is left behind: messages the agent has not read are dropped. Those held already stay.
+    pub(crate) fn interrupt_from_phone(&mut self, task: TaskId) -> Result<()> {
+        self.interrupt_keeping(task, false)
+    }
+
+    fn interrupt_keeping(&mut self, task: TaskId, keep: bool) -> Result<()> {
         let key = self.writer_key(task)?;
         if let Some(chat) = self.chats.get(&key) {
-            // What waits for this turn is cancelled with it; the message it is running went (its `Update::Sent`
-            // confirms the findings on it).
-            let mut dropped = chat.take_queued();
-            chat.cancel();
-            // Those kept while it was starting are cancelled too.
-            dropped.extend(self.live.pending.remove(&key).unwrap_or_default());
-            self.forget_rewrites(key, &dropped);
-            self.drop_findings_of(key, &dropped);
+            // Review findings go back to the review, where they can be sent again; Duolo's own messages are dropped.
+            let words = |m: &Outgoing| {
+                let findings = self.live.pending_findings.get(&key).into_iter().flatten();
+                let words = self.is_users(key, m) && !findings.into_iter().any(|pf| Some(pf.delivery) == m.delivery);
+                words && (keep || m.held)
+            };
+            let mut dropped = chat.cancel(words);
+            // The same for those kept while it was starting.
+            let kept = self.live.pending.get(&key).cloned().unwrap_or_default();
+            let (mut kept, others): (Vec<Outgoing>, Vec<Outgoing>) = kept.into_iter().partition(words);
+            kept.iter_mut().for_each(|m| m.held = true);
+            if kept.is_empty() {
+                self.live.pending.remove(&key);
+            } else {
+                self.live.pending.insert(key, kept);
+            }
+            dropped.extend(others);
+            self.will_not_go(key, &dropped);
             self.changes.raise();
             return Ok(());
         }
@@ -2710,6 +2918,7 @@ impl Engine {
         self.live.start_prompt.remove(&key);
         let (own, queued): (Vec<Outgoing>, Vec<Outgoing>) =
             self.take_unsent(key).into_iter().partition(|m| self.is_own(m));
+        self.say_cut_short(key);
         self.drop_findings_of(key, &own);
         // Findings left are those riding on `queued` (see `Engine::take_unsent`): they go with them.
         let findings = self.live.pending_findings.remove(&key).unwrap_or_default();
@@ -2731,6 +2940,7 @@ impl Engine {
         self.live.forms.retain(|k, _| k.task != task);
         self.live.typing.retain(|k, _| k.task != task);
         self.live.pending.retain(|k, _| k.task != task);
+        self.live.last_sent.retain(|k, _| k.task != task);
         self.live.pending_findings.retain(|k, _| k.task != task);
         self.live.unsaved_findings.retain(|(t, _, _)| *t != task);
         self.live.enters.retain(|k, _| k.task != task);
@@ -3498,8 +3708,7 @@ mod tests {
         engine.submit(key, "export").unwrap();
         wait_screen(&mut engine, key, "2. and tests");
         engine.submit(key, "next").unwrap();
-        wait_screen(&mut engine, key, "got:");
-        assert!(screen(&engine, key).contains("next"), "{}", screen(&engine, key));
+        wait_screen(&mut engine, key, "got:next");
     }
 
     /// 用户装在 `~/.duolo/agents/` 的插件：和内置的一样用，行为都按它的声明来。
@@ -5940,6 +6149,43 @@ mod tests {
         assert!(!std::path::Path::new(&settings_file).exists(), "关任务时清掉");
     }
 
+    /// Claude Code reports working until its background commands end: its Stop hook says the turn is over, so the
+    /// task doesn't look busy, and the next prompt makes it busy again.
+    #[cfg(unix)]
+    #[test]
+    fn a_turn_over_with_commands_left_is_not_running() {
+        let (_dir, mut engine, project) = engine("printf '\\033]7501;state=working\\007'; cat");
+        let task = engine.create_task(&project, "Watch CI").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let until = |engine: &mut Engine, status: AgentStatus| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while engine.agent_status(key) != status {
+                assert!(Instant::now() < deadline, "never {status:?}");
+                engine.poll_events();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        // Running is also what a start looks like: its own report has to be there, or the hook doesn't count.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while engine.sessions[&key].working_reports() == 0 {
+            assert!(Instant::now() < deadline, "never reported working");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        until(&mut engine, AgentStatus::Running);
+        let hook = |engine: &Engine, event: &str| {
+            std::fs::create_dir_all(engine.hook_dir(key)).unwrap();
+            std::fs::write(engine.hook_dir(key).join("1.json"), event).unwrap();
+        };
+        hook(
+            &engine,
+            r#"{"hook_event_name":"Stop","background_tasks":[{"id":"b1","type":"shell","status":"running"}]}"#,
+        );
+        until(&mut engine, AgentStatus::Idle);
+        hook(&engine, r#"{"hook_event_name":"UserPromptSubmit","prompt":"<task-notification>"}"#);
+        until(&mut engine, AgentStatus::Running);
+    }
+
     /// 额度用完（钩子报的 StopFailure）：换下一个账号，接着同一次会话启动，让它继续；之后新启动的也用这个账号。
     #[cfg(unix)]
     #[test]
@@ -6362,6 +6608,7 @@ mod tests {
         engine.start_agent(b).unwrap();
         engine.stage_restart(marks).unwrap();
         engine.shutdown();
+        engine.stay();
         assert_eq!(engine.resume_after_restart(), [b]);
         assert!(!engine.is_running(a));
         engine.shutdown();

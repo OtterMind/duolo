@@ -34,6 +34,10 @@ export default defineWorkspace([
     test: {
       name: "browser",
       include: [BROWSER],
+      setupFiles: ["./src/browserTestSetup.ts"],
+      // `expect.poll` gives up after a second by default: on a busy machine a click and a render can take longer.
+      expect: { poll: { timeout: 10_000 } },
+      testTimeout: 30_000,
       // Without this vitest hands the tests an empty stylesheet: Duolo's, and the built-in plugins' own.
       css: { include: [/styles\.css/, /src\/plugins\/[^/]+\/[^/]+\.css/] },
       browser: { enabled: true, provider: "playwright", name: "webkit", headless: true, viewport: { width: 1280, height: 800 } },

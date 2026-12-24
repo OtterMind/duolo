@@ -195,7 +195,8 @@ impl Plugin {
         let placed = format.install(&path, &hooks::shared_command(program), &events)?;
         if let Some(approval) = spec.approve.as_deref().and_then(hooks::approval) {
             let folder = path.parent().unwrap_or(Path::new("."));
-            approval.approve(folder, &path, &placed)?;
+            let record = spec.approve_file.as_ref().map(|name| folder.join(name));
+            approval.approve(folder, &path, record.as_deref(), &placed)?;
         }
         Ok(true)
     }
@@ -856,6 +857,11 @@ impl Plugin {
     pub fn chat_instructions_meta(&self, text: &str) -> Option<serde_json::Value> {
         let meta = self.manifest.chat.as_ref()?.instructions_meta.as_ref()?;
         serde_json::from_str(&meta.replace(INSTRUCTIONS_JSON, &serde_json::Value::from(text).to_string())).ok()
+    }
+
+    /// How the text begins that ends a turn cut short by a lost connection (`[chat].connection_errors`).
+    pub fn chat_connection_errors(&self) -> &[String] {
+        self.manifest.chat.as_ref().map_or(&[], |chat| &chat.connection_errors)
     }
 
     /// What Duolo writes in [`Plugin::instructions_file`]: `text` in `instructions_file_text`, or alone.

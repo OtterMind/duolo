@@ -55,6 +55,10 @@ impl Format for Copilot {
                 let target = target.lines().next().unwrap_or_default();
                 Some(HookEvent::Approval { tool: tool.to_string(), target: target.to_string() })
             }
+            "UserPromptSubmit" => Some(HookEvent::TurnStarted),
+            // Its main agent's turn (a subagent's is `SubagentStop`). It doesn't say what runs on in the background,
+            // and reports working until that ends.
+            "Stop" => Some(HookEvent::TurnOver),
             _ => None,
         }
     }
@@ -89,7 +93,9 @@ mod tests {
         let request = json!({"hookName": "permissionRequest", "sessionId": "65df91d7", "toolName": "bash", "toolInput": {"command": "echo two > out2.txt"}, "permissionSuggestions": []});
         assert_eq!(Copilot.parse(&request), None);
         let stop = json!({"hook_event_name": "Stop", "session_id": "65df91d7", "stop_reason": "end_turn"});
-        assert_eq!(Copilot.parse(&stop), None);
+        assert_eq!(Copilot.parse(&stop), Some(HookEvent::TurnOver));
+        let woken = json!({"hook_event_name": "UserPromptSubmit", "session_id": "65df91d7", "prompt": "<system_notification>\nShell command \"Sleep\" (shellId: 0) has completed successfully.\n</system_notification>"});
+        assert_eq!(Copilot.parse(&woken), Some(HookEvent::TurnStarted));
     }
 
     #[test]

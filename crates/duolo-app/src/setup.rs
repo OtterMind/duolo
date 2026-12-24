@@ -375,7 +375,7 @@ impl Run {
     ) -> Result<Outcome, String> {
         let agents = self.agents();
         let prompt = fix_prompt(&agents, kind, failed);
-        let dir = self.app.state::<AppState>().engine().paths().root().join("setup-help");
+        let dir = self.app.state::<AppState>().paths().root().join("setup-help");
         let session = start_fix(&agents, helper, &prompt, &dir, self.size, self.output.sink(self.size))
             .map_err(|e| e.to_string())?;
         let outcome = self.wait(session).ok_or_default()?;

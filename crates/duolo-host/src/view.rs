@@ -530,6 +530,18 @@ pub struct AgentView {
     /// How many messages are queued in Duolo waiting to be delivered to this agent. Left out when zero.
     #[serde(skip_serializing_if = "is_zero")]
     pub queued_messages: usize,
+    /// Some of them don't go by themselves: held since the user stopped the agent in chat mode. Left out when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub queued_held: bool,
+    /// Chat mode: the user's messages it has not read yet, in the order they go. Left out when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<WaitingMessageView>,
+    /// Chat mode: how full its context is, once it said so. Left out before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<ContextView>,
+    /// Chat mode: the subagents and commands it runs beside its turn. Left out when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub background: Vec<BackgroundView>,
     /// The terminal input box may hold something Duolo didn't send (the next message goes after it). Left out when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub input_held: bool,
@@ -539,6 +551,87 @@ pub struct AgentView {
     /// That phone shows the terminal at its own size (narrower here until typing here). Left out when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub phone_fitted: bool,
+}
+
+/// A message in chat mode the agent has not read yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitingMessageView {
+    /// For `withdraw_waiting` and `send_waiting_now`.
+    pub id: u64,
+    pub text: String,
+    pub images: Vec<duolo_core::Image>,
+    /// It can still be taken back.
+    pub removable: bool,
+    /// Its place among those waiting can still change: the agent was not handed it.
+    pub movable: bool,
+    /// The user stopped the agent: it goes when the user sends it, or writes something else.
+    pub held: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextView {
+    pub tokens: u64,
+    /// How many fit; 0 when not known.
+    pub window: u64,
+}
+
+/// A subagent or a command the agent runs beside its turn (`stop_background`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundView {
+    pub id: String,
+    /// The call that started it, for `tool_detail`.
+    pub call: String,
+    pub name: String,
+    pub command: bool,
+    /// What it does now.
+    pub doing: String,
+    /// How many tools it used.
+    pub tools: u32,
+    pub started_at: u64,
+    pub stoppable: bool,
+}
+
+impl From<duolo_engine::BackgroundTask> for BackgroundView {
+    fn from(task: duolo_engine::BackgroundTask) -> Self {
+        let duolo_engine::BackgroundTask { id, call, name, command, doing, tools, started_at, stoppable } = task;
+        Self { id, call, name, command, doing, tools, started_at, stoppable }
+    }
+}
+
+/// A command or skill the agent takes at the start of a message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatCommandView {
+    /// With the sign it starts with.
+    pub name: String,
+    pub description: String,
+    /// What to write after it.
+    pub hint: String,
+}
+
+/// A message of the user's the chat can go back to before (`rewind_chat`), by its event's number.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RewindPointView {
+    pub seq: u64,
+    /// The task's files can go back too.
+    pub files: bool,
+}
+
+fn waiting_message_view(waiting: duolo_engine::Waiting) -> Option<WaitingMessageView> {
+    let duolo_engine::Waiting { message, removable, movable } = waiting;
+    let images = message.images.into_iter().map(|a| a.image).collect();
+    Some(WaitingMessageView {
+        id: message.delivery?,
+        text: message.text,
+        images,
+        removable,
+        movable,
+        held: message.held,
+    })
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -551,6 +644,9 @@ fn is_zero(n: &usize) -> bool {
 pub struct DraftView {
     pub text: String,
     pub thinking: bool,
+    /// The end of what it thinks, for agents that tell. Left out when empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub thought: String,
     pub tool: Option<String>,
     pub target: Option<String>,
 }
@@ -558,7 +654,7 @@ pub struct DraftView {
 impl From<Draft> for DraftView {
     fn from(draft: Draft) -> Self {
         let (tool, target) = draft.tool.map_or((None, None), |(tool, target)| (Some(tool), Some(target)));
-        Self { text: draft.text, thinking: draft.thinking, tool, target }
+        Self { text: draft.text, thinking: draft.thinking, thought: draft.thought, tool, target }
     }
 }
 
@@ -1326,6 +1422,12 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             setup_pending: agent.setup && !agent.launched,
             early_exit: engine.early_exit(task.key(agent.id)),
             queued_messages: engine.queued_messages(task.key(agent.id)),
+            queued_held: engine.queued_held(task.key(agent.id)),
+            context: engine
+                .chat_context(task.key(agent.id))
+                .map(|c| ContextView { tokens: c.tokens, window: c.window }),
+            background: engine.chat_background(task.key(agent.id)).into_iter().map(Into::into).collect(),
+            waiting: engine.waiting_messages(task.key(agent.id)).into_iter().filter_map(waiting_message_view).collect(),
             input_held: engine.input_held(task.key(agent.id)),
             phone_watching: engine.terminal_watched(task.key(agent.id)),
             phone_fitted: engine.phone_fitted(task.key(agent.id)),

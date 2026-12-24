@@ -1707,7 +1707,9 @@ dependencies = [
  "base64 0.22.1",
  "duolo-agent",
  "duolo-core",
+ "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]

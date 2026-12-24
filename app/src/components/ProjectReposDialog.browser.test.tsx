@@ -48,6 +48,8 @@ const sent = (cmd: string) => calls.filter((c) => c.cmd === cmd).map((c) => c.ar
 
 it("shows the branch new tasks start from in each repository, chosen or the one checked out", () => {
   expect(rows().map((r) => r.querySelector(".chip")!.textContent)).toEqual(["release", "main"]);
+  // A chosen branch is shown as it is; only the repository without one reads its branches.
+  expect(sent("branches")).toMatchObject([{ repo: "/work/web", project: "app" }]);
   // Only one added from elsewhere can be taken off; only a chosen branch can be unset.
   expect(rows().map((r) => !!r.querySelector(".btn"))).toEqual([false, true]);
   expect(rows().map((r) => !!r.querySelector(".icon-btn"))).toEqual([true, false]);

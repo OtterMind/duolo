@@ -3,8 +3,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, it } from "vitest";
-import { WINDOWS } from "./views";
+import { beforeAll, expect, it, vi } from "vitest";
+import { loadPluginUi, WINDOWS, type Guard } from "./views";
+
+const unguarded: Guard = (View) => View;
+const report = vi.fn();
+beforeAll(() => loadPluginUi(unguarded, report));
 
 const manifests = fileURLToPath(new URL("../../../plugins/", import.meta.url));
 
@@ -28,6 +32,21 @@ function nativePanels(): Map<string, string[]> {
   }
   return found;
 }
+
+it("loads every built-in plugin's UI", () => {
+  expect(report).not.toHaveBeenCalled();
+});
+
+it("leaves out only the plugin whose UI fails to load", async () => {
+  const failed = vi.fn();
+  const Fine = () => null;
+  await loadPluginUi(unguarded, failed, {
+    "./broken/index.tsx": () => Promise.reject(new Error("bad chunk")),
+    "./fine/index.tsx": async () => ({ views: { "test-fine": Fine } }),
+  });
+  expect(WINDOWS.get("test-fine")).toBe(Fine);
+  expect(failed.mock.calls).toEqual([[expect.stringContaining("./broken/index.tsx failed to load: Error: bad chunk")]]);
+});
 
 it("draws every native panel the built-in plugins name, each name once", () => {
   const panels = nativePanels();

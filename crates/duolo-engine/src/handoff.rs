@@ -34,11 +34,12 @@ const POINTER_INTRO: &str = "Read the handoff for this task before anything else
 /// What the user asked for along with a handoff or welcome back follows this, at the end.
 pub(crate) const REQUEST_INTRO: &str = "\n\nWhat the user wants you to do now:\n";
 
-/// Duolo said this to the agent (a handoff, a welcome back, "continue" after switching accounts), not the user.
+/// Duolo said this to the agent (a handoff, a welcome back, "continue" after switching accounts or a lost connection),
+/// not the user.
 /// "Continue" in any language: it was said in the one chosen then, which may since have changed.
 fn said_by_duolo(text: &str) -> bool {
     let text = text.trim();
-    let continues = ["account.continue", "account.moved", "account.resume"];
+    let continues = ["account.continue", "account.moved", "account.resume", "chat.connectionLost"];
     [TAKEOVER_INTRO, FRESH_INTRO, WELCOME_INTRO, POINTER_INTRO, crate::dispatch::BOT_BRIEF]
         .iter()
         .any(|intro| text.starts_with(intro))
@@ -225,8 +226,7 @@ and `git status --short --untracked-files=all` to find new files that are not in
         full: bool,
     ) -> anyhow::Result<(Vec<String>, Option<u64>)> {
         let task = self.state.task(id).ok_or(duolo_core::UserError::TaskNotFound)?;
-        let entries: Vec<(u64, String)> = self
-            .events_since(id, 0)?
+        let entries: Vec<(u64, String)> = duolo_core::without_rewound(self.events_since(id, 0)?)
             .into_iter()
             .filter(|e| before.is_none_or(|before| e.seq < before))
             .filter_map(|e| match e.kind {
@@ -235,7 +235,7 @@ and `git status --short --untracked-files=all` to find new files that are not in
                     let text = if full { text.to_string() } else { cut_chars(text, LOG_MESSAGE_CHARS) };
                     Some((e.seq, format!("[#{} {}] {}", e.seq, self.who(task, speaker, agent), text.trim())))
                 }
-                EventKind::Tool { agent, tool, target } => {
+                EventKind::Tool { agent, tool, target, .. } => {
                     Some((e.seq, format!("[#{} {} · {tool}] {target}", e.seq, self.name_of(task, agent))))
                 }
                 _ => None,
@@ -249,7 +249,7 @@ and `git status --short --untracked-files=all` to find new files that are not in
     /// Messages of the task after event `after`, without what Duolo itself said to the agents.
     fn lines(&self, task: &Task, after: u64) -> Vec<Line> {
         let events: Vec<TaskEvent> = self.events_since(task.id, after).unwrap_or_default();
-        events
+        duolo_core::without_rewound(events)
             .into_iter()
             .filter_map(|e| match e.kind {
                 EventKind::Message { speaker, agent, text, .. } => {
@@ -497,6 +497,7 @@ mod tests {
         assert_eq!(user_words(&format!("{POINTER_INTRO}: /x.md")), None);
         assert_eq!(user_words(&t("account.continue")), None);
         assert_eq!(user_words(&t("account.resume")), None);
+        assert_eq!(user_words(&t("chat.connectionLost")), None);
         // Said in another language than the one chosen now.
         assert_eq!(user_words(&duolo_core::i18n::translate("zh-CN", "account.moved")), None);
         assert_eq!(user_words("You are taking too long"), Some("You are taking too long"));

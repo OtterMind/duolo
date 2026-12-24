@@ -52,6 +52,8 @@
 - **引擎的锁只在改状态时拿**：界面的按键、快照循环的每一轮都要这把锁。建 worktree、关任务这类要几秒的事放在
   `duolo_engine::ops`，分成"准备（拿锁）→ 干活（不拿锁）→ 登记（拿锁）"；改动统计在后台线程算（`diffs.rs`），
   调用方只取最近一次的结果。写终端由 `duolo-pty` 的写线程做，Agent 不读输入也不会卡住调用方。
+- **主线程从不等引擎的锁**：界面命令都排到 `duolo-app/src/in_order.rs` 的线程上（终端输入一条、每台远程主机一条、其他命令一条），
+  所以就算有人拿着锁不放，最多是命令回得慢，窗口照样能动、能退出。`held::watch_window_thread` 盯着主线程，等了就记日志。
 - **结束进程就结束整棵树**：`duolo_core::proctree`。npm 装的 `codex` 外面包着一层 node，Claude Code 给每条命令开新的会话，
   只结束主进程会留下真正干活的。macOS / Linux 按父进程、会话、进程组一起找；Windows 用作业对象，有窗口的程序
   （Agent 打开的编辑器、浏览器）不动。后台命令用 `process::spawn_tree` 或 `process::Prompted` 启动；终端里的用 `Session::stop`。
@@ -69,7 +71,8 @@
 - **环境变量**：macOS / Linux 从登录 shell 读（`shell_env.rs`），PATH 用 shell 的，其他的只补没有的。桌面应用不等它就开窗口
   （参考 Orca、T3 Code）：先用上次缓存的（`shell-env.json`，只存找程序和语言用的变量，不存密钥、代理），在后台读 shell，
   读到的交给之后启动的进程（`duolo_core::process::set_shell_env`，不改本进程的环境变量）；启动 Agent、终端的命令先等第一次读完，
-  最多 5 秒（`await_shell_env`，不拿着引擎的锁）。没有缓存（第一次启动）也一样，只是先用启动时的环境和常见安装位置。
+  最多 5 秒（`await_shell_env`，不拿着引擎的锁）。第一次没读到就马上再读一次（最多 30 秒），重启后自动恢复的 Agent
+  会等到这一次有结果（`await_shell_env_to_resume`），免得缺了代理、密钥。没有缓存（第一次启动）也一样，只是先用启动时的环境和常见安装位置。
   读 shell 时带 `DUOLO_SHELL_ENV_PROBE=1`，shell 配置可以据此跳过提示符这类慢的东西。`duolo serve` 仍然先读完再开始。
 
 ## 数据流
@@ -185,7 +188,29 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
   - `codex`（Codex 的 app-server，VS Code 插件用的同一套）：`thread/start` / `thread/resume`（编号和 `codex resume`
     的一样，接回时带着以前的对话）→ 每句话一个 `turn/start`，`turn/completed` 通知这一轮结束；运行命令、改文件前的授权是它发来的请求。
 - **线程**：写线程、读线程、读错误输出的线程、按顺序走流程的线程；引擎只取结果（`take_updates`、`status`、`draft`、`ask`），
-  拿着引擎的锁不等 Agent。正在干活时发来的话排在后面，这一轮结束再发。
+  拿着引擎的锁不等 Agent。
+- **干活时发来的话**：能中途接话的协议直接交给正在跑的这一轮（`Driver::steer`：Claude 再写一条 `user` 消息，Codex 用
+  `turn/steer`），其余的排队，这一轮结束再发。**交出去不等于读到了**（打断会让 Codex 丢掉它），所以只在 Agent 说读到了
+  （Claude 的 `command_lifecycle`，Codex 带着 `clientId` 的 `userMessage`）时才算发出、记进对话；没有这种回执的旧版本照旧排队。
+  还没读到的在快照的 `waiting` 里，界面显示在对话末尾，可以撤回或立即发送。停下 Agent 时没读到的都留着
+  （已经交给 Claude 的用 `cancel_async_message` 要回来），见 `Chat::cancel`。"留着"记在每条消息上（`Outgoing::held`），
+  换进程、换终端时跟着走；只有用户在这台电脑上点发送，或者自己再写一条（`Outgoing::in_person`）才放行，
+  Duolo、别的任务、手机发来的话越过它们。手机从总览的 `unread` 看到没读到的话，可以撤回、立即发送；停下时带 `keep` 就都留着，
+  旧版手机看不到它们、不带 `keep`，没读到的直接丢掉。
+  没读到的话存在 `waiting.json`（`duolo-engine/src/waiting.rs`，另一个线程写），重启后读回来都是"留着"的；写到一半的话存在界面的
+  localStorage（`app/src/lib/drafts.ts`）。
+- **工具调用的详情**：`Tool` 事件只带调用的编号、成败和改动行数（`ToolCall`；一次改了几个文件时逐个列出），因为事件会整份读进来、也会发给手机；输入、输出、
+  补丁、子 Agent 的步骤另存在 `~/.duolo/chat/<任务>.calls.jsonl`（`chat_files.rs`，同一个编号以最后一行为准，超过 32 MB 换文件，
+  只留上一份），点开时才读（`ops::tool_detail`，读文件不拿引擎的锁）；还在跑的子 Agent 由 `Chat::running_detail` 直接回答。
+- **命令、上下文、后台任务**：命令列表可能很长，不放快照，输入 `/` 时才问（`ops::chat_commands`）；上下文用量和后台任务在快照的
+  `context`、`background` 里。Claude 的后台任务结束后它会自己再跑一轮，这一轮不算在用户那句话上（`Inner::on_its_own`，
+  从它的 `system/init` 算起）；这时发的消息 Claude 要等这一轮结束才读，先当"没读到"的，停止时留着（`Link::sent_behind_own_turn`）。
+- **回到之前的消息**：消息发出后，协议说得出"这里能回来"的（`Update::Place`：Claude 是消息的 uuid，用 `rewind_conversation`；
+  Codex 是上一轮的编号，用 `thread/fork` 从那里分出新会话）记进 `<任务>.points.jsonl`，连同消息交给 Agent 之前给 worktree 做的快照提交
+  （`Spec::keep_files`、`duolo_git::snapshot_commit`；交出去以后再做，会把 Agent 已经改的算进去。最多等 3 秒，工作中追加的消息读到时才做）。回退（`ops::rewind_chat`）先让 Agent 回退，成功了再用 `duolo_git::restore_files` 还原文件：先存下
+  现在的样子（提交编号写进事件），不动分支、暂存区和现在被忽略的文件（拍快照时还没忽略的也不动）；文件没还原成，对话照样算回退了，
+  单独报 `rewindFilesFailed`。回退期间发的消息等 `Rewind` 放掉（事件记下以后）才发。Codex 换了会话，更早的记录点改记到新会话上。事件流只增不删，回退记成 `Rewound { to }`，
+  读对话的地方用 `duolo_core::without_rewound` 去掉中间的。直接在项目文件夹里跑的任务、一个任务多个仓库的，只回退对话。
 - **事件**：`session/update` 拼成和终端模式一样的事件（你说的话、Agent 的回复、工具调用），工具名换成会话记录里的说法
   （`execute` → Bash）。正在写的话不记事件，放在快照的 `draft` 里，写完才记。接回会话时 Agent 会重放以前的对话，
   已经记过的（在终端里读会话记录记下的）按内容去重，没记过的补上。

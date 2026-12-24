@@ -380,7 +380,8 @@ function TaskBody(props: Props) {
           <FreshSessionBar task={task} onError={onError} />
           <AccountNoteBar task={task} onError={onError} />
           <ModelNoteBar task={task} />
-          <QueuedMessagesBar task={task.id} agent={agent} onError={onError} />
+          {/* The chat shows them itself, one by one. */}
+          {!(chat && agent.waiting?.length) && <QueuedMessagesBar task={task.id} agent={agent} onError={onError} />}
           <PhoneWatchingBar agent={agent} />
           {chat ? (
             <ChatView

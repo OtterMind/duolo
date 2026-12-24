@@ -2,7 +2,7 @@ import { emit } from "@tauri-apps/api/event";
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, type Agent, type Task, type TaskAction, type TaskEvent } from "../lib/api";
 import { onSetupRequest, type SetupRequest } from "../lib/setup";
 import { remoteTask } from "../lib/hosts";
@@ -11,6 +11,7 @@ import { isMac } from "../lib/platform";
 import { toggleTaskPanel } from "../lib/taskPanels";
 import type { Voice } from "../lib/voice";
 import { ChatView } from "./ChatView";
+import { loadPluginWindows } from "./PluginGuard";
 import { PluginTaskPanel } from "./PluginTaskPanel";
 import { TaskFooter } from "./TaskFooter";
 import { forgetDrafts, TaskContext, useTaskContext, mentionAt, UserMessage, withReferences } from "./TaskContext";
@@ -44,6 +45,7 @@ const result = {
 };
 const onError = vi.fn();
 
+beforeAll(loadPluginWindows);
 beforeEach(() => {
   pending = null;
   configured = true;

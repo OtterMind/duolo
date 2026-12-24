@@ -42,7 +42,10 @@ impl Format for Claude {
     }
 
     fn parse(&self, v: &Value) -> Vec<Entry> {
-        if v["isMeta"].as_bool() == Some(true) || v["isSidechain"].as_bool() == Some(true) {
+        // The summary Claude Code writes when it compacts the conversation is filed as a `user` line too, marked
+        // `isCompactSummary` / `isVisibleInTranscriptOnly`: nobody typed it, so it must not show as the user's.
+        let flag = |name: &str| v[name].as_bool() == Some(true);
+        if flag("isMeta") || flag("isSidechain") || flag("isCompactSummary") || flag("isVisibleInTranscriptOnly") {
             return Vec::new();
         }
         let content = &v["message"]["content"];
@@ -79,6 +82,15 @@ impl Format for Claude {
                     Some("text") => {
                         item["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(|t| Entry::Agent(t.into()))
                     }
+                    // What it tells the user between tool calls may come as a `thinking` block shown as "updates" (seen
+                    // on 2.1.345): its terminal prints it like text. Its real thinking is left empty in that mode.
+                    // `thinking_display` in its stream-json.
+                    Some("thinking") if v["thinkingDisplay"] == "updates" || v["thinking_display"] == "updates" => item
+                        ["thinking"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|t| !t.is_empty())
+                        .map(|t| Entry::Agent(t.into())),
                     Some("tool_use") => Some(Entry::Tool {
                         tool: item["name"].as_str().unwrap_or("tool").into(),
                         target: tool_target(&item["input"]),
@@ -241,6 +253,37 @@ mod tests {
         assert!(Claude
             .parse(&serde_json::json!({"type": "attachment", "attachment": {"type": "edited_text_file"}}))
             .is_empty());
+    }
+
+    #[test]
+    fn updates_between_tool_calls_are_shown() {
+        let said = |display: &str, text: &str| {
+            Claude.parse(&serde_json::json!({
+                "type": "assistant", "thinkingDisplay": display,
+                "message": {"content": [{"type": "thinking", "thinking": text, "signature": "x"}]}
+            }))
+        };
+        assert_eq!(
+            said("updates", "Reading the config next.\n\n"),
+            vec![Entry::Agent("Reading the config next.".into())]
+        );
+        assert!(said("updates", "").is_empty());
+        assert!(said("summarized", "Maybe the config is wrong").is_empty(), "its thinking stays out");
+    }
+
+    #[test]
+    fn the_summary_of_a_compaction_is_not_the_users() {
+        let summary = serde_json::json!({
+            "type": "user", "isCompactSummary": true, "isVisibleInTranscriptOnly": true,
+            "message": {"role": "user", "content": "This session is being continued from a previous conversation."}
+        });
+        assert!(Claude.parse(&summary).is_empty());
+        assert!(Claude.stream_line(&summary).entries.is_empty());
+        let boundary =
+            serde_json::json!({"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted"});
+        assert!(Claude.parse(&boundary).is_empty());
+        let typed = serde_json::json!({"type": "user", "message": {"role": "user", "content": "keep going"}});
+        assert_eq!(Claude.parse(&typed), vec![Entry::User("keep going".into())]);
     }
 
     #[test]

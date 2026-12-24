@@ -117,4 +117,69 @@ describe("AccountPicker", () => {
     await render([account("", "a@x.dev", true), account("/acc/2", "b@x.dev")], "/acc/2");
     expect(document.querySelector(".account-picker .chip")!.textContent).toContain("b@x.dev");
   });
+
+  it("deduplicates shared model prefixes and prevents long quota text from crushing the email", async () => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+    vi.spyOn(api, "agentAccounts").mockResolvedValue([
+      account("", "alice.developer.longname@company.example.com", true),
+      account("/acc/2", "bob.architect.longname@company.example.com"),
+    ]);
+    const rows: AccountUsage[] = [
+      {
+        agent: "pool-windows",
+        account: "",
+        source: "default",
+        email: "alice.developer.longname@company.example.com",
+        plan: null,
+        renewsAt: null,
+        windows: [
+          { minutes: 300, model: "Claude & GPT", percent: 27, resetsAt: null, level: "normal", runsOutAt: null },
+          { minutes: 10080, model: "Claude & GPT", percent: 19, resetsAt: null, level: "normal", runsOutAt: null },
+        ],
+        extra: null,
+        resetCredits: null,
+        checkedAt: 1,
+        problem: null,
+      },
+      {
+        agent: "pool-windows",
+        account: "/acc/2",
+        source: "duolo",
+        email: "bob.architect.longname@company.example.com",
+        plan: null,
+        renewsAt: null,
+        windows: [
+          { minutes: 1440, model: "2.5 Flash Lite", percent: 42, resetsAt: null, level: "normal", runsOutAt: null },
+          { minutes: 10080, model: "3.1 Pro", percent: 68, resetsAt: null, level: "normal", runsOutAt: null },
+        ],
+        extra: null,
+        resetCredits: null,
+        checkedAt: 1,
+        problem: null,
+      },
+    ];
+    vi.spyOn(api, "agentUsage").mockResolvedValue(rows);
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root!.render(<AccountPicker agent="pool-windows" value={null} onPick={() => {}} />));
+    act(() => document.querySelector<HTMLButtonElement>(".account-picker .chip")!.click());
+
+    const items = [...document.querySelectorAll<HTMLButtonElement>(".account-picker .account-picker-item")];
+    expect(items).toHaveLength(2);
+    const firstUsage = items[0].querySelector<HTMLElement>(".account-picker-usage")!;
+    expect(firstUsage.textContent).toBe("Claude & GPT 5h 27% · 7d 19%");
+    expect(firstUsage.title).toBe("Claude & GPT 5h 27% · 7d 19%");
+
+    const secondUsage = items[1].querySelector<HTMLElement>(".account-picker-usage")!;
+    expect(secondUsage.textContent).toBe("2.5 Flash Lite 1d 42% · 3.1 Pro 7d 68%");
+    expect(secondUsage.title).toBe("2.5 Flash Lite 1d 42% · 3.1 Pro 7d 68%");
+
+    for (const item of items) {
+      const itemRect = item.getBoundingClientRect();
+      const nameRect = item.querySelector<HTMLElement>(".account-picker-name")!.getBoundingClientRect();
+      const usageRect = item.querySelector<HTMLElement>(".account-picker-usage")!.getBoundingClientRect();
+      expect(nameRect.width).toBeGreaterThan(80);
+      expect(nameRect.right).toBeLessThanOrEqual(usageRect.left + 0.5);
+      expect(usageRect.right).toBeLessThanOrEqual(itemRect.right + 0.5);
+    }
+  });
 });

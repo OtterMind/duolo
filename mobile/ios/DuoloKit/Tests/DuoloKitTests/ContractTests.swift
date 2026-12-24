@@ -101,6 +101,15 @@ extension JSONValue {
                 #expect(o.tasks[1].account == "9f86d081884c7d65" && o.tasks[0].account == nil && o.features.contains(Feature.accounts))
                 // Its writer's replies can't be read on the computer.
                 #expect(o.tasks[1].repliesUnseen && !o.tasks[0].repliesUnseen)
+                // What the writer has not read yet.
+                let unread = o.tasks[1].unread
+                #expect(unread.map(\.id) == [7, 8] && unread.map(\.held) == [true, false] && unread.map(\.removable) == [true, false])
+                #expect(unread[0].images == 1 && unread[0].says(" Also lint\n") && !unread[1].says("Also lint") && o.tasks[0].unread.isEmpty)
+                // Each message sent from here is one of its own, the next time too, until it is no longer listed.
+                var counted: Set<Int64> = []
+                #expect(UnreadMessage.listed(["Other", "Also lint", "Also lint"], in: unread, counted: &counted) == [1] && counted == [7])
+                #expect(UnreadMessage.listed(["Also lint", "And test"], in: unread, counted: &counted) == [1] && counted == [7, 8])
+                #expect(UnreadMessage.listed(["Also lint"], in: [], counted: &counted).isEmpty && counted.isEmpty)
             case .accounts(let a) where a.agents.isEmpty && a.request != nil:
                 kinds.append("accounts")
                 // The checked answer to a named request.

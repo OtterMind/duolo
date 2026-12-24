@@ -7,14 +7,18 @@ const MINUTE = 60;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
+/** Compact window duration alone: 5h, 7d, 30m (without any model prefix). */
+export function spanName(t: Translate, w: Pick<UsageWindow, "minutes">) {
+  return w.minutes < 60
+    ? t("usage.durationMinutes", { m: Math.max(1, Math.round(w.minutes)) })
+    : w.minutes % 1440 === 0
+      ? t("usage.daysShort", { n: w.minutes / 1440 })
+      : t("usage.hoursShort", { n: Math.round(w.minutes / 60) });
+}
+
 /** Compact window label: 5h, 7d, 30m; prefixed with the model name when scoped (`Opus 7d`). */
 export function shortName(t: Translate, w: UsageWindow) {
-  const span =
-    w.minutes < 60
-      ? t("usage.durationMinutes", { m: Math.max(1, Math.round(w.minutes)) })
-      : w.minutes % 1440 === 0
-        ? t("usage.daysShort", { n: w.minutes / 1440 })
-        : t("usage.hoursShort", { n: Math.round(w.minutes / 60) });
+  const span = spanName(t, w);
   return w.model ? `${w.model} ${span}` : span;
 }
 
@@ -71,27 +75,27 @@ export function resetCaption(t: Translate, w: UsageWindow, now = Date.now() / 10
 }
 
 /** 金额，按币种格式化（$12.34）。 */
-export function money(amount: number, currency: string, locale: string) {
+export function money(amount: number, currency: string, locale: string, compact = false) {
   try {
-    return new Intl.NumberFormat(locale, { style: "currency", currency }).format(amount);
+    return new Intl.NumberFormat(locale, { style: "currency", currency, ...(compact && { notation: "compact", maximumSignificantDigits: 4 }) }).format(amount);
   } catch {
     return `${amount.toFixed(2)} ${currency}`;
   }
 }
 
 /** Formatted extra spend, credits, or prepaid balance line. */
-export function extraText(t: Translate, extra: ExtraUsage, locale: string) {
+export function extraText(t: Translate, extra: ExtraUsage, locale: string, compact = false) {
   if (extra.kind === "credits") {
     return extra.unlimited
       ? t("usage.creditsUnlimited")
-      : t("usage.creditsBalance", { n: new Intl.NumberFormat(locale).format(extra.balance) });
+      : t("usage.creditsBalance", { n: new Intl.NumberFormat(locale, compact ? { notation: "compact" } : {}).format(extra.balance) });
   }
   if (extra.kind === "balance") {
-    return money(extra.balance, extra.currency, locale);
+    return money(extra.balance, extra.currency, locale, compact);
   }
-  const spent = money(extra.spent, extra.currency, locale);
+  const spent = money(extra.spent, extra.currency, locale, compact);
   return extra.limit != null
-    ? t("usage.spentOf", { spent, limit: money(extra.limit, extra.currency, locale) })
+    ? t("usage.spentOf", { spent, limit: money(extra.limit, extra.currency, locale, compact) })
     : t("usage.spentNoLimit", { spent });
 }
 
@@ -117,4 +121,77 @@ export function summaryWindows(windows: UsageWindow[]) {
     if (!prev || w.percent > prev.percent) byMinutes.set(w.minutes, w);
   }
   return Array.from(byMinutes.values());
+}
+
+export interface CompactWindow {
+  window: UsageWindow;
+  /** Compact duration span alone (`5h`, `7d`, `30d`). */
+  span: string;
+  /** Per-window model label when summarized windows belong to different models; null when hoisted to `prefix` or account-wide. */
+  model: string | null;
+  /** Display label for this window once any shared prefix has been extracted. */
+  label: string;
+}
+
+export interface CompactSummary {
+  /** Shared model/pool prefix when every summarized window carries the same `model`. */
+  prefix: string | null;
+  items: CompactWindow[];
+}
+
+/**
+ * Summarize quota windows into a shared model/pool prefix (when all summarized windows share one)
+ * plus compact per-window entries so long model names are not repeated across durations.
+ */
+export function compactSummary(t: Translate, windows: UsageWindow[]): CompactSummary {
+  const picked = summaryWindows(windows);
+  if (picked.length === 0) return { prefix: null, items: [] };
+  const firstModel = picked[0].model?.trim() || null;
+  const shared = !!firstModel && picked.every((w) => (w.model?.trim() || null) === firstModel);
+  const prefix = shared ? firstModel : null;
+  const items = picked.map((w) => {
+    const span = spanName(t, w);
+    const model = shared ? null : w.model?.trim() || null;
+    return {
+      window: w,
+      span,
+      model,
+      label: model ? `${model} ${span}` : span,
+    };
+  });
+  return { prefix, items };
+}
+
+/** Single-line summary with any shared model prefix shown once (`Claude & GPT 5h 27% · 7d 19%`). */
+export function compactSummaryText(t: Translate, windows: UsageWindow[]) {
+  const { prefix, items } = compactSummary(t, windows);
+  if (items.length === 0) return "";
+  const body = items.map((item) => `${item.label} ${Math.round(item.window.percent)}%`).join(" · ");
+  return prefix ? `${prefix} ${body}` : body;
+}
+
+const LEVEL_RANK: Record<UsageWindow["level"], number> = {
+  normal: 0,
+  warning: 1,
+  critical: 2,
+};
+
+/** Pick the most urgent window for narrow layouts: highest alert level, then highest usage percent, then shortest duration. */
+export function urgentWindow(windows: UsageWindow[]): UsageWindow | null {
+  if (windows.length === 0) return null;
+  return windows.reduce((best, w) => {
+    const levelDiff = LEVEL_RANK[w.level] - LEVEL_RANK[best.level];
+    if (levelDiff !== 0) return levelDiff > 0 ? w : best;
+    if (w.percent !== best.percent) return w.percent > best.percent ? w : best;
+    return w.minutes < best.minutes ? w : best;
+  });
+}
+
+/** Locale key for the label of an ExtraUsage section. */
+export function extraLabelKey(extra: ExtraUsage) {
+  return extra.kind === "spend"
+    ? "usage.extraSpend"
+    : extra.kind === "balance"
+      ? "usage.extraBalance"
+      : "usage.extraCredits";
 }

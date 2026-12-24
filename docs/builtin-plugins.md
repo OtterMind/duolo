@@ -143,12 +143,19 @@ pub trait HostApi: Send + Sync {
   后面等超时的，只是忙，调用方拿到超时错误，插件照常运行（`Process::hung`）。
 - 费时间的调用（数据库查询）做成 `Job`：`command_job` / `tool_job` 交出一个任务，宿主在单独的线程上跑完再回答，
   插件的线程接着处理别的调用；每个插件同时最多 `MAX_PENDING` 个，任务里的 panic 只算这个调用出错。
+- 用到 C 库的插件（数据库：SQLite、Oracle 客户端）在 `NativeEntry` 里写 `own_process: true`：`catch_unwind` 接得住 panic，
+  接不住库里的内存错误，那会结束整个进程。宿主用 `HostOptions::native_program`（Duolo 自己的程序）加 `__plugin <id>` 另起一个
+  进程跑这份代码（`duolo-plugin-host/src/native_program.rs`），走和外部插件一样的 stdin / stdout 协议；进程崩了只丢正在处理的调用，
+  下次用到时重新启动。没给 `native_program`（单元测试）时和别的内置插件一样在线程上跑。标准输出是协议通道，插件不能往里打印；
+  空闲 5 分钟会结束进程，后台还有活（下载 Oracle 客户端）时要隔一会儿写一条日志，让宿主知道它没闲着。
 - 插件里调用外部命令要有自己的时限，并且比宿主等待调用的 30 秒短（`gh` 是 20 秒，超时报 `ghTimedOut`，
   连同它启动的进程一起结束）。
 - 内置插件的代码由桌面应用通过 `HostOptions::natives` 交给宿主，内核别处不引用。内置插件拿到清单里申请的全部能力，
   可以用高风险能力（和开发模式的插件一样）；清单可以是 `execution = "program"` 而没有 `main`。
 - 边界测试：`crates/duolo-plugin-host/tests/boundary.rs`。现存的越界（57 处）记在同目录的 `boundary-allowlist.txt`，
   只许减不许增：新增的越界、修好了却还列着的、数量变了的，都会让测试失败。看现状用 `DUOLO_BOUNDARY_WRITE=1` 重写这个文件。
+- 逐个弄坏：`crates/duolo-builtins/tests/break_each.rs` 把每个内置插件的清单和代码轮流弄坏（清单读不了、创建时 panic、启动时
+  panic、不回答），检查其他插件照常工作；`crates/duolo-cli/tests/plugin_process.rs` 在查询中途杀掉数据库插件的进程。
 - 测试：`tests/native.rs`（命令、能力检查、事件、高风险能力、panic、卡死），`tests/boundary.rs`。
 
 ## 第 1 步实际做成的样子（提醒、起名）
@@ -378,7 +385,7 @@ review 之后修掉的：方法级的高风险能力检查、原生插件"忙"�
 ### 一、插件窗口自动发现（小）
 
 - 每个内置插件的界面目录有一个 `index.tsx`，导出它画的窗口：`export const views = { feedback: FeedbackDialog }`。
-- `app/src/plugins/views.tsx` 用 `import.meta.glob("./*/index.tsx", { eager: true })` 收集，不再手写每个插件；它仍是
+- `app/src/plugins/views.tsx` 用 `import.meta.glob("./*/index.tsx")` 收集，不再手写每个插件；它仍是
   Duolo 的界面引用插件界面的唯一入口（边界检查第 5 条不变）。
 - 去掉 `NativeView` 联合类型（改成 `string`）和 `PROJECT_VIEWS`、`APP_VIEWS`。清单检查改成：`panels.native` 只许内置插件
   声明；名字是否真有对应的窗口，由一个测试对照 `index.tsx` 导出的名字检查，不在清单检查里点名。
@@ -456,6 +463,11 @@ order = 50                    # 可选
   构建会报错并说要加哪一行。工作区 `members` 只剩 `crates/*`，插件 crate 经这行依赖自动成为工作区成员（`cargo test --workspace`
   照样跑它们的测试）。
 - **窗口自动发现**：`app/src/plugins/<folder>/index.tsx` 导出 `views`，`plugins/views.tsx` 用 `import.meta.glob` 收集。
+- **后台循环 panic 后自动重来**：给插件分发事件的循环（`host.rs` 的 `pump`）和刷新界面的循环用 `duolo_core::keep::running` 启动，
+  panic 后隔 1、2、4……最多 30 秒从头开始。
+- **一个插件出错不影响 Duolo**：每个插件的界面在第一次渲染前各自加载（`loadPluginUi`），加载失败的写日志、跳过；画的时候都包着
+  自己的错误边界（`components/PluginGuard.tsx`），出错只换掉这个插件的窗口，可以重试或关闭。内置的清单（插件和 Agent）写错了也只少它自己，
+  调试版同样不会 panic，由测试拦住（`every_builtin_manifest_is_valid`、`built_ins_are_valid_and_start_on`）。
   窗口拿到 `PluginWindowProps`（`app/src/ui/context.ts`）：上下文，加上从项目菜单或任务打开时的项目和任务。`NativeView` 改成
   `string`，`PROJECT_VIEWS`、`APP_VIEWS` 删掉；`panels.native` 仍只许内置插件声明。
 - **`entries`**：清单里的 `[[contributes.entries]]`（`EntrySpec`，位置在 `manifest::slot`）。三个旧贡献点在

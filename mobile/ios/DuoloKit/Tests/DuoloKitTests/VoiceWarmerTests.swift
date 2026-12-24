@@ -52,6 +52,35 @@ import Testing
         warmer.release()
     }
 
+    /// The ping handler called more than once (a pong, then the connection breaking) counts once and doesn't crash.
+    @Test func aPingAnsweredTwiceCountsOnce() async {
+        let broken = URLError(.networkConnectionLost)
+        #expect(await VoiceStream.firstAnswer { answer in
+            answer(nil)
+            answer(broken)
+        })
+        #expect(await !VoiceStream.firstAnswer { answer in
+            answer(broken)
+            answer(nil)
+        })
+        // From several threads at once.
+        for _ in 0..<200 {
+            #expect(await VoiceStream.firstAnswer { answer in
+                DispatchQueue.concurrentPerform(iterations: 8) { _ in answer(nil) }
+            })
+        }
+    }
+
+    /// True while the server answers, false once the connection is closed.
+    @Test func pingSaysWhetherTheConnectionIsAlive() async throws {
+        let server = try await FakeVoiceServer.start()
+        defer { server.close() }
+        let stream = try await VoiceStream.connect(server: server.url, token: "t")
+        #expect(await stream.ping())
+        stream.cancel()
+        #expect(await !stream.ping())
+    }
+
     @MainActor private func until(_ done: @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(5)
         while !done() {

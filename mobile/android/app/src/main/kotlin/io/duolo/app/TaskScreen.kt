@@ -11,6 +11,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import io.duolo.app.core.ComposerHint
+import io.duolo.app.core.EmptyConversation
 import io.duolo.app.core.NextStep
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -28,6 +29,7 @@ import io.duolo.app.core.MessageImage
 import io.duolo.app.core.OutboxItem
 import io.duolo.app.core.PromptOverview
 import io.duolo.app.core.TaskOverview
+import io.duolo.app.core.UnreadMessage
 import io.duolo.app.core.TaskRow
 import io.duolo.app.core.Timeline
 import android.icu.text.CompactDecimalFormat
@@ -90,6 +92,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -520,12 +524,64 @@ private fun copy(context: Context, text: String) =
 /** 一次多显示多少段对话，更早的点了再加。和 iOS 一样。 */
 private const val PAGE = 60
 
+/** The rows a conversation was placed with (`Conversation`): not drawn, so not observed. */
+private class PlacedWith {
+    var lines: Pair<Int, Long?>? = null
+}
+
 /** Shows Duolo Bot's earlier conversations. */
 @Composable
 private fun EarlierButton(show: () -> Unit) {
     val t = LocalModel.current.t
     Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button, onClick = show), Alignment.Center) {
         Label(t("bot.earlierConversations"), size = 14.sp, color = palette.muted, weight = FontWeight.Medium)
+    }
+}
+
+/** In place of a conversation with nothing in it ([EmptyConversation]): it spins only while its events are on their way.
+ *  [stored]: the last of them on the phone. */
+@Composable
+private fun NoConversation(row: TaskRow, stored: Long, sending: Boolean) {
+    val model = LocalModel.current
+    val t = model.t
+    val online = model.computerOnline
+    var waited by remember(row.id) { mutableStateOf(false) }
+    // Counts the times it was asked for again: each waits anew.
+    var tries by remember(row.id) { mutableIntStateOf(0) }
+    val missing = stored < row.task.seq
+    // Waited for anew once the computer is back: it is asked again then.
+    LaunchedEffect(row.id, missing, online, tries) {
+        waited = false
+        if (!missing) return@LaunchedEffect
+        delay(EmptyConversation.WAIT_MS)
+        waited = true
+        model.conversationLate(row.id)
+    }
+    val note: @Composable (String) -> Unit = { Label(it, size = 15.sp, color = palette.muted, align = TextAlign.Center) }
+    val shown = EmptyConversation.of(row.task.seq, stored, row.state, waited, sending)
+    if (shown == EmptyConversation.None) return
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = if (shown == EmptyConversation.Loading) 40.dp else 24.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally,
+    ) {
+        when (shown) {
+            EmptyConversation.None -> {}
+            EmptyConversation.Loading -> CircularProgressIndicator(color = palette.green)
+            EmptyConversation.NotLoaded -> {
+                note(t(if (online) "mobile.conversation.notLoaded" else "error.offlineToView"))
+                if (online) {
+                    Box(
+                        Modifier.heightIn(min = 44.dp).clickable(role = Role.Button) {
+                            tries++
+                            model.reloadConversation(row.id)
+                        }.padding(horizontal = 16.dp),
+                        Alignment.Center,
+                    ) { Label(t("mobile.retry"), size = 15.sp, color = palette.greenText, weight = FontWeight.Medium) }
+                }
+            }
+            EmptyConversation.Crashed -> note(t("mobile.conversation.crashed", "agent" to row.task.writer.name))
+            EmptyConversation.Nothing -> note(t("mobile.conversation.empty"))
+        }
     }
 }
 
@@ -541,19 +597,77 @@ private fun Conversation(
     val model = LocalModel.current
     val pending = model.pending(row.id)
     // Delivered, not in the conversation yet: shown anyway, so it doesn't flash away once sent.
+    val unread = row.task.unread
     val sent = model.sent(row.id, timeline)
     val all = if (showEarlier) timeline.earlier + timeline.items else timeline.items
-    var shown by rememberSaveable(row.id) { mutableIntStateOf(PAGE) }
+    // Where this conversation was read up to when it was last left (switching between Duolo Bot and a task): shown again
+    // once its lines are read back, instead of jumping to the latest.
+    val readingAt = remember(row.id) { model.readingAt(row.id) }
+    // Said something since it was opened: back to the end, not to where it was read up to.
+    val sendsAtOpen = remember(row.id) { sends }
+    // Placed once its lines are first there: at that spot, or else at the latest. Until then new lines don't move it.
+    var placed by remember(row.id) { mutableStateOf(false) }
+    // What it was placed with: only lines that come after move it.
+    val placedWith = remember(row.id) { PlacedWith() }
+    var shown by rememberSaveable(row.id) { mutableIntStateOf(maxOf(PAGE, readingAt?.shown ?: 0)) }
     val items = all.takeLast(shown)
     val earlier = all.size > shown
     val list = rememberLazyListState()
-    val count = (if (earlier) 1 else 0) + (if (offerEarlier != null && !earlier) 1 else 0) + items.size + sent.size + pending.size
-    // 有新内容就滚到底；往上翻着看的时候不动。自己发了话一定回到底部。
-    LaunchedEffect(count, timeline.items.lastOrNull()?.seq) {
+    // In place of a conversation with nothing in it (NoConversation, below).
+    val emptyRow = timeline.items.isEmpty() && !showEarlier && !row.task.repliesUnseen
+    // The rows above the conversation's lines, as the list below puts them.
+    val head = (if (earlier) 1 else 0) + (if (offerEarlier != null && !earlier) 1 else 0) +
+        (if (row.task.repliesUnseen && !earlier) 1 else 0) + (if (emptyRow) 1 else 0)
+    val count = head + items.size + unread.size + sent.size + pending.size
+    // Not by what's on screen: by the time this runs the list may already show the lines that came, from the top.
+    LaunchedEffect(items, head, all.isEmpty(), sends) {
+        // Waits for its lines, unless it has none to read.
+        if (placed || (all.isEmpty() && row.task.seq > 0)) return@LaunchedEffect
+        val kept = readingAt?.takeIf { sends == sendsAtOpen }
+        val at = kept?.let { r -> items.indexOfFirst { it.seq == r.seq } } ?: -1
+        val inAll = kept?.let { r -> all.indexOfFirst { it.seq == r.seq } } ?: -1
+        when {
+            kept != null && at >= 0 -> list.scrollToItem(head + at, kept.offset)
+            // Further up than the lines shown: show back to it, and this runs again with them.
+            inAll >= 0 && all.size - inAll > shown -> {
+                shown = all.size - inAll
+                return@LaunchedEffect
+            }
+            // Gone from the conversation, or nothing kept: the latest.
+            count > 0 -> list.scrollToItem(count - 1, Int.MAX_VALUE / 2)
+        }
+        placedWith.lines = count to timeline.items.lastOrNull()?.seq
+        placed = true
+    }
+    // New lines scroll to the end, unless reading further up. Sending something always goes back to the end.
+    LaunchedEffect(count, timeline.items.lastOrNull()?.seq, placed) {
+        // Its lines are placed first; what's shown before they come (messages going out) follows as usual.
+        if (!placed && all.isNotEmpty()) return@LaunchedEffect
+        if (placed && placedWith.lines == (count to timeline.items.lastOrNull()?.seq)) return@LaunchedEffect
         val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
         if (count > 0 && (last == 0 || last >= list.layoutInfo.totalItemsCount - 3)) list.scrollToItem(count - 1, Int.MAX_VALUE / 2)
     }
+    // Keeps where it's read up to, while its lines are on screen (not while another task's open empties them on the way out).
+    val keeping by rememberUpdatedState(placed && all.isNotEmpty())
+    val shownNow by rememberUpdatedState(shown)
+    LaunchedEffect(row.id, list) {
+        snapshotFlow { list.layoutInfo }.collect { info ->
+            if (!keeping) return@collect
+            val visible = info.visibleItemsInfo
+            // Right at the end, not just near it: reading up within a long last line is kept too.
+            val atEnd = !list.canScrollForward
+            val top = visible.firstOrNull { (it.key as? String)?.startsWith("seq:") == true }
+            val seq = (top?.key as? String)?.removePrefix("seq:")?.toLongOrNull()
+            if (atEnd || seq == null) {
+                model.keepReadingAt(row.id, null)
+            } else {
+                val offset = if (top.index == list.firstVisibleItemIndex) list.firstVisibleItemScrollOffset else 0
+                model.keepReadingAt(row.id, AppModel.ReadingAt(seq, offset, shownNow))
+            }
+        }
+    }
     LaunchedEffect(sends) {
+        if (sends > sendsAtOpen) model.keepReadingAt(row.id, null)
         if (sends > 0 && count > 0) list.animateScrollToItem(count - 1, Int.MAX_VALUE / 2)
     }
     LazyColumn(modifier.fillMaxWidth(), list, PaddingValues(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -565,8 +679,8 @@ private fun Conversation(
         }
         if (offerEarlier != null && !earlier) item("conversations") { EarlierButton(offerEarlier) }
         if (row.task.repliesUnseen && !earlier) item("unseen") { RepliesUnseenLine(row.task.writer.name) }
-        if (timeline.items.isEmpty() && !showEarlier && row.task.seq > 0 && !row.task.repliesUnseen) item {
-            Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
+        if (emptyRow) item("empty") {
+            NoConversation(row, stored = model.opened?.takeIf { it.id == row.id }?.stored ?: 0, sending = unread.isNotEmpty() || sent.isNotEmpty() || pending.isNotEmpty())
         }
         items(items, { "seq:" + it.seq }) { item ->
             when (item) {
@@ -595,6 +709,7 @@ private fun Conversation(
                 is Timeline.Item.Error -> AgentErrorLine(row.task.writer.name, item.text)
             }
         }
+        items(unread, { "unread:" + it.id }) { UnreadBubble(it, row.task) }
         items(sent, { "sent:" + it.id }) { EchoBubble(it, row.task.writer.name, asks = row.task.status == "needs_input") }
         items(pending, { it.id }) { PendingBubble(it) }
     }
@@ -752,6 +867,29 @@ fun Bubble(text: String, images: List<MessageImage> = emptyList()) = Column(Modi
     }
 }
 
+/** A message the writer has not read yet, with what can be done about it. As on iOS. */
+@Composable
+private fun UnreadBubble(message: UnreadMessage, task: TaskOverview) = Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+    val model = LocalModel.current
+    val t = model.t
+    val agent = "agent" to task.writer.name
+    val works = task.status == "running" || task.status == "needs_input"
+    if (message.text.isNotEmpty()) Box(Modifier.alpha(0.6f)) { Bubble(message.text) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (message.images > 0) Icon(R.drawable.ic_image, Modifier.padding(end = 6.dp), size = 13.dp, tint = palette.muted)
+        Label(
+            t(if (message.held) "chat.held" else "chat.waiting", agent), Modifier.weight(1f, fill = false), size = 13.sp, color = palette.muted,
+            align = TextAlign.End,
+        )
+        IconButton(R.drawable.ic_arrow_up, if (works) t("chat.sendNow", agent) else t("chat.send"), tint = palette.muted, enabled = model.computerOnline) {
+            model.submit(Command.SendMessageNow(task.id, message.id))
+        }
+        if (message.removable) IconButton(R.drawable.ic_x, t("chat.removeWaiting"), tint = palette.muted, enabled = model.computerOnline) {
+            model.submit(Command.WithdrawMessage(task.id, message.id))
+        }
+    }
+}
+
 /** A delivered message the conversation doesn't have yet. Past a few seconds the agent hasn't taken it (busy with a
  *  turn, it gets it once the turn ends), and it says so; while the agent [asks] the user something, the computer keeps
  *  it until they answer (an Enter would answer for them), which it says instead. As on iOS. */
@@ -839,7 +977,8 @@ private fun Activity(row: TaskRow, timeline: Timeline, stopReview: () -> Unit, s
         }
         if (row.state == TaskRow.State.Writing) {
             IconButton(R.drawable.ic_square_fill, t("mobile.stop"), tint = palette.muted, enabled = model.computerOnline) {
-                model.submit(Command.Interrupt(row.id))
+                // What the agent has not read stays when it shows here.
+                model.submit(Command.Interrupt(row.id, keep = model.availability(Feature.WAITING_MESSAGES, row.task).isAvailable))
             }
         } else if (row.state == TaskRow.State.Reviewing && row.task.reviewRun != null && model.availability(Feature.CANCEL_REVIEW, row.task).isAvailable) {
             IconButton(R.drawable.ic_square_fill, t("review.stop"), tint = palette.muted, onClick = stopReview)

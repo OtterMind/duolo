@@ -64,12 +64,33 @@ export interface Agent {
   sessionLost?: boolean;
   /** How many messages are queued in Duolo waiting to be delivered to this agent. */
   queuedMessages?: number;
+  /** Some of them don't go by themselves: held since the user stopped the agent in chat mode. */
+  queuedHeld?: boolean;
+  /** Chat mode: the user's messages it has not read yet, in the order they go. Left out when none (or from an older host). */
+  waiting?: WaitingMessage[];
+  /** Chat mode: how full its context is. Left out until it said so. */
+  context?: ContextUse;
+  /** Chat mode: what it runs beside its turn. Left out when nothing does. */
+  background?: BackgroundTask[];
   /** The terminal input box may hold something Duolo didn't send; the next message goes after it. */
   inputHeld?: boolean;
   /** A paired phone shows this terminal and may type into it. */
   phoneWatching?: boolean;
   /** That phone shows the terminal at its own size: narrower here until the user types here. */
   phoneFitted?: boolean;
+}
+
+/** A message in chat mode the agent has not read yet. */
+export interface WaitingMessage {
+  id: number;
+  text: string;
+  images: Image[];
+  /** It can still be taken back. */
+  removable: boolean;
+  /** Its place among those waiting can still change: the agent was not handed it. */
+  movable: boolean;
+  /** The user stopped the agent: it goes when the user sends it, or writes something else. */
+  held: boolean;
 }
 
 /** A way a chat-mode agent offers to sign in (names and descriptions in its own words). */
@@ -97,9 +118,54 @@ export interface LaunchSettings {
   agentEnv: Record<string, Record<string, string>>;
 }
 
+/** How full an agent's context is, in tokens. `window`: how many fit, 0 when not known. */
+export interface ContextUse {
+  tokens: number;
+  window: number;
+}
+
+/** A subagent or a command the agent runs beside its turn. */
+export interface BackgroundTask {
+  id: string;
+  /** The call that started it, for `toolDetail`. */
+  call: string;
+  name: string;
+  command: boolean;
+  doing: string;
+  tools: number;
+  /** Unix ms. */
+  startedAt: number;
+  stoppable: boolean;
+}
+
+/** A command or skill the agent takes at the start of a message; `name` has its sign (`/` or `$`). */
+export interface ChatCommand {
+  name: string;
+  description: string;
+  hint: string;
+}
+
+/** What a tool call was given and gave back (crates/duolo-chat/src/detail.rs). */
+export interface ToolDetail {
+  id: string;
+  input: string;
+  output: string;
+  files: { path: string; patch: string }[];
+  steps: { tool: string; target: string }[];
+  failed: boolean;
+}
+
+/** A message of the user's the chat can go back to before; `files`: the task's files can go back too. */
+export interface RewindPoint {
+  seq: number;
+  files: boolean;
+}
+
 export interface Draft {
   text: string;
   thinking: boolean;
+  /** The end of what it thinks, for agents that tell. */
+  thought?: string;
   tool: string | null;
   target: string | null;
 }
@@ -1429,13 +1495,24 @@ export interface AccountRepo {
   private: boolean;
 }
 
-/** 任务里发生的一件事（和 crates/duolo-core/src/event.rs 一致）。手机端也用同一套格式。 */
+/** One of several files a single tool call changed. */
+export interface ChangedFile {
+  path: string;
+  insertions?: number;
+  deletions?: number;
+}
+
+/** Something that happened in a task (as in crates/duolo-core/src/event.rs); the phones use the same format. */
 export type TaskEvent = { task: number; seq: number; at: number } & (
   | { type: "task_created" | "task_renamed"; title: string; branch: string }
   | { type: "task_closed" }
   | { type: "conversation_started" }
   | { type: "message"; speaker: "user" | "agent"; agent: number; text: string; transform?: { sent: string; plugins: string[] }; images?: Image[] }
-  | { type: "tool"; agent: number; tool: string; target: string }
+  | { type: "tool"; agent: number; tool: string; target: string; call?: { id: string; failed?: boolean; insertions?: number; deletions?: number; files?: ChangedFile[] } }
+  | { type: "thought"; agent: number; text: string }
+  | { type: "compacted"; agent: number }
+  /** The chat went back to before the event `to`: what was said from there on is undone. `saved`: a commit of the files before. */
+  | { type: "rewound"; agent: number; to: number; saved?: string }
   | { type: "status"; agent: number; status: Status }
   | { type: "prompt"; agent: number; question: string; detail: string; options: string[]; questions?: Question[] }
   | { type: "approval"; agent: number; tool: string; target: string }
@@ -1833,6 +1910,17 @@ export const api = {
   newline: (r: AgentRef) => invoke<void>("newline", { ...r }),
   flushQueued: (r: AgentRef) => invoke<void>("flush_queued", { ...r }),
   clearQueued: (r: AgentRef) => invoke<void>("clear_queued", { ...r }),
+  /** Takes a waiting chat message back; false when the agent had read it. */
+  withdrawWaiting: (r: AgentRef, message: number) => invoke<boolean>("withdraw_waiting", { ...r, message }),
+  /** Stops what the agent does so that it reads this waiting chat message now. */
+  sendWaitingNow: (r: AgentRef, message: number) => invoke<void>("send_waiting_now", { ...r, message }),
+  /** Moves a waiting chat message before another, or behind all; false when it was read meanwhile. */
+  moveWaiting: (r: AgentRef, message: number, before: number | null) => invoke<boolean>("move_waiting", { ...r, message, before }),
+  chatCommands: (r: AgentRef) => invoke<ChatCommand[]>("chat_commands", { ...r }),
+  toolDetail: (r: AgentRef, call: string) => invoke<ToolDetail | null>("tool_detail", { ...r, call }),
+  stopBackground: (r: AgentRef, id: string) => invoke<boolean>("stop_background", { ...r, id }),
+  rewindPoints: (r: AgentRef) => invoke<RewindPoint[]>("rewind_points", { ...r }),
+  rewindChat: (r: AgentRef, seq: number, files: boolean) => invoke<unknown>("rewind_chat", { ...r, seq, files }),
   sendChatContext: (r: AgentRef, text: string, refs: import("../ui/context").Reference[], images: Image[]) =>
     invokeLocal<void>("send_chat_context", { ...r, text, refs, images }),
   insertContext: (r: AgentRef, session: number, refs: import("../ui/context").Reference[]) =>

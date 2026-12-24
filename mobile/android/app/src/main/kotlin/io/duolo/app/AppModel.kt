@@ -32,6 +32,7 @@ import io.duolo.app.core.availability
 import io.duolo.app.core.Pending
 import io.duolo.app.core.PlanOverview
 import io.duolo.app.core.PlanTaskState
+import io.duolo.app.core.UnreadMessage
 import io.duolo.app.core.VoiceHints
 import io.duolo.app.core.VoiceOverview
 import io.duolo.app.core.VoiceWarmer
@@ -166,6 +167,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     /** 刚送到电脑、对话里还没出现的话（见 [sent]）。 */
     var echoes by mutableStateOf<List<Echo>>(emptyList())
+    /** The unread messages of each task that were echoes ([UnreadMessage.listed]). */
+    private val unreadCounted = mutableMapOf<Long, MutableSet<Long>>()
 
     /** 发件箱里每句话放进去时，对话到了第几条（见 [reloadOutbox]）。在用它的 init 之前初始化。 */
     private val queuedAfter = mutableMapOf<String, Long>()
@@ -396,6 +399,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         opened = null
         // Another computer's messages aren't this one's, even to a task with the same number.
         echoes = emptyList()
+        unreadCounted.clear()
         queuedAfter.clear()
         // What's read next is compared with this computer's outbox, not the last one's.
         outbox = emptyList()
@@ -773,6 +777,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** [fresh]: the computer just sent it, newer than any notification it delivered before. */
     private fun reloadOverview(fresh: Boolean = false) {
         overview = current?.let { store.overview(it.id) }
+        dropListedEchoes()
         if (overview?.voice?.disabled == true) voice.disable()
         warmVoice()
         // 调度 bot 置顶，不放进任务列表。
@@ -788,6 +793,21 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         project?.let { id -> if (overview?.projects?.none { it.id == id } == true) choose(null) }
         if (opened != null) reloadTask()
         if (fresh) clearNotifications(opened?.id, fresh = true)
+    }
+
+    /** What the computer lists as unread it shows itself: gone from there, it was read or taken back, and must not show
+     *  again from here. */
+    private fun dropListedEchoes() {
+        val computer = current ?: return
+        val tasks = overview?.tasks ?: return
+        unreadCounted.keys.retainAll(tasks.map { it.id }.toSet())
+        for (task in tasks) {
+            if (task.unread.isEmpty() && task.id !in unreadCounted) continue
+            val mine = echoes.filter { it.computer == computer.id && it.task == task.id }
+            val listed = UnreadMessage.listed(mine.map { it.text }, task.unread, unreadCounted.getOrPut(task.id) { mutableSetOf() })
+            val gone = listed.map { mine[it].id }.toSet()
+            if (gone.isNotEmpty()) echoes = echoes.filterNot { it.id in gone }
+        }
     }
 
     private fun reloadOutbox() {
@@ -810,6 +830,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         }
         queuedAfter.keys.retainAll(outbox.map { it.id }.toSet())
         echoes = echoes.filter { now - it.at <= ECHO_MILLIS } + delivered
+        dropListedEchoes()
         // A message or a new task that didn't go through stays where it was written, to retry. Anything else has no place on
         // screen: say why at the top when it just failed (the computer may be too old for it, `computerTooOld`), and let it go.
         val failed = outbox.filter {

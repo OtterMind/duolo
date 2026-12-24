@@ -26,7 +26,7 @@ pub(crate) enum Failure {
     SessionLost,
 }
 
-type Reply = Result<Value, RpcError>;
+pub(crate) type Reply = Result<Value, RpcError>;
 
 /// 对方发来的、不是回复的消息。
 #[derive(Debug, Clone, PartialEq)]

@@ -120,6 +120,17 @@ class WireContractTest {
                     assertEquals(listOf("codex"), o.tasks[1].resumable)
                     assertEquals("9f86d081884c7d65", o.tasks[1].account)
                     assertTrue(o.tasks[0].account == null && Feature.ACCOUNTS in o.features && Feature.HANDOFF in o.features)
+                    // What the writer has not read yet.
+                    val unread = o.tasks[1].unread
+                    assertEquals(listOf(7L, 8L), unread.map { it.id })
+                    assertTrue(unread[0].held && unread[0].removable && unread[0].images == 1 && !unread[1].held && !unread[1].removable)
+                    assertTrue(unread[0].says(" Also lint\n") && !unread[1].says("Also lint") && o.tasks[0].unread.isEmpty())
+                    // Each message sent from here is one of its own, the next time too, until it is no longer listed.
+                    val counted = mutableSetOf<Long>()
+                    assertEquals(setOf(1), UnreadMessage.listed(listOf("Other", "Also lint", "Also lint"), unread, counted))
+                    assertEquals(setOf(1), UnreadMessage.listed(listOf("Also lint", "And test"), unread, counted))
+                    assertEquals(setOf(7L, 8L), counted)
+                    assertTrue(UnreadMessage.listed(listOf("Also lint"), emptyList(), counted).isEmpty() && counted.isEmpty())
                     null
                 }
                 is DesktopMessage.OverviewChanged -> {

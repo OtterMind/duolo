@@ -862,6 +862,10 @@ mod tests {
         // The others don't wait behind the slow one.
         assert!(order.iter().position(|n| *n == 9) < order.iter().position(|n| *n == 1), "{order:?}");
         assert!(order.iter().position(|n| *n == 5) < order.iter().position(|n| *n == 1), "{order:?}");
-        assert_eq!(lane(&Command::Interrupt { task: duolo_core::TaskId(3) }), None, "decisions go at once");
+        assert_eq!(
+            lane(&Command::Interrupt { task: duolo_core::TaskId(3), keep: false }),
+            None,
+            "decisions go at once"
+        );
     }
 }

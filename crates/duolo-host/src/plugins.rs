@@ -374,7 +374,8 @@ impl Desk for AppDesk {
             }
             m::MESSAGE_SEND => {
                 let p: p::MessageParams = parse(params)?;
-                duolo_engine::ops::submit(engine, duolo_core::AgentKey { task: p.task, agent: p.agent }, &p.text)?;
+                let key = duolo_core::AgentKey { task: p.task, agent: p.agent };
+                duolo_engine::ops::submit_for_plugin(engine, key, &p.text)?;
                 Ok(serde_json::Value::Null)
             }
             other => anyhow::bail!("{other} is not a task method"),

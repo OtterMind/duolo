@@ -1,11 +1,12 @@
 //! 用录下来的真实收发跑一遍聊天模式：测试程序自己当假 Agent（见 `duolo_chat::testing`）。
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use duolo_agent::Registry;
 use duolo_chat::testing::{serve_if_asked, FIXTURE_ENV};
-use duolo_chat::{Attachment, Chat, Entry, Outgoing, Protocol, Spec, Status, Update};
+use duolo_chat::{Attachment, Chat, Entry, Outgoing, Protocol, Spec, Status, Update, Withdrawal};
 use duolo_core::{AgentKind, Config, Permission};
 
 /// 被当成假 Agent 运行时，照着录下来的回答；平时什么也不做。
@@ -27,12 +28,26 @@ fn chat(fixture: &str, spec: Spec) -> Chat {
     .unwrap()
 }
 
-/// 一直取更新，直到 `done`。
+/// A tool call without its details.
+fn bare(entry: Entry) -> Entry {
+    match entry {
+        Entry::Tool { tool, target, .. } => Entry::Tool { tool, target, detail: None },
+        other => other,
+    }
+}
+
+/// Takes updates until `done`.
 fn until(chat: &mut Chat, what: &str, mut done: impl FnMut(&mut Chat, &[Update]) -> bool) -> Vec<Update> {
     let deadline = Instant::now() + Duration::from_secs(180);
     let mut all = Vec::new();
     loop {
-        all.extend(chat.take_updates());
+        // What it thought, and what each call was given and gave back, have tests of their own (`src/`).
+        let updates = chat.take_updates().into_iter().map(|update| match update {
+            Update::Entry(entry) => Update::Entry(bare(entry)),
+            Update::History(entries) => Update::History(entries.into_iter().map(bare).collect()),
+            other => other,
+        });
+        all.extend(updates.filter(|u| !matches!(u, Update::Entry(Entry::Thought(_)) | Update::Place { .. })));
         if done(chat, &all) {
             return all;
         }
@@ -57,13 +72,310 @@ fn messages_waiting_for_the_turn_can_be_taken_back() {
     assert!(c.take_queued().is_empty());
 }
 
-/// A message whose image is gone isn't sent: whoever shows the chat is told it failed, with nothing from the agent.
+fn lint() -> Outgoing {
+    Outgoing { delivery: Some(7), ..Outgoing::from("Also lint") }
+}
+
+fn sent(text: &str, delivery: Option<u64>) -> Update {
+    Update::Sent { text: text.into(), images: Vec::new(), delivery }
+}
+
+fn agent(text: &str) -> Update {
+    Update::Entry(Entry::Agent(text.into()))
+}
+
+/// A chat at work on "Run it", with "Also lint" sent meanwhile and handed to the agent.
+fn steered(protocol: Protocol, fixture: &str) -> (Chat, Vec<Update>) {
+    let mut c = chat(fixture, Spec { protocol, prompt: Some("Run it".into()), ..Spec::default() });
+    let before = until(&mut c, "the tool", |c, _| c.draft().tool.is_some());
+    c.send(lint());
+    (c, before)
+}
+
+/// Said and sent only: what the conversation shows.
+fn shown(updates: &[Update]) -> Vec<Update> {
+    let shows = |u: &&Update| matches!(u, Update::Sent { .. } | Update::Entry(_) | Update::TurnFailed(_));
+    updates.iter().filter(shows).cloned().collect()
+}
+
+fn tool(command: &str) -> Update {
+    Update::Entry(Entry::Tool { tool: "Bash".into(), target: command.into(), detail: None })
+}
+
+/// Something Claude left in the background ended and it goes on by itself. What the user sends then, it reads after
+/// that turn: stopped meanwhile, it must not read it at all.
 #[test]
-fn a_message_with_its_image_gone_raises_the_changes() {
-    let changes = std::sync::Arc::new(duolo_core::wake::Signal::new());
-    let mut c = chat("permission.txt", Spec { changes: Some(changes.clone()), ..Spec::default() });
+fn stopping_a_turn_of_its_own_holds_what_was_sent_behind_it() {
+    let spec = Spec { protocol: Protocol::Claude, ..Spec::default() };
+    let mut c = chat("claude-own-stop.txt", spec);
     until(&mut c, "the session", |c, _| c.status() == Status::Idle);
-    while changes.wait(Duration::from_millis(200)) {}
+    c.send("Run it");
+    until(&mut c, "a turn of its own", |c, u| u.contains(&agent("Started.")) && c.status() == Status::Working);
+    c.send(lint());
+    until(&mut c, "its own work", |c, _| c.draft().tool.is_some());
+    let waiting = c.waiting();
+    assert!(waiting.len() == 1 && waiting[0].removable && !waiting[0].message.held, "{waiting:?}");
+    c.cancel(|_| true);
+    let stopped = until(&mut c, "the stop", |c, _| c.status() == Status::Idle);
+    assert!(!stopped.iter().any(|u| matches!(u, Update::Sent { .. } | Update::TurnFailed(_))), "{stopped:?}");
+    assert_eq!(c.waiting()[0].message, Outgoing { held: true, ..lint() });
+    c.release();
+    let went = until(&mut c, "the next turn", |c, u| u.contains(&agent("Linted.")) && c.status() == Status::Idle);
+    assert_eq!(shown(&went), [sent("Also lint", Some(7)), agent("Linted.")]);
+}
+
+/// A message handed over is read within the second of two turns Claude took by itself: that ends the user's.
+#[test]
+fn a_message_read_in_a_turn_of_its_own_ends_with_it() {
+    let (mut c, _) = steered(Protocol::Claude, "claude-own-steer.txt");
+    let all = until(&mut c, "the end", |c, u| u.contains(&agent("Linted.")) && c.status() == Status::Idle);
+    assert_eq!(
+        shown(&all),
+        [tool("sleep 7"), agent("The first one ended."), sent("Also lint", Some(7)), agent("Linted.")]
+    );
+}
+
+/// The files are kept before the message goes, not while the agent may be changing them; a stop meanwhile holds it.
+#[test]
+fn the_files_are_kept_before_a_message_goes() {
+    static KEPT: AtomicUsize = AtomicUsize::new(0);
+    let keep_files = |_: &Path| {
+        std::thread::sleep(Duration::from_millis(300));
+        Some(format!("files-{}", KEPT.fetch_add(1, Ordering::SeqCst) + 1))
+    };
+    let spec = Spec {
+        protocol: Protocol::Claude,
+        prompt: Some("Add a page".into()),
+        keep_files: Some(keep_files),
+        ..Spec::default()
+    };
+    let mut c = chat("claude-rewind.txt", spec);
+    let mut all = Vec::new();
+    let mut answered = |c: &mut Chat, text: &str| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !(all.contains(&agent(text)) && c.status() == Status::Idle) {
+            for update in c.take_updates() {
+                let told = matches!(update, Update::Sent { .. });
+                assert!(!told || KEPT.load(Ordering::SeqCst) > 0, "sent before the files were kept");
+                all.push(update);
+            }
+            assert!(Instant::now() < end, "timed out: {all:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::mem::take(&mut all).into_iter().find_map(|u| match u {
+            Update::Place { files, .. } => files,
+            _ => None,
+        })
+    };
+    answered(&mut c, "Added.");
+    assert_eq!(KEPT.load(Ordering::SeqCst), 1);
+    c.send("Make it blue");
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!((c.status(), c.waiting().len()), (Status::Working, 1));
+    c.cancel(|_| true);
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(c.status() == Status::Idle && c.waiting()[0].message.held, "{:?}", c.waiting());
+    c.release();
+    assert_eq!(answered(&mut c, "It is blue.").as_deref(), Some("files-3"), "as they are when it goes");
+}
+
+/// What the user sends while the chat goes back waits until that is over.
+#[test]
+fn nothing_is_sent_while_the_chat_goes_back() {
+    let spec = Spec { protocol: Protocol::Claude, prompt: Some("Add a page".into()), ..Spec::default() };
+    let mut c = chat("claude-rewind.txt", spec);
+    until(&mut c, "the first turn", |c, u| u.contains(&agent("Added.")) && c.status() == Status::Idle);
+    c.send("Make it blue");
+    until(&mut c, "the second turn", |c, u| u.contains(&agent("It is blue.")) && c.status() == Status::Idle);
+    let step = c.rewind("c-1", "u".into()).expect("it is idle");
+    assert!(c.rewind("c-1", "u".into()).is_none(), "one at a time");
+    c.send("Make it green");
+    step.run().unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(c.take_updates().is_empty() && c.waiting().len() == 1);
+    drop(step);
+    let went = until(&mut c, "going on from there", |c, u| !u.is_empty() && c.status() == Status::Idle);
+    assert_eq!(shown(&went), [sent("Make it green", None), agent("It is green.")]);
+}
+
+/// As recorded with Claude Code 2.1.357: summing up says how much is left, and its summary is not a message.
+#[test]
+fn compacting_empties_the_context() {
+    let mut c = chat("claude-compact.txt", Spec { protocol: Protocol::Claude, ..Spec::default() });
+    until(&mut c, "the session", |c, _| c.status() == Status::Idle);
+    c.send("Answer only OK.");
+    until(&mut c, "the first turn", |c, u| !u.is_empty() && c.status() == Status::Idle);
+    assert_eq!(c.context().unwrap().tokens, 32_618);
+    c.send("/compact");
+    let all = until(&mut c, "summing up", |c, u| !u.is_empty() && c.status() == Status::Idle);
+    assert_eq!(shown(&all)[1..], [Update::Entry(Entry::Compacted)]);
+    let context = c.context().unwrap();
+    assert_eq!((context.tokens, context.window), (11_597, 1_000_000));
+}
+
+/// As recorded from the real one: a subagent and a command go on beside the turn, one of them past its end, and Claude
+/// takes a turn by itself when the subagent is done.
+#[test]
+fn background_tasks_show_and_stop_on_their_own() {
+    let spec = Spec { protocol: Protocol::Claude, ..Spec::default() };
+    let mut c = chat("claude-background.txt", spec);
+    until(&mut c, "the session", |c, _| c.status() == Status::Idle);
+    let commands = c.commands().expect("told with the handshake");
+    assert_eq!((commands[0].name.as_str(), commands[0].hint.as_str()), ("/compact", "[instructions]"));
+    c.send("Do these");
+    let mut details = Vec::new();
+    let mut calls = Vec::new();
+    let end = Instant::now() + Duration::from_secs(10);
+    // The subagent is done, and the turn Claude took on that is over.
+    while details.is_empty() || c.status() != Status::Idle {
+        assert!(Instant::now() < end, "{:?} {:?}", c.status(), c.background());
+        for update in c.take_updates() {
+            match update {
+                Update::Detail(detail) => details.push(detail),
+                Update::Entry(Entry::Tool { tool, detail: Some(detail), .. }) => calls.push((tool, *detail)),
+                _ => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let context = c.context().unwrap();
+    assert!(context.window == 1_000_000 && context.tokens > 10_000, "{context:?}");
+    let call = |name: &str| &calls.iter().find(|(tool, _)| tool == name).unwrap_or_else(|| panic!("{calls:?}")).1;
+    assert_eq!(call("Edit").files[0].patch, "@@ -1,1 +1,1 @@\n-hello\n+bye\n");
+    assert_eq!(call("Read").output.lines().next(), Some("1\thello"));
+    assert_eq!(details[0].id, call("Agent").id);
+    assert!(details[0].output.contains("a.txt"));
+    assert_eq!(details[0].steps[0].tool, "Bash");
+    let [sleep] = &c.background()[..] else { panic!("one left") };
+    assert!(sleep.command && sleep.stoppable && sleep.call == call("Bash").id, "{sleep:?}");
+    assert!(!c.stop_background("gone"));
+    assert!(c.stop_background(&sleep.id));
+    until(&mut c, "it to stop", |c, _| c.background().is_empty());
+    c.stop();
+}
+
+/// Sent while the agent works: it reads the message within the same turn, and only then is it in the conversation.
+#[test]
+fn a_message_sent_meanwhile_goes_into_the_running_turn() {
+    for (protocol, fixture, command) in
+        [(Protocol::Claude, "claude-steer.txt", "sleep 6"), (Protocol::Codex, "codex-steer.txt", "sleep 7")]
+    {
+        let (mut c, mut all) = steered(protocol, fixture);
+        all.extend(until(&mut c, "the end", |c, _| c.status() == Status::Idle));
+        assert_eq!(
+            shown(&all),
+            [sent("Run it", None), tool(command), sent("Also lint", Some(7)), agent("Done, linted.")],
+            "{fixture}"
+        );
+        assert!(c.waiting().is_empty());
+    }
+}
+
+/// Claude Code goes on by itself with a message it had not read when its turn ended: still at work until that is done.
+#[test]
+fn a_message_unread_when_the_turn_ends_starts_the_next() {
+    let (mut c, mut all) = steered(Protocol::Claude, "claude-steer-late.txt");
+    all.extend(until(&mut c, "the end", |c, _| c.status() == Status::Idle));
+    let shown = shown(&all);
+    assert_eq!(shown[1..], [tool("sleep 6"), agent("Done."), sent("Also lint", Some(7)), agent("Linted.")]);
+}
+
+/// Refused mid-turn, it goes as the next message.
+#[test]
+fn a_refused_message_waits_for_the_turn_to_end() {
+    let (mut c, mut all) = steered(Protocol::Codex, "codex-steer-refused.txt");
+    all.extend(until(&mut c, "the end", |c, _| c.status() == Status::Idle));
+    let shown = shown(&all);
+    assert_eq!(shown[1..], [tool("sleep 7"), agent("Done."), sent("Also lint", Some(7)), agent("Linted.")]);
+}
+
+/// Stopping keeps what the agent had not read, also what was handed to it already, until the user sends it.
+#[test]
+fn stopping_holds_the_messages_not_read_yet() {
+    for (protocol, fixture) in [
+        (Protocol::Claude, "claude-steer-stop.txt"),
+        (Protocol::Codex, "codex-steer-stop.txt"),
+        (Protocol::Acp, "permission.txt"),
+    ] {
+        let mut c = if protocol == Protocol::Acp {
+            let mut c = chat(fixture, Spec { prompt: Some("Run it".into()), ..Spec::default() });
+            until(&mut c, "the question", |c, _| c.status() == Status::Asking);
+            c.send(lint());
+            c
+        } else {
+            let (mut c, _) = steered(protocol, fixture);
+            // Handed over: Codex doesn't give it back, Claude Code does.
+            until(&mut c, "handing over", |c, _| c.draft().tool.is_some() && c.waiting().len() == 1);
+            std::thread::sleep(Duration::from_millis(300));
+            assert_eq!(c.waiting()[0].removable, protocol == Protocol::Claude, "{fixture}");
+            assert!(!c.waiting()[0].movable, "{fixture}: the agent has it");
+            c
+        };
+        assert!(!c.waiting()[0].message.held);
+        c.cancel(|_| true);
+        let stopped = until(&mut c, "the stop", |c, _| c.status() == Status::Idle);
+        assert!(!stopped.iter().any(|u| matches!(u, Update::Sent { .. } | Update::TurnFailed(_))), "{stopped:?}");
+        let waiting = c.waiting();
+        assert!(waiting.len() == 1 && waiting[0].removable && waiting[0].movable, "{fixture}: {waiting:?}");
+        assert_eq!(waiting[0].message, Outgoing { held: true, ..lint() });
+
+        assert!(c.send_now(7) && !c.send_now(8));
+        let went = until(&mut c, "the next turn", |c, u| {
+            c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+        });
+        assert!(went.contains(&sent("Also lint", Some(7))), "{fixture}: {went:?}");
+        assert!(c.waiting().is_empty());
+    }
+}
+
+/// Only the message chosen goes; the others stay held until the user goes on.
+#[test]
+fn held_messages_go_one_by_one_or_all_when_the_user_goes_on() {
+    let mut c = chat("permission.txt", Spec { prompt: Some("Run it".into()), ..Spec::default() });
+    until(&mut c, "the question", |c, _| c.status() == Status::Asking);
+    let numbered = |id, text: &str| Outgoing { delivery: Some(id), ..Outgoing::from(text) };
+    for (id, text) in [(1, "One"), (2, "Two"), (3, "Three"), (4, "Finding")] {
+        c.send(numbered(id, text));
+    }
+    let left = |c: &Chat| c.waiting().iter().map(|w| (w.message.delivery.unwrap(), w.message.held)).collect::<Vec<_>>();
+    let dropped = c.cancel(|m| m.delivery != Some(4));
+    assert_eq!(dropped, [numbered(4, "Finding")]);
+    assert_eq!(left(&c), [(1, true), (2, true), (3, true)]);
+    until(&mut c, "the stop", |c, _| c.status() == Status::Idle);
+
+    assert!(c.send_now(2));
+    let went = until(&mut c, "the second", |c, u| c.status() != Status::Working && !shown(u).is_empty());
+    assert!(went.contains(&sent("Two", Some(2))), "{went:?}");
+    assert_eq!(left(&c), [(1, true), (3, true)]);
+    // To the process that takes over, they are still held.
+    assert!(c.take_queued().iter().all(|m| m.held));
+}
+
+/// Handed to Claude Code, "Also lint" goes behind the message the user wants read now.
+#[test]
+fn sending_now_puts_the_others_behind() {
+    let (mut c, _) = steered(Protocol::Claude, "claude-steer-first.txt");
+    std::thread::sleep(Duration::from_millis(300));
+    // A command waits for the turn to end.
+    c.send(Outgoing { delivery: Some(8), ..Outgoing::from("/compact") });
+    assert!(c.send_now(8));
+    let mut all = until(&mut c, "the command", |_, u| u.iter().any(|u| matches!(u, Update::Sent { .. })));
+    all.extend(until(&mut c, "the end", |c, _| c.status() == Status::Idle));
+    let went: Vec<_> = all.into_iter().filter(|u| matches!(u, Update::Sent { .. })).collect();
+    assert_eq!(went, [sent("/compact", Some(8)), sent("Also lint", Some(7))]);
+}
+
+/// Findings handed to Codex, which gives nothing back: known not to have been read once the turn ends.
+#[test]
+fn stopping_tells_which_dropped_messages_were_not_read() {
+    let (mut c, _) = steered(Protocol::Codex, "codex-steer-stop.txt");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(c.cancel(|_| false).is_empty(), "Codex has it");
+    until(&mut c, "the stop", |c, u| c.status() == Status::Idle && u.contains(&Update::Withdrawn(lint())));
+    assert!(c.waiting().is_empty());
+}
+
+fn gone_image() -> Attachment {
     let image = duolo_core::Image {
         id: "gone".into(),
         mime: "image/png".into(),
@@ -74,7 +386,77 @@ fn a_message_with_its_image_gone_raises_the_changes() {
         key: None,
     };
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/no-such-image.png");
-    c.send(Outgoing { text: "Look".into(), images: vec![Attachment { image, path }], ..Outgoing::default() });
+    Attachment { image, path }
+}
+
+/// An image gone since the message was written: it isn't handed over without it, and the user hears why.
+#[test]
+fn a_message_with_its_image_gone_is_not_handed_over() {
+    let (mut c, _) = steered(Protocol::Codex, "codex-steer-stop.txt");
+    c.send(Outgoing { delivery: Some(9), images: vec![gone_image()], ..Outgoing::from("Look") });
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(c.waiting().iter().any(|w| w.message.delivery == Some(9) && w.removable), "still in Duolo");
+    assert!(c.send_now(9));
+    let all = until(&mut c, "the end", |c, _| c.status() == Status::Idle);
+    assert!(!all.iter().any(|u| matches!(u, Update::Sent { delivery: Some(9), .. })));
+    until(&mut c, "the next turn", |c, _| c.waiting().is_empty());
+}
+
+/// Taken back, but the agent never says whether it gave it back: it waits like before.
+#[test]
+fn a_message_the_agent_does_not_give_back_waits_again() {
+    let (c, _) = steered(Protocol::Claude, "claude-steer-now.txt");
+    std::thread::sleep(Duration::from_millis(300));
+    let Some(Withdrawal::Asked(told)) = c.withdraw(7) else { panic!("it was handed over") };
+    assert!(told.recv_timeout(Duration::from_millis(300)).is_err());
+    assert!(c.keep(7) && !c.keep(8));
+    assert_eq!(c.waiting().len(), 1);
+}
+
+/// "Send now" stops the turn, and the message goes next without another word.
+#[test]
+fn sending_now_stops_the_turn_and_goes_on_with_the_message() {
+    let (mut c, _) = steered(Protocol::Claude, "claude-steer-now.txt");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(c.send_now(7));
+    let all = until(&mut c, "the end", |c, _| c.status() == Status::Idle);
+    assert_eq!(shown(&all), [tool("sleep 6"), sent("Also lint", Some(7)), agent("Linted.")]);
+}
+
+/// Taking a message back: at once while Duolo has it, once the agent says so when it was handed over.
+#[test]
+fn a_waiting_message_can_be_taken_back() {
+    let (mut c, _) = steered(Protocol::Claude, "claude-steer-stop.txt");
+    std::thread::sleep(Duration::from_millis(300));
+    let Some(Withdrawal::Asked(told)) = c.withdraw(7) else { panic!("it was handed over") };
+    assert!(c.waiting().is_empty(), "gone from sight at once");
+    assert_eq!(told.recv_timeout(Duration::from_secs(20)).unwrap(), lint());
+    until(&mut c, "the update", |_, u| u.contains(&Update::Withdrawn(lint())));
+    assert!(c.withdraw(7).is_none());
+
+    let mut c = chat("permission.txt", Spec { prompt: Some("Run the tests".into()), ..Spec::default() });
+    until(&mut c, "the question", |c, _| c.status() == Status::Asking);
+    c.send(lint());
+    assert!(matches!(c.withdraw(7), Some(Withdrawal::Done(m)) if m == lint()));
+    assert!(c.waiting().is_empty());
+}
+
+/// Handed to an agent that is about to be replaced and not read: it is taken along.
+#[test]
+fn a_message_handed_over_and_not_read_goes_to_the_next_process() {
+    let (c, _) = steered(Protocol::Claude, "claude-steer-stop.txt");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(c.take_queued(), [lint()]);
+}
+
+/// A message whose image is gone isn't sent: whoever shows the chat is told it failed, with nothing from the agent.
+#[test]
+fn a_message_with_its_image_gone_raises_the_changes() {
+    let changes = std::sync::Arc::new(duolo_core::wake::Signal::new());
+    let mut c = chat("permission.txt", Spec { changes: Some(changes.clone()), ..Spec::default() });
+    until(&mut c, "the session", |c, _| c.status() == Status::Idle);
+    while changes.wait(Duration::from_millis(200)) {}
+    c.send(Outgoing { images: vec![gone_image()], ..Outgoing::from("Look") });
     assert!(changes.wait(Duration::from_secs(10)), "not raised");
     assert!(c.error().is_some());
 }
@@ -95,7 +477,7 @@ fn first_prompt_runs_and_permission_is_answered() {
         vec![
             Update::Session("s-1".into()),
             Update::Sent { text: "Run the tests".into(), images: Vec::new(), delivery: None },
-            Update::Entry(Entry::Tool { tool: "Bash".into(), target: "pnpm test".into() }),
+            Update::Entry(Entry::Tool { tool: "Bash".into(), target: "pnpm test".into(), detail: None }),
             Update::Entry(Entry::Agent("You chose once.".into())),
         ]
     );
@@ -251,7 +633,10 @@ fn grok_turn_with_permission() {
         c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
     }));
     assert_eq!(updates[0], Update::Session("01a21310-839f-7a13-b0ab-d4c5e3e5af96".into()));
-    assert!(updates.contains(&Update::Entry(Entry::Tool { tool: "Bash".into(), target: "ls".into() })), "{updates:#?}");
+    assert!(
+        updates.contains(&Update::Entry(Entry::Tool { tool: "Bash".into(), target: "ls".into(), detail: None })),
+        "{updates:#?}"
+    );
 }
 
 /// Hermes 0.23.6: asks before writing a file, then runs `ls`; the second run loads the session with its history.
@@ -883,6 +1268,114 @@ fn real_full_access(agent: &str) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Messages sent while a real agent works: read within the turn; kept by a stop, and read when sent again.
+fn real_steering(agent: &str) {
+    let dir = std::env::temp_dir().join(format!("duolo-chat-steer-{agent}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (registry, _) = Registry::load(&Config::default(), &dir.join("no-plugins"));
+    let plugin = registry.get(&AgentKind(agent.into())).unwrap();
+    let launch = plugin.chat().unwrap();
+    let mut c = Chat::spawn(Spec {
+        protocol: Protocol::from_name(&launch.protocol).unwrap(),
+        program: launch.program.clone(),
+        args: launch.args.clone(),
+        env: launch.env.clone(),
+        env_remove: registry.env_remove(),
+        cwd: dir.clone(),
+        prompt: Some("Run `sleep 6` in the shell (in the foreground), then say DONE.".into()),
+        permission: Permission::Full,
+        ..Spec::default()
+    })
+    .unwrap();
+    let running = |c: &mut Chat| c.draft().tool.is_some_and(|(_, target)| target.contains("sleep"));
+    let word = |text: &str, id| Outgoing { delivery: Some(id), ..Outgoing::from(text) };
+    let said = |u: &[Update], word: &str| {
+        u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(text)) if text.contains(word)))
+    };
+
+    until(&mut c, "the command", |c, _| running(c));
+    c.send(word("Also end your answer with the word BANANA.", 1));
+    let turn = until(&mut c, "the turn", |c, _| c.status() == Status::Idle);
+    assert!(said(&turn, "BANANA") && turn.iter().any(|u| matches!(u, Update::Sent { delivery: Some(1), .. })));
+
+    c.send("Run `sleep 30` in the shell (in the foreground), then say DONE.");
+    until(&mut c, "the long command", |c, _| running(c));
+    c.send(word("Reply only with the word CHERRY.", 2));
+    std::thread::sleep(Duration::from_secs(1));
+    c.cancel(|_| true);
+    let stopped = until(&mut c, "the stop", |c, _| c.status() == Status::Idle);
+    assert!(!stopped.iter().any(|u| matches!(u, Update::Sent { .. })), "{stopped:#?}");
+    assert!(matches!(&c.waiting()[..], [w] if w.message.held && w.message.delivery == Some(2)), "{:?}", c.waiting());
+    assert!(c.send_now(2));
+    let next = until(&mut c, "the next turn", |c, u| c.status() == Status::Idle && said(u, "CHERRY"));
+    assert!(next.iter().any(|u| matches!(u, Update::Sent { delivery: Some(2), .. })), "{next:#?}");
+
+    c.send("Run `sleep 30` in the shell (in the foreground), then say DONE.");
+    until(&mut c, "the long command", |c, _| running(c));
+    c.send(word("Reply only with the word LEMON.", 3));
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(c.send_now(3));
+    until(&mut c, "the message sent now", |c, u| c.status() == Status::Idle && said(u, "LEMON"));
+    assert!(c.waiting().is_empty());
+    c.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "needs a logged-in claude"]
+fn real_claude_steering() {
+    real_steering("claude");
+}
+
+/// Stopped while Claude goes on by itself after a background command: what was sent meanwhile is kept, not read.
+#[test]
+#[ignore = "needs a logged-in claude"]
+fn real_claude_own_turn() {
+    let dir = std::env::temp_dir().join(format!("duolo-chat-own-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (registry, _) = Registry::load(&Config::default(), &dir.join("no-plugins"));
+    let launch = registry.get(&AgentKind("claude".into())).unwrap().chat().unwrap();
+    let mut c = Chat::spawn(Spec {
+        protocol: Protocol::Claude,
+        program: launch.program.clone(),
+        args: launch.args.clone(),
+        env: launch.env.clone(),
+        env_remove: registry.env_remove(),
+        cwd: dir.clone(),
+        prompt: Some(
+            "Run `sleep 5` with the Bash tool and run_in_background true, then reply STARTED at once. When it has \
+             finished, run `sleep 20` in the foreground and then reply FINISHED."
+                .into(),
+        ),
+        permission: Permission::Full,
+        ..Spec::default()
+    })
+    .unwrap();
+    until(&mut c, "the first turn", |c, u| {
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Sent { .. }))
+    });
+    until(&mut c, "its own turn", |c, _| c.status() == Status::Working);
+    c.send(Outgoing { delivery: Some(1), ..Outgoing::from("Reply only with the word CHERRY.") });
+    until(&mut c, "its own command", |c, _| c.draft().tool.is_some_and(|(_, target)| target.contains("sleep 20")));
+    c.cancel(|_| true);
+    let stopped = until(&mut c, "the stop", |c, _| c.status() == Status::Idle);
+    assert!(!stopped.iter().any(|u| matches!(u, Update::Sent { .. })), "{stopped:#?}");
+    assert!(matches!(&c.waiting()[..], [w] if w.message.held && w.message.delivery == Some(1)), "{:?}", c.waiting());
+    assert!(c.send_now(1));
+    until(&mut c, "its answer", |c, u| {
+        let said = u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(text)) if text.contains("CHERRY")));
+        said && c.status() == Status::Idle
+    });
+    c.stop();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+#[ignore = "needs a logged-in codex"]
+fn real_codex_steering() {
+    real_steering("codex");
+}
+
 #[test]
 #[ignore = "needs gemini signed in or with an API key"]
 fn real_gemini() {
@@ -1208,7 +1701,7 @@ fn real_pi_extension_dialogs() {
         until(&mut c, command, |c, _| c.status() == Status::Asking);
         let ask = c.ask().unwrap();
         if command == "/duolocancel" {
-            c.cancel();
+            c.cancel(|_| true);
         }
         until(&mut c, "idle", |c, _| c.status() == Status::Idle);
         assert_eq!(c.error(), None);
@@ -1242,7 +1735,7 @@ fn pi_resumes_with_history_and_waits_through_retries() {
             Update::History(vec![
                 Entry::User("Previous".into()),
                 Entry::Agent("Saved answer".into()),
-                Entry::Tool { tool: "read".into(), target: "README.md".into() }
+                Entry::Tool { tool: "read".into(), target: "README.md".into(), detail: None }
             ]),
             Update::Session("session-1".into()),
             Update::ModelRefused("provider/missing".into())
@@ -1263,7 +1756,7 @@ fn pi_resumes_with_history_and_waits_through_retries() {
         [
             Update::Sent { text: "Choose".into(), images: vec![], delivery: Some(41) },
             Update::Entry(Entry::Agent("Checking.".into())),
-            Update::Entry(Entry::Tool { tool: "bash".into(), target: "pwd".into() }),
+            Update::Entry(Entry::Tool { tool: "bash".into(), target: "pwd".into(), detail: None }),
             Update::Entry(Entry::Agent("Picked Blue.".into())),
             Update::Sent { text: "Again".into(), images: vec![], delivery: Some(42) },
             // The refused turn is said once as an update too, for clients that only see the task's events.

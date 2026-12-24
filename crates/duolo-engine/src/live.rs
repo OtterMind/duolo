@@ -3708,8 +3708,7 @@ mod tests {
         engine.submit(key, "export").unwrap();
         wait_screen(&mut engine, key, "2. and tests");
         engine.submit(key, "next").unwrap();
-        wait_screen(&mut engine, key, "got:");
-        assert!(screen(&engine, key).contains("next"), "{}", screen(&engine, key));
+        wait_screen(&mut engine, key, "got:next");
     }
 
     /// 用户装在 `~/.duolo/agents/` 的插件：和内置的一样用，行为都按它的声明来。

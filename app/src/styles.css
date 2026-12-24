@@ -9241,6 +9241,7 @@ html[data-page-hidden] :is(
 .files-panel {
   flex: 1 1 0;
   min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
@@ -9380,6 +9381,54 @@ html[data-page-hidden] :is(
   min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.files-code-line.is-target {
+  background: var(--active);
+}
+.files-doc {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px 24px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.files-doc img {
+  max-width: 100%;
+}
+.files-image {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  padding: 16px;
+}
+.files-image img {
+  max-width: 100%;
+  max-height: 100%;
+  margin: auto;
+  object-fit: contain;
+}
+.files-page {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  background: #fff; /* fixed: pages that set no background are written for a white one */
+}
+/* A page would swallow the pointer while a divider is dragged over it. */
+.files-split.is-resizing .files-page {
+  pointer-events: none;
+}
+.files-note {
+  flex: none;
+  margin: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
 }
 .files-status-letter {
   flex: none;

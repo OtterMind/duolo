@@ -3981,7 +3981,15 @@ pub(crate) mod tests {
     #[test]
     fn two_processes_do_not_overwrite_each_other() {
         let (dir, mut app, project) = engine_with_repo();
-        let mut cli = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        let home = dir.path().join("home");
+        if cfg!(windows) {
+            // An agent that keeps its folder in use, as Windows programs do. Not every `sh` does: Git comes with two,
+            // and `usr\bin\sh.exe` lets its folder be moved.
+            let waits = "[agents.claude]\ncommand = \"cmd\"\nargs = [\"/d\", \"/c\", \"pause\"]\n";
+            std::fs::write(home.join("config.toml"), waits).unwrap();
+            app = Engine::open(Paths::at(&home)).unwrap();
+        }
+        let mut cli = Engine::open(Paths::at(&home)).unwrap();
         let from_cli = cli.create_task(&project, "From the CLI").unwrap();
         let from_app = app.create_task(&project, "From the app").unwrap();
         assert_ne!(from_cli, from_app);
@@ -3995,7 +4003,7 @@ pub(crate) mod tests {
         let key = app.state().task(from_app).unwrap().key(0);
         app.start_agent(key).unwrap();
         if cfg!(windows) {
-            // Windows 上目录被另一个进程的 Agent 占着，关不掉：说明原因，任务留着。
+            // The other process's agent keeps the folder in use, so it can't go: says why, and the task stays.
             let err = cli.close_task(from_app).unwrap_err();
             assert!(matches!(err.downcast_ref(), Some(UserError::FolderInUse { .. })), "{err:#}");
             assert!(cli.state().task(from_app).is_some());
@@ -4050,6 +4058,19 @@ pub(crate) mod tests {
         engine.attach_session(key, Some(session - 1), Box::new(|_| panic!("replayed a stale session"))).unwrap();
     }
 
+    /// What is started again once the resumed process has failed: starting `sh` and leaving it takes a busy Windows
+    /// machine more than a second.
+    fn retried(engine: &mut Engine) -> Vec<AgentKey> {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let again = engine.retry_failed_resumes();
+            if !again.is_empty() || Instant::now() >= deadline {
+                return again;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     #[test]
     fn failed_resume_starts_fresh() {
         let (dir, mut engine, project) = engine_with_repo();
@@ -4069,8 +4090,7 @@ pub(crate) mod tests {
         let mut engine = Engine::open(Paths::at(&home)).unwrap();
         engine.start_agent(key).unwrap();
         let first = engine.session_id(key).unwrap();
-        thread::sleep(Duration::from_millis(300));
-        assert_eq!(engine.retry_failed_resumes(), vec![key]);
+        assert_eq!(retried(&mut engine), vec![key]);
         assert!(engine.session_id(key).unwrap() > first);
         thread::sleep(Duration::from_millis(300));
         assert!(engine.agent_status(key).is_live());
@@ -4131,8 +4151,7 @@ pub(crate) mod tests {
             thread::sleep(Duration::from_millis(100));
         }
         engine.write(key, b"\r").unwrap();
-        thread::sleep(Duration::from_millis(300));
-        assert_eq!(engine.retry_failed_resumes(), vec![key]);
+        assert_eq!(retried(&mut engine), vec![key]);
         thread::sleep(Duration::from_millis(300));
         assert!(engine.agent_status(key).is_live());
     }

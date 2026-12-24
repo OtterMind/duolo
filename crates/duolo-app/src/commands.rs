@@ -1297,11 +1297,6 @@ pub async fn task_files(app: AppHandle, task: u64) -> Res<view::TaskFilesView> {
     blocking(app, move |state| host::task_files(&state.host, task)).await
 }
 
-#[tauri::command]
-pub async fn read_task_file(app: AppHandle, task: u64, path: String) -> Res<view::TaskFileContentView> {
-    blocking(app, move |state| host::read_task_file(&state.host, task, path)).await
-}
-
 /// A call from a plugin's own panel, on its behalf (`Host::ui_call`): the plugin's capabilities apply. Takes as
 /// long as the method needs (diffs, reviews), so off the main thread.
 #[tauri::command]
@@ -1399,7 +1394,8 @@ pub async fn path_readable(path: String) -> Res<bool> {
         .or_internal()
 }
 
-/// Resolve links against the task directory, including the task's own WSL distro.
+/// Resolve links against the task directory, including the task's own WSL distro. `reveal`: shows the file in the
+/// file manager instead of opening it.
 #[tauri::command]
 pub async fn open_document(
     app: AppHandle,
@@ -1408,31 +1404,77 @@ pub async fn open_document(
     host: Option<String>,
     task: Option<u64>,
     agent: Option<u32>,
+    reveal: Option<bool>,
 ) -> Res<()> {
     let distro = host.map(|id| crate::hosts::distro(&app.state::<AppState>(), &id)).transpose()?;
     blocking(app, move |state| {
-        let shell = task
-            .zip(agent)
-            .filter(|_| distro.is_none())
-            .and_then(|(task, agent)| state.engine().session(key(task, agent))?.pid());
-        let base = shell.and_then(crate::platform::terminal_directory).unwrap_or_else(|| PathBuf::from(worktree));
-        crate::platform::open_document(&path, &base.to_string_lossy(), distro.as_deref()).map_err(|err| {
-            if err.kind() == std::io::ErrorKind::PermissionDenied {
-                let path = if let Some(relative) = path.strip_prefix("~/") {
-                    duolo_core::process::home_dir().join(relative)
-                } else {
-                    base.join(path)
-                }
-                .display()
-                .to_string();
-                UserError::ProjectAccessDenied { path }
-            } else {
-                UserError::CannotOpenFile { path }
-            }
-        })?;
+        let base = document_base(state, worktree, distro.as_deref(), task, agent);
+        let open = if reveal == Some(true) { crate::platform::reveal_document } else { crate::platform::open_document };
+        open(&path, &base.to_string_lossy(), distro.as_deref()).map_err(|err| document_error(err, path, &base))?;
         Ok(())
     })
     .await
+}
+
+/// A file for the side panel. `path` is resolved like in `open_document`, against `cwd`, the folder it was printed in
+/// (default: the terminal's, else the task's). `line` is in the part of a long file returned; `exact`: see
+/// `Previews::view`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn view_document(
+    app: AppHandle,
+    path: String,
+    worktree: String,
+    cwd: Option<String>,
+    host: Option<String>,
+    task: Option<u64>,
+    agent: Option<u32>,
+    line: Option<usize>,
+    exact: Option<bool>,
+) -> Res<view::DocumentView> {
+    let distro = host.map(|id| crate::hosts::distro(&app.state::<AppState>(), &id)).transpose()?;
+    blocking(app, move |state| {
+        let base = match cwd {
+            Some(cwd) => PathBuf::from(cwd),
+            None => document_base(state, worktree.clone(), distro.as_deref(), task, agent),
+        };
+        let view = state.previews.view(
+            &path,
+            &base.to_string_lossy(),
+            &worktree,
+            distro.as_deref(),
+            line,
+            exact == Some(true),
+        );
+        Ok(view.map_err(|err| document_error(err, path, &base))?)
+    })
+    .await
+}
+
+/// The folder paths printed in a terminal are relative to: its shell's when known, else the task's.
+fn document_base(
+    state: &AppState,
+    worktree: String,
+    distro: Option<&str>,
+    task: Option<u64>,
+    agent: Option<u32>,
+) -> PathBuf {
+    let shell = task
+        .zip(agent)
+        .filter(|_| distro.is_none())
+        .and_then(|(task, agent)| state.engine().session(key(task, agent))?.pid());
+    shell.and_then(crate::platform::terminal_directory).unwrap_or_else(|| PathBuf::from(worktree))
+}
+
+fn document_error(err: std::io::Error, path: String, base: &std::path::Path) -> UserError {
+    if err.kind() != std::io::ErrorKind::PermissionDenied {
+        return UserError::CannotOpenFile { path };
+    }
+    let path = match path.strip_prefix("~/") {
+        Some(relative) => duolo_core::process::home_dir().join(relative),
+        None => base.join(path),
+    };
+    UserError::ProjectAccessDenied { path: path.display().to_string() }
 }
 
 /// 在终端里打开目录。

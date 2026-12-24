@@ -71,7 +71,8 @@
 - **环境变量**：macOS / Linux 从登录 shell 读（`shell_env.rs`），PATH 用 shell 的，其他的只补没有的。桌面应用不等它就开窗口
   （参考 Orca、T3 Code）：先用上次缓存的（`shell-env.json`，只存找程序和语言用的变量，不存密钥、代理），在后台读 shell，
   读到的交给之后启动的进程（`duolo_core::process::set_shell_env`，不改本进程的环境变量）；启动 Agent、终端的命令先等第一次读完，
-  最多 5 秒（`await_shell_env`，不拿着引擎的锁）。没有缓存（第一次启动）也一样，只是先用启动时的环境和常见安装位置。
+  最多 5 秒（`await_shell_env`，不拿着引擎的锁）。第一次没读到就马上再读一次（最多 30 秒），重启后自动恢复的 Agent
+  会等到这一次有结果（`await_shell_env_to_resume`），免得缺了代理、密钥。没有缓存（第一次启动）也一样，只是先用启动时的环境和常见安装位置。
   读 shell 时带 `DUOLO_SHELL_ENV_PROBE=1`，shell 配置可以据此跳过提示符这类慢的东西。`duolo serve` 仍然先读完再开始。
 
 ## 数据流

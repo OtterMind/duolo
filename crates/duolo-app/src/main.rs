@@ -254,8 +254,8 @@ fn main() {
             // Agents that were running when Duolo restarted to update pick up where they were.
             let handle = app.handle().clone();
             thread::spawn(move || {
-                // With the user's variables, read from the login shell in the meantime.
-                duolo_core::process::await_shell_env();
+                // With the user's variables, read from the login shell in the meantime, even when it is slow.
+                duolo_core::process::await_shell_env_to_resume();
                 let resumed = duolo_engine::ops::resume_after_restart(&handle.state::<AppState>().engine);
                 if !resumed.is_empty() {
                     eprintln!("resumed {} agents after the restart", resumed.len());

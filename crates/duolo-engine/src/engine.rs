@@ -2060,6 +2060,8 @@ impl Engine {
         self.changes.raise();
         let project = self.state.project(&task.project).map(|p| p.root.clone());
         let repo = task.repo.clone().or_else(|| project.clone());
+        // Said now: when closing fails the task stays, without this chat.
+        self.end_cut_short(|key| key.task == id);
         let sessions = self.sessions.extract_if(|key, _| key.task == id).map(|(_, session)| session).collect();
         let chats = self.chats.extract_if(|key, _| key.task == id).map(|(_, chat)| chat).collect();
         let own_folder = self.owns_folder(&task);
@@ -3138,6 +3140,18 @@ impl Engine {
         self.diffs.pending(task)
     }
 
+    /// The chats of `which` are about to be stopped: says which turns a lost connection cut short ([`Engine::say_cut_short`]).
+    fn end_cut_short(&mut self, which: impl Fn(&AgentKey) -> bool) {
+        let cut = self.chats.iter().filter(|(key, chat)| which(key) && chat.is_cut_short());
+        for key in cut.map(|(key, _)| *key).collect::<Vec<_>>() {
+            self.drain_chat(key);
+            if let Some(chat) = self.chats.get(&key) {
+                chat.take_queued();
+            }
+            self.say_cut_short(key);
+        }
+    }
+
     /// Stop all agents and reviews and wait for their process trees.
     pub fn shutdown(&mut self) {
         self.take_shutdown()();
@@ -3149,8 +3163,7 @@ impl Engine {
     pub fn take_shutdown(&mut self) -> impl FnOnce() + Send + 'static + use<> {
         self.quitting = true;
         self.poll_reviews();
-        let cut: Vec<AgentKey> = self.chats.iter().filter(|(_, c)| c.is_cut_short()).map(|(key, _)| *key).collect();
-        cut.into_iter().for_each(|key| self.drain_chat(key));
+        self.end_cut_short(|_| true);
         let sessions = self.sessions.drain().map(|(_, session)| session).collect();
         let chats = self.chats.drain().map(|(_, chat)| chat).collect();
         let reviews = self.reviews.drain().map(|(_, review)| review).collect::<Vec<_>>();

@@ -64,6 +64,8 @@ registry = "cursor"
 # step"), one said after a complete answer ("WritableIterable is closed") and usage ("[resource_exhausted]").
 connection_errors = [
   "Error: RetriableError: [unavailable]",
+  "Error: RetriableError: [internal] HTTP/2 keepalive ping timed out",
+  "Error: RetriableError: [aborted] Client network socket disconnected",
   "Error: RetriableError: [canceled] http/2 stream closed",
   "Error: RetriableError: [deadline_exceeded]",
   "Error: RetriableError: Connection stalled",

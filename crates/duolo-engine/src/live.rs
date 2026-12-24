@@ -1577,6 +1577,7 @@ impl Engine {
         let submitting = self.live.submitting.remove(&key).filter(|s| s.delay.is_some()).map(|s| s.message);
         let held = self.live.held.remove(&key).and_then(|h| h.unsent);
         let in_chat = self.chats.get(&key).map(duolo_chat::Chat::take_queued).unwrap_or_default();
+        self.say_cut_short(key);
         let pending = self.live.pending.remove(&key).unwrap_or_default();
         let taken: Vec<Outgoing> = submitting.or(held).into_iter().chain(in_chat).chain(pending).collect();
         self.requeue_findings(key, &taken);
@@ -1615,6 +1616,7 @@ impl Engine {
         }
         self.drain_chat(key);
         let dropped = self.chats.get(&key).map(duolo_chat::Chat::take_queued).unwrap_or_default();
+        self.say_cut_short(key);
         self.forget_rewrites(key, &dropped);
         self.drop_findings_of(key, &dropped);
         self.requeue_findings(key, &[]);
@@ -1629,6 +1631,7 @@ impl Engine {
         self.drain_chat(key);
         let Some(chat) = self.chats.get(&key) else { return };
         let carried = chat.take_queued();
+        self.say_cut_short(key);
         self.requeue_findings(key, &carried);
         if !carried.is_empty() {
             let queue = self.live.pending.entry(key).or_default();

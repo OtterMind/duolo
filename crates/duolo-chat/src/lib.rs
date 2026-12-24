@@ -640,7 +640,8 @@ impl Chat {
     }
 
     /// The error of a turn that waits to be told to go on, which it then isn't: for a chat about to be replaced or
-    /// ended, so that whoever does can say what happened.
+    /// ended, so that whoever does can say what happened. After [`Chat::take_queued`]: its turn is over then, and what
+    /// is still queued goes to this agent.
     pub fn take_cut(&self) -> Option<String> {
         let cut = self.link.inner().cut.take();
         self.link.shared.wake.notify_all();
@@ -1173,6 +1174,11 @@ impl Link {
     /// It didn't take the model asked for.
     fn model_refused(&self, model: &str) {
         self.inner().updates.push(Update::ModelRefused(model.to_string()));
+    }
+
+    /// The user stopped this turn. A stop just before the agent was given its prompt found no turn to stop.
+    fn is_cancelled(&self) -> bool {
+        self.inner().cancelled
     }
 
     /// 协议报的错误类型。

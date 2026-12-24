@@ -63,10 +63,15 @@ impl Conversation {
     }
 
     /// The turn is over: when the last piece of what the agent said begins with one of `errors`, takes it out of the
-    /// conversation and returns it. Only a piece of its own: the same words within what the model writes stay.
+    /// conversation and returns it. Only a piece of its own, one line after an empty one: the same words within what the
+    /// model writes stay.
     pub fn cut_error(&mut self, errors: &[String]) -> Option<String> {
         let pending = self.pending.as_mut().filter(|p| !p.user)?;
-        let error = pending.text[pending.last_piece..].trim().to_string();
+        let piece = &pending.text[pending.last_piece..];
+        let error = piece.trim().to_string();
+        if !piece.starts_with("\n\n") || error.contains('\n') {
+            return None;
+        }
         if !errors.iter().any(|start| error.starts_with(start.as_str())) {
             return None;
         }

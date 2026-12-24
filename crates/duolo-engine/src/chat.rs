@@ -132,15 +132,14 @@ impl Engine {
         self.available_agent(&self.plugin_of(key)?.kind())?;
         // Queued again before the start (kept also when it fails: they go when it is started again), so the start
         // sees what still waits: a prompt it gives again replaces its copy, findings on one that waits stay with it.
-        // A turn cut short by a lost connection goes on in the new process, before anything else.
         let cut = self.chats.get(&key).is_some_and(Chat::is_cut_short);
         self.preserve_unsent(key);
-        if cut {
-            let go_on = duolo_core::t("chat.connectionLost").into();
-            self.live.pending.entry(key).or_default().insert(0, go_on);
-        }
         self.sessions.remove(&key);
         self.chats.remove(&key);
+        // A turn cut short by a lost connection goes on in the new process, before anything else.
+        if cut {
+            self.queue_first(key, duolo_core::t("chat.connectionLost"));
+        }
         self.forget_runtime(key);
         self.keep_session.insert(key);
         self.start_agent(key)
@@ -421,7 +420,11 @@ impl Engine {
         if !said.is_empty() {
             self.chat_updates(key, said);
         }
-        // Its turn was cut short and won't go on here: said, or the work would look finished.
+    }
+
+    /// `key`'s chat is being dropped or replaced: a turn cut short by a lost connection won't go on in it. Said, or the
+    /// work would look finished. After its queue is taken ([`Chat::take_cut`]).
+    pub(crate) fn say_cut_short(&mut self, key: AgentKey) {
         if let Some(text) = self.chats.get(&key).and_then(Chat::take_cut) {
             self.record(key.task, EventKind::AgentError { agent: key.agent, text });
         }
@@ -897,7 +900,7 @@ submit_delay_ms = 400
         let (_dir, mut engine, project) = engine_with_protocol("lost-connection.txt", "acp", errors);
         let opts = crate::TaskOptions { writer: Some(AgentKind("fake".into())), ..Default::default() };
         let mut tasks = Vec::new();
-        for title in ["Replaced", "Ended"] {
+        for title in ["Replaced", "Ended", "Closed"] {
             let task = engine.create_task_with(&project, title, &opts).unwrap();
             engine.set_surface(task, Surface::Chat).unwrap();
             tasks.push(engine.writer_key(task).unwrap());
@@ -912,9 +915,16 @@ submit_delay_ms = 400
             engine.live.log.since(key.task, 0).unwrap().iter().filter(|e| e.kind == error).count()
         };
         assert_eq!(said(&engine, tasks[0]), 0, "not while it waits");
+        engine.live.pending.entry(tasks[0]).or_default().push("Then run the tests".into());
         engine.relaunch(tasks[0]).unwrap();
         assert_eq!(said(&engine, tasks[0]), 1);
-        assert_eq!(engine.queued_texts(tasks[0]).unwrap(), [duolo_core::t("chat.connectionLost")]);
+        let go_on = duolo_core::t("chat.connectionLost");
+        assert_eq!(engine.queued_texts(tasks[0]).unwrap(), [go_on.as_str(), "Then run the tests"]);
+        assert_eq!(engine.queued_messages(tasks[0]), 1, "Duolo's own isn't shown as the user's");
+        // Closing it may fail, and the task stays.
+        let closing = engine.begin_close(tasks[2].task).unwrap();
+        assert_eq!(said(&engine, tasks[2]), 1);
+        drop(closing);
         engine.shutdown();
         assert_eq!(said(&engine, tasks[1]), 1);
     }

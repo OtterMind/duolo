@@ -156,7 +156,11 @@ impl Driver for Acp {
         let prompt =
             json!({"sessionId": link.session(), "prompt": content(message, self.images.load(Ordering::Relaxed))?});
         link.sent(message);
-        let result = wait(&link.rpc.request("session/prompt", prompt), None);
+        let reply = link.rpc.request("session/prompt", prompt);
+        if link.is_cancelled() {
+            self.interrupt(link);
+        }
+        let result = wait(&reply, None);
         if let Err(failure) = &result {
             self.refused(link, failure);
         }

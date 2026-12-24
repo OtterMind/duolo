@@ -177,6 +177,8 @@ fn only_a_lost_connection_goes_on() {
     assert!(lost(LOST));
     assert!(lost("Error: RetriableError: [canceled] http/2 stream closed with error code CANCEL (0x8)"));
     assert!(lost("Error: RetriableError: Stream ended without turnEnded — connection likely dropped mid-stream"));
+    assert!(lost("Error: RetriableError: [internal] HTTP/2 keepalive ping timed out after 5000ms"));
+    assert!(lost("Error: RetriableError: [aborted] Client network socket disconnected before secure TLS connection"));
     assert!(!lost("Error: RetriableError: WritableIterable is closed"));
     assert!(!lost("Error: RetriableError: [internal] Failed to run step, exceeded max retries"));
     assert!(!lost("Error: RetriableError: [resource_exhausted] Error"));
@@ -191,6 +193,19 @@ fn a_chat_replaced_while_it_waits_gives_its_error_once() {
     assert!(!c.is_cut_short() && c.take_cut().is_none());
     updates.extend(c.take_updates());
     assert_eq!(updates, first_turn());
+}
+
+/// What still waits is taken before the error, for the next process: the turn ends once the error is taken.
+#[test]
+fn a_chat_replaced_while_it_waits_gives_its_queue_too() {
+    let mut c = loses_connection(&[Duration::from_secs(60)]);
+    c.send("Then run the tests");
+    let mut updates = until(&mut c, "the first turn", |c, _| c.is_cut_short());
+    assert_eq!(c.take_queued(), [Outgoing::from("Then run the tests")]);
+    assert!(c.is_cut_short() && c.take_cut().is_some());
+    updates.extend(until(&mut c, "the end", |c, _| c.status() == Status::Idle));
+    updates.extend(c.take_updates());
+    assert_eq!(updates, first_turn(), "nothing more goes to this agent");
 }
 
 #[test]

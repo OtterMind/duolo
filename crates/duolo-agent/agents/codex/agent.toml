@@ -11,7 +11,7 @@ minimum_version = "0.136.0"
 default = "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
 windows = "irm https://chatgpt.com/codex/install.ps1 | iex"
 # On Windows its installer puts it under LOCALAPPDATA (install.ps1, as Orca and T3 Code also look).
-bin_dirs = ["~/.local/bin", "{LOCALAPPDATA}/Programs/OpenAI/Codex/bin"]
+bin_dirs = ["~/.local/bin", "{CODEX_INSTALL_DIR}", "{LOCALAPPDATA}/Programs/OpenAI/Codex/bin"]
 # The Codex and ChatGPT desktop apps carry the CLI (as Orca uses it): with one of them installed, Codex needs no
 # install. Only when the user installed no CLI of their own.
 bundled = [

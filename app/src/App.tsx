@@ -1124,6 +1124,7 @@ export function App() {
         onInstallUpdate={installUpdate}
         agentUpdates={agentUpdates}
         onDismissAgentUpdate={dismissAgentUpdate}
+        onRefreshEnv={refreshEnv}
         view={view}
         focusSearch={focusSearch}
         onNewTask={newTask}
@@ -1272,6 +1273,7 @@ export function App() {
         <SettingsDialog
           accessPath={current?.task.worktree ?? userProjects(snap)[0]?.root}
           env={env}
+          onRefreshEnv={refreshEnv}
           appUpdate={appUpdate}
           updating={updating}
           onInstallUpdate={installUpdate}
@@ -1396,6 +1398,7 @@ function chatLoginOption(id: string): AgentOption {
     id,
     name,
     installed: true,
+    command: "",
     reviews: false,
     install: "",
     tooOld: null,

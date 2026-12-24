@@ -13,6 +13,8 @@ icon_color = "#2e9c6a"
 [install]
 default = "curl -fsSL https://cli.devin.ai/install.sh | bash"
 windows = "irm https://cli.devin.ai/install.ps1 | iex"
+# On Windows its installer (install.ps1) puts it there.
+bin_dirs = ["{LOCALAPPDATA}/devin/cli/bin"]
 update_args = ["update"]
 
 [account]

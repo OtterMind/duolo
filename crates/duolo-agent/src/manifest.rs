@@ -172,6 +172,9 @@ pub struct Install {
     pub update_reinstalls: bool,
     /// 在 npm 上发布的包名，用来查最新版本（设置的"关于"里显示有没有新版本）。没写时不查。
     pub npm: Option<String>,
+    /// A command of the same product that isn't enough for Duolo: when only it is found, the user hears what is
+    /// missing rather than that nothing is installed.
+    pub part: Option<String>,
 }
 
 impl Install {

@@ -12,6 +12,8 @@ command = "autohand"
 [install]
 default = "curl -fsSL https://autohand.ai/install.sh | bash"
 windows = "irm https://autohand.ai/install.ps1 | iex"
+# On Windows its installer (install.ps1) puts it there; the variable moves it.
+bin_dirs = ["{AUTOHAND_INSTALL_DIR}", "{LOCALAPPDATA}/autohand"]
 
 [start]
 prompt = "paste"

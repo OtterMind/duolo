@@ -247,9 +247,25 @@ impl Plugin {
         self.manifest.install.npm.as_deref()
     }
 
+    /// The part of the product found on this computer when its own command isn't, see `[install].part`. Looks through
+    /// the PATH: not under the engine's lock.
+    pub fn installed_part(&self) -> Option<&str> {
+        self.manifest.install.part.as_deref().filter(|part| process::find(part).is_some())
+    }
+
     /// The folders official install scripts put the command in; one naming a variable this system lacks is left out.
+    /// On Windows also as the registry has the variable now: an installer run since Duolo started may have used it.
     pub fn bin_dirs(&self) -> Vec<std::path::PathBuf> {
-        self.manifest.install.bin_dirs.iter().map(|d| expand(d)).filter(|d| !d.as_os_str().is_empty()).collect()
+        let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+        for dir in &self.manifest.install.bin_dirs {
+            let now = expand_with(dir, |name| registry_var(name).or_else(|| own_var(name)));
+            for dir in [expand(dir), now] {
+                if !dir.as_os_str().is_empty() && !dirs.contains(&dir) {
+                    dirs.push(dir);
+                }
+            }
+        }
+        dirs
     }
 
     /// Its command is the one a desktop app carries (found nowhere else): updating it there isn't the user's to do,
@@ -1346,6 +1362,25 @@ fn window_of(windows: &std::collections::BTreeMap<String, u64>, model: &str) -> 
 /// A declared path: `~` is the home folder, `{VAR}` an environment variable, `{package:<family>}` where that
 /// Microsoft Store app is installed. Empty when one of them isn't there.
 fn expand(path: &str) -> std::path::PathBuf {
+    expand_with(path, own_var)
+}
+
+fn own_var(name: &str) -> Option<String> {
+    process::var_os(name).and_then(|value| value.into_string().ok())
+}
+
+/// The variable as the Windows registry has it now, which this process's environment may be older than.
+fn registry_var(name: &str) -> Option<String> {
+    #[cfg(windows)]
+    return duolo_core::win_registry::environment(name).into_iter().next();
+    #[cfg(not(windows))]
+    {
+        let _ = name;
+        None
+    }
+}
+
+fn expand_with(path: &str, var: impl Fn(&str) -> Option<String>) -> std::path::PathBuf {
     let mut out = String::new();
     let mut rest = path;
     if let Some(tail) = rest.strip_prefix("~/").or_else(|| rest.strip_prefix("~\\")) {
@@ -1359,7 +1394,7 @@ fn expand(path: &str) -> std::path::PathBuf {
         let name = &rest[start + 1..start + len];
         let value = match name.strip_prefix("package:") {
             Some(family) => process::store_package_root(family).map(|dir| dir.display().to_string()),
-            None => process::var_os(name).and_then(|value| value.into_string().ok()),
+            None => var(name),
         };
         match value {
             Some(value) => out.push_str(&value),

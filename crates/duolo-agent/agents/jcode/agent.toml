@@ -12,6 +12,8 @@ command = "jcode"
 [install]
 default = "curl -fsSL https://jcode.sh/install | bash"
 windows = "irm https://jcode.sh/install.ps1 | iex"
+# On Windows its installer (install.ps1) puts it there.
+bin_dirs = ["{LOCALAPPDATA}/jcode/bin"]
 
 [start]
 prompt = "paste"

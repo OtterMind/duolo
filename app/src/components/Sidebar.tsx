@@ -86,6 +86,7 @@ interface Props {
   /** Installed agents with a newer release: counted on the same button. */
   agentUpdates: AgentUpdate[];
   onDismissAgentUpdate(agent: string, version: string): void;
+  onRefreshEnv(): void;
   view: View;
   /** 每次变化时把焦点放到搜索框（⌘K）。 */
   focusSearch: number;
@@ -583,6 +584,7 @@ export function Sidebar(props: Props) {
           onInstallUpdate={props.onInstallUpdate}
           agents={props.agentUpdates}
           onDismiss={props.onDismissAgentUpdate}
+          onRefreshEnv={props.onRefreshEnv}
           liveUsing={(agent) =>
             allTasks(snap).filter((task) => task.agents.some((a) => a.kind === agent && isLive(a.status))).length
           }

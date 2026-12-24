@@ -63,9 +63,12 @@ pub fn record(app: &AppHandle, result: &Result<Vec<(AgentKind, Option<String>)>>
     change(app, |updates| updates.record(now, result));
 }
 
-/// No hint for `version` of `agent` until a newer one comes out.
-pub fn dismiss(app: &AppHandle, agent: &str, version: &str) {
-    change(app, |updates| updates.dismiss(agent, version));
+/// No hint for `version` of `agent` until a newer one comes out; `unreachable` when an update ended without reaching it.
+pub fn dismiss(app: &AppHandle, agent: &str, version: &str, unreachable: bool) {
+    change(app, |updates| match unreachable {
+        true => updates.unreachable(agent, version),
+        false => updates.dismiss(agent, version),
+    });
 }
 
 fn change(app: &AppHandle, edit: impl FnOnce(&mut AgentUpdates)) {
@@ -83,7 +86,12 @@ fn change(app: &AppHandle, edit: impl FnOnce(&mut AgentUpdates)) {
 
 pub fn view(app: &AppHandle) -> AgentUpdatesView {
     let updates = lock(&app.state::<State>().updates).clone();
-    AgentUpdatesView { enabled: enabled(app), latest: updates.latest, dismissed: updates.dismissed }
+    AgentUpdatesView {
+        enabled: enabled(app),
+        latest: updates.latest,
+        dismissed: updates.dismissed,
+        unreachable: updates.unreachable,
+    }
 }
 
 /// "Check for agent updates in the background" (on when never set).

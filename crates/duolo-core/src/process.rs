@@ -28,6 +28,10 @@ static EXTRA_DIRS: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 /// folder is named by its version) while Duolo runs.
 static FALLBACKS: RwLock<Vec<Fallback>> = RwLock::new(Vec::new());
 
+/// Where the user said a program is (Settings → Agents), by its name. Used only when it is on no PATH and in none of
+/// [`EXTRA_DIRS`]: one installed the usual way later goes ahead of it.
+static CHOSEN: RwLock<Vec<(OsString, PathBuf)>> = RwLock::new(Vec::new());
+
 /// How long where a fallback was found (or not) is trusted before looking again (Orca's figure).
 const FALLBACK_TTL: Duration = Duration::from_secs(30);
 
@@ -173,6 +177,27 @@ pub fn set_fallback(program: impl Into<OsString>, locate: impl Fn() -> Vec<PathB
     forget_found(Some(&program));
 }
 
+/// The user says `program` is the file at `path`, whatever it is called; None takes that back. See [`CHOSEN`].
+pub fn set_chosen(program: impl Into<OsString>, path: Option<PathBuf>) {
+    let program = program.into();
+    let mut chosen = CHOSEN.write().unwrap_or_else(|p| p.into_inner());
+    chosen.retain(|(name, _)| *name != program);
+    chosen.extend(path.map(|path| (program.clone(), path)));
+    drop(chosen);
+    forget_found(Some(&program));
+}
+
+/// Where the user said `program` is, when that is the one in use. As last looked for ([`find_known`]).
+pub fn chosen_in_use(program: impl AsRef<OsStr>) -> Option<PathBuf> {
+    let program = program.as_ref();
+    chosen(program).filter(|path| find_known(program).as_ref() == Some(path))
+}
+
+fn chosen(program: &OsStr) -> Option<PathBuf> {
+    let chosen = CHOSEN.read().unwrap_or_else(|p| p.into_inner());
+    chosen.iter().find(|(name, _)| name == program).map(|(_, path)| path.clone()).filter(|path| path.is_file())
+}
+
 /// Whether `program` is found only where a desktop app carries it ([`set_fallback`]): it isn't the user's own to
 /// update there.
 pub fn found_in_app(program: impl AsRef<OsStr>) -> bool {
@@ -186,7 +211,8 @@ fn fallback(program: &OsStr) -> Option<PathBuf> {
     fallbacks.iter().find(|f| same(&f.program)).and_then(Fallback::find)
 }
 
-/// A child's PATH: the login shell's PATH (see [`ShellEnv`]) or this process's, then [`EXTRA_DIRS`]. Otherwise a command
+/// A child's PATH: the login shell's PATH (see [`ShellEnv`]) or this process's, then [`EXTRA_DIRS`], then the folders
+/// of the programs the user chose ([`CHOSEN`]: a portable Node has its commands beside it). Otherwise a command
 /// found in those directories still can't find the others it runs itself (`#!/usr/bin/env node` looking for node).
 /// None when it would be this process's own (inherited as it is).
 pub fn search_path() -> Option<OsString> {
@@ -195,7 +221,13 @@ pub fn search_path() -> Option<OsString> {
     let current = base_path();
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&current).collect();
     let before = dirs.len();
-    dirs.extend(extra.iter().filter(|dir| !std::env::split_paths(&current).any(|d| d == **dir)).cloned());
+    let chosen = CHOSEN.read().unwrap_or_else(|p| p.into_inner());
+    let chosen = chosen.iter().filter(|(_, path)| path.is_file()).filter_map(|(_, path)| path.parent());
+    for dir in extra.iter().map(PathBuf::as_path).chain(chosen) {
+        if !dirs.iter().any(|d| d == dir) {
+            dirs.push(dir.to_path_buf());
+        }
+    }
     (late || dirs.len() > before).then(|| std::env::join_paths(dirs).ok()).flatten()
 }
 
@@ -204,8 +236,10 @@ pub fn search_path() -> Option<OsString> {
 /// Nothing looks again on a timer: every [`find`] (an environment check, a start) leaves its answer here.
 #[derive(Default)]
 struct Found {
-    /// Raised by [`forget_found`]: a search that started before it doesn't leave its answer.
+    /// Raised by [`forget_found`] for all: a search that started before it doesn't leave its answer.
     generation: u64,
+    /// When [`forget_found`] was last told of one program: the same, for searches of that one only.
+    forgotten: HashMap<OsString, Instant>,
     /// When each was looked for (the search's start), and the answer.
     programs: HashMap<OsString, (Instant, Option<PathBuf>)>,
 }
@@ -215,7 +249,8 @@ impl Found {
     /// installed in between would be missing again.
     fn keep(&mut self, program: &OsStr, generation: u64, started: Instant, path: Option<PathBuf>) {
         let newer = self.programs.get(program).is_some_and(|(at, _)| *at > started);
-        if self.generation == generation && !newer {
+        let forgotten = self.forgotten.get(program).is_some_and(|at| *at >= started);
+        if self.generation == generation && !forgotten && !newer {
             self.programs.insert(program.to_os_string(), (started, path));
         }
     }
@@ -232,10 +267,15 @@ fn found_cache() -> MutexGuard<'static, Found> {
 /// The places looked in changed, for `only` this program or for all: they are looked for again when next asked for.
 fn forget_found(only: Option<&OsStr>) {
     let mut found = found_cache();
-    found.generation += 1;
     match only {
-        Some(program) => drop(found.programs.remove(program)),
-        None => found.programs.clear(),
+        Some(program) => {
+            found.programs.remove(program);
+            found.forgotten.insert(program.to_os_string(), Instant::now());
+        }
+        None => {
+            found.generation += 1;
+            found.programs.clear();
+        }
     }
 }
 
@@ -314,6 +354,7 @@ fn search(program: &OsStr) -> Option<PathBuf> {
             let paths = (!extra.is_empty()).then(|| std::env::join_paths(extra.iter()).ok()).flatten()?;
             which::which_in(program, Some(paths), std::env::current_dir().ok()?).ok()
         })
+        .or_else(|| chosen(program))
         .or_else(|| fallback(program))
 }
 
@@ -1160,6 +1201,12 @@ mod tests {
         assert_eq!(found.programs[program].1, path);
         found.keep(program, 1, after + Duration::from_millis(1), None);
         assert_eq!(found.programs[program].1, None, "uninstalled");
+        // The user chose where another program is while this one was looked for: only that one's answer is stale.
+        let (other, later) = (OsStr::new("other"), after + Duration::from_millis(2));
+        found.forgotten.insert(other.into(), later);
+        found.keep(other, 1, after, None);
+        found.keep(program, 1, later, Some("/bin/tool".into()));
+        assert!(!found.programs.contains_key(other) && found.programs[program].1.is_some());
     }
 
     /// A known place is trusted only while the program is there; new places to look in forget what was missing.
@@ -1233,6 +1280,31 @@ mod tests {
         let runtime = package_family("OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt");
         assert_eq!(runtime.as_deref(), Some("OpenAI.CodexPrimaryRuntime.v26-1123-915-0_3k8sg7r9htsxt"));
         assert_eq!(package_family("Not.A.Package"), None);
+    }
+
+    /// Where the user said a program is: whatever the file is called, until it is gone or taken back.
+    #[test]
+    fn finds_a_program_where_the_user_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("renamed-by-hand.exe");
+        std::fs::write(&file, "").unwrap();
+        let program = "duolo-test-chosen";
+        assert_eq!((find(program), chosen_in_use(program)), (None, None));
+        set_chosen(program, Some(file.clone()));
+        let on_path = || std::env::split_paths(&search_path().unwrap_or_default()).any(|d| d == dir.path());
+        assert!(on_path(), "what is beside it is found by it");
+        assert_eq!((find(program), chosen_in_use(program)), (Some(file.clone()), Some(file.clone())));
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!((find(program), chosen_in_use(program)), (None, None), "moved away");
+        std::fs::write(&file, "").unwrap();
+        set_chosen(program, None);
+        assert_eq!(find(program), None);
+        assert!(!on_path());
+        // One found the usual way goes ahead.
+        set_chosen("git", Some(file.clone()));
+        assert_ne!(find("git"), Some(file));
+        assert_eq!(chosen_in_use("git"), None);
+        set_chosen("git", None);
     }
 
     #[test]

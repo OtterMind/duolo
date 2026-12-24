@@ -2194,6 +2194,10 @@ body.is-resizing * {
   flex: none;
   margin-right: 12px;
 }
+.settings-fold-top > .icon-btn {
+  flex: none;
+  margin-right: 6px;
+}
 .settings-fold.is-missing .settings-fold-head > :first-child {
   opacity: 0.55;
 }

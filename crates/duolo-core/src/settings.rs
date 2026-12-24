@@ -68,6 +68,9 @@ pub struct Settings {
     /// 每种 Agent 启动时多设的环境变量（终端和聊天模式都设）。
     #[serde(default)]
     pub agent_env: BTreeMap<String, BTreeMap<String, String>>,
+    /// Where the user said an agent's program is, by plugin id, for one Duolo doesn't find by itself.
+    #[serde(default)]
+    pub agent_locations: BTreeMap<String, std::path::PathBuf>,
     /// 侧边栏的项目按你最近动过的排；没有设置过时按你拖好的顺序。
     #[serde(default)]
     pub projects_by_recent: Option<bool>,
@@ -231,6 +234,7 @@ impl Default for Settings {
             agent_permissions: BTreeMap::new(),
             agent_args: BTreeMap::new(),
             agent_env: BTreeMap::new(),
+            agent_locations: BTreeMap::new(),
             projects_by_recent: None,
             theme: None,
             theme_light: None,

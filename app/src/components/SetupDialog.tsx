@@ -10,6 +10,7 @@ import { agentOptions, firstSetupStep, type AgentOption } from "../lib/agents";
 import { notifySetupReady } from "../lib/setup";
 import { terminalFamily, terminalTheme } from "../lib/terminals";
 import { AgentIcon } from "./AgentIcon";
+import { LocateAgent } from "./LocateAgent";
 
 /** A failed install also says who could still install it: an agent on this computer (`helpers`), or the user's AI. */
 type Phase = { kind: "running" } | { kind: "done" } | { kind: "failed"; why: string; helpers?: string[] };
@@ -77,6 +78,8 @@ export function SetupDialog({
   /** The last environment check: the names of the agents that could help. */
   const [env, setEnv] = useState<Check[] | null>(null);
   const [copied, setCopied] = useState(false);
+  /** The program the user chose is being checked: starting anything else now would be cut off by its answer. */
+  const [locating, setLocating] = useState(false);
   /** What "Copy for your AI" copies, fetched when the install fails: the click must write it at once (WebKit). */
   const [aiPrompt, setAiPrompt] = useState<string | null>(null);
   /** Helpers asked already: each is offered once, so two can't take turns. */
@@ -207,7 +210,7 @@ export function SetupDialog({
     if (needsSignIn) return setRun((r) => ({ step: "login", n: r.n + 1 }));
     if (finished === "login" && fresh.signedIn === false) return setPhase({ kind: "failed", why: t("setup.failed") });
     setPhase({ kind: "done" });
-    notifySetupReady(agent.id);
+    notifySetupReady(agent.id, env?.find((c) => c.kind === "agent" && c.agent === agent.id));
   };
 
   useEffect(() => {
@@ -296,11 +299,23 @@ export function SetupDialog({
             {phase.why}
           </p>
         )}
+        {phase.kind === "failed" && phase.helpers && !agent.installed && !agent.tooOld && (
+          // Installed after all, where Duolo doesn't look: goes on as after an install that worked.
+          <div className="setup-help">
+            <span className="settings-hint">{t("agentLocate.hint")}</span>
+            <LocateAgent
+              agent={agent}
+              onBusy={setLocating}
+              onLocated={() => void next("install", { success: true })}
+              onError={helpFailed}
+            />
+          </div>
+        )}
         {phase.kind === "failed" && phase.helpers && (
           <div className="setup-help">
             <span className="setup-help-title">{t("setup.helpTitle")}</span>
             {helper && (
-              <button className="btn small" onClick={() => askHelper(helper)}>
+              <button className="btn small" disabled={locating} onClick={() => askHelper(helper)}>
                 <Sparkles size={13} strokeWidth={1.75} />
                 {t("setup.askHelper", { helper: nameOf(helper), agent: agent.name })}
               </button>
@@ -333,6 +348,7 @@ export function SetupDialog({
               </button>
               <button
                 className="btn primary"
+                disabled={locating}
                 onClick={() => {
                   setPhase({ kind: "running" });
                   setRun((r) => ({ ...r, n: r.n + 1 }));

@@ -1,6 +1,6 @@
 // The environment check (which agents are installed, signed in…) and where it is, for the whole app.
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { loadPlugins } from "./plugins";
 import { api, type Check } from "./api";
@@ -45,4 +45,27 @@ export function useEnvironment(): Environment {
     );
   }, []);
   return { env, status, check };
+}
+
+/** While something showing the agents' versions is open, coming back to the window checks at most this often. */
+const FRESH_MIN_MS = 15 * 1000;
+
+/**
+ * For what shows which agents are installed and their versions: checks the environment as it opens, and again when the
+ * user comes back to the window with it open (they may have updated an agent in a terminal). Nothing runs once closed.
+ */
+export function useFreshEnv(refresh: () => void) {
+  const run = useRef(refresh);
+  run.current = refresh;
+  useEffect(() => {
+    let last = Date.now();
+    run.current();
+    const onFocus = () => {
+      if (Date.now() - last < FRESH_MIN_MS) return;
+      last = Date.now();
+      run.current();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
 }

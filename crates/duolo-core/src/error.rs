@@ -81,6 +81,10 @@ pub enum UserError {
     CustomAgentIncomplete,
     #[error("{kind} was not added in Settings, so it cannot be removed there")]
     AgentNotRemovable { kind: String },
+    #[error("{file} is not {command}")]
+    AgentLocationWrong { file: String, command: String },
+    #[error("{file} did not answer --version")]
+    AgentLocationFailed { file: String, command: String },
     #[error("{agent} has no build for this system in the ACP Registry")]
     AcpNoBuild { agent: String },
     #[error("{agent} is no longer in the ACP Registry")]
@@ -418,6 +422,8 @@ impl UserError {
             Self::TerminalInChat => "terminalInChat",
             Self::CustomAgentIncomplete => "customAgentIncomplete",
             Self::AgentNotRemovable { .. } => "agentNotRemovable",
+            Self::AgentLocationWrong { .. } => "agentLocationWrong",
+            Self::AgentLocationFailed { .. } => "agentLocationFailed",
             Self::AcpNoBuild { .. } => "acpNoBuild",
             Self::AcpNotListed { .. } => "acpNotListed",
             Self::AcpBadBuild { .. } => "acpBadBuild",
@@ -593,6 +599,10 @@ impl UserError {
             }
             Self::UnknownAction { kind } | Self::ActionNeedsApproval { kind } | Self::AgentNotRemovable { kind } => {
                 params.insert("kind", kind.clone());
+            }
+            Self::AgentLocationWrong { file, command } | Self::AgentLocationFailed { file, command } => {
+                params.insert("file", file.clone());
+                params.insert("command", command.clone());
             }
             Self::VoiceNotConfigured | Self::LinkNotConfigured | Self::ReviewNotConfigured => {
                 params.insert("config", data_path(|paths| paths.config_file()));
@@ -830,6 +840,8 @@ mod tests {
             UserError::TerminalInChat,
             UserError::CustomAgentIncomplete,
             UserError::AgentNotRemovable { kind: "k".into() },
+            UserError::AgentLocationWrong { file: "f".into(), command: "c".into() },
+            UserError::AgentLocationFailed { file: "f".into(), command: "c".into() },
             UserError::AcpNoBuild { agent: "a".into() },
             UserError::AcpNotListed { agent: "a".into() },
             UserError::AcpBadBuild { agent: "a".into(), detail: "d".into() },

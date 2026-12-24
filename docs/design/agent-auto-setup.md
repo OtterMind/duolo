@@ -70,6 +70,14 @@
   和 unix 上的 `shell_env::refresh_path` 是对称的，放在 `duolo-app/src/platform.rs` 或 `shell_env` 旁边的 Windows 实现里。
 - **Windows 常见安装位置**：和 unix 的 `install_dirs` 一样，补上 `%APPDATA%\npm`、`%LOCALAPPDATA%\pnpm`、`~\.local\bin`、
   `~\scoop\shims`、`%LOCALAPPDATA%\Volta\bin`，以及 nvm-windows 和 fnm 当前用的那个版本。
+- **用户换过的全局目录**：`npm config set prefix D:\…` 之后命令装在那里，npm 不会把它加进 PATH。读 `~/.npmrc`、Node 旁边的 `etc\npmrc`
+  里的 `prefix`（pnpm 的 `global-bin-dir`），以及注册表里的 `NPM_CONFIG_PREFIX`、`PNPM_HOME`、`VOLTA_HOME`、`BUN_INSTALL`、`SCOOP`、`UV_TOOL_BIN_DIR`。
+  只读文件和注册表，不运行 `npm prefix -g`（Windows 上要几百毫秒到一秒）。
+- **官方安装脚本的目录**：Windows 上的默认目录和能换目录的变量（`CODEX_INSTALL_DIR`、`KIMI_INSTALL_DIR`……）写进各插件的 `bin_dirs`。
+  脚本一般会写进用户 PATH，写不成或用户不让写时靠它找到。
+- **都找不到的**：用户自己选程序在哪（设置 → Agent 的文件夹图标，或安装失败的窗口里）。存在设置的 `agent_locations` 里，排在 PATH 和常见目录
+  后面，按命令名找到它（`process::set_chosen`）。先核对文件名、运行一次 `--version`，选成桌面客户端或 `dsh` 时说明要选哪个。
+- **装了一半的**：DeepSeek Harness 官方的 `dsh` 不带终端界面，Duolo 用的是 `dsh-tui`。只找到前者时（`[install].part`）说明还缺什么，不说"未安装"。
 - **认出客户端**：给有桌面客户端的 Agent 补 `[account].apps`，写上 macOS 和 Windows 的路径
   （Antigravity、CodeBuddy、Qoder、Cursor、Kiro……，每个路径都要先核实再写）。codex 补上 Windows 上 ChatGPT、Codex 客户端的位置。
 - **客户端里自带的 CLI**（以后做，要先核实）：有的客户端里带着 CLI 程序。插件可以声明 `[install].bundled = { macos = [...], windows = [...] }`，

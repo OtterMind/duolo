@@ -4,6 +4,8 @@ import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: async () => "/tools/reviewer-a" }));
+
 import "../styles.css";
 import { api, type Check, type Task } from "../lib/api";
 import { agentOptions } from "../lib/agents";
@@ -159,6 +161,42 @@ describe("SetupDialog", () => {
       stop();
     }
   });
+  it("goes on once the user shows where it is, after an install Duolo doesn't find", async () => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+    const start = vi.spyOn(api, "setupStart").mockResolvedValue({ run: 8, account: null });
+    vi.spyOn(api, "setupStop").mockResolvedValue();
+    vi.spyOn(api, "setupResize").mockResolvedValue();
+    vi.spyOn(api, "setupAiPrompt").mockResolvedValue("");
+    let found = false;
+    let checked = () => {};
+    const set = vi.spyOn(api, "setAgentLocation").mockImplementation(
+      () => new Promise<void>((resolve) => (checked = () => ((found = true), resolve()))),
+    );
+    const ready = vi.fn();
+    const stop = onSetupReady(ready);
+    const checkEnv = async () => [agent("reviewer-a", "Reviewer A", found)];
+    const option = agentOptions(await checkEnv())[0];
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => root!.render(<SetupDialog agent={option} step="install" checkEnv={checkEnv} onClose={() => {}} />));
+    await vi.waitFor(() => expect(start).toHaveBeenCalled());
+    await act(() => emit("setup-exit", { run: 8, success: true }));
+    const choose = () =>
+      [...document.querySelectorAll<HTMLButtonElement>(".setup-help button")].find((b) => b.textContent === "Choose file…");
+    await vi.waitFor(() => expect(choose()).toBeDefined());
+    await act(async () => choose()!.click());
+    expect(set).toHaveBeenCalledWith("reviewer-a", "/tools/reviewer-a");
+    // Its answer would cut off whatever else was started meanwhile.
+    const retry = [...document.querySelectorAll<HTMLButtonElement>(".setup-dialog button")].find((b) => b.textContent === "Try again");
+    expect(retry!.disabled).toBe(true);
+    await act(async () => checked());
+    await vi.waitFor(() => expect(document.querySelector(".setup-title")?.textContent).toContain("Reviewer A is ready"));
+    // Told with what its own check found, which the app's shared one may not have yet.
+    expect(ready).toHaveBeenCalledWith("reviewer-a", expect.objectContaining({ ok: true, version: "1.0.0" }));
+    stop();
+    act(() => root!.unmount());
+    root = null;
+    await settle();
+  });
   // An npm agent the user's Node is too old for: the dialog says which Node it needs, and another agent on this
   // computer installs it in the same window, or the user copies what happened for their own AI.
   it("hands a failed install to another agent, or to the user's AI", async () => {
@@ -232,8 +270,9 @@ describe("SetupDialog", () => {
       await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
       if (helper) {
         await act(() => emit("setup-exit", { run, success: false, helpers: ["writer-agent"] }));
-        const help = () => document.querySelector<HTMLButtonElement>(".setup-help button");
-        await vi.waitFor(() => expect(help()?.textContent).toContain("Let Writer install it"));
+        const help = () =>
+          [...document.querySelectorAll<HTMLButtonElement>(".setup-help button")].find((b) => b.textContent === "Let Writer install it");
+        await vi.waitFor(() => expect(help()).toBeDefined());
         act(() => help()!.click());
         await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2));
       }
@@ -243,7 +282,7 @@ describe("SetupDialog", () => {
         await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(steps.length + 1));
         expect(ready).not.toHaveBeenCalled();
       } else {
-        await vi.waitFor(() => expect(ready).toHaveBeenCalledWith(initial.agent));
+        await vi.waitFor(() => expect(ready).toHaveBeenCalledWith(initial.agent, expect.objectContaining({ agent: initial.agent })));
         if (step === "update") expect(document.querySelector(".setup-result")?.textContent).toContain("Reviewer A is installed.");
       }
       expect(start.mock.calls.map((call) => call[1])).toEqual(login ? [...steps, "login"] : steps);

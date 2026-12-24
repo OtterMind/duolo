@@ -886,6 +886,7 @@
   "chat.allowAlways": "Selalu izinkan",
   "chat.allowSession": "Izinkan untuk sesi ini",
   "chat.deny": "Tolak",
+  "chat.connectionLost": "Koneksi ke model terputus sehingga langkah terakhirmu terhenti. Periksa dulu sampai mana pekerjaanmu (mungkin ada file yang baru setengah diedit atau perintah yang belum selesai), lalu lanjutkan.",
   "chat.sessionNotPickedUp": "Mode obrolan tidak dapat melanjutkan percakapan sebelumnya, jadi berhenti tanpa memulai yang baru. Beralih kembali ke terminal untuk melanjutkannya, atau mulai percakapan baru.",
   "chat.sessionNotPickedUpChatOnly": "Percakapan sebelumnya tidak dapat dilanjutkan, jadi obrolan berhenti tanpa memulai yang baru. Percakapan baru akan diberi tahu tugas ini dan isi percakapan sejauh ini.",
   "chat.newConversation": "Percakapan baru",

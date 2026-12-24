@@ -886,6 +886,7 @@
   "chat.allowAlways": "Luôn cho phép",
   "chat.allowSession": "Cho phép trong phiên này",
   "chat.deny": "Từ chối",
+  "chat.connectionLost": "Kết nối tới mô hình bị ngắt nên bước vừa rồi của bạn bị gián đoạn. Hãy kiểm tra xem đã làm đến đâu (có thể tệp mới sửa được một nửa hoặc lệnh chưa chạy xong), rồi tiếp tục.",
   "chat.sessionNotPickedUp": "Chế độ trò chuyện không tiếp nối được cuộc trò chuyện trước nên đã dừng, không mở cuộc mới. Chuyển lại sang terminal để tiếp tục ở đó, hoặc bắt đầu cuộc trò chuyện mới.",
   "chat.sessionNotPickedUpChatOnly": "Không tiếp nối được cuộc trò chuyện trước nên đã dừng, không mở cuộc mới. Cuộc trò chuyện mới sẽ được biết nhiệm vụ này và những gì đã nói đến giờ.",
   "chat.newConversation": "Cuộc trò chuyện mới",

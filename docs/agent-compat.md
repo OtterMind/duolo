@@ -341,6 +341,16 @@ Cursor（`cursor-agent acp`）、Droid（`droid exec --output-format acp`）、K
 Qoder（`qodercli --acp`）的聊天模式按 ACP Registry 给的命令接上了，`real_chat_commands` 的 ACP 握手都通过；还没登录，没跑过真实的对话
 （要用户先登录：`cursor-agent login`、`droid` 里登录或 `FACTORY_API_KEY`、`kiro-cli login` 或 `KIRO_API_KEY`、`auggie auth login`、
 `qodercli login`）。Devin、Autohand、Muse、Mistral Vibe 的终端接不回会话，切换会丢对话，没接聊天模式，要用聊天就从 ACP Registry 加。
+
+Cursor 的 ACP 断线后不重试（终端里会重试）：把 `\n\nError: RetriableError: …` 作为单独一块文字发出，然后照样返回 `end_turn`
+（读 2026.12.23 的包核对的，没在真实断线时跑过）。协议里没有别的信号，所以只有这一处看它说的字：`[chat].connection_errors`
+写明开头，只认这一轮最后、单独成块、空一行后只有一行的那段，模型自己写的话是一小段一小段来的，不会被当成它。只写确实是断线的几种：
+`RetriableError` 里还有重试也没用的（`[internal] Failed to run step`）、答完了才报的（`WritableIterable is closed`）。
+认出来就从对话里拿掉，等一会儿让它先检查做到哪里再接着做（`Link::waits_to_go_on`）；用户点停止就不再自动继续，这期间来的消息
+（用户的、Duolo 自己的通知）和干活时一样排到后面。连着三次什么都没做成、或者一句话里一共续了十次，算这一轮失败。
+等的时候换了进程（切到终端）由新进程接着做，退出了就把原因记进对话；新开的会话不带这句话。
+它改了措辞就退回到只显示那行字。等它自己会重试或返回错误，就删掉这一条。
+
 Devin CLI 3000.16.16 在测试机上启动后不输出任何东西（连 `--help` 也是），原因还没查清。
 
 ### TRAE CLI

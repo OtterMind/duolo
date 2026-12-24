@@ -47,6 +47,8 @@ struct Pending {
     user: bool,
     id: Option<String>,
     text: String,
+    /// Where in `text` the last piece that came begins (see [`Conversation::cut_error`]).
+    last_piece: usize,
 }
 
 /// 一次工具调用。`kind` 是 ACP 的工具种类，没有时用 `title` 的第一个词当工具名（见 [`tool_name`]）。
@@ -80,11 +82,29 @@ impl Conversation {
         let same = self.pending.as_ref().is_some_and(|p| p.user == user && (id.is_none() || p.id.as_deref() == id));
         if !same {
             self.flush();
-            self.pending = Some(Pending { user, id: id.map(str::to_string), text: String::new() });
+            self.pending = Some(Pending { user, id: id.map(str::to_string), text: String::new(), last_piece: 0 });
         }
         if let Some(pending) = &mut self.pending {
+            pending.last_piece = pending.text.len();
             pending.text.push_str(chunk);
         }
+    }
+
+    /// The turn is over: when the last piece of what the agent said begins with one of `errors`, takes it out of the
+    /// conversation and returns it. Only a piece of its own, one line after an empty one: the same words within what the
+    /// model writes stay.
+    pub fn cut_error(&mut self, errors: &[String]) -> Option<String> {
+        let pending = self.pending.as_mut().filter(|p| !p.user)?;
+        let piece = &pending.text[pending.last_piece..];
+        let error = piece.trim().to_string();
+        if !piece.starts_with("\n\n") || error.contains('\n') {
+            return None;
+        }
+        if !errors.iter().any(|start| error.starts_with(start.as_str())) {
+            return None;
+        }
+        pending.text.truncate(pending.last_piece);
+        Some(error)
     }
 
     /// The agent finished a passage, `text` being all of it: it replaces the one being streamed when that is this
@@ -98,7 +118,7 @@ impl Conversation {
         if !same {
             self.flush();
         }
-        self.pending = Some(Pending { user: false, id: id.map(str::to_string), text: text.to_string() });
+        self.pending = Some(Pending { user: false, id: id.map(str::to_string), text: text.to_string(), last_piece: 0 });
         self.flush();
     }
 
@@ -395,6 +415,26 @@ mod tests {
             c.take(),
             vec![Entry::Agent("OK".into()), Entry::Agent("Next".into()), Entry::Agent("Something else".into())]
         );
+    }
+
+    #[test]
+    fn only_an_error_said_in_one_piece_at_the_end_is_cut() {
+        let errors = ["Error: Lost:".to_string()];
+        let said = |pieces: &[&str]| {
+            let mut c = Conversation::new(Path::new("/work/demo"));
+            pieces.iter().for_each(|piece| c.text(false, None, piece));
+            let cut = c.cut_error(&errors);
+            c.finish_turn();
+            (cut, c.take())
+        };
+        let agent = |text: &str| vec![Entry::Agent(text.into())];
+        assert_eq!(said(&["Editing.", "\n\nError: Lost: PING"]), (Some("Error: Lost: PING".into()), agent("Editing.")));
+        assert_eq!(said(&["\n\nError: Lost: PING"]), (Some("Error: Lost: PING".into()), vec![]));
+        // The model's own words, in pieces as it writes them, or not at the end.
+        assert_eq!(said(&["Error:", " Lost: PING"]), (None, agent("Error: Lost: PING")));
+        assert_eq!(said(&["Error: Lost: PING", " means"]), (None, agent("Error: Lost: PING means")));
+        assert_eq!(said(&["Error: Other"]), (None, agent("Error: Other")));
+        assert_eq!(said(&[]), (None, vec![]));
     }
 
     #[test]

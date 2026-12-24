@@ -886,6 +886,7 @@
   "chat.allowAlways": "Immer erlauben",
   "chat.allowSession": "Für diese Sitzung erlauben",
   "chat.deny": "Ablehnen",
+  "chat.connectionLost": "Die Verbindung zum Modell ist abgebrochen, dadurch wurde dein letzter Schritt unterbrochen. Prüfe zuerst, wie weit du gekommen bist (eine Datei kann nur halb bearbeitet oder ein Befehl nicht fertig sein), und mach dann weiter.",
   "chat.sessionNotPickedUp": "Der Chatmodus konnte das bisherige Gespräch nicht übernehmen und hat angehalten, ohne ein neues zu beginnen. Wechsle zurück zum Terminal, um es dort fortzusetzen, oder beginne ein neues Gespräch.",
   "chat.sessionNotPickedUpChatOnly": "Das bisherige Gespräch konnte nicht übernommen werden; der Chat hat angehalten, ohne ein neues zu beginnen. Ein neues Gespräch erfährt die Aufgabe und alles bisher Gesagte.",
   "chat.newConversation": "Neues Gespräch",

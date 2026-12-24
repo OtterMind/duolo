@@ -284,6 +284,7 @@ env = { TOY_NO_UPDATE = "1" }
 # resume_session_args = ["--resume", "{session}"]  # 只有接回会话靠启动参数的协议（claude）要写
 # instructions_args = []                         # 聊天模式追加说明的参数；不写时用 [start] 的，命令不认的写成 []（例如 goose acp）
 # instructions_meta = '{"antigravity":{"systemPrompt":{"append":{instructions_json}}}}'  # ACP：开会话（新开、接回）时带的 _meta，说明换进 {instructions_json}
+# connection_errors = ["Error: RetriableError: [unavailable]"]  # ACP：断线后它把这一轮当正常结束、只留一段以此开头的文字时写（Cursor）：Duolo 等 2、10、30 秒让它接着做，连着三次什么都没做成才算失败。只写确实是断线的，这段文字要是它单独发出的一整块
 # continues_terminal = false                    # 聊天模式接不上终端里开的会话（只知道 Duolo 起的名字）：开始过的对话不切到聊天模式
 # ACP 接回会话：支持 session/load 的用它（带历史记录）；只支持 session/resume 的用它（不回放历史，接着对话）
 # resume_args = ["--continue"]                     # 同上，接回这个目录里最近的一次

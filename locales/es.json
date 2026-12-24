@@ -886,6 +886,7 @@
   "chat.allowAlways": "Permitir siempre",
   "chat.allowSession": "Permitir en esta sesión",
   "chat.deny": "Denegar",
+  "chat.connectionLost": "Se cortó la conexión con el modelo y tu último paso quedó interrumpido. Comprueba hasta dónde llegaste (puede haber un archivo a medio editar o un comando sin terminar) y luego continúa.",
   "chat.sessionNotPickedUp": "El modo chat no pudo retomar la conversación anterior, así que se detuvo sin empezar una nueva. Vuelve a la terminal para continuarla allí, o empieza una conversación nueva.",
   "chat.sessionNotPickedUpChatOnly": "No se pudo retomar la conversación anterior, así que el chat se detuvo sin empezar una nueva. Una conversación nueva recibe la tarea y lo dicho hasta ahora.",
   "chat.newConversation": "Nueva conversación",

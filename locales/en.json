@@ -886,6 +886,7 @@
   "chat.allowAlways": "Always allow",
   "chat.allowSession": "Allow for this session",
   "chat.deny": "Deny",
+  "chat.connectionLost": "The connection to the model dropped, which cut your last step short. Check how far you got (a file may be half-edited or a command unfinished), then continue.",
   "chat.sessionNotPickedUp": "Chat mode couldn't pick up the earlier conversation, so it stopped without starting a new one. Switch back to the terminal to continue it there, or start a new conversation.",
   "chat.sessionNotPickedUpChatOnly": "Chat couldn't pick up the earlier conversation, so it stopped without starting a new one. A new conversation is told the task and what was said so far.",
   "chat.newConversation": "New conversation",

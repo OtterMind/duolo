@@ -886,6 +886,7 @@
   "chat.allowAlways": "Consenti sempre",
   "chat.allowSession": "Consenti per questa sessione",
   "chat.deny": "Nega",
+  "chat.connectionLost": "La connessione al modello è caduta e ha interrotto il tuo ultimo passaggio. Controlla fin dove eri arrivato (un file può essere modificato a metà o un comando non completato), poi continua.",
   "chat.sessionNotPickedUp": "La modalità chat non è riuscita a riprendere la conversazione precedente e si è fermata senza avviarne una nuova. Torna al terminale per continuarla lì, oppure avvia una nuova conversazione.",
   "chat.sessionNotPickedUpChatOnly": "Non è stato possibile riprendere la conversazione precedente, quindi la chat si è fermata senza avviarne una nuova. Una nuova conversazione riceve l'attività e quanto detto finora.",
   "chat.newConversation": "Nuova conversazione",

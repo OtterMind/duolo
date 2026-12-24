@@ -158,10 +158,24 @@ pub struct Spec {
     pub acp_model_list: Option<String>,
     /// The selected provider may accept models outside its advertised catalog.
     pub allow_unlisted_model: bool,
+    /// How the text begins that ends a turn cut short by a lost connection, for an agent that reports such a turn as
+    /// finished (`[chat].connection_errors` of its plugin). It is then told to go on.
+    pub connection_errors: Vec<String>,
+    /// How long to wait before each time in a row it is told to go on without getting any work done in between
+    /// ([`CONTINUE_AFTER`]); after the last one the turn failed.
+    pub continue_after: Vec<Duration>,
     /// Keeps the files of the folder as they are, by the name it returns ([`Update::Place`]). Run right before each
     /// message goes to an agent that can go back to it: once it has the message it may change them at any time.
     pub keep_files: Option<fn(&Path) -> Option<String>>,
 }
+
+/// [`Spec::continue_after`] as the app uses it: a connection that dropped is often back at once; one still gone after
+/// these is left to the user, as each time is a turn that uses up their quota.
+pub const CONTINUE_AFTER: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(10), Duration::from_secs(30)];
+
+/// The most times an agent is told to go on for one message, even when it got some work done each time: one that reads
+/// a few files and then loses its connection at the same step would go on for good.
+const GO_ON_AT_MOST: u32 = 10;
 
 #[derive(Debug, Clone, Default)]
 struct ModelSelection {
@@ -397,6 +411,9 @@ pub enum Update {
     /// The user's turn failed, in the agent's own words (a missing API key, a refused request): what [`Chat::error`]
     /// says now, reported once, for clients that only see the task's events (phones).
     TurnFailed(String),
+    /// The user's turn was cut short by a lost connection, with this error, and isn't gone on with. Apart from
+    /// [`Update::TurnFailed`]: said also by a chat being dropped, as the error is nowhere else in the conversation.
+    CutShort(String),
     /// The models it offers, as it listed them when the session opened.
     Models(Vec<ModelInfo>),
     /// It didn't take the model asked for ([`Spec::model`]): it works on its own default.
@@ -565,6 +582,11 @@ struct Inner {
     session: Option<String>,
     ready: bool,
     working: bool,
+    /// This turn used a tool: it got some work done.
+    worked: bool,
+    /// The connection was lost, with this error, and the agent waits to be told to go on ([`Link::waits_to_go_on`]):
+    /// it does nothing meanwhile. Whoever takes it says it, and the agent isn't told to go on any more.
+    cut: Option<String>,
     /// It works by itself, not on a message of the user's: something it left in the background ended.
     on_its_own: bool,
     context: Option<ContextUse>,
@@ -600,6 +622,21 @@ struct Inner {
     /// What [`Chat::list_models`] waits for: the models, or why there are none.
     listed: Option<Result<Vec<ModelInfo>, String>>,
     stderr: VecDeque<String>,
+}
+
+impl Inner {
+    /// The agent is given something to do now.
+    fn start_turn(&mut self) {
+        (self.working, self.over) = (true, false);
+        self.worked = false;
+        self.cut = None;
+        self.error = None;
+        self.logins.clear();
+        self.turn_end = None;
+        self.stopping = false;
+        self.unsteerable = false;
+        self.between = false;
+    }
 }
 
 /// A message given to the agent mid-turn, until the agent says it read it.
@@ -781,6 +818,27 @@ impl Chat {
         self.link.shared.wake.notify_all();
     }
 
+    /// A turn cut short by a lost connection waits to be told to go on.
+    pub fn is_cut_short(&self) -> bool {
+        self.link.inner().cut.is_some()
+    }
+
+    /// A turn was cut short by a lost connection and nobody was told yet: it waits to be told to go on, or its
+    /// [`Update::CutShort`] was not read.
+    pub fn has_unsaid_cut(&self) -> bool {
+        let inner = self.link.inner();
+        inner.cut.is_some() || inner.updates.iter().any(|u| matches!(u, Update::CutShort(_)))
+    }
+
+    /// The error of a turn that waits to be told to go on, which it then isn't: for a chat about to be replaced or
+    /// ended, so that whoever does can say what happened. After [`Chat::take_queued`]: its turn is over then, and what
+    /// is still queued goes to this agent.
+    pub fn take_cut(&self) -> Option<String> {
+        let cut = self.link.inner().cut.take();
+        self.link.shared.wake.notify_all();
+        cut
+    }
+
     /// The messages the agent has not read yet, in the order they go.
     pub fn waiting(&self) -> Vec<Waiting> {
         let recalls = self.driver.recalls();
@@ -915,10 +973,13 @@ impl Chat {
         for pending in inner.asks.drain(..) {
             self.link.rpc.respond(pending.request, pending.cancel);
         }
+        let waiting = inner.cut.is_some();
         let working = inner.working || inner.on_its_own;
         inner.stopping = inner.working;
         drop(inner);
-        if working {
+        if waiting {
+            self.link.shared.wake.notify_all();
+        } else if working {
             self.driver.interrupt(&self.link);
         }
     }
@@ -1257,6 +1318,7 @@ fn for_each_line(reader: impl std::io::Read, mut on_line: impl FnMut(String)) {
 fn collect(inner: &mut Inner) {
     let details = inner.conversation.take_details();
     let mut done = inner.conversation.take();
+    inner.worked |= done.iter().any(|entry| matches!(entry, Entry::Tool { .. }));
     if inner.history.is_none() {
         inner.updates.extend(details.into_iter().map(Update::Detail));
     }
@@ -1290,9 +1352,15 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
     link.inner().ready = true;
     link.changed();
     let keep_files = spec.keep_files.filter(|_| driver.goes_back());
+    // What it is told after a lost connection; how many times it was since it last got some work done, and in all.
+    let mut go_on: Option<Outgoing> = None;
+    let (mut lost, mut told) = (0, 0);
     loop {
         let mut kept = None;
-        let message = {
+        let message = if let Some(message) = go_on.take() {
+            message
+        } else {
+            (lost, told) = (0, 0);
             let mut inner = link.inner();
             loop {
                 if inner.closed.is_some() {
@@ -1336,16 +1404,15 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
                 link.changed();
                 continue;
             }
-            inner.error = None;
-            inner.logins.clear();
-            inner.turn_end = None;
-            inner.stopping = false;
-            inner.unsteerable = false;
-            inner.between = false;
+            // One told to go on started its turn as it stopped waiting: a stop since then counts.
+            if told == 0 {
+                inner.start_turn();
+            }
         }
         link.changed();
         let result = driver.prompt(link, &message);
         let mut inner = link.inner();
+        let error = result.is_ok().then(|| inner.conversation.cut_error(&spec.connection_errors)).flatten();
         // Handed over and never read: they go as messages of their own. (A process that is gone leaves them for the
         // one that replaces it, see `Chat::take_queued`.)
         if inner.closed.is_none() {
@@ -1353,6 +1420,27 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
         }
         inner.conversation.finish_turn();
         collect(&mut inner);
+        if let Some(error) = error {
+            if inner.worked {
+                lost = 0;
+            }
+            let wait = spec.continue_after.get(lost).copied().filter(|_| told < GO_ON_AT_MOST);
+            // Still working meanwhile: the turn isn't over for whoever waits for it.
+            inner.cut = Some(error);
+            drop(inner);
+            link.changed();
+            if link.waits_to_go_on(wait) {
+                (lost, told) = (lost + 1, told + 1);
+                go_on = Some(duolo_core::t("chat.connectionLost").into());
+                continue;
+            }
+            inner = link.inner();
+            // Taken meanwhile: said by whoever took it.
+            if let Some(error) = inner.cut.take() {
+                inner.updates.push(Update::CutShort(error.clone()));
+                inner.error = Some(error);
+            }
+        }
         inner.working = false;
         inner.turn = None;
         if let Err(reason) = result {
@@ -1570,6 +1658,27 @@ impl Link {
         self.inner().session.clone()
     }
 
+    /// Waits `wait` before an agent whose turn was cut short ([`Inner::cut`]) is told to go on, and starts that turn;
+    /// whether it did. Not when it was told often enough (None), when the user stops it, when the chat is replaced
+    /// ([`Chat::take_cut`]) or gone. What is sent meanwhile (by the user, or a note of Duolo's own) waits as it does
+    /// while the agent works: this turn isn't over.
+    fn waits_to_go_on(&self, wait: Option<Duration>) -> bool {
+        let Some(wait) = wait else { return false };
+        let until = Instant::now() + wait;
+        let mut inner = self.inner();
+        loop {
+            if inner.stopping || inner.closed.is_some() || inner.cut.is_none() {
+                return false;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                inner.start_turn();
+                return true;
+            }
+            inner = self.shared.wake.wait_timeout(inner, left).unwrap_or_else(|p| p.into_inner()).0;
+        }
+    }
+
     /// The agent wants the user to sign in first, in one of these ways.
     fn needs_login(&self, logins: &[Login]) {
         self.inner().logins = logins.to_vec();
@@ -1644,6 +1753,11 @@ impl Link {
     /// It didn't take the model asked for.
     fn model_refused(&self, model: &str) {
         self.inner().updates.push(Update::ModelRefused(model.to_string()));
+    }
+
+    /// The user stopped this turn. A stop just before the agent was given its prompt found no turn to stop.
+    fn is_stopping(&self) -> bool {
+        self.inner().stopping
     }
 
     /// 协议报的错误类型。

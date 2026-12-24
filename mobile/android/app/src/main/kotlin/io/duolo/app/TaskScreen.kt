@@ -29,6 +29,7 @@ import io.duolo.app.core.MessageImage
 import io.duolo.app.core.OutboxItem
 import io.duolo.app.core.PromptOverview
 import io.duolo.app.core.TaskOverview
+import io.duolo.app.core.UnreadMessage
 import io.duolo.app.core.TaskRow
 import io.duolo.app.core.Timeline
 import android.icu.text.CompactDecimalFormat
@@ -589,13 +590,14 @@ private fun Conversation(
     val model = LocalModel.current
     val pending = model.pending(row.id)
     // Delivered, not in the conversation yet: shown anyway, so it doesn't flash away once sent.
+    val unread = row.task.unread
     val sent = model.sent(row.id, timeline)
     val all = if (showEarlier) timeline.earlier + timeline.items else timeline.items
     var shown by rememberSaveable(row.id) { mutableIntStateOf(PAGE) }
     val items = all.takeLast(shown)
     val earlier = all.size > shown
     val list = rememberLazyListState()
-    val count = (if (earlier) 1 else 0) + (if (offerEarlier != null && !earlier) 1 else 0) + items.size + sent.size + pending.size
+    val count = (if (earlier) 1 else 0) + (if (offerEarlier != null && !earlier) 1 else 0) + items.size + unread.size + sent.size + pending.size
     // 有新内容就滚到底；往上翻着看的时候不动。自己发了话一定回到底部。
     LaunchedEffect(count, timeline.items.lastOrNull()?.seq) {
         val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -643,6 +645,7 @@ private fun Conversation(
                 is Timeline.Item.Error -> AgentErrorLine(row.task.writer.name, item.text)
             }
         }
+        items(unread, { "unread:" + it.id }) { UnreadBubble(it, row.task) }
         items(sent, { "sent:" + it.id }) { EchoBubble(it, row.task.writer.name, asks = row.task.status == "needs_input") }
         items(pending, { it.id }) { PendingBubble(it) }
     }
@@ -800,6 +803,29 @@ fun Bubble(text: String, images: List<MessageImage> = emptyList()) = Column(Modi
     }
 }
 
+/** A message the writer has not read yet, with what can be done about it. As on iOS. */
+@Composable
+private fun UnreadBubble(message: UnreadMessage, task: TaskOverview) = Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+    val model = LocalModel.current
+    val t = model.t
+    val agent = "agent" to task.writer.name
+    val works = task.status == "running" || task.status == "needs_input"
+    if (message.text.isNotEmpty()) Box(Modifier.alpha(0.6f)) { Bubble(message.text) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (message.images > 0) Icon(R.drawable.ic_image, Modifier.padding(end = 6.dp), size = 13.dp, tint = palette.muted)
+        Label(
+            t(if (message.held) "chat.held" else "chat.waiting", agent), Modifier.weight(1f, fill = false), size = 13.sp, color = palette.muted,
+            align = TextAlign.End,
+        )
+        IconButton(R.drawable.ic_arrow_up, if (works) t("chat.sendNow", agent) else t("chat.send"), tint = palette.muted, enabled = model.computerOnline) {
+            model.submit(Command.SendMessageNow(task.id, message.id))
+        }
+        if (message.removable) IconButton(R.drawable.ic_x, t("chat.removeWaiting"), tint = palette.muted, enabled = model.computerOnline) {
+            model.submit(Command.WithdrawMessage(task.id, message.id))
+        }
+    }
+}
+
 /** A delivered message the conversation doesn't have yet. Past a few seconds the agent hasn't taken it (busy with a
  *  turn, it gets it once the turn ends), and it says so; while the agent [asks] the user something, the computer keeps
  *  it until they answer (an Enter would answer for them), which it says instead. As on iOS. */
@@ -887,7 +913,8 @@ private fun Activity(row: TaskRow, timeline: Timeline, stopReview: () -> Unit, s
         }
         if (row.state == TaskRow.State.Writing) {
             IconButton(R.drawable.ic_square_fill, t("mobile.stop"), tint = palette.muted, enabled = model.computerOnline) {
-                model.submit(Command.Interrupt(row.id))
+                // What the agent has not read stays when it shows here.
+                model.submit(Command.Interrupt(row.id, keep = model.availability(Feature.WAITING_MESSAGES, row.task).isAvailable))
             }
         } else if (row.state == TaskRow.State.Reviewing && row.task.reviewRun != null && model.availability(Feature.CANCEL_REVIEW, row.task).isAvailable) {
             IconButton(R.drawable.ic_square_fill, t("review.stop"), tint = palette.muted, onClick = stopReview)

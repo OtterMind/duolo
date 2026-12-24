@@ -18,6 +18,7 @@ import {
 } from "./lib/api";
 import { followHosts, merge as mergeHosts, syncHost, taskOn } from "./lib/hosts";
 import { allTasks, findTask, folderName, isLive, reviewState, userProjects, writerOf } from "./lib/format";
+import { setDraft } from "./lib/drafts";
 import * as firstPrompt from "./lib/firstPrompt";
 import { dropImages } from "./lib/images";
 import { rememberPluginNames } from "./lib/pluginNames";
@@ -783,6 +784,7 @@ export function App() {
           throw err;
         });
         disposeTask(task);
+        setDraft(task, "");
         firstPrompt.forget(task);
         forgetSidePanelState(task);
         if (savedTo) flash(t("task.savedTo", { branch: savedTo }));
@@ -817,6 +819,7 @@ export function App() {
           const closed = await api.removeProject(projectId).finally(() => void refresh());
           project.tasks.forEach((task) => {
             disposeTask(task.id);
+            setDraft(task.id, "");
             firstPrompt.forget(task.id);
             forgetSidePanelState(task.id);
           });

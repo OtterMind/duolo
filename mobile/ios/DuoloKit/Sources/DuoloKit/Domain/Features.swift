@@ -49,6 +49,9 @@ public enum Feature {
     /// More ways to add a project: several repositories cloned as one (`Command.createProject`'s `urls`), or a folder on
     /// the computer (`path`), found by browsing it (`PhoneMessage.folders`).
     public static let projectSources = "project_sources"
+    /// The messages an agent has not read yet (`TaskOverview.unread`), taking one back or having it read now
+    /// (`Command.withdrawMessage`, `.sendMessageNow`), and stopping the agent without dropping them (`.interrupt`'s `keep`).
+    public static let waitingMessages = "waiting_messages"
 }
 
 /// What this phone can read beyond the first version, told to the computer with every sync.

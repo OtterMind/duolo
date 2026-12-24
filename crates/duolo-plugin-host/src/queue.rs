@@ -112,7 +112,7 @@ mod tests {
             task: TaskId(1),
             seq,
             at: 0,
-            kind: EventKind::Tool { agent: 0, tool: "Edit".into(), target: "a".into() },
+            kind: EventKind::Tool { agent: 0, tool: "Edit".into(), target: "a".into(), call: None },
         }
     }
 

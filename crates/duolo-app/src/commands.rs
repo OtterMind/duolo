@@ -14,7 +14,7 @@ use crate::view::{
     self, AgentUpdatesView, AppUpdateView, AppearanceView, CheckView, DiffView, PluginView, ReleaseView, Snapshot,
     UpdatesView,
 };
-use crate::view::{IssueDraftView, IssueView};
+use crate::view::{ChatCommandView, IssueDraftView, IssueView, RewindPointView};
 use crate::{AppState, OrInternal, Res};
 use duolo_host::commands::{self as host, AutomationInput, ClosedView, RepoView, SetupPreview};
 
@@ -1192,6 +1192,49 @@ pub fn flush_queued(state: State<'_, AppState>, task: u64, agent: u32) -> Res<()
 #[tauri::command]
 pub fn clear_queued(state: State<'_, AppState>, task: u64, agent: u32) -> Res<()> {
     Ok(host::clear_queued(&state.host, task, agent)?)
+}
+
+/// Async: it may wait for the agent to say whether it had read the message.
+#[tauri::command]
+pub async fn withdraw_waiting(app: AppHandle, task: u64, agent: u32, message: u64) -> Res<bool> {
+    blocking(app, move |state| host::withdraw_waiting(&state.host, task, agent, message)).await
+}
+
+#[tauri::command]
+pub fn move_waiting(state: State<'_, AppState>, task: u64, agent: u32, message: u64, before: Option<u64>) -> Res<bool> {
+    Ok(host::move_waiting(&state.host, task, agent, message, before)?)
+}
+
+/// Async: it may wait for the agent to tell.
+#[tauri::command]
+pub async fn chat_commands(app: AppHandle, task: u64, agent: u32) -> Res<Vec<ChatCommandView>> {
+    blocking(app, move |state| host::chat_commands(&state.host, task, agent)).await
+}
+
+#[tauri::command]
+pub async fn tool_detail(app: AppHandle, task: u64, agent: u32, call: String) -> Res<Option<duolo_engine::ToolDetail>> {
+    blocking(app, move |state| host::tool_detail(&state.host, task, agent, call)).await
+}
+
+#[tauri::command]
+pub fn stop_background(state: State<'_, AppState>, task: u64, agent: u32, id: String) -> Res<bool> {
+    Ok(host::stop_background(&state.host, task, agent, id)?)
+}
+
+#[tauri::command]
+pub async fn rewind_points(app: AppHandle, task: u64, agent: u32) -> Res<Vec<RewindPointView>> {
+    blocking(app, move |state| host::rewind_points(&state.host, task, agent)).await
+}
+
+/// Async: the agent and git take a moment.
+#[tauri::command]
+pub async fn rewind_chat(app: AppHandle, task: u64, agent: u32, seq: u64, files: bool) -> Res<Option<crate::Error>> {
+    blocking(app, move |state| host::rewind_chat(&state.host, task, agent, seq, files)).await
+}
+
+#[tauri::command]
+pub fn send_waiting_now(state: State<'_, AppState>, task: u64, agent: u32, message: u64) -> Res<()> {
+    Ok(host::send_waiting_now(&state.host, task, agent, message)?)
 }
 
 #[tauri::command]

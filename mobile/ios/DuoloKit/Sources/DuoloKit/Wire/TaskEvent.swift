@@ -42,6 +42,8 @@ public struct TaskEvent: Codable, Hashable, Sendable {
         case notice(text: String)
         /// The agent couldn't do the user's turn, in its own words (a missing API key, a refused request).
         case agentError(text: String)
+        /// The chat went back to before the event `to`: what was said and done from there on is undone.
+        case rewound(to: Int64)
         /// 更新版本的电脑发来的、这个版本还不认识的事件，或者字段对不上的。
         case unknown
     }
@@ -79,6 +81,7 @@ public struct TaskEvent: Codable, Hashable, Sendable {
         case "task_closed": return .taskClosed
         case "conversation_started": return .conversationStarted
         case "notice": return .notice(text: try text(.text))
+        case "rewound": return .rewound(to: try c.decode(Int64.self, forKey: .to))
         case "agent_error": return .agentError(text: try text(.text))
         case "message": return .message(fromUser: try text(.speaker) == "user", text: try text(.text))
         case "tool": return .tool(name: try text(.tool), target: try text(.target))

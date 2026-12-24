@@ -100,6 +100,12 @@ impl LiveWriter {
         Ok(())
     }
 
+    /// Whether this process is the one that runs the agents here: it has the lock, or there are no locks and no other
+    /// process seems to be open.
+    pub fn is_owner(&self) -> bool {
+        self.lock.is_some() || !self.held
+    }
+
     /// How soon [`LiveWriter::write`] must be called again though nothing changed: without the lock, to try to take
     /// it again, and where it can't be taken to write the heartbeat (the file's time is how the command line tells
     /// the desktop is open then).

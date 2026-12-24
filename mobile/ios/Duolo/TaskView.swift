@@ -378,6 +378,7 @@ struct TaskView: View {
                 .id(entry.id)
             }
             // Delivered, not in the conversation yet: shown anyway, so it doesn't flash away once sent.
+            ForEach(row.task.unread) { UnreadBubble(message: $0, task: row.task) }
             ForEach(sent) { EchoBubble(echo: $0, agent: row.task.writer.name, asks: row.task.status == "needs_input") }
             ForEach(model.pending(for: id)) { PendingBubble(item: $0) }
             Color.clear.frame(height: 1).id(Self.end)
@@ -572,7 +573,9 @@ struct TaskView: View {
                     .frame(minHeight: 44).contentShape(Rectangle())
                 }
                 if row.state == .writing {
-                    Button { Task { await model.submit(.interrupt(task: id)) } } label: {
+                    // What the agent has not read stays when it shows here.
+                    let keep = model.availability(Feature.waitingMessages, task: row.task).isAvailable
+                    Button { Task { await model.submit(.interrupt(task: id, keep: keep)) } } label: {
                         Icon("square-fill").frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .accessibilityLabel(t("mobile.stop"))
@@ -794,6 +797,40 @@ struct Bubble: View {
 /// A delivered message the conversation doesn't have yet. Past a few seconds the agent hasn't taken it (busy with
 /// a turn, it gets it once the turn ends), and it says so; while the agent `asks` the user something, the computer
 /// keeps it until they answer (an Enter would answer for them), which it says instead.
+/// A message the writer has not read yet, with what can be done about it. As on Android.
+private struct UnreadBubble: View {
+    @Environment(AppModel.self) private var model
+    let message: UnreadMessage
+    let task: TaskOverview
+
+    var body: some View {
+        let t = model.t
+        let agent = ["agent": task.writer.name]
+        let works = task.status == "running" || task.status == "needs_input"
+        VStack(alignment: .trailing, spacing: 2) {
+            if !message.text.isEmpty { Bubble(text: message.text).opacity(0.6) }
+            HStack(spacing: 0) {
+                if message.images > 0 { Icon("image", size: 13).padding(.trailing, 6) }
+                Text(t(message.held ? "chat.held" : "chat.waiting", agent)).font(.app(13, relativeTo: .footnote))
+                    .multilineTextAlignment(.trailing)
+                Button { Task { await model.submit(.sendMessageNow(task: task.id, message: message.id)) } } label: {
+                    Icon("arrow-up", size: 14).frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(works ? t("chat.sendNow", agent) : t("chat.send"))
+                if message.removable {
+                    Button { Task { await model.submit(.withdrawMessage(task: task.id, message: message.id)) } } label: {
+                        Icon("x", size: 14).frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(t("chat.removeWaiting"))
+                }
+            }
+            .foregroundStyle(Palette.muted)
+            .disabled(!model.computerOnline)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
 private struct EchoBubble: View {
     @Environment(AppModel.self) private var model
     let echo: AppModel.Echo

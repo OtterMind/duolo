@@ -635,6 +635,103 @@ pub fn snapshot_tree(worktree: &Path) -> Result<String> {
     git_with(worktree, &["write-tree"], &env)
 }
 
+/// Turns the files of `worktree` into what they were in `commit` ([`snapshot_commit`]), and returns a commit of how
+/// they were just before. Only files: the branch, its commits and the staging area stay, and so does what git
+/// ignores now, also when it did not yet in `commit`. A file that changes meanwhile stops it before anything is touched.
+pub fn restore_files(worktree: &Path, commit: &str) -> Result<String> {
+    let before = snapshot_commit(worktree, "Duolo: before going back")?;
+    turn_into(worktree, &before, commit)
+        .map_err(|err| anyhow::anyhow!("{err:#} (the files as they were are kept in commit {before})"))?;
+    Ok(before)
+}
+
+/// [`restore_files`], once how the files are now is kept as `before`.
+fn turn_into(worktree: &Path, before: &str, commit: &str) -> Result<()> {
+    let temp = tempfile::Builder::new().prefix("duolo-index").tempdir().context("cannot create a temporary index")?;
+    let index = temp.path().join("index");
+    let env = [("GIT_INDEX_FILE", index.as_os_str())];
+    let left_alone = kept_nowhere(worktree, before, commit)?;
+    let mut target = commit.to_string();
+    if !left_alone.is_empty() {
+        git_with(worktree, &["read-tree", commit], &env)?;
+        for paths in left_alone.chunks(100) {
+            let mut args = vec!["update-index", "--force-remove", "--"];
+            args.extend(paths.iter().map(String::as_str));
+            git_with(worktree, &args, &env)?;
+        }
+        target = git_with(worktree, &["write-tree"], &env)?;
+    }
+    git_with(worktree, &["read-tree", before], &env)?;
+    // Files are only written over when they are as the index says.
+    let _ = git_with(worktree, &["update-index", "-q", "--ignore-submodules", "--refresh"], &env);
+    git_with(worktree, &["read-tree", "-m", "-u", before, &target], &env)?;
+    // For a file it can't write or remove git only warns.
+    let mut wrong = names(&git_raw(worktree, &["diff-files", "-z", "--name-only", "--ignore-submodules"], &env)?);
+    let new: Vec<String> =
+        differing(worktree, "A", before, &target)?.into_iter().map(|path| path.to_lowercase()).collect();
+    wrong.extend(differing(worktree, "D", before, &target)?.into_iter().filter(|path| {
+        // Still there, and not as the same name in another case.
+        let there = std::fs::symlink_metadata(worktree.join(path)).is_ok_and(|found| !found.is_dir());
+        there && !new.contains(&path.to_lowercase())
+    }));
+    if let Some(first) = wrong.first() {
+        anyhow::bail!("git could not change {} of the files, such as {first}", wrong.len());
+    }
+    Ok(())
+}
+
+/// The files that are new (`A`) or gone (`D`) from one tree to the other.
+fn differing(worktree: &Path, kind: &str, from: &str, to: &str) -> Result<Vec<String>> {
+    let filter = format!("--diff-filter={kind}");
+    let out = git_raw(worktree, &["diff-tree", "-r", "-z", "--name-only", "--no-renames", &filter, from, to], &[])?;
+    Ok(names(&out))
+}
+
+/// The names in git's `-z` output.
+fn names(out: &str) -> Vec<String> {
+    out.split('\0').filter(|name| !name.is_empty()).map(str::to_string).collect()
+}
+
+/// The files of `commit` that going back to it from `before` would write over something `before` doesn't have: there
+/// is something at their place that git ignores by now, and overwriting it would lose it for good.
+fn kept_nowhere(worktree: &Path, before: &str, commit: &str) -> Result<Vec<String>> {
+    let gone = differing(worktree, "D", before, commit)?;
+    let mut kept = differing(worktree, "A", before, commit)?;
+    kept.retain(|path| {
+        // Itself, or something other than a folder where one of its folders would be.
+        let mut at = worktree.to_path_buf();
+        let mut parts = Path::new(path).components().peekable();
+        let taken = loop {
+            let Some(part) = parts.next() else { break false };
+            at.push(part);
+            match std::fs::symlink_metadata(&at) {
+                Err(_) => break false,
+                Ok(found) if parts.peek().is_none() || !found.is_dir() => break true,
+                Ok(_) => {}
+            }
+        };
+        // Where case doesn't count, a file renamed only in case is in `before` under its other name.
+        let same = |other: &String| {
+            other.to_lowercase() == path.to_lowercase()
+                && std::fs::canonicalize(worktree.join(other)).ok() == std::fs::canonicalize(&at).ok()
+        };
+        // A file where a folder was, or the other way round: `before` has it too.
+        let replaced = |other: &String| Path::new(path).starts_with(other) || Path::new(other).starts_with(path);
+        // A folder may hold ignored files beside what `before` has.
+        let hides = || {
+            let args = ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--", path];
+            at.is_dir() && git(worktree, &args).map_or(true, |ignored| !ignored.is_empty())
+        };
+        taken && (hides() || !gone.iter().any(|other| same(other) || replaced(other)))
+    });
+    Ok(kept)
+}
+
+/// Whether `commit` is still there: nothing points at a snapshot, so git deletes it some weeks later.
+pub fn has_commit(repo: &Path, commit: &str) -> bool {
+    git(repo, &["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_ok()
+}
+
 /// Copies an index keeping its own time: git rechecks a file written in the same second as the index was ("racily
 /// clean"), and a copy stamped now would let a same-size change made in that second pass as unchanged.
 fn copy_index(from: &Path, to: &Path) -> bool {
@@ -1640,6 +1737,75 @@ mod tests {
 
     /// A worktree's snapshots start from the real index with its files' details refreshed, kept until it changes,
     /// and still see each change, even one of the same size made right after.
+    #[test]
+    fn files_go_back_to_a_snapshot_and_nothing_else_does() {
+        let (_dir, _repo, wt) = repo_with_worktree();
+        std::fs::write(wt.join(".gitignore"), "ignored\n").unwrap();
+        std::fs::write(wt.join("ignored"), "mine").unwrap();
+        std::fs::write(wt.join("kept.txt"), "kept\n").unwrap();
+        let then = snapshot_commit(&wt, "then").unwrap();
+        let head = git(&wt, &["rev-parse", "HEAD"]).unwrap();
+        std::fs::write(wt.join("a.txt"), "changed\n").unwrap();
+        std::fs::remove_file(wt.join("kept.txt")).unwrap();
+        std::fs::create_dir(wt.join("sub")).unwrap();
+        std::fs::write(wt.join("sub/new.txt"), "new\n").unwrap();
+        git(&wt, &["add", "a.txt"]).unwrap();
+        let staged = git(&wt, &["diff", "--cached"]).unwrap();
+
+        let before = restore_files(&wt, &then).unwrap();
+        assert_eq!(snapshot_tree(&wt).unwrap(), git(&wt, &["rev-parse", &format!("{then}^{{tree}}")]).unwrap());
+        assert!(!wt.join("sub").exists() && wt.join("kept.txt").exists());
+        assert_eq!(std::fs::read_to_string(wt.join("ignored")).unwrap(), "mine");
+        assert_eq!(git(&wt, &["rev-parse", "HEAD"]).unwrap(), head);
+        assert_eq!(git(&wt, &["diff", "--cached"]).unwrap(), staged, "the staging area is left alone");
+
+        // And forward again, from the commit it returned.
+        assert!(has_commit(&wt, &before) && !has_commit(&wt, "0123456789012345678901234567890123456789"));
+        restore_files(&wt, &before).unwrap();
+        assert_eq!(std::fs::read_to_string(wt.join("a.txt")).unwrap(), "changed\n");
+        assert!(wt.join("sub/new.txt").exists() && !wt.join("kept.txt").exists());
+    }
+
+    /// What git began to ignore since is in no commit: going back leaves it as it is.
+    #[test]
+    fn going_back_leaves_what_is_ignored_by_now() {
+        let (_dir, _repo, wt) = repo_with_worktree();
+        let write = |name: &str, text: &str| std::fs::write(wt.join(name), text).unwrap();
+        let read = |name: &str| std::fs::read_to_string(wt.join(name)).unwrap();
+        write(".env", "OLD=1\n");
+        write("Name.txt", "name\n");
+        write("was-file", "file\n");
+        std::fs::create_dir(wt.join("out")).unwrap();
+        write("out/log", "then\n");
+        write("gone.txt", "gone\n");
+        write("mixed", "file\n");
+        let then = snapshot_commit(&wt, "then").unwrap();
+
+        write(".gitignore", "*.log\n.env\nout\n");
+        write(".env", "NEW=2\n");
+        std::fs::remove_dir_all(wt.join("out")).unwrap();
+        write("out", "a file now\n");
+        std::fs::remove_file(wt.join("gone.txt")).unwrap();
+        std::fs::rename(wt.join("Name.txt"), wt.join("name.txt")).unwrap();
+        std::fs::remove_file(wt.join("was-file")).unwrap();
+        std::fs::create_dir(wt.join("was-file")).unwrap();
+        write("was-file/inside", "x\n");
+        std::fs::remove_file(wt.join("mixed")).unwrap();
+        std::fs::create_dir(wt.join("mixed")).unwrap();
+        write("mixed/new", "x\n");
+        write("mixed/secret.log", "mine\n");
+        write("a.txt", "changed\n");
+
+        restore_files(&wt, &then).unwrap();
+        assert_eq!((read(".env"), read("out")), ("NEW=2\n".into(), "a file now\n".into()));
+        assert_eq!(
+            (read(".gitignore"), read("a.txt"), read("gone.txt")),
+            ("*.log\n".into(), "a\n".into(), "gone\n".into())
+        );
+        assert_eq!((read("Name.txt"), read("was-file")), ("name\n".into(), "file\n".into()));
+        assert_eq!(read("mixed/secret.log"), "mine\n");
+    }
+
     #[test]
     fn snapshots_of_a_worktree_start_from_the_refreshed_index() {
         let (_dir, _repo, wt) = repo_with_worktree();

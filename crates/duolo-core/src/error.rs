@@ -65,6 +65,12 @@ pub enum UserError {
     AgentNotRunning,
     #[error("an image sent with the message could not be received")]
     ImageUnavailable,
+    #[error("the chat cannot go back to before this message")]
+    CannotRewind,
+    #[error("the agent did not go back: {reason}")]
+    RewindFailed { reason: String },
+    #[error("the conversation went back, but the files did not: {reason}")]
+    RewindFilesFailed { reason: String },
     #[error("too many images in one message")]
     TooManyImages,
     #[error("this agent cannot run in chat mode")]
@@ -410,6 +416,9 @@ impl UserError {
             Self::BotTask => "botTask",
             Self::AgentNotRunning => "agentNotRunning",
             Self::ImageUnavailable => "imageUnavailable",
+            Self::CannotRewind => "cannotRewind",
+            Self::RewindFailed { .. } => "rewindFailed",
+            Self::RewindFilesFailed { .. } => "rewindFilesFailed",
             Self::TooManyImages => "tooManyImages",
             Self::ChatUnsupported => "chatUnsupported",
             Self::ChatCannotContinue => "chatCannotContinue",
@@ -764,6 +773,9 @@ impl UserError {
             Self::ToolNotFound { tool } => {
                 params.insert("tool", tool.clone());
             }
+            Self::RewindFailed { reason } | Self::RewindFilesFailed { reason } => {
+                params.insert("reason", reason.clone());
+            }
             _ => {}
         }
         params
@@ -822,6 +834,9 @@ mod tests {
             UserError::BotTask,
             UserError::AgentNotRunning,
             UserError::ImageUnavailable,
+            UserError::CannotRewind,
+            UserError::RewindFailed { reason: "x".into() },
+            UserError::RewindFilesFailed { reason: "x".into() },
             UserError::TooManyImages,
             UserError::ChatUnsupported,
             UserError::ChatCannotContinue,
@@ -959,9 +974,12 @@ mod tests {
             for locale in crate::i18n::locales() {
                 let text = crate::i18n::translate(locale, &key);
                 assert_ne!(text, key, "{locale} has no text for {key}");
+                let mut rest = text.to_string();
                 for name in err.params().keys() {
                     assert!(text.contains(&format!("{{{name}}}")), "{locale} {key} lacks {{{name}}}");
+                    rest = rest.replace(&format!("{{{name}}}"), "");
                 }
+                assert!(!rest.contains('{'), "{locale} {key} names what the error does not give: {rest}");
             }
         }
     }

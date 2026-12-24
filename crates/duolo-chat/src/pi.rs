@@ -11,12 +11,14 @@ use serde_json::{json, Value};
 
 use crate::conversation::Conversation;
 use crate::rpc::{lock, wait, Failure, Incoming, RpcError};
-use crate::{Ask, Driver, FormReply, Link, Outgoing, PendingAsk, Spec, SETUP_TIMEOUT};
+use crate::{Ask, Asked, CommandInfo, Driver, FormReply, Link, Outgoing, PendingAsk, Spec, SETUP_TIMEOUT};
 
 #[derive(Default)]
 pub(crate) struct Pi {
     // A failed attempt can be retried automatically. Only surface the final failure.
     error: Mutex<Option<String>>,
+    commands: Asked,
+    stats: Asked,
 }
 
 impl Driver for Pi {
@@ -91,9 +93,35 @@ impl Driver for Pi {
         match wait(&link.rpc.request("prompt", params), None) {
             // Earlier versions report whether a model was invoked instead of a disposition.
             Ok(data) if data["disposition"] == "handled" || data["agentInvoked"] == false => Ok(()),
-            Ok(_) => link.wait_turn(),
+            Ok(_) => link.wait_turn(self),
             Err(Failure::Rejected(err)) => Err(err.message),
             Err(_) => Err(t("error.agentNotRunning")),
+        }
+    }
+
+    fn look_up_commands(&self, link: &Link) -> bool {
+        match self.commands.once(|| link.rpc.request("get_commands", json!({}))) {
+            Err(()) => return true,
+            Ok(Some(listed)) => {
+                let list = listed["commands"].as_array().into_iter().flatten();
+                let command = |c: &Value| {
+                    Some(CommandInfo {
+                        name: format!("/{}", c["name"].as_str()?),
+                        description: c["description"].as_str().unwrap_or_default().into(),
+                        ..CommandInfo::default()
+                    })
+                };
+                link.commands(list.filter_map(command).collect());
+            }
+            Ok(None) => {}
+        }
+        false
+    }
+
+    fn look_up_context(&self, link: &Link) {
+        if let Ok(Some(stats)) = self.stats.answer() {
+            let usage = &stats["contextUsage"];
+            link.context(usage["tokens"].as_u64().unwrap_or_default(), usage["contextWindow"].as_u64());
         }
     }
 
@@ -112,7 +140,8 @@ impl Driver for Pi {
                 let part = &data["assistantMessageEvent"];
                 link.conversation(|c| match part["type"].as_str() {
                     Some("text_delta") => c.text(false, Some("assistant"), part["delta"].as_str().unwrap_or_default()),
-                    Some("thinking_start" | "thinking_delta") => c.think(),
+                    Some("thinking_start") => c.think(),
+                    Some("thinking_delta") => c.thinks(part["delta"].as_str().unwrap_or_default()),
                     _ => {}
                 });
             }
@@ -133,16 +162,22 @@ impl Driver for Pi {
                         if event == "tool_execution_start" {
                             tool.input = data["args"].clone();
                         } else {
+                            let content = data["result"]["content"].as_array().into_iter().flatten();
+                            tool.output = content.filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
                             tool.status = if data["isError"] == true { "failed" } else { "completed" }.into();
                         }
                     })
                 });
+            }
+            "compaction_end" if data["aborted"] != true && data["errorMessage"].is_null() => {
+                link.conversation(Conversation::compacted);
             }
             "auto_retry_end" => *lock(&self.error) = data["finalError"].as_str().map(str::to_owned),
             "agent_settled" => {
                 let error = lock(&self.error).take().filter(|_| data["aborted"] != true);
                 link.inner().asks.clear();
                 link.end_turn(error.map_or(Ok(()), Err));
+                self.stats.ask(link.rpc.request("get_session_stats", json!({})));
             }
             _ => {}
         }

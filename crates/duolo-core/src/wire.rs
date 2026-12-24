@@ -87,6 +87,10 @@ pub mod feature {
     /// `urls`), or a folder on the computer (`path`), found by browsing it ([`super::PhoneMessage::Folders`]).
     pub const PROJECT_SOURCES: &str = "project_sources";
 
+    /// The messages an agent has not read yet ([`super::TaskOverview::unread`]), and what can be done with them:
+    /// [`crate::Command::WithdrawMessage`], [`crate::Command::SendMessageNow`], and `Interrupt`'s `keep`.
+    pub const WAITING_MESSAGES: &str = "waiting_messages";
+
     /// Everything this version can do, in the overview.
     pub const ALL: &[&str] = &[
         REVIEW_WITH,
@@ -114,6 +118,7 @@ pub mod feature {
         SET_SURFACE,
         TERMINAL,
         DELIVER,
+        WAITING_MESSAGES,
     ];
 
     /// What phones say they can read (`PhoneMessage::Sync::features`).
@@ -1343,10 +1348,40 @@ pub struct TaskOverview {
     /// conversation has only what was sent to it, and phones say so. Old computers don't send it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replies_unseen: bool,
+    /// Chat mode: the user's messages its writer has not read yet, in the order they go. They are not in the
+    /// conversation. Old computers don't send it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<UnreadMessage>,
     /// The row's version in a window ([`feature::phone::OVERVIEW_WINDOW`]): a hash of the task as the computer has it,
     /// whatever was cut from the row, so it changes when what was left out does. Absent in a whole overview.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub v: String,
+}
+
+/// See [`TaskOverview::unread`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UnreadMessage {
+    /// Which one, for [`crate::Command::WithdrawMessage`] and [`crate::Command::SendMessageNow`].
+    pub id: u64,
+    /// Its beginning ([`UnreadMessage::CHARS`]).
+    pub text: String,
+    /// How many images go with it.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub images: u32,
+    /// It doesn't go by itself: the user stopped the agent since.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
+    /// It can be taken back.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub removable: bool,
+}
+
+impl UnreadMessage {
+    pub const CHARS: usize = 500;
+    /// More of a task's are left out: the overview goes to the phone often.
+    pub const MOST: usize = 10;
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1599,6 +1634,9 @@ impl Command {
             Self::CreateTask { account: Some(_), .. } | Self::SetTaskAccount { .. } => Some(feature::TASK_ACCOUNT),
             Self::RestartAgent { .. } => Some(feature::RESTART_AGENT),
             Self::SetSurface { .. } => Some(feature::SET_SURFACE),
+            Self::WithdrawMessage { .. } | Self::SendMessageNow { .. } | Self::Interrupt { keep: true, .. } => {
+                Some(feature::WAITING_MESSAGES)
+            }
             Self::CreatePr { .. } | Self::MergeTask { .. } => Some(feature::DELIVER),
             Self::SendMessage { images, .. } | Self::CreateTask { images, .. } if !images.is_empty() => {
                 Some(feature::IMAGES)

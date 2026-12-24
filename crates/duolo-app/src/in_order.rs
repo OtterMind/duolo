@@ -17,6 +17,8 @@ const COMMANDS: &[&str] = &[
     "resize",
     "flush_queued",
     "clear_queued",
+    "send_waiting_now",
+    "move_waiting",
     "insert_context",
     "send_chat_context",
     "send_text",

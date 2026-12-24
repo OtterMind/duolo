@@ -11,8 +11,9 @@ use duolo_core::models::ModelInfo;
 use serde_json::{json, Value};
 
 use crate::conversation::{tool_name, Conversation};
+use crate::detail::{self, FilePatch};
 use crate::rpc::{wait, Failure, Incoming, RpcError};
-use crate::{Driver, Link, Login, LoginCommand, Outgoing, Spec, SETUP_TIMEOUT};
+use crate::{CommandInfo, Driver, Link, Login, LoginCommand, Outgoing, Spec, SETUP_TIMEOUT};
 
 /// ACP's error for "sign in first" (`auth_required`).
 const AUTH_REQUIRED: i64 = -32000;
@@ -103,7 +104,14 @@ impl Driver for Acp {
     fn incoming(&self, link: &Link, message: Incoming) {
         match message {
             Incoming::Notification { method, params } if method == "session/update" => {
-                link.conversation(|c| update(c, &params["update"]));
+                let news = &params["update"];
+                match news["sessionUpdate"].as_str() {
+                    Some("usage_update") => {
+                        link.context(news["used"].as_u64().unwrap_or_default(), news["size"].as_u64());
+                    }
+                    Some("available_commands_update") => link.commands(commands(&news["availableCommands"])),
+                    _ => link.conversation(|c| update(c, news)),
+                }
             }
             Incoming::Request { id, method, params } if method == "session/request_permission" => {
                 let what = link.conversation(|c| permission(c, &params["toolCall"]));
@@ -181,6 +189,19 @@ impl Driver for Acp {
     fn picks_up(&self) -> bool {
         self.picks_up.load(Ordering::Relaxed)
     }
+}
+
+fn commands(list: &Value) -> Vec<CommandInfo> {
+    let list = list.as_array().map(Vec::as_slice).unwrap_or_default();
+    list.iter()
+        .filter_map(|c| {
+            Some(CommandInfo {
+                name: format!("/{}", c["name"].as_str()?.trim_start_matches('/')),
+                description: c["description"].as_str().unwrap_or_default().to_string(),
+                hint: c["input"]["hint"].as_str().unwrap_or_default().to_string(),
+            })
+        })
+        .collect()
 }
 
 /// `params` of a session request with the spec's `_meta`.
@@ -365,7 +386,7 @@ fn update(c: &mut Conversation, update: &Value) {
                 c.text(kind == "user_message_chunk", update["messageId"].as_str(), text);
             }
         }
-        "agent_thought_chunk" => c.think(),
+        "agent_thought_chunk" => c.thinks(update["content"]["text"].as_str().unwrap_or_default()),
         "tool_call" | "tool_call_update" => tool(c, update),
         _ => {}
     }
@@ -387,6 +408,20 @@ fn tool(c: &mut Conversation, update: &Value) {
         }
         if update["rawInput"].as_object().is_some_and(|input| !input.is_empty()) {
             tool.input = update["rawInput"].clone();
+        }
+        if let Some(content) = update["content"].as_array().filter(|c| !c.is_empty()) {
+            let texts = content.iter().filter_map(|c| c["content"]["text"].as_str());
+            tool.output = texts.collect::<Vec<_>>().join("\n");
+            let diffs = content.iter().filter(|c| c["type"] == "diff");
+            let files: Vec<FilePatch> = diffs
+                .filter_map(|d| {
+                    let patch = detail::patch(d["oldText"].as_str().unwrap_or_default(), d["newText"].as_str()?);
+                    Some(FilePatch { path: d["path"].as_str()?.to_string(), patch })
+                })
+                .collect();
+            if !files.is_empty() {
+                tool.files = files;
+            }
         }
         if let Some(path) = update["locations"].get(0).and_then(|l| l["path"].as_str()) {
             tool.location = Some(path.to_string());
@@ -446,6 +481,11 @@ mod tests {
             .collect()
     }
 
+    fn without_detail(entry: &mut Entry) -> Option<crate::ToolDetail> {
+        let Entry::Tool { detail, .. } = entry else { return None };
+        detail.take().map(|d| *d)
+    }
+
     const OPENCODE: &str = include_str!("../tests/fixtures/opencode-1.19.6.txt");
 
     #[test]
@@ -472,12 +512,17 @@ mod tests {
             drafts.push(live.draft());
         }
         live.finish_turn();
-        let turn = live.take();
+        let mut turn = live.take();
+        assert!(turn.iter().any(|e| matches!(e, Entry::Thought(_))));
+        turn.retain(|e| !matches!(e, Entry::Thought(_)));
+        let details: Vec<_> = turn.iter_mut().filter_map(without_detail).collect();
+        assert_eq!(details[0].files, [FilePatch { path: "hello.txt".into(), patch: "+hi\n".into() }]);
+        assert!(details[1].input.contains("ls") && details[1].output.contains("README.md"), "{details:?}");
         assert_eq!(
             turn,
             vec![
-                Entry::Tool { tool: "Edit".into(), target: "hello.txt".into() },
-                Entry::Tool { tool: "Bash".into(), target: "ls".into() },
+                Entry::Tool { tool: "Edit".into(), target: "hello.txt".into(), detail: None },
+                Entry::Tool { tool: "Bash".into(), target: "ls".into(), detail: None },
                 Entry::Agent("`ls` lists `hello.txt` and `README.md`.".into()),
             ]
         );
@@ -491,7 +536,9 @@ mod tests {
             update(&mut replay, u);
         }
         replay.finish_turn();
-        let history = replay.take();
+        let mut history = replay.take();
+        history.retain(|e| !matches!(e, Entry::Thought(_)));
+        assert_eq!(history.iter_mut().filter_map(without_detail).count(), 2);
         assert_eq!(
             history[0],
             Entry::User(

@@ -474,11 +474,22 @@ pub fn add_repo(engine: &Mutex<Engine>, project: &ProjectId, name: Option<&str>)
 /// Sends what the user typed to an agent, after the prompt hooks (run without the lock) had their say. The
 /// agent gets the changed text; the task keeps the user's own words.
 pub fn submit(engine: &Mutex<Engine>, key: AgentKey, text: &str) -> Result<()> {
+    submit_as(engine, key, text, true)
+}
+
+/// [`submit`] for a text a plugin sends: what the user held back stays ([`duolo_chat::Outgoing::in_person`]).
+pub fn submit_for_plugin(engine: &Mutex<Engine>, key: AgentKey, text: &str) -> Result<()> {
+    submit_as(engine, key, text, false)
+}
+
+fn submit_as(engine: &Mutex<Engine>, key: AgentKey, text: &str, in_person: bool) -> Result<()> {
     let turn = agent_turn(key);
     let _in_order = turn.lock().unwrap_or_else(|p| p.into_inner());
     let hooks = lock(engine).prompt_hooks();
     let transform = crate::hooks::transform(hooks.as_deref(), key, text);
-    lock(engine).send_transformed(key, text, transform, |engine, sent| engine.submit(key, sent))
+    lock(engine).send_transformed(key, text, transform, |engine, sent| {
+        engine.submit(key, duolo_chat::Outgoing { in_person, ..sent.into() })
+    })
 }
 
 /// Words the user dictated, sent as if typed ([`Engine::dictate`]): after the prompt hooks and in order with the
@@ -525,45 +536,49 @@ pub fn send_comments(engine: &Mutex<Engine>, task: TaskId, comments: &[crate::Li
 
 /// Runs the message hook outside the lock and checks the recipient again before delivery.
 pub fn send_message(engine: &Mutex<Engine>, task: TaskId, text: &str) -> Result<()> {
-    send_message_from(engine, None, task, text, &[])
+    send_message_from(engine, None, task, text, &[], false)
 }
 
 /// [`send_message`] with images (files under `attachments/`, see [`crate::save_image`]); the text may be empty.
 /// Deletes the file of an image taken out of a message before it was sent (see `attachments::discard`).
 pub fn discard_image(engine: &Mutex<Engine>, id: &str) {
-    let (paths, in_use) = {
+    let (paths, mut in_use) = {
         let engine = lock(engine);
         (engine.paths().clone(), engine.images_in_use())
     };
+    in_use.extend(crate::waiting::images(&paths));
     crate::attachments::discard(&paths, id, &in_use);
 }
 
 /// Deletes images nothing has any more (see `attachments::sweep`); reads every event log, so not under the lock.
 pub fn sweep_attachments(engine: &Mutex<Engine>) -> usize {
-    let (paths, in_use) = {
+    let (paths, mut in_use) = {
         let engine = lock(engine);
         (engine.paths().clone(), engine.images_in_use())
     };
+    in_use.extend(crate::waiting::images(&paths));
     crate::attachments::sweep(&paths, &in_use, crate::attachments::UNUSED_FOR)
 }
 
 pub fn send_message_with_images(engine: &Mutex<Engine>, task: TaskId, text: &str, images: &[Image]) -> Result<()> {
-    send_message_from(engine, None, task, text, images)
+    send_message_from(engine, None, task, text, images, false)
 }
 
-/// [`send_message`] for a command with this `origin`; a plugin's own messages skip the hooks.
+/// [`send_message`] for a command with this `origin`; a plugin's own messages skip the hooks. `in_person`: see
+/// [`duolo_chat::Outgoing::in_person`].
 fn send_message_from(
     engine: &Mutex<Engine>,
     origin: Option<&str>,
     task: TaskId,
     text: &str,
     images: &[Image],
+    in_person: bool,
 ) -> Result<()> {
     if text.trim().is_empty() && images.is_empty() {
         return Ok(());
     }
     let key = lock(engine).writer_key(task)?;
-    send_checked(engine, origin, key, text, images, vec![], |_| Ok(()))
+    send_checked(engine, origin, key, text, images, vec![], in_person, |_| Ok(()))
 }
 
 /// Keep prompt hooks and the standard writer checks for messages with session references.
@@ -575,12 +590,141 @@ pub fn send_chat_context(
     images: &[Image],
 ) -> Result<()> {
     let context = lock(engine).prepare_chat_context(key, text, refs)?;
-    send_checked(engine, None, key, &context.text, images, context.references, |engine| {
+    send_checked(engine, None, key, &context.text, images, context.references, true, |engine| {
         engine.check_chat_session(key, &context.session)
     })
 }
 
+/// How long the agent may take to tell its commands.
+const COMMANDS_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The commands and skills `key`'s agent takes in chat mode; empty when it runs none or doesn't tell in time.
+pub fn chat_commands(engine: &Mutex<Engine>, key: AgentKey) -> Vec<duolo_chat::CommandInfo> {
+    let until = Instant::now() + COMMANDS_TIMEOUT;
+    loop {
+        let commands = match lock(engine).chats.get(&key) {
+            Some(chat) if !chat.is_closed() => chat.commands(),
+            _ => return Vec::new(),
+        };
+        if let Some(commands) = commands {
+            return commands;
+        }
+        if Instant::now() >= until {
+            return Vec::new();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// What the tool call `call` ([`duolo_core::ToolCall::id`]) was given and gave back: so far, for a subagent still at
+/// work. None when it is not kept any more.
+pub fn tool_detail(engine: &Mutex<Engine>, key: AgentKey, call: &str) -> Option<duolo_chat::ToolDetail> {
+    let paths = {
+        let engine = lock(engine);
+        if let Some(detail) = engine.chats.get(&key).and_then(|chat| chat.running_detail(call)) {
+            return Some(detail);
+        }
+        engine.paths().clone()
+    };
+    crate::chat_files::read_call(&paths, key.task, call)
+}
+
+/// A message the chat can go back to before, by its event's number; `files`: the task's files can go back too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RewindPoint {
+    pub seq: u64,
+    pub files: bool,
+}
+
+/// The messages `key`'s chat can go back to: those of the session it is on.
+pub fn rewind_points(engine: &Mutex<Engine>, key: AgentKey) -> Vec<RewindPoint> {
+    points_of(engine, key).map(|(points, _)| points).unwrap_or_default().into_iter().map(|p| p.1).collect()
+}
+
+/// Each with what is kept of it; and the task's folder.
+#[allow(clippy::type_complexity)]
+fn points_of(engine: &Mutex<Engine>, key: AgentKey) -> Option<(Vec<(crate::chat_files::Point, RewindPoint)>, PathBuf)> {
+    let (paths, session, folder, events) = {
+        let engine = lock(engine);
+        let task = engine.state().task(key.task)?;
+        let session = task.agent(key.agent)?.session.clone()?;
+        let running = engine.chats.get(&key).is_some_and(|chat| !chat.is_closed());
+        if !running || engine.is_bot(key.task) {
+            return None;
+        }
+        (engine.paths().clone(), session, task.folder().to_path_buf(), engine.events_since(key.task, 0).ok()?)
+    };
+    let there: std::collections::HashSet<u64> =
+        duolo_core::without_rewound(events).into_iter().map(|e| e.seq).collect();
+    let points = crate::chat_files::points(&paths, key.task).into_iter();
+    let points = points.filter(|p| p.agent == key.agent && p.session == session && there.contains(&p.seq));
+    let points = points.map(|p| {
+        let seen = RewindPoint { seq: p.seq, files: p.files.is_some() };
+        (p, seen)
+    });
+    Some((points.collect(), folder))
+}
+
+/// Takes `key`'s chat back to before the user's message `seq` ([`rewind_points`]): the agent forgets it and all after
+/// it. `files`: the task's files go back to how they were then as well; how they are now is kept as a commit, named in
+/// the event. The agent must be done with its turn. An error leaves the conversation as it was; `Ok(Err(_))`: it went
+/// back, but the files did not.
+pub fn rewind_chat(engine: &Mutex<Engine>, key: AgentKey, seq: u64, files: bool) -> Result<Result<()>> {
+    let (points, folder) = points_of(engine, key).ok_or(UserError::CannotRewind)?;
+    let (mut earlier, mut at): (Vec<_>, Vec<_>) =
+        points.into_iter().map(|(p, _)| p).filter(|p| p.seq <= seq).partition(|p| p.seq < seq);
+    let point = at.pop().ok_or(UserError::CannotRewind)?;
+    let commit = point.files.filter(|_| files);
+    if files && !commit.as_ref().is_some_and(|commit| duolo_git::has_commit(&folder, commit)) {
+        return Err(UserError::CannotRewind.into());
+    }
+    let step = {
+        let engine = lock(engine);
+        let chat = engine.chats.get(&key).ok_or(UserError::AgentNotRunning)?;
+        chat.rewind(&point.session, point.place).ok_or(UserError::TaskBusy)?
+    };
+    step.run().map_err(|reason| UserError::RewindFailed { reason })?;
+    let restored = commit.map(|commit| duolo_git::restore_files(&folder, &commit)).transpose();
+    let restored = restored.map_err(|err| UserError::RewindFilesFailed { reason: format!("{err:#}") }.into());
+    let mut engine = lock(engine);
+    // An agent that went on in a copy of the session has the earlier messages there, at the same places.
+    if let Some(session) = step.session().filter(|session| *session != point.session) {
+        for point in &mut earlier {
+            point.session.clone_from(&session);
+            crate::chat_files::save_point(engine.paths(), key.task, point);
+        }
+    }
+    let saved = restored.as_ref().ok().cloned().flatten();
+    // The conversation did go back, whatever became of the files. A new session (Codex's copy) is taken in first.
+    engine.drain_chat(key);
+    engine.record(key.task, duolo_core::EventKind::Rewound { agent: key.agent, to: seq, saved });
+    engine.changes().raise();
+    // Only now may what the user sent meanwhile go: it comes after going back.
+    drop(step);
+    Ok(restored.map(|_| ()))
+}
+
+/// How long an agent may take to say whether it gave a message back.
+const WITHDRAW_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Takes the user's message `id`, waiting in `key`'s chat, back ([`Engine::waiting_messages`]). False when the agent
+/// had read it. Waits for the agent when it was handed the message already.
+pub fn withdraw_message(engine: &Mutex<Engine>, key: AgentKey, id: u64) -> bool {
+    let withdrawal = lock(engine).withdraw_message(key, id);
+    match withdrawal {
+        Some(duolo_chat::Withdrawal::Done(_)) => true,
+        // No answer: it waits again, rather than be dropped by a late one after the caller heard that it stays. Said
+        // just now: the answer is there.
+        Some(duolo_chat::Withdrawal::Asked(told)) => match told.recv_timeout(WITHDRAW_TIMEOUT) {
+            Ok(_) => true,
+            Err(_) => !lock(engine).keep_message(key, id) && told.try_recv().is_ok(),
+        },
+        None => false,
+    }
+}
+
 /// [`send_message_from`] that checks `still` again under the lock, after the hooks, before it delivers.
+#[allow(clippy::too_many_arguments)]
 fn send_checked(
     engine: &Mutex<Engine>,
     origin: Option<&str>,
@@ -588,11 +732,12 @@ fn send_checked(
     text: &str,
     images: &[Image],
     references: Vec<duolo_chat::ContextReference>,
+    in_person: bool,
     still: impl Fn(&mut Engine) -> Result<()>,
 ) -> Result<()> {
     let task = key.task;
     send_checked_with(engine, origin, key, text, images, still, move |engine, original, sent| {
-        engine.send_message_with(task, original, sent, images, references)
+        engine.send_message_with(task, original, sent, images, references, in_person)
     })
 }
 
@@ -837,14 +982,30 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
             create_project(engine, name.as_deref(), url.as_deref()).map(|_| None)
         }
         Command::SendMessage { task, text, images } => {
-            send_message_from(engine, origin, task, &text, &images).map(|()| None)
+            // From this computer's own window: a phone doesn't show what is held, so it doesn't send it either.
+            send_message_from(engine, origin, task, &text, &images, origin.is_none()).map(|()| None)
         }
         Command::Answer { task, option, prompt } => lock(engine).answer(task, option, prompt).map(|()| None),
         Command::AnswerForm { task, prompt, answers } => {
             lock(engine).answer_form(task, &answers, prompt).map(|()| None)
         }
         Command::PressKeys { task, keys, screen } => lock(engine).press_keys(task, &keys, &screen).map(|()| None),
-        Command::Interrupt { task } => lock(engine).interrupt(task).map(|()| None),
+        Command::Interrupt { task, keep } => match origin.is_some() && !from_plugin(origin) && !keep {
+            true => lock(engine).interrupt_from_phone(task),
+            false => lock(engine).interrupt(task),
+        }
+        .map(|()| None),
+        Command::WithdrawMessage { task, message } => {
+            let key = lock(engine).writer_key(task);
+            key.map(|key| {
+                withdraw_message(engine, key, message);
+                None
+            })
+        }
+        Command::SendMessageNow { task, message } => {
+            let mut engine = lock(engine);
+            engine.writer_key(task).and_then(|key| engine.send_waiting_now(key, message)).map(|()| None)
+        }
         Command::StartReview { task } => lock(engine).start_review(task).map(|()| None),
         Command::SwitchWriter { task, agent } => {
             // 和新建任务一样：没人在电脑前点开，直接启动接手的 Agent。

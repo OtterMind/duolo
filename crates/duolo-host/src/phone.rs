@@ -14,7 +14,7 @@ use duolo_core::wire::{
     AgentOption, AutomationOverview, AutomationRunOverview, BotAskOverview, BotEntryOverview, BotGroupOverview,
     BotHomeOverview, BotWakeOverview, DiffOverview, FindingOverview, Overview, PlanActionOverview,
     PlanAutomationOverview, PlanItemOverview, PlanOverview, ProjectOverview, PromptOverview, ReviewOverview,
-    TaskOverview, TaskState, VoiceOverview,
+    TaskOverview, TaskState, UnreadMessage, VoiceOverview,
 };
 use duolo_core::{
     AgentKind, AgentRole, AutomationRun, Command, CommandResult, RunOutcome, RunTrigger, TaskEvent, TaskId,
@@ -458,6 +458,7 @@ impl PhoneView {
                     account_pinned: engine.chosen_task_account(id).is_some(),
                     waiting: crate::reminders::waiting(snapshot, task),
                     replies_unseen: !engine.reads_conversation(id),
+                    unread: writer.map(|a| unread(engine, model.key(a.id))).unwrap_or_default(),
                     v: String::new(),
                 });
             }
@@ -719,6 +720,22 @@ pub fn remote_part(host: &str, name: &str, overview: Overview) -> RemotePart {
         })
         .collect();
     RemotePart { projects, tasks, agents: overview.agents, automations }
+}
+
+/// What `key`'s agent has not read yet, as phones show it.
+fn unread(engine: &Engine, key: duolo_core::AgentKey) -> Vec<UnreadMessage> {
+    let waiting = engine.waiting_messages(key).into_iter().take(UnreadMessage::MOST);
+    waiting
+        .filter_map(|w| {
+            Some(UnreadMessage {
+                id: w.message.delivery?,
+                text: w.message.text.chars().take(UnreadMessage::CHARS).collect(),
+                images: u32::try_from(w.message.images.len()).unwrap_or(u32::MAX),
+                held: w.message.held,
+                removable: w.removable,
+            })
+        })
+        .collect()
 }
 
 /// A remote host's event in the desktop's numbering.

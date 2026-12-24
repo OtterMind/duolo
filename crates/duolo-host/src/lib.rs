@@ -204,6 +204,7 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_co
         // Events phones haven't had yet, while the agents' commands were being looked for.
         let mut held_events = Vec::new();
         loop {
+            live::keep_waiting_messages(&state, &live);
             let link = state.link.get();
             let phones = |link: Option<&(duolo_link::Link, Arc<phone::AppHost>)>| {
                 link.map(|(link, _)| (link.wants_updates(), link.holds_pushes()))

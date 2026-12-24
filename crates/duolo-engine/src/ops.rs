@@ -1164,6 +1164,11 @@ pub fn start_agent(engine: &Mutex<Engine>, key: AgentKey) -> Result<()> {
     lock(engine).start_agent(key)
 }
 
+/// Whether `key` still waits to be resumed after a restart ([`resume_after_restart`]).
+pub fn is_to_resume(engine: &Mutex<Engine>, key: AgentKey) -> bool {
+    lock(engine).marked_for_restart().contains(&key)
+}
+
 /// When Duolo starts: resumes the agents that ran when it restarted to update, once. Returns the ones started. The
 /// lock is let go between them: with many, the window would wait for them all as it opens.
 pub fn resume_after_restart(engine: &Mutex<Engine>) -> Vec<AgentKey> {
@@ -1418,8 +1423,9 @@ mod tests {
             assert_eq!(lock(&engine).marked_for_restart(), [late]);
             lock(&engine).stay();
         }
+        assert!(is_to_resume(&engine, late) && !is_to_resume(&engine, key));
         assert_eq!(resume_after_restart(&engine), [late], "at the next start");
-        assert!(lock(&engine).marked_for_restart().is_empty());
+        assert!(!is_to_resume(&engine, late));
         lock(&engine).shutdown();
     }
 

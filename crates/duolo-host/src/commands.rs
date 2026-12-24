@@ -52,6 +52,24 @@ fn launches() {
     duolo_core::process::await_shell_env();
 }
 
+/// Starts an agent; while its command isn't found, looks for it in each of these ways (whether there is something new
+/// to find it in) and tries again. The read of the login shell still going comes before another one: two at once slow
+/// each other down, and the new one waits less.
+fn start_looking_again(start: impl Fn() -> Result<()>, ways: [&dyn Fn() -> bool; 2]) -> Result<()> {
+    let mut result = start();
+    for look in ways {
+        let Err(err) = &result else { break };
+        let not_found = err.chain().any(|e| matches!(e.downcast_ref(), Some(UserError::CommandNotFound { .. })));
+        if !not_found {
+            break;
+        }
+        if look() {
+            result = start();
+        }
+    }
+    result
+}
+
 fn key(task: u64, agent: u32) -> AgentKey {
     AgentKey { task: TaskId(task), agent }
 }
@@ -543,15 +561,19 @@ host_commands! {
     /// When the command isn't found, reads the PATH again (the login shell's, Windows's registry) and tries once more:
     /// it may not have been read at startup, or the agent was just installed.
     fn start_agent(host, task: u64, agent: u32) -> () {
-        launches();
-        let result = ops::start_agent(&host.engine, key(task, agent));
-        if let Err(err) = &result {
-            let not_found = err.chain().any(|e| matches!(e.downcast_ref(), Some(UserError::CommandNotFound { .. })));
-            if not_found && crate::agent_path::refresh_path() {
-                return ops::start_agent(&host.engine, key(task, agent));
-            }
+        // The task on screen starts its agent by itself: one to resume after a restart waits as the others do.
+        if ops::is_to_resume(&host.engine, key(task, agent)) {
+            duolo_core::process::await_shell_env_to_resume();
+        } else {
+            launches();
         }
-        result
+        let still_read = || {
+            duolo_core::process::is_shell_env_being_read() && duolo_core::process::await_shell_env_to_resume()
+        };
+        start_looking_again(
+            || ops::start_agent(&host.engine, key(task, agent)),
+            [&still_read, &crate::agent_path::refresh_path],
+        )
     }
 
     /// Runs the writing agent another way, `terminal` or `chat`, continuing the same session.
@@ -1207,6 +1229,42 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let engine = duolo_engine::Engine::open(duolo_core::Paths::at(dir.path().join(".duolo"))).unwrap();
         (dir, HostState::new(engine))
+    }
+
+    /// The read still going is waited for first; another one only when the command isn't found after it either.
+    #[test]
+    fn a_missing_command_is_looked_for_in_the_read_still_going_first() {
+        use std::cell::RefCell;
+        let run = |found_after: &str, reading: bool| {
+            let log = RefCell::new(vec!["start"]);
+            let start = || {
+                let looked = *log.borrow().last().unwrap();
+                if looked == found_after {
+                    return Ok(());
+                }
+                Err(UserError::CommandNotFound { program: "toy".into() }.into())
+            };
+            let still_read = || {
+                reading && {
+                    log.borrow_mut().push("waited");
+                    true
+                }
+            };
+            let read_again = || {
+                log.borrow_mut().push("read again");
+                true
+            };
+            let started = start_looking_again(start, [&still_read, &read_again]).is_ok();
+            (started, log.into_inner())
+        };
+        assert_eq!(run("start", true), (true, vec!["start"]));
+        assert_eq!(run("waited", true), (true, vec!["start", "waited"]));
+        assert_eq!(run("read again", true), (true, vec!["start", "waited", "read again"]));
+        assert_eq!(run("read again", false), (true, vec!["start", "read again"]));
+        assert_eq!(run("never", false), (false, vec!["start", "read again"]));
+        // Another failure isn't looked for again.
+        let looked = || panic!("looked again");
+        assert!(start_looking_again(|| Err(UserError::Quitting.into()), [&looked, &looked]).is_err());
     }
 
     /// A pasted file keeps its name (never a path that leaves the folder), and two of the same name don't meet.

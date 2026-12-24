@@ -772,6 +772,13 @@ impl Engine {
         true
     }
 
+    /// Whether `text` is something Duolo told the bot on its own, still on its way (see [`Engine::take_notice`]).
+    pub(crate) fn is_notice(&self, task: TaskId, text: &str) -> bool {
+        let Some(kept) = self.live.notices.get(&task) else { return false };
+        let words = words_of(text);
+        kept.iter().any(|(sent, _)| *sent == words)
+    }
+
     /// 跟着这个任务：bot 在 `since`（开始发之前的时间）派了活，这一轮停下来时告诉 bot。没有 bot 或者就是 bot 时不跟。
     fn follow(&mut self, task: TaskId, since: u64) {
         if self.dispatch_enabled() && self.state().bot.is_some_and(|bot| bot != task) {

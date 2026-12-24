@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 use duolo_chat::{Chat, Draft, Entry, Protocol, Spec, Update};
 use duolo_core::{AgentKey, AgentKind, AgentRole, EventKind, Settings, Speaker, Surface, TaskId, UserError};
 
+use crate::chat_files::Point;
 use crate::engine::Engine;
 use crate::handoff::FRESH_INTRO;
 
@@ -247,6 +248,7 @@ impl Engine {
             } else {
                 duolo_chat::CONTINUE_AFTER.to_vec()
             },
+            keep_files: files_go_back(task).then_some(files_before),
         };
         let session_env = self.tool_session(key);
         if protocol == Protocol::Acp && !session_env.is_empty() {
@@ -348,7 +350,11 @@ impl Engine {
         if !self.chats.contains_key(&key) {
             return false;
         }
-        let queued = self.live.pending.remove(&key).unwrap_or_default();
+        let mut queued = self.live.pending.remove(&key).unwrap_or_default();
+        for message in &mut queued {
+            // By its number the user can still take it back (see `Engine::waiting_messages`).
+            message.delivery.get_or_insert_with(|| self.new_delivery());
+        }
         let deliveries: Vec<Option<u64>> = queued.iter().map(|m| m.delivery).collect();
         // The note is the start's prompt of a session picked up again (see `spawn_chat`): the chat says it went.
         let delivery = self.live.start_prompt.get(&key).copied();
@@ -424,8 +430,11 @@ impl Engine {
                     u,
                     Update::Session(_)
                         | Update::Sent { .. }
+                        | Update::Withdrawn(_)
                         | Update::History(_)
                         | Update::Entry(_)
+                        | Update::Detail(_)
+                        | Update::Place { .. }
                         | Update::CutShort(_)
                 )
             })
@@ -457,12 +466,21 @@ impl Engine {
                     self.chat_delivered(key, delivery);
                     let kind =
                         EventKind::Message { transform: None, images, speaker: Speaker::User, agent: key.agent, text };
-                    self.record(key.task, kind);
+                    match self.record(key.task, kind) {
+                        Some(seq) => self.live.last_sent.insert(key, seq),
+                        // Its number is not known yet: there is no going back to it.
+                        None => self.live.last_sent.remove(&key),
+                    };
                 }
+                Update::Place { place, files } => self.keep_point(key, place, files),
                 Update::History(entries) => self.record_history(key, entries),
                 Update::Entry(entry) => {
+                    if let Entry::Tool { detail: Some(detail), .. } = &entry {
+                        crate::chat_files::save_call(&self.paths, key.task, detail);
+                    }
                     self.record(key.task, event_of(key, entry));
                 }
+                Update::Detail(detail) => crate::chat_files::save_call(&self.paths, key.task, &detail),
                 Update::Failed(error) => limited |= self.agent_failed(key, &error),
                 // Running out of usage is said by switching accounts or waiting (`agent_failed`), not again as an error:
                 // switched at once (above), or reported while it already waits.
@@ -473,6 +491,7 @@ impl Engine {
                 Update::CutShort(text) => {
                     self.record(key.task, EventKind::AgentError { agent: key.agent, text });
                 }
+                Update::Withdrawn(message) => self.will_not_go(key, &[message]),
                 Update::Models(models) => self.chat_models(key, models),
                 Update::ModelRefused(model) => self.model_unavailable(key, model),
             }
@@ -496,10 +515,21 @@ impl Engine {
                 // Replayed without them.
                 images.clear();
             }
+            if let EventKind::Tool { call, .. } = &mut event.kind {
+                *call = None;
+            }
             *known.entry(event.kind).or_default() += 1;
         }
         for entry in entries {
+            let detail = match &entry {
+                Entry::Tool { detail, .. } => detail.clone(),
+                _ => None,
+            };
             let mut kind = event_of(key, entry);
+            let mut call = None;
+            if let EventKind::Tool { call: known, .. } = &mut kind {
+                call = known.take();
+            }
             if let EventKind::Message { speaker: Speaker::User, text, .. } = &mut kind {
                 match crate::handoff::user_words(text) {
                     Some(words) => *text = words.to_string(),
@@ -509,10 +539,64 @@ impl Engine {
             match known.get_mut(&kind) {
                 Some(n) if *n > 0 => *n -= 1,
                 _ => {
+                    if let EventKind::Tool { call: unknown, .. } = &mut kind {
+                        *unknown = call;
+                    }
+                    if let Some(detail) = detail {
+                        crate::chat_files::save_call(&self.paths, key.task, &detail);
+                    }
                     self.record(key.task, kind);
                 }
             }
         }
+    }
+
+    /// The message `key`'s chat was just sent is a `place` to go back to. Without `files` kept before it went
+    /// ([`files_before`]), as they are now has to do: the agent has only begun to read it.
+    fn keep_point(&mut self, key: AgentKey, place: String, files: Option<String>) {
+        let Some(seq) = self.live.last_sent.get(&key).copied() else { return };
+        let Some(task) = self.state.task(key.task) else { return };
+        let session = task.agent(key.agent).and_then(|a| a.session.clone()).unwrap_or_default();
+        let point = Point { seq, agent: key.agent, session, place, files };
+        crate::chat_files::save_point(&self.paths, key.task, &point);
+        if point.files.is_some() || !files_go_back(task) {
+            return;
+        }
+        let (paths, folder) = (self.paths.clone(), task.folder().to_path_buf());
+        std::thread::spawn(move || {
+            // Without git, or a commit to start from, there is no going back for the files.
+            if let files @ Some(_) = files_before(&folder) {
+                crate::chat_files::save_point(&paths, key.task, &Point { seq, files, ..Point::default() });
+            }
+        });
+    }
+
+    /// How full the agent's context is, in chat mode, once it said so.
+    pub fn chat_context(&self, key: AgentKey) -> Option<duolo_chat::ContextUse> {
+        self.chats.get(&key).and_then(Chat::context)
+    }
+
+    /// The subagents and commands the agent runs in the background, in chat mode.
+    pub fn chat_background(&self, key: AgentKey) -> Vec<duolo_chat::BackgroundTask> {
+        self.chats.get(&key).map(Chat::background).unwrap_or_default()
+    }
+
+    /// Stops one of them. False when it is not running any more.
+    pub fn stop_background(&self, key: AgentKey, id: &str) -> bool {
+        self.chats.get(&key).is_some_and(|chat| chat.stop_background(id))
+    }
+
+    /// Moves the user's waiting message `id` before the one numbered `before`, or behind all. False when either
+    /// doesn't wait here any more.
+    pub fn move_waiting(&mut self, key: AgentKey, id: u64, before: Option<u64>) -> bool {
+        let moved = match self.live.pending.get_mut(&key) {
+            Some(queue) if queue.iter().any(|m| m.delivery == Some(id)) => duolo_chat::move_message(queue, id, before),
+            _ => self.chats.get(&key).is_some_and(|chat| chat.move_waiting(id, before)),
+        };
+        if moved {
+            self.changes.raise();
+        }
+        moved
     }
 
     /// 正在写的话、在想、在用的工具；不在聊天模式下运行时为 None。
@@ -624,6 +708,19 @@ get this handoff instead."
     }
 }
 
+/// Whether the task's files can go back with its chat. Not in a folder of the user's, where others may work too.
+fn files_go_back(task: &duolo_core::Task) -> bool {
+    !task.in_place && task.checkouts().len() == 1
+}
+
+/// A commit of the files as they are in `folder`.
+fn files_before(folder: &std::path::Path) -> Option<String> {
+    duolo_git::snapshot_commit(folder, "Duolo: before a message").ok()
+}
+
+/// Most files an event names of those one call changed.
+const FILES: usize = 200;
+
 fn event_of(key: AgentKey, entry: Entry) -> EventKind {
     match entry {
         Entry::User(text) => {
@@ -632,7 +729,23 @@ fn event_of(key: AgentKey, entry: Entry) -> EventKind {
         Entry::Agent(text) => {
             EventKind::Message { transform: None, images: Vec::new(), speaker: Speaker::Agent, agent: key.agent, text }
         }
-        Entry::Tool { tool, target } => EventKind::Tool { agent: key.agent, tool, target },
+        Entry::Tool { tool, target, detail } => {
+            let call = detail.map(|detail| {
+                let mut files = detail.changed_files();
+                let sum =
+                    |lines: fn(&duolo_core::ChangedFile) -> u32| files.iter().map(lines).fold(0, u32::saturating_add);
+                let (insertions, deletions) = (sum(|f| f.insertions), sum(|f| f.deletions));
+                if files.len() < 2 {
+                    files.clear();
+                }
+                // Events are read in whole and go to the phones: the totals above still count them all.
+                files.truncate(FILES);
+                duolo_core::ToolCall { id: detail.id, failed: detail.failed, insertions, deletions, files }
+            });
+            EventKind::Tool { agent: key.agent, tool, target, call }
+        }
+        Entry::Thought(text) => EventKind::Thought { agent: key.agent, text },
+        Entry::Compacted => EventKind::Compacted { agent: key.agent },
     }
 }
 
@@ -942,7 +1055,7 @@ submit_delay_ms = 400
         assert_eq!(engine.queued_texts(tasks[0]).unwrap(), ["Then run the tests"]);
         // Given up just before, and not read yet.
         for key in &tasks[3..] {
-            engine.chats[key].cancel();
+            engine.chats[key].cancel(|_| true);
             let deadline = Instant::now() + Duration::from_secs(20);
             while engine.chats[key].is_cut_short() {
                 assert!(Instant::now() < deadline, "still waits to go on");
@@ -1506,11 +1619,20 @@ submit_delay_ms = 400
         }
         engine.poll_events();
         assert!(!engine.state().task(task).unwrap().agent(key.agent).unwrap().launched);
-        // Kept here; the user interrupts: not sent when it is started again.
+        // Kept here, and shown in the chat; interrupting loses nothing the user wrote. They can take it back.
         engine.queue_message(key, "also add a header");
-        assert!(engine.live.pending.contains_key(&key));
         engine.interrupt(task).unwrap();
-        assert!(!engine.live.pending.contains_key(&key));
+        let waiting = engine.waiting_messages(key);
+        assert_eq!(waiting.iter().map(|w| w.message.text.as_str()).collect::<Vec<_>>(), ["also add a header"]);
+        assert!(waiting[0].message.held, "it does not go by itself once the chat is ready");
+        // The chat is gone: said, rather than nothing happening.
+        let err = engine.send_waiting_now(key, waiting[0].message.delivery.unwrap()).unwrap_err();
+        assert!(matches!(err.downcast_ref(), Some(duolo_core::UserError::AgentNotRunning)), "{err:#}");
+        assert!(matches!(
+            engine.withdraw_message(key, waiting[0].message.delivery.unwrap()),
+            Some(duolo_chat::Withdrawal::Done(_))
+        ));
+        assert!(engine.waiting_messages(key).is_empty() && !engine.live.pending.contains_key(&key));
         engine.shutdown();
     }
 
@@ -1710,7 +1832,7 @@ submit_delay_ms = 400
         let history = vec![
             Entry::User("hi".into()),
             Entry::Agent("hello".into()),
-            Entry::Tool { tool: "Read".into(), target: "a.ts".into() },
+            Entry::Tool { tool: "Read".into(), target: "a.ts".into(), detail: None },
         ];
         engine.record_history(key, history.clone());
         engine.record_history(key, history);
@@ -1976,6 +2098,209 @@ submit_delay_ms = 400
         engine.shutdown();
     }
 
+    /// What waits when Duolo quits waits at the next start, held: nothing goes before the user says so.
+    #[test]
+    fn waiting_messages_survive_a_restart() {
+        let restarted = |dir: &tempfile::TempDir| Mutex::new(Engine::open(Paths::at(dir.path().join("home"))).unwrap());
+        let (dir, engine, task, key) = at_work_with_a_message_waiting();
+        crate::ops::send_message(&engine, task, "Then add the index").unwrap();
+        {
+            let mut engine = engine.lock().unwrap();
+            engine.keep_waiting_messages();
+            engine.poll_events();
+            engine.shutdown();
+            // Ending the agents must not empty the file.
+            engine.poll_events();
+        }
+        drop(engine);
+
+        let engine = restarted(&dir);
+        assert!(words(&engine, key).is_empty(), "a process that doesn't run the agents leaves them alone");
+        engine.lock().unwrap().keep_waiting_messages();
+        let held = [("Drop the table".to_string(), true), ("Then add the index".to_string(), true)];
+        assert_eq!(words(&engine, key), held);
+        // Taken back by the user: gone from the file too.
+        {
+            let mut engine = engine.lock().unwrap();
+            let id = engine.waiting_messages(key)[0].message.delivery.unwrap();
+            engine.withdraw_message(key, id).unwrap();
+            engine.poll_events();
+            engine.shutdown();
+        }
+        drop(engine);
+        let engine = restarted(&dir);
+        engine.lock().unwrap().keep_waiting_messages();
+        assert_eq!(words(&engine, key), held[1..]);
+    }
+
+    /// The user puts what waits in another order, before the chat is there and in it.
+    #[test]
+    fn waiting_messages_can_change_places() {
+        let (_dir, engine, task, key) = stopped_with_a_message_held();
+        let mut engine = engine.into_inner().unwrap();
+        for text in ["Second", "Third"] {
+            let delivery = Some(engine.new_delivery());
+            let message = duolo_chat::Outgoing { delivery, held: true, ..text.into() };
+            engine.chats.get(&key).unwrap().send(message);
+        }
+        let texts = |engine: &Engine| -> Vec<(String, u64)> {
+            let waiting = engine.waiting_messages(key).into_iter();
+            waiting.map(|w| (w.message.text, w.message.delivery.unwrap())).collect()
+        };
+        let [first, second, third] = &texts(&engine)[..] else { panic!("three wait") };
+        assert!(engine.move_waiting(key, third.1, Some(first.1)));
+        let order: Vec<String> = texts(&engine).into_iter().map(|t| t.0).collect();
+        assert_eq!(order, ["Third", "Drop the table", "Second"]);
+        assert!(engine.move_waiting(key, third.1, None));
+        assert_eq!(texts(&engine), [first.clone(), second.clone(), third.clone()]);
+        assert!(!engine.move_waiting(key, 9_999, None) && !engine.move_waiting(key, first.1, Some(9_999)));
+        assert_eq!(task, key.task);
+        engine.shutdown();
+    }
+
+    /// Back to before a message: the agent, the conversation and, when asked, the files.
+    #[test]
+    fn a_chat_goes_back_to_before_a_message() {
+        let (_dir, mut engine, project) = engine_with_protocol("claude-rewind.txt", "claude", "");
+        let opts = crate::TaskOptions {
+            writer: Some(AgentKind("fake".into())),
+            surface: Some(Surface::Chat),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "Add a page", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let page = engine.state().task(task).unwrap().worktree.join("page.txt");
+        let engine = Mutex::new(engine);
+        let said = |text: &'static str| move |events: &[TaskEvent]| message(events, Speaker::Agent, text);
+        let settled = || {
+            let until = Instant::now() + Duration::from_secs(10);
+            while engine.lock().unwrap().agent_status(key) != crate::AgentStatus::Idle && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        wait_for(&engine, "the first turn", said("Added."));
+        settled();
+        std::fs::write(&page, "plain").unwrap();
+        crate::ops::send_message(&engine, task, "Make it blue").unwrap();
+        wait_for(&engine, "the second turn", said("It is blue."));
+        settled();
+        // The first message can't be gone back to before; the files are saved a moment after the message went.
+        let until = Instant::now() + Duration::from_secs(10);
+        let points = loop {
+            let points = crate::ops::rewind_points(&engine, key);
+            if points.iter().any(|p| p.files) || Instant::now() > until {
+                break points;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let [point] = points[..] else { panic!("{points:?}") };
+        assert!(point.files);
+        std::fs::write(&page, "blue").unwrap();
+        std::fs::write(page.with_file_name("extra.txt"), "x").unwrap();
+
+        assert!(crate::ops::rewind_chat(&engine, key, point.seq + 100, true).is_err());
+        crate::ops::rewind_chat(&engine, key, point.seq, true).unwrap().unwrap();
+        assert_eq!(std::fs::read_to_string(&page).unwrap(), "plain");
+        assert!(!page.with_file_name("extra.txt").exists());
+        let events = engine.lock().unwrap().events_since(task, 0).unwrap();
+        let saved = events.iter().find_map(|e| match &e.kind {
+            EventKind::Rewound { to, saved, .. } if *to == point.seq => saved.clone(),
+            _ => None,
+        });
+        assert!(duolo_git::has_commit(page.parent().unwrap(), &saved.expect("the files as they were are kept")));
+        let left = duolo_core::without_rewound(events);
+        assert!(message(&left, Speaker::Agent, "Added.") && !message(&left, Speaker::Agent, "It is blue."));
+        assert!(crate::ops::rewind_points(&engine, key).is_empty(), "that message is gone");
+
+        crate::ops::send_message(&engine, task, "Make it green").unwrap();
+        wait_for(&engine, "going on from there", said("It is green."));
+        engine.lock().unwrap().shutdown();
+    }
+
+    /// Codex goes back in a copy of its session: the messages before can still be gone back to. And files that can't
+    /// go back don't undo that the conversation did.
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_goes_back_twice_and_says_when_the_files_did_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, mut engine, project) = engine_with_protocol("codex-rewind.txt", "codex", "");
+        let opts = crate::TaskOptions {
+            writer: Some(AgentKind("fake".into())),
+            surface: Some(Surface::Chat),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "First", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let folder = engine.state().task(task).unwrap().worktree.clone();
+        let engine = Mutex::new(engine);
+        let until = |what: &str, done: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !done() {
+                assert!(Instant::now() < end, "timed out waiting for {what}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let points = || crate::ops::rewind_points(&engine, key);
+        let kept = |n: usize| {
+            until("the points and an idle agent", &|| {
+                engine.lock().unwrap().agent_status(key) == crate::AgentStatus::Idle
+                    && points().iter().filter(|p| p.files).count() == n
+            });
+        };
+        wait_for(&engine, "the first turn", |events| message(events, Speaker::Agent, "One."));
+        kept(0);
+        crate::ops::send_message(&engine, task, "Second").unwrap();
+        wait_for(&engine, "the second turn", |events| message(events, Speaker::Agent, "Two."));
+        kept(1);
+        std::fs::write(folder.join("page.txt"), "two").unwrap();
+        crate::ops::send_message(&engine, task, "Third").unwrap();
+        wait_for(&engine, "the third turn", |events| message(events, Speaker::Agent, "Three."));
+        kept(2);
+
+        let [second, third] = points()[..] else { panic!("{:?}", points()) };
+        crate::ops::rewind_chat(&engine, key, third.seq, false).unwrap().unwrap();
+        assert_eq!(points(), [second], "still there in the copy");
+
+        let mode = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o555);
+        let files = crate::ops::rewind_chat(&engine, key, second.seq, true);
+        mode(0o755);
+        let problem = files.unwrap().unwrap_err();
+        assert!(matches!(problem.downcast_ref(), Some(UserError::RewindFilesFailed { .. })), "{problem:#}");
+        assert!(folder.join("page.txt").exists());
+        let left = duolo_core::without_rewound(engine.lock().unwrap().events_since(task, 0).unwrap());
+        assert!(message(&left, Speaker::Agent, "One.") && !message(&left, Speaker::Agent, "Two."));
+        engine.lock().unwrap().shutdown();
+    }
+
+    /// An agent that exits while review findings ride on another message: what the user wrote still waits.
+    #[test]
+    fn an_exited_chat_keeps_the_users_messages() {
+        let (_dir, engine, _task, key) = at_work_with_a_message_waiting();
+        let before = words(&engine, key);
+        let mut engine = engine.into_inner().unwrap();
+        let delivery = engine.new_delivery();
+        let riding = crate::live::PendingFindings {
+            round: 1,
+            items: vec![1],
+            delivery,
+            state: crate::live::FindingsDelivery::InChat,
+        };
+        engine.live.pending_findings.insert(key, vec![riding]);
+        engine.chats.get_mut(&key).unwrap().stop();
+        let until = Instant::now() + Duration::from_secs(10);
+        while engine.live.pending_findings.contains_key(&key) && Instant::now() < until {
+            engine.poll_events();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!engine.live.pending_findings.contains_key(&key), "handed back again from the review");
+        let engine = Mutex::new(engine);
+        assert_eq!(words(&engine, key), before);
+        engine.lock().unwrap().shutdown();
+    }
+
     /// A chat replaced while still starting: findings whose message waits in Duolo's queue keep waiting with it.
     #[test]
     fn findings_queued_for_a_starting_chat_survive_its_replacement() {
@@ -2047,6 +2372,171 @@ submit_delay_ms = 400
             assert!(engine.findings_to_send(task, 1, None).is_ok(), "can be sent again after interrupt");
             engine.shutdown();
         }
+    }
+
+    /// What the user writes while the agent works is shown as waiting, survives a stop, and goes when they say so.
+    #[test]
+    fn stopping_a_chat_keeps_what_the_user_wrote_meanwhile() {
+        let (_dir, mut engine, project) = engine("permission.txt");
+        let opts = crate::TaskOptions {
+            writer: Some(AgentKind("fake".into())),
+            surface: Some(Surface::Chat),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "Run the tests", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let engine = Mutex::new(engine);
+        wait_for(&engine, "the chat to be busy on its turn", |events| {
+            events.iter().any(|e| matches!(e.kind, EventKind::Prompt { .. }))
+        });
+        let waiting = |held: bool| {
+            let engine = engine.lock().unwrap();
+            let waiting = engine.waiting_messages(key);
+            assert!(waiting.iter().all(|w| w.message.held == held && w.removable), "{waiting:?}");
+            waiting.into_iter().map(|w| (w.message.text, w.message.delivery.unwrap())).collect::<Vec<_>>()
+        };
+        for text in ["Lint instead", "Never mind"] {
+            crate::ops::send_message(&engine, task, text).unwrap();
+        }
+        let sent = waiting(false);
+        assert_eq!(sent.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>(), ["Lint instead", "Never mind"]);
+
+        engine.lock().unwrap().interrupt(task).unwrap();
+        assert_eq!(waiting(true), sent);
+        assert!(crate::ops::withdraw_message(&engine, key, sent[1].1));
+        assert!(!crate::ops::withdraw_message(&engine, key, sent[1].1), "gone already");
+        assert_eq!(waiting(true), sent[..1]);
+
+        // A new process takes it over held, and the terminal wouldn't type it either.
+        {
+            let mut engine = engine.lock().unwrap();
+            engine.preserve_unsent(key);
+            assert!(engine.queued_held(key) && !engine.has_pending(key));
+            assert!(engine.chat_ready(key));
+        }
+        assert_eq!(waiting(true), sent[..1]);
+
+        engine.lock().unwrap().send_waiting_now(key, sent[0].1).unwrap();
+        wait_for(&engine, "the message", |events| {
+            events.iter().any(|e| matches!(&e.kind, EventKind::Message { speaker: Speaker::User, text, .. } if text == "Lint instead"))
+        });
+        assert!(waiting(false).is_empty());
+        engine.lock().unwrap().shutdown();
+    }
+
+    /// A chat at work on its first turn, with "Drop the table" from the user not read.
+    fn at_work_with_a_message_waiting() -> (tempfile::TempDir, Mutex<Engine>, TaskId, AgentKey) {
+        let (dir, mut engine, project) = engine("permission.txt");
+        let opts = crate::TaskOptions {
+            writer: Some(AgentKind("fake".into())),
+            surface: Some(Surface::Chat),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "Run the tests", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let engine = Mutex::new(engine);
+        wait_for(&engine, "the chat to be busy on its turn", |events| {
+            events.iter().any(|e| matches!(e.kind, EventKind::Prompt { .. }))
+        });
+        crate::ops::send_message(&engine, task, "Drop the table").unwrap();
+        (dir, engine, task, key)
+    }
+
+    /// The same, stopped by the user at this computer.
+    fn stopped_with_a_message_held() -> (tempfile::TempDir, Mutex<Engine>, TaskId, AgentKey) {
+        let started = at_work_with_a_message_waiting();
+        started.1.lock().unwrap().interrupt(started.2).unwrap();
+        started
+    }
+
+    fn words(engine: &Mutex<Engine>, key: AgentKey) -> Vec<(String, bool)> {
+        let waiting = engine.lock().unwrap().waiting_messages(key);
+        waiting.into_iter().map(|w| (w.message.text, w.message.held)).collect()
+    }
+
+    /// Only the user, where they see what is held, lets it go: not a phone, Duolo itself or another agent.
+    #[test]
+    fn only_the_user_at_this_computer_lets_held_messages_go() {
+        let said = |text: &'static str| move |events: &[TaskEvent]| message(events, Speaker::User, text);
+        let send = |task, text: &str| Command::SendMessage { task, text: text.into(), images: vec![] };
+        let (_dir, engine, task, key) = stopped_with_a_message_held();
+        assert!(crate::ops::execute_from(&engine, Some("c-1"), send(task, "Only add the index")).ok);
+        wait_for(&engine, "the phone's message", said("Only add the index"));
+        assert_eq!(words(&engine, key), [("Drop the table".to_string(), true)]);
+        engine.lock().unwrap().shutdown();
+
+        let (_dir, engine, task, key) = stopped_with_a_message_held();
+        engine.lock().unwrap().send_message(task, "From another task").unwrap();
+        wait_for(&engine, "the other task's message", said("From another task"));
+        assert_eq!(words(&engine, key), [("Drop the table".to_string(), true)]);
+        engine.lock().unwrap().shutdown();
+
+        let (_dir, engine, task, key) = stopped_with_a_message_held();
+        assert!(crate::ops::execute(&engine, send(task, "Go on")).ok);
+        wait_for(&engine, "the held message first", said("Drop the table"));
+        assert!(words(&engine, key).iter().all(|(text, held)| text == "Go on" && !held));
+        engine.lock().unwrap().shutdown();
+    }
+
+    /// A phone that shows what waits keeps it when it stops the agent, takes it back or has it read now.
+    #[test]
+    fn a_phone_that_shows_what_waits_can_do_the_same() {
+        let run = |engine: &Mutex<Engine>, command| {
+            assert!(crate::ops::execute_from(engine, Some("c-1"), command).ok);
+        };
+        let id = |engine: &Mutex<Engine>, key| {
+            let waiting = engine.lock().unwrap().waiting_messages(key);
+            waiting[0].message.delivery.unwrap()
+        };
+        let (_dir, engine, task, key) = at_work_with_a_message_waiting();
+        run(&engine, Command::Interrupt { task, keep: true });
+        assert_eq!(words(&engine, key), [("Drop the table".to_string(), true)]);
+        run(&engine, Command::WithdrawMessage { task, message: id(&engine, key) });
+        assert!(words(&engine, key).is_empty());
+        engine.lock().unwrap().shutdown();
+
+        let (_dir, engine, task, key) = stopped_with_a_message_held();
+        run(&engine, Command::SendMessageNow { task, message: id(&engine, key) });
+        wait_for(&engine, "the held message", |events| message(events, Speaker::User, "Drop the table"));
+        engine.lock().unwrap().shutdown();
+    }
+
+    /// A phone of an older version doesn't show what waits: its stop drops it, but not what the user held here.
+    #[test]
+    fn a_stop_from_a_phone_leaves_nothing_waiting_unseen() {
+        let stop = |engine: &Mutex<Engine>, task| {
+            assert!(crate::ops::execute_from(engine, Some("c-1"), Command::Interrupt { task, keep: false }).ok);
+        };
+        let (_dir, engine, task, key) = at_work_with_a_message_waiting();
+        assert_eq!(words(&engine, key), [("Drop the table".to_string(), false)]);
+        stop(&engine, task);
+        assert!(words(&engine, key).is_empty());
+        engine.lock().unwrap().shutdown();
+
+        let (_dir, engine, task, key) = stopped_with_a_message_held();
+        stop(&engine, task);
+        assert_eq!(words(&engine, key), [("Drop the table".to_string(), true)]);
+        engine.lock().unwrap().shutdown();
+    }
+
+    /// The user sees, and edits, what they wrote: not what a prompt hook made of it.
+    #[test]
+    fn a_waiting_message_shows_the_users_own_words() {
+        let (_dir, engine, _task, key) = stopped_with_a_message_held();
+        let long =
+            duolo_core::PromptTransform { sent: "Fix the login, step by step".into(), plugins: vec!["p".into()] };
+        let mut guard = engine.lock().unwrap();
+        guard
+            .send_transformed(key, "fix login", Some(long), |engine, sent| {
+                let held = duolo_chat::Outgoing { held: true, ..sent.into() };
+                engine.submit(key, held)
+            })
+            .unwrap();
+        drop(guard);
+        assert_eq!(words(&engine, key)[1], ("fix login".to_string(), true));
+        engine.lock().unwrap().shutdown();
     }
 
     /// A chat replaced by a new process while findings wait in its queue: they go to the new one, still waiting to be

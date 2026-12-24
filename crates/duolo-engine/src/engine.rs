@@ -990,7 +990,9 @@ impl Engine {
                 }
             } else if !loaded.missing {
                 store.ensure_backup(&state);
-                live.log.prune(&state.tasks.iter().map(|t| t.id).collect::<Vec<_>>());
+                let tasks: Vec<_> = state.tasks.iter().map(|t| t.id).collect();
+                live.log.prune(&tasks);
+                crate::chat_files::prune(&paths, &tasks);
             }
             if let Some(off) = crate::automation::old_plugin_switch(&paths) {
                 if off && state.automations.iter().any(|a| a.enabled) {
@@ -3167,12 +3169,16 @@ impl Engine {
     pub fn take_shutdown(&mut self) -> impl FnOnce() + Send + 'static + use<> {
         self.quitting = true;
         self.poll_reviews();
+        let keep_waiting = self.close_waiting_messages();
+        // After what waits is saved: it is taken off the chats.
         self.end_cut_short(|_| true);
         let sessions = self.sessions.drain().map(|(_, session)| session).collect();
         let chats = self.chats.drain().map(|(_, chat)| chat).collect();
         let reviews = self.reviews.drain().map(|(_, review)| review).collect::<Vec<_>>();
         let flush = self.live.log.take_flush();
         move || {
+            // First: whoever asked for this may not wait for the agents to end.
+            keep_waiting();
             stop_all(sessions, chats, reviews);
             flush();
         }

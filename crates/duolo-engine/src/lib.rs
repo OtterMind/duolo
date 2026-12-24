@@ -10,6 +10,7 @@ pub mod attachments;
 pub mod automation;
 pub mod changes;
 mod chat;
+mod chat_files;
 #[cfg(test)]
 mod conformance;
 mod diffs;
@@ -49,13 +50,14 @@ pub use tools::ProjectGrants;
 mod task_status;
 mod updates;
 pub mod usage;
+mod waiting;
 
 pub use accounts::{account_status, account_token, AccountStatus};
 pub use automation::AutomationDraft;
 pub use changes::LineComment;
 pub use duolo_agent::custom::{CustomAgent, NewAgent};
 pub use duolo_agent::{tokens, Account, AccountSource, Extra, InstructionsVia, Plugin, Registry, UsageWindow};
-pub use duolo_chat::{Draft, Login, LoginCommand};
+pub use duolo_chat::{BackgroundTask, CommandInfo, ContextUse, Draft, Login, LoginCommand, ToolDetail, Waiting};
 pub use duolo_git::DiffStat;
 pub use duolo_pty::{OutputSink, Session, Size};
 pub use engine::{project_repos, repo_name, repos_in, Closed, Closing, Engine, NewTask, OutsideStamp, TaskOptions};

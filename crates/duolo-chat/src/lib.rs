@@ -11,6 +11,7 @@ mod acp;
 mod claude;
 mod codex;
 mod conversation;
+mod detail;
 mod pi;
 mod rpc;
 pub mod testing;
@@ -33,10 +34,13 @@ use duolo_core::{FormAnswer, Image, Permission, Question};
 use serde_json::Value;
 
 use conversation::Conversation;
+pub use detail::{FilePatch, ToolDetail, ToolStep};
 use rpc::{lock, Failure, Framing, Incoming, Rpc};
 
 /// 握手、开会话最长等多久（第一次启动可能要装插件、连模型服务）。
 const SETUP_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a message waits at most for the files to be kept before it goes ([`Spec::keep_files`]).
+const KEEP_TIMEOUT: Duration = Duration::from_secs(3);
 /// 结束时先关掉标准输入，等它自己退出多久。
 const GRACE: Duration = Duration::from_secs(1);
 /// How long after stdout EOF to wait for the process to exit on its own before treating it as failed.
@@ -160,6 +164,9 @@ pub struct Spec {
     /// How long to wait before each time in a row it is told to go on without getting any work done in between
     /// ([`CONTINUE_AFTER`]); after the last one the turn failed.
     pub continue_after: Vec<Duration>,
+    /// Keeps the files of the folder as they are, by the name it returns ([`Update::Place`]). Run right before each
+    /// message goes to an agent that can go back to it: once it has the message it may change them at any time.
+    pub keep_files: Option<fn(&Path) -> Option<String>>,
 }
 
 /// [`Spec::continue_after`] as the app uses it: a connection that dropped is often back at once; one still gone after
@@ -236,6 +243,11 @@ pub struct Outgoing {
     /// The sender's own number for this message, handed back with [`Update::Sent`] once it goes: what rides on it
     /// (review findings) is confirmed by number, not by words another message may share.
     pub delivery: Option<u64>,
+    /// The user stopped the agent before it read this: it stays, also when another process takes the queue over,
+    /// until the user sends it ([`Chat::send_now`]) or goes on ([`Chat::release`]). Others go past it.
+    pub held: bool,
+    /// Sent by the user at this computer, where they see what is held: that goes on with it. For whoever queues it.
+    pub in_person: bool,
 }
 
 impl Outgoing {
@@ -325,7 +337,50 @@ fn base64_file(path: &Path) -> Option<String> {
 pub enum Entry {
     User(String),
     Agent(String),
-    Tool { tool: String, target: String },
+    /// `detail`: what it was given and gave back, when that is known.
+    Tool {
+        tool: String,
+        target: String,
+        detail: Option<Box<ToolDetail>>,
+    },
+    /// What the agent thought before going on.
+    Thought(String),
+    /// The agent summed up the conversation so far to make room in its context.
+    Compacted,
+}
+
+/// How full the agent's context is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContextUse {
+    pub tokens: u64,
+    pub window: u64,
+}
+
+/// A command or skill the agent takes at the start of a message.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommandInfo {
+    /// With the sign it starts with: `/compact`, `$review`.
+    pub name: String,
+    pub description: String,
+    /// What to write after it.
+    pub hint: String,
+}
+
+/// A subagent or a command the agent runs beside its turn.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BackgroundTask {
+    pub id: String,
+    /// The call that started it ([`ToolDetail::id`]).
+    pub call: String,
+    pub name: String,
+    /// A command, not a subagent.
+    pub command: bool,
+    pub doing: String,
+    pub tools: u32,
+    /// Unix milliseconds.
+    pub started_at: u64,
+    /// It can be stopped on its own ([`Chat::stop_background`]).
+    pub stoppable: bool,
 }
 
 /// 从上次取过之后发生的事。
@@ -343,6 +398,14 @@ pub enum Update {
     /// 接回会话时它重放的以前的对话（之前可能已经记过，由调用方去重）。
     History(Vec<Entry>),
     Entry(Entry),
+    /// The message just told ([`Update::Sent`]) is a place [`Chat::rewind`] can go back to before, by this name.
+    /// `files`: what [`Spec::keep_files`] kept before it went; None for one sent while the agent was at work.
+    Place {
+        place: String,
+        files: Option<String>,
+    },
+    /// A call told before has more to it now ([`ToolDetail::id`]).
+    Detail(ToolDetail),
     /// 这一轮因为出错停了：协议里的错误类型（例如额度用完了）。
     Failed(String),
     /// The user's turn failed, in the agent's own words (a missing API key, a refused request): what [`Chat::error`]
@@ -355,6 +418,82 @@ pub enum Update {
     Models(Vec<ModelInfo>),
     /// It didn't take the model asked for ([`Spec::model`]): it works on its own default.
     ModelRefused(String),
+    /// A message already handed to the agent was taken back before it read it (see [`Chat::withdraw`]): it won't go.
+    Withdrawn(Outgoing),
+}
+
+/// A message of the user's that the agent has not read yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    pub message: Outgoing,
+    /// It can still be taken back ([`Chat::withdraw`]).
+    pub removable: bool,
+    /// It has not left Duolo: its place can still change ([`Chat::move_waiting`]).
+    pub movable: bool,
+}
+
+/// A step back under way ([`Chat::rewind`]). Until it is dropped nothing new is sent to the agent: what the user sends
+/// meanwhile waits, so keep it until everything else that goes back has done so.
+pub struct Rewind {
+    link: Arc<Link>,
+    driver: Arc<dyn Driver>,
+    place: String,
+}
+
+impl std::fmt::Debug for Rewind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Rewind({})", self.place)
+    }
+}
+
+impl Rewind {
+    /// The agent forgets the message and all after it. An error, in its own words, leaves everything as it was.
+    /// Waits for the agent, so not with a lock held.
+    pub fn run(&self) -> Result<(), String> {
+        self.driver.rewind(&self.link, &self.place)
+    }
+
+    /// The session the chat is on: another one than before for an agent that goes back in a copy.
+    pub fn session(&self) -> Option<String> {
+        self.link.session()
+    }
+}
+
+impl Drop for Rewind {
+    fn drop(&mut self) {
+        self.link.inner().rewinding = false;
+        self.link.shared.wake.notify_all();
+        self.link.changed();
+    }
+}
+
+/// Moves the message `delivery` before the one numbered `before`, or behind all. False when either isn't there.
+pub fn move_message(queue: &mut [Outgoing], delivery: u64, before: Option<u64>) -> bool {
+    let at = |id: u64| queue.iter().position(|m| m.delivery == Some(id));
+    let Some(from) = at(delivery) else { return false };
+    let to = match before {
+        None => queue.len(),
+        Some(before) => match at(before) {
+            Some(to) => to,
+            None => return false,
+        },
+    };
+    if from < to {
+        queue[from..to].rotate_left(1);
+    } else {
+        queue[to..=from].rotate_right(1);
+    }
+    true
+}
+
+/// What became of a message taken back ([`Chat::withdraw`]).
+#[derive(Debug)]
+pub enum Withdrawal {
+    /// It had not left Duolo.
+    Done(Outgoing),
+    /// The agent has it and was asked for it back: the message once it says so (also [`Update::Withdrawn`]), or
+    /// nothing (the sender is gone) when it had read it.
+    Asked(mpsc::Receiver<Outgoing>),
 }
 
 /// 现在在做什么。
@@ -391,6 +530,8 @@ pub struct Ask {
 pub struct Draft {
     pub text: String,
     pub thinking: bool,
+    /// The end of what it thinks, for agents that tell.
+    pub thought: String,
     pub tool: Option<(String, String)>,
 }
 
@@ -426,22 +567,38 @@ struct Inner {
     /// 接回会话时重放的对话，重放完一起交出去。
     history: Option<Vec<Entry>>,
     queue: VecDeque<Outgoing>,
+    /// Given to the agent while it works, in order, and not read by it yet ([`Driver::steer`]).
+    handed: Vec<Handed>,
+    /// The message the user wants read next ([`Chat::send_now`]): what comes back from the agent goes behind it.
+    first: Option<u64>,
+    /// The running turn was interrupted: nothing more is handed to it.
+    stopping: bool,
+    /// It refused a message for the running turn: the rest wait for the next one.
+    unsteerable: bool,
+    /// The turn ended with messages handed over still unread: the agent goes on with them by itself.
+    between: bool,
     asks: VecDeque<PendingAsk>,
     next_ask: u64,
     session: Option<String>,
     ready: bool,
     working: bool,
-    /// The user stopped this turn: it isn't told to go on.
-    cancelled: bool,
     /// This turn used a tool: it got some work done.
     worked: bool,
-    /// The connection was lost, with this error, and the agent waits to be told to go on ([`Link::goes_on`]): it does
-    /// nothing meanwhile. Whoever takes it says it, and the agent isn't told to go on any more.
+    /// The connection was lost, with this error, and the agent waits to be told to go on ([`Link::waits_to_go_on`]):
+    /// it does nothing meanwhile. Whoever takes it says it, and the agent isn't told to go on any more.
     cut: Option<String>,
+    /// It works by itself, not on a message of the user's: something it left in the background ended.
+    on_its_own: bool,
+    context: Option<ContextUse>,
+    commands: Vec<CommandInfo>,
     /// 协议自己的这一轮的编号（打断时用）。
     turn: Option<String>,
     /// 这一轮结束了（协议用通知告诉结束时）：成功，或者 Agent 说的原因。
     turn_end: Option<Result<(), String>>,
+    /// The turn has ended, though `working` may not say so yet: the driver thread is still to see it.
+    over: bool,
+    /// What [`Spec::keep_files`] kept before the message being sent, until its place is known.
+    files_before: Option<String>,
     /// When stdout reached EOF (process exited or closed stdout).
     closed: Option<Instant>,
     /// 握手、开会话失败：Agent 说的原因。
@@ -460,21 +617,40 @@ struct Inner {
     session_lost: bool,
     /// Signing in on this process ([`Chat::sign_in`]): messages wait until it is done.
     signing_in: bool,
+    /// Going back to an earlier message ([`Rewind`]): messages wait until it is done.
+    rewinding: bool,
     /// What [`Chat::list_models`] waits for: the models, or why there are none.
     listed: Option<Result<Vec<ModelInfo>, String>>,
     stderr: VecDeque<String>,
 }
 
 impl Inner {
+    /// The agent is given something to do now.
     fn start_turn(&mut self) {
-        self.working = true;
-        self.cancelled = false;
+        (self.working, self.over) = (true, false);
         self.worked = false;
         self.cut = None;
         self.error = None;
         self.logins.clear();
         self.turn_end = None;
+        self.stopping = false;
+        self.unsteerable = false;
+        self.between = false;
     }
+}
+
+/// A message given to the agent mid-turn, until the agent says it read it.
+#[derive(Debug)]
+struct Handed {
+    /// Its id on the wire.
+    id: String,
+    message: Outgoing,
+    /// It is on its way to the agent ([`Link::hand_over`]). Until then it can simply be taken off.
+    written: bool,
+    /// Taken back: it doesn't wait here again when the agent has not read it.
+    dropped: bool,
+    /// Who waits to hear that taking it back worked.
+    waits: Option<mpsc::Sender<Outgoing>>,
 }
 
 #[derive(Debug)]
@@ -626,15 +802,20 @@ impl Chat {
         Ok(Self { link, protocol, driver, child: Some(child), tree, exit: None, started: Instant::now() })
     }
 
-    /// 发一句话。正在干活时排在后面，这一轮结束再发。
+    /// Sends a message. While the agent works it goes into the running turn when the agent takes that
+    /// ([`Driver::steer`]), or else waits for the turn to end; see [`Chat::waiting`]. Goes past what is held.
     pub fn send(&self, message: impl Into<Outgoing>) {
         self.link.inner().queue.push_back(message.into());
         self.link.shared.wake.notify_all();
     }
 
-    /// The messages waiting for this turn to end, taken back (for another process to send instead).
-    pub fn take_queued(&self) -> Vec<Outgoing> {
-        self.link.inner().queue.drain(..).collect()
+    /// The user goes on: what was held back by [`Chat::cancel`] goes now.
+    pub fn release(&self) {
+        let mut inner = self.link.inner();
+        let Inner { handed, queue, .. } = &mut *inner;
+        handed.iter_mut().map(|h| &mut h.message).chain(queue).for_each(|m| m.held = false);
+        drop(inner);
+        self.link.shared.wake.notify_all();
     }
 
     /// A turn cut short by a lost connection waits to be told to go on.
@@ -658,16 +839,143 @@ impl Chat {
         cut
     }
 
-    /// 打断：停下这一轮，排着的话也不发了，在问的问题当作取消。
-    pub fn cancel(&self) {
+    /// The messages the agent has not read yet, in the order they go.
+    pub fn waiting(&self) -> Vec<Waiting> {
+        let recalls = self.driver.recalls();
+        let inner = self.link.inner();
+        let handed = inner.handed.iter().filter(|h| !h.dropped).map(|h| (&h.message, recalls || !h.written, false));
+        handed
+            .chain(inner.queue.iter().map(|m| (m, true, true)))
+            .map(|(message, removable, movable)| Waiting { message: message.clone(), removable, movable })
+            .collect()
+    }
+
+    /// The messages the agent has not read, taken back for another process to send instead: this one is about to end.
+    pub fn take_queued(&self) -> Vec<Outgoing> {
         let mut inner = self.link.inner();
-        inner.queue.clear();
+        inner.requeue_handed();
+        inner.queue.drain(..).collect()
+    }
+
+    /// Moves the waiting message `delivery` before the one numbered `before`, or behind all. Only among those still
+    /// here: false when either was handed to the agent already.
+    pub fn move_waiting(&self, delivery: u64, before: Option<u64>) -> bool {
+        let mut inner = self.link.inner();
+        inner.first = None;
+        move_message(inner.queue.make_contiguous(), delivery, before)
+    }
+
+    /// Going back to before the message at `place` ([`Update::Place`]) of session `session`. None while it works or
+    /// when it is on another session.
+    pub fn rewind(&self, session: &str, place: String) -> Option<Rewind> {
+        let mut inner = self.link.inner();
+        let idle = inner.ready && !inner.working && !inner.on_its_own && !inner.rewinding && inner.closed.is_none();
+        if !idle || inner.next_up().is_some() || inner.session.as_deref() != Some(session) {
+            return None;
+        }
+        inner.rewinding = true;
+        drop(inner);
+        Some(Rewind { link: self.link.clone(), driver: self.driver.clone(), place })
+    }
+
+    /// Takes the message numbered `delivery` back before the agent reads it. None when it is not waiting any more, or
+    /// this agent doesn't give back what it was handed.
+    pub fn withdraw(&self, delivery: u64) -> Option<Withdrawal> {
+        let mut inner = self.link.inner();
+        if let Some(at) = inner.queue.iter().position(|m| m.delivery == Some(delivery)) {
+            return inner.queue.remove(at).map(Withdrawal::Done);
+        }
+        let at = inner.handed.iter().position(|h| h.message.delivery == Some(delivery) && !h.dropped)?;
+        if !inner.handed[at].written {
+            let message = inner.handed.remove(at).message;
+            inner.settle();
+            drop(inner);
+            self.link.shared.wake.notify_all();
+            return Some(Withdrawal::Done(message));
+        }
+        if !self.driver.recalls() {
+            return None;
+        }
+        let (tell, told) = mpsc::channel();
+        let handed = &mut inner.handed[at];
+        (handed.dropped, handed.waits) = (true, Some(tell));
+        let id = handed.id.clone();
+        drop(inner);
+        self.driver.recall(&self.link, &id);
+        Some(Withdrawal::Asked(told))
+    }
+
+    /// Taking the message numbered `delivery` back is given up, the agent hasn't said whether it gave it back: it
+    /// waits like before. False when the agent has said so meanwhile.
+    pub fn keep(&self, delivery: u64) -> bool {
+        let mut inner = self.link.inner();
+        let Some(handed) = inner.handed.iter_mut().find(|h| h.message.delivery == Some(delivery)) else {
+            return false;
+        };
+        (handed.dropped, handed.waits) = (false, None);
+        true
+    }
+
+    /// Stops the running turn so that the waiting message numbered `delivery` is read now, before any other. Those
+    /// held stay held. False when it is not waiting any more.
+    pub fn send_now(&self, delivery: u64) -> bool {
+        let mut inner = self.link.inner();
+        inner.requeue_unwritten();
+        if let Some(at) = inner.queue.iter().position(|m| m.delivery == Some(delivery)) {
+            let mut message = inner.queue.remove(at).expect("found above");
+            message.held = false;
+            inner.queue.push_front(message);
+        } else {
+            let handed = inner.handed.iter_mut().find(|h| h.message.delivery == Some(delivery) && !h.dropped);
+            let Some(handed) = handed else { return false };
+            handed.message.held = false;
+        }
+        inner.first = Some(delivery);
+        // The agent would go on with the others it was handed.
+        self.recall(&inner, |m| m.delivery != Some(delivery));
+        self.interrupt(inner);
+        self.link.shared.wake.notify_all();
+        true
+    }
+
+    /// Stops the running turn; a question it asks counts as cancelled. Of the messages the agent has not read, those
+    /// to `keep` are held ([`Outgoing::held`]); the others are returned, or told with [`Update::Withdrawn`] once it is
+    /// known that the agent, which has them already, did not read them.
+    pub fn cancel(&self, keep: impl Fn(&Outgoing) -> bool) -> Vec<Outgoing> {
+        let mut inner = self.link.inner();
+        inner.requeue_unwritten();
+        let (mut kept, dropped): (Vec<_>, Vec<_>) = inner.queue.drain(..).partition(&keep);
+        kept.iter_mut().for_each(|m| m.held = true);
+        inner.queue = kept.into();
+        for handed in &mut inner.handed {
+            handed.message.held = keep(&handed.message);
+            handed.dropped |= !handed.message.held;
+        }
+        // The agent would go on with what it was handed.
+        self.recall(&inner, |_| true);
+        self.interrupt(inner);
+        self.link.shared.wake.notify_all();
+        dropped
+    }
+
+    /// Asks the agent for the messages `which` it was handed, last one first: each goes to the front of the queue
+    /// ([`Inner::put_back`]), so they end up in order.
+    fn recall(&self, inner: &Inner, which: impl Fn(&Outgoing) -> bool) {
+        if self.driver.recalls() {
+            // One the user is taking back was asked for already.
+            for handed in inner.handed.iter().rev().filter(|h| h.waits.is_none() && which(&h.message)) {
+                self.driver.recall(&self.link, &handed.id);
+            }
+        }
+    }
+
+    fn interrupt(&self, mut inner: MutexGuard<'_, Inner>) {
         for pending in inner.asks.drain(..) {
             self.link.rpc.respond(pending.request, pending.cancel);
         }
-        let working = inner.working;
         let waiting = inner.cut.is_some();
-        inner.cancelled = working;
+        let working = inner.working || inner.on_its_own;
+        inner.stopping = inner.working;
         drop(inner);
         if waiting {
             self.link.shared.wake.notify_all();
@@ -750,6 +1058,39 @@ impl Chat {
 
     pub fn draft(&self) -> Draft {
         self.link.inner().conversation.draft()
+    }
+
+    /// How full its context is, once it said so.
+    pub fn context(&self) -> Option<ContextUse> {
+        self.driver.look_up_context(&self.link);
+        self.link.inner().context
+    }
+
+    /// The commands and skills it takes. None while it was asked and hasn't answered yet: ask again.
+    pub fn commands(&self) -> Option<Vec<CommandInfo>> {
+        if !self.link.inner().ready {
+            return None;
+        }
+        (!self.driver.look_up_commands(&self.link)).then(|| self.link.inner().commands.clone())
+    }
+
+    /// The subagents and commands it runs in the background.
+    pub fn background(&self) -> Vec<BackgroundTask> {
+        self.link.inner().conversation.running()
+    }
+
+    /// The call `call` of a background task still running, as far as that got.
+    pub fn running_detail(&self, call: &str) -> Option<ToolDetail> {
+        self.link.inner().conversation.running_detail(call)
+    }
+
+    /// Stops the background task `id`, and nothing else. False when it is not running any more.
+    pub fn stop_background(&self, id: &str) -> bool {
+        let running = self.background().iter().any(|t| t.id == id && t.stoppable);
+        if running {
+            self.driver.stop_background(&self.link, id);
+        }
+        running
     }
 
     /// 出错的原因（Agent 自己说的，不翻译）：启动失败、一轮对话失败，或者退出前最后的错误输出。
@@ -838,8 +1179,8 @@ impl Chat {
             Status::Asking
         } else if !inner.ready {
             Status::Starting
-        } else if inner.working || (!inner.queue.is_empty() && !inner.signing_in) {
-            // Messages waiting for a sign-in are not being worked on.
+        } else if inner.working || inner.on_its_own || (inner.next_up().is_some() && !inner.signing_in) {
+            // Messages waiting for a sign-in, or held since the user stopped it, are not being worked on.
             Status::Working
         } else {
             Status::Idle
@@ -868,6 +1209,9 @@ impl Chat {
 
     /// 结束它和它启动的所有进程，等它们真的消失。会等一会儿，不要拿着锁调用。
     pub fn stop(&mut self) {
+        // First: what waits must not be taken for a process that no longer listens.
+        self.link.inner().closed.get_or_insert_with(Instant::now);
+        self.link.shared.wake.notify_all();
         self.link.rpc.close();
         let Some(mut child) = self.child.take() else { return };
         stop_process(&mut child, &self.tree, self.exit.is_some());
@@ -972,10 +1316,18 @@ fn for_each_line(reader: impl std::io::Read, mut on_line: impl FnMut(String)) {
 
 /// 写完的对话交出去；在重放以前的对话时先攒着。
 fn collect(inner: &mut Inner) {
-    let done = inner.conversation.take();
+    let details = inner.conversation.take_details();
+    let mut done = inner.conversation.take();
     inner.worked |= done.iter().any(|entry| matches!(entry, Entry::Tool { .. }));
+    if inner.history.is_none() {
+        inner.updates.extend(details.into_iter().map(Update::Detail));
+    }
     match &mut inner.history {
-        Some(history) => history.extend(done),
+        Some(history) => {
+            // Only what was said and done tells which of it is known already.
+            done.retain(|entry| !matches!(entry, Entry::Thought(_) | Entry::Compacted));
+            history.extend(done);
+        }
         None => inner.updates.extend(done.into_iter().map(Update::Entry)),
     }
 }
@@ -999,10 +1351,12 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
     }
     link.inner().ready = true;
     link.changed();
+    let keep_files = spec.keep_files.filter(|_| driver.goes_back());
     // What it is told after a lost connection; how many times it was since it last got some work done, and in all.
     let mut go_on: Option<Outgoing> = None;
     let (mut lost, mut told) = (0, 0);
     loop {
+        let mut kept = None;
         let message = if let Some(message) = go_on.take() {
             message
         } else {
@@ -1012,7 +1366,7 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
                 if inner.closed.is_some() {
                     return;
                 }
-                if !inner.signing_in {
+                if !inner.signing_in && !inner.rewinding {
                     if let Some(choice) = inner.pending_model.take() {
                         // Leave queued prompts cancellable while the driver checks the choice.
                         drop(inner);
@@ -1021,10 +1375,22 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
                         inner = link.inner();
                         continue;
                     }
-                    if let Some(message) = inner.queue.pop_front() {
+                    if let (Some(_), Some(keep), None) = (inner.next_up(), keep_files, &kept) {
+                        // The message can still be taken back or held meanwhile.
+                        drop(inner);
+                        kept = Some(keep_within(keep, &spec.cwd));
+                        inner = link.inner();
+                        continue;
+                    }
+                    if let Some(message) = inner.next_up().and_then(|at| inner.queue.remove(at)) {
+                        // At once: nothing may take it for idle with the message on its way.
+                        (inner.working, inner.over) = (true, false);
+                        inner.files_before = kept.flatten();
                         break message;
                     }
                 }
+                // By the time there is one to send, the files may be others.
+                kept = None;
                 inner = link.shared.wake.wait(inner).unwrap_or_else(|p| p.into_inner());
             }
         };
@@ -1033,6 +1399,7 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
             // An image gone since it was queued: the message isn't sent without it, nor shown as sent.
             if message.missing_image().is_some() {
                 inner.error = Some(image_unavailable());
+                inner.working = false;
                 drop(inner);
                 link.changed();
                 continue;
@@ -1046,6 +1413,11 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
         let result = driver.prompt(link, &message);
         let mut inner = link.inner();
         let error = result.is_ok().then(|| inner.conversation.cut_error(&spec.connection_errors)).flatten();
+        // Handed over and never read: they go as messages of their own. (A process that is gone leaves them for the
+        // one that replaces it, see `Chat::take_queued`.)
+        if inner.closed.is_none() {
+            inner.requeue_handed();
+        }
         inner.conversation.finish_turn();
         collect(&mut inner);
         if let Some(error) = error {
@@ -1057,7 +1429,7 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
             inner.cut = Some(error);
             drop(inner);
             link.changed();
-            if link.goes_on(wait) {
+            if link.waits_to_go_on(wait) {
                 (lost, told) = (lost + 1, told + 1);
                 go_on = Some(duolo_core::t("chat.connectionLost").into());
                 continue;
@@ -1082,6 +1454,14 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
     }
 }
 
+/// What `keep` kept of the files in `folder`. None when that takes so long that the message had better go.
+fn keep_within(keep: fn(&Path) -> Option<String>, folder: &Path) -> Option<String> {
+    let (done, kept) = std::sync::mpsc::channel();
+    let folder = folder.to_path_buf();
+    std::thread::spawn(move || done.send(keep(&folder)));
+    kept.recv_timeout(KEEP_TIMEOUT).ok().flatten()
+}
+
 /// 一种协议：怎么握手开会话、怎么发一句话、收到的消息怎么处理。
 trait Driver: Send + Sync {
     /// 读线程收到的请求、通知（回复已经交给等着的人了）。
@@ -1093,6 +1473,39 @@ trait Driver: Send + Sync {
     fn prompt(&self, link: &Link, message: &Outgoing) -> Result<(), String>;
     /// 打断正在干的这一轮。
     fn interrupt(&self, link: &Link);
+    /// Whether `message` can go into the running turn, asked while [`Link::wait_turn`] waits for it to end. Only for
+    /// agents that say when they read it ([`Link::taken`]): one that is never read must not get lost.
+    fn steers(&self, _inner: &Inner, _message: &Outgoing) -> bool {
+        false
+    }
+    /// Puts `message` into the running turn under `id`, writing it with [`Link::hand_over`]. False when the agent
+    /// refused it.
+    fn steer(&self, _link: &Link, _message: &Outgoing, _id: &str) -> bool {
+        false
+    }
+    /// Whether it gives back a message handed over and not read yet ([`Driver::recall`]).
+    fn recalls(&self) -> bool {
+        false
+    }
+    /// Asks for the message `id` back; it is answered with [`Link::returned`].
+    fn recall(&self, _link: &Link, _id: &str) {}
+    /// For agents that only tell their commands when asked: asks once, and takes the answer in ([`Link::commands`])
+    /// when it came. True while it is still to come.
+    fn look_up_commands(&self, _link: &Link) -> bool {
+        false
+    }
+    /// The same for how full its context is ([`Link::context`]).
+    fn look_up_context(&self, _link: &Link) {}
+    /// It can go back to before a message.
+    fn goes_back(&self) -> bool {
+        false
+    }
+    /// Goes back to before the message at `place` ([`Link::place`]).
+    fn rewind(&self, _link: &Link, _place: &str) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    /// Stops the background task `id`.
+    fn stop_background(&self, _link: &Link, _id: &str) {}
     /// 权限换了（[`Link::permission`] 已经是新的）：协议能改的告诉 Agent。改不了的只靠直接回答允许。
     fn set_permission(&self, _link: &Link, _permission: Permission) {}
     /// Applies a change before the next message on protocols that support it.
@@ -1107,6 +1520,105 @@ trait Driver: Send + Sync {
     }
     /// Handshakes and lists the models it offers, opening no session; empty when it can't that way.
     fn list_models(&self, link: &Link, spec: &Spec) -> Result<Vec<ModelInfo>, Failure>;
+}
+
+impl Inner {
+    /// Whether the running turn takes more messages now.
+    fn steerable(&self) -> bool {
+        // A model picked meanwhile is for the next message: that one starts a turn of its own.
+        !(self.stopping || self.unsteerable || self.signing_in || self.pending_model.is_some())
+    }
+
+    fn say_sent(&mut self, message: &Outgoing) {
+        let images = message.images.iter().map(|a| a.image.clone()).collect();
+        self.updates.push(Update::Sent { text: message.text.clone(), images, delivery: message.delivery });
+    }
+
+    /// Where the message that goes next is in the queue: the first one not held.
+    fn next_up(&self) -> Option<usize> {
+        self.queue.iter().position(|m| !m.held)
+    }
+
+    /// A message handed over was not read: it waits at the front of the queue again (behind the one the user wants
+    /// read first), unless it was taken back.
+    fn put_back(&mut self, handed: Handed) {
+        let Handed { message, dropped, waits, .. } = handed;
+        if dropped {
+            self.updates.push(Update::Withdrawn(message.clone()));
+            if let Some(waits) = waits {
+                let _ = waits.send(message);
+            }
+            return;
+        }
+        let is_first = |m: &Outgoing| m.delivery.is_some() && m.delivery == self.first;
+        let behind = !is_first(&message) && self.queue.front().is_some_and(is_first);
+        self.queue.insert(usize::from(behind), message);
+    }
+
+    /// The messages handed over that were never read wait again.
+    fn requeue_handed(&mut self) {
+        for handed in std::mem::take(&mut self.handed).into_iter().rev() {
+            self.put_back(handed);
+        }
+    }
+
+    /// The same for those that have not left Duolo.
+    fn requeue_unwritten(&mut self) {
+        let (written, unwritten) = std::mem::take(&mut self.handed).into_iter().partition(|h| h.written);
+        self.handed = unwritten;
+        self.requeue_handed();
+        self.handed = written;
+        self.settle();
+    }
+
+    /// The turn was only kept open for messages handed over: it ends with the last one gone.
+    fn settle(&mut self) {
+        if self.between && self.handed.is_empty() {
+            self.turn_end = Some(Ok(()));
+            self.over = true;
+        }
+    }
+}
+
+/// Commands (`/compact`) are only understood at the start of a turn.
+fn starts_with_command(message: &Outgoing) -> bool {
+    message.text.trim_start().starts_with('/')
+}
+
+/// A question asked once, its answer taken in when it comes.
+#[derive(Default)]
+struct Asked {
+    waiting: Mutex<Option<mpsc::Receiver<rpc::Reply>>>,
+    asked: std::sync::atomic::AtomicBool,
+}
+
+impl Asked {
+    /// Asks with `ask` the first time. The answer, once; `Err` while it is still to come.
+    fn once(&self, ask: impl FnOnce() -> mpsc::Receiver<rpc::Reply>) -> Result<Option<Value>, ()> {
+        if !self.asked.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            self.ask(ask());
+        }
+        self.answer()
+    }
+
+    fn ask(&self, answer: mpsc::Receiver<rpc::Reply>) {
+        *lock(&self.waiting) = Some(answer);
+    }
+
+    fn answer(&self) -> Result<Option<Value>, ()> {
+        let mut waiting = lock(&self.waiting);
+        let Some(reply) = waiting.as_ref().map(mpsc::Receiver::try_recv) else { return Ok(None) };
+        if matches!(reply, Err(mpsc::TryRecvError::Empty)) {
+            return Err(());
+        }
+        *waiting = None;
+        Ok(reply.ok().and_then(|r| r.ok()))
+    }
+}
+
+fn now_millis() -> u64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    u64::try_from(now.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// 协议和共享的状态之间：读线程、流程线程、调用方都通过它改状态。
@@ -1150,12 +1662,12 @@ impl Link {
     /// whether it did. Not when it was told often enough (None), when the user stops it, when the chat is replaced
     /// ([`Chat::take_cut`]) or gone. What is sent meanwhile (by the user, or a note of Duolo's own) waits as it does
     /// while the agent works: this turn isn't over.
-    fn goes_on(&self, wait: Option<Duration>) -> bool {
+    fn waits_to_go_on(&self, wait: Option<Duration>) -> bool {
         let Some(wait) = wait else { return false };
         let until = Instant::now() + wait;
         let mut inner = self.inner();
         loop {
-            if inner.cancelled || inner.closed.is_some() || inner.cut.is_none() {
+            if inner.stopping || inner.closed.is_some() || inner.cut.is_none() {
                 return false;
             }
             let left = until.saturating_duration_since(Instant::now());
@@ -1180,14 +1692,72 @@ impl Link {
         }
     }
 
+    fn commands(&self, commands: Vec<CommandInfo>) {
+        self.inner().commands = commands;
+    }
+
+    /// Its context holds `tokens` now; `window`: how many fit, when it said so (the one known stays otherwise).
+    fn context(&self, tokens: u64, window: Option<u64>) {
+        let mut inner = self.inner();
+        let window = window.or(inner.context.map(|c| c.window)).unwrap_or_default();
+        if tokens > 0 {
+            inner.context = Some(ContextUse { tokens, window });
+        }
+    }
+
+    fn context_window(&self, window: u64) {
+        if let Some(context) = &mut self.inner().context {
+            context.window = window;
+        }
+    }
+
+    /// The agent goes on without a message of the user's, when it wasn't at work on one. One sent meanwhile doesn't
+    /// change what this turn is.
+    fn goes_on(&self) {
+        let mut inner = self.inner();
+        inner.on_its_own |= !inner.working || inner.over;
+    }
+
+    /// `message` was sent as `id` while the agent is on a turn of its own, which it ends first: until it says that it
+    /// read the message ([`Link::taken`]), that waits, and stopping the agent holds it back. False, with nothing
+    /// done, when it is on no such turn.
+    fn sent_behind_own_turn(&self, id: &str, message: &Outgoing, write: impl FnOnce()) -> bool {
+        if !self.inner().on_its_own {
+            return false;
+        }
+        self.bind(message);
+        let mut inner = self.inner();
+        if !inner.on_its_own {
+            return false;
+        }
+        let (id, message) = (id.to_string(), message.clone());
+        inner.handed.push(Handed { id, message, written: true, dropped: false, waits: None });
+        inner.between = true;
+        // That turn may change the files before the message is read.
+        inner.files_before = None;
+        // Under the lock, as in [`Link::hand_over`].
+        write();
+        drop(inner);
+        self.changed();
+        true
+    }
+
+    /// What it did on its own ended. A message of the user's sent meanwhile is still to come.
+    fn end_own_turn(&self) {
+        let mut inner = self.inner();
+        inner.on_its_own = false;
+        inner.conversation.finish_turn();
+        collect(&mut inner);
+    }
+
     /// It didn't take the model asked for.
     fn model_refused(&self, model: &str) {
         self.inner().updates.push(Update::ModelRefused(model.to_string()));
     }
 
     /// The user stopped this turn. A stop just before the agent was given its prompt found no turn to stop.
-    fn is_cancelled(&self) -> bool {
-        self.inner().cancelled
+    fn is_stopping(&self) -> bool {
+        self.inner().stopping
     }
 
     /// 协议报的错误类型。
@@ -1198,11 +1768,60 @@ impl Link {
     /// The message is going to the agent now, whole: the driver says so once it has made it up, just before it writes
     /// it out (one it can't make up, an image that can't be read, isn't shown as sent).
     fn sent(&self, message: &Outgoing) {
+        self.bind(message);
+        self.inner().say_sent(message);
+    }
+
+    /// The message just sent can be gone back to before, by the name `place`.
+    fn place(&self, place: &str) {
+        let mut inner = self.inner();
+        let files = inner.files_before.take();
+        inner.updates.push(Update::Place { place: place.to_string(), files });
+    }
+
+    /// The references in `message` can be looked up from now on: before the agent gets it.
+    fn bind(&self, message: &Outgoing) {
         if !message.references.is_empty() {
             (self.deliver)(&message.references);
         }
-        let images = message.images.iter().map(|a| a.image.clone()).collect();
-        self.inner().updates.push(Update::Sent { text: message.text.clone(), images, delivery: message.delivery });
+    }
+
+    /// The agent read the message handed over as `id`: only now is it part of the conversation. `places`: the agent can
+    /// go back to it by that id. False when it was not one handed over.
+    fn taken(&self, id: &str, places: bool) -> bool {
+        let mut inner = self.inner();
+        let Some(at) = inner.handed.iter().position(|h| h.id == id) else { return false };
+        let handed = inner.handed.remove(at);
+        inner.between = false;
+        inner.say_sent(&handed.message);
+        if places {
+            inner.updates.push(Update::Place { place: handed.id, files: None });
+        }
+        drop(inner);
+        self.changed();
+        true
+    }
+
+    /// Writes the message handed over as `id` to the agent with `write`. None, without writing it, when it was taken
+    /// off meanwhile (the user stopped the agent, or took it back). Under the lock: what is asked about the message
+    /// from then on ([`Driver::recall`], [`Driver::interrupt`]) reaches the agent after it.
+    fn hand_over<R>(&self, id: &str, write: impl FnOnce() -> R) -> Option<R> {
+        let mut inner = self.inner();
+        let handed = inner.handed.iter_mut().find(|h| h.id == id)?;
+        handed.written = true;
+        Some(write())
+    }
+
+    /// The agent gave the message `id` back unread: it waits here again, unless the user took it back.
+    fn returned(&self, id: &str) {
+        let mut inner = self.inner();
+        let Some(at) = inner.handed.iter().position(|h| h.id == id) else { return };
+        let handed = inner.handed.remove(at);
+        inner.put_back(handed);
+        inner.settle();
+        drop(inner);
+        self.shared.wake.notify_all();
+        self.changed();
     }
 
     /// 这次用的会话编号；变了才报。
@@ -1221,6 +1840,8 @@ impl Link {
             images: spec.images.clone(),
             references: Vec::new(),
             delivery: spec.prompt_delivery,
+            held: false,
+            in_person: false,
         };
         if !first.is_empty() {
             self.inner().queue.push_front(first);
@@ -1318,12 +1939,35 @@ impl Link {
 
     /// 这一轮结束了（协议用通知告诉的时候）。
     fn end_turn(&self, result: Result<(), String>) {
-        self.inner().turn_end = Some(result);
+        let mut inner = self.inner();
+        inner.turn_end = Some(result);
+        inner.over = true;
+        drop(inner);
         self.shared.wake.notify_all();
     }
 
-    /// 等 [`Link::end_turn`]；进程没了也算结束。
-    fn wait_turn(&self) -> Result<(), String> {
+    /// The agent finished a turn and goes on by itself with the messages handed over that it has not read
+    /// ([`Driver::steer`]); without any, the same as [`Link::end_turn`].
+    fn end_turn_unless_handed(&self, result: Result<(), String>) {
+        let mut inner = self.inner();
+        if inner.handed.is_empty() {
+            drop(inner);
+            return self.end_turn(result);
+        }
+        inner.conversation.finish_turn();
+        collect(&mut inner);
+        if let Err(reason) = result {
+            if !reason.trim().is_empty() {
+                inner.updates.push(Update::TurnFailed(reason));
+            }
+        }
+        inner.between = true;
+        inner.stopping = false;
+    }
+
+    /// Waits for [`Link::end_turn`], or for the process to be gone. Meanwhile hands the agent what the user sends, if
+    /// it takes messages while it works.
+    fn wait_turn(&self, driver: &dyn Driver) -> Result<(), String> {
         let mut inner = self.inner();
         loop {
             if let Some(result) = inner.turn_end.take() {
@@ -1331,6 +1975,32 @@ impl Link {
             }
             if inner.closed.is_some() {
                 return Ok(());
+            }
+            // One whose image is gone waits for the turn to end, and is refused there ([`drive`]).
+            let next = inner.next_up().filter(|&at| {
+                let message = &inner.queue[at];
+                inner.steerable() && message.missing_image().is_none() && driver.steers(&inner, message)
+            });
+            if let Some(message) = next.and_then(|at| inner.queue.remove(at)) {
+                let id = uuid::Uuid::new_v4().to_string();
+                // Listed before it is written: the agent may read it, or end the turn, at once.
+                inner.handed.push(Handed {
+                    id: id.clone(),
+                    message: message.clone(),
+                    written: false,
+                    dropped: false,
+                    waits: None,
+                });
+                drop(inner);
+                self.bind(&message);
+                let accepted = driver.steer(self, &message, &id);
+                if !accepted {
+                    self.inner().unsteerable = true;
+                    self.returned(&id);
+                }
+                self.changed();
+                inner = self.inner();
+                continue;
             }
             inner = self.shared.wake.wait(inner).unwrap_or_else(|p| p.into_inner());
         }
@@ -1389,6 +2059,24 @@ pub(crate) fn not_picked_up() -> rpc::Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Stopped while a message is still being made up (big images take a while to read): it is not written after the
+    /// stop, but held like one that had not been picked up yet.
+    #[test]
+    fn a_message_taken_off_before_it_is_written_never_goes() {
+        let (out, _lines) = mpsc::channel();
+        let link =
+            Link { deliver: Box::new(|_| {}), shared: Arc::default(), rpc: Rpc::new(out, Protocol::Claude.framing()) };
+        let handed =
+            |id: &str| Handed { id: id.into(), message: id.into(), written: false, dropped: false, waits: None };
+        link.inner().handed = vec![handed("one"), handed("two")];
+        assert!(link.hand_over("one", || ()).is_some());
+        link.inner().requeue_unwritten();
+        assert!(link.hand_over("two", || panic!("written after it was taken off")).is_none());
+        let inner = link.inner();
+        assert_eq!(inner.handed.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), ["one"]);
+        assert_eq!(inner.queue, ["two"]);
+    }
 
     #[test]
     fn for_each_line_survives_invalid_utf8_and_crlf() {

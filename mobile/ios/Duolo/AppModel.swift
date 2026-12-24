@@ -40,6 +40,8 @@ final class AppModel {
     }
     /// 刚送到电脑、对话里还没出现的话（见 `sent(for:)`）。
     private(set) var echoes: [Echo] = []
+    /// The unread messages of each task that were echoes (`UnreadMessage.listed`).
+    @ObservationIgnored private var unreadCounted: [Int64: Set<Int64>] = [:]
     /// Where each conversation was read up to when it was left, by computer and task: coming back to it (switching between
     /// Duolo Bot and a task) shows that spot again instead of the latest lines. Not kept for one left at its end. Lives as
     /// long as the app.
@@ -242,6 +244,7 @@ final class AppModel {
         opened = nil
         // Another computer's messages aren't this one's, even to a task with the same number.
         echoes = []
+        unreadCounted = [:]
         queuedAfter = [:]
         // What's read next is compared with this computer's outbox, not the last one's.
         outbox = []
@@ -653,6 +656,7 @@ final class AppModel {
     /// `fresh`: the computer just sent it, newer than any notification it delivered before.
     private func reloadOverview(fresh: Bool = false) {
         overview = current.flatMap { try? store.overview($0.id) }
+        dropListedEchoes()
         if overview?.voice.disabled == true { voice.disable() }
         warmVoice()
         // 调度 bot 置顶，不放进任务列表。
@@ -668,6 +672,20 @@ final class AppModel {
         if let project, overview?.projects.contains(where: { $0.id == project }) == false { self.project = nil }
         if opened != nil { reloadTask() }
         if fresh { clearNotifications(task: opened?.id, fresh: true) }
+    }
+
+    /// What the computer lists as unread it shows itself: gone from there, it was read or taken back, and must not show
+    /// again from here.
+    private func dropListedEchoes() {
+        guard let current, let overview else { return }
+        let ids = Set(overview.tasks.map(\.id))
+        unreadCounted = unreadCounted.filter { ids.contains($0.key) }
+        for task in overview.tasks where !task.unread.isEmpty || unreadCounted[task.id] != nil {
+            let mine = echoes.filter { $0.computer == current.id && $0.task == task.id }
+            let listed = UnreadMessage.listed(mine.map(\.text), in: task.unread, counted: &unreadCounted[task.id, default: []])
+            let gone = Set(listed.map { mine[$0].id })
+            if !gone.isEmpty { echoes.removeAll { gone.contains($0.id) } }
+        }
     }
 
     /// 发件箱里每句话放进去时，对话到了第几条（见 `reloadOutbox`）。
@@ -693,6 +711,7 @@ final class AppModel {
                 echoes.append(Echo(id: item.id, computer: current.id, task: task, text: text, images: images, after: after, at: .now))
             }
         }
+        dropListedEchoes()
         let waiting = Set(outbox.map(\.id))
         queuedAfter = queuedAfter.filter { waiting.contains($0.key) }
         // A message or a new task that didn't go through stays where it was written, to retry. Anything else has no place on

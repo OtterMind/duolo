@@ -11,7 +11,7 @@ use duolo_core::{Permission, Surface, UserError};
 use duolo_engine::{automation, ops, AutomationDraft, LineComment, Size};
 use serde::{Deserialize, Serialize};
 
-use crate::view::{self, DiffView};
+use crate::view::{self, ChatCommandView, DiffView, RewindPointView};
 use crate::HostState;
 
 /// Declares the host's commands: each becomes `pub fn name(host: &HostState, args…) -> Result<T>`, and
@@ -884,6 +884,51 @@ host_commands! {
     /// Discards queued messages waiting to be delivered to this agent.
     fn clear_queued(host, task: u64, agent: u32) -> () {
         host.engine().clear_queued(key(task, agent))
+    }
+
+    /// Takes a message waiting in the agent's chat back (`AgentView::waiting`); false when the agent had read it.
+    fn withdraw_waiting(host, task: u64, agent: u32, message: u64) -> bool {
+        Ok(ops::withdraw_message(&host.engine, key(task, agent), message))
+    }
+
+    /// Moves a message waiting in the agent's chat before `before`, or behind all; false when it was read meanwhile.
+    fn move_waiting(host, task: u64, agent: u32, message: u64, before: Option<u64>) -> bool {
+        Ok(host.engine().move_waiting(key(task, agent), message, before))
+    }
+
+    /// The commands and skills the agent takes in chat mode; may wait for it to tell.
+    fn chat_commands(host, task: u64, agent: u32) -> Vec<ChatCommandView> {
+        let commands = ops::chat_commands(&host.engine, key(task, agent)).into_iter();
+        Ok(commands
+            .map(|c| ChatCommandView { name: c.name, description: c.description, hint: c.hint })
+            .collect())
+    }
+
+    /// What a tool call was given and gave back; none when it isn't kept any more.
+    fn tool_detail(host, task: u64, agent: u32, call: String) -> Option<duolo_engine::ToolDetail> {
+        Ok(ops::tool_detail(&host.engine, key(task, agent), &call))
+    }
+
+    /// Stops a subagent or a command the agent runs in the background; false when it had ended.
+    fn stop_background(host, task: u64, agent: u32, id: String) -> bool {
+        Ok(host.engine().stop_background(key(task, agent), &id))
+    }
+
+    /// The messages the chat can go back to before.
+    fn rewind_points(host, task: u64, agent: u32) -> Vec<RewindPointView> {
+        let points = ops::rewind_points(&host.engine, key(task, agent)).into_iter();
+        Ok(points.map(|p| RewindPointView { seq: p.seq, files: p.files }).collect())
+    }
+
+    /// Takes the chat back to before the message `seq`, with the task's files when `files`. Says why when the
+    /// conversation went back and the files did not.
+    fn rewind_chat(host, task: u64, agent: u32, seq: u64, files: bool) -> Option<crate::Error> {
+        Ok(ops::rewind_chat(&host.engine, key(task, agent), seq, files)?.err().map(Into::into))
+    }
+
+    /// Stops what the agent does so that it reads this waiting message now.
+    fn send_waiting_now(host, task: u64, agent: u32, message: u64) -> () {
+        host.engine().send_waiting_now(key(task, agent), message)
     }
 
     fn send_chat_context(host, task:u64, agent:u32, text:String, refs:Vec<serde_json::Value>,images:Vec<duolo_core::Image>) -> () {

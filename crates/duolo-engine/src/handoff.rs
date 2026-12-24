@@ -226,8 +226,7 @@ and `git status --short --untracked-files=all` to find new files that are not in
         full: bool,
     ) -> anyhow::Result<(Vec<String>, Option<u64>)> {
         let task = self.state.task(id).ok_or(duolo_core::UserError::TaskNotFound)?;
-        let entries: Vec<(u64, String)> = self
-            .events_since(id, 0)?
+        let entries: Vec<(u64, String)> = duolo_core::without_rewound(self.events_since(id, 0)?)
             .into_iter()
             .filter(|e| before.is_none_or(|before| e.seq < before))
             .filter_map(|e| match e.kind {
@@ -236,7 +235,7 @@ and `git status --short --untracked-files=all` to find new files that are not in
                     let text = if full { text.to_string() } else { cut_chars(text, LOG_MESSAGE_CHARS) };
                     Some((e.seq, format!("[#{} {}] {}", e.seq, self.who(task, speaker, agent), text.trim())))
                 }
-                EventKind::Tool { agent, tool, target } => {
+                EventKind::Tool { agent, tool, target, .. } => {
                     Some((e.seq, format!("[#{} {} · {tool}] {target}", e.seq, self.name_of(task, agent))))
                 }
                 _ => None,
@@ -250,7 +249,7 @@ and `git status --short --untracked-files=all` to find new files that are not in
     /// Messages of the task after event `after`, without what Duolo itself said to the agents.
     fn lines(&self, task: &Task, after: u64) -> Vec<Line> {
         let events: Vec<TaskEvent> = self.events_since(task.id, after).unwrap_or_default();
-        events
+        duolo_core::without_rewound(events)
             .into_iter()
             .filter_map(|e| match e.kind {
                 EventKind::Message { speaker, agent, text, .. } => {

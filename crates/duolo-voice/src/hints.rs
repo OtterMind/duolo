@@ -241,8 +241,13 @@ mod tests {
     #[test]
     fn files_and_code_names_newest_first() {
         let events = [
-            event(EventKind::Tool { agent: 1, tool: "Read".into(), target: "src/old.rs".into() }),
-            event(EventKind::Tool { agent: 1, tool: "Bash".into(), target: "cargo test --workspace".into() }),
+            event(EventKind::Tool { agent: 1, tool: "Read".into(), target: "src/old.rs".into(), call: None }),
+            event(EventKind::Tool {
+                agent: 1,
+                tool: "Bash".into(),
+                target: "cargo test --workspace".into(),
+                call: None,
+            }),
             event(EventKind::Message {
                 transform: None,
                 images: Vec::new(),

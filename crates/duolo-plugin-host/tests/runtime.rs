@@ -415,7 +415,7 @@ fn events_are_delivered_by_type() {
         task: TaskId(1),
         seq: 9,
         at: 0,
-        kind: EventKind::Tool { agent: 0, tool: "Edit".into(), target: "a".into() },
+        kind: EventKind::Tool { agent: 0, tool: "Edit".into(), target: "a".into(), call: None },
     };
     // Not running yet: the status events start it (activation `event:status`); the tool event is not wanted.
     host.deliver(&[status(1), tool, status(2), status(3)]);

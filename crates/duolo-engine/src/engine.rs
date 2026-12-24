@@ -2809,6 +2809,10 @@ impl Engine {
             spec.as_ref().is_some_and(|a| self.plugin_of(key).is_ok_and(|p| p.can_resume(a.session.as_deref())));
         let resumed = !fresh && resumable && spec.as_ref().is_some_and(|a| a.launched);
         let fresh = !resumed;
+        if fresh {
+            // About the session before: a new one was not cut short.
+            self.drop_queued(key, &duolo_core::t("chat.connectionLost"));
+        }
         // 新开会话时能定编号的，由 Duolo 定：一开始就知道它的会话记录是哪个，不用猜。
         let kind = self.state.task(key.task).and_then(|t| t.agent(key.agent)).map(|a| a.kind.clone());
         let plugin = self.plugin_of(key)?;
@@ -3142,7 +3146,7 @@ impl Engine {
 
     /// The chats of `which` are about to be stopped: says which turns a lost connection cut short ([`Engine::say_cut_short`]).
     fn end_cut_short(&mut self, which: impl Fn(&AgentKey) -> bool) {
-        let cut = self.chats.iter().filter(|(key, chat)| which(key) && chat.is_cut_short());
+        let cut = self.chats.iter().filter(|(key, chat)| which(key) && chat.has_unsaid_cut());
         for key in cut.map(|(key, _)| *key).collect::<Vec<_>>() {
             self.drain_chat(key);
             if let Some(chat) = self.chats.get(&key) {

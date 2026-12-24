@@ -1562,11 +1562,13 @@ impl Engine {
 
     /// Restore the queue before releasing the old process. Its cleanup keeps the delivery records only for
     /// findings that are still in the queue, including when the replacement fails to start.
-    pub(crate) fn preserve_unsent(&mut self, key: AgentKey) {
+    /// Whether a turn cut short by a lost connection waited to go on in it ([`Engine::say_cut_short`]).
+    pub(crate) fn preserve_unsent(&mut self, key: AgentKey) -> bool {
         let queued = self.take_unsent(key);
         if !queued.is_empty() {
             self.live.pending.insert(key, queued);
         }
+        self.say_cut_short(key)
     }
 
     /// Duolo's message known not to be sent from this process (pasted, its Enter never pressed), taken off: it goes
@@ -1577,7 +1579,6 @@ impl Engine {
         let submitting = self.live.submitting.remove(&key).filter(|s| s.delay.is_some()).map(|s| s.message);
         let held = self.live.held.remove(&key).and_then(|h| h.unsent);
         let in_chat = self.chats.get(&key).map(duolo_chat::Chat::take_queued).unwrap_or_default();
-        self.say_cut_short(key);
         let pending = self.live.pending.remove(&key).unwrap_or_default();
         let taken: Vec<Outgoing> = submitting.or(held).into_iter().chain(in_chat).chain(pending).collect();
         self.requeue_findings(key, &taken);
@@ -2718,6 +2719,7 @@ impl Engine {
         self.live.start_prompt.remove(&key);
         let (own, queued): (Vec<Outgoing>, Vec<Outgoing>) =
             self.take_unsent(key).into_iter().partition(|m| self.is_own(m));
+        self.say_cut_short(key);
         self.drop_findings_of(key, &own);
         // Findings left are those riding on `queued` (see `Engine::take_unsent`): they go with them.
         let findings = self.live.pending_findings.remove(&key).unwrap_or_default();

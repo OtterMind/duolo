@@ -348,6 +348,9 @@ pub enum Update {
     /// The user's turn failed, in the agent's own words (a missing API key, a refused request): what [`Chat::error`]
     /// says now, reported once, for clients that only see the task's events (phones).
     TurnFailed(String),
+    /// The user's turn was cut short by a lost connection, with this error, and isn't gone on with. Apart from
+    /// [`Update::TurnFailed`]: said also by a chat being dropped, as the error is nowhere else in the conversation.
+    CutShort(String),
     /// The models it offers, as it listed them when the session opened.
     Models(Vec<ModelInfo>),
     /// It didn't take the model asked for ([`Spec::model`]): it works on its own default.
@@ -637,6 +640,13 @@ impl Chat {
     /// A turn cut short by a lost connection waits to be told to go on.
     pub fn is_cut_short(&self) -> bool {
         self.link.inner().cut.is_some()
+    }
+
+    /// A turn was cut short by a lost connection and nobody was told yet: it waits to be told to go on, or its
+    /// [`Update::CutShort`] was not read.
+    pub fn has_unsaid_cut(&self) -> bool {
+        let inner = self.link.inner();
+        inner.cut.is_some() || inner.updates.iter().any(|u| matches!(u, Update::CutShort(_)))
     }
 
     /// The error of a turn that waits to be told to go on, which it then isn't: for a chat about to be replaced or
@@ -1033,7 +1043,7 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
             }
         }
         link.changed();
-        let mut result = driver.prompt(link, &message);
+        let result = driver.prompt(link, &message);
         let mut inner = link.inner();
         let error = result.is_ok().then(|| inner.conversation.cut_error(&spec.connection_errors)).flatten();
         inner.conversation.finish_turn();
@@ -1055,7 +1065,8 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
             inner = link.inner();
             // Taken meanwhile: said by whoever took it.
             if let Some(error) = inner.cut.take() {
-                result = Err(error);
+                inner.updates.push(Update::CutShort(error.clone()));
+                inner.error = Some(error);
             }
         }
         inner.working = false;
@@ -1137,18 +1148,16 @@ impl Link {
 
     /// Waits `wait` before an agent whose turn was cut short ([`Inner::cut`]) is told to go on, and starts that turn;
     /// whether it did. Not when it was told often enough (None), when the user stops it, when the chat is replaced
-    /// ([`Chat::take_cut`]) or gone; nor when the user says something meanwhile: the queue goes instead. What was
-    /// queued before doesn't end the waiting: it waits for the turn to end, and this one didn't.
+    /// ([`Chat::take_cut`]) or gone. What is sent meanwhile (by the user, or a note of Duolo's own) waits as it does
+    /// while the agent works: this turn isn't over.
     fn goes_on(&self, wait: Option<Duration>) -> bool {
         let Some(wait) = wait else { return false };
         let until = Instant::now() + wait;
         let mut inner = self.inner();
-        let mut queued = inner.queue.len();
         loop {
-            if inner.cancelled || inner.closed.is_some() || inner.cut.is_none() || inner.queue.len() > queued {
+            if inner.cancelled || inner.closed.is_some() || inner.cut.is_none() {
                 return false;
             }
-            queued = inner.queue.len();
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 inner.start_turn();

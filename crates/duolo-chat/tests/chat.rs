@@ -128,7 +128,7 @@ fn a_turn_cut_short_by_a_lost_connection_goes_on() {
 #[test]
 fn a_connection_lost_too_often_fails_the_turn() {
     let mut c = loses_connection(&[Duration::from_millis(50)]);
-    let failed = Update::TurnFailed(LOST.into());
+    let failed = Update::CutShort(LOST.into());
     let updates = until(&mut c, "the failure", |c, u| c.status() == Status::Idle && u.contains(&failed));
     assert_eq!(updates, [first_turn(), vec![sent(&duolo_core::t("chat.connectionLost")), failed]].concat());
     assert_eq!(c.error().as_deref(), Some(LOST));
@@ -161,7 +161,7 @@ fn work_done_in_between_starts_the_count_again_up_to_a_limit() {
             ..Spec::default()
         },
     );
-    let failed = Update::TurnFailed(LOST.into());
+    let failed = Update::CutShort(LOST.into());
     let updates = until(&mut c, "the failure", |c, u| c.status() == Status::Idle && u.contains(&failed));
     let go_on = sent(&duolo_core::t("chat.connectionLost"));
     assert_eq!(updates.iter().filter(|u| **u == go_on).count(), 10);
@@ -213,35 +213,25 @@ fn a_stopped_turn_does_not_go_on() {
     let (mut c, mut updates) = waiting_to_go_on();
     let at = Instant::now();
     c.cancel();
-    let failed = Update::TurnFailed(LOST.into());
+    let failed = Update::CutShort(LOST.into());
     updates.extend(until(&mut c, "the stop", |c, u| c.status() == Status::Idle && u.contains(&failed)));
     assert!(at.elapsed() < Duration::from_secs(30), "waited to go on");
     assert_eq!(updates, [first_turn(), vec![failed]].concat());
 }
 
-/// Something already queued doesn't keep what the user says meanwhile from ending the wait.
+/// Sent by the user or by Duolo (a task the bot sent out is done): the work cut short goes on first.
 #[test]
-fn a_second_message_ends_the_wait_too() {
-    let mut c = loses_connection(&[Duration::from_secs(60)]);
+fn what_is_sent_meanwhile_waits_for_the_work_to_go_on() {
+    let mut c = loses_connection(&[Duration::from_millis(500); 3]);
+    let mut updates = until(&mut c, "the first turn", |c, _| c.is_cut_short());
     c.send("Then run the tests");
-    until(&mut c, "the first turn", |c, _| c.is_cut_short());
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(c.is_cut_short(), "what was queued before waits for the work to go on");
-    let at = Instant::now();
-    c.send("Stop, leave that file");
-    until(&mut c, "the queue", |_, u| u.contains(&sent("Then run the tests")));
-    assert!(at.elapsed() < Duration::from_secs(30), "waited to go on");
-}
-
-#[test]
-fn what_the_user_says_meanwhile_goes_instead() {
-    let (mut c, mut updates) = waiting_to_go_on();
-    let at = Instant::now();
-    c.send("Leave it");
-    // The fake agent loses this turn too: a new one, which waits to go on again.
-    updates.extend(until(&mut c, "the message", |_, u| u.contains(&sent("Leave it"))));
-    assert!(at.elapsed() < Duration::from_secs(30), "waited to go on");
-    assert_eq!(updates, [first_turn(), vec![Update::TurnFailed(LOST.into()), sent("Leave it")]].concat());
+    let next = sent("Then run the tests");
+    updates.extend(until(&mut c, "the message", |_, u| u.contains(&next)));
+    // The fake agent has no answer to it.
+    updates.truncate(updates.iter().position(|u| *u == next).unwrap() + 1);
+    let go_on = || sent(&duolo_core::t("chat.connectionLost"));
+    let done = Update::Entry(Entry::Agent("All done.".into()));
+    assert_eq!(updates, [first_turn(), vec![go_on(), go_on(), done, next]].concat());
 }
 
 #[test]

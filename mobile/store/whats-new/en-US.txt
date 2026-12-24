@@ -1,6 +1,3 @@
-• A task that has answered no longer looks busy while a command it started still runs in the background.
-• Conversations show the updates agents give between steps, and no longer show a summary as if you had sent it.
-• Switching between Duolo Bot and a task keeps your place.
-• A task with no conversation says why instead of loading forever.
-• Official agent icons, and TRAE CLI joins the built-in agents.
-• Fixed a rare crash on iPhone when a voice message was answered twice.
+• See the messages an agent has not read yet: have one read now, or take it back.
+• Stop an agent without losing the messages still waiting for it.
+• When a conversation goes back to an earlier message on the computer, the phone follows.

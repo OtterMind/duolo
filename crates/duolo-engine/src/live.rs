@@ -5962,6 +5962,12 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(20));
             }
         };
+        // Running is also what a start looks like: its own report has to be there, or the hook doesn't count.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while engine.sessions[&key].working_reports() == 0 {
+            assert!(Instant::now() < deadline, "never reported working");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         until(&mut engine, AgentStatus::Running);
         let hook = |engine: &Engine, event: &str| {
             std::fs::create_dir_all(engine.hook_dir(key)).unwrap();

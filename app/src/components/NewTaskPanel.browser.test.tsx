@@ -12,6 +12,7 @@ const agent = (id: string): AgentOption => ({
   id,
   name: `Agent ${id}`,
   installed: true,
+  command: id,
   reviews: true,
   install: "",
   tooOld: null,

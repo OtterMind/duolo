@@ -14,7 +14,8 @@ minimum_version = "2.0.0"
 [install]
 default = "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash"
 windows = "irm https://code.kimi.com/kimi-code/install.ps1 | iex"
-bin_dirs = ["~/.kimi-code/bin"]
+# KIMI_INSTALL_DIR moves it (install.ps1).
+bin_dirs = ["{KIMI_INSTALL_DIR}/bin", "~/.kimi-code/bin"]
 update_args = ["upgrade"]
 
 # Signs in to a Kimi account (device code in the browser). Other providers are added with `kimi provider`.

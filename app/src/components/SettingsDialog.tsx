@@ -102,6 +102,7 @@ const INTROS: Partial<Record<Tab, MessageKey>> = {
 export function SettingsDialog({
   accessPath,
   env,
+  onRefreshEnv,
   appUpdate,
   updating,
   onInstallUpdate,
@@ -111,6 +112,8 @@ export function SettingsDialog({
   accessPath?: string;
   /** 环境检查的结果：哪些 Agent 装了（默认 Agent 只能选装了的）。 */
   env: Check[] | null;
+  /** Checks the environment again: an agent may have been installed or updated outside Duolo. */
+  onRefreshEnv(): void;
   /** 能直接安装的 Duolo 新版本（后台查到的，或者在"关于"里查到的）。 */
   appUpdate: AppUpdate | null;
   updating: boolean;
@@ -275,7 +278,7 @@ export function SettingsDialog({
             {tab === "phone" && <PhoneSettings onError={onError} />}
             {tab === "wsl" && <WslSettings onError={onError} />}
             {tab === "accounts" && <AccountSettings key={accountPlugins.revision} onError={onError} />}
-            {tab === "agents" && <AgentSettings env={env} onError={onError} />}
+            {tab === "agents" && <AgentSettings env={env} onRefreshEnv={onRefreshEnv} onError={onError} />}
             {tab === "plugins" && <PluginSettings onError={onError} />}
           </div>
         </section>

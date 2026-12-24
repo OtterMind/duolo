@@ -696,6 +696,10 @@ export interface Check {
   app: string;
   /** That desktop app can be opened from Duolo; missing from older hosts. */
   appOpens?: boolean;
+  /** Not installed, but this other command of the same product is (`dsh` without `dsh-tui`); missing from older hosts. */
+  part?: string;
+  /** The file the user said it is, while that one is in use; missing from older hosts. */
+  location?: string;
   /** 有没有登录；不知道时为 null。 */
   signedIn: boolean | null;
   /** 能一键安装、太旧时能一键升级、能一键登录。 */
@@ -788,6 +792,8 @@ export interface AgentUpdates {
   latest: Record<string, string>;
   /** The release of each agent not to hint about, by plugin id. */
   dismissed: Record<string, string>;
+  /** The release an update left each agent short of, by plugin id: not offered in the settings either. */
+  unreachable: Record<string, string>;
 }
 
 /** 能直接安装的 Duolo 新版本（后台查到时发 `app-update` 事件）。 */
@@ -1756,6 +1762,8 @@ export const api = {
   agentChecks: (host: string) => hostCall<Check[]>(host, "agent_checks"),
   addAgent: (agent: CustomAgent, host?: string) => onHost<string>(host, "add_agent", { agent }),
   removeAgent: (agent: string, host?: string) => onHost<void>(host, "remove_agent", { agent }),
+  /** Uses the program at `path` for an agent of this computer, once it has run and said its version; null forgets it. */
+  setAgentLocation: (agent: string, path: string | null) => invoke<void>("set_agent_location", { agent, path }),
   /** The ACP Registry's agents; reads the network. */
   acpRegistry: (host?: string) => onHost<AcpListing[]>(host, "acp_registry"),
   /** Adds an ACP Registry agent (downloading its build); returns its id. */
@@ -1988,7 +1996,8 @@ export const api = {
   worktreeForNewTasks: () => invoke<boolean>("worktree_for_new_tasks"),
   setWorktreeForNewTasks: (on: boolean) => invoke<void>("set_worktree_for_new_tasks", { on }),
   agentUpdates: () => invoke<AgentUpdates>("agent_updates"),
-  dismissAgentUpdate: (agent: string, version: string) => invoke<void>("dismiss_agent_update", { agent, version }),
+  dismissAgentUpdate: (agent: string, version: string, unreachable = false) =>
+    invoke<void>("dismiss_agent_update", { agent, version, unreachable }),
   checkAgentUpdates: () => invoke<boolean>("check_agent_updates"),
   setCheckAgentUpdates: (on: boolean) => invoke<void>("set_check_agent_updates", { on }),
   appInfo: () => invoke<{ version: string; dataDir: string; configFile: string }>("app_info"),

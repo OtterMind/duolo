@@ -1079,6 +1079,10 @@ pub struct CheckView {
     pub app: String,
     /// That desktop app can be opened from Duolo.
     pub app_opens: bool,
+    /// Not installed, but this other command of the same product is; empty otherwise.
+    pub part: String,
+    /// The file the user said it is, while in use; empty otherwise.
+    pub location: String,
     /// 有没有登录；不知道时为 null。
     pub signed_in: Option<bool>,
     /// 能一键安装、太旧时能一键升级、能一键登录。
@@ -1107,6 +1111,8 @@ impl From<Check> for CheckView {
             minimum: check.minimum,
             app: check.app,
             app_opens: check.app_opens,
+            part: check.part,
+            location: check.location,
             signed_in: check.signed_in,
             can_install: check.can_install,
             can_update: check.can_update,
@@ -1843,6 +1849,8 @@ pub struct AgentUpdatesView {
     pub latest: std::collections::BTreeMap<String, String>,
     /// The release of each agent not to hint about, by plugin id.
     pub dismissed: std::collections::BTreeMap<String, String>,
+    /// The release an update left each agent short of, by plugin id: not offered in the settings either.
+    pub unreachable: std::collections::BTreeMap<String, String>,
 }
 
 /// 能自动安装的 Duolo 新版本（`app-update` 事件和 `pending_update`）。

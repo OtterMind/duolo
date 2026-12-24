@@ -67,7 +67,9 @@ export function AgentList({
                   ? t("newTask.tooOld", a.tooOld)
                   : a.app
                     ? t("newTask.appInstalled", { app: a.app })
-                    : t("newTask.notInstalled")}
+                    : a.part
+                      ? t("env.partInstalled", a.part)
+                      : t("newTask.notInstalled")}
               </span>
               <span className="grow" />
               {a.install && <CopyCommand command={a.install} />}

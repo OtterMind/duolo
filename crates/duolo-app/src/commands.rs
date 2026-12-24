@@ -465,6 +465,21 @@ pub fn remove_agent(state: State<'_, AppState>, agent: String) -> Res<()> {
     Ok(host::remove_agent(&state.host, agent)?)
 }
 
+/// Settings → Agents: the user says where an agent's program is (`path` null forgets it). Runs it once to check, so
+/// not under the engine lock.
+#[tauri::command]
+pub async fn set_agent_location(app: AppHandle, agent: String, path: Option<std::path::PathBuf>) -> Res<()> {
+    blocking(app, move |state| {
+        let kind = AgentKind(agent);
+        if let Some(path) = &path {
+            let agents = state.engine().agents().clone();
+            duolo_engine::check_location(agents.get(&kind)?, path)?;
+        }
+        state.engine().set_agent_location(&kind, path)
+    })
+    .await
+}
+
 /// Settings → Appearance: themes and the current choice. Reads plugin files, so not under the engine lock.
 #[tauri::command]
 pub async fn appearance(app: AppHandle) -> Res<AppearanceView> {
@@ -613,10 +628,10 @@ pub fn agent_updates(app: AppHandle) -> AgentUpdatesView {
     crate::agent_updates::view(&app)
 }
 
-/// No hint for `version` of `agent` until a newer one comes out.
+/// No hint for `version` of `agent` until a newer one comes out; `unreachable` when an update ended without reaching it.
 #[tauri::command]
-pub fn dismiss_agent_update(app: AppHandle, agent: String, version: String) {
-    crate::agent_updates::dismiss(&app, &agent, &version);
+pub fn dismiss_agent_update(app: AppHandle, agent: String, version: String, unreachable: bool) {
+    crate::agent_updates::dismiss(&app, &agent, &version, unreachable);
 }
 
 /// Whether the agents' releases are checked in the background.

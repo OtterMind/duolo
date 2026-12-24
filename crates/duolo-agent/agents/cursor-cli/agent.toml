@@ -13,7 +13,8 @@ command = "cursor-agent"
 [install]
 default = "curl https://cursor.com/install -fsS | bash"
 windows = "irm 'https://cursor.com/install?win32=true' | iex"
-bin_dirs = ["~/.local/bin"]
+# On Windows its installer puts it under LOCALAPPDATA (checked by installing it).
+bin_dirs = ["~/.local/bin", "{LOCALAPPDATA}/cursor-agent"]
 update_args = ["update"]
 
 [account]

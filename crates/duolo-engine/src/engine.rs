@@ -1014,6 +1014,11 @@ impl Engine {
         let _ = Settings::migrate_dispatch_switch(&paths);
         let _ = Settings::forget_panel_plugins(&paths);
         let settings = Settings::load(&paths.settings_file()).unwrap_or_default();
+        for (agent, path) in &settings.agent_locations {
+            if let Ok(plugin) = agents.get(&AgentKind(agent.clone())) {
+                duolo_core::process::set_chosen(plugin.command(), Some(path.clone()));
+            }
+        }
         let last_reviewer = settings.reviewer.clone().map(AgentKind);
         let last_surface = settings.surface;
         let changes = std::sync::Arc::new(duolo_core::wake::Signal::new());
@@ -1158,6 +1163,21 @@ impl Engine {
         }
         duolo_agent::custom::remove(&self.paths.agents(), &kind.0)?;
         self.reload_agents();
+        Ok(())
+    }
+
+    /// Remembers where the user said an agent's program is (checked before, see [`crate::check_location`]), and uses
+    /// it from now on; None forgets it.
+    pub fn set_agent_location(&mut self, kind: &AgentKind, path: Option<PathBuf>) -> Result<()> {
+        let command = self.agents.get(kind)?.command().to_string();
+        Settings::update(&self.paths.settings_file(), |s| {
+            match &path {
+                Some(path) => s.agent_locations.insert(kind.0.clone(), path.clone()),
+                None => s.agent_locations.remove(&kind.0),
+            };
+        })?;
+        duolo_core::process::set_chosen(command, path);
+        self.changes.raise();
         Ok(())
     }
 

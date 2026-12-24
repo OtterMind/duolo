@@ -15,7 +15,8 @@ minimum_version = "0.23.0"
 [install]
 default = "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash"
 windows = "irm https://hermes-agent.nousresearch.com/install.ps1 | iex"
-bin_dirs = ["~/.local/bin"]
+# On Windows its installer (install.ps1) puts it under HERMES_HOME, by default in LOCALAPPDATA.
+bin_dirs = ["~/.local/bin", "{HERMES_HOME}/bin", "{LOCALAPPDATA}/hermes/bin"]
 update_args = ["update"]
 
 [history]

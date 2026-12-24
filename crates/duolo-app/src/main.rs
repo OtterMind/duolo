@@ -363,6 +363,7 @@ fn main() {
             commands::chat_sign_in,
             commands::chat_new_session,
             commands::remove_agent,
+            commands::set_agent_location,
             commands::appearance,
             commands::set_appearance,
             commands::plugins,

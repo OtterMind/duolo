@@ -230,6 +230,7 @@ async function renderShell(
             appUpdate={appUpdate}
             updating={false}
             onInstallUpdate={() => {}}
+            onRefreshEnv={() => {}}
             agentUpdates={[]}
             onDismissAgentUpdate={() => {}}
             view={{ kind: "task", task: task.id }}

@@ -14,7 +14,7 @@ use tokio::net::TcpStream;
 use tokio::time::{timeout_at, Instant};
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
-use super::{hex, statement, Output, Paging, MAX_BYTES, TIMEOUT};
+use super::{hex, statement, timed_out, Output, Paging, MAX_BYTES, TIMEOUT};
 
 const TABLES: &str =
     "SELECT s.name AS [schema], o.name AS name, CASE o.type WHEN 'V' THEN 'VIEW' ELSE 'TABLE' END AS type
@@ -403,7 +403,7 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
         }
     };
     let result = runtime.block_on(async { timeout_at(Instant::now() + TIMEOUT, work).await });
-    let Ok(result) = result else { bail!("Timed out after {} seconds", TIMEOUT.as_secs()) };
+    let Ok(result) = result else { bail!(timed_out(TIMEOUT)) };
     result.map_err(|e| match e.downcast::<tiberius::error::Error>() {
         // The server's message as it wrote it, with its number to look it up by.
         Ok(tiberius::error::Error::Server(e)) => anyhow::anyhow!("{} ({})", e.message(), e.code()),

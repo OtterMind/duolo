@@ -553,17 +553,17 @@ impl Database {
             return Ok(Secrets::default());
         }
         let Some(old) = old else { return Ok(typed) };
-        let saved = || secrets(self.host()?.as_ref(), old);
         let password = if !typed.password.is_empty() {
             typed.password
         } else if same_account(&old.target, target) {
-            saved()?.password
+            secrets(self.host()?.as_ref(), old)?.password
         } else {
             return Err(refused(crate::Refusal(duolo_core::t("db.error.passwordNeeded"))));
         };
         // Signing in to the SSH server may need none, so one left out for another server is not an error here.
         let ssh = if typed.ssh.is_empty() && target.ssh().is_some() && same_ssh(&old.target, target) {
-            saved()?.ssh
+            // By itself: the database password may be the one that is gone.
+            saved_secret(self.host()?.as_ref(), ssh_key(old))?.unwrap_or_default()
         } else {
             typed.ssh
         };
@@ -781,11 +781,15 @@ fn as_job(prepared: Result<Job, PluginError>) -> Job {
 }
 
 /// A connection's saved password, and what is saved for its SSH server.
+fn saved_secret(host: &dyn HostApi, key: String) -> Result<Option<String>, PluginError> {
+    host.call_as::<SecretValue>(method::SECRETS_GET, StorageKey { key }).map(|saved| saved.value)
+}
+
 fn secrets(host: &dyn HostApi, c: &Connection) -> Result<Secrets, PluginError> {
     if !c.target.needs_password() {
         return Ok(Secrets::default());
     }
-    let get = |key| host.call_as::<SecretValue>(method::SECRETS_GET, StorageKey { key }).map(|saved| saved.value);
+    let get = |key| saved_secret(host, key);
     let password = get(secret_key(c))?.ok_or_else(|| refused(crate::Refusal::failed("no saved password")))?;
     let ssh = if c.target.ssh().is_some() { get(ssh_key(c))?.unwrap_or_default() } else { String::new() };
     Ok(Secrets { password, ssh })
@@ -801,8 +805,35 @@ fn client_of(args: &Value) -> Result<&'static crate::client::Client, PluginError
     }
 }
 
+/// How long trying a connection may take in all. Saving one waits for it where the plugin answers Duolo, which takes the
+/// plugin for hung and ends it after 30 seconds without a sign of life.
+const CHECK: Duration = Duration::from_secs(24);
+
 /// Connects and asks for the server's version and its tables: a connection is saved only when it works.
 fn check(c: &Connection, secrets: &Secrets) -> Result<Value, PluginError> {
+    let (c, secrets) = (c.clone(), secrets.clone());
+    within(CHECK, move || reach(&c, &secrets))
+}
+
+/// What `work` answers, unless it takes too long. It ends by itself then, as every step of it has a limit of its own.
+fn within(
+    most: Duration,
+    work: impl FnOnce() -> Result<Value, PluginError> + Send + 'static,
+) -> Result<Value, PluginError> {
+    let (tx, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(work());
+    });
+    answer.recv_timeout(most).unwrap_or_else(|e| {
+        Err(match e {
+            std::sync::mpsc::RecvTimeoutError::Timeout => refused(crate::Refusal::failed(crate::timed_out(most))),
+            std::sync::mpsc::RecvTimeoutError::Disconnected => failed("the check ended without an answer"),
+        })
+    })
+}
+
+fn reach(c: &Connection, secrets: &Secrets) -> Result<Value, PluginError> {
+    let begun = std::time::Instant::now();
     let run = |action, sql: &str| {
         let op = Operation {
             action,
@@ -820,8 +851,9 @@ fn check(c: &Connection, secrets: &Secrets) -> Result<Value, PluginError> {
     };
     let first = run(Action::Query, c.target.driver().version)?;
     let tables = run(Action::Schema, "")?;
-    // Only told: not knowing is no reason to refuse the connection.
+    // Only told: not knowing is no reason to refuse the connection, nor is having no time left to ask.
     let superuser = c.target.driver().protocol == Protocol::Postgres
+        && begun.elapsed() + crate::TIMEOUT < CHECK
         && run(Action::Query, "SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user")
             .is_ok_and(|out| out.rows.first().is_some_and(|row| row[0].as_deref() == Some("true")));
     let text = first.rows.first().and_then(|row| row.first().cloned().flatten()).unwrap_or_default();
@@ -1489,6 +1521,30 @@ mod tests {
         let next = run(&mut db, "update", edit).unwrap();
         assert_ne!(next, id);
         assert_eq!(run(&mut db, "library", json!({})).unwrap()[0]["id"], next, "the window gets the id it now has");
+    }
+
+    #[test]
+    fn a_slow_server_doesnt_hold_the_plugin_up() {
+        let (wait, over) = std::sync::mpsc::channel::<()>();
+        let slow = within(Duration::from_millis(50), move || {
+            let _ = over.recv();
+            Ok(Value::Null)
+        });
+        drop(wait);
+        assert!(slow.unwrap_err().to_string().contains("Timed out"));
+        assert_eq!(within(Duration::from_secs(5), || Ok(json!(1))).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_lost_database_password_can_be_typed_again_behind_ssh() {
+        let (db, host) = start(json!({ "projects": [], "tasks": [] }));
+        let ssh = json!({"kind":"postgres","host":"db","port":5432,"database":"shop","user":"app","tls":false,"ssh":{"host":"jump"}});
+        let old = Connection { id: "a".into(), name: "A".into(), target: parse(ssh).unwrap(), projects: Vec::new() };
+        let typed = || Secrets { password: "new".into(), ssh: String::new() };
+        assert_eq!(db.resolve_secrets(Some(&old), &old.target, typed()).unwrap().ssh, "");
+        host.secrets.lock().unwrap().insert(ssh_key(&old), "phrase".into());
+        let both = db.resolve_secrets(Some(&old), &old.target, typed()).unwrap();
+        assert_eq!((both.password.as_str(), both.ssh.as_str()), ("new", "phrase"));
     }
 
     #[test]

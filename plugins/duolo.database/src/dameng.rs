@@ -116,7 +116,7 @@ impl Session {
             t("db.dameng.plainPassword")
         );
         let (mut user, mut password) = (session.encoding.encode(s.user.trim()), session.encoding.encode(password));
-        ensure!(user.len() <= 128 && password.len() <= 128, "Username or password too long");
+        ensure!(user.len() <= 128 && password.len() <= 128, "{}", t("db.signInTooLong"));
         if let Some(cipher) = &credentials {
             (user, password) = (cipher.encrypt(&user, false), cipher.encrypt(&password, false));
         }
@@ -207,7 +207,7 @@ impl Session {
                     ParamData::OffRow
                 }
                 Some(data) => {
-                    ensure!(data.len() <= msg::VALUE_MAX_INLINE, "A parameter is too long");
+                    ensure!(data.len() <= msg::VALUE_MAX_INLINE, "{}", t("db.parameterTooLong"));
                     ParamData::Inline(data)
                 }
             });
@@ -330,7 +330,7 @@ fn with_scale(number: String, scale: i32) -> String {
 /// A parameter as the type the server expects there; where it leaves that open, as the value's own. Text for a date,
 /// a number and the like is sent as text, which the server converts by its own rules.
 fn bind(wanted: &ParamDesc, value: Json, encoding: Encoding) -> Result<(ExecParamType, Option<Vec<u8>>)> {
-    ensure!(wanted.io_type == 0 || wanted.io_type == -1, "Parameters that return a value aren't supported");
+    ensure!(wanted.io_type == 0 || wanted.io_type == -1, "{}", t("db.outParameter"));
     let value = match value {
         Json::Null => Value::Null,
         Json::Bool(b) => Value::BigInt(b.into()),

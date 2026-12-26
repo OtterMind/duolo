@@ -11,7 +11,7 @@ use oracle::sql_type::{Blob, Clob, OracleType, ToSql};
 use oracle::{Connection, Connector, SqlValue};
 use serde_json::Value as Json;
 
-use super::{hex, statement, Output, Paging, MAX_BYTES, MAX_ROWS, TIMEOUT};
+use super::{hex, statement, timed_out, Output, Paging, MAX_BYTES, MAX_ROWS, TIMEOUT};
 
 // Every schema not maintained by Oracle itself (`oracle_maintained` exists since 12c), as PostgreSQL lists every
 // schema but its catalogs. Aliases are quoted so the columns come back lower case, as from the other drivers.
@@ -130,7 +130,7 @@ fn rows(result: oracle::ResultSet<oracle::Row>, out: &mut Output) -> Result<()> 
 /// server rolls back whatever a session cut short hadn't committed.
 fn limit(conn: &Connection, deadline: Instant) -> Result<()> {
     let left = deadline.saturating_duration_since(Instant::now());
-    ensure!(left >= Duration::from_millis(1), "Timed out after {} seconds", TIMEOUT.as_secs());
+    ensure!(left >= Duration::from_millis(1), "{}", timed_out(TIMEOUT));
     conn.set_call_timeout(Some(left))?;
     Ok(())
 }
@@ -212,7 +212,7 @@ fn message(e: anyhow::Error) -> anyhow::Error {
 /// connect timeout. The values go in as they are, so nothing in them may close or open a clause.
 fn descriptor(host: &str, port: u16, service: &str, tls: bool) -> Result<String> {
     let plain = |s: &str| !s.contains(['(', ')', '=', '"', '\'', '\\']) && !s.chars().any(char::is_whitespace);
-    ensure!(plain(host) && plain(service), "Invalid host or service name");
+    ensure!(plain(host) && plain(service), "{}", t("db.invalidAddress"));
     let protocol = if tls { "TCPS" } else { "TCP" };
     Ok(format!(
         "(DESCRIPTION=(CONNECT_TIMEOUT={})(ADDRESS=(PROTOCOL={protocol})(HOST={host})(PORT={port}))(CONNECT_DATA=(SERVICE_NAME={service})))",
@@ -236,7 +236,7 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
     result.map_err(|e| match e.downcast_ref::<oracle::Error>() {
         // DPI-1067 / ORA-03156: the call ran out of the time it was given.
         Some(err) if matches!(err.dpi_code(), Some(1067)) || err.db_error().is_some_and(|d| d.code() == 3156) => {
-            anyhow::anyhow!("Timed out after {} seconds", TIMEOUT.as_secs())
+            anyhow::anyhow!(timed_out(TIMEOUT))
         }
         _ => message(e),
     })

@@ -14,7 +14,7 @@ use duolo_core::{t, tf};
 use libloading::Library;
 use serde_json::Value;
 
-use super::{statement, Output, Paging, MAX_ROWS, TIMEOUT};
+use super::{statement, timed_out, Output, Paging, MAX_ROWS, TIMEOUT};
 use crate::model::{Action, Operation};
 
 const TABLES: &str = r#"SELECT table_schema AS "schema", table_name AS "name", table_type AS "type"
@@ -211,7 +211,7 @@ impl Database {
             drop(finished);
             let late = timer.join().unwrap_or(false);
             if late && result.is_err() {
-                bail!("Timed out after {} seconds", TIMEOUT.as_secs());
+                bail!(timed_out(TIMEOUT));
             }
             result
         })

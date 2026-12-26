@@ -225,6 +225,8 @@ Supabase、Neon、TimescaleDB、Aurora、RDS 就是 PostgreSQL / MySQL，Azure S
   `known_hosts` 里。第一次见到的主机自动记住（`accept-new`），密钥变了就拒绝。
 - **密码和私钥口令**存在 `secrets:own`，和数据库密码分开存。`ssh` 不接受命令行密码，所以经 `SSH_ASKPASS` 交给它：程序只把环境变量
   `DUOLO_SSH_SECRET` 打印出来，不写进任何文件。选了私钥时只当口令用，不会当密码发给服务器。
+  `ProxyJump` 会为中途的机器另起一个 `ssh`，它也会来问同一个程序，所以先用 `ssh -G` 查清楚配置：中途还有别的机器时，
+  只回答目标跳板机的密码提问和本机私钥的口令（`Asks`）。Windows 的脚本没法安全地检查提问内容，这种情况下不提供密码，要用 SSH agent。
 - **隧道复用**：每条 SQL 都是新的数据库连接，SSH 登录却要一两秒，所以同一条路的隧道留着，两分钟没人用就关。没有轮询，只有一个到点才醒的线程。
 - **不留孤儿进程**：`process::spawn_tied` 让 `ssh` 随 Duolo 一起结束，崩溃也一样（macOS / Linux 靠管道关闭，Windows 靠作业对象）。
 - **Windows 的 `ssh` 用 ERROR 日志级别**：它往管道里的 stderr 写过东西后，就不再执行报告就绪的 `LocalCommand`，第一次连一台跳板机必定超时。

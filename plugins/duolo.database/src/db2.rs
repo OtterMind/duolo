@@ -18,7 +18,7 @@ use libloading::Library;
 use serde_json::Value;
 
 use super::guard::one_query;
-use super::{hex, statement, Output, Paging, MAX_BYTES, TIMEOUT};
+use super::{hex, statement, timed_out, Output, Paging, MAX_BYTES, TIMEOUT};
 use crate::model::{Action, Operation, Server};
 
 const TABLES: &str = r#"SELECT RTRIM(tabschema) AS "schema", tabname AS "name",
@@ -458,8 +458,8 @@ fn over_tls(host: &str, port: u16, via: Option<SocketAddr>) -> Result<SocketAddr
 /// The values go in as they are, so nothing in them may start another setting.
 fn connection_string(s: &Server, host: &str, port: u16, password: &str) -> Result<String> {
     let plain = |v: &str| !v.is_empty() && !v.contains([';', '{', '}', '=', '"', '\'', '\0']);
-    ensure!(plain(host) && plain(s.database.trim()), "Invalid host or database name");
-    ensure!(plain(s.user.trim()), "Invalid username");
+    ensure!(plain(host) && plain(s.database.trim()), "{}", t("db.invalidAddress"));
+    ensure!(plain(s.user.trim()), "{}", t("db.invalidAddress"));
     // Nothing quotes a `;` in it: braces and quotes count as part of the password.
     ensure!(!password.contains([';', '\0']), "{}", t("db.db2.semicolon"));
     Ok(format!(
@@ -495,7 +495,7 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
     let (tx, done) = mpsc::channel();
     let (op, theirs) = (op.clone(), turn.clone());
     std::thread::spawn(move || drop(tx.send(work(&string, &op, deadline, &theirs))));
-    let late = || anyhow::anyhow!("Timed out after {} seconds", TIMEOUT.as_secs());
+    let late = || anyhow::anyhow!(timed_out(TIMEOUT));
     // A second more, for the message of a query the library ended.
     match done.recv_timeout(deadline.saturating_duration_since(Instant::now()) + Duration::from_secs(1)) {
         Ok(result) => result,

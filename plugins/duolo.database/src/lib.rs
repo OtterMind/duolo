@@ -52,6 +52,10 @@ impl std::fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
+fn timed_out(after: Duration) -> String {
+    duolo_core::tf("db.timedOut", &[("seconds", &after.as_secs())])
+}
+
 const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_ROWS: usize = 200;
 const MAX_BYTES: usize = 512 * 1024;

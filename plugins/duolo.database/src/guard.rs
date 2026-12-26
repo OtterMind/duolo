@@ -48,8 +48,11 @@ pub(super) fn one_query(sql: &str) -> Option<&str> {
             if matches!(word.as_str(), "Q" | "NQ") && rest[len..].starts_with('\'') {
                 return None;
             }
-            words.push(word);
             i += len;
+            // Functions too, on Db2 and Dameng: `TRUNCATE(n, 2)`, `INSERT(text, 1, 2, 'x')`. No change is written so.
+            if !(matches!(word.as_str(), "TRUNCATE" | "INSERT") && sql[i..].trim_start().starts_with('(')) {
+                words.push(word);
+            }
         } else {
             i += c.len_utf8();
         }
@@ -180,6 +183,7 @@ mod tests {
             "(SELECT 1 FROM t) UNION (SELECT 2 FROM t)",
             "WITH a AS (SELECT 1 x FROM t) SELECT * FROM a",
             "SELECT updated_at, \"delete\" FROM t",
+            "SELECT TRUNCATE(n, 2), insert (name, 1, 2, 'x') FROM t",
         ] {
             assert_eq!(one_query(sql), Some(sql), "{sql}");
         }
@@ -195,6 +199,7 @@ mod tests {
             "SELECT 1;;",
             "SELECT * INTO x FROM t",
             "SELECT * FROM FINAL TABLE (DELETE FROM t)",
+            "SELECT * FROM FINAL TABLE (INSERT INTO t VALUES (1))",
             "WITH FUNCTION f RETURN INT AS BEGIN RETURN 1; END; SELECT f() FROM t",
             "SELECT 1 /* a /* b */ ; DELETE FROM t --*/",
             "SELECT 1 /*/ -- */ ; COMMIT; DELETE FROM t",

@@ -87,8 +87,18 @@ pub(super) fn reads(sql: &str, escapes: bool) -> bool {
     if tokens.contains(&Token::Symbol(';')) {
         return false;
     }
-    let words: Vec<String> =
-        tokens.iter().filter_map(|t| if let Token::Word(w) = t { Some(w.to_uppercase()) } else { None }).collect();
+    let words: Vec<String> = tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| {
+            let Token::Word(word) = t else { return None };
+            let word = word.to_uppercase();
+            // Functions as well as statements: `REPLACE(name, 'a', 'b')`, `INSERT(name, 1, 2, 'x')`.
+            let called =
+                matches!(word.as_str(), "INSERT" | "REPLACE") && tokens.get(i + 1) == Some(&Token::Symbol('('));
+            (!called).then_some(word)
+        })
+        .collect();
     let has = |any: &[&str]| words.iter().any(|w| any.contains(&w.as_str()));
     match words.first().map(String::as_str) {
         // `SELECT … INTO OUTFILE` writes a file on the server.
@@ -123,14 +133,19 @@ fn literal(value: &Value, escapes: bool) -> String {
     }
 }
 
-/// `sql` with each `?` replaced by its value. `None` when their numbers differ, or for more than one statement.
-fn fill(sql: &str, params: &[Value], escapes: bool) -> Option<String> {
-    let tokens = tokens(sql, escapes)?;
+/// `sql` with each `?` replaced by its value. Refused, with the reason's key: more than one statement or one servers read
+/// in different ways, and another number of values.
+fn fill(sql: &str, params: &[Value], escapes: bool) -> Result<String, &'static str> {
+    const UNCLEAR: &str = "db.unclearSql";
+    let tokens = tokens(sql, escapes).ok_or(UNCLEAR)?;
     let end = tokens.iter().rposition(|t| *t != Token::Symbol(';')).map_or(0, |i| i + 1);
     let places: Vec<usize> =
         tokens.iter().filter_map(|t| if let Token::Parameter(at) = t { Some(*at) } else { None }).collect();
-    if tokens[..end].contains(&Token::Symbol(';')) || places.len() != params.len() {
-        return None;
+    if tokens[..end].contains(&Token::Symbol(';')) {
+        return Err(UNCLEAR);
+    }
+    if places.len() != params.len() {
+        return Err("db.parameterCount");
     }
     let mut out = String::new();
     let mut from = 0;
@@ -140,7 +155,7 @@ fn fill(sql: &str, params: &[Value], escapes: bool) -> Option<String> {
         out += &format!(" {} ", literal(value, escapes));
         from = at + 1;
     }
-    Some(out + &sql[from..])
+    Ok(out + &sql[from..])
 }
 
 /// The value as the server wrote it.
@@ -170,7 +185,7 @@ async fn execute(conn: &mut MySqlConnection, s: &Server, op: &Operation) -> Resu
         "locate(lower(?), lower(name)) > 0",
         Paging::Limit,
     );
-    let Some(sql) = fill(&sql, &params, escapes) else { anyhow::bail!("{}", t("db.parameterCount")) };
+    let sql = fill(&sql, &params, escapes).map_err(|why| anyhow::anyhow!(t(why)))?;
     ensure!(op.action == Action::Execute || reads(&sql, escapes), "{}", t("db.queryNeedsRows"));
     let mut out = Output::default();
     let mut stream = conn.fetch_many(sql.as_str());
@@ -259,8 +274,12 @@ mod tests {
             r"SELECT '?', `a?`,  'it''s \\'' OR 1=1'  /* ? */ FROM t WHERE a= NULL  AND b=- -1  -- ?"
         );
         assert!(fill(sql, &params, false).unwrap().contains(r"'it''s \'' OR 1=1'"));
-        assert_eq!(fill(sql, &params[..2], true), None);
-        assert_eq!(fill("DELETE FROM t; DELETE FROM u", &[], true), None);
+        assert_eq!(fill(sql, &params[..2], true), Err("db.parameterCount"));
+        for unclear in ["DELETE FROM t; DELETE FROM u", "SELECT 5--1", "DELETE /*! x */ FROM t"] {
+            assert_eq!(fill(unclear, &[], true), Err("db.unclearSql"), "{unclear}");
+        }
+        assert!(reads("WITH a AS (SELECT 1) SELECT REPLACE(b, 'x', 'y'), INSERT(b, 1, 1, 'z') FROM a", true));
+        assert!(!reads("WITH a AS (SELECT 1) INSERT INTO t SELECT * FROM a", true));
         assert_eq!(fill("DELETE FROM t;", &[], true).unwrap(), "DELETE FROM t;");
     }
 }

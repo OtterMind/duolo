@@ -8,7 +8,7 @@ use duolo_core::t;
 use serde_json::value::RawValue;
 use serde_json::Value;
 use ureq::config::Config;
-use ureq::http::Uri;
+use ureq::http::{HeaderValue, Uri};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
@@ -89,7 +89,10 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
     let host = s.host.trim();
     let host = if host.contains(':') && !host.starts_with('[') { format!("[{host}]") } else { host.to_owned() };
     let url = format!("{}://{host}:{}/", if s.tls { "https" } else { "http" }, s.port);
-    let post = || agent.post(&url).header("X-ClickHouse-User", s.user.trim()).header("X-ClickHouse-Key", password);
+    // As bytes: a header given as text may only hold ASCII.
+    let header = |text: &str| HeaderValue::from_bytes(text.as_bytes());
+    let (user, key) = (header(s.user.trim())?, header(password)?);
+    let post = || agent.post(&url).header("X-ClickHouse-User", user.clone()).header("X-ClickHouse-Key", key.clone());
     let params: Vec<String> = params.into_iter().map(parameter).collect();
     let send = |settings: Settings| {
         // These two are the interface's own, not settings. The whole result is made before the answer starts, so a

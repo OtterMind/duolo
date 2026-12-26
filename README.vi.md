@@ -102,7 +102,7 @@ Một ứng dụng Electron mang theo Chromium và Node.js riêng; cửa sổ c�
 | Kiểm tra hằng ngày các thư mục tác vụ lãng phí ổ đĩa | ✓ không tốn token | – |
 | Nhập giọng nói biết tên trong mã của tác vụ | ✓ tự động | Đọc chính tả với bộ từ vựng bạn tự duy trì |
 | Giao diện terminal qua SSH | ✓ | – |
-| Agent trên máy từ xa | – | ✓ máy SSH, máy chủ từ xa, máy ảo đám mây |
+| Agent trên máy từ xa | ✓ máy chủ SSH | ✓ máy SSH, máy chủ từ xa, máy ảo đám mây |
 | Bot trong Slack, GitHub và Linear | – | ✓ |
 
 Đo trên máy Mac Apple silicon bằng [scripts/measure-resources.py](scripts/measure-resources.py): Duolo 0.2.34 so với Orca 1.4.301, mỗi bên mười tác vụ Claude Code, tính các tiến trình riêng của ứng dụng và các lệnh git nó chạy, không tính agent. Kích thước tải về là của Duolo 0.2.30 và Orca 1.4.309; kích thước điện thoại là kích thước trên App Store và APK đa năng. Tính năng của Orca được lấy từ README và trang web của nó vào tháng 12 năm 2026; "–" nghĩa là chúng tôi không tìm thấy ở đó.

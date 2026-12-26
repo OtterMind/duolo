@@ -1366,6 +1366,9 @@ pub async fn open_document(
     task: Option<u64>,
     agent: Option<u32>,
 ) -> Res<()> {
+    if let Some(host) = host.as_deref().filter(|id| duolo_host::ssh::is_ssh(id)) {
+        return crate::hosts::open_remote_document(app, host.to_string(), worktree, path).await;
+    }
     let distro = host.map(|id| crate::hosts::distro(&app.state::<AppState>(), &id)).transpose()?;
     blocking(app, move |state| {
         let shell = task
@@ -1858,7 +1861,7 @@ pub(crate) fn current_quit_options(state: &AppState) -> view::QuitOptionsView {
         let mut engine = state.engine();
         (
             engine.paths().clone(),
-            // The hosts' too: quitting ends their `duolo serve` (docs/design/wsl-host.md).
+            // The hosts' too: quitting ends their `duolo serve` (docs/design/wsl-host.md), but not a server's.
             engine.live_agent_count() + state.remote.live_agents(),
             engine.state().automations.iter().filter(|a| a.enabled).count(),
         )

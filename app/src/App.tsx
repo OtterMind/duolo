@@ -16,12 +16,16 @@ import {
   type Snapshot,
   type Task,
 } from "./lib/api";
-import { followHosts, merge as mergeHosts, syncHost, taskOn } from "./lib/hosts";
+import {
+  followHosts, hosts, knownHosts, mayAppear, merge as mergeHosts, onHostConnected, syncHost, taskOn, useHosts,
+} from "./lib/hosts";
+import { folderEntry } from "./lib/folderMenu";
+import { endingWithDuolo } from "./lib/remoteLinks";
 import { allTasks, findTask, folderName, isLive, reviewState, userProjects, writerOf } from "./lib/format";
 import * as firstPrompt from "./lib/firstPrompt";
 import { dropImages } from "./lib/images";
 import { rememberPluginNames } from "./lib/pluginNames";
-import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
+import { disposeTask, reattachHost, setInputListener, setLinkHint } from "./lib/terminals";
 import { useVoice, type VoiceTarget } from "./lib/voice";
 import { cloneOverall, useProjectAdder } from "./lib/projects";
 import { AddProject } from "./components/AddProject";
@@ -46,6 +50,7 @@ import { SessionHistoryDialog } from "./components/SessionHistoryDialog";
 import { openTaskPanel, reusableTask, selectAddedProject, type TaskPanelState } from "./lib/newTaskDraft";
 import { NewTaskPanel } from "./components/NewTaskPanel";
 import { PaneGrid } from "./components/PaneGrid";
+import { HostQuestions } from "./components/HostQuestion";
 import { PaneDragGhost } from "./components/PaneDragGhost";
 import { SetupDialog } from "./components/SetupDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
@@ -492,11 +497,19 @@ export function App() {
       local = e.payload;
       setSnap(mergeHosts(local));
     });
+    const offConnected = onHostConnected(reattachHost);
+    // The network is back, or the user is: servers waiting to be connected again don't wait on.
+    const tryNow = () => hosts().some((h) => h.status.state === "failed") && void api.hostsTryNow().catch(() => {});
+    window.addEventListener("online", tryNow);
+    window.addEventListener("focus", tryNow);
     const unfollow = followHosts(() => (local ? setSnap(mergeHosts(local)) : void refresh().catch(() => {})));
     void api.startupNotices().then((list) => list.length > 0 && setNotices(list), () => {});
     return () => {
       void unlisten.then((f) => f());
       void unfollow.then((f) => f());
+      offConnected();
+      window.removeEventListener("online", tryNow);
+      window.removeEventListener("focus", tryNow);
     };
   }, [refresh]);
 
@@ -548,11 +561,8 @@ export function App() {
   const { updates: agentUpdates, dismiss: dismissAgentUpdate } = useAgentUpdates(env, (check, latest) =>
     flash(t("update.agentUnreachable", { agent: check.name, version: check.version, latest })),
   );
-  /** Agents a restart would stop now, this computer's and the hosts'. */
-  const liveAgents = () =>
-    allTasks(snapRef.current)
-      .flatMap((task) => task.agents)
-      .filter((a) => isLive(a.status)).length;
+  /** Agents a restart would stop now, this computer's and the hosts'; those on a server go on. */
+  const liveAgents = () => endingWithDuolo(snapRef.current);
   /** 更新并重启：和退出一样，有 Agent 在运行时先确认。 */
   const installUpdate = useCallback(() => {
     const run = async () => {
@@ -617,8 +627,11 @@ export function App() {
     ? (agentOptions(env).find((a) => a.id === setup.agent) ?? (setup.chat ? chatLoginOption(setup.agent) : undefined))
     : undefined;
 
-  // 打开应用直接进入命令行：有任务就打开最近的那个，没有就新建一个。
+  // Straight into the command line: the latest task, or a new one where there is none.
   const booted = useRef(false);
+  /** The task last looked at is on a server still being connected to: opened when it is there, unless the user went on. */
+  const [awaited, setAwaited] = useState<number | null>(null);
+  const servers = useHosts();
   useEffect(() => {
     if (booted.current) return;
     booted.current = true;
@@ -628,8 +641,13 @@ export function App() {
       // New users see permissions inside onboarding, just before choosing a folder.
       if (!hasSeenAccess("intro") && (requested || userProjects(s).length || allTasks(s).length)) setAccess("intro");
       if (requested) return addProject(requested);
-      // 还原上次看的任务和分屏；任务不在了就打开最近的。
+      // The task and panes last looked at; the latest task when that one is gone.
       const last = saved.current;
+      const remote = await knownHosts();
+      if (last.task !== null && !findTask(s, last.task) && taskOn(last.task)) {
+        setAwaited(last.task);
+        return;
+      }
       const latest = allTasks(s).sort((a, b) => b.createdAt - a.createdAt)[0];
       const first = last.task !== null && findTask(s, last.task) ? last.task : latest?.id;
       if (first !== undefined) {
@@ -637,9 +655,25 @@ export function App() {
         const restored = last.grid.filter((id) => findTask(s, id));
         if (restored.length >= 2 && restored.includes(first)) setGrid(restored);
       } else if (userProjects(s).length > 0) await createTask(userProjects(s)[0].id, "");
-      else setOnboarding(true);
+      // With remote hosts it isn't the first run: their projects come once they are connected.
+      else if (remote.length === 0) setOnboarding(true);
     })();
   }, [refresh, addProject, openTask, createTask]);
+  useEffect(() => {
+    const task = awaited;
+    if (task === null || !snap) return;
+    if (view.kind !== "empty") setAwaited(null);
+    else if (findTask(snap, task)) {
+      setAwaited(null);
+      openTask(task);
+      const restored = saved.current.grid.filter((id) => findTask(snap, id));
+      if (restored.length >= 2 && restored.includes(task)) setGrid(restored);
+    } else if (!mayAppear(task)) {
+      // Its server can't be reached, or it was closed there: the latest task, as for one gone from this computer.
+      const latest = allTasks(snap).sort((a, b) => b.createdAt - a.createdAt)[0];
+      if (latest) openTask(latest.id);
+    }
+  }, [snap, awaited, servers, view.kind, openTask]);
 
   useEffect(() => {
     if (view.kind === "task") saveLayout({ task: view.task, grid, ratio: 0.5, sizes });
@@ -845,10 +879,7 @@ export function App() {
       (err) => {
         // Without the options, quitting still has to work.
         fail(err);
-        const live = allTasks(snapRef.current)
-          .flatMap((t) => t.agents)
-          .filter((a) => isLive(a.status)).length;
-        setQuitAsk(live);
+        setQuitAsk(endingWithDuolo(snapRef.current));
       },
     );
   }, [fail]);
@@ -910,7 +941,7 @@ export function App() {
     review: () => view.kind === "task" && toggleReview(view.task),
     "prev-task": () => cycleTask(-1),
     "next-task": () => cycleTask(1),
-    reveal: () => current && void api.reveal(current.task.worktree, current.task.host),
+    reveal: () => current && folderEntry(t, current.task.worktree, current.task.host, fail).run(),
     "close-task": () => view.kind === "task" && requestClose(view.task),
     voice: voice.toggle,
   };
@@ -1011,7 +1042,7 @@ export function App() {
           ...(!current.task.inPlace ? [{ id: "review", label: t("menu.review"), keys: "⌘⇧R", run: run("review") }] : []),
           { id: "handoff", label: t("command.handoff"), run: () => setHandoff(current.task.id) },
           { id: "shell", label: t("shell.toggle"), keys: "⌃`", run: () => requestShell(current.task.id, "toggle") },
-          { id: "reveal", label: t(isMac ? "task.reveal" : "task.openFolder"), keys: "⌘⇧F", run: run("reveal") },
+          { id: "reveal", label: folderEntry(t, current.task.worktree, current.task.host, fail).label, keys: "⌘⇧F", run: run("reveal") },
           { id: "close-task", label: t("menu.closeTask"), keys: "⌘⇧W", run: run("close-task") },
         ]
       : []),
@@ -1364,6 +1395,7 @@ export function App() {
         />
       )}
       <PhoneApproval onError={fail} />
+      <HostQuestions onError={fail} />
       {confirm && <Confirm spec={confirm} onDone={() => setConfirm(null)} onError={fail} />}
       {access && snap && !notices.length && !confirm && !quitAsk && (
         <AccessDialog key={typeof access === "string" ? access : access.folderError} prompt={access}

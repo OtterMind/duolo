@@ -10,6 +10,8 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { agentKey, api, type AgentRef } from "./api";
 import { documentPath, registerDocumentLabels, registerDocuments, requestDocument, trackDirectories } from "./documentLinks";
 import { composing, forcesTerminalSelection, isMac, isWindows, reflowsCursorLine } from "./platform";
+import { isSsh, openTaskUrl } from "./remoteLinks";
+import { taskOn } from "./hosts";
 import { onTerminalFontSizeChange, terminalFontSize } from "./terminalFont";
 
 /** Reads a color variable: the `:root` block in styles.css, or the theme set on top of it (lib/theme.ts). */
@@ -96,6 +98,8 @@ interface Entry {
   deferredPaint: boolean;
   /** Only the current attachment may write into this terminal. */
   attachment: { session: number } | null;
+  /** The session last asked for, also when that failed: its server may only be away for a moment. */
+  wanted: number | null;
   /**
    * Only while shown, with the window visible: WebGL contexts are few (WebKit allows about 16) and each holds
    * window-sized drawing buffers, so a terminal out of sight gives its context back (see `releaseWebgl`).
@@ -418,7 +422,7 @@ function create(ref: AgentRef): Entry {
           paths: [...hovered.paths], terminal: ref, cwd: hovered.cwd, at: { x: e.clientX, y: e.clientY },
         });
       } else {
-        void api.openUrl(hovered.url).catch(() => {});
+        void openTaskUrl(ref.task, hovered.url).catch(() => {});
       }
     },
     true,
@@ -501,7 +505,7 @@ function create(ref: AgentRef): Entry {
   });
   const entry: Entry = {
     term, directories, disposeLabels, fit, el, input: { key: "", decorations: [] }, block, opened: false,
-    paintFrame: null, deferredPaint: false, attachment: null, webgl: null, follow: true,
+    paintFrame: null, deferredPaint: false, attachment: null, wanted: null, webgl: null, follow: true,
     blockListeners: new Set(), shift: 0, lastRows: 0, holdShiftUntil: 0, shiftTimer: null,
     hint: null, sent: [], composing: false, reflowCursorLine: false,
     bottomAlign: true,
@@ -666,6 +670,7 @@ export async function attach(ref: AgentRef, session: number) {
   if (!entry || entry.attachment?.session === session) return;
   const attachment = { session };
   entry.attachment = attachment;
+  entry.wanted = session;
   entry.directories.reset();
   entry.term.reset();
   try {
@@ -676,6 +681,24 @@ export async function attach(ref: AgentRef, session: number) {
     if (entry.attachment !== attachment) return;
     entry.attachment = null;
     throw err;
+  }
+}
+
+/** A server was connected again: its terminals went on meanwhile, and are watched again from their screens now. */
+export function reattachHost(host: string) {
+  if (!isSsh(host)) return;
+  for (const [key, entry] of pool) {
+    const [task, agent] = key.split(":").map(Number);
+    const session = entry.wanted;
+    if (session === null || taskOn(task)?.host !== host) continue;
+    entry.attachment = null;
+    // Another computer may have had it at another size, and one set here meanwhile didn't get there. Those off screen
+    // give theirs when they are shown.
+    if (entry.opened && entry.el.isConnected) {
+      void api.resize({ task, agent }, entry.term.rows, entry.term.cols).catch(() => {});
+    }
+    // One that ended meanwhile: the snapshot says so.
+    void attach({ task, agent }, session).catch(() => {});
   }
 }
 

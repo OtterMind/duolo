@@ -1,119 +1,437 @@
-//! `duolo serve --stdio`: a host without a window, driven by the desktop app over its standard input and output
-//! (docs/design/wsl-host.md). It runs the same background loops as the desktop's local host and answers the UI's
-//! commands; when its input ends (the desktop quit, crashed or closed the pipe) it stops its agents and returns.
+//! `duolo serve`: a host without a window, driven by the desktop app (docs/design/wsl-host.md,
+//! docs/design/ssh-host.md). It runs the same background loops as the desktop's local host and answers the UI's
+//! commands.
+//!
+//! With `--stdio` (a WSL distro) it serves one desktop over its standard input and output, and stops its agents and
+//! returns when that ends. As a daemon (a server over SSH, see `crate::daemon`) desktops come and go: its agents go on
+//! without one, and a newer desktop takes over from the one before.
 
+use std::collections::VecDeque;
 use std::io::BufRead;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use base64::Engine as _;
-use duolo_core::{AgentKey, TaskId};
+use duolo_core::{AgentKey, TaskId, UserError};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::rpc::{Hello, Incoming, Out};
+use crate::rpc::{self, Hello, Incoming, Out};
+use crate::tunnel::{self, Tunnels};
 use crate::{commands, live, Error, HostState};
 
 /// The plan loop's look when nothing woke it, as the desktop's.
 const PLAN_CHECK_EVERY: Duration = Duration::from_secs(30);
+/// How long the last answers get to be written before the process ends.
+const LAST_WORDS: Duration = Duration::from_secs(2);
+
+/// The desktop being served.
+#[derive(Debug, Clone)]
+struct Client {
+    id: u64,
+    out: Arc<Out>,
+}
+
+/// A host being served: its loops, and the desktop connected now, if any.
+#[derive(Debug)]
+pub struct Server {
+    host: Arc<HostState>,
+    client: Mutex<Option<Client>>,
+    next_client: AtomicU64,
+    stop: AtomicBool,
+    plans: duolo_core::wake::Signal,
+    answered: Answered,
+    /// Terminals start from what they show now instead of a replay of all they printed: over a network, megabytes.
+    light: bool,
+}
+
+/// Why serving a desktop ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// It went away.
+    Gone,
+    /// It asked the host to stop its agents and exit, which it did.
+    ShutDown,
+}
 
 /// Serves the desktop on `input` and `output` until the input ends or the desktop asks to shut down; the agents
 /// are stopped either way.
 pub fn serve(input: impl BufRead, output: impl std::io::Write + Send + 'static, host: Arc<HostState>) {
+    let server = Server::start(host, false);
     let out = Arc::new(Out::new(output));
-    let stop = Arc::new(AtomicBool::new(false));
-    spawn_loops(&host, &out, &stop);
-    // Agents that were running when the desktop restarted to update pick up where they were, as the desktop's own.
-    let h = host.clone();
-    thread::spawn(move || {
-        let resumed = h.engine().resume_after_restart();
-        if !resumed.is_empty() {
-            eprintln!("resumed {} agents after the restart", resumed.len());
-        }
-    });
-    for line in input.lines() {
-        let Ok(line) = line else { break };
-        if line.trim().is_empty() {
-            continue;
-        }
-        let message: Incoming = match serde_json::from_str(&line) {
-            Ok(message) => message,
-            Err(err) => {
-                eprintln!("serve: unreadable message: {err}");
-                continue;
-            }
-        };
-        let (Some(id), Some(method)) = (message.id, message.method) else { continue };
-        if method == "shutdown" {
-            shut_down(&host);
-            let _ = out.respond(id, Ok(Value::Null));
-            stop.store(true, Ordering::Relaxed);
-            return;
-        }
-        // Commands may take seconds (worktrees, merges, pull requests): each runs on its own thread so the next
-        // message is read right away, as the desktop runs them off its main thread.
-        let (host, out) = (host.clone(), out.clone());
+    server.take_client(&out);
+    let ended = server.serve_client(input, &out);
+    server.stop();
+    if ended == Ended::Gone {
+        server.stop_agents();
+    }
+}
+
+impl Server {
+    /// Starts the background loops, and the agents that were running when the host restarted to update.
+    pub fn start(host: Arc<HostState>, light: bool) -> Arc<Self> {
+        let server = Arc::new(Self {
+            host,
+            client: Mutex::default(),
+            next_client: AtomicU64::new(1),
+            stop: AtomicBool::new(false),
+            plans: duolo_core::wake::Signal::new(),
+            answered: Answered::default(),
+            light,
+        });
+        server.spawn_loops();
+        let h = server.host.clone();
         thread::spawn(move || {
-            let result = handle(&host, &out, &method, message.params);
-            let _ = out.respond(id, result);
-            // What it changed shows in the next snapshot now, not at the idle pace.
-            if !crate::QUIET_COMMANDS.contains(&method.as_str()) {
-                host.changed();
+            let resumed = h.engine().resume_after_restart();
+            if !resumed.is_empty() {
+                eprintln!("resumed {} agents after the restart", resumed.len());
             }
         });
+        server
     }
-    stop.store(true, Ordering::Relaxed);
-    shut_down(&host);
-}
 
-/// Stops the agents outside the engine lock, as the desktop does when it quits.
-fn shut_down(host: &HostState) {
-    let stop_all = host.engine().take_shutdown();
-    stop_all();
-}
+    fn client(&self) -> MutexGuard<'_, Option<Client>> {
+        self.client.lock().unwrap_or_else(|p| p.into_inner())
+    }
 
-fn handle(host: &HostState, out: &Arc<Out>, method: &str, params: Value) -> Result<Value, Error> {
-    match method {
-        "hello" => {
-            // The desktop's language, also for a host whose own settings or system say another.
-            if let Some(locale) = params["locale"].as_str() {
-                commands::set_locale(host, locale.to_string())?;
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Ends the loops.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.plans.raise();
+        self.host.changed();
+    }
+
+    /// Stops the agents outside the engine lock, as the desktop does when it quits.
+    pub fn stop_agents(&self) {
+        let stop_all = self.host.engine().take_shutdown();
+        stop_all();
+    }
+
+    /// Snapshots, events and states go to the desktop on `out` from now on; the one before is told and let go.
+    fn take_client(self: &Arc<Self>, out: &Arc<Out>) {
+        let before = {
+            let mut client = self.client();
+            if client.as_ref().is_some_and(|c| Arc::ptr_eq(&c.out, out)) {
+                return;
             }
-            Ok(serde_json::to_value(Hello::current()).map_err(anyhow::Error::from)?)
+            let id = self.next_client.fetch_add(1, Ordering::Relaxed);
+            client.replace(Client { id, out: out.clone() })
+        };
+        if let Some(before) = before {
+            let _ = before.out.notify("replaced", Value::Null);
+            before.out.end();
         }
-        "snapshot" => {
-            let by_recent = projects_by_recent(host);
-            Ok(serde_json::to_value(crate::view::snapshot(&mut host.engine(), by_recent))
-                .map_err(anyhow::Error::from)?)
+        let (server, behind) = (self.clone(), out.clone());
+        thread::spawn(move || {
+            while let Some(key) = behind.wait_behind() {
+                if let Err(err) = server.start_over(&behind, key) {
+                    eprintln!("serve: terminal {key:?}: {err}");
+                }
+            }
+        });
+        // It gets a snapshot now, not when something changes.
+        self.host.changed();
+    }
+
+    fn drop_client(&self, out: &Arc<Out>) {
+        let mut client = self.client();
+        if client.as_ref().is_some_and(|c| Arc::ptr_eq(&c.out, out)) {
+            *client = None;
         }
-        "attach" => attach(host, out, params),
-        _ => match commands::dispatch(host, method, params) {
-            Some(result) => Ok(result?),
-            None => Err(Error::internal(format!("unknown method {method}"))),
-        },
+    }
+
+    /// Whether there is nothing to stay for: no desktop, no agent running and nothing that starts one by itself.
+    pub fn idle(&self) -> bool {
+        if self.client().is_some() {
+            return false;
+        }
+        let mut engine = self.host.engine();
+        let starts_by_itself = {
+            let state = engine.state();
+            state.automations.iter().any(|a| a.enabled) || state.plans.iter().any(|p| p.starting)
+        };
+        !starts_by_itself && !engine.busy() && engine.live_agent_count() == 0
+    }
+
+    /// Serves one desktop until it goes away or asks the host to exit.
+    pub fn serve_client(self: &Arc<Self>, input: impl BufRead, out: &Arc<Out>) -> Ended {
+        let tunnels = Tunnels::default();
+        let ended = self.read_requests(input, out, &tunnels);
+        tunnels.close_all();
+        self.drop_client(out);
+        if ended == Ended::ShutDown {
+            out.flush(LAST_WORDS);
+        }
+        out.end();
+        ended
+    }
+
+    fn read_requests(self: &Arc<Self>, input: impl BufRead, out: &Arc<Out>, tunnels: &Tunnels) -> Ended {
+        for line in input.lines() {
+            let Ok(line) = line else { break };
+            if line.trim().is_empty() {
+                continue;
+            }
+            let message: Incoming = match serde_json::from_str(&line) {
+                Ok(message) => message,
+                Err(err) => {
+                    eprintln!("serve: unreadable message: {err}");
+                    continue;
+                }
+            };
+            let (id, method) = match (message.id, message.method) {
+                (Some(id), Some(method)) => (id, method),
+                (None, Some(method)) if tunnel::is_message(&method) => {
+                    tunnels.on_message(&method, message.params);
+                    continue;
+                }
+                _ => continue,
+            };
+            if method == "shutdown" {
+                self.stop_agents();
+                let _ = out.respond(id, Ok(Value::Null));
+                return Ended::ShutDown;
+            }
+            // Commands may take seconds (worktrees, merges, pull requests): each runs on its own thread so the next
+            // message is read right away, as the desktop runs them off its main thread.
+            let (server, out, tunnels) = (self.clone(), out.clone(), tunnels.clone());
+            thread::spawn(move || {
+                let run = || rpc::answer(server.handle(&out, &tunnels, &method, message.params));
+                let answer = match &message.key {
+                    Some(key) => server.answered.once(key, run),
+                    None => run(),
+                };
+                let _ = out.respond_with(id, answer);
+                // What it changed shows in the next snapshot now, not at the idle pace.
+                if !crate::QUIET_COMMANDS.contains(&method.as_str()) {
+                    server.host.changed();
+                }
+            });
+        }
+        Ended::Gone
+    }
+
+    /// `status`, `hello`, `prepare_restart` and `shutdown` keep their form in every version: a desktop asks them of
+    /// a host of another build, to replace it.
+    fn handle(
+        self: &Arc<Self>,
+        out: &Arc<Out>,
+        tunnels: &Tunnels,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, Error> {
+        let host = &self.host;
+        match method {
+            "status" => Ok(json!({
+                "protocol": rpc::PROTOCOL,
+                "build": rpc::build(),
+                "live": host.engine().live_agent_count(),
+                "working": host.engine().working_count(),
+                "pid": std::process::id(),
+            })),
+            "hello" => {
+                // A desktop of another build only looks: it can't show what this one would send.
+                if params["build"].as_str().is_none_or(|build| build == rpc::build()) {
+                    self.take_client(out);
+                    // The desktop's language, also for a host whose own settings or system say another.
+                    if let Some(locale) = params["locale"].as_str() {
+                        commands::set_locale(host, locale.to_string())?;
+                    }
+                }
+                Ok(serde_json::to_value(Hello::current()).map_err(anyhow::Error::from)?)
+            }
+            "snapshot" => {
+                let by_recent = projects_by_recent(host);
+                Ok(serde_json::to_value(crate::view::snapshot(&mut host.engine(), by_recent))
+                    .map_err(anyhow::Error::from)?)
+            }
+            "attach" => self.attach(out, params),
+            "tunnel_open" => open_tunnel(out, tunnels, params),
+            _ => match commands::dispatch(host, method, params) {
+                Some(result) => Ok(result?),
+                None => Err(Error::internal(format!("unknown method {method}"))),
+            },
+        }
+    }
+
+    /// Streams an agent's output as `terminal` notifications, after what it already wrote (as the desktop's
+    /// `attach`). A later `attach` for the same agent replaces this one.
+    fn attach(&self, out: &Arc<Out>, params: Value) -> Result<Value, Error> {
+        #[derive(Deserialize)]
+        struct Args {
+            task: u64,
+            agent: u32,
+            #[serde(default)]
+            session: Option<u64>,
+        }
+        let Args { task, agent, session } = serde_json::from_value(params).map_err(anyhow::Error::from)?;
+        let key = AgentKey { task: TaskId(task), agent };
+        let engine = self.host.engine();
+        // Before anything is dropped: another session of the agent's may be printing already.
+        if session.is_some() && engine.session_id(key) != session {
+            return Ok(Value::Null);
+        }
+        if self.light {
+            let session = engine.session(key).ok_or(UserError::AgentNotRunning)?;
+            session.attach_mirrored(sink(out, (task, agent)), |mirror| {
+                out.restart_terminal((task, agent));
+                let _ = out.terminal((task, agent), mirror);
+            });
+        } else {
+            out.restart_terminal((task, agent));
+            engine.attach_session(key, session, sink(out, (task, agent)))?;
+        }
+        Ok(Value::Null)
+    }
+
+    /// A terminal whose output was dropped because the desktop reads too slowly: cleared, then what it shows now, and
+    /// its output from there on.
+    fn start_over(&self, out: &Arc<Out>, (task, agent): rpc::TerminalKey) -> Result<(), Error> {
+        let engine = self.host.engine();
+        let Some(session) = engine.session(AgentKey { task: TaskId(task), agent }) else {
+            out.restart_terminal((task, agent));
+            return Ok(());
+        };
+        session.attach_mirrored(sink(out, (task, agent)), |mirror| {
+            out.restart_terminal((task, agent));
+            // RIS: an emptied terminal, scrollback included.
+            let _ = out.terminal((task, agent), &[b"\x1bc", mirror].concat());
+        });
+        Ok(())
     }
 }
 
-/// Streams an agent's output as `terminal` notifications, after replaying what it already wrote (as the desktop's
-/// `attach`). A later `attach` for the same agent replaces this one.
-fn attach(host: &HostState, out: &Arc<Out>, params: Value) -> Result<Value, Error> {
+fn sink(out: &Arc<Out>, key: rpc::TerminalKey) -> duolo_pty::OutputSink {
+    let out = out.clone();
+    Box::new(move |bytes: &[u8]| {
+        let _ = out.terminal(key, bytes);
+    })
+}
+
+/// Connects tunnel `tunnel` to `port` on this host's `localhost`.
+fn open_tunnel(out: &Arc<Out>, tunnels: &Tunnels, params: Value) -> Result<Value, Error> {
     #[derive(Deserialize)]
     struct Args {
-        task: u64,
-        agent: u32,
-        #[serde(default)]
-        session: Option<u64>,
+        tunnel: u64,
+        port: u16,
     }
-    let Args { task, agent, session } = serde_json::from_value(params).map_err(anyhow::Error::from)?;
+    let Args { tunnel, port } = serde_json::from_value(params).map_err(anyhow::Error::from)?;
+    let socket = tunnel::connect_local(port)?;
     let out = out.clone();
-    let sink = Box::new(move |bytes: &[u8]| {
-        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-        let _ = out.notify("terminal", json!({ "task": task, "agent": agent, "data": data }));
-    });
-    host.engine().attach_session(AgentKey { task: TaskId(task), agent }, session, sink)?;
+    tunnels.carry(tunnel, socket, Arc::new(move |method, params| out.notify(method, params).is_ok()))?.start();
     Ok(Value::Null)
+}
+
+/// Answers kept for a desktop that lost its connection before hearing them.
+const ANSWERS_KEPT: usize = 512;
+/// The most one of them may take, in bytes. What changes something answers briefly; a larger one was read (a file, a
+/// snapshot), and is read again when asked again.
+const ANSWER_MAX: usize = 256 * 1024;
+/// The most all of them may take.
+const ANSWERS_MAX: usize = 16 * 1024 * 1024;
+
+/// About how much memory `value` takes.
+fn weight(value: &Value) -> usize {
+    let own = std::mem::size_of::<Value>();
+    own + match value {
+        Value::String(text) => text.len(),
+        Value::Array(list) => list.iter().map(weight).sum(),
+        Value::Object(map) => map.iter().map(|(key, value)| own + key.len() + weight(value)).sum(),
+        _ => 0,
+    }
+}
+
+/// An answer and its [`weight`].
+#[derive(Debug)]
+struct Kept(Value, usize);
+
+/// The answers to requests with a key, so one asked again after reconnecting is answered and not run again: a merge or
+/// a new task whose answer was lost must not happen twice.
+#[derive(Debug, Default)]
+struct Answered {
+    answers: Mutex<VecDeque<(String, Option<Kept>)>>,
+    done: Condvar,
+}
+
+impl Answered {
+    /// `run`'s answer, from the run already going or finished under this key if there is one.
+    fn once(&self, key: &str, run: impl FnOnce() -> Value) -> Value {
+        {
+            let mut answers = self.answers.lock().unwrap_or_else(|p| p.into_inner());
+            while let Some((_, answer)) = answers.iter().find(|(k, _)| k == key) {
+                match answer {
+                    Some(Kept(answer, _)) => return answer.clone(),
+                    None => answers = self.done.wait(answers).unwrap_or_else(|p| p.into_inner()),
+                }
+            }
+            if answers.len() >= ANSWERS_KEPT {
+                forget_oldest(&mut answers);
+            }
+            answers.push_back((key.to_string(), None));
+        }
+        let running = Running::new(self, key);
+        let answer = run();
+        match weight(&answer) {
+            ..=ANSWER_MAX => running.finish(answer.clone()),
+            _ => running.forget(),
+        }
+        answer
+    }
+}
+
+/// Drops the oldest answer there is.
+fn forget_oldest(answers: &mut VecDeque<(String, Option<Kept>)>) {
+    if let Some(oldest) = answers.iter().position(|(_, answer)| answer.is_some()) {
+        answers.remove(oldest);
+    }
+}
+
+/// A command being run under its key: one that panics is answered too, or whoever asks again would wait for good.
+struct Running<'a> {
+    all: &'a Answered,
+    key: &'a str,
+    /// It said how it went; the entry under its key may be another run's by now.
+    settled: std::cell::Cell<bool>,
+}
+
+impl<'a> Running<'a> {
+    fn new(all: &'a Answered, key: &'a str) -> Self {
+        Self { all, key, settled: Default::default() }
+    }
+
+    fn finish(&self, answer: Value) {
+        if self.settled.replace(true) {
+            return;
+        }
+        let weight = weight(&answer);
+        let mut answers = self.all.answers.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(entry) = answers.iter_mut().find(|(k, a)| k == self.key && a.is_none()) {
+            entry.1 = Some(Kept(answer, weight));
+        }
+        while answers.iter().filter_map(|(_, a)| a.as_ref().map(|a| a.1)).sum::<usize>() > ANSWERS_MAX {
+            forget_oldest(&mut answers);
+        }
+        self.all.done.notify_all();
+    }
+
+    /// Leaves no answer: whoever asks again, or waits, runs it anew.
+    fn forget(&self) {
+        self.settled.set(true);
+        let mut answers = self.all.answers.lock().unwrap_or_else(|p| p.into_inner());
+        answers.retain(|(key, answer)| key != self.key || answer.is_some());
+        self.all.done.notify_all();
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.finish(rpc::answer(Err(Error::internal("the command failed".into()))));
+    }
 }
 
 fn projects_by_recent(host: &HostState) -> bool {
@@ -121,21 +439,46 @@ fn projects_by_recent(host: &HostState) -> bool {
     duolo_core::Settings::load(&path).unwrap_or_default().projects_by_recent()
 }
 
-/// The snapshot loop (new snapshots and task events pushed as notifications, the live state file for `duolo
-/// status`), the plan loop and the automation loop, until `stop`. Rounds run when something changed, as the desktop's
-/// (see `crate::pace`).
-fn spawn_loops(host: &Arc<HostState>, out: &Arc<Out>, stop: &Arc<AtomicBool>) {
-    let plans = Arc::new(duolo_core::wake::Signal::new());
-    let (h, o, s, p) = (host.clone(), out.clone(), stop.clone(), plans.clone());
-    thread::spawn(move || {
+impl Server {
+    /// The snapshot loop (new snapshots and task events pushed as notifications, the live state file for `duolo
+    /// status`), the plan loop and the automation loop, until stopped. Rounds run when something changed, as the
+    /// desktop's (see `crate::pace`), with or without a desktop connected.
+    fn spawn_loops(self: &Arc<Self>) {
+        let server = self.clone();
+        thread::spawn(move || server.push_snapshots());
+        let server = self.clone();
+        thread::spawn(move || {
+            while !server.stopped() {
+                live::start_plans(&server.host);
+                server.plans.wait(PLAN_CHECK_EVERY);
+            }
+        });
+        let server = self.clone();
+        thread::spawn(move || {
+            while !server.stopped() {
+                live::run_due(&server.host);
+                thread::sleep(duolo_engine::automation::CHECK_EVERY);
+            }
+        });
+    }
+
+    fn push_snapshots(&self) {
+        let h = &self.host;
+        // What the desktop connected now was last sent.
+        let mut sent_to = None;
         let mut last = None;
         let mut last_states = None;
         let paths = h.engine().paths().clone();
         let mut live = duolo_engine::dispatch::LiveWriter::open(&paths);
         let mut pace = crate::pace::Pace::new(Instant::now());
-        let by_recent = projects_by_recent(&h);
-        while !s.load(Ordering::Relaxed) {
-            crate::before_snapshot(&h);
+        let by_recent = projects_by_recent(h);
+        while !self.stopped() {
+            crate::before_snapshot(h);
+            let client = self.client().clone();
+            if client.as_ref().map(|c| c.id) != sent_to {
+                (last, last_states) = (None, None);
+                sent_to = client.as_ref().map(|c| c.id);
+            }
             let ((snapshot, events), count, busy, quiet, seen, starting) = {
                 let mut engine = h.engine();
                 // Before reading in: whatever another process changes from here on shows to the next look.
@@ -145,40 +488,121 @@ fn spawn_loops(host: &Arc<HostState>, out: &Arc<Out>, stop: &Arc<AtomicBool>) {
                 (polled, engine.live_agent_count(), engine.busy(), engine.output_quiet_for(), seen, starting)
             };
             if starting {
-                p.raise();
+                self.plans.raise();
             }
             live::write_live(&mut live, &paths, &snapshot);
             let states = live::states_report(&snapshot, count);
             let changed =
                 busy || !events.is_empty() || last.as_ref() != Some(&snapshot) || last_states.as_ref() != Some(&states);
-            let sent = (events.is_empty() || o.notify("task-events", json!(events)).is_ok())
-                && (last.as_ref() == Some(&snapshot) || o.notify("snapshot", json!(snapshot)).is_ok())
-                && (last_states.as_ref() == Some(&states) || o.notify("task-states", json!(states)).is_ok());
-            last_states = Some(states);
-            if !sent {
-                // The desktop is gone; the input ends too and `serve` cleans up.
-                break;
+            if let Some(Client { out, .. }) = &client {
+                let sent = (events.is_empty() || out.notify("task-events", json!(events)).is_ok())
+                    && (last.as_ref() == Some(&snapshot) || out.notify_latest("snapshot", json!(snapshot)).is_ok())
+                    && (last_states.as_ref() == Some(&states)
+                        || out.notify_latest("task-states", json!(states)).is_ok());
+                if !sent {
+                    // It is gone; its input ends too, and whoever reads that cleans up.
+                    self.drop_client(out);
+                }
             }
+            last_states = Some(states);
             last = Some(snapshot);
             pace.ran(Instant::now(), changed, quiet);
             let max = live.due_in().map_or(crate::pace::IDLE_MAX, |due| crate::pace::IDLE_MAX.min(due));
-            live::wait_for_round(&h, &pace, max, &seen, || s.load(Ordering::Relaxed));
+            live::wait_for_round(h, &pace, max, &seen, || self.stopped());
         }
-        // The plan loop sleeps until raised: it stops now too.
-        p.raise();
-    });
-    let (h, s) = (host.clone(), stop.clone());
-    thread::spawn(move || {
-        while !s.load(Ordering::Relaxed) {
-            live::start_plans(&h);
-            plans.wait(PLAN_CHECK_EVERY);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Asked again under the same key, also while it runs, a command runs once and everyone gets its answer.
+    #[test]
+    fn a_request_asked_again_runs_once() {
+        let answered = Arc::new(Answered::default());
+        let runs = Arc::new(AtomicU64::new(0));
+        let ask = |key: &'static str| {
+            let (answered, runs) = (answered.clone(), runs.clone());
+            thread::spawn(move || {
+                answered.once(key, || {
+                    thread::sleep(Duration::from_millis(50));
+                    json!(runs.fetch_add(1, Ordering::SeqCst))
+                })
+            })
+        };
+        let all: Vec<Value> =
+            (0..4).map(|_| ask("a")).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect();
+        assert_eq!(all, vec![json!(0); 4]);
+        assert_eq!(ask("b").join().unwrap(), json!(1));
+        // One that panicked is answered with an error instead of being waited for.
+        let panicking = answered.clone();
+        assert!(thread::spawn(move || panicking.once("c", || panic!("on purpose"))).join().is_err());
+        assert!(answered.once("c", || unreachable!())["error"].is_object());
+    }
+
+    /// A run that left no answer has nothing to say about the next one under its key.
+    #[test]
+    fn a_run_that_left_no_answer_doesnt_end_the_next() {
+        let answered = Answered::default();
+        let first = Running::new(&answered, "file");
+        first.forget();
+        // Whoever waited for it runs it anew.
+        answered.answers.lock().unwrap().push_back(("file".into(), None));
+        drop(first);
+        assert!(answered.answers.lock().unwrap()[0].1.is_none(), "the next run was answered with an error");
+        Running::new(&answered, "file").finish(json!("read"));
+        assert_eq!(answered.once("file", || unreachable!()), json!("read"));
+    }
+
+    /// Asking for a session that is over leaves alone what the running one printed.
+    #[test]
+    fn attaching_an_outdated_session_drops_nothing() {
+        struct Gate(std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<Vec<u8>>);
+        impl std::io::Write for Gate {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                let _ = self.0.recv();
+                let _ = self.1.send(bytes.to_vec());
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
         }
-    });
-    let (h, s) = (host.clone(), stop.clone());
-    thread::spawn(move || {
-        while !s.load(Ordering::Relaxed) {
-            live::run_due(&h);
-            thread::sleep(duolo_engine::automation::CHECK_EVERY);
+        for light in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let paths = duolo_core::Paths::at(dir.path().join(".duolo"));
+            let engine = duolo_engine::Engine::open(paths).unwrap();
+            let server = Server::start(Arc::new(HostState::new(engine)), light);
+            let (go, pass) = std::sync::mpsc::channel();
+            let (wrote, written) = std::sync::mpsc::channel();
+            let out = Arc::new(Out::new(Gate(pass, wrote)));
+            out.notify("first", Value::Null).unwrap();
+            out.terminal((1, 0), b"printed").unwrap();
+            server.attach(&out, json!({ "task": 1, "agent": 0, "session": 7 })).unwrap();
+            for _ in 0..2 {
+                go.send(()).unwrap();
+                written.recv_timeout(Duration::from_secs(5)).expect("the output was dropped");
+            }
+            server.stop.store(true, Ordering::SeqCst);
         }
-    });
+    }
+
+    /// Files and snapshots that went by don't stay in memory.
+    #[test]
+    fn answers_kept_stay_small() {
+        let answered = Answered::default();
+        let kept = |answered: &Answered| answered.answers.lock().unwrap().len();
+        let text = |bytes: usize| json!(["file", "x".repeat(bytes)]);
+        assert_eq!(answered.once("file", || text(ANSWER_MAX)), text(ANSWER_MAX));
+        assert_eq!(kept(&answered), 0);
+        assert_eq!(answered.once("file", || json!("again")), json!("again"));
+        for n in 0..200 {
+            answered.once(&format!("read-{n}"), || text(ANSWER_MAX - 1024));
+        }
+        let total: usize = answered.answers.lock().unwrap().iter().filter_map(|(_, a)| a.as_ref().map(|a| a.1)).sum();
+        assert!(total <= ANSWERS_MAX, "{total}");
+        assert!(kept(&answered) > 32);
+        assert_eq!(answered.once("read-199", || unreachable!()), text(ANSWER_MAX - 1024));
+    }
 }

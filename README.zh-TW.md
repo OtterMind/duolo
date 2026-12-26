@@ -102,7 +102,7 @@ Electron 應用程式自帶一份 Chromium 和 Node.js；Duolo 的視窗用的�
 | 每日巡檢佔用磁碟的任務目錄 | ✓ 不花 token | – |
 | 認得程式碼名稱的語音輸入 | ✓ 自動 | 聽寫，詞彙表要自己維護 |
 | 透過 SSH 使用的終端機介面 | ✓ | – |
-| 在遠端機器上跑 Agent | – | ✓ SSH 主機、遠端伺服器、雲端虛擬機 |
+| 在遠端機器上跑 Agent | ✓ SSH 伺服器 | ✓ SSH 主機、遠端伺服器、雲端虛擬機 |
 | Slack、GitHub、Linear 裡的機器人 | – | ✓ |
 
 在 Apple 晶片 Mac 上用 [scripts/measure-resources.py](scripts/measure-resources.py) 量測：Duolo 0.2.34 對 Orca 1.4.301，各開 10 個 Claude Code 任務，統計應用程式自身的行程和它啟動的 git，不含 Agent。安裝檔是 Duolo 0.2.30 和 Orca 1.4.309；手機是 App Store 顯示的大小和通用 APK。Orca 的功能依據它 2026 年 12 月的 README 和官網，「–」表示我們在那裡沒有找到。

@@ -102,7 +102,7 @@ Eine Electron-App bringt ihr eigenes Chromium und Node.js mit; Duolos Fenster nu
 | Tägliche Prüfung auf Aufgabenordner, die Speicherplatz verschwenden | ✓ ohne Tokens | – |
 | Spracheingabe, die die Bezeichner der Aufgabe kennt | ✓ automatisch | Diktat mit einem Vokabular, das du pflegst |
 | Terminal-Oberfläche per SSH | ✓ | – |
-| Agenten auf entfernten Rechnern | – | ✓ SSH-Hosts, entfernter Server, Cloud-VMs |
+| Agenten auf entfernten Rechnern | ✓ SSH-Server | ✓ SSH-Hosts, entfernter Server, Cloud-VMs |
 | Bots in Slack, GitHub und Linear | – | ✓ |
 
 Gemessen auf einem Mac mit Apple Silicon mit [scripts/measure-resources.py](scripts/measure-resources.py): Duolo 0.2.34 gegen Orca 1.4.301, jeweils mit zehn Claude-Code-Aufgaben, gezählt wurden die eigenen Prozesse der App und die von ihr ausgeführten Git-Befehle, nicht die Agenten. Die Download-Größen gelten für Duolo 0.2.30 und Orca 1.4.309; die Handy-Größen sind die App-Store-Größe und das universelle APK. Orcas Funktionen stammen aus seinem README und seiner Website im Dezember 2026; „–“ heißt, dass wir sie dort nicht gefunden haben.

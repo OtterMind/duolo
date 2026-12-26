@@ -196,12 +196,21 @@ enum Cmd {
     Plugin(plugin::PluginCmd),
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
     Theme(theme::ThemeCmd),
-    /// Runs this computer as a host for a Duolo desktop on another system (a WSL distro), over standard input and
-    /// output. Started by the desktop app, not by people, so it isn't listed in the help.
+    /// Runs this computer as a host for a Duolo desktop on another system: a WSL distro over standard input and
+    /// output, a server over SSH as a daemon with `--attach` connecting to it. Started by the desktop app, not by
+    /// people, so it isn't listed in the help.
     #[command(hide = true)]
+    #[command(group(clap::ArgGroup::new("how").required(true).args(["stdio", "daemon", "attach"])))]
     Serve {
-        #[arg(long, required = true)]
+        #[arg(long)]
         stdio: bool,
+        #[arg(long)]
+        daemon: bool,
+        #[arg(long)]
+        attach: bool,
+        /// Replaces a daemon of an older build though agents run in it.
+        #[arg(long, requires = "attach")]
+        replace: bool,
     },
 }
 
@@ -353,6 +362,10 @@ pub fn set_app(program: PathBuf) {
 /// 运行命令。`args` 和 `std::env::args_os()` 一样，第一个是程序名。
 pub fn main(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     let args: Vec<OsString> = args.into_iter().collect();
+    // `ssh` runs this program to ask for a password.
+    if let Some(code) = duolo_ssh::askpass::run_if_asked() {
+        return ExitCode::from(u8::try_from(code).unwrap_or(1));
+    }
     // Agent 运行钩子时用的就是这个程序（见 duolo_core::hook）：写下事件就退出。
     if args.get(1).is_some_and(|arg| arg == duolo_core::hook::HOOK_ARG) {
         duolo_core::hook::run();
@@ -362,9 +375,9 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     if let Ok(paths) = Paths::discover() {
         i18n::apply_preference(&Settings::load(&paths.settings_file()).unwrap_or_default().language);
     }
-    // A command for a task on one of the desktop's WSL hosts (`wsl:Ubuntu/12`) runs there.
-    if let Some((distro, rest)) = hosts::forwarded(&args) {
-        return hosts::run_in(&distro, &rest).unwrap_or_else(|err| {
+    // A command for a task on one of the desktop's hosts (`wsl:Ubuntu/12`, `ssh:devbox/3`) runs there.
+    if let Some((host, rest)) = hosts::forwarded(&args) {
+        return hosts::run_in(&host, &rest).unwrap_or_else(|err| {
             eprintln!("duolo: {}", duolo_core::error::describe(&err));
             ExitCode::FAILURE
         });
@@ -386,14 +399,13 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     }
 }
 
-/// What `args` print on each WSL host, under its name, with its tasks written `#wsl:<distro>/<number>`.
-fn print_hosts(distros: &[String], args: &[&str]) {
-    for distro in distros {
-        let host = format!("wsl:{distro}");
-        println!("\n{}", tf("cli.onHost", &[("host", &host)]));
-        match hosts::output_of(distro, args) {
-            Ok(text) => print!("{}", hosts::remote_text(distro, &text)),
-            Err(detail) => println!("  {}", tf("cli.hostUnreachable", &[("host", &host), ("detail", &detail)])),
+/// What `args` print on each remote host, under its name, with its tasks written `#<host>/<number>`.
+fn print_hosts(hosts: &[String], args: &[&str]) {
+    for (host, answer) in hosts.iter().zip(hosts::ask_all(hosts, args)) {
+        println!("\n{}", tf("cli.onHost", &[("host", host)]));
+        match answer {
+            Ok(text) => print!("{}", hosts::remote_text(host, &text)),
+            Err(detail) => println!("  {}", tf("cli.hostUnreachable", &[("host", host), ("detail", &detail)])),
         }
     }
 }
@@ -831,10 +843,10 @@ fn enabled_builtins(paths: &Paths) -> std::collections::HashSet<String> {
     builtin.map(|p| p.id()).collect()
 }
 
-/// `duolo serve --stdio`: a host for the desktop app (docs/design/wsl-host.md). Agents get this program for their
-/// hooks and as `duolo`; the host stops them when the desktop goes away.
-fn serve(paths: Paths) -> Result<()> {
-    // Started with `wsl.exe --exec`, which reads no profile: take the login shell's PATH and variables.
+/// What `duolo serve` serves: a host for the desktop app (docs/design/wsl-host.md, docs/design/ssh-host.md). Agents
+/// get this program for their hooks and as `duolo`.
+fn host_state(paths: Paths) -> Result<std::sync::Arc<duolo_host::HostState>> {
+    // Started with `wsl.exe --exec` or `ssh`, which read no profile: take the login shell's PATH and variables.
     #[cfg(unix)]
     duolo_host::shell_env::load();
     let mut engine = engine_with_hooks(paths)?;
@@ -854,8 +866,7 @@ fn serve(paths: Paths) -> Result<()> {
     // Images of tasks closed since, as the desktop does for its own.
     let sweeping = host.clone();
     std::thread::spawn(move || duolo_engine::ops::sweep_attachments(&sweeping.engine));
-    duolo_host::serve::serve(std::io::stdin().lock(), std::io::stdout(), host);
-    Ok(())
+    Ok(host)
 }
 
 /// 终端界面用的引擎：Agent 的钩子交给这个程序（`duolo __hook`）。
@@ -1001,7 +1012,20 @@ fn run(cli: Cli) -> Result<()> {
             duolo_tui::run(engine_with_hooks(paths)?, &dir)
         }
         Some(Cmd::Tui { path }) => duolo_tui::run(engine_with_hooks(paths)?, &path.unwrap_or(cwd)),
-        Some(Cmd::Serve { stdio: _ }) => serve(paths),
+        #[cfg(unix)]
+        Some(Cmd::Serve { daemon: true, .. }) => {
+            duolo_core::process::new_session();
+            let host_paths = paths.clone();
+            duolo_host::daemon::run(&paths, || host_state(host_paths))
+        }
+        #[cfg(unix)]
+        Some(Cmd::Serve { attach: true, replace, .. }) => Ok(duolo_host::daemon::attach(&paths, replace)?),
+        #[cfg(not(unix))]
+        Some(Cmd::Serve { stdio: false, .. }) => bail!("{}", t("cli.serveUnsupported")),
+        Some(Cmd::Serve { .. }) => {
+            duolo_host::serve::serve(std::io::stdin().lock(), std::io::stdout(), host_state(paths)?);
+            Ok(())
+        }
         Some(Cmd::Add { path }) => {
             let mut engine = open_engine(paths)?;
             let id = engine.add_project(&path)?;
@@ -1129,7 +1153,7 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Some(Cmd::Ls) => {
-            let remote = hosts::wsl_hosts(&paths);
+            let remote = hosts::remote_hosts(&paths);
             let engine = open_engine(paths)?;
             let state = engine.state();
             if state.tasks.is_empty() {
@@ -1156,25 +1180,23 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Some(Cmd::Status { json }) => {
-            let remote = hosts::wsl_hosts(&paths);
+            let remote = hosts::remote_hosts(&paths);
             let engine = open_engine(paths)?;
             let live = duolo_engine::dispatch::read_live(engine.paths());
             if json {
                 let mut value = status::json(&engine, live.as_ref());
-                // The WSL hosts' projects and tasks next to this computer's, named `wsl:<distro>/…`.
+                // The remote hosts' projects and tasks next to this computer's, named `<host>/…`.
                 let mut unreachable = Vec::new();
-                for distro in &remote {
-                    match hosts::output_of(distro, &["status", "--json"])
+                for (host, answer) in remote.iter().zip(hosts::ask_all(&remote, &["status", "--json"])) {
+                    match answer
                         .and_then(|out| serde_json::from_str::<serde_json::Value>(&out).map_err(|e| e.to_string()))
                     {
                         Ok(status) => {
                             if let Some(projects) = value["projects"].as_array_mut() {
-                                projects.extend(hosts::remote_projects(distro, &status));
+                                projects.extend(hosts::remote_projects(host, &status));
                             }
                         }
-                        Err(error) => {
-                            unreachable.push(serde_json::json!({ "host": format!("wsl:{distro}"), "error": error }))
-                        }
+                        Err(error) => unreachable.push(serde_json::json!({ "host": host, "error": error })),
                     }
                 }
                 if !unreachable.is_empty() {
@@ -1255,7 +1277,7 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))?
             };
-            // Plans start work on this computer only, for now: say so for a WSL host's project or task, rather than
+            // Plans start work on this computer only, for now: say so for a remote host's project or task, rather than
             // "no such project" (docs/design/wsl-host.md, section 10).
             if let Some(on) = hosts::plan_item_on_host(&text) {
                 bail!(Plain(tf("cli.planOnHost", &[("item", &on)])));

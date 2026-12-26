@@ -126,6 +126,10 @@ jobs:
       - name: Every scenario in fresh containers
         if: ${{ !cancelled() }}
         run: scripts/ci/remote-host-containers.sh target/glibc-2.31/debug/duolo target/remote-host/duolo-linux.tar.gz
+      # The same duolo on servers over SSH, through both SSH clients (docs/design/ssh-host.md).
+      - name: Servers over SSH
+        if: ${{ !cancelled() }}
+        run: scripts/ci/ssh-host-containers.sh target/remote-host/duolo-linux.tar.gz
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

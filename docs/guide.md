@@ -104,6 +104,19 @@ For development, `cd app && pnpm tauri dev` reloads the interface as you edit.
 - **Model and reasoning effort in the task footer.** Click the model next to the agent. Drag the slider to adjust reasoning effort or click the model name above it to switch models. The lightning bolt selects the lowest level, the circular arrow restores the default effort, and ∞ selects persistent reasoning when available. Models without effort levels open the model list directly. Changes apply to this task only. In Codex chat they take effect on the next turn. If the agent needs to restart, Duolo asks for confirmation first.
 - **New task drafts.** Press Esc or click outside the panel to hide it. Reopen it with ⌘N to continue editing. Clicking + on another project moves the same draft there, including its text and images. Check the destination before submitting. Adding a project from the project picker selects it in the same draft. Duolo checks the repository list and automatic account again when you reopen the panel. Creating the task clears the draft. Only the text and linked issue survive an app restart.
 
+### Agents on a server
+
+**Settings → Remote hosts** runs projects on a Linux server you reach over SSH (x86_64 or ARM64, glibc 2.31+): its worktrees, git, agents and terminals are all there. Type `user@server` or pick a name from your `~/.ssh/config`; Duolo installs itself in `~/.duolo/bin` on the server over the same connection, without root and without opening a port. Then choose the server under **Runs on** when you add a project. Sign in to your agents on the server once, in a terminal there.
+
+- **Agents keep working** when you quit Duolo, close the laptop or lose the network. Duolo connects again by itself (after 2, 5, 15 and 30 seconds, then every minute, and at once when the network is back) and shows where they are. **Stop all agents and disconnect** ends them. Without agents, automations or a connection, Duolo on the server exits after 15 minutes.
+- **Signing in.** Keys, `ssh-agent`, passwords, passphrases and one-time codes work; Duolo asks in a dialog and saves none of them, so a server that wants a password shows **Reconnect** after the connection was lost. A new server's key is shown for you to check and then kept in your `known_hosts`; a changed one is refused.
+- **Two SSH clients.** Duolo has its own, and uses your computer's `ssh` when your config needs it: jump hosts, proxy commands, security keys, certificates, Kerberos, agent forwarding. The menu beside each server picks one for good.
+- **Ports.** A `localhost` link in a task on the server opens in your browser through a forwarded port; other ports can be forwarded in Settings.
+- **Files and editors.** **Open in VS Code** opens the task's folder with the Remote - SSH extension, and **Open terminal** opens a shell there. Files you paste, and images you paste or drop into a message, go to the server.
+- **One computer at a time.** Connecting from another one takes the server over, and the first says so.
+- **Updates.** After Duolo here updates, the server's does too when you connect. While agents work or commands run in terminals there, it asks first: agents are interrupted and resume, terminals close.
+- **Command line and Duolo Bot.** `duolo status` lists a server's tasks as `ssh:<server>/<number>`, and `duolo send ssh:devbox/3 "…"` works like for one on this computer; it needs a sign-in without a password.
+
 ### Review, merge and pull requests
 
 - **Connect your code host.** Run `gh auth login` for GitHub or `glab auth login` for GitLab.com. For a private GitLab, including Community Edition, use `glab auth login --hostname git.example.org:8443` with the web host and port of your instance. Configure the API endpoint and any company CA in glab. Confirm the account with `glab auth status --all`. Use the full HTTP(S) clone URL if multiple instances share an SSH host. Git push authentication is separate. Duolo leaves tokens with those tools.

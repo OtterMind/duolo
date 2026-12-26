@@ -349,6 +349,48 @@ pub enum UserError {
     /// A remote host runs another build of Duolo than this desktop.
     #[error("{host} runs Duolo {theirs}, this is {ours}")]
     HostOtherBuild { host: String, theirs: String, ours: String },
+    /// The Duolo on a server is a later release than this desktop.
+    #[error("{host} runs Duolo {theirs}, newer than this {ours}")]
+    HostIsNewer { host: String, theirs: String, ours: String },
+    /// The Duolo on a server is an older release, and replacing it interrupts the agents running there: the user
+    /// says when.
+    #[error("{host} runs Duolo {theirs} with {count} agents; this is {ours}")]
+    HostUpdateWaiting { host: String, count: usize, theirs: String, ours: String },
+    /// The home folder on a server is shared between machines, and Duolo already runs on another of them.
+    #[error("Duolo already runs on {other}, which shares its home folder with {host}")]
+    HostOnOtherMachine { host: String, other: String },
+    /// Another desktop connected to the server and took over.
+    #[error("{host} was opened on another computer")]
+    HostReplaced { host: String },
+    /// A server that isn't a kind Duolo runs on (`os` and `arch` as `uname` says them).
+    #[error("Duolo doesn't run on {host} ({os} {arch})")]
+    HostUnsupported { host: String, os: String, arch: String },
+    /// The connection to a server dropped: its agents go on, and it is connected again by itself.
+    #[error("lost the connection to {host}")]
+    SshDisconnected { host: String },
+    /// This computer has no `ssh` program, and the host needs it.
+    #[error("connecting to {host} needs the ssh program")]
+    SshMissing { host: String },
+    /// Nothing opens VS Code's links.
+    #[error("VS Code isn't installed")]
+    VscodeMissing,
+    /// Not something `ssh` could connect to.
+    #[error("{target:?} isn't an SSH host")]
+    SshBadTarget { target: String },
+    #[error("couldn't reach {host}: {detail}")]
+    SshUnreachable { host: String, detail: String },
+    /// The server took none of the keys or passwords.
+    #[error("{host} refused the sign-in: {detail}")]
+    SshRefused { host: String, detail: String },
+    /// Signing in takes the user (a password, a code), who isn't being asked now.
+    #[error("{host} needs you to sign in")]
+    SshSignInNeeded { host: String },
+    /// The server's key isn't the one it had before.
+    #[error("the host key of {host} changed: {detail}")]
+    SshHostKeyChanged { host: String, detail: String, command: String },
+    /// Any other reason, in `ssh`'s own words.
+    #[error("connecting to {host} failed: {detail}")]
+    SshFailed { host: String, detail: String },
     /// WSL isn't installed on this computer; `command` installs it.
     #[error("WSL isn't installed")]
     WslMissing { command: String },
@@ -536,6 +578,20 @@ impl UserError {
             Self::HostDisconnected { .. } => "hostDisconnected",
             Self::HostNotResponding { .. } => "hostNotResponding",
             Self::HostOtherBuild { .. } => "hostOtherBuild",
+            Self::HostIsNewer { .. } => "hostIsNewer",
+            Self::HostUpdateWaiting { .. } => "hostUpdateWaiting",
+            Self::HostOnOtherMachine { .. } => "hostOnOtherMachine",
+            Self::HostReplaced { .. } => "hostReplaced",
+            Self::HostUnsupported { .. } => "hostUnsupported",
+            Self::SshDisconnected { .. } => "sshDisconnected",
+            Self::SshMissing { .. } => "sshMissing",
+            Self::VscodeMissing => "vscodeMissing",
+            Self::SshBadTarget { .. } => "sshBadTarget",
+            Self::SshUnreachable { .. } => "sshUnreachable",
+            Self::SshRefused { .. } => "sshRefused",
+            Self::SshSignInNeeded { .. } => "sshSignInNeeded",
+            Self::SshHostKeyChanged { .. } => "sshHostKeyChanged",
+            Self::SshFailed { .. } => "sshFailed",
             Self::WslMissing { .. } => "wslMissing",
             Self::FileTooLarge { .. } => "fileTooLarge",
             Self::PluginOnHost => "pluginOnHost",
@@ -730,6 +786,46 @@ impl UserError {
                 params.insert("host", host.clone());
                 params.insert("theirs", theirs.clone());
                 params.insert("ours", ours.clone());
+            }
+            Self::HostIsNewer { host, theirs, ours } => {
+                params.insert("host", host.clone());
+                params.insert("theirs", theirs.clone());
+                params.insert("ours", ours.clone());
+            }
+            Self::HostUpdateWaiting { host, count, theirs, ours } => {
+                params.insert("host", host.clone());
+                params.insert("count", count.to_string());
+                params.insert("theirs", theirs.clone());
+                params.insert("ours", ours.clone());
+            }
+            Self::HostOnOtherMachine { host, other } => {
+                params.insert("host", host.clone());
+                params.insert("other", other.clone());
+            }
+            Self::HostReplaced { host }
+            | Self::SshDisconnected { host }
+            | Self::SshMissing { host }
+            | Self::SshSignInNeeded { host } => {
+                params.insert("host", host.clone());
+            }
+            Self::HostUnsupported { host, os, arch } => {
+                params.insert("host", host.clone());
+                params.insert("os", os.clone());
+                params.insert("arch", arch.clone());
+            }
+            Self::SshBadTarget { target } => {
+                params.insert("target", target.clone());
+            }
+            Self::SshUnreachable { host, detail }
+            | Self::SshRefused { host, detail }
+            | Self::SshFailed { host, detail } => {
+                params.insert("host", host.clone());
+                params.insert("detail", detail.clone());
+            }
+            Self::SshHostKeyChanged { host, detail, command } => {
+                params.insert("host", host.clone());
+                params.insert("detail", detail.clone());
+                params.insert("command", command.clone());
             }
             Self::WslMissing { command } => {
                 params.insert("command", command.clone());
@@ -944,6 +1040,20 @@ mod tests {
             UserError::HostDisconnected { host: "h".into() },
             UserError::HostNotResponding { host: "h".into() },
             UserError::HostOtherBuild { host: "h".into(), theirs: "1".into(), ours: "2".into() },
+            UserError::HostIsNewer { host: "h".into(), theirs: "2".into(), ours: "1".into() },
+            UserError::HostUpdateWaiting { host: "h".into(), count: 2, theirs: "1".into(), ours: "2".into() },
+            UserError::HostOnOtherMachine { host: "h".into(), other: "o".into() },
+            UserError::HostReplaced { host: "h".into() },
+            UserError::HostUnsupported { host: "h".into(), os: "FreeBSD".into(), arch: "a".into() },
+            UserError::SshDisconnected { host: "h".into() },
+            UserError::SshMissing { host: "h".into() },
+            UserError::VscodeMissing,
+            UserError::SshBadTarget { target: "t".into() },
+            UserError::SshUnreachable { host: "h".into(), detail: "x".into() },
+            UserError::SshRefused { host: "h".into(), detail: "x".into() },
+            UserError::SshSignInNeeded { host: "h".into() },
+            UserError::SshHostKeyChanged { host: "h".into(), detail: "x".into(), command: "c".into() },
+            UserError::SshFailed { host: "h".into(), detail: "x".into() },
             UserError::WslMissing { command: "c".into() },
             UserError::FileTooLarge { file: "f".into(), limit: "1 MB".into() },
             UserError::PluginOnHost,

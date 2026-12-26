@@ -127,5 +127,5 @@ fn a_host_without_duolo_says_what_to_do() {
     let out = m.duolo(&["send", "wsl:Debian/1", "hi"]);
     assert!(!out.status.success());
     assert!(text(&out).contains("wsl:Debian"), "{}", text(&out));
-    assert!(text(&out).contains("WSL") && !text(&out).contains("No such file"), "{}", text(&out));
+    assert!(text(&out).contains("Remote hosts") && !text(&out).contains("No such file"), "{}", text(&out));
 }

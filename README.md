@@ -102,7 +102,7 @@ An Electron app carries its own Chromium and Node.js; Duolo's window uses the We
 | Daily check for task folders wasting disk | ✓ no tokens spent | – |
 | Voice input that knows the task's code names | ✓ automatic | Dictation with a vocabulary you maintain |
 | Terminal UI over SSH | ✓ | – |
-| Agents on remote machines | – | ✓ SSH hosts, remote server, cloud VMs |
+| Agents on remote machines | ✓ SSH servers | ✓ SSH hosts, remote server, cloud VMs |
 | Bots in Slack, GitHub and Linear | – | ✓ |
 
 Measured on an Apple silicon Mac with [scripts/measure-resources.py](scripts/measure-resources.py): Duolo 0.2.34 against Orca 1.4.301, each with ten Claude Code tasks, counting the app's own processes and the git commands it runs, not the agents. Download sizes are Duolo 0.2.30 and Orca 1.4.309; phone sizes are the App Store size and the universal APK. Orca's features are taken from its README and website in December 2026; "–" means we couldn't find it there.

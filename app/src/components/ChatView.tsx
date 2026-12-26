@@ -6,7 +6,7 @@ import { ArrowUp, ChevronDown, ChevronRight, FilePen, FileText, Globe, ImagePlus
 import { errorCode, errorMessage, useT } from "../i18n";
 import { api, type Agent, type AgentLogin, type Task, type TaskEvent } from "../lib/api";
 import { onSetupReady, requestChatLogin, requestSetup } from "../lib/setup";
-import { taskOn } from "../lib/hosts";
+import { onHostConnected, taskOn } from "../lib/hosts";
 import { isCommandTool } from "../lib/plugins";
 import { BotHome, type BotContext } from "./Bot";
 import { onAskBot, takeBotDraft } from "../lib/botHome";
@@ -692,18 +692,27 @@ function useTimeline(task: number, kindOf: (agent: number) => string | undefined
     setTimeline({ items: [], earlier: [] });
     // 取已有事件期间推来的先攒着，取完再接上，不丢不重。
     const unlisten = listen<TaskEvent[]>("task-events", (e) => (loaded ? keep(e.payload) : buffered.push(...e.payload)));
-    api.taskEvents(task, 0).then(
-      (events) => {
-        if (!alive) return;
-        keep(events);
-        loaded = true;
-        keep(buffered);
-        buffered = [];
-      },
-      () => (loaded = true),
-    );
+    const load = () =>
+      api.taskEvents(task, last).then(
+        (events) => {
+          if (!alive) return;
+          keep(events);
+          loaded = true;
+          keep(buffered);
+          buffered = [];
+        },
+        () => (loaded = true),
+      );
+    void load();
+    // What a server's agent said while the connection to it was gone.
+    const offConnected = onHostConnected((host) => {
+      if (taskOn(task)?.host !== host) return;
+      loaded = false;
+      void load();
+    });
     return () => {
       alive = false;
+      offConnected();
       void unlisten.then((stop) => stop());
     };
   }, [task]);

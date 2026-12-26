@@ -7,6 +7,7 @@ import { useModalFocus } from "../lib/modal";
 import { composing } from "../lib/platform";
 import { api, type AccountRepo, type CloneProgress, type Repo } from "../lib/api";
 import { folderName } from "../lib/format";
+import { isSsh } from "../lib/remoteLinks";
 import {
   addPlanOf, cloneOverall, groupNameOf, repoNameOf, tildify, useProjectsHome, type AddPlan, type ProjectAdder,
 } from "../lib/projects";
@@ -417,7 +418,7 @@ function HostChoice({ adder }: { adder: ProjectAdder }) {
         <option value="">{t("addProject.thisComputer")}</option>
         {adder.hostChoices.map((h) => (
           <option key={h.id} value={h.id}>
-            {t("host.badge", { name: h.name })}
+            {t(isSsh(h.id) ? "host.badgeSsh" : "host.badge", { name: h.name })}
           </option>
         ))}
       </select>

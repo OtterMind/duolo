@@ -102,7 +102,7 @@ Um app Electron carrega seu próprio Chromium e Node.js; a janela do Duolo usa a
 | Verificação diária de pastas de tarefas que desperdiçam disco | ✓ sem gastar tokens | – |
 | Entrada de voz que conhece os identificadores da tarefa | ✓ automática | Ditado com um vocabulário que você mantém |
 | Interface de terminal via SSH | ✓ | – |
-| Agentes em máquinas remotas | – | ✓ hosts SSH, servidor remoto, VMs na nuvem |
+| Agentes em máquinas remotas | ✓ servidores SSH | ✓ hosts SSH, servidor remoto, VMs na nuvem |
 | Bots no Slack, GitHub e Linear | – | ✓ |
 
 Medido num Mac com Apple silicon com [scripts/measure-resources.py](scripts/measure-resources.py): Duolo 0.2.34 contra Orca 1.4.301, cada um com dez tarefas do Claude Code, contando os processos do próprio app e os comandos git que ele executa, não os agentes. Os tamanhos de download são do Duolo 0.2.30 e do Orca 1.4.309; os tamanhos de celular são o da App Store e o do APK universal. Os recursos do Orca foram tirados do README e do site dele em dezembro de 2026; "–" significa que não encontramos lá.

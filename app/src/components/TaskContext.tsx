@@ -16,6 +16,7 @@ import { AtSign, ChevronLeft, ChevronRight, Eye, ImagePlus, Plus, Search, X } fr
 import { errorMessage, useT } from "../i18n";
 import { api, type Task } from "../lib/api";
 import { composing, kbd, matches } from "../lib/platform";
+import { TaskNumber } from "../lib/taskNumber";
 import type { ContextChoice, Reference, TaskSource } from "../ui";
 
 type Source = TaskSource & { title: string };
@@ -211,7 +212,11 @@ function useWorkspace(task: Task) {
 
 const Workspace = createContext<ReturnType<typeof useWorkspace> | null>(null);
 export function TaskContext({ task, children }: { task: Task; children: ReactNode }) {
-  return <Workspace.Provider value={useWorkspace(task)}>{children}</Workspace.Provider>;
+  return (
+    <TaskNumber.Provider value={task.id}>
+      <Workspace.Provider value={useWorkspace(task)}>{children}</Workspace.Provider>
+    </TaskNumber.Provider>
+  );
 }
 export function useTaskSources() {
   return useContext(Workspace)?.sources ?? {};

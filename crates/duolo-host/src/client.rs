@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::io::BufRead;
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -12,6 +13,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::rpc::{Hello, Incoming, Out};
+use crate::tunnel::{self, Tunnels};
 use crate::{Error, Res};
 
 /// How long a host may take to answer `hello`: starting a WSL distro takes a few seconds the first time.
@@ -20,7 +22,8 @@ pub const HELLO_TIMEOUT: Duration = Duration::from_secs(60);
 type Pending = Mutex<HashMap<u64, mpsc::Sender<Res<Value>>>>;
 
 pub struct Remote {
-    out: Out,
+    out: Arc<Out>,
+    tunnels: Tunnels,
     pending: Arc<Pending>,
     next: AtomicU64,
     closed: Arc<AtomicBool>,
@@ -43,7 +46,8 @@ impl Remote {
         let pending: Arc<Pending> = Arc::default();
         let closed = Arc::new(AtomicBool::new(false));
         let stray: Arc<Mutex<Vec<u8>>> = Arc::default();
-        let (p, c, kept) = (pending.clone(), closed.clone(), stray.clone());
+        let tunnels = Tunnels::default();
+        let (p, c, kept, carried) = (pending.clone(), closed.clone(), stray.clone(), tunnels.clone());
         thread::spawn(move || {
             let mut input = input;
             let mut line = Vec::new();
@@ -66,6 +70,7 @@ impl Remote {
                     continue;
                 };
                 match (message.id, message.method) {
+                    (None, Some(method)) if tunnel::is_message(&method) => carried.on_message(&method, message.params),
                     (None, Some(method)) => on_notify(&method, message.params),
                     (Some(id), None) => {
                         let result = match message.error {
@@ -80,13 +85,14 @@ impl Remote {
                 }
             }
             c.store(true, Ordering::SeqCst);
+            carried.close_all();
             // Whoever still waits hears that the host is gone.
             for (_, waiting) in lock(&p).drain() {
                 let _ = waiting.send(Err(disconnected()));
             }
             on_close();
         });
-        Arc::new(Self { out: Out::new(output), pending, next: AtomicU64::new(1), closed, stray })
+        Arc::new(Self { out: Arc::new(Out::new(output)), tunnels, pending, next: AtomicU64::new(1), closed, stray })
     }
 
     /// What the host printed besides messages (the start of it), as text: why it ended, when it did before
@@ -102,7 +108,16 @@ impl Remote {
 
     /// Sends a request and waits at most `timeout` for its answer; after that the answer is no longer waited for.
     pub fn call_timeout(&self, method: &str, params: Value, timeout: Duration) -> Res<Value> {
-        let (id, answer) = self.request(method, params)?;
+        self.answer(method, self.request(method, None, params)?, timeout)
+    }
+
+    /// The same for a request the host runs once: asked again under the same `key`, on this connection or the next,
+    /// it gives the answer it had.
+    pub fn call_once(&self, key: &str, method: &str, params: Value, timeout: Duration) -> Res<Value> {
+        self.answer(method, self.request(method, Some(key), params)?, timeout)
+    }
+
+    fn answer(&self, method: &str, (id, answer): (u64, mpsc::Receiver<Res<Value>>), timeout: Duration) -> Res<Value> {
         answer.recv_timeout(timeout).unwrap_or_else(|err| {
             lock(&self.pending).remove(&id);
             match err {
@@ -113,21 +128,44 @@ impl Remote {
     }
 
     fn send(&self, method: &str, params: Value) -> Res<mpsc::Receiver<Res<Value>>> {
-        self.request(method, params).map(|(_, rx)| rx)
+        self.request(method, None, params).map(|(_, rx)| rx)
     }
 
-    fn request(&self, method: &str, params: Value) -> Res<(u64, mpsc::Receiver<Res<Value>>)> {
+    fn request(&self, method: &str, key: Option<&str>, params: Value) -> Res<(u64, mpsc::Receiver<Res<Value>>)> {
         if self.is_closed() {
             return Err(disconnected());
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         lock(&self.pending).insert(id, tx);
-        if let Err(err) = self.out.request(id, method, params) {
+        let sent = match key {
+            Some(key) => self.out.request_once(id, key, method, params),
+            None => self.out.request(id, method, params),
+        };
+        // The host may have gone between the look above and here: nobody would answer.
+        if sent.is_err() || self.is_closed() {
             lock(&self.pending).remove(&id);
-            return Err(Error::internal(format!("{method}: {err}")));
+            return Err(disconnected());
         }
         Ok((id, rx))
+    }
+
+    /// Takes connections to `near` on this computer's loopback (0: any free port) to `port` on the host's `localhost`,
+    /// as long as the returned [`Forward`] is kept and the host connected.
+    pub fn forward(self: &Arc<Self>, near: u16, port: u16) -> Res<Forward> {
+        let remote = self.clone();
+        Forward::start(near, move |socket| remote.carry(socket, port))
+    }
+
+    /// Carries `socket` to `port` on the host's `localhost`.
+    pub fn carry(&self, socket: TcpStream, port: u16) -> Res<()> {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let out = self.out.clone();
+        // Known here before the host sends anything for it, and read once the host takes it.
+        let carried =
+            self.tunnels.carry(id, socket, Arc::new(move |method, params| out.notify(method, params).is_ok()))?;
+        let opened = self.call_timeout("tunnel_open", serde_json::json!({ "tunnel": id, "port": port }), CARRY_TIMEOUT);
+        opened.map(|_| carried.start()).inspect_err(|_| self.tunnels.close(id))
     }
 
     /// Requests still waiting for an answer.
@@ -143,7 +181,7 @@ impl Remote {
     /// The same, waiting at most `timeout` for the answer. It tells the host the desktop's language, which what the
     /// host says for the user follows from then on (later changes go as `set_locale`).
     pub fn hello_within(&self, timeout: Duration) -> Res<Hello> {
-        let answer = self.call_timeout("hello", crate::hosts::locale_args(), timeout)?;
+        let answer = self.call_timeout("hello", crate::hosts::hello_args(), timeout)?;
         serde_json::from_value(answer).map_err(|err| Error::internal(format!("hello: {err}")))
     }
 
@@ -155,6 +193,57 @@ impl Remote {
     /// The host closed the connection (it exited, or its pipe broke).
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
+    }
+}
+
+/// How long the host may take to connect to its own port.
+const CARRY_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// A port on this computer whose connections are handed on; dropped, it takes no more.
+#[derive(Debug)]
+pub struct Forward {
+    port: u16,
+    ended: Arc<AtomicBool>,
+}
+
+impl Forward {
+    /// Listens on `near` on the loopback only (0: any free port), and gives every connection to `carry` on a thread of
+    /// its own.
+    pub fn start(near: u16, carry: impl Fn(TcpStream) -> Res<()> + Send + Sync + 'static) -> Res<Self> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, near))?;
+        let port = listener.local_addr()?.port();
+        let ended = Arc::new(AtomicBool::new(false));
+        let (stop, carry) = (ended.clone(), Arc::new(carry));
+        thread::spawn(move || {
+            for socket in listener.incoming() {
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                let Ok(socket) = socket else {
+                    thread::sleep(Duration::from_millis(200));
+                    continue;
+                };
+                let carry = carry.clone();
+                thread::spawn(move || {
+                    if let Err(err) = carry(socket) {
+                        eprintln!("forward: {err}");
+                    }
+                });
+            }
+        });
+        Ok(Self { port, ended })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+}
+
+impl Drop for Forward {
+    fn drop(&mut self) {
+        self.ended.store(true, Ordering::SeqCst);
+        // Wakes the listener to see it.
+        let _ = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, self.port).into(), Duration::from_secs(1));
     }
 }
 

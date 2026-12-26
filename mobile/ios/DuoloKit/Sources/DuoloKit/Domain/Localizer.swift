@@ -71,7 +71,7 @@ public struct Localizer: Sendable {
     /// `CommandResult.params`) uses its unnamed version (a plugin, a host).
     public func error(_ code: String, params: [String: String] = [:]) -> String {
         if !params.isEmpty, has("error.\(code)") { return self("error.\(code)", params) }
-        if ["hostNotConnected", "hostDisconnected", "hostNotResponding"].contains(code) { return self("error.\(code)", ["host": "WSL"]) }
+        if ["hostNotConnected", "hostDisconnected", "hostNotResponding"].contains(code) { return self("error.\(code)", ["host": self("mobile.remoteHost")]) }
         let key = "error.\(Self.unnamed[code] ?? code)"
         return has(key) ? self(key) : self("error.internal", ["message": code])
     }

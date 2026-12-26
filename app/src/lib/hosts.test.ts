@@ -4,26 +4,9 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
 vi.mock("@tauri-apps/api/event", () => ({ emit: vi.fn(), listen: vi.fn() }));
 
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { Automation, Snapshot, Task } from "./api";
-import {
-  REMOTE_BASE,
-  hostIndex,
-  merge,
-  projectOn,
-  remapAutomations,
-  remoteProject,
-  remoteTask,
-  fromUnc,
-  resetHosts,
-  route,
-  sameHost,
-  setHostStatus,
-  setRemote,
-  taskOn,
-  folderOnHost,
-  onWindowsDrive,
-  syncHost,
-} from "./hosts";
+import { REMOTE_BASE, hostIndex, merge, projectOn, remapAutomations, remoteProject, remoteTask, fromUnc, resetHosts, route, sameHost, setHostStatus, setRemote, taskOn, folderOnHost, onWindowsDrive, syncHost, knownHosts, followHosts, hosts } from "./hosts";
 
 function task(id: number, extra: Partial<Task> = {}): Task {
   return { id, forkedFrom: null, automation: 3, plan: 4, ...extra } as Task;
@@ -260,4 +243,66 @@ it("refreshes a remote host snapshot on demand", async () => {
   expect(invoke).toHaveBeenCalledWith("host_call", { host: "wsl:Ubuntu", method: "snapshot", args: null });
   const merged = merge(local);
   expect(merged.projects[1].tasks[0].id).toBe(remoteTask("wsl:Ubuntu", 42));
+});
+
+it("knows the numbers of remote tasks at startup, before any host is connected", async () => {
+  const saved = remoteTask("ssh:me@box", 7);
+  resetHosts();
+  expect(taskOn(saved)).toBeNull();
+  vi.mocked(invoke).mockResolvedValueOnce([{ id: "ssh:me@box", name: "me@box", status: { state: "connecting" } }]);
+  expect((await knownHosts()).map((h) => h.id)).toEqual(["ssh:me@box"]);
+  expect(taskOn(saved)).toEqual({ host: "ssh:me@box", id: 7 });
+});
+
+it("keeps a status heard while the list of hosts was on its way", async () => {
+  const handlers = new Map<string, (event: { payload: unknown }) => void>();
+  vi.mocked(listen).mockImplementation(async (name, handler) => {
+    handlers.set(name, handler as (event: { payload: unknown }) => void);
+    return () => {};
+  });
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd !== "hosts_list") return snapshot([]);
+    // Connected after the backend made its list and before the list got here.
+    handlers.get("host-status")!({ payload: { host: "ssh:box", status: { state: "connected", os: "linux", arch: "x86_64" } } });
+    return [{ id: "ssh:box", name: "box", mode: "system", status: { state: "connecting" } }];
+  });
+  await followHosts(() => {});
+  expect(hosts()).toMatchObject([{ id: "ssh:box", name: "box", mode: "system", status: { state: "connected" } }]);
+});
+
+it("sends what is typed for a remote task in order, one call at a time, and drops the rest when one fails", async () => {
+  hostIndex("ssh:box");
+  const task = remoteTask("ssh:box", 5);
+  const calls: { method: string; args: { data?: string }; end: (error?: unknown) => void }[] = [];
+  vi.mocked(invoke).mockReset().mockImplementation((_cmd, args) => new Promise((resolve, reject) => {
+    const { method, args: own } = args as { method: string; args: { data?: string } };
+    calls.push({ method, args: own, end: (error) => (error ? reject(error) : resolve(null)) });
+  }));
+  const settled = () => new Promise((done) => setTimeout(done, 5));
+  const type = (data: string) => route("write", { task, agent: 0, data })!;
+  const typed = [..."rm -r build"].map(type);
+  const line = route("newline", { task, agent: 0 })!;
+  const other = route("write", { task, agent: 1, data: "x" })!;
+  await settled();
+  expect(calls.map((c) => c.args.data)).toEqual(["r"]);
+  calls[0].end();
+  await settled();
+  // What waited goes together, but for another agent's.
+  expect(calls.slice(1).map((c) => c.args.data)).toEqual(["m -r build"]);
+  calls[1].end();
+  await settled();
+  expect(calls[2].method).toBe("newline");
+  calls[2].end();
+  await settled();
+  calls[3].end();
+  await Promise.all([...typed, line, other]);
+
+  const lost = [type("a"), type("b"), route("newline", { task, agent: 0 })!].map((p) => p.then(() => "ok", () => "lost"));
+  await settled();
+  calls[4].end({ code: "sshDisconnected" });
+  expect(await Promise.all(lost)).toEqual(["lost", "lost", "lost"]);
+  expect(calls).toHaveLength(5);
+  void type("c");
+  await settled();
+  expect(calls[5].args.data).toBe("c");
 });

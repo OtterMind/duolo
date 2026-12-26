@@ -63,9 +63,11 @@ impl Remote {
         self.lock().hosts.iter().map(|(host, c)| (host.clone(), c.states.clone())).collect()
     }
 
-    /// The agents' sessions and reviews on the connected hosts that quitting the desktop would stop.
+    /// The agents' sessions and reviews on the connected hosts that quitting the desktop would stop: not those on
+    /// servers over SSH, which go on.
     pub fn live_agents(&self) -> usize {
-        self.lock().hosts.values().map(|c| c.states.live).sum()
+        let inner = self.lock();
+        inner.hosts.iter().filter(|(host, _)| !crate::ssh::is_ssh(host)).map(|(_, c)| c.states.live).sum()
     }
 
     /// The hosts' task events since the last call, in the desktop's numbering.

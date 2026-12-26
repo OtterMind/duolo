@@ -359,6 +359,56 @@ pub fn open_wsl_terminal(wsl_exe: &Path, args: &[String]) -> io::Result<()> {
     duolo_core::process::command("cmd").args(["/C", "start", ""]).arg(wsl_exe).args(args).spawn().map(drop)
 }
 
+/// Opens a terminal window that runs `program` with `args`.
+pub fn open_terminal_with(program: &Path, args: &[String]) -> io::Result<()> {
+    if cfg!(windows) {
+        if duolo_core::process::command("wt").arg(program).args(args).spawn().is_ok() {
+            return Ok(());
+        }
+        return duolo_core::process::command("cmd").args(["/C", "start", ""]).arg(program).args(args).spawn().map(drop);
+    }
+    let quoted = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
+    let words: Vec<String> = std::iter::once(program.display().to_string()).chain(args.iter().cloned()).collect();
+    if cfg!(target_os = "macos") {
+        // Terminal opens a `.command` file by running it; this one removes itself first.
+        let line = words.iter().map(|w| quoted(w)).collect::<Vec<_>>().join(" ");
+        let mut file = tempfile::Builder::new().prefix("duolo-").suffix(".command").tempfile()?;
+        io::Write::write_all(&mut file, format!("#!/bin/sh\nrm -f \"$0\"\nclear\nexec {line}\n").as_bytes())?;
+        #[cfg(unix)]
+        file.as_file().set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+        let (_, path) = file.keep().map_err(|err| err.error)?;
+        return duolo_core::process::command("open").args(["-a", "Terminal"]).arg(path).spawn().map(drop);
+    }
+    for (terminal, before) in
+        [("x-terminal-emulator", "-e"), ("gnome-terminal", "--"), ("konsole", "-e"), ("xterm", "-e")]
+    {
+        if which::which(terminal).is_ok() {
+            return duolo_core::process::command(terminal).arg(before).args(&words).spawn().map(drop);
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::NotFound, "no terminal emulator found"))
+}
+
+/// Opens a folder of an SSH host in VS Code, by the link its Remote - SSH extension takes.
+pub fn open_in_vscode(target: &str, path: &str) -> io::Result<()> {
+    let encoded = |text: &str, plain: &[u8]| -> String {
+        let keep = |b: u8| b.is_ascii_alphanumeric() || plain.contains(&b);
+        text.bytes().map(|b| if keep(b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
+    };
+    let url = format!("vscode://vscode-remote/ssh-remote+{}{}", encoded(target, b"-._@"), encoded(path, b"/-._~"));
+    let failed = || io::Error::from(io::ErrorKind::NotFound);
+    if cfg!(target_os = "macos") {
+        // `open` fails when no app takes the link.
+        let opened = duolo_core::process::command("open").arg(url).status()?;
+        return opened.success().then_some(()).ok_or_else(failed);
+    }
+    if cfg!(windows) {
+        return duolo_core::process::command("rundll32").arg("url.dll,FileProtocolHandler").arg(url).spawn().map(drop);
+    }
+    let opened = duolo_core::process::command("xdg-open").arg(url).status()?;
+    opened.success().then_some(()).ok_or_else(failed)
+}
+
 /// Opens the OS settings for a permission or device.
 pub fn open_settings(pane: &str) -> io::Result<()> {
     let url = match pane {

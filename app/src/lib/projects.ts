@@ -34,7 +34,7 @@ export interface ProjectAdder {
   cloneName: string | null;
   /** 取消正在进行的克隆。 */
   cancelClone(): void;
-  /** The remote host projects are added on (a WSL distro), null for this computer. */
+  /** The remote host projects are added on (a WSL distro, a server), null for this computer. */
   host: string | null;
   setHost(host: string | null): void;
   /** Connected remote hosts to choose from; empty without any, and then nothing about hosts shows. */

@@ -25,8 +25,39 @@ function CommandLine({ command }: { command: string }) {
   );
 }
 
+/** Where a host's connection stands, in words. */
+export function useStatusText(): (status: HostStatus) => string {
+  const t = useT();
+  return (status) =>
+    status.state === "connected"
+      ? t("host.connected")
+      : status.state === "connecting"
+        ? t("host.connecting")
+        : status.state === "installing"
+          ? t("host.installing")
+          : status.state === "stopped"
+            ? t("host.stopped")
+            : errorMessage(t, status.error);
+}
+
+/** The end of a host's log. */
+export function HostLog({ name, text, onClose }: { name: string; text: string; onClose(): void }) {
+  const t = useT();
+  return (
+    <>
+      <div className="settings-row">
+        <span className="grow">{t("host.logOf", { name })}</span>
+        <button className="btn small" onClick={onClose}>
+          {t("host.hideLog")}
+        </button>
+      </div>
+      <pre className="host-log">{text || t("host.logEmpty")}</pre>
+    </>
+  );
+}
+
 /**
- * Settings → WSL (Windows only, docs/design/wsl-host.md): the distros from the registry, which of them Duolo runs
+ * Settings → Remote hosts → WSL (Windows only, docs/design/wsl-host.md): the distros from the registry, which of them Duolo runs
  * projects in, their connections and logs, and the commands to run when WSL or a distro is missing.
  */
 export function WslSettings({ onError }: { onError(err: unknown): void }) {
@@ -39,16 +70,7 @@ export function WslSettings({ onError }: { onError(err: unknown): void }) {
   const detect = useCallback(() => void api.wslDetect().then(setDetected, onError), [onError]);
   useEffect(detect, [detect]);
 
-  const statusText = (status: HostStatus) =>
-    status.state === "connected"
-      ? t("host.connected")
-      : status.state === "connecting"
-        ? t("host.connecting")
-        : status.state === "installing"
-          ? t("host.installing")
-        : status.state === "stopped"
-          ? t("host.stopped")
-          : errorMessage(t, status.error);
+  const statusText = useStatusText();
 
   const run = (key: string, job: () => Promise<unknown>) => {
     setBusy(key);
@@ -151,13 +173,7 @@ export function WslSettings({ onError }: { onError(err: unknown): void }) {
       </div>
       {log && (
         <div className="settings-card">
-          <div className="settings-row">
-            <span className="grow">{t("host.logOf", { name: log.host.replace(/^wsl:/, "") })}</span>
-            <button className="btn small" onClick={() => setLog(null)}>
-              {t("host.hideLog")}
-            </button>
-          </div>
-          <pre className="host-log">{log.text || t("host.logEmpty")}</pre>
+          <HostLog name={log.host.replace(/^wsl:/, "")} text={log.text} onClose={() => setLog(null)} />
         </div>
       )}
     </>

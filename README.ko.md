@@ -102,7 +102,7 @@ Electron 앱은 자체 Chromium과 Node.js를 싣고 다니지만, Duolo의 창�
 | 디스크를 낭비하는 작업 폴더를 매일 점검 | ✓ 토큰 사용 없음 | – |
 | 작업의 코드 이름을 아는 음성 입력 | ✓ 자동 | 직접 관리하는 어휘 목록의 받아쓰기 |
 | SSH를 통한 터미널 UI | ✓ | – |
-| 원격 머신의 에이전트 | – | ✓ SSH 호스트, 원격 서버, 클라우드 VM |
+| 원격 머신의 에이전트 | ✓ SSH 서버 | ✓ SSH 호스트, 원격 서버, 클라우드 VM |
 | Slack, GitHub, Linear 봇 | – | ✓ |
 
 Apple 실리콘 Mac에서 [scripts/measure-resources.py](scripts/measure-resources.py)로 측정: Duolo 0.2.34와 Orca 1.4.301에서 각각 Claude Code 작업 10개를 실행하고, 에이전트를 제외한 앱 자체 프로세스와 앱이 실행하는 git 명령을 셌습니다. 다운로드 크기는 Duolo 0.2.30과 Orca 1.4.309, 휴대폰 크기는 App Store 표시 크기와 유니버설 APK입니다. Orca의 기능은 2026년 12월 기준 README와 웹사이트를 참고했으며, "–"는 그곳에서 찾지 못했다는 뜻입니다.

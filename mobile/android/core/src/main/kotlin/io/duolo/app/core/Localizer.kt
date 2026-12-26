@@ -32,7 +32,7 @@ class Localizer(val code: String, open: (String) -> InputStream) {
      *  [CommandResult.params]) uses its unnamed version (a plugin, a host). */
     fun error(code: String, params: Map<String, String> = emptyMap()): String {
         if (params.isNotEmpty() && "error.$code" in base) return this("error.$code", *params.toList().toTypedArray())
-        if (code in setOf("hostNotConnected", "hostDisconnected", "hostNotResponding")) return this("error.$code", "host" to "WSL")
+        if (code in setOf("hostNotConnected", "hostDisconnected", "hostNotResponding")) return this("error.$code", "host" to this("mobile.remoteHost"))
         val key = "error.${UNNAMED[code] ?: code}"
         return if (key in base) this(key) else this("error.internal", "message" to code)
     }

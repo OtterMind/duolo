@@ -812,6 +812,17 @@ pub fn spawn_tree(cmd: &mut Command) -> io::Result<(Child, ProcessTree)> {
     Ok((child, tree))
 }
 
+/// Makes this process the leader of a session of its own, without a terminal: signals and hangups meant for whoever
+/// started it no longer reach it. For a daemon, first thing.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+pub fn new_session() {
+    // SAFETY: takes no arguments and touches no memory; it fails, changing nothing, in a process that leads a group.
+    unsafe {
+        libc::setsid();
+    }
+}
+
 /// Runs `cmd` and what it starts, reading its stdout and stderr; past `timeout` all of it is ended and the
 /// answer is `TimedOut`. Its stdin is what `cmd` says.
 pub fn output_tree_within(cmd: &mut Command, timeout: Duration) -> io::Result<std::process::Output> {

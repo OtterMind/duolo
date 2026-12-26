@@ -1161,8 +1161,12 @@ pub fn remote_execute(state: &HostState, id: &str, command: &Command) -> Option<
 /// didn't answer in time (a fork checking out a large repository) may have been done: unsure, not to just try again.
 fn remote_error(err: &crate::error::Error, command: &Command, name: String) -> String {
     const UNREACHABLE: &[&str] = &["hostNotConnected", "hostDisconnected", "hostNotResponding"];
-    if command.is_live() && matches!(err.code(), "hostDisconnected" | "hostNotResponding") {
+    if command.is_live() && matches!(err.code(), "hostDisconnected" | "sshDisconnected" | "hostNotResponding") {
         return duolo_core::UserError::CommandUnconfirmed.code().to_string();
+    }
+    // Phones know the codes of their own release only.
+    if err.code() == "sshDisconnected" {
+        return "hostNotConnected".to_string();
     }
     if UNREACHABLE.contains(&err.code()) {
         return err.code().to_string();

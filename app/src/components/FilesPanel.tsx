@@ -26,8 +26,9 @@ import {
   saveTreeWidth,
 } from "../lib/filesTree";
 import { writerOf } from "../lib/format";
+import { folderEntry } from "../lib/folderMenu";
+import { isSsh } from "../lib/remoteLinks";
 import { highlightLines } from "../lib/highlight";
-import { isMac } from "../lib/platform";
 import { terminalFor } from "../lib/terminals";
 import { Popover } from "./AgentMenu";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
@@ -457,10 +458,7 @@ export function FilesPanel({
       { label: t("files.copyRelativePath"), run: () => void navigator.clipboard.writeText(node.path).catch(() => {}) },
       { label: t("files.copyFullPath"), run: () => void navigator.clipboard.writeText(fullPath).catch(() => {}) },
       { sep: true },
-      {
-        label: t(isMac ? "task.reveal" : "task.openFolder"),
-        run: () => void api.reveal(fullPath, task.host).catch(onError),
-      },
+      folderEntry(t, isSsh(task.host) ? dirFullPath : fullPath, task.host, onError),
     );
     if (!node.dir) {
       items.push({

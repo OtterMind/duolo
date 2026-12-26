@@ -102,7 +102,7 @@ Bir Electron uygulaması kendi Chromium ve Node.js'ini taşır; Duolo'nun pencer
 | Diski boşa harcayan görev klasörleri için günlük kontrol | ✓ token harcamadan | – |
 | Görevin kod adlarını bilen ses girişi | ✓ otomatik | Sizin tuttuğunuz bir kelime listesiyle dikte |
 | SSH üzerinden terminal arayüzü | ✓ | – |
-| Uzak makinelerde ajanlar | – | ✓ SSH sunucuları, uzak sunucu, bulut VM'leri |
+| Uzak makinelerde ajanlar | ✓ SSH sunucuları | ✓ SSH sunucuları, uzak sunucu, bulut VM'leri |
 | Slack, GitHub ve Linear'da botlar | – | ✓ |
 
 Apple silicon bir Mac'te [scripts/measure-resources.py](scripts/measure-resources.py) ile ölçüldü: Duolo 0.2.34'e karşı Orca 1.4.301, her birinde on Claude Code görevi; ajanlar değil, uygulamanın kendi süreçleri ve çalıştırdığı git komutları sayıldı. İndirme boyutları Duolo 0.2.30 ve Orca 1.4.309 içindir; telefon boyutları App Store boyutu ve evrensel APK'dır. Orca'nın özellikleri Aralık 2026'daki README'sinden ve web sitesinden alınmıştır; "–" orada bulamadığımız anlamına gelir.

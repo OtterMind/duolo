@@ -102,7 +102,7 @@ Un'app Electron si porta dietro il proprio Chromium e il proprio Node.js; la fin
 | Controllo giornaliero delle cartelle di attività che sprecano disco | ✓ senza consumare token | – |
 | Input vocale che conosce gli identificatori dell'attività | ✓ automatico | Dettatura con un vocabolario che mantieni tu |
 | Interfaccia da terminale via SSH | ✓ | – |
-| Agenti su macchine remote | – | ✓ host SSH, server remoto, VM cloud |
+| Agenti su macchine remote | ✓ server SSH | ✓ host SSH, server remoto, VM cloud |
 | Bot in Slack, GitHub e Linear | – | ✓ |
 
 Misurato su un Mac con Apple silicon con [scripts/measure-resources.py](scripts/measure-resources.py): Duolo 0.2.34 contro Orca 1.4.301, ciascuno con dieci attività di Claude Code, contando i processi dell'app e i comandi git che esegue, non gli agenti. Le dimensioni di download sono di Duolo 0.2.30 e Orca 1.4.309; le dimensioni per telefono sono quella dell'App Store e quella dell'APK universale. Le funzioni di Orca sono tratte dal suo README e dal suo sito a dicembre 2026; «–» significa che non l'abbiamo trovata lì.

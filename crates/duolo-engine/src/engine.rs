@@ -2989,6 +2989,29 @@ impl Engine {
             + self.reviews.values().filter(|job| job.is_running()).count()
     }
 
+    /// What a restart would interrupt: turns under way, agents waiting for an answer, reviews, and commands running in
+    /// the user's shells. Agents between turns aren't: they resume where they were. One that never said what it is
+    /// doing counts, since it can't be told.
+    pub fn working_count(&mut self) -> usize {
+        let keys: Vec<AgentKey> = self.sessions.keys().chain(self.chats.keys()).copied().collect();
+        let at_work = |engine: &mut Self, key: AgentKey| {
+            let shell = engine.state.task(key.task).and_then(|t| t.agent(key.agent)).is_some_and(|a| a.kind.is_shell());
+            let mut untold = false;
+            if let Some(session) = engine.sessions.get_mut(&key) {
+                if session.poll_exit().is_some() {
+                    return false;
+                }
+                if shell {
+                    return session.runs_a_job();
+                }
+                untold = session.reported().is_none();
+            }
+            untold || matches!(engine.agent_status(key), AgentStatus::Running | AgentStatus::NeedsInput)
+        };
+        keys.into_iter().filter(|key| at_work(self, *key)).count()
+            + self.reviews.values().filter(|job| job.is_running()).count()
+    }
+
     pub fn has_live_sessions(&mut self) -> bool {
         self.sessions.values_mut().any(|s| s.poll_exit().is_none())
             || self.chats.values_mut().any(|c| c.poll_exit().is_none())

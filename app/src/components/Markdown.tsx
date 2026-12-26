@@ -4,6 +4,8 @@ import remarkGfm from "remark-gfm";
 
 import { api } from "../lib/api";
 import { documentPath, requestDocument } from "../lib/documentLinks";
+import { openTaskUrl } from "../lib/remoteLinks";
+import { TaskNumber } from "../lib/taskNumber";
 
 // Local targets only reach our custom components, never a WebView href or image request.
 function transform(url: string, key: string) {
@@ -47,6 +49,7 @@ const COMPONENTS: Components = {
 const NOT_URL = /[\u0080-\uffff]/;
 
 function Link({ href, children }: { href: string; children: ReactNode }) {
+  const task = useContext(TaskNumber);
   if (!/^https?:\/\//i.test(href)) {
     const path = documentPath(href);
     if (!path) return <span className="md-link-text">{children}</span>;
@@ -71,7 +74,7 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
   }
   const open = (e: MouseEvent) => {
     e.preventDefault();
-    void api.openUrl(url).catch(() => {});
+    void (task === null ? api.openUrl(url) : openTaskUrl(task, url)).catch(() => {});
   };
   return (
     <>

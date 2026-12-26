@@ -26,6 +26,14 @@ impl Error {
         Self { code: TIMED_OUT.into(), params: BTreeMap::new(), message }
     }
 
+    /// The same, naming the host: one that reports an error of its own doesn't know what the desktop calls it.
+    pub fn on_host(mut self, host: &str) -> Self {
+        if let Some(name) = self.params.get_mut("host") {
+            *name = host.to_string();
+        }
+        self
+    }
+
     pub fn code(&self) -> &str {
         &self.code
     }

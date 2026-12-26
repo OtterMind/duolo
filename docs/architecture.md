@@ -13,7 +13,8 @@
 | `duolo-pty` | 在 PTY 里运行 Agent CLI，VT 解析维护屏幕，按输出节奏和屏幕内容识别状态（规则由插件给） | portable-pty、vt100 |
 | `duolo-voice` | 语音：录麦克风发给 Duolo 服务器识别（要的话顺便整理）、生成热词和对话提示 | core |
 | `duolo-engine` | 调度：任务生命周期、worktree、Agent 启动与恢复、会话管理 | core、agent、chat、git、pty、automations（定时任务的时间表计算） |
-| `duolo-host` | 主机不需要窗口的部分：持有引擎、手机连接、插件宿主和工具网关，生成快照（`view.rs`）并运行方案、定时任务、巡检和额度循环；主机命令（`commands.rs`）、命令的错误、从登录 shell 读环境变量（`shell_env.rs`）。本机由桌面进程直接调用，WSL 等远程主机在 `duolo serve` 里运行同一份命令（见 [design/wsl-host.md](design/wsl-host.md)） | core、engine、git、link、plugin-host |
+| `duolo-host` | 主机不需要窗口的部分：持有引擎、手机连接、插件宿主和工具网关，生成快照（`view.rs`）并运行方案、定时任务、巡检和额度循环；主机命令（`commands.rs`）、命令的错误、从登录 shell 读环境变量（`shell_env.rs`）。本机由桌面进程直接调用，WSL、SSH 等远程主机在 `duolo serve` 里运行同一份命令（见 [design/wsl-host.md](design/wsl-host.md)、[design/ssh-host.md](design/ssh-host.md)） | core、engine、git、link、plugin-host、pty、ssh |
+| `duolo-ssh` | 在 SSH 主机上跑一条命令：内置客户端（`russh`）和系统的 `ssh` 两套，按用户的 ssh 配置选；`known_hosts`、登录时要问用户的事 | core、russh、tokio |
 | `duolo-app` | 桌面应用后端（Tauri）：装配宿主，提供界面命令、窗口、菜单和系统通知；连接远程主机（`hosts.rs`） | host、engine、voice、tauri |
 | `app/` | 桌面应用界面（React + xterm.js）：侧边栏、首页、任务页、语音 | 只通过 Tauri 命令访问后端 |
 | `duolo-tui` | 终端界面（`duolo tui`，适合 SSH）：自己做 VT 合成 | engine、voice、ratatui |

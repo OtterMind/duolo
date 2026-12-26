@@ -451,6 +451,14 @@ impl Session {
         tap.sink = Some(sink);
     }
 
+    /// The same, for a subscriber far away: it starts from what the terminal shows now and its recent scrollback, which
+    /// `start` gets, instead of everything printed so far. No output is missed or sent twice in between.
+    pub fn attach_mirrored(&self, sink: OutputSink, start: impl FnOnce(&[u8])) {
+        let mut parser = self.lock();
+        start(&Mirror::latest(&mut parser).bytes);
+        self.tap.lock().unwrap_or_else(|p| p.into_inner()).sink = Some(sink);
+    }
+
     pub fn detach(&self) {
         self.tap.lock().unwrap_or_else(|p| p.into_inner()).sink = None;
     }
@@ -563,6 +571,19 @@ impl Session {
     pub fn shows_dialog(&self) -> bool {
         let tail = self.with_screen(|screen| tail_text(screen, DETECT_TAIL_LINES));
         shows_dialog(&self.rules, &tail)
+    }
+
+    /// Whether a shell has a command running in the foreground: the terminal is another process group's then. True on
+    /// Windows, which doesn't tell.
+    pub fn runs_a_job(&self) -> bool {
+        #[cfg(unix)]
+        {
+            let front = self.master.as_ref().and_then(|master| master.process_group_leader());
+            let shell = self.pid.and_then(|pid| i32::try_from(pid).ok());
+            matches!((front, shell), (Some(front), Some(shell)) if front > 0 && front != shell)
+        }
+        #[cfg(not(unix))]
+        true
     }
 
     /// How long since it last wrote anything.

@@ -58,6 +58,8 @@ pub struct AppState {
     setup: setup::Setup,
     /// The terminals the UI watches on remote hosts.
     terminals: hosts::Terminals,
+    /// What connections to servers ask the user.
+    questions: hosts::Questions,
     /// 系统通知和 Dock 图标上的数字。
     alerts: alerts::Alerts,
     /// Running without a window, with a tray icon (see `background`).
@@ -82,6 +84,7 @@ impl AppState {
             asking_quit: AtomicBool::new(false),
             setup: setup::Setup::default(),
             terminals: Default::default(),
+            questions: Default::default(),
             alerts: alerts::Alerts::new(alerts::NotifyPrefs::from_settings(&settings)),
             background: background::Background::default(),
             awake: platform::KeepAwake::default(),
@@ -112,6 +115,10 @@ impl<T> OrInternal<T> for Result<T, tauri::Error> {
 }
 
 fn main() {
+    // `ssh` runs this program to ask for a password (see duolo_ssh::askpass): asks the Duolo that started it.
+    if let Some(code) = duolo_ssh::askpass::run_if_asked() {
+        std::process::exit(code);
+    }
     // Agent 运行钩子时用的就是这个程序（见 duolo_core::hook）：写下事件就退出，什么界面都不开。
     if std::env::args_os().nth(1).is_some_and(|arg| arg == duolo_core::hook::HOOK_ARG) {
         return duolo_core::hook::run();
@@ -294,6 +301,16 @@ fn main() {
             hosts::host_reconnect,
             hosts::wsl_detect,
             hosts::host_add_wsl,
+            hosts::ssh_names,
+            hosts::host_add_ssh,
+            hosts::host_answer,
+            hosts::host_update,
+            hosts::host_stop_agents,
+            hosts::hosts_try_now,
+            hosts::host_forward,
+            hosts::host_forwards,
+            hosts::host_end_forward,
+            hosts::host_open_vscode,
             hosts::host_remove,
             hosts::host_log,
             hosts::host_reveal,

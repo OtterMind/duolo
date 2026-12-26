@@ -397,8 +397,8 @@ ${row("site.cmpRowUsage", yes(), them("site.cmpOrcaUsage"), none)}
 ${row("site.cmpSurfaces", yes(), yes(), none)}
 ${row("site.cmpSchedule", yes(), yes(), none)}
 ${row("site.cmpRowSsh", yes(), them("site.cliLabel"), none)}
+${row("site.cmpRemote", yes(), them("site.cmpOrcaRemote"), them("site.cmpRemoteT3"))}
 <tr class="grp"><td colspan="4">${tr("site.cmpTheirs")}</td></tr>
-${row("site.cmpRemote", none, them("site.cmpOrcaRemote"), them("site.cmpRemoteT3"))}
 ${row("site.cmpBots", none, yes(), none)}
 ${row("site.cmpWeb", none, none, yes())}
 </tbody></table></div>

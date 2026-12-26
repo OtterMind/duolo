@@ -102,7 +102,7 @@ Aplikasi Electron membawa Chromium dan Node.js sendiri; jendela Duolo memakai We
 | Pemeriksaan harian folder tugas yang membuang ruang disk | ✓ tanpa memakai token | – |
 | Input suara yang mengetahui nama dalam kode tugas | ✓ otomatis | Dikte dengan kosakata yang Anda kelola |
 | Antarmuka terminal lewat SSH | ✓ | – |
-| Agen di mesin jarak jauh | – | ✓ host SSH, server jarak jauh, VM cloud |
+| Agen di mesin jarak jauh | ✓ server SSH | ✓ host SSH, server jarak jauh, VM cloud |
 | Bot di Slack, GitHub, dan Linear | – | ✓ |
 
 Diukur di Mac Apple silicon dengan [scripts/measure-resources.py](scripts/measure-resources.py): Duolo 0.2.34 melawan Orca 1.4.301, masing-masing dengan sepuluh tugas Claude Code, menghitung proses aplikasi itu sendiri dan perintah git yang dijalankannya, bukan agennya. Ukuran unduhan adalah Duolo 0.2.30 dan Orca 1.4.309; ukuran ponsel adalah ukuran di App Store dan APK universal. Fitur Orca diambil dari README dan situs webnya pada Desember 2026; "–" berarti kami tidak menemukannya di sana.

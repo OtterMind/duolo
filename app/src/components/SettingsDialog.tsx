@@ -20,7 +20,7 @@ import {
   type VoiceSettings,
 } from "../lib/api";
 import { agentOptions, defaultChoice, rememberChoice } from "../lib/agents";
-import { composing, isMac, isWindows, kbd, VOICE_SHORTCUTS } from "../lib/platform";
+import { composing, isMac, kbd, VOICE_SHORTCUTS } from "../lib/platform";
 import { agentEnabled, allPlugins, pluginName, pluginOf } from "../lib/plugins";
 import { FONT_SIZES, setTerminalFontSize, terminalFontSize } from "../lib/terminalFont";
 import { AccessRows } from "./SystemAccess";
@@ -28,10 +28,10 @@ import { AccountSettings } from "./AccountSettings";
 import { AgentSettings } from "./AgentSettings";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { PhoneSettings } from "./PhoneSettings";
-import { WslSettings } from "./WslSettings";
+import { HostSettings } from "./SshSettings";
 import { PluginSettings } from "./PluginSettings";
 
-type Tab = "general" | "appearance" | "agents" | "voice" | "phone" | "wsl" | "accounts" | "plugins" | "about";
+type Tab = "general" | "appearance" | "agents" | "voice" | "phone" | "hosts" | "accounts" | "plugins" | "about";
 
 const TAB_KEY = "duolo.settingsTab";
 
@@ -79,7 +79,7 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
   accounts: ["account.autoSwitch", "account.freshSession", "account.add", "usage.title"],
   voice: ["settings.voiceOn", "settings.hotkey", "settings.voiceWords"],
   phone: ["phone.pair", "phone.paired", "phone.localhost", "phone.hidePreviews"],
-  wsl: ["wsl.intro", "wsl.use", "wsl.notInstalled", "host.viewLog"],
+  hosts: ["ssh.title", "ssh.intro", "ssh.ports", "host.viewLog", "settings.wsl"],
   plugins: [],
   about: [
     "settings.checkUpdates",
@@ -143,8 +143,7 @@ export function SettingsDialog({
       items: [
         { id: "voice", label: t("settings.voice"), icon: Mic },
         { id: "phone", label: t("settings.phone"), icon: Smartphone },
-        // WSL exists only on Windows; elsewhere the page isn't there at all.
-        ...(isWindows ? [{ id: "wsl" as const, label: t("settings.wsl"), icon: Server }] : []),
+        { id: "hosts", label: t("settings.hosts"), icon: Server },
       ],
     },
     {
@@ -272,7 +271,7 @@ export function SettingsDialog({
             )}
             {tab === "voice" && <Voice onError={onError} />}
             {tab === "phone" && <PhoneSettings onError={onError} />}
-            {tab === "wsl" && <WslSettings onError={onError} />}
+            {tab === "hosts" && <HostSettings onError={onError} />}
             {tab === "accounts" && <AccountSettings key={accountPlugins.revision} onError={onError} />}
             {tab === "agents" && <AgentSettings env={env} onError={onError} />}
             {tab === "plugins" && <PluginSettings onError={onError} />}

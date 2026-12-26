@@ -1,7 +1,7 @@
 // 后端命令的类型化封装。类型与 crates/duolo-host/src/view.rs 保持一致。
 
 import { Channel, invoke as invokeLocal } from "@tauri-apps/api/core";
-import { attachRemote, historyOn, hostCall, merge, remoteTask, route, sameHost, taskOn } from "./hosts";
+import { attachRemote, historyOn, hostCall, merge, remoteTask, route, sameHost, setHostMode, taskOn } from "./hosts";
 
 /** A host command on the host `task` runs on: a remote one's, or this computer's without a remote task. */
 function onHostOf<T>(task: number | undefined, cmd: string, args: Record<string, unknown>): Promise<T> {
@@ -478,7 +478,7 @@ export interface SessionTurn {
 }
 
 export interface Project {
-  /** The remote host it is on (a WSL distro, `wsl:<name>`); absent for this computer. Added by `hosts.ts`. */
+  /** The remote host it is on (a WSL distro, `wsl:<name>`, or a server, `ssh:<name>`); absent for this computer. Added by `hosts.ts`. */
   host?: string;
   id: string;
   name: string;
@@ -574,6 +574,26 @@ export interface AutomationInput {
 export interface TaskToolbar {
   hidden: string[];
   order: string[];
+}
+
+/** How a server is reached (`duolo_ssh::Mode`). */
+export type SshMode = "auto" | "builtin" | "system";
+
+/** What connecting to a server asks the user (`duolo_ssh::Question`), as the `host-question` event. */
+export interface HostQuestion {
+  id: number;
+  host: string;
+  name: string;
+  question: {
+    /** `notice` takes no answer: the user has something to do meanwhile. */
+    kind: "password" | "passphrase" | "code" | "hostKey" | "notice";
+    /** An account, a key file, a fingerprint, or the server's own words. */
+    detail: string;
+    /** The answer may be shown while typed. */
+    visible: boolean;
+    /** The answer before was refused. */
+    again: boolean;
+  };
 }
 
 /** A WSL distro (`duolo_host::wsl::Distro`). */
@@ -1861,7 +1881,7 @@ export const api = {
   taskPullRequests: (task: number) => invoke<RepoPr[]>("task_pull_requests", { task }),
   createPr: (task: number, message: string, title: string, body: string, base: string, draft = false) =>
     invoke<PullRequest>("create_pr", { task, message, title, body, base, draft }),
-  /** Shows a folder or file in Finder / File Explorer; on a remote `host`, through `\\wsl.localhost`. */
+  /** Shows a folder or file in Finder / File Explorer; on a WSL `host`, through `\\wsl.localhost`. */
   reveal: (path: string, host?: string) =>
     host ? invokeLocal<void>("host_reveal", { host, path }) : invokeLocal<void>("reveal", { path }),
   openDocument: (path: string, { worktree, host }: Pick<Task, "worktree" | "host">, terminal?: AgentRef) =>
@@ -1885,7 +1905,7 @@ export const api = {
   checkAgentUpdates: () => invoke<boolean>("check_agent_updates"),
   setCheckAgentUpdates: (on: boolean) => invoke<void>("set_check_agent_updates", { on }),
   appInfo: () => invoke<{ version: string; dataDir: string; configFile: string }>("app_info"),
-  /** A terminal in a folder; on a remote `host`, a shell in its distro. */
+  /** A terminal in a folder; on a remote `host`, a shell there. */
   openTerminal: (path: string, host?: string) =>
     host ? invokeLocal<void>("host_open_terminal", { host, path }) : invokeLocal<void>("open_terminal", { path }),
   /** 剪贴板里的文件或图片对应的路径（复制的图片先存成临时 PNG）；只有文字时为空。 */
@@ -1956,6 +1976,31 @@ export const api = {
   /** Disconnects a remote host and takes it off the list; its projects stay on it. */
   hostRemove: (host: string) => invokeLocal<void>("host_remove", { host }),
   hostReconnect: (host: string) => invokeLocal<void>("host_reconnect", { host }),
+  /** The names in the user's `~/.ssh/config`. */
+  sshNames: () => invokeLocal<string[]>("ssh_names"),
+  /**
+   * Adds a server as a host and connects it, or connects it another way; returns its id (`ssh:<user@host>`). `mode`
+   * null: the one it has, for a server that is listed already.
+   */
+  hostAddSsh: (target: string, mode: SshMode | null) =>
+    invokeLocal<string>("host_add_ssh", { target, mode }).then((host) => {
+      if (mode) setHostMode(host, mode);
+      return host;
+    }),
+  /** Answers a `host-question`; null when the user closed it. */
+  hostAnswer: (id: number, answer: string | null) => invokeLocal<void>("host_answer", { id, answer }),
+  /** Replaces the older Duolo on a server; its agents are interrupted and resume. */
+  hostUpdate: (host: string) => invokeLocal<void>("host_update", { host }),
+  /** Stops every agent on a server and disconnects. */
+  hostStopAgents: (host: string) => invokeLocal<void>("host_stop_agents", { host }),
+  /** Servers waiting to be connected again are tried now. */
+  hostsTryNow: () => invokeLocal<void>("hosts_try_now"),
+  /** Opens a port of the server's `localhost` on this computer; returns the port here. */
+  hostForward: (host: string, port: number) => invokeLocal<number>("host_forward", { host, port }),
+  /** A server's forwarded ports: each on it, and the one here. */
+  hostForwards: (host: string) => invokeLocal<[number, number][]>("host_forwards", { host }),
+  hostEndForward: (host: string, port: number) => invokeLocal<void>("host_end_forward", { host, port }),
+  hostOpenVscode: (host: string, path: string) => invokeLocal<void>("host_open_vscode", { host, path }),
   /** The end of a remote host's own log. */
   hostLog: (host: string) => invokeLocal<string>("host_log", { host }),
 

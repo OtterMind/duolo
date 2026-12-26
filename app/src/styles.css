@@ -510,6 +510,33 @@ body.is-resizing * {
   color: var(--faint);
   font-size: 12px;
 }
+/* A host that isn't connected yet, in place of its projects. */
+.side-host {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 12px;
+  color: var(--dim);
+  font-size: 12px;
+  text-align: left;
+}
+.side-host svg {
+  flex: none;
+  margin-top: 1px;
+}
+.side-host.is-failed svg {
+  color: var(--danger-text);
+}
+.side-host-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.side-host small {
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.4;
+}
 /* A task being made: no actions yet, its spinner where the state goes. */
 .task-row.is-preparing {
   cursor: default;
@@ -2051,7 +2078,48 @@ body.is-resizing * {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-/* Settings → WSL, and remote hosts in the sidebar */
+/* Settings → Remote hosts, and remote hosts in the sidebar */
+.ssh-add {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.ssh-add .text-input {
+  flex: 1;
+  min-width: 0;
+}
+.ssh-server {
+  flex-wrap: wrap;
+}
+/* What went wrong takes the row, the buttons the next one. */
+.ssh-failed {
+  flex-basis: 100%;
+}
+.ssh-ports {
+  min-height: 0;
+  padding-top: 0;
+}
+.ssh-port-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.ssh-port {
+  display: inline-flex;
+  align-items: center;
+}
+.ssh-port-input {
+  width: 72px;
+  height: 26px;
+}
+.host-question .text-input {
+  width: 100%;
+}
+.host-question-detail {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
 .wsl-distro + .wsl-distro {
   border-top: 1px solid var(--line);
 }
@@ -2087,6 +2155,9 @@ body.is-resizing * {
   user-select: text;
 }
 .add-host {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-bottom: 10px;
 }
 .add-host select {

@@ -102,7 +102,7 @@ Une application Electron embarque son propre Chromium et son propre Node.js ; la
 | Vérification quotidienne des dossiers de tâches qui gaspillent le disque | ✓ sans dépenser de tokens | – |
 | Saisie vocale qui connaît les identifiants de la tâche | ✓ automatique | Dictée avec un vocabulaire que vous entretenez |
 | Interface terminal via SSH | ✓ | – |
-| Agents sur des machines distantes | – | ✓ hôtes SSH, serveur distant, VM cloud |
+| Agents sur des machines distantes | ✓ serveurs SSH | ✓ hôtes SSH, serveur distant, VM cloud |
 | Bots dans Slack, GitHub et Linear | – | ✓ |
 
 Mesuré sur un Mac Apple silicon avec [scripts/measure-resources.py](scripts/measure-resources.py) : Duolo 0.2.34 contre Orca 1.4.301, chacun avec dix tâches Claude Code, en comptant les processus propres à l’application et les commandes git qu’elle lance, sans les agents. Les tailles de téléchargement sont celles de Duolo 0.2.30 et d’Orca 1.4.309 ; les tailles mobiles sont celle de l’App Store et celle de l’APK universel. Les fonctionnalités d’Orca proviennent de son README et de son site en décembre 2026 ; « – » signifie que nous ne l’y avons pas trouvée.

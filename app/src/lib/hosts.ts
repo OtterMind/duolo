@@ -1,5 +1,6 @@
 /**
- * Remote hosts in the UI (docs/design/wsl-host.md): a WSL distro's projects and tasks next to this computer's.
+ * Remote hosts in the UI (docs/design/wsl-host.md, docs/design/ssh-host.md): a WSL distro's or a server's projects and
+ * tasks next to this computer's.
  *
  * The rest of the UI keeps using plain task numbers and project ids. A remote task's number is
  * `hostIndex × 2³² + its number on the host` (local ones never get that high), and a remote project's id is
@@ -9,7 +10,7 @@
 import { useEffect, useState } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { Automation, CommandResult, Project, SessionHistory, Snapshot, Task, TaskEvent } from "./api";
+import type { Automation, CommandResult, Project, SessionHistory, Snapshot, SshMode, Task, TaskEvent } from "./api";
 
 /** Remote task numbers start here. */
 export const REMOTE_BASE = 2 ** 32;
@@ -28,6 +29,8 @@ export interface HostInfo {
   id: string;
   name: string;
   status: HostStatus;
+  /** How the user wants a server reached (`ssh:` hosts). */
+  mode?: SshMode;
   driveMounts?: string[];
 }
 
@@ -156,6 +159,13 @@ export function watchHosts(watch: () => void): () => void {
   return () => void watchers.delete(watch);
 }
 
+/** The remote hosts as the backend has them, for startup, before their first status arrives. Makes their task numbers known. */
+export async function knownHosts(): Promise<HostInfo[]> {
+  const list = await invoke<HostInfo[]>("hosts_list").catch(() => [] as HostInfo[]);
+  list.forEach((host) => hostIndex(host.id));
+  return list;
+}
+
 /** The remote hosts and their statuses, kept up to date. */
 export function useHosts(): HostInfo[] {
   const [list, setList] = useState(hosts);
@@ -171,6 +181,14 @@ export function useHosts(): HostInfo[] {
 /** A remote host's status (`undefined` for this computer or one not heard of). */
 export function hostStatus(host: string | undefined): HostStatus | undefined {
   return host ? statuses.get(host)?.status : undefined;
+}
+
+const connected = new Set<(host: string) => void>();
+
+/** Calls `then` each time a host is connected: what was watched on it before has to be asked for again. */
+export function onHostConnected(then: (host: string) => void): () => void {
+  connected.add(then);
+  return () => void connected.delete(then);
 }
 
 /** Waits until `host` is connected, or fails with its reason. */
@@ -201,6 +219,58 @@ export function hostCall<T>(host: string, method: string, args: Record<string, u
 const RESULT_TASK = new Set(["fork_task", "save_automation", "create_task", "import_session"]);
 /** The last message sent to each remote task (`host:task`): the next goes once it has, images and all. */
 const messageLanes = new Map<string, Promise<unknown>>();
+/**
+ * What goes into a remote task's terminals, and what starts another session there: in the order it came, as
+ * `in_order.rs` keeps it on this computer. Calls to a host run side by side, where key presses change places.
+ */
+const IN_ORDER = new Set([
+  "write", "newline", "flush_queued", "clear_queued", "insert_context", "send_chat_context", "send_text",
+  "send_dictated", "restart_agent", "resume_earlier_session", "chat_new_session", "chat_sign_in", "set_task_account",
+]);
+interface Waiting {
+  cmd: string;
+  args: Record<string, unknown>;
+  run(args: Record<string, unknown>): Promise<unknown>;
+  settle: { resolve(result: unknown): void; reject(error: unknown): void }[];
+}
+/** What waits per remote task (`host:task`) while a call for it is on its way. */
+const inOrder = new Map<string, Waiting[]>();
+
+/** Runs a call after those before it of the same lane. Key presses that waited go together. */
+function afterTheRest(lane: string, cmd: string, args: Record<string, unknown>, run: Waiting["run"]): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const waiting = inOrder.get(lane);
+    const last = waiting?.[waiting.length - 1];
+    const same = last?.cmd === cmd && last.args.agent === args.agent && last.args.scroll === args.scroll;
+    if (cmd === "write" && last && same) {
+      last.args = { ...last.args, data: `${last.args.data}${args.data}` };
+      last.settle.push({ resolve, reject });
+      return;
+    }
+    const call: Waiting = { cmd, args, run, settle: [{ resolve, reject }] };
+    if (waiting) return void waiting.push(call);
+    inOrder.set(lane, [call]);
+    void runLane(lane);
+  });
+}
+
+async function runLane(lane: string) {
+  const waiting = inOrder.get(lane)!;
+  for (let call = waiting.shift(); call; call = waiting.shift()) {
+    try {
+      const result = await call.run(call.args);
+      call.settle.forEach((s) => s.resolve(result));
+    } catch (error) {
+      call.settle.forEach((s) => s.reject(error));
+      if (call.cmd !== "write" && call.cmd !== "newline") continue;
+      // Keys that didn't arrive: the ones typed after them would mean something else without them.
+      const typed = (c: Waiting) => c.cmd === "write" || c.cmd === "newline";
+      while (waiting.length > 0 && typed(waiting[0])) waiting.shift()!.settle.forEach((s) => s.reject(error));
+    }
+  }
+  inOrder.delete(lane);
+}
+
 /** Commands whose `id` is an automation's. */
 const AUTOMATION = new Set(["save_automation", "remove_automation", "set_automation_enabled", "run_automation"]);
 
@@ -241,10 +311,11 @@ export function route(cmd: string, args?: Record<string, unknown>): Promise<unkn
   // Images are kept on this computer: the host gets its own copies first, for its agent to read.
   const command = out.command as Record<string, unknown> | undefined;
   const images = (command?.images ?? out.images) as unknown[] | null | undefined;
-  const call = () =>
+  const send = (args: Record<string, unknown>) =>
     (images?.length ? invoke<void>("host_put_images", { host: on, images }) : Promise.resolve()).then(() =>
-      invoke<unknown>("host_call", { host: on, method: cmd, args: out }),
+      invoke<unknown>("host_call", { host: on, method: cmd, args }),
     );
+  const call = () => (IN_ORDER.has(cmd) ? afterTheRest(`${on}:${out.task}`, cmd, out, send) : send(out));
   // A task's messages arrive in the order sent: one whose images are still going holds back the next.
   const lane = cmd === "execute" && command?.type === "send_message" ? `${on}:${command.task}` : null;
   let done: Promise<unknown>;
@@ -323,6 +394,8 @@ let remerge = () => {};
 
 export async function followHosts(changed: () => void): Promise<UnlistenFn> {
   remerge = changed;
+  // Told by an event while the list below is on its way: that is newer than what the list says.
+  const heard = new Set<string>();
   const offs = await Promise.all([
     listen<{ host: string; snapshot: Snapshot }>("host-snapshot", ({ payload }) => {
       hostIndex(payload.host);
@@ -330,9 +403,14 @@ export async function followHosts(changed: () => void): Promise<UnlistenFn> {
       changed();
     }),
     listen<{ host: string; status: HostStatus }>("host-status", ({ payload }) => {
+      heard.add(payload.host);
       const known = statuses.get(payload.host);
-      setHostStatus({ id: payload.host, name: known?.name ?? payload.host, status: payload.status });
-      if (payload.status.state === "connected") void fetchSnapshot(payload.host, changed);
+      const name = known?.name ?? payload.host.replace(/^(wsl|ssh):/, "");
+      setHostStatus({ id: payload.host, name, mode: known?.mode, status: payload.status });
+      if (payload.status.state === "connected") {
+        void fetchSnapshot(payload.host, changed);
+        connected.forEach((then) => then(payload.host));
+      }
       // A removed host's projects go; a failed one's stay, shown as unreachable, until it is back.
       if (payload.status.state === "stopped" && !known) setRemote(payload.host, null);
       changed();
@@ -342,12 +420,34 @@ export async function followHosts(changed: () => void): Promise<UnlistenFn> {
       void emit("task-events", numberEvents(payload.host, payload.events));
     }),
   ]);
+  heard.clear();
   for (const host of await invoke<HostInfo[]>("hosts_list").catch(() => [] as HostInfo[])) {
+    const known = heard.has(host.id) ? statuses.get(host.id) : undefined;
+    if (known) {
+      // The same object: its drive mounts may still be on their way (`fetchSnapshot`).
+      Object.assign(known, { name: host.name, mode: host.mode });
+      continue;
+    }
     setHostStatus(host);
     if (host.status.state === "connected") void fetchSnapshot(host.id, changed);
   }
   hostsChanged();
   return () => offs.forEach((off) => off());
+}
+
+/** Whether a remote task may still show up: its host is being connected, or was and its tasks are on their way. */
+export function mayAppear(task: number): boolean {
+  const host = taskOn(task)?.host;
+  const state = host && statuses.get(host)?.status.state;
+  // Not heard of yet is on its way too: `followHosts` is asking.
+  return !!host && state !== "failed" && state !== "stopped" && !(state === "connected" && remote.has(host));
+}
+
+/** The user chose how a server is reached. */
+export function setHostMode(host: string, mode: SshMode) {
+  const known = statuses.get(host);
+  if (known) setHostStatus({ ...known, mode });
+  hostsChanged();
 }
 
 /** A host was taken off the list: its projects go from the sidebar. */
@@ -389,4 +489,5 @@ export function resetHosts() {
   byIndex.clear();
   remote.clear();
   statuses.clear();
+  inOrder.clear();
 }

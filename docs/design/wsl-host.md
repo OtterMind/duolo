@@ -2,7 +2,7 @@
 
 目标：Windows 上的 Duolo 能把项目放进 WSL 的 Linux 发行版里跑——worktree、git、Agent、终端、测试都在 Linux 里原生运行，
 界面、语音、通知、手机仍由 Windows 上的 Duolo 负责。做法是在发行版里跑一个不带界面的 `duolo serve`，桌面应用通过
-`wsl.exe` 的标准输入输出和它说话。WSL 是"远程主机"的第一种，以后 SSH 主机用同一套（换成 `ssh host duolo serve --stdio`）。
+`wsl.exe` 的标准输入输出和它说话。WSL 是"远程主机"的第一种；SSH 主机用同一套协议，见 [ssh-host.md](ssh-host.md)。
 
 **硬约束**：Mac、Linux 用户，以及不用 WSL 的 Windows 用户，体验、性能、安装包大小都不变（第六节逐条列出怎么保证、怎么验收）。
 

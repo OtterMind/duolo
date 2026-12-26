@@ -1,11 +1,14 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { afterEach, expect, it, vi } from "vitest";
 
 import "../styles.css";
 import { App } from "../App";
 import type { Snapshot, Task } from "../lib/api";
+import { remoteTask, resetHosts, type HostInfo, type HostStatus } from "../lib/hosts";
+import { loadLayout, saveLayout } from "../lib/layout";
 import { isMac } from "../lib/platform";
 import { markAccessSeen } from "../lib/systemAccess";
 
@@ -23,6 +26,7 @@ afterEach(async () => {
   document.documentElement.classList.remove("mac", "pc");
   localStorage.clear();
   clearMocks();
+  resetHosts();
 });
 
 function makeTask(id: number, title: string, status: "idle" | "needs_input" = "idle"): Task {
@@ -80,7 +84,7 @@ function makeTask(id: number, title: string, status: "idle" | "needs_input" = "i
   };
 }
 
-function mockApp(tasks: Task[]) {
+function mockApp(tasks: Task[], servers: HostInfo[] = [], theirs: Task[] = []) {
   mockWindows("main");
   markAccessSeen("intro");
   const snap: Snapshot = {
@@ -101,7 +105,10 @@ function mockApp(tasks: Task[]) {
       if (cmd === "snapshot") return snap;
       if (cmd === "take_open_request") return null;
       if (cmd === "next_desktop_prompt") return null;
-      if (cmd === "hosts_list") return [];
+      if (cmd === "hosts_list") return servers;
+      if (cmd === "host_call") {
+        return { ...snap, projects: [{ id: "far", name: "far", root: "/far", setup: null, tasks: theirs }] };
+      }
       if (cmd === "plugins") return { plugins: [] };
       if (cmd === "account_plugins") return { tokens: false, usage: false };
       if (cmd === "agent_defaults") return { writer: "writer", reviewer: "reader", permission: "own", surface: "terminal" };
@@ -198,4 +205,40 @@ it("clears macOS traffic lights when collapsed and only pads the top-left pane i
   // Expanding restores normal padding on the top-left topbar as well.
   await act(async () => toggle.click());
   expect(parseFloat(getComputedStyle(leftTopbar).paddingLeft)).toBe(18);
+});
+
+it("opens this computer's latest task when the server of the last one can't be reached, or lost it", async () => {
+  const connected: HostStatus = { state: "connected", os: "linux", arch: "x86_64" };
+  const error = { code: "sshUnreachable", params: { host: "box", detail: "" }, message: "" };
+  const start = async (status: HostStatus, theirs: Task[]) => {
+    const last = remoteTask("ssh:box", 7);
+    saveLayout({ task: last, grid: [], ratio: 0.5, sizes: null });
+    mockApp([makeTask(1, "Older"), makeTask(2, "Latest")], [{ id: "ssh:box", name: "box", status: { state: "connecting" } }], theirs);
+    const host = document.body.appendChild(document.createElement("div"));
+    host.style.cssText = "width: 1200px; height: 700px;";
+    root = createRoot(host);
+    await act(async () => root!.render(<App />));
+    await vi.waitFor(() => expect(document.querySelector(".sidebar")).not.toBeNull());
+    // Still connecting: nothing is opened over it.
+    await act(async () => new Promise((done) => setTimeout(done, 100)));
+    expect(loadLayout().task).toBe(last);
+    expect(document.querySelector('[data-part="terminal"]')).toBeNull();
+    expect(document.querySelector(".side-host")?.textContent).toBe("boxConnecting…");
+    await act(async () => emit("host-status", { host: "ssh:box", status }));
+    await act(async () => new Promise((done) => setTimeout(done, 100)));
+    const opened = loadLayout().task;
+    const shown = document.querySelector('[data-part="terminal"]') !== null;
+    // A server that can't be reached is told of, not left out; once connected its projects stand there instead.
+    expect(document.querySelectorAll(".side-host.is-failed")).toHaveLength(status.state === "failed" ? 1 : 0);
+    expect(document.querySelectorAll(".side-host")).toHaveLength(status.state === "failed" ? 1 : 0);
+    await act(async () => root!.unmount());
+    root = null;
+    document.body.innerHTML = "";
+    resetHosts();
+    return { opened, shown, last };
+  };
+  const back = await start(connected, [makeTask(7, "Far")]);
+  expect(back).toEqual({ opened: back.last, shown: true, last: back.last });
+  expect(await start({ state: "failed", error }, [])).toMatchObject({ opened: 2, shown: true });
+  expect(await start(connected, [makeTask(8, "Another")])).toMatchObject({ shown: true });
 });

@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEven
 import { AlertCircle, Check, Copy, Ellipsis, FolderPlus, History, Info, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { errorMessage, useI18n } from "../i18n";
 import { api, type HistoricalSession, type Project, type SessionTurn } from "../lib/api";
+import { folderEntry } from "../lib/folderMenu";
 import { hosts, projectOn } from "../lib/hosts";
+import { isSsh } from "../lib/remoteLinks";
 import { useModalFocus } from "../lib/modal";
-import { isMac } from "../lib/platform";
 import { AgentIcon } from "./AgentIcon";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
 
@@ -253,10 +254,10 @@ export function SessionHistoryDialog(props: Props) {
     { label: t("history.copyId"), run: () => copy("id", row.id) },
     ...(row.log ? [
       { label: t("history.copyLog"), run: () => copy("log", row.log!) },
-      { label: t("history.revealLog"), run: () => void api.reveal(row.log!, row.host).catch(setError) },
+      ...(isSsh(row.host) ? [] : [{ label: t("history.revealLog"), run: () => void api.reveal(row.log!, row.host).catch(setError) }]),
     ] : []),
     { sep: true },
-    { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(row.folder, row.host).catch(setError) },
+    folderEntry(t, row.folder, row.host, setError),
     { label: t("task.openTerminal"), run: () => void api.openTerminal(row.folder, row.host).catch(setError) },
     { sep: true },
     { label: t("history.details"), run: () => { setSelected(keyOf(row)); setDetails(true); } },

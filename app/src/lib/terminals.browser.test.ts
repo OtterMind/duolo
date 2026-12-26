@@ -3,9 +3,10 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import "../styles.css";
 import { api } from "./api";
+import { remoteTask } from "./hosts";
 import { bindDocuments, type DocumentChoice } from "./documentLinks";
 import { isMac, isWindows } from "./platform";
-import { attach, closeShell, disposeTask, fit, inputBlock, mount, terminalFor } from "./terminals";
+import { attach, closeShell, disposeTask, fit, inputBlock, mount, reattachHost, terminalFor } from "./terminals";
 
 it("opens OSC 8 targets and wrapped file paths on click but not on drag", async () => {
   const ref = { task: 14, agent: 0 };
@@ -649,6 +650,47 @@ it("keeps shell terminals top-aligned when mounted with bottomAlign disabled", a
   } finally {
     unmount();
     disposeTask(ref.task);
+    host.remove();
+  }
+});
+
+it("shows a terminal opened while its server was away once that is back", async () => {
+  const ref = { task: remoteTask("ssh:box", 3), agent: 0 };
+  const connect = vi.spyOn(api, "attach").mockRejectedValue({ code: "hostNotConnected" });
+  try {
+    await expect(attach(ref, 4)).rejects.toMatchObject({ code: "hostNotConnected" });
+    // Gone again under the first try.
+    reattachHost("ssh:box");
+    await new Promise((done) => setTimeout(done, 10));
+    connect.mockResolvedValue(undefined);
+    reattachHost("ssh:box");
+    expect(connect.mock.calls.map(([, session]) => session)).toEqual([4, 4, 4]);
+  } finally {
+    connect.mockRestore();
+    disposeTask(ref.task);
+  }
+});
+
+it("gives a server its terminals' sizes again once it is back, but only those on screen", async () => {
+  const [shown, hidden] = [3, 4].map((id) => ({ task: remoteTask("ssh:box", id), agent: 0 }));
+  const host = document.body.appendChild(document.createElement("div"));
+  host.style.cssText = "width: 640px; height: 320px;";
+  const connect = vi.spyOn(api, "attach").mockResolvedValue(undefined);
+  const resize = vi.spyOn(api, "resize").mockResolvedValue(undefined);
+  const unmount = mount(shown, host);
+  try {
+    const size = fit(shown)!;
+    await attach(shown, 1);
+    await attach(hidden, 1);
+    // Another computer had it at another size, or it was changed here while the server was away.
+    reattachHost("ssh:box");
+    expect(resize.mock.calls).toEqual([[shown, size.rows, size.cols]]);
+  } finally {
+    unmount();
+    connect.mockRestore();
+    resize.mockRestore();
+    disposeTask(shown.task);
+    disposeTask(hidden.task);
     host.remove();
   }
 });

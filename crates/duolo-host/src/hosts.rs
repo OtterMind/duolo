@@ -1,41 +1,43 @@
-//! The remote hosts the desktop app connects to (docs/design/wsl-host.md): which there are (`hosts.json`), starting
-//! each one's `duolo serve --stdio`, its connection state, and passing the UI's commands on to it. The local host
-//! is not here: the desktop runs it in its own process.
+//! The remote hosts the desktop app connects to (docs/design/wsl-host.md, docs/design/ssh-host.md): which there are
+//! (`hosts.json`), starting each one's `duolo serve`, its connection state, and passing the UI's commands on to it. The
+//! local host is not here: the desktop runs it in its own process.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::BufReader;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream};
 use std::process::{Child, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use duolo_core::proctree::ProcessTree;
 use duolo_core::{Paths, UserError};
 use duolo_plugin_host::node::HttpFetch;
+use duolo_ssh::{Answer, Ask, Cancel, Question, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::client::Remote;
-use crate::{commands, wsl, Error, Res};
+use crate::client::{Forward, Remote};
+use crate::{commands, ssh, wsl, Error, Res};
 
 /// One remote host as `hosts.json` lists it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostEntry {
-    /// Stable and unique: `wsl:<distro>`, or a name of its own for a command.
+    /// Stable and unique: `wsl:<distro>`, `ssh:<user@host>`, or a name of its own for a command.
     pub id: String,
     /// What the UI shows.
     pub name: String,
     pub launch: Launch,
 }
 
-/// How to start a host's `duolo serve --stdio`.
+/// How to start a host's `duolo serve`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Launch {
     /// A program run as given, which speaks the protocol on its standard input and output: `duolo serve --stdio`
-    /// itself (for development and tests), or through `ssh` later.
+    /// itself, for development and tests.
     Command {
         program: String,
         #[serde(default)]
@@ -45,6 +47,12 @@ pub enum Launch {
     },
     /// `duolo serve` of this build in a WSL distro, through `wsl.exe` (see `crate::wsl`).
     Wsl { distro: String },
+    /// `duolo serve --attach` of this build on a server (see `crate::ssh`): `target` as `duolo_ssh::Target` writes it.
+    Ssh {
+        target: String,
+        #[serde(default)]
+        mode: duolo_ssh::Mode,
+    },
 }
 
 /// `hosts.json`.
@@ -79,6 +87,28 @@ impl HostsFile {
     pub fn save(&self, paths: &Paths) -> Result<()> {
         duolo_core::store::save_json(&paths.hosts_file(), self)
     }
+
+    /// The server `target` names, added unless it is there already. Without a `mode`, one that is there keeps its own.
+    pub fn add_ssh(&mut self, target: &Target, mode: Option<duolo_ssh::Mode>) -> HostEntry {
+        let id = ssh::host_id(target);
+        let at = self.hosts.iter().position(|h| h.id == id);
+        let own = match at.map(|at| &self.hosts[at].launch) {
+            Some(Launch::Ssh { mode, .. }) => *mode,
+            _ => duolo_ssh::Mode::Auto,
+        };
+        let launch = Launch::Ssh { target: target.to_string(), mode: mode.unwrap_or(own) };
+        match at {
+            Some(at) => {
+                self.hosts[at].launch = launch;
+                self.hosts[at].clone()
+            }
+            None => {
+                let entry = HostEntry { id, name: target.to_string(), launch };
+                self.hosts.push(entry.clone());
+                entry
+            }
+        }
+    }
 }
 
 /// Where a host's connection stands.
@@ -111,15 +141,50 @@ pub enum Event {
 
 type OnEvent = Arc<dyn Fn(Event) + Send + Sync>;
 
+/// Asks the user something a connection to a host needs, and waits for the answer. Told to give up by the
+/// [`Cancel`].
+pub type AskUser = Arc<dyn Fn(&HostEntry, Question, &Cancel) -> Answer + Send + Sync>;
+
+/// What a connection runs through, to end it.
+enum Process {
+    Child(Child, ProcessTree),
+    Ssh(duolo_ssh::Handle),
+}
+
+/// An ssh config to read in place of `~/.ssh/config`.
+pub const SSH_CONFIG: &str = "DUOLO_SSH_CONFIG";
+
+/// How a connection is made.
+#[derive(Debug, Clone, Copy, Default)]
+struct How {
+    /// The user is there and wants it now: they may be asked for a password.
+    attended: bool,
+    /// Replaces a daemon of an older build though agents run in it.
+    replace: bool,
+}
+
 struct Conn {
     entry: HostEntry,
     status: Status,
     /// Tells this connection's callbacks from a later one's after a reconnect.
     generation: u64,
     remote: Option<Arc<Remote>>,
-    process: Option<(Child, ProcessTree)>,
+    process: Option<Process>,
+    /// Gives up signing in to a server.
+    cancel: Cancel,
+    /// Stopped only to be connected anew: what waits for the host goes on waiting.
+    again: bool,
+    /// The run of the host it is connected to, for requests asked again (see [`Hosts::call_within`]).
+    instance: String,
     /// For a WSL host: its distro and the name its `duolo serve` noted itself under (`wsl::serve_args`).
     run: Option<(String, String)>,
+}
+
+impl Conn {
+    /// It was stopped, and not to be connected anew.
+    fn left(&self) -> bool {
+        self.status == Status::Stopped && !self.again
+    }
 }
 
 /// The remote hosts' connections.
@@ -131,11 +196,19 @@ pub struct Hosts {
     /// Reconnections tried in a row per host, and how long to wait before each (see [`RETRY_AFTER`]).
     retries: Mutex<HashMap<String, usize>>,
     retry_after: Mutex<Vec<Duration>>,
+    /// Servers whose connection dropped: since when, and the run of it that was connected (see [`Hosts::back`]).
+    down: Mutex<HashMap<String, (Instant, String)>>,
     hello_timeout: Mutex<Duration>,
+    ask: Mutex<Option<AskUser>>,
+    /// Counts the times something said the network may be back (see [`Hosts::try_now`]).
+    nudged: (Mutex<u64>, Condvar),
+    /// This computer's ports that lead to one on a host, by host and port.
+    forwards: Mutex<BTreeMap<(String, u16), Forward>>,
 }
 
 /// After a connected host went away (its distro restarted, `wsl --shutdown`, the computer slept), it is connected
-/// again after each of these in turn; then it stays failed until the user reconnects it.
+/// again after each of these in turn; then it stays failed until the user reconnects it. A server over SSH is tried on
+/// at the last of them: a laptop may be without its network for hours, and its agents go on meanwhile.
 pub const RETRY_AFTER: [Duration; 5] = [
     Duration::from_secs(2),
     Duration::from_secs(5),
@@ -150,7 +223,15 @@ const FIRST_RETRY_AFTER: Duration = Duration::from_secs(1);
 /// Failures connecting again may fix: the host went away, or a download broke off. Not those the user has to act on
 /// (another build, a machine Duolo isn't built for, WSL missing).
 fn worth_retrying(error: &Error) -> bool {
-    matches!(error.code(), "hostDisconnected" | "hostNotResponding" | "downloadFailed" | "checksumMismatch")
+    const AGAIN: [&str; 6] = [
+        "hostDisconnected",
+        "hostNotResponding",
+        "sshDisconnected",
+        "sshUnreachable",
+        "downloadFailed",
+        "checksumMismatch",
+    ];
+    AGAIN.contains(&error.code())
 }
 
 impl std::fmt::Debug for Hosts {
@@ -168,8 +249,17 @@ impl Hosts {
             on_event: Arc::new(on_event),
             retries: Mutex::default(),
             retry_after: Mutex::new(RETRY_AFTER.to_vec()),
+            down: Mutex::default(),
             hello_timeout: Mutex::new(crate::client::HELLO_TIMEOUT),
+            ask: Mutex::default(),
+            nudged: Default::default(),
+            forwards: Mutex::default(),
         })
+    }
+
+    /// How to ask the user for what signing in to a server needs. Without it nobody is asked.
+    pub fn set_ask(&self, ask: AskUser) {
+        *lock(&self.ask) = Some(ask);
     }
 
     /// Waits between reconnections other than [`RETRY_AFTER`], for tests.
@@ -222,18 +312,48 @@ impl Hosts {
     /// Starts the host's `duolo serve` and connects, in the background; a connection it already had is stopped
     /// first. The outcome comes as a status event. Asked for by the user, it starts the reconnection attempts over.
     pub fn connect(self: &Arc<Self>, entry: HostEntry) {
-        lock(&self.retries).remove(&entry.id);
-        self.connect_again(entry);
+        self.start_retries_over(&entry);
+        self.connect_again(entry, How { attended: true, replace: false });
     }
 
-    fn connect_again(self: &Arc<Self>, entry: HostEntry) {
-        self.stop(&entry.id, Duration::from_secs(5));
+    /// The same when Duolo starts, without the user asking for it: no dialogs, and a server that can't be reached is
+    /// tried again by itself.
+    pub fn connect_quietly(self: &Arc<Self>, entry: HostEntry) {
+        self.start_retries_over(&entry);
+        self.connect_again(entry, How::default());
+    }
+
+    /// A server that can't be reached is tried again from the first connection on, whoever asked for it; another host
+    /// only once it was connected.
+    fn start_retries_over(&self, entry: &HostEntry) {
+        let mut retries = lock(&self.retries);
+        match entry.launch {
+            Launch::Ssh { .. } => retries.insert(entry.id.clone(), 0),
+            _ => retries.remove(&entry.id),
+        };
+    }
+
+    /// Connects a server whose daemon is of an older build, replacing that: its agents are interrupted and resume.
+    pub fn update(self: &Arc<Self>, entry: HostEntry) {
+        self.start_retries_over(&entry);
+        self.connect_again(entry, How { attended: true, replace: true });
+    }
+
+    /// The network may be back (the computer woke, or found one): hosts waiting to be tried again are tried now.
+    pub fn try_now(&self) {
+        *lock(&self.nudged.0) += 1;
+        self.nudged.1.notify_all();
+    }
+
+    fn connect_again(self: &Arc<Self>, entry: HostEntry, how: How) {
+        self.stop(&entry.id, Duration::from_secs(5), true);
         let generation = {
             let mut next = lock(&self.generation);
             *next += 1;
             *next
         };
         let id = entry.id.clone();
+        let cancel = Cancel::default();
         lock(&self.conns).insert(
             id.clone(),
             Conn {
@@ -242,6 +362,9 @@ impl Hosts {
                 generation,
                 remote: None,
                 process: None,
+                cancel: cancel.clone(),
+                again: false,
+                instance: String::new(),
                 run: None,
             },
         );
@@ -249,7 +372,7 @@ impl Hosts {
         let hosts = self.clone();
         let reconnecting = lock(&self.retries).contains_key(&id);
         thread::spawn(move || {
-            let attempt = |fresh_log| match hosts.start(&entry, generation, fresh_log) {
+            let attempt = |fresh_log| match hosts.start(&entry, generation, how, &cancel, fresh_log) {
                 Ok(status) => status,
                 Err(error) => Status::Failed { error },
             };
@@ -266,12 +389,18 @@ impl Hosts {
                 }
             }
             let failed = matches!(status, Status::Failed { .. });
-            if matches!(status, Status::Connected { .. }) {
-                lock(&hosts.retries).remove(&id);
-            }
             let retry = matches!(&status, Status::Failed { error } if worth_retrying(error));
+            let connected = matches!(status, Status::Connected { .. });
             // The reason first: ending the process closes the connection, which must not be reported instead.
-            hosts.set_status(&id, generation, status);
+            if hosts.set_status(&id, generation, status) && connected {
+                lock(&hosts.retries).remove(&id);
+                // Gone between its answer and now, when nobody took that for the end of a connection.
+                let remote =
+                    lock(&hosts.conns).get(&id).filter(|c| c.generation == generation).map(|c| c.remote.clone());
+                if remote.is_some_and(|remote| remote.is_none_or(|remote| remote.is_closed())) {
+                    hosts.closed(&id, generation);
+                }
+            }
             if failed {
                 hosts.end_process(&id, generation);
             }
@@ -288,9 +417,20 @@ impl Hosts {
 
     /// Starts the host and waits for its `hello`; `fresh_log` starts its log over, otherwise it is added to (a
     /// second try keeps what the first one said).
-    fn start(self: &Arc<Self>, entry: &HostEntry, generation: u64, fresh_log: bool) -> Res<Status> {
+    fn start(
+        self: &Arc<Self>,
+        entry: &HostEntry,
+        generation: u64,
+        how: How,
+        cancel: &Cancel,
+        fresh_log: bool,
+    ) -> Res<Status> {
         let mut run = None;
         let mut cmd = match &entry.launch {
+            Launch::Ssh { target, mode } => {
+                let (process, started) = self.start_ssh(entry, generation, target, *mode, how, cancel, fresh_log)?;
+                return self.serve(entry, generation, process, None, started.input, started.output);
+            }
             Launch::Command { program, args, env } => {
                 let mut cmd = duolo_core::process::command(program);
                 cmd.args(args).envs(env);
@@ -320,14 +460,80 @@ impl Hosts {
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
             return Err(Error::internal("no pipes to the host".into()));
         };
+        self.serve(entry, generation, Process::Child(child, tree), run, input, BufReader::new(output))
+    }
+
+    /// Signs in to a server and starts its `duolo serve --attach`, installing this build first when it isn't there.
+    #[allow(clippy::too_many_arguments)]
+    fn start_ssh(
+        self: &Arc<Self>,
+        entry: &HostEntry,
+        generation: u64,
+        target: &str,
+        mode: duolo_ssh::Mode,
+        how: How,
+        cancel: &Cancel,
+        fresh_log: bool,
+    ) -> Res<(Process, ssh::Started)> {
+        drop(self.log_file(&entry.id, fresh_log));
+        let asking = lock(&self.ask).clone().filter(|_| how.attended);
+        let build = crate::rpc::build();
+        let request = duolo_ssh::Request {
+            target: Target::parse(target)?,
+            name: entry.name.clone(),
+            mode,
+            config: std::env::var_os(SSH_CONFIG).map(std::path::PathBuf::from),
+            command: ssh::command(build, how.replace),
+            ask: match asking {
+                Some(ask) => Arc::new(Asker { ask, entry: entry.clone(), cancel: cancel.clone() }),
+                None => Arc::new(duolo_ssh::Nobody),
+            },
+            cancel: cancel.clone(),
+            log: Some(self.log_path(&entry.id)),
+            askpass: std::env::current_exe().ok(),
+        };
+        let connection = duolo_ssh::connect(&request)?;
+        let handle = connection.handle.clone();
+        let local = std::env::var_os(LOCAL_ARCHIVE);
+        let installing = || {
+            self.set_status(&entry.id, generation, Status::Installing);
+        };
+        let started =
+            ssh::start(&entry.name, build, connection, cancel, local.is_some(), installing, |file| match &local {
+                Some(path) => Ok(std::fs::read(path)?),
+                None => wsl::download_release(&HttpFetch, build, file),
+            });
+        match started {
+            Ok(started) => Ok((Process::Ssh(handle), started)),
+            Err(err) => {
+                handle.end();
+                Err(err)
+            }
+        }
+    }
+
+    /// Speaks the protocol with a host that was started.
+    fn serve(
+        self: &Arc<Self>,
+        entry: &HostEntry,
+        generation: u64,
+        process: Process,
+        run: Option<(String, String)>,
+        input: impl std::io::Write + Send + 'static,
+        output: impl std::io::BufRead + Send + 'static,
+    ) -> Res<Status> {
         let id = entry.id.clone();
         let notify = self.on_event.clone();
         let closed = Arc::downgrade(self);
         let closed_id = id.clone();
+        let replaced = closed.clone();
         let remote = Remote::start(
-            BufReader::new(output),
+            output,
             input,
-            move |method, params| notify(Event::Notify { host: id.clone(), method: method.to_string(), params }),
+            move |method, params| match replaced.upgrade().filter(|_| method == "replaced") {
+                Some(hosts) => hosts.replaced(&id, generation),
+                None => notify(Event::Notify { host: id.clone(), method: method.to_string(), params }),
+            },
             move || {
                 if let Some(hosts) = closed.upgrade() {
                     hosts.closed(&closed_id, generation);
@@ -339,12 +545,12 @@ impl Hosts {
             match conns.get_mut(&entry.id).filter(|c| c.generation == generation) {
                 Some(conn) => {
                     conn.remote = Some(remote.clone());
-                    conn.process = Some((child, tree));
+                    conn.process = Some(process);
                     conn.run = run;
                 }
                 // Disconnected meanwhile.
                 None => {
-                    tree.kill(None, Duration::from_secs(1));
+                    end(process);
                     return Ok(Status::Stopped);
                 }
             }
@@ -359,7 +565,7 @@ impl Hosts {
             match remote.is_closed() {
                 true => {
                     self.note_exit(entry, generation, &remote.stray_output());
-                    UserError::HostDisconnected { host: entry.name.clone() }.into()
+                    gone_away(&entry.id, entry.name.clone()).into()
                 }
                 false => err,
             }
@@ -371,6 +577,9 @@ impl Hosts {
         if !hello.compatible() {
             let (theirs, ours) = (hello.build, crate::rpc::build().to_string());
             return Err(UserError::HostOtherBuild { host: entry.name.clone(), theirs, ours }.into());
+        }
+        if let Some(conn) = lock(&self.conns).get_mut(&entry.id).filter(|c| c.generation == generation) {
+            conn.instance = hello.instance;
         }
         Ok(Status::Connected { os: hello.os, arch: hello.arch })
     }
@@ -398,7 +607,7 @@ impl Hosts {
         let deadline = std::time::Instant::now() + Duration::from_secs(1);
         let exited = loop {
             let exited = match lock(&self.conns).get_mut(&entry.id).filter(|c| c.generation == generation) {
-                Some(Conn { process: Some((child, _)), .. }) => child.try_wait().ok().flatten(),
+                Some(Conn { process: Some(Process::Child(child, _)), .. }) => child.try_wait().ok().flatten(),
                 _ => return,
             };
             if exited.is_some() || std::time::Instant::now() >= deadline {
@@ -419,7 +628,8 @@ impl Hosts {
         let wait = {
             let mut retries = lock(&self.retries);
             let attempt = retries.entry(id.to_string()).or_insert(0);
-            let wait = lock(&self.retry_after).get(*attempt).copied();
+            let waits = lock(&self.retry_after);
+            let wait = waits.get(*attempt).or(waits.last().filter(|_| ssh::is_ssh(id))).copied();
             *attempt += 1;
             wait
         };
@@ -429,20 +639,43 @@ impl Hosts {
         };
         let (hosts, id) = (self.clone(), id.to_string());
         thread::spawn(move || {
-            thread::sleep(wait);
+            hosts.wait_or_nudge(wait);
             let entry = {
                 let conns = lock(&hosts.conns);
                 let conn =
                     conns.get(&id).filter(|c| c.generation == generation && matches!(c.status, Status::Failed { .. }));
                 conn.map(|c| c.entry.clone())
             };
-            match entry {
-                Some(entry) => hosts.connect_again(entry),
-                None => {
-                    lock(&hosts.retries).remove(&id);
-                }
+            // Otherwise it was stopped, or connected anew with tries of its own, which aren't this one's to end.
+            if let Some(entry) = entry {
+                hosts.connect_again(entry, How::default());
             }
         });
+    }
+
+    /// Waits for `wait`, or until something says the network may be back.
+    fn wait_or_nudge(&self, wait: Duration) {
+        let deadline = Instant::now() + wait;
+        let mut nudged = lock(&self.nudged.0);
+        let before = *nudged;
+        while *nudged == before {
+            let Some(left) = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else { return };
+            nudged = self.nudged.1.wait_timeout(nudged, left).unwrap_or_else(|p| p.into_inner()).0;
+        }
+    }
+
+    /// Another desktop took the server over. Not connected again by itself: the two would take it from each other
+    /// forever.
+    fn replaced(self: &Arc<Self>, id: &str, generation: u64) {
+        let Some(name) = lock(&self.conns).get(id).filter(|c| c.generation == generation).map(|c| c.entry.name.clone())
+        else {
+            return;
+        };
+        lock(&self.retries).remove(id);
+        self.set_status(id, generation, Status::Failed { error: UserError::HostReplaced { host: name }.into() });
+        // Not on the connection's own thread, which this waits for.
+        let (hosts, id) = (self.clone(), id.to_string());
+        thread::spawn(move || hosts.end_process(&id, generation));
     }
 
     /// The host's output ended: it exited or its pipe broke. Once connected that is a failure, and it is connected
@@ -453,28 +686,41 @@ impl Hosts {
             let conns = lock(&self.conns);
             let conn =
                 conns.get(id).filter(|c| c.generation == generation && matches!(c.status, Status::Connected { .. }));
-            conn.map(|c| c.entry.name.clone())
+            conn.map(|c| (c.entry.name.clone(), c.instance.clone()))
         };
-        if let Some(host) = gone {
+        if let Some((host, instance)) = gone {
+            if ssh::is_ssh(id) {
+                lock(&self.down).insert(id.to_string(), (Instant::now(), instance));
+            }
             self.end_process(id, generation);
-            let error = UserError::HostDisconnected { host }.into();
-            self.set_status(id, generation, Status::Failed { error });
+            let error = gone_away(id, host).into();
+            // Told twice, by the end of its output and by whoever connected it.
+            if !self.set_status(id, generation, Status::Failed { error }) {
+                return;
+            }
             lock(&self.retries).insert(id.to_string(), 0);
             self.retry(id, generation);
         }
     }
 
-    fn set_status(&self, id: &str, generation: u64, status: Status) {
+    /// Whether the status changed.
+    fn set_status(&self, id: &str, generation: u64, status: Status) -> bool {
         {
             let mut conns = lock(&self.conns);
-            let Some(conn) = conns.get_mut(id).filter(|c| c.generation == generation) else { return };
-            // A failure found later doesn't undo a stop.
-            if conn.status == Status::Stopped || conn.status == status {
-                return;
+            let Some(conn) = conns.get_mut(id).filter(|c| c.generation == generation) else { return false };
+            // A failure found later doesn't undo a stop, nor does an answer from before it a failure.
+            let over = match conn.status {
+                Status::Stopped => true,
+                Status::Failed { .. } => matches!(status, Status::Connected { .. }),
+                _ => false,
+            };
+            if over || conn.status == status {
+                return false;
             }
             conn.status = status.clone();
         }
         (self.on_event)(Event::Status { host: id.to_string(), status });
+        true
     }
 
     fn end_process(&self, id: &str, generation: u64) {
@@ -492,9 +738,8 @@ impl Hosts {
             thread::sleep(Duration::from_millis(20));
         }
         let hung = open(&remote);
-        if let Some((mut child, tree)) = process {
-            tree.kill(None, Duration::from_secs(1));
-            let _ = child.wait();
+        if let Some(process) = process {
+            end(process);
         }
         // Ending `wsl.exe` leaves a `duolo serve` that doesn't read its input running in the distro, with its agents.
         if let (true, Some((distro, name))) = (hung, run) {
@@ -536,19 +781,131 @@ impl Hosts {
         if !(commands::METHODS.contains(&method) || method == "snapshot" || method == "attach") {
             return Err(Error::internal(format!("{method} doesn't run on a remote host")));
         }
+        if TYPED.contains(&method) {
+            self.back(id)?;
+        }
         let (remote, host) = match lock(&self.conns).get(id) {
             Some(conn) => (conn.remote.clone(), conn.entry.name.clone()),
             None => (None, id.to_string()),
         };
         match remote {
             Some(remote) if !remote.is_closed() => {
-                remote.call_timeout(method, params, timeout).map_err(|err| match err.code() {
+                let answer = match ssh::is_ssh(id) {
+                    true => self.call_across(id, &remote, method, params, timeout),
+                    false => remote.call_timeout(method, params, timeout),
+                };
+                answer.map_err(|err| match err.code() {
                     crate::error::TIMED_OUT => UserError::HostNotResponding { host }.into(),
                     _ => err,
                 })
             }
             _ => Err(UserError::HostNotConnected { host }.into()),
         }
+    }
+
+    /// Waits a while for a server whose connection dropped, for what the user goes on typing: some of it lost would
+    /// leave the rest meaning something else. Not for another run of the server, where the terminal is another one.
+    fn back(&self, id: &str) -> Res<()> {
+        let mut waited = false;
+        loop {
+            let Some((since, instance)) = lock(&self.down).get(id).cloned() else { return Ok(()) };
+            let (up, ended, same, host) = match lock(&self.conns).get(id) {
+                Some(c) => {
+                    let open = c.remote.as_ref().is_some_and(|remote| !remote.is_closed());
+                    let up = open && matches!(c.status, Status::Connected { .. });
+                    (up, c.left(), c.instance == instance, c.entry.name.clone())
+                }
+                None => (false, true, false, id.to_string()),
+            };
+            if up || ended {
+                lock(&self.down).remove(id);
+                return match waited && !same {
+                    true => Err(UserError::HostNotConnected { host }.into()),
+                    false => Ok(()),
+                };
+            }
+            if since.elapsed() > ASK_AGAIN_WITHIN {
+                return Ok(());
+            }
+            waited = true;
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// A call to a server whose connection may drop before the answer: once connected to the same run of it again, it is
+    /// asked for the answer, and doesn't run the command twice.
+    fn call_across(&self, id: &str, remote: &Remote, method: &str, params: Value, timeout: Duration) -> Res<Value> {
+        let until = Instant::now() + timeout;
+        let now = |id: &str| {
+            let conns = lock(&self.conns);
+            conns.get(id).map(|c| (c.remote.clone(), c.instance.clone(), c.status.clone(), c.left()))
+        };
+        let Some((_, instance, ..)) = now(id) else { return remote.call_timeout(method, params, timeout) };
+        let key = request_key();
+        let mut answer = remote.call_once(&key, method, params.clone(), timeout);
+        let mut lost = remote.is_closed().then(Instant::now);
+        while let (Err(err), Some(since)) = (&answer, lost) {
+            if err.code() != "internal" || since.elapsed() > ASK_AGAIN_WITHIN || Instant::now() >= until {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+            match now(id) {
+                Some((Some(remote), run, Status::Connected { .. }, _)) if !remote.is_closed() => {
+                    if run != instance {
+                        break;
+                    }
+                    let left = until.saturating_duration_since(Instant::now());
+                    answer = remote.call_once(&key, method, params.clone(), left);
+                    lost = remote.is_closed().then(Instant::now);
+                }
+                Some((.., true)) | None => break,
+                _ => {}
+            }
+        }
+        match (&answer, lost, self.entry(id)) {
+            (Err(err), Some(_), Some(entry)) if err.code() == "internal" => Err(gone_away(id, entry.name).into()),
+            _ => answer,
+        }
+    }
+
+    /// Takes connections to a port of this computer to `port` on the host's `localhost`; the port here, the same one when
+    /// it is free. Stays through reconnections, until [`Hosts::end_forward`] or the host is removed.
+    pub fn forward(self: &Arc<Self>, id: &str, port: u16) -> Res<u16> {
+        let mut forwards = lock(&self.forwards);
+        let key = (id.to_string(), port);
+        if let Some(forward) = forwards.get(&key) {
+            return Ok(forward.port());
+        }
+        let start = |near: u16| {
+            let (hosts, id) = (Arc::downgrade(self), id.to_string());
+            Forward::start(near, move |socket| {
+                let remote = hosts.upgrade().and_then(|hosts| lock(&hosts.conns).get(&id)?.remote.clone());
+                match remote.filter(|r| !r.is_closed()) {
+                    Some(remote) => remote.carry(socket, port),
+                    None => Err(UserError::HostNotConnected { host: id.clone() }.into()),
+                }
+            })
+        };
+        // Below 1024 only an administrator may listen, and another program may have it: also on another loopback address,
+        // which this one could be taken next to, and a browser would open that program instead.
+        let ours = forwards.values().any(|forward| forward.port() == port);
+        let forward = Some(port)
+            .filter(|p| *p >= 1024 && !ours && !answers(*p))
+            .and_then(|p| start(p).ok())
+            .map_or_else(|| start(0), Ok)?;
+        let near = forward.port();
+        forwards.insert(key, forward);
+        Ok(near)
+    }
+
+    /// The forwarded ports of a host: the port on it and the one here.
+    pub fn forwards(&self, id: &str) -> Vec<(u16, u16)> {
+        lock(&self.forwards).iter().filter(|((host, _), _)| host == id).map(|((_, p), f)| (*p, f.port())).collect()
+    }
+
+    pub fn end_forward(&self, id: &str, port: u16) {
+        let ended = lock(&self.forwards).remove(&(id.to_string(), port));
+        drop(ended);
     }
 
     /// The desktop's language changed: the connected hosts follow it.
@@ -561,20 +918,47 @@ impl Hosts {
     }
 
     /// Asks the host to stop its agents and exit, then ends its process; its status becomes `Stopped`, and it isn't
-    /// connected again by itself.
+    /// connected again by itself. A server over SSH is only disconnected from: its agents go on.
     pub fn disconnect(&self, id: &str, timeout: Duration) {
         lock(&self.retries).remove(id);
-        self.stop(id, timeout);
+        self.stop(id, timeout, false);
     }
 
-    fn stop(&self, id: &str, timeout: Duration) {
+    /// Stops every agent on a server, and its daemon.
+    pub fn shut_down(&self, id: &str, timeout: Duration) -> Res<()> {
+        let (remote, host) = match lock(&self.conns).get(id) {
+            Some(conn) => (conn.remote.clone(), conn.entry.name.clone()),
+            None => (None, id.to_string()),
+        };
+        let remote = remote.filter(|r| !r.is_closed()).ok_or(UserError::HostNotConnected { host: host.clone() })?;
+        lock(&self.retries).remove(id);
+        // It isn't lost: it ends because it was asked to.
+        if let Some(conn) = lock(&self.conns).get_mut(id) {
+            conn.status = Status::Stopped;
+        }
+        let ended = remote.shutdown(timeout);
+        self.stop(id, timeout, false);
+        ended.map_err(|err| match err.code() {
+            crate::error::TIMED_OUT => UserError::HostNotResponding { host }.into(),
+            _ => err,
+        })
+    }
+
+    /// `again`: only to connect it anew.
+    fn stop(&self, id: &str, timeout: Duration, again: bool) {
         let (remote, generation) = {
             let mut conns = lock(&self.conns);
             let Some(conn) = conns.get_mut(id) else { return };
+            if again && ssh::is_ssh(id) && matches!(conn.status, Status::Connected { .. }) {
+                lock(&self.down).insert(id.to_string(), (Instant::now(), conn.instance.clone()));
+            }
             conn.status = Status::Stopped;
+            conn.again = again;
+            conn.cancel.cancel();
+            // What it runs through may still be starting, where `end_process` doesn't know of it: the cancel ends that.
             (conn.remote.clone(), conn.generation)
         };
-        if let Some(remote) = remote {
+        if let Some(remote) = remote.filter(|_| !ssh::is_ssh(id)) {
             let _ = remote.shutdown(timeout);
         }
         self.end_process(id, generation);
@@ -596,13 +980,14 @@ impl Hosts {
         }
     }
 
-    /// Before the desktop restarts to update: every connected host marks the agents running there to resume when
+    /// Before the desktop restarts to update: every connected host that ends with the desktop marks the agents running there to resume when
     /// it serves again, as this computer's do (`Engine::prepare_restart`). Asked at once; one that doesn't answer
     /// within `timeout` is left as it is. Returns how many agents were marked.
     pub fn prepare_restart(self: &Arc<Self>, timeout: Duration) -> usize {
         let asks: Vec<_> = self
             .connected()
             .into_iter()
+            .filter(|entry| !ssh::is_ssh(&entry.id))
             .map(|entry| {
                 let hosts = self.clone();
                 thread::spawn(move || match hosts.call_within(&entry.id, "prepare_restart", Value::Null, timeout) {
@@ -621,8 +1006,61 @@ impl Hosts {
     pub fn remove(&self, id: &str) {
         self.disconnect(id, Duration::from_secs(5));
         lock(&self.conns).remove(id);
+        lock(&self.forwards).retain(|(host, _), _| host != id);
     }
 }
+
+/// Passes the questions of one connection on to the user.
+struct Asker {
+    ask: AskUser,
+    entry: HostEntry,
+    cancel: Cancel,
+}
+
+impl Ask for Asker {
+    fn ask(&self, question: Question, withdrawn: &Cancel) -> Answer {
+        (self.ask)(&self.entry, question, &self.cancel.or(withdrawn))
+    }
+}
+
+/// A connection that ended by itself: with a WSL distro its agents went too, on a server they go on.
+fn gone_away(id: &str, host: String) -> UserError {
+    match ssh::is_ssh(id) {
+        true => UserError::SshDisconnected { host },
+        false => UserError::HostDisconnected { host },
+    }
+}
+
+fn end(process: Process) {
+    match process {
+        Process::Child(mut child, tree) => {
+            tree.kill(None, Duration::from_secs(1));
+            let _ = child.wait();
+        }
+        Process::Ssh(handle) => handle.end(),
+    }
+}
+
+/// Whether something on this computer takes connections to `port`.
+fn answers(port: u16) -> bool {
+    // Refused at once where nothing does, but on Windows, which tries for two seconds.
+    let within = Duration::from_millis(200);
+    let loopback = [IpAddr::from(Ipv6Addr::LOCALHOST), IpAddr::from(Ipv4Addr::LOCALHOST)];
+    loopback.into_iter().any(|ip| TcpStream::connect_timeout(&(ip, port).into(), within).is_ok())
+}
+
+/// Commands that carry single key presses, which wait for a server to be back.
+const TYPED: [&str; 2] = ["write", "newline"];
+
+/// Unique among this and other desktops' requests.
+fn request_key() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    format!("{}-{nanos}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
+/// How long a command whose connection dropped waits for the next one to hear its answer.
+const ASK_AGAIN_WITHIN: Duration = Duration::from_secs(60);
 
 /// How long a UI command may take on a host before it is given up on: merges and pull requests can take minutes.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(300);
@@ -633,6 +1071,11 @@ const LOCALE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The desktop's language, as `hello` and `set_locale` pass it.
 pub(crate) fn locale_args() -> Value {
     serde_json::json!({ "locale": duolo_core::i18n::locale() })
+}
+
+/// The desktop's language and build, as `hello` passes them.
+pub(crate) fn hello_args() -> Value {
+    serde_json::json!({ "locale": duolo_core::i18n::locale(), "build": crate::rpc::build() })
 }
 
 /// Where remote hosts' task numbers start for clients that know one computer (the UI, phones): a remote task is
@@ -859,6 +1302,170 @@ cat > /dev/null"#,
         thread::sleep(FIRST_RETRY_AFTER * 2);
         assert!(matches!(until(&hosts, |_| true), Status::Failed { .. }));
         drop(dir);
+    }
+
+    /// A server that can't be reached goes on being tried after the user asked for it, also once a try made before that
+    /// woke up.
+    #[test]
+    fn a_server_the_user_reconnected_is_tried_on() {
+        let (dir, paths) = paths();
+        let config = dir.path().join("config");
+        std::fs::write(&config, "").unwrap();
+        let tries = Arc::new(Mutex::new(0));
+        let seen = tries.clone();
+        let hosts = Hosts::new(paths, move |event| {
+            if let Event::Status { status: Status::Connecting, .. } = event {
+                *lock(&seen) += 1;
+            }
+        });
+        hosts.set_retry_after(vec![Duration::from_millis(300)]);
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let target = format!("nobody@127.0.0.1:{port}");
+        let launch = Launch::Ssh { target: target.clone(), mode: duolo_ssh::Mode::Builtin };
+        let entry = HostEntry { id: format!("ssh:{target}"), name: "Box".into(), launch };
+        let until = |count: usize| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while *lock(&tries) < count {
+                assert!(Instant::now() < deadline, "{} tries: {:?}", lock(&tries), hosts.list());
+                thread::sleep(Duration::from_millis(10));
+            }
+        };
+        hosts.connect(entry.clone());
+        until(2);
+        thread::sleep(Duration::from_millis(100));
+        hosts.connect(entry.clone());
+        let before = *lock(&tries);
+        until(before + 4);
+        hosts.disconnect(&entry.id, Duration::from_millis(200));
+        thread::sleep(Duration::from_millis(700));
+        let stopped = *lock(&tries);
+        thread::sleep(Duration::from_millis(700));
+        assert_eq!(*lock(&tries), stopped, "still tried after disconnecting");
+    }
+
+    /// A host that answers `hello` and at once says something that ends the connection, or goes away: it never stays
+    /// shown as connected.
+    #[cfg(unix)]
+    #[test]
+    fn a_host_lost_right_after_hello_isnt_connected() {
+        let replaced = r#"printf '{"jsonrpc":"2.0","method":"replaced","params":null}\n'; cat > /dev/null"#;
+        for (then, code) in [(replaced, "hostReplaced"), ("exit 0", "hostDisconnected")] {
+            for _ in 0..15 {
+                let (dir, paths) = paths();
+                std::fs::write(dir.path().join("started-once"), "").unwrap();
+                let mut entry = flaky_host(dir.path());
+                if let Launch::Command { args, .. } = &mut entry.launch {
+                    args[1] = args[1].replace("cat > /dev/null", then);
+                }
+                let hosts = Hosts::new(paths, |_| {});
+                hosts.set_retry_after(vec![]);
+                hosts.connect(entry);
+                // Told once its process is ended, which takes a moment; and it stays so.
+                until(&hosts, |s| matches!(s, Status::Failed { .. }));
+                thread::sleep(Duration::from_millis(100));
+                let status = until(&hosts, |_| true);
+                assert!(matches!(&status, Status::Failed { error } if error.code() == code), "{code}: {status:?}");
+                hosts.disconnect("flaky", Duration::from_millis(50));
+            }
+        }
+    }
+
+    /// Typing in a server that is there already connects it, by the client the user chose for it.
+    #[test]
+    fn adding_a_server_again_keeps_its_client() {
+        use duolo_ssh::Mode;
+        let mut file = HostsFile::default();
+        let target = Target::parse("me@box").unwrap();
+        let mode = |entry: HostEntry| match entry.launch {
+            Launch::Ssh { mode, .. } => mode,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(mode(file.add_ssh(&target, None)), Mode::Auto);
+        assert_eq!(mode(file.add_ssh(&target, Some(Mode::System))), Mode::System);
+        assert_eq!(mode(file.add_ssh(&target, None)), Mode::System);
+        assert_eq!(mode(file.add_ssh(&target, Some(Mode::Auto))), Mode::Auto);
+        assert_eq!(file.hosts.len(), 1);
+    }
+
+    /// Connecting a server anew (the user pressed Reconnect, or chose another client) isn't leaving it: what was asked
+    /// before is still answered, and what is typed meanwhile arrives. Leaving it ends both at once.
+    #[cfg(unix)]
+    #[test]
+    fn reconnecting_by_hand_loses_nothing() {
+        let (dir, paths) = paths();
+        let at = dir.path().display();
+        // Hangs up on the first `snapshot`'s answer, as a merge still running would; answers it to the next connection.
+        let script = format!(
+            r#"while read -r line; do
+id=$(printf %s "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+case "$line" in
+*'"method":"hello"'*) r='{{"protocol":{protocol},"build":"{build}","os":"linux","arch":"x86_64","instance":"one"}}';;
+*'"method":"snapshot"'*) if [ ! -e '{at}/asked' ]; then touch '{at}/asked'; continue; fi; r='"merged"';;
+*'"method":"write"'*) printf %s "$line" | sed 's/.*"data":"\([^"]*\)".*/\1/' >> '{at}/typed'; r=null;;
+*) r=null;;
+esac
+printf '{{"jsonrpc":"2.0","id":%s,"result":%s}}\n' "$id" "$r"
+done"#,
+            protocol = crate::rpc::PROTOCOL,
+            build = crate::rpc::build(),
+        );
+        let launch =
+            Launch::Command { program: "/bin/sh".into(), args: vec!["-c".into(), script], env: BTreeMap::new() };
+        let entry = HostEntry { id: "ssh:box".into(), name: "Box".into(), launch };
+        let hosts = Hosts::new(paths, |_| {});
+        let connected = || {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !matches!(hosts.list().first(), Some((_, Status::Connected { .. }))) {
+                assert!(Instant::now() < deadline, "{:?}", hosts.list());
+                thread::sleep(Duration::from_millis(20));
+            }
+        };
+        hosts.connect(entry.clone());
+        connected();
+        let (asking, typing) = (hosts.clone(), hosts.clone());
+        let merge = thread::spawn(move || asking.call("ssh:box", "snapshot", Value::Null));
+        while !dir.path().join("asked").exists() {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let typed = thread::spawn(move || {
+            "abcdefghijklmnopqrstuvwxyz".chars().try_for_each(|key| {
+                thread::sleep(Duration::from_millis(30));
+                typing.call("ssh:box", "write", serde_json::json!({ "data": key.to_string() })).map(drop)
+            })
+        });
+        thread::sleep(Duration::from_millis(200));
+        hosts.connect(entry);
+        assert_eq!(merge.join().unwrap().unwrap(), "merged");
+        typed.join().unwrap().unwrap();
+        assert_eq!(std::fs::read_to_string(dir.path().join("typed")).unwrap(), "abcdefghijklmnopqrstuvwxyz");
+        // Leaving it is another matter.
+        std::fs::remove_file(dir.path().join("asked")).unwrap();
+        connected();
+        let asking = hosts.clone();
+        let lost = thread::spawn(move || asking.call("ssh:box", "snapshot", Value::Null));
+        while !dir.path().join("asked").exists() {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let since = Instant::now();
+        hosts.disconnect("ssh:box", Duration::from_millis(100));
+        assert_eq!(lost.join().unwrap().unwrap_err().code(), "sshDisconnected");
+        assert!(since.elapsed() < Duration::from_secs(5));
+        let typed = hosts.call("ssh:box", "write", serde_json::json!({ "data": "x" }));
+        assert_eq!(typed.unwrap_err().code(), "hostNotConnected");
+    }
+
+    /// A port of this computer something listens on already, on any loopback address, isn't taken for a server's.
+    #[test]
+    fn a_forward_leaves_ports_in_use_alone() {
+        let (_dir, paths) = paths();
+        let hosts = Hosts::new(paths, |_| {});
+        for address in ["[::1]:0", "0.0.0.0:0", "127.0.0.1:0"] {
+            let Ok(own) = std::net::TcpListener::bind(address) else { continue };
+            let port = own.local_addr().unwrap().port();
+            assert_ne!(hosts.forward("ssh:box", port).unwrap(), port, "{address}");
+        }
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        assert_eq!(hosts.forward("ssh:box", free).unwrap(), free);
     }
 
     /// A host that isn't connected says so by name, in the user's language.

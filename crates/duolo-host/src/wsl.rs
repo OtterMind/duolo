@@ -133,7 +133,7 @@ pub fn terminal_args(distro: &str, path: &str) -> Vec<String> {
 const BIN_DIR: &str = ".duolo/bin";
 
 /// A build name safe to put in a path and a shell script.
-fn safe_build(build: &str) -> String {
+pub(crate) fn safe_build(build: &str) -> String {
     build.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_')).collect()
 }
 
@@ -211,7 +211,7 @@ pub enum Libc {
 }
 
 impl Libc {
-    fn read(line: Option<&str>) -> Self {
+    pub(crate) fn read(line: Option<&str>) -> Self {
         match line {
             Some(line) if line.starts_with("glibc ") => Self::Glibc(line["glibc ".len()..].trim().to_string()),
             Some("musl") => Self::Musl,
@@ -221,7 +221,7 @@ impl Libc {
 }
 
 /// Whether glibc `version` (`2.35`) is older than `needed`.
-fn older(version: &str, needed: &str) -> bool {
+pub(crate) fn older(version: &str, needed: &str) -> bool {
     let parts = |v: &str| v.split('.').map(|p| p.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
     parts(version) < parts(needed)
 }

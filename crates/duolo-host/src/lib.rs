@@ -10,6 +10,8 @@ pub mod bot_tools;
 pub mod client;
 pub mod commands;
 pub mod confirmations;
+#[cfg(unix)]
+pub mod daemon;
 mod error;
 pub mod hosts;
 pub mod live;
@@ -27,14 +29,21 @@ pub mod rpc;
 pub mod serve;
 #[cfg(unix)]
 pub mod shell_env;
+pub mod ssh;
 mod state;
 pub mod tokens;
 pub mod tools;
+pub mod tunnel;
 pub mod view;
 pub mod wsl;
 
 pub use error::{Error, Res};
 pub use state::HostState;
+
+/// What `duolo serve --attach` prints for the desktop before the protocol starts, each at the start of a line: a
+/// server's login scripts may print anything before it.
+const DAEMON_READY: &str = "DUOLO-READY";
+const DAEMON_REFUSED: &str = "DUOLO-ERROR ";
 
 use duolo_core::{Settings, TaskEvent, TaskId};
 use duolo_engine::Engine;

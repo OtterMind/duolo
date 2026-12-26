@@ -477,6 +477,29 @@ host_commands! {
         write_paste(&dir, &name, &data)
     }
 
+    /// A file on this host an agent's text names, for the desktop to open its own copy: its name and content.
+    /// `path` is taken from `folder` unless it is a whole one.
+    fn fetch_document(_host, folder: String, path: String) -> (String, String) {
+        use base64::Engine as _;
+        let wanted = match path.strip_prefix("~/") {
+            Some(rest) => duolo_core::process::home_dir().join(rest),
+            None => PathBuf::from(folder).join(&path),
+        };
+        let cannot = || UserError::CannotOpenFile { path: path.clone() };
+        // Where a link leads is what gets opened, by its own name.
+        let file = wanted.canonicalize().map_err(|_| cannot())?;
+        let meta = file.metadata().map_err(|_| cannot())?;
+        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if !meta.is_file() {
+            return Err(cannot().into());
+        }
+        if meta.len() > PASTE_LIMIT as u64 {
+            return Err(UserError::FileTooLarge { file: name, limit: format!("{} MB", PASTE_LIMIT / 1024 / 1024) }.into());
+        }
+        let data = std::fs::read(&file).map_err(|_| cannot())?;
+        Ok((name, base64::engine::general_purpose::STANDARD.encode(data)))
+    }
+
     /// An image going with a message to a task on this host, from the desktop that has it (picked there, or
     /// received from a phone): kept under its id once checked to be the image named.
     fn put_image(host, image: duolo_core::Image, data: String) -> () {

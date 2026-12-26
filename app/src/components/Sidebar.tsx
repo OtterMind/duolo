@@ -51,6 +51,9 @@ import { startEdgeResize } from "../lib/paneResize";
 import { onViewRequest } from "../lib/viewRequests";
 import { WallpaperLayer } from "./WallpaperLayer";
 import { onWindowsDrive, useHosts } from "../lib/hosts";
+import { useStatusText } from "./WslSettings";
+import { isSsh } from "../lib/remoteLinks";
+import { folderEntry } from "../lib/folderMenu";
 
 /** A project still being cloned (Add Project, finished before the clone): shown above the projects until added. */
 export interface CloningProjectView {
@@ -176,7 +179,7 @@ export function Sidebar(props: Props) {
     ...windowActions.map((action) => ({ label: action.title, run: () => openWindow(action, project.id, null) })),
     { label: t("projectRepos.menu"), run: () => setReposOf(project.id) },
     { label: t("projectSetup.menu"), run: () => setSetupOf(project.id) },
-    { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(project.root, project.host) },
+    folderEntry(t, project.root, project.host, props.onError),
     { sep: true },
     { label: t("project.remove"), danger: true, run: () => props.onRemoveProject(project.id) },
   ];
@@ -279,6 +282,16 @@ export function Sidebar(props: Props) {
   };
 
   const phone = usePhoneEntry({ onOpenSettings: props.onOpenSettings, onError: props.onError });
+  const statusText = useStatusText();
+  const openHosts = () => {
+    rememberSettingsTab("hosts");
+    props.onOpenSettings();
+  };
+  // Their projects aren't known until they are connected once: without a word they would look gone.
+  const away = useHosts().filter(
+    ({ id, status }) =>
+      status.state !== "connected" && status.state !== "stopped" && !snap?.projects.some((p) => p.host === id),
+  );
 
   return (
     <aside
@@ -477,10 +490,7 @@ export function Sidebar(props: Props) {
                   <HostBadge
                     host={project.host}
                     root={project.root}
-                    onOpen={() => {
-                      rememberSettingsTab("wsl");
-                      props.onOpenSettings();
-                    }}
+                    onOpen={openHosts}
                   />
                 )}
                 {folded && project.tasks.length > 0 && <FoldedCounts tasks={project.tasks} />}
@@ -544,7 +554,25 @@ export function Sidebar(props: Props) {
           );
         })}
         {drag && drag.before === null && <div className="side-drop-end" />}
-        {snap && projects.length === 0 && <div className="side-empty">{t("sidebar.noProjects")}</div>}
+        {snap && away.map((info) => {
+          const failed = info.status.state === "failed";
+          const name = info.id.replace(/^(wsl|ssh):/, "");
+          return (
+            <button
+              key={info.id}
+              className={`side-host${failed ? " is-failed" : ""}`}
+              title={failed ? t("host.unreachable", { name }) : undefined}
+              onClick={openHosts}
+            >
+              {failed ? <TriangleAlert {...ICON} /> : <Server {...ICON} />}
+              <span className="side-host-text">
+                <span className="ellipsis">{name}</span>
+                <small>{statusText(info.status)}</small>
+              </span>
+            </button>
+          );
+        })}
+        {snap && projects.length === 0 && away.length === 0 && <div className="side-empty">{t("sidebar.noProjects")}</div>}
       </div>
 
       <SidebarWidgets />
@@ -742,7 +770,7 @@ function TaskRow({
     ...(task.inPlace ? [] : [{ label: t("menu.review"), run: () => onOpenReview(task.id) }]),
     { label: t("sidebar.handoff"), run: () => onHandoff(task.id) },
     { sep: true },
-    { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(task.worktree, task.host) },
+    folderEntry(t, task.worktree, task.host, onError),
     ...pluginMenu,
     { label: t("shell.openHere"), run: () => onOpenShell(task.id) },
     { label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree, task.host) },
@@ -1137,17 +1165,17 @@ function keepOrder<T, K>(items: T[], key: (item: T) => K, order: K[]): T[] {
 }
 
 /**
- * Where a remote project runs: its distro's name (a WSL host is `wsl:<distro>`). In red when the host can't be
- * reached, opening Settings → WSL for why; its tooltip says when the project is on a Windows drive, which is slow
+ * Where a remote project runs: its distro's name (a WSL host is `wsl:<distro>`) or its server's (`ssh:<server>`). In
+ * red when the host can't be reached, opening Settings → Remote hosts for why; its tooltip says when the project is on a Windows drive, which is slow
  * from WSL.
  */
 function HostBadge({ host, root, onOpen }: { host: string; root: string; onOpen(): void }) {
   const t = useT();
   const info = useHosts().find((h) => h.id === host);
-  const name = host.replace(/^wsl:/, "");
+  const name = host.replace(/^(wsl|ssh):/, "");
   const failed = info?.status.state === "failed";
   const mounted = onWindowsDrive(root, info?.driveMounts);
-  const title = [failed ? t("host.unreachable", { name }) : t("host.badge", { name })];
+  const title = [failed ? t("host.unreachable", { name }) : t(isSsh(host) ? "host.badgeSsh" : "host.badge", { name })];
   if (mounted) title.push(t("wsl.onWindowsDrive"));
   return (
     <button

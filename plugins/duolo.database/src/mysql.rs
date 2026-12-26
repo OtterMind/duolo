@@ -95,13 +95,16 @@ async fn execute(conn: &mut MySqlConnection, s: &Server, op: &Operation) -> Resu
             v => q.bind(v.to_string()),
         };
     }
-    let mut out = Output { columns: stmt.columns().iter().map(|c| c.name().to_owned()).collect(), ..Output::default() };
+    let mut out = Output { columns: stmt.columns().iter().map(|c| c.name().to_owned()).collect(), ..Output::of(op) };
     let mut stream = conn.fetch_many(q);
     while let Some(item) = stream.try_next().await? {
         match item {
             Either::Right(row) if !out.truncated => {
                 if out.columns.is_empty() {
                     out.columns = row.columns().iter().map(|c| c.name().to_owned()).collect();
+                }
+                if out.skips() {
+                    continue;
                 }
                 if !out.push((0..row.len()).map(|i| cell(&row, i, op.action)).collect::<Result<_>>()?)
                     && op.action != Action::Execute

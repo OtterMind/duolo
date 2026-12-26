@@ -117,6 +117,9 @@ fn cell(value: &SqlValue) -> Result<Option<String>> {
 fn rows(result: oracle::ResultSet<oracle::Row>, out: &mut Output) -> Result<()> {
     for row in result {
         let row = row?;
+        if out.skips() {
+            continue;
+        }
         let cells = row.sql_values().iter().map(cell).collect::<Result<Vec<_>>>()?;
         // One row past the limit was fetched only to say the result was cut short.
         if !out.push(cells) {
@@ -154,7 +157,7 @@ fn execute(conn: &Connection, op: &Operation, deadline: Instant) -> Result<Outpu
             .lob_locator()
             .build()
     };
-    let mut out = Output::default();
+    let mut out = Output::of(op);
     let columns = |info: &[oracle::ColumnInfo]| info.iter().map(|c| c.name().to_owned()).collect();
     if op.action == Action::Execute {
         limit(conn, deadline)?;
@@ -221,7 +224,7 @@ fn descriptor(host: &str, port: u16, service: &str, tls: bool) -> Result<String>
 }
 
 pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) -> Result<Output> {
-    ensure!(!s.database.trim().is_empty(), "Missing connection details");
+    ensure!(!s.database.trim().is_empty(), "{}", duolo_core::t("db.missingDetails"));
     if let Err(e) = crate::client::ORACLE.load() {
         bail!(crate::Refusal(e));
     }

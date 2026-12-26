@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AtSign, Download, SquarePen, Star, X } from "lucide-react";
 import { errorMessage, useT } from "../../i18n";
 import type { PluginTaskProps } from "../../ui";
-import { databaseApi, type DatabaseConnection } from "./api";
+import { databaseApi, type DatabaseConnection, type DatabaseResult } from "./api";
 import { ResultTable } from "./DatabaseDialog";
+import { Pager } from "./Pager";
 import { resultRef, csv, measures, time, type Report } from "./analysis";
 
 type ReportProps = PluginTaskProps & { connection: DatabaseConnection; edit(sql: string): void };
@@ -88,7 +89,8 @@ export function Analysis({
   edit,
   onReference,
   exportCsv,
-}: ReportProps & { report: Report; setSelected(next: number[]): void }) {
+  onPage,
+}: ReportProps & { report: Report; setSelected(next: number[]): void; onPage(result: DatabaseResult, starts: number[]): void }) {
   const t = useT();
   const { result, sql } = report;
   const { columns, rows } = result;
@@ -115,7 +117,9 @@ export function Analysis({
     const rect = e.currentTarget.getBoundingClientRect();
     return Math.max(0, Math.min(rows.length - 1, Math.floor(((e.clientX - rect.left) * rows.length) / rect.width)));
   };
-  const label = (i: number) => (columns.length === 1 ? String(i + 1) : (rows[i][0] ?? "NULL"));
+  const starts = report.starts ?? [0];
+  const first = starts[starts.length - 1];
+  const label = (i: number) => (columns.length === 1 ? String(first + i + 1) : (rows[i][0] ?? "NULL"));
   const ref = resultRef(t, connection, report);
   return (
     <>
@@ -123,7 +127,7 @@ export function Analysis({
         <strong>{t("db.result", { count: rows.length, ms: result.elapsedMs })}</strong>
         <small className="dim">{time(report.time)}</small>
         {result.affected != null && <small>{t("db.affected", { count: result.affected })}</small>}
-        {result.truncated && <small className="db-warn">{t("db.limited")}</small>}
+        {((result.truncated && !report.reusable) || !!result.cut?.length) && <small className="db-warn">{t("db.limited")}</small>}
         <span className="grow" />
         {report.reusable && (
           <button className="icon-btn" title={t("db.tabQuery")} onClick={() => edit(sql)}>
@@ -208,7 +212,14 @@ export function Analysis({
           </div>
         </section>
       )}
-      <ResultTable result={result} selected={selected} onPick={pick} />
+      <ResultTable
+        result={result}
+        selected={selected}
+        onPick={pick}
+        first={first}
+        source={report.reusable ? { connection: connection.id, sql } : undefined}
+      />
+      {report.reusable && <Pager connection={connection.id} sql={sql} result={result} starts={starts} onPage={onPage} onError={setError} />}
       <div className="db-actions">
         <button className="btn small" title={ref.label} onClick={() => onReference(ref)}>
           <AtSign size={13} />

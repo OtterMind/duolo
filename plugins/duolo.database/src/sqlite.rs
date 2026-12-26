@@ -9,7 +9,7 @@ use rusqlite::limits::Limit;
 use rusqlite::types::{Value, ValueRef};
 use rusqlite::{params_from_iter, Batch, Connection, OpenFlags};
 
-use super::{hex, statement, Output, Paging, TIMEOUT};
+use super::{hex, statement, Output, Paging, MAX_ROW, TIMEOUT};
 
 pub(super) fn run(path: &Path, op: &Operation) -> Result<Output> {
     ensure!(path.is_absolute() && path.is_file(), "{}", duolo_core::tf("db.fileMissing", &[("database", &"SQLite")]));
@@ -19,7 +19,7 @@ pub(super) fn run(path: &Path, op: &Operation) -> Result<Output> {
     let mut db = Connection::open_with_flags(path, flags)?;
     db.busy_timeout(TIMEOUT)?;
     db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;")?;
-    db.set_limit(Limit::SQLITE_LIMIT_LENGTH, 8 * 1024 * 1024)?;
+    db.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_ROW as i32)?;
     db.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
     let deadline = Instant::now() + TIMEOUT;
     db.progress_handler(1000, Some(move || Instant::now() >= deadline));
@@ -68,11 +68,11 @@ fn execute(db: &Connection, op: &Operation) -> Result<Output> {
         serde_json::Value::String(s) => Value::Text(s),
         v => Value::Text(v.to_string()),
     });
-    let mut out = Output { columns: stmt.column_names().into_iter().map(str::to_owned).collect(), ..Output::default() };
+    let mut out = Output { columns: stmt.column_names().into_iter().map(str::to_owned).collect(), ..Output::of(op) };
     let count = out.columns.len();
     let mut rows = stmt.query(params_from_iter(values))?;
     while let Some(row) = rows.next()? {
-        if out.truncated {
+        if out.truncated || out.skips() {
             continue;
         }
         let cells = (0..count)

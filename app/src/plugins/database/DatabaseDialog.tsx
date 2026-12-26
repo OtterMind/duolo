@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronLeft, ChevronRight, Copy, Database, Eye, EyeOff, FileSearch, Link2, Pencil, Play, Plus, Search, SquarePen, TriangleAlert, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Copy, Database, Eye, EyeOff, FileSearch, Link2, Maximize2, Pencil, Play, Plus, Search, SquarePen, TriangleAlert, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { errorMessage, useI18n, useT } from "../../i18n";
 import type { Project } from "../../lib/api";
@@ -26,11 +26,12 @@ import { useModalFocus } from "../../lib/modal";
 import { composing, kbd, matches } from "../../lib/platform";
 import type { PanelContext } from "../../ui";
 import { AgentOfTask, ClientLibrary } from "./ClientLibrary";
+import { CellValue, Pager } from "./Pager";
 
 /** The plugin's commands, called as the plugin drawing this window. */
 export const Db = createContext<DatabaseApi | null>(null);
 
-function useDatabase(): DatabaseApi {
+export function useDatabase(): DatabaseApi {
   const db = useContext(Db);
   if (!db) throw new Error("the database window draws its parts");
   return db;
@@ -441,7 +442,12 @@ export function parseDatabaseUrl(text: string, root: string, drivers: DatabaseDr
   if (driver.defaultPort === null) {
     // With a client library named it is SQLAlchemy's form, where the path starts after the third slash.
     const start = /^[a-z0-9]+(\+[a-z0-9_]+:(\/\/\/?)?|:(\/\/)?)/i;
-    let path = decodeURIComponent(url.replace(start, "").replace(/\?.*$/, ""));
+    let path = url.replace(start, "").replace(/\?.*$/, "");
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      // A `%` of the file's own name: as it is written then.
+    }
     if (!path) return null;
     if (!/^([/\\]|[a-z]:)/i.test(path)) {
       if (!root) return null;
@@ -452,7 +458,7 @@ export function parseDatabaseUrl(text: string, root: string, drivers: DatabaseDr
   // SQL Server's own form keeps everything after the host in properties: `sqlserver://host:1433;database=shop;user=app`.
   // Db2's puts them after the database: `db2://host:50000/shop:user=app;password=…;`.
   const parts = kind === "db2" ? url.replace(/^(db2:\/\/[^/]+\/[^:;?]+):/i, "$1;") : url;
-  const [address, ...properties] = kind === "sqlserver" || kind === "db2" ? parts.split(";") : [url];
+  const [address, ...properties] = kind === "sqlserver" || kind === "db2" ? (parts.match(/(?:=\s*\{(?:[^}]|\}\})*\}|[^;])+/g) ?? [""]) : [url];
   let parsed: URL;
   let part: (v: string) => string;
   try {
@@ -467,8 +473,11 @@ export function parseDatabaseUrl(text: string, root: string, drivers: DatabaseDr
   const options = new Map([...parsed.searchParams].map(([k, v]) => [k.toLowerCase(), v]));
   for (const property of properties) {
     const at = property.indexOf("=");
-    // A value with a `;` or `}` in it is written in braces.
-    if (at > 0) options.set(property.slice(0, at).trim().toLowerCase(), property.slice(at + 1).trim().replace(/^\{(.*)\}$/, "$1"));
+    if (at <= 0) continue;
+    const value = property.slice(at + 1).trim();
+    // One with a `;` or `}` in it is written in braces, the `}` twice.
+    const braced = /^\{(.*)\}$/.exec(value)?.[1].replace(/\}\}/g, "}");
+    options.set(property.slice(0, at).trim().toLowerCase(), braced ?? value);
   }
   const option = (...names: string[]) => names.map((n) => options.get(n)).find((v) => v !== undefined) ?? "";
   const ssl = option("sslmode", "ssl-mode", "ssl", "usessl", "encrypt", "secure", "sslconnection").toLowerCase();
@@ -491,7 +500,7 @@ export function parseDatabaseUrl(text: string, root: string, drivers: DatabaseDr
 
 /** An address as it is shown, without its password. */
 export const withoutPassword = (url: string) =>
-  url.replace(/(\/\/[^:/@]+):[^@]*@/, "$1:••••@").replace(/([;?&:]\s*(?:password|pwd)\s*=\s*)(\{[^}]*\}|[^;&]*)/gi, "$1••••");
+  url.replace(/(\/\/[^:/@]+):[^@]*@/, "$1:••••@").replace(/([;?&:]\s*(?:password|pwd)\s*=\s*)(\{(?:[^}]|\}\})*\}|[^;&]*)/gi, "$1••••");
 
 /** The form's fields for a saved connection (its password stays saved, not shown). */
 function fieldsOf(target: DatabaseTarget, drivers: DatabaseDriver[]): Fields {
@@ -1498,6 +1507,9 @@ export function QueryPane({
   const db = useDatabase();
   const t = useT();
   const [result, setResult] = useState<DatabaseResult | null>(null);
+  /** What gave the result shown, when it was a query: its other rows can be asked for. */
+  const [query, setQuery] = useState<string | null>(null);
+  const [starts, setStarts] = useState([0]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [failedSql, setFailedSql] = useState("");
@@ -1558,6 +1570,8 @@ export function QueryPane({
         const data = await db.run(c.id, { action, sql: text });
         if (!mounted.current) return;
         setResult(data);
+        setQuery(action === "query" ? text : null);
+        setStarts([0]);
         dock?.result(text, data, reveal.current);
       } catch (e) {
         setResult(null);
@@ -1609,11 +1623,8 @@ export function QueryPane({
     const [start, end] = driver.quote;
     const quote = (name: string) => start + name.split(end).join(end + end) + end;
     const table = p.schema ? `${quote(p.schema)}.${quote(p.table)}` : quote(p.table);
-    const text = {
-      limit: `SELECT * FROM ${table} LIMIT 100`,
-      fetch: `SELECT * FROM ${table} FETCH FIRST 100 ROWS ONLY`,
-      top: `SELECT TOP 100 * FROM ${table}`,
-    }[driver.limit];
+    // Without a limit of its own, for the next pages: only one page of rows is ever read.
+    const text = `SELECT * FROM ${table}`;
     setSql(text);
     dock?.editor();
     void run("query", text);
@@ -1739,7 +1750,7 @@ export function QueryPane({
                 <small className="db-hint">
                   {t("db.result", { count: result.rows.length, ms: result.elapsedMs })}
                   {result.affected !== null && ` · ${t("db.affected", { count: result.affected })}`}
-                  {result.truncated && ` · ${t("db.limited")}`}
+                  {((result.truncated && query === null) || !!result.cut?.length) && ` · ${t("db.limited")}`}
                 </small>
                 {result.columns.length > 0 && (
                   <button className="icon-btn" title={t(copied ? "db.copied" : "db.copyTable")} aria-label={t("db.copyTable")} onClick={copy}>
@@ -1756,7 +1767,25 @@ export function QueryPane({
           </p>
         )}
         {error && dock && <button className="link-btn" onClick={() => dock.error(failedSql, error)}>{t("context.add")}</button>}
-        {result ? <ResultTable result={result} /> : !error && <div className="db-empty">{t("db.emptyResult")}</div>}
+        {result ? (
+          <>
+            <ResultTable result={result} first={starts[starts.length - 1]} source={query === null ? undefined : { connection: c.id, sql: query }} />
+            {query !== null && (
+              <Pager
+                connection={c.id}
+                sql={query}
+                result={result}
+                starts={starts}
+                disabled={busy}
+                onError={setError}
+                onPage={(page, from) => {
+                  setResult(page);
+                  setStarts(from);
+                }}
+              />
+            )}
+          </>
+        ) : !error && <div className="db-empty">{t("db.emptyResult")}</div>}
       </section>
     </div>
   );
@@ -1793,14 +1822,26 @@ function highlight(sql: string) {
   return parts;
 }
 
+/** How much of a value the grid draws; the rest opens below it. */
+const SHOWN = 500;
+
 /** A result grid with optional row selection in the task workspace. */
-export function ResultTable({ result, selected, onPick }: {
+export function ResultTable({ result, selected, onPick, first = 0, source }: {
   result: DatabaseResult;
+  /** How many rows come before these. */
+  first?: number;
+  /** The query they came from, to ask it for all of a value that was cut short. */
+  source?: { connection: string; sql: string };
   selected?: number[];
   onPick?(row: number, extend: boolean): void;
 }) {
+  const t = useT();
+  const [open, setOpen] = useState<{ result: DatabaseResult; row: number; column: number } | null>(null);
+  const cut = useMemo(() => new Set(result.cut?.map(([row, column]) => `${row}/${column}`)), [result]);
   if (result.columns.length === 0) return null;
+  const shown = open?.result === result ? open : null;
   return (
+    <>
     <div className="db-grid selectable">
       <table>
         <thead>
@@ -1814,10 +1855,23 @@ export function ResultTable({ result, selected, onPick }: {
         <tbody>
           {result.rows.map((r, i) => (
             <tr key={i} className={selected?.includes(i) ? "is-chosen" : ""} onClick={onPick ? e => onPick(i, e.shiftKey) : undefined}>
-              <td className="db-rownum">{onPick ? <button aria-pressed={selected?.includes(i)}>{i + 1}</button> : i + 1}</td>
+              <td className="db-rownum">{onPick ? <button aria-pressed={selected?.includes(i)}>{first + i + 1}</button> : first + i + 1}</td>
               {r.map((v, j) => (
-                <td key={j} title={v ?? "NULL"}>
-                  {v === null ? <em>NULL</em> : v}
+                <td key={j} title={v === null ? "NULL" : v.slice(0, SHOWN)}>
+                  {v !== null && (v.length > SHOWN || cut.has(`${i}/${j}`)) && (
+                    <button
+                      className="db-open-value"
+                      title={t("db.viewValue")}
+                      aria-label={t("db.viewValue")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpen({ result, row: i, column: j });
+                      }}
+                    >
+                      <Maximize2 size={11} strokeWidth={2} />
+                    </button>
+                  )}
+                  {v === null ? <em>NULL</em> : v.slice(0, SHOWN)}
                 </td>
               ))}
             </tr>
@@ -1825,6 +1879,17 @@ export function ResultTable({ result, selected, onPick }: {
         </tbody>
       </table>
     </div>
+    {shown && (
+      <CellValue
+        key={`${shown.row}/${shown.column}`}
+        name={result.columns[shown.column]}
+        beginning={result.rows[shown.row][shown.column] ?? ""}
+        cut={cut.has(`${shown.row}/${shown.column}`)}
+        source={source && { ...source, offset: first + shown.row, cell: shown.column }}
+        onClose={() => setOpen(null)}
+      />
+    )}
+    </>
   );
 }
 

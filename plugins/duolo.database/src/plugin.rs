@@ -352,7 +352,7 @@ impl Database {
         task: Option<TaskId>,
         op: Operation,
         access: Access,
-        record_id: String,
+        record_id: Option<String>,
     ) -> Result<Job, PluginError> {
         let (host, history, status) = (self.host()?.clone(), self.history.clone(), self.status.clone());
         Ok(Box::new(move || {
@@ -363,6 +363,9 @@ impl Database {
                 })
             });
             let result = result.map(Arc::new);
+            let Some(record_id) = record_id else {
+                return to_value(result?.as_ref());
+            };
             let sql: String = op.sql.chars().take(2048).collect();
             let record = Record {
                 id: record_id,
@@ -404,9 +407,12 @@ impl Database {
             id: String,
             operation: Operation,
         }
+        // The editor omits the offset for a fresh query. The pager always sends it, even for page one.
+        let has_offset = args["operation"].get("offset").is_some();
         let Run { id, operation } = parse(args)?;
         let c = self.saved(&id)?;
-        self.execute(c, None, operation, Access::Write, uuid::Uuid::new_v4().to_string())
+        let browsing = operation.action == Action::Query && (has_offset || operation.cell.is_some());
+        self.execute(c, None, operation, Access::Write, (!browsing).then(|| uuid::Uuid::new_v4().to_string()))
     }
 
     /// An agent's `db_describe`, `db_query` or `db_execute`; `None` for another tool.
@@ -427,7 +433,14 @@ impl Database {
             let text = |key: &str| args[key].as_str().map(str::to_string);
             let op = Operation {
                 action,
-                offset: args.get("offset").map(|v| parse(v.clone())).transpose()?.unwrap_or_default(),
+                // A query's pages are for people: an agent narrows its query instead.
+                offset: args
+                    .get("offset")
+                    .filter(|_| action == Action::Schema)
+                    .map(|v| parse(v.clone()))
+                    .transpose()?
+                    .unwrap_or_default(),
+                cell: None,
                 search: text("search").unwrap_or_default(),
                 table: text("table"),
                 schema: text("schema"),
@@ -438,7 +451,7 @@ impl Database {
                 let pending = self.requests.enqueue(params.task, Some(&c), None, String::new(), Some(op))?;
                 return Ok(Box::new(move || Ok(pending)) as Job);
             }
-            self.execute(c, Some(params.task), op, access, uuid::Uuid::new_v4().to_string())
+            self.execute(c, Some(params.task), op, access, Some(uuid::Uuid::new_v4().to_string()))
         });
         Some(prepared)
     }
@@ -838,6 +851,7 @@ fn reach(c: &Connection, secrets: &Secrets) -> Result<Value, PluginError> {
         let op = Operation {
             action,
             offset: 0,
+            cell: None,
             search: String::new(),
             sql: sql.into(),
             params: vec![],
@@ -1526,12 +1540,13 @@ mod tests {
     #[test]
     fn a_slow_server_doesnt_hold_the_plugin_up() {
         let (wait, over) = std::sync::mpsc::channel::<()>();
-        let slow = within(Duration::from_millis(50), move || {
+        let timeout = Duration::from_millis(50);
+        let slow = within(timeout, move || {
             let _ = over.recv();
             Ok(Value::Null)
         });
         drop(wait);
-        assert!(slow.unwrap_err().to_string().contains("Timed out"));
+        assert_eq!(slow.unwrap_err().message, crate::Refusal::failed(crate::timed_out(timeout)).0);
         assert_eq!(within(Duration::from_secs(5), || Ok(json!(1))).unwrap(), 1);
     }
 
@@ -1949,6 +1964,32 @@ mod tests {
         run(&mut db, "run", json!({"project":"shop","id":id,"operation":{"action":"query","sql":sql}})).unwrap();
         let hist = run(&mut db, "history", json!({"project":"shop","id":id})).unwrap();
         assert_eq!(hist[0]["complete"], false);
+    }
+
+    #[test]
+    fn returning_to_the_first_page_does_not_repeat_the_query_in_history() {
+        let (mut db, _) = start(json!({"projects":[]}));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.sqlite");
+        rusqlite::Connection::open(&path).unwrap();
+        let id =
+            run(&mut db, "add", json!({"name":"Test","target":{"kind":"sqlite","path":path},"password":""})).unwrap();
+        let sql =
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<201) SELECT i FROM n ORDER BY i";
+        let query = json!({"action":"query","sql":sql});
+        let mut page = query.clone();
+        run(&mut db, "run", json!({"id":id,"operation":query})).unwrap();
+        for (offset, first) in [(200, "201"), (0, "1")] {
+            page["offset"] = json!(offset);
+            let result = run(&mut db, "run", json!({"id":id,"operation":page})).unwrap();
+            assert_eq!(result["rows"][0][0], first);
+        }
+        page["cell"] = json!(0);
+        run(&mut db, "run", json!({"id":id,"operation":page})).unwrap();
+        let history = |db: &mut Database| run(db, "history", json!({"id":id})).unwrap().as_array().unwrap().len();
+        assert_eq!(history(&mut db), 1);
+        run(&mut db, "run", json!({"id":id,"operation":query})).unwrap();
+        assert_eq!(history(&mut db), 2, "running the same query again is a separate action");
     }
 
     #[test]

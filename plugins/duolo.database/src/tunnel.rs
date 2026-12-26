@@ -301,7 +301,7 @@ fn start(ssh: &Ssh, secret: &str, host: &str, port: u16) -> Result<Tunnel> {
             }
             match why {
                 mpsc::RecvTimeoutError::Timeout => bail!(timed_out(OPEN)),
-                mpsc::RecvTimeoutError::Disconnected => bail!("ssh ended without an error message"),
+                mpsc::RecvTimeoutError::Disconnected => bail!(t("db.ssh.ended")),
             }
         }
     }
@@ -318,9 +318,12 @@ fn askpass() -> Result<std::path::PathBuf> {
     let (name, text) = ASKPASS;
     let file = dir.join(name);
     if std::fs::read_to_string(&file).ok().as_deref() != Some(text) {
-        std::fs::write(&file, text)?;
+        // Made ready aside: another tunnel may open at the same time, and finds either none or one that runs.
+        let aside = dir.join(format!("{}-{name}", uuid::Uuid::new_v4()));
+        std::fs::write(&aside, text)?;
         #[cfg(unix)]
-        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+        std::fs::set_permissions(&aside, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+        duolo_core::store::replace_file(&aside, &file)?;
     }
     Ok(file)
 }

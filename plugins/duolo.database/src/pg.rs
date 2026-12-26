@@ -10,12 +10,12 @@ use fallible_iterator::FallibleIterator;
 use postgres::config::{SslMode, SslNegotiation};
 use postgres::error::SqlState;
 use postgres::types::{to_sql_checked, Format, FromSql, IsNull, Kind, ToSql, Type};
-use postgres::{Config, NoTls, Row, SimpleQueryMessage, Transaction};
+use postgres::{Config, Row, SimpleQueryMessage, Transaction};
 use postgres_native_tls::MakeTlsConnector;
 use serde_json::Value;
 
-use super::gauss::SignIn;
-use super::{guard, hex, statement, Output, Paging, MAX_ROWS, TIMEOUT};
+use super::wire::Connector;
+use super::{beginning, guard, hex, statement, Output, Paging, Refusal, MAX_BYTES, TIMEOUT};
 
 // 让 PostgreSQL 按预编译语句的实际类型解析绑定参数（也支持数值、枚举、UUID 和日期）。
 #[derive(Debug)]
@@ -118,14 +118,14 @@ fn cell(row: &Row, idx: usize) -> Result<Cell> {
         Type::UUID => display!(uuid::Uuid),
         Type::BYTEA => hex(raw),
         // As the server wrote it: parsing would round large numbers and reorder keys. JSONB has its version in front.
-        Type::JSONB => std::str::from_utf8(raw.get(1..).unwrap_or_default())?.to_owned(),
-        Type::JSON | Type::XML => std::str::from_utf8(raw)?.to_owned(),
+        Type::JSONB => beginning(std::str::from_utf8(raw.get(1..).unwrap_or_default())?),
+        Type::JSON | Type::XML => beginning(std::str::from_utf8(raw)?),
         Type::DATE => date!(NaiveDate),
         Type::TIMESTAMP => date!(NaiveDateTime),
         Type::TIMESTAMPTZ => date!(DateTime<Utc>),
         Type::TIME if raw != DAY_END.to_be_bytes() => display!(NaiveTime),
         _ if matches!(ty.kind(), Kind::Enum(_)) => std::str::from_utf8(raw)?.to_owned(),
-        _ if <String as FromSql>::accepts(ty) => display!(String),
+        _ if <&str as FromSql>::accepts(ty) => beginning(<&str>::from_sql(ty, raw).map_err(|e| anyhow::anyhow!(e))?),
         _ => return Ok(Cell::Bytes(raw.to_vec())),
     })))
 }
@@ -214,13 +214,22 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
             e.downcast_ref::<postgres::Error>().and_then(|e| e.code()) == Some(&SqlState::DUPLICATE_PSTATEMENT)
         });
         if !taken || tries.next().is_none() {
-            return result;
+            // What this end refused, not the server, comes as the reason the connection was lost.
+            return result.map_err(|e| {
+                let own = |cause: &(dyn Error + 'static)| {
+                    cause.downcast_ref::<std::io::Error>()?.get_ref()?.downcast_ref::<Refusal>().cloned()
+                };
+                match e.chain().find_map(own) {
+                    Some(refusal) => refusal.into(),
+                    None => e,
+                }
+            });
         }
     }
 }
 
 fn attempt(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) -> Result<Output> {
-    ensure!(!s.database.trim().is_empty(), "Missing connection details");
+    ensure!(!s.database.trim().is_empty(), "{}", t("db.missingDetails"));
     if op.action == Action::Query {
         if let Some(name) = guard::reaches_out(&op.sql) {
             anyhow::bail!("{}", tf("db.sideEffect", &[("name", &name)]));
@@ -238,15 +247,13 @@ fn attempt(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) 
         .password(password)
         .connect_timeout(TIMEOUT);
     let tls = s.tls.then(|| native_tls::TlsConnector::new().map(MakeTlsConnector::new)).transpose()?;
-    let mut client = match (s.driver.kind, tls) {
-        ("gaussdb" | "opengauss", tls) => {
-            // Without TLS too, for the client to go through `SignIn`: "direct" is TLS without asking the server first.
-            let negotiation = if tls.is_some() { SslNegotiation::Postgres } else { SslNegotiation::Direct };
-            cfg.ssl_mode(SslMode::Require).ssl_negotiation(negotiation).connect(SignIn(tls))?
-        }
-        (_, Some(tls)) => cfg.ssl_mode(SslMode::Require).connect(tls)?,
-        (_, None) => cfg.ssl_mode(SslMode::Disable).connect(NoTls)?,
-    };
+    // Without TLS too, for the client to go through `Connector`: "direct" is TLS without asking the server first.
+    let negotiation = if tls.is_some() { SslNegotiation::Postgres } else { SslNegotiation::Direct };
+    let gauss = matches!(s.driver.kind, "gaussdb" | "opengauss");
+    // A socket's folder instead of a host: the client has no TLS without a host's name, so no `Connector` either, and
+    // a row of any size is taken in.
+    let mode = if s.host.starts_with('/') && !s.tls { SslMode::Disable } else { SslMode::Require };
+    let mut client = cfg.ssl_mode(mode).ssl_negotiation(negotiation).connect(Connector { tls, gauss })?;
     let mut tx = client.build_transaction().read_only(op.action != Action::Execute).start()?;
     tx.batch_execute(limits(s.driver.kind))?;
     let (sql, values) = statement(op,
@@ -272,9 +279,12 @@ fn attempt(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) 
             })
         })
         .collect();
-    let mut out = Output { columns: stmt.columns().iter().map(|c| c.name().to_owned()).collect(), ..Output::default() };
+    let mut out = Output { columns: stmt.columns().iter().map(|c| c.name().to_owned()).collect(), ..Output::of(op) };
     let mut unread = Vec::new();
     let mut read = |row: Row, out: &mut Output| -> Result<bool> {
+        if out.skips() {
+            return Ok(true);
+        }
         let mut cells = Vec::with_capacity(row.len());
         let mut later = Vec::new();
         for column in 0..row.len() {
@@ -284,7 +294,9 @@ fn attempt(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) 
                 Cell::Bytes(bytes) => {
                     let text = hex(&bytes);
                     let ty = row.columns()[column].type_().clone();
-                    later.push(Unread { row: out.rows.len(), column, ty, value: Same(bytes) });
+                    if bytes.len() <= MAX_BYTES {
+                        later.push(Unread { row: out.rows.len(), column, ty, value: Same(bytes) });
+                    }
                     Some(text)
                 }
             });
@@ -308,7 +320,7 @@ fn attempt(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) 
         // connection can be used again.
         let params: Vec<&(dyn ToSql + Sync)> = params.iter().map(|p| p as _).collect();
         let portal = tx.bind(&stmt, &params)?;
-        let mut rows = tx.query_portal_raw(&portal, MAX_ROWS as i32 + 1)?;
+        let mut rows = tx.query_portal_raw(&portal, i32::try_from(out.wanted()).unwrap_or(i32::MAX))?;
         while let Some(row) = rows.next()? {
             if !read(row, &mut out)? {
                 break;
@@ -325,15 +337,25 @@ fn attempt(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) 
     tx.commit()?;
     if !unread.is_empty() {
         // Apart from the statement, which this can't undo any more.
-        let written = (|| {
+        let mut write = |part: &[Unread]| {
             let mut tx = client.build_transaction().read_only(true).start()?;
             tx.batch_execute(limits(s.driver.kind))?;
-            let texts = write_out(&mut tx, s.driver.kind, &unread)?;
+            let texts = write_out(&mut tx, s.driver.kind, part)?;
             tx.commit()?;
-            anyhow::Ok(texts)
-        })();
-        for (at, text) in unread.iter().zip(written.unwrap_or_default()) {
-            out.rows[at.row][at.column] = text;
+            for (at, text) in part.iter().zip(texts) {
+                out.set(at.row, at.column, text);
+            }
+            anyhow::Ok(())
+        };
+        let begun = std::time::Instant::now();
+        if write(&unread).is_err() {
+            // One value the server doesn't take back (a `ROW(…)`) fails them all: each type by itself then.
+            unread.sort_by_key(|u| u.ty.oid());
+            for part in unread.chunk_by(|a, b| a.ty == b.ty) {
+                if begun.elapsed() < TIMEOUT {
+                    let _ = write(part);
+                }
+            }
         }
     }
     Ok(out)

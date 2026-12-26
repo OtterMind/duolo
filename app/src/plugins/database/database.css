@@ -206,6 +206,11 @@
 .db-grid tbody tr:hover td { background: var(--hover); }
 .db-grid .db-rownum { position: sticky; left: 0; width: 1%; padding: 5px 8px; text-align: right; color: var(--faint); background: var(--side); }
 .db-grid th.db-rownum { z-index: 2; background: var(--raised); }
+.db-grid .db-open-value { display: inline-flex; margin-right: 5px; padding: 2px; border-radius: 4px; vertical-align: -2px; color: var(--link); }
+.db-grid .db-open-value:hover { background: var(--hover); }
+.db-pager { flex: none; }
+.db-value { flex: none; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--raised); }
+.db-value pre { max-height: 28vh; margin: 6px 0 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--mono); }
 .db-grid em { color: var(--faint); font-style: italic; }
 
 /* History */

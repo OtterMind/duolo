@@ -14,7 +14,7 @@ use sqlx_core::{
 use sqlx_mysql::{MySqlConnection, MySqlRow};
 use tokio::time::{timeout, timeout_at, Instant};
 
-use super::{hex, mysql, statement, Output, Paging, TIMEOUT};
+use super::{guard, hex, mysql, statement, Output, Paging, TIMEOUT};
 use crate::model::{Action, Operation, Server};
 
 /// The unique key of their tables is what the primary key is elsewhere: a row with the same one replaces the other.
@@ -51,17 +51,25 @@ fn tokens(sql: &str, escapes: bool) -> Option<Vec<Token<'_>>> {
             if c == '-' && rest[2..].chars().next().is_some_and(|c| !c.is_whitespace()) {
                 return None;
             }
-            at += rest.find('\n').map_or(rest.len(), |i| i + 1);
+            at += guard::line_comment(rest)?;
         } else if matches!(c, '\'' | '"' | '`') {
             let mut chars = rest[1..].char_indices();
             // A doubled quote ends one string and starts the next at once, which comes to the same.
             at += loop {
                 match chars.next()? {
+                    // Under `ANSI_QUOTES` this is a name, which ends here: a `\` is nothing special in one.
+                    (_, '\\') if escapes && c == '"' => {
+                        if chars.next()?.1 == '"' {
+                            return None;
+                        }
+                    }
                     (_, '\\') if escapes && c != '`' => drop(chars.next()),
                     (i, inner) if inner == c => break i + 2,
                     _ => {}
                 }
             };
+        } else if c.is_ascii_digit() {
+            at += guard::number(rest);
         } else if c.is_alphabetic() || c == '_' {
             let end = rest.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(rest.len());
             found.push(Token::Word(&rest[..end]));
@@ -187,13 +195,16 @@ async fn execute(conn: &mut MySqlConnection, s: &Server, op: &Operation) -> Resu
     );
     let sql = fill(&sql, &params, escapes).map_err(|why| anyhow::anyhow!(t(why)))?;
     ensure!(op.action == Action::Execute || reads(&sql, escapes), "{}", t("db.queryNeedsRows"));
-    let mut out = Output::default();
+    let mut out = Output::of(op);
     let mut stream = conn.fetch_many(sql.as_str());
     while let Some(item) = stream.try_next().await? {
         match item {
             Either::Right(row) if !out.truncated => {
                 if out.columns.is_empty() {
                     out.columns = row.columns().iter().map(|c| c.name().to_owned()).collect();
+                }
+                if out.skips() {
+                    continue;
                 }
                 if !out.push((0..row.len()).map(|i| cell(&row, i)).collect::<Result<_>>()?)
                     && op.action != Action::Execute
@@ -236,11 +247,12 @@ mod tests {
     fn statements_that_only_read() {
         for sql in [
             "SELECT 'go into', `into` FROM t -- into\n",
-            "# note\nWITH a AS (SELECT 1) SELECT * FROM a",
+            "# note\r\nWITH a AS (SELECT 1) SELECT * FROM a",
             "(SELECT 1);",
             "SHOW TABLES",
             "EXPLAIN SELECT 1",
             r"SELECT 'it\'s into', 'a''into; b'",
+            r#"SELECT "a\\", "b\n into", 1e5, 0x1f, t1into FROM t"#,
         ] {
             assert!(reads(sql, true), "{sql}");
         }
@@ -254,6 +266,12 @@ mod tests {
             "SELECT 1 /* /* */ ' */ INTO OUTFILE '/tmp/x'",
             "SELECT /*+ SET_VAR(a='*/ x') */ 1 INTO OUTFILE '/tmp/x'",
             "SELECT 5--1 INTO OUTFILE '/tmp/x'",
+            "SELECT 1e5INTO OUTFILE '/tmp/x'",
+            "SELECT 1.5e-3INTO OUTFILE '/tmp/x'",
+            "SELECT 0x1e5INTO OUTFILE '/tmp/x'",
+            "SELECT 1INTO OUTFILE '/tmp/x'",
+            r#"SELECT 1 AS "a\" INTO OUTFILE '/tmp/x' -- ""#,
+            "WITH a AS (SELECT 1) -- \r DELETE FROM t USING a",
             "SELECT 'open",
             "EXPLAIN ANALYZE DELETE FROM t",
             "WITH a AS (SELECT 1) DELETE FROM t USING a",

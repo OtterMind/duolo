@@ -71,7 +71,7 @@ jobs:
             sleep 1
           done
           addr=$(docker port "$pg" 5432/tcp)
-          DUOLO_TEST_PG_PORT="${addr##*:}" cargo test --locked -p duolo-db --test drivers -- --include-ignored --skip mysql_family_server --skip oracle_server --skip sqlserver_server --skip any_server --skip dameng_server --skip db2_server --skip warehouse_server --skip duckdb_file
+          DUOLO_TEST_PG_PORT="${addr##*:}" cargo test --locked -p duolo-db --test drivers postgres_ -- --include-ignored
 
       - name: 在 MySQL 和 MariaDB 上验证同一套连接与执行接口
         if: runner.os == 'Linux'

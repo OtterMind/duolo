@@ -18,7 +18,7 @@ use duolo_ssh::{Answer, Ask, Cancel, Question, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::client::{Forward, Remote};
+use crate::client::{Answer as Reply, Forward, Remote};
 use crate::{commands, ssh, wsl, Error, Res};
 
 /// One remote host as `hosts.json` lists it.
@@ -237,6 +237,47 @@ fn worth_retrying(error: &Error) -> bool {
 impl std::fmt::Debug for Hosts {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Hosts").field("hosts", &lock(&self.conns).keys().collect::<Vec<_>>()).finish()
+    }
+}
+
+/// A host's answer to come ([`Hosts::start_call`]).
+#[derive(Debug)]
+pub struct HostAnswer {
+    hosts: Arc<Hosts>,
+    /// The host's name, for the error when it doesn't answer.
+    host: String,
+    to: Waiting,
+}
+
+#[derive(Debug)]
+enum Waiting {
+    /// On its way to a host that ends with its connection.
+    Sent(Reply),
+    /// For a server, whose connection may drop before the answer (see [`Hosts::across`]).
+    Across { asked: Asked, sent: Option<Sent> },
+}
+
+/// A request to a server, kept to be asked again.
+#[derive(Debug)]
+struct Asked {
+    id: String,
+    key: String,
+    method: String,
+    params: Value,
+}
+
+/// It was sent to this run of the server, on this connection.
+#[derive(Debug)]
+struct Sent {
+    remote: Arc<Remote>,
+    instance: String,
+    answer: Reply,
+}
+
+impl HostAnswer {
+    /// Waits as long as [`Hosts::call`] does.
+    pub fn wait(self) -> Res<Value> {
+        self.hosts.answer(self.host, self.to, CALL_TIMEOUT)
     }
 }
 
@@ -778,29 +819,54 @@ impl Hosts {
 
     /// The same, waiting at most `timeout`: for the desktop's own loops, which a host that hangs mustn't stop.
     pub fn call_within(&self, id: &str, method: &str, params: Value, timeout: Duration) -> Res<Value> {
+        let (host, to) = self.ask(id, method, params)?;
+        self.answer(host, to, timeout)
+    }
+
+    /// The same, returning once the request is on its way (see [`Remote::start_call`]). Not yet for what is typed while
+    /// a server is away: that is sent once it is back, by whoever waits for the answer.
+    pub fn start_call(self: &Arc<Self>, id: &str, method: &str, params: Value) -> Res<HostAnswer> {
+        let (host, to) = self.ask(id, method, params)?;
+        Ok(HostAnswer { hosts: self.clone(), host, to })
+    }
+
+    fn ask(&self, id: &str, method: &str, params: Value) -> Res<(String, Waiting)> {
         if !(commands::METHODS.contains(&method) || method == "snapshot" || method == "attach") {
             return Err(Error::internal(format!("{method} doesn't run on a remote host")));
         }
-        if TYPED.contains(&method) {
-            self.back(id)?;
+        let host = self.entry(id).map_or_else(|| id.to_string(), |entry| entry.name);
+        if !ssh::is_ssh(id) {
+            return Ok((host, Waiting::Sent(self.connection(id)?.0.start_call(method, params)?)));
         }
-        let (remote, host) = match lock(&self.conns).get(id) {
-            Some(conn) => (conn.remote.clone(), conn.entry.name.clone()),
-            None => (None, id.to_string()),
+        let asked = Asked { id: id.to_string(), key: request_key(), method: method.to_string(), params };
+        let away = TYPED.contains(&method) && lock(&self.down).contains_key(id);
+        let sent = if away { None } else { Some(self.send(&asked)?) };
+        Ok((host, Waiting::Across { asked, sent }))
+    }
+
+    fn answer(&self, host: String, to: Waiting, timeout: Duration) -> Res<Value> {
+        let answer = match to {
+            Waiting::Sent(answer) => answer.wait(timeout),
+            Waiting::Across { asked, sent } => self.across(&asked, sent, timeout),
         };
-        match remote {
-            Some(remote) if !remote.is_closed() => {
-                let answer = match ssh::is_ssh(id) {
-                    true => self.call_across(id, &remote, method, params, timeout),
-                    false => remote.call_timeout(method, params, timeout),
-                };
-                answer.map_err(|err| match err.code() {
-                    crate::error::TIMED_OUT => UserError::HostNotResponding { host }.into(),
-                    _ => err,
-                })
-            }
-            _ => Err(UserError::HostNotConnected { host }.into()),
-        }
+        answer.map_err(|err| match err.code() {
+            crate::error::TIMED_OUT => UserError::HostNotResponding { host }.into(),
+            _ => err,
+        })
+    }
+
+    /// The host's connection and which run of the host it is to.
+    fn connection(&self, id: &str) -> Res<(Arc<Remote>, String)> {
+        let conns = lock(&self.conns);
+        let host = conns.get(id).map_or_else(|| id.to_string(), |conn| conn.entry.name.clone());
+        let open = conns.get(id).and_then(|conn| Some((conn.remote.clone()?, conn.instance.clone())));
+        open.filter(|(remote, _)| !remote.is_closed()).ok_or_else(|| UserError::HostNotConnected { host }.into())
+    }
+
+    fn send(&self, asked: &Asked) -> Res<Sent> {
+        let (remote, instance) = self.connection(&asked.id)?;
+        let answer = remote.start_once(&asked.key, &asked.method, asked.params.clone())?;
+        Ok(Sent { remote, instance, answer })
     }
 
     /// Waits a while for a server whose connection dropped, for what the user goes on typing: some of it lost would
@@ -832,30 +898,37 @@ impl Hosts {
         }
     }
 
-    /// A call to a server whose connection may drop before the answer: once connected to the same run of it again, it is
+    /// The answer of a server whose connection may drop before it: once connected to the same run of it again, it is
     /// asked for the answer, and doesn't run the command twice.
-    fn call_across(&self, id: &str, remote: &Remote, method: &str, params: Value, timeout: Duration) -> Res<Value> {
+    fn across(&self, asked: &Asked, sent: Option<Sent>, timeout: Duration) -> Res<Value> {
         let until = Instant::now() + timeout;
-        let now = |id: &str| {
+        let id = asked.id.as_str();
+        let Sent { remote, instance, answer } = match sent {
+            Some(sent) => sent,
+            None => {
+                self.back(id)?;
+                self.send(asked)?
+            }
+        };
+        let now = || {
             let conns = lock(&self.conns);
             conns.get(id).map(|c| (c.remote.clone(), c.instance.clone(), c.status.clone(), c.left()))
         };
-        let Some((_, instance, ..)) = now(id) else { return remote.call_timeout(method, params, timeout) };
-        let key = request_key();
-        let mut answer = remote.call_once(&key, method, params.clone(), timeout);
+        let mut answer = answer.wait(until.saturating_duration_since(Instant::now()));
         let mut lost = remote.is_closed().then(Instant::now);
         while let (Err(err), Some(since)) = (&answer, lost) {
             if err.code() != "internal" || since.elapsed() > ASK_AGAIN_WITHIN || Instant::now() >= until {
                 break;
             }
             thread::sleep(Duration::from_millis(100));
-            match now(id) {
+            match now() {
                 Some((Some(remote), run, Status::Connected { .. }, _)) if !remote.is_closed() => {
                     if run != instance {
                         break;
                     }
                     let left = until.saturating_duration_since(Instant::now());
-                    answer = remote.call_once(&key, method, params.clone(), left);
+                    let again = remote.start_once(&asked.key, &asked.method, asked.params.clone());
+                    answer = again.and_then(|answer| answer.wait(left));
                     lost = remote.is_closed().then(Instant::now);
                 }
                 Some((.., true)) | None => break,

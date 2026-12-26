@@ -8,8 +8,9 @@
  * task runs. Without remote hosts nothing here changes a thing: the snapshot is passed on as it came.
  */
 import { useEffect, useState } from "react";
-import { invoke, Channel } from "@tauri-apps/api/core";
+import { Channel } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { invoke } from "./invoke";
 import type { Automation, CommandResult, Project, SessionHistory, Snapshot, SshMode, Task, TaskEvent } from "./api";
 
 /** Remote task numbers start here. */
@@ -220,12 +221,14 @@ const RESULT_TASK = new Set(["fork_task", "save_automation", "create_task", "imp
 /** The last message sent to each remote task (`host:task`): the next goes once it has, images and all. */
 const messageLanes = new Map<string, Promise<unknown>>();
 /**
- * What goes into a remote task's terminals, and what starts another session there: in the order it came, as
- * `in_order.rs` keeps it on this computer. Calls to a host run side by side, where key presses change places.
+ * What goes into the terminals of a task on a server, and what starts another session there: one at a time, so what is
+ * typed while the connection is away waits and goes on where it stopped. `in_order.rs` keeps the order of the rest.
  */
 const IN_ORDER = new Set([
   "write", "newline", "flush_queued", "clear_queued", "insert_context", "send_chat_context", "send_text",
   "send_dictated", "restart_agent", "resume_earlier_session", "chat_new_session", "chat_sign_in", "set_task_account",
+  "send_waiting_now", "move_waiting", "new_bot_conversation", "set_bot_agent", "set_surface", "set_task_permission",
+  "set_task_model",
 ]);
 interface Waiting {
   cmd: string;
@@ -233,7 +236,7 @@ interface Waiting {
   run(args: Record<string, unknown>): Promise<unknown>;
   settle: { resolve(result: unknown): void; reject(error: unknown): void }[];
 }
-/** What waits per remote task (`host:task`) while a call for it is on its way. */
+/** What waits per task on a server (`host:task`) while a call for it is on its way. */
 const inOrder = new Map<string, Waiting[]>();
 
 /** Runs a call after those before it of the same lane. Key presses that waited go together. */
@@ -315,7 +318,7 @@ export function route(cmd: string, args?: Record<string, unknown>): Promise<unkn
     (images?.length ? invoke<void>("host_put_images", { host: on, images }) : Promise.resolve()).then(() =>
       invoke<unknown>("host_call", { host: on, method: cmd, args }),
     );
-  const call = () => (IN_ORDER.has(cmd) ? afterTheRest(`${on}:${out.task}`, cmd, out, send) : send(out));
+  const call = () => (on.startsWith("ssh:") && IN_ORDER.has(cmd) ? afterTheRest(`${on}:${out.task}`, cmd, out, send) : send(out));
   // A task's messages arrive in the order sent: one whose images are still going holds back the next.
   const lane = cmd === "execute" && command?.type === "send_message" ? `${on}:${command.task}` : null;
   let done: Promise<unknown>;

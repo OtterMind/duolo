@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   FileCode2,
   FileDiff,
@@ -30,6 +30,7 @@ import {
 import { AgentTerminal } from "./AgentTerminal";
 import { Popover } from "./AgentMenu";
 import { ChangesPanel } from "./ChangesPanel";
+import type { ConfirmSpec } from "./Confirm";
 import { FilesPanel } from "./FilesPanel";
 import { PluginTaskPanel } from "./PluginTaskPanel";
 import { ReviewPanel } from "./ReviewPanel";
@@ -78,6 +79,11 @@ export function SidePanel({
   onToggleExpand,
   onCollapse,
   onDockTerminal,
+  onPickFile,
+  onKeepFile,
+  onCloseFiles,
+  onRenameFiles,
+  onConfirm,
   onCloseTask,
   onSent,
   onNative,
@@ -100,6 +106,11 @@ export function SidePanel({
   onToggleExpand(): void;
   onCollapse(): void;
   onDockTerminal(): void;
+  onPickFile?(path: string | null): void;
+  onKeepFile?(path: string): void;
+  onCloseFiles?(path: string): void;
+  onRenameFiles?(from: string, to: string): void;
+  onConfirm?(spec: ConfirmSpec): void;
   onCloseTask(): void;
   onSent(): void;
   onNative(view: NonNullable<TaskPanel["native"]>): void;
@@ -109,12 +120,7 @@ export function SidePanel({
   const [addOpen, setAddOpen] = useState(false);
   const [addMenuStyle, setAddMenuStyle] = useState<CSSProperties | undefined>(undefined);
   const addAnchorRef = useRef<HTMLSpanElement>(null);
-  const [openFile, setOpenFile] = useState<string | null>(null);
-  const openFileName = openFile ? (openFile.split("/").pop() ?? openFile) : null;
-
-  useEffect(() => {
-    setOpenFile(null);
-  }, [task.id]);
+  const openFileName = state.file?.path.split(/[\\/]/).pop() || null;
 
   const descriptors: TabDescriptor[] = [
     ...(!task.inPlace
@@ -242,7 +248,6 @@ export function SidePanel({
                     aria-label={t("sidePanel.closeTab")}
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (id === "files") setOpenFile(null);
                       onCloseTab(id);
                     }}
                   >
@@ -387,7 +392,20 @@ export function SidePanel({
         )}
 
         {state.open && active === "files" && (
-          <FilesPanel key={`files:${task.id}`} task={task} stamp={stamp} onSelectedChange={setOpenFile} onError={onError} />
+          <FilesPanel
+            key={`files:${task.id}`}
+            task={task}
+            stamp={stamp}
+            file={state.file}
+            files={state.files}
+            passing={state.passing}
+            onSelectedChange={onPickFile}
+            onKeepFile={onKeepFile}
+            onCloseFiles={onCloseFiles}
+            onRenameFiles={onRenameFiles}
+            onConfirm={onConfirm}
+            onError={onError}
+          />
         )}
 
         {state.open && isShellTab(active) && activeShell && (

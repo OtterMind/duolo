@@ -11,6 +11,7 @@
 //   POST   /v1/pairings/claim   A phone pairs with the code and gets the computer's public key
 //   GET    /v1/connect          WebSocket relay (see relay.ts)
 //   GET    /v1/voice            WebSocket voice recognition (see voice.ts), anonymous sessions too
+//   /v1/reports, /v1/diagnostics   Error reports and logs users send (see reports.ts)
 //   GET    /, /privacy, /terms, /support   Public website (see site.ts).
 
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
@@ -19,6 +20,7 @@ import { fromNodeHeaders } from "better-auth/node";
 import { z } from "zod";
 
 import { registerAccount } from "./account.js";
+import { registerAdmin } from "./admin.js";
 import type { Auth } from "./auth.js";
 import type { Config } from "./config.js";
 import { createPushSender, RateLimiter, type PushSender } from "./push.js";
@@ -27,7 +29,9 @@ import { registerDemo } from "./demo.js";
 import { ApkMirror } from "./apk.js";
 import { AppStoreVersion, registerAppUpdates } from "./app-update.js";
 import { Releases } from "./releases.js";
+import { purgeReports, registerReports, type Alert } from "./reports.js";
 import { registerSite } from "./site.js";
+import { registerStats } from "./stats.js";
 import { DESKTOP_PLATFORMS, Store, type Device } from "./store.js";
 import { bufferMessages, serveVoice } from "./voice.js";
 import type { Pool } from "pg";
@@ -79,6 +83,8 @@ export interface AppDeps {
   push?: PushSender;
   /** 实例之间的通知；不给时用数据库的 LISTEN/NOTIFY。 */
   bus?: Bus;
+  /** Tells the developers about an error; the configured webhook when not given. */
+  alert?: Alert;
 }
 
 export async function buildApp({
@@ -87,6 +93,7 @@ export async function buildApp({
   auth,
   push = createPushSender(config.push),
   bus = new PgBus(config.databaseUrl, pool),
+  alert,
 }: AppDeps) {
   const logger =
     process.env.NODE_ENV !== "test" && {
@@ -170,7 +177,10 @@ export async function buildApp({
   const apk = config.apkDir ? new ApkMirror(config.apkDir, releases) : undefined;
   registerSite(app, config.publicUrl, registerDemo(app, config.publicUrl), releases, apk);
   registerAppUpdates(app, config.publicUrl, releases, new AppStoreVersion(), apk);
+  registerReports(app, pool, config.reports, alert);
   const account = registerAccount(app, { config, auth, store, hub });
+  registerStats(app, pool);
+  registerAdmin(app, { config, pool, auth });
 
   // ---- 设备 ----
 
@@ -395,8 +405,11 @@ export async function buildApp({
     await serveVoice(socket, { id: user.id, anonymous: user.isAnonymous === true }, config.voice, pool, take);
   });
 
-  // 定时清理过期的离线消息和配对码。
-  const purge = setInterval(() => void store.purge(config.mailboxTtlMs).catch(() => {}), 60 * 60 * 1000);
+  // Expired mailbox messages, pairing codes and error reports are cleared every hour.
+  const purge = setInterval(() => {
+    void store.purge(config.mailboxTtlMs).catch(() => {});
+    void purgeReports(pool).catch(() => {});
+  }, 60 * 60 * 1000);
   app.addHook("onClose", async () => {
     clearInterval(purge);
     await hub.close();

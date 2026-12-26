@@ -23,6 +23,9 @@ fn fake_plugin() {
     println!();
     if id == "acme.silent" {
         // Never answers initialize.
+        let data = std::path::PathBuf::from(std::env::var("DUOLO_PLUGIN_DATA").unwrap());
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("pid"), std::process::id().to_string()).unwrap();
         std::thread::sleep(Duration::from_secs(30));
         return;
     }
@@ -166,9 +169,15 @@ fn id_is_slow(_id: &Option<Value>) -> bool {
 struct FakeDesk {
     notices: Mutex<Vec<(String, String, Option<TaskId>)>>,
     executed: Mutex<Vec<(String, Command)>>,
+    /// Panics when told the plugins changed, once.
+    fails: std::sync::atomic::AtomicBool,
 }
 
 impl Desk for FakeDesk {
+    fn plugins_changed(&self) {
+        assert!(!self.fails.swap(false, std::sync::atomic::Ordering::SeqCst), "a round that fails");
+    }
+
     fn overview(&self) -> Overview {
         Overview { rev: 42, ..Default::default() }
     }
@@ -406,7 +415,7 @@ fn events_are_delivered_by_type() {
         task: TaskId(1),
         seq: 9,
         at: 0,
-        kind: EventKind::Tool { agent: 0, tool: "Edit".into(), target: "a".into() },
+        kind: EventKind::Tool { agent: 0, tool: "Edit".into(), target: "a".into(), call: None },
     };
     // Not running yet: the status events start it (activation `event:status`); the tool event is not wanted.
     host.deliver(&[status(1), tool, status(2), status(3)]);
@@ -461,6 +470,26 @@ fn a_plugin_that_never_starts_fails_in_time() {
     assert!(matches!(run(&host, "acme.silent", "ping"), Err(HostError::Failed { .. })));
     assert!(started.elapsed() < Duration::from_secs(10));
     shutdown(&host);
+}
+
+/// Its program isn't in a slot before it answered `initialize`; quitting ends it all the same.
+#[cfg(unix)]
+#[test]
+fn quitting_stops_a_program_that_is_still_starting() {
+    let (_root, paths, _desk, host) = setup("acme.silent", quick());
+    let starting = {
+        let host = host.clone();
+        std::thread::spawn(move || run(&host, "acme.silent", "ping"))
+    };
+    let file = paths.plugin_data().join("acme.silent/pid");
+    let running = || {
+        let Some(pid) = std::fs::read_to_string(&file).ok().filter(|pid| !pid.is_empty()) else { return false };
+        std::process::Command::new("ps").args(["-p", &pid]).output().unwrap().status.success()
+    };
+    assert!(eventually(running));
+    shutdown(&host);
+    assert!(!running());
+    assert!(starting.join().unwrap().is_err());
 }
 
 #[test]
@@ -524,6 +553,23 @@ fn changes_from_the_command_line_reach_the_running_host() {
     assert!(eventually(|| run(&host, "acme.echo", "ping") == Ok(json!("pong"))));
     duolo_plugin_host::state::set_enabled(&paths.plugin_state_file(), "acme.echo", false).unwrap();
     assert!(eventually(|| host.plugins().iter().any(|p| p.id == "acme.echo" && !p.enabled && !p.running)));
+    shutdown(&host);
+}
+
+/// The thread that hands plugins their events and notices changes goes on after a round that panics.
+#[test]
+fn the_host_keeps_working_after_a_round_that_panics() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::at(root.path());
+    let desk = Arc::new(FakeDesk::default());
+    let host = Host::start(paths.clone(), desk.clone(), quick());
+    desk.fails.store(true, std::sync::atomic::Ordering::SeqCst);
+    let enable = |on| duolo_plugin_host::state::set_enabled(&paths.plugin_state_file(), "acme.echo", on).unwrap();
+    enable(false);
+    assert!(eventually(|| !desk.fails.load(std::sync::atomic::Ordering::SeqCst)), "the round ran and failed");
+    // Seen only by the same thread's later rounds.
+    install(&paths, "acme.echo", CAPABILITIES);
+    assert!(eventually(|| host.plugins().iter().any(|p| p.id == "acme.echo")));
     shutdown(&host);
 }
 

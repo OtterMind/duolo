@@ -38,6 +38,7 @@ pub(crate) fn register_cli_tools(engine: &mut Engine, paths: &Paths) {
         let options = duolo_plugin_host::HostOptions {
             schedules: false,
             natives: duolo_builtins::natives(),
+            native_program: std::env::current_exe().ok(),
             builtins: crate::builtins().clone(),
             ..Default::default()
         };

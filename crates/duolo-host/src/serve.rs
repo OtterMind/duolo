@@ -17,6 +17,7 @@ use duolo_core::{AgentKey, TaskId, UserError};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::in_order::{self, Lane};
 use crate::rpc::{self, Hello, Incoming, Out};
 use crate::tunnel::{self, Tunnels};
 use crate::{commands, live, Error, HostState};
@@ -44,6 +45,14 @@ pub struct Server {
     answered: Answered,
     /// Terminals start from what they show now instead of a replay of all they printed: over a network, megabytes.
     light: bool,
+}
+
+/// A command a desktop asked for.
+struct Asked {
+    id: u64,
+    key: Option<String>,
+    method: String,
+    params: Value,
 }
 
 /// Why serving a desktop ended.
@@ -83,7 +92,7 @@ impl Server {
         server.spawn_loops();
         let h = server.host.clone();
         thread::spawn(move || {
-            let resumed = h.engine().resume_after_restart();
+            let resumed = duolo_engine::ops::resume_after_restart(&h.engine);
             if !resumed.is_empty() {
                 eprintln!("resumed {} agents after the restart", resumed.len());
             }
@@ -172,6 +181,44 @@ impl Server {
     }
 
     fn read_requests(self: &Arc<Self>, input: impl BufRead, out: &Arc<Out>, tunnels: &Tunnels) -> Ended {
+        let run = {
+            let (server, out, tunnels) = (self.clone(), out.clone(), tunnels.clone());
+            move |Asked { id, key, method, params }: Asked| {
+                // Answered even when it panics: the desktop would wait for minutes.
+                let work = || {
+                    let work = std::panic::AssertUnwindSafe(|| server.handle(&out, &tunnels, &method, params));
+                    let panicked = |_| Err(Error::internal(format!("{method} panicked")));
+                    rpc::answer(std::panic::catch_unwind(work).unwrap_or_else(panicked))
+                };
+                let answer = match &key {
+                    Some(key) => server.answered.once(key, work),
+                    None => work(),
+                };
+                let _ = out.respond_with(id, answer);
+                // What it changed shows in the next snapshot now, not at the idle pace.
+                if !crate::QUIET_COMMANDS.contains(&method.as_str()) {
+                    server.host.changed();
+                }
+            }
+        };
+        // Commands may take seconds (worktrees, merges, pull requests): each runs on its own thread so the next message
+        // is read right away, as the desktop runs them off its main thread.
+        let at_once = {
+            let run = run.clone();
+            move |asked: Asked| {
+                let run = run.clone();
+                thread::spawn(move || run(asked));
+            }
+        };
+        // But what is typed into the terminals, which keeps its order.
+        let typed = {
+            let at_once = at_once.clone();
+            Lane::start(move |asked: Asked| match in_order::is_quick(&asked.method, &asked.params) {
+                true => run(asked),
+                false => at_once(asked),
+            })
+        };
+        let typed = typed.map_err(|err| eprintln!("serve: no thread for the terminals' input: {err}")).ok();
         for line in input.lines() {
             let Ok(line) = line else { break };
             if line.trim().is_empty() {
@@ -197,21 +244,11 @@ impl Server {
                 let _ = out.respond(id, Ok(Value::Null));
                 return Ended::ShutDown;
             }
-            // Commands may take seconds (worktrees, merges, pull requests): each runs on its own thread so the next
-            // message is read right away, as the desktop runs them off its main thread.
-            let (server, out, tunnels) = (self.clone(), out.clone(), tunnels.clone());
-            thread::spawn(move || {
-                let run = || rpc::answer(server.handle(&out, &tunnels, &method, message.params));
-                let answer = match &message.key {
-                    Some(key) => server.answered.once(key, run),
-                    None => run(),
-                };
-                let _ = out.respond_with(id, answer);
-                // What it changed shows in the next snapshot now, not at the idle pace.
-                if !crate::QUIET_COMMANDS.contains(&method.as_str()) {
-                    server.host.changed();
-                }
-            });
+            let asked = Asked { id, key: message.key, method, params: message.params };
+            match typed.as_ref().filter(|_| in_order::is_input(&asked.method)) {
+                Some(typed) => typed.send(asked),
+                None => at_once(asked),
+            }
         }
         Ended::Gone
     }
@@ -435,7 +472,7 @@ impl Drop for Running<'_> {
 }
 
 fn projects_by_recent(host: &HostState) -> bool {
-    let path = host.engine().paths().settings_file();
+    let path = host.paths().settings_file();
     duolo_core::Settings::load(&path).unwrap_or_default().projects_by_recent()
 }
 
@@ -468,11 +505,12 @@ impl Server {
         let mut sent_to = None;
         let mut last = None;
         let mut last_states = None;
-        let paths = h.engine().paths().clone();
+        let paths = h.paths().clone();
         let mut live = duolo_engine::dispatch::LiveWriter::open(&paths);
         let mut pace = crate::pace::Pace::new(Instant::now());
         let by_recent = projects_by_recent(h);
         while !self.stopped() {
+            live::keep_waiting_messages(h, &live);
             crate::before_snapshot(h);
             let client = self.client().clone();
             if client.as_ref().map(|c| c.id) != sent_to {

@@ -50,6 +50,12 @@ pub struct Settings {
     /// Check in the background for newer releases of the installed agents; on when never set.
     #[serde(default)]
     pub check_agent_updates: Option<bool>,
+    /// Send error records to Duolo's developers ([`crate::reports`]); on when never set, once the user was told.
+    #[serde(default)]
+    pub error_reports: Option<bool>,
+    /// The user saw that errors are sent and how to turn it off.
+    #[serde(default)]
+    pub error_reports_told: Option<bool>,
     /// 配好对的手机能不能打开这台电脑本机的网页（localhost 预览）；没有设置过时开着。
     #[serde(default)]
     pub phone_localhost: Option<bool>,
@@ -68,6 +74,9 @@ pub struct Settings {
     /// 每种 Agent 启动时多设的环境变量（终端和聊天模式都设）。
     #[serde(default)]
     pub agent_env: BTreeMap<String, BTreeMap<String, String>>,
+    /// Where the user said an agent's program is, by plugin id, for one Duolo doesn't find by itself.
+    #[serde(default)]
+    pub agent_locations: BTreeMap<String, std::path::PathBuf>,
     /// 侧边栏的项目按你最近动过的排；没有设置过时按你拖好的顺序。
     #[serde(default)]
     pub projects_by_recent: Option<bool>,
@@ -163,6 +172,17 @@ pub struct Settings {
     /// own folder, on the branch checked out there (see `Task::in_place`).
     #[serde(default)]
     pub worktree_for_new_tasks: Option<bool>,
+    /// Share usage statistics (`duolo_host::stats`): the days Duolo was used and the tokens its tasks used. Unset: not
+    /// asked yet, and nothing is kept or sent.
+    #[serde(default)]
+    pub share_usage: Option<bool>,
+    /// Where new worktrees, quick tasks, projects and clones go (see [`crate::storage`]). Unset: the usual places, and
+    /// Duolo may pick a folder; empty: the usual places, as the user chose.
+    #[serde(default)]
+    pub storage_dir: Option<std::path::PathBuf>,
+    /// The folders `storage_dir` named before: tasks made there still have their worktrees in them.
+    #[serde(default)]
+    pub earlier_storage_dirs: Vec<std::path::PathBuf>,
 }
 
 /// Common build-output and dependency directory names. Directories with `CACHEDIR.TAG` count too (see `duolo_git::build_dirs`).
@@ -224,6 +244,8 @@ impl Default for Settings {
             notify_needs_you: None,
             notify_done: None,
             auto_check_updates: None,
+            error_reports: None,
+            error_reports_told: None,
             check_agent_updates: None,
             phone_localhost: None,
             phone_terminal: None,
@@ -231,6 +253,7 @@ impl Default for Settings {
             agent_permissions: BTreeMap::new(),
             agent_args: BTreeMap::new(),
             agent_env: BTreeMap::new(),
+            agent_locations: BTreeMap::new(),
             projects_by_recent: None,
             theme: None,
             theme_light: None,
@@ -260,6 +283,9 @@ impl Default for Settings {
             login_offer_pending: false,
             keep_awake: None,
             worktree_for_new_tasks: None,
+            share_usage: None,
+            storage_dir: None,
+            earlier_storage_dirs: Vec::new(),
         }
     }
 }

@@ -2,7 +2,7 @@ import { emit } from "@tauri-apps/api/event";
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, type Agent, type Task, type TaskAction, type TaskEvent } from "../lib/api";
 import { onSetupRequest, type SetupRequest } from "../lib/setup";
 import { remoteTask } from "../lib/hosts";
@@ -11,6 +11,7 @@ import { isMac } from "../lib/platform";
 import { toggleTaskPanel } from "../lib/taskPanels";
 import type { Voice } from "../lib/voice";
 import { ChatView } from "./ChatView";
+import { loadPluginWindows } from "./PluginGuard";
 import { PluginTaskPanel } from "./PluginTaskPanel";
 import { TaskFooter } from "./TaskFooter";
 import { forgetDrafts, TaskContext, useTaskContext, mentionAt, UserMessage, withReferences } from "./TaskContext";
@@ -44,6 +45,7 @@ const result = {
 };
 const onError = vi.fn();
 
+beforeAll(loadPluginWindows);
 beforeEach(() => {
   pending = null;
   configured = true;
@@ -173,6 +175,31 @@ describe("chat timeline", () => {
   });
   const groups = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".chat-tools > button"));
   const targets = () => Array.from(document.querySelectorAll(".chat-tool .chat-tool-target"), (el) => el.textContent);
+
+  it("leaves the conversation alone while typing", async () => {
+    // Drawing an entry reads its words: a long chat drawn again on every key makes typing lag.
+    let reads = 0;
+    const counted = <K extends string>(event: TaskEvent, key: K, value: string) =>
+      Object.defineProperty(event, key, { enumerable: true, get: () => (reads++, value) });
+    vi.spyOn(api, "rewindPoints").mockResolvedValue([{ seq: 1, files: true }]);
+    vi.spyOn(api, "taskEvents").mockResolvedValue([
+      counted(message(1, "", "user"), "text", "Check it"),
+      counted(message(2, ""), "text", "It **works**"),
+      counted(tool(3, ""), "target", "ls"),
+      counted(tool(4, ""), "target", "pwd"),
+    ]);
+    await render(true);
+    await click(".chat-tools > button");
+    expect(one(".chat-agent strong").textContent).toBe("works");
+    expect(targets()).toEqual(["ls", "pwd"]);
+    expect(document.querySelectorAll('[aria-label="Go back to before this message"]').length).toBe(1);
+    expect(reads).toBeGreaterThan(0);
+    reads = 0;
+    await type("N");
+    await type("Next");
+    expect((one(".chat-input textarea") as HTMLTextAreaElement).value).toBe("Next");
+    expect(reads).toBe(0);
+  });
   const toggle = (button: HTMLElement) => act(async () => button.click());
   const frame = () => new Promise<number>(requestAnimationFrame);
 

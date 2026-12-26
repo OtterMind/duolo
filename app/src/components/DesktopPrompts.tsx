@@ -55,6 +55,17 @@ export function DesktopPrompts({ blocked, onError }: { blocked: boolean; onError
     };
     return <PluginConsent plugin={prompt.plugin} node={prompt.node} onDone={done} onError={onError} />;
   }
+  if (prompt.kind === "shareUsage") {
+    // Closing it any way but "Share" is a no: it isn't asked again.
+    let share = false;
+    const answer = () => {
+      void api.setShareUsage(share).catch(onError).finally(() => setPrompt(null));
+    };
+    return <Confirm spec={{
+      title: t("stats.askTitle"), body: t("stats.askBody"), action: t("stats.askYes"), cancel: t("stats.askNo"),
+      run: async () => { share = true; },
+    }} onDone={answer} onError={onError} />;
+  }
   return <Confirm spec={{
     title: t("phone.loginTitle"), body: t("phone.loginBody"), action: t("phone.loginAction"),
     run: () => api.setLaunchAtLogin(true),

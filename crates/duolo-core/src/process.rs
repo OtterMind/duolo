@@ -28,6 +28,10 @@ static EXTRA_DIRS: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 /// folder is named by its version) while Duolo runs.
 static FALLBACKS: RwLock<Vec<Fallback>> = RwLock::new(Vec::new());
 
+/// Where the user said a program is (Settings → Agents), by its name. Used only when it is on no PATH and in none of
+/// [`EXTRA_DIRS`]: one installed the usual way later goes ahead of it.
+static CHOSEN: RwLock<Vec<(OsString, PathBuf)>> = RwLock::new(Vec::new());
+
 /// How long where a fallback was found (or not) is trusted before looking again (Orca's figure).
 const FALLBACK_TTL: Duration = Duration::from_secs(30);
 
@@ -67,10 +71,12 @@ struct ShellEnv {
     removed: Vec<OsString>,
     /// False while the first read is still going (see [`wait_for_shell_env`]).
     settled: bool,
+    /// False until it was read, or the second read failed too (see [`await_shell_env_to_resume`]).
+    retried: bool,
 }
 
 static SHELL_ENV: Mutex<ShellEnv> =
-    Mutex::new(ShellEnv { path: None, vars: Vec::new(), removed: Vec::new(), settled: true });
+    Mutex::new(ShellEnv { path: None, vars: Vec::new(), removed: Vec::new(), settled: true, retried: true });
 static SHELL_SETTLED: Condvar = Condvar::new();
 
 fn shell_env() -> std::sync::MutexGuard<'static, ShellEnv> {
@@ -79,12 +85,14 @@ fn shell_env() -> std::sync::MutexGuard<'static, ShellEnv> {
 
 /// The login shell is being read in the background: [`wait_for_shell_env`] waits until it settles.
 pub fn expect_shell_env() {
-    shell_env().settled = false;
+    let mut env = shell_env();
+    env.settled = false;
+    env.retried = false;
 }
 
 /// What the login shell set, for the processes started from now on; also settles the first read.
 pub fn set_shell_env(path: Option<OsString>, vars: Vec<(OsString, OsString)>, removed: Vec<OsString>) {
-    *shell_env() = ShellEnv { path, vars, removed, settled: true };
+    *shell_env() = ShellEnv { path, vars, removed, settled: true, retried: true };
     forget_found(None);
     SHELL_SETTLED.notify_all();
 }
@@ -96,13 +104,25 @@ pub fn settle_shell_env() {
     SHELL_SETTLED.notify_all();
 }
 
+/// The second read is over without an answer too: agents to resume don't wait any longer; a later answer still comes
+/// through [`set_shell_env`].
+pub fn give_up_shell_env() {
+    let mut env = shell_env();
+    env.settled = true;
+    env.retried = true;
+    SHELL_SETTLED.notify_all();
+}
+
 /// Waits, at most `max`, until the login shell's first read has settled; whether it has. Called before starting what
 /// needs the user's variables (an agent, a terminal: API keys, proxies), never while holding the engine's lock.
 pub fn wait_for_shell_env(max: Duration) -> bool {
+    wait_for_shell(max, |env| env.settled)
+}
+
+fn wait_for_shell(max: Duration, over: fn(&ShellEnv) -> bool) -> bool {
     let guard = shell_env();
-    let (guard, _) =
-        SHELL_SETTLED.wait_timeout_while(guard, max, |env| !env.settled).unwrap_or_else(|p| p.into_inner());
-    guard.settled
+    let (guard, _) = SHELL_SETTLED.wait_timeout_while(guard, max, |env| !over(env)).unwrap_or_else(|p| p.into_inner());
+    over(&guard)
 }
 
 /// The longest starting an agent or a terminal waits for the login shell's first read ([`await_shell_env`]): the read
@@ -114,6 +134,22 @@ pub const SHELL_ENV_WAIT: Duration = Duration::from_secs(5);
 /// engine's lock.
 pub fn await_shell_env() -> bool {
     wait_for_shell_env(SHELL_ENV_WAIT)
+}
+
+/// The longest an agent to resume waits ([`await_shell_env_to_resume`]): both reads give up before (5 s and 30 s, see
+/// `duolo_host::shell_env`).
+const SHELL_ENV_RESUME_WAIT: Duration = Duration::from_secs(40);
+
+/// As [`await_shell_env`], but also waits for the second read when the first was too slow: before resuming the agents
+/// that ran when Duolo restarted. Nobody asked for them just now, and one started without the user's proxy or API keys
+/// keeps failing until it is started again, with nothing to say why.
+pub fn await_shell_env_to_resume() -> bool {
+    wait_for_shell(SHELL_ENV_RESUME_WAIT, |env| env.retried)
+}
+
+/// Whether the login shell's first or second read is still going: [`await_shell_env_to_resume`] would wait.
+pub fn is_shell_env_being_read() -> bool {
+    !shell_env().retried
 }
 
 /// The variables to give a child on top of this process's, and those to take out of it (see [`ShellEnv`]).
@@ -173,6 +209,27 @@ pub fn set_fallback(program: impl Into<OsString>, locate: impl Fn() -> Vec<PathB
     forget_found(Some(&program));
 }
 
+/// The user says `program` is the file at `path`, whatever it is called; None takes that back. See [`CHOSEN`].
+pub fn set_chosen(program: impl Into<OsString>, path: Option<PathBuf>) {
+    let program = program.into();
+    let mut chosen = CHOSEN.write().unwrap_or_else(|p| p.into_inner());
+    chosen.retain(|(name, _)| *name != program);
+    chosen.extend(path.map(|path| (program.clone(), path)));
+    drop(chosen);
+    forget_found(Some(&program));
+}
+
+/// Where the user said `program` is, when that is the one in use. As last looked for ([`find_known`]).
+pub fn chosen_in_use(program: impl AsRef<OsStr>) -> Option<PathBuf> {
+    let program = program.as_ref();
+    chosen(program).filter(|path| find_known(program).as_ref() == Some(path))
+}
+
+fn chosen(program: &OsStr) -> Option<PathBuf> {
+    let chosen = CHOSEN.read().unwrap_or_else(|p| p.into_inner());
+    chosen.iter().find(|(name, _)| name == program).map(|(_, path)| path.clone()).filter(|path| path.is_file())
+}
+
 /// Whether `program` is found only where a desktop app carries it ([`set_fallback`]): it isn't the user's own to
 /// update there.
 pub fn found_in_app(program: impl AsRef<OsStr>) -> bool {
@@ -186,7 +243,8 @@ fn fallback(program: &OsStr) -> Option<PathBuf> {
     fallbacks.iter().find(|f| same(&f.program)).and_then(Fallback::find)
 }
 
-/// A child's PATH: the login shell's PATH (see [`ShellEnv`]) or this process's, then [`EXTRA_DIRS`]. Otherwise a command
+/// A child's PATH: the login shell's PATH (see [`ShellEnv`]) or this process's, then [`EXTRA_DIRS`], then the folders
+/// of the programs the user chose ([`CHOSEN`]: a portable Node has its commands beside it). Otherwise a command
 /// found in those directories still can't find the others it runs itself (`#!/usr/bin/env node` looking for node).
 /// None when it would be this process's own (inherited as it is).
 pub fn search_path() -> Option<OsString> {
@@ -195,7 +253,13 @@ pub fn search_path() -> Option<OsString> {
     let current = base_path();
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&current).collect();
     let before = dirs.len();
-    dirs.extend(extra.iter().filter(|dir| !std::env::split_paths(&current).any(|d| d == **dir)).cloned());
+    let chosen = CHOSEN.read().unwrap_or_else(|p| p.into_inner());
+    let chosen = chosen.iter().filter(|(_, path)| path.is_file()).filter_map(|(_, path)| path.parent());
+    for dir in extra.iter().map(PathBuf::as_path).chain(chosen) {
+        if !dirs.iter().any(|d| d == dir) {
+            dirs.push(dir.to_path_buf());
+        }
+    }
     (late || dirs.len() > before).then(|| std::env::join_paths(dirs).ok()).flatten()
 }
 
@@ -204,8 +268,10 @@ pub fn search_path() -> Option<OsString> {
 /// Nothing looks again on a timer: every [`find`] (an environment check, a start) leaves its answer here.
 #[derive(Default)]
 struct Found {
-    /// Raised by [`forget_found`]: a search that started before it doesn't leave its answer.
+    /// Raised by [`forget_found`] for all: a search that started before it doesn't leave its answer.
     generation: u64,
+    /// When [`forget_found`] was last told of one program: the same, for searches of that one only.
+    forgotten: HashMap<OsString, Instant>,
     /// When each was looked for (the search's start), and the answer.
     programs: HashMap<OsString, (Instant, Option<PathBuf>)>,
 }
@@ -215,7 +281,8 @@ impl Found {
     /// installed in between would be missing again.
     fn keep(&mut self, program: &OsStr, generation: u64, started: Instant, path: Option<PathBuf>) {
         let newer = self.programs.get(program).is_some_and(|(at, _)| *at > started);
-        if self.generation == generation && !newer {
+        let forgotten = self.forgotten.get(program).is_some_and(|at| *at >= started);
+        if self.generation == generation && !forgotten && !newer {
             self.programs.insert(program.to_os_string(), (started, path));
         }
     }
@@ -232,10 +299,15 @@ fn found_cache() -> MutexGuard<'static, Found> {
 /// The places looked in changed, for `only` this program or for all: they are looked for again when next asked for.
 fn forget_found(only: Option<&OsStr>) {
     let mut found = found_cache();
-    found.generation += 1;
     match only {
-        Some(program) => drop(found.programs.remove(program)),
-        None => found.programs.clear(),
+        Some(program) => {
+            found.programs.remove(program);
+            found.forgotten.insert(program.to_os_string(), Instant::now());
+        }
+        None => {
+            found.generation += 1;
+            found.programs.clear();
+        }
     }
 }
 
@@ -296,11 +368,18 @@ pub fn look_up<'a>(programs: impl IntoIterator<Item = &'a str>) {
 
 thread_local! {
     static SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static COMMANDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// How often this thread looked through the PATH, for tests of what must not.
 pub fn searches() -> usize {
     SEARCHES.get()
+}
+
+/// How often this thread looked through the PATH or got a program ready to run ([`command`]): what must not happen
+/// under the engine's lock (`duolo_engine::held` counts it).
+pub fn slow_calls() -> usize {
+    SEARCHES.get() + COMMANDS.get()
 }
 
 fn search(program: &OsStr) -> Option<PathBuf> {
@@ -314,6 +393,7 @@ fn search(program: &OsStr) -> Option<PathBuf> {
             let paths = (!extra.is_empty()).then(|| std::env::join_paths(extra.iter()).ok()).flatten()?;
             which::which_in(program, Some(paths), std::env::current_dir().ok()?).ok()
         })
+        .or_else(|| chosen(program))
         .or_else(|| fallback(program))
 }
 
@@ -364,6 +444,12 @@ pub fn resolve(program: impl AsRef<OsStr>) -> PathBuf {
     find_to_run(program).unwrap_or_else(|| PathBuf::from(program))
 }
 
+/// Finds `program` and what it runs through (node, for an npm shim) before it is started under the engine's lock:
+/// there [`resolve`] then has them at hand.
+pub fn find_before_start(program: impl AsRef<OsStr>) {
+    npm_shim(&resolve(program));
+}
+
 fn find_to_run(program: &OsStr) -> Option<PathBuf> {
     let known = found_cache().programs.get(program).cloned();
     match known {
@@ -375,6 +461,7 @@ fn find_to_run(program: &OsStr) -> Option<PathBuf> {
 /// As `Command::new`, but finds the executable by the system's rules first, and gives it the login shell's variables
 /// read late (see [`ShellEnv`]); on Windows, no console window pops up.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
+    COMMANDS.set(COMMANDS.get() + 1);
     let program = resolve(program);
     #[allow(unused_mut)]
     let mut cmd = match npm_shim(&program) {
@@ -1033,12 +1120,19 @@ pub fn home_dir() -> PathBuf {
     dirs::home_dir().unwrap_or_default()
 }
 
-/// Duolo 新建文件夹和克隆仓库的默认位置：`~/DuoloProjects`，不和用户自己的 `~/projects` 混在一起。
-/// 设了 `DUOLO_HOME`（测试、多开一份）时放在数据目录里，调度 bot、定时任务的文件夹不和正式的共用。
+/// Where Duolo puts new folders and clones: the storage folder the user chose (see [`crate::storage`]), else
+/// [`default_projects_dir`].
 pub fn projects_dir() -> PathBuf {
+    let chosen = crate::paths::Paths::discover().ok().and_then(|paths| paths.storage_dir());
+    chosen.unwrap_or_else(default_projects_dir)
+}
+
+/// `~/DuoloProjects`, not mixed with the user's own `~/projects`. With `DUOLO_HOME` set (tests, a second copy) it is
+/// in the data folder, so the dispatch bot's and automations' folders aren't shared with the installed Duolo.
+pub fn default_projects_dir() -> PathBuf {
     match std::env::var_os(crate::paths::HOME_ENV).filter(|dir| !dir.is_empty()) {
-        Some(dir) => PathBuf::from(dir).join("DuoloProjects"),
-        None => home_dir().join("DuoloProjects"),
+        Some(dir) => PathBuf::from(dir).join(crate::storage::FOLDER),
+        None => home_dir().join(crate::storage::FOLDER),
     }
 }
 
@@ -1051,7 +1145,15 @@ mod shell_env_tests {
     fn children_get_what_the_login_shell_set_late() {
         expect_shell_env();
         assert!(!wait_for_shell_env(Duration::from_millis(20)), "not read yet");
-        let waiting = std::thread::spawn(|| wait_for_shell_env(Duration::from_secs(5)));
+        // Both reads failed: agents to resume go on with what there is.
+        give_up_shell_env();
+        assert!(await_shell_env_to_resume() && !is_shell_env_being_read());
+        // The first read was too slow: what the user starts goes on, agents to resume wait for the second.
+        expect_shell_env();
+        settle_shell_env();
+        assert!(wait_for_shell_env(Duration::ZERO));
+        assert!(!wait_for_shell(Duration::from_millis(20), |env| env.retried) && is_shell_env_being_read());
+        let waiting = std::thread::spawn(await_shell_env_to_resume);
         std::thread::sleep(Duration::from_millis(50));
         set_shell_env(None, vec![("DUOLO_LATE_TEST".into(), "from the shell".into())], vec!["DUOLO_GONE_TEST".into()]);
         assert!(waiting.join().unwrap(), "settled as soon as it was read");
@@ -1171,6 +1273,12 @@ mod tests {
         assert_eq!(found.programs[program].1, path);
         found.keep(program, 1, after + Duration::from_millis(1), None);
         assert_eq!(found.programs[program].1, None, "uninstalled");
+        // The user chose where another program is while this one was looked for: only that one's answer is stale.
+        let (other, later) = (OsStr::new("other"), after + Duration::from_millis(2));
+        found.forgotten.insert(other.into(), later);
+        found.keep(other, 1, after, None);
+        found.keep(program, 1, later, Some("/bin/tool".into()));
+        assert!(!found.programs.contains_key(other) && found.programs[program].1.is_some());
     }
 
     /// A known place is trusted only while the program is there; new places to look in forget what was missing.
@@ -1244,6 +1352,31 @@ mod tests {
         let runtime = package_family("OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt");
         assert_eq!(runtime.as_deref(), Some("OpenAI.CodexPrimaryRuntime.v26-1123-915-0_3k8sg7r9htsxt"));
         assert_eq!(package_family("Not.A.Package"), None);
+    }
+
+    /// Where the user said a program is: whatever the file is called, until it is gone or taken back.
+    #[test]
+    fn finds_a_program_where_the_user_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("renamed-by-hand.exe");
+        std::fs::write(&file, "").unwrap();
+        let program = "duolo-test-chosen";
+        assert_eq!((find(program), chosen_in_use(program)), (None, None));
+        set_chosen(program, Some(file.clone()));
+        let on_path = || std::env::split_paths(&search_path().unwrap_or_default()).any(|d| d == dir.path());
+        assert!(on_path(), "what is beside it is found by it");
+        assert_eq!((find(program), chosen_in_use(program)), (Some(file.clone()), Some(file.clone())));
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!((find(program), chosen_in_use(program)), (None, None), "moved away");
+        std::fs::write(&file, "").unwrap();
+        set_chosen(program, None);
+        assert_eq!(find(program), None);
+        assert!(!on_path());
+        // One found the usual way goes ahead.
+        set_chosen("git", Some(file.clone()));
+        assert_ne!(find("git"), Some(file));
+        assert_eq!(chosen_in_use("git"), None);
+        set_chosen("git", None);
     }
 
     #[test]
@@ -1520,9 +1653,10 @@ mod tests {
             .map(|_| {
                 let (base, together) = (base.path().to_path_buf(), together.clone());
                 std::thread::spawn(move || {
-                    // Changed each time, so every one of them writes.
                     let dir = write_files(&base, &together).unwrap();
-                    std::fs::write(dir.join("together.json"), "changed").unwrap();
+                    // Changed each time, so every one of them writes. Windows refuses it while another thread is
+                    // replacing the file, which is then being written anyway.
+                    let _ = std::fs::write(dir.join("together.json"), "changed");
                     write_files(&base, &together).unwrap()
                 })
             })

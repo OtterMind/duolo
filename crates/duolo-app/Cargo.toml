@@ -58,7 +58,7 @@ libloading = "0.7"
 objc2 = "0.6"
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSDictionary", "NSError", "NSObject", "NSString", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSDictionary", "NSError", "NSFileManager", "NSObject", "NSString", "NSURL", "NSValue"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = [
   "std",
   "bitflags",

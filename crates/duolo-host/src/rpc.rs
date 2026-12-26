@@ -119,6 +119,8 @@ enum Kind {
     /// Only the latest of a method counts (`snapshot`): a newer one takes the place of one still waiting.
     Latest(String),
     Terminal(TerminalKey),
+    /// Not sent any more once nobody waits for its answer ([`Out::forget_request`]).
+    Request(u64),
 }
 
 #[derive(Default)]
@@ -174,9 +176,19 @@ impl Drop for Out {
 impl Out {
     /// The writer is closed once this is dropped and what was queued is written.
     pub fn new(writer: impl Write + Send + 'static) -> Self {
+        Self::telling(writer, || {})
+    }
+
+    /// The same, and `broken` is called when the other side can't be written to any more.
+    pub fn telling(writer: impl Write + Send + 'static, broken: impl FnOnce() + Send + 'static) -> Self {
         let shared = Arc::new(Shared { queue: Mutex::default(), changed: Condvar::new() });
         let mine = shared.clone();
-        thread::spawn(move || write_queued(&mine, writer));
+        thread::spawn(move || {
+            write_queued(&mine, writer);
+            if mine.lock().broken {
+                broken();
+            }
+        });
         Self(shared)
     }
 
@@ -188,7 +200,7 @@ impl Out {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
         match &kind {
-            Kind::Plain => {}
+            Kind::Plain | Kind::Request(_) => {}
             Kind::Latest(_) => {
                 // The newer one goes to the end: what was queued between them happened before it.
                 queue.lines.retain(|(queued, ..)| *queued != kind);
@@ -216,13 +228,19 @@ impl Out {
     }
 
     pub fn request(&self, id: u64, method: &str, params: Value) -> io::Result<()> {
-        self.push(Kind::Plain, &json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
+        self.push(Kind::Request(id), &json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
+    }
+
+    /// Nobody waits for the answer any more: a request still waiting for its turn isn't sent.
+    pub fn forget_request(&self, id: u64) {
+        self.0.lock().lines.retain(|(kind, ..)| *kind != Kind::Request(id));
+        self.0.changed.notify_all();
     }
 
     /// A request the host runs once however often it is asked: `key` names it across connections.
     pub fn request_once(&self, id: u64, key: &str, method: &str, params: Value) -> io::Result<()> {
         let message = json!({ "jsonrpc": "2.0", "id": id, "key": key, "method": method, "params": params });
-        self.push(Kind::Plain, &message)
+        self.push(Kind::Request(id), &message)
     }
 
     pub fn respond(&self, id: u64, result: Result<Value, Error>) -> io::Result<()> {

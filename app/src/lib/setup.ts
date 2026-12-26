@@ -1,4 +1,4 @@
-import type { SetupStep } from "./api";
+import type { Check, SetupStep } from "./api";
 
 // 一键安装 Agent、登录账号：哪里都能发起（Agent 列表、新建任务面板、设置里的账号），由 App 显示同一个窗口。
 
@@ -12,7 +12,8 @@ export interface SetupRequest {
   chat?: { task: number; method: string };
 }
 
-type Listener = (agent: string) => void;
+/** `check` is what the setup window's own check found last, which the app's shared one may not have taken yet. */
+type Listener = (agent: string, check?: Check) => void;
 
 let request: ((r: SetupRequest) => void) | null = null;
 const ready = new Set<Listener>();
@@ -41,4 +42,4 @@ export function onSetupReady(listener: Listener) {
   return () => void ready.delete(listener);
 }
 
-export const notifySetupReady = (agent: string) => ready.forEach((l) => l(agent));
+export const notifySetupReady = (agent: string, check?: Check) => ready.forEach((l) => l(agent, check));

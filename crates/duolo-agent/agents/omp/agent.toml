@@ -13,7 +13,8 @@ command = "omp"
 # The official scripts install its native build (checked against its SHA-256), no Node or Bun needed.
 default = "curl -fsSL https://omp.sh/install | sh"
 windows = "irm https://omp.sh/install.ps1 | iex"
-bin_dirs = ["~/.local/bin", "{LOCALAPPDATA}/omp"]
+# PI_INSTALL_DIR moves it (install.ps1).
+bin_dirs = ["~/.local/bin", "{PI_INSTALL_DIR}", "{LOCALAPPDATA}/omp"]
 update_args = ["update"]
 npm = "@oh-my-pi/pi-coding-agent"
 

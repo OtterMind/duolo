@@ -18,6 +18,7 @@ import {
   SquareTerminal,
   TriangleAlert,
   X,
+  NotebookPen,
 } from "lucide-react";
 
 import { useI18n, useT } from "../i18n";
@@ -26,6 +27,7 @@ import { closeShell } from "../lib/terminals";
 import { api, type AppUpdate, type NativeView, type PluginEntry, type Snapshot, type Task } from "../lib/api";
 import { allTasks, findTask, isLive, listOf, reviewState, userProjects, writerOf } from "../lib/format";
 import type { AgentUpdate } from "../lib/agentUpdates";
+import { LogsDialog } from "./ErrorReports";
 import { UpdatesButton } from "./UpdatesButton";
 import type { ConfirmSpec } from "./Confirm";
 import type { View } from "../App";
@@ -89,6 +91,7 @@ interface Props {
   /** Installed agents with a newer release: counted on the same button. */
   agentUpdates: AgentUpdate[];
   onDismissAgentUpdate(agent: string, version: string): void;
+  onRefreshEnv(): void;
   view: View;
   /** 每次变化时把焦点放到搜索框（⌘K）。 */
   focusSearch: number;
@@ -107,6 +110,8 @@ interface Props {
   onAutomations(project: string | null): void;
   /** Opens the token usage page. */
   onTokens(): void;
+  /** Opens the notes page. */
+  onNotes(): void;
   /** 把任务从并排的格子里拿掉（任务不关）。 */
   onClosePane(task: number): void;
   /** 打开任务，在它下方开一个终端。 */
@@ -160,6 +165,8 @@ export function Sidebar(props: Props) {
   // A plugin's window over the app: for a project and maybe one of its tasks, or for the whole app (no project).
   const views = useViews();
   const [opened, setOpened] = useState<{ view: NativeView; project: string | null; task: number | null } | null>(null);
+  /** Logs a plugin window asked for: told the number once they are sent. */
+  const [logs, setLogs] = useState<((id: string | null) => void) | null>(null);
   // What plugins put in the project and task menus, at the top and at the bottom: the entries opening a window this
   // app draws.
   const drawn = (entry: PluginEntry) => !!entry.panel.native && WINDOWS.has(entry.panel.native);
@@ -373,6 +380,15 @@ export function Sidebar(props: Props) {
           </button>
         )}
         <button
+          className={`square-btn ${view.kind === "notes" ? "is-on" : ""}`}
+          title={`${t("notes.title")} (${kbd("⌘⇧M")})`}
+          aria-label={t("notes.title")}
+          aria-pressed={view.kind === "notes"}
+          onClick={props.onNotes}
+        >
+          <NotebookPen {...ICON} />
+        </button>
+        <button
           className={`square-btn ${view.kind === "automations" ? "is-on" : ""}`}
           title={t("automation.title")}
           aria-pressed={view.kind === "automations"}
@@ -576,10 +592,27 @@ export function Sidebar(props: Props) {
       </div>
 
       <SidebarWidgets />
-      {accountPlugins.meter && <ProviderUsageRows />}
       {phone.card}
+      {accountPlugins.meter && <ProviderUsageRows />}
+      {accountPlugins.meter && (
+        <UsageMeter
+          key={accountPlugins.revision}
+          task={view.kind === "task" ? view.task : null}
+          taskAccount={(view.kind === "task" && findTask(snap, view.task)?.task.account) || null}
+          running={(() => {
+            const writer = view.kind === "task" ? findTask(snap, view.task)?.task : undefined;
+            const status = writer && writerOf(writer)?.status;
+            return status === "running" || status === "needs_input" || status === "idle";
+          })()}
+          onConfirm={props.onConfirm}
+          onManage={() => {
+            rememberSettingsTab("accounts");
+            props.onOpenSettings();
+          }}
+        />
+      )}
       <footer className="sidebar-foot">
-        <span className="grow foot-stats">
+        <span className="foot-stats">
           {snap && snap.running > 0 && (
             <span title={t("sidebar.running", { count: snap.running })}>
               <RunningIcon label={t("sidebar.running", { count: snap.running })} />
@@ -587,30 +620,15 @@ export function Sidebar(props: Props) {
             </span>
           )}
         </span>
+        <span className="grow" />
         <WidgetLauncher />
-        {accountPlugins.meter && (
-          <UsageMeter
-            key={accountPlugins.revision}
-            task={view.kind === "task" ? view.task : null}
-            taskAccount={(view.kind === "task" && findTask(snap, view.task)?.task.account) || null}
-            running={(() => {
-              const writer = view.kind === "task" ? findTask(snap, view.task)?.task : undefined;
-              const status = writer && writerOf(writer)?.status;
-              return status === "running" || status === "needs_input" || status === "idle";
-            })()}
-            onConfirm={props.onConfirm}
-            onManage={() => {
-              rememberSettingsTab("accounts");
-              props.onOpenSettings();
-            }}
-          />
-        )}
         <UpdatesButton
           appUpdate={props.appUpdate}
           updating={props.updating}
           onInstallUpdate={props.onInstallUpdate}
           agents={props.agentUpdates}
           onDismiss={props.onDismissAgentUpdate}
+          onRefreshEnv={props.onRefreshEnv}
           liveUsing={(agent) =>
             allTasks(snap).filter((task) => task.agents.some((a) => a.kind === agent && isLive(a.status))).length
           }
@@ -619,37 +637,40 @@ export function Sidebar(props: Props) {
             props.onOpenSettings();
           }}
         />
-        {phone.button}
-        {dockEntries.map((entry) => {
-          const Icon = pluginIcon(entry.icon);
-          return (
-            <button
-              key={entry.id}
-              className={`icon-btn ${docked === entry.id ? "strong is-on" : ""}`}
-              title={entry.title}
-              aria-label={entry.title}
-              aria-pressed={docked === entry.id}
-              onClick={() => toggleDock(entry.id)}
-            >
-              <Icon {...ICON} />
-            </button>
-          );
-        })}
-        {footerEntries.map((entry) => {
-          // Only built-in plugins open windows from here, and they have no folder for an icon of their own.
-          const Icon = pluginIcon(entry.icon);
-          return (
-            <button
-              key={entry.id}
-              className="icon-btn"
-              title={entry.title}
-              aria-label={entry.title}
-              onClick={() => openWindow(entry, null, null)}
-            >
-              <Icon {...ICON} />
-            </button>
-          );
-        })}
+        {/* Plugins can add any number of these: past the footer's width they scroll, and Settings stays in view. */}
+        <div className="foot-icons">
+          {phone.button}
+          {dockEntries.map((entry) => {
+            const Icon = pluginIcon(entry.icon);
+            return (
+              <button
+                key={entry.id}
+                className={`icon-btn ${docked === entry.id ? "strong is-on" : ""}`}
+                title={entry.title}
+                aria-label={entry.title}
+                aria-pressed={docked === entry.id}
+                onClick={() => toggleDock(entry.id)}
+              >
+                <Icon {...ICON} />
+              </button>
+            );
+          })}
+          {footerEntries.map((entry) => {
+            // Only built-in plugins open windows from here, and they have no folder for an icon of their own.
+            const Icon = pluginIcon(entry.icon);
+            return (
+              <button
+                key={entry.id}
+                className="icon-btn"
+                title={entry.title}
+                aria-label={entry.title}
+                onClick={() => openWindow(entry, null, null)}
+              >
+                <Icon {...ICON} />
+              </button>
+            );
+          })}
+        </div>
         <button className="icon-btn" title={`${t("settings.title")} (${kbd("⌘,")})`} onClick={props.onOpenSettings}>
           <Settings {...ICON} />
         </button>
@@ -663,9 +684,11 @@ export function Sidebar(props: Props) {
         // A new window for another view, project or task: the database's starts on the task it was opened for.
         const key = `${opened.view}:${opened.project ?? ""}:${opened.task ?? ""}`;
         return (
-          <Window key={key} ctx={ctx} project={project} projects={projects} task={opened.task} onDone={() => setOpened(null)} />
+          <Window key={key} ctx={ctx} project={project} projects={projects} task={opened.task} onDone={() => setOpened(null)}
+            sendLogs={() => new Promise((done) => setLogs(() => done))} />
         );
       })()}
+      {logs && <LogsDialog onClose={(id) => { setLogs(null); logs(id); }} />}
       {/* On the page, not in the sidebar: its stacking context (for the wallpaper) would keep them under the rest. */}
       {(() => {
         const project = projects.find((p) => p.id === setupOf);

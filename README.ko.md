@@ -35,7 +35,7 @@ Duolo는 코딩 에이전트를 병렬로 실행하는 데스크톱 앱입니다
 
 ### 모든 에이전트를 한곳에
 
-- **모든 CLI 에이전트와 ACP 에이전트를, 진짜 그대로.** 43종 내장: Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot, OpenCode, Grok, Qwen Code, Kimi Code, Droid, Kiro, Aider, Amp 등. 그 밖의 명령줄 에이전트는 설정 → Agent에서 명령을 입력하거나 [파일 하나](docs/agents.md)로 추가합니다. [Agent Client Protocol](https://agentclientprotocol.com)을 지원하는 에이전트도 같은 곳에서 명령을 입력하거나 ACP Registry에서 클릭 한 번으로 추가합니다. 각 에이전트는 자기 자신 그대로, 자체 터미널이나 같은 세션의 채팅 보기에서, 작업마다 고른 모델로 실행됩니다.
+- **모든 CLI 에이전트와 ACP 에이전트를, 진짜 그대로.** 44종 내장: Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot, OpenCode, Grok, Qwen Code, Kimi Code, Droid, Kiro, Aider, Amp 등. 그 밖의 명령줄 에이전트는 설정 → Agent에서 명령을 입력하거나 [파일 하나](docs/agents.md)로 추가합니다. [Agent Client Protocol](https://agentclientprotocol.com)을 지원하는 에이전트도 같은 곳에서 명령을 입력하거나 ACP Registry에서 클릭 한 번으로 추가합니다. 각 에이전트는 자기 자신 그대로, 자체 터미널이나 같은 세션의 채팅 보기에서, 작업마다 고른 모델로 실행됩니다.
 - **모든 작업을 나란히.** 작업마다 브랜치와 worktree가 따로 있어서, 에이전트끼리 부딪히거나 여러분의 체크아웃을 건드리지 않습니다. 최대 6개를 동시에 볼 수 있습니다.
 - **일에 맞는 크기의 작업.** 작업 하나로 여러 저장소를 같은 브랜치에서 한꺼번에 바꿀 수 있고, 병합이나 풀 리퀘스트도 모두에 한 번에 적용됩니다. 간단한 일은 프로젝트도 git도 필요 없습니다: 전용 빈 폴더가 생기고, 나중에 프로젝트로 남길 수도 있습니다.
 - **하던 곳에서 이어서.** Duolo 밖에서 시작한 세션을, 설치된 어떤 에이전트든 어떤 폴더든 가져오면 자체 기록과 함께 그 자리에서 이어집니다.

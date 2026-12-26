@@ -26,6 +26,9 @@ const GRACE: Duration = Duration::from_secs(1);
 /// How long to wait for the process tree to disappear once it is killed.
 const KILL_WAIT: Duration = Duration::from_secs(2);
 
+/// How long a built-in plugin in its own process gets to show it isn't stuck.
+const SIGN_OF_LIFE: Duration = Duration::from_secs(5);
+
 /// What to start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Launch {
@@ -64,6 +67,8 @@ enum Body {
     Own {
         child: Mutex<Option<Child>>,
         tree: ProcessTree,
+        /// It runs a plugin compiled into Duolo (`native_program`).
+        native: bool,
     },
     Shared {
         runner: Arc<Runner>,
@@ -83,6 +88,17 @@ enum Body {
 impl Process {
     /// Starts the program. `plugin` is the id the program must use if it names one in its messages.
     pub fn spawn(plugin: &str, launch: &Launch, handler: Arc<dyn Handler>) -> io::Result<Arc<Self>> {
+        Self::spawn_program(plugin, launch, handler, false)
+    }
+
+    /// A plugin compiled into Duolo, in a process of its own (`launch` starts Duolo's program for it, see
+    /// `native_program`).
+    pub fn spawn_native_program(plugin: &str, launch: &Launch, handler: Arc<dyn Handler>) -> io::Result<Arc<Self>> {
+        std::fs::create_dir_all(&launch.dir)?;
+        Self::spawn_program(plugin, launch, handler, true)
+    }
+
+    fn spawn_program(plugin: &str, launch: &Launch, handler: Arc<dyn Handler>, native: bool) -> io::Result<Arc<Self>> {
         let program = if launch.program.components().count() > 1 && launch.program.is_relative() {
             launch.dir.join(&launch.program)
         } else {
@@ -100,7 +116,7 @@ impl Process {
         let (tx, rx) = mpsc::channel::<Outgoing>();
         let process = Arc::new(Self {
             conn: Arc::new(Connection::new(tx, None)),
-            body: Body::Own { child: Mutex::new(Some(child)), tree },
+            body: Body::Own { child: Mutex::new(Some(child)), tree, native },
             stopping: Arc::new(AtomicBool::new(false)),
             gone: Arc::new(AtomicBool::new(false)),
             last_active: Arc::new(Mutex::new(Instant::now())),
@@ -265,13 +281,17 @@ impl Process {
 
     /// Whether a call that ran out of `time` means the plugin is hung. A plugin compiled into Duolo answers
     /// one call at a time, so a call may run out of time waiting behind others: it is hung only when the call
-    /// it is on has taken that long. A program answers calls side by side, so any call that runs out is.
+    /// it is on has taken that long. In a process of its own that can't be seen from here: it is asked for a sign of
+    /// life, which it gives between calls. A program answers calls side by side, so any call that runs out is.
     pub fn hung(&self, time: Duration) -> bool {
         match &self.body {
             // A native call counts down its backlog only after dispatch returns. Include the time between
             // enqueue and dispatch, while progress on an earlier call resets the backlog clock.
             Body::Native { working, .. } => {
                 lock(working).is_some_and(|since| since.elapsed() >= time || self.stuck_for() >= time)
+            }
+            Body::Own { native: true, .. } => {
+                self.conn.call(method::INITIALIZED, Value::Null, SIGN_OF_LIFE) == Err(CallError::TimedOut)
             }
             Body::Own { .. } | Body::Shared { .. } => true,
         }
@@ -307,7 +327,7 @@ impl Process {
         }
         self.conn.close();
         let (child, tree) = match &self.body {
-            Body::Own { child, tree } => (child, tree),
+            Body::Own { child, tree, .. } => (child, tree),
             Body::Shared { runner, plugin } => {
                 // Ends the worker; the runner process goes when its last plugin does.
                 runner.unload(plugin, &self.conn);
@@ -341,7 +361,7 @@ impl Drop for Process {
     fn drop(&mut self) {
         let stopped = self.stopping.swap(true, Ordering::SeqCst);
         match &mut self.body {
-            Body::Own { child, tree } => {
+            Body::Own { child, tree, .. } => {
                 if let Some(mut child) = lock(child).take() {
                     self.conn.close();
                     let tree = std::mem::replace(tree, ProcessTree::empty());
@@ -455,7 +475,7 @@ impl duolo_plugin_api::HostApi for NativeHost {
 }
 
 /// The message of a panic.
-fn panic_text(panic: &Box<dyn std::any::Any + Send>) -> String {
+pub(crate) fn panic_text(panic: &Box<dyn std::any::Any + Send>) -> String {
     panic
         .downcast_ref::<&str>()
         .map(|s| s.to_string())
@@ -464,7 +484,7 @@ fn panic_text(panic: &Box<dyn std::any::Any + Send>) -> String {
 }
 
 /// One request being handled; gives its slot back when dropped.
-struct InFlight(Arc<AtomicUsize>);
+pub(crate) struct InFlight(pub(crate) Arc<AtomicUsize>);
 
 impl Drop for InFlight {
     fn drop(&mut self) {

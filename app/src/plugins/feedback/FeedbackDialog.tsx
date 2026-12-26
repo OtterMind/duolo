@@ -4,7 +4,7 @@ import { CircleCheck } from "lucide-react";
 import { errorMessage, useT } from "../../i18n";
 import { useModalFocus } from "../../lib/modal";
 import { composing } from "../../lib/platform";
-import type { PanelContext } from "../../ui";
+import type { PluginWindowProps } from "../../ui";
 import { feedbackApi, issueFor, newIssueLink, type FeedbackSent, type FeedbackStatus, type Issue } from "./api";
 import "./feedback.css";
 
@@ -47,7 +47,7 @@ function submit(api: ReturnType<typeof feedbackApi>, issue: Issue, account: stri
 
 /** Feature requests and bug reports (docs/feedback.md): what the user writes becomes an issue on Duolo's GitHub
  *  repository, sent with their own `gh`, or from GitHub's page in the browser without one. */
-export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): void }) {
+export function FeedbackDialog({ ctx, sendLogs, onDone }: Pick<PluginWindowProps, "ctx" | "sendLogs" | "onDone">) {
   const t = useT();
   const api = useMemo(() => feedbackApi(ctx), [ctx]);
   const [status, setStatus] = useState<FeedbackStatus | null>(null);
@@ -57,6 +57,7 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const live = useRef(true);
+  const attaching = useRef(false);
   useModalFocus(input);
   const write = (value: string) => {
     setText(value);
@@ -108,7 +109,8 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Esc while composing with an input method only ends the composition; while sending, the window stays.
-      if (e.key !== "Escape" || composing(e)) return;
+      // The logs' window above has its own Esc.
+      if (e.key !== "Escape" || composing(e) || attaching.current) return;
       e.stopPropagation();
       if (!busy) onDone();
     };
@@ -132,6 +134,14 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
       setError(errorMessage(t, e));
       setBusy(false);
     }
+  };
+
+  /** The logs go to Duolo's server, not into the public issue, which gets their number. */
+  const addLogs = async () => {
+    attaching.current = true;
+    const id = await sendLogs?.();
+    attaching.current = false;
+    if (id && live.current) write(`${draft.text.trimEnd()}\n\n${t("logs.done", { id })}`.trimStart());
   };
 
   const openSent = async (url: string) => {
@@ -178,6 +188,9 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
               <span className="grow feedback-note">
                 {status && (status.account ? t("feedback.via", { login: status.account }) : t("feedback.viaBrowser"))}
               </span>
+              {sendLogs && (
+                <button className="btn" disabled={busy} onClick={() => void addLogs()}>{t("feedback.addLogs")}</button>
+              )}
               <button className="btn" disabled={busy} onClick={onDone}>{t("common.cancel")}</button>
               <button className="btn primary" disabled={busy || !issue || tooLong} onClick={() => void send()}>
                 {busy ? t("feedback.sending") : browser ? t("feedback.continue") : t("feedback.send")}

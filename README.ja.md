@@ -35,7 +35,7 @@ Duolo はコーディングエージェントを並列に動かすデスクト�
 
 ### すべてのエージェントを一か所に
 
-- **あらゆる CLI エージェントと ACP エージェントを、本物のまま。** 43 種類を内蔵：Claude Code、Codex、Gemini CLI、Cursor、GitHub Copilot、OpenCode、Grok、Qwen Code、Kimi Code、Droid、Kiro、Aider、Amp など。それ以外のコマンドラインエージェントは「設定 → Agent」でコマンドを入れるか、[ファイルひとつ](docs/agents.md)で追加できます。[Agent Client Protocol](https://agentclientprotocol.com) に対応したエージェントも同じ場所で、コマンドを入れるか ACP Registry からワンクリックで追加できます。どれもそのエージェント自身として、専用のターミナルか同じセッションのチャット表示で、タスクごとに選んだモデルで動きます。
+- **あらゆる CLI エージェントと ACP エージェントを、本物のまま。** 44 種類を内蔵：Claude Code、Codex、Gemini CLI、Cursor、GitHub Copilot、OpenCode、Grok、Qwen Code、Kimi Code、Droid、Kiro、Aider、Amp など。それ以外のコマンドラインエージェントは「設定 → Agent」でコマンドを入れるか、[ファイルひとつ](docs/agents.md)で追加できます。[Agent Client Protocol](https://agentclientprotocol.com) に対応したエージェントも同じ場所で、コマンドを入れるか ACP Registry からワンクリックで追加できます。どれもそのエージェント自身として、専用のターミナルか同じセッションのチャット表示で、タスクごとに選んだモデルで動きます。
 - **すべてのタスクを並べて。** タスクごとにブランチと worktree が分かれているので、エージェント同士がぶつかることも、あなたの作業コピーに触れることもありません。最大 6 つを同時に表示できます。
 - **仕事に合ったサイズのタスク。** ひとつのタスクで複数のリポジトリを同じブランチでまとめて変更でき、マージやプルリクエストもすべてに一度に適用されます。ちょっとした作業ならプロジェクトも git もいりません：専用の空フォルダーが用意され、あとからプロジェクトとして残すこともできます。
 - **前回の続きから。** Duolo の外で始めたセッションを、インストール済みのどのエージェントからでも、どのフォルダーからでも取り込めて、その場で自分の履歴ごと再開します。

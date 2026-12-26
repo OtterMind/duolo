@@ -196,6 +196,22 @@ class ServerApi(private val server: String, http: OkHttpClient) : ImageServer {
         call("DELETE", "/v1/devices/$device", JsonObject.serializer(), token = token)
     }
 
+    /** Error reports (`POST /v1/reports`), without the account: nothing says whose they are. */
+    suspend fun sendReports(body: String): ErrorReportQueue.Answer {
+        val response = try {
+            http.newCall(Request.Builder().url("$server/v1/reports").post(json(body)).header("user-agent", "Duolo").build()).await()
+        } catch (_: IOException) {
+            return ErrorReportQueue.Answer.Later
+        }
+        return response.use {
+            when (it.code) {
+                in 200..299 -> ErrorReportQueue.Answer.Taken
+                400, 413, 422 -> ErrorReportQueue.Answer.Refused
+                else -> ErrorReportQueue.Answer.Later
+            }
+        }
+    }
+
     /** [refusals]: what better-auth's error codes mean for this call, so that only a refusal of what the user typed is
      *  shown as one. Ours give `error`; better-auth's give `code`. */
     /** The newest phone apps this server knows (`GET /v1/app/latest`); null from a server without the route. */

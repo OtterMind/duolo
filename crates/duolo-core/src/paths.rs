@@ -120,6 +120,11 @@ impl Paths {
         self.root.join("logs")
     }
 
+    /// Error records waiting to be sent and those sent ([`crate::reports`]).
+    pub fn reports(&self) -> PathBuf {
+        self.root.join("reports")
+    }
+
     /// Images sent with messages, one file each, named by their id ([`crate::Image::file_name`]).
     pub fn attachments(&self) -> PathBuf {
         self.root.join("attachments")
@@ -139,6 +144,16 @@ impl Paths {
     /// survives a restart and the next start installs it.
     pub fn updates(&self) -> PathBuf {
         self.root.join("updates")
+    }
+
+    /// What chats keep beside the events (`duolo_engine`'s `chat_files`).
+    pub fn chat(&self) -> PathBuf {
+        self.root.join("chat")
+    }
+
+    /// The user's messages no agent has read yet, for the next start (`duolo_engine`'s `waiting`).
+    pub fn waiting_file(&self) -> PathBuf {
+        self.root.join("waiting.json")
     }
 
     pub fn worktrees(&self) -> PathBuf {
@@ -163,6 +178,11 @@ impl Paths {
     /// Locked by the desktop app while it runs, for the command line to tell (see `duolo_engine::dispatch::LiveWriter`).
     pub fn live_lock(&self) -> PathBuf {
         self.root.join("live.lock")
+    }
+
+    /// What the usage statistics keep until they are sent (`duolo_host::stats`): only there while the user shares them.
+    pub fn stats_file(&self) -> PathBuf {
+        self.root.join("stats.json")
     }
 
     /// What was read of the agents' session records for counting their tokens (`duolo_agent::tokens`): rebuilt

@@ -53,6 +53,9 @@
   找不到的最慢。几十个 Agent 逐个问，曾经让引擎的锁和主线程一卡就是 20 秒。对所有 Agent 逐个问、或拿着锁问的用
   `process::find_known`（只看上次的结果，不定时重找），拿锁之前先用 `Registry::look_up_commands` 找好没找过的；
   要确定现在装没装的（环境检查、启动）才用 `find` / `resolve`，它们找到的也会记下来。
+- **锁里不跑 git、不找程序**：新建任务、启动 Agent 都分成"拿锁取数据 → 放锁做慢事 → 拿锁登记"，登记前再查一次任务和
+  Agent 还能不能用（`ops::create_task`、`ops::start_agent`）；一次启动多个 Agent 时每个之间放一次锁。测试用
+  `held::slow_calls` 数这个线程拿着锁时找程序、跑命令的次数，新的流程照 `runs_nothing_slow_under_the_lock` 加一条。
 - **单次的开销也要量，别只数次数**：用 `GIT_TRACE2_EVENT=<文件>` 启动应用，能记下每次 git 调用和它的耗时。
   #172 里统计频率已经对了，git 仍占 8%：`snapshot_tree` 每次从真 index 复制一份临时 index，刷新过的文件信息
   随临时文件丢掉；新检出的 worktree 里文件和 index 同一时刻写成（racily clean），每次 `add -A` 都把所有文件

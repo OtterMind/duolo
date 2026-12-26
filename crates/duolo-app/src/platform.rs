@@ -133,7 +133,7 @@ pub fn path_readable(path: &Path) -> bool {
 }
 
 /// Only local paths and the task's configured WSL share can be opened from agent output.
-fn document_path(path: &str, worktree: &str, distro: Option<&str>) -> io::Result<PathBuf> {
+pub fn document_path(path: &str, worktree: &str, distro: Option<&str>) -> io::Result<PathBuf> {
     let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
     let valid = |s: &str| {
         !s.is_empty()
@@ -201,9 +201,76 @@ fn viewable_document(path: &Path) -> io::Result<bool> {
     }
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
     const DOCUMENTS: &[&str] = &[
-        "png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "heic", "heif", "tif", "tiff", "svg", "ico", "pdf", "html",
-        "htm", "md", "markdown", "txt", "rtf", "csv", "tsv", "log", "json", "toml", "yaml", "yml", "xml", "docx",
-        "xlsx", "pptx", "odt", "ods", "odp", "mp3", "m4a", "wav", "flac", "mp4", "mov", "webm", "mkv",
+        "png",
+        "jpg",
+        "jpeg",
+        "gif",
+        "webp",
+        "bmp",
+        "avif",
+        "heic",
+        "heif",
+        "tif",
+        "tiff",
+        "svg",
+        "ico",
+        "pdf",
+        "html",
+        "htm",
+        "md",
+        "markdown",
+        "txt",
+        "rtf",
+        "csv",
+        "tsv",
+        "log",
+        "json",
+        "toml",
+        "yaml",
+        "yml",
+        "xml",
+        "docx",
+        "xlsx",
+        "pptx",
+        "odt",
+        "ods",
+        "odp",
+        "mp3",
+        "m4a",
+        "wav",
+        "flac",
+        "mp4",
+        "mov",
+        "webm",
+        "mkv",
+        // Sources open in the user's editor. Not those a system runs when opened (js, py, sh, rb, bat, ...).
+        "java",
+        "kt",
+        "rs",
+        "go",
+        "c",
+        "h",
+        "cc",
+        "cpp",
+        "hpp",
+        "cs",
+        "swift",
+        "ts",
+        "tsx",
+        "jsx",
+        "css",
+        "scss",
+        "less",
+        "sql",
+        "vue",
+        "svelte",
+        "proto",
+        "ini",
+        "conf",
+        "properties",
+        "gradle",
+        "diff",
+        "patch",
     ];
     Ok(DOCUMENTS.contains(&ext.as_str()))
 }
@@ -215,6 +282,11 @@ pub fn open_document(path: &str, worktree: &str, distro: Option<&str>) -> io::Re
         return Ok(());
     }
     reveal(&target)
+}
+
+/// Shows a file from agent output in the file manager.
+pub fn reveal_document(path: &str, worktree: &str, distro: Option<&str>) -> io::Result<()> {
+    reveal(&document_path(path, worktree, distro)?)
 }
 
 #[cfg(windows)]
@@ -235,6 +307,51 @@ fn launch_viewer(path: &Path) -> bool {
 fn launch_viewer(path: &Path) -> bool {
     let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
     duolo_core::process::command(opener).arg(path).status().is_ok_and(|status| status.success())
+}
+
+/// Moves a file or folder to the trash, where the user can get it back.
+#[cfg(target_os = "macos")]
+pub fn trash(path: &Path) -> io::Result<()> {
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+    let name = path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+    let url = NSURL::fileURLWithPath(&NSString::from_str(name));
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, None)
+        .map_err(|err| io::Error::other(err.localizedDescription().to_string()))
+}
+
+/// Moves a file or folder to the Recycle Bin. On a drive without one, Windows asks before removing it for good.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn trash(path: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::{
+        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FO_DELETE,
+        SHFILEOPSTRUCTW,
+    };
+    // A list of names, ended by an empty one.
+    let from: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
+    // SAFETY: zeroed is the documented "not given" for every field left out.
+    let mut operation: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
+    operation.wFunc = FO_DELETE;
+    operation.pFrom = from.as_ptr();
+    operation.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOF_WANTNUKEWARNING) as u16;
+    // SAFETY: `from` lives through the call and ends with two NULs.
+    let code = unsafe { SHFileOperationW(&mut operation) };
+    if code != 0 || operation.fAnyOperationsAborted != 0 {
+        return Err(io::Error::other(format!("SHFileOperation: {code}")));
+    }
+    Ok(())
+}
+
+/// Moves a file or folder to the desktop's trash (GLib's tool, on every desktop with GTK).
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn trash(path: &Path) -> io::Result<()> {
+    let output = duolo_core::process::command("gio").arg("trash").arg("--").arg(path).output()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(io::Error::other(String::from_utf8_lossy(&output.stderr).trim().to_string()))
 }
 
 /// Opens a desktop app (an agent's, which its plugin names); whether it opened.
@@ -1093,6 +1210,24 @@ pub fn set_launch_at_login(id: &str, on: bool) -> io::Result<()> {
     login::set(id, on)
 }
 
+/// On Windows the entry that starts Duolo at login holds the program's path: after installing into another folder it
+/// is pointed at this one, and new tasks go to that drive too. Not by a development build, which shares the installed
+/// one's identifier.
+#[cfg(windows)]
+pub fn follow_moved_app(id: &str, paths: &duolo_core::Paths) {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    if let Err(err) = login::follow(id) {
+        eprintln!("cannot update starting at login: {err}");
+    }
+    let followed =
+        std::env::current_exe().map_err(Into::into).and_then(|exe| duolo_core::storage::follow_install(paths, &exe));
+    if let Err(err) = followed {
+        eprintln!("cannot choose where new tasks go: {err:#}");
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod login {
     use std::io;
@@ -1136,11 +1271,24 @@ mod login {
         query.is_ok_and(|o| o.status.success())
     }
 
+    fn line() -> io::Result<String> {
+        Ok(format!("\"{}\" {}", std::env::current_exe()?.display(), crate::BACKGROUND_ARG))
+    }
+
+    /// Rewrites the entry, if there is one, when it starts another program than this.
+    pub fn follow(id: &str) -> io::Result<()> {
+        let out = duolo_core::process::command("reg").args(["query", RUN_KEY, "/v", &name(id)]).output()?;
+        let current = duolo_core::text::decode_local(&out.stdout);
+        if out.status.success() && !current.contains(&line()?) {
+            set(id, true)?;
+        }
+        Ok(())
+    }
+
     pub fn set(id: &str, on: bool) -> io::Result<()> {
         let mut reg = duolo_core::process::command("reg");
         if on {
-            let exe = std::env::current_exe()?;
-            let line = format!("\"{}\" {}", exe.display(), crate::BACKGROUND_ARG);
+            let line = line()?;
             reg.args(["add", RUN_KEY, "/v", &name(id), "/t", "REG_SZ", "/d", &line, "/f"]);
         } else if enabled(id) {
             reg.args(["delete", RUN_KEY, "/v", &name(id), "/f"]);
@@ -1445,6 +1593,8 @@ mod document_tests {
             ("README.md", true),
             ("report.pdf", true),
             ("film 15s.mp4", true),
+            ("Main.java", true),
+            ("run.js", false),
             ("run.command", false),
             ("test.png.exe", false),
             ("file.desktop", false),

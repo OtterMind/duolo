@@ -13,6 +13,8 @@ icon_color = "#f23f5d"
 [install]
 default = "curl -fsSL https://filecdn.minimax.chat/public/install.sh | bash"
 windows = "irm https://filecdn.minimax.chat/public/install.ps1 | iex"
+# On Windows its installer (install.ps1) puts it there; the variable moves it.
+bin_dirs = ["{MCODE_INSTALL_DIR}", "~/.minimax-code"]
 npm = "@minimax-ai/code"
 
 [account]

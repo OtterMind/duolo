@@ -35,9 +35,22 @@ function Window({ start }: { start?: { path: string; n: number } }) {
   );
 }
 
+const storageChanged = vi.hoisted(() => new Set<() => void>());
+vi.mock("@tauri-apps/api/event", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/event")>()),
+  listen: async (_event: string, heard: () => void) => {
+    storageChanged.add(heard);
+    return () => storageChanged.delete(heard);
+  },
+}));
+
+/** What `projects_home` answers. */
+let storage = "/work";
+
 beforeEach(async () => {
+  storage = "/work";
   mockIPC(async (cmd, args) => {
-    if (cmd === "projects_home") return "/work";
+    if (cmd === "projects_home") return storage;
     if (cmd === "plugin:dialog|open") return "/custom";
     if (cmd === "folder_repos") {
       const path = (args as { path: string }).path;
@@ -89,6 +102,13 @@ function key(key: string, init: KeyboardEventInit = {}) {
 const finish = () => click(".add-primary");
 const settle = () => act(async () => await new Promise((r) => setTimeout(r, 10)));
 const folderNames = () => [...host.querySelectorAll(".add-folder .repo-name")].map((r) => r.textContent);
+function clickBackdrop() {
+  const backdrop = host.querySelector<HTMLElement>(".scrim")!;
+  act(() => {
+    backdrop.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    backdrop.click();
+  });
+}
 
 it("starts a new project from a name, kept across dismissal and failure, then cleared after success", async () => {
   const open = host.querySelector<HTMLElement>("#open")!;
@@ -200,6 +220,25 @@ it("adds a chosen folder that isn't a repository with the repositories in it, on
   expect(add).toHaveBeenCalledWith("/Users/me/work", null);
 });
 
+it("keeps the dropped folder open on backdrop clicks until the user dismisses or removes it", async () => {
+  await act(async () => root.render(<StrictMode><Window start={{ path: "/work/drop", n: 1 }} /></StrictMode>));
+  await click("#open");
+  clickBackdrop();
+  expect(folderNames()).toEqual(["drop"]);
+  expect(hint()).toContain("server, client");
+  expect(add).not.toHaveBeenCalled();
+  key("Escape");
+  expect(host.querySelector(".scrim")).toBeNull();
+
+  await click("#open");
+  await click(".add-head .icon-btn");
+  expect(host.querySelector(".scrim")).toBeNull();
+  await click("#open");
+  await click(".add-folder .icon-btn");
+  clickBackdrop();
+  expect(host.querySelector(".scrim")).toBeNull();
+});
+
 it("opens with a folder dropped on the window, its repositories listed, and goes back to the box without it", async () => {
   await act(async () => root.render(<StrictMode><Window start={{ path: "/Users/me/drop", n: 1 }} /></StrictMode>));
   await click("#open");
@@ -234,6 +273,16 @@ it("adds a repository dropped on the window on this computer, also with a host c
   } finally {
     Object.assign(adder, { host: null });
   }
+});
+
+it("says the new place when the storage location changes while the form is there", async () => {
+  await click("#open");
+  type("shop");
+  expect(hint()).toContain("/work");
+  storage = "/big/DuoloProjects";
+  await act(async () => storageChanged.forEach((heard) => heard()));
+  await settle();
+  expect(hint()).toContain("/big/DuoloProjects");
 });
 
 it("adds a folder whose path is typed", async () => {

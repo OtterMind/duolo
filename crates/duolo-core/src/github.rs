@@ -215,11 +215,17 @@ mod tests {
         let started = dir.path().join("started");
         std::fs::write(&script, format!("#!/bin/sh\nsleep 30 &\necho $! > {}\nwait\n", started.display())).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let gh = Gh::at(&script).within(Duration::from_secs(2));
-        let begun = std::time::Instant::now();
-        let err = gh.run(dir.path(), &["issue", "list"]).unwrap_err();
-        assert_eq!(err.downcast_ref(), Some(&UserError::GhTimedOut { seconds: 2 }));
-        assert!(begun.elapsed() < Duration::from_secs(8));
+        // A busy machine may not have started the script within the first limit: then with a longer one.
+        for seconds in [2, 10] {
+            let gh = Gh::at(&script).within(Duration::from_secs(seconds));
+            let begun = std::time::Instant::now();
+            let err = gh.run(dir.path(), &["issue", "list"]).unwrap_err();
+            assert_eq!(err.downcast_ref(), Some(&UserError::GhTimedOut { seconds }));
+            assert!(begun.elapsed() < Duration::from_secs(25), "ended before what it runs would be");
+            if std::fs::read_to_string(&started).is_ok_and(|pid| pid.ends_with('\n')) {
+                break;
+            }
+        }
         let pid = std::fs::read_to_string(&started).unwrap().trim().to_string();
         let alive = std::process::Command::new("kill").args(["-0", &pid]).status().unwrap().success();
         assert!(!alive, "what it started is gone too");

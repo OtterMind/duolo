@@ -49,6 +49,8 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `DOUBAO_ASR_API_KEY` | 语音输入用的豆包语音 API Key。为空时语音输入不可用。密钥只放在环境变量里，不要提交到仓库 | 空 |
 | `DOUBAO_ASR_RESOURCE_ID` / `DOUBAO_ASR_URL` | 豆包流式语音识别的资源和地址 | `volc.seedasr.sauc.duration` / `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async` |
 | `VOICE_DAILY_MINUTES` / `VOICE_ANONYMOUS_DAILY_MINUTES` | 每个用户每天能用多少分钟语音输入（登录的 / 匿名的） | `120` / `30` |
+| `REPORTS_ADMIN_TOKEN` | 开发者查看错误报告和日志的接口（`GET /v1/reports/groups`、`GET /v1/diagnostics/:id`）用的令牌。不填时这些接口返回 404 | 空 |
+| `REPORTS_WEBHOOK_URL` | 第一次出现的错误、突然变多的错误会以 `{ "text": "…" }` 发到这里。不填就不通知 | 空 |
 | `VOICE_ORGANIZE_BASE_URL` / `VOICE_ORGANIZE_API_KEY` / `VOICE_ORGANIZE_MODEL` | 把原话整理成指令用的模型（OpenAI 兼容接口，地址到 `/v1` 为止）。有一项为空就不整理 | 空 |
 | `VOICE_ORGANIZE_TIMEOUT_MS` | 整理最多等多久，超时用原话 | `4000` |
 | `APNS_KEY_P8` / `APNS_KEY_ID` / `APNS_TEAM_ID` / `APNS_TOPIC` | iPhone 的推送通知：APNs 密钥（.p8 的内容，换行可以写成 `\n`）、密钥 ID、Apple 团队 ID、应用的 Bundle ID（`io.duolo.app`）。有一项为空就不给 iPhone 发 | 空 |
@@ -61,6 +63,7 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `OUTBOUND_PROXY_DOMAINS` | 走 `OUTBOUND_PROXY` 的域名，逗号分隔 | `google.com,googleapis.com,github.com` |
 | `APK_DIR` | 一个可写的文件夹：服务端在这里存一份最新发布的 Android `.apk`，`/download/apk` 直接从这里发，给访问不了 GitHub 的手机（国内）用。每个新版本只下载一次（GitHub 在 `OUTBOUND_PROXY_DOMAINS` 里时走代理），按发布记录的 SHA-256 校验后才换上，保留上一版。每个实例各存一份。为空时 `/download/apk` 跳到 GitHub | 空 |
 | `APPLE_APP_BUNDLE_ID` | iPhone 应用里的 Apple 登录（`io.duolo.app`）：Apple 身份令牌的受众。为空就不提供 | 空 |
+| `ADMIN_EMAILS` | 谁可以在 `/admin/stats` 查看使用统计：邮箱，逗号分隔。用邮件验证码登录，12 小时内有效。从名单里去掉并重启后立即失效。`REVIEW_EMAIL` 始终不能进。生产环境必须同时配置 `SMTP_URL`，否则服务端不启动。为空就没有这个页面 | 空 |
 | `REVIEW_EMAIL` / `REVIEW_CODE` | 给应用审核用的账号：这个邮箱用这个 6 位验证码登录，不发邮件 | 空 |
 
 ## 接口
@@ -82,18 +85,40 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `DELETE /v1/devices/:id` | 解除一台设备：它的登录会话失效，连接断开 |
 | `PUT /v1/devices/me/push` | 上报推送令牌：`{ kind: "apns" \| "fcm", token, sandbox?, locale? }`。`sandbox` 是 iPhone 的开发版，`locale` 用来选通用文案的语言。`DELETE` 不再推送 |
 | `POST /v1/push` | 只有电脑端能调：提醒一台配对的手机，`{ to, id, body, collapse? }` → `{ sent }`。`body` 和转发的消息一样是加密的（最多 2 KB）。`collapse`（可选，最多 64 个 `A-Z a-z 0-9 _ -`）作为 `apns-collapse-id` 交给 APNs，手机上同一个任务只显示最新一条；它由电脑用服务器没有的密钥算出来。手机在任意节点在线时跳过推送，失效的令牌会删除。每对电脑和手机十分钟最多尝试推送 60 次，限流时返回 HTTP 429 和 `Retry-After`。推送服务请求失败时返回 HTTP 424 和 `sent: false` |
+| `POST /v1/reports` | Duolo 应用发来的错误报告，不带账号：`{ reports: [{ day, count, record }] }`，最多 20 条（样例见 `mobile/contract/reports.json`）。有不认识的字段就整个拒绝。保留 30 天。这个请求和下面诊断日志的请求都不写访问日志，也不存地址 |
+| `POST /v1/diagnostics` | 用户主动发送的日志：`{ body }` → `{ id, key }`。保留 14 天 |
+| `DELETE /v1/diagnostics/:id` | 删除日志，`key` 放在 `Duolo-Key` 请求头里 |
+| `GET /v1/reports/groups`、`GET /v1/reports/groups/:id`、`GET /v1/diagnostics/:id` | 给开发者用，带 `Authorization: Bearer <REPORTS_ADMIN_TOKEN>`：按上报次数排列的错误、一个错误最近的报告、一个编号对应的日志 |
 | `POST /v1/pairings` | 电脑端生成一次性配对码（10 分钟有效），放进二维码；手机调用返回 `desktopOnly` |
 | `POST /v1/pairings/claim` | 手机用配对码配对：`{ code, device }` → `{ token, device, desktop }`（含电脑端的公钥；`token` 是手机连这台电脑专用的）。带着登录（`Authorization`）时电脑并入手机的账号；`AUTH_REQUIRED` 时不登录回 `signInRequired`；电脑在别的账号下回 `pairingOtherAccount` |
 | `PUT /v1/blobs/:id` | 存一张发送方加密好的图片（请求体，`application/octet-stream`），收件设备写在 `Duolo-To` 请求头里，必须是同一个用户的。解密的密钥只放在端到端加密的命令里（见 `docs/design/attachments.md`）。`id` 是 16 到 64 个 `A-Z a-z 0-9 _ -`；同一张重发没关系，编号被别的图片占了回 `exists`。单张最大 `BLOB_MAX_MB`，一个用户等着取的合计最多 `BLOB_QUOTA_MB`（`blobQuotaExceeded`），每台设备每分钟最多 60 张。和消息保存一样久（`MAILBOX_TTL_DAYS`） |
 | `GET /v1/blobs/:id`、`DELETE /v1/blobs/:id` | 收件设备（或发送方）取加密的图片，存好以后删掉 |
 | `GET /v1/connect` | WebSocket 转发，协议见 `src/relay.ts` |
 | `GET /v1/voice` | WebSocket 语音识别，匿名会话也能用。只将录音交给豆包识别，丢弃旧版客户端附带的热词和对话，协议见 `src/voice.ts` |
+| `POST /v1/stats` | 选择分享的桌面端发来的使用统计，不用登录：`{ install, version, platform, days: [{ day, opened, active, tokens: [{ agent, input, cacheRead, cacheWrite, output }] }] }`。每天发的是总数，服务端保留最大值，重复发送没有影响。见[使用统计](#使用统计) |
 | `GET /`、`/privacy`、`/terms`、`/support` | `PUBLIC_URL` 指向的网页（`src/site.ts`）。首页和支持页的文案在 `locales/` 的 `site.*`；隐私政策和使用条款是法律文本，在 `site/` 下，只有英文和简体中文 |
 | `GET /app` | 网站和桌面应用上的手机 App 二维码：iPhone 跳 App Store；Android 打开一页，可选 Google Play 或 `.apk`（中文或设了 `APK_DIR` 时 `.apk` 在前）；微信、QQ、钉钉、微博的内置浏览器提示在浏览器中打开；其他设备跳 `/download#phone` |
 | `GET /v1/app/latest` | 最新的手机 App，手机每天问一次，用来提示更新：`{ ios: { version, url } \| null, android: { version, url, sha256? } \| null }`。`ios` 是 App Store 上的版本（每小时查一次）；`android` 是 `/download/apk` 发的那个（`APK_DIR` 里的，没有时是最新发布的）。从 Google Play 装的 Android 不看它 |
 | `GET /install.sh`、`/install.ps1` | 一行安装脚本（`curl -fsSL $PUBLIC_URL/install.sh \| sh`、`irm $env:PUBLIC_URL/install.ps1 \| iex`），文件在 `site/` 下。文案取自 `locales/` 的 `install.*`，由 `scripts/install-messages.mjs` 写进脚本；测试在 `test/install.test.ts` |
 
 错误统一返回错误码，例如 `{ "error": "invalidPairingCode" }`，客户端按自己的语言显示。
+
+## 使用统计
+
+用户选择分享后，桌面端会上报哪几天用过、Duolo 的任务里用了多少 Token（`src/stats.ts`、`crates/duolo-host/src/stats.rs`），保留 400 天。
+
+管理员（`ADMIN_EMAILS`）在 `/admin/stats` 查看（`src/admin.ts`、`site/admin/`）：每天、7 天和 30 天的活跃安装数，新增安装，每天每个 Agent 的 Token，系统和版本分布，可以导出 CSV。页面只有汇总数字，没有安装编号，只做中文。也可以用 SQL 查看：
+
+```sql
+-- 每天的活跃安装数（active：用户做过操作；opened：窗口到过前台）和 Token
+select * from stats_daily limit 30;
+-- 每天每个 Agent 的 Token
+select * from stats_daily_tokens order by day desc, total desc;
+```
+
+- 一个安装是一台电脑，不是一个人。没有分享的用户不计入，而且谁都能向这个接口发送数据：数字只作估算。每个地址能新增的数据有上限（`src/stats.ts`），一个安装每天最多计 200 亿 Token，不在 `site/agents/names.json` 里的 Agent 计入 `other`。
+- 日期是用户当地的日期。各桌面端在之后某天再次上报后，当天的 Token 才完整；断网的最多晚 30 天。
+- 每套部署有自己的数据库，要把各处的数字加起来。
 
 ## 转发怎么保证送达
 

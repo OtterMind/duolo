@@ -93,6 +93,18 @@ pub fn repo_root(path: &Path) -> Result<PathBuf> {
         .map_err(|_| UserError::NotGitRepo { path: path.display().to_string() }.into())
 }
 
+/// Whether `path` is in a repository or a worktree, by looking for `.git` in it and the folders above, as git does.
+/// Without running git: for where that would take too long (under the engine's lock).
+pub fn in_repo(path: &Path) -> bool {
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    // As git, past a `.git` that is none: a repository's folder has a `HEAD`, a worktree's file says where that is.
+    let is_git = |dot: std::path::PathBuf| match dot.is_dir() {
+        true => dot.join("HEAD").exists(),
+        false => std::fs::read(dot).is_ok_and(|text| text.starts_with(b"gitdir:")),
+    };
+    path.ancestors().any(|dir| is_git(dir.join(".git")))
+}
+
 /// 当前分支名；处于分离头指针时返回提交号。
 pub fn current_branch(root: &Path) -> Result<String> {
     let branch = git(root, &["rev-parse", "--abbrev-ref", "HEAD"])?;
@@ -565,8 +577,37 @@ pub fn add_worktree(root: &Path, path: &Path, branch: &str, base: &str) -> Resul
         std::fs::create_dir_all(parent)?;
     }
     let path_str = path.to_str().context("worktree path is not valid UTF-8")?;
-    git(root, &["worktree", "add", "-b", branch, path_str, base])?;
+    let turn = worktrees_turn(root);
+    std::thread::scope(|scope| {
+        let turn = turn.lock().unwrap_or_else(|p| p.into_inner());
+        let adding = scope.spawn(|| git(root, &["worktree", "add", "-b", branch, path_str, base]));
+        while !adding.is_finished() && !is_recorded(path) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // Its files and the repository's hooks take as long as they take: the next one doesn't wait for them.
+        drop(turn);
+        adding.join().unwrap_or_else(|_| Err(anyhow::anyhow!("git worktree add panicked")))
+    })?;
     Ok(())
+}
+
+/// The repository's record of the worktree at `path` is written: other gits can read it.
+fn is_recorded(path: &Path) -> bool {
+    let Ok(link) = std::fs::read_to_string(path.join(".git")) else { return false };
+    let Some(record) = link.strip_prefix("gitdir:").map(|dir| path.join(dir.trim())) else { return false };
+    std::fs::read(record.join("commondir")).is_ok_and(|text| text.ends_with(b"\n"))
+}
+
+/// One worktree at a time is recorded in a repository or removed from it: git reads the others' records as it does,
+/// and fails on one half written. Other repositories don't wait.
+fn worktrees_turn(root: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, LazyLock, Mutex};
+    static TURNS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = LazyLock::new(Default::default);
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let mut turns = TURNS.lock().unwrap_or_else(|p| p.into_inner());
+    turns.retain(|_, turn| Arc::strong_count(turn) > 1);
+    turns.entry(root).or_default().clone()
 }
 
 /// 照着另一个 worktree 的样子新建一个：`snapshot`（[`snapshot_commit`] 记下的）的父提交上新建分支 `branch`，
@@ -591,6 +632,8 @@ pub fn remove_worktree(root: &Path, path: &Path, force: bool) -> Result<()> {
     if force {
         args.push("--force");
     }
+    let turn = worktrees_turn(root);
+    let _turn = turn.lock().unwrap_or_else(|p| p.into_inner());
     git(root, &args)?;
     Ok(())
 }
@@ -633,6 +676,103 @@ pub fn snapshot_tree(worktree: &Path) -> Result<String> {
     let env = [("GIT_INDEX_FILE", index.as_os_str())];
     git_with(worktree, &["add", "-A"], &env)?;
     git_with(worktree, &["write-tree"], &env)
+}
+
+/// Turns the files of `worktree` into what they were in `commit` ([`snapshot_commit`]), and returns a commit of how
+/// they were just before. Only files: the branch, its commits and the staging area stay, and so does what git
+/// ignores now, also when it did not yet in `commit`. A file that changes meanwhile stops it before anything is touched.
+pub fn restore_files(worktree: &Path, commit: &str) -> Result<String> {
+    let before = snapshot_commit(worktree, "Duolo: before going back")?;
+    turn_into(worktree, &before, commit)
+        .map_err(|err| anyhow::anyhow!("{err:#} (the files as they were are kept in commit {before})"))?;
+    Ok(before)
+}
+
+/// [`restore_files`], once how the files are now is kept as `before`.
+fn turn_into(worktree: &Path, before: &str, commit: &str) -> Result<()> {
+    let temp = tempfile::Builder::new().prefix("duolo-index").tempdir().context("cannot create a temporary index")?;
+    let index = temp.path().join("index");
+    let env = [("GIT_INDEX_FILE", index.as_os_str())];
+    let left_alone = kept_nowhere(worktree, before, commit)?;
+    let mut target = commit.to_string();
+    if !left_alone.is_empty() {
+        git_with(worktree, &["read-tree", commit], &env)?;
+        for paths in left_alone.chunks(100) {
+            let mut args = vec!["update-index", "--force-remove", "--"];
+            args.extend(paths.iter().map(String::as_str));
+            git_with(worktree, &args, &env)?;
+        }
+        target = git_with(worktree, &["write-tree"], &env)?;
+    }
+    git_with(worktree, &["read-tree", before], &env)?;
+    // Files are only written over when they are as the index says.
+    let _ = git_with(worktree, &["update-index", "-q", "--ignore-submodules", "--refresh"], &env);
+    git_with(worktree, &["read-tree", "-m", "-u", before, &target], &env)?;
+    // For a file it can't write or remove git only warns.
+    let mut wrong = names(&git_raw(worktree, &["diff-files", "-z", "--name-only", "--ignore-submodules"], &env)?);
+    let new: Vec<String> =
+        differing(worktree, "A", before, &target)?.into_iter().map(|path| path.to_lowercase()).collect();
+    wrong.extend(differing(worktree, "D", before, &target)?.into_iter().filter(|path| {
+        // Still there, and not as the same name in another case.
+        let there = std::fs::symlink_metadata(worktree.join(path)).is_ok_and(|found| !found.is_dir());
+        there && !new.contains(&path.to_lowercase())
+    }));
+    if let Some(first) = wrong.first() {
+        anyhow::bail!("git could not change {} of the files, such as {first}", wrong.len());
+    }
+    Ok(())
+}
+
+/// The files that are new (`A`) or gone (`D`) from one tree to the other.
+fn differing(worktree: &Path, kind: &str, from: &str, to: &str) -> Result<Vec<String>> {
+    let filter = format!("--diff-filter={kind}");
+    let out = git_raw(worktree, &["diff-tree", "-r", "-z", "--name-only", "--no-renames", &filter, from, to], &[])?;
+    Ok(names(&out))
+}
+
+/// The names in git's `-z` output.
+fn names(out: &str) -> Vec<String> {
+    out.split('\0').filter(|name| !name.is_empty()).map(str::to_string).collect()
+}
+
+/// The files of `commit` that going back to it from `before` would write over something `before` doesn't have: there
+/// is something at their place that git ignores by now, and overwriting it would lose it for good.
+fn kept_nowhere(worktree: &Path, before: &str, commit: &str) -> Result<Vec<String>> {
+    let gone = differing(worktree, "D", before, commit)?;
+    let mut kept = differing(worktree, "A", before, commit)?;
+    kept.retain(|path| {
+        // Itself, or something other than a folder where one of its folders would be.
+        let mut at = worktree.to_path_buf();
+        let mut parts = Path::new(path).components().peekable();
+        let taken = loop {
+            let Some(part) = parts.next() else { break false };
+            at.push(part);
+            match std::fs::symlink_metadata(&at) {
+                Err(_) => break false,
+                Ok(found) if parts.peek().is_none() || !found.is_dir() => break true,
+                Ok(_) => {}
+            }
+        };
+        // Where case doesn't count, a file renamed only in case is in `before` under its other name.
+        let same = |other: &String| {
+            other.to_lowercase() == path.to_lowercase()
+                && std::fs::canonicalize(worktree.join(other)).ok() == std::fs::canonicalize(&at).ok()
+        };
+        // A file where a folder was, or the other way round: `before` has it too.
+        let replaced = |other: &String| Path::new(path).starts_with(other) || Path::new(other).starts_with(path);
+        // A folder may hold ignored files beside what `before` has.
+        let hides = || {
+            let args = ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--", path];
+            at.is_dir() && git(worktree, &args).map_or(true, |ignored| !ignored.is_empty())
+        };
+        taken && (hides() || !gone.iter().any(|other| same(other) || replaced(other)))
+    });
+    Ok(kept)
+}
+
+/// Whether `commit` is still there: nothing points at a snapshot, so git deletes it some weeks later.
+pub fn has_commit(repo: &Path, commit: &str) -> bool {
+    git(repo, &["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_ok()
 }
 
 /// Copies an index keeping its own time: git rechecks a file written in the same second as the index was ("racily
@@ -1269,6 +1409,76 @@ fn parse_shortstat(text: &str) -> DiffStat {
 mod tests {
     use super::*;
 
+    /// Many tasks made at once in one repository, others closed meanwhile.
+    #[test]
+    fn worktrees_made_and_removed_at_once_do_not_trip_over_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo).unwrap();
+        let base = current_branch(&repo).unwrap();
+        std::thread::scope(|scope| {
+            for n in 0..12 {
+                let (repo, base, dir) = (&repo, &base, dir.path());
+                scope.spawn(move || {
+                    let tree = dir.join(format!("tree-{n}"));
+                    add_worktree(repo, &tree, &format!("topic-{n}"), base).unwrap();
+                    if n % 2 == 0 {
+                        remove_worktree(repo, &tree, true).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!((0..12).filter(|n| dir.path().join(format!("tree-{n}/.git")).exists()).count(), 6);
+    }
+
+    /// Told without git what git would say: also past a `.git` that is none.
+    #[test]
+    fn in_repo_agrees_with_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |path: &str| {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(&path).unwrap();
+            path
+        };
+        let (plain, empty, repo) = (at("plain/inside"), at("empty/inside"), at("repo"));
+        at("empty/.git");
+        init_repo(&repo).unwrap();
+        let tree = dir.path().join("tree");
+        add_worktree(&repo, &tree, "topic", &current_branch(&repo).unwrap()).unwrap();
+        for path in [&plain, &empty, &repo, &at("repo/inside"), &tree] {
+            assert_eq!(in_repo(path), repo_root(path).is_ok(), "{}", path.display());
+        }
+        assert!(in_repo(&tree) && in_repo(&repo) && !in_repo(&empty));
+    }
+
+    /// A checkout that takes long, here for its hook, holds up no other in the repository.
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_checkout_holds_up_no_other() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo).unwrap();
+        let base = current_branch(&repo).unwrap();
+        let hook = repo.join(".git/hooks/post-checkout");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\nsleep 2\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let began = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            for n in 0..5 {
+                let (repo, base, dir) = (&repo, &base, dir.path());
+                scope.spawn(move || {
+                    add_worktree(repo, &dir.join(format!("tree-{n}")), &format!("topic-{n}"), base).unwrap()
+                });
+            }
+        });
+        let took = began.elapsed().as_secs();
+        assert!((2..8).contains(&took), "side by side, not 10 s one after another: {took} s");
+    }
+
     /// Remote branches with no local twin are listed after the local ones; `origin/HEAD` and remote twins of local
     /// branches aren't. Picking one fetches what was pushed since and makes a local branch tracking it.
     #[test]
@@ -1640,6 +1850,77 @@ mod tests {
 
     /// A worktree's snapshots start from the real index with its files' details refreshed, kept until it changes,
     /// and still see each change, even one of the same size made right after.
+    #[test]
+    fn files_go_back_to_a_snapshot_and_nothing_else_does() {
+        let (_dir, _repo, wt) = repo_with_worktree();
+        std::fs::write(wt.join(".gitignore"), "ignored\n").unwrap();
+        std::fs::write(wt.join("ignored"), "mine").unwrap();
+        std::fs::write(wt.join("kept.txt"), "kept\n").unwrap();
+        let then = snapshot_commit(&wt, "then").unwrap();
+        let head = git(&wt, &["rev-parse", "HEAD"]).unwrap();
+        std::fs::write(wt.join("a.txt"), "changed\n").unwrap();
+        std::fs::remove_file(wt.join("kept.txt")).unwrap();
+        std::fs::create_dir(wt.join("sub")).unwrap();
+        std::fs::write(wt.join("sub/new.txt"), "new\n").unwrap();
+        git(&wt, &["add", "a.txt"]).unwrap();
+        let staged = git(&wt, &["diff", "--cached"]).unwrap();
+
+        let before = restore_files(&wt, &then).unwrap();
+        assert_eq!(snapshot_tree(&wt).unwrap(), git(&wt, &["rev-parse", &format!("{then}^{{tree}}")]).unwrap());
+        assert!(!wt.join("sub").exists() && wt.join("kept.txt").exists());
+        assert_eq!(std::fs::read_to_string(wt.join("ignored")).unwrap(), "mine");
+        assert_eq!(git(&wt, &["rev-parse", "HEAD"]).unwrap(), head);
+        assert_eq!(git(&wt, &["diff", "--cached"]).unwrap(), staged, "the staging area is left alone");
+
+        // And forward again, from the commit it returned.
+        assert!(has_commit(&wt, &before) && !has_commit(&wt, "0123456789012345678901234567890123456789"));
+        restore_files(&wt, &before).unwrap();
+        // Git on Windows may write the file back with CRLF line endings (core.autocrlf).
+        assert_eq!(std::fs::read_to_string(wt.join("a.txt")).unwrap().replace("\r\n", "\n"), "changed\n");
+        assert!(wt.join("sub/new.txt").exists() && !wt.join("kept.txt").exists());
+    }
+
+    /// What git began to ignore since is in no commit: going back leaves it as it is.
+    #[test]
+    fn going_back_leaves_what_is_ignored_by_now() {
+        let (_dir, _repo, wt) = repo_with_worktree();
+        let write = |name: &str, text: &str| std::fs::write(wt.join(name), text).unwrap();
+        // Git on Windows may write files back with CRLF line endings (core.autocrlf).
+        let read = |name: &str| std::fs::read_to_string(wt.join(name)).unwrap().replace("\r\n", "\n");
+        write(".env", "OLD=1\n");
+        write("Name.txt", "name\n");
+        write("was-file", "file\n");
+        std::fs::create_dir(wt.join("out")).unwrap();
+        write("out/log", "then\n");
+        write("gone.txt", "gone\n");
+        write("mixed", "file\n");
+        let then = snapshot_commit(&wt, "then").unwrap();
+
+        write(".gitignore", "*.log\n.env\nout\n");
+        write(".env", "NEW=2\n");
+        std::fs::remove_dir_all(wt.join("out")).unwrap();
+        write("out", "a file now\n");
+        std::fs::remove_file(wt.join("gone.txt")).unwrap();
+        std::fs::rename(wt.join("Name.txt"), wt.join("name.txt")).unwrap();
+        std::fs::remove_file(wt.join("was-file")).unwrap();
+        std::fs::create_dir(wt.join("was-file")).unwrap();
+        write("was-file/inside", "x\n");
+        std::fs::remove_file(wt.join("mixed")).unwrap();
+        std::fs::create_dir(wt.join("mixed")).unwrap();
+        write("mixed/new", "x\n");
+        write("mixed/secret.log", "mine\n");
+        write("a.txt", "changed\n");
+
+        restore_files(&wt, &then).unwrap();
+        assert_eq!((read(".env"), read("out")), ("NEW=2\n".into(), "a file now\n".into()));
+        assert_eq!(
+            (read(".gitignore"), read("a.txt"), read("gone.txt")),
+            ("*.log\n".into(), "a\n".into(), "gone\n".into())
+        );
+        assert_eq!((read("Name.txt"), read("was-file")), ("name\n".into(), "file\n".into()));
+        assert_eq!(read("mixed/secret.log"), "mine\n");
+    }
+
     #[test]
     fn snapshots_of_a_worktree_start_from_the_refreshed_index() {
         let (_dir, _repo, wt) = repo_with_worktree();
@@ -2026,7 +2307,9 @@ mod tests {
         let (_dir, repo, wt) = repo_with_worktree();
         let main = current_branch(&repo).unwrap();
         let stamp = refs_stamp(&wt, &main).unwrap();
-        assert!(!stamp.settled(), "the repository was just made");
+        // Taken as its files were written: on a busy machine making the repository can take longer than RACY_WRITE.
+        let stamp = RefsStamp { taken: stamp.newest.unwrap(), ..stamp };
+        assert!(!stamp.settled(), "its files were just written");
         let later = RefsStamp { taken: stamp.taken + RACY_WRITE, ..stamp.clone() };
         assert!(later.settled());
         assert_eq!(later, stamp, "when it was taken doesn't count");

@@ -1,12 +1,16 @@
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Component, useState, type ErrorInfo, type ReactNode } from "react";
 import { RotateCw, TriangleAlert } from "lucide-react";
 
 import { useT } from "../i18n";
-import { api } from "../lib/api";
+import { reportError } from "../lib/errorReport";
+import { LogsDialog } from "./ErrorReports";
 
 interface Props {
-  /** `window`: the whole window failed, the way on is reloading it; `pane`: one task's page, the rest keeps working. */
-  scope: "window" | "pane";
+  /** `window`: the whole window failed, the way on is reloading it; `pane`: one task's page, the rest keeps working;
+   *  `plugin`: one built-in plugin's window. */
+  scope: "window" | "pane" | "plugin";
+  /** Closes the plugin's window. A plugin's component without one shows nothing when it fails. */
+  onClose?(): void;
   children: ReactNode;
 }
 
@@ -23,28 +27,39 @@ export class ErrorBoundary extends Component<Props, { error: Error | null }> {
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
-    const stack = error instanceof Error && error.stack ? `\n${error.stack}` : "";
-    api.log(`render (${this.props.scope}): ${String(error)}${stack}${info.componentStack ?? ""}`);
+    reportError(this.props.scope, error, `render (${this.props.scope}): ${String(error)}`, info.componentStack ?? "");
   }
 
   render() {
     const { error } = this.state;
     if (!error) return this.props.children;
-    return <Crashed scope={this.props.scope} error={error} onRetry={() => this.setState({ error: null })} />;
+    const { scope, onClose } = this.props;
+    if (scope === "plugin" && !onClose) return null;
+    return <Crashed scope={scope} error={error} onRetry={() => this.setState({ error: null })} onClose={onClose} />;
   }
 }
 
-function Crashed({ scope, error, onRetry }: { scope: Props["scope"]; error: Error; onRetry(): void }) {
+const TITLES = { window: "crash.window", pane: "crash.pane", plugin: "crash.plugin" } as const;
+
+function Crashed({ scope, error, onRetry, onClose }: Omit<Props, "children"> & { error: Error; onRetry(): void }) {
   const t = useT();
+  const [logs, setLogs] = useState(false);
   return (
     <div className={`crashed is-${scope}`} role="alert">
       <TriangleAlert size={20} strokeWidth={1.75} className="dim" />
-      <div className="crashed-title">{t(scope === "window" ? "crash.window" : "crash.pane")}</div>
+      <div className="crashed-title">{t(TITLES[scope])}</div>
       <code className="crashed-detail">{error.message || String(error)}</code>
       <button className="btn" onClick={scope === "window" ? () => location.reload() : onRetry}>
         <RotateCw size={12} strokeWidth={1.75} />
         {t(scope === "window" ? "crash.reload" : "crash.retry")}
       </button>
+      <button className="btn small" onClick={() => setLogs(true)}>{t("logs.send")}</button>
+      {logs && <LogsDialog onClose={() => setLogs(false)} />}
+      {onClose && (
+        <button className="btn" onClick={onClose}>
+          {t("common.collapse")}
+        </button>
+      )}
     </div>
   );
 }

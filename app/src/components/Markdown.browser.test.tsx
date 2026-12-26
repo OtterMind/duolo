@@ -43,8 +43,7 @@ it("opens chat documents in the current task without navigating the WebView", as
     expect(terminal).not.toHaveBeenCalled();
     open.mockRejectedValueOnce("missing");
     buttons[0].click();
-    await Promise.resolve();
-    expect(onError).toHaveBeenCalledWith("missing");
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledWith("missing"));
   } finally {
     unbind();
     act(() => root.unmount());

@@ -297,6 +297,9 @@ export class Store {
     // 语音用量只用来算每天的额度，留 90 天（隐私政策里写明的期限）。
     await this.pool.query("delete from voice_usage where day < current_date - 90");
     await this.pool.query("delete from native_sign_in where expires_at < now()");
+    // Usage statistics: 400 days, as the privacy policy says (a year, to compare with the year before).
+    await this.pool.query("delete from stats_tokens where day < current_date - 400");
+    await this.pool.query("delete from stats_day where day < current_date - 400");
   }
 
   // ---- Accounts (see account.ts) ----

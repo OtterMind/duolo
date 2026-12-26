@@ -36,6 +36,11 @@ export function imageUrl(image: { id: string; mime: string }) {
   return `${convertFileSrc("", "duolo-image")}${encodeURIComponent(image.id)}.${ext}`;
 }
 
+/** Where a previewed file is served (crates/duolo-app/src/documents.rs); a page's relative links resolve against it. */
+export function previewUrl(token: string, file: string) {
+  return `${convertFileSrc("", "duolo-preview")}${[token, ...file.split("/")].map(encodeURIComponent).join("/")}`;
+}
+
 /** The voice shortcuts you can pick from, written the macOS way (see crates/duolo-app/src/voice_key.rs). */
 export const VOICE_SHORTCUTS = [
   { id: "alt-space", keys: "⌥Space" },
@@ -43,8 +48,8 @@ export const VOICE_SHORTCUTS = [
   { id: "mod-shift-space", keys: "⌘⇧Space" },
 ] as const;
 
-/** ⌘ 加字母时不再加 Shift 的编辑键（撤销）。 */
-const EDIT_KEYS = new Set(["Z"]);
+/** The editing keys that ⌘ plus the letter doesn't add Shift to: undo, and saving in the text editor. */
+const EDIT_KEYS = new Set(["Z", "S"]);
 
 interface Combo {
   cmd: boolean;

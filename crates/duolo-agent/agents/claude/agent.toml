@@ -72,7 +72,9 @@ full = ["--dangerously-skip-permissions"]
 format = "claude"
 args = ["--settings", "{settings}"]
 # StopFailure: the turn stopped on an error, with its kind (a spent account goes on as another).
-events = { SessionStart = "1.0.62", PermissionRequest = "2.0.45", StopFailure = "2.1.78", PreToolUse = "1.0.23", PostToolUse = "1.0.23", PostToolUseFailure = "2.0.56" }
+# Stop: lists what runs on in the background; it reports working (OSC 7501) until that ends, though the turn is over.
+# UserPromptSubmit: the next turn starts (also when a finished background command wakes it).
+events = { SessionStart = "1.0.62", UserPromptSubmit = "1.0.53", Stop = "1.0.31", PermissionRequest = "2.0.45", StopFailure = "2.1.78", PreToolUse = "1.0.23", PostToolUse = "1.0.23", PostToolUseFailure = "2.0.56" }
 # Tool hooks only for the questions: one on every tool call would run a process for each.
 matchers = { PreToolUse = "AskUserQuestion", PostToolUse = "AskUserQuestion", PostToolUseFailure = "AskUserQuestion" }
 

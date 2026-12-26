@@ -92,7 +92,7 @@ pub fn host_answer(state: State<'_, AppState>, id: u64, answer: Option<String>) 
 /// Creates the connections and connects the hosts in `hosts.json` (none for whoever never added one).
 pub fn start(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let paths = state.engine().paths().clone();
+    let paths = state.paths().clone();
     let handle = app.clone();
     let hosts = Hosts::new(paths.clone(), move |event| on_event(&handle, event));
     let asking = app.clone();
@@ -158,7 +158,7 @@ fn terminal_output(app: &AppHandle, host: String, params: Value) {
     }
 }
 
-fn hosts(state: &AppState) -> Res<&Arc<Hosts>> {
+pub(crate) fn hosts(state: &AppState) -> Res<&Arc<Hosts>> {
     state.hosts.get().ok_or_else(|| duolo_host::Error::internal("hosts aren't started yet".into()))
 }
 
@@ -206,7 +206,8 @@ pub fn hosts_list(state: State<'_, AppState>) -> Res<Vec<HostView>> {
     Ok(list.into_iter().map(view).collect())
 }
 
-/// Runs a UI command on a remote host: the same name and arguments the UI gives the local one.
+/// Runs a UI command on a remote host: the same name and arguments the UI gives the local one. What is typed into a
+/// terminal there doesn't come here, but goes in order (`crate::in_order`).
 #[tauri::command]
 pub async fn host_call(app: AppHandle, host: String, method: String, args: Value) -> Res<Value> {
     tauri::async_runtime::spawn_blocking(move || hosts(&app.state::<AppState>())?.call(&host, &method, args))
@@ -219,7 +220,7 @@ pub async fn host_call(app: AppHandle, host: String, method: String, args: Value
 pub async fn host_put_images(app: AppHandle, host: String, images: Vec<duolo_core::Image>) -> Res<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let paths = state.engine().paths().clone();
+        let paths = state.paths().clone();
         hosts(&state)?.send_images(&host, &paths, &images)
     })
     .await
@@ -392,7 +393,7 @@ static HOSTS_FILE: Mutex<()> = Mutex::new(());
 
 fn edit_hosts_file<T>(state: &AppState, change: impl FnOnce(&mut HostsFile) -> T) -> Res<T> {
     let _one = HOSTS_FILE.lock().unwrap_or_else(|p| p.into_inner());
-    let paths = state.engine().paths().clone();
+    let paths = state.paths().clone();
     let (mut file, aside) = HostsFile::load_or_set_aside(&paths);
     if let Some(aside) = aside {
         eprintln!("hosts: hosts.json was broken; kept as {} and started over", aside.display());

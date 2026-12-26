@@ -371,8 +371,15 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> ExitCode {
         duolo_core::hook::run();
         return ExitCode::SUCCESS;
     }
+    // A built-in plugin's own process, started by the plugin host.
+    if let Some(code) = duolo_plugin_host::native_program::run_if_asked(&args, duolo_builtins::natives) {
+        return code;
+    }
     // 命令行和终端界面跟随用户在 Duolo 里选的语言，没选过时跟随系统语言。
     if let Ok(paths) = Paths::discover() {
+        let serve = args.get(1).is_some_and(|arg| arg == "serve");
+        let program = if serve { duolo_core::errors::Program::Serve } else { duolo_core::errors::Program::Cli };
+        duolo_core::errors::install(&paths, program);
         i18n::apply_preference(&Settings::load(&paths.settings_file()).unwrap_or_default().language);
     }
     // A command for a task on one of the desktop's hosts (`wsl:Ubuntu/12`, `ssh:devbox/3`) runs there.

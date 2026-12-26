@@ -155,7 +155,7 @@ fn write_whole(path: &Path, bytes: &[u8]) -> Result<()> {
 /// is offered as ready. A package that fails to install is dropped, not tried at every start: the next check
 /// downloads it again, and the restart from the UI installs it.
 pub fn init(app: &AppHandle) {
-    let dir = app.state::<AppState>().engine().paths().updates();
+    let dir = app.state::<AppState>().paths().updates();
     app.manage(Pending { dir, ..Default::default() });
     if cfg!(debug_assertions) {
         return;
@@ -197,12 +197,12 @@ pub fn start(app: &AppHandle) {
 
 /// 设置里有没有开着"自动检查更新"（没设置过时开着）。
 pub fn auto_check(app: &AppHandle) -> bool {
-    let path = app.state::<AppState>().engine().paths().settings_file();
+    let path = app.state::<AppState>().paths().settings_file();
     Settings::load(&path).unwrap_or_default().auto_check_updates()
 }
 
 pub fn set_auto_check(app: &AppHandle, on: bool) -> Result<()> {
-    let path = app.state::<AppState>().engine().paths().settings_file();
+    let path = app.state::<AppState>().paths().settings_file();
     Settings::update(&path, |s| s.auto_check_updates = Some(on))
 }
 
@@ -247,6 +247,7 @@ async fn download(app: AppHandle, update: Update) {
     }
     if let Err(err) = result {
         eprintln!("update download: {err:#}");
+        duolo_core::errors::failed("update.download", &err);
         lock(&pending.schedule).record(SystemTime::now(), false);
     }
 }

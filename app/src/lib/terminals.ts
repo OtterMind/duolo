@@ -8,8 +8,11 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 
 import { agentKey, api, type AgentRef } from "./api";
-import { documentPath, registerDocumentLabels, registerDocuments, requestDocument, trackDirectories } from "./documentLinks";
-import { composing, forcesTerminalSelection, isMac, isWindows, reflowsCursorLine } from "./platform";
+import {
+  documentLine, documentPath, hasDocumentsAside, registerDocumentLabels, registerDocuments, requestDocument, trackDirectories,
+  type DocumentAction,
+} from "./documentLinks";
+import { composing, forcesTerminalSelection, isMac, isWindows, modKey, reflowsCursorLine } from "./platform";
 import { isSsh, openTaskUrl } from "./remoteLinks";
 import { taskOn } from "./hosts";
 import { onTerminalFontSizeChange, terminalFontSize } from "./terminalFont";
@@ -283,6 +286,11 @@ let linkHint = "";
 export function setLinkHint(text: string) {
   linkHint = text;
 }
+/** The same for a file; `aside`: it can open in the task's side panel. */
+let documentHint: (aside: boolean) => string = () => "";
+export function setDocumentHint(hint: typeof documentHint) {
+  documentHint = hint;
+}
 
 let inputListener: ((ref: AgentRef, data: string) => void) | null = null;
 export function setInputListener(listener: typeof inputListener) {
@@ -352,15 +360,16 @@ function create(ref: AgentRef): Entry {
   // Route both printed links and OSC 8 through the same checks. Use hover and
   // mouseup because a macOS input method can delay mousedown (see focus.ts).
   const directories = trackDirectories(term);
-  let hovered: { paths: string[] | Set<string>; cwd?: string; valid?: () => boolean } | { url: string } | null = null;
-  const hoverFile = (path: string | Set<string>, row: number, valid?: () => boolean) => {
-    const paths = typeof path === "string" ? [path] : path;
+  type Files = Map<string, number | undefined>;
+  let hovered: { paths: Files; cwd?: string; valid?: () => boolean } | { url: string } | null = null;
+  const hoverFiles = (paths: Files, row: number, valid?: () => boolean) => {
     hovered = { paths, cwd: directories.at(row), valid };
-    el.title = [...paths].join("\n");
+    el.title = [...paths.keys(), documentHint(hasDocumentsAside(el))].filter(Boolean).join("\n");
   };
+  const hoverFile = (path: string, row: number, line?: number) => hoverFiles(new Map([[path, line]]), row);
   const hover = (_event: MouseEvent, uri: string, range: { start: { y: number } }) => {
     const path = documentPath(uri);
-    if (path) return hoverFile(path, range.start.y);
+    if (path) return hoverFile(path, range.start.y, documentLine(uri));
     hovered = /^https?:\/\//i.test(uri) ? { url: uri } : null;
     el.title = hovered ? linkHint : "";
   };
@@ -371,7 +380,7 @@ function create(ref: AgentRef): Entry {
   const none = () => {};
   term.loadAddon(new WebLinksAddon(none, { hover, leave, urlRegex: URL_IN_TEXT }));
   term.options.linkHandler = { activate: none, hover, leave, allowNonHttpProtocols: true };
-  const disposeLabels = registerDocumentLabels(term, ref, hoverFile, leave);
+  const disposeLabels = registerDocumentLabels(term, ref, hoverFiles, leave);
   registerDocuments(term, hoverFile, leave);
   term.unicode.activeVersion = "11";
 
@@ -395,6 +404,20 @@ function create(ref: AgentRef): Entry {
     },
     { capture: true, passive: true },
   );
+  const request = ({ paths, cwd }: { paths: Files; cwd?: string }, e: MouseEvent, action: DocumentAction) =>
+    requestDocument(el, {
+      paths: [...paths.keys()], lines: paths, terminal: ref, cwd, at: { x: e.clientX, y: e.clientY }, action,
+    });
+  el.addEventListener(
+    "contextmenu",
+    (e) => {
+      if (!hovered || !("paths" in hovered) || (hovered.valid && !hovered.valid())) return;
+      e.preventDefault();
+      e.stopPropagation();
+      request(hovered, e, "menu");
+    },
+    true,
+  );
   // A drag or forced selection is never a link click, even if the modifier is released first.
   let down = { x: 0, y: 0, selecting: false, intercepted: false };
   el.addEventListener(
@@ -403,7 +426,7 @@ function create(ref: AgentRef): Entry {
       if (hovered && "paths" in hovered && hovered.valid && !hovered.valid()) leave();
       pressedInTerminal = true;
       const selecting = forcesTerminalSelection(e);
-      const intercepted = !selecting && !!hovered && "paths" in hovered && e.button === 0 && term.modes.mouseTrackingMode !== "none";
+      const intercepted = !selecting && !!hovered && "paths" in hovered && (e.button === 0 || e.button === 2) && term.modes.mouseTrackingMode !== "none";
       down = { x: e.clientX, y: e.clientY, selecting, intercepted };
       if (intercepted) e.stopPropagation();
     },
@@ -412,15 +435,15 @@ function create(ref: AgentRef): Entry {
   el.addEventListener(
     "mouseup",
     (e) => {
-      if (!hovered || e.button !== 0 || down.selecting || forcesTerminalSelection(e) || term.hasSelection()) return;
+      if (e.button === 2 && down.intercepted) e.stopPropagation();
+      // On macOS ⌃-click is a right click.
+      if (!hovered || e.button !== 0 || (isMac && e.ctrlKey) || down.selecting || forcesTerminalSelection(e) || term.hasSelection()) return;
       if (Math.abs(e.clientX - down.x) > 4 || Math.abs(e.clientY - down.y) > 4) return;
       if ("paths" in hovered) {
         // A delayed label lookup must not claim a click already sent to the terminal.
         if (hovered.valid && !down.intercepted) return;
         if (term.modes.mouseTrackingMode !== "none") e.stopPropagation();
-        if (!hovered.valid || hovered.valid()) requestDocument(el, {
-          paths: [...hovered.paths], terminal: ref, cwd: hovered.cwd, at: { x: e.clientX, y: e.clientY },
-        });
+        if (!hovered.valid || hovered.valid()) request(hovered, e, modKey(e) ? "other" : "click");
       } else {
         void openTaskUrl(ref.task, hovered.url).catch(() => {});
       }

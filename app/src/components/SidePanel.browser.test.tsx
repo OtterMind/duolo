@@ -1,12 +1,14 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { clearMocks, mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import "../styles.css";
-import { api, type Changes, type Task, type TaskAction } from "../lib/api";
+import { api, type Changes, type DocumentView, type Task, type TaskAction } from "../lib/api";
+import { bindDocuments } from "../lib/documentLinks";
 import { isMac, kbd } from "../lib/platform";
 import { initialSidePanelState, openTab, closeTab, type SidePanelState } from "../lib/sidePanel";
+import { resetUnsaved } from "../lib/unsaved";
 import { FilesPanel } from "./FilesPanel";
 import { SidePanel, shortcutParts } from "./SidePanel";
 import { TaskContext, useTaskContext } from "./TaskContext";
@@ -42,12 +44,19 @@ const changes = {
   commits: 0,
 } as unknown as Changes;
 
+const source = (path: string, content: string, more: Partial<DocumentView> = {}): DocumentView => {
+  const lines = content.split("\n").length;
+  const text = { content, firstLine: 1, shownLines: lines, totalLines: lines, truncated: false };
+  return { path, text, preview: null, token: null, file: null, version: "1", ...more };
+};
+
 let root: Root;
 let host: HTMLElement;
 
 beforeEach(() => {
   mockWindows("main");
   mockIPC(() => []);
+  mockConvertFileSrc("macos");
   vi.spyOn(api, "taskFiles").mockResolvedValue({
     entries: [
       { path: "src", dir: true },
@@ -57,13 +66,10 @@ beforeEach(() => {
     ],
     truncated: false,
   });
-  vi.spyOn(api, "readTaskFile").mockResolvedValue({
-    path: "src/app.ts",
-    content: "export const ok = true;\nconsole.log(ok);",
-    binary: false,
-    tooLarge: false,
-    truncated: false,
-  });
+  vi.spyOn(api, "viewDocument").mockResolvedValue(source("src/app.ts", "export const ok = true;\nconsole.log(ok);"));
+  // Shown, not edited, unless a test says otherwise.
+  vi.spyOn(api, "readDocument").mockResolvedValue(null);
+  resetUnsaved();
   vi.spyOn(api, "taskChanges").mockResolvedValue(changes);
   vi.spyOn(api, "fileDiff").mockResolvedValue({ hunks: [], binary: false, tooLarge: false, truncated: false });
   vi.spyOn(api, "taskBranches").mockResolvedValue(["main"]);
@@ -93,7 +99,7 @@ it("browses, filters, and previews files with git status indicators in FilesPane
   const appBtn = [...host.querySelectorAll<HTMLButtonElement>(".files-tree-row")].find((b) => b.textContent?.includes("app.ts"))!;
   await act(async () => appBtn.click());
 
-  expect(api.readTaskFile).toHaveBeenCalledWith(11, "src/app.ts");
+  expect(api.viewDocument).toHaveBeenCalledWith("src/app.ts", task, { line: undefined, exact: true });
   expect(host.textContent).toContain("export const ok = true;");
   expect(host.textContent).toContain("console.log(ok);");
   expect(host.querySelector(".files-viewer-head")).toBeNull();
@@ -108,6 +114,114 @@ it("browses, filters, and previews files with git status indicators in FilesPane
   });
   const rows = [...host.querySelectorAll(".files-tree-row")].map((r) => r.textContent);
   expect(rows).toEqual(["README.md"]);
+});
+
+it("previews Markdown with its images, links and HTML, and switches to the source", async () => {
+  localStorage.removeItem("duolo.filesPanel.prefs");
+  const text = [
+    "---\nname: demo\n---\n# Hello World",
+    '<p align="center"><img src="img/logo.png" width="40"><script>window.hacked = 1</script></p>',
+    '<a id="install"></a>\n\n# Twice\n\n# Twice\n\n[Second](#twice-1) [Install](#install) [Root doc](/docs/a.md) Note[^1]\n\n[^1]: Foot',
+    "[Guide](../guide.md#L3) [Jump](#hello-world) ![Root](/top.png) ![Web](https://example.com/x.png) ![Windows](img\\logo.png)",
+  ].join("\n\n");
+  const served = { preview: "markdown", token: "tok", file: "docs/README.md" } as const;
+  vi.mocked(api.viewDocument).mockResolvedValue(source("docs/README.md", text, served));
+  const open = vi.spyOn(api, "openDocument").mockResolvedValue(undefined);
+  const view = vi.fn();
+  const unbind = bindDocuments(host, task, vi.fn(), undefined, view);
+  await act(async () => {
+    root.render(<FilesPanel task={task} stamp="1" file={{ path: "docs/README.md", opened: 1 }} onError={() => {}} />);
+  });
+  await vi.waitFor(() => expect(host.querySelector(".files-doc h1")?.textContent).toBe("Hello World"));
+  expect(host.querySelector(".files-tree-col")).toBeNull();
+  expect(host.querySelector(".files-doc pre")?.textContent).toContain("name: demo");
+  expect(host.querySelector(".files-doc script")).toBeNull();
+  const images = [...host.querySelectorAll<HTMLImageElement>(".files-doc img")].map((i) => i.getAttribute("src"));
+  expect(images[0]).toMatch(/\/tok\/docs\/img\/logo\.png\?v=/);
+  expect(images[1]).toMatch(/\/tok\/top\.png\?v=/);
+  expect(images[2]).toBe("https://example.com/x.png");
+  expect(images[3]).toMatch(/\/tok\/docs\/img\/logo\.png\?v=/);
+
+  const guide = [...host.querySelectorAll<HTMLButtonElement>(".files-doc .md-document")].find((b) => b.textContent === "Guide")!;
+  await act(async () => guide.click());
+  expect(api.viewDocument).toHaveBeenLastCalledWith("docs/../guide.md", task, { cwd: undefined, terminal: undefined, line: 3 });
+  expect(view).toHaveBeenCalledTimes(1);
+  expect(open).not.toHaveBeenCalled();
+  guide.dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: isMac, ctrlKey: !isMac }));
+  expect(open).toHaveBeenCalledWith("docs/../guide.md", task);
+
+  const button = (text: string) =>
+    [...host.querySelectorAll<HTMLButtonElement>(".files-doc .md-document")].find((b) => b.textContent === text)!;
+  const scrolled: Element[] = [];
+  vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { scrolled.push(this); });
+  for (const name of ["Second", "Install", "1"]) button(name).click();
+  expect(scrolled.map((el) => [el.tagName, el.textContent?.trim().slice(0, 5).trim()])).toEqual([["H1", "Twice"], ["SPAN", ""], ["LI", "Foot"]]);
+  expect(scrolled[0]).toBe([...host.querySelectorAll(".files-doc h1")][2]);
+
+  // No such file at the disk's root: the repository's.
+  vi.mocked(api.viewDocument).mockRejectedValueOnce("missing");
+  await act(async () => button("Root doc").click());
+  expect(vi.mocked(api.viewDocument).mock.calls.slice(-2).map(([path]) => path)).toEqual(["/docs/a.md", "docs/a.md"]);
+
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Source"]')!.click());
+  expect(host.querySelector(".files-code")?.textContent).toContain("# Hello World");
+  expect(JSON.parse(localStorage.getItem("duolo.filesPanel.prefs")!).asSource).toEqual(["markdown"]);
+  localStorage.removeItem("duolo.filesPanel.prefs");
+  unbind();
+});
+
+it("previews pages in a frame without scripts, images as images, and offers other apps for the rest", async () => {
+  const html = source("page.html", "<h1>Hi</h1><script src=x></script>", { preview: "html", token: "tok", file: "page.html" });
+  vi.mocked(api.viewDocument).mockResolvedValue(html);
+  const open = vi.spyOn(api, "openDocument").mockResolvedValue(undefined);
+  const show = (path: string, opened: number, line?: number) =>
+    act(async () => root.render(<FilesPanel task={task} stamp="1" file={{ path, line, opened }} onError={() => {}} />));
+  await show("page.html", 1);
+  const frame = host.querySelector("iframe")!;
+  expect(frame.getAttribute("sandbox")).toBe("");
+  expect(frame.src).toContain("/tok/page.html?v=1-0");
+  expect(host.querySelector(".files-note")?.textContent).toContain("Scripts don't run");
+
+  vi.mocked(api.viewDocument).mockResolvedValue({ ...html, path: "a.png", text: null, preview: "image", file: "a.png" });
+  await show("a.png", 2);
+  expect(host.querySelector<HTMLImageElement>(".files-image img")?.src).toContain("/tok/a.png");
+  expect(host.querySelector('button[aria-label="Source"]')).toBeNull();
+
+  vi.mocked(api.viewDocument).mockResolvedValue({ ...html, path: "a.pdf", text: null, preview: null, token: null, file: null });
+  await show("a.pdf", 3);
+  await act(async () => host.querySelector<HTMLButtonElement>(".files-empty .btn")!.click());
+  expect(open).toHaveBeenCalledWith("a.pdf", task);
+});
+
+it("goes to the line a link names, showing the source and the numbers of a long file's part", async () => {
+  const content = Array.from({ length: 300 }, (_, i) => `line ${i + 801}`).join("\n");
+  const text = { content, firstLine: 801, shownLines: 300, totalLines: 5000, truncated: true };
+  vi.mocked(api.viewDocument).mockResolvedValue({
+    ...source("big.md", ""), text, preview: "markdown", token: "tok", file: "big.md",
+  });
+  await act(async () => {
+    root.render(<FilesPanel task={task} stamp="1" file={{ path: "big.md", line: 1000, opened: 1 }} onError={() => {}} />);
+  });
+  expect(api.viewDocument).toHaveBeenCalledWith("big.md", task, { line: 1000, exact: true });
+  const target = host.querySelector(".files-code-line.is-target")!;
+  expect(target.textContent).toBe("1000line 1000");
+  const box = host.querySelector(".files-code")!.getBoundingClientRect();
+  const at = target.getBoundingClientRect();
+  expect(at.top >= box.top && at.bottom <= box.bottom).toBe(true);
+  expect(host.textContent).toContain("Showing lines 801–1100 of 5000.");
+
+  // Another line, in both the part shown and the one being read: scrolled to once that has arrived.
+  let arrive!: (view: DocumentView) => void;
+  vi.mocked(api.viewDocument).mockReturnValue(new Promise((resolve) => (arrive = resolve)));
+  await act(async () => {
+    root.render(<FilesPanel task={task} stamp="1" file={{ path: "big.md", line: 1090, opened: 2 }} onError={() => {}} />);
+  });
+  const next = Array.from({ length: 300 }, (_, i) => `line ${i + 890}`).join("\n");
+  await act(async () => arrive({ ...source("big.md", ""), text: { ...text, content: next, firstLine: 890 } }));
+  const row = host.querySelector(".files-code-line.is-target")!;
+  expect(row.textContent).toBe("1090line 1090");
+  const moved = row.getBoundingClientRect();
+  expect(moved.top >= box.top && moved.bottom <= box.bottom).toBe(true);
 });
 
 it("renders empty launcher when no tabs are open, opens tabs via launcher/+ menu, and closes back to launcher", async () => {
@@ -263,8 +377,9 @@ it("FilesPanel right-click menu attaches context / reveals / opens terminal, and
   await act(async () => moreBtn.click());
   const opts = () => [...host.querySelectorAll<HTMLButtonElement>(".files-more-menu .menu-item")];
 
-  await act(async () => opts().find((b) => b.textContent?.includes("File tree position"))!.click());
   expect(host.querySelector(".files-split")?.classList.contains("is-tree-left")).toBe(true);
+  await act(async () => opts().find((b) => b.textContent?.includes("File tree position"))!.click());
+  expect(host.querySelector(".files-split")?.classList.contains("is-tree-left")).toBe(false);
 
   await act(async () => opts().find((b) => b.textContent?.includes("Word wrap"))!.click());
   expect(host.querySelector(".files-code")?.classList.contains("is-nowrap")).toBe(true);
@@ -372,19 +487,45 @@ it("attaches @path to TaskContext draft in chat mode and resizes the file tree d
   expect(sendText).not.toHaveBeenCalled();
   expect(capturedText).toBe("@README.md ");
 
-  // Drag the separator left by 50px to widen the right-docked tree from 220px to 270px.
+  // Drag the separator right by 50px to widen the left-docked tree from 220px to 270px.
   const resizer = host.querySelector<HTMLDivElement>(".files-resizer")!;
   await act(async () => {
     resizer.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 400 }));
   });
   await act(async () => {
-    window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, buttons: 1, clientX: 350 }));
+    window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, buttons: 1, clientX: 450 }));
   });
   await act(async () => {
     window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
   });
   expect(localStorage.getItem("duolo.filesTreeWidth")).toBe("270");
   expect(document.body.style.cursor).toBe("");
+});
+
+it("puts the file tree on the left unless the user moved it right since that became the default", async () => {
+  const treeIsLeft = async (saved: object | null) => {
+    if (saved) localStorage.setItem("duolo.filesPanel.prefs", JSON.stringify(saved));
+    else localStorage.removeItem("duolo.filesPanel.prefs");
+    await act(async () => root.render(<FilesPanel key={JSON.stringify(saved)} task={task} stamp="1" onError={() => {}} />));
+    const tree = host.querySelector(".files-tree-col")!.getBoundingClientRect();
+    const viewer = host.querySelector(".files-viewer")!.getBoundingClientRect();
+    return tree.left < viewer.left;
+  };
+
+  expect(await treeIsLeft(null)).toBe(true);
+  // Saved before the default changed, by toggling some other preference.
+  expect(await treeIsLeft({ treePosition: "right", wordWrap: false })).toBe(true);
+
+  // Moving it right from the menu survives a remount.
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="More options"]')!.click());
+  const position = [...host.querySelectorAll<HTMLButtonElement>(".files-more-menu .menu-item")].find((b) =>
+    b.textContent?.includes("File tree position"),
+  )!;
+  await act(async () => position.click());
+  const saved = JSON.parse(localStorage.getItem("duolo.filesPanel.prefs")!);
+  expect(saved).toMatchObject({ treePosition: "right", wordWrap: false });
+  expect(await treeIsLeft(saved)).toBe(false);
+  localStorage.removeItem("duolo.filesPanel.prefs");
 });
 
 it("hides git-only tabs and browses files without calling taskChanges for in-place (no-worktree) tasks", async () => {
@@ -454,7 +595,7 @@ it("hides git-only tabs and browses files without calling taskChanges for in-pla
     b.textContent?.includes("README.md"),
   )!;
   await act(async () => readmeBtn.click());
-  expect(api.readTaskFile).toHaveBeenCalledWith(12, "README.md");
+  expect(api.viewDocument).toHaveBeenCalledWith("README.md", inPlaceTask, { line: undefined, exact: true });
 
   // Closing Files reveals the empty launcher without Changes or Review.
   await act(async () => host.querySelector<HTMLButtonElement>(".sp-tab-close")!.click());

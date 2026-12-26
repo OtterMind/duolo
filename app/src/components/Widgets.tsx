@@ -24,6 +24,8 @@ export function SidebarWidgets() {
 export function WidgetLauncher() {
   const t = useT();
   const widgets = usePluginWidgets();
+  const shortcuts = useRef<HTMLDivElement>(null);
+  const status = widgets.filter((w) => w.placement === "dock:statusbar");
   const [selected, setSelected] = useState<string | null>(null);
   const active = widgets.find((w) => w.id === selected);
   const [position, setPosition] = useState(savedPosition);
@@ -38,6 +40,23 @@ export function WidgetLauncher() {
     return () => window.removeEventListener("duolo:open-widget", toggle);
   }, [widgets]);
   useEffect(() => { if (selected && !active) setSelected(null); }, [selected, active]);
+  useLayoutEffect(() => {
+    const row = shortcuts.current;
+    if (!row) return;
+    const buttons = Array.from(row.querySelectorAll("button"));
+    // Keep intrinsic widths for remeasurement, but leave clipped shortcuts out of the tab order.
+    // The launcher's picker always includes every widget.
+    const fit = () => {
+      const left = row.getBoundingClientRect().left;
+      const clipped = buttons.map((button) => button.getBoundingClientRect().left < left);
+      buttons.forEach((button, i) => { button.style.visibility = clipped[i] ? "hidden" : ""; });
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(row);
+    buttons.forEach((button) => observer.observe(button));
+    fit();
+    return () => observer.disconnect();
+  }, [widgets]);
   useLayoutEffect(() => {
     const el = host.current;
     if (!el) return;
@@ -55,8 +74,10 @@ export function WidgetLauncher() {
 
   if (!widgets.length) return null;
   return <>
-    {widgets.filter((w) => w.placement === "dock:statusbar").map((w) =>
-      <button className="btn small widget-status" key={w.id} title={w.label} onClick={() => setSelected(w.id)}>{w.label}</button>)}
+    {status.length > 0 && <div className="widget-shortcuts" ref={shortcuts}>
+      {status.map((w) =>
+        <button className="btn small widget-status" key={w.id} title={w.label} onClick={() => setSelected(w.id)}>{w.label}</button>)}
+    </div>}
     <button className="icon-btn widget-launcher" title={t("widgets.title")} aria-expanded={!!active}
       onClick={() => setSelected(active ? null : widgets[0].id)}><PanelsTopLeft size={15} /></button>
     {active && createPortal(<div ref={host} className="widget-float" role="region" aria-label={active.label}

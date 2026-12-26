@@ -3,6 +3,7 @@
 // or repositories cloned from GitHub.
 
 import { useCallback, useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
 import { api, type CloneProgress, type Repo } from "./api";
@@ -223,7 +224,17 @@ export function useProjectAdder(onAdded: () => Promise<unknown>, onError: (err: 
 export function useProjectsHome(host: string | null = null) {
   const [dir, setDir] = useState("");
   useEffect(() => {
-    (host ? hostCall<string>(host, "projects_home") : api.projectsHome()).then(setDir, () => {});
+    let current = true;
+    const ask = () => {
+      (host ? hostCall<string>(host, "projects_home") : api.projectsHome()).then((d) => current && setDir(d), () => {});
+    };
+    ask();
+    // Changed in Settings, or picked by Duolo at its first start, while the form is there.
+    const unlisten = host ? null : listen("storage-changed", ask);
+    return () => {
+      current = false;
+      void unlisten?.then((stop) => stop());
+    };
   }, [host]);
   return dir;
 }

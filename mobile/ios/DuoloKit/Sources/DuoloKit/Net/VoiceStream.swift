@@ -95,7 +95,22 @@ public final class VoiceStream: Sendable {
             task.cancel(with: .goingAway, reason: nil)
         }
         defer { timer.cancel() }
-        return await withCheckedContinuation { c in task.sendPing { c.resume(returning: $0 == nil) } }
+        return await Self.firstAnswer { task.sendPing(pongReceiveHandler: $0) }
+    }
+
+    /// Whether the first answer to a ping was a pong; later ones are ignored. URLSession may call the handler again
+    /// when the connection breaks around the pong, and resuming a continuation twice kills the app.
+    static func firstAnswer(_ send: (@escaping @Sendable ((any Error)?) -> Void) -> Void) async -> Bool {
+        await withCheckedContinuation { c in
+            let answered = OSAllocatedUnfairLock(initialState: false)
+            send { error in
+                let first = answered.withLock { done in
+                    defer { done = true }
+                    return !done
+                }
+                if first { c.resume(returning: error == nil) }
+            }
+        }
     }
 
     /// 一块声音（建议 100 毫秒左右）。

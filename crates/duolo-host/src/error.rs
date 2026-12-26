@@ -12,18 +12,21 @@ pub struct Error {
     code: Cow<'static, str>,
     params: BTreeMap<Cow<'static, str>, String>,
     message: String,
+    /// For `internal`, the kind of error it came from (`duolo_core::errors::cause`), for the record of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cause: Option<String>,
 }
 
 pub type Res<T> = Result<T, Error>;
 
 impl Error {
     pub fn internal(message: String) -> Self {
-        Self { code: "internal".into(), params: BTreeMap::new(), message }
+        Self { code: "internal".into(), params: BTreeMap::new(), message, cause: None }
     }
 
     /// A request a host didn't answer in time (`client::Remote::call_timeout`); `Hosts` names the host.
     pub(crate) fn timed_out(message: String) -> Self {
-        Self { code: TIMED_OUT.into(), params: BTreeMap::new(), message }
+        Self { code: TIMED_OUT.into(), params: BTreeMap::new(), message, cause: None }
     }
 
     /// The same, naming the host: one that reports an error of its own doesn't know what the desktop calls it.
@@ -53,7 +56,7 @@ impl std::error::Error for Error {}
 impl From<UserError> for Error {
     fn from(err: UserError) -> Self {
         let params = err.params().into_iter().map(|(k, v)| (Cow::Borrowed(k), v)).collect();
-        Self { code: err.code().into(), params, message: err.to_string() }
+        Self { code: err.code().into(), params, message: err.to_string(), cause: None }
     }
 }
 
@@ -61,7 +64,7 @@ impl From<anyhow::Error> for Error {
     fn from(err: anyhow::Error) -> Self {
         if let Some(duolo_plugin_host::PluginMessage(message)) = err.downcast_ref() {
             // A plugin's own words, already in the user's language: the UI shows them as they are.
-            return Self { code: "plain".into(), params: BTreeMap::new(), message: message.clone() };
+            return Self { code: "plain".into(), params: BTreeMap::new(), message: message.clone(), cause: None };
         }
         if let Some(remote) = err.downcast_ref::<Error>() {
             // A remote host's error, passed on unchanged.
@@ -69,14 +72,14 @@ impl From<anyhow::Error> for Error {
         }
         match err.chain().find_map(|e| e.downcast_ref::<UserError>()) {
             Some(user) => Self { message: format!("{err:#}"), ..user.clone().into() },
-            None => Self::internal(format!("{err:#}")),
+            None => Self { cause: duolo_core::errors::cause(&err), ..Self::internal(format!("{err:#}")) },
         }
     }
 }
 
 impl From<std::io::Error> for Error {
     fn from(err: std::io::Error) -> Self {
-        Self::internal(err.to_string())
+        anyhow::Error::from(err).into()
     }
 }
 

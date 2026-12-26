@@ -243,7 +243,8 @@ carry over, so you get this handoff instead."
         let repos: Vec<&std::path::Path> =
             std::iter::once(repo.as_path()).chain(parent.companions.iter().map(|c| c.repo.as_path())).collect();
         let branch = crate::engine::unique_branch_in(&repos, &parent.branch);
-        let mut worktree = self.paths().worktrees().join(&parent.project.0).join(format!("{new_id}-{}", slug(&title)));
+        let mut worktree =
+            self.paths().new_worktrees().join(&parent.project.0).join(format!("{new_id}-{}", slug(&title)));
         let (root, companions, links) = match (&parent.root, parent.worktree.file_name()) {
             (Some(_), Some(main)) => {
                 let root = worktree;
@@ -299,7 +300,15 @@ carry over, so you get this handoff instead."
             companions,
             review_watches: Vec::new(),
         };
-        Ok(NewTask { task, repo, like: Some(parent.worktree), make_dir: false, links, skip_setup: false })
+        Ok(NewTask {
+            task,
+            repo,
+            like: Some(parent.worktree),
+            make_dir: false,
+            links,
+            skip_setup: false,
+            auto_branch: false,
+        })
     }
 
     /// 换审阅的 Agent，下一次审阅起生效。正在进行的审阅不受影响。

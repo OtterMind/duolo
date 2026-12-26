@@ -10,6 +10,8 @@ export interface AgentOption {
   id: string;
   name: string;
   installed: boolean;
+  /** The command Duolo runs for it. */
+  command: string;
   /** 能不能用来审阅。 */
   reviews: boolean;
   /** 安装命令，没装时显示给用户。 */
@@ -20,6 +22,8 @@ export interface AgentOption {
   app: string;
   /** That desktop app can be opened from Duolo. */
   appOpens: boolean;
+  /** Not installed, but another command of the same product is: that one, and the one still missing. */
+  part?: { part: string; command: string };
   /** 有没有登录；不知道时为 null。 */
   signedIn: boolean | null;
   /** 能一键安装、太旧时能一键升级、能一键登录。 */
@@ -45,11 +49,13 @@ export function agentOptions(env: Check[] | null): AgentOption[] {
       id: c.agent,
       name: c.name,
       installed: c.ok,
+      command: c.command,
       reviews: pluginOf(c.agent)?.reviews ?? true,
       install: c.install,
       tooOld: c.minimum ? { version: c.version, minimum: c.minimum } : null,
       app: c.app,
       appOpens: c.appOpens ?? false,
+      part: c.part ? { part: c.part, command: c.command } : undefined,
       signedIn: c.signedIn,
       canInstall: c.canInstall,
       canUpdate: c.canUpdate,

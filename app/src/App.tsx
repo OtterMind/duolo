@@ -4,6 +4,7 @@ import { agentPackages, allPlugins, checksOn, pluginOf, usePluginsRevision } fro
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PanelLeft } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 import { errorMessage, useT } from "./i18n";
@@ -22,10 +23,12 @@ import {
 import { folderEntry } from "./lib/folderMenu";
 import { endingWithDuolo } from "./lib/remoteLinks";
 import { allTasks, findTask, folderName, isLive, reviewState, userProjects, writerOf } from "./lib/format";
+import { draftOf, setDraft } from "./lib/drafts";
 import * as firstPrompt from "./lib/firstPrompt";
 import { dropImages } from "./lib/images";
 import { rememberPluginNames } from "./lib/pluginNames";
-import { disposeTask, reattachHost, setInputListener, setLinkHint } from "./lib/terminals";
+import { filesOpenAside } from "./lib/openFiles";
+import { disposeTask, reattachHost, setDocumentHint, setInputListener, setLinkHint } from "./lib/terminals";
 import { useVoice, type VoiceTarget } from "./lib/voice";
 import { cloneOverall, useProjectAdder } from "./lib/projects";
 import { AddProject } from "./components/AddProject";
@@ -40,9 +43,11 @@ import { Confirm, type ConfirmSpec } from "./components/Confirm";
 import { AccessDialog, remindForTask } from "./components/SystemAccess";
 import { enqueueAccess, hasSeenAccess, receivedFirstPrompt, type AccessPrompt } from "./lib/systemAccess";
 import { DesktopPrompts } from "./components/DesktopPrompts";
+import { ErrorReportsNotice } from "./components/ErrorReports";
 import { QuitDialog } from "./components/QuitDialog";
 import { HandoffDialog, type Handoff } from "./components/HandoffDialog";
 import { AutomationsPage } from "./components/AutomationsPage";
+import { NotesPage } from "./components/NotesPage";
 import { TokenPage } from "./components/TokenPage";
 import { useAccountPlugins } from "./lib/accountPlugins";
 import { Notice } from "./components/Notice";
@@ -65,6 +70,9 @@ import { requestShell } from "./lib/shellPanel";
 import { forgetSidePanelState, requestSidePanel } from "./lib/sidePanel";
 import { isMac, kbd, matches } from "./lib/platform";
 import { QUICK } from "./lib/quick";
+import { requestNotes } from "./lib/notes";
+import { useLaterInput } from "./lib/useLaterInput";
+import { dropAllUnsaved, unsavedIn } from "./lib/unsaved";
 
 const SIDEBAR_COLLAPSED_KEY = "duolo.sidebarCollapsed";
 
@@ -97,7 +105,15 @@ const EXTRA_SHORTCUTS: [string, string][] = [
   ["next-pane", "⌘⌥→"],
   ["settings", "⌘,"],
   ["bot-panel", "⌘⇧Y"],
+  ["notes", "⌘⇧M"],
 ];
+
+/**
+ * While the keyboard is in the text editor these are its own: select the next match, move a line, find. On Windows and
+ * Linux the app's ⌘D and ⌘F take Shift too, so they don't clash.
+ */
+const EDITOR_KEYS = isMac ? ["⌘D", "⌥↓", "⌘F"] : ["⌥↓"];
+const inEditor = (e: KeyboardEvent) => e.target instanceof Element && !!e.target.closest(".cm-editor");
 
 export type View =
   | { kind: "empty" }
@@ -105,7 +121,9 @@ export type View =
   /** 定时任务页面：`project` 只看这个项目的；`near` 是打开前在看的任务所在的项目（新建时默认用它）。 */
   | { kind: "automations"; project: string | null; near: string | null }
   /** The tokens the agents used (plugin `duolo.token-usage`). */
-  | { kind: "tokens" };
+  | { kind: "tokens" }
+  /** The user's notes and other files opened to edit. */
+  | { kind: "notes" };
 
 /** With no agent installed, the environment is checked again on focus at most this often at first… */
 const FOCUS_CHECK_MIN_MS = 15 * 1000;
@@ -380,22 +398,13 @@ export function App() {
     return (here !== s?.botProject ? here : undefined) ?? userProjects(s)[0]?.id ?? null;
   }, [view]);
 
-  /** Whether new tasks get a git worktree of their own (Settings → General); null until it is read. */
-  const worktreeRef = useRef<boolean | null>(null);
-  useEffect(() => {
-    void api.worktreeForNewTasks().then(
-      (on) => {
-        worktreeRef.current = on;
-      },
-      () => {},
-    );
-  }, []);
-
   /** Reuse a blank task only when there is no request or launch override to apply. */
   const createTask = useCallback(
     async (project: string, prompt: string, opts: NewTaskOptions = {}): Promise<boolean> => {
       const p = snapRef.current?.projects.find((x) => x.id === project);
-      const blank = reusableTask(p, prompt, opts, worktreeRef.current);
+      // Whether new tasks get a git worktree of their own, asked each time: Settings may have changed it since.
+      const worktree = opts.repo && !prompt ? await api.worktreeForNewTasks().catch(() => null) : null;
+      const blank = reusableTask(p, prompt, opts, worktree);
       if (blank) {
         openTask(blank.id);
         return true;
@@ -723,8 +732,11 @@ export function App() {
     return () => setInputListener(null);
   }, [nameIfUntitled]);
 
-  // 终端里链接的悬停提示跟着界面语言。
-  useEffect(() => setLinkHint(t("terminal.openLink")), [t]);
+  // The hints shown over links in terminals follow the UI language.
+  useEffect(() => {
+    setLinkHint(t("terminal.openLink"));
+    setDocumentHint((aside) => aside ? t(filesOpenAside() ? "terminal.openFileAside" : "terminal.openFileOutside") : "");
+  }, [t]);
 
   // ---- 其他操作 ----
 
@@ -817,17 +829,25 @@ export function App() {
           throw err;
         });
         disposeTask(task);
+        setDraft(task, "");
         firstPrompt.forget(task);
         forgetSidePanelState(task);
+        if (!found.task.inPlace) dropAllUnsaved(found.task);
         if (savedTo) flash(t("task.savedTo", { branch: savedTo }));
         else if (leftAt) flash(t("task.leftAt", { path: leftAt }));
         await refresh();
       };
-      // 还没输入过的新任务直接关掉，不用确认。
-      if (found.task.untitled) return void close().catch(fail);
+      // Its folder goes with it, and what was typed in the editor isn't in there yet.
+      const unsaved = found.task.inPlace ? 0 : unsavedIn(found.task).length;
+      // A new task nothing was asked of yet closes without asking.
+      if (found.task.untitled && unsaved === 0) return void close().catch(fail);
+      const lost = unsaved > 0 ? ` ${t("editor.lostOnClose", { count: unsaved })}` : "";
       setConfirm({
         title: t("confirm.closeTitle", { title: found.task.title }),
-        body: t("confirm.closeBody", { branch: found.task.branch }),
+        // A task run right in a folder has no worktree or branch: closing leaves the folder as it is.
+        body: found.task.inPlace
+          ? t("confirm.closeBodyInPlace", { path: found.task.worktree })
+          : t("confirm.closeBody", { branch: found.task.branch }) + lost,
         action: t("confirm.closeAction"),
         danger: true,
         run: close,
@@ -836,23 +856,47 @@ export function App() {
     [refresh, openTask, fail, flash, t],
   );
 
+  const laterInput = useLaterInput(snap, fail);
+  /** Puts `text` in the task's input, unsent, and shows the task. */
+  const sendToTask = useCallback(
+    (task: Task, text: string) => {
+      const writer = writerOf(task) ?? task.agents[0];
+      if (!writer) return openTask(task.id);
+      if (writer.surface === "chat") {
+        const draft = draftOf(task.id);
+        setDraft(task.id, draft && !/\s$/.test(draft) ? `${draft} ${text}` : draft + text);
+        return openTask(task.id);
+      }
+      // Opening the task starts its agent when it isn't running.
+      void laterInput({ task: task.id, agent: writer.id }, text).then(() => openTask(task.id), fail);
+    },
+    [openTask, laterInput, fail],
+  );
+
   /** 从 Duolo 移除项目（确认后）：它的任务先关掉，磁盘上的文件夹不动。 */
   const requestRemoveProject = useCallback(
     (projectId: string) => {
       const project = snapRef.current?.projects.find((p) => p.id === projectId);
       if (!project) return;
       const count = project.tasks.length;
+      const unsaved = project.tasks.reduce((sum, task) => sum + (task.inPlace ? 0 : unsavedIn(task).length), 0);
+      const lost = unsaved > 0 ? ` ${t("editor.lostOnClose", { count: unsaved })}` : "";
       setConfirm({
         title: t("project.removeTitle", { project: project.name }),
-        body: count > 0 ? t("project.removeBodyTasks", { count, root: project.root }) : t("project.removeBody", { root: project.root }),
+        body:
+          count > 0
+            ? t("project.removeBodyTasks", { count, root: project.root }) + lost
+            : t("project.removeBody", { root: project.root }),
         action: t("project.removeAction"),
         danger: true,
         run: async () => {
           const closed = await api.removeProject(projectId).finally(() => void refresh());
           project.tasks.forEach((task) => {
             disposeTask(task.id);
+            setDraft(task.id, "");
             firstPrompt.forget(task.id);
             forgetSidePanelState(task.id);
+            if (!task.inPlace) dropAllUnsaved(task);
           });
           const saved = closed.filter((c) => c.savedTo).length;
           flash(saved > 0 ? t("project.removedSaved", { project: project.name, count: saved }) : t("project.removed", { project: project.name }));
@@ -972,6 +1016,7 @@ export function App() {
   handlers.current["prev-pane"] = () => cyclePane(-1);
   handlers.current["next-pane"] = () => cyclePane(1);
   handlers.current["settings"] = () => setSettingsOpen(true);
+  handlers.current["notes"] = () => setView({ kind: "notes" });
   // ⌘⇧Y: Duolo Bot's panel on "Waiting for you"; on the bot it opens or closes it.
   handlers.current["bot-panel"] = () => {
     if (!snap?.dispatch) return;
@@ -981,6 +1026,14 @@ export function App() {
       showBotPanel("pending");
       void openBot();
     }
+  };
+
+  /** Any file on this computer, on the notes page. */
+  const openAnyFile = async () => {
+    const path = await openDialog({ multiple: false, directory: false }).catch(fail);
+    if (typeof path !== "string") return;
+    requestNotes({ do: "open", path });
+    setView({ kind: "notes" });
   };
 
   /** ⌘K 搜索框里能搜到的命令，和菜单、快捷键做的事一样。 */
@@ -996,6 +1049,16 @@ export function App() {
     { id: "settings", label: t("settings.title"), keys: "⌘,", run: run("settings") },
     { id: "next-task", label: t("menu.nextTask"), keys: "⌘⌥↓", run: run("next-task") },
     ...(snap?.dispatch ? [{ id: "bot-panel", label: t("bot.panelPending"), keys: "⌘⇧Y", run: run("bot-panel") }] : []),
+    { id: "notes", label: t("notes.title"), keys: "⌘⇧M", run: run("notes") },
+    {
+      id: "new-note",
+      label: t("notes.new"),
+      run: () => {
+        requestNotes({ do: "new" });
+        run("notes")();
+      },
+    },
+    { id: "open-file", label: t("notes.openFile"), run: () => void openAnyFile() },
     { id: "automations", label: t("command.automations"), run: () => openAutomations(null) },
     ...(accountPlugins.tokens ? [{ id: "tokens", label: t("tokens.title"), run: () => setView({ kind: "tokens" }) }] : []),
     ...(snap?.dispatch
@@ -1070,6 +1133,7 @@ export function App() {
         if (v.kind === "task") requestShell(v.task, "toggle");
         return;
       }
+      if (inEditor(e) && EDITOR_KEYS.some((keys) => matches(e, keys))) return;
       const hit = shortcuts.find(([, keys]) => matches(e, keys));
       if (hit) {
         if (handlers.current[hit[0]]) {
@@ -1155,6 +1219,7 @@ export function App() {
         onInstallUpdate={installUpdate}
         agentUpdates={agentUpdates}
         onDismissAgentUpdate={dismissAgentUpdate}
+        onRefreshEnv={refreshEnv}
         view={view}
         focusSearch={focusSearch}
         onNewTask={newTask}
@@ -1176,6 +1241,7 @@ export function App() {
         onRemoveProject={requestRemoveProject}
         onAutomations={openAutomations}
         onTokens={() => setView({ kind: "tokens" })}
+        onNotes={() => setView({ kind: "notes" })}
         onClosePane={closePane}
         onOpenShell={(task) => {
           openTask(task);
@@ -1263,6 +1329,18 @@ export function App() {
           />
         ) : view.kind === "tokens" && accountPlugins.tokens ? (
           <TokenPage onError={fail} />
+        ) : view.kind === "notes" && snap ? (
+          <NotesPage
+            // Another host's agents can't read this computer's files by their paths.
+            tasks={allTasks(snap)
+              .filter((task) => !task.host)
+              .sort((a, b) => Number(b.id === lastTask.current) - Number(a.id === lastTask.current))
+              .slice(0, 12)}
+            onSendTo={sendToTask}
+            onNewTask={(text) => newTask(undefined, text)}
+            onConfirm={setConfirm}
+            onError={fail}
+          />
         ) : view.kind === "automations" && snap ? (
           <AutomationsPage
             snap={snap}
@@ -1303,6 +1381,7 @@ export function App() {
         <SettingsDialog
           accessPath={current?.task.worktree ?? userProjects(snap)[0]?.root}
           env={env}
+          onRefreshEnv={refreshEnv}
           appUpdate={appUpdate}
           updating={updating}
           onInstallUpdate={installUpdate}
@@ -1412,6 +1491,7 @@ export function App() {
         />
       )}
       {notices.length > 0 && <Notice problems={notices} onClose={clearNotices} />}
+      {!toast && <ErrorReportsNotice onError={fail} />}
       {toast && (
         <div className="toast" onClick={() => setToast(null)}>
           {toast}
@@ -1428,6 +1508,7 @@ function chatLoginOption(id: string): AgentOption {
     id,
     name,
     installed: true,
+    command: "",
     reviews: false,
     install: "",
     tooOld: null,

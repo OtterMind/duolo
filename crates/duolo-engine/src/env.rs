@@ -1,13 +1,14 @@
 //! 运行环境检查：git、Agent CLI 和语音是否可用。首页和 `duolo doctor` 共用。
 
 use std::io::ErrorKind;
+use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
 use duolo_agent::Registry;
 use duolo_core::process::{self, output_within, OneShot, Prompted};
 use duolo_core::text::{is_older, version_in};
-use duolo_core::{t, tf, AgentKind, Config};
+use duolo_core::{t, tf, AgentKind, Config, UserError};
 
 /// `--version` 最长等多久。
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
@@ -43,6 +44,10 @@ pub struct Check {
     pub app: String,
     /// That desktop app can be opened from Duolo (not only seen installed).
     pub app_opens: bool,
+    /// Not installed, but this other command of the same product is (`dsh` without `dsh-tui`); empty otherwise.
+    pub part: String,
+    /// The file the user said it is (Settings → Agents), while that is the one in use; empty otherwise.
+    pub location: String,
     /// 有没有登录；没装、插件不知道怎么查或者查不出来时为 None。
     pub signed_in: Option<bool>,
     /// 能一键安装（这个系统上有能直接运行的安装命令）。
@@ -62,6 +67,8 @@ pub fn check_environment(config: &Config, agents: &Registry) -> Vec<Check> {
     kinds.extend(agents.iter().map(|plugin| plugin.kind()));
     let mut seen = std::collections::HashSet::new();
     kinds.retain(|k| !agents.excluded(k) && seen.insert(k.clone()));
+    // Where the agents' own installers put them, by variables that may have been set since Duolo started (Windows).
+    process::add_search_dirs(agents.iter().flat_map(|plugin| plugin.bin_dirs()));
     let mut checks: Vec<Check> = thread::scope(|scope| {
         let git = scope.spawn(|| command_check(CheckKind::Git, "git", "git"));
         let found: Vec<_> = kinds.iter().map(|kind| scope.spawn(|| agent_check(agents, kind))).collect();
@@ -80,6 +87,8 @@ pub fn check_environment(config: &Config, agents: &Registry) -> Vec<Check> {
         detail: if config.server.is_empty() { t("env.notConfigured") } else { t("env.configured") },
         app: String::new(),
         app_opens: false,
+        part: String::new(),
+        location: String::new(),
         signed_in: None,
         can_install: false,
         can_update: false,
@@ -116,14 +125,18 @@ fn agent_check(agents: &Registry, kind: &AgentKind) -> Check {
             } else {
                 plugin.update_command(Some(&check.version)).is_some()
             };
+            let part = if check.ok { None } else { plugin.installed_part() };
             Check {
                 agent: kind.0.clone(),
                 install: plugin.install().to_string(),
                 ok: check.ok && too_old.is_none(),
-                detail: match too_old {
-                    Some(min) => tf("env.tooOld", &[("version", &check.version), ("minimum", &min)]),
-                    None => check.detail.clone(),
+                detail: match (too_old, part) {
+                    (Some(min), _) => tf("env.tooOld", &[("version", &check.version), ("minimum", &min)]),
+                    (None, Some(part)) => tf("env.partInstalled", &[("part", &part), ("command", &check.command)]),
+                    (None, None) => check.detail.clone(),
                 },
+                part: part.unwrap_or_default().to_string(),
+                location: process::chosen_in_use(plugin.command()).map(|p| p.display().to_string()).unwrap_or_default(),
                 minimum: too_old.unwrap_or_default().to_string(),
                 app: plugin.installed_app().unwrap_or_default().to_string(),
                 app_opens: plugin.installed_app_path().is_some(),
@@ -154,6 +167,8 @@ fn agent_check(agents: &Registry, kind: &AgentKind) -> Check {
             minimum: String::new(),
             app: String::new(),
             app_opens: false,
+            part: String::new(),
+            location: String::new(),
             signed_in: None,
             can_install: false,
             can_update: false,
@@ -161,6 +176,72 @@ fn agent_check(agents: &Registry, kind: &AgentKind) -> Check {
             can_sign_in: false,
         },
     }
+}
+
+/// How long the program the user chose may take to say its version: some take over 10 s the first time they run.
+const CHOSEN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Checks that `file` is the program `plugin` runs, before Duolo starts using it (Settings → Agents): named after the
+/// command (`codex-x86_64-pc-windows-msvc.exe` too), and answering `--version` as a command-line program does. A desktop
+/// app of the same name (`Claude.exe`) opens or stays silent instead. Runs it: not under the engine's lock.
+pub fn check_location(plugin: &duolo_agent::Plugin, file: &Path) -> Result<(), UserError> {
+    let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let (chosen, command) = (name(file), name(Path::new(plugin.command())));
+    if !file.is_file() || !named_after(&chosen, &command) {
+        return Err(UserError::AgentLocationWrong { file: chosen, command });
+    }
+    // As it will be started: with its own folder on the PATH (see `process::search_path`), for the Node beside it.
+    let mut run = process::command(file);
+    let path = process::search_path().or_else(|| std::env::var_os("PATH")).unwrap_or_default();
+    let dirs = std::env::split_paths(&path).chain(file.parent().map(Path::to_path_buf));
+    if let Ok(path) = std::env::join_paths(dirs) {
+        run.env("PATH", path);
+    }
+    run.arg("--version").stdin(std::process::Stdio::null());
+    let answer = process::output_tree_within(&mut run, CHOSEN_TIMEOUT).ok().filter(|out| out.status.success());
+    // Anywhere in it: some say something else first (a newer release is out), or answer on stderr.
+    let says_version = |out: &[u8]| String::from_utf8_lossy(out).lines().any(|line| version_in(line).is_some());
+    match answer.is_some_and(|out| says_version(&out.stdout) || says_version(&out.stderr)) {
+        true => Ok(()),
+        false => Err(UserError::AgentLocationFailed { file: chosen, command }),
+    }
+}
+
+/// What a build's name may hold after the command, besides versions and `x64`, `arm64`, `win32`…
+const BUILD_WORDS: &[&str] = &[
+    "exe",
+    "cmd",
+    "bat",
+    "windows",
+    "win",
+    "pc",
+    "msvc",
+    "gnu",
+    "musl",
+    "darwin",
+    "macos",
+    "mac",
+    "osx",
+    "apple",
+    "universal",
+    "linux",
+    "unknown",
+    "arm",
+    "cli",
+    "portable",
+    "baseline",
+    "stable",
+    "latest",
+];
+
+/// `file` is `command`, with an extension or a build's name after it (`codex-x86_64-pc-windows-msvc.exe`); not another
+/// program that starts alike (`pip` for `pi`, `codex-acp` for `codex`), nor a shorter one (`dsh` for `dsh-tui`).
+fn named_after(file: &str, command: &str) -> bool {
+    let (file, command) = (file.to_lowercase(), command.to_lowercase());
+    let Some(rest) = file.strip_prefix(command.trim_end_matches(".exe")) else { return false };
+    let mut words = rest.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+    !rest.starts_with(char::is_alphanumeric)
+        && words.all(|w| BUILD_WORDS.contains(&w) || w.contains(|c: char| c.is_ascii_digit()))
 }
 
 /// 运行查登录的命令：退出码为 0 是登录了。超时或者运行不了时不知道。
@@ -188,6 +269,8 @@ fn check_within(kind: CheckKind, name: &str, command: OneShot, timeout: Duration
         minimum: String::new(),
         app: String::new(),
         app_opens: false,
+        part: String::new(),
+        location: String::new(),
         signed_in: None,
         can_install: false,
         can_update: false,
@@ -244,6 +327,96 @@ mod tests {
     fn missing_command() {
         let check = command_check(CheckKind::Agent, "x", "duolo-no-such-command");
         assert!(!check.ok);
+    }
+
+    /// The official CLI without the terminal interface Duolo runs (`dsh` without `dsh-tui`): says what is missing.
+    #[test]
+    fn a_product_installed_in_part_says_what_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let agent = dir.path().join("half");
+        std::fs::create_dir_all(&agent).unwrap();
+        let check = |part: &str| {
+            let text = format!(
+                "schema = 1\nid = \"half\"\nname = \"Half\"\ncommand = \"duolo-no-such-command\"\n[install]\npart = \"{part}\"\n"
+            );
+            std::fs::write(agent.join("agent.toml"), text).unwrap();
+            let (agents, problems) = Registry::load(&Config::default(), dir.path());
+            assert!(problems.is_empty(), "{problems:?}");
+            agent_check(&agents, &AgentKind("half".into()))
+        };
+        let found = check("git");
+        assert!(!found.ok && found.part == "git", "{found:?}");
+        assert!(found.detail.contains("git") && found.detail.contains("duolo-no-such-command"), "{found:?}");
+        assert_eq!(check("duolo-no-such-part").part, "");
+    }
+
+    #[test]
+    fn a_chosen_file_must_be_the_command() {
+        assert!(named_after("dsh-tui", "dsh-tui") && named_after("DSH-TUI.cmd", "dsh-tui"));
+        assert!(named_after("codex-x86_64-pc-windows-msvc.exe", "codex"));
+        assert!(named_after("opencode-windows-x64-baseline (1).exe", "opencode"));
+        assert!(!named_after("codex-acp.exe", "codex") && !named_after("codex-app-server", "codex"));
+        assert!(!named_after("dsh.exe", "dsh-tui") && !named_after("pip.exe", "pi") && !named_after("", "pi"));
+    }
+
+    #[test]
+    fn a_chosen_file_must_say_its_version() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder with spaces, as on many Windows computers.
+        let tools = dir.path().join("my tools");
+        std::fs::create_dir(&tools).unwrap();
+        let (agents, _) = Registry::load(&Config::default(), dir.path());
+        let agent = agents.get(&AgentKind("ante".into())).unwrap();
+        let ext = if cfg!(windows) { ".cmd" } else { "" };
+        let name = |stem: &str| format!("{stem}{ext}");
+        let check = |stem: &str, says: &str, code: i32| {
+            let path = tools.join(name(stem));
+            let says = if says.is_empty() { String::new() } else { format!("echo {says}") };
+            #[cfg(windows)]
+            std::fs::write(&path, format!("@echo off\r\n{says}\r\nexit /b {code}\r\n")).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::write(&path, format!("#!/bin/sh\n{says}\nexit {code}\n")).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            check_location(agent, &path)
+        };
+        let failed = |stem: &str| UserError::AgentLocationFailed { file: name(stem), command: "ante".into() };
+        let wrong = |stem: &str| UserError::AgentLocationWrong { file: name(stem), command: "ante".into() };
+        assert_eq!(check("ante-x64", "ante 1.2.3", 0), Ok(()));
+        assert_eq!(check("ante", "a newer release is out&& echo ante 1.2.3", 0), Ok(()));
+        assert_eq!(check("ante-cli", "ante 1.2.3 1>&2", 0), Ok(()));
+        // Runs another program kept beside it, which is on no PATH.
+        let beside = tools.join(name("duolo-test-beside"));
+        std::fs::copy(tools.join(name("ante-x64")), &beside).unwrap();
+        let runs_it = if cfg!(windows) { "ante& call duolo-test-beside" } else { "ante; duolo-test-beside || exit 1" };
+        assert_eq!(check("ante-x86", runs_it, 0), Ok(()));
+        assert_eq!(check("ante-2", "", 0), Err(failed("ante-2")));
+        assert_eq!(check("ante-3", "1.2.3", 1), Err(failed("ante-3")));
+        assert_eq!(check("other", "1.2.3", 0), Err(wrong("other")));
+        assert_eq!(check_location(agent, &tools.join(name("ante-4"))), Err(wrong("ante-4")));
+    }
+
+    /// Kept in the settings: used again by the next start, until forgotten.
+    #[test]
+    fn a_chosen_file_is_remembered() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || crate::Engine::open(duolo_core::Paths::at(dir.path().join("home"))).unwrap();
+        // An agent no computer running the tests has.
+        let kind = AgentKind("ante".into());
+        let file = dir.path().join("ante-1.2.exe");
+        std::fs::write(&file, "").unwrap();
+        let mut engine = open();
+        let command = engine.agents().get(&kind).unwrap().command().to_string();
+        engine.set_agent_location(&kind, Some(file.clone())).unwrap();
+        assert_eq!(process::chosen_in_use(&command), Some(file.clone()));
+        process::set_chosen(&command, None);
+        let mut engine = open();
+        assert_eq!(process::chosen_in_use(&command), Some(file));
+        engine.set_agent_location(&kind, None).unwrap();
+        drop(open());
+        assert_eq!(process::find(&command), None);
     }
 
     #[test]

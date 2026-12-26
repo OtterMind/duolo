@@ -14,7 +14,7 @@ use duolo_core::wire::{
     AgentOption, AutomationOverview, AutomationRunOverview, BotAskOverview, BotEntryOverview, BotGroupOverview,
     BotHomeOverview, BotWakeOverview, DiffOverview, FindingOverview, Overview, PlanActionOverview,
     PlanAutomationOverview, PlanItemOverview, PlanOverview, ProjectOverview, PromptOverview, ReviewOverview,
-    TaskOverview, TaskState, VoiceOverview,
+    TaskOverview, TaskState, UnreadMessage, VoiceOverview,
 };
 use duolo_core::{
     AgentKind, AgentRole, AutomationRun, Command, CommandResult, RunOutcome, RunTrigger, TaskEvent, TaskId,
@@ -458,6 +458,7 @@ impl PhoneView {
                     account_pinned: engine.chosen_task_account(id).is_some(),
                     waiting: crate::reminders::waiting(snapshot, task),
                     replies_unseen: !engine.reads_conversation(id),
+                    unread: writer.map(|a| unread(engine, model.key(a.id))).unwrap_or_default(),
                     v: String::new(),
                 });
             }
@@ -721,6 +722,22 @@ pub fn remote_part(host: &str, name: &str, overview: Overview) -> RemotePart {
     RemotePart { projects, tasks, agents: overview.agents, automations }
 }
 
+/// What `key`'s agent has not read yet, as phones show it.
+fn unread(engine: &Engine, key: duolo_core::AgentKey) -> Vec<UnreadMessage> {
+    let waiting = engine.waiting_messages(key).into_iter().take(UnreadMessage::MOST);
+    waiting
+        .filter_map(|w| {
+            Some(UnreadMessage {
+                id: w.message.delivery?,
+                text: w.message.text.chars().take(UnreadMessage::CHARS).collect(),
+                images: u32::try_from(w.message.images.len()).unwrap_or(u32::MAX),
+                held: w.message.held,
+                removable: w.removable,
+            })
+        })
+        .collect()
+}
+
 /// A remote host's event in the desktop's numbering.
 pub fn remote_event(host: &str, event: duolo_core::TaskEvent) -> duolo_core::TaskEvent {
     duolo_core::TaskEvent { task: TaskId(crate::hosts::remote_task(host, event.task.0)), ..event }
@@ -808,8 +825,8 @@ fn start_clone(state: &Arc<HostState>, name: Option<&str>, url: Option<&str>, ur
                 continue;
             }
             if let Some(parent) = dest.parent() {
-                if let Err(err) = std::fs::create_dir_all(parent) {
-                    cloned = Err(err.into());
+                if let Err(err) = duolo_core::storage::make_dir(parent) {
+                    cloned = Err(err);
                     break;
                 }
             }
@@ -1131,7 +1148,7 @@ pub fn remote_execute(state: &HostState, id: &str, command: &Command) -> Option<
         |code: &str| CommandResult { ok: false, task: None, error: Some(code.to_string()), ..Default::default() };
     // The images were received here (`duolo_link`); the task's agent reads them on its host.
     if let Command::SendMessage { images, .. } | Command::CreateTask { images, .. } = command {
-        let paths = state.engine().paths().clone();
+        let paths = state.paths().clone();
         if let Err(err) = hosts.send_images(&host, &paths, images) {
             eprintln!("phone: {host} put_image: {err}");
             return Some(failed(&remote_error(&err, command, hosts.entry(&host).map_or(host.clone(), |e| e.name))));
@@ -1187,7 +1204,7 @@ pub fn is_remote(task: Option<u64>, project: Option<&str>) -> bool {
 /// way; what a phone asks about a remote task goes to its host (docs/design/wsl-host.md, section 9).
 impl duolo_link::Host for AppHost {
     fn first_phone_paired(&self) {
-        let path = self.state.engine().paths().settings_file();
+        let path = self.state.paths().settings_file();
         match duolo_core::Settings::update(&path, |s| s.login_offer_pending = !s.login_asked.unwrap_or(false)) {
             Ok(()) => (self.paired)(),
             Err(err) => eprintln!("cannot save first pairing for login offer: {err:#}"),
@@ -1214,7 +1231,7 @@ impl duolo_link::Host for AppHost {
             return events;
         }
         // From the file, not through the engine: its lock is for running tasks, and reading takes a while for a long one.
-        let dir = self.state.engine().paths().events();
+        let dir = self.state.paths().events();
         duolo_engine::events_since(&dir, task, after).unwrap_or_default()
     }
 

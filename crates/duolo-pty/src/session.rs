@@ -222,6 +222,10 @@ pub struct Session {
     reported: Arc<Mutex<Option<Reported>>>,
     /// How many times it has reported working.
     working_reports: Arc<AtomicU64>,
+    /// Its turn is over though it still reports working (see [`Session::set_turn_over`]).
+    turn_over: Arc<AtomicBool>,
+    /// [`Session::working_reports`] when that was said.
+    reports_at_turn_over: AtomicU64,
     tap: Arc<Mutex<Tap>>,
     activity: Arc<Activity>,
     /// 要写给 Agent 的内容，由写线程写（见 [`spawn_writer`]）。
@@ -339,6 +343,7 @@ impl Session {
         let tap = Arc::new(Mutex::new(Tap::default()));
         let reported = Arc::new(Mutex::new(None));
         let working_reports = Arc::new(AtomicU64::new(0));
+        let turn_over = Arc::new(AtomicBool::new(false));
         let reader = pair.master.try_clone_reader().context("cannot read from the pseudo terminal")?;
         let writer = pair.master.take_writer().context("cannot write to the pseudo terminal")?;
         let stopping = Arc::new(AtomicBool::new(false));
@@ -349,7 +354,7 @@ impl Session {
             Arc::clone(&terminal),
             Arc::clone(&tap),
             Arc::clone(&activity),
-            (Arc::clone(&reported), Arc::clone(&working_reports)),
+            (Arc::clone(&reported), Arc::clone(&working_reports), Arc::clone(&turn_over)),
             spec.on_output,
         );
 
@@ -357,6 +362,8 @@ impl Session {
             terminal,
             reported,
             working_reports,
+            turn_over,
+            reports_at_turn_over: AtomicU64::new(0),
             tap,
             activity,
             writer,
@@ -527,8 +534,31 @@ impl Session {
     }
 
     /// 程序自己报告的状态（OSC 7501）。没报告过（不支持，或者还停在启动时的对话框上）时为 None。
+    /// Working after its turn is over ([`Session::set_turn_over`]) reads as done.
     pub fn reported(&self) -> Option<Reported> {
-        *self.reported.lock().unwrap_or_else(|p| p.into_inner())
+        let reported = *self.reported.lock().unwrap_or_else(|p| p.into_inner());
+        match reported {
+            Some(Reported::Working) if self.turn_over.load(Ordering::Relaxed) => Some(Reported::Done),
+            _ => reported,
+        }
+    }
+
+    /// Its hooks say the turn ended with only commands left running in the background (`true`), or that a turn
+    /// started (`false`). Claude Code keeps reporting working until those commands end, though it has answered and
+    /// waits for the next message. Counts only while it reports working, and until it reports anything else.
+    ///
+    /// A turn that starts then is a working report too, for whoever waits for one after an Enter: Copilot, already
+    /// reporting working, says nothing new. Not when it reported working again since (Claude Code does).
+    pub fn set_turn_over(&self, over: bool) {
+        let reported = self.reported.lock().unwrap_or_else(|p| p.into_inner());
+        let over = over && *reported == Some(Reported::Working);
+        let was_over = self.turn_over.swap(over, Ordering::Relaxed);
+        let reports = self.working_reports();
+        if over {
+            self.reports_at_turn_over.store(reports, Ordering::Relaxed);
+        } else if was_over && self.reports_at_turn_over.load(Ordering::Relaxed) == reports {
+            self.working_reports.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     /// Agent 正在做什么：它自己报告过就以报告为准；否则根据最近输出和屏幕底部内容判断。
@@ -750,7 +780,7 @@ fn spawn_reader(
     terminal: Arc<Mutex<Terminal>>,
     tap: Arc<Mutex<Tap>>,
     activity: Arc<Activity>,
-    (reported, working_reports): (Arc<Mutex<Option<Reported>>>, Arc<AtomicU64>),
+    (reported, working_reports, turn_over): (Arc<Mutex<Option<Reported>>>, Arc<AtomicU64>, Arc<AtomicBool>),
     on_output: Option<OutputHook>,
 ) {
     thread::Builder::new()
@@ -783,7 +813,12 @@ fn spawn_reader(
                                     if state == Some(Reported::Working) {
                                         working_reports.fetch_add(1, Ordering::Relaxed);
                                     }
-                                    *reported.lock().unwrap_or_else(|p| p.into_inner()) = state;
+                                    let mut reported = reported.lock().unwrap_or_else(|p| p.into_inner());
+                                    *reported = state;
+                                    // Its own word that the work ended: what it reports next is another turn.
+                                    if state != Some(Reported::Working) {
+                                        turn_over.store(false, Ordering::Relaxed);
+                                    }
                                 }
                             }
                         }
@@ -926,6 +961,38 @@ mod tests {
         wait_until(|| session.state() == AgentState::NeedsInput);
         wait_until(|| session.state() == AgentState::Idle);
         assert!(session.is_ready_for_input());
+        session.stop();
+    }
+
+    /// Claude Code reports working until its background commands end; its hooks say the turn is over before that.
+    #[cfg(unix)]
+    #[test]
+    fn a_turn_over_with_commands_left_is_idle() {
+        let script = "stty raw -echo; printf '\\033]7501;state=working\\007'; head -c 1 > /dev/null; \
+                      printf '\\033]7501;state=working:msg=bGVmdA==\\007'; head -c 1 > /dev/null; \
+                      printf '\\033]7501;state=done\\007'; head -c 1 > /dev/null; \
+                      printf '\\033]7501;state=working\\007'; sleep 10";
+        let mut session = Session::spawn(spec("sh", &["-c", script])).unwrap();
+        wait_until(|| session.working_reports() == 1);
+        session.set_turn_over(true);
+        assert_eq!(session.state(), AgentState::Idle);
+        assert!(session.is_ready_for_input());
+        session.write(b"x").unwrap();
+        wait_until(|| session.working_reports() == 2);
+        assert_eq!(session.state(), AgentState::Idle, "still only the command: it says working again");
+        session.set_turn_over(false);
+        assert_eq!(session.state(), AgentState::Running, "a new turn");
+        assert_eq!(session.working_reports(), 2, "it said so itself");
+        session.set_turn_over(true);
+        session.write(b"x").unwrap();
+        wait_until(|| *session.reported.lock().unwrap() == Some(Reported::Done));
+        session.set_turn_over(true);
+        session.write(b"x").unwrap();
+        wait_until(|| session.working_reports() == 3);
+        assert_eq!(session.state(), AgentState::Running, "said late, it doesn't hide the next turn");
+        session.set_turn_over(true);
+        session.set_turn_over(false);
+        assert_eq!(session.working_reports(), 4, "a turn it reports nothing for (Copilot) is counted");
         session.stop();
     }
 

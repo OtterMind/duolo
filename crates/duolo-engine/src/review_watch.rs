@@ -24,6 +24,19 @@ const PENDING: Duration = Duration::from_secs(60);
 const SETTLED: Duration = Duration::from_secs(120);
 const LONGEST: Duration = Duration::from_secs(30 * 60);
 
+/// Ends the message with the failed checks: the agent knows nobody just asked, and [`sent_by_watch`] finds it in the
+/// event logs.
+const SENT_BY: &str = "Duolo sent this by itself, as the user asked it to when checks fail.";
+
+fn by_watch(text: &str) -> String {
+    format!("{}\n\n{SENT_BY}", text.trim_end())
+}
+
+/// Whether a message recorded as the user's was sent by a watch.
+pub(crate) fn sent_by_watch(text: &str) -> bool {
+    text.trim_end().ends_with(SENT_BY)
+}
+
 /// Something the user hears about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
@@ -254,7 +267,7 @@ fn look(engine: &Mutex<Engine>, due: &Due, notify: &dyn Fn(TaskId, &str, &str)) 
     })?;
     if fix {
         let sent = crate::hosted::fix_prompt(host.as_ref(), &review, &due.watch.repo, true, &[], false)
-            .and_then(|text| crate::ops::send_message(engine, due.task, &text));
+            .and_then(|text| crate::ops::send_message(engine, due.task, &by_watch(&text)));
         match sent {
             // Says the checks failed too.
             Ok(()) => {
@@ -418,5 +431,23 @@ mod tests {
         watcher.tick(&engine, start + Duration::from_secs(1), &notify);
         watcher.tick(&engine, start + LONGEST, &notify);
         assert_eq!(heard.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn what_a_watch_sends_isnt_the_users() {
+        let mut digest = crate::live::Digest::default();
+        let mut said = |at, text: String| {
+            let kind = duolo_core::EventKind::Message {
+                transform: None,
+                images: Vec::new(),
+                speaker: duolo_core::Speaker::User,
+                agent: 1,
+                text,
+            };
+            digest.apply(&duolo_core::TaskEvent { seq: at, task: TaskId(1), at, kind });
+            (digest.user_at, digest.by_hand_at)
+        };
+        assert_eq!(said(1, "Fix the checks".into()), (1, 1));
+        assert_eq!(said(2, by_watch("Fix the checks\n")), (2, 1));
     }
 }

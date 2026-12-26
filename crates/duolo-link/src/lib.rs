@@ -33,10 +33,10 @@ use duolo_core::wire::{feature, DesktopMessage, Notice, Overview, OverviewPatch}
 use duolo_core::{Account, Command, Paths, TaskEvent};
 use serde::Serialize;
 
-pub use api::ApiError;
+pub use api::{Api, ApiError};
 pub use desk::{Host, Round};
 
-use crate::api::{api_error, Api};
+use crate::api::api_error;
 use crate::crypto::{Channel, KeyPair};
 use crate::outbox::{Lane, Outbox};
 use crate::saved::{OpenPairing, PhoneRecord, Saved};
@@ -2626,6 +2626,9 @@ mod tests {
                 Err(err) => panic!("expected a push after resuming: {err}"),
             }
         };
+        // On macOS an accepted connection takes the listener's non-blocking mode: read before the request is there (a
+        // busy machine), it would fail instead of waiting.
+        socket.set_nonblocking(false).unwrap();
         let mut request = String::new();
         BufReader::new(&socket).read_line(&mut request).unwrap();
         assert!(request.starts_with("POST /v1/push "));

@@ -4,7 +4,7 @@ import { errorMessage, useT, type Translate } from "../../i18n";
 import type { ContextChoice, PluginTaskProps } from "../../ui";
 import { databaseApi, targetAddress, type DatabaseAccess, type DatabaseActivity } from "./api";
 import { Db, LEVELS, QueryPane } from "./DatabaseDialog";
-import { connectionRef, SOURCE, time, resultRef, version, clip } from "./analysis";
+import { connectionRef, SOURCE, time, resultRef, version, clip, type Report } from "./analysis";
 import { useDatabaseActivity } from "./useDatabaseActivity";
 import { useReports } from "./useReports";
 import { ApprovalCard } from "./ApprovalCard";
@@ -13,6 +13,9 @@ import { Analysis, Saved } from "./ResultPanel";
 type Tab = "report" | "tables" | "sql";
 type Item = DatabaseActivity["records"][number];
 const name = (t: Translate, level: DatabaseAccess) => t(LEVELS.find(([v]) => v === level)![1]);
+
+/** The record a result belongs to, whichever of its pages is shown. */
+const recordOf = (report?: Report) => report?.record ?? report?.id;
 
 export function DatabaseTask(props: PluginTaskProps) {
   const { ctx, project, task, open, onSource, onManage, onClose, onReference } = props;
@@ -80,7 +83,7 @@ export function DatabaseTask(props: PluginTaskProps) {
       const current = reports[conn.id];
       if (current) choices.push(resultRef(t, conn, current));
       for (const item of records
-        .filter((r) => r.connection === conn.id && r.available && r.record.id !== current?.id)
+        .filter((r) => r.connection === conn.id && r.available && r.record.id !== recordOf(current))
         .slice(0, 5)) {
         choices.push({
           label: `${conn.name} · ${time(item.record.time)} · ${item.record.sql.slice(0, 60)}`,
@@ -242,7 +245,7 @@ export function DatabaseTask(props: PluginTaskProps) {
                 <RefreshCw size={14} />
               </button>
             </div>
-            {latest && latestName && latest.record.id !== report?.id && (
+            {latest && latestName && latest.record.id !== recordOf(report) && (
               <button
                 className="db-latest"
                 onClick={() => {
@@ -309,7 +312,7 @@ export function DatabaseTask(props: PluginTaskProps) {
                       ++loading.current;
                       setReports((old) =>
                         old[id]?.id === report.id
-                          ? { ...old, [id]: { ...report, id: crypto.randomUUID(), time: Date.now() / 1000, selected: undefined, result, starts } }
+                          ? { ...old, [id]: { ...report, record: recordOf(report), id: crypto.randomUUID(), time: Date.now() / 1000, selected: undefined, result, starts } }
                           : old,
                       );
                     }}

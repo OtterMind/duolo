@@ -23,6 +23,8 @@ export interface Report {
   parameterized?: boolean;
   /** Where this page of the rows begins, and the pages before it did. */
   starts?: number[];
+  /** The record its first page came from, when this is a later one. */
+  record?: string;
 }
 
 export function connectionRef(c: DatabaseConnection, table?: { schema: string; table: string }): Reference {

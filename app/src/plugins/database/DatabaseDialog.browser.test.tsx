@@ -5,6 +5,7 @@ import type { Project } from "../../lib/api";
 import type { PanelContext } from "../../ui";
 import { Saved } from "./ResultPanel";
 import { DatabaseDialog, Db, parseDatabaseUrl, QueryPane, withoutPassword } from "./DatabaseDialog";
+import { DatabaseTask } from "./DatabaseTask";
 import { databaseApi, type DatabaseDriver, type DatabaseLibraryEntry, type DatabaseOperation } from "./api";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -556,6 +557,43 @@ it("turns pages that hold different numbers of rows, and starts over with a new 
     expect(range()).toBe("Rows 1–200");
   } finally {
     await close();
+  }
+});
+
+it("takes a later page of the latest result for that result, not for another one", async () => {
+  const box = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(box);
+  const rows = Array.from({ length: 250 }, (_, i) => [String(i + 1)]);
+  const page = (from: number) => ({ columns: ["id"], rows: rows.slice(from, from + 200), affected: null, truncated: !from, elapsedMs: 1 });
+  const record = { id: "r1", complete: true, parameterized: false, task: 1, time: 1, sql: "SELECT id FROM items ORDER BY id", action: "query", success: true };
+  const target = { kind: "postgres", host: "h", port: 5432, database: "shop", user: "app", tls: false };
+  const command = async (name: string, args: { operation: DatabaseOperation; record?: string }) => {
+    if (name === "list") return [[{ id: "c", name: "Shop", target }, "read"]];
+    if (name === "activity" && args.record) return page(0);
+    if (name === "activity") return { pending: null, records: [{ connection: "c", record, available: true, rows: 200, elapsedMs: 1 }] };
+    if (name === "drivers") return [driver("postgres", 5432)];
+    if (name === "history") return [];
+    if (name === "run") return page(args.operation.offset ?? 0);
+    throw new Error(name);
+  };
+  const sources = vi.fn();
+  const props = { ctx: { command, call: async () => ({ value: null }) }, project: "shop", task: 1, open: true, activityRevision: 0, onSource: sources, onManage() {}, onClose() {}, onReference() {} };
+  const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
+  try {
+    await act(async () => root.render(<DatabaseTask {...(props as unknown as Parameters<typeof DatabaseTask>[0])} />));
+    await settle();
+    const range = () => box.querySelector(".db-pager small")?.textContent;
+    const choices = () => sources.mock.lastCall![0].suggestions.length;
+    const before = choices();
+    expect(range()).toBe("Rows 1–200");
+    await act(async () => box.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!.click());
+    await settle();
+    expect(range()).toBe("Rows 201–250");
+    expect(box.querySelector(".db-latest")).toBeNull();
+    expect(choices()).toBe(before);
+  } finally {
+    await act(async () => root.unmount());
+    box.remove();
   }
 });
 

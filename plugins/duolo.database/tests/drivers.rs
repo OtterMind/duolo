@@ -951,6 +951,19 @@ fn duckdb_file() {
     println!("large result: {:?}", started.elapsed());
     assert_eq!((many.rows.len(), many.truncated, &many.rows[199][0]), (200, true, &some("199")));
     check_pages(|op| run(op, Access::Read), "SELECT * FROM range(250) ORDER BY 1;", 250);
+    // The table list has pages of its own.
+    write("CREATE SCHEMA many", vec![]).unwrap();
+    let wide: Vec<_> = (0..450).map(|i| format!("c{i} INT")).collect();
+    write(&format!("CREATE TABLE many.wide ({})", wide.join(", ")), vec![]).unwrap();
+    let mut columns = op(Action::Schema, "", vec![]);
+    (columns.schema, columns.table) = (Some("many".into()), Some("wide".into()));
+    for (offset, count, more) in [(0, 200, true), (200, 200, true), (400, 50, false)] {
+        columns.offset = offset;
+        let page = run(&columns, Access::Read).unwrap();
+        assert_eq!((page.rows.len(), page.truncated), (count, more), "{offset}");
+        assert_eq!(page.rows[0][0], Some(format!("c{offset}")));
+    }
+    write("DROP SCHEMA many CASCADE", vec![]).unwrap();
     for sql in [
         "DESCRIBE items",
         "SHOW TABLES",

@@ -136,6 +136,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.mutableIntStateOf
 import kotlin.math.roundToInt
 
@@ -1098,7 +1099,9 @@ fun AnswerSheet(id: Long, close: () -> Unit) {
         LaunchedEffect(Unit) { close() }
         return
     }
-    DuoloSheet(close, containerColor = palette.raised, contentColor = palette.text) {
+    // Opens whole: half open, a form's button to send the answers was below the screen.
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    DuoloSheet(close, sheetState = sheet, containerColor = palette.raised, contentColor = palette.text) {
         Label(model.title(row.task), Modifier.padding(horizontal = 20.dp), size = 17.sp, weight = FontWeight.SemiBold, maxLines = 2)
         LinkNotice(answering = true)
         PromptPanel(row.task, prompt)

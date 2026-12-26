@@ -257,14 +257,14 @@ impl Connection {
 
     /// Runs `sql`, reading rows until a result is full. (Told a limit, the library adds a `FETCH FIRST` of its own to
     /// the SQL, which breaks one that has it.)
-    fn run(&self, sql: &str, params: Vec<Value>, action: Action, left: Duration) -> Result<Output> {
+    fn run(&self, sql: &str, params: Vec<Value>, op: &Operation, left: Duration) -> Result<Output> {
         let cli = self.dbc.cli;
         let stmt = Object::new(cli, STMT, self.dbc.handle)?;
         // The library reads the parameters when it executes: both outlive that.
         let texts: Vec<Option<Vec<u16>>> = params.into_iter().map(text).collect();
         let mut lengths: Vec<i64> =
             texts.iter().map(|t| t.as_ref().map_or(NULL_DATA.into(), |t| (t.len() - 1) as i64 * 2)).collect();
-        let mut out = Output::default();
+        let mut out = Output::of(op);
         // SAFETY: every pointer is to a live buffer of the length said, or null where that is allowed.
         unsafe {
             const QUERY_TIMEOUT: i32 = 0;
@@ -304,7 +304,7 @@ impl Connection {
             let mut columns = 0;
             stmt.check((cli.count_columns)(stmt.handle, &mut columns))?;
             if columns <= 0 {
-                ensure!(action != Action::Query, "{}", t("db.queryNeedsRows"));
+                ensure!(op.action != Action::Query, "{}", t("db.queryNeedsRows"));
                 let mut affected = 0;
                 stmt.check((cli.count_rows)(stmt.handle, &mut affected))?;
                 out.affected = Some(u64::try_from(length(affected)).unwrap_or(0));
@@ -331,6 +331,9 @@ impl Connection {
                 kinds.push(kind);
             }
             while stmt.check((cli.fetch)(stmt.handle))? != NO_DATA {
+                if out.skips() {
+                    continue;
+                }
                 let row = kinds.iter().zip(1..).map(|(kind, n)| cell(&stmt, n, *kind)).collect::<Result<Vec<_>>>()?;
                 if !out.push(row) {
                     break;
@@ -520,7 +523,7 @@ fn work(string: &str, op: &Operation, deadline: Instant, turn: &Turn) -> Result<
     if op.action == Action::Execute {
         let sql = sql.trim_end();
         // Db2 takes no `;` after a statement; a routine's body ends in `END`, without one.
-        let out = connection.run(sql.strip_suffix(';').unwrap_or(sql), params, op.action, left)?;
+        let out = connection.run(sql.strip_suffix(';').unwrap_or(sql), params, op, left)?;
         // Else it was given up on, and dropping the connection undoes it.
         if turn.take() {
             connection.end(true)?;
@@ -530,7 +533,7 @@ fn work(string: &str, op: &Operation, deadline: Instant, turn: &Turn) -> Result<
     // Db2 has no read-only transaction. Only one query gets through, and it is rolled back: that undoes everything
     // in Db2, the definitions of tables too.
     let Some(query) = one_query(&sql) else { bail!("{}", t("db.queryNeedsRows")) };
-    connection.run(query, params, op.action, left)
+    connection.run(query, params, op, left)
 }
 
 #[cfg(test)]

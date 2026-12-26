@@ -2,64 +2,17 @@
 //! SCRAM-like proof in one round. The PostgreSQL client doesn't know it, so this sits between it and the
 //! connection (inside TLS): the client is asked for the password, and the server gets the proof made from it.
 //! Everything after signing in passes through untouched.
-use std::error::Error;
-use std::future::Future;
 use std::io;
 use std::pin::Pin;
 use std::task::{ready, Context, Poll};
 
 use bytes::{Buf, BufMut, BytesMut};
 use hmac::{Hmac, Mac};
-use postgres::tls::{ChannelBinding, MakeTlsConnect, TlsConnect, TlsStream};
-use postgres_native_tls::MakeTlsConnector;
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-type Failure = Box<dyn Error + Send + Sync>;
-
-/// Where the PostgreSQL client would start TLS: with a connector it does; without, the connection stays as it is.
-#[derive(Clone)]
-pub(super) struct SignIn(pub Option<MakeTlsConnector>);
-
-impl<S> MakeTlsConnect<S> for SignIn
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-{
-    type Stream = Session;
-    type TlsConnect = Connect<S>;
-    type Error = native_tls::Error;
-
-    fn make_tls_connect(&mut self, domain: &str) -> Result<Connect<S>, native_tls::Error> {
-        let tls = self.0.as_mut().map(|c| MakeTlsConnect::<S>::make_tls_connect(c, domain)).transpose()?;
-        Ok(Connect(tls))
-    }
-}
-
-pub(super) struct Connect<S>(Option<<MakeTlsConnector as MakeTlsConnect<S>>::TlsConnect>)
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send + 'static;
-
-impl<S> TlsConnect<S> for Connect<S>
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-{
-    type Stream = Session;
-    type Error = Failure;
-    type Future = Pin<Box<dyn Future<Output = Result<Session, Failure>> + Send>>;
-
-    fn connect(self, stream: S) -> Self::Future {
-        Box::pin(async move {
-            Ok(Session::over(match self.0 {
-                Some(tls) => Box::new(tls.connect(stream).await?),
-                None => Box::new(stream),
-            }))
-        })
-    }
-}
-
-trait Transport: AsyncRead + AsyncWrite + Unpin + Send {}
-impl<T: AsyncRead + AsyncWrite + Unpin + Send> Transport for T {}
+use super::wire::Transport;
 
 pub(super) struct Session {
     inner: Box<dyn Transport>,
@@ -163,7 +116,7 @@ fn message(bytes: &[u8]) -> io::Result<Option<usize>> {
 }
 
 impl Session {
-    fn over(inner: Box<dyn Transport>) -> Self {
+    pub(super) fn over(inner: Box<dyn Transport>) -> Self {
         Self {
             inner,
             new: true,
@@ -273,12 +226,6 @@ impl AsyncWrite for Session {
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         ready!(self.send(cx))?;
         Pin::new(&mut self.inner).poll_shutdown(cx)
-    }
-}
-
-impl TlsStream for Session {
-    fn channel_binding(&self) -> ChannelBinding {
-        ChannelBinding::none()
     }
 }
 

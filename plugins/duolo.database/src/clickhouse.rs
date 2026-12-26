@@ -14,7 +14,7 @@ use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 use ureq::Agent;
 
-use super::{statement, Output, Paging, MAX_BYTES, MAX_ROWS, TIMEOUT};
+use super::{row_too_large, statement, Output, Paging, MAX_ROW, TIMEOUT};
 
 const TABLES: &str =
     "SELECT database AS schema, name, if(engine LIKE '%View', 'VIEW', 'TABLE') AS type FROM system.tables
@@ -106,8 +106,9 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
                 .query("output_format_json_quote_denormals", "1")
                 .query("max_execution_time", TIMEOUT.as_secs().to_string());
             if op.action != Action::Execute {
-                request =
-                    request.query("max_result_rows", (MAX_ROWS + 1).to_string()).query("result_overflow_mode", "break");
+                request = request
+                    .query("max_result_rows", Output::of(op).wanted().to_string())
+                    .query("result_overflow_mode", "break");
             }
         }
         if settings == Settings::All && op.action != Action::Execute {
@@ -149,11 +150,15 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
         .get("X-ClickHouse-Summary")
         .and_then(|h| serde_json::from_slice::<Value>(h.as_bytes()).ok())
         .and_then(|v| v["written_rows"].as_str().and_then(|n| n.parse().ok()));
-    let mut out = Output::default();
-    // Values are quoted and may be escaped, up to six characters for one.
-    let mut lines = BufReader::new(response.body_mut().as_reader().take(8 * MAX_BYTES as u64));
+    let mut out = Output::of(op);
+    let mut lines = BufReader::new(response.body_mut().as_reader());
     let mut bytes = Vec::new();
-    while lines.read_until(b'\n', &mut bytes)? > 0 {
+    while lines.by_ref().take(MAX_ROW as u64).read_until(b'\n', &mut bytes)? > 0 {
+        ensure!(bytes.len() < MAX_ROW || bytes.ends_with(b"\n"), row_too_large());
+        if !out.columns.is_empty() && out.skips() {
+            bytes.clear();
+            continue;
+        }
         // A String holds any bytes, and the limit above may cut a character in two.
         let line = String::from_utf8_lossy(&bytes);
         if !line.trim().is_empty() {

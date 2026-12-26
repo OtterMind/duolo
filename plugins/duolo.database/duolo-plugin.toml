@@ -40,7 +40,7 @@ input_schema = { type = "object", properties = { connection = { type = "string" 
 
 [[contributes.agent_tools]]
 name = "db_query"
-description = "Run one read-only SQL statement using a listed connection ID or unique granted name. Inspect the schema first. Aggregate in SQL, return a label followed by numeric measures for charts, check truncated (max 200 rows / 512 KiB), and cite your SQL and assumptions."
+description = "Run one read-only SQL statement using a listed connection ID or unique granted name. Inspect the schema first. Aggregate in SQL, return a label followed by numeric measures for charts, check truncated (max 200 rows / 512 KiB) and cut ([row, column] of values shortened to 64 KiB), and cite your SQL and assumptions."
 input_schema = { type = "object", properties = { connection = { type = "string" }, sql = { type = "string" }, params = { type = "array", items = {} } }, required = ["connection", "sql"] }
 
 [[contributes.agent_tools]]

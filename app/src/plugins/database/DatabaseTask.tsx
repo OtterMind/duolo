@@ -304,6 +304,15 @@ export function DatabaseTask(props: PluginTaskProps) {
                     setSelected={(selected) => selectRows(id, report, selected)}
                     connection={c}
                     edit={edit}
+                    onPage={(result, starts) => {
+                      if (targets.current.get(id) !== JSON.stringify(c.target)) return;
+                      ++loading.current;
+                      setReports((old) =>
+                        old[id]?.id === report.id
+                          ? { ...old, [id]: { ...report, id: crypto.randomUUID(), time: Date.now() / 1000, selected: undefined, result, starts } }
+                          : old,
+                      );
+                    }}
                     {...props}
                   />
                 )}

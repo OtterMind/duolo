@@ -25,7 +25,6 @@ const oracle: DatabaseDriver = {
   tlsPort: null,
   parameter: ":1",
   quote: ['"', '"'],
-  limit: "fetch",
   databaseOptional: false,
   client: "Oracle Instant Client",
   extensions: [],

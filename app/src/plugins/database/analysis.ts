@@ -21,6 +21,8 @@ export interface Report {
   reusable: boolean;
   incompleteSql?: boolean;
   parameterized?: boolean;
+  /** Where this page of the rows begins, and the pages before it did. */
+  starts?: number[];
 }
 
 export function connectionRef(c: DatabaseConnection, table?: { schema: string; table: string }): Reference {
@@ -70,7 +72,7 @@ export function sample(c: DatabaseConnection, report: Report, selection: number[
     selected: indices.length,
     affected: report.result.affected,
     parametersOmitted: report.parameterized || undefined,
-    truncated: truncated || clipped || report.sql.length > 2048 || indices.length > data.length || !!report.incompleteSql,
+    truncated: truncated || !!report.result.cut?.length || clipped || report.sql.length > 2048 || indices.length > data.length || !!report.incompleteSql,
   };
 }
 

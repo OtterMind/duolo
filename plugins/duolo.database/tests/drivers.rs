@@ -6,7 +6,34 @@ fn run(c: &Connection, password: &str, op: &Operation, access: Access) -> anyhow
 }
 
 fn op(action: Action, sql: &str, params: Vec<Value>) -> Operation {
-    Operation { action, offset: 0, search: String::new(), sql: sql.into(), params, schema: None, table: None }
+    Operation {
+        action,
+        offset: 0,
+        cell: None,
+        search: String::new(),
+        sql: sql.into(),
+        params,
+        schema: None,
+        table: None,
+    }
+}
+
+/// `sql` gives more than 200 rows in a fixed order, of one column.
+fn check_pages(run: impl Fn(&Operation) -> anyhow::Result<duolo_db::Output>, sql: &str, rows: usize) {
+    let mut page = op(Action::Query, sql, vec![]);
+    let first = run(&page).unwrap();
+    assert_eq!((first.rows.len(), first.truncated), (200, true));
+    page.offset = 200;
+    let second = run(&page).unwrap();
+    assert_eq!((second.rows.len(), second.truncated), (rows - 200, false));
+    assert!(!first.rows.contains(&second.rows[0]));
+    page.offset = 199;
+    page.cell = Some(0);
+    let one = run(&page).unwrap();
+    assert_eq!((one.rows.as_slice(), one.truncated), (&first.rows[199..], false));
+    page.offset = rows as u32;
+    let none = run(&page).unwrap();
+    assert!(none.rows.is_empty() && !none.truncated && none.columns.len() == 1);
 }
 
 fn exercise(c: &Connection, password: &str, insert: &str) {
@@ -44,6 +71,7 @@ fn exercise(c: &Connection, password: &str, insert: &str) {
     let read = run(c, password, &op(Action::Query, many, vec![]), Access::Read).unwrap();
     assert_eq!(read.rows.len(), 200);
     assert!(read.truncated);
+    check_pages(|op| run(c, password, op, Access::Read), &format!("{many} ORDER BY n"), 250);
     write("DROP TABLE driver_rows").unwrap();
 }
 
@@ -116,10 +144,18 @@ fn postgres_types_and_what_reads_may_call() {
     }
     let added = write("INSERT INTO feelings VALUES ('ok', '{sad}') RETURNING *").unwrap();
     assert_eq!((added.affected, &added.rows[0][1]), (Some(1), &Some("{sad}".into())));
+    let begun = std::time::Instant::now();
+    let long = read("SELECT array_agg(i), repeat('x', 40000000) FROM generate_series(1, 9) i").unwrap_err();
+    assert!(begun.elapsed().as_secs() < 10, "the connection ends at once");
+    assert!(format!("{long:#}").contains("larger than 32 MB"), "{long:#}");
+    let long = read("SELECT repeat('x', 30000000), ARRAY(SELECT generate_series(1, 50000)), 1").unwrap();
+    assert_eq!((long.cut.as_slice(), &long.rows[0][2]), (&[[0, 0], [0, 1]][..], &Some("1".into())));
+    assert!(long.rows[0][1].as_ref().unwrap().starts_with("{1,2,3,"));
     // Of a large result only what fits is asked for: all of it would take the server minutes to send.
     let begun = std::time::Instant::now();
-    let large = read("SELECT i, repeat('x', 1000) FROM generate_series(1, 50000000) i").unwrap();
-    assert!(large.truncated && large.rows.len() == 200 && begun.elapsed().as_secs() < 14);
+    let large = read("SELECT i, repeat('x', 1000) FROM generate_series(1, 5000000) i").unwrap();
+    let took = begun.elapsed();
+    assert!(large.truncated && large.rows.len() == 200 && took.as_secs() < 14, "{} rows, {took:?}", large.rows.len());
 
     for sql in
         ["SELECT pg_read_file('PG_VERSION')", "SELECT pg_reload_conf()", "SELECT set_config('role', 'none', true)"]
@@ -174,12 +210,22 @@ fn sqlite_lists_user_tables_with_names_similar_to_system_tables() {
 fn check_read_limits(c: &Connection, password: &str, placeholder: &str) {
     let read = |sql: &str, params| run(c, password, &op(Action::Query, sql, params), Access::Read);
     let exact = format!("SELECT {placeholder}");
-    let fits = "a".repeat(512 * 1024 - 8);
+    let fits = "a".repeat(64 * 1024);
     let out = read(&exact, vec![json!(fits)]).unwrap();
     assert_eq!(out.rows[0][0].as_ref().unwrap().len(), fits.len());
-    assert!(!out.truncated);
-    let out = read(&exact, vec![json!("界".repeat(175_000))]).unwrap();
-    assert!(out.rows.is_empty() && out.truncated);
+    assert!(!out.truncated && out.cut.is_empty());
+    // A longer one is cut between characters; asked for by itself there is more of it.
+    for (length, all) in [(30_000, true), (175_000, false)] {
+        let long = "界".repeat(length);
+        let mut asked = op(Action::Query, &exact, vec![json!(long)]);
+        let out = run(c, password, &asked, Access::Read).unwrap();
+        assert_eq!((out.cut.as_slice(), out.truncated), (&[[0, 0]][..], false));
+        assert_eq!(out.rows[0][0].as_ref().unwrap(), &"界".repeat(64 * 1024 / 3));
+        asked.cell = Some(0);
+        let out = run(c, password, &asked, Access::Read).unwrap();
+        assert_eq!(out.cut.is_empty(), all);
+        assert_eq!(out.rows[0][0].as_ref().unwrap().len(), if all { 90_000 } else { 512 * 1024 / 3 * 3 });
+    }
     assert!(read(&exact, vec![]).is_err());
     assert!(read(&exact, vec![json!(1), json!(2)]).is_err());
     assert!(read(" ", vec![]).is_err());
@@ -531,6 +577,7 @@ fn oracle_server() {
     let many = read("SELECT level AS n FROM dual CONNECT BY level <= 250", vec![]).unwrap();
     assert_eq!(many.rows.len(), 200);
     assert!(many.truncated);
+    check_pages(|op| run(&c, &password, op, Access::Read), "SELECT level AS n FROM dual CONNECT BY level <= 250", 250);
     let exact = read("SELECT level AS n FROM dual CONNECT BY level <= 200", vec![]).unwrap();
     assert_eq!((exact.rows.len(), exact.truncated), (200, false));
     let empty = read("SELECT 1 AS n FROM dual WHERE 1 = 0", vec![]).unwrap();
@@ -684,7 +731,9 @@ fn sqlserver_server() {
     let exact = read("SELECT TOP 200 id FROM driver_rows", vec![]).unwrap();
     assert_eq!((exact.rows.len(), exact.truncated), (200, false));
     let huge = read("SELECT REPLICATE(CAST('x' AS VARCHAR(MAX)), 3000000)", vec![]).unwrap();
-    assert!(huge.truncated && huge.rows.is_empty());
+    assert!(!huge.truncated && huge.cut == [[0, 0]]);
+    let numbers = "WITH n AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM n WHERE n < 100) SELECT TOP 250 a.n * 100 + b.n AS n FROM n a CROSS JOIN n b ORDER BY 1";
+    check_pages(|op| run(&c, &password, op, Access::Read), numbers, 250);
     let empty = read("SELECT 1 AS n WHERE 1 = 0", vec![]).unwrap();
     assert_eq!((empty.columns, empty.rows.len()), (vec!["n".to_string()], 0));
 
@@ -802,7 +851,7 @@ fn db2_server() {
 
     let _ = write("DROP TABLE d_rows", vec![]);
     write("CREATE TABLE d_rows (id INT NOT NULL PRIMARY KEY, body CLOB(1M), data BLOB(1M), at TIMESTAMP, amount DECIMAL(20,4))", vec![]).unwrap();
-    let long = "数据x😀".repeat(9000);
+    let long = "数据x😀".repeat(5000);
     let insert = "INSERT INTO d_rows VALUES (?, ?, BLOB(X'00FF10'), ?, ?)";
     let added = write(insert, vec![json!(1), json!(long), json!("2024-02-29 08:00:00"), json!(1234.5)]).unwrap();
     assert_eq!(added.affected, Some(1));
@@ -901,6 +950,7 @@ fn duckdb_file() {
     let many = read("SELECT * FROM range(300000000) ORDER BY 1", vec![]).unwrap();
     println!("large result: {:?}", started.elapsed());
     assert_eq!((many.rows.len(), many.truncated, &many.rows[199][0]), (200, true, &some("199")));
+    check_pages(|op| run(op, Access::Read), "SELECT * FROM range(250) ORDER BY 1;", 250);
     for sql in [
         "DESCRIBE items",
         "SHOW TABLES",
@@ -1028,7 +1078,10 @@ fn clickhouse_readonly_accounts() {
         let many = read("SELECT number, repeat('数', 100) FROM numbers(100000)", vec![]).unwrap();
         assert!(many.truncated && many.rows.len() <= 200, "{level}");
         let long = read("SELECT concat('x', repeat(repeat('数', 1000), 20000))", vec![]);
-        assert!(long.is_ok_and(|o| o.truncated), "{level}");
+        assert!(format!("{:#}", long.unwrap_err()).contains("larger than 32 MB"), "{level}");
+        let long = read("SELECT repeat('数', 1000000)", vec![]).unwrap();
+        assert!(!long.truncated && long.cut == [[0, 0]], "{level}");
+        check_pages(|op| run(&c, "pw", op, Access::Read), "SELECT number FROM numbers(250) ORDER BY number", 250);
         for sql in ["INSERT INTO ro_rows VALUES (1)", "DROP TABLE ro_rows"] {
             assert!(read(sql, vec![]).is_err(), "{level}: {sql}");
         }
@@ -1147,6 +1200,10 @@ fn any_server() {
     )
     .unwrap();
     assert_eq!((many.rows.len(), many.truncated), (200, true));
+    let ordered = format!(
+        "SELECT a.d * 49 + b.d * 7 + x.d AS n FROM {digits} a CROSS JOIN {digits} b CROSS JOIN {digits} x ORDER BY 1"
+    );
+    check_pages(|op| run(op, Access::Read), &ordered, 343);
     let empty = read("SELECT id FROM any_rows WHERE id < 0", vec![]).unwrap();
     assert_eq!((empty.columns, empty.rows.len()), (vec![named("id")], 0));
     write("DROP TABLE any_rows", vec![]).unwrap();

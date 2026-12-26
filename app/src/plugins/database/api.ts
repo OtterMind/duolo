@@ -21,7 +21,7 @@ export function targetAddress(target: DatabaseTarget) {
 /** `ssh_password`: the SSH server's, or the passphrase of the key. */
 export interface DatabaseSecrets { password: string; ssh_password: string }
 export type DatabaseAccess = "read" | "ask" | "write" | null;
-/** `quote`: what goes around an identifier. `limit`: how a query is limited to some rows. `schemes`: its URLs'. */
+/** `quote`: what goes around an identifier. `schemes`: its URLs'. */
 export interface DatabaseDriver {
   kind: string;
   name: string;
@@ -30,7 +30,6 @@ export interface DatabaseDriver {
   tlsPort: number | null;
   parameter: string;
   quote: [string, string];
-  limit: "limit" | "fetch" | "top";
   /** Whether an account finds its way without the name of a database. */
   databaseOptional: boolean;
   /** The client library it is reached through, which the user may have to install (`client`). */
@@ -63,8 +62,9 @@ export interface DatabaseLibraryEntry extends DatabaseConnection {
 export interface DatabaseGrant { task: number; access: DatabaseAccess; overridden: boolean; used: number; last: number | null }
 /** What "Test connection" reached. */
 export interface DatabaseCheck { version: string; tables: number; elapsedMs: number; truncated?: boolean; superuser?: boolean }
-export interface DatabaseOperation { action: "schema" | "query" | "execute"; table?: string; schema?: string; sql?: string; params?: unknown[]; offset?: number; search?: string }
-export interface DatabaseResult { columns: string[]; rows: (string | null)[][]; affected: number | null; elapsedMs: number; truncated: boolean }
+export interface DatabaseOperation { action: "schema" | "query" | "execute"; table?: string; schema?: string; sql?: string; params?: unknown[]; offset?: number; cell?: number; search?: string }
+/** `truncated`: there are more rows. `cut`: the values cut short, as [row, column]. */
+export interface DatabaseResult { columns: string[]; rows: (string | null)[][]; affected: number | null; elapsedMs: number; truncated: boolean; cut?: [number, number][] }
 export interface DatabaseActivity {
   records: { connection: string; record: DatabaseRecord; available: boolean; rows: number | null; elapsedMs: number | null }[];
   expiresInMs?: number | null;

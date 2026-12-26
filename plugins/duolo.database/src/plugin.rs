@@ -363,6 +363,10 @@ impl Database {
                 })
             });
             let result = result.map(Arc::new);
+            // Turning pages and opening a value are the same query as before: the user ran one.
+            if task.is_none() && op.action == Action::Query && (op.offset > 0 || op.cell.is_some()) {
+                return to_value(result?.as_ref());
+            }
             let sql: String = op.sql.chars().take(2048).collect();
             let record = Record {
                 id: record_id,
@@ -427,7 +431,14 @@ impl Database {
             let text = |key: &str| args[key].as_str().map(str::to_string);
             let op = Operation {
                 action,
-                offset: args.get("offset").map(|v| parse(v.clone())).transpose()?.unwrap_or_default(),
+                // A query's pages are for people: an agent narrows its query instead.
+                offset: args
+                    .get("offset")
+                    .filter(|_| action == Action::Schema)
+                    .map(|v| parse(v.clone()))
+                    .transpose()?
+                    .unwrap_or_default(),
+                cell: None,
                 search: text("search").unwrap_or_default(),
                 table: text("table"),
                 schema: text("schema"),
@@ -838,6 +849,7 @@ fn reach(c: &Connection, secrets: &Secrets) -> Result<Value, PluginError> {
         let op = Operation {
             action,
             offset: 0,
+            cell: None,
             search: String::new(),
             sql: sql.into(),
             params: vec![],

@@ -125,6 +125,7 @@ impl Requests {
         let op = p.arguments["sql"].as_str().map(|sql| Operation {
             action: Action::Query,
             offset: 0,
+            cell: None,
             search: String::new(),
             table: None,
             schema: None,

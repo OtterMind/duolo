@@ -373,8 +373,9 @@ it("FilesPanel right-click menu attaches context / reveals / opens terminal, and
   await act(async () => moreBtn.click());
   const opts = () => [...host.querySelectorAll<HTMLButtonElement>(".files-more-menu .menu-item")];
 
-  await act(async () => opts().find((b) => b.textContent?.includes("File tree position"))!.click());
   expect(host.querySelector(".files-split")?.classList.contains("is-tree-left")).toBe(true);
+  await act(async () => opts().find((b) => b.textContent?.includes("File tree position"))!.click());
+  expect(host.querySelector(".files-split")?.classList.contains("is-tree-left")).toBe(false);
 
   await act(async () => opts().find((b) => b.textContent?.includes("Word wrap"))!.click());
   expect(host.querySelector(".files-code")?.classList.contains("is-nowrap")).toBe(true);
@@ -482,19 +483,45 @@ it("attaches @path to TaskContext draft in chat mode and resizes the file tree d
   expect(sendText).not.toHaveBeenCalled();
   expect(capturedText).toBe("@README.md ");
 
-  // Drag the separator left by 50px to widen the right-docked tree from 220px to 270px.
+  // Drag the separator right by 50px to widen the left-docked tree from 220px to 270px.
   const resizer = host.querySelector<HTMLDivElement>(".files-resizer")!;
   await act(async () => {
     resizer.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 400 }));
   });
   await act(async () => {
-    window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, buttons: 1, clientX: 350 }));
+    window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, buttons: 1, clientX: 450 }));
   });
   await act(async () => {
     window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
   });
   expect(localStorage.getItem("duolo.filesTreeWidth")).toBe("270");
   expect(document.body.style.cursor).toBe("");
+});
+
+it("puts the file tree on the left unless the user moved it right since that became the default", async () => {
+  const treeIsLeft = async (saved: object | null) => {
+    if (saved) localStorage.setItem("duolo.filesPanel.prefs", JSON.stringify(saved));
+    else localStorage.removeItem("duolo.filesPanel.prefs");
+    await act(async () => root.render(<FilesPanel key={JSON.stringify(saved)} task={task} stamp="1" onError={() => {}} />));
+    const tree = host.querySelector(".files-tree-col")!.getBoundingClientRect();
+    const viewer = host.querySelector(".files-viewer")!.getBoundingClientRect();
+    return tree.left < viewer.left;
+  };
+
+  expect(await treeIsLeft(null)).toBe(true);
+  // Saved before the default changed, by toggling some other preference.
+  expect(await treeIsLeft({ treePosition: "right", wordWrap: false })).toBe(true);
+
+  // Moving it right from the menu survives a remount.
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="More options"]')!.click());
+  const position = [...host.querySelectorAll<HTMLButtonElement>(".files-more-menu .menu-item")].find((b) =>
+    b.textContent?.includes("File tree position"),
+  )!;
+  await act(async () => position.click());
+  const saved = JSON.parse(localStorage.getItem("duolo.filesPanel.prefs")!);
+  expect(saved).toMatchObject({ treePosition: "right", wordWrap: false });
+  expect(await treeIsLeft(saved)).toBe(false);
+  localStorage.removeItem("duolo.filesPanel.prefs");
 });
 
 it("hides git-only tabs and browses files without calling taskChanges for in-place (no-worktree) tasks", async () => {

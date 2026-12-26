@@ -103,7 +103,7 @@
   "files.filterPlaceholder": "Filter files…",
   "files.collapseAll": "Collapse all folders",
   "files.emptyTitle": "Open files appear here",
-  "files.emptyHint": "Pick a file from the tree on the right to preview it.",
+  "files.emptyHint": "Pick a file from the tree to preview it.",
   "files.noMatch": "No matching files",
   "files.truncated": "Showing the first 4,000 items",
   "files.linesShown": "Showing lines {from}–{to} of {total}.",

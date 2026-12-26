@@ -103,7 +103,7 @@
   "files.filterPlaceholder": "筛选文件…",
   "files.collapseAll": "折叠全部文件夹",
   "files.emptyTitle": "打开的文件会显示在这里",
-  "files.emptyHint": "在右侧文件树中点选文件即可预览内容。",
+  "files.emptyHint": "在文件树中点选文件即可预览内容。",
   "files.noMatch": "没有匹配的文件",
   "files.truncated": "仅显示前 4,000 项",
   "files.linesShown": "显示第 {from}–{to} 行，共 {total} 行。",

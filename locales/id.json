@@ -103,7 +103,7 @@
   "files.filterPlaceholder": "Filter berkas…",
   "files.collapseAll": "Ciutkan semua folder",
   "files.emptyTitle": "Berkas yang dibuka muncul di sini",
-  "files.emptyHint": "Pilih berkas dari pohon di sebelah kanan untuk pratinjau.",
+  "files.emptyHint": "Pilih berkas dari pohon untuk pratinjau.",
   "files.noMatch": "Tidak ada berkas yang cocok",
   "files.truncated": "Menampilkan 4.000 item pertama",
   "files.linesShown": "Menampilkan baris {from}–{to} dari {total}.",

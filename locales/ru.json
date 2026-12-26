@@ -103,7 +103,7 @@
   "files.filterPlaceholder": "Фильтр файлов…",
   "files.collapseAll": "Свернуть все папки",
   "files.emptyTitle": "Открытые файлы появятся здесь",
-  "files.emptyHint": "Выберите файл в дереве справа для предпросмотра.",
+  "files.emptyHint": "Выберите файл в дереве для предпросмотра.",
   "files.noMatch": "Подходящих файлов нет",
   "files.truncated": "Показаны первые 4 000 элементов",
   "files.linesShown": "Показаны строки {from}–{to} из {total}.",

@@ -103,7 +103,7 @@
   "files.filterPlaceholder": "ファイルを絞り込み…",
   "files.collapseAll": "すべてのフォルダを折りたたむ",
   "files.emptyTitle": "開いたファイルがここに表示されます",
-  "files.emptyHint": "右側のファイルツリーからファイルを選択してプレビューします。",
+  "files.emptyHint": "ファイルツリーからファイルを選択してプレビューします。",
   "files.noMatch": "一致するファイルがありません",
   "files.truncated": "最初の 4,000 件を表示しています",
   "files.linesShown": "{total} 行中 {from}～{to} 行を表示しています。",

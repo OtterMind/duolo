@@ -103,7 +103,7 @@
   "files.filterPlaceholder": "Dosyaları filtrele…",
   "files.collapseAll": "Tüm klasörleri daralt",
   "files.emptyTitle": "Açık dosyalar burada görünür",
-  "files.emptyHint": "Önizlemek için sağdaki ağaçtan bir dosya seçin.",
+  "files.emptyHint": "Önizlemek için ağaçtan bir dosya seçin.",
   "files.noMatch": "Eşleşen dosya yok",
   "files.truncated": "İlk 4.000 öğe gösteriliyor",
   "files.linesShown": "{total} satırdan {from}–{to} arası gösteriliyor.",

@@ -103,7 +103,7 @@
   "files.filterPlaceholder": "Dateien filtern…",
   "files.collapseAll": "Alle Ordner einklappen",
   "files.emptyTitle": "Geöffnete Dateien erscheinen hier",
-  "files.emptyHint": "Wähle rechts eine Datei aus dem Baum für die Vorschau.",
+  "files.emptyHint": "Wähle eine Datei aus dem Baum für die Vorschau.",
   "files.noMatch": "Keine passenden Dateien",
   "files.truncated": "Erste 4.000 Einträge werden angezeigt",
   "files.linesShown": "Zeilen {from}–{to} von {total}.",

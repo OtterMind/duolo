@@ -103,7 +103,7 @@
   "files.filterPlaceholder": "篩選檔案…",
   "files.collapseAll": "折疊所有資料夾",
   "files.emptyTitle": "開啟的檔案會顯示在這裡",
-  "files.emptyHint": "從右側檔案樹選擇檔案即可預覽內容。",
+  "files.emptyHint": "從檔案樹選擇檔案即可預覽內容。",
   "files.noMatch": "沒有符合的檔案",
   "files.truncated": "僅顯示前 4,000 項",
   "files.linesShown": "顯示第 {from}–{to} 行，共 {total} 行。",

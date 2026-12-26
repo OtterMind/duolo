@@ -103,7 +103,7 @@
   "files.filterPlaceholder": "Filtrar arquivos…",
   "files.collapseAll": "Recolher todas as pastas",
   "files.emptyTitle": "Os arquivos abertos aparecem aqui",
-  "files.emptyHint": "Selecione um arquivo na árvore à direita para visualizar.",
+  "files.emptyHint": "Selecione um arquivo na árvore para visualizar.",
   "files.noMatch": "Nenhum arquivo correspondente",
   "files.truncated": "Mostrando os primeiros 4.000 itens",
   "files.linesShown": "Mostrando as linhas {from}–{to} de {total}.",

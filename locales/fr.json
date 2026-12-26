@@ -103,7 +103,7 @@
   "files.filterPlaceholder": "Filtrer les fichiers…",
   "files.collapseAll": "Replier tous les dossiers",
   "files.emptyTitle": "Les fichiers ouverts apparaissent ici",
-  "files.emptyHint": "Sélectionnez un fichier dans l'arborescence à droite pour l'aperçu.",
+  "files.emptyHint": "Sélectionnez un fichier dans l'arborescence pour l'aperçu.",
   "files.noMatch": "Aucun fichier correspondant",
   "files.truncated": "Affichage des 4 000 premiers éléments",
   "files.linesShown": "Lignes {from} à {to} sur {total}.",

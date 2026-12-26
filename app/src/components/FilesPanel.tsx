@@ -40,6 +40,9 @@ import { useOptionalTaskContext } from "./TaskContext";
 const DocumentMarkdown = lazy(() => import("./DocumentMarkdown"));
 
 const PREFS_KEY = "duolo.filesPanel.prefs";
+// Version 2 moved the default tree position from right to left. Older saves stored "right" along with any other
+// preference, so it says nothing about what the user chose and falls back to the new default.
+const PREFS_VERSION = 2;
 
 interface ViewerPrefs {
   treePosition: "right" | "left";
@@ -51,7 +54,7 @@ interface ViewerPrefs {
 }
 
 const DEFAULT_PREFS: ViewerPrefs = {
-  treePosition: "right",
+  treePosition: "left",
   wordWrap: true,
   showWhitespace: false,
   scrollPastEnd: false,
@@ -63,7 +66,7 @@ function loadPrefs(): ViewerPrefs {
     const raw = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "null");
     if (!raw || typeof raw !== "object") return DEFAULT_PREFS;
     return {
-      treePosition: raw.treePosition === "left" ? "left" : "right",
+      treePosition: raw.version === PREFS_VERSION && raw.treePosition === "right" ? "right" : "left",
       wordWrap: typeof raw.wordWrap === "boolean" ? raw.wordWrap : true,
       showWhitespace: typeof raw.showWhitespace === "boolean" ? raw.showWhitespace : false,
       scrollPastEnd: typeof raw.scrollPastEnd === "boolean" ? raw.scrollPastEnd : false,
@@ -76,7 +79,7 @@ function loadPrefs(): ViewerPrefs {
 
 function savePrefs(prefs: ViewerPrefs) {
   try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...prefs, version: PREFS_VERSION }));
   } catch {
     // Storage unavailable (private mode or quota).
   }

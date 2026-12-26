@@ -103,7 +103,7 @@
   "files.filterPlaceholder": "파일 필터링…",
   "files.collapseAll": "모든 폴더 접기",
   "files.emptyTitle": "열린 파일이 여기에 표시됩니다",
-  "files.emptyHint": "오른쪽 파일 트리에서 파일을 선택해 미리 보세요.",
+  "files.emptyHint": "파일 트리에서 파일을 선택해 미리 보세요.",
   "files.noMatch": "일치하는 파일이 없습니다",
   "files.truncated": "처음 4,000개 항목만 표시합니다",
   "files.linesShown": "전체 {total}줄 중 {from}–{to}줄을 표시합니다.",

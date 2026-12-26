@@ -103,7 +103,7 @@
   "files.filterPlaceholder": "Filtra file…",
   "files.collapseAll": "Comprimi tutte le cartelle",
   "files.emptyTitle": "I file aperti appaiono qui",
-  "files.emptyHint": "Seleziona un file dall'albero a destra per l'anteprima.",
+  "files.emptyHint": "Seleziona un file dall'albero per l'anteprima.",
   "files.noMatch": "Nessun file corrispondente",
   "files.truncated": "Visualizzati i primi 4.000 elementi",
   "files.linesShown": "Righe {from}–{to} di {total}.",

@@ -103,7 +103,7 @@
   "files.filterPlaceholder": "Lọc tệp…",
   "files.collapseAll": "Thu gọn tất cả thư mục",
   "files.emptyTitle": "Các tệp đang mở sẽ hiện ở đây",
-  "files.emptyHint": "Chọn một tệp từ cây bên phải để xem trước.",
+  "files.emptyHint": "Chọn một tệp từ cây để xem trước.",
   "files.noMatch": "Không có tệp phù hợp",
   "files.truncated": "Hiển thị 4.000 mục đầu tiên",
   "files.linesShown": "Đang hiển thị dòng {from}–{to} trên tổng số {total}.",

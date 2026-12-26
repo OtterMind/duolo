@@ -2010,6 +2010,62 @@ pub fn log(message: String) {
     eprintln!("[ui] {message}");
 }
 
+/// Records an exception in the UI (`duolo_core::errors`); its text goes to [`log`].
+#[tauri::command]
+pub fn ui_error(error: duolo_core::errors::UiError) {
+    duolo_core::errors::ui(error);
+}
+
+/// Records that a command the UI called failed: its name and the error's kind.
+#[tauri::command]
+pub fn command_failed(name: String, code: String, cause: Option<String>) {
+    duolo_core::errors::failure(&format!("command.{name}"), &code, cause.as_deref());
+}
+
+/// Whether error records are sent to Duolo's developers (docs/error-reporting.md).
+#[tauri::command]
+pub fn error_reports(state: State<'_, AppState>) -> duolo_core::reports::State {
+    duolo_host::reports::current_state(&state)
+}
+
+#[tauri::command]
+pub async fn set_error_reports(app: AppHandle, on: bool) -> Res<()> {
+    blocking(app, move |state| duolo_host::reports::set_enabled(state, on)).await
+}
+
+/// The user saw that errors are sent.
+#[tauri::command]
+pub fn error_reports_told(state: State<'_, AppState>) -> Res<()> {
+    Ok(duolo_host::reports::told(&state)?)
+}
+
+#[tauri::command]
+pub fn sent_error_reports(state: State<'_, AppState>) -> Vec<duolo_core::reports::Sent> {
+    duolo_host::reports::history(&state)
+}
+
+/// The logs to send to Duolo's developers, for the user to look through first.
+#[tauri::command]
+pub async fn diagnostics(app: AppHandle) -> Res<duolo_host::reports::Bundle> {
+    blocking(app, |state| Ok(duolo_host::reports::bundle(state))).await
+}
+
+/// Sends them as the user left them; returns the number to quote.
+#[tauri::command]
+pub async fn send_diagnostics(app: AppHandle, text: String) -> Res<String> {
+    blocking(app, move |state| duolo_host::reports::send_bundle(state, &text)).await
+}
+
+#[tauri::command]
+pub fn sent_diagnostics(state: State<'_, AppState>) -> Vec<duolo_host::reports::SentBundle> {
+    duolo_host::reports::bundles_sent(&state)
+}
+
+#[tauri::command]
+pub async fn delete_diagnostics(app: AppHandle, id: String) -> Res<()> {
+    blocking(app, move |state| duolo_host::reports::delete_bundle(state, &id)).await
+}
+
 /// The UI got the request to quit and handles it (see `request_quit`). Waits its turn behind the other commands
 /// (`crate::in_order`), as the `quit_options` it asks for next: while those are stuck, the system's dialog must ask.
 #[tauri::command]

@@ -73,6 +73,10 @@ pub enum UserError {
     RewindFilesFailed { reason: String },
     #[error("too many images in one message")]
     TooManyImages,
+    #[error("cannot reach the Duolo server")]
+    ServerUnreachable,
+    #[error("too many logs sent from this network within an hour")]
+    TooManyBundles,
     #[error("this agent cannot run in chat mode")]
     ChatUnsupported,
     #[error("this agent's chat mode cannot continue a conversation started in its terminal")]
@@ -437,6 +441,8 @@ impl UserError {
             Self::RewindFailed { .. } => "rewindFailed",
             Self::RewindFilesFailed { .. } => "rewindFilesFailed",
             Self::TooManyImages => "tooManyImages",
+            Self::ServerUnreachable => "serverUnreachable",
+            Self::TooManyBundles => "tooManyBundles",
             Self::ChatUnsupported => "chatUnsupported",
             Self::ChatCannotContinue => "chatCannotContinue",
             Self::TerminalCannotContinue => "terminalCannotContinue",
@@ -875,6 +881,8 @@ mod tests {
             UserError::RewindFailed { reason: "x".into() },
             UserError::RewindFilesFailed { reason: "x".into() },
             UserError::TooManyImages,
+            UserError::ServerUnreachable,
+            UserError::TooManyBundles,
             UserError::ChatUnsupported,
             UserError::ChatCannotContinue,
             UserError::TerminalCannotContinue,

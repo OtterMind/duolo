@@ -499,6 +499,11 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
 - **读不到 Agent 说话的任务**：终端里运行、Duolo 读不了它对话记录的 Agent（总览里任务的 `repliesUnseen`），
   对话里只有电脑替你记下的你发的话；对话顶部说明这一点，请用户到电脑上看，不显示加载中。
 
+## 错误报告
+
+崩溃按 `mobile/contract/reports.json` 的格式发给 Duolo 的开发者，两端行为一致：用户看过提示前不发，设置里能关、能看发送过的内容，
+一天最多一次，用自托管服务器时不发。见 [error-reporting.md](error-reporting.md)。
+
 ## 多语言
 
 和桌面端完全一致，规范见 [i18n.md](i18n.md)：

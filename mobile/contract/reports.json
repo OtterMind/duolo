@@ -1,0 +1,100 @@
+{
+  "comment": "Error reports as clients send them to POST /v1/reports (docs/error-reporting.md). The desktop (duolo-core reports.rs), the phones and the server (server/src/reports.ts) are tested against these.",
+  "officialServers": ["https://duolo.ottermind.cn", "https://duo.ottermind.cn", "https://duolo.io"],
+  "accepted": [
+    {
+      "day": "2026-12-26",
+      "count": 3,
+      "record": {
+        "version": "0.3.0",
+        "os": "macos",
+        "arch": "aarch64",
+        "program": "app",
+        "actions": ["create_task", "attach"],
+        "kind": "panic",
+        "at": "crates/duolo-core/src/log.rs:12:5",
+        "message": "a literal",
+        "frames": [{ "module": "Duolo", "offset": 132264 }, { "module": "libsystem_c.dylib", "offset": 10, "name": "abort" }]
+      }
+    },
+    {
+      "day": "2026-12-26",
+      "count": 1,
+      "record": {
+        "version": "0.3.0",
+        "os": "windows",
+        "arch": "x86_64",
+        "program": "app",
+        "kind": "ui",
+        "source": "pane",
+        "name": "TypeError",
+        "frames": [{ "name": "save", "file": "index-a1.js", "line": 1, "column": 3412 }],
+        "components": [{ "file": "index-a1.js", "line": 1, "column": 99 }]
+      }
+    },
+    {
+      "day": "2026-12-26",
+      "count": 1,
+      "record": {
+        "version": "0.3.0",
+        "os": "linux",
+        "arch": "x86_64",
+        "program": "serve",
+        "kind": "failure",
+        "name": "command.create_task",
+        "code": "internal",
+        "cause": "io.PermissionDenied"
+      }
+    },
+    {
+      "day": "2026-12-26",
+      "count": 1,
+      "record": {
+        "version": "0.3.0",
+        "os": "ios",
+        "arch": "arm64",
+        "program": "phone",
+        "kind": "native",
+        "exception": "SIGSEGV",
+        "frames": [{ "module": "Duolo", "offset": 4096 }]
+      }
+    },
+    {
+      "day": "2026-12-26",
+      "count": 1,
+      "record": { "version": "0.3.0", "os": "macos", "arch": "aarch64", "program": "app", "kind": "unclean_exit" }
+    },
+    {
+      "day": "2026-12-26",
+      "count": 1,
+      "record": {
+        "version": "0.3.0",
+        "os": "android",
+        "arch": "arm64_v8a",
+        "program": "phone",
+        "kind": "ui",
+        "source": "uncaught",
+        "name": "IllegalStateException",
+        "frames": [{ "name": "io.duolo.app.AppModel.onStart", "file": "AppModel.kt", "line": 730, "column": 0 }]
+      }
+    },
+    {
+      "day": "2026-12-26",
+      "count": 2,
+      "record": {
+        "version": "0.3.0",
+        "os": "android",
+        "arch": "arm64_v8a",
+        "program": "phone",
+        "kind": "native",
+        "exception": "ANR",
+        "frames": []
+      }
+    }
+  ],
+  "refused": [
+    { "why": "a field nobody defined", "change": { "path": "/Users/someone/repo" } },
+    { "why": "an action that is not a name", "change": { "actions": ["open /Users/someone/repo"] } },
+    { "why": "a version that is not one", "change": { "version": "0.3.0 on Anna's Mac" } }
+  ]
+}

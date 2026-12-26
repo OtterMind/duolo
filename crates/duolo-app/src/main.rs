@@ -7,6 +7,7 @@ mod alerts;
 mod awake;
 mod background;
 mod commands;
+mod crashes;
 mod documents;
 mod host_ui;
 mod hosts;
@@ -148,6 +149,7 @@ fn main() {
         Err(err) => return cannot_start(&err),
     };
     platform::log_stderr(&paths.logs());
+    duolo_core::errors::install(&paths, duolo_core::errors::Program::App);
     let mut engine = match Engine::open(paths) {
         Ok(engine) => engine,
         Err(err) => return cannot_start(&err),
@@ -229,7 +231,8 @@ fn main() {
             agent_updates::init(app.handle());
             // Here, not in `main`: a second launch handed to the running one by the single-instance plugin never
             // gets this far, and must not look like the running one having crashed.
-            uptime::start(app.state::<AppState>().paths().root().to_path_buf());
+            let paths = app.state::<AppState>().paths().clone();
+            crashes::start(paths.reports(), uptime::start(paths.root().to_path_buf()));
             first_launch_size(app);
             themed_background(app);
             // The window starts hidden (tauri.conf.json): started at login it stays in the background.
@@ -552,6 +555,16 @@ fn main() {
             commands::request_system_permission,
             commands::voice_finish,
             commands::log,
+            commands::ui_error,
+            commands::command_failed,
+            commands::error_reports,
+            commands::set_error_reports,
+            commands::error_reports_told,
+            commands::sent_error_reports,
+            commands::diagnostics,
+            commands::send_diagnostics,
+            commands::sent_diagnostics,
+            commands::delete_diagnostics,
             commands::quit,
             commands::quit_seen,
             commands::get_language,
@@ -595,13 +608,16 @@ fn context() -> tauri::Context {
 
 /// The UI's commands, each also raising the host's [`duolo_host::HostState::changed`] (but those it polls, see
 /// [`duolo_host::QUIET_COMMANDS`]): what a command changes shows in the next snapshot without waiting for the snapshot
-/// loop's idle pace.
+/// loop's idle pace. Their names go with the records of errors that follow (`duolo_core::errors::action`).
 fn with_changes(
     handler: impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static,
 ) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     move |invoke| {
         let app = invoke.message.webview().app_handle().clone();
         let quiet = duolo_host::QUIET_COMMANDS.contains(&invoke.message.command());
+        if !quiet {
+            duolo_core::errors::action(invoke.message.command());
+        }
         let handled = handler(invoke);
         // After a command that ran right here. One that goes on in the background (an async command) is shown as the
         // engine raises its changes: saved state, recorded events, agents started.

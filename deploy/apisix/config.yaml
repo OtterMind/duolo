@@ -11,10 +11,16 @@ deployment:
     config_provider: yaml
 nginx_config:
   error_log_level: crit
+  # Error reports and logs users send (server/src/reports.ts) are logged without the address they came from.
+  http_configuration_snippet: |
+    map $request_uri $duolo_log_addr {
+        ~^/v1/(reports|diagnostics)([/?]|$) "-";
+        default $remote_addr;
+    }
   http:
     # 手机和电脑的长连接（WebSocket）一直开着。
     keepalive_timeout: 75s
-    access_log_format: '$remote_addr [$time_local] $host "$request_method $uri $server_protocol" $status $body_bytes_sent $request_time $upstream_status'
+    access_log_format: '$duolo_log_addr [$time_local] $host "$request_method $uri $server_protocol" $status $body_bytes_sent $request_time $upstream_status'
     # 请求来自本机的 Nginx（经过 Docker 的网关）：信任它给的客户端地址。
     real_ip_header: X-Forwarded-For
     real_ip_from:

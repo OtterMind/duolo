@@ -80,6 +80,13 @@ final class AppModel {
     var checkingSignIn = false
     @ObservationIgnored let accountStore: any AccountStore = AccountKeychain()
 
+    // MARK: Error reports (AppModel+Reports.swift)
+
+    var errorReportsOn = true
+    var errorReportsTold = false
+    @ObservationIgnored let errorReports = ErrorReportQueue(file: .applicationSupportDirectory.appending(path: "reports.json"))
+    @ObservationIgnored let crashes = CrashReceiver()
+
     struct OpenedTask {
         let id: Int64
         /// Its timeline, read from the store a little at a time.
@@ -159,6 +166,7 @@ final class AppModel {
         appearance = UserDefaults.standard.string(forKey: "appearance") ?? "dark"
         t = Self.localizer(UserDefaults.standard.string(forKey: "language") ?? "auto")
         loadAppUpdate()
+        loadErrorReports()
         reloadComputers()
         pushKeys.removeLegacyCredentials()
         for computer in computers {
@@ -553,6 +561,7 @@ final class AppModel {
         foreground = true
         warmVoice()
         checkForAppUpdate()
+        sendErrorReports()
         Task { await refreshAccount() }
         Task {
             await engine?.start()

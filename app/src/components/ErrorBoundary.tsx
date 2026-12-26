@@ -1,8 +1,9 @@
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Component, useState, type ErrorInfo, type ReactNode } from "react";
 import { RotateCw, TriangleAlert } from "lucide-react";
 
 import { useT } from "../i18n";
-import { api } from "../lib/api";
+import { reportError } from "../lib/errorReport";
+import { LogsDialog } from "./ErrorReports";
 
 interface Props {
   /** `window`: the whole window failed, the way on is reloading it; `pane`: one task's page, the rest keeps working;
@@ -26,8 +27,7 @@ export class ErrorBoundary extends Component<Props, { error: Error | null }> {
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
-    const stack = error instanceof Error && error.stack ? `\n${error.stack}` : "";
-    api.log(`render (${this.props.scope}): ${String(error)}${stack}${info.componentStack ?? ""}`);
+    reportError(this.props.scope, error, `render (${this.props.scope}): ${String(error)}`, info.componentStack ?? "");
   }
 
   render() {
@@ -43,6 +43,7 @@ const TITLES = { window: "crash.window", pane: "crash.pane", plugin: "crash.plug
 
 function Crashed({ scope, error, onRetry, onClose }: Omit<Props, "children"> & { error: Error; onRetry(): void }) {
   const t = useT();
+  const [logs, setLogs] = useState(false);
   return (
     <div className={`crashed is-${scope}`} role="alert">
       <TriangleAlert size={20} strokeWidth={1.75} className="dim" />
@@ -52,6 +53,8 @@ function Crashed({ scope, error, onRetry, onClose }: Omit<Props, "children"> & {
         <RotateCw size={12} strokeWidth={1.75} />
         {t(scope === "window" ? "crash.reload" : "crash.retry")}
       </button>
+      <button className="btn small" onClick={() => setLogs(true)}>{t("logs.send")}</button>
+      {logs && <LogsDialog onClose={() => setLogs(false)} />}
       {onClose && (
         <button className="btn" onClick={onClose}>
           {t("common.collapse")}

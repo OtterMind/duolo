@@ -151,6 +151,12 @@ host_commands! {
         Ok(crate::wsl::drive_mounts(&std::fs::read_to_string("/proc/mounts")?))
     }
 
+    /// The error records of a remote host, which the desktop sends with its own (`reports`).
+    fn take_error_reports(host) -> Vec<duolo_core::reports::Report> {
+        let paths = host.engine().paths().clone();
+        Ok(crate::reports::take(&paths))
+    }
+
     /// The desktop's language, for a remote host: what it says for the user and the language its agents reply in
     /// follow the desktop, not the host's own settings or system.
     fn set_locale(host, locale: String) -> () {

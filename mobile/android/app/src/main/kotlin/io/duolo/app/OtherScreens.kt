@@ -41,6 +41,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -229,7 +233,13 @@ private fun SettingsItem(icon: Int, label: String, note: Pair<String, Color>? = 
     note?.let { (text, color) -> Label(text, size = 13.sp, weight = FontWeight.SemiBold, color = color, maxLines = 1) }
 }
 
-// ---- 设置 ----
+// ---- Settings ----
+
+/** As the server gets it: fields without a value left out. */
+private val SENT_JSON = Json {
+    prettyPrint = true
+    explicitNulls = false
+}
 
 /**
  * The Settings tab of the home screen ([HomeScreen]): the computers, the computer's scheduled tasks and AI accounts, then the
@@ -246,6 +256,7 @@ fun SettingsScreen(addComputer: () -> Unit, accounts: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     var licenses by rememberSaveable { mutableStateOf(false) }
     BackHandler(licenses) { licenses = false }
+    var sentReports by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -309,12 +320,43 @@ fun SettingsScreen(addComputer: () -> Unit, accounts: () -> Unit) {
                     Link(t("mobile.settings.disconnect"), palette.bad) { disconnecting = computer }
                 }
                 HorizontalDivider(Modifier.padding(vertical = 12.dp), color = palette.line)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Label(t("reports.toggle"))
+                        Label(t(if (model.errorReportsPossible) "reports.toggleHint" else "reports.otherServer"), size = 13.sp, color = palette.dim)
+                    }
+                    Switch(
+                        model.errorReportsOn && model.errorReportsPossible, model::setErrorReports,
+                        Modifier.semantics { contentDescription = t("reports.toggle") }, enabled = model.errorReportsPossible,
+                        colors = SwitchDefaults.colors(checkedTrackColor = palette.green, checkedThumbColor = Color.White),
+                    )
+                }
+                Link(t("reports.sent")) {
+                    scope.launch {
+                        val sent = model.sentErrorReports()
+                        sentReports = if (sent.isEmpty()) "" else SENT_JSON.encodeToString(sent)
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 12.dp), color = palette.line)
                 model.appUpdate?.let { offer -> Link(t("mobile.settings.update", "version" to offer.version), palette.greenText) { model.openAppUpdate(offer) } }
                 PrivacyPolicyLink()
                 Link(t("mobile.settings.licenses")) { licenses = true }
                 Label(t("mobile.settings.version", "version" to BuildConfig.VERSION_NAME), Modifier.padding(bottom = 16.dp), size = 13.sp, color = palette.dim)
             }
         }
+    }
+    sentReports?.let { text ->
+        AlertDialog(
+            onDismissRequest = { sentReports = null },
+            title = { Label(t("reports.sent"), size = 18.sp, weight = FontWeight.SemiBold) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Label(t(if (text.isEmpty()) "reports.none" else "reports.sentHint"), size = 14.sp, color = palette.muted)
+                    Text(text, color = palette.text, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 16.sp)
+                }
+            },
+            confirmButton = { TextButton({ sentReports = null }) { Label(t("common.done"), weight = FontWeight.Medium) } },
+        )
     }
     disconnecting?.let { computer ->
         AlertDialog(

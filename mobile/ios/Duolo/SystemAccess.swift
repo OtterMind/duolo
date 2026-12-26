@@ -133,3 +133,49 @@ struct AppUpdateReminder: View {
         }
     }
 }
+
+/// Over the tab bar until answered: errors are reported to Duolo's developers. Nothing is sent before.
+struct ErrorReportsNotice: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if model.errorReportsNotice {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(model.t("reports.notice")).font(.footnote)
+                HStack(spacing: 20) {
+                    Spacer()
+                    Button(model.t("reports.turnOff")) { model.setErrorReports(false) }.foregroundStyle(Color.secondary)
+                    Button(model.t("notice.ok")) { model.toldAboutErrorReports() }
+                }
+                .font(.footnote.weight(.semibold))
+            }
+            .padding(12)
+            .background(Palette.raised, in: .rect(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Palette.line))
+            .padding(.horizontal, 16).padding(.bottom, 8)
+        }
+    }
+}
+
+/// What was sent, exactly as it was.
+struct SentErrorReports: View {
+    @Environment(AppModel.self) private var model
+    @State private var text: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(model.t("reports.sent")).font(.app(17, .semibold))
+                Text(model.t(text == nil ? "reports.none" : "reports.sentHint")).foregroundStyle(Color.secondary)
+                if let text { Text(text).font(.code(12)).textSelection(.enabled) }
+            }
+            .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .task {
+            let sent = await model.errorReports.sent
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            if !sent.isEmpty { text = (try? encoder.encode(sent)).map { String(decoding: $0, as: UTF8.self) } }
+        }
+    }
+}

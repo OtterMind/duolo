@@ -27,6 +27,7 @@ import { closeShell } from "../lib/terminals";
 import { api, type AppUpdate, type NativeView, type PluginEntry, type Snapshot, type Task } from "../lib/api";
 import { allTasks, findTask, isLive, listOf, reviewState, userProjects, writerOf } from "../lib/format";
 import type { AgentUpdate } from "../lib/agentUpdates";
+import { LogsDialog } from "./ErrorReports";
 import { UpdatesButton } from "./UpdatesButton";
 import type { ConfirmSpec } from "./Confirm";
 import type { View } from "../App";
@@ -161,6 +162,8 @@ export function Sidebar(props: Props) {
   // A plugin's window over the app: for a project and maybe one of its tasks, or for the whole app (no project).
   const views = useViews();
   const [opened, setOpened] = useState<{ view: NativeView; project: string | null; task: number | null } | null>(null);
+  /** Logs a plugin window asked for: told the number once they are sent. */
+  const [logs, setLogs] = useState<((id: string | null) => void) | null>(null);
   // What plugins put in the project and task menus, at the top and at the bottom: the entries opening a window this
   // app draws.
   const drawn = (entry: PluginEntry) => !!entry.panel.native && WINDOWS.has(entry.panel.native);
@@ -653,9 +656,11 @@ export function Sidebar(props: Props) {
         // A new window for another view, project or task: the database's starts on the task it was opened for.
         const key = `${opened.view}:${opened.project ?? ""}:${opened.task ?? ""}`;
         return (
-          <Window key={key} ctx={ctx} project={project} projects={projects} task={opened.task} onDone={() => setOpened(null)} />
+          <Window key={key} ctx={ctx} project={project} projects={projects} task={opened.task} onDone={() => setOpened(null)}
+            sendLogs={() => new Promise((done) => setLogs(() => done))} />
         );
       })()}
+      {logs && <LogsDialog onClose={(id) => { setLogs(null); logs(id); }} />}
       {/* On the page, not in the sidebar: its stacking context (for the wallpaper) would keep them under the rest. */}
       {(() => {
         const project = projects.find((p) => p.id === setupOf);

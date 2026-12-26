@@ -17,6 +17,7 @@ import { App } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { loadPluginWindows } from "./components/PluginGuard";
 import { I18nProvider, loadInitialLocale } from "./i18n";
+import { reportError } from "./lib/errorReport";
 import { parkFocusOffInput } from "./lib/focus";
 import { onVisibility } from "./lib/visibility";
 import { isMac } from "./lib/platform";
@@ -38,10 +39,10 @@ onVisibility((visible) => {
   api.pageVisible(visible);
 });
 
-// 界面报错转给后端写日志。
+// Errors nothing caught go to the backend's log.
 const report = api.log;
-window.addEventListener("error", (e) => report(`${e.message} @ ${e.filename}:${e.lineno}`));
-window.addEventListener("unhandledrejection", (e) => report(`unhandled: ${String(e.reason)}`));
+window.addEventListener("error", (e) => reportError("uncaught", e.error, `${e.message} @ ${e.filename}:${e.lineno}`));
+window.addEventListener("unhandledrejection", (e) => reportError("unhandled", e.reason, `unhandled: ${String(e.reason)}`));
 
 // The terminal measures its cells by the glyphs, so the fonts load before one is created; the agents' icons too, so
 // their initials don't flash first. The theme is applied before the first render too, so a light theme doesn't flash

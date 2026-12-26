@@ -3878,6 +3878,35 @@ body.is-dragging-pane * {
   user-select: text;
 }
 
+/* Error reports and logs (ErrorReports.tsx) */
+.reports-notice p {
+  margin: 0;
+}
+.dialog.reports-dialog {
+  width: 720px;
+  max-width: calc(100vw - 32px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.reports-dialog h2 {
+  margin: 0;
+}
+.reports-text,
+.reports-text.text-input {
+  height: min(420px, calc(100vh - 280px));
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  resize: none;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.dialog p.reports-error {
+  color: var(--danger-text);
+}
+
 /* 右键菜单：跟着鼠标，挂在 body 上 */
 .context-menu {
   position: fixed;

@@ -18,6 +18,7 @@ chrono = "0.4"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+ureq.workspace = true
 uuid.workspace = true
 duolo-core.workspace = true
 duolo-engine.workspace = true

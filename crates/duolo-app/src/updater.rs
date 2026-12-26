@@ -247,6 +247,7 @@ async fn download(app: AppHandle, update: Update) {
     }
     if let Err(err) = result {
         eprintln!("update download: {err:#}");
+        duolo_core::errors::failed("update.download", &err);
         lock(&pending.schedule).record(SystemTime::now(), false);
     }
 }

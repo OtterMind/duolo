@@ -29,6 +29,7 @@ it("shows a task page that failed to render in place of it, logs it, and keeps t
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   const log = vi.spyOn(api, "log").mockImplementation(() => {});
+  const record = vi.spyOn(api, "uiError").mockImplementation(() => {});
   // React reports a caught render error to the console as well.
   const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
@@ -38,6 +39,10 @@ it("shows a task page that failed to render in place of it, logs it, and keeps t
     expect(alert?.textContent).toContain("invalid group specifier name");
     expect(log).toHaveBeenCalledWith(expect.stringContaining("render (pane): SyntaxError"));
     expect(log.mock.calls[0][0]).toContain("Page");
+    const [recorded] = record.mock.calls[0];
+    expect(recorded).toMatchObject({ source: "pane", name: "SyntaxError" });
+    expect(recorded.components[0]).toMatchObject({ name: "Page" });
+    expect(JSON.stringify(recorded)).not.toContain("invalid group");
 
     broken = false;
     act(() => alert!.querySelector("button")!.click());
@@ -47,6 +52,7 @@ it("shows a task page that failed to render in place of it, logs it, and keeps t
     act(() => root.unmount());
     host.remove();
     log.mockRestore();
+    record.mockRestore();
     quiet.mockRestore();
   }
 });

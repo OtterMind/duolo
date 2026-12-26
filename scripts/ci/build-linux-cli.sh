@@ -15,6 +15,9 @@ docker run --rm \
   -v "$registry:/cargo/registry" \
   -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/src/target/glibc-2.31 \
   -e PROFILE="$profile" -e OWNER="$(id -u):$(id -g)" \
+  -e DUOLO_VERSION="${DUOLO_VERSION:-}" \
+  -e CARGO_PROFILE_RELEASE_DEBUG="${CARGO_PROFILE_RELEASE_DEBUG:-false}" \
+  -e CARGO_PROFILE_RELEASE_STRIP="${CARGO_PROFILE_RELEASE_STRIP:-symbols}" \
   "$image" bash -euo pipefail -c '
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq

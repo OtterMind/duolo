@@ -120,6 +120,11 @@ impl Paths {
         self.root.join("logs")
     }
 
+    /// Error records waiting to be sent and those sent ([`crate::reports`]).
+    pub fn reports(&self) -> PathBuf {
+        self.root.join("reports")
+    }
+
     /// Images sent with messages, one file each, named by their id ([`crate::Image::file_name`]).
     pub fn attachments(&self) -> PathBuf {
         self.root.join("attachments")

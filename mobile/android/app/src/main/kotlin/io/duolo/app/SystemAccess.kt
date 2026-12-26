@@ -11,6 +11,10 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -186,5 +190,23 @@ fun AppUpdateReminder() {
         )
         Label(model.t("mobile.update.action"), Modifier.clickable { model.openAppUpdate(offer) }.padding(8.dp), size = 13.sp, color = palette.greenText)
         IconButton(R.drawable.ic_x, model.t("mobile.update.dismiss")) { model.dismissAppUpdate(offer) }
+    }
+}
+
+/** Over the tab bar until answered: errors are reported to Duolo's developers. Nothing is sent before. */
+@Composable
+fun ErrorReportsNotice() {
+    val model = LocalModel.current
+    if (!model.errorReportsNotice) return
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(shape).background(palette.raised).border(1.dp, palette.line, shape)
+            .padding(start = 12.dp, top = 12.dp, end = 12.dp),
+    ) {
+        Label(model.t("reports.notice"), size = 13.sp)
+        Row(Modifier.align(Alignment.End)) {
+            Label(model.t("reports.turnOff"), Modifier.clickable { model.setErrorReports(false) }.padding(12.dp), size = 13.sp, color = palette.muted)
+            Label(model.t("notice.ok"), Modifier.clickable { model.toldAboutErrorReports() }.padding(12.dp), size = 13.sp, color = palette.greenText)
+        }
     }
 }

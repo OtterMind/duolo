@@ -174,6 +174,7 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
   没登录过时先领一个匿名身份（`~/.duolo/account.json`）。三个系统同一套，没有本机识别。
 - 日志：从桌面打开的应用没有地方看标准错误，桌面应用启动时把它接到 `~/.duolo/logs/duolo.log`（每行带 UTC 时间，
   超过 1 MB 换到 `duolo.log.1`，`duolo_core::log`）；从终端启动时仍输出到终端。连手机的日志在 `link.log`。
+  Duolo 自己的崩溃和界面异常另外在 `errors.log` 里各记一条不含错误原文的记录（`duolo_core::errors`），待发送和已发送的在 `~/.duolo/reports/`，见 [error-reporting.md](error-reporting.md)。
 
 ## 聊天模式
 

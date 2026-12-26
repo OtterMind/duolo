@@ -318,8 +318,7 @@ mod tests {
         );
         // One that is there says itself where it ends.
         let dir = tempfile::tempdir().unwrap();
-        let odd = dir.path().join("my /keys");
-        std::fs::create_dir_all(odd.parent().unwrap()).unwrap();
+        let odd = dir.path().join("my ~keys");
         std::fs::write(&odd, "").unwrap();
         assert_eq!(listed(&format!("{} /c", odd.display()), "none"), [odd, PathBuf::from("/c")]);
     }

@@ -9241,7 +9241,7 @@ html[data-page-hidden] :is(
   border-left: 0;
 }
 
-/* Workspace Files tab (left read-only code viewer, right filterable tree with git dots) */
+/* Workspace Files tab: open files as tabs, the viewer or editor, and a filterable tree with git dots */
 .files-panel {
   flex: 1 1 0;
   min-height: 0;
@@ -9434,6 +9434,378 @@ html[data-page-hidden] :is(
   color: var(--muted);
   font-size: 12px;
 }
+/* A page beside the notes above it, or beside its own source. */
+.files-page-col {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* The text editor, and next to it the preview when both are shown. */
+.files-both {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+}
+.files-both > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.files-both > * + * {
+  border-left: 1px solid var(--line);
+}
+.files-conflict {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(var(--need-rgb), 0.12);
+  color: var(--text);
+  font-size: 12px;
+}
+.files-conflict > .grow {
+  min-width: 180px;
+}
+.files-tabs {
+  flex: none;
+  display: flex;
+  height: 32px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--line);
+}
+.files-tab {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 72px;
+  max-width: 180px;
+  padding: 0 6px 0 12px;
+  border-right: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: default;
+}
+.files-tab > .ellipsis {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.files-tab:hover {
+  background: var(--hover);
+}
+.files-tab.is-on {
+  background: var(--active);
+  color: var(--text);
+}
+.files-tab.is-passing > .ellipsis {
+  font-style: italic;
+}
+.files-tab-close {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  color: var(--dim);
+}
+.files-tab-close:hover {
+  background: var(--control-hover);
+  color: var(--text);
+}
+.files-tab:not(:hover):not(.is-on) .files-tab-close > svg {
+  visibility: hidden;
+}
+/* A dot in the place of the close button while there are unsaved changes; the button is back under the pointer. */
+.files-tab.is-unsaved:not(:hover) .files-tab-close > svg {
+  visibility: hidden;
+}
+.files-tab.is-unsaved:not(:hover) .files-tab-close::before,
+.notes-unsaved {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-soft);
+}
+.files-name-input {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--focus);
+  border-radius: 4px;
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+.tok-heading { color: var(--text-strong); font-weight: 600; }
+.tok-strong { font-weight: 600; }
+.tok-em { font-style: italic; }
+.tok-strike { text-decoration: line-through; }
+.code-editor {
+  min-height: 0;
+  overflow: hidden;
+}
+.code-editor .cm-editor {
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+}
+.code-editor .cm-editor.cm-focused {
+  outline: none;
+}
+.code-editor .cm-scroller {
+  font-family: var(--mono);
+  line-height: 1.55;
+}
+.code-editor .cm-content {
+  padding: 8px 0;
+  caret-color: var(--text);
+}
+.code-editor .cm-line {
+  padding: 0 12px 0 8px;
+}
+.code-editor .cm-editor .cm-cursor,
+.code-editor .cm-editor .cm-dropCursor {
+  border-left-color: var(--text);
+}
+.code-editor .cm-editor .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: var(--selection);
+}
+.code-editor .cm-editor .cm-gutters {
+  border-right: 0;
+  background: var(--bg);
+  color: var(--dim);
+}
+.code-editor .cm-editor .cm-lineNumbers .cm-gutterElement {
+  min-width: 34px;
+  padding: 0 4px 0 8px;
+}
+.code-editor .cm-editor .cm-foldGutter .cm-gutterElement {
+  color: var(--dim);
+  cursor: default;
+}
+/* See-through, or it would cover the selection drawn below the text. */
+.code-editor .cm-editor .cm-activeLine {
+  background: rgba(var(--tint-rgb), 0.04);
+}
+.code-editor .cm-editor .cm-activeLineGutter {
+  background: transparent;
+  color: var(--text-soft);
+}
+.code-editor .cm-editor .cm-selectionMatch,
+.code-editor .cm-editor .cm-matchingBracket {
+  background: rgba(var(--focus-rgb), 0.22);
+}
+.code-editor .cm-editor .cm-nonmatchingBracket {
+  background: rgba(var(--danger-rgb), 0.22);
+}
+.code-editor .cm-editor .cm-searchMatch {
+  background: rgba(var(--need-rgb), 0.28);
+}
+.code-editor .cm-editor .cm-searchMatch-selected {
+  background: rgba(var(--need-rgb), 0.55);
+}
+.code-editor .cm-editor .cm-foldPlaceholder {
+  border: 1px solid var(--border);
+  background: var(--control);
+  color: var(--muted);
+}
+.code-editor .cm-editor .cm-panels {
+  border-bottom: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--text);
+}
+.code-editor .cm-editor .cm-panel.cm-search,
+.code-editor .cm-editor .cm-panel.cm-gotoLine {
+  padding: 6px 28px 6px 10px;
+  font-size: 12px;
+}
+.code-editor .cm-editor .cm-panel label {
+  color: var(--muted);
+  font-size: 12px;
+}
+.code-editor .cm-editor .cm-panel button[name="close"],
+.code-editor .cm-editor .cm-dialog-close {
+  top: 6px;
+  right: 8px;
+  color: var(--muted);
+}
+.code-editor .cm-editor .cm-textfield {
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--input);
+  color: var(--text);
+  font-size: 12px;
+}
+.code-editor .cm-editor .cm-textfield:focus {
+  border-color: var(--focus);
+  outline: none;
+}
+.code-editor .cm-editor .cm-button {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--control);
+  color: var(--text);
+  font-size: 12px;
+}
+.code-editor .cm-editor .cm-button:hover {
+  background: var(--control-hover);
+}
+.cm-editor .cm-tooltip {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--popover);
+  color: var(--text);
+}
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--active);
+  color: var(--text);
+}
+/* Compared with the version on disk. */
+.code-editor .cm-editor .cm-changedLine {
+  background: rgba(var(--diff-add-rgb), 0.14);
+}
+.code-editor .cm-editor .cm-changedText {
+  background: rgba(var(--diff-add-rgb), 0.3);
+}
+.code-editor .cm-editor .cm-deletedChunk {
+  background: rgba(var(--danger-rgb), 0.12);
+}
+.code-editor .cm-editor .cm-deletedChunk .cm-deletedText {
+  background: rgba(var(--danger-rgb), 0.28);
+}
+.code-editor .cm-editor .cm-deletedChunk .cm-chunkButtons button {
+  border: 1px solid var(--border);
+  background: var(--control);
+  color: var(--text);
+}
+/* The user's notes: the list on the left, the note on the right. */
+.notes-page {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.notes-body {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+}
+.notes-list {
+  flex: none;
+  width: 260px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line);
+}
+.notes-rows {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 8px;
+}
+.notes-heading {
+  padding: 8px 8px 4px;
+  color: var(--dim);
+  font-size: 11.5px;
+}
+.notes-row,
+.notes-file {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding-right: 4px;
+  border-radius: 6px;
+}
+.notes-row:hover,
+.notes-file:hover {
+  background: var(--hover);
+}
+.notes-row.is-on,
+.notes-file.is-on {
+  background: var(--active);
+}
+.notes-row > .files-name-input {
+  margin: 6px 4px 6px 8px;
+}
+.notes-row > .icon-btn,
+.notes-file > .icon-btn {
+  flex: none;
+  opacity: 0;
+}
+.notes-row:hover > .icon-btn,
+.notes-file:hover > .icon-btn,
+.notes-row > .icon-btn:focus-visible,
+.notes-file > .icon-btn:focus-visible {
+  opacity: 1;
+}
+.notes-row-open {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 8px;
+  text-align: left;
+}
+.notes-row-title {
+  color: var(--text);
+  font-size: 13px;
+}
+.notes-row-meta {
+  color: var(--dim);
+  font-size: 11.5px;
+}
+.notes-file-open {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  color: var(--text);
+  font-size: 12.5px;
+}
+.notes-unsaved {
+  position: static;
+  flex: none;
+}
+.notes-hint {
+  max-width: 340px;
+  overflow-wrap: anywhere;
+}
+.notes-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.notes-send {
+  width: 260px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+/* Notes are read as text more than as code. */
+.notes-page .code-editor .cm-editor {
+  font-size: 13px;
+}
 .files-status-letter {
   flex: none;
   font-family: var(--mono);
@@ -9458,6 +9830,9 @@ html[data-page-hidden] :is(
 .files-filter-wrap {
   flex: none;
   position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
   padding: 8px;
 }
 .files-filter-ico {
@@ -9469,7 +9844,8 @@ html[data-page-hidden] :is(
   pointer-events: none;
 }
 .files-filter {
-  width: 100%;
+  flex: 1 1 0;
+  min-width: 0;
   height: 28px;
   padding: 0 8px 0 26px;
   border-radius: 6px;

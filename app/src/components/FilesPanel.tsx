@@ -1,13 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
   Check,
   ChevronDown,
   ChevronRight,
-  Code2,
   Copy,
   ExternalLink,
-  Eye,
   FileCode2,
+  FilePlus2,
   FileText,
   Folder,
   FolderOpen,
@@ -15,10 +14,12 @@ import {
   ListTree,
   MoreHorizontal,
   Search,
+  X,
 } from "lucide-react";
 
 import { errorMessage, useT } from "../i18n";
-import { api, type DocumentView, type Task, type TaskFileEntry } from "../lib/api";
+import { api, type Task, type TaskFileEntry } from "../lib/api";
+import { isUnder, mention, nameOf, parentOf } from "../lib/filePaths";
 import {
   clampTreeWidth,
   DEFAULT_TREE_WIDTH,
@@ -29,62 +30,20 @@ import {
   saveTreeWidth,
 } from "../lib/filesTree";
 import { writerOf } from "../lib/format";
-import { highlightLines } from "../lib/highlight";
-import { isMac, previewUrl } from "../lib/platform";
+import { composing, isMac } from "../lib/platform";
 import type { OpenFile } from "../lib/sidePanel";
 import { terminalFor } from "../lib/terminals";
+import { dropAllUnsaved, dropUnsaved, moveUnsaved, unsavedIn, unsavedOf, useUnsaved } from "../lib/unsaved";
+import { saveDocument, savingOf, useDocument } from "../lib/useDocument";
+import { useSaveKey } from "../lib/useSaveKey";
+import { useViewerPrefs } from "../lib/viewerPrefs";
 import { Popover } from "./AgentMenu";
+import type { ConfirmSpec } from "./Confirm";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
+import { DocumentPane, DocumentTools } from "./DocumentPane";
 import { useOptionalTaskContext } from "./TaskContext";
 
-const DocumentMarkdown = lazy(() => import("./DocumentMarkdown"));
-
 const PREFS_KEY = "duolo.filesPanel.prefs";
-// Version 2 moved the default tree position from right to left. Older saves stored "right" along with any other
-// preference, so it says nothing about what the user chose and falls back to the new default.
-const PREFS_VERSION = 2;
-
-interface ViewerPrefs {
-  treePosition: "right" | "left";
-  wordWrap: boolean;
-  showWhitespace: boolean;
-  scrollPastEnd: boolean;
-  /** Kinds of files last shown as source rather than previewed. */
-  asSource: NonNullable<DocumentView["preview"]>[];
-}
-
-const DEFAULT_PREFS: ViewerPrefs = {
-  treePosition: "left",
-  wordWrap: true,
-  showWhitespace: false,
-  scrollPastEnd: false,
-  asSource: [],
-};
-
-function loadPrefs(): ViewerPrefs {
-  try {
-    const raw = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "null");
-    if (!raw || typeof raw !== "object") return DEFAULT_PREFS;
-    return {
-      treePosition: raw.version === PREFS_VERSION && raw.treePosition === "right" ? "right" : "left",
-      wordWrap: typeof raw.wordWrap === "boolean" ? raw.wordWrap : true,
-      showWhitespace: typeof raw.showWhitespace === "boolean" ? raw.showWhitespace : false,
-      scrollPastEnd: typeof raw.scrollPastEnd === "boolean" ? raw.scrollPastEnd : false,
-      asSource: Array.isArray(raw.asSource) ? raw.asSource : [],
-    };
-  } catch {
-    return DEFAULT_PREFS;
-  }
-}
-
-function savePrefs(prefs: ViewerPrefs) {
-  try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...prefs, version: PREFS_VERSION }));
-  } catch {
-    // Storage unavailable (private mode or quota).
-  }
-}
-
 function joinWorktreePath(root: string, rel: string): string {
   const isWin = /^[A-Za-z]:[/\\]/.test(root) || root.includes("\\");
   const sep = isWin ? "\\" : "/";
@@ -95,35 +54,6 @@ function joinWorktreePath(root: string, rel: string): string {
   const tail = isWin ? cleanRel.replaceAll("/", "\\") : cleanRel;
   if (!tail) return base;
   return base.endsWith(sep) ? `${base}${tail}` : `${base}${sep}${tail}`;
-}
-
-function parentRelPath(rel: string): string {
-  const slash = rel.lastIndexOf("/");
-  return slash > 0 ? rel.slice(0, slash) : "";
-}
-
-function renderWithWhitespace(text: string): ReactNode {
-  const parts: ReactNode[] = [];
-  let plain = "";
-  let key = 0;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === " " || ch === "\t") {
-      if (plain) {
-        parts.push(plain);
-        plain = "";
-      }
-      parts.push(
-        <span key={key++} className="tok-ws">
-          {ch === "\t" ? "→\t" : "·"}
-        </span>,
-      );
-    } else {
-      plain += ch;
-    }
-  }
-  if (plain) parts.push(plain);
-  return parts;
 }
 
 type GitStatus = "added" | "modified";
@@ -203,14 +133,28 @@ export function FilesPanel({
   task,
   stamp,
   file: opened,
+  files = [],
+  passing,
   onSelectedChange,
+  onKeepFile,
+  onCloseFiles,
+  onRenameFiles,
+  onConfirm,
   onError,
 }: {
   task: Task;
   stamp: string;
   /** The file to show: one opened from a link, or picked here before the tab was hidden. */
   file?: OpenFile | null;
+  /** The files with a tab, and the one of them the next file opened replaces (see `SidePanelState`). */
+  files?: string[];
+  passing?: string | null;
   onSelectedChange?(path: string | null): void;
+  onKeepFile?(path: string): void;
+  /** Closes a file's tab, or those of a folder's files. */
+  onCloseFiles?(path: string): void;
+  onRenameFiles?(from: string, to: string): void;
+  onConfirm?(spec: ConfirmSpec): void;
   onError(err: unknown): void;
 }) {
   const t = useT();
@@ -223,18 +167,13 @@ export function FilesPanel({
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | null>(opened?.path ?? null);
   const [line, setLine] = useState(opened?.line);
-  const [file, setFile] = useState<DocumentView | null>(null);
-  /** The line `file` was read for: a long file's part depends on it. */
-  const [readLine, setReadLine] = useState<number>();
-  /** For this file only: a link to a line shows the source, whatever its kind was last shown as. */
-  const [sourceOnce, setSourceOnce] = useState(opened?.line !== undefined);
-  const [reloads, setReloads] = useState(0);
-  const [reading, setReading] = useState(false);
   // A file opened from a link gets the room; the tree is one click away.
   const [showTree, setShowTree] = useState(!opened || !!opened.picked);
-  const [prefs, setPrefs] = useState<ViewerPrefs>(loadPrefs);
+  const [prefs, updatePrefs] = useViewerPrefs(PREFS_KEY);
   const [moreOpen, setMoreOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ at: { x: number; y: number }; node: TreeNode } | null>(null);
+  /** The name being typed in the tree: of something new in the folder `at`, or a new one for `at`. */
+  const [naming, setNaming] = useState<Naming | null>(null);
   const [copied, setCopied] = useState(false);
   const [treeWidth, setTreeWidth] = useState<number>(loadTreeWidth);
   const [splitWidth, setSplitWidth] = useState(0);
@@ -246,21 +185,11 @@ export function FilesPanel({
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const copyTimer = useRef<number | null>(null);
   const latest = useRef(0);
-  const readLatest = useRef(0);
   const taskCtx = useOptionalTaskContext();
-
-  const updatePrefs = (patch: Partial<ViewerPrefs>) => {
-    setPrefs((prev) => {
-      const next = { ...prev, ...patch };
-      savePrefs(next);
-      return next;
-    });
-  };
 
   const pickFile = (path: string | null) => {
     setSelected(path);
     setLine(undefined);
-    setSourceOnce(false);
     onSelectedChange?.(path);
   };
 
@@ -268,8 +197,7 @@ export function FilesPanel({
     if (!opened) return;
     setSelected(opened.path);
     setLine(opened.line);
-    setSourceOnce(opened.line !== undefined);
-  }, [opened?.opened]);
+  }, [opened?.opened, opened?.path]);
 
   const load = () => {
     const call = ++latest.current;
@@ -311,7 +239,6 @@ export function FilesPanel({
 
   useEffect(() => {
     latest.current++;
-    readLatest.current++;
     setEntries(null);
     setTruncated(false);
     setLoading(false);
@@ -325,8 +252,7 @@ export function FilesPanel({
   useEffect(() => {
     return () => {
       latest.current++;
-      readLatest.current++;
-      if (copyTimer.current != null) window.clearTimeout(copyTimer.current);
+        if (copyTimer.current != null) window.clearTimeout(copyTimer.current);
       dragCleanupRef.current?.();
     };
   }, []);
@@ -344,31 +270,26 @@ export function FilesPanel({
 
   useEffect(load, [task.id, stamp]);
 
-  useEffect(() => {
-    if (!selected) {
-      setFile(null);
-      setReading(false);
-      return;
-    }
-    const call = ++readLatest.current;
-    setReading(true);
-    api
-      .viewDocument(selected, task, { line, exact: true })
-      .then((content) => {
-        if (call !== readLatest.current) return;
-        setFile(content);
-        setReadLine(line);
-      })
-      .catch((err) => {
-        if (call === readLatest.current) {
-          setFile(null);
-          onError(err);
-        }
-      })
-      .finally(() => {
-        if (call === readLatest.current) setReading(false);
-      });
-  }, [task.id, task.worktree, task.host, selected, line, stamp, reloads]);
+  /** A file just made here: its editor takes the keyboard. */
+  const fresh = useRef<string | null>(null);
+  const doc = useDocument({
+    place: task,
+    path: selected,
+    line,
+    opened: opened?.opened,
+    fresh: selected !== null && fresh.current === selected,
+    stamp,
+    prefs,
+    setPrefs: updatePrefs,
+    onEdited: onKeepFile,
+    onSaved: load,
+    onError,
+  });
+  useUnsaved();
+  const panelRef = useRef<HTMLDivElement>(null);
+  useSaveKey(panelRef, () => void doc.save());
+  // Also those with changes from before a restart, so nothing unsaved is out of sight.
+  const tabs = [...files, ...unsavedIn(task).filter((path) => !files.includes(path))];
 
   const tree = useMemo(() => buildTree(entries ?? [], statusMap), [entries, statusMap]);
   const needle = query.trim().toLowerCase();
@@ -383,8 +304,22 @@ export function FilesPanel({
     });
   };
 
-  const renderNodes = (nodes: TreeNode[], depth: number) =>
+  const nameRow = (depth: number) =>
+    naming && (
+      <div key="naming" className="files-tree-row files-tree-naming" style={{ paddingLeft: `${22 + depth * 12}px` }}>
+        {naming.kind === "folder" ? <Folder size={13} strokeWidth={1.6} /> : <FileText size={13} strokeWidth={1.6} />}
+        <NameInput
+          initial={naming.kind === "rename" ? nameOf(naming.at) : ""}
+          label={t(naming.kind === "folder" ? "files.newFolder" : naming.kind === "rename" ? "files.rename" : "files.newFile")}
+          onDone={(name) => void giveName(name)}
+        />
+      </div>
+    );
+
+  const renderNodes = (nodes: TreeNode[], depth: number): ReactNode =>
     nodes.map((node) => {
+      if (naming?.kind === "rename" && naming.at === node.path) return nameRow(depth);
+      const namedHere = naming && naming.kind !== "rename" && naming.at === node.path;
       const isOpen = needle.length > 0 || expanded.has(node.path);
       const statusCls = node.status === "added" ? "is-added" : node.status === "modified" ? "is-modified" : "";
       if (node.dir) {
@@ -409,6 +344,7 @@ export function FilesPanel({
               <span className="files-tree-name ellipsis">{node.name}</span>
               {node.status && <span className={`files-status-dot is-${node.status}`} />}
             </button>
+            {namedHere && nameRow(depth + 1)}
             {isOpen && node.children.length > 0 && renderNodes(node.children, depth + 1)}
           </div>
         );
@@ -420,6 +356,7 @@ export function FilesPanel({
           className={`files-tree-row ${statusCls} ${selected === node.path ? "is-on" : ""}`}
           style={{ paddingLeft: `${22 + depth * 12}px` }}
           onClick={() => pickFile(node.path)}
+          onDoubleClick={() => onKeepFile?.(node.path)}
           onContextMenu={(e) => {
             e.preventDefault();
             setContextMenu({ at: { x: e.clientX, y: e.clientY }, node });
@@ -435,56 +372,6 @@ export function FilesPanel({
         </button>
       );
     });
-
-  const lines = useMemo(
-    () => (file?.text ? highlightLines(file.text.content, file.path) : []),
-    [file],
-  );
-  const firstLine = file?.text?.firstLine ?? 1;
-  const preview =
-    file?.preview && !(file.text && (sourceOnce || prefs.asSource.includes(file.preview))) ? file.preview : null;
-  const fileUrl = file?.token && file.file ? previewUrl(file.token, file.file) : null;
-  // The same address until the file changes, so a page isn't loaded again each time the task changes something else.
-  const freshUrl = fileUrl && `${fileUrl}?v=${file?.version}-${reloads}`;
-  const imageUrl = useCallback(
-    (address: string) => {
-      if (!fileUrl) return null;
-      // `img\logo.png`, as written on Windows; Markdown hands the backslash over escaped.
-      const src = address.replace(/\\|%5c/gi, "/");
-      // `/docs/logo.png` starts at the repository, as on GitHub.
-      const top = previewUrl(new URL(fileUrl).pathname.split("/")[1], "");
-      try {
-        const url = new URL(src.replace(/^\//, ""), src.startsWith("/") ? top : fileUrl);
-        if (url.protocol !== new URL(fileUrl).protocol) return null;
-        // Asked for again when the task's files change.
-        url.searchParams.set("v", `${stamp}-${reloads}`);
-        return url.href;
-      } catch {
-        return null;
-      }
-    },
-    [fileUrl, stamp, reloads],
-  );
-  const showAs = (source: boolean) => {
-    if (!file?.preview) return;
-    const kind = file.preview;
-    setSourceOnce(false);
-    // The part around a line may start in the middle of the document.
-    if (!source) setLine(undefined);
-    updatePrefs({ asSource: [...prefs.asSource.filter((k) => k !== kind), ...(source ? [kind] : [])] });
-  };
-
-  const codeRef = useRef<HTMLDivElement>(null);
-  const scrolledTo = useRef("");
-  useEffect(() => {
-    if (!line || !file?.text || preview || file.path !== selected || readLine !== line) return;
-    const place = `${opened?.opened}:${file.path}:${line}`;
-    const row = codeRef.current?.children[Math.min(line, file.text.totalLines) - firstLine];
-    // Once per link: the file being read again leaves the user where they are.
-    if (scrolledTo.current === place || !row) return;
-    scrolledTo.current = place;
-    row.scrollIntoView({ block: "center" });
-  }, [file, readLine, line, preview, selected, opened?.opened, firstLine]);
 
   const segments = selected ? selected.split(/[\\/]/).filter(Boolean) : [];
   const openOutside = (path: string) => void api.openDocument(path, task).catch(onError);
@@ -512,24 +399,109 @@ export function FilesPanel({
   const attachToAgent = (relPath: string) => {
     if (!writer) return;
     if (writer.surface === "chat") {
-      taskCtx?.appendText(`@${relPath} `);
+      taskCtx?.appendText(mention(relPath));
       return;
     }
     const key = { task: task.id, agent: writer.id };
     void api
-      .sendText(key, `@${relPath} `, false)
+      .sendText(key, mention(relPath), false)
       .then(() => terminalFor(key)?.term.focus())
       .catch(onError);
   };
 
+  const startNaming = (next: Naming) => {
+    setShowTree(true);
+    // The tree shows only what matches while filtering.
+    setQuery("");
+    if (next.kind !== "rename" && next.at) {
+      const folders = next.at.split("/").map((_, i, all) => all.slice(0, i + 1).join("/"));
+      setExpanded((prev) => new Set([...prev, ...folders]));
+    }
+    setNaming(next);
+  };
+  const giveName = async (name: string | null) => {
+    const asked = naming;
+    setNaming(null);
+    if (!asked || !name) return;
+    try {
+      if (asked.kind === "rename") {
+        const folder = parentOf(asked.at);
+        const to = folder ? `${folder}/${name}` : name;
+        if (to === asked.at) return;
+        // What is still being written goes to the name it has now.
+        await Promise.all(unsavedIn(task, asked.at).map((path) => savingOf(task, path)));
+        await api.renameDocument(asked.at, to, task);
+        moveUnsaved(task, asked.at, to);
+        onRenameFiles?.(asked.at, to);
+        if (selected && isUnder(selected, asked.at)) setSelected(to + selected.slice(asked.at.length));
+      } else {
+        const path = asked.at ? `${asked.at}/${name}` : name;
+        await api.createDocument(path, task, asked.kind === "folder");
+        if (asked.kind === "file") {
+          fresh.current = path;
+          pickFile(path);
+          onKeepFile?.(path);
+        }
+      }
+      load();
+    } catch (err) {
+      onError(err);
+    }
+  };
+  const remove = (node: TreeNode) => {
+    onConfirm?.({
+      title: t("files.trashTitle", { name: node.name }),
+      body: t(node.dir ? "files.trashFolder" : "files.trashFile"),
+      action: t("files.trash"),
+      danger: true,
+      run: async () => {
+        await api.trashDocument(node.path, task);
+        dropAllUnsaved(task, node.path);
+        closed(node.path);
+        load();
+      },
+    });
+  };
+  const closed = (path: string) => {
+    onCloseFiles?.(path);
+    if (!selected || !isUnder(selected, path)) return;
+    const left = tabs.filter((tab) => !isUnder(tab, path));
+    const at = tabs.slice(0, tabs.indexOf(selected)).filter((tab) => left.includes(tab)).length;
+    pickFile(left[Math.min(at, left.length - 1)] ?? null);
+  };
+  const closeTab = (path: string) => {
+    if (!unsavedOf(task, path) || !onConfirm) return closed(path);
+    onConfirm({
+      title: t("editor.closeTitle", { name: nameOf(path) }),
+      body: t("editor.closeBody"),
+      action: t("editor.save"),
+      other: {
+        label: t("editor.dontSave"),
+        run: async () => {
+          dropUnsaved(task, path);
+          closed(path);
+        },
+      },
+      run: async () => {
+        await saveDocument(task, path);
+        closed(path);
+      },
+    });
+  };
+
   const contextEntries = (node: TreeNode): MenuEntry[] => {
     const fullPath = joinWorktreePath(task.worktree, node.path);
-    const dirFullPath = node.dir ? fullPath : joinWorktreePath(task.worktree, parentRelPath(node.path));
+    const dirFullPath = node.dir ? fullPath : joinWorktreePath(task.worktree, parentOf(node.path));
     const items: MenuEntry[] = [];
     if (writer) {
       items.push({ label: t("files.attachContext"), kbd: "@", run: () => attachToAgent(node.path) }, { sep: true });
     }
+    const folder = node.dir ? node.path : parentOf(node.path);
     items.push(
+      { label: t("files.newFile"), run: () => startNaming({ kind: "file", at: folder }) },
+      { label: t("files.newFolder"), run: () => startNaming({ kind: "folder", at: folder }) },
+      { label: t("files.rename"), run: () => startNaming({ kind: "rename", at: node.path }) },
+      { sep: true },
       { label: t("files.copyRelativePath"), run: () => void navigator.clipboard.writeText(node.path).catch(() => {}) },
       { label: t("files.copyFullPath"), run: () => void navigator.clipboard.writeText(fullPath).catch(() => {}) },
       { sep: true },
@@ -548,6 +520,8 @@ export function FilesPanel({
       label: t("task.openTerminal"),
       run: () => void api.openTerminal(dirFullPath, task.host).catch(onError),
     });
+    // Another host's files have no trash to get them back from.
+    if (onConfirm && !task.host) items.push({ sep: true }, { label: t("files.trash"), danger: true, run: () => remove(node) });
     return items;
   };
 
@@ -603,24 +577,40 @@ export function FilesPanel({
   };
 
   const treeHiddenCls = showTree ? (prefs.treePosition === "left" ? "is-tree-left" : "") : "is-tree-hidden";
-  const codeCls = [
-    "files-code",
-    "selectable",
-    prefs.wordWrap ? "" : "is-nowrap",
-    prefs.scrollPastEnd ? "is-scroll-past-end" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-
-  const range = file?.text;
-  const rangeNote = range?.truncated && (
-    <p className="review-note changes-empty">
-      {t("files.linesShown", { from: range.firstLine, to: range.firstLine + range.shownLines - 1, total: range.totalLines })}
-    </p>
-  );
-
   return (
-    <div className="files-panel">
+    <div className="files-panel" ref={panelRef}>
+      {tabs.length > 1 || (tabs.length === 1 && unsavedOf(task, tabs[0])) ? (
+        <div className="files-tabs" role="tablist">
+          {tabs.map((path) => (
+            <div
+              key={path}
+              role="tab"
+              tabIndex={0}
+              aria-selected={path === selected}
+              className={`files-tab ${path === selected ? "is-on" : ""} ${path === passing ? "is-passing" : ""} ${unsavedOf(task, path) ? "is-unsaved" : ""}`}
+              title={unsavedOf(task, path) ? `${path} · ${t("editor.unsaved")}` : path}
+              onClick={() => pickFile(path)}
+              onDoubleClick={() => onKeepFile?.(path)}
+              onKeyDown={(e) => e.key === "Enter" && pickFile(path)}
+              onAuxClick={(e) => e.button === 1 && closeTab(path)}
+            >
+              <span className="ellipsis">{nameOf(path)}</span>
+              <button
+                type="button"
+                className="files-tab-close"
+                title={t("sidePanel.closeTab")}
+                aria-label={t("sidePanel.closeTab")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeTab(path);
+                }}
+              >
+                <X size={11} strokeWidth={1.9} />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
       <div className="sp-subbar">
         <span className="grow ellipsis files-crumb" title={selected ?? undefined}>
           {segments.map((seg, i) => (
@@ -630,30 +620,7 @@ export function FilesPanel({
             </span>
           ))}
         </span>
-        {file?.preview && file.text && (
-          <span className="segmented">
-            <button
-              type="button"
-              className={`icon-btn ${preview ? "is-on" : ""}`}
-              title={t("files.preview")}
-              aria-label={t("files.preview")}
-              aria-pressed={!!preview}
-              onClick={() => showAs(false)}
-            >
-              <Eye size={13} strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              className={`icon-btn ${preview ? "" : "is-on"}`}
-              title={t("files.source")}
-              aria-label={t("files.source")}
-              aria-pressed={!preview}
-              onClick={() => showAs(true)}
-            >
-              <Code2 size={13} strokeWidth={1.75} />
-            </button>
-          </span>
-        )}
+        <DocumentTools doc={doc} />
         {selected && (
           <>
             <button type="button" className="icon-btn" title={t("files.openDefault")} onClick={() => openOutside(selected)}>
@@ -772,7 +739,7 @@ export function FilesPanel({
                   disabled={loading}
                   onClick={() => {
                     setMoreOpen(false);
-                    setReloads((n) => n + 1);
+                    doc.refresh();
                     load();
                   }}
                 >
@@ -795,57 +762,8 @@ export function FilesPanel({
               <div className="files-empty-title">{t("files.emptyTitle")}</div>
               <div className="files-empty-hint">{t("files.emptyHint")}</div>
             </div>
-          ) : reading && !file ? (
-            <p className="review-note changes-empty">{t("changes.loading")}</p>
-          ) : !file ? null : preview === "image" && freshUrl ? (
-            <div className="files-image">
-              <img src={freshUrl} alt={segments[segments.length - 1]} />
-            </div>
-          ) : preview === "html" && freshUrl ? (
-            <>
-              {/<script\b/i.test(file.text?.content ?? "") && <p className="files-note">{t("files.scriptsOff")}</p>}
-              {/* Never add allow-scripts or allow-same-origin: the page can come from anyone (see documents.rs). */}
-              <iframe className="files-page" sandbox="" referrerPolicy="no-referrer" src={freshUrl} title={segments[segments.length - 1]} />
-            </>
-          ) : preview === "markdown" && file.text ? (
-            <div className="files-doc selectable">
-              <Suspense fallback={null}>
-                <DocumentMarkdown
-                  text={file.text.content}
-                  folder={file.path.replace(/[\\/]?[^\\/]*$/, "")}
-                  imageUrl={imageUrl}
-                />
-              </Suspense>
-              {rangeNote}
-            </div>
-          ) : !file.text ? (
-            <div className="files-empty">
-              <div className="files-empty-hint">{t("files.noViewer")}</div>
-              <button type="button" className="btn" onClick={() => openOutside(file.path)}>{t("files.openDefault")}</button>
-            </div>
           ) : (
-            <div className={codeCls} ref={codeRef}>
-              {lines.map((tokens, i) => (
-                <div key={i} className={`files-code-line ${firstLine + i === line ? "is-target" : ""}`}>
-                  <span className="files-code-ln">{firstLine + i}</span>
-                  <span className="files-code-text">
-                    {tokens.length === 0
-                      ? " "
-                      : tokens.map((tok, j) => {
-                          const content = prefs.showWhitespace ? renderWithWhitespace(tok.text) : tok.text;
-                          return tok.kind ? (
-                            <span key={j} className={`tok-${tok.kind}`}>
-                              {content}
-                            </span>
-                          ) : (
-                            <span key={j}>{content}</span>
-                          );
-                        })}
-                  </span>
-                </div>
-              ))}
-              {rangeNote}
-            </div>
+            <DocumentPane doc={doc} prefs={prefs} focus={fresh.current === selected} onOpenOutside={openOutside} />
           )}
         </div>
         {showTree && (
@@ -874,16 +792,26 @@ export function FilesPanel({
                 placeholder={t("files.filterPlaceholder")}
                 aria-label={t("files.filterPlaceholder")}
               />
+              <button
+                type="button"
+                className="icon-btn"
+                title={t("files.newFile")}
+                aria-label={t("files.newFile")}
+                onClick={() => startNaming({ kind: "file", at: selected && entries?.some((e) => e.path === selected) ? parentOf(selected) : "" })}
+              >
+                <FilePlus2 size={14} strokeWidth={1.75} />
+              </button>
             </div>
             <div className="files-tree">
               {entries == null && failure ? (
                 <p className="review-note changes-empty changes-error selectable">{failure}</p>
               ) : entries == null ? (
                 <p className="review-note changes-empty">{t("changes.loading")}</p>
-              ) : shownTree.length === 0 ? (
+              ) : shownTree.length === 0 && !naming ? (
                 <p className="review-note changes-empty">{t("files.noMatch")}</p>
               ) : (
                 <>
+                  {naming && naming.kind !== "rename" && !naming.at && nameRow(0)}
                   {renderNodes(shownTree, 0)}
                   {truncated && <p className="files-tree-more meta">{t("files.truncated")}</p>}
                 </>
@@ -900,5 +828,48 @@ export function FilesPanel({
         />
       )}
     </div>
+  );
+}
+
+interface Naming {
+  kind: "file" | "folder" | "rename";
+  at: string;
+}
+
+/** A name typed in place: ↵ or leaving takes it, Esc doesn't. */
+export function NameInput({ initial, label, onDone }: { initial: string; label: string; onDone(name: string | null): void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const done = useRef(false);
+  useEffect(() => {
+    const el = input.current!;
+    el.focus();
+    // The name without its extension, which usually stays.
+    const dot = initial.lastIndexOf(".");
+    el.setSelectionRange(0, dot > 0 ? dot : initial.length);
+    el.scrollIntoView({ block: "nearest" });
+  }, []);
+  const finish = (name: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(name);
+  };
+  return (
+    <input
+      ref={input}
+      type="text"
+      className="files-name-input"
+      defaultValue={initial}
+      aria-label={label}
+      placeholder={label}
+      spellCheck={false}
+      onClick={(e) => e.stopPropagation()}
+      onBlur={(e) => finish(e.currentTarget.value.trim())}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (composing(e.nativeEvent)) return;
+        if (e.key === "Enter") finish(e.currentTarget.value.trim());
+        else if (e.key === "Escape") finish(null);
+      }}
+    />
   );
 }

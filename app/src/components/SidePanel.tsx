@@ -30,6 +30,7 @@ import {
 import { AgentTerminal } from "./AgentTerminal";
 import { Popover } from "./AgentMenu";
 import { ChangesPanel } from "./ChangesPanel";
+import type { ConfirmSpec } from "./Confirm";
 import { FilesPanel } from "./FilesPanel";
 import { PluginTaskPanel } from "./PluginTaskPanel";
 import { ReviewPanel } from "./ReviewPanel";
@@ -79,6 +80,10 @@ export function SidePanel({
   onCollapse,
   onDockTerminal,
   onPickFile,
+  onKeepFile,
+  onCloseFiles,
+  onRenameFiles,
+  onConfirm,
   onCloseTask,
   onSent,
   onNative,
@@ -102,6 +107,10 @@ export function SidePanel({
   onCollapse(): void;
   onDockTerminal(): void;
   onPickFile?(path: string | null): void;
+  onKeepFile?(path: string): void;
+  onCloseFiles?(path: string): void;
+  onRenameFiles?(from: string, to: string): void;
+  onConfirm?(spec: ConfirmSpec): void;
   onCloseTask(): void;
   onSent(): void;
   onNative(view: NonNullable<TaskPanel["native"]>): void;
@@ -383,7 +392,20 @@ export function SidePanel({
         )}
 
         {state.open && active === "files" && (
-          <FilesPanel key={`files:${task.id}`} task={task} stamp={stamp} file={state.file} onSelectedChange={onPickFile} onError={onError} />
+          <FilesPanel
+            key={`files:${task.id}`}
+            task={task}
+            stamp={stamp}
+            file={state.file}
+            files={state.files}
+            passing={state.passing}
+            onSelectedChange={onPickFile}
+            onKeepFile={onKeepFile}
+            onCloseFiles={onCloseFiles}
+            onRenameFiles={onRenameFiles}
+            onConfirm={onConfirm}
+            onError={onError}
+          />
         )}
 
         {state.open && isShellTab(active) && activeShell && (

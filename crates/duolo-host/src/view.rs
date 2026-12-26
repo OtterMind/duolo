@@ -2055,6 +2055,30 @@ pub struct DocumentText {
     pub truncated: bool,
 }
 
+/// A whole text file to edit (see `duolo_engine::ops::EditText`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditView {
+    pub content: String,
+    pub version: String,
+}
+
+/// One of the user's notes (see `duolo_engine::ops::Note`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteView {
+    pub path: String,
+    pub title: String,
+    pub excerpt: String,
+    pub modified: u64,
+}
+
+impl From<duolo_engine::ops::Note> for NoteView {
+    fn from(n: duolo_engine::ops::Note) -> Self {
+        Self { path: n.path, title: n.title, excerpt: n.excerpt, modified: n.modified }
+    }
+}
+
 /// 合并的结果。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

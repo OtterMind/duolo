@@ -12,6 +12,8 @@ export interface ConfirmSpec {
   /** The other button; "Cancel" when not given. */
   cancel?: string;
   danger?: boolean;
+  /** A second way to go on, beside the main one. */
+  other?: { label: string; run(): Promise<void> };
   run(): Promise<void>;
 }
 
@@ -33,10 +35,10 @@ export function Confirm({ spec, onDone, onError }: { spec: ConfirmSpec; onDone()
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onDone]);
 
-  const run = async () => {
+  const run = (action: () => Promise<void>) => async () => {
     setRunning(true);
     try {
-      await spec.run();
+      await action();
     } catch (err) {
       onError(err);
     }
@@ -52,7 +54,12 @@ export function Confirm({ spec, onDone, onError }: { spec: ConfirmSpec; onDone()
           <button className="btn" onClick={onDone}>
             {spec.cancel ?? t("common.cancel")}
           </button>
-          <button ref={button} className={`btn primary ${spec.danger ? "danger" : ""}`} disabled={running} onClick={run}>
+          {spec.other && (
+            <button className="btn" disabled={running} onClick={run(spec.other.run)}>
+              {spec.other.label}
+            </button>
+          )}
+          <button ref={button} className={`btn primary ${spec.danger ? "danger" : ""}`} disabled={running} onClick={run(spec.run)}>
             {running ? t("common.pleaseWait") : spec.action}
           </button>
         </div>

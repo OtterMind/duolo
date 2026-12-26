@@ -48,8 +48,8 @@ export const VOICE_SHORTCUTS = [
   { id: "mod-shift-space", keys: "⌘⇧Space" },
 ] as const;
 
-/** ⌘ 加字母时不再加 Shift 的编辑键（撤销）。 */
-const EDIT_KEYS = new Set(["Z"]);
+/** The editing keys that ⌘ plus the letter doesn't add Shift to: undo, and saving in the text editor. */
+const EDIT_KEYS = new Set(["Z", "S"]);
 
 interface Combo {
   cmd: boolean;

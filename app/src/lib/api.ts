@@ -1322,6 +1322,25 @@ export interface DocumentView {
   version: string;
 }
 
+/** A whole text file to edit, its lines joined with `\n`. */
+export interface EditText {
+  content: string;
+  /** Names these exact contents: saving with it finds out whether the file was changed since. */
+  version: string;
+}
+
+/** A text file in the user's notes' folder. */
+export interface Note {
+  path: string;
+  /** Its first line; empty when it has none. */
+  title: string;
+  excerpt: string;
+  /** Milliseconds since 1970. */
+  modified: number;
+}
+
+type FilePlace = Pick<Task, "worktree" | "host">;
+
 export interface Hunk {
   section: string;
   oldStart: number;
@@ -1981,6 +2000,27 @@ export const api = {
     invokeLocal<DocumentView>("view_document", {
       path, worktree, cwd, host, task: terminal?.task, agent: terminal?.agent, line, exact,
     }),
+  /** All of a file `viewDocument` showed, to edit it; null when it can only be shown. */
+  readDocument: (path: string, { worktree, host }: FilePlace) =>
+    invokeLocal<EditText | null>("read_document", { path, worktree, host }),
+  /**
+   * Saves an edited file and returns its version now. Fails with `fileChanged` when it is no longer `version`; null
+   * writes over whatever is there.
+   */
+  saveDocument: (path: string, { worktree, host }: FilePlace, content: string, version: string | null) =>
+    invokeLocal<string>("save_document", { path, worktree, host, content, version }),
+  /** Makes an empty file or a folder, and the folders it is in. */
+  createDocument: (path: string, { worktree, host }: FilePlace, folder = false) =>
+    invokeLocal<void>("create_document", { path, worktree, host, folder }),
+  renameDocument: (path: string, to: string, { worktree, host }: FilePlace) =>
+    invokeLocal<void>("rename_document", { path, to, worktree, host }),
+  /** Moves a file or folder to the system's trash; a remote host has none. */
+  trashDocument: (path: string, { worktree, host }: FilePlace) =>
+    invokeLocal<void>("trash_document", { path, worktree, host }),
+  /** The folder of the user's notes, made on first use. */
+  notesDir: () => invokeLocal<string>("notes_dir"),
+  /** The notes, the latest first; with `query`, those whose name or text has it. */
+  listNotes: (query: string) => invokeLocal<Note[]>("list_notes", { query }),
   setDefaultReviewer: (agent: string) => invoke<void>("set_default_reviewer", { agent }),
   setDefaultSurface: (surface: Surface) => invoke<void>("set_default_surface", { surface }),
   /** 版本，数据和配置文件在哪里。 */

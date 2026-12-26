@@ -1,14 +1,19 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  closeFiles,
   closeTab,
   dockTerminalToBottom,
   initialSidePanelState,
   isShellTab,
+  keepFile,
+  openFileTab,
   openTab,
+  pickFile,
   pluginActionId,
   pluginTabId,
   reconcileShellTabs,
+  renameFiles,
   resolveTerminalTab,
   shellAgentId,
   shellTabId,
@@ -106,5 +111,34 @@ describe("sidePanel state", () => {
     const pid = pluginTabId("duolo.database:open");
     expect(pluginActionId(pid)).toBe("duolo.database:open");
     expect(pluginActionId("changes")).toBeNull();
+  });
+
+  it("gives each opened file a tab, replacing the one only passed through", () => {
+    let s = pickFile(openTab(initialSidePanelState(), "files"), "a.ts");
+    s = pickFile(s, "b.ts");
+    expect(s.files).toEqual(["b.ts"]);
+    s = keepFile(s, "b.ts");
+    s = openFileTab(s, "src/c.ts", 4);
+    expect(s.files).toEqual(["b.ts", "src/c.ts"]);
+    expect(s.passing).toBe("src/c.ts");
+    // Back to one that stays: the passing one is still there.
+    s = pickFile(s, "b.ts");
+    expect(s.files).toEqual(["b.ts", "src/c.ts"]);
+    s = pickFile(s, "d.ts");
+    expect(s.files).toEqual(["b.ts", "d.ts"]);
+  });
+
+  it("closes the tabs of a file or folder and shows the neighbor, and follows a rename", () => {
+    let s = openTab(initialSidePanelState(), "files");
+    for (const path of ["a.ts", "src/b.ts", "src/c.ts", "srcs.ts"]) s = keepFile(pickFile(s, path), path);
+    s = renameFiles(pickFile(s, "src/c.ts"), "src", "lib");
+    expect(s.files).toEqual(["a.ts", "lib/b.ts", "lib/c.ts", "srcs.ts"]);
+    expect(s.file?.path).toBe("lib/c.ts");
+    s = closeFiles(s, "lib");
+    expect(s.files).toEqual(["a.ts", "srcs.ts"]);
+    expect(s.file?.path).toBe("srcs.ts");
+    s = closeFiles(closeFiles(s, "srcs.ts"), "a.ts");
+    expect(s.files).toEqual([]);
+    expect(s.file).toBeNull();
   });
 });

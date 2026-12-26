@@ -1466,6 +1466,84 @@ pub async fn view_document(
     .await
 }
 
+/// Runs `work` with the distro of the host a file is on, off the UI's threads.
+async fn on_document<T: Send + 'static>(
+    app: AppHandle,
+    host: Option<String>,
+    work: impl FnOnce(Option<&str>) -> anyhow::Result<T> + Send + 'static,
+) -> Res<T> {
+    let distro = host.map(|id| crate::hosts::distro(&app.state::<AppState>(), &id)).transpose()?;
+    blocking(app, move |_| work(distro.as_deref())).await
+}
+
+/// The whole of a file `view_document` showed, to edit it; null when it can only be shown. Paths here are a
+/// `DocumentView`'s or from the file tree.
+#[tauri::command]
+pub async fn read_document(
+    app: AppHandle,
+    path: String,
+    worktree: String,
+    host: Option<String>,
+) -> Res<Option<view::EditView>> {
+    on_document(app, host, move |distro| crate::documents::read(&path, &worktree, distro)).await
+}
+
+/// Saves an edited file; its version now. `version` is the one that was edited, null to write over any other.
+#[tauri::command]
+pub async fn save_document(
+    app: AppHandle,
+    path: String,
+    worktree: String,
+    host: Option<String>,
+    content: String,
+    version: Option<String>,
+) -> Res<String> {
+    on_document(app, host, move |distro| crate::documents::save(&path, &worktree, distro, &content, version.as_deref()))
+        .await
+}
+
+#[tauri::command]
+pub async fn create_document(
+    app: AppHandle,
+    path: String,
+    worktree: String,
+    host: Option<String>,
+    folder: bool,
+) -> Res<()> {
+    on_document(app, host, move |distro| crate::documents::create(&path, &worktree, distro, folder)).await
+}
+
+#[tauri::command]
+pub async fn rename_document(
+    app: AppHandle,
+    path: String,
+    to: String,
+    worktree: String,
+    host: Option<String>,
+) -> Res<()> {
+    on_document(app, host, move |distro| crate::documents::rename(&path, &to, &worktree, distro)).await
+}
+
+#[tauri::command]
+pub async fn trash_document(app: AppHandle, path: String, worktree: String, host: Option<String>) -> Res<()> {
+    on_document(app, host, move |distro| crate::documents::trash(&path, &worktree, distro)).await
+}
+
+/// The folder of the user's notes, made on first use.
+#[tauri::command]
+pub async fn notes_dir(app: AppHandle) -> Res<String> {
+    blocking(app, |_| Ok(duolo_engine::ops::notes_dir()?.display().to_string())).await
+}
+
+#[tauri::command]
+pub async fn list_notes(app: AppHandle, query: String) -> Res<Vec<view::NoteView>> {
+    blocking(app, move |_| {
+        let notes = duolo_engine::ops::list_notes(&duolo_engine::ops::notes_dir()?, &query)?;
+        Ok(notes.into_iter().map(Into::into).collect())
+    })
+    .await
+}
+
 /// The folder paths printed in a terminal are relative to: its shell's when known, else the task's.
 fn document_base(
     state: &AppState,

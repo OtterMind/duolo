@@ -49,6 +49,8 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `DOUBAO_ASR_API_KEY` | 语音输入用的豆包语音 API Key。为空时语音输入不可用。密钥只放在环境变量里，不要提交到仓库 | 空 |
 | `DOUBAO_ASR_RESOURCE_ID` / `DOUBAO_ASR_URL` | 豆包流式语音识别的资源和地址 | `volc.seedasr.sauc.duration` / `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async` |
 | `VOICE_DAILY_MINUTES` / `VOICE_ANONYMOUS_DAILY_MINUTES` | 每个用户每天能用多少分钟语音输入（登录的 / 匿名的） | `120` / `30` |
+| `REPORTS_ADMIN_TOKEN` | 开发者查看错误报告和日志的接口（`GET /v1/reports/groups`、`GET /v1/diagnostics/:id`）用的令牌。不填时这些接口返回 404 | 空 |
+| `REPORTS_WEBHOOK_URL` | 第一次出现的错误、突然变多的错误会以 `{ "text": "…" }` 发到这里。不填就不通知 | 空 |
 | `VOICE_ORGANIZE_BASE_URL` / `VOICE_ORGANIZE_API_KEY` / `VOICE_ORGANIZE_MODEL` | 把原话整理成指令用的模型（OpenAI 兼容接口，地址到 `/v1` 为止）。有一项为空就不整理 | 空 |
 | `VOICE_ORGANIZE_TIMEOUT_MS` | 整理最多等多久，超时用原话 | `4000` |
 | `APNS_KEY_P8` / `APNS_KEY_ID` / `APNS_TEAM_ID` / `APNS_TOPIC` | iPhone 的推送通知：APNs 密钥（.p8 的内容，换行可以写成 `\n`）、密钥 ID、Apple 团队 ID、应用的 Bundle ID（`io.duolo.app`）。有一项为空就不给 iPhone 发 | 空 |
@@ -82,6 +84,10 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `DELETE /v1/devices/:id` | 解除一台设备：它的登录会话失效，连接断开 |
 | `PUT /v1/devices/me/push` | 上报推送令牌：`{ kind: "apns" \| "fcm", token, sandbox?, locale? }`。`sandbox` 是 iPhone 的开发版，`locale` 用来选通用文案的语言。`DELETE` 不再推送 |
 | `POST /v1/push` | 只有电脑端能调：提醒一台配对的手机，`{ to, id, body, collapse? }` → `{ sent }`。`body` 和转发的消息一样是加密的（最多 2 KB）。`collapse`（可选，最多 64 个 `A-Z a-z 0-9 _ -`）作为 `apns-collapse-id` 交给 APNs，手机上同一个任务只显示最新一条；它由电脑用服务器没有的密钥算出来。手机在任意节点在线时跳过推送，失效的令牌会删除。每对电脑和手机十分钟最多尝试推送 60 次，限流时返回 HTTP 429 和 `Retry-After`。推送服务请求失败时返回 HTTP 424 和 `sent: false` |
+| `POST /v1/reports` | Duolo 应用发来的错误报告，不带账号：`{ reports: [{ day, count, record }] }`，最多 20 条（样例见 `mobile/contract/reports.json`）。有不认识的字段就整个拒绝。保留 30 天。这个请求和下面诊断日志的请求都不写访问日志，也不存地址 |
+| `POST /v1/diagnostics` | 用户主动发送的日志：`{ body }` → `{ id, key }`。保留 14 天 |
+| `DELETE /v1/diagnostics/:id` | 删除日志，`key` 放在 `Duolo-Key` 请求头里 |
+| `GET /v1/reports/groups`、`GET /v1/reports/groups/:id`、`GET /v1/diagnostics/:id` | 给开发者用，带 `Authorization: Bearer <REPORTS_ADMIN_TOKEN>`：按上报次数排列的错误、一个错误最近的报告、一个编号对应的日志 |
 | `POST /v1/pairings` | 电脑端生成一次性配对码（10 分钟有效），放进二维码；手机调用返回 `desktopOnly` |
 | `POST /v1/pairings/claim` | 手机用配对码配对：`{ code, device }` → `{ token, device, desktop }`（含电脑端的公钥；`token` 是手机连这台电脑专用的）。带着登录（`Authorization`）时电脑并入手机的账号；`AUTH_REQUIRED` 时不登录回 `signInRequired`；电脑在别的账号下回 `pairingOtherAccount` |
 | `PUT /v1/blobs/:id` | 存一张发送方加密好的图片（请求体，`application/octet-stream`），收件设备写在 `Duolo-To` 请求头里，必须是同一个用户的。解密的密钥只放在端到端加密的命令里（见 `docs/design/attachments.md`）。`id` 是 16 到 64 个 `A-Z a-z 0-9 _ -`；同一张重发没关系，编号被别的图片占了回 `exists`。单张最大 `BLOB_MAX_MB`，一个用户等着取的合计最多 `BLOB_QUOTA_MB`（`blobQuotaExceeded`），每台设备每分钟最多 60 张。和消息保存一样久（`MAILBOX_TTL_DAYS`） |

@@ -36,6 +36,7 @@ import { Confirm, type ConfirmSpec } from "./components/Confirm";
 import { AccessDialog, remindForTask } from "./components/SystemAccess";
 import { enqueueAccess, hasSeenAccess, receivedFirstPrompt, type AccessPrompt } from "./lib/systemAccess";
 import { DesktopPrompts } from "./components/DesktopPrompts";
+import { ErrorReportsNotice } from "./components/ErrorReports";
 import { QuitDialog } from "./components/QuitDialog";
 import { HandoffDialog, type Handoff } from "./components/HandoffDialog";
 import { AutomationsPage } from "./components/AutomationsPage";
@@ -1380,6 +1381,7 @@ export function App() {
         />
       )}
       {notices.length > 0 && <Notice problems={notices} onClose={clearNotices} />}
+      {!toast && <ErrorReportsNotice onError={fail} />}
       {toast && (
         <div className="toast" onClick={() => setToast(null)}>
           {toast}

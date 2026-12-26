@@ -1,0 +1,92 @@
+# 错误报告
+
+用户那边出了错，我们要能查到原因，又不拿走用户的代码、路径和对话，也不打扰用户。
+
+状态：**四步都已实现**。上线前还要做的见文末「上线前」。
+
+## 原则
+
+- **两层**：自动上报的只有结构化的错误记录；日志原文只在用户主动发送诊断包时才传。
+- **白名单，不靠脱敏**：自动上报的记录只含 Duolo 构建时就定下来的东西（源码位置、函数名、地址、版本、错误码）。
+  错误原文可能带着路径、分支名、文件片段，一律不进记录，只写进本机的 `duolo.log`。
+- **不传 minidump**：里面是进程内存，可能有源码、对话和令牌。
+- **不弹窗**：开关和一次性提示之外，不因为出错打断用户。
+
+## 第 1 步：本地捕获（已完成）
+
+`duolo_core::errors` 把记录写进 `~/.duolo/logs/errors.log`，一行一条：UTC 时间、空格、JSON（`Record`）。超过 1 MB 换到 `errors.log.1`。
+
+| 来源 | 怎么收 | 记录里有什么 |
+|---|---|---|
+| Rust panic | `errors::install` 装的 panic hook，桌面应用、命令行、`duolo serve` 都装 | 源码位置、每一帧的模块名和模块内偏移；panic 信息只有在源码里就是固定字符串时才记 |
+| 界面异常 | `app/src/lib/errorReport.ts`：`error`、`unhandledrejection`、`ErrorBoundary` | 错误类型、堆栈和组件栈里属于 Duolo 自己脚本的位置 |
+| 命令失败 | `app/src/lib/invoke.ts`：界面调用的命令返回错误时；`errors::failed` 用于后台 | 命令名、`UserError` 错误码；内部错误另记类别（`io.NotFound`），不记原文 |
+| 原生崩溃 | `duolo-app/src/crashes.rs`：下次启动时读系统写的崩溃报告（macOS 的 `.ips`、Windows 的 `Report.wer`） | 信号或异常码、每一帧的模块名和偏移（Windows 只有出错的那一个地址） |
+| 没有正常退出 | `duolo-app/src/uptime.rs` 发现上次没有正常退出，又找不到系统的崩溃报告（Linux 总是这样） | 只有这件事本身；断电、强制退出也算 |
+
+每条记录还带最近 20 个界面命令的名字（`errors::action`），不带参数。
+
+- 同一个错误一次运行只记一条，一次运行最多 100 条。
+- 抛出的不是 `Error`（命令返回的错误对象、字符串）时不记，只写日志：没有堆栈，内容又不能要。
+
+### 还原堆栈
+
+发布版的程序剥离了符号，界面脚本是压缩过的。`release.yml` 把符号文件单独存成 Artifacts（`symbols-*`，保留 90 天），不放进安装包：
+
+| 系统 | 符号文件 | 还原 |
+|---|---|---|
+| macOS | `duolo-app-<架构>.dSYM.tar.gz` | `atos -o <dSYM 里的 DWARF 文件> -l 0x100000000 <0x100000000 + offset>` |
+| Linux | `Duolo.debug`、`duolo-cli.debug`（`scripts/ci/split-symbols.sh`） | `addr2line -Cfie <文件> <offset>` |
+| Windows | `duolo_app.pdb` | `llvm-symbolizer --relative-address --obj=<exe> <offset>`，pdb 放在 exe 旁边 |
+| iOS | `symbols-ios` 里的 `Duolo.app.dSYM` | 同 macOS |
+| Android | `symbols-android` 里的 `mapping.txt` | 写成 `at <name>(<file>:<line>)` 一行一帧，交给 SDK 的 `retrace mapping.txt <文件>`；`file` 里的 `r8-map-id-…` 和 `mapping.txt` 开头的 `pg_map_id` 对得上才是同一次构建 |
+| 界面 | `sourcemaps/` | 用任意 source map 工具查 `file:line:column` |
+
+`offset` 是十进制的，已经减过 1，指向调用本身。模块名对应哪个文件：`Duolo` / `duolo-app` 是桌面应用，`duolo` 是命令行；系统库的帧不用管。
+仓库是开源的，符号文件不含秘密；分开存只是为了安装包小。
+
+## 第 2 步：自动上报（已完成）
+
+- **排队**（`duolo_core::reports`）：每个错误在 `~/.duolo/reports/pending/` 有一个文件，同一版本的同一个错误只累加次数，最多 50 个。
+- **发送**（`duolo_host::reports`）：只有桌面应用发。启动 45 秒后第一次，之后每 15 分钟看一次；没有待发的不联网；
+  失败后加倍等待，最长 6 小时。同一个错误一天最多发一次，每天最多 20 个，崩溃先于命令失败。
+- **服务端**（`server/src/reports.ts`）：`POST /v1/reports`，有不认识的字段就整个拒绝（格式的样例见 `mobile/contract/reports.json`，
+  桌面、服务端、两个手机端的测试都读它）。不带账号、设备 ID、安装 ID；按地址限流只在内存里；应用、Nginx、APISIX 都不为这些接口记录地址。
+  保留 30 天。
+- **聚合和告警**：同一个错误归为一组（`groupOf`）。没见过的、一小时内突然变多的发到 `REPORTS_WEBHOOK_URL`，同一组一天最多一次；
+  用户自己能处理的错误（有 `UserError` 错误码的）和“没有正常退出”只计数，不告警。
+- **查看**：`GET /v1/reports/groups` 和 `/v1/reports/groups/<编号>`，带 `REPORTS_ADMIN_TOKEN`。
+- **什么时候不发**（`reports::State`）：用户还没回应过提示（先留在本机）；关掉了；设了 `DO_NOT_TRACK` 或在 CI 里；
+  用的不是官方服务器；开发版本（连 `http://localhost` 时除外，用来调试）。
+- **提示和设置**：角落里一次性的提示，不挡操作，点“好”或“关闭”之前什么都不发。设置 → 关于里能关，能看到发送过的原文。
+  关着的时候发生的事，重新打开后也不发：开和关都清掉等着的记录，远程主机上的取回来扔掉。
+
+## 第 3 步：诊断日志（已完成）
+
+- 入口：设置 → 关于、出错页面、反馈窗口的“附上日志”（反馈是公开的 GitHub issue，里面只放编号）。
+- 内容：`errors.log`、`duolo.log`、`link.log` 和各远程主机日志的末尾，合计最多 1 MB。
+- 脱敏（`duolo_core::redact`）：写日志时去掉密钥和令牌；打包时再去掉路径、网址、邮箱、IP，以及这台电脑上的项目、任务、分支、主机名和用户名。
+  靠规则不可能找全，所以用户先看到全部文字，可以改，**发送的就是框里的文字**。
+- `POST /v1/diagnostics` 返回编号（`D-` 加 10 位）和删除用的钥匙，钥匙只留在用户电脑上。服务器保留 14 天，用户在设置里可以提前删除。
+- 用自托管服务器时不能发送，只能复制。
+
+## 第 4 步：扩展（已完成）
+
+- **原生崩溃**：见第 1 步的表。
+- **远程主机**：`duolo serve` 自己排队，桌面应用发送前用 `take_error_reports` 取走；主机上设了 `DO_NOT_TRACK` 就不给。
+- **手机**：和桌面同样的格式、提示和开关，一天最多发一次，回到前台时发。iOS 用 MetricKit 收崩溃（`AppModel+Reports.swift`），
+  不装信号处理函数；Android 记没人接住的异常（只记类名和位置，不记原文），并从 `ApplicationExitInfo`（Android 11 起）补上原生崩溃和无响应（`Crashes.kt`）。
+  手机上没有诊断日志。
+
+## 上线前
+
+- 法务确认默认开启和隐私政策的措辞（国内、欧盟）。通不过就改成同意后开启：`reports::state_in` 和两个手机端把“没设置过”当作关，提示的按钮换成“开启”，其余不变。
+- 隐私政策（`server/site/privacy.*.html`）的生效日期改成上线那天。
+- App Store 的 App Privacy 和 Google Play 的 Data safety 要加上“崩溃数据，不关联用户”。
+- 先部署服务端（设好 `REPORTS_ADMIN_TOKEN`、`REPORTS_WEBHOOK_URL`，并重新运行 `deploy.sh setup` 让 Nginx 不记这些请求），再发客户端。
+- 手动跑一次 Release 流程，确认各系统的符号文件都在。
+
+## 参考
+
+[Orca](https://github.com/stablyai/orca/tree/main/src/main/crash-reporting) 也是两层：自动上报只有固定的错误类别，堆栈和日志留在本机，
+用户点了发送才上传；minidump 只在本机提取特征。Duolo 自动上报时多带清理过的堆栈，不弹窗，不设安装 ID。

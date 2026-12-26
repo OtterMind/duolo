@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var confirmDisconnect: Computer?
     @State private var showLicenses = false
     @State private var showPair = false
+    @State private var showReports = false
     @State private var showAccounts = false
     @State private var confirmSignOut = false
     @State private var confirmDelete = false
@@ -68,6 +69,14 @@ struct SettingsView: View {
                     }
                 }
                 Section {
+                    Toggle(t("reports.toggle"), isOn: Binding(
+                        get: { model.errorReportsOn && model.errorReportsServer != nil }, set: { model.setErrorReports($0) }))
+                        .disabled(model.errorReportsServer == nil)
+                    Button(t("reports.sent")) { showReports = true }.foregroundStyle(Color.primary)
+                } footer: {
+                    Text(t(model.errorReportsServer == nil ? "reports.otherServer" : "reports.toggleHint"))
+                }
+                Section {
                     if let offer = model.appUpdate {
                         Button(model.t("mobile.settings.update", ["version": offer.version])) { model.openAppUpdate(offer) }
                             .foregroundStyle(Palette.greenText)
@@ -117,6 +126,7 @@ struct SettingsView: View {
         .sheet(isPresented: $showLicenses) {
             ScrollView { Text(Self.licenses).font(.code(12)).padding(20).frame(maxWidth: .infinity, alignment: .leading) }
         }
+        .sheet(isPresented: $showReports) { SentErrorReports().environment(model) }
         .sheet(isPresented: $showAccounts) { AccountsView().showsProblems().environment(model) }
         .fullScreenCover(isPresented: $showPair) { PairView { showPair = false }.environment(model).overlay(alignment: .top) { ProblemBanner() } }
         .onChange(of: model.computers.count) { showPair = false }

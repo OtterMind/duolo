@@ -24,7 +24,8 @@ impl Log {
         Self { path: dir.join(name), lock: Mutex::new(()) }
     }
 
-    /// Adds a line; a log that can't be written is skipped rather than getting in the way.
+    /// Adds a line, without any keys and tokens in it; a log that can't be written is skipped rather than getting in
+    /// the way.
     pub fn write(&self, line: &str) {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(dir) = self.path.parent() {
@@ -36,7 +37,7 @@ impl Log {
             let _ = fs::rename(&self.path, aside);
         }
         if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&self.path) {
-            let _ = writeln!(file, "{} {line}", utc(SystemTime::now()));
+            let _ = writeln!(file, "{} {}", utc(SystemTime::now()), crate::redact::secrets(line));
         }
     }
 }

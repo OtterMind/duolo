@@ -45,6 +45,8 @@ import io.duolo.app.core.Notice
 import io.duolo.app.core.PushEnvelope
 import io.duolo.app.core.SecureChannel
 import io.duolo.app.core.ServerApi
+import io.duolo.app.core.ErrorReport
+import io.duolo.app.core.ErrorReportQueue
 import io.duolo.app.core.OkHttpTransport
 import io.duolo.app.core.OutboxItem
 import io.duolo.app.core.Overview
@@ -96,8 +98,10 @@ class DuoloApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val reports = Crashes.queue(this)
+        Crashes.watch(reports)
         Push.start(this)
-        model = AppModel(this)
+        model = AppModel(this, reports)
         model.refreshPush()
     }
 }
@@ -107,7 +111,7 @@ class DuoloApplication : Application() {
 private const val ECHO_MILLIS = 30 * 60_000L
 
 /** 界面用的全部状态。数据都从 `LocalStore` 读，`SyncEngine` 说变了就重新读一遍，界面不直接碰网络。只在主线程上改。 */
-class AppModel(private val app: Application) : DefaultLifecycleObserver {
+class AppModel(private val app: Application, private val reports: ErrorReportQueue) : DefaultLifecycleObserver {
     /** [rounds]: the earlier rounds of its review fetched so far. */
     /** [unavailable]: rounds the host the task is on couldn't be asked for, tried again on request. */
     data class OpenedTask(
@@ -729,6 +733,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         foreground = true
         warmVoice()
         checkForAppUpdate()
+        sendErrorReports()
         scope.launch { refreshAccount() }
         background?.cancel()
         refreshNotificationStatus()
@@ -1702,6 +1707,43 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     fun dismissAppUpdate(offer: AppUpdate.Offer) {
         dismissedAppUpdate = offer.version
         prefs.edit { putString("appUpdate.dismissed", offer.version) }
+    }
+
+    // ---- Error reports (docs/error-reporting.md) ----
+
+    var errorReportsOn by mutableStateOf(prefs.getBoolean("errorReports", true))
+        private set
+    private var errorReportsTold by mutableStateOf(prefs.getBoolean("errorReportsTold", false))
+
+    /** Whether reports go anywhere: not with a server of the user's own. */
+    val errorReportsPossible: Boolean get() = ErrorReport.isOfficial(homeServer)
+
+    /** Whether the user is still to be told, before anything is sent. */
+    val errorReportsNotice: Boolean get() = !errorReportsTold && errorReportsPossible
+
+    /** Either way what waited is forgotten: what happened while it was off is not sent once it is on again. */
+    fun setErrorReports(on: Boolean) {
+        errorReportsOn = on
+        prefs.edit { putBoolean("errorReports", on) }
+        toldAboutErrorReports()
+        scope.launch(Dispatchers.IO) { reports.clear() }
+    }
+
+    fun toldAboutErrorReports() {
+        errorReportsTold = true
+        prefs.edit { putBoolean("errorReportsTold", true) }
+    }
+
+    suspend fun sentErrorReports(): List<ErrorReport> = withContext(Dispatchers.IO) { reports.sent }
+
+    /** When the app comes to the front. */
+    private fun sendErrorReports() {
+        val server = homeServer
+        val send = !BuildConfig.DEBUG && errorReportsOn && errorReportsTold && errorReportsPossible
+        scope.launch(Dispatchers.IO) {
+            Crashes.collect(app, reports)
+            if (send) reports.send(Crashes.day()) { ServerApi(server, http).sendReports(it) }
+        }
     }
 }
 

@@ -23,6 +23,7 @@ pub mod quota_events;
 pub mod quota_wait;
 pub mod reminders;
 pub mod remote;
+pub mod reports;
 pub mod rpc;
 pub mod serve;
 #[cfg(unix)]
@@ -116,6 +117,8 @@ pub const QUIET_COMMANDS: &[&str] = &[
     "link_status",
     "link_phones",
     "log",
+    "ui_error",
+    "command_failed",
     "plugins",
     "reported_usage",
     "setup_signed_in",
@@ -129,6 +132,7 @@ pub fn start_loops(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
     spawn_snapshot_loop(state.clone(), ui.clone(), plans.clone());
     spawn_automation_loop(state.clone());
     spawn_review_watch_loop(state.clone(), ui);
+    reports::start(state.clone());
     spawn_plan_loop(state, plans);
 }
 

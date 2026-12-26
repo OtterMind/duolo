@@ -50,6 +50,12 @@ pub struct Settings {
     /// Check in the background for newer releases of the installed agents; on when never set.
     #[serde(default)]
     pub check_agent_updates: Option<bool>,
+    /// Send error records to Duolo's developers ([`crate::reports`]); on when never set, once the user was told.
+    #[serde(default)]
+    pub error_reports: Option<bool>,
+    /// The user saw that errors are sent and how to turn it off.
+    #[serde(default)]
+    pub error_reports_told: Option<bool>,
     /// 配好对的手机能不能打开这台电脑本机的网页（localhost 预览）；没有设置过时开着。
     #[serde(default)]
     pub phone_localhost: Option<bool>,
@@ -224,6 +230,8 @@ impl Default for Settings {
             notify_needs_you: None,
             notify_done: None,
             auto_check_updates: None,
+            error_reports: None,
+            error_reports_told: None,
             check_agent_updates: None,
             phone_localhost: None,
             phone_terminal: None,

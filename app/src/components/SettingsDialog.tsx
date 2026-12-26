@@ -27,6 +27,7 @@ import { AccessRows } from "./SystemAccess";
 import { AccountSettings } from "./AccountSettings";
 import { AgentSettings } from "./AgentSettings";
 import { AppearanceSettings } from "./AppearanceSettings";
+import { ErrorReportSettings } from "./ErrorReports";
 import { PhoneSettings } from "./PhoneSettings";
 import { WslSettings } from "./WslSettings";
 import { PluginSettings } from "./PluginSettings";
@@ -84,6 +85,8 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
   about: [
     "settings.checkUpdates",
     "update.autoCheck",
+    "reports.toggle",
+    "logs.send",
     "settings.configFile",
     "settings.dataDir",
   ],
@@ -781,6 +784,7 @@ function About({
           />
         </label>
       </div>
+      <ErrorReportSettings onError={onError} />
       <div className="settings-card">
         <div className="settings-row">
           <span className="grow">

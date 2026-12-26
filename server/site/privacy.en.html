@@ -1,5 +1,5 @@
 <h1>Privacy Policy</h1>
-<p class="meta">Effective December 15, 2026</p>
+<p class="meta">Effective December 26, 2026</p>
 <p>This policy explains what information the Duolo desktop app, the Duolo mobile apps and the Duolo service at {{siteHost}} (together, "Duolo") handle, and why. Duolo is operated by Aita Technology (Hangzhou) Co., Ltd. ("we").</p>
 
 <h2>The short version</h2>
@@ -26,6 +26,10 @@
 <p>When you use voice input, the audio you record is streamed through our server to our speech recognition provider, Volcengine (ByteDance). Current apps use task vocabulary locally. Updated servers discard task hints and recent conversation sent by older apps before forwarding audio. If you ask Duolo to tidy up what you said, the transcript is also sent to a language model provider. The voice service does not store audio or transcripts. It records the seconds used per account each day to apply usage limits.</p>
 <h3>Update checks</h3>
 <p>The desktop app checks GitHub for new releases of Duolo and of the agents you installed. Those requests go directly to GitHub and are covered by GitHub's privacy statement.</p>
+<h3>Error reports</h3>
+<p>When something goes wrong in Duolo, the apps send us a report: the kind of error, where in Duolo's own code it happened, the names of the last Duolo functions used, how often it happened on which day, and the version, operating system and processor type. Reports never contain your code, conversations, commands, file names, paths, project names or the text of the error. They are not linked to your account or device: we don't store an ID or IP address with them and keep no access log of these requests. We use them only to find and fix errors. The apps tell you about this before the first report is sent; you can turn it off and see what was sent in Settings. With a self-hosted server, nothing is sent to us.</p>
+<h3>Logs you send us</h3>
+<p>You can choose to send us Duolo's recent logs to help with a problem. Duolo removes keys, paths, addresses and project names it recognizes and shows you the text first, which you can change. We store the text you send under a random number, without your account or IP address. Only our developers can read it.</p>
 <h3>Demo workspace</h3>
 <p>If you pair with a demo workspace, our server acts as the simulated computer. It processes your sample tasks and messages in memory. The session expires after 90 minutes. Unlinking the phone deletes the server-side session immediately. Use sample text only.</p>
 <h3>This website</h3>
@@ -39,6 +43,8 @@
 <li>Account details and linked sign-in methods remain until account deletion. Device registrations remain until you unlink the device or delete the account.</li>
 <li>Encrypted relay messages and images wait for delivery for up to seven days.</li>
 <li>Voice usage counts: up to 90 days.</li>
+<li>Error reports: 30 days.</li>
+<li>Logs you send us: 14 days, or until you delete them in Settings.</li>
 <li>Server access logs: up to 60 days.</li>
 </ul>
 

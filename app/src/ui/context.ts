@@ -21,6 +21,8 @@ export interface PluginWindowProps {
   task?: number | null;
   /** The user's projects, in the sidebar's order. */
   projects?: Project[];
+  /** Lets the user look through Duolo's logs and send them to its developers; the number they got, or null. */
+  sendLogs?(): Promise<string | null>;
   onDone(): void;
 }
 

@@ -1,6 +1,7 @@
 // 服务端配置，全部来自环境变量。开发时的默认值能直接配合 docker-compose.yml 里的数据库跑起来。
 
 import { pushConfigFromEnv, type PushConfig } from "./push.js";
+import type { ReportsConfig } from "./reports.js";
 import type { VoiceConfig } from "./voice.js";
 
 export interface Config {
@@ -40,6 +41,8 @@ export interface Config {
   apkDir: string;
   /** Sign-in: whether a phone must be signed in to pair, and the ways to sign in (see auth.ts). */
   account: AccountConfig;
+  /** Error reports (see reports.ts). */
+  reports: ReportsConfig;
 }
 
 export interface AccountConfig {
@@ -112,6 +115,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       .map((d) => d.trim().toLowerCase())
       .filter(Boolean),
     apkDir: env.APK_DIR ?? "",
+    reports: { adminToken: env.REPORTS_ADMIN_TOKEN ?? "", webhookUrl: env.REPORTS_WEBHOOK_URL ?? "" },
     account: {
       required: env.AUTH_REQUIRED !== "false",
       google: { clientId: env.GOOGLE_CLIENT_ID ?? "", clientSecret: env.GOOGLE_CLIENT_SECRET ?? "" },

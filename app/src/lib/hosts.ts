@@ -7,8 +7,9 @@
  * task runs. Without remote hosts nothing here changes a thing: the snapshot is passed on as it came.
  */
 import { useEffect, useState } from "react";
-import { invoke, Channel } from "@tauri-apps/api/core";
+import { Channel } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { invoke } from "./invoke";
 import type { Automation, CommandResult, Project, SessionHistory, Snapshot, Task, TaskEvent } from "./api";
 
 /** Remote task numbers start here. */

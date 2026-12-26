@@ -68,6 +68,18 @@ proxy() {
         proxy_set_header X-Forwarded-Proto \$scheme;
         proxy_request_buffering off;
     }
+    # Error reports and logs users send (server/src/reports.ts): not logged, so nothing says who sent what. Bodies up
+    # to BUNDLE_BODY.
+    location ~ ^/v1/(reports|diagnostics)(/|\$) {
+        access_log off;
+        client_max_body_size 4m;
+        proxy_pass http://127.0.0.1:$apisix_port;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$remote_addr;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+    }
     location / {
         proxy_pass http://127.0.0.1:$apisix_port;
         proxy_http_version 1.1;

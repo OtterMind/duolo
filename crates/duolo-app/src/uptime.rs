@@ -62,11 +62,14 @@ fn now() -> u64 {
 }
 
 /// When Duolo starts: notes a last run that ended without quitting, drops old entries and starts the heartbeat.
-pub fn start(root: PathBuf) {
+/// Returns whether it ended so.
+pub fn start(root: PathBuf) -> bool {
     let now = now();
+    let mut unclean = false;
     if let Ok(last) = std::fs::read_to_string(alive_file(&root)) {
         let at = last.trim().parse().unwrap_or(now);
         record(&root, Entry { at, kind: Kind::Crash, secs: Some(now.saturating_sub(at)) });
+        unclean = true;
     }
     prune(&root, now);
     beat(&root, now);
@@ -86,6 +89,7 @@ pub fn start(root: PathBuf) {
         })
         .map(drop)
         .unwrap_or_else(|err| eprintln!("uptime: {err}"));
+    unclean
 }
 
 /// When Duolo quits or restarts to update. Only the first call counts (restarting also ends in a quit).

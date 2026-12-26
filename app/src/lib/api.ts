@@ -1,7 +1,8 @@
 // 后端命令的类型化封装。类型与 crates/duolo-host/src/view.rs 保持一致。
 
-import { Channel, invoke as invokeLocal } from "@tauri-apps/api/core";
+import { Channel } from "@tauri-apps/api/core";
 import { attachRemote, historyOn, hostCall, merge, remoteTask, route, sameHost, taskOn } from "./hosts";
+import { invoke as invokeLocal } from "./invoke";
 
 /** A host command on the host `task` runs on: a remote one's, or this computer's without a remote task. */
 function onHostOf<T>(task: number | undefined, cmd: string, args: Record<string, unknown>): Promise<T> {
@@ -1574,8 +1575,52 @@ export function isUnknownMethod(err: unknown): boolean {
   return typeof message === "string" && message.startsWith("unknown method");
 }
 
+/** A place in one of Duolo's own scripts, as built. */
+export interface UiFrame {
+  name?: string;
+  file: string;
+  line: number;
+  column: number;
+}
+
+/** An exception in the UI, without its text (`duolo_core::errors::UiError`). */
+export interface UiError {
+  source: "uncaught" | "unhandled" | "window" | "pane";
+  name: string;
+  frames: UiFrame[];
+  components: UiFrame[];
+}
+
+/** Whether errors are reported, and if not, why (`duolo_core::reports::State`). */
+export type ErrorReportsState = "on" | "untold" | "off" | "environment" | "other_server" | "development";
+
+/** An error report as it was sent (`duolo_core::reports::Sent`). */
+export interface SentErrorReport {
+  at: string;
+  report: unknown;
+}
+
+/** Logs sent that the server still has. */
+export interface DiagnosticsSent {
+  id: string;
+  /** Unix seconds. */
+  at: number;
+}
+
 export const api = {
+  errorReports: () => invoke<ErrorReportsState>("error_reports"),
+  setErrorReports: (on: boolean) => invoke<void>("set_error_reports", { on }),
+  errorReportsTold: () => invoke<void>("error_reports_told"),
+  sentErrorReports: () => invoke<SentErrorReport[]>("sent_error_reports"),
+  /** Duolo's logs with private things taken out, to look through before sending. */
+  diagnostics: () => invoke<{ text: string; canSend: boolean }>("diagnostics"),
+  /** Sends the logs as the user left them; the number to quote. */
+  sendDiagnostics: (text: string) => invoke<string>("send_diagnostics", { text }),
+  sentDiagnostics: () => invoke<DiagnosticsSent[]>("sent_diagnostics"),
+  deleteDiagnostics: (id: string) => invoke<void>("delete_diagnostics", { id }),
   log: (message: string) => void invokeLocal("log", { message }).catch(() => {}),
+  /** Records an exception in the UI, without its text (errorReport.ts). */
+  uiError: (error: UiError) => void invokeLocal("ui_error", { error }).catch(() => {}),
   snapshot: () => invokeLocal<Snapshot>("snapshot").then(merge),
   /** The page went on or off screen: the backend looks for changes less often while it is off and no phone is connected. */
   pageVisible: (visible: boolean) => void invokeLocal("page_visible", { visible }).catch(() => {}),

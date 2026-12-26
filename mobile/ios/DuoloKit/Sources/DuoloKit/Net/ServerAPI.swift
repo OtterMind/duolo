@@ -237,6 +237,22 @@ public struct ServerAPI: Sendable {
         }
     }
 
+    /// Error reports (`POST /v1/reports`), without the account: nothing says whose they are.
+    public func send(reports: [ErrorReport]) async -> ErrorReportQueue.Answer {
+        struct Body: Encodable { let reports: [ErrorReport] }
+        var request = URLRequest(url: server.appending(path: "/v1/reports"), timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.setValue("Duolo", forHTTPHeaderField: "user-agent")
+        request.httpBody = try? JSONEncoder().encode(Body(reports: reports))
+        guard let (_, response) = try? await session.data(for: request) else { return .later }
+        switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+        case 200..<300: return .taken
+        case 400, 413, 422: return .refused
+        default: return .later
+        }
+    }
+
     /// Error codes the server gives that are shown as they are (`error.<code>`).
     private static let shown: Set<String> = [
         "invalidPairingCode", "signInRequired", "pairingOtherAccount", "signInFailed", "signInExpired", "tooManyCodes",

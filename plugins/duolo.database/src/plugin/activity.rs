@@ -125,6 +125,7 @@ impl Requests {
         let op = p.arguments["sql"].as_str().map(|sql| Operation {
             action: Action::Query,
             offset: 0,
+            cell: None,
             search: String::new(),
             table: None,
             schema: None,
@@ -274,7 +275,7 @@ impl Database {
                     }
                     _ => return Err(denied()),
                 };
-                self.execute(c, Some(task), op, level, request.clone())?
+                self.execute(c, Some(task), op, level, Some(request.clone()))?
             }
             _ => return Err(denied()),
         };

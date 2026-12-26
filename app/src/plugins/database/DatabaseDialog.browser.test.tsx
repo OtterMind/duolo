@@ -1,11 +1,12 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { Project } from "../../lib/api";
 import type { PanelContext } from "../../ui";
 import { Saved } from "./ResultPanel";
-import { DatabaseDialog, parseDatabaseUrl, withoutPassword } from "./DatabaseDialog";
-import type { DatabaseDriver, DatabaseLibraryEntry } from "./api";
+import { DatabaseDialog, Db, parseDatabaseUrl, QueryPane, withoutPassword } from "./DatabaseDialog";
+import { DatabaseTask } from "./DatabaseTask";
+import { databaseApi, type DatabaseDriver, type DatabaseLibraryEntry, type DatabaseOperation } from "./api";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -316,7 +317,6 @@ const driver = (kind: string, defaultPort: number | null, more: Partial<Database
   tlsPort: null,
   parameter: "?",
   quote: ['"', '"'],
-  limit: "limit",
   databaseOptional: false,
   client: null,
   extensions: [],
@@ -496,5 +496,140 @@ it("synchronizes pins in split panes and restores both queries after reopening",
     expect(pins()).toEqual([["SELECT 2"], ["SELECT 2"]]);
   } finally {
     await act(async () => roots.forEach((pane) => pane.unmount()));
+  }
+});
+
+/** The query pane over a table of 450 rows, whose second row holds a long value. */
+async function openQuery(sql: string, answer?: (op: DatabaseOperation) => unknown) {
+  const box = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(box);
+  const asked: DatabaseOperation[] = [];
+  const rows = Array.from({ length: 450 }, (_, i) => [String(i + 1), i === 1 ? "long".repeat(300) : "short"]);
+  const command = async (name: string, args: { operation: DatabaseOperation }) => {
+    if (name === "drivers") return [driver("postgres", 5432)];
+    if (name !== "run") throw new Error(name);
+    const op = args.operation;
+    if (op.action === "schema") return { columns: [], rows: [["public", "items"]], affected: null, truncated: false, elapsedMs: 1 };
+    asked.push(op);
+    const special = answer?.(op);
+    if (special) return special;
+    const from = op.offset ?? 0;
+    // The second page is a short one: it had room for fewer rows.
+    const page = rows.slice(from, from + (from === 200 ? 50 : 200));
+    return { columns: ["id", "body"], rows: page, affected: null, truncated: from + page.length < rows.length, elapsedMs: 1, cut: from ? undefined : [[1, 1]] };
+  };
+  const db = databaseApi({ command } as unknown as PanelContext);
+  const connection = { id: "c", name: "Shop", target: { kind: "postgres", host: "h", port: 5432, database: "shop", user: "app", tls: false } };
+  const Pane = () => {
+    const [text, setText] = useState(sql);
+    return <Db.Provider value={db}><QueryPane connection={connection} active sql={text} setSql={setText} /></Db.Provider>;
+  };
+  await act(async () => root.render(<Pane />));
+  const click = (label: string) =>
+    act(async () => box.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
+  const run = () => act(async () => box.querySelector<HTMLButtonElement>(".btn.primary")!.click());
+  const close = async () => {
+    await act(async () => root.unmount());
+    box.remove();
+  };
+  return { box, asked, click, run, close };
+}
+
+it("turns pages that hold different numbers of rows, and starts over with a new run", async () => {
+  const { box, asked, click, run, close } = await openQuery("SELECT * FROM items");
+  const range = () => box.querySelector(".db-pager small")?.textContent;
+  const firstRow = () => box.querySelector("tbody .db-rownum")!.textContent;
+  try {
+    await run();
+    expect(range()).toBe("Rows 1–200");
+    expect(box.querySelector(".db-pager")!.textContent).toContain("Without ORDER BY");
+    await click("Next page");
+    expect([range(), firstRow()]).toEqual(["Rows 201–250", "201"]);
+    await click("Next page");
+    expect(range()).toBe("Rows 251–450");
+    expect(box.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!.disabled).toBe(true);
+    await click("Previous page");
+    await click("Previous page");
+    expect([range(), firstRow()]).toEqual(["Rows 1–200", "1"]);
+    expect(asked.map((op) => op.offset)).toEqual([undefined, 200, 250, 200, 0]);
+    await click("Next page");
+    await run();
+    expect(range()).toBe("Rows 1–200");
+    expect(asked[asked.length - 1].offset).toBeUndefined();
+  } finally {
+    await close();
+  }
+});
+
+it("takes a later page of the latest result for that result, not for another one", async () => {
+  const box = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(box);
+  const rows = Array.from({ length: 250 }, (_, i) => [String(i + 1)]);
+  const page = (from: number) => ({ columns: ["id"], rows: rows.slice(from, from + 200), affected: null, truncated: !from, elapsedMs: 1 });
+  const record = { id: "r1", complete: true, parameterized: false, task: 1, time: 1, sql: "SELECT id FROM items ORDER BY id", action: "query", success: true };
+  const target = { kind: "postgres", host: "h", port: 5432, database: "shop", user: "app", tls: false };
+  const command = async (name: string, args: { operation: DatabaseOperation; record?: string }) => {
+    if (name === "list") return [[{ id: "c", name: "Shop", target }, "read"]];
+    if (name === "activity" && args.record) return page(0);
+    if (name === "activity") return { pending: null, records: [{ connection: "c", record, available: true, rows: 200, elapsedMs: 1 }] };
+    if (name === "drivers") return [driver("postgres", 5432)];
+    if (name === "history") return [];
+    if (name === "run") return page(args.operation.offset ?? 0);
+    throw new Error(name);
+  };
+  const sources = vi.fn();
+  const props = { ctx: { command, call: async () => ({ value: null }) }, project: "shop", task: 1, open: true, activityRevision: 0, onSource: sources, onManage() {}, onClose() {}, onReference() {} };
+  const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
+  try {
+    await act(async () => root.render(<DatabaseTask {...(props as unknown as Parameters<typeof DatabaseTask>[0])} />));
+    await settle();
+    const range = () => box.querySelector(".db-pager small")?.textContent;
+    const choices = () => sources.mock.lastCall![0].suggestions.length;
+    const before = choices();
+    expect(range()).toBe("Rows 1–200");
+    await act(async () => box.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!.click());
+    await settle();
+    expect(range()).toBe("Rows 201–250");
+    expect(box.querySelector(".db-latest")).toBeNull();
+    expect(choices()).toBe(before);
+  } finally {
+    await act(async () => root.unmount());
+    box.remove();
+  }
+});
+
+it("asks for all of a value that was cut short, and says when another one is in its place", async () => {
+  const whole = "long".repeat(300) + " and the end";
+  let moved = false;
+  const { box, asked, click, run, close } = await openQuery("SELECT * FROM items ORDER BY id", (op) =>
+    op.cell === undefined ? null : { columns: ["body"], rows: [[moved ? "short" : whole]], affected: null, truncated: false, elapsedMs: 1 });
+  try {
+    await run();
+    expect(box.querySelector(".db-pager")!.textContent).not.toContain("Without ORDER BY");
+    expect(box.querySelectorAll("td")[5].textContent!.length).toBeLessThan(600);
+    await click("Show the whole value");
+    expect(asked[1]).toEqual({ action: "query", sql: "SELECT * FROM items ORDER BY id", offset: 1, cell: 1 });
+    expect(box.querySelector(".db-value pre")!.textContent).toBe(whole);
+    await click("Close");
+    expect(box.querySelector(".db-value")).toBeNull();
+    moved = true;
+    await click("Show the whole value");
+    expect(box.querySelector(".db-value [role=alert]")!.textContent).toContain("add ORDER BY");
+  } finally {
+    await close();
+  }
+});
+
+it("previews a table without a limit, so that its next rows can be reached", async () => {
+  const { box, asked, close } = await openQuery("");
+  try {
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 20));
+    });
+    await act(async () => box.querySelector(".db-table-list button")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    expect(asked).toEqual([{ action: "query", sql: 'SELECT * FROM "public"."items"' }]);
+    expect(box.querySelector(".db-pager")).not.toBeNull();
+  } finally {
+    await close();
   }
 });

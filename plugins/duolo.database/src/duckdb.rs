@@ -14,7 +14,7 @@ use duolo_core::{t, tf};
 use libloading::Library;
 use serde_json::Value;
 
-use super::{statement, timed_out, Output, Paging, MAX_ROWS, TIMEOUT};
+use super::{statement, timed_out, Output, Paging, TIMEOUT};
 use crate::model::{Action, Operation};
 
 const TABLES: &str = r#"SELECT table_schema AS "schema", table_name AS "name", table_type AS "type"
@@ -275,11 +275,10 @@ impl Prepared {
         Ok(())
     }
 
-    fn execute(&self, write: bool) -> Result<Output> {
+    fn execute(&self, write: bool, mut out: Output) -> Result<Output> {
         let api = self.api;
         let mut result = Rows(api, RawResult { _counts: [0; 3], _pointers: [null_mut(); 3] });
         let raw = &raw mut result.1;
-        let mut out = Output::default();
         // SAFETY: the statement is alive, and the result until `result` is dropped; columns and rows are within it.
         unsafe {
             if (api.execute)(self.handle, raw) != 0 {
@@ -296,6 +295,9 @@ impl Prepared {
             }
             out.columns = (0..columns).map(name).collect();
             for row in 0..(api.count_rows)(raw) {
+                if out.skips() {
+                    continue;
+                }
                 let cells = (0..columns)
                     .map(|column| {
                         let text = (api.value)(raw, column, row);
@@ -370,18 +372,23 @@ pub(super) fn run(path: &Path, op: &Operation) -> Result<Output> {
         ensure!(op.action != Action::Query || [SELECT, EXPLAIN].contains(&kind), "{}", t("db.queryNeedsRows"));
         // The library gives only some types as text, so a query's columns are made text in SQL. That also keeps it
         // from collecting every row of a large result. The order of the rows stays.
+        let mut out = Output::of(op);
         let as_text = (kind == SELECT)
             .then(|| {
-                let limit = MAX_ROWS + 1;
+                // Only a query's page: the table list has its own in the SQL.
+                let limit = format!("{} OFFSET {}", out.wanted() - out.skip as usize, out.skip);
                 without_end(&sql).find_map(|inner| {
                     db.prepare(&format!("SELECT CAST(COLUMNS(*) AS VARCHAR) FROM ({inner}\n) LIMIT {limit}")).ok()
                 })
             })
             .flatten();
+        if as_text.is_some() {
+            out.skip = 0;
+        }
         let statement = as_text.as_ref().unwrap_or(&own);
         ensure!(statement.plain(), "{}", t("db.duckdb.plainOnly"));
         statement.bind(&params)?;
-        statement.execute(write && kind != SELECT)
+        statement.execute(write && kind != SELECT, out)
     })
 }
 

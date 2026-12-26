@@ -289,6 +289,9 @@ async fn collect(mut stream: QueryStream<'_>, all: bool, out: &mut Output) -> Re
                 out.columns = meta.columns().iter().map(|c| c.name().to_owned()).collect();
             }
             QueryItem::Row(row) if row.result_index() == 0 && !out.truncated => {
+                if out.skips() {
+                    continue;
+                }
                 let more = out.push(cells(&row)?);
                 if !more && !all {
                     return Ok(());
@@ -303,7 +306,7 @@ async fn collect(mut stream: QueryStream<'_>, all: bool, out: &mut Output) -> Re
 /// SQL Server has no read-only transaction. But in one that an error has doomed it refuses every write and the
 /// commit (error 3930), and goes on answering queries: so a read runs in the handler of an error raised for that,
 /// and is rolled back. Only a rollback in the statement itself could get out, which `readable` doesn't let through.
-async fn read(conn: &mut Conn, sql: String, params: Vec<Value>) -> Result<Output> {
+async fn read(conn: &mut Conn, sql: String, params: Vec<Value>, mut out: Output) -> Result<Output> {
     let names: Vec<String> = params.iter().enumerate().map(|(i, v)| format!("@P{} {}", i + 1, declared(v))).collect();
     let values: String = (0..params.len()).map(|i| format!(", @P{}", i + 2)).collect();
     let declaration = if names.is_empty() { String::new() } else { format!(", N'{}'", names.join(", ")) };
@@ -320,7 +323,6 @@ async fn read(conn: &mut Conn, sql: String, params: Vec<Value>) -> Result<Output
     ));
     q.bind(sql);
     params.into_iter().for_each(|v| bind(&mut q, v));
-    let mut out = Output::default();
     // Stopped early, the connection is dropped, and with it the transaction.
     collect(q.query(conn).await?, false, &mut out).await?;
     ensure!(!out.columns.is_empty(), "{}", t("db.queryNeedsRows"));
@@ -399,7 +401,7 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
         if op.action == Action::Execute {
             write(&mut conn, sql, params).await
         } else {
-            read(&mut conn, sql, params).await
+            read(&mut conn, sql, params, Output::of(op)).await
         }
     };
     let result = runtime.block_on(async { timeout_at(Instant::now() + TIMEOUT, work).await });

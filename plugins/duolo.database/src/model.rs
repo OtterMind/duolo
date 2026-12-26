@@ -144,15 +144,6 @@ pub enum Protocol {
     MysqlText,
 }
 
-/// How the panel limits a preview: `LIMIT 100`, `FETCH FIRST 100 ROWS ONLY`, or `SELECT TOP 100`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Limit {
-    Limit,
-    Fetch,
-    Top,
-}
-
 /// The driver catalog the desktop, the CLI and MCP all read names, default ports, parameter placeholders and
 /// dialects from. A database that speaks a protocol already here is one more row.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -168,7 +159,6 @@ pub struct Driver {
     pub parameter: &'static str,
     /// What goes around an identifier; the closing one is doubled inside it.
     pub quote: [&'static str; 2],
-    pub limit: Limit,
     /// Whether an account finds its way without the name of a database.
     pub database_optional: bool,
     /// The client library of its maker that it is reached through, which the user may have to install.
@@ -194,7 +184,6 @@ const POSTGRES: Driver = Driver {
     tls_port: None,
     parameter: "$1",
     quote: ["\"", "\""],
-    limit: Limit::Limit,
     database_optional: false,
     client: None,
     extensions: &[],
@@ -231,7 +220,6 @@ pub const DRIVERS: &[Driver] = &[
         default_port: Some(1433),
         parameter: "@P1",
         quote: ["[", "]"],
-        limit: Limit::Top,
         schemes: &["sqlserver", "mssql"],
         version: "SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128))",
         ..POSTGRES
@@ -242,7 +230,6 @@ pub const DRIVERS: &[Driver] = &[
         protocol: Protocol::Oracle,
         default_port: Some(1521),
         parameter: ":1",
-        limit: Limit::Fetch,
         client: Some("Oracle Instant Client"),
         schemes: &["oracle"],
         // Unlike `v$version`, readable by every account.
@@ -348,7 +335,6 @@ pub const DRIVERS: &[Driver] = &[
         protocol: Protocol::Db2,
         default_port: Some(50000),
         parameter: "?",
-        limit: Limit::Fetch,
         client: Some("IBM Data Server Driver"),
         schemes: &["db2"],
         version: "SELECT REPLACE(service_level, 'DB2 v', '') FROM TABLE(sysproc.env_get_inst_info())",
@@ -425,8 +411,12 @@ pub enum Access {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Operation {
     pub action: Action,
+    /// Rows to pass over: those of the pages before.
     #[serde(default)]
     pub offset: u32,
+    /// Only the value in this column of the first row, and more of it than a page shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell: Option<u32>,
     #[serde(default)]
     pub search: String,
     #[serde(default)]

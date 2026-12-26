@@ -19,7 +19,7 @@ use tokio::net::TcpStream;
 use tokio::time::{timeout_at, Instant};
 
 use super::guard::one_query;
-use super::{hex, statement, Output, Paging, MAX_BYTES, MAX_ROWS, TIMEOUT};
+use super::{hex, statement, timed_out, Output, Paging, MAX_BYTES, TIMEOUT};
 use crate::model::{Action, Operation, Server};
 
 // Dameng's own schemas are left out. `owner` is the schema, which a user may have several of.
@@ -172,7 +172,14 @@ impl Session {
     }
 
     /// Runs `sql`, taking no more rows than a result shows and one to tell that there are others.
-    async fn run(&mut self, sql: &str, params: Vec<Json>, action: Action, left: Instant) -> Result<Output> {
+    async fn run(
+        &mut self,
+        sql: &str,
+        params: Vec<Json>,
+        action: Action,
+        mut out: Output,
+        left: Instant,
+    ) -> Result<Output> {
         let frame = self.ask(msg::alloc_request()).await?;
         let (id, base_name) = msg::parse_alloc(&frame)?;
         let seconds = left.saturating_duration_since(Instant::now()).as_secs().max(1) as i32;
@@ -221,7 +228,8 @@ impl Session {
                 }
             }
         }
-        let most = if action == Action::Execute { i64::MAX } else { MAX_ROWS as i64 + 1 };
+        let wanted = out.wanted() as i64;
+        let most = if action == Action::Execute { i64::MAX } else { wanted };
         let options = ExecOpts {
             auto_commit: false,
             max_rows: most,
@@ -232,7 +240,6 @@ impl Session {
         let rows = if types.is_empty() { vec![] } else { vec![values] };
         let frame = self.ask(msg::exec_request(id, &options, &types, &rows)?).await?;
         let done = ExecResponse::parse(&frame, self.encoding, base_name, &prepared.columns)?;
-        let mut out = Output::default();
         if done.columns.is_empty() {
             out.affected = (action == Action::Execute && done.update_count != i64::MAX)
                 .then(|| u64::try_from(done.update_count).unwrap_or(0));
@@ -245,6 +252,9 @@ impl Session {
         loop {
             let none = rows.is_empty();
             for row in rows {
+                if out.skips() {
+                    continue;
+                }
                 let row = self.row(id, &done.columns, row).await?;
                 if !out.push(row) {
                     return Ok(out);
@@ -253,7 +263,7 @@ impl Session {
             if got >= total || (none && got > 0) {
                 return Ok(out);
             }
-            let frame = self.ask(msg::fetch_request(id, got, MAX_ROWS as i64 + 1 - got, 0, 0)).await?;
+            let frame = self.ask(msg::fetch_request(id, got, wanted - got, 0, 0)).await?;
             let next = msg::FetchResponse::parse(&frame, done.columns.len())?;
             if next.rows.is_empty() {
                 return Ok(out);
@@ -374,7 +384,7 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
         let schema = s.database.trim();
         if !schema.is_empty() {
             let set = format!("SET SCHEMA \"{}\"", schema.replace('"', "\"\""));
-            session.run(&set, vec![], Action::Execute, deadline).await?;
+            session.run(&set, vec![], Action::Execute, Output::default(), deadline).await?;
             session.schema = schema.to_owned();
         }
         let own = session.schema.clone();
@@ -387,13 +397,16 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
         } else {
             &sql
         };
-        let out = session.run(sql, params, op.action, deadline).await?;
+        let out = session.run(sql, params, op.action, Output::of(op), deadline).await?;
         if !read {
             session.ask(msg::commit_request()).await?;
         }
         Ok(out)
     };
-    runtime.block_on(async { timeout_at(deadline, work).await? })
+    let Ok(result) = runtime.block_on(async { timeout_at(deadline, work).await }) else {
+        bail!(timed_out(TIMEOUT));
+    };
+    result
 }
 
 #[cfg(test)]

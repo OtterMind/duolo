@@ -168,10 +168,12 @@ fun IconButton(id: Int, label: String, modifier: Modifier = Modifier, tint: Colo
 fun BigButton(
     text: String, modifier: Modifier = Modifier, primary: Boolean = true, enabled: Boolean = true, small: Boolean = false, onClick: () -> Unit,
 ) = Box(
-    modifier.fillMaxWidth().defaultMinSize(minHeight = if (small) 44.dp else 50.dp).clip(RoundedCornerShape(if (small) 22.dp else 25.dp))
+    // alpha() goes before the background: at 1f it adds no layer, and when a layer after the background goes away the
+    // background may not be drawn again (Compose 1.9.2): the button vanished as the last question of a form was answered.
+    modifier.fillMaxWidth().defaultMinSize(minHeight = if (small) 44.dp else 50.dp).alpha(if (enabled) 1f else 0.45f)
+        .clip(RoundedCornerShape(if (small) 22.dp else 25.dp))
         .background(if (primary) palette.green else palette.button)
         .clickable(enabled, role = Role.Button, onClick = onClick)
-        .alpha(if (enabled) 1f else 0.45f)
         .padding(horizontal = 16.dp, vertical = if (small) 10.dp else 12.dp),
     Alignment.Center,
 ) {

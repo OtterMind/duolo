@@ -91,11 +91,12 @@ fun HandoffSheet(task: TaskOverview, close: () -> Unit) {
                 items(agents, key = { it.kind }) { agent ->
                     val chosen = agent.kind == to
                     Row(
-                        Modifier.clip(RoundedCornerShape(20.dp)).background(if (chosen) palette.greenSoft else palette.raised)
+                        // Before the background, as in BigButton: dims the whole chip, not only its icon and name.
+                        Modifier.alpha(if (agent.kind == task.writer.kind && !chosen) 0.6f else 1f)
+                            .clip(RoundedCornerShape(20.dp)).background(if (chosen) palette.greenSoft else palette.raised)
                             .border(1.5.dp, if (chosen) palette.green else palette.raised, RoundedCornerShape(20.dp))
                             .clickable(role = Role.RadioButton) { to = agent.kind }.semantics { selected = chosen }
-                            .defaultMinSize(minHeight = 40.dp).padding(horizontal = 12.dp)
-                            .alpha(if (agent.kind == task.writer.kind && !chosen) 0.6f else 1f),
+                            .defaultMinSize(minHeight = 40.dp).padding(horizontal = 12.dp),
                         Arrangement.spacedBy(6.dp),
                         Alignment.CenterVertically,
                     ) {

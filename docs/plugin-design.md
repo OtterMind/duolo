@@ -602,7 +602,7 @@ media = ["audio"]                    # 要放声音
 
 | 现在在哪 | 是什么 | 拆开以后 |
 |---|---|---|
-| `duolo-db`（驱动：SQLite、PostgreSQL、MySQL/MariaDB、Oracle） | 执行 SQL、查表结构、结果上限 | **进插件**，作为插件的程序（Rust 写的可执行文件，随 Duolo 一起发布） |
+| `duolo-db`（驱动：SQLite、PostgreSQL、MySQL/MariaDB、Oracle、SQL Server、Db2、达梦、DuckDB、ClickHouse 等） | 执行 SQL、查表结构、结果上限 | **进插件**，作为插件的程序（Rust 写的可执行文件，随 Duolo 一起发布） |
 | `duolo-core/src/database.rs`（`Target`、`DRIVERS`） | 连接的格式、驱动目录 | **进插件**；驱动改成插件自己的扩展点，别人能加 |
 | `app/src/components/DatabaseDialog.tsx`（961 行） | 连接设置、SQL 编辑器、结果表 | **进插件**，做成网页面板（`web` 级）。太复杂，组件树画不了 |
 | `duolo-cli/src/database.rs`（`duolo db`、`db mcp`） | 命令行和 MCP 工具 | **进插件**：命令用 `commands`，MCP 用 `mcp_servers` |

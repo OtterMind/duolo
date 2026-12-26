@@ -71,7 +71,7 @@ jobs:
             sleep 1
           done
           addr=$(docker port "$pg" 5432/tcp)
-          DUOLO_TEST_PG_PORT="${addr##*:}" cargo test --locked -p duolo-db --test drivers -- --include-ignored --skip mysql_family_server --skip oracle_server
+          DUOLO_TEST_PG_PORT="${addr##*:}" cargo test --locked -p duolo-db --test drivers postgres_ -- --include-ignored
 
       - name: 在 MySQL 和 MariaDB 上验证同一套连接与执行接口
         if: runner.os == 'Linux'
@@ -97,6 +97,37 @@ jobs:
             docker stop "$container" >/dev/null
             trap - EXIT
           done
+
+      - name: Check SQL Server and the databases that need no setup of their own
+        if: runner.os == 'Linux'
+        env:
+          DUOLO_TEST_PASSWORD: Duolo_test_0nly
+        run: |
+          # check <kind> <database> <user> <port in the container> <docker run arguments…>
+          check() {
+            local kind=$1 database=$2 user=$3 port=$4 container addr
+            shift 4
+            container=$(docker run -d --rm -p "127.0.0.1::$port" "$@")
+            trap 'docker stop "$container" >/dev/null' EXIT
+            addr=$(docker port "$container" "$port/tcp")
+            export DUOLO_TEST_TARGET="{\"kind\":\"$kind\",\"host\":\"127.0.0.1\",\"port\":${addr##*:},\"database\":\"$database\",\"user\":\"$user\",\"tls\":false}"
+            # Ready once the test gets through; its last failure is the one shown.
+            local deadline=$((SECONDS + 120))
+            until cargo test --locked -p duolo-db --test drivers any_server -- --ignored --exact; do
+              if (( SECONDS >= deadline )); then exit 1; fi
+              sleep 3
+            done
+            if [ "$kind" = sqlserver ]; then
+              DUOLO_TEST_MSSQL_PORT="${addr##*:}" DUOLO_TEST_MSSQL_PASSWORD="$DUOLO_TEST_PASSWORD" \
+                cargo test --locked -p duolo-db --test drivers sqlserver_server -- --ignored --exact
+            fi
+            docker stop "$container" >/dev/null
+            trap - EXIT
+          }
+          check sqlserver tempdb sa 1433 -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD="$DUOLO_TEST_PASSWORD" mcr.microsoft.com/mssql/server:2022-latest
+          check clickhouse default app 8123 -e CLICKHOUSE_USER=app -e CLICKHOUSE_PASSWORD="$DUOLO_TEST_PASSWORD" clickhouse/clickhouse-server:25.3
+          check cockroachdb defaultdb root 26257 cockroachdb/cockroach:latest-v24.3 start-single-node --insecure
+          DUOLO_TEST_PASSWORD= check tidb test root 4000 pingcap/tidb:v8.5.1
 
   # The standalone Linux duolo as the desktop installs it in WSL (docs/design/wsl-host.md), on both machines the
   # release ships for: what it links, then every container scenario (docs/design/wsl-host-tests.md) in fresh

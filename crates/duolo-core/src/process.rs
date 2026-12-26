@@ -899,6 +899,34 @@ pub fn spawn_tree(cmd: &mut Command) -> io::Result<(Child, ProcessTree)> {
     Ok((child, tree))
 }
 
+/// A command for [`spawn_tied`].
+pub fn tied_command(program: impl AsRef<OsStr>) -> Command {
+    #[cfg(unix)]
+    {
+        // A subshell waits for our end of its stdin to close, which happens however this process ends.
+        const SCRIPT: &str =
+            r#"exec 3<&0; { read -r _ <&3; kill $$; } >/dev/null 2>&1 & exec "$0" "$@" 3<&- </dev/null"#;
+        let mut cmd = command("/bin/sh");
+        cmd.arg("-c").arg(SCRIPT).arg(resolve(program));
+        cmd
+    }
+    #[cfg(not(unix))]
+    command(program)
+}
+
+/// [`spawn_tree`] for a helper that would otherwise go on alone: it ends when this process does, a crash included.
+/// The command is one from [`tied_command`]; it reads no stdin, and the [`Child`]'s has to be kept.
+pub fn spawn_tied(cmd: &mut Command) -> io::Result<(Child, ProcessTree)> {
+    #[cfg(unix)]
+    cmd.stdin(Stdio::piped());
+    #[cfg(not(unix))]
+    cmd.stdin(Stdio::null());
+    let (child, tree) = spawn_tree(cmd)?;
+    #[cfg(windows)]
+    tree.end_with_us();
+    Ok((child, tree))
+}
+
 /// Runs `cmd` and what it starts, reading its stdout and stderr; past `timeout` all of it is ended and the
 /// answer is `TimedOut`. Its stdin is what `cmd` says.
 pub fn output_tree_within(cmd: &mut Command, timeout: Duration) -> io::Result<std::process::Output> {
@@ -1164,6 +1192,22 @@ mod shell_env_tests {
 
 #[cfg(test)]
 mod tests {
+    /// This process ending closes its end of the pipe, which dropping it here stands for.
+    #[cfg(unix)]
+    #[test]
+    fn a_tied_command_ends_with_our_end_of_its_stdin() {
+        let mut cmd = super::tied_command("sleep");
+        let (mut child, _tree) = super::spawn_tied(cmd.arg("30")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(child.try_wait().unwrap().is_none(), "runs while we do");
+        drop(child.stdin.take());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            assert!(std::time::Instant::now() < deadline, "still running");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
     #[test]
     fn shell_lines_quote_every_word() {
         let env = vec![("CLAUDE_CONFIG_DIR".to_string(), "/Users/a b/.claude".to_string())];

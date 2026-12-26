@@ -101,6 +101,7 @@
 .db-password:focus-within { border-color: var(--focus); }
 .db-password input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--text); font: 13px var(--sans); }
 .db-tls { display: flex; align-items: center; gap: 10px; min-height: 30px; font-size: 12.5px; }
+.db-ssh { display: flex; flex-direction: column; gap: 12px; padding: 12px; border-radius: 8px; border: 1px solid var(--line); }
 .db-tls small { color: var(--dim); font-size: 11.5px; }
 .db-form-foot { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 24px; border-top: 1px solid var(--line); }
 .db-checked { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ins); }
@@ -257,7 +258,7 @@
 .db-latest { display: flex; justify-content: space-between; gap: 8px; margin: 10px 14px 0; padding: 6px 8px;
   background: var(--hover); color: var(--link); border-radius: 6px; }
 
-/* Oracle's client library: there, being installed, or what to do. */
+/* A database's client library: there, being installed, or what to do. */
 .db-client { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 12.5px; }
 .db-client strong { font-weight: 600; }
 .db-client-actions { display: flex; flex-wrap: wrap; gap: 6px; }

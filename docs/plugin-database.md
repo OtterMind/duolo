@@ -8,7 +8,7 @@
 
 | 位置 | 做什么 | 越界 |
 |---|---|---|
-| `plugins/duolo.database/src/`（`duolo-db`） | 驱动：SQLite、PostgreSQL、MySQL/MariaDB、Oracle，单条语句、结果上限 | 桌面应用直接依赖它 |
+| `plugins/duolo.database/src/`（`duolo-db`） | 驱动：SQLite、PostgreSQL、MySQL/MariaDB、Oracle、SQL Server、Db2、达梦、DuckDB、ClickHouse 等，单条语句、结果上限 | 桌面应用直接依赖它 |
 | `plugins/duolo.database/cli.rs` | `duolo db list/schema/query/execute` 和 `duolo db mcp`（stdio MCP） | 命令行用 `#[path]` 编进来 |
 | `duolo-core/src/database.rs` | `Connection`、`Target`、`Access`、驱动目录、请求格式；写死 `duolo.database` | 插件 id 写在 core 里 |
 | `duolo-core/src/model.rs` | `Project.databases`（连接和"项目里的任务默认"）、`Task.databases`（任务单独设的授权） | 数据存在 `state.json` |
@@ -94,7 +94,9 @@ input_schema = "tools/db_query.json"    # JSON Schema 文件
   - 授权：`Connection.default_access` → `Project.plugin_grants`，`Task.databases` → `Task.plugin_grants`（经 `grants/set`）。
 
   旧字段保留、不再写（只增不改，旧版本还能读到原来的连接）。读旧字段要读 `state.json`，宿主为此提供一个只读的
-  `legacy/state` 方法，只给内置插件；内核不需要知道是谁在读。
+  `legacy/state` 方法，只给内置插件；内核不需要知道是谁在读。（迁移删掉后，它只返回项目列表 `{"projects": [{"id": …}]}`，
+  插件启动时用它清掉已删除项目的关联。以前返回整个 `state.json`：超过一条消息的上限 1 MiB 时插件收不到回答，启动超时，
+  连着几次就被自动关掉。）
 - **密码**（这一段迁移后来删掉了，同上）：旧密码存在服务名 `io.duolo.database` 下。插件第一次用到某个连接时，新位置没有就去旧位置读一次、写到新位置。
   这一段迁移代码在插件里，直接用凭据库，只对内置插件可行，文档里写明。旧位置本机所有 Duolo 共用，所以只有用户自己
   删除连接时才连旧位置一起删；自动清理（项目已经删掉的连接）只删自己的那份。
@@ -138,15 +140,100 @@ input_schema = "tools/db_query.json"    # JSON Schema 文件
 - **错误**：插件说明失败原因（`commandFailed`）时，宿主原样转给界面（错误码 `plain`）或 Agent，不再包成"插件出错了"。
 - **工具栏条件**：新增 `task.grants`（这个任务能用按钮所属插件的几个资源），`task.databases` 作为旧名字保留，值相同。
 - 连接测试和 SQL 执行通过插件的后台作业处理。审批请求立即返回，等待用户期间不占用执行线程。
-- **Oracle 的客户端库**（`src/client.rs`）：驱动是 `oracle` crate（ODPI-C），第一次连接时才加载 Oracle Instant Client，一个进程只加载一次。
+- **客户端库**（`src/client.rs`）：Oracle、Db2、DuckDB 三家共用一套查找、下载、校验和安装，每家一个 `Client`，命令带 `kind`；下面以 Oracle 为例。驱动是 `oracle` crate（ODPI-C），第一次连接时才加载 Oracle Instant Client，一个进程只加载一次。
   查找顺序：用户选的文件夹（`plugin-data/duolo.database/oracle-client/location`）→ 系统已有的 → Duolo 装的（`oracle-client/client/`）。
-  命令 `oracleClient` 返回状态（顺便尝试加载）；`installOracleClient` 从三种来源安装（`download`、`file`、`folder`）并立即返回，
+  命令 `client` 返回状态（顺便尝试加载）；`installClient` 从三种来源安装（`download`、`file`、`folder`）并立即返回，
   下载和解压在单独的线程里进行（插件调用有 30 秒超时），面板在安装期间每 0.7 秒查一次进度。下载的是写死版本的 Basic 包，
   按 Oracle 公布的大小和 SHA-256 校验；Basic Light 不支持 ZHS16GBK 等字符集，所以不用它。macOS 的包是 dmg，用 `hdiutil` 只读挂载后拷出来。
   Linux 的库文件之间按名字互相引用（没有 RUNPATH，`libnnz.so` 也没有 SONAME），只能从系统的库搜索路径里找到，
   所以要用 sudo 把客户端目录写进 `/etc/ld.so.conf.d/duolo-oracle.conf` 并运行 `ldconfig`，缺 `libaio`（或 Ubuntu 24.04 只有改了名的 `libaio.so.1t64`）
   时也给出命令；glibc 一个进程只读一次库缓存，所以改完要重启 Duolo。用户点按钮时插件用 `message/send`（`agent:send` 能力）把命令交给窗口所属任务的写代码 Agent。
   macOS 签名开了加固运行时，`Entitlements.plist` 加了 `com.apple.security.cs.disable-library-validation`，否则不能加载 Oracle 签名的库。
+
+## 支持哪些数据库
+
+主流数据库的数量很多，协议没有几种。`src/model.rs` 的 `DRIVERS` 是驱动目录：每个数据库一行，写名字、协议、默认端口、参数写法、
+标识符引号、限制行数的写法和连接地址的 scheme；界面、`.env` 识别、命令行和 Agent 工具都从这里读。协议相同的数据库只加一行，
+再用 `tests/drivers.rs` 的 `any_server` 对着真实的库跑通（建表、参数、类型、只读拦截、结构查询、分页、截断）；跑不通的不放进目录。
+
+全部在真实的库上跑过 `any_server` 或自己的测试（括号里是实测的版本）：
+
+| 协议 | 数据库 | 只读靠什么 |
+|---|---|---|
+| PostgreSQL | PostgreSQL、CockroachDB、YugabyteDB、Greenplum（6、7）、人大金仓 KingbaseES（V8R6、V9） | 只读事务 |
+| PostgreSQL，登录方式不同 | GaussDB（503.1）、openGauss（7.0） | 只读事务 |
+| MySQL | MySQL、MariaDB、OceanBase（MySQL 模式） | 只读事务 |
+| MySQL | TiDB | 没有只读事务：预编译保证只有一条语句，再检查它只读 |
+| MySQL，文本协议 | StarRocks（3.4）、Doris（4.0） | 切词后只放行一条只读语句 |
+| TDS | SQL Server（2012 及以上，实测的是 2022） | 见下 |
+| 达梦自己的 | 达梦 DM8 | 只读登录，且只接受一条 `SELECT` / `WITH` |
+| IBM 的客户端库 | Db2（11.1 及以上，实测的是 12.1） | 只接受一条 `SELECT` / `WITH`，执行后回滚 |
+| HTTP | ClickHouse | `readonly=1`；账号本身只读时不能带设置，改由账号自己的 `readonly` 保证 |
+| Oracle | Oracle（12c 及以上） | 只读事务，且只接受 `SELECT` / `WITH` |
+| 文件 | SQLite | 只读打开 |
+| 文件，DuckDB 的库 | DuckDB（2.0） | 只读打开，并禁止访问别的文件和网络 |
+
+Supabase、Neon、TimescaleDB、Aurora、RDS 就是 PostgreSQL / MySQL，Azure SQL 就是 SQL Server，选对应的类型，不单独列；这些没有逐个实测。
+
+还没做的：
+
+| 数据库 | 缺什么 |
+|---|---|
+| Redshift | 说 PostgreSQL 协议，但系统表和参数有差异；要有真实的账号测 |
+| Snowflake、BigQuery、Databricks | 各自的 HTTP 接口，登录用令牌或密钥文件，表单要能放；要有真实的账号测 |
+| SAP HANA | 有纯 Rust 的驱动 `hdbconnect`；要有真实的库测 |
+| MongoDB、Redis、Elasticsearch | 不是 SQL，查询、权限判断和结果都是另一种样子，适合做成各自的插件，不塞进这里 |
+
+- **PostgreSQL 的只读**（`src/guard.rs` 的 `reaches_out`）：只读事务挡得住改数据（包括写在函数里的），挡不住有别的副作用的函数，
+  例如 `pg_read_file`、`dblink_exec`、`pg_terminate_backend`。所以只读查询里出现这类函数的调用就拒绝，字符串和注释里的也算
+  （字符串可能被拿去执行）。名单不可能列全，靠得住的是只有读取权限的账号，所以测试连接时发现是超级用户会提醒。
+- **PostgreSQL 的类型**（`src/pg.rs`）：驱动只给二进制结果。常用类型自己转，其余的（数组、区间、`interval`、自定义类型、
+  `infinity` 日期等）把原来的字节作为参数发回去，让服务器写成文字；写入语句在提交之后才做这一步，失败了只是显示成十六进制。
+  JSON 原样显示，不解析，否则大数会丢精度。
+- **PostgreSQL 的连接池**：PgBouncer 这类不接受连接时带的参数，超时用 `SET LOCAL` 在事务里设。事务结束后服务器连接会给别人用，
+  所以预编译语句在提交前都清掉（包括驱动为查类型留下的），重名时换个名字重试。
+- **大结果**：每次最多 200 行、512 KiB。PostgreSQL 用 portal 只取 201 行，不然服务器会把全部结果发完。
+  一个单元格特别大时，驱动仍要先把它整个收下来才能判断。
+- **MySQL 的文本**：`utf8mb4_bin` 的列和 `SHOW` 里的名称也带二进制标记，驱动又不给字符集，所以按内容判断：是没有控制字符的
+  UTF-8 就当文本，否则显示十六进制。
+- **GaussDB / openGauss 的登录**（`src/gauss.rs`）：密码用 SHA-256 保存时，服务器发的是 PostgreSQL 没有的认证请求（类型 10）。
+  `SignIn` 包住连接，算出应答替驱动回答；启动报文的协议版本改成 3.51，服务器才会给出迭代次数。
+- **达梦**（`src/dameng.rs`）：只用 `dm-rust` 的报文部分（固定版本，升级前先读改动，它会经手密码），连接、登录和取数自己写。
+  没有「数据库」这一层，`database` 是可以不填的默认模式。
+- **StarRocks / Doris**（`src/mysql_text.rs`）：StarRocks 只允许查询走预编译，所以参数由 Duolo 写进 SQL：先问服务器反斜杠是否转义，
+  再切词找出字符串和注释之外的 `?`。各家对某段注释的理解不一致时（嵌套注释、`--1`、带引号的提示）直接拒绝。没有事务可以回滚，
+  所以用 `query_timeout` 和 `insert_timeout` 让服务器自己结束超时的语句。
+- **Db2**（`src/db2.rs`）：直接调用 IBM 的 CLI 库，不需要 unixODBC。Linux 和 macOS 上它的长度是 32 位，Windows 上是 64 位，
+  统一用清零的 64 位变量接、取低 32 位。不设 `SQL_ATTR_MAX_ROWS`：库会自己往 SQL 后面加一段 `FETCH FIRST`，和已有的冲突。
+  TLS 由 Duolo 自己做（本机的一个临时端口转发到 TLS 连接），用系统的证书，不需要 IBM 的 GSKit。库的查询超时管不到存储过程里的等待，
+  所以语句在单独的线程里跑，到点就返回；晚到的结果不会提交（`Turn`）。Windows 上它的加密库要用随包子目录里的 C 运行库，只有 IBM 自己的程序找得到，所以加载时先把它们载入（否则登录报 SQL1042C）。
+  连接串没法转义分号，含分号的密码直接拒绝。
+- **DuckDB**（`src/duckdb.rs`）：官方的库比 Duolo 自己还大，所以不打进安装包，按需下载。库只能把一部分类型转成文字，
+  查询外面包一层 `CAST(COLUMNS(*) AS VARCHAR)`，顺便限制行数，不会把整个大结果放进内存。
+- **SQL Server 的只读**（`src/sqlserver.rs`）：它没有只读事务，一批里还可以不加分隔写几条语句（`SELECT 1 DELETE …`）。所以有两层：
+  先切词，只放行一条 `SELECT` / `WITH`，出现任何会开始另一条语句的保留字就拒绝；再故意在事务里抛一个错，在 `CATCH` 里执行。
+  这时事务已经「注定回滚」，服务器自己拒绝一切写入和提交（错误 3930），查询照常。写入在 `XACT_ABORT` 的事务里执行，全部成功才提交。
+- **SQL Server 的 TLS**：macOS 系统的 TLS 和 SQL Server 握手失败，所以 macOS 用 rustls（信任系统的证书），Windows 和 Linux 用系统的。
+  关闭 TLS 时登录包仍然加密，但不验证证书，和微软自己的客户端一样。
+
+## SSH 跳板机
+
+`src/tunnel.rs`，连接的 `target.ssh` 里有跳板机时先开隧道，驱动连本机端口。对所有网络数据库都有效，驱动不知道 SSH 的存在，
+只多收一个「实际连哪里」的地址；证书仍按数据库自己的主机名验证。例外：MySQL 的驱动做不到，经过隧道时只验证证书受信任、不比对主机名；Oracle 的证书由 Instant Client 验证。
+
+- **用系统的 `ssh`，不内置 SSH 库**：`~/.ssh/config` 的别名、`ProxyJump` 多级跳转、SSH agent、硬件密钥都直接能用，主机密钥记在用户自己的
+  `known_hosts` 里。第一次见到的主机自动记住（`accept-new`），密钥变了就拒绝。
+- **密码和私钥口令**存在 `secrets:own`，和数据库密码分开存。`ssh` 不接受命令行密码，所以经 `SSH_ASKPASS` 交给它：程序只把环境变量
+  `DUOLO_SSH_SECRET` 打印出来，不写进任何文件。选了私钥时只当口令用，不会当密码发给服务器。
+  `ProxyJump` 会为中途的机器另起一个 `ssh`，它也会来问同一个程序，所以先用 `ssh -G` 查清楚配置：中途还有别的机器时，
+  只回答目标跳板机的密码提问和本机私钥的口令（`Asks`）。Windows 的脚本没法安全地检查提问内容，这种情况下不提供密码，要用 SSH agent。
+- **隧道复用**：每条 SQL 都是新的数据库连接，SSH 登录却要一两秒，所以同一条路的隧道留着，两分钟没人用就关。没有轮询，只有一个到点才醒的线程。
+- **不留孤儿进程**：`process::spawn_tied` 让 `ssh` 随 Duolo 一起结束，崩溃也一样（macOS / Linux 靠管道关闭，Windows 靠作业对象）。
+- **Windows 的 `ssh` 用 ERROR 日志级别**：它往管道里的 stderr 写过东西后，就不再执行报告就绪的 `LocalCommand`，第一次连一台跳板机必定超时。
+  代价是跳板机连不到数据库时，Windows 上只有驱动自己的报错，没有 `ssh` 说的原因。
+- **别名自带的端口转发**（`LocalForward` 等）会跟着一起建立，`ssh` 没有只去掉它们的办法。端口被占时，macOS / Linux 上不影响 Duolo 自己的隧道；
+  Windows 上（原因同上一条）隧道会失败，报错里写着是哪个端口，这时换一个不带转发的别名。
+- **换了跳板机等于换了服务器**：`localhost:3306` 在不同跳板机后面是不同的库，所以改了跳板机要重新输入数据库密码。
 
 ## 连接库和项目关联
 

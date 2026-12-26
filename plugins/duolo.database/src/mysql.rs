@@ -1,5 +1,7 @@
-//! MySQL 与 MariaDB 共用预编译协议，参数和 SQL 分开发送。
-use crate::model::{Action, Operation};
+//! MySQL and the databases that speak its protocol. Prepared statements: parameters are sent apart from the SQL.
+use std::net::SocketAddr;
+
+use crate::model::{Action, Operation, Server};
 use anyhow::{ensure, Result};
 use chrono::{NaiveDate, NaiveDateTime};
 use duolo_core::t;
@@ -12,10 +14,10 @@ use sqlx_core::{
 use sqlx_mysql::{types::MySqlTime, MySql, MySqlConnectOptions, MySqlConnection, MySqlRow, MySqlSslMode};
 use tokio::time::{timeout, timeout_at, Instant};
 
-use super::{hex, statement, Output, Paging, TIMEOUT};
+use super::{hex, mysql_text, statement, Output, Paging, TIMEOUT};
 
-const TABLES: &str = "SELECT table_schema AS `schema`, table_name AS name, table_type AS type
-    FROM information_schema.tables WHERE table_schema=DATABASE() ORDER BY table_name";
+pub(super) const TABLES: &str = "SELECT table_schema AS `schema`, table_name AS name, table_type AS type
+    FROM information_schema.tables WHERE table_schema=DATABASE()";
 const COLUMNS: &str = "SELECT column_name AS name, column_type AS type, is_nullable AS nullable,
     column_key='PRI' AS pk FROM information_schema.columns
     WHERE table_name=? AND table_schema=? ORDER BY ordinal_position";
@@ -40,16 +42,25 @@ fn cell(row: &MySqlRow, i: usize, action: Action) -> Result<Option<String>> {
         "DATE" => row.try_get::<NaiveDate, _>(i)?.to_string(),
         "DATETIME" | "TIMESTAMP" => row.try_get_unchecked::<NaiveDateTime, _>(i)?.to_string(),
         "TIME" => row.try_get::<MySqlTime, _>(i)?.to_string(),
-        "BINARY" | "VARBINARY" | "GEOMETRY" | "TINYBLOB" | "BLOB" | "MEDIUMBLOB" | "LONGBLOB" => {
-            hex(row.try_get_unchecked::<&[u8], _>(i)?)
+        "GEOMETRY" => hex(row.try_get_unchecked::<&[u8], _>(i)?),
+        // Also text that tells upper from lower case (`utf8mb4_bin`, and names in `SHOW`): MySQL marks it as binary too,
+        // and the driver doesn't pass on the character set that tells them apart. So it goes by what is in it.
+        "BINARY" | "VARBINARY" | "TINYBLOB" | "BLOB" | "MEDIUMBLOB" | "LONGBLOB" => {
+            let bytes = row.try_get_unchecked::<&[u8], _>(i)?;
+            match std::str::from_utf8(bytes) {
+                Ok(text) if !text.contains(|c: char| c.is_control() && !matches!(c, '\t' | '\n' | '\r')) => {
+                    text.to_owned()
+                }
+                _ => hex(bytes),
+            }
         }
         // DECIMAL 的协议表示也是文本，可以保留全部精度及末尾的零。
         _ => row.try_get_unchecked::<String, _>(i)?,
     }))
 }
 
-async fn execute(conn: &mut MySqlConnection, database: &str, op: &Operation) -> Result<Output> {
-    if op.action != Action::Execute {
+async fn execute(conn: &mut MySqlConnection, s: &Server, op: &Operation) -> Result<Output> {
+    if s.driver.read_only && op.action != Action::Execute {
         conn.execute("SET SESSION TRANSACTION READ ONLY").await?;
     }
     conn.execute("START TRANSACTION").await?;
@@ -57,12 +68,20 @@ async fn execute(conn: &mut MySqlConnection, database: &str, op: &Operation) -> 
         op,
         TABLES,
         COLUMNS,
-        Some(op.schema.as_deref().unwrap_or(database)),
+        Some(op.schema.as_deref().unwrap_or(&s.database)),
         "locate(lower(?), lower(name)) > 0",
         Paging::Limit,
     );
+    if !s.driver.read_only && op.action != Action::Execute {
+        let escapes = mysql_text::escapes(conn).await?;
+        ensure!(mysql_text::reads(&sql, escapes), "{}", t("db.queryNeedsRows"));
+    }
     let stmt = conn.prepare(&sql).await?;
-    ensure!(op.action != Action::Query || !stmt.columns().is_empty(), "{}", t("db.queryNeedsRows"));
+    if op.action == Action::Query && stmt.columns().is_empty() {
+        // Preparing doesn't tell the columns of some statements that do return rows (`SHOW CREATE TABLE`).
+        let escapes = mysql_text::escapes(conn).await?;
+        ensure!(mysql_text::reads(&sql, escapes), "{}", t("db.queryNeedsRows"));
+    }
     ensure!(stmt.parameters() == Some(Either::Right(params.len())), "{}", t("db.parameterCount"));
     let mut q = stmt.query();
     for v in params {
@@ -81,6 +100,9 @@ async fn execute(conn: &mut MySqlConnection, database: &str, op: &Operation) -> 
     while let Some(item) = stream.try_next().await? {
         match item {
             Either::Right(row) if !out.truncated => {
+                if out.columns.is_empty() {
+                    out.columns = row.columns().iter().map(|c| c.name().to_owned()).collect();
+                }
                 if !out.push((0..row.len()).map(|i| cell(&row, i, op.action)).collect::<Result<_>>()?)
                     && op.action != Action::Execute
                 {
@@ -97,34 +119,43 @@ async fn execute(conn: &mut MySqlConnection, database: &str, op: &Operation) -> 
     Ok(out)
 }
 
-pub(super) fn run(
-    host: &str,
-    port: u16,
-    db: &str,
-    user: &str,
-    tls: bool,
-    password: &str,
-    op: &Operation,
-) -> Result<Output> {
-    let options = MySqlConnectOptions::new()
-        .host(host)
+/// Where and as whom to connect.
+pub(super) fn options(s: &Server, via: Option<SocketAddr>, password: &str) -> MySqlConnectOptions {
+    let (host, port) = via.map_or_else(|| (s.host.clone(), s.port), |a| (a.ip().to_string(), a.port()));
+    let mut options = MySqlConnectOptions::new()
+        .host(&host)
         .port(port)
-        .database(db)
-        .username(user)
-        .password(password)
+        .database(&s.database)
+        .username(&s.user)
         .pipes_as_concat(false)
         .no_engine_substitution(false)
         .timezone(None)
-        .ssl_mode(if tls { MySqlSslMode::VerifyIdentity } else { MySqlSslMode::Disabled })
+        .ssl_mode(match via {
+            _ if !s.tls => MySqlSslMode::Disabled,
+            None => MySqlSslMode::VerifyIdentity,
+            // The driver compares the certificate's name with the address it connects to, the tunnel's end here. It
+            // still has to be one the system trusts, and SSH leads to the server.
+            Some(_) => MySqlSslMode::VerifyCa,
+        })
         .disable_statement_logging();
+    // An account without one refuses even an empty password.
+    if !password.is_empty() {
+        options = options.password(password);
+    }
+    options
+}
+
+pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) -> Result<Output> {
+    let options = options(s, via, password);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(async {
         let deadline = Instant::now() + TIMEOUT;
         let mut conn = timeout_at(deadline, options.connect()).await??;
-        // 会话级命名锁随连接关闭自动释放。负载均衡后的不同实例可能使用相同的连接号。
+        // A named lock tells this connection apart, for `cancel`: servers behind one load balancer may use the same
+        // connection number. The server lets it go with the connection.
         let marker = format!("duolo:{}", uuid::Uuid::new_v4());
         timeout_at(deadline, query("SELECT GET_LOCK(?, 0)").bind(&marker).fetch_one(&mut conn)).await??;
-        let result = timeout_at(deadline, execute(&mut conn, db, op)).await;
+        let result = timeout_at(deadline, execute(&mut conn, s, op)).await;
         if result.is_err() || matches!(&result, Ok(Ok(out)) if out.truncated && op.action != Action::Execute) {
             let _ = timeout(std::time::Duration::from_secs(2), cancel(&options, &marker)).await;
         }

@@ -37,6 +37,12 @@ impl ProcessTree {
         Self(imp::Tree::empty())
     }
 
+    /// The system ends the processes when this value goes, with this process at the latest.
+    #[cfg(windows)]
+    pub fn end_with_us(&self) {
+        self.0.end_with_us();
+    }
+
     /// 现在有哪些进程。先记下来再请主进程退出：主进程退出后，有的后代就看不出是它的了。
     pub fn members(&self) -> Members {
         Members(self.0.members())
@@ -214,7 +220,9 @@ mod imp {
 
     use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM};
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicProcessIdList, QueryInformationJobObject,
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation,
+        QueryInformationJobObject, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
     use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible};
@@ -248,6 +256,21 @@ mod imp {
                     .filter(|job| AssignProcessToJobObject(job.as_raw_handle(), process) != 0)
             };
             Self { job }
+        }
+
+        pub fn end_with_us(&self) {
+            let Some(job) = &self.job else { return };
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            // SAFETY: the job's handle is open, and the structure is the one this information class takes, with its size.
+            unsafe {
+                SetInformationJobObject(
+                    job.as_raw_handle(),
+                    JobObjectExtendedLimitInformation,
+                    std::ptr::from_ref(&limits).cast(),
+                    size_of_val(&limits) as u32,
+                );
+            }
         }
 
         /// 作业里还在运行的进程。

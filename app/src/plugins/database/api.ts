@@ -2,20 +2,43 @@
 // hands the dialog (`command/run`), as for a third-party plugin's panel (docs/plugin-database.md).
 import type { PanelContext } from "../../ui";
 
-export type DatabaseTarget =
-  | { kind: "sqlite"; path: string }
-  /** Oracle: `database` is the service name. */
-  | { kind: "postgres" | "mysql" | "mariadb" | "oracle"; host: string; port: number; database: string; user: string; tls: boolean };
+/** An SSH server (jump host) on the way; what is left out comes from the user's `~/.ssh/config`. */
+export interface DatabaseSsh { host: string; port?: number; user?: string; key?: string }
+export interface DatabaseServer { kind: string; host: string; port: number; database: string; user: string; tls: boolean; ssh?: DatabaseSsh }
+/** `kind` is a driver's, from the catalog (`drivers`). For Oracle `database` is the service name, for
+ *  Dameng the default schema, if any. SQLite and DuckDB are files. */
+export type DatabaseTarget = { kind: string; path: string } | (DatabaseServer & { path?: undefined });
+export const isFile = (target: DatabaseTarget): target is { kind: string; path: string } => target.path !== undefined;
 
 /** For local connection and approval controls only. Never include the target in a reference. */
 export function targetAddress(target: DatabaseTarget) {
-  if (target.kind === "sqlite") return target.path;
+  if (isFile(target)) return target.path;
   const host = target.host.includes(":") && !target.host.startsWith("[") ? `[${target.host}]` : target.host;
-  return `${target.user}@${host}:${target.port}/${target.database}`;
+  const address = `${target.user}@${host}:${target.port}${target.database ? `/${target.database}` : ""}`;
+  return target.ssh ? `${address} · SSH ${target.ssh.host}` : address;
 }
 
+/** `ssh_password`: the SSH server's, or the passphrase of the key. */
+export interface DatabaseSecrets { password: string; ssh_password: string }
 export type DatabaseAccess = "read" | "ask" | "write" | null;
-export interface DatabaseDriver { kind: DatabaseTarget["kind"]; name: string; defaultPort: number | null; parameter: string }
+/** `quote`: what goes around an identifier. `limit`: how a query is limited to some rows. `schemes`: its URLs'. */
+export interface DatabaseDriver {
+  kind: string;
+  name: string;
+  defaultPort: number | null;
+  /** Where it listens for TLS, when that is another port. */
+  tlsPort: number | null;
+  parameter: string;
+  quote: [string, string];
+  limit: "limit" | "fetch" | "top";
+  /** Whether an account finds its way without the name of a database. */
+  databaseOptional: boolean;
+  /** The client library it is reached through, which the user may have to install (`client`). */
+  client: string | null;
+  /** The endings of its files, for one that is a file (no `defaultPort`). */
+  extensions: string[];
+  schemes: string[];
+}
 export interface DatabaseFound { file: string; key: string; url: string }
 /** `default_access`: what the project's tasks may do by default (the stored field name as is). `ok`: whether it
  *  connected the last time it was tried since Duolo started. */
@@ -39,7 +62,7 @@ export interface DatabaseLibraryEntry extends DatabaseConnection {
  *  ran since Duolo started, the last one at `last` (Unix seconds). */
 export interface DatabaseGrant { task: number; access: DatabaseAccess; overridden: boolean; used: number; last: number | null }
 /** What "Test connection" reached. */
-export interface DatabaseCheck { version: string; tables: number; elapsedMs: number; truncated?: boolean }
+export interface DatabaseCheck { version: string; tables: number; elapsedMs: number; truncated?: boolean; superuser?: boolean }
 export interface DatabaseOperation { action: "schema" | "query" | "execute"; table?: string; schema?: string; sql?: string; params?: unknown[]; offset?: number; search?: string }
 export interface DatabaseResult { columns: string[]; rows: (string | null)[][]; affected: number | null; elapsedMs: number; truncated: boolean }
 export interface DatabaseActivity {
@@ -48,11 +71,11 @@ export interface DatabaseActivity {
   pending: { id: string; connection: string | null; operation: (DatabaseOperation & {paramsText: string}) | null; reason: string } | null;
 }
 export interface DatabaseRecord { id: string; complete: boolean; parameterized: boolean; task: number | null; time: number; sql: string; action: DatabaseOperation["action"]; success: boolean }
-/** Oracle's client library (Instant Client), which the Oracle driver loads: there (`ready`), being installed, or
- *  `missing` with why. `package`: what "Download" installs on this platform (none where Oracle builds none).
+/** The client library a database's driver loads (its `client`): there (`ready`), being installed, or
+ *  `missing` with why. `package`: what "Download" installs on this platform (none where its maker builds none).
  *  `setup` (Linux): what only the administrator can do, as commands to run; empty when done and Duolo needs a
  *  restart. */
-export interface OracleClientStatus {
+export interface ClientStatus {
   state: "ready" | "missing" | "installing";
   version: string | null;
   folder: string | null;
@@ -60,8 +83,10 @@ export interface OracleClientStatus {
   install: { running: boolean; done: number; total: number; error: string | null };
   package: { version: string; size: number; url: string } | null;
   setup: string[] | null;
+  /** The web page with its license. */
+  license: string;
 }
-export type OracleClientSource = { from: "download" } | { from: "file" | "folder"; path: string };
+export type ClientSource = { from: "download" } | { from: "file" | "folder"; path: string };
 export type DatabaseApi = ReturnType<typeof databaseApi>;
 
 export function databaseApi(ctx: PanelContext) {
@@ -77,14 +102,14 @@ export function databaseApi(ctx: PanelContext) {
   /** Every saved connection, linked or not. */
   library: () => ctx.command<DatabaseLibraryEntry[]>("library"),
   /** Saves a connection that works, linked to `projects` (none: kept for the user's own queries). */
-  add: (projects: string[], name: string, target: DatabaseTarget, password: string) =>
-    ctx.command<string>("add", { projects, name, target, password }),
+  add: (projects: string[], name: string, target: DatabaseTarget, secrets: DatabaseSecrets) =>
+    ctx.command<string>("add", { projects, name, target, ...secrets }),
   /** Changes a saved connection; an empty password keeps the saved one (same server and user only). */
-  update: (id: string, name: string, target: DatabaseTarget, password: string) =>
-    ctx.command<string>("update", { id, name, target, password }),
+  update: (id: string, name: string, target: DatabaseTarget, secrets: DatabaseSecrets) =>
+    ctx.command<string>("update", { id, name, target, ...secrets }),
   /** Connects without saving; `id` is the connection being edited, for its saved password. */
-  test: (id: string | null, target: DatabaseTarget, password: string) =>
-    ctx.command<DatabaseCheck>("test", { id, target, password }),
+  test: (id: string | null, target: DatabaseTarget, secrets: DatabaseSecrets) =>
+    ctx.command<DatabaseCheck>("test", { id, target, ...secrets }),
   /** Deletes a connection from the library and every project, its password and saved queries too. */
   remove: (id: string) => ctx.command<void>("remove", { id }),
   /** Lets the project's tasks be granted the connection; they get nothing until then. */
@@ -102,10 +127,10 @@ export function databaseApi(ctx: PanelContext) {
   inherit: (task: number, id: string) => ctx.command<void>("inherit", { task, id }),
   /** Database addresses in the project's `.env` files. */
   detect: (root: string) => ctx.command<DatabaseFound[]>("detect", { root }),
-  oracleClient: () => ctx.command<OracleClientStatus>("oracleClient"),
-  /** Starts installing (it answers at once; follow it with `oracleClient`), or uses a folder with a client in it. */
-  installOracleClient: (source: OracleClientSource) => ctx.command<OracleClientStatus>("installOracleClient", source),
-  /** A web page in the user's browser (Oracle's license). */
+  client: (kind: string) => ctx.command<ClientStatus>("client", { kind }),
+  /** Starts installing (it answers at once; follow it with `client`), or uses a folder with a client in it. */
+  installClient: (kind: string, source: ClientSource) => ctx.command<ClientStatus>("installClient", { kind, ...source }),
+  /** A web page in the user's browser (a client's license). */
   openUrl: (url: string) => ctx.call<void>("url/open", { url }),
   /** Text to one of a task's agents, as if the user typed it. */
   askAgent: (task: number, agent: number, text: string) => ctx.call<void>("message/send", { task, agent, text }),

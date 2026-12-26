@@ -2,6 +2,8 @@
 
 use serde::Serialize;
 
+use crate::model::DRIVERS;
+
 /// A database address written in a project's `.env` (one click fills the form when adding a connection).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Found {
@@ -12,11 +14,16 @@ pub struct Found {
     pub url: String,
 }
 
-/// Only the usual `.env` files at the project's root, for variables whose value is a postgres / mysql / mariadb /
-/// oracle / sqlite address.
+/// Only the usual `.env` files at the project's root, for variables whose value is the address of a database in the
+/// catalog. A scheme may name a client library too (`mssql+pyodbc://`), and JDBC's come after `jdbc:`.
 pub fn detect(root: &std::path::Path) -> Vec<Found> {
     const FILES: &[&str] = &[".env", ".env.local", ".env.development", ".env.development.local"];
-    const SCHEMES: &[&str] = &["postgres://", "postgresql://", "mysql://", "mariadb://", "oracle://", "sqlite:"];
+    let address = |url: &str| {
+        let url = url.strip_prefix("jdbc:").unwrap_or(url);
+        let Some((scheme, rest)) = url.split_once(':') else { return false };
+        let scheme = scheme.split('+').next().unwrap_or_default();
+        DRIVERS.iter().any(|d| d.schemes.contains(&scheme) && (d.is_file() || rest.starts_with("//")))
+    };
     let mut found = Vec::new();
     for file in FILES {
         let Ok(text) = std::fs::read_to_string(root.join(file)) else { continue };
@@ -25,7 +32,7 @@ pub fn detect(root: &std::path::Path) -> Vec<Found> {
             let line = line.strip_prefix("export ").unwrap_or(line);
             let Some((key, value)) = line.split_once('=') else { continue };
             let url = value.trim().trim_matches(|c| c == '"' || c == '\'');
-            if !key.trim_start().starts_with('#') && SCHEMES.iter().any(|s| url.starts_with(s)) {
+            if !key.trim_start().starts_with('#') && address(url) {
                 let entry = Found { file: (*file).into(), key: key.trim().into(), url: url.into() };
                 // Listed once when several files hold the same address.
                 if !found.iter().any(|f: &Found| f.url == entry.url) {
@@ -52,7 +59,7 @@ mod tests {
         .unwrap();
         fs::write(
             root.path().join(".env.local"),
-            "export CACHE_DB='sqlite:./data/cache.db'\nDATABASE_URL=postgres://app:secret@localhost:5432/shop\nERP_DB=oracle://erp@db.example:1521/ORCLPDB1\n",
+            "export CACHE_DB='sqlite:./data/cache.db'\nDATABASE_URL=postgres://app:secret@localhost:5432/shop\nERP_DB=oracle://erp@db.example:1521/ORCLPDB1\nCRM=sqlserver://crm:1433;database=crm\nPY=mssql+pyodbc://u@h/d\nDM=jdbc:dm://h:5236?schema=ERP\nDUCK=duckdb:shop.duckdb\nSITE=https://example.com\n",
         )
         .unwrap();
         let found = detect(root.path());
@@ -63,6 +70,10 @@ mod tests {
                 (".env", "DATABASE_URL", "postgres://app:secret@localhost:5432/shop"),
                 (".env.local", "CACHE_DB", "sqlite:./data/cache.db"),
                 (".env.local", "ERP_DB", "oracle://erp@db.example:1521/ORCLPDB1"),
+                (".env.local", "CRM", "sqlserver://crm:1433;database=crm"),
+                (".env.local", "PY", "mssql+pyodbc://u@h/d"),
+                (".env.local", "DM", "jdbc:dm://h:5236?schema=ERP"),
+                (".env.local", "DUCK", "duckdb:shop.duckdb"),
             ]
         );
     }

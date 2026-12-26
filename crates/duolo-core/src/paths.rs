@@ -141,6 +141,16 @@ impl Paths {
         self.root.join("updates")
     }
 
+    /// What chats keep beside the events (`duolo_engine`'s `chat_files`).
+    pub fn chat(&self) -> PathBuf {
+        self.root.join("chat")
+    }
+
+    /// The user's messages no agent has read yet, for the next start (`duolo_engine`'s `waiting`).
+    pub fn waiting_file(&self) -> PathBuf {
+        self.root.join("waiting.json")
+    }
+
     pub fn worktrees(&self) -> PathBuf {
         self.root.join("wt")
     }

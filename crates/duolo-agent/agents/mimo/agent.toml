@@ -13,6 +13,8 @@ icon_color = "#ff6900"
 [install]
 default = "curl -fsSL https://mimo.xiaomi.com/install | bash"
 windows = "irm https://mimo.xiaomi.com/install.ps1 | iex"
+# On Windows its installer (install.ps1) puts it there; the variable moves it.
+bin_dirs = ["{MIMOCODE_INSTALL_DIR}", "~/.mimocode/bin"]
 update_args = ["upgrade"]
 npm = "@mimo-ai/cli"
 

@@ -1,0 +1,11 @@
+▍ Export orders
+
+◆ Mock reply done.
+
+  Worked for <1s • Dec 23 at 8:08 AM
+
+────────────────────────────────────────────────────────────────────────────────
+❯ Write tests for @filename
+────────────────────────────────────────────────────────────────────────────────
+  mock-model · ~/shop · Context 100% left
+  ▧ Workspace Edit (shift+tab to cycle) · ? for shortcuts · ← for agents

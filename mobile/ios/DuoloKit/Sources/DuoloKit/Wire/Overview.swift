@@ -632,6 +632,50 @@ public struct DiffOverview: Codable, Hashable, Sendable {
     }
 }
 
+/// A message of the user's an agent in chat mode has not read yet: not in the conversation (`TaskOverview.unread`).
+public struct UnreadMessage: Codable, Hashable, Sendable, Identifiable {
+    /// Which one, for `Command.withdrawMessage` and `.sendMessageNow`.
+    public var id: Int64
+    /// Its beginning (`limit` characters).
+    public var text: String
+    public var images: Int
+    /// It doesn't go by itself: the user stopped the agent since.
+    public var held: Bool
+    public var removable: Bool
+
+    /// As much of a long one as the computer sends, in Unicode scalars.
+    static let limit = 500
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int64.self, forKey: .id)
+        text = try c.value(.text, or: "")
+        images = try c.value(.images, or: 0)
+        held = try c.value(.held, or: false)
+        removable = try c.value(.removable, or: false)
+    }
+
+    /// Whether this is the message `sent` from here, whose words may be longer.
+    public func says(_ sent: String) -> Bool {
+        let cut = String(String.UnicodeScalarView(sent.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.prefix(Self.limit)))
+        return cut.trimmingCharacters(in: .whitespacesAndNewlines) == text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Which of the messages `sent` from here to a task, in that order, are among its `unread` ones: from then on the
+    /// computer shows them, and one it no longer lists was read or taken back. Each is a message of its own; `counted`:
+    /// those an earlier one was, kept for the next time.
+    public static func listed(_ sent: [String], in unread: [UnreadMessage], counted: inout Set<Int64>) -> Set<Int> {
+        counted.formIntersection(unread.map(\.id))
+        var found: Set<Int> = []
+        for (at, text) in sent.enumerated() {
+            guard let message = unread.first(where: { !counted.contains($0.id) && $0.says(text) }) else { continue }
+            counted.insert(message.id)
+            found.insert(at)
+        }
+        return found
+    }
+}
+
 public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
     public var id: Int64
     public var project: String
@@ -677,6 +721,8 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
     /// The computer can't read what its writer says (an agent in the terminal whose record it doesn't read): the
     /// conversation has only what was sent to it. False from old computers.
     public var repliesUnseen: Bool = false
+    /// The user's messages its writer has not read yet (chat mode), in the order they go; empty from old computers.
+    public var unread: [UnreadMessage] = []
     /// Its version in a window: changes whenever anything of the task does, what was cut from the row included. Empty
     /// in a whole overview.
     public var v: String = ""
@@ -712,6 +758,7 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
         turn = try c.value(.turn, or: 0)
         waiting = try c.value(.waiting, or: [])
         repliesUnseen = try c.value(.repliesUnseen, or: false)
+        unread = try c.value(.unread, or: [])
         v = try c.value(.v, or: "")
     }
 }

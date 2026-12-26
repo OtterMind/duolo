@@ -18,6 +18,7 @@ pub fn options() -> HostOptions {
     HostOptions {
         safe: safe_mode(std::env::args()),
         natives: duolo_builtins::natives(),
+        native_program: std::env::current_exe().ok(),
         builtins: builtins().clone(),
         ..HostOptions::default()
     }

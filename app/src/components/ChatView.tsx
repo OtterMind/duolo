@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowUp, ChevronDown, ChevronRight, FilePen, FileText, Globe, ImagePlus, Mic, Plus, RefreshCw, Search, Square, SquareTerminal, Trash2, Wrench } from "lucide-react";
+import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, Copy, ImagePlus, Mic, Plus, RefreshCw, Square, SquareTerminal, Undo2, Wrench } from "lucide-react";
 
 import { errorCode, errorMessage, useT } from "../i18n";
 import { api, type Agent, type AgentLogin, type Task, type TaskEvent } from "../lib/api";
@@ -13,16 +13,24 @@ import { onAskBot, takeBotDraft } from "../lib/botHome";
 import { showBotPanel, useBotPanel } from "../lib/botPanel";
 import { pendingItems } from "../lib/pending";
 import { botAskShown } from "../lib/botAsk";
+import { plainLine } from "../lib/format";
 import { composing, kbd } from "../lib/platform";
 import { useTalkKey } from "../lib/voiceSwitch";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { pastedImages, useImageDraft } from "../lib/images";
 import { DraftImages, MessageImages } from "./Images";
 import { TaskActivity } from "./TaskFooter";
-import { referenceBytes, UserMessage, useReferences, useTaskContext } from "./TaskContext";
+import { referenceBytes, returnToInput, typedText, UserMessage, useReferences, useReturned, useTaskContext } from "./TaskContext";
 import { Markdown } from "./Markdown";
 import { AskForm } from "./AskForm";
 import { RunningIcon } from "./StatusIcon";
+import { WaitingMessages } from "./WaitingMessages";
+import { BackgroundTasks } from "./BackgroundTasks";
+import { useChatCommands, useCommandMenu } from "./ChatCommands";
+import { ChatFind } from "./ChatFind";
+import { COMPACT, ContextMeter } from "./ContextMeter";
+import { RewindDialog, useRewindPoints } from "./Rewind";
+import { ToolIcon, ToolRow, TurnChanges, type Tool } from "./ToolCall";
 
 interface Props {
   task: Task;
@@ -37,14 +45,29 @@ interface Props {
   onError(err: unknown): void;
 }
 
-/** One thing on the timeline: words said, a tool used, a question asked, or what Duolo told the bot on its own. */
-type Item = Extract<TaskEvent, { type: "message" | "tool" | "prompt" | "notice" }>;
-type Tool = Extract<Item, { type: "tool" }>;
+/** One thing on the timeline: words said or thought, a tool used, a question asked, what Duolo told the bot on its own,
+ *  or that the conversation was compacted or taken back. */
+type Item = Extract<TaskEvent, { type: "message" | "tool" | "prompt" | "notice" | "thought" | "compacted" | "rewound" }>;
+type Message = Extract<Item, { type: "message" }>;
+type Thought = Extract<Item, { type: "thought" }>;
+const SHOWN = ["message", "tool", "prompt", "notice", "thought", "compacted", "rewound"];
+const isItem = (e: TaskEvent): e is Item => SHOWN.includes(e.type);
+
+/** Leaves out what the chat took back, as `without_rewound` in crates/duolo-core does. */
+export function keepItem(items: Item[], next: Item): Item[] {
+  if (next.type !== "rewound") return [...items, next];
+  // Where it went back earlier only matters if that has files to get back.
+  const left = items.filter((e) => e.seq < next.to || e.type === "notice" || (e.type === "rewound" && !!e.saved));
+  return [...left, next];
+}
 
 /** A run of tools keeps its first event's key as more calls arrive, including inside bot notices. */
-type ToolGroup = { type: "tools"; seq: number; items: Tool[]; commandsOnly: boolean };
+/** What it thought between them stays among them. */
+type ToolGroup = { type: "tools"; seq: number; items: (Tool | Thought)[]; commandsOnly: boolean };
+/** What the agent changed in answer to one message, after its last word. */
+type TurnEnd = { type: "changes"; seq: number; items: Tool[] };
 type NoticeGroup = { type: "notices"; seq: number; items: (Item | ToolGroup)[] };
-type Entry = Item | ToolGroup | NoticeGroup;
+type Entry = Item | ToolGroup | NoticeGroup | TurnEnd;
 
 /** `kindOf`: the kind of the task's agent of that id (its tools are told apart by its declaration). */
 function fold(items: Item[], kindOf: (agent: number) => string | undefined): Entry[] {
@@ -57,6 +80,12 @@ function fold(items: Item[], kindOf: (agent: number) => string | undefined): Ent
     }
     // Notices include the bot's answers until the user speaks (mobile/contract/behavior.json `timeline`).
     const rows = last?.type === "notices" && !(item.type === "message" && item.speaker === "user") ? last.items : out;
+    if (item.type === "thought") {
+      const before = rows[rows.length - 1];
+      if (before?.type === "tools" && before.items[0].agent === item.agent) before.items.push(item);
+      else rows.push(item);
+      continue;
+    }
     if (item.type !== "tool") {
       rows.push(item);
       continue;
@@ -73,6 +102,27 @@ function fold(items: Item[], kindOf: (agent: number) => string | undefined): Ent
   return out;
 }
 
+/** Adds after each turn that ended which files it changed. `working`: the last one goes on. */
+export function withChanges(items: Item[], entries: Entry[], working: boolean): Entry[] {
+  const out: Entry[] = [];
+  const starts = items.filter((i) => i.type === "message" && i.speaker === "user").map((i) => i.seq);
+  const tools = items.filter((i): i is Tool => i.type === "tool" && !!i.call && !!(i.call.insertions || i.call.deletions));
+  if (tools.length === 0) return entries;
+  let from = 0;
+  const end = (to: number) => {
+    const turn = tools.filter((i) => i.seq >= from && i.seq < to);
+    // The number of its last change, halved: no event has it.
+    if (turn.length > 0) out.push({ type: "changes", seq: turn[turn.length - 1].seq + 0.5, items: turn });
+    from = to;
+  };
+  for (const entry of entries) {
+    if (entry.type === "message" && entry.speaker === "user" && starts.includes(entry.seq)) end(entry.seq);
+    out.push(entry);
+  }
+  if (!working) end(Infinity);
+  return out;
+}
+
 /**
  * 聊天模式下的任务页：对话由 Duolo 自己画（事件流），下面是输入框。和终端里是同一个会话，可以随时切回去。
  * 正在写的话、在用的工具来自快照（`agent.draft`），写完后变成事件。
@@ -82,7 +132,8 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
   const talkKey = useTalkKey();
   const kindOf = useCallback((id: number) => task.agents.find((a) => a.id === id)?.kind, [task.agents]);
   const { items, earlier } = useTimeline(task.id, kindOf);
-  const entries = useMemo(() => fold(items, kindOf), [items, kindOf]);
+  const working = agent.status === "running" || agent.status === "needs_input";
+  const entries = useMemo(() => withChanges(items, fold(items, kindOf), working), [items, kindOf, working]);
   // Duolo Bot's earlier conversations stay out of sight until asked for.
   const [showEarlier, setShowEarlier] = useState(false);
   const workspace = useTaskContext();
@@ -95,6 +146,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
   const [starting, setStarting] = useState(false);
   const panel = useBotPanel();
   const root = useRef<HTMLDivElement>(null);
+  const column = useRef<HTMLDivElement>(null);
   const pics = useImageDraft(onError, { zone: root });
   const pickImages = async () => {
     const picked = await openDialog({ multiple: true, filters: [{ name: t("chat.image"), extensions: ["png", "jpg", "jpeg", "webp", "gif"] }] });
@@ -102,7 +154,15 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
     if (paths.length > 0) pics.addPaths(paths);
     input.current?.focus();
   };
+  useReturned(task.id, (message) => {
+    // Before what was written since, as when sending fails.
+    setText((now) => (now.trim() && message.text ? `${message.text}\n${now}` : message.text || now));
+    if (message.images.length > 0) pics.restore(message.images);
+    input.current?.focus();
+  });
   const picker = useReferences({ input, pickImages });
+  const { commands, load: loadCommands } = useChatCommands(task.id, agent);
+  const slash = useCommandMenu({ input, text, setText, commands, load: loadCommands });
   // Text another page asked to put in the bot's input (`askBot`), for the user to finish and send.
   useEffect(() => {
     if (!bot) return;
@@ -207,19 +267,19 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [items, agent.draft]);
+  }, [items, agent.draft, agent.waiting]);
   const onScroll = () => {
     const el = scroller.current;
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
   };
   // Expanding a tall group should reveal its first rows, even when following the end of the chat.
-  const onGroupToggle = (group: HTMLElement) => {
+  const onGroupToggle = useCallback((group: HTMLElement) => {
     stick.current = false;
     requestAnimationFrame(() => {
       group.scrollIntoView({ block: "nearest" });
       onScroll();
     });
-  };
+  }, []);
   // 内容渲染完又变高了（长代码块、Markdown 折行、字体加载完），窗口大小变了：在底部时照样停在最新的地方。
   useEffect(() => {
     const el = scroller.current;
@@ -278,6 +338,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
     const message = includeContext && !lookup ? workspace.message(said) : said;
     const restore = includeContext ? workspace.take() : undefined;
     picker.close();
+    slash.close();
     const images = pics.take();
     stick.current = true;
     setText("");
@@ -306,7 +367,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
   const stop = () => void run({ type: "interrupt", task: task.id });
 
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (composing(e.nativeEvent) || picker.onKey(e)) return;
+    if (composing(e.nativeEvent) || picker.onKey(e) || slash.onKey(e)) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       void send();
@@ -314,6 +375,18 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
       e.preventDefault();
       stop();
     }
+  };
+
+  const said = items.filter((i) => i.type === "message" && i.speaker === "user").length;
+  const points = useRewindPoints(ref, !bot && agent.status === "idle", said);
+  const [back, setBack] = useState<Message | null>(null);
+  const backTo = back && points?.get(back.seq);
+  // The message is there to write again.
+  const rewind = async (files: boolean) => {
+    if (!back) return;
+    const filesFailed = await api.rewindChat(ref, back.seq, files);
+    returnToInput(task.id, { text: typedText(back.text), images: back.images ?? [] });
+    if (filesFailed) throw filesFailed;
   };
 
   // 还在等回答的问题：最后一个问题，而且 Agent 正在等。
@@ -339,8 +412,12 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
 
   return (
     <div className="chat" ref={root}>
+      <ChatFind chat={root} column={column} version={entries} onJump={() => (stick.current = false)} />
+      {back && backTo && (
+        <RewindDialog agent={agent.name} point={backTo} onRewind={rewind} onDone={() => setBack(null)} onError={onError} />
+      )}
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
-        <div className="chat-column">
+        <div className="chat-column" ref={column}>
           {earlier.length > 0 && !showEarlier && (
             <button className="link-btn chat-earlier" onClick={() => setShowEarlier(true)}>
               {t("bot.earlierConversations")}
@@ -363,7 +440,14 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
             </p>
           )}
           {entries.map((entry) => (
-            <ChatEntry key={entry.seq} entry={entry} open={asking} bot={!!bot} onToggle={onGroupToggle} />
+            <ChatEntry
+              key={entry.seq}
+              entry={entry}
+              open={asking}
+              bot={!!bot}
+              onToggle={onGroupToggle}
+              onRewind={entry.type === "message" && points?.has(entry.seq) ? setBack : undefined}
+            />
           ))}
           {asking && (
             <div className="chat-ask">
@@ -418,6 +502,13 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
               )}
             </div>
           )}
+          {running && !draft?.text && draft?.thought && <div className="chat-thought-text is-draft">{draft.thought}</div>}
+          <WaitingMessages
+            task={task.id}
+            agent={agent}
+            onEdit={(message) => returnToInput(task.id, message)}
+            onError={onError}
+          />
           {agent.error && (
             <div className="chat-error">
               <div className="chat-error-title">{t("chat.agentError", { agent: agent.name })}</div>
@@ -508,16 +599,22 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
             <ChevronRight size={12} strokeWidth={2} className="dim" />
           </button>
         )}
+        <BackgroundTasks task={task.id} agent={agent} onError={onError} />
         <TaskActivity />
         <DraftImages images={pics.images} onRemove={pics.remove} />
         <div className={`chat-input ${recording ? "is-recording" : ""}`} data-focus-home>
           {picker.bar}
+          {slash.menu}
           <textarea
             ref={input}
             rows={1}
             value={recording || stopping ? voice.heard : text}
             placeholder={voiceHint ?? (bot ? t("bot.placeholder") : t("chat.placeholder", { agent: agent.name }))}
-            onChange={(e) => bot ? setText(e.target.value) : picker.change(e.currentTarget)}
+            onChange={(e) => {
+              if (bot) return setText(e.target.value);
+              picker.change(e.currentTarget);
+              slash.change(e.currentTarget);
+            }}
             onKeyDown={onKey}
             onPaste={(e) => {
               // Copied cells and file names come with a picture of themselves: the text is what was meant.
@@ -543,6 +640,19 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
               ) : picker.button}
             </div>
             <div className="chat-input-actions">
+              {agent.context && !bot && (
+                <ContextMeter
+                  use={agent.context}
+                  onOpen={loadCommands}
+                  onCompact={
+                    commands?.some((c) => c.name === COMPACT)
+                      ? agent.status === "idle"
+                        ? () => void run({ type: "send_message", task: task.id, text: COMPACT })
+                        : null
+                      : undefined
+                  }
+                />
+              )}
               {voice.ready && (
                 <button
                   className={`icon-btn ${recording || voiceStarting ? "is-on" : ""}`}
@@ -575,15 +685,19 @@ interface EntryProps {
   open: Item | null;
   bot: boolean;
   onToggle(group: HTMLElement): void;
+  /** Goes back to before this message; left out where it can't. */
+  onRewind?(message: Message): void;
 }
 
-function ChatEntry({ entry, ...props }: EntryProps & { entry: Entry }) {
+/** Memoized so typing in the input leaves the conversation alone: keep every prop stable between keys. */
+const ChatEntry = memo(function ChatEntry({ entry, ...props }: EntryProps & { entry: Entry }) {
   if (entry.type === "tools" && !entry.commandsOnly && entry.items.length === 1) {
-    return <ChatItem item={entry.items[0]} open={false} bot={props.bot} />;
+    return <ChatItem item={entry.items[0]} {...props} open={false} />;
   }
+  if (entry.type === "changes") return <TurnChanges items={entry.items} onToggle={props.onToggle} />;
   if (entry.type === "tools" || entry.type === "notices") return <ChatGroup group={entry} {...props} />;
-  return <ChatItem item={entry} open={entry === props.open} bot={props.bot} />;
-}
+  return <ChatItem item={entry} {...props} open={entry === props.open} />;
+});
 
 function ChatGroup({ group, ...props }: EntryProps & { group: ToolGroup | NoticeGroup }) {
   const t = useT();
@@ -594,7 +708,7 @@ function ChatGroup({ group, ...props }: EntryProps & { group: ToolGroup | Notice
   const Icon = notices ? RefreshCw : commands ? SquareTerminal : Wrench;
   const label = notices
     ? t("bot.notices", { n: notices.length })
-    : t(commands ? "chat.commandCount" : "chat.toolCount", { count: group.items.length });
+    : t(commands ? "chat.commandCount" : "chat.toolCount", { count: group.items.filter((i) => i.type === "tool").length });
   return (
     <div className={`chat-group chat-${group.type}`} ref={root}>
       <button
@@ -620,44 +734,100 @@ function ChatGroup({ group, ...props }: EntryProps & { group: ToolGroup | Notice
 }
 
 /** `bot`: in Duolo Bot's chat its options line is dropped; the question waits in its panel. */
-function ChatItem({ item, open, bot }: { item: Item; open: boolean; bot: boolean }) {
+function ChatItem({ item, open, bot, onToggle, onRewind }: Omit<EntryProps, "open"> & { item: Item; open: boolean }) {
+  const t = useT();
+  if (item.type === "thought") return <ThoughtRow text={item.text} onToggle={onToggle} />;
+  if (item.type === "compacted") return <div className="chat-divider">{t("chat.compacted")}</div>;
+  if (item.type === "rewound") {
+    return (
+      <div className="chat-divider">
+        {item.saved ? t("chat.rewoundFiles", { commit: item.saved.slice(0, 10) }) : t("chat.rewound")}
+      </div>
+    );
+  }
   if (item.type === "notice") return <div className="chat-notice">{item.text}</div>;
   if (item.type === "message") {
     return item.speaker === "user" ? (
-      <div className="chat-user">
-        {item.images && item.images.length > 0 && <MessageImages images={item.images} />}
-        <UserMessage text={item.text} />
+      <div className="chat-said is-user">
+        <div className="chat-user">
+          {item.images && item.images.length > 0 && <MessageImages images={item.images} />}
+          <UserMessage text={item.text} />
+        </div>
+        <div className="chat-said-actions">
+          {onRewind && (
+            <button className="icon-btn" title={t("chat.rewind")} aria-label={t("chat.rewind")} onClick={() => onRewind(item)}>
+              <Undo2 size={13} strokeWidth={1.75} />
+            </button>
+          )}
+          {item.text && <CopyButton text={item.text} />}
+        </div>
       </div>
     ) : (
-      <div className="chat-agent">
-        <Markdown text={bot ? botAskShown(item.text) : item.text} />
+      <div className="chat-said">
+        <div className="chat-agent">
+          <Markdown text={bot ? botAskShown(item.text) : item.text} />
+        </div>
+        <div className="chat-said-actions">
+          <CopyButton text={bot ? botAskShown(item.text) : item.text} />
+        </div>
       </div>
     );
   }
   // 回答过的问题和用过的工具：一行带过。正在问的在下面单独画。
   if (item.type === "prompt" && open) return null;
-  const tool = item.type === "tool" ? item.tool : item.question;
-  const target = item.type === "tool" ? item.target : item.detail;
+  if (item.type === "tool") return <ToolRow item={item} onToggle={onToggle} />;
   return (
     <div className="chat-tool">
-      <ToolIcon tool={tool} />
-      <span className="chat-tool-name">{tool}</span>
-      {target && <span className="chat-tool-target">{target}</span>}
+      <ToolIcon tool={item.question} />
+      <span className="chat-tool-name">{item.question}</span>
+      {item.detail && <span className="chat-tool-target">{item.detail}</span>}
     </div>
   );
 }
 
-function ToolIcon({ tool }: { tool: string }) {
-  const props = { size: 13, strokeWidth: 1.75, className: "chat-tool-icon" };
-  const name = tool.toLowerCase();
-  if (name === "read") return <FileText {...props} />;
-  if (name === "edit" || name === "write" || name === "move") return <FilePen {...props} />;
-  if (isCommandTool(name)) return <SquareTerminal {...props} />;
-  if (name === "search" || name === "grep" || name === "glob") return <Search {...props} />;
-  if (name === "fetch" || name === "websearch" || name === "webfetch") return <Globe {...props} />;
-  if (name === "delete") return <Trash2 {...props} />;
-  return <Wrench {...props} />;
+function ThoughtRow({ text, onToggle }: { text: string; onToggle(row: HTMLElement): void }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="chat-call">
+      <button
+        className="chat-tool"
+        aria-expanded={open}
+        onClick={(e) => {
+          setOpen(!open);
+          onToggle(e.currentTarget.parentElement!);
+        }}
+      >
+        <Brain size={13} strokeWidth={1.75} className="chat-tool-icon" />
+        <span className="chat-tool-name">{t("chat.thought")}</span>
+        {!open && <span className="chat-thought-line">{plainLine(text)}</span>}
+        {open ? <ChevronDown size={13} strokeWidth={1.75} /> : <ChevronRight size={13} strokeWidth={1.75} />}
+      </button>
+      {open && (
+        <div className="chat-thought-text">
+          <Markdown text={text} />
+        </div>
+      )}
+    </div>
+  );
 }
+
+function CopyButton({ text }: { text: string }) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const label = t(copied ? "newTask.copied" : "menu.copy");
+  return (
+    <button className="icon-btn" title={label} aria-label={label} onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true), () => {})}>
+      {copied ? <Check size={13} strokeWidth={2} /> : <Copy size={12} strokeWidth={1.75} />}
+    </button>
+  );
+}
+
 
 /** 任务的对话：先取已有的事件，之后跟着后端推送的新事件。`items` is the current conversation; when Duolo Bot
  *  starts over (`conversation_started`), what came before moves to `earlier`. */
@@ -682,8 +852,8 @@ function useTimeline(task: number, kindOf: (agent: number) => string | undefined
             // Fold each previous conversation separately so a group never crosses a session boundary.
             earlier = [...earlier, ...fold(items, kinds.current)];
             items = [];
-          } else if (e.type === "message" || e.type === "tool" || e.type === "prompt" || e.type === "notice") {
-            items = [...items, e];
+          } else if (isItem(e)) {
+            items = keepItem(items, e);
           }
         }
         return items === old.items && earlier === old.earlier ? old : { items, earlier };

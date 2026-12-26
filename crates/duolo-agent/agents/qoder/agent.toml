@@ -12,6 +12,8 @@ icon_color = "#2adb5c"
 [install]
 default = "curl -fsSL https://qoder.com/install | bash"
 windows = "irm https://qoder.com/install.ps1 | iex"
+# Checked by installing it on Windows.
+bin_dirs = ["~/.qoder/bin/qodercli"]
 update_args = ["update"]
 
 [account]

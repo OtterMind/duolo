@@ -1,0 +1,9 @@
+▍ Export orders
+
+◆ Working… (2s • esc to interrupt)
+
+────────────────────────────────────────────────────────────────────────────────
+❯ Write tests for @filename
+────────────────────────────────────────────────────────────────────────────────
+  mock-model · ~/shop · Context 100% left
+  ▧ Workspace Edit · ? for shortcuts · ← for agents

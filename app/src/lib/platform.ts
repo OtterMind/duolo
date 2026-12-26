@@ -36,6 +36,11 @@ export function imageUrl(image: { id: string; mime: string }) {
   return `${convertFileSrc("", "duolo-image")}${encodeURIComponent(image.id)}.${ext}`;
 }
 
+/** Where a previewed file is served (crates/duolo-app/src/documents.rs); a page's relative links resolve against it. */
+export function previewUrl(token: string, file: string) {
+  return `${convertFileSrc("", "duolo-preview")}${[token, ...file.split("/")].map(encodeURIComponent).join("/")}`;
+}
+
 /** The voice shortcuts you can pick from, written the macOS way (see crates/duolo-app/src/voice_key.rs). */
 export const VOICE_SHORTCUTS = [
   { id: "alt-space", keys: "⌥Space" },

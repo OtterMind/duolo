@@ -133,7 +133,7 @@ pub fn path_readable(path: &Path) -> bool {
 }
 
 /// Only local paths and the task's configured WSL share can be opened from agent output.
-fn document_path(path: &str, worktree: &str, distro: Option<&str>) -> io::Result<PathBuf> {
+pub fn document_path(path: &str, worktree: &str, distro: Option<&str>) -> io::Result<PathBuf> {
     let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
     let valid = |s: &str| {
         !s.is_empty()
@@ -201,9 +201,76 @@ fn viewable_document(path: &Path) -> io::Result<bool> {
     }
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
     const DOCUMENTS: &[&str] = &[
-        "png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "heic", "heif", "tif", "tiff", "svg", "ico", "pdf", "html",
-        "htm", "md", "markdown", "txt", "rtf", "csv", "tsv", "log", "json", "toml", "yaml", "yml", "xml", "docx",
-        "xlsx", "pptx", "odt", "ods", "odp", "mp3", "m4a", "wav", "flac", "mp4", "mov", "webm", "mkv",
+        "png",
+        "jpg",
+        "jpeg",
+        "gif",
+        "webp",
+        "bmp",
+        "avif",
+        "heic",
+        "heif",
+        "tif",
+        "tiff",
+        "svg",
+        "ico",
+        "pdf",
+        "html",
+        "htm",
+        "md",
+        "markdown",
+        "txt",
+        "rtf",
+        "csv",
+        "tsv",
+        "log",
+        "json",
+        "toml",
+        "yaml",
+        "yml",
+        "xml",
+        "docx",
+        "xlsx",
+        "pptx",
+        "odt",
+        "ods",
+        "odp",
+        "mp3",
+        "m4a",
+        "wav",
+        "flac",
+        "mp4",
+        "mov",
+        "webm",
+        "mkv",
+        // Sources open in the user's editor. Not those a system runs when opened (js, py, sh, rb, bat, ...).
+        "java",
+        "kt",
+        "rs",
+        "go",
+        "c",
+        "h",
+        "cc",
+        "cpp",
+        "hpp",
+        "cs",
+        "swift",
+        "ts",
+        "tsx",
+        "jsx",
+        "css",
+        "scss",
+        "less",
+        "sql",
+        "vue",
+        "svelte",
+        "proto",
+        "ini",
+        "conf",
+        "properties",
+        "gradle",
+        "diff",
+        "patch",
     ];
     Ok(DOCUMENTS.contains(&ext.as_str()))
 }
@@ -215,6 +282,11 @@ pub fn open_document(path: &str, worktree: &str, distro: Option<&str>) -> io::Re
         return Ok(());
     }
     reveal(&target)
+}
+
+/// Shows a file from agent output in the file manager.
+pub fn reveal_document(path: &str, worktree: &str, distro: Option<&str>) -> io::Result<()> {
+    reveal(&document_path(path, worktree, distro)?)
 }
 
 #[cfg(windows)]
@@ -1395,6 +1467,8 @@ mod document_tests {
             ("README.md", true),
             ("report.pdf", true),
             ("film 15s.mp4", true),
+            ("Main.java", true),
+            ("run.js", false),
             ("run.command", false),
             ("test.png.exe", false),
             ("file.desktop", false),

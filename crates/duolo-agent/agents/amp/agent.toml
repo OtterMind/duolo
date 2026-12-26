@@ -12,7 +12,8 @@ icon_color = "#f34e3f"
 
 [install]
 default = "curl -fsSL https://ampcode.com/install.sh | bash"
-bin_dirs = ["~/.amp/bin"]
+# AMP_HOME moves it.
+bin_dirs = ["{AMP_HOME}/bin", "~/.amp/bin"]
 
 [start]
 prompt = "paste"

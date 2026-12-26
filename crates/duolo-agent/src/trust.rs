@@ -68,7 +68,10 @@ impl Store for ClaudeJson {
         let Some(projects) = projects.as_object_mut() else { return Ok(()) };
         let entry = projects.entry(key).or_insert_with(|| Value::Object(Default::default()));
         let Some(entry) = entry.as_object_mut() else { return Ok(()) };
-        if entry.contains_key("hasTrustDialogAccepted") {
+        // Claude Code files a folder under `false` itself when it first starts there, before anyone answers (and
+        // answering no only quits), so `false` is no decision of the user's: kept as it is, a race with another
+        // Claude rewriting the file would leave the question asked at every start.
+        if entry.get("hasTrustDialogAccepted") == Some(&Value::Bool(true)) {
             return Ok(());
         }
         entry.insert("hasTrustDialogAccepted".into(), Value::Bool(true));
@@ -511,10 +514,14 @@ mod tests {
         assert_eq!((config["numStartups"].as_u64(), config["z"].as_u64()), (Some(3), Some(1)), "别的不动");
         let keys: Vec<&String> = config.as_object().unwrap().keys().collect();
         assert_eq!(keys, ["numStartups", "projects", "z"], "顺序也不变");
-        // 用户说过不信任的，不替他改。
+        // A folder Claude Code filed under `false` before anyone answered is trusted too; what else it keeps stays.
+        assert_eq!(config["projects"]["/a"]["hasTrustDialogAccepted"], false, "another folder is left alone");
         ClaudeJson.grant(&file, Path::new("/a")).unwrap();
         let config: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
-        assert_eq!(config["projects"]["/a"]["hasTrustDialogAccepted"], false);
+        assert_eq!(config["projects"]["/a"]["hasTrustDialogAccepted"], true);
+        let text = fs::read_to_string(&file).unwrap();
+        ClaudeJson.grant(&file, Path::new("/a")).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), text, "already trusted: the file is not written again");
 
         ClaudeJson.forget(&file, wt).unwrap();
         let config: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();

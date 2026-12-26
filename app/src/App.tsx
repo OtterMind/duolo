@@ -18,10 +18,12 @@ import {
 } from "./lib/api";
 import { followHosts, merge as mergeHosts, syncHost, taskOn } from "./lib/hosts";
 import { allTasks, findTask, folderName, isLive, reviewState, userProjects, writerOf } from "./lib/format";
+import { setDraft } from "./lib/drafts";
 import * as firstPrompt from "./lib/firstPrompt";
 import { dropImages } from "./lib/images";
 import { rememberPluginNames } from "./lib/pluginNames";
-import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
+import { filesOpenAside } from "./lib/openFiles";
+import { disposeTask, setDocumentHint, setInputListener, setLinkHint } from "./lib/terminals";
 import { useVoice, type VoiceTarget } from "./lib/voice";
 import { cloneOverall, useProjectAdder } from "./lib/projects";
 import { AddProject } from "./components/AddProject";
@@ -375,22 +377,13 @@ export function App() {
     return (here !== s?.botProject ? here : undefined) ?? userProjects(s)[0]?.id ?? null;
   }, [view]);
 
-  /** Whether new tasks get a git worktree of their own (Settings → General); null until it is read. */
-  const worktreeRef = useRef<boolean | null>(null);
-  useEffect(() => {
-    void api.worktreeForNewTasks().then(
-      (on) => {
-        worktreeRef.current = on;
-      },
-      () => {},
-    );
-  }, []);
-
   /** Reuse a blank task only when there is no request or launch override to apply. */
   const createTask = useCallback(
     async (project: string, prompt: string, opts: NewTaskOptions = {}): Promise<boolean> => {
       const p = snapRef.current?.projects.find((x) => x.id === project);
-      const blank = reusableTask(p, prompt, opts, worktreeRef.current);
+      // Whether new tasks get a git worktree of their own, asked each time: Settings may have changed it since.
+      const worktree = opts.repo && !prompt ? await api.worktreeForNewTasks().catch(() => null) : null;
+      const blank = reusableTask(p, prompt, opts, worktree);
       if (blank) {
         openTask(blank.id);
         return true;
@@ -689,8 +682,11 @@ export function App() {
     return () => setInputListener(null);
   }, [nameIfUntitled]);
 
-  // 终端里链接的悬停提示跟着界面语言。
-  useEffect(() => setLinkHint(t("terminal.openLink")), [t]);
+  // The hints shown over links in terminals follow the UI language.
+  useEffect(() => {
+    setLinkHint(t("terminal.openLink"));
+    setDocumentHint((aside) => aside ? t(filesOpenAside() ? "terminal.openFileAside" : "terminal.openFileOutside") : "");
+  }, [t]);
 
   // ---- 其他操作 ----
 
@@ -783,6 +779,7 @@ export function App() {
           throw err;
         });
         disposeTask(task);
+        setDraft(task, "");
         firstPrompt.forget(task);
         forgetSidePanelState(task);
         if (savedTo) flash(t("task.savedTo", { branch: savedTo }));
@@ -793,7 +790,10 @@ export function App() {
       if (found.task.untitled) return void close().catch(fail);
       setConfirm({
         title: t("confirm.closeTitle", { title: found.task.title }),
-        body: t("confirm.closeBody", { branch: found.task.branch }),
+        // A task run right in a folder has no worktree or branch: closing leaves the folder as it is.
+        body: found.task.inPlace
+          ? t("confirm.closeBodyInPlace", { path: found.task.worktree })
+          : t("confirm.closeBody", { branch: found.task.branch }),
         action: t("confirm.closeAction"),
         danger: true,
         run: close,
@@ -817,6 +817,7 @@ export function App() {
           const closed = await api.removeProject(projectId).finally(() => void refresh());
           project.tasks.forEach((task) => {
             disposeTask(task.id);
+            setDraft(task.id, "");
             firstPrompt.forget(task.id);
             forgetSidePanelState(task.id);
           });
@@ -1124,6 +1125,7 @@ export function App() {
         onInstallUpdate={installUpdate}
         agentUpdates={agentUpdates}
         onDismissAgentUpdate={dismissAgentUpdate}
+        onRefreshEnv={refreshEnv}
         view={view}
         focusSearch={focusSearch}
         onNewTask={newTask}
@@ -1272,6 +1274,7 @@ export function App() {
         <SettingsDialog
           accessPath={current?.task.worktree ?? userProjects(snap)[0]?.root}
           env={env}
+          onRefreshEnv={refreshEnv}
           appUpdate={appUpdate}
           updating={updating}
           onInstallUpdate={installUpdate}
@@ -1396,6 +1399,7 @@ function chatLoginOption(id: string): AgentOption {
     id,
     name,
     installed: true,
+    command: "",
     reviews: false,
     install: "",
     tooOld: null,

@@ -4,6 +4,7 @@ import { CircleArrowUp, X } from "lucide-react";
 import { useT } from "../i18n";
 import type { AppUpdate } from "../lib/api";
 import { requestAgentUpdate, type AgentUpdate } from "../lib/agentUpdates";
+import { useFreshEnv } from "../lib/useEnvironment";
 import { AgentIcon } from "./AgentIcon";
 import { DuoloMark } from "./DuoloMark";
 
@@ -22,6 +23,7 @@ export function UpdatesButton(props: {
   /** How many live tasks use this agent now: they keep the version they started with. */
   liveUsing(agent: string): number;
   onOpenAbout(): void;
+  onRefreshEnv(): void;
 }) {
   const t = useT();
   const button = useRef<HTMLButtonElement>(null);
@@ -78,11 +80,14 @@ function UpdatesPanel(props: {
   onDismiss(agent: string, version: string): void;
   liveUsing(agent: string): number;
   onOpenAbout(): void;
+  onRefreshEnv(): void;
   anchor: HTMLElement | null;
   onClose(): void;
 }) {
   const t = useT();
   const { anchor, onClose } = props;
+  // One updated outside Duolo since the last check drops out of the list.
+  useFreshEnv(props.onRefreshEnv);
   const panel = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ left: number; bottom: number } | null>(null);
 

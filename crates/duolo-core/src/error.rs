@@ -65,6 +65,12 @@ pub enum UserError {
     AgentNotRunning,
     #[error("an image sent with the message could not be received")]
     ImageUnavailable,
+    #[error("the chat cannot go back to before this message")]
+    CannotRewind,
+    #[error("the agent did not go back: {reason}")]
+    RewindFailed { reason: String },
+    #[error("the conversation went back, but the files did not: {reason}")]
+    RewindFilesFailed { reason: String },
     #[error("too many images in one message")]
     TooManyImages,
     #[error("this agent cannot run in chat mode")]
@@ -81,6 +87,10 @@ pub enum UserError {
     CustomAgentIncomplete,
     #[error("{kind} was not added in Settings, so it cannot be removed there")]
     AgentNotRemovable { kind: String },
+    #[error("{file} is not {command}")]
+    AgentLocationWrong { file: String, command: String },
+    #[error("{file} did not answer --version")]
+    AgentLocationFailed { file: String, command: String },
     #[error("{agent} has no build for this system in the ACP Registry")]
     AcpNoBuild { agent: String },
     #[error("{agent} is no longer in the ACP Registry")]
@@ -136,6 +146,9 @@ pub enum UserError {
     TaskNotFound,
     #[error("the task is being closed")]
     TaskClosing,
+    /// Duolo is stopping everything to quit: nothing starts any more.
+    #[error("Duolo is quitting")]
+    Quitting,
     #[error("project not found")]
     ProjectNotFound,
     #[error("the project still has tasks")]
@@ -410,6 +423,9 @@ impl UserError {
             Self::BotTask => "botTask",
             Self::AgentNotRunning => "agentNotRunning",
             Self::ImageUnavailable => "imageUnavailable",
+            Self::CannotRewind => "cannotRewind",
+            Self::RewindFailed { .. } => "rewindFailed",
+            Self::RewindFilesFailed { .. } => "rewindFilesFailed",
             Self::TooManyImages => "tooManyImages",
             Self::ChatUnsupported => "chatUnsupported",
             Self::ChatCannotContinue => "chatCannotContinue",
@@ -418,6 +434,8 @@ impl UserError {
             Self::TerminalInChat => "terminalInChat",
             Self::CustomAgentIncomplete => "customAgentIncomplete",
             Self::AgentNotRemovable { .. } => "agentNotRemovable",
+            Self::AgentLocationWrong { .. } => "agentLocationWrong",
+            Self::AgentLocationFailed { .. } => "agentLocationFailed",
             Self::AcpNoBuild { .. } => "acpNoBuild",
             Self::AcpNotListed { .. } => "acpNotListed",
             Self::AcpBadBuild { .. } => "acpBadBuild",
@@ -444,6 +462,7 @@ impl UserError {
             Self::TaskChanged => "taskChanged",
             Self::TaskNotFound => "taskNotFound",
             Self::TaskClosing => "taskClosing",
+            Self::Quitting => "quitting",
             Self::ProjectNotFound => "projectNotFound",
             Self::ProjectHasTasks => "projectHasTasks",
             Self::Cancelled => "cancelled",
@@ -593,6 +612,10 @@ impl UserError {
             }
             Self::UnknownAction { kind } | Self::ActionNeedsApproval { kind } | Self::AgentNotRemovable { kind } => {
                 params.insert("kind", kind.clone());
+            }
+            Self::AgentLocationWrong { file, command } | Self::AgentLocationFailed { file, command } => {
+                params.insert("file", file.clone());
+                params.insert("command", command.clone());
             }
             Self::VoiceNotConfigured | Self::LinkNotConfigured | Self::ReviewNotConfigured => {
                 params.insert("config", data_path(|paths| paths.config_file()));
@@ -764,6 +787,9 @@ impl UserError {
             Self::ToolNotFound { tool } => {
                 params.insert("tool", tool.clone());
             }
+            Self::RewindFailed { reason } | Self::RewindFilesFailed { reason } => {
+                params.insert("reason", reason.clone());
+            }
             _ => {}
         }
         params
@@ -822,6 +848,9 @@ mod tests {
             UserError::BotTask,
             UserError::AgentNotRunning,
             UserError::ImageUnavailable,
+            UserError::CannotRewind,
+            UserError::RewindFailed { reason: "x".into() },
+            UserError::RewindFilesFailed { reason: "x".into() },
             UserError::TooManyImages,
             UserError::ChatUnsupported,
             UserError::ChatCannotContinue,
@@ -830,6 +859,8 @@ mod tests {
             UserError::TerminalInChat,
             UserError::CustomAgentIncomplete,
             UserError::AgentNotRemovable { kind: "k".into() },
+            UserError::AgentLocationWrong { file: "f".into(), command: "c".into() },
+            UserError::AgentLocationFailed { file: "f".into(), command: "c".into() },
             UserError::AcpNoBuild { agent: "a".into() },
             UserError::AcpNotListed { agent: "a".into() },
             UserError::AcpBadBuild { agent: "a".into(), detail: "d".into() },
@@ -850,6 +881,7 @@ mod tests {
             UserError::EarlierSessionGone,
             UserError::TaskNotFound,
             UserError::TaskClosing,
+            UserError::Quitting,
             UserError::ProjectNotFound,
             UserError::ProjectHasTasks,
             UserError::Cancelled,
@@ -959,9 +991,12 @@ mod tests {
             for locale in crate::i18n::locales() {
                 let text = crate::i18n::translate(locale, &key);
                 assert_ne!(text, key, "{locale} has no text for {key}");
+                let mut rest = text.to_string();
                 for name in err.params().keys() {
                     assert!(text.contains(&format!("{{{name}}}")), "{locale} {key} lacks {{{name}}}");
+                    rest = rest.replace(&format!("{{{name}}}"), "");
                 }
+                assert!(!rest.contains('{'), "{locale} {key} names what the error does not give: {rest}");
             }
         }
     }

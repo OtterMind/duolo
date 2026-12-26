@@ -27,6 +27,14 @@ pub fn poll(engine: &mut Engine, projects_by_recent: bool) -> (Snapshot, Vec<Tas
     (view::snapshot(engine, projects_by_recent), events)
 }
 
+/// Once this process is the one that runs the agents, the messages waiting in it are kept in a file, and those the
+/// last one left are waiting again.
+pub fn keep_waiting_messages(host: &HostState, writer: &LiveWriter) {
+    if writer.is_owner() {
+        host.engine().keep_waiting_messages();
+    }
+}
+
 /// Writes each task's state from the snapshot to the live state file when they changed, for the command line (the
 /// dispatch bot's `duolo status`); see `duolo_engine::dispatch::LiveWriter`.
 pub fn write_live(writer: &mut LiveWriter, paths: &Paths, snapshot: &Snapshot) {

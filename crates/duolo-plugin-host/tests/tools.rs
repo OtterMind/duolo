@@ -99,6 +99,7 @@ fn host_with(secrets: Arc<MemorySecrets>) -> (tempfile::TempDir, Arc<FakeDesk>, 
         id: "test.keys".into(),
         manifest: Some(MANIFEST),
         make: Arc::new(|| Box::new(Keys { host: None })),
+        own_process: false,
     };
     let desk = Arc::new(FakeDesk::default());
     let options = HostOptions { schedules: false, natives: vec![entry], secrets, ..HostOptions::default() };

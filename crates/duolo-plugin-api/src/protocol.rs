@@ -837,6 +837,8 @@ pub fn command_capability(command: &Command) -> Option<Capability> {
         | Command::SetTaskAccount { .. }
         | Command::RestartAgent { .. }
         | Command::SetSurface { .. }
+        | Command::WithdrawMessage { .. }
+        | Command::SendMessageNow { .. }
         | Command::CreatePr { .. }
         | Command::MergeTask { .. }
         | Command::ResetUsageLimit { .. } => None,

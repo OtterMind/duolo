@@ -1,0 +1,12 @@
+  Welcome to TRAE CLI — your intelligent coding companion
+
+  Folder access
+  /Users/a/.duolo/wt/shop/1-export
+
+  Do you trust the contents of this directory? Working with untrusted contents comes with higher risk of prompt
+  injection. Trusting the directory allows project-local config, hooks, and exec policies to load.
+
+❯ 1. Yes, continue
+  2. No, quit
+
+  enter continue  |  esc quit

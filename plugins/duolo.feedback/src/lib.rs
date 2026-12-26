@@ -34,7 +34,7 @@ const COMMANDS: &[&str] = &["status", "submit"];
 
 /// The plugin's code, for the host.
 pub fn entry() -> NativeEntry {
-    NativeEntry { id: PLUGIN_ID.into(), manifest: None, make: Arc::new(|| Box::new(Feedback)) }
+    NativeEntry { id: PLUGIN_ID.into(), manifest: None, make: Arc::new(|| Box::new(Feedback)), own_process: false }
 }
 
 struct Feedback;

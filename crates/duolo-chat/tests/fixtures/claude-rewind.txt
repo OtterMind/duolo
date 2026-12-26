@@ -1,0 +1,22 @@
+>> {"type":"control_request","request_id":"r-initialize","request":{"subtype":"initialize"}}
+<< {"type":"control_response","response":{"subtype":"success","request_id":"r-initialize","response":{}}}
+>> {"type":"user","uuid":"u","message":{"role":"user","content":[{"type":"text","text":"Add a page"}]}}
+<< {"type":"command_lifecycle","command_uuid":"{id}","state":"started","session_id":"c-1"}
+<< {"type":"system","subtype":"init","session_id":"c-1"}
+<< {"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"Added."}]},"parent_tool_use_id":null,"session_id":"c-1"}
+<< {"type":"command_lifecycle","command_uuid":"{id}","state":"completed","session_id":"c-1"}
+<< {"type":"result","subtype":"success","is_error":false,"session_id":"c-1"}
+>> {"type":"user","uuid":"u","message":{"role":"user","content":[{"type":"text","text":"Make it blue"}]}}
+<< {"type":"command_lifecycle","command_uuid":"{id}","state":"started","session_id":"c-1"}
+<< {"type":"system","subtype":"init","session_id":"c-1"}
+<< {"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"It is blue."}]},"parent_tool_use_id":null,"session_id":"c-1"}
+<< {"type":"command_lifecycle","command_uuid":"{id}","state":"completed","session_id":"c-1"}
+<< {"type":"result","subtype":"success","is_error":false,"session_id":"c-1"}
+>> {"type":"control_request","request_id":"r-back","request":{"subtype":"rewind_conversation","target_message_uuid":"u"}}
+<< {"type":"control_response","response":{"subtype":"success","request_id":"r-back","response":{"rewound":true}}}
+>> {"type":"user","uuid":"u","message":{"role":"user","content":[{"type":"text","text":"Make it green"}]}}
+<< {"type":"command_lifecycle","command_uuid":"{id}","state":"started","session_id":"c-1"}
+<< {"type":"system","subtype":"init","session_id":"c-1"}
+<< {"type":"assistant","message":{"id":"m3","content":[{"type":"text","text":"It is green."}]},"parent_tool_use_id":null,"session_id":"c-1"}
+<< {"type":"command_lifecycle","command_uuid":"{id}","state":"completed","session_id":"c-1"}
+<< {"type":"result","subtype":"success","is_error":false,"session_id":"c-1"}

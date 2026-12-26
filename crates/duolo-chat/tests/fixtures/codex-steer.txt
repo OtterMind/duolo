@@ -1,0 +1,17 @@
+>> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+<< {"id":1,"result":{}}
+>> {"jsonrpc":"2.0","id":2,"method":"thread/start","params":{}}
+<< {"id":2,"result":{"thread":{"id":"th-1"}}}
+>> {"jsonrpc":"2.0","id":3,"method":"turn/start","params":{}}
+<< {"id":3,"result":{"turn":{"id":"t-1"}}}
+<< {"method":"turn/started","params":{"turn":{"id":"t-1"}}}
+<< {"method":"item/started","params":{"item":{"type":"userMessage","id":"i","clientId":"{id}","content":[]},"turnId":"t-1"}}
+<< {"method":"item/completed","params":{"item":{"type":"userMessage","id":"i","clientId":"{id}","content":[]},"turnId":"t-1"}}
+<< {"method":"item/started","params":{"item":{"type":"commandExecution","id":"c1","command":"sleep 7"}}}
+>> {"jsonrpc":"2.0","id":4,"method":"turn/steer","params":{}}
+<< {"id":4,"result":{"turnId":"t-1"}}
+<< {"method":"item/completed","params":{"item":{"type":"commandExecution","id":"c1","command":"sleep 7","status":"completed"}}}
+<< {"method":"item/started","params":{"item":{"type":"userMessage","id":"i","clientId":"{id}","content":[]},"turnId":"t-1"}}
+<< {"method":"item/completed","params":{"item":{"type":"userMessage","id":"i","clientId":"{id}","content":[]},"turnId":"t-1"}}
+<< {"method":"item/completed","params":{"item":{"type":"agentMessage","id":"aDo","text":"Done, linted."}}}
+<< {"method":"turn/completed","params":{"turn":{"id":"t-1","status":"completed"}}}

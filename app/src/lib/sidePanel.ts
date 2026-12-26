@@ -27,6 +27,28 @@ export interface SidePanelState {
   active: SideTabId | null;
   /** When true, the shell panel is docked below the main agent terminal instead of inside the side panel. */
   terminalDocked: boolean;
+  /** The file open in the Files tab. */
+  file?: OpenFile | null;
+}
+
+export interface OpenFile {
+  /** As in `DocumentView.path`. */
+  path: string;
+  line?: number;
+  /** Counts the times a file was opened from outside the tab: opening the same one again goes to its line again. */
+  opened: number;
+  /** Picked in the tab's own file tree. */
+  picked?: boolean;
+}
+
+/** Shows a file in the Files tab, opening the panel. */
+export function openFileTab(state: SidePanelState, path: string, line?: number): SidePanelState {
+  return { ...openTab(state, "files"), file: { path, line, opened: (state.file?.opened ?? 0) + 1 } };
+}
+
+/** The user picked another file inside the tab, or none. */
+export function pickFile(state: SidePanelState, path: string | null): SidePanelState {
+  return { ...state, file: path === null ? null : { path, opened: state.file?.opened ?? 0, picked: true } };
 }
 
 export function initialSidePanelState(hasLiveShell = false): SidePanelState {
@@ -63,7 +85,7 @@ export function closeTab(state: SidePanelState, tab: SideTabId): SidePanelState 
   const tabs = state.tabs.filter((t) => t !== tab);
   const active =
     state.active === tab ? (tabs[Math.min(idx, tabs.length - 1)] ?? null) : state.active;
-  return { ...state, tabs, active };
+  return { ...state, tabs, active, ...(tab === "files" && state.file && { file: null }) };
 }
 
 export function togglePanel(state: SidePanelState): SidePanelState {

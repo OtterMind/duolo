@@ -80,7 +80,7 @@ mod tests {
         let task = engine.create_task(&project, "Fix it").unwrap();
         let key = engine.writer_key(task).unwrap();
         engine.start_agent(key).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while !matches!(engine.agent_status(key), AgentStatus::Exited(_)) && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }

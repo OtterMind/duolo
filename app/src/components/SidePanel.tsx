@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   FileCode2,
   FileDiff,
@@ -78,6 +78,7 @@ export function SidePanel({
   onToggleExpand,
   onCollapse,
   onDockTerminal,
+  onPickFile,
   onCloseTask,
   onSent,
   onNative,
@@ -100,6 +101,7 @@ export function SidePanel({
   onToggleExpand(): void;
   onCollapse(): void;
   onDockTerminal(): void;
+  onPickFile?(path: string | null): void;
   onCloseTask(): void;
   onSent(): void;
   onNative(view: NonNullable<TaskPanel["native"]>): void;
@@ -109,12 +111,7 @@ export function SidePanel({
   const [addOpen, setAddOpen] = useState(false);
   const [addMenuStyle, setAddMenuStyle] = useState<CSSProperties | undefined>(undefined);
   const addAnchorRef = useRef<HTMLSpanElement>(null);
-  const [openFile, setOpenFile] = useState<string | null>(null);
-  const openFileName = openFile ? (openFile.split("/").pop() ?? openFile) : null;
-
-  useEffect(() => {
-    setOpenFile(null);
-  }, [task.id]);
+  const openFileName = state.file?.path.split(/[\\/]/).pop() || null;
 
   const descriptors: TabDescriptor[] = [
     ...(!task.inPlace
@@ -242,7 +239,6 @@ export function SidePanel({
                     aria-label={t("sidePanel.closeTab")}
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (id === "files") setOpenFile(null);
                       onCloseTab(id);
                     }}
                   >
@@ -387,7 +383,7 @@ export function SidePanel({
         )}
 
         {state.open && active === "files" && (
-          <FilesPanel key={`files:${task.id}`} task={task} stamp={stamp} onSelectedChange={setOpenFile} onError={onError} />
+          <FilesPanel key={`files:${task.id}`} task={task} stamp={stamp} file={state.file} onSelectedChange={onPickFile} onError={onError} />
         )}
 
         {state.open && isShellTab(active) && activeShell && (

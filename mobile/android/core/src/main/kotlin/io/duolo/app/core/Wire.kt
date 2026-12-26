@@ -409,6 +409,42 @@ data class AutomationRunOverview(
 @Serializable
 data class DiffOverview(val files: Int, val insertions: Int, val deletions: Int)
 
+/** A message of the user's an agent in chat mode has not read yet: not in the conversation ([TaskOverview.unread]). */
+@Serializable
+data class UnreadMessage(
+    /** Which one, for [Command.WithdrawMessage] and [Command.SendMessageNow]. */
+    val id: Long,
+    /** Its beginning ([LIMIT] characters). */
+    val text: String = "",
+    val images: Int = 0,
+    /** It doesn't go by itself: the user stopped the agent since. */
+    val held: Boolean = false,
+    val removable: Boolean = false,
+) {
+    /** Whether this is the message [sent] from here, whose words may be longer. */
+    fun says(sent: String): Boolean {
+        val words = sent.trim()
+        val cut = if (words.codePointCount(0, words.length) <= LIMIT) words else words.substring(0, words.offsetByCodePoints(0, LIMIT))
+        return cut.trim() == text.trim()
+    }
+
+    companion object {
+        /** As much of a long one as the computer sends, in code points. */
+        private const val LIMIT = 500
+
+        /** Which of the messages [sent] from here to a task, in that order, are among its [unread] ones: from then on the
+         *  computer shows them, and one it no longer lists was read or taken back. Each is a message of its own;
+         *  [counted]: those an earlier one was, kept for the next time. */
+        fun listed(sent: List<String>, unread: List<UnreadMessage>, counted: MutableSet<Long>): Set<Int> {
+            counted.retainAll(unread.map { it.id }.toSet())
+            return sent.indices.filterTo(mutableSetOf()) { at ->
+                val message = unread.firstOrNull { it.id !in counted && it.says(sent[at]) }
+                message != null && counted.add(message.id)
+            }
+        }
+    }
+}
+
 @Serializable
 data class TaskOverview(
     val id: Long,
@@ -454,6 +490,8 @@ data class TaskOverview(
     /** The computer can't read what its writer says (an agent in the terminal whose record it doesn't read): the
      *  conversation has only what was sent to it. False from old computers. */
     val repliesUnseen: Boolean = false,
+    /** The user's messages its writer has not read yet (chat mode), in the order they go; empty from old computers. */
+    val unread: List<UnreadMessage> = emptyList(),
     /** Its version in a window: changes whenever anything of the task does, what was cut from the row included. Empty
      *  in a whole overview. */
     val v: String = "",
@@ -754,6 +792,9 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
         /** The agent couldn't do the user's turn, in its own words (a missing API key, a refused request). */
         data class AgentError(val text: String) : Kind
 
+        /** The chat went back to before the event [to]: what was said and done from there on is undone. */
+        data class Rewound(val to: Long) : Kind
+
         /** 更新版本的电脑发来的、这个版本还不认识的事件，或者字段对不上的。 */
         data object Unknown : Kind
     }
@@ -789,6 +830,7 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
                     o["resumed"]?.jsonPrimitive?.booleanOrNull ?: true,
                 )
                 "agent_error" -> Kind.AgentError(text("text"))
+                "rewound" -> Kind.Rewound(o.getValue("to").jsonPrimitive.long)
                 "no_account_left" -> Kind.NoAccountLeft(o["resets_at"]?.takeIf { it != JsonNull }?.jsonPrimitive?.long)
                 "review_finished" -> Kind.ReviewFinished(
                     o.getValue("ok").jsonPrimitive.content.toBooleanStrict(),
@@ -916,7 +958,21 @@ sealed interface Command {
 
     @Serializable
     @SerialName("interrupt")
-    data class Interrupt(override val task: Long) : Command
+    data class Interrupt(
+        override val task: Long,
+        /** The messages the agent has not read stay, on hold. Needs [Feature.WAITING_MESSAGES]. */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val keep: Boolean = false,
+    ) : Command
+
+    /** Takes back a message the agent has not read ([TaskOverview.unread]). Needs [Feature.WAITING_MESSAGES]. */
+    @Serializable
+    @SerialName("withdraw_message")
+    data class WithdrawMessage(override val task: Long, val message: Long) : Command
+
+    /** Stops the agent, if it works, so that it reads this message now. Needs [Feature.WAITING_MESSAGES]. */
+    @Serializable
+    @SerialName("send_message_now")
+    data class SendMessageNow(override val task: Long, val message: Long) : Command
 
     @Serializable
     @SerialName("start_review")
@@ -1101,6 +1157,8 @@ sealed interface Command {
             is SetTaskAccount -> Feature.TASK_ACCOUNT
             is RestartAgent -> Feature.RESTART_AGENT
             is SetSurface -> Feature.SET_SURFACE
+            is WithdrawMessage, is SendMessageNow -> Feature.WAITING_MESSAGES
+            is Interrupt -> Feature.WAITING_MESSAGES.takeIf { keep }
             is CreatePr, is MergeTask -> Feature.DELIVER
             is SendMessage -> Feature.IMAGES.takeIf { images.isNotEmpty() }
             is CreateTask -> when {

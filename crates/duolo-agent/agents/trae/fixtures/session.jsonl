@@ -1,0 +1,7 @@
+{"timestamp":"{now}","type":"session_meta","payload":{"session_id":"0199a213-81c0-7800-8aa1-bbab2f1a1c2b","id":"0199a213-81c0-7800-8aa1-bbab2f1a1c2b","cwd":"{worktree}","originator":"traex-tui","cli_version":"0.225.0","source":"cli","thread_source":"user"}}
+{"timestamp":"2000-01-01T00:00:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"from before this launch"}]}}
+{"timestamp":"{now}","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n  <filesystem></filesystem>\n</environment_context>"}]}}
+{"timestamp":"{now}","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Export orders"}]}}
+{"timestamp":"{now}","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"# Environment"}]}}
+{"timestamp":"{now}","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"On it."}]}}
+{"timestamp":"{now}","type":"response_item","payload":{"type":"function_call","name":"Edit","arguments":"{\"file_path\":\"src/orders.ts\"}","call_id":"call_1"}}

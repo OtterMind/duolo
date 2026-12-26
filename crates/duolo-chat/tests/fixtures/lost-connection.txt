@@ -1,0 +1,15 @@
+>> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+<< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}
+>> {"jsonrpc":"2.0","id":2,"method":"session/new","params":{}}
+<< {"jsonrpc":"2.0","id":2,"result":{"sessionId":"s-1"}}
+>> {"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{}}
+<< {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Edit File","kind":"edit","status":"completed","rawInput":{"path":"src/login.ts"}}}}
+<< {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Editing the form."}}}}
+<< {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n\nError: RetriableError: [unavailable] PING timed out"}}}}
+<< {"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}
+>> {"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{}}
+<< {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n\nError: RetriableError: [unavailable] PING timed out"}}}}
+<< {"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}
+>> {"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{}}
+<< {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"All done."}}}}
+<< {"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn"}}

@@ -1,0 +1,105 @@
+# TRAE CLI 2 (`traecli`). Fields: docs/agents.md. It shares Codex's options, configuration and session records, with
+# its own folder and file names. Checked on 0.225.0 against a local stand-in for the model, without a TRAE account
+# (docs/agent-compat.md says what that leaves open).
+schema = 1
+id = "trae"
+name = "TRAE CLI"
+command = "traecli"
+icon_color = "#32f08c"
+
+[install]
+default = "curl -fsSL https://trae.cn/trae-cli/install.sh | sh"
+windows = "irm https://trae.cn/trae-cli/install.ps1 | iex"
+bin_dirs = ["~/.local/bin", "{LOCALAPPDATA}/Programs/TraeCLI/bin"]
+update_args = ["update"]
+
+[account]
+status_args = ["login", "status"]
+login_args = ["login"]
+
+[start]
+mcp_http_args = ["-c", 'mcp_servers.{name}.url={url_json}', "-c", 'mcp_servers.{name}.bearer_token_env_var="DUOLO_TOOLS_SESSION"']
+mcp_server_args = ["-c", 'mcp_servers.{name}.command={exe_json}', "-c", 'mcp_servers.{name}.args=["__cli","tool","mcp",{plugin_json}]', "-c", 'mcp_servers.{name}.env_vars=["DUOLO_TOOLS_PORT","DUOLO_TOOLS_SESSION"]']
+# It updates itself once its screen is up. Inline mode: the first start in full screen opens on an introduction that
+# holds the first message until a key is pressed.
+always_args = ["-c", "check_for_update_on_startup=false", "--no-alt-screen"]
+prompt = "argument"
+separator = "--"
+# Its --session-id only names the session; the id is its own, known from the hook or the session record.
+resume_args = ["resume", "--last"]
+resume_session_args = ["resume", "{session}"]
+review_args = ["--sandbox", "read-only"]
+instructions_args = ["-c", "developer_instructions={instructions_json}"]
+
+[permissions]
+ask = ["-a", "on-request", "-s", "read-only"]
+edits = ["-a", "on-request", "-s", "workspace-write"]
+auto = ["--permission-mode", "auto"]
+full = ["--dangerously-bypass-approvals-and-sandbox"]
+flags = ["--ask-for-approval", "--sandbox", "--permission-mode", "--yolo", "-y"]
+
+# As Codex's: a read-only sandbox (commands and its Write tool were both refused), no MCP servers, and only the
+# features that reading needs.
+[review]
+stream = "codex"
+args = [
+  "exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check", "--color", "never", "--ephemeral",
+  "-c", "mcp_servers={}",
+  "-c", "web_search=disabled",
+  "-c", "check_for_update_on_startup=false",
+]
+separator = "--"
+
+[review.features]
+list = ["features", "list"]
+allow = ["shell_tool", "unified_exec", "shell_snapshot", "code_mode_host"]
+disable = ["--disable", "{feature}"]
+
+[review.mcp_servers]
+list = ["mcp", "list", "--json"]
+disable = ["-c", "mcp_servers.{feature}.enabled=false"]
+
+[screen]
+approval = ["1. yes", "would you like to run the following command", "would you like to make the following edits"]
+busy = ["esc to interrupt"]
+# The last two: signing in, and the introduction to full screen.
+choosing = ["enter confirm", "enter continue", "press enter to continue", "press any key to continue"]
+
+[keys]
+interrupt = "\u001B"
+newline = "\u001B\r"
+takes_messages_while_working = true
+
+# Run only once approved, as Codex's are, by the same hash; recorded in traecli.toml, a folder above hooks.json.
+[hooks]
+format = "codex"
+file = ".trae/cli/hooks.json"
+env = "TRAE_HOME"
+env_file = "cli/hooks.json"
+approve = "codex"
+approve_file = "../traecli.toml"
+# Its shared background server would run hooks without this task's environment.
+private_server = { flag = "--no-daemon", since = "0.225.0", server_flag = "--remote" }
+events = { SessionStart = "0.225.0", PermissionRequest = "0.225.0" }
+
+[transcript]
+format = "codex"
+home = ".trae/cli"
+home_env = "TRAECLI_HOME"
+
+# Trusting the repository covers its worktrees.
+[trust]
+format = "codex"
+file = ".trae/traecli.toml"
+env = "TRAE_HOME"
+env_file = "traecli.toml"
+scope = "repo"
+
+[chat]
+protocol = "acp"
+args = ["acp", "serve", "-c", "check_for_update_on_startup=false"]
+
+# Listed by a chat session; `traecli models` needs an account.
+[models]
+args = ["--model", "{model}"]
+flags = ["-m"]

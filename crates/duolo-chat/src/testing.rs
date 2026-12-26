@@ -116,6 +116,7 @@ fn serve(fixture: &str, input: impl BufRead, output: &mut impl Write) {
         let _ = writeln!(output, "{message}");
         let _ = output.flush();
     };
+    let mut last_message = String::new();
     while let Some(line) = lines.next() {
         let Ok(received) = serde_json::from_str::<Value>(&line) else { continue };
         let Some(kind) = kind(&received) else { continue };
@@ -126,6 +127,9 @@ fn serve(fixture: &str, input: impl BufRead, output: &mut impl Write) {
             }
             continue;
         };
+        if let Some(id) = message_id(&received) {
+            last_message = id.to_string();
+        }
         let mut answer = String::new();
         for mut message in script {
             if let (Some(recorded), Some(id)) = (&recorded, &id) {
@@ -135,6 +139,8 @@ fn serve(fixture: &str, input: impl BufRead, output: &mut impl Write) {
             }
             let encoded = json!(answer).to_string();
             let mut text = message.to_string().replace("{answer}", &encoded[1..encoded.len() - 1]);
+            // Receipts name a message by the id it was sent with: the latest one's.
+            text = text.replace("{id}", &last_message);
             // Let a recorded response echo the model and effort sent with this turn.
             if kind == "turn/start" {
                 for field in ["model", "effort"] {
@@ -156,6 +162,13 @@ fn serve(fixture: &str, input: impl BufRead, output: &mut impl Write) {
             }
         }
     }
+}
+
+/// The id a message was sent with (Claude's `uuid`, Codex's `clientUserMessageId`), or the one it is about.
+fn message_id(received: &Value) -> Option<&str> {
+    [&received["uuid"], &received["request"]["message_uuid"], &received["params"]["clientUserMessageId"]]
+        .into_iter()
+        .find_map(Value::as_str)
 }
 
 /// 没录下来的请求：像 Agent 拒绝一样回错。

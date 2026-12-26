@@ -21,7 +21,12 @@ Use English words only, at most 5 words after the slash. Reply with the branch n
 
 /// The plugin's code, for the host.
 pub fn entry() -> NativeEntry {
-    NativeEntry { id: PLUGIN_ID.into(), manifest: None, make: Arc::new(|| Box::new(Naming::default())) }
+    NativeEntry {
+        id: PLUGIN_ID.into(),
+        manifest: None,
+        make: Arc::new(|| Box::new(Naming::default())),
+        own_process: false,
+    }
 }
 
 #[derive(Default)]

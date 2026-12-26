@@ -22,6 +22,7 @@ pub mod pending;
 pub mod process;
 pub mod proctree;
 pub mod settings;
+pub mod storage;
 pub mod store;
 pub mod text;
 pub mod tokens;

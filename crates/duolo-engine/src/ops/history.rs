@@ -119,6 +119,7 @@ pub fn session_history(
             None => None,
         };
         let mut own = vec![engine.paths().worktrees(), engine.paths().reviews()];
+        own.extend(engine.paths().moved_worktrees());
         own.extend(state.bot_project.as_ref().and_then(|id| state.project(id)).map(|p| p.root.clone()));
         // The sessions tasks already have: id -> the tasks' folders.
         let mut taken: HashMap<String, Vec<(PathBuf, TaskId)>> = HashMap::new();

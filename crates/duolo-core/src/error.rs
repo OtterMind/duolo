@@ -195,6 +195,9 @@ pub enum UserError {
     InvalidCloneUrl { url: String },
     #[error("{path} is not a folder")]
     NotAFolder { path: String },
+    /// The folder new tasks and projects go to (see [`crate::storage`]) can't be made or written to.
+    #[error("cannot create files in {path}, where new tasks and projects are stored")]
+    StorageUnavailable { path: String },
     #[error("cannot open {path}")]
     CannotOpenFile { path: String },
     #[error("access denied to project folder {path}")]
@@ -489,6 +492,7 @@ impl UserError {
             Self::ProjectAccessDenied { .. } => "projectAccessDenied",
             Self::ProjectTooBroad { .. } => "projectTooBroad",
             Self::NotAFolder { .. } => "notAFolder",
+            Self::StorageUnavailable { .. } => "storageUnavailable",
             Self::NoRepository => "noRepository",
             Self::NeedsGit => "needsGit",
             Self::InvalidBranch { .. } => "invalidBranch",
@@ -692,6 +696,7 @@ impl UserError {
                 params.insert("url", url.clone());
             }
             Self::NotAFolder { path }
+            | Self::StorageUnavailable { path }
             | Self::CannotOpenFile { path }
             | Self::ProjectAccessDenied { path }
             | Self::ProjectTooBroad { path } => {
@@ -905,6 +910,7 @@ mod tests {
             UserError::PathExists { path: "/x".into() },
             UserError::InvalidCloneUrl { url: "u".into() },
             UserError::NotAFolder { path: "/x".into() },
+            UserError::StorageUnavailable { path: "/x".into() },
             UserError::CannotOpenFile { path: "/x".into() },
             UserError::ProjectAccessDenied { path: "/x".into() },
             UserError::ProjectTooBroad { path: "/x".into() },

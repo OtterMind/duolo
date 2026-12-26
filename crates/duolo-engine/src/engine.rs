@@ -560,6 +560,10 @@ impl NewTask {
     /// 建分支和 worktree，再把被 git 忽略、又要带过去的文件（`.env` 这些，见 [`duolo_git::copy_ignored`]）
     /// 从主仓库复制过去；分出的任务从原来那个任务的 worktree 复制。复制不了的不影响建任务。
     pub fn check_out(&self) -> Result<()> {
+        // Said plainly when the storage folder's drive is gone, rather than as git's error.
+        if let Some(parent) = self.task.folder().parent().filter(|_| self.make_dir || !self.task.in_place) {
+            duolo_core::storage::make_dir(parent)?;
+        }
         // Runs right in a folder: nothing to make, unless it is a quick task's own folder.
         if self.task.in_place {
             if self.make_dir {
@@ -1007,6 +1011,11 @@ impl Engine {
             (state, store.stamp())
         };
         remove_leftovers(&paths.worktrees());
+        let moved = paths.moved_worktrees();
+        if !moved.is_empty() {
+            // Their drives may be slow to answer, or gone: starting doesn't wait for them.
+            std::thread::spawn(move || moved.iter().for_each(|dir| remove_leftovers(dir)));
+        }
         crate::review::remove_leftovers(&paths.reviews());
         // Voice input was a plugin once; whoever turned it off there keeps it off.
         let _ = Settings::migrate_voice_switch(&paths);
@@ -1765,7 +1774,7 @@ impl Engine {
             Some(_) => slug(branch.rsplit('/').next().unwrap_or(&branch)),
             None => auto,
         };
-        let mut worktree = self.paths.worktrees().join(&project.id.0).join(format!("{id}-{label}"));
+        let mut worktree = self.paths.new_worktrees().join(&project.id.0).join(format!("{id}-{label}"));
         // A multi-repo task: one folder for the agents, each repository's worktree in it under the repository's name.
         let (root, companions, links) = if others.is_empty() {
             (None, Vec::new(), Vec::new())
@@ -1909,7 +1918,7 @@ impl Engine {
         let mut new = self.prepare_in_place(folder, project, prompt, writer, reviewer, opts)?;
         if own {
             let label = slug(&derive_title(prompt));
-            new.task.worktree = project.root.join(format!("{}-{label}", new.task.id));
+            new.task.worktree = self.new_quick_folders(&project.root).join(format!("{}-{label}", new.task.id));
             new.make_dir = true;
         }
         Ok(new)
@@ -3556,8 +3565,9 @@ fn highest_task_id(paths: &Paths) -> u64 {
         std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned())
     };
     // `wt/<项目>/<编号>-<需求>` 和 `events/<编号>.jsonl`。
-    names(paths.worktrees())
-        .flat_map(|project| names(paths.worktrees().join(project)))
+    std::iter::once(paths.worktrees())
+        .chain(paths.moved_worktrees())
+        .flat_map(|dir| names(dir.clone()).flat_map(move |project| names(dir.join(project))))
         .chain(names(paths.events()))
         .filter_map(|name| name.split(['-', '.']).next()?.parse().ok())
         .max()

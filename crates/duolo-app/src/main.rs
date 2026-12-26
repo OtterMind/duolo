@@ -281,7 +281,8 @@ fn main() {
             #[cfg(windows)]
             {
                 let id = app.config().identifier.clone();
-                thread::spawn(move || platform::follow_moved_app(&id));
+                let paths = host.paths().clone();
+                thread::spawn(move || platform::follow_moved_app(&id, &paths));
             }
             duolo_host::start_loops(host, ui);
             voice_key::start(app.handle().clone());
@@ -395,6 +396,8 @@ fn main() {
             commands::set_auto_check_updates,
             commands::worktree_for_new_tasks,
             commands::set_worktree_for_new_tasks,
+            commands::storage_location,
+            commands::set_storage_location,
             commands::agent_updates,
             commands::dismiss_agent_update,
             commands::check_agent_updates,

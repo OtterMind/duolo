@@ -1116,14 +1116,20 @@ pub fn set_launch_at_login(id: &str, on: bool) -> io::Result<()> {
 }
 
 /// On Windows the entry that starts Duolo at login holds the program's path: after installing into another folder it
-/// is pointed at this one. Not by a development build, which shares the installed one's identifier.
+/// is pointed at this one, and new tasks go to that drive too. Not by a development build, which shares the installed
+/// one's identifier.
 #[cfg(windows)]
-pub fn follow_moved_app(id: &str) {
+pub fn follow_moved_app(id: &str, paths: &duolo_core::Paths) {
     if cfg!(debug_assertions) {
         return;
     }
     if let Err(err) = login::follow(id) {
         eprintln!("cannot update starting at login: {err}");
+    }
+    let followed =
+        std::env::current_exe().map_err(Into::into).and_then(|exe| duolo_core::storage::follow_install(paths, &exe));
+    if let Err(err) = followed {
+        eprintln!("cannot choose where new tasks go: {err:#}");
     }
 }
 

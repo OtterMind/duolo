@@ -1663,6 +1663,12 @@ export function isUnknownMethod(err: unknown): boolean {
   return typeof message === "string" && message.startsWith("unknown method");
 }
 
+/** Where new tasks and projects go (`StorageView`). */
+export interface StorageLocation {
+  dir: string;
+  isDefault: boolean;
+}
+
 export const api = {
   log: (message: string) => void invokeLocal("log", { message }).catch(() => {}),
   snapshot: () => invokeLocal<Snapshot>("snapshot").then(merge),
@@ -1995,6 +2001,10 @@ export const api = {
   /** Whether a new task gets a git worktree and a branch of its own; on when never set. */
   worktreeForNewTasks: () => invoke<boolean>("worktree_for_new_tasks"),
   setWorktreeForNewTasks: (on: boolean) => invoke<void>("set_worktree_for_new_tasks", { on }),
+  /** Where new worktrees, quick tasks, projects and clones go. */
+  storageLocation: () => invoke<StorageLocation>("storage_location"),
+  /** `dir` null: back to the usual places. A folder Duolo can't write to is refused. */
+  setStorageLocation: (dir: string | null) => invoke<StorageLocation>("set_storage_location", { dir }),
   agentUpdates: () => invoke<AgentUpdates>("agent_updates"),
   dismissAgentUpdate: (agent: string, version: string, unreachable = false) =>
     invoke<void>("dismiss_agent_update", { agent, version, unreachable }),

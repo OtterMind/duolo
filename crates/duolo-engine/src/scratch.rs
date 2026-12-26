@@ -1,6 +1,7 @@
 //! Quick tasks: started without choosing a project, without git (docs/design/quick-tasks.md). They live in one
 //! project, `~/DuoloProjects/Scratch`, and each runs in a folder of its own inside it, so two of them never write
-//! over each other and their agents' sessions (kept by folder) stay apart.
+//! over each other and their agents' sessions (kept by folder) stay apart. After the storage folder is changed
+//! (`duolo_core::storage`) new ones get theirs in the `Scratch` folder there, still in the same project.
 
 use std::path::{Path, PathBuf};
 
@@ -30,7 +31,7 @@ impl Engine {
         }
         let dir = parent.join(SCRATCH_FOLDER);
         // A folder left from before (the project was removed) is used again, files and all.
-        std::fs::create_dir_all(&dir)?;
+        duolo_core::storage::make_dir(&dir)?;
         // The folder itself, even inside a repository (dotfiles kept in the home folder): never that repository.
         let (id, _) = self.add_project_as(&dir, false)?;
         self.update(|state| {
@@ -72,16 +73,30 @@ impl Engine {
         Ok(project)
     }
 
+    /// The folder new quick tasks get theirs in: the scratch project's `root`, unless the storage folder was changed
+    /// after that was made.
+    pub(crate) fn new_quick_folders(&self, root: &Path) -> PathBuf {
+        let settings = duolo_core::Settings::load(&self.paths().settings_file()).unwrap_or_default();
+        if let Some(dir) = settings.storage_dir() {
+            return dir.join(SCRATCH_FOLDER);
+        }
+        if root.parent().is_some_and(|dir| settings.was_storage_dir(dir)) {
+            return duolo_core::process::default_projects_dir().join(SCRATCH_FOLDER);
+        }
+        root.to_path_buf()
+    }
+
     /// Whether the task runs in a folder Duolo made for it in the scratch project (rather than one the user chose):
     /// such a folder is removed when the task closes and the folder is empty.
     pub(crate) fn owns_folder(&self, task: &Task) -> bool {
         task.in_place
             && self.is_scratch(&task.project)
-            && self
-                .state
-                .project(&task.project)
-                .zip(task.worktree.parent())
-                .is_some_and(|(project, parent)| same_folder(&project.root, parent))
+            && self.state.project(&task.project).zip(task.worktree.parent()).is_some_and(|(project, parent)| {
+                // In another storage folder it is told by its name, `Scratch/<id>-<request>`.
+                let named = |dir: &Path| dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                same_folder(&project.root, parent)
+                    || (named(parent) == SCRATCH_FOLDER && named(&task.worktree).starts_with(&format!("{}-", task.id)))
+            })
     }
 }
 
@@ -112,6 +127,54 @@ mod tests {
     use super::*;
     use crate::engine::tests::engine_with_repo;
     use crate::TaskOptions;
+
+    #[test]
+    fn a_changed_storage_folder_takes_new_tasks_and_leaves_the_others() {
+        let (dir, mut engine, project) = engine_with_repo();
+        let scratch = engine.scratch_project_in(&dir.path().join("DuoloProjects")).unwrap();
+        let before = engine.create_task(&project, "Fix the export").unwrap();
+        let big = dir.path().join("big");
+        duolo_core::storage::choose(engine.paths(), Some(&big)).unwrap();
+        let storage = engine.paths().storage_dir().unwrap();
+
+        let after = engine.create_task(&project, "Fix the import").unwrap();
+        let quick = engine.create_task(&scratch, "Sum the invoices").unwrap();
+        let folder = |id| engine.state().task(id).unwrap().worktree.clone();
+        let (before_dir, after_dir, quick_dir) = (folder(before), folder(after), folder(quick));
+        assert!(before_dir.starts_with(engine.paths().worktrees()) && before_dir.is_dir());
+        assert!(after_dir.starts_with(storage.join(".wt")) && after_dir.join(".git").exists());
+        assert_eq!(quick_dir.parent(), Some(storage.join(SCRATCH_FOLDER).as_path()));
+
+        // Closed as any other: their folders go.
+        engine.close_task(quick).unwrap();
+        engine.close_task(after).unwrap();
+        assert!(!quick_dir.exists() && !after_dir.exists());
+
+        // The drive is gone: said so, and no task is left behind.
+        std::fs::remove_dir_all(&big).unwrap();
+        std::fs::write(&big, "").unwrap();
+        for project in [&project, &scratch] {
+            let err = engine.create_task(project, "Fix the import").unwrap_err();
+            assert!(matches!(err.downcast_ref(), Some(UserError::StorageUnavailable { .. })), "{err:#}");
+        }
+        assert_eq!(engine.state().tasks.len(), 1);
+    }
+
+    /// The first use of each makes its folder there: said the same way, not as the system's error.
+    #[test]
+    fn the_projects_duolo_makes_say_when_the_storage_folder_is_gone() {
+        let (dir, mut engine, _) = engine_with_repo();
+        let gone = dir.path().join("gone");
+        std::fs::write(&gone, "").unwrap();
+        let parent = gone.join("DuoloProjects");
+        for err in [
+            engine.scratch_project_in(&parent).unwrap_err(),
+            engine.automations_project_in(&parent).unwrap_err(),
+            engine.open_bot_in(&parent).unwrap_err(),
+        ] {
+            assert!(matches!(err.downcast_ref(), Some(UserError::StorageUnavailable { .. })), "{err:#}");
+        }
+    }
 
     #[test]
     fn quick_tasks_get_folders_of_their_own_without_git() {

@@ -298,7 +298,7 @@ impl Engine {
         self.automations_project_in(&duolo_core::process::projects_dir())
     }
 
-    fn automations_project_in(&mut self, parent: &Path) -> Result<ProjectId> {
+    pub(crate) fn automations_project_in(&mut self, parent: &Path) -> Result<ProjectId> {
         if let Some(id) = self.state.automations_project.clone().filter(|id| self.state.project(id).is_some()) {
             return Ok(id);
         }
@@ -310,6 +310,7 @@ impl Engine {
             }
             self.add_project(&dir)?
         } else {
+            duolo_core::storage::make_dir(parent)?;
             self.create_project_folder(parent, AUTOMATIONS_FOLDER)?
         };
         self.update(|state| {

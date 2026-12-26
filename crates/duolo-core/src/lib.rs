@@ -25,6 +25,7 @@ pub mod proctree;
 pub mod redact;
 pub mod reports;
 pub mod settings;
+pub mod storage;
 pub mod store;
 pub mod text;
 pub mod tokens;

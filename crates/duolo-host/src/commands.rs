@@ -512,7 +512,14 @@ host_commands! {
 
     /// Creates a folder as a project (a new git repository), in `~/DuoloProjects` when `parent` is empty.
     fn create_project_folder(host, name: String, parent: Option<String>) -> String {
-        let parent = parent.map(PathBuf::from).unwrap_or_else(projects_dir);
+        let parent = match parent {
+            Some(parent) => PathBuf::from(parent),
+            None => {
+                let dir = projects_dir();
+                duolo_core::storage::make_dir(&dir)?;
+                dir
+            }
+        };
         Ok(host.engine().create_project_folder(&parent, &name)?.0)
     }
 
@@ -1201,11 +1208,12 @@ fn code_dirs() -> Vec<PathBuf> {
     if home.as_os_str().is_empty() {
         return Vec::new();
     }
-    CODE_DIRS.iter().map(|d| home.join(d)).filter(|d| d.is_dir()).collect()
+    let own = projects_dir();
+    std::iter::once(own).chain(CODE_DIRS.iter().map(|d| home.join(d))).filter(|d| d.is_dir()).collect()
 }
 
 const CODE_DIRS: &[&str] = &[
-    // Duolo's own (see duolo_core::process::projects_dir).
+    // Duolo's own, unless another storage folder was chosen (see duolo_core::process::projects_dir).
     "DuoloProjects",
     "projects",
     "Projects",

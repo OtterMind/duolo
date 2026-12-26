@@ -176,6 +176,13 @@ pub struct Settings {
     /// asked yet, and nothing is kept or sent.
     #[serde(default)]
     pub share_usage: Option<bool>,
+    /// Where new worktrees, quick tasks, projects and clones go (see [`crate::storage`]). Unset: the usual places, and
+    /// Duolo may pick a folder; empty: the usual places, as the user chose.
+    #[serde(default)]
+    pub storage_dir: Option<std::path::PathBuf>,
+    /// The folders `storage_dir` named before: tasks made there still have their worktrees in them.
+    #[serde(default)]
+    pub earlier_storage_dirs: Vec<std::path::PathBuf>,
 }
 
 /// Common build-output and dependency directory names. Directories with `CACHEDIR.TAG` count too (see `duolo_git::build_dirs`).
@@ -277,6 +284,8 @@ impl Default for Settings {
             keep_awake: None,
             worktree_for_new_tasks: None,
             share_usage: None,
+            storage_dir: None,
+            earlier_storage_dirs: Vec::new(),
         }
     }
 }

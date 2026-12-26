@@ -35,9 +35,22 @@ function Window({ start }: { start?: { path: string; n: number } }) {
   );
 }
 
+const storageChanged = vi.hoisted(() => new Set<() => void>());
+vi.mock("@tauri-apps/api/event", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/event")>()),
+  listen: async (_event: string, heard: () => void) => {
+    storageChanged.add(heard);
+    return () => storageChanged.delete(heard);
+  },
+}));
+
+/** What `projects_home` answers. */
+let storage = "/work";
+
 beforeEach(async () => {
+  storage = "/work";
   mockIPC(async (cmd, args) => {
-    if (cmd === "projects_home") return "/work";
+    if (cmd === "projects_home") return storage;
     if (cmd === "plugin:dialog|open") return "/custom";
     if (cmd === "folder_repos") {
       const path = (args as { path: string }).path;
@@ -260,6 +273,16 @@ it("adds a repository dropped on the window on this computer, also with a host c
   } finally {
     Object.assign(adder, { host: null });
   }
+});
+
+it("says the new place when the storage location changes while the form is there", async () => {
+  await click("#open");
+  type("shop");
+  expect(hint()).toContain("/work");
+  storage = "/big/DuoloProjects";
+  await act(async () => storageChanged.forEach((heard) => heard()));
+  await settle();
+  expect(hint()).toContain("/big/DuoloProjects");
 });
 
 it("adds a folder whose path is typed", async () => {

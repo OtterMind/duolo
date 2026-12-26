@@ -622,6 +622,43 @@ pub fn set_worktree_for_new_tasks(state: State<'_, AppState>, on: bool) -> Res<(
     Ok(())
 }
 
+/// Where new worktrees, quick tasks, projects and clones go (see `duolo_core::storage`).
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageView {
+    dir: String,
+    /// The usual places: nothing to go back to.
+    is_default: bool,
+}
+
+/// Tells the UI to ask again where new projects go.
+pub const STORAGE_CHANGED: &str = "storage-changed";
+
+fn storage_view(paths: &duolo_core::Paths) -> StorageView {
+    let chosen = paths.storage_dir();
+    let is_default = chosen.is_none();
+    let dir = chosen.unwrap_or_else(duolo_core::process::default_projects_dir);
+    StorageView { dir: dir.display().to_string(), is_default }
+}
+
+#[tauri::command]
+pub fn storage_location(state: State<'_, AppState>) -> StorageView {
+    storage_view(state.paths())
+}
+
+/// `dir` empty: back to the usual places. On a thread of its own: an unplugged or network drive can take long.
+#[tauri::command]
+pub async fn set_storage_location(app: AppHandle, dir: Option<String>) -> Res<StorageView> {
+    let ui = app.clone();
+    blocking(app, move |state| {
+        let paths = state.paths();
+        duolo_core::storage::choose(paths, dir.as_deref().map(std::path::Path::new))?;
+        let _ = ui.emit(STORAGE_CHANGED, ());
+        Ok(storage_view(paths))
+    })
+    .await
+}
+
 /// What the background check knows about the agents' releases (also sent as `agent-updates`).
 #[tauri::command]
 pub fn agent_updates(app: AppHandle) -> AgentUpdatesView {
@@ -802,6 +839,7 @@ pub async fn clone_project(
     if dest.exists() {
         return Err(UserError::PathExists { path: dest.display().to_string() }.into());
     }
+    duolo_core::storage::make_dir(&host::projects_dir())?;
     clone_to(app, &state, url, dest.clone(), on_progress).await?;
     Ok(state.engine().add_project(&dest)?.0)
 }
@@ -857,7 +895,7 @@ pub async fn clone_into_group(
         return Err(UserError::NotAFolder { path: group.to_string() }.into());
     }
     let folder = host::projects_dir().join(group);
-    std::fs::create_dir_all(&folder).map_err(anyhow::Error::from)?;
+    duolo_core::storage::make_dir(&folder)?;
     let dest = folder.join(name);
     // Cloned already, by a try at these same repositories that stopped at a later one: used as it is, so trying again
     // goes on from there (a clone that fails leaves nothing behind).

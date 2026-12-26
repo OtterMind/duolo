@@ -30,6 +30,7 @@ import { AgentSettings } from "./AgentSettings";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { ErrorReportSettings } from "./ErrorReports";
 import { PhoneSettings } from "./PhoneSettings";
+import { StorageLocation } from "./StorageLocation";
 import { WslSettings } from "./WslSettings";
 import { PluginSettings } from "./PluginSettings";
 
@@ -502,6 +503,7 @@ function General({ env, onError, accessPath }: { env: Check[] | null; onError(er
             }}
           />
         </label>
+        <StorageLocation onError={onError} />
         <label className="settings-row">
           <span className="grow">
             {t("settings.dispatch")}

@@ -160,7 +160,7 @@ pub(crate) enum Template {
 /// project id.
 fn new_project(paths: &Paths, id: &str, template: Template) -> Result<()> {
     let parent = duolo_core::process::projects_dir().join("Plugins");
-    std::fs::create_dir_all(&parent)?;
+    duolo_core::storage::make_dir(&parent)?;
     let dir = scaffold(&parent, id, template)?;
     let mut engine = crate::open_engine(paths.clone())?;
     let project = engine.add_project(&dir)?;

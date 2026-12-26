@@ -1160,6 +1160,24 @@ pub fn set_launch_at_login(id: &str, on: bool) -> io::Result<()> {
     login::set(id, on)
 }
 
+/// On Windows the entry that starts Duolo at login holds the program's path: after installing into another folder it
+/// is pointed at this one, and new tasks go to that drive too. Not by a development build, which shares the installed
+/// one's identifier.
+#[cfg(windows)]
+pub fn follow_moved_app(id: &str, paths: &duolo_core::Paths) {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    if let Err(err) = login::follow(id) {
+        eprintln!("cannot update starting at login: {err}");
+    }
+    let followed =
+        std::env::current_exe().map_err(Into::into).and_then(|exe| duolo_core::storage::follow_install(paths, &exe));
+    if let Err(err) = followed {
+        eprintln!("cannot choose where new tasks go: {err:#}");
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod login {
     use std::io;
@@ -1203,11 +1221,24 @@ mod login {
         query.is_ok_and(|o| o.status.success())
     }
 
+    fn line() -> io::Result<String> {
+        Ok(format!("\"{}\" {}", std::env::current_exe()?.display(), crate::BACKGROUND_ARG))
+    }
+
+    /// Rewrites the entry, if there is one, when it starts another program than this.
+    pub fn follow(id: &str) -> io::Result<()> {
+        let out = duolo_core::process::command("reg").args(["query", RUN_KEY, "/v", &name(id)]).output()?;
+        let current = duolo_core::text::decode_local(&out.stdout);
+        if out.status.success() && !current.contains(&line()?) {
+            set(id, true)?;
+        }
+        Ok(())
+    }
+
     pub fn set(id: &str, on: bool) -> io::Result<()> {
         let mut reg = duolo_core::process::command("reg");
         if on {
-            let exe = std::env::current_exe()?;
-            let line = format!("\"{}\" {}", exe.display(), crate::BACKGROUND_ARG);
+            let line = line()?;
             reg.args(["add", RUN_KEY, "/v", &name(id), "/t", "REG_SZ", "/d", &line, "/f"]);
         } else if enabled(id) {
             reg.args(["delete", RUN_KEY, "/v", &name(id), "/f"]);

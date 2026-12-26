@@ -281,6 +281,17 @@ fn main() {
                     eprintln!("deleted {swept} images nothing has any more");
                 }
             });
+            #[cfg(windows)]
+            {
+                let id = app.config().identifier.clone();
+                let paths = host.paths().clone();
+                let handle = app.handle().clone();
+                thread::spawn(move || {
+                    platform::follow_moved_app(&id, &paths);
+                    // The add-project form may have asked where projects go before that was decided.
+                    let _ = handle.emit(commands::STORAGE_CHANGED, ());
+                });
+            }
             duolo_host::start_loops(host, ui);
             voice_key::start(app.handle().clone());
             updater::start(app.handle());
@@ -398,6 +409,8 @@ fn main() {
             commands::set_auto_check_updates,
             commands::worktree_for_new_tasks,
             commands::set_worktree_for_new_tasks,
+            commands::storage_location,
+            commands::set_storage_location,
             commands::agent_updates,
             commands::dismiss_agent_update,
             commands::check_agent_updates,

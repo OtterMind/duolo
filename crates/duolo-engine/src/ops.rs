@@ -830,10 +830,15 @@ pub fn create_project(engine: &Mutex<Engine>, name: Option<&str>, url: Option<&s
             if dest.exists() {
                 return Err(UserError::PathExists { path: dest.display().to_string() }.into());
             }
+            duolo_core::storage::make_dir(&parent)?;
             duolo_git::clone(url, &dest)?;
             lock(engine).add_project(&dest)
         }
-        None => lock(engine).create_project_folder(&parent, name.ok_or(UserError::NotAFolder { path: String::new() })?),
+        None => {
+            let name = name.ok_or(UserError::NotAFolder { path: String::new() })?;
+            duolo_core::storage::make_dir(&parent)?;
+            lock(engine).create_project_folder(&parent, name)
+        }
     }
 }
 
@@ -981,7 +986,7 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
                 }
                 for (url, dest) in &clones {
                     if !dest.exists() {
-                        std::fs::create_dir_all(&folder)?;
+                        duolo_core::storage::make_dir(&folder)?;
                         duolo_git::clone(url, dest)?;
                     }
                 }

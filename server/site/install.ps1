@@ -383,13 +383,21 @@ function Get-ExpectedHash([string]$Name, [string]$Dir) {
   return ''
 }
 
+# The folder Duolo is installed in: the one picked in the setup program, which keeps it here, or else its default.
+function Get-DuoloAppDir {
+  $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Duolo'
+  $dir = [string](Get-ItemProperty -Path $key -ErrorAction SilentlyContinue).InstallLocation
+  if ($dir) { return $dir.Trim('"') }
+  return Join-Path $env:LOCALAPPDATA 'Duolo'
+}
+
 function Get-RunningDuolo([string]$Exe) {
   @(Get-Process -Name Duolo -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe })
 }
 
 function Install-DuoloApp([string]$Dir) {
-  $appDir = Join-Path $env:LOCALAPPDATA 'Duolo'
-  $exe = Join-Path $appDir 'Duolo.exe'
+  $appDir = Get-DuoloAppDir
+  $exe = [IO.Path]::Combine($appDir, 'Duolo.exe') # Join-Path fails when the drive is gone
   if (Test-Path $exe) {
     $installed = (Get-Item $exe).VersionInfo.ProductVersion
     if ($installed -eq $script:DuoloVersion) {
@@ -414,6 +422,9 @@ function Install-DuoloApp([string]$Dir) {
   if ((Get-AuthenticodeSignature $setup).Status -ne 'Valid') { Stop-Install "install.errSignature" @{ url = "https://github.com/$DuoloRepo/releases/latest" } }
   Say "install.installing" @{ version = $script:DuoloVersion }
   $process = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+  # Read again: after an uninstall the setup program goes back to the folder Duolo was in before.
+  $appDir = Get-DuoloAppDir
+  $exe = [IO.Path]::Combine($appDir, 'Duolo.exe')
   if ($process.ExitCode -ne 0 -or -not (Test-Path $exe)) { Stop-Install "install.errInstaller" @{ code = $process.ExitCode } }
   Say "install.installed" @{ version = $script:DuoloVersion; path = $appDir }
   return $exe
@@ -453,8 +464,8 @@ function Install-DuoloCli([string]$Exe) {
 }
 
 function Uninstall-Duolo {
-  $appDir = Join-Path $env:LOCALAPPDATA 'Duolo'
-  $exe = Join-Path $appDir 'Duolo.exe'
+  $appDir = Get-DuoloAppDir
+  $exe = [IO.Path]::Combine($appDir, 'Duolo.exe')
   $found = $false
   if (Test-Path $exe) {
     if ((Get-RunningDuolo $exe).Count -gt 0) { Stop-Install "install.errRunning" }

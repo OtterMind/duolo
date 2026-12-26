@@ -1109,12 +1109,19 @@ pub fn home_dir() -> PathBuf {
     dirs::home_dir().unwrap_or_default()
 }
 
-/// Duolo 新建文件夹和克隆仓库的默认位置：`~/DuoloProjects`，不和用户自己的 `~/projects` 混在一起。
-/// 设了 `DUOLO_HOME`（测试、多开一份）时放在数据目录里，调度 bot、定时任务的文件夹不和正式的共用。
+/// Where Duolo puts new folders and clones: the storage folder the user chose (see [`crate::storage`]), else
+/// [`default_projects_dir`].
 pub fn projects_dir() -> PathBuf {
+    let chosen = crate::paths::Paths::discover().ok().and_then(|paths| paths.storage_dir());
+    chosen.unwrap_or_else(default_projects_dir)
+}
+
+/// `~/DuoloProjects`, not mixed with the user's own `~/projects`. With `DUOLO_HOME` set (tests, a second copy) it is
+/// in the data folder, so the dispatch bot's and automations' folders aren't shared with the installed Duolo.
+pub fn default_projects_dir() -> PathBuf {
     match std::env::var_os(crate::paths::HOME_ENV).filter(|dir| !dir.is_empty()) {
-        Some(dir) => PathBuf::from(dir).join("DuoloProjects"),
-        None => home_dir().join("DuoloProjects"),
+        Some(dir) => PathBuf::from(dir).join(crate::storage::FOLDER),
+        None => home_dir().join(crate::storage::FOLDER),
     }
 }
 

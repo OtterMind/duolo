@@ -75,10 +75,18 @@ fn short_time(secs: u64) -> String {
     local_time(secs).get(5..).unwrap_or_default().to_string()
 }
 
+/// How [`report_instructions`] begins; also in the event logs, where [`sent_by_automation`] looks for it.
+const STARTED_BY: &str = "This was started by the Duolo automation ";
+
+/// Whether a message recorded as the user's was sent to their task by an automation (see [`launch_one`]).
+pub(crate) fn sent_by_automation(text: &str) -> bool {
+    text.rsplit("\n\n").next().is_some_and(|last| last.starts_with(STARTED_BY))
+}
+
 /// 告诉定时任务建的 Agent 没人在旁边看着、做完时用 `duolo report` 报告结果。写给模型看的，用英文。
 pub(crate) fn report_instructions(name: &str, language: &str) -> String {
     format!(
-        "This was started by the Duolo automation \"{name}\", and nobody is watching it live. When you have \
+        "{STARTED_BY}\"{name}\", and nobody is watching it live. When you have \
          finished, run `duolo report <ok|attention|failed> \"<summary>\"`: ok when all is well and nothing needs the \
          user, attention when you found something the user should look at or decide, failed when you could not do \
          the job. Write the summary in {language}, in a few lines: what you did or checked, what you found, and what \
@@ -1092,5 +1100,13 @@ mod tests {
         drop(engine);
         let engine = Engine::open(paths).unwrap();
         assert!(engine.state().automation(id).unwrap().enabled);
+    }
+
+    #[test]
+    fn messages_from_automations_are_told_from_the_users() {
+        let report = report_instructions("Nightly", "English");
+        assert!(sent_by_automation(&format!("Check the docs\n\nand the links\n\n{report}")));
+        assert!(!sent_by_automation("Check the docs\n\nand the links"));
+        assert!(!sent_by_automation(&format!("{report}\n\nWhat is this?")));
     }
 }

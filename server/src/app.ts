@@ -19,6 +19,7 @@ import { fromNodeHeaders } from "better-auth/node";
 import { z } from "zod";
 
 import { registerAccount } from "./account.js";
+import { registerAdmin } from "./admin.js";
 import type { Auth } from "./auth.js";
 import type { Config } from "./config.js";
 import { createPushSender, RateLimiter, type PushSender } from "./push.js";
@@ -28,6 +29,7 @@ import { ApkMirror } from "./apk.js";
 import { AppStoreVersion, registerAppUpdates } from "./app-update.js";
 import { Releases } from "./releases.js";
 import { registerSite } from "./site.js";
+import { registerStats } from "./stats.js";
 import { DESKTOP_PLATFORMS, Store, type Device } from "./store.js";
 import { bufferMessages, serveVoice } from "./voice.js";
 import type { Pool } from "pg";
@@ -171,6 +173,8 @@ export async function buildApp({
   registerSite(app, config.publicUrl, registerDemo(app, config.publicUrl), releases, apk);
   registerAppUpdates(app, config.publicUrl, releases, new AppStoreVersion(), apk);
   const account = registerAccount(app, { config, auth, store, hub });
+  registerStats(app, pool);
+  registerAdmin(app, { config, pool, auth });
 
   // ---- 设备 ----
 

@@ -38,6 +38,8 @@ export interface Config {
   /** Where this server keeps the Android .apk of the latest release and serves `/download/apk` from (see apk.ts), for
    * phones that can't reach GitHub. Empty: `/download/apk` sends them to GitHub. */
   apkDir: string;
+  /** Who may read the usage statistics at `/admin/stats` (see admin.ts), in lower case. Empty: there is no such page. */
+  adminEmails: string[];
   /** Sign-in: whether a phone must be signed in to pair, and the ways to sign in (see auth.ts). */
   account: AccountConfig;
 }
@@ -79,6 +81,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (!authSecret) throw new Error("BETTER_AUTH_SECRET must be set in production");
   const port = Number(env.PORT ?? 8787);
   if (env.REVIEW_EMAIL && !/^\d{6}$/.test(env.REVIEW_CODE ?? "")) throw new Error("REVIEW_CODE must be 6 digits");
+  const adminEmails = (env.ADMIN_EMAILS ?? "")
+    .split(",")
+    .map((email) => email.trim().toLowerCase())
+    // App review's code never changes and is given to others.
+    .filter((email) => email && email !== (env.REVIEW_EMAIL ?? "").trim().toLowerCase());
+  // Without mail the codes go to the log, and whoever reads that could sign in as an admin.
+  if (production && adminEmails.length && !env.SMTP_URL) throw new Error("ADMIN_EMAILS needs SMTP_URL in production");
   return {
     port,
     host: env.HOST ?? "0.0.0.0",
@@ -112,6 +121,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       .map((d) => d.trim().toLowerCase())
       .filter(Boolean),
     apkDir: env.APK_DIR ?? "",
+    adminEmails,
     account: {
       required: env.AUTH_REQUIRED !== "false",
       google: { clientId: env.GOOGLE_CLIENT_ID ?? "", clientSecret: env.GOOGLE_CLIENT_SECRET ?? "" },

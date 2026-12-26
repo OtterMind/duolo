@@ -177,6 +177,17 @@ describe("site", () => {
     }
   });
 
+  it("calls the agents what the plugins do", () => {
+    const plugins = new URL("../../crates/duolo-agent/agents/", import.meta.url);
+    const field = (toml: string, name: string) => toml.match(new RegExp(`^${name} = "(.*?)"`, "m"))![1];
+    const declared = readdirSync(plugins).filter((id) => existsSync(new URL(`${id}/agent.toml`, plugins))).map((id) => {
+      const toml = readFileSync(new URL(`${id}/agent.toml`, plugins), "utf8");
+      return [field(toml, "id"), field(toml, "name")];
+    });
+    // Out of date? Add the agent to server/site/agents/names.json.
+    expect(JSON.parse(readFileSync(new URL("../site/agents/names.json", import.meta.url), "utf8"))).toEqual(Object.fromEntries(declared));
+  });
+
   it("serves the install scripts and shows how to use them", async () => {
     for (const name of ["install.sh", "install.ps1"]) {
       const res = await get(`/${name}`);

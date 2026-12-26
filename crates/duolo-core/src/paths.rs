@@ -165,6 +165,11 @@ impl Paths {
         self.root.join("live.lock")
     }
 
+    /// What the usage statistics keep until they are sent (`duolo_host::stats`): only there while the user shares them.
+    pub fn stats_file(&self) -> PathBuf {
+        self.root.join("stats.json")
+    }
+
     /// What was read of the agents' session records for counting their tokens (`duolo_agent::tokens`): rebuilt
     /// from them when it's gone.
     pub fn token_usage_file(&self) -> PathBuf {

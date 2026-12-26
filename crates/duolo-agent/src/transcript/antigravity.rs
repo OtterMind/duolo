@@ -106,6 +106,13 @@ impl Format for Antigravity {
         None
     }
 
+    /// The record doesn't say the folder; `conversation_summaries.db` beside `brain` does.
+    fn usage_folder(&self, path: &Path) -> Option<PathBuf> {
+        let id = self.usage_session_from_path(path)?;
+        let brain = path.ancestors().find(|dir| dir.file_name().is_some_and(|n| n == "brain"))?;
+        conversation_folder(&brain.parent()?.join("conversation_summaries.db"), id)
+    }
+
     fn usage_markers(&self) -> &'static [&'static str] {
         &["\"PLANNER_RESPONSE\"", "\"input_tokens\""]
     }
@@ -189,14 +196,43 @@ fn find_workspace_conversations(db_path: &Path, worktree: &Path) -> Vec<String> 
     rows.flatten().filter(|(_, uris)| workspace_uris_match(uris, &wanted)).map(|(id, _)| id).collect()
 }
 
+/// The folder conversation `id` works in, or the one that started it (a subagent's has none of its own).
+fn conversation_folder(db_path: &Path, mut id: String) -> Option<PathBuf> {
+    /// How many conversations up it is looked for.
+    const DEEPEST: usize = 5;
+    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .ok()?;
+    let _ = conn.busy_timeout(Duration::from_millis(250));
+    for _ in 0..DEEPEST {
+        let (uris, parent): (String, String) = conn
+            .query_row(
+                "SELECT COALESCE(workspace_uris, ''), COALESCE(parent_conversation_id, '') \
+                 FROM conversation_summaries WHERE conversation_id = ?1",
+                [&id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .ok()?;
+        let uris: Vec<String> = serde_json::from_str(&uris).unwrap_or_default();
+        if let Some(uri) = uris.first() {
+            return Some(PathBuf::from(uri_path(uri)));
+        }
+        if parent.is_empty() {
+            return None;
+        }
+        id = parent;
+    }
+    None
+}
+
+/// The path a `file://` URI names, with `/` between its parts.
+fn uri_path(uri: &str) -> String {
+    let stripped = uri.strip_prefix("file://").unwrap_or(uri);
+    normalize_path_str(percent_decode(stripped).as_deref().unwrap_or(stripped))
+}
+
 fn workspace_uris_match(raw_uris: &str, wanted_path: &str) -> bool {
     let Ok(uris) = serde_json::from_str::<Vec<String>>(raw_uris) else { return false };
-    uris.iter().any(|uri| {
-        let stripped = uri.strip_prefix("file://").unwrap_or(uri);
-        let decoded = percent_decode(stripped);
-        let candidate = decoded.as_deref().unwrap_or(stripped);
-        normalize_path_str(candidate) == wanted_path
-    })
+    uris.iter().any(|uri| uri_path(uri) == wanted_path)
 }
 
 fn normalize_path_str(raw: &str) -> String {
@@ -328,5 +364,22 @@ mod tests {
         );
         assert_eq!(Antigravity.context(&reply), Some(Context { tokens: 1550, window: None }));
         assert_eq!(Antigravity.model(&reply).as_deref(), Some("gemini-4-neon-high"));
+    }
+
+    #[test]
+    fn a_conversations_folder_is_in_the_summaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = Connection::open(dir.path().join("conversation_summaries.db")).unwrap();
+        conn.execute_batch(
+            r#"CREATE TABLE conversation_summaries (conversation_id TEXT, workspace_uris TEXT, parent_conversation_id TEXT);
+               INSERT INTO conversation_summaries VALUES ('a', '["file:///wt/my%20shop"]', ''), ('b', '[]', 'a'), ('c', '[]', NULL);"#,
+        )
+        .unwrap();
+        let folder = |id: &str| {
+            Antigravity.usage_folder(&dir.path().join(format!("brain/{id}/.system_generated/logs/transcript.jsonl")))
+        };
+        assert_eq!(folder("a"), Some(PathBuf::from("/wt/my shop")));
+        assert_eq!(folder("b"), folder("a"), "a subagent's");
+        assert_eq!((folder("c"), folder("gone")), (None, None));
     }
 }

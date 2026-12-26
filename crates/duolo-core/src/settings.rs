@@ -163,6 +163,10 @@ pub struct Settings {
     /// own folder, on the branch checked out there (see `Task::in_place`).
     #[serde(default)]
     pub worktree_for_new_tasks: Option<bool>,
+    /// Share usage statistics (`duolo_host::stats`): the days Duolo was used and the tokens its tasks used. Unset: not
+    /// asked yet, and nothing is kept or sent.
+    #[serde(default)]
+    pub share_usage: Option<bool>,
 }
 
 /// Common build-output and dependency directory names. Directories with `CACHEDIR.TAG` count too (see `duolo_git::build_dirs`).
@@ -260,6 +264,7 @@ impl Default for Settings {
             login_offer_pending: false,
             keep_awake: None,
             worktree_for_new_tasks: None,
+            share_usage: None,
         }
     }
 }

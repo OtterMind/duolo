@@ -1932,6 +1932,28 @@ pub fn set_keep_awake(app: AppHandle, on: bool) -> Res<()> {
     Ok(())
 }
 
+/// Whether usage statistics are shared (Settings → General, the first run).
+#[tauri::command]
+pub fn usage_sharing(app: AppHandle) -> view::UsageSharingView {
+    let state = app.state::<AppState>();
+    let engine = state.engine();
+    let settings = Settings::load(&engine.paths().settings_file()).unwrap_or_default();
+    view::UsageSharingView {
+        on: settings.share_usage,
+        available: duolo_host::stats::available(&engine.config().server),
+    }
+}
+
+#[tauri::command]
+pub fn set_share_usage(app: AppHandle, on: bool) -> Res<()> {
+    let paths = app.state::<AppState>().engine().paths().clone();
+    Settings::update(&paths.settings_file(), |s| s.share_usage = Some(on))?;
+    if !on {
+        duolo_host::stats::forget(&paths)?;
+    }
+    Ok(())
+}
+
 /// Why this computer was offline for phones in the last 30 days (Settings → Phone).
 #[tauri::command]
 pub fn offline_summary(state: State<'_, AppState>) -> crate::uptime::OfflineSummary {
@@ -2104,6 +2126,14 @@ pub async fn next_desktop_prompt(app: AppHandle) -> Res<Option<view::DesktopProm
             if Settings::load(&path)?.login_offer_pending && !crate::platform::launch_at_login(&app_id) {
                 return Ok(Some(view::DesktopPrompt::Login));
             }
+        }
+        // New users choose at the end of the first run, before they have a task.
+        let engine = state.engine();
+        if !engine.state().tasks.is_empty()
+            && duolo_host::stats::available(&engine.config().server)
+            && Settings::load(&engine.paths().settings_file())?.share_usage.is_none()
+        {
+            return Ok(Some(view::DesktopPrompt::ShareUsage));
         }
         Ok(None)
     })

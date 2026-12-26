@@ -180,6 +180,29 @@ pub(crate) trait Format: std::fmt::Debug + Send + Sync {
         None
     }
 
+    /// The folder the session kept in `path` works in, for telling Duolo's own sessions from the user's others
+    /// ([`crate::tokens::TokenLedger::own_days`]); None when the record doesn't say. Background runs count too.
+    fn usage_folder(&self, path: &Path) -> Option<PathBuf> {
+        /// Records read looking for the folder: it is in the first ones, or not at all.
+        const LOOK_IN: usize = 50;
+        first_lines(path).take(LOOK_IN).filter_map(|line| serde_json::from_str::<Value>(&line).ok()).find_map(|v| {
+            let cwd = ["/cwd", "/payload/cwd", "/data/context/cwd"].iter().find_map(|at| v.pointer(at)?.as_str());
+            cwd.filter(|dir| !dir.is_empty()).map(PathBuf::from)
+        })
+    }
+
+    /// For a file holding many sessions (a database): the [`Usage::key`]s of the replies since `since` (Unix seconds)
+    /// in the sessions `own` picks by id and folder. None when the file is one session; an error when it can't be read
+    /// now (locked).
+    fn own_usage_keys(
+        &self,
+        _path: &Path,
+        _since: u64,
+        _own: &dyn Fn(&str, &Path) -> bool,
+    ) -> Option<anyhow::Result<Vec<String>>> {
+        None
+    }
+
     /// Whether this format reads whole/non-JSONL files (SQLite DBs or whole-file JSON) via [`Format::read_usage_file`].
     fn has_whole_file_usage(&self) -> bool {
         false

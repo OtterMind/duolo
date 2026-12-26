@@ -1,12 +1,12 @@
 <h1>Privacy Policy</h1>
-<p class="meta">Effective December 15, 2026</p>
+<p class="meta">Effective December 26, 2026</p>
 <p>This policy explains what information the Duolo desktop app, the Duolo mobile apps and the Duolo service at {{siteHost}} (together, "Duolo") handle, and why. Duolo is operated by Aita Technology (Hangzhou) Co., Ltd. ("we").</p>
 
 <h2>The short version</h2>
 <ul>
 <li>Duolo runs coding agents on your computer. It stores project files, agent sessions and task history there. The sections below explain what leaves your device when you use connected features.</li>
 <li>The agents (such as Claude Code or Codex) talk to their own providers using your own accounts with those providers. That traffic does not go through us and is covered by those providers' privacy policies.</li>
-<li>We process data when you sign in, pair devices, use voice input or notifications, try a demo workspace or visit this site. <a href="#deletion">How to delete your account or data</a>.</li>
+<li>We process data when you sign in, pair devices, use voice input or notifications, share usage statistics, try a demo workspace or visit this site. <a href="#deletion">How to delete your account or data</a>.</li>
 <li>We don't sell your data, show ads, or use your data to train models.</li>
 </ul>
 
@@ -26,6 +26,14 @@
 <p>When you use voice input, the audio you record is streamed through our server to our speech recognition provider, Volcengine (ByteDance). Current apps use task vocabulary locally. Updated servers discard task hints and recent conversation sent by older apps before forwarding audio. If you ask Duolo to tidy up what you said, the transcript is also sent to a language model provider. The voice service does not store audio or transcripts. It records the seconds used per account each day to apply usage limits.</p>
 <h3>Update checks</h3>
 <p>The desktop app checks GitHub for new releases of Duolo and of the agents you installed. Those requests go directly to GitHub and are covered by GitHub's privacy statement.</p>
+<h3>Usage statistics</h3>
+<p>If you share usage statistics, the desktop app sends them to our server about once a day. You choose at the end of the first-run guide, where the switch starts on, or when the app asks you; nothing is sent before you have chosen. They contain:</p>
+<ul>
+<li>the days on which Duolo's window was in front and on which you did something in it, such as sending a message to an agent;</li>
+<li>for each day and agent (such as Claude Code; agents you added yourself are only called "other"), the number of tokens used in Duolo's tasks;</li>
+<li>a random installation ID, the Duolo version, and whether the system is macOS, Windows or Linux.</li>
+</ul>
+<p>They never contain code, conversations, file or project names, your account or your email address. The installation ID is not linked to your account or devices, and we do not store your IP address with the statistics. We use them to know how many people use Duolo and how much. You can turn sharing off at any time in Settings → General → Privacy; the app then deletes the installation ID and everything not sent yet. Setting <code>DO_NOT_TRACK=1</code> also turns it off.</p>
 <h3>Demo workspace</h3>
 <p>If you pair with a demo workspace, our server acts as the simulated computer. It processes your sample tasks and messages in memory. The session expires after 90 minutes. Unlinking the phone deletes the server-side session immediately. Use sample text only.</p>
 <h3>This website</h3>
@@ -39,6 +47,7 @@
 <li>Account details and linked sign-in methods remain until account deletion. Device registrations remain until you unlink the device or delete the account.</li>
 <li>Encrypted relay messages and images wait for delivery for up to seven days.</li>
 <li>Voice usage counts: up to 90 days.</li>
+<li>Usage statistics: up to 400 days. As they are not linked to your account, deleting the account does not delete them.</li>
 <li>Server access logs: up to 60 days.</li>
 </ul>
 

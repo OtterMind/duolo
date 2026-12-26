@@ -3,8 +3,8 @@
 //! ([`Format::usage`]); this reads them, keeps each reply's usage by the hour, and sums up a period.
 //!
 //! Reading every session takes a while the first time (gigabytes for a heavy user): what was read is kept in a file,
-//! and afterwards only what was written since is read. It is read only when asked (the token pages are open), never
-//! on a timer, and never with the engine's lock held. What was counted stays when its session file is deleted (Claude
+//! and afterwards only what was written since is read. It is read when asked (the token pages are open) and once a day
+//! for the usage statistics when the user shares them (`duolo_host::stats`), never with the engine's lock held. What was counted stays when its session file is deleted (Claude
 //! Code deletes those a month old) until it is older than the longest period.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -98,6 +98,9 @@ struct Scanned {
     /// The hash of the bytes just before `offset`.
     #[serde(default)]
     tail: u64,
+    /// The folder its session works in, once looked up ([`Format::usage_folder`]): the file may be gone later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder: Option<PathBuf>,
     #[serde(default)]
     state: UsageState,
     /// The models of its records, by index.
@@ -122,6 +125,48 @@ impl Record {
     }
 }
 
+/// Which sessions are those of Duolo's own tasks: the ones working in or under one of `folders`, and the ones with an
+/// id in `sessions` (a task working in the user's own folder, where they may also run agents themselves).
+#[derive(Debug, Clone, Default)]
+pub struct Own {
+    pub folders: Vec<PathBuf>,
+    pub sessions: HashSet<String>,
+}
+
+impl Own {
+    fn folder(&self, dir: &Path) -> bool {
+        self.folders.iter().any(|folder| duolo_core::paths::is_within(dir, folder))
+    }
+
+    /// The session's id is the file's name, the end of it, or the name of a folder it is in.
+    fn file(&self, path: &Path) -> bool {
+        /// How far up the session's folder may be (`<session>/.system_generated/logs/chunks/transcript/0.jsonl`).
+        const UP: usize = 6;
+        const UUID: usize = 36;
+        path.ancestors().take(UP).filter_map(|p| p.file_stem()?.to_str()).any(|name| {
+            let end = name.len().checked_sub(UUID).and_then(|at| name.get(at..));
+            self.sessions.contains(name) || end.is_some_and(|id| self.sessions.contains(id))
+        })
+    }
+}
+
+/// What [`TokenLedger::own_days`] found.
+#[derive(Debug, Default)]
+pub struct OwnDays {
+    pub days: Vec<DayTokens>,
+    /// Why some of it is missing: an agent's database couldn't be read now (locked).
+    pub unread: Option<anyhow::Error>,
+}
+
+/// The tokens an agent used in Duolo's own tasks on one day ([`TokenLedger::own_days`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DayTokens {
+    /// The local day, in days since 1970-01-01.
+    pub day: i64,
+    pub agent: String,
+    pub tokens: Tokens,
+}
+
 impl TokenLedger {
     pub fn new(file: PathBuf) -> Self {
         Self { file, inner: Mutex::new(None) }
@@ -133,6 +178,30 @@ impl TokenLedger {
     pub fn report(&self, sources: &[TokenSource], days: u32, offset: i32, now: SystemTime) -> TokenReport {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let ledger = inner.get_or_insert_with(|| Ledger { saved: load(&self.file), ..Ledger::default() });
+        self.refresh(ledger, sources, now);
+        ledger.saved.report(days.clamp(1, MAX_DAYS), offset, now)
+    }
+
+    /// The tokens used in Duolo's own sessions on each of the last `days` local days (`offset` as in
+    /// [`TokenLedger::report`]), by agent. Nobody is looking at the page: what was read isn't kept in memory for it.
+    pub fn own_days(&self, sources: &[TokenSource], own: &Own, days: u32, offset: i32, now: SystemTime) -> OwnDays {
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let unused = inner.is_none();
+        let ledger = inner.get_or_insert_with(|| Ledger { saved: load(&self.file), ..Ledger::default() });
+        self.refresh(ledger, sources, now);
+        let (found, looked_up) = ledger.saved.own_days(sources, own, days.clamp(1, MAX_DAYS), offset, now);
+        ledger.unsaved |= looked_up;
+        if unused {
+            if ledger.unsaved {
+                save(&self.file, &ledger.saved);
+            }
+            *inner = None;
+        }
+        found
+    }
+
+    /// Reads what was written since it last read, unless that was just now.
+    fn refresh(&self, ledger: &mut Ledger, sources: &[TokenSource], now: SystemTime) {
         let fresh = ledger.read_at.is_some_and(|at| at.elapsed() < FRESH) && ledger.sources == sources;
         if !fresh {
             ledger.unsaved |= ledger.saved.scan(sources, now);
@@ -143,7 +212,6 @@ impl TokenLedger {
             ledger.read_at = Some(Instant::now());
             ledger.sources = sources.to_vec();
         }
-        ledger.saved.report(days.clamp(1, MAX_DAYS), offset, now)
     }
 }
 
@@ -218,6 +286,74 @@ impl Saved {
         let before = self.files.len();
         self.files.retain(|path, file| seen.contains(path) || !file.records.is_empty());
         changed | (self.files.len() != before)
+    }
+
+    /// [`TokenLedger::own_days`], and whether a file's folder was looked up for the first time.
+    fn own_days(
+        &mut self,
+        sources: &[TokenSource],
+        own: &Own,
+        days: u32,
+        offset: i32,
+        now: SystemTime,
+    ) -> (OwnDays, bool) {
+        let shift = i64::from(offset) * 60;
+        let today = ((millis(now) / 1000) as i64 + shift).div_euclid(86_400);
+        let first = today - i64::from(days) + 1;
+        let day_of = |quarter: u32| (i64::from(quarter) * QUARTER as i64 + shift).div_euclid(86_400);
+        let since = (first * 86_400 - shift).max(0) as u64;
+        let mut looked_up = false;
+        let mut unread = None;
+        // As in `report`: a reply in two files counts once, its biggest copy.
+        let mut replies: HashMap<u64, (i64, &str, Tokens)> = HashMap::new();
+        let mut used: BTreeMap<(i64, &str), Tokens> = BTreeMap::new();
+        for (path, file) in &mut self.files {
+            if !file.records.iter().any(|r| (first..=today).contains(&day_of(r.0))) {
+                continue;
+            }
+            let Some(format) = sources.iter().find(|s| s.agent == file.agent).map(TokenSource::format) else {
+                continue;
+            };
+            let picked = |id: &str, dir: &Path| own.sessions.contains(id) || own.folder(dir);
+            let keys: Option<HashSet<u64>> = match format.own_usage_keys(path, since, &picked).transpose() {
+                Ok(keys) => keys.map(|keys| keys.iter().map(|key| usage_key(&file.agent, key)).collect()),
+                Err(err) => {
+                    unread = Some(err.context(format!("cannot read the sessions of {}", file.agent)));
+                    continue;
+                }
+            };
+            if keys.is_none() && !own.file(path) {
+                if file.folder.is_none() {
+                    file.folder = format.usage_folder(path);
+                    looked_up |= file.folder.is_some();
+                }
+                if !file.folder.as_deref().is_some_and(|dir| own.folder(dir)) {
+                    continue;
+                }
+            }
+            for record in &file.records {
+                let day = day_of(record.0);
+                if !(first..=today).contains(&day) || keys.as_ref().is_some_and(|keys| !keys.contains(&record.2)) {
+                    continue;
+                }
+                let tokens = record.tokens();
+                if record.2 == 0 {
+                    used.entry((day, file.agent.as_str())).or_default().add(&tokens);
+                    continue;
+                }
+                replies.entry(record.2).and_modify(|had| had.2 = biggest(&had.2, &tokens)).or_insert((
+                    day,
+                    file.agent.as_str(),
+                    tokens,
+                ));
+            }
+        }
+        for (day, agent, tokens) in replies.into_values() {
+            used.entry((day, agent)).or_default().add(&tokens);
+        }
+        let used = used.into_iter().filter(|(_, tokens)| !tokens.is_empty());
+        let days = used.map(|((day, agent), tokens)| DayTokens { day, agent: agent.into(), tokens }).collect();
+        (OwnDays { days, unread }, looked_up)
     }
 
     fn report(&self, days: u32, offset: i32, now: SystemTime) -> TokenReport {
@@ -460,6 +596,11 @@ fn read(
     true
 }
 
+/// What a reply's key is kept as ([`Record`]); 0 is for one without a key.
+fn usage_key(agent: &str, key: &str) -> u64 {
+    hash(format!("{agent}\0{key}").as_bytes()).max(1)
+}
+
 fn push_usage(file: &mut Scanned, agent: &str, at: u64, usage: transcript::Usage, recent: &mut Vec<(u64, usize)>) {
     let model = match usage.model {
         Some(model) => match file.models.iter().position(|m| *m == model) {
@@ -471,7 +612,7 @@ fn push_usage(file: &mut Scanned, agent: &str, at: u64, usage: transcript::Usage
         },
         None => u32::MAX,
     };
-    let key = usage.key.map(|k| hash(format!("{agent}\0{k}").as_bytes()).max(1)).unwrap_or(0);
+    let key = usage.key.map(|k| usage_key(agent, &k)).unwrap_or(0);
     if let Some(&(_, i)) = recent.iter().find(|(k, _)| key != 0 && *k == key) {
         let had = file.records[i].tokens();
         file.records[i].set_tokens(&biggest(&had, &usage.tokens));
@@ -497,7 +638,7 @@ fn upsert_usage(file: &mut Scanned, agent: &str, at: u64, usage: transcript::Usa
         },
         None => u32::MAX,
     };
-    let key = usage.key.map(|k| hash(format!("{agent}\0{k}").as_bytes()).max(1)).unwrap_or(0);
+    let key = usage.key.map(|k| usage_key(agent, &k)).unwrap_or(0);
     if key != 0 {
         if let Some(&i) = by_key.get(&key) {
             let quarter = (at / QUARTER) as u32;
@@ -632,6 +773,80 @@ mod tests {
         assert!(!report.hourly);
         assert_eq!(report.buckets.len(), 7);
         assert_eq!(report.buckets[6].agents, vec![115 + 127 + 102]);
+    }
+
+    #[test]
+    fn counts_only_duolos_own_sessions_by_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = |at: &str, id: &str, cwd: &str| {
+            claude_line(at, id, 10, 1).replacen('{', &format!(r#"{{"cwd":"{cwd}","#), 1)
+        };
+        let projects = dir.path().join("projects");
+        write(
+            &projects.join("-wt-shop-1/a.jsonl"),
+            &[line("2026-12-14T10:00:00Z", "1", "/wt/shop/1"), line("2026-12-15T10:00:00Z", "2", "/wt/shop/1")],
+        );
+        // The user's own folder: a session of theirs, and one of a task working there, with its subagent.
+        write(&projects.join("-shop/theirs.jsonl"), &[line("2026-12-15T10:00:00Z", "3", "/shop")]);
+        write(&projects.join("-shop/ours.jsonl"), &[line("2026-12-15T10:00:00Z", "4", "/shop")]);
+        write(&projects.join("-shop/ours/subagents/x.jsonl"), &[line("2026-12-15T10:00:00Z", "5", "/shop")]);
+        // A folder whose name only starts the same, and a day too old.
+        write(&projects.join("-wt2/b.jsonl"), &[line("2026-12-15T10:00:00Z", "6", "/wt2")]);
+        write(&projects.join("-wt-old/c.jsonl"), &[line("2026-12-10T10:00:00Z", "7", "/wt/old")]);
+        let own = Own { folders: vec!["/wt".into()], sessions: HashSet::from(["ours".to_string()]) };
+        let file = dir.path().join("tokens.json");
+        let now = at("2026-12-15T12:00:00Z");
+        let each = Tokens { input: 10, cache_read: 100, cache_write: 0, output: 1 };
+        let mut three = each;
+        three.add(&each);
+        three.add(&each);
+        let today = (millis(now) / 86_400_000) as i64;
+        let expected = vec![
+            DayTokens { day: today - 1, agent: "claude".into(), tokens: each },
+            DayTokens { day: today, agent: "claude".into(), tokens: three },
+        ];
+        let ledger = TokenLedger::new(file.clone());
+        assert_eq!(ledger.own_days(&[claude(dir.path())], &own, 2, 0, now).days, expected);
+        assert!(ledger.inner.lock().unwrap().is_none(), "not kept in memory");
+        // The folder is remembered when the session is deleted.
+        fs::remove_file(projects.join("-wt-shop-1/a.jsonl")).unwrap();
+        assert_eq!(TokenLedger::new(file).own_days(&[claude(dir.path())], &own, 2, 0, now).days, expected);
+    }
+
+    #[test]
+    fn picks_duolos_sessions_out_of_a_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("opencode");
+        fs::create_dir_all(&root).unwrap();
+        let database = root.join("opencode.db");
+        let conn = rusqlite::Connection::open(&database).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, model TEXT, time_created INTEGER, time_updated INTEGER);
+             CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+             INSERT INTO session VALUES ('own', NULL, '/wt/a', NULL, 1, 1), ('child', 'own', '/elsewhere', NULL, 1, 1), ('theirs', NULL, '/shop', NULL, 1, 1);",
+        )
+        .unwrap();
+        let now = at("2026-12-15T12:00:00Z");
+        for (id, session, input) in [("m1", "own", 1), ("m2", "child", 20), ("m3", "theirs", 300)] {
+            let data = format!(r#"{{"role":"assistant","tokens":{{"input":{input},"output":0}}}}"#);
+            let ms = millis(now) as i64 - 1000;
+            conn.execute("INSERT INTO message VALUES (?1, ?2, ?3, ?3, ?4)", rusqlite::params![id, session, ms, data])
+                .unwrap();
+        }
+        drop(conn);
+        let source = source("opencode", "opencode", vec![root]).unwrap();
+        let ledger = TokenLedger::new(dir.path().join("tokens.json"));
+        let own = Own { folders: vec!["/wt".into()], ..Own::default() };
+        let used = ledger.own_days(std::slice::from_ref(&source), &own, 1, 0, now);
+        assert_eq!(used.days.iter().map(|d| d.tokens.input).collect::<Vec<_>>(), [21]);
+        assert!(used.unread.is_none());
+        // Locked by the agent: said, not taken as nothing used.
+        let lock = rusqlite::Connection::open(&database).unwrap();
+        lock.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        let used = ledger.own_days(std::slice::from_ref(&source), &own, 1, 0, now);
+        assert!(used.days.is_empty() && used.unread.is_some());
+        drop(lock);
+        assert_eq!(ledger.report(&[source], 1, 0, now).total.input, 321, "the page still counts all");
     }
 
     #[test]

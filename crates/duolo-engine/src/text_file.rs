@@ -53,7 +53,7 @@ fn utf16(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff])
 }
 
-fn is_binary(sample: &[u8]) -> bool {
+pub(crate) fn is_binary(sample: &[u8]) -> bool {
     if utf16(sample) {
         return false;
     }
@@ -68,7 +68,7 @@ fn is_binary(sample: &[u8]) -> bool {
 
 /// UTF-8 or UTF-16 with a byte order mark; else GB18030 (GBK), common in older Chinese projects, when all of it is
 /// valid; else UTF-8 with the invalid bytes replaced.
-fn decode(bytes: &[u8]) -> String {
+pub(crate) fn decode(bytes: &[u8]) -> String {
     if let Some((encoding, mark)) = encoding_rs::Encoding::for_bom(bytes) {
         return encoding.decode_without_bom_handling(&bytes[mark..]).0.into_owned();
     }

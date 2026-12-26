@@ -30,6 +30,9 @@
 - **写文件**：先写临时文件、落盘，再改名。`state.json` 每次另存一份 `.bak`；损坏时把坏文件改名成
   `state.json.damaged-<时间>` 留着，用备份恢复。`config.toml` 写错时用默认配置，文件不动。
   这些情况放在 `Engine::take_notices` 里，桌面应用弹窗、命令行写 stderr、终端界面显示在底部。
+- **编辑用户的文件**（「文件」标签和笔记，`duolo_engine::edit_file`）：读的时候记下内容的哈希，保存前再读一遍比对，不一样就回 `fileChanged`，
+  由用户选对比、重新读取还是覆盖。编码、BOM、换行符原样写回；写不回原样的只能看。`store::replace_document` 用临时文件改名并保留权限，
+  硬链接等不能换文件的才原地写。没保存的内容存在界面的 localStorage（`app/src/lib/unsaved.ts`），重启不丢；删除一律进系统的废纸篓。
 - **关闭任务**：停 Agent → `duolo_git::save_worktree` 把没提交的改动提交到当前分支（不在任何分支上时新建 `duolo/<编号>-saved`）→
   worktree 改名成同一层的 `.closing-*` → 再保存一次刚好写进来的 → 删登记 → 后台删文件。任何一步失败，任务和目录都留着：
   里面有嵌套仓库，或者子模块有改动、没推送的提交、暂存（git 存不下它们的内容）时报 `nestedRepo`；文件一直在变时报 `stillChanging`。

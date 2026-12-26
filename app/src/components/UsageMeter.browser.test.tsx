@@ -244,6 +244,7 @@ async function renderShell(
             onRemoveProject={() => {}}
             onAutomations={() => {}}
             onTokens={() => {}}
+            onNotes={() => {}}
             onClosePane={() => {}}
             onOpenShell={() => {}}
             onOpenShellTab={() => {}}

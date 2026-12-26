@@ -197,6 +197,16 @@ pub enum UserError {
     NotAFolder { path: String },
     #[error("cannot open {path}")]
     CannotOpenFile { path: String },
+    #[error("{path} was changed or removed since it was opened")]
+    FileChanged { path: String },
+    #[error("{path} already exists")]
+    FileExists { path: String },
+    #[error("{name} can't be the name of a file")]
+    InvalidFileName { name: String },
+    #[error("cannot save {path}: {detail}")]
+    CannotSaveFile { path: String, detail: String },
+    #[error("cannot move {path} to the trash")]
+    CannotTrashFile { path: String },
     #[error("access denied to project folder {path}")]
     ProjectAccessDenied { path: String },
     /// A session's folder is the home folder or a drive's top: too much to add as a project.
@@ -486,6 +496,11 @@ impl UserError {
             Self::PathExists { .. } => "pathExists",
             Self::InvalidCloneUrl { .. } => "invalidCloneUrl",
             Self::CannotOpenFile { .. } => "cannotOpenFile",
+            Self::FileChanged { .. } => "fileChanged",
+            Self::FileExists { .. } => "fileExists",
+            Self::InvalidFileName { .. } => "invalidFileName",
+            Self::CannotSaveFile { .. } => "cannotSaveFile",
+            Self::CannotTrashFile { .. } => "cannotTrashFile",
             Self::ProjectAccessDenied { .. } => "projectAccessDenied",
             Self::ProjectTooBroad { .. } => "projectTooBroad",
             Self::NotAFolder { .. } => "notAFolder",
@@ -681,7 +696,9 @@ impl UserError {
             Self::NoPullRequest { branch } => {
                 params.insert("branch", branch.clone());
             }
-            Self::ConfigInvalid { path, detail } | Self::AgentPluginInvalid { path, detail } => {
+            Self::ConfigInvalid { path, detail }
+            | Self::AgentPluginInvalid { path, detail }
+            | Self::CannotSaveFile { path, detail } => {
                 params.insert("path", path.clone());
                 params.insert("detail", detail.clone());
             }
@@ -693,6 +710,9 @@ impl UserError {
             }
             Self::NotAFolder { path }
             | Self::CannotOpenFile { path }
+            | Self::FileChanged { path }
+            | Self::FileExists { path }
+            | Self::CannotTrashFile { path }
             | Self::ProjectAccessDenied { path }
             | Self::ProjectTooBroad { path } => {
                 params.insert("path", path.clone());
@@ -701,7 +721,10 @@ impl UserError {
                 params.insert("name", name.clone());
                 params.insert("base", base.clone());
             }
-            Self::InvalidBranch { name } | Self::BranchExists { name } | Self::BaseNotUsable { name } => {
+            Self::InvalidFileName { name }
+            | Self::InvalidBranch { name }
+            | Self::BranchExists { name }
+            | Self::BaseNotUsable { name } => {
                 params.insert("name", name.clone());
             }
             Self::NothingToMerge { base }
@@ -906,6 +929,11 @@ mod tests {
             UserError::InvalidCloneUrl { url: "u".into() },
             UserError::NotAFolder { path: "/x".into() },
             UserError::CannotOpenFile { path: "/x".into() },
+            UserError::FileChanged { path: "/x".into() },
+            UserError::FileExists { path: "/x".into() },
+            UserError::InvalidFileName { name: "n".into() },
+            UserError::CannotSaveFile { path: "/x".into(), detail: "d".into() },
+            UserError::CannotTrashFile { path: "/x".into() },
             UserError::ProjectAccessDenied { path: "/x".into() },
             UserError::ProjectTooBroad { path: "/x".into() },
             UserError::NoRepository,

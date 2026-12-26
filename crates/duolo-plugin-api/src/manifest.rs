@@ -625,6 +625,7 @@ pub const RESERVED_SHORTCUTS: &[&str] = &[
     "⌘⌥N",
     "⌘⌥B",
     "⌘⇧E",
+    "⌘⇧M",
 ];
 
 /// A shortcut a plugin's button or menu item may claim: ⌘ with ⌥ and/or ⇧, then one letter, digit, arrow or

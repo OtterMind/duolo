@@ -1,25 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Folder, GitBranch, GripVertical } from "lucide-react";
 
-import { useT, type Translate } from "../i18n";
+import { useT } from "../i18n";
 
 import { api, type Task } from "../lib/api";
-import { bindDocuments, type DocumentChoice, type DocumentMenu } from "../lib/documentLinks";
+import { bindDocuments, type DocumentChoice } from "../lib/documentLinks";
 import { useDiff } from "../lib/useDiff";
 import type { AgentOption, EnvStatus } from "../lib/agents";
 import { isLive, writerOf } from "../lib/format";
-import { isMac } from "../lib/platform";
 import * as terminals from "../lib/terminals";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import {
   closeTab,
+  closeFiles,
   dockTerminalToBottom,
   isShellTab,
+  keepFile,
   loadSidePanelState,
   openFileTab,
   openTab,
   pickFile,
   reconcileShellTabs,
+  renameFiles,
   resolveTerminalTab,
   saveSidePanelState,
   shellAgentId,
@@ -34,7 +36,8 @@ import {
 } from "../lib/sidePanel";
 import { usePluginActions } from "../lib/usePluginActions";
 import { TASK_VIEWS } from "../plugins/views";
-import { ContextMenu, type MenuEntry } from "./ContextMenu";
+import { ContextMenu } from "./ContextMenu";
+import { documentEntries } from "./documentMenu";
 import { ShellPanel, useShellPanel } from "./ShellPanel";
 import { SidePanel } from "./SidePanel";
 import { TaskContext, useTaskSources } from "./TaskContext";
@@ -507,6 +510,10 @@ function TaskBody(props: Props) {
             updateSide(dockTerminalToBottom);
           }}
           onPickFile={(path) => updateSide((s) => pickFile(s, path))}
+          onKeepFile={(path) => updateSide((s) => keepFile(s, path))}
+          onCloseFiles={(path) => updateSide((s) => closeFiles(s, path))}
+          onRenameFiles={(from, to) => updateSide((s) => renameFiles(s, from, to))}
+          onConfirm={props.onConfirm}
           onCloseTask={onClose}
           onSent={focusTerminal}
           onNative={(view) => openViewFor(view, task.id)}
@@ -515,17 +522,6 @@ function TaskBody(props: Props) {
       )}
     </div>
   );
-}
-
-/** The right-click menu of a file path in a terminal or the chat. */
-function documentEntries(t: Translate, menu: DocumentMenu): MenuEntry[] {
-  return [
-    ...(menu.aside ? [{ label: t("files.openAside"), run: menu.aside }] : []),
-    { label: t("files.openDefault"), run: menu.outside },
-    { label: t(isMac ? "task.reveal" : "task.openFolder"), run: menu.reveal },
-    { sep: true },
-    { label: t("files.copyPath"), run: menu.copy },
-  ];
 }
 
 /** Duolo Bot 的副标题：等你拍板的、在跑的，或者管着几个项目。 */

@@ -25,6 +25,8 @@ pub use crate::changes::{
     merge_check, merge_task, pr_target, pull_request, push_merge, set_base, task_branches, task_changes,
     task_diff_text, task_file_diff, task_files, MergeResult, TaskFileEntry, TaskFiles,
 };
+pub use crate::edit_file::{read_edit, save_edit, EditText, Saved};
+pub use crate::notes::{list_notes, notes_dir, Note};
 pub use crate::text_file::{read_text, TextFile};
 
 #[track_caller]

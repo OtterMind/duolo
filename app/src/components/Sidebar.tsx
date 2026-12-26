@@ -18,6 +18,7 @@ import {
   SquareTerminal,
   TriangleAlert,
   X,
+  NotebookPen,
 } from "lucide-react";
 
 import { useI18n, useT } from "../i18n";
@@ -105,6 +106,8 @@ interface Props {
   onAutomations(project: string | null): void;
   /** Opens the token usage page. */
   onTokens(): void;
+  /** Opens the notes page. */
+  onNotes(): void;
   /** 把任务从并排的格子里拿掉（任务不关）。 */
   onClosePane(task: number): void;
   /** 打开任务，在它下方开一个终端。 */
@@ -360,6 +363,15 @@ export function Sidebar(props: Props) {
             <ChartColumn {...ICON} />
           </button>
         )}
+        <button
+          className={`square-btn ${view.kind === "notes" ? "is-on" : ""}`}
+          title={`${t("notes.title")} (${kbd("⌘⇧M")})`}
+          aria-label={t("notes.title")}
+          aria-pressed={view.kind === "notes"}
+          onClick={props.onNotes}
+        >
+          <NotebookPen {...ICON} />
+        </button>
         <button
           className={`square-btn ${view.kind === "automations" ? "is-on" : ""}`}
           title={t("automation.title")}

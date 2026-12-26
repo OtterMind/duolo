@@ -219,7 +219,8 @@ fn list_worktree_files_with_limit(root: &std::path::Path, max_files: usize) -> R
                 continue;
             }
             let is_dir = ft.is_dir();
-            if is_dir && SKIP_DIRS.contains(&name.as_str()) {
+            // In a worktree `.git` is a file, which git finds the repository by: not one to rename or delete either.
+            if name == ".git" || is_dir && SKIP_DIRS.contains(&name.as_str()) {
                 continue;
             }
             children.push((name, item.path(), is_dir));
@@ -814,6 +815,16 @@ mod tests {
         assert!(!listed.truncated);
         let paths: Vec<_> = listed.entries.iter().map(|e| (e.path.as_str(), e.dir)).collect();
         assert_eq!(paths, vec![("src", true), ("bin.dat", false), ("README.md", false), ("src/main.rs", false)]);
+    }
+
+    /// Renamed or deleted from the file tree, it would cut the task off from its repository.
+    #[test]
+    fn the_git_file_of_a_worktree_is_not_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".git"), "gitdir: /repo/.git/worktrees/1\n").unwrap();
+        std::fs::write(dir.path().join(".gitignore"), "target\n").unwrap();
+        let listed = list_worktree_files(dir.path()).unwrap();
+        assert_eq!(listed.entries.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), [".gitignore"]);
     }
 
     #[test]

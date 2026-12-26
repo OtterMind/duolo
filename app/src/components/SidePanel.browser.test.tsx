@@ -8,6 +8,7 @@ import { api, type Changes, type DocumentView, type Task, type TaskAction } from
 import { bindDocuments } from "../lib/documentLinks";
 import { isMac, kbd } from "../lib/platform";
 import { initialSidePanelState, openTab, closeTab, type SidePanelState } from "../lib/sidePanel";
+import { resetUnsaved } from "../lib/unsaved";
 import { FilesPanel } from "./FilesPanel";
 import { SidePanel, shortcutParts } from "./SidePanel";
 import { TaskContext, useTaskContext } from "./TaskContext";
@@ -66,6 +67,9 @@ beforeEach(() => {
     truncated: false,
   });
   vi.spyOn(api, "viewDocument").mockResolvedValue(source("src/app.ts", "export const ok = true;\nconsole.log(ok);"));
+  // Shown, not edited, unless a test says otherwise.
+  vi.spyOn(api, "readDocument").mockResolvedValue(null);
+  resetUnsaved();
   vi.spyOn(api, "taskChanges").mockResolvedValue(changes);
   vi.spyOn(api, "fileDiff").mockResolvedValue({ hunks: [], binary: false, tooLarge: false, truncated: false });
   vi.spyOn(api, "taskBranches").mockResolvedValue(["main"]);

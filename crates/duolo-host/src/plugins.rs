@@ -96,6 +96,14 @@ impl duolo_engine::hooks::PromptHooks for PluginHooks {
     }
 }
 
+/// What plugins get of Duolo's saved state (`legacy/state`): which projects there are. The rest (tasks, plans) is not
+/// theirs, and can be megabytes. Without a list of projects (an unreadable file) there is none here either.
+fn projects_only(state: &serde_json::Value) -> serde_json::Value {
+    let Some(projects) = state.get("projects").and_then(|p| p.as_array()) else { return serde_json::Value::Null };
+    let ids: Vec<_> = projects.iter().map(|p| serde_json::json!({ "id": p["id"] })).collect();
+    serde_json::json!({ "projects": ids })
+}
+
 struct AppDesk {
     state: Weak<Runtime>,
     ui: Weak<dyn Ui>,
@@ -297,7 +305,7 @@ impl Desk for AppDesk {
     fn legacy_state(&self) -> serde_json::Value {
         let Some(state) = self.state.upgrade() else { return serde_json::Value::Null };
         let file = state.paths().state_file();
-        duolo_core::store::load_json(&file).unwrap_or_default()
+        projects_only(&duolo_core::store::load_json(&file).unwrap_or_default())
     }
 
     fn task_call(&self, method: &str, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
@@ -417,6 +425,14 @@ impl Desk for AppDesk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugins_get_only_the_projects_of_the_saved_state() {
+        use serde_json::{json, Value};
+        let state = json!({ "projects": [{ "id": "shop", "path": "/x" }], "tasks": [1], "plans": ["long"] });
+        assert_eq!(projects_only(&state), json!({ "projects": [{ "id": "shop" }] }));
+        assert_eq!(projects_only(&Value::Null), Value::Null);
+    }
 
     #[test]
     fn the_plugin_desk_does_not_keep_its_runtime_or_ui_alive() {

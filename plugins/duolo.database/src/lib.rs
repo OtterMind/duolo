@@ -1,14 +1,23 @@
 //! The database plugin (docs/plugin-database.md): a project's connections, the SQL editor's commands and the
 //! agents' database tools, on the generic plugin interface. The drivers below run one statement at a time with
 //! the same limits for the editor and the agents.
+mod clickhouse;
 mod client;
+mod dameng;
+mod db2;
 mod detect;
+mod duckdb;
+mod gauss;
+mod guard;
 mod model;
 mod mysql;
+mod mysql_text;
 mod oracle;
 mod pg;
 mod plugin;
 mod sqlite;
+mod sqlserver;
+mod tunnel;
 
 pub use model::*;
 pub use plugin::{entry, PLUGIN_ID};
@@ -71,36 +80,57 @@ impl Output {
     }
 }
 
-pub fn run(connection: &Connection, password: &str, op: &Operation, access: Access) -> Result<Output> {
+pub fn run(connection: &Connection, secrets: &Secrets, op: &Operation, access: Access) -> Result<Output> {
     if op.action == Action::Execute && access != Access::Write {
         return Err(Refusal::access().into());
     }
-    let start = Instant::now();
+    let mut start = Instant::now();
     let result = (|| {
         ensure!(
             op.sql.len() <= 128 * 1024 && op.params.len() <= 256 && op.search.len() <= 1024,
             "SQL request exceeds limit"
         );
         ensure!(op.action == Action::Schema || !op.sql.trim().is_empty(), "Empty SQL statement");
-        match &connection.target {
-            Target::Mysql { host, port, database, user, tls } | Target::Mariadb { host, port, database, user, tls } => {
-                mysql::run(host, *port, database, user, *tls, password, op)
+        let server = match &connection.target {
+            Target::File { driver, path } if driver.protocol == Protocol::Duckdb => return duckdb::run(path, op),
+            Target::File { path, .. } => return sqlite::run(path, op),
+            Target::Server(server) => server,
+        };
+        ensure!(!server.host.trim().is_empty() && !server.user.trim().is_empty(), "Missing connection details");
+        // Held until the statement is done. A tunnel being opened doesn't count as the statement's time.
+        let tunnel =
+            server.ssh.as_ref().map(|ssh| tunnel::open(ssh, &secrets.ssh, &server.host, server.port)).transpose()?;
+        start = Instant::now();
+        let via = tunnel.as_ref().map(tunnel::Lease::address);
+        let run = match server.driver.protocol {
+            Protocol::Postgres => pg::run,
+            Protocol::Mysql => mysql::run,
+            Protocol::Oracle => oracle::run,
+            Protocol::Sqlserver => sqlserver::run,
+            Protocol::Clickhouse => clickhouse::run,
+            Protocol::Dameng => dameng::run,
+            Protocol::Db2 => db2::run,
+            Protocol::MysqlText => mysql_text::run,
+            Protocol::Sqlite | Protocol::Duckdb => unreachable!("its target is a file"),
+        };
+        run(server, via, &secrets.password, op).map_err(|e| {
+            let refusal = tunnel.as_ref().and_then(tunnel::Lease::refusal);
+            match (refusal, &server.ssh) {
+                (Some(why), Some(ssh)) => tunnel::failed(ssh, why).into(),
+                _ => e,
             }
-            Target::Sqlite { path } => sqlite::run(path, op),
-            Target::Postgres { host, port, database, user, tls } => {
-                pg::run(host, *port, database, user, *tls, password, op)
-            }
-            Target::Oracle { host, port, database, user, tls } => {
-                oracle::run(host, *port, database, user, *tls, password, op)
-            }
-        }
+        })
     })();
-    let mut output = result.map_err(|e: anyhow::Error| Refusal::failed(format!("{e:#}")))?;
+    let mut output = result.map_err(|e: anyhow::Error| match e.downcast::<Refusal>() {
+        Ok(refusal) => refusal,
+        Err(e) => Refusal::failed(format!("{e:#}")),
+    })?;
     output.elapsed_ms = start.elapsed().as_millis() as u64;
     Ok(output)
 }
 
-/// How a dialect pages: `LIMIT … OFFSET …`, or the standard's `OFFSET … ROWS FETCH NEXT … ROWS ONLY` (Oracle).
+/// How a dialect pages: `LIMIT … OFFSET …`, or the standard's `OFFSET … ROWS FETCH NEXT … ROWS ONLY` (Oracle,
+/// SQL Server).
 #[derive(Clone, Copy)]
 enum Paging {
     Limit,
@@ -108,7 +138,8 @@ enum Paging {
 }
 
 /// Only plugin-owned metadata statements receive paging clauses. The lookahead row
-/// distinguishes a full last page from a page that has a successor.
+/// distinguishes a full last page from a page that has a successor. `tables` comes without an order, which SQL
+/// Server allows no derived table.
 fn statement(
     op: &Operation,
     tables: &str,
@@ -123,10 +154,10 @@ fn statement(
     let (sql, params) = match &op.table {
         None if !op.search.is_empty() => (
             // No `AS` before a derived table's alias: Oracle refuses it, the others don't need it.
-            format!("SELECT * FROM ({tables}) catalog WHERE {predicate} ORDER BY 1,2"),
+            format!("SELECT * FROM ({tables}) catalog WHERE {predicate} ORDER BY 1, 2"),
             vec![Value::String(op.search.clone())],
         ),
-        None => (tables.to_owned(), vec![]),
+        None => (format!("{tables} ORDER BY 1, 2"), vec![]),
         Some(table) => {
             let mut params = vec![Value::String(table.clone())];
             if let Some(schema) = schema {

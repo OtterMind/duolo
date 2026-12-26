@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::detect::detect;
-use crate::model::{Access, Action, Connection, Operation, Target, DRIVERS};
+use crate::model::{Access, Action, Connection, Operation, Protocol, Secrets, Target, DRIVERS};
 
 pub const PLUGIN_ID: &str = "duolo.database";
 
@@ -134,6 +134,11 @@ fn secret_key(c: &Connection) -> String {
     use sha2::{Digest, Sha256};
     let hash = Sha256::digest(serde_json::to_vec(&c.target).unwrap_or_default());
     format!("{}-{hash:x}", c.id)
+}
+
+/// The entry of what signs in to its SSH server.
+fn ssh_key(c: &Connection) -> String {
+    format!("{}-ssh", secret_key(c))
 }
 
 /// Not the project's default: no grant set on a task means "as the project".
@@ -285,7 +290,7 @@ impl Database {
 
     #[cfg(test)]
     fn password(&self, c: &Connection) -> Result<String, PluginError> {
-        password(self.host()?.as_ref(), c)
+        secrets(self.host()?.as_ref(), c).map(|s| s.password)
     }
 
     // Process one membership change on the plugin dispatcher, never a whole list from the UI.
@@ -321,6 +326,21 @@ impl Database {
         if c.target.needs_password() {
             self.host()?.call(method::SECRETS_DELETE, json!(StorageKey { key: secret_key(c) }))?;
         }
+        if c.target.ssh().is_some() {
+            self.host()?.call(method::SECRETS_DELETE, json!(StorageKey { key: ssh_key(c) }))?;
+        }
+        Ok(())
+    }
+
+    fn save_secrets(&self, c: &Connection, secrets: Secrets) -> Result<(), PluginError> {
+        if c.target.needs_password() {
+            let params = SecretSetParams { key: secret_key(c), value: secrets.password };
+            self.host()?.call(method::SECRETS_SET, json!(params))?;
+        }
+        if c.target.ssh().is_some() && !secrets.ssh.is_empty() {
+            let params = SecretSetParams { key: ssh_key(c), value: secrets.ssh };
+            self.host()?.call(method::SECRETS_SET, json!(params))?;
+        }
         Ok(())
     }
 
@@ -336,8 +356,8 @@ impl Database {
     ) -> Result<Job, PluginError> {
         let (host, history, status) = (self.host()?.clone(), self.history.clone(), self.status.clone());
         Ok(Box::new(move || {
-            let result = password(host.as_ref(), &c).and_then(|password| {
-                crate::run(&c, &password, &op, access).map_err(|e| match e.downcast::<crate::Refusal>() {
+            let result = secrets(host.as_ref(), &c).and_then(|secrets| {
+                crate::run(&c, &secrets, &op, access).map_err(|e| match e.downcast::<crate::Refusal>() {
                     Ok(user) => refused(user),
                     Err(e) => failed(format!("{e:#}")),
                 })
@@ -458,8 +478,11 @@ impl Database {
             name: String,
             target: Target,
             password: String,
+            #[serde(default)]
+            ssh_password: String,
         }
-        let Add { projects, name, target, password } = parse(args)?;
+        let Add { projects, name, target, password, ssh_password } = parse(args)?;
+        let secrets = Secrets { password, ssh: ssh_password };
         let name = match name.trim() {
             "" => default_name(&target),
             name => name.to_owned(),
@@ -467,14 +490,10 @@ impl Database {
         let c = Connection { id: uuid::Uuid::new_v4().to_string(), name, target, projects };
         // Saved only after it connects; the password is taken back when saving the connection fails. The library is
         // read first: failing to read it after saving the password would leave one no connection has.
-        self.check(&c, &password)?;
+        self.check(&c, &secrets)?;
         let mut library = self.library()?;
-        if c.target.needs_password() {
-            let params = SecretSetParams { key: secret_key(&c), value: password };
-            self.host()?.call(method::SECRETS_SET, json!(params))?;
-        }
         library.push(c.clone());
-        if let Err(err) = self.save_library(&library) {
+        if let Err(err) = self.save_secrets(&c, secrets).and_then(|()| self.save_library(&library)) {
             let _ = self.forget_password(&c);
             return Err(err);
         }
@@ -491,8 +510,11 @@ impl Database {
             target: Target,
             #[serde(default)]
             password: String,
+            #[serde(default)]
+            ssh_password: String,
         }
-        let Update { id, name, target, password: typed } = parse(args)?;
+        let Update { id, name, target, password, ssh_password } = parse(args)?;
+        let typed = Secrets { password, ssh: ssh_password };
         let old = self.saved(&id)?;
         let name = match name.trim() {
             "" => default_name(&target),
@@ -501,16 +523,13 @@ impl Database {
         let moved = old.target != target;
         let id = if moved { uuid::Uuid::new_v4().to_string() } else { id };
         let c = Connection { id, name, target, projects: old.projects.clone() };
-        let password = self.resolve_password(Some(&old), &c.target, typed)?;
-        self.check(&c, &password)?;
+        let secrets = self.resolve_secrets(Some(&old), &c.target, typed)?;
+        self.check(&c, &secrets)?;
         // Read before saving the password, as in `add`.
         let library: Vec<Connection> =
             self.library()?.into_iter().map(|saved| if saved.id == old.id { c.clone() } else { saved }).collect();
-        if c.target.needs_password() {
-            let params = SecretSetParams { key: secret_key(&c), value: password };
-            self.host()?.call(method::SECRETS_SET, json!(params))?;
-        }
-        if let Err(err) = self.save_library(&library) {
+        if let Err(err) = self.save_secrets(&c, secrets).and_then(|()| self.save_library(&library)) {
+            // Unmoved, these are the ones the saved connection uses.
             if moved {
                 let _ = self.forget_password(&c);
             }
@@ -522,31 +541,39 @@ impl Database {
         Ok(json!(c.id))
     }
 
-    /// The password to connect with: the one typed, or else the saved one of the connection being edited, but
-    /// only for the same server and account.
-    fn resolve_password(
+    /// What to connect with: what was typed, or else what is saved of the connection being edited, but each only for
+    /// the same server and account.
+    fn resolve_secrets(
         &self,
         old: Option<&Connection>,
         target: &Target,
-        typed: String,
-    ) -> Result<String, PluginError> {
+        typed: Secrets,
+    ) -> Result<Secrets, PluginError> {
         if !target.needs_password() {
-            return Ok(String::new());
+            return Ok(Secrets::default());
         }
-        if !typed.is_empty() {
-            return Ok(typed);
-        }
-        match old {
-            Some(old) if same_account(&old.target, target) => password(self.host()?.as_ref(), old),
-            Some(_) => Err(refused(crate::Refusal(duolo_core::t("db.error.passwordNeeded")))),
-            None => Ok(String::new()),
-        }
+        let Some(old) = old else { return Ok(typed) };
+        let saved = || secrets(self.host()?.as_ref(), old);
+        let password = if !typed.password.is_empty() {
+            typed.password
+        } else if same_account(&old.target, target) {
+            saved()?.password
+        } else {
+            return Err(refused(crate::Refusal(duolo_core::t("db.error.passwordNeeded"))));
+        };
+        // Signing in to the SSH server may need none, so one left out for another server is not an error here.
+        let ssh = if typed.ssh.is_empty() && target.ssh().is_some() && same_ssh(&old.target, target) {
+            saved()?.ssh
+        } else {
+            typed.ssh
+        };
+        Ok(Secrets { password, ssh })
     }
 
     /// Connects once, remembers whether it worked, and says what it reached: the server's version and how
     /// many tables it has.
-    fn check(&self, c: &Connection, password: &str) -> Result<Value, PluginError> {
-        let result = check(c, password);
+    fn check(&self, c: &Connection, secrets: &Secrets) -> Result<Value, PluginError> {
+        let result = check(c, secrets);
         self.status.lock().unwrap_or_else(|p| p.into_inner()).insert(c.id.clone(), result.is_ok());
         result
     }
@@ -561,15 +588,18 @@ impl Database {
             target: Target,
             #[serde(default)]
             password: String,
+            #[serde(default)]
+            ssh_password: String,
         }
-        let Test { id, target, password: typed } = parse(args)?;
+        let Test { id, target, password, ssh_password } = parse(args)?;
+        let typed = Secrets { password, ssh: ssh_password };
         let old = id.map(|id| self.saved(&id)).transpose()?;
-        let password = self.resolve_password(old.as_ref(), &target, typed)?;
+        let secrets = self.resolve_secrets(old.as_ref(), &target, typed)?;
         let id = old.map(|c| c.id).unwrap_or_default();
         let c = Connection { id, name: String::new(), target, projects: Vec::new() };
         let status = self.status.clone();
         Ok(Box::new(move || {
-            let result = check(&c, &password);
+            let result = check(&c, &secrets);
             // Only a saved connection has a status; a new one is not in the list yet.
             if !c.id.is_empty() {
                 status.lock().unwrap_or_else(|p| p.into_inner()).insert(c.id.clone(), result.is_ok());
@@ -578,22 +608,26 @@ impl Database {
         }))
     }
 
-    /// Whether Oracle's client library is there (loading it takes a moment, hence a job), and an install's progress.
-    fn oracle_client(&self, _args: Value) -> Result<Job, PluginError> {
-        Ok(Box::new(|| Ok(crate::client::status())))
+    /// Whether the client library of `kind`'s maker is there (loading it takes a moment, hence a job), and an
+    /// install's progress.
+    fn client(&self, args: Value) -> Result<Job, PluginError> {
+        let client = client_of(&args)?;
+        Ok(Box::new(|| Ok(client.status())))
     }
 
-    /// Starts installing Oracle's client library, or uses a folder that has one; answers with [`Self::oracle_client`].
-    fn install_oracle_client(&self, args: Value) -> Result<Job, PluginError> {
+    /// Starts installing that client library, or uses a folder that has one; answers with [`Self::client`].
+    fn install_client(&self, args: Value) -> Result<Job, PluginError> {
+        let client = client_of(&args)?;
         let source: crate::client::Source = parse(args)?;
         let host = self.host()?.clone();
         Ok(Box::new(move || {
-            let started = crate::client::install(source).map_err(|e| failed(format!("{e:#}")))?;
+            let started = client.install(source).map_err(|e| failed(format!("{e:#}")))?;
             // Duolo stops a plugin it hears nothing from for a few minutes, and the download with it: with the panel
             // closed, nobody asks how far it is.
             std::thread::spawn(move || {
-                while crate::client::installing() {
-                    host.log(duolo_plugin_api::protocol::LogLevel::Info, "installing Oracle's client");
+                while client.installing() {
+                    let text = format!("installing the client of {}", client.name());
+                    host.log(duolo_plugin_api::protocol::LogLevel::Info, &text);
                     std::thread::sleep(Duration::from_secs(60));
                 }
             });
@@ -746,25 +780,29 @@ fn as_job(prepared: Result<Job, PluginError>) -> Job {
     prepared.unwrap_or_else(|err| Box::new(move || Err(err)))
 }
 
-/// A connection's saved password.
-fn password(host: &dyn HostApi, c: &Connection) -> Result<String, PluginError> {
+/// A connection's saved password, and what is saved for its SSH server.
+fn secrets(host: &dyn HostApi, c: &Connection) -> Result<Secrets, PluginError> {
     if !c.target.needs_password() {
-        return Ok(String::new());
+        return Ok(Secrets::default());
     }
-    let key = secret_key(c);
-    let saved: SecretValue = host.call_as(method::SECRETS_GET, StorageKey { key })?;
-    saved.value.ok_or_else(|| refused(crate::Refusal::failed("no saved password")))
+    let get = |key| host.call_as::<SecretValue>(method::SECRETS_GET, StorageKey { key }).map(|saved| saved.value);
+    let password = get(secret_key(c))?.ok_or_else(|| refused(crate::Refusal::failed("no saved password")))?;
+    let ssh = if c.target.ssh().is_some() { get(ssh_key(c))?.unwrap_or_default() } else { String::new() };
+    Ok(Secrets { password, ssh })
+}
+
+/// The client library a kind of database needs, from `{"kind": …}`.
+fn client_of(args: &Value) -> Result<&'static crate::client::Client, PluginError> {
+    match args["kind"].as_str() {
+        Some("oracle") => Ok(&crate::client::ORACLE),
+        Some("db2") => Ok(&crate::client::DB2),
+        Some("duckdb") => Ok(&crate::client::DUCKDB),
+        kind => Err(failed(format!("no client library for {kind:?}"))),
+    }
 }
 
 /// Connects and asks for the server's version and its tables: a connection is saved only when it works.
-fn check(c: &Connection, password: &str) -> Result<Value, PluginError> {
-    let sql = match c.target {
-        Target::Sqlite { .. } => "SELECT sqlite_version()",
-        Target::Postgres { .. } => "SHOW server_version",
-        Target::Mysql { .. } | Target::Mariadb { .. } => "SELECT VERSION()",
-        // Readable by every account, unlike `v$version`.
-        Target::Oracle { .. } => "SELECT version FROM product_component_version WHERE product LIKE 'Oracle%'",
-    };
+fn check(c: &Connection, secrets: &Secrets) -> Result<Value, PluginError> {
     let run = |action, sql: &str| {
         let op = Operation {
             action,
@@ -775,54 +813,48 @@ fn check(c: &Connection, password: &str) -> Result<Value, PluginError> {
             table: None,
             schema: None,
         };
-        crate::run(c, password, &op, Access::Read).map_err(|e| match e.downcast::<crate::Refusal>() {
+        crate::run(c, secrets, &op, Access::Read).map_err(|e| match e.downcast::<crate::Refusal>() {
             Ok(user) => refused(user),
             Err(e) => failed(format!("{e:#}")),
         })
     };
-    let first = run(Action::Query, sql)?;
+    let first = run(Action::Query, c.target.driver().version)?;
     let tables = run(Action::Schema, "")?;
+    // Only told: not knowing is no reason to refuse the connection.
+    let superuser = c.target.driver().protocol == Protocol::Postgres
+        && run(Action::Query, "SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user")
+            .is_ok_and(|out| out.rows.first().is_some_and(|row| row[0].as_deref() == Some("true")));
     let text = first.rows.first().and_then(|row| row.first().cloned().flatten()).unwrap_or_default();
     // "16.2 (Debian 16.2-1)" → "16.2".
     let version = text.split_whitespace().next().unwrap_or_default();
     Ok(
-        json!({ "version": version, "tables": tables.rows.len(), "truncated":tables.truncated, "elapsedMs": first.elapsed_ms }),
+        json!({ "version": version, "tables": tables.rows.len(), "truncated":tables.truncated, "elapsedMs": first.elapsed_ms, "superuser": superuser }),
     )
 }
 
-/// The same server and account, whose saved password may be kept when other settings change.
+/// The same server and account, whose saved password may be kept when other settings change. The way there counts:
+/// `localhost` behind another SSH server is another database server.
 fn same_account(a: &Target, b: &Target) -> bool {
     match (a, b) {
-        (
-            Target::Postgres { host: h1, port: p1, user: u1, .. },
-            Target::Postgres { host: h2, port: p2, user: u2, .. },
-        )
-        | (Target::Mysql { host: h1, port: p1, user: u1, .. }, Target::Mysql { host: h2, port: p2, user: u2, .. })
-        | (
-            Target::Mariadb { host: h1, port: p1, user: u1, .. },
-            Target::Mariadb { host: h2, port: p2, user: u2, .. },
-        )
-        | (Target::Oracle { host: h1, port: p1, user: u1, .. }, Target::Oracle { host: h2, port: p2, user: u2, .. }) => {
-            h1 == h2 && p1 == p2 && u1 == u2
+        (Target::Server(a), Target::Server(b)) => {
+            (a.driver, &a.host, a.port, &a.user) == (b.driver, &b.host, b.port, &b.user)
+                && a.ssh.as_ref().map(|s| (&s.host, s.port)) == b.ssh.as_ref().map(|s| (&s.host, s.port))
         }
         _ => false,
     }
 }
 
+/// The same SSH server, account and key, whose saved password or passphrase may be kept.
+fn same_ssh(a: &Target, b: &Target) -> bool {
+    a.ssh() == b.ssh()
+}
+
 /// Without a name: the database's (SQLite: the file's), or else the host.
 fn default_name(target: &Target) -> String {
     match target {
-        Target::Sqlite { path } => path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
-        Target::Postgres { host, database, .. }
-        | Target::Mysql { host, database, .. }
-        | Target::Mariadb { host, database, .. }
-        | Target::Oracle { host, database, .. } => {
-            if database.is_empty() {
-                host.clone()
-            } else {
-                database.clone()
-            }
-        }
+        Target::File { path, .. } => path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+        Target::Server(s) if s.database.is_empty() => s.host.clone(),
+        Target::Server(s) => s.database.clone(),
     }
 }
 
@@ -847,8 +879,8 @@ const COMMANDS: &[&str] = &[
     "setDefault",
     "inherit",
     "detect",
-    "oracleClient",
-    "installOracleClient",
+    "client",
+    "installClient",
 ];
 
 impl NativePlugin for Database {
@@ -869,8 +901,8 @@ impl NativePlugin for Database {
         let prepare = match params.command.as_str() {
             "run" => Self::run_statement,
             "test" => Self::test,
-            "oracleClient" => Self::oracle_client,
-            "installOracleClient" => Self::install_oracle_client,
+            "client" => Self::client,
+            "installClient" => Self::install_client,
             _ => return None,
         };
         Some(as_job(command_args(params).and_then(|args| prepare(self, args))))
@@ -925,8 +957,8 @@ impl NativePlugin for Database {
             "add" => self.add(args),
             "update" => self.update(args),
             "test" => self.test(args)?(),
-            "oracleClient" => self.oracle_client(args)?(),
-            "installOracleClient" => self.install_oracle_client(args)?(),
+            "client" => self.client(args)?(),
+            "installClient" => self.install_client(args)?(),
             // Out of the library, from every project.
             "remove" => {
                 let IdArgs { id } = parse(args)?;
@@ -1063,7 +1095,7 @@ mod tests {
         secrets: Mutex<HashMap<String, String>>,
         grants: Mutex<HashMap<String, ProjectGrants>>,
         legacy: Mutex<Value>,
-        /// Methods that fail, as a full disk or a locked credential store would.
+        /// Methods, or keys, that fail, as a full disk or a locked credential store would.
         failing: Mutex<Vec<&'static str>>,
     }
 
@@ -1073,7 +1105,8 @@ mod tests {
             if name.starts_with("grants/") && params["project"] == "remote" {
                 return Err(PluginError::new(ErrorCode::CommandFailed, "on another host"));
             }
-            if self.failing.lock().unwrap().contains(&name) {
+            let key = params["key"].as_str().unwrap_or_default();
+            if self.failing.lock().unwrap().iter().any(|f| *f == name || *f == key) {
                 return Err(PluginError::new(ErrorCode::CommandFailed, format!("{name} failed")));
             }
             let key = || params["key"].as_str().unwrap_or_default().to_string();
@@ -1623,12 +1656,8 @@ mod tests {
     #[test]
     fn passwords_are_secrets_bound_to_the_target() {
         let (plugin, host) = start(json!({ "projects": [], "tasks": [] }));
-        let target = |host: &str| Target::Postgres {
-            host: host.into(),
-            port: 5432,
-            database: "shop".into(),
-            user: "app".into(),
-            tls: true,
+        let target = |host: &str| -> Target {
+            parse(json!({"kind":"postgres","host":host,"port":5432,"database":"shop","user":"app","tls":true})).unwrap()
         };
         let c = Connection { id: "c1".into(), name: "Shop".into(), target: target("db.local"), projects: vec![] };
         host.secrets.lock().unwrap().insert(secret_key(&c), "s3cret".into());
@@ -1638,6 +1667,43 @@ mod tests {
         plugin.forget_password(&c).unwrap();
         assert!(host.secrets.lock().unwrap().is_empty());
         assert!(plugin.password(&c).is_err(), "none saved");
+    }
+
+    #[test]
+    fn an_ssh_server_has_its_own_secret_kept_only_for_itself() {
+        let (plugin, host) = start(json!({ "projects": [], "tasks": [] }));
+        let target = |ssh: Value| -> Target {
+            parse(json!({"kind":"mysql","host":"localhost","port":3306,"database":"shop","user":"app","tls":false,"ssh":ssh}))
+                .unwrap()
+        };
+        let c = Connection {
+            id: "c1".into(),
+            name: "Shop".into(),
+            target: target(json!({"host":"jump","user":"me"})),
+            projects: vec![],
+        };
+        let typed = |password: &str, ssh: &str| Secrets { password: password.into(), ssh: ssh.into() };
+        plugin.save_secrets(&c, typed("db", "hop")).unwrap();
+        let saved = secrets(host.as_ref(), &c).unwrap();
+        assert_eq!((saved.password.as_str(), saved.ssh.as_str()), ("db", "hop"));
+
+        // Saved again for the same connection, half of it failing: what it signs in with is still there.
+        host.failing.lock().unwrap().push(ssh_key(&c).leak());
+        assert!(plugin.save_secrets(&c, typed("db", "hop")).is_err());
+        host.failing.lock().unwrap().clear();
+        let saved = secrets(host.as_ref(), &c).unwrap();
+        assert_eq!((saved.password.as_str(), saved.ssh.as_str()), ("db", "hop"));
+
+        // Another account on the jump host: the database's password stays, the jump host's doesn't.
+        let other = target(json!({"host":"jump","user":"root"}));
+        let kept = plugin.resolve_secrets(Some(&c), &other, typed("", "")).unwrap();
+        assert_eq!((kept.password.as_str(), kept.ssh.as_str()), ("db", ""));
+        // `localhost` behind another jump host, or behind none, is another database.
+        for elsewhere in [json!({"host":"evil","user":"me"}), Value::Null] {
+            assert!(plugin.resolve_secrets(Some(&c), &target(elsewhere), typed("", "")).is_err());
+        }
+        plugin.forget_password(&c).unwrap();
+        assert!(host.secrets.lock().unwrap().is_empty());
     }
 
     #[test]

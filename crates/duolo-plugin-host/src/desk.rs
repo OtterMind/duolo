@@ -68,7 +68,7 @@ pub trait Desk: Send + Sync + 'static {
     fn inherit_plugin_grant(&self, plugin: &str, _grant: GrantInheritParams) -> anyhow::Result<()> {
         anyhow::bail!("{plugin}: grants are not available here")
     }
-    /// Duolo's saved state as it is on disk (`legacy/state`, built-in plugins moving their data out of it).
+    /// The projects in Duolo's saved state, as `{"projects": [{"id": …}]}` (`legacy/state`, built-in plugins only).
     fn legacy_state(&self) -> serde_json::Value {
         serde_json::Value::Null
     }

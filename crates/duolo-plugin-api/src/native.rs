@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use crate::protocol::{
     method, CommandRunParams, ErrorCode, EventParams, HookDecision, HookRunParams, InitializeResult, LogLevel,
-    LogParams, NotifyParams, ScheduleFireParams, ToolCallParams,
+    LogParams, NotifyParams, ScheduleFireParams, ToolCallParams, MAX_MESSAGE_BYTES,
 };
 use crate::{Command, CommandResult, Overview};
 
@@ -214,9 +214,15 @@ pub fn dispatch(plugin: &mut dyn NativePlugin, host: &Arc<dyn HostApi>, line: &s
     Dispatched::Now(id.map(|id| reply(id, result)))
 }
 
-/// The reply to request `id`.
+/// The reply to request `id`. A result Duolo would not read for its size is an error instead: the caller would wait for
+/// an answer that never comes, and take the plugin for hung.
 pub fn reply(id: Value, result: Result<Value, PluginError>) -> Value {
+    // Room for what goes around the result.
+    let fits = |value: &Value| value.to_string().len() <= MAX_MESSAGE_BYTES - 1024;
     match result {
+        Ok(value) if !fits(&value) => {
+            reply(id, Err(PluginError::new(ErrorCode::TooLarge, "the result is too large to hand over")))
+        }
         Ok(value) => serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": value }),
         Err(err) => {
             // JSON-RPC's own codes where there is one, as the host writes them for programs.
@@ -240,4 +246,18 @@ fn parse<T: DeserializeOwned>(params: Value) -> Result<T, PluginError> {
 
 fn to_value(value: impl Serialize) -> Result<Value, PluginError> {
     serde_json::to_value(value).map_err(|e| PluginError::new(ErrorCode::InvalidParams, e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_result_too_large_to_send_is_an_error() {
+        let fits = reply(1.into(), Ok("x".repeat(MAX_MESSAGE_BYTES - 2048).into()));
+        assert!(fits.get("result").is_some());
+        let large = reply(2.into(), Ok("\"".repeat(MAX_MESSAGE_BYTES / 2).into()));
+        assert_eq!((&large["id"], &large["error"]["data"]["code"]), (&2.into(), &"tooLarge".into()));
+        assert!(large.to_string().len() < 1024);
+    }
 }

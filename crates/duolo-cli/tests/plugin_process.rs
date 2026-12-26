@@ -24,6 +24,10 @@ impl Desk for FakeDesk {
         CommandResult { ok: false, task: None, error: None, ..Default::default() }
     }
     fn notify(&self, _: &str, _: &str, _: Option<TaskId>) {}
+    /// More than one message may hold: a long history must not keep the plugin from starting.
+    fn legacy_state(&self) -> Value {
+        json!({ "projects": [], "plans": "x".repeat(3 * 1024 * 1024) })
+    }
     fn ask_agent(&self, _: &str) -> Result<String, String> {
         Ok("feat/x".into())
     }

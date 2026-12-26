@@ -11,12 +11,12 @@ use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use duolo_plugin_api::native::{dispatch, reply, Dispatched};
-use duolo_plugin_api::protocol::{method, ErrorCode, MAX_MESSAGE_BYTES, MAX_PENDING};
+use duolo_plugin_api::protocol::{method, ErrorCode, MAX_PENDING};
 use duolo_plugin_api::{HostApi, NativeEntry, NativePlugin, PluginError};
 use serde_json::Value;
 
 use crate::process::{panic_text, read_line, InFlight};
-use crate::rpc::{parse, write_lines, CallError, Connection, Incoming};
+use crate::rpc::{parse_any_size, write_lines, CallError, Connection, Incoming};
 
 /// The first argument of such a process; the plugin's id follows.
 pub const PLUGIN_ARG: &str = "__plugin";
@@ -49,9 +49,9 @@ fn serve(id: &str, mut plugin: Box<dyn NativePlugin>) {
     let (id, answers) = (id.to_string(), conn.clone());
     std::thread::spawn(move || {
         let mut stdin = BufReader::new(std::io::stdin());
-        while let Some(line) = read_line(&mut stdin, MAX_MESSAGE_BYTES) {
+        while let Some(line) = read_line(&mut stdin, usize::MAX) {
             let Ok(line) = line else { continue };
-            match parse(&line, &id) {
+            match parse_any_size(&line, &id) {
                 Ok(Incoming::Reply { id, result }) => answers.deliver(id, result),
                 Ok(Incoming::Request { method, params, .. } | Incoming::Notification { method, params }) => {
                     if todo.send((method, params, line)).is_err() {

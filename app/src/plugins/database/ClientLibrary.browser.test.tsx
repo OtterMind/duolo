@@ -3,12 +3,12 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { PanelContext } from "../../ui";
 import { Db } from "./DatabaseDialog";
-import { AgentOfTask, OracleClient } from "./OracleClient";
-import { databaseApi, type OracleClientStatus } from "./api";
+import { AgentOfTask, ClientLibrary } from "./ClientLibrary";
+import { databaseApi, type ClientStatus, type DatabaseDriver } from "./api";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const base: OracleClientStatus = {
+const base: ClientStatus = {
   state: "missing",
   version: null,
   folder: null,
@@ -16,6 +16,20 @@ const base: OracleClientStatus = {
   install: { running: false, done: 0, total: 0, error: null },
   package: { version: "23.26.3", size: 136_025_314, url: "https://download.oracle.com/x.dmg" },
   setup: null,
+  license: "https://example.com/license",
+};
+const oracle: DatabaseDriver = {
+  kind: "oracle",
+  name: "Oracle",
+  defaultPort: 1521,
+  tlsPort: null,
+  parameter: ":1",
+  quote: ['"', '"'],
+  limit: "fetch",
+  databaseOptional: false,
+  client: "Oracle Instant Client",
+  extensions: [],
+  schemes: ["oracle"],
 };
 
 async function render(ctx: Record<string, unknown>, agent: { task: number; agent: number } | null = null) {
@@ -25,7 +39,7 @@ async function render(ctx: Record<string, unknown>, agent: { task: number; agent
     root.render(
       <Db.Provider value={databaseApi(ctx as unknown as PanelContext)}>
         <AgentOfTask.Provider value={agent}>
-          <OracleClient />
+          <ClientLibrary driver={oracle} />
         </AgentOfTask.Provider>
       </Db.Provider>,
     ),
@@ -42,8 +56,8 @@ async function render(ctx: Record<string, unknown>, agent: { task: number; agent
 it("downloads the client when it is missing, and shows the download's progress", async () => {
   let status = base;
   const command = vi.fn(async (name: string, args?: unknown) => {
-    if (name === "installOracleClient") {
-      expect(args).toEqual({ from: "download" });
+    if (name === "installClient") {
+      expect(args).toEqual({ kind: "oracle", from: "download" });
       status = { ...base, state: "installing", install: { running: true, done: 68_000_000, total: 136_000_000, error: null } };
     }
     return status;
@@ -89,7 +103,7 @@ it("says nothing in a query view while the client is there", async () => {
   await act(async () =>
     root.render(
       <Db.Provider value={databaseApi({ command } as unknown as PanelContext)}>
-        <OracleClient quiet />
+        <ClientLibrary driver={oracle} quiet />
       </Db.Provider>,
     ),
   );

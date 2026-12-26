@@ -14,12 +14,15 @@ duolo-core.workspace = true
 duolo-plugin-api.workspace = true
 sha2.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 bytes = "1"
 postgres = { version = "0.19", features = ["with-chrono-0_4", "with-uuid-1", "with-serde_json-1"] }
 chrono = "0.4"
 uuid.workspace = true
 postgres-native-tls = "0.5"
+# GaussDB's sign-in (`gauss`).
+hmac = "0.12"
+sha1 = "0.10"
 native-tls = "0.2"
 rusqlite = { version = "0.37", features = ["bundled", "hooks", "limits", "extra_check"] }
 fallible-iterator = "0.2"
@@ -27,12 +30,25 @@ fallible-iterator = "0.2"
 # SQLx's components at one version directly, so its optional SQLite doesn't compete with rusqlite for the system library.
 sqlx-core = { version = "=0.8.6", features = ["_rt-tokio", "_tls-native-tls"] }
 sqlx-mysql = { version = "=0.8.6", features = ["chrono"] }
-tokio = { version = "1", features = ["rt", "time"] }
+tokio = { version = "1", features = ["io-util", "net", "rt", "time"] }
+# Microsoft SQL Server. No `winauth`: signing in is by username and password on every system. TLS is the system's, as
+# for the other drivers, except on macOS (below).
+tiberius = { version = "0.13", default-features = false, features = ["chrono", "tds80"] }
+tokio-util = { version = "0.7", features = ["compat"] }
 futures-util = "0.3"
 # Oracle's own client library (Instant Client) through ODPI-C, which loads it at run time: Duolo starts without it,
 # and `client` finds or installs it when an Oracle connection is first used.
 oracle = "0.6.3"
-ureq.workspace = true
+# Dameng: only its messages (`proto`). Reviewed at this version, a small project that is given passwords: read the
+# changes before raising it.
+dm-rust = { version = "=0.1.1", default-features = false }
+tokio-native-tls = "0.3"
+# ClickHouse is spoken to over HTTP, trusting the certificates the system does, as the other drivers.
+ureq = { workspace = true, features = ["native-tls-no-default"] }
+# Db2: IBM's client library, loaded at run time too.
+libloading = "0.7"
+flate2.workspace = true
+tar = "0.4"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 # OpenSSL linked in on Linux, so the duolo command starts where libssl isn't installed (a fresh WSL distro). It
@@ -40,5 +56,13 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 native-tls = { version = "0.2", features = ["vendored"] }
 
+# macOS's own TLS fails against SQL Server; rustls trusts the same certificates.
+[target.'cfg(target_os = "macos")'.dependencies]
+tiberius = { version = "0.13", default-features = false, features = ["rustls"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+tiberius = { version = "0.13", default-features = false, features = ["native-tls"] }
+
 [dev-dependencies]
+tokio = { version = "1", features = ["macros"] }
 tempfile.workspace = true

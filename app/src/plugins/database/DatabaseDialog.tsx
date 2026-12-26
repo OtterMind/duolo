@@ -7,6 +7,7 @@ import type { Project } from "../../lib/api";
 import "./database.css";
 import {
   databaseApi,
+  isFile,
   targetAddress,
   type DatabaseApi,
   type DatabaseAccess,
@@ -18,12 +19,13 @@ import {
   type DatabaseLibraryEntry,
   type DatabaseRecord,
   type DatabaseResult,
+  type DatabaseServer,
   type DatabaseTarget,
 } from "./api";
 import { useModalFocus } from "../../lib/modal";
 import { composing, kbd, matches } from "../../lib/platform";
 import type { PanelContext } from "../../ui";
-import { AgentOfTask, OracleClient } from "./OracleClient";
+import { AgentOfTask, ClientLibrary } from "./ClientLibrary";
 
 /** The plugin's commands, called as the plugin drawing this window. */
 export const Db = createContext<DatabaseApi | null>(null);
@@ -387,7 +389,7 @@ export function DatabaseDialog({
 
 type Kind = DatabaseDriver["kind"];
 
-/** 连接表单里的各项；从连接地址拆出来的也是这些。 */
+/** The connection form's fields; an address is taken apart into them too. */
 interface Fields {
   kind: Kind;
   host: string;
@@ -397,29 +399,49 @@ interface Fields {
   password: string;
   path: string;
   tls: boolean;
+  /** Whether it goes through an SSH server; the rest is kept while this is off. */
+  ssh: boolean;
+  sshHost: string;
+  sshPort: string;
+  sshUser: string;
+  sshKey: string;
+  sshPassword: string;
 }
 
-const SCHEMES: Record<string, Kind> = {
-  postgres: "postgres",
-  postgresql: "postgres",
-  mysql: "mysql",
-  mariadb: "mariadb",
-  oracle: "oracle",
-  sqlite: "sqlite",
+const EMPTY: Omit<Fields, "kind" | "port"> = {
+  host: "localhost",
+  database: "",
+  user: "",
+  password: "",
+  path: "",
+  tls: false,
+  ssh: false,
+  sshHost: "",
+  sshPort: "",
+  sshUser: "",
+  sshKey: "",
+  sshPassword: "",
 };
+
+/** The port a database listens on by default; some have another for TLS. */
+const usualPort = (driver: DatabaseDriver | undefined, tls: boolean) => String((tls && driver?.tlsPort) || driver?.defaultPort || "");
 
 const isLocal = (host: string) => ["localhost", "127.0.0.1", "::1", "[::1]", ""].includes(host.trim().toLowerCase());
 
 /** Splits an address like `postgres://user:password@host:port/db?sslmode=disable` into the form's fields; `null`
- *  when it can't be read. A relative SQLite path is taken from the project's folder (`root`); without one (the
+ *  when it can't be read. A relative path of a file (SQLite, DuckDB) is taken from the project's folder (`root`); without one (the
  *  window for every connection) it can't be read, never taken from the file system's root. */
 export function parseDatabaseUrl(text: string, root: string, drivers: DatabaseDriver[]): Partial<Fields> | null {
-  const url = text.trim();
-  const scheme = /^([a-z]+):/i.exec(url)?.[1]?.toLowerCase();
-  const kind = scheme ? SCHEMES[scheme] : undefined;
-  if (!kind) return null;
-  if (kind === "sqlite") {
-    let path = decodeURIComponent(url.replace(/^sqlite:(\/\/)?/i, "").replace(/\?.*$/, ""));
+  const url = text.trim().replace(/^jdbc:/i, "");
+  // `mssql+pyodbc://…` names a client library too.
+  const scheme = /^([a-z][a-z0-9]*)(\+[a-z0-9_]+)?:/i.exec(url)?.[1]?.toLowerCase();
+  const driver = scheme ? drivers.find((d) => d.schemes.includes(scheme)) : undefined;
+  if (!driver) return null;
+  const { kind } = driver;
+  if (driver.defaultPort === null) {
+    // With a client library named it is SQLAlchemy's form, where the path starts after the third slash.
+    const start = /^[a-z0-9]+(\+[a-z0-9_]+:(\/\/\/?)?|:(\/\/)?)/i;
+    let path = decodeURIComponent(url.replace(start, "").replace(/\?.*$/, ""));
     if (!path) return null;
     if (!/^([/\\]|[a-z]:)/i.test(path)) {
       if (!root) return null;
@@ -427,39 +449,75 @@ export function parseDatabaseUrl(text: string, root: string, drivers: DatabaseDr
     }
     return { kind, path };
   }
+  // SQL Server's own form keeps everything after the host in properties: `sqlserver://host:1433;database=shop;user=app`.
+  // Db2's puts them after the database: `db2://host:50000/shop:user=app;password=…;`.
+  const parts = kind === "db2" ? url.replace(/^(db2:\/\/[^/]+\/[^:;?]+):/i, "$1;") : url;
+  const [address, ...properties] = kind === "sqlserver" || kind === "db2" ? parts.split(";") : [url];
   let parsed: URL;
+  let part: (v: string) => string;
   try {
-    parsed = new URL(url);
+    parsed = new URL(address);
+    decodeURIComponent(parsed.pathname + parsed.username + parsed.password);
+    part = decodeURIComponent;
   } catch {
     return null;
   }
   const host = parsed.hostname.replace(/^\[(.*)\]$/, "$1");
   if (!host) return null;
-  const query = parsed.searchParams;
-  const ssl = (query.get("sslmode") ?? query.get("ssl-mode") ?? query.get("ssl") ?? "").toLowerCase();
-  const tls = ["disable", "disabled", "false", "0", "off"].includes(ssl) ? false : ssl ? true : !isLocal(host);
+  const options = new Map([...parsed.searchParams].map(([k, v]) => [k.toLowerCase(), v]));
+  for (const property of properties) {
+    const at = property.indexOf("=");
+    // A value with a `;` or `}` in it is written in braces.
+    if (at > 0) options.set(property.slice(0, at).trim().toLowerCase(), property.slice(at + 1).trim().replace(/^\{(.*)\}$/, "$1"));
+  }
+  const option = (...names: string[]) => names.map((n) => options.get(n)).find((v) => v !== undefined) ?? "";
+  const ssl = option("sslmode", "ssl-mode", "ssl", "usessl", "encrypt", "secure", "sslconnection").toLowerCase();
+  const off = ["disable", "disabled", "false", "0", "off", "no", "optional"].includes(ssl);
+  // With TLS on the certificate is always verified: an address that says not to can only mean it off.
+  const unverified = option("trustservercertificate").toLowerCase() === "true";
+  const tls = off || unverified ? false : ssl ? true : !isLocal(host);
+  // ClickHouse's native protocol has ports of its own; Duolo speaks to it over HTTP.
+  const port = kind === "clickhouse" && ["9000", "9440"].includes(parsed.port) ? "" : parsed.port;
   return {
     kind,
     host,
-    port: parsed.port || String(drivers.find((d) => d.kind === kind)?.defaultPort ?? ""),
-    database: decodeURIComponent(parsed.pathname.replace(/^\//, "")),
-    user: decodeURIComponent(parsed.username),
-    password: decodeURIComponent(parsed.password),
+    port: port || usualPort(driver, tls),
+    database: part(parsed.pathname.replace(/^\//, "")) || option("database", "databasename", "initial catalog", ...(kind === "dameng" ? ["schema"] : [])),
+    user: part(parsed.username) || option("user", "username", "uid"),
+    password: part(parsed.password) || option("password", "pwd"),
     tls,
   };
 }
 
-/** 去掉地址里的密码再显示。 */
-const withoutPassword = (url: string) => url.replace(/(\/\/[^:/@]+):[^@]*@/, "$1:••••@");
+/** An address as it is shown, without its password. */
+export const withoutPassword = (url: string) =>
+  url.replace(/(\/\/[^:/@]+):[^@]*@/, "$1:••••@").replace(/([;?&:]\s*(?:password|pwd)\s*=\s*)(\{[^}]*\}|[^;&]*)/gi, "$1••••");
 
 /** The form's fields for a saved connection (its password stays saved, not shown). */
 function fieldsOf(target: DatabaseTarget, drivers: DatabaseDriver[]): Fields {
-  if (target.kind === "sqlite") {
-    return { kind: "sqlite", host: "localhost", port: "", database: "", user: "", password: "", path: target.path, tls: false };
-  }
-  const port = String(target.port || drivers.find((d) => d.kind === target.kind)?.defaultPort || "");
-  return { ...target, port, password: "", path: "" };
+  if (isFile(target)) return { ...EMPTY, kind: target.kind, port: "", path: target.path };
+  const { ssh, ...server } = target;
+  return {
+    ...EMPTY,
+    ...server,
+    port: String(target.port || usualPort(drivers.find((d) => d.kind === target.kind), target.tls)),
+    path: "",
+    ssh: !!ssh,
+    sshHost: ssh?.host ?? "",
+    sshPort: String(ssh?.port ?? ""),
+    sshUser: ssh?.user ?? "",
+    sshKey: ssh?.key ?? "",
+  };
 }
+
+/** Whether two targets lead elsewhere: a saved connection's grants and passwords are tied to its target. */
+const sameTarget = (a: DatabaseTarget, b: DatabaseTarget) => {
+  const parts = (t: DatabaseTarget) => {
+    if (isFile(t)) return [t.kind, t.path];
+    return [t.kind, t.host, t.port, t.database, t.user, t.tls, t.ssh?.host, t.ssh?.port, t.ssh?.user, t.ssh?.key];
+  };
+  return JSON.stringify(parts(a)) === JSON.stringify(parts(b));
+};
 
 /** Adding a connection, or editing a saved one (`editing`): test it, save it, or take it away. In a project, a
  *  new connection is linked to it, a saved one can be linked instead (`linkable`), and editing offers to take it
@@ -507,16 +565,7 @@ function Connect({
   const [fields, setFields] = useState<Fields>(() =>
     editing
       ? fieldsOf(editing.target, drivers)
-      : {
-          kind: drivers[0].kind,
-          host: "localhost",
-          port: String(drivers[0].defaultPort ?? ""),
-          database: "",
-          user: "",
-          password: "",
-          path: "",
-          tls: false,
-        },
+      : { ...EMPTY, kind: drivers[0].kind, port: usualPort(drivers[0], false) },
   );
   /** 自己动过 TLS 开关后，改主机不再自动切换。 */
   const [tlsTouched, setTlsTouched] = useState(!!editing);
@@ -531,8 +580,9 @@ function Connect({
   const [removing, setRemoving] = useState(false);
   const [error, setError] = useState("");
   const first = useRef<HTMLInputElement>(null);
-  const sqlite = fields.kind === "sqlite";
-  const driverName = drivers.find((d) => d.kind === fields.kind)?.name ?? fields.kind;
+  const driver = drivers.find((d) => d.kind === fields.kind);
+  const file = driver?.defaultPort === null;
+  const driverName = driver?.name ?? fields.kind;
   /** A change makes an earlier test result stale. */
   const set = (patch: Partial<Fields>) => {
     setFields((f) => ({ ...f, ...patch }));
@@ -569,37 +619,54 @@ function Connect({
   const chooseKind = (kind: Kind) => {
     const driver = drivers.find((d) => d.kind === kind);
     if (!driver || kind === fields.kind) return;
-    set({ kind, port: String(driver.defaultPort ?? "") });
+    set({ kind, port: usualPort(driver, fields.tls) });
   };
-  const pick = async () => {
+  /** Another port for TLS follows the switch, unless the user entered one. */
+  const withTls = (tls: boolean): Partial<Fields> =>
+    fields.port === usualPort(driver, fields.tls) ? { tls, port: usualPort(driver, tls) } : { tls };
+  const pick = async (field: "path" | "sshKey") => {
+    const databases = [{ name: t("db.file"), extensions: driver?.extensions ?? [] }, { name: "*", extensions: ["*"] }];
     try {
       const file = await open({
         directory: false,
         multiple: false,
-        defaultPath: root || undefined,
-        filters: [{ name: t("db.file"), extensions: ["db", "sqlite", "sqlite3", "db3"] }, { name: "*", extensions: ["*"] }],
+        defaultPath: (field === "path" && root) || undefined,
+        // Private keys have no extension to go by.
+        filters: field === "path" ? databases : undefined,
       });
-      if (file) set({ path: file });
+      if (file) set({ [field]: file });
     } catch (e) {
       setError(errorMessage(t, e));
     }
   };
   /** 名字空着时用的：库名或文件名，和后端一样。 */
-  const autoName = sqlite
+  const autoName = file
     ? (fields.path.split(/[/\\]/).pop() ?? "").replace(/\.[^.]+$/, "")
     : fields.database || fields.host;
-  const target = (): DatabaseTarget =>
-    sqlite
-      ? { kind: "sqlite", path: fields.path.trim() }
-      : {
-          kind: fields.kind as Exclude<Kind, "sqlite">,
-          host: fields.host.trim(),
-          port: Number(fields.port),
-          database: fields.database.trim(),
-          user: fields.user.trim(),
-          tls: fields.tls,
-        };
-  const password = sqlite ? "" : fields.password;
+  const target = (): DatabaseTarget => {
+    if (file) return { kind: fields.kind, path: fields.path.trim() };
+    const server: DatabaseServer = {
+      kind: fields.kind,
+      host: fields.host.trim(),
+      port: Number(fields.port),
+      database: fields.database.trim(),
+      user: fields.user.trim(),
+      tls: fields.tls,
+    };
+    if (fields.ssh) {
+      server.ssh = {
+        host: fields.sshHost.trim(),
+        port: Number(fields.sshPort) || undefined,
+        user: fields.sshUser.trim() || undefined,
+        key: fields.sshKey.trim() || undefined,
+      };
+    }
+    return server;
+  };
+  const secrets = () => ({
+    password: file ? "" : fields.password,
+    ssh_password: !file && fields.ssh ? fields.sshPassword : "",
+  });
   /** What taking the connection away does: out of this project, or deleted from every project linked. */
   const removeNote = () => {
     if (project) return t("db.unlinkNote", { project: project.name, count: project.tasks.length });
@@ -610,9 +677,9 @@ function Connect({
     setBusy(kind);
     setError("");
     try {
-      if (kind === "test") setChecked(await db.test(editing?.id ?? null, target(), password));
-      else if (editing) saved(await db.update(editing.id, name.trim(), target(), password));
-      else saved(await db.add(project ? [project.id] : links, name.trim(), target(), password));
+      if (kind === "test") setChecked(await db.test(editing?.id ?? null, target(), secrets()));
+      else if (editing) saved(await db.update(editing.id, name.trim(), target(), secrets()));
+      else saved(await db.add(project ? [project.id] : links, name.trim(), target(), secrets()));
     } catch (err) {
       setChecked(null);
       setError(errorMessage(t, err));
@@ -720,9 +787,9 @@ function Connect({
               </button>
             ))}
           </div>
-          {fields.kind === "oracle" && <OracleClient />}
+          {driver?.client && <ClientLibrary key={driver.kind} driver={driver} />}
 
-          {sqlite ? (
+          {file ? (
             <label className="db-field">
               <span className="db-label">{t("db.file")}</span>
               <span className="db-row">
@@ -735,7 +802,7 @@ function Connect({
                   placeholder={root ? `${root}/data.db` : undefined}
                   onChange={(e) => set({ path: e.target.value })}
                 />
-                <button type="button" className="btn" onClick={pick}>
+                <button type="button" className="btn" onClick={() => void pick("path")}>
                   <FileSearch size={14} />
                   {t("db.pickFile")}
                 </button>
@@ -754,7 +821,7 @@ function Connect({
                     spellCheck={false}
                     onChange={(e) => {
                       const host = e.target.value;
-                      set(tlsTouched ? { host } : { host, tls: !isLocal(host) });
+                      set(tlsTouched ? { host } : { host, ...withTls(!isLocal(host)) });
                     }}
                   />
                 </label>
@@ -772,9 +839,9 @@ function Connect({
               </div>
               <div className="db-grid2">
                 <label className="db-field">
-                  <span className="db-label">{t(fields.kind === "oracle" ? "db.serviceName" : "db.database")}</span>
+                  <span className="db-label">{t(fields.kind === "oracle" ? "db.serviceName" : driver?.databaseOptional ? "db.defaultSchema" : "db.database")}</span>
                   <input
-                    required
+                    required={!driver?.databaseOptional}
                     className="text-input"
                     value={fields.database}
                     spellCheck={false}
@@ -816,10 +883,86 @@ function Connect({
                 </span>
                 <span className="db-hint">{t(editing ? "db.passwordKeepHint" : "db.passwordHint")}</span>
               </label>
+              <label className="db-tls">
+                <input
+                  type="checkbox"
+                  className="switch"
+                  checked={fields.ssh}
+                  onChange={(e) => set({ ssh: e.target.checked })}
+                />
+                <span>{t("db.ssh.use")}</span>
+              </label>
+              {fields.ssh && (
+                <div className="db-ssh">
+                  <span className="db-hint">{t("db.ssh.hint")}</span>
+                  <div className="db-grid2 db-host-row">
+                    <label className="db-field">
+                      <span className="db-label">{t("db.ssh.host")}</span>
+                      <input
+                        required
+                        className="text-input"
+                        value={fields.sshHost}
+                        spellCheck={false}
+                        placeholder="bastion.example.com"
+                        onChange={(e) => set({ sshHost: e.target.value })}
+                      />
+                    </label>
+                    <label className="db-field">
+                      <span className="db-label">{t("db.ssh.port")}</span>
+                      <input
+                        className="text-input"
+                        inputMode="numeric"
+                        pattern="[0-9]{1,5}"
+                        value={fields.sshPort}
+                        placeholder="22"
+                        onChange={(e) => set({ sshPort: e.target.value.replace(/\D/g, "") })}
+                      />
+                    </label>
+                  </div>
+                  <div className="db-grid2">
+                    <label className="db-field">
+                      <span className="db-label">{t("db.ssh.user")}</span>
+                      <input
+                        className="text-input"
+                        value={fields.sshUser}
+                        spellCheck={false}
+                        autoComplete="off"
+                        onChange={(e) => set({ sshUser: e.target.value })}
+                      />
+                    </label>
+                    <label className="db-field">
+                      <span className="db-label">{t(fields.sshKey.trim() ? "db.ssh.passphrase" : "db.ssh.password")}</span>
+                      <input
+                        type="password"
+                        className="text-input"
+                        autoComplete="new-password"
+                        value={fields.sshPassword}
+                        placeholder={editing ? t("db.passwordKeep") : undefined}
+                        onChange={(e) => set({ sshPassword: e.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <label className="db-field">
+                    <span className="db-label">{t("db.ssh.key")}</span>
+                    <span className="db-row">
+                      <input
+                        className="text-input mono grow"
+                        value={fields.sshKey}
+                        spellCheck={false}
+                        onChange={(e) => set({ sshKey: e.target.value })}
+                      />
+                      <button type="button" className="btn" onClick={() => void pick("sshKey")}>
+                        <FileSearch size={14} />
+                        {t("db.pickFile")}
+                      </button>
+                    </span>
+                  </label>
+                </div>
+              )}
             </>
           )}
 
-          {editing && Object.entries(target()).some(([key, v]) => v !== Reflect.get(editing.target, key)) && (
+          {editing && !sameTarget(target(), editing.target) && (
             <p className="db-warn">{t("db.retarget")}</p>
           )}
           <div className="db-grid2 db-name-row">
@@ -827,7 +970,7 @@ function Connect({
               <span className="db-label">{t("db.name")}</span>
               <input className="text-input" value={name} placeholder={autoName} onChange={(e) => setName(e.target.value)} />
             </label>
-            {!sqlite && (
+            {!file && (
               <label className="db-tls">
                 <input
                   type="checkbox"
@@ -835,7 +978,7 @@ function Connect({
                   checked={fields.tls}
                   onChange={(e) => {
                     setTlsTouched(true);
-                    set({ tls: e.target.checked });
+                    set(withTls(e.target.checked));
                   }}
                 />
                 <span>
@@ -906,6 +1049,7 @@ function Connect({
             {t("db.tested", { driver: driverName, version: checked.version, ms: checked.elapsedMs, count: checked.truncated ? checked.tables + "+" : checked.tables })}
           </small>
         )}
+        {!removing && !busy && checked?.superuser && <small className="db-hint">{t("db.superuser")}</small>}
         <span className="grow" />
         {onCancel && (
           <button type="button" className="btn" onClick={onCancel}>
@@ -1000,7 +1144,7 @@ function Workbench({
           <h3 className="ellipsis">{c.name}</h3>
           <small className="db-address selectable" title={address}>
             {driver} · {address}
-            {c.target.kind !== "sqlite" && c.target.tls && " · TLS"}
+            {!isFile(c.target) && c.target.tls && " · TLS"}
           </small>
         </div>
         <button className="icon-btn" title={t("db.edit")} aria-label={t("db.edit")} onClick={onEdit}>
@@ -1432,10 +1576,7 @@ export function QueryPane({
     return el && el.selectionStart !== el.selectionEnd ? sql.slice(el.selectionStart, el.selectionEnd) : sql;
   };
   // Qualify previews to avoid relying on the session search path.
-  const quote = (name: string) =>
-    c.target.kind === "mysql" || c.target.kind === "mariadb" ? `\`${name.replace(/`/g, "``")}\`` : `"${name.replace(/"/g, '""')}"`;
-  const plain = (schema: string) => ["main", "public", ""].includes(schema);
-  const qualified = (p: TableItem) => (!p.schema ? quote(p.table) : `${quote(p.schema)}.${quote(p.table)}`);
+  const plain = (schema: string) => ["main", "public", "dbo", ""].includes(schema);
   const keyOf = (p: TableItem) => JSON.stringify([p.schema, p.table]);
   const toggle = (p: TableItem) => {
     const key = keyOf(p);
@@ -1452,10 +1593,27 @@ export function QueryPane({
     };
     void describe().catch((e) => setTablesError(errorMessage(t, e)));
   };
-  const preview = (p: TableItem) => {
-    if (running.current) return;
-    const text =
-      c.target.kind === "oracle" ? `SELECT * FROM ${qualified(p)} FETCH FIRST 100 ROWS ONLY` : `SELECT * FROM ${qualified(p)} LIMIT 100`;
+  const [driver, setDriver] = useState<DatabaseDriver>();
+  useEffect(() => {
+    let live = true;
+    db.drivers().then(
+      (all) => live && setDriver(all.find((d) => d.kind === c.target.kind)),
+      (e) => live && setError(errorMessage(t, e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [db, c.target.kind, t]);
+  const preview = async (p: TableItem) => {
+    if (running.current || !driver) return;
+    const [start, end] = driver.quote;
+    const quote = (name: string) => start + name.split(end).join(end + end) + end;
+    const table = p.schema ? `${quote(p.schema)}.${quote(p.table)}` : quote(p.table);
+    const text = {
+      limit: `SELECT * FROM ${table} LIMIT 100`,
+      fetch: `SELECT * FROM ${table} FETCH FIRST 100 ROWS ONLY`,
+      top: `SELECT TOP 100 * FROM ${table}`,
+    }[driver.limit];
     setSql(text);
     dock?.editor();
     void run("query", text);
@@ -1494,7 +1652,7 @@ export function QueryPane({
                   title={t("db.tableHint")}
                   aria-expanded={isOpen}
                   onClick={() => toggle(p)}
-                  onDoubleClick={() => preview(p)}
+                  onDoubleClick={() => void preview(p)}
                 >
                   <ChevronRight size={11} strokeWidth={2.4} className={isOpen ? "is-open" : ""} />
                   <span className="ellipsis">
@@ -1506,7 +1664,7 @@ export function QueryPane({
                   <div className="db-columns-list">
                     {dock && <div className="db-actions">
                       <button onClick={() => dock.reference(p)}>{t("context.add")}</button>
-                      <button disabled={busy} onClick={() => preview(p)}>{t("db.preview")}</button>
+                      <button disabled={busy} onClick={() => void preview(p)}>{t("db.preview")}</button>
                     </div>}
                     {!columns[key] && <small className="db-hint">{t("common.pleaseWait")}</small>}
                     {columns[key]?.map(([name, type]) => (
@@ -1524,7 +1682,7 @@ export function QueryPane({
         </div>
       </aside>
       <section hidden={dock?.tables} className="db-editor">
-        {c.target.kind === "oracle" && active && <OracleClient quiet />}
+        {driver?.client && active && <ClientLibrary driver={driver} quiet />}
         <div className="db-sql-box">
         <pre className="db-sql db-sql-colors" aria-hidden="true" ref={colors}>
           {highlight(sql)}

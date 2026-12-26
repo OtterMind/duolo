@@ -1,7 +1,7 @@
 schema = 1
 id = "duolo.database"
 name = "%db.title%"
-version = "1.2.0"
+version = "1.3.0"
 execution = "program"
 # The tasks' list (task:read) shows who may use a connection; storage keeps the connections, grants who may
 # use them, secrets their passwords. agent:send hands the task's agent a setup command the user chose to give it

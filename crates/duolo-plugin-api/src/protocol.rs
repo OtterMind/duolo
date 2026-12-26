@@ -66,7 +66,8 @@ pub mod method {
     pub const SECRETS_GET: &str = "secrets/get";
     pub const SECRETS_SET: &str = "secrets/set";
     pub const SECRETS_DELETE: &str = "secrets/delete";
-    /// Duolo's saved state as it is on disk, read-only: for a built-in plugin moving its data out of it.
+    /// The projects in Duolo's saved state, as `{"projects": [{"id": …}]}`, for built-in plugins: to drop what they
+    /// keep for projects that are gone.
     pub const LEGACY_STATE: &str = "legacy/state";
     /// A password Duolo kept before a built-in plugin took it over, under one of Duolo's own services in the
     /// system's credential store: read it, or delete it (`LegacySecretParams`).

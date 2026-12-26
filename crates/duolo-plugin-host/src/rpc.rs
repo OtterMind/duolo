@@ -47,6 +47,12 @@ pub fn parse(line: &str, plugin: &str) -> Result<Incoming, ParseError> {
     if line.len() > MAX_MESSAGE_BYTES {
         return Err(ParseError::TooLarge);
     }
+    parse_any_size(line, plugin)
+}
+
+/// [`parse`] for a line from Duolo itself, whose size needs no limit: dropping an answer would leave the one waiting
+/// for it to run out of time.
+pub fn parse_any_size(line: &str, plugin: &str) -> Result<Incoming, ParseError> {
     let Ok(Value::Object(mut message)) = serde_json::from_str::<Value>(line) else {
         return Err(ParseError::NotMessage);
     };

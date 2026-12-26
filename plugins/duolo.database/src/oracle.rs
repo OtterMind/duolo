@@ -1,9 +1,10 @@
 //! Oracle Database, through Oracle's own client library (Instant Client), which `client` finds or installs.
 //! Parameters are bound by position (`:1`, `:2`) and sent apart from the SQL.
 use std::io::Read;
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use crate::model::{Action, Operation};
+use crate::model::{Action, Operation, Server};
 use anyhow::{bail, ensure, Result};
 use duolo_core::t;
 use oracle::sql_type::{Blob, Clob, OracleType, ToSql};
@@ -18,8 +19,7 @@ const TABLES: &str = r#"SELECT owner AS "schema", table_name AS "name", 'TABLE' 
       WHERE owner IN (SELECT username FROM all_users WHERE oracle_maintained = 'N') AND (dropped IS NULL OR dropped = 'NO')
     UNION ALL
     SELECT owner, view_name, 'VIEW' FROM all_views
-      WHERE owner IN (SELECT username FROM all_users WHERE oracle_maintained = 'N')
-    ORDER BY 1, 2"#;
+      WHERE owner IN (SELECT username FROM all_users WHERE oracle_maintained = 'N')"#;
 // Without a schema the session's own: an empty string binds as NULL in Oracle, which NVL replaces.
 const COLUMNS: &str = r#"SELECT c.column_name AS "name",
       c.data_type || CASE
@@ -220,24 +220,14 @@ fn descriptor(host: &str, port: u16, service: &str, tls: bool) -> Result<String>
     ))
 }
 
-pub(super) fn run(
-    host: &str,
-    port: u16,
-    service: &str,
-    user: &str,
-    tls: bool,
-    password: &str,
-    op: &Operation,
-) -> Result<Output> {
-    ensure!(
-        !host.trim().is_empty() && !service.trim().is_empty() && !user.trim().is_empty(),
-        "Missing connection details"
-    );
-    if let Err(e) = crate::client::load() {
+pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) -> Result<Output> {
+    ensure!(!s.database.trim().is_empty(), "Missing connection details");
+    if let Err(e) = crate::client::ORACLE.load() {
         bail!(crate::Refusal(e));
     }
     let deadline = Instant::now() + TIMEOUT;
-    let conn = Connector::new(user, password, descriptor(host.trim(), port, service.trim(), tls)?)
+    let (host, port) = via.map_or_else(|| (s.host.trim().to_owned(), s.port), |a| (a.ip().to_string(), a.port()));
+    let conn = Connector::new(&s.user, password, descriptor(&host, port, s.database.trim(), s.tls)?)
         .driver_name("Duolo")
         .connect()
         .map_err(|e| message(e.into()))?;

@@ -12,7 +12,7 @@ use rusqlite::{params_from_iter, Batch, Connection, OpenFlags};
 use super::{hex, statement, Output, Paging, TIMEOUT};
 
 pub(super) fn run(path: &Path, op: &Operation) -> Result<Output> {
-    ensure!(path.is_absolute() && path.is_file(), "Select an existing SQLite database file");
+    ensure!(path.is_absolute() && path.is_file(), "{}", duolo_core::tf("db.fileMissing", &[("database", &"SQLite")]));
     let write = op.action == Action::Execute;
     let flags = if write { OpenFlags::SQLITE_OPEN_READ_WRITE } else { OpenFlags::SQLITE_OPEN_READ_ONLY };
     // 不接收 URI 或 CREATE 标志；文件不存在时不能悄悄建一个空数据库。
@@ -38,7 +38,7 @@ pub(super) fn run(path: &Path, op: &Operation) -> Result<Output> {
 fn execute(db: &Connection, op: &Operation) -> Result<Output> {
     let write = op.action == Action::Execute;
     let (sql, values) = statement(op,
-        "SELECT 'main' AS schema, name, type FROM sqlite_schema WHERE type IN ('table','view') AND name NOT GLOB 'sqlite_*' ORDER BY name",
+        "SELECT 'main' AS schema, name, type FROM sqlite_schema WHERE type IN ('table','view') AND name NOT GLOB 'sqlite_*'",
         "SELECT name, type, \"notnull\", pk FROM pragma_table_xinfo(?1) ORDER BY cid", None, "instr(lower(name), lower(?1)) > 0", Paging::Limit);
     if op.action != Action::Schema {
         db.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {

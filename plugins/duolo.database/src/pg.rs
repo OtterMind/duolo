@@ -1,18 +1,21 @@
 use std::error::Error;
+use std::net::SocketAddr;
 
-use crate::model::{Action, Operation};
+use crate::model::{Action, Operation, Server};
 use anyhow::{ensure, Result};
 use bytes::BytesMut;
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
-use duolo_core::t;
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use duolo_core::{t, tf};
 use fallible_iterator::FallibleIterator;
-use postgres::config::SslMode;
-use postgres::types::{to_sql_checked, Format, FromSql, IsNull, ToSql, Type};
-use postgres::{Config, NoTls, Row};
+use postgres::config::{SslMode, SslNegotiation};
+use postgres::error::SqlState;
+use postgres::types::{to_sql_checked, Format, FromSql, IsNull, Kind, ToSql, Type};
+use postgres::{Config, NoTls, Row, SimpleQueryMessage, Transaction};
 use postgres_native_tls::MakeTlsConnector;
 use serde_json::Value;
 
-use super::{hex, statement, Output, Paging, TIMEOUT};
+use super::gauss::SignIn;
+use super::{guard, hex, statement, Output, Paging, MAX_ROWS, TIMEOUT};
 
 // 让 PostgreSQL 按预编译语句的实际类型解析绑定参数（也支持数值、枚举、UUID 和日期）。
 #[derive(Debug)]
@@ -80,69 +83,184 @@ fn numeric(raw: &[u8]) -> Result<String> {
     Ok(text)
 }
 
-fn cell(row: &Row, idx: usize) -> Result<Option<String>> {
+/// What a column holds: its text, or bytes only the server knows how to write.
+enum Cell {
+    Text(Option<String>),
+    Bytes(Vec<u8>),
+}
+
+fn cell(row: &Row, idx: usize) -> Result<Cell> {
     let ty = row.columns()[idx].type_();
+    let Some(Raw(raw)) = row.try_get::<_, Option<Raw>>(idx)? else { return Ok(Cell::Text(None)) };
     macro_rules! display {
         ($t:ty) => {
-            row.try_get::<_, Option<$t>>(idx)?.map(|v| v.to_string())
+            <$t>::from_sql(ty, raw).map_err(|e| anyhow::anyhow!(e))?.to_string()
         };
     }
-    Ok(match *ty {
+    // Dates before year 1 or past what `chrono` holds, `infinity` and 24:00 are left to the server.
+    macro_rules! date {
+        ($t:ty) => {
+            match <$t>::from_sql(ty, raw) {
+                Ok(v) if v.year() > 0 => v.to_string(),
+                _ => return Ok(Cell::Bytes(raw.to_vec())),
+            }
+        };
+    }
+    Ok(Cell::Text(Some(match *ty {
         Type::INT2 => display!(i16),
         Type::INT4 => display!(i32),
         Type::INT8 => display!(i64),
-        Type::NUMERIC => row.try_get::<_, Option<Raw>>(idx)?.map(|r| numeric(r.0)).transpose()?,
+        Type::NUMERIC => numeric(raw)?,
         Type::OID => display!(u32),
         Type::BOOL => display!(bool),
         Type::FLOAT4 => display!(f32),
         Type::FLOAT8 => display!(f64),
         Type::UUID => display!(uuid::Uuid),
-        Type::JSON | Type::JSONB => display!(Value),
-        Type::DATE => display!(NaiveDate),
-        Type::TIME => display!(NaiveTime),
-        Type::TIMESTAMP => display!(NaiveDateTime),
-        Type::TIMESTAMPTZ => display!(DateTime<Utc>),
-        _ if <String as FromSql>::accepts(ty) => row.try_get(idx)?,
-        _ => row.try_get::<_, Option<Raw>>(idx)?.map(|r| hex(r.0)),
-    })
+        Type::BYTEA => hex(raw),
+        // As the server wrote it: parsing would round large numbers and reorder keys. JSONB has its version in front.
+        Type::JSONB => std::str::from_utf8(raw.get(1..).unwrap_or_default())?.to_owned(),
+        Type::JSON | Type::XML => std::str::from_utf8(raw)?.to_owned(),
+        Type::DATE => date!(NaiveDate),
+        Type::TIMESTAMP => date!(NaiveDateTime),
+        Type::TIMESTAMPTZ => date!(DateTime<Utc>),
+        Type::TIME if raw != DAY_END.to_be_bytes() => display!(NaiveTime),
+        _ if matches!(ty.kind(), Kind::Enum(_)) => std::str::from_utf8(raw)?.to_owned(),
+        _ if <String as FromSql>::accepts(ty) => display!(String),
+        _ => return Ok(Cell::Bytes(raw.to_vec())),
+    })))
 }
 
-pub(super) fn run(
-    host: &str,
-    port: u16,
-    db: &str,
-    user: &str,
-    tls: bool,
-    password: &str,
-    op: &Operation,
-) -> Result<Output> {
-    ensure!(!host.trim().is_empty() && !db.trim().is_empty() && !user.trim().is_empty(), "Missing connection details");
+/// `24:00:00` in microseconds, which PostgreSQL allows as a time of day.
+const DAY_END: i64 = 24 * 60 * 60 * 1_000_000;
+
+/// A value on its way back to the server, in the binary form it came in.
+#[derive(Debug)]
+struct Same(Vec<u8>);
+impl ToSql for Same {
+    fn to_sql(&self, _: &Type, out: &mut BytesMut) -> Result<IsNull, Box<dyn Error + Sync + Send>> {
+        out.extend_from_slice(&self.0);
+        Ok(IsNull::No)
+    }
+    fn accepts(_: &Type) -> bool {
+        true
+    }
+    to_sql_checked!();
+}
+
+/// A value of a type not read here (arrays, ranges, intervals, addresses, a database's own types), and its place.
+struct Unread {
+    row: usize,
+    column: usize,
+    ty: Type,
+    value: Same,
+}
+
+/// Has the server write those values as it does in its own tools. Results come in binary form only, and there is no end
+/// to the types a server may have.
+fn write_out(tx: &mut Transaction<'_>, kind: &str, unread: &[Unread]) -> Result<Vec<Option<String>>> {
+    let mut texts = Vec::new();
+    // A statement takes 65535 parameters at most, and some servers fewer.
+    for part in unread.chunks(10_000) {
+        let types: Vec<Type> = part.iter().map(|u| u.ty.clone()).collect();
+        let each: Vec<String> = (1..=part.len())
+            .map(|i| match kind {
+                // Its `format` writes arrays as they are written in SQL.
+                "cockroachdb" => format!("${i}::text"),
+                _ => format!("format('%s', ${i})"),
+            })
+            .collect();
+        let stmt = tx.prepare_typed(&format!("SELECT ARRAY[{}]::text[]", each.join(",")), &types)?;
+        let values: Vec<&(dyn ToSql + Sync)> = part.iter().map(|u| &u.value as _).collect();
+        texts.extend(tx.query_one(&stmt, &values)?.try_get::<_, Vec<Option<String>>>(0)?);
+    }
+    Ok(texts)
+}
+
+/// How long a statement may take and wait, set in the transaction: poolers (PgBouncer, and the ones clouds put in front)
+/// refuse settings sent on connecting, and one set for the session would stay for whoever gets the connection next.
+fn limits(kind: &str) -> &'static str {
+    match kind {
+        // Forked from PostgreSQL before it had the others.
+        "gaussdb" | "opengauss" => "SET LOCAL statement_timeout=15000",
+        // Greenplum 6 is PostgreSQL 9.4, which has no limit for an idle transaction.
+        "greenplum" => "SET LOCAL statement_timeout=15000; SET LOCAL lock_timeout=10000",
+        _ => {
+            "SET LOCAL statement_timeout=15000; SET LOCAL lock_timeout=10000; \
+             SET LOCAL idle_in_transaction_session_timeout=30000"
+        }
+    }
+}
+
+/// The client looks up types it doesn't know with statements it keeps prepared. A pooler gives the server's connection to
+/// others after the transaction, and these with it, where the next one of the same name fails.
+fn forget_lookups(tx: &mut Transaction<'_>) -> Result<()> {
+    let ours = "SELECT name FROM pg_catalog.pg_prepared_statements WHERE name ~ '^s[0-9]+$' AND prepare_time >= now()";
+    let names: Vec<String> = tx
+        .simple_query(ours)?
+        .iter()
+        .filter_map(|m| if let SimpleQueryMessage::Row(row) = m { row.get(0) } else { None })
+        .map(|name| format!("DEALLOCATE {name}"))
+        .collect();
+    Ok(tx.batch_execute(&names.join(";"))?)
+}
+
+pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) -> Result<Output> {
+    let mut tries = 0..5;
+    loop {
+        let result = attempt(s, via, password, op);
+        // A name left on a pooler's connection all the same, by a transaction that failed. It comes up while preparing,
+        // before anything ran, and the next try uses other names.
+        let taken = result.as_ref().is_err_and(|e| {
+            e.downcast_ref::<postgres::Error>().and_then(|e| e.code()) == Some(&SqlState::DUPLICATE_PSTATEMENT)
+        });
+        if !taken || tries.next().is_none() {
+            return result;
+        }
+    }
+}
+
+fn attempt(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) -> Result<Output> {
+    ensure!(!s.database.trim().is_empty(), "Missing connection details");
+    if op.action == Action::Query {
+        if let Some(name) = guard::reaches_out(&op.sql) {
+            anyhow::bail!("{}", tf("db.sideEffect", &[("name", &name)]));
+        }
+    }
     let mut cfg = Config::new();
-    cfg.host(host)
-        .port(port)
-        .dbname(db)
-        .user(user)
+    if let Some(tunnel) = via {
+        // `host` stays the name the certificate is checked against.
+        cfg.hostaddr(tunnel.ip());
+    }
+    cfg.host(&s.host)
+        .port(via.map_or(s.port, |a| a.port()))
+        .dbname(&s.database)
+        .user(&s.user)
         .password(password)
-        .connect_timeout(TIMEOUT)
-        .options("-c statement_timeout=15000 -c lock_timeout=10000 -c idle_in_transaction_session_timeout=30000");
-    let mut client = if tls {
-        cfg.ssl_mode(SslMode::Require).connect(MakeTlsConnector::new(native_tls::TlsConnector::new()?))?
-    } else {
-        cfg.ssl_mode(SslMode::Disable).connect(NoTls)?
+        .connect_timeout(TIMEOUT);
+    let tls = s.tls.then(|| native_tls::TlsConnector::new().map(MakeTlsConnector::new)).transpose()?;
+    let mut client = match (s.driver.kind, tls) {
+        ("gaussdb" | "opengauss", tls) => {
+            // Without TLS too, for the client to go through `SignIn`: "direct" is TLS without asking the server first.
+            let negotiation = if tls.is_some() { SslNegotiation::Postgres } else { SslNegotiation::Direct };
+            cfg.ssl_mode(SslMode::Require).ssl_negotiation(negotiation).connect(SignIn(tls))?
+        }
+        (_, Some(tls)) => cfg.ssl_mode(SslMode::Require).connect(tls)?,
+        (_, None) => cfg.ssl_mode(SslMode::Disable).connect(NoTls)?,
     };
     let mut tx = client.build_transaction().read_only(op.action != Action::Execute).start()?;
+    tx.batch_execute(limits(s.driver.kind))?;
     let (sql, values) = statement(op,
-        "SELECT table_schema::text AS schema, table_name::text AS name, table_type::text AS type FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema') ORDER BY 1,2",
+        "SELECT table_schema::text AS schema, table_name::text AS name, table_type::text AS type FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')",
         "SELECT c.column_name::text AS name, c.data_type::text AS type, c.is_nullable::text AS nullable,
-                EXISTS (SELECT 1 FROM pg_catalog.pg_index i
-                        JOIN pg_catalog.pg_class r ON r.oid=i.indrelid
+                EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k
+                        JOIN pg_catalog.pg_class r ON r.oid=k.conrelid
                         JOIN pg_catalog.pg_namespace n ON n.oid=r.relnamespace
                         JOIN pg_catalog.pg_attribute a ON a.attrelid=r.oid
-                        WHERE i.indisprimary AND n.nspname=c.table_schema AND r.relname=c.table_name
-                          AND a.attname=c.column_name AND a.attnum=ANY(i.indkey[0:i.indnkeyatts-1])) AS pk
-         FROM information_schema.columns c WHERE c.table_name=$1 AND c.table_schema=$2 ORDER BY c.ordinal_position", Some(op.schema.as_deref().unwrap_or("public")), "strpos(lower(name), lower($1)) > 0", Paging::Limit);
+                        WHERE k.contype='p' AND n.nspname=c.table_schema AND r.relname=c.table_name
+                          AND a.attname=c.column_name AND a.attnum = ANY (k.conkey)) AS pk
+         FROM information_schema.columns c WHERE c.table_name=$1 AND c.table_schema=COALESCE(NULLIF($2::text,''), current_schema()::text) ORDER BY c.ordinal_position", Some(op.schema.as_deref().unwrap_or("")), "strpos(lower(name), lower($1)) > 0", Paging::Limit);
     let stmt = tx.prepare(&sql)?;
-    // 只读事务挡不住所有副作用（例如 `COPY … TO`）。查询必须返回结果列，和 MySQL 一样。
+    // A read-only transaction doesn't hold back everything (`COPY … TO`): a query must return columns, as for MySQL.
     ensure!(op.action != Action::Query || !stmt.columns().is_empty(), "{}", t("db.queryNeedsRows"));
     let params: Vec<_> = values
         .into_iter()
@@ -155,20 +273,68 @@ pub(super) fn run(
         })
         .collect();
     let mut out = Output { columns: stmt.columns().iter().map(|c| c.name().to_owned()).collect(), ..Output::default() };
-    {
+    let mut unread = Vec::new();
+    let mut read = |row: Row, out: &mut Output| -> Result<bool> {
+        let mut cells = Vec::with_capacity(row.len());
+        let mut later = Vec::new();
+        for column in 0..row.len() {
+            cells.push(match cell(&row, column)? {
+                Cell::Text(text) => text,
+                // What it stays if the server can't write it.
+                Cell::Bytes(bytes) => {
+                    let text = hex(&bytes);
+                    let ty = row.columns()[column].type_().clone();
+                    later.push(Unread { row: out.rows.len(), column, ty, value: Same(bytes) });
+                    Some(text)
+                }
+            });
+        }
+        let kept = out.push(cells);
+        if kept {
+            unread.append(&mut later);
+        }
+        Ok(kept)
+    };
+    if op.action == Action::Execute {
         let mut rows = tx.query_raw(&stmt, params.iter())?;
         while let Some(row) = rows.next()? {
-            if !out.truncated
-                && !out.push((0..row.len()).map(|idx| cell(&row, idx)).collect::<Result<_>>()?)
-                && op.action != Action::Execute
-            {
+            if !out.truncated {
+                read(row, &mut out)?;
+            }
+        }
+        out.affected = rows.rows_affected();
+    } else {
+        // The server is asked for one row more than fits, not for all there are: it would send them all before the
+        // connection can be used again.
+        let params: Vec<&(dyn ToSql + Sync)> = params.iter().map(|p| p as _).collect();
+        let portal = tx.bind(&stmt, &params)?;
+        let mut rows = tx.query_portal_raw(&portal, MAX_ROWS as i32 + 1)?;
+        while let Some(row) = rows.next()? {
+            if !read(row, &mut out)? {
                 break;
             }
         }
-        if op.action == Action::Execute {
-            out.affected = rows.rows_affected();
-        }
+    }
+    // Behind a pooler the server's connection goes on to others: nothing prepared stays on it.
+    let looked_up = stmt.params().iter().chain(stmt.columns().iter().map(|c| c.type_()));
+    let looked_up = looked_up.into_iter().any(|ty| Type::from_oid(ty.oid()).is_none());
+    drop(stmt);
+    if looked_up {
+        forget_lookups(&mut tx)?;
     }
     tx.commit()?;
+    if !unread.is_empty() {
+        // Apart from the statement, which this can't undo any more.
+        let written = (|| {
+            let mut tx = client.build_transaction().read_only(true).start()?;
+            tx.batch_execute(limits(s.driver.kind))?;
+            let texts = write_out(&mut tx, s.driver.kind, &unread)?;
+            tx.commit()?;
+            anyhow::Ok(texts)
+        })();
+        for (at, text) in unread.iter().zip(written.unwrap_or_default()) {
+            out.rows[at.row][at.column] = text;
+        }
+    }
     Ok(out)
 }

@@ -257,17 +257,16 @@ pub fn create(path: &str, worktree: &str, distro: Option<&str>, folder: bool) ->
 /// Whether both are one name on the disk: `readme.md` and `README.md` where case doesn't count. A link and the file it
 /// leads to are two.
 fn same_entry(a: &Path, b: &Path) -> bool {
-    if a.to_string_lossy().to_lowercase() != b.to_string_lossy().to_lowercase() {
-        return false;
-    }
     #[cfg(unix)]
-    {
+    let same_file = {
         use std::os::unix::fs::MetadataExt;
         let id = |path: &Path| path.symlink_metadata().map(|meta| (meta.dev(), meta.ino())).ok();
         id(a).is_some() && id(a) == id(b)
-    }
+    };
+    // No file ids to compare there without opening both: the names decide.
     #[cfg(not(unix))]
-    true
+    let same_file = true;
+    same_file && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
 /// Renames or moves a file or folder; never over another one.

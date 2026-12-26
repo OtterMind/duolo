@@ -506,7 +506,14 @@ host_commands! {
 
     /// Creates a folder as a project (a new git repository), in `~/DuoloProjects` when `parent` is empty.
     fn create_project_folder(host, name: String, parent: Option<String>) -> String {
-        let parent = parent.map(PathBuf::from).unwrap_or_else(projects_dir);
+        let parent = match parent {
+            Some(parent) => PathBuf::from(parent),
+            None => {
+                let dir = projects_dir();
+                duolo_core::storage::make_dir(&dir)?;
+                dir
+            }
+        };
         Ok(host.engine().create_project_folder(&parent, &name)?.0)
     }
 

@@ -825,8 +825,8 @@ fn start_clone(state: &Arc<HostState>, name: Option<&str>, url: Option<&str>, ur
                 continue;
             }
             if let Some(parent) = dest.parent() {
-                if let Err(err) = std::fs::create_dir_all(parent) {
-                    cloned = Err(err.into());
+                if let Err(err) = duolo_core::storage::make_dir(parent) {
+                    cloned = Err(err);
                     break;
                 }
             }

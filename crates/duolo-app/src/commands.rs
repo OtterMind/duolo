@@ -631,6 +631,9 @@ pub struct StorageView {
     is_default: bool,
 }
 
+/// Tells the UI to ask again where new projects go.
+pub const STORAGE_CHANGED: &str = "storage-changed";
+
 fn storage_view(paths: &duolo_core::Paths) -> StorageView {
     let chosen = paths.storage_dir();
     let is_default = chosen.is_none();
@@ -646,9 +649,11 @@ pub fn storage_location(state: State<'_, AppState>) -> StorageView {
 /// `dir` empty: back to the usual places. On a thread of its own: an unplugged or network drive can take long.
 #[tauri::command]
 pub async fn set_storage_location(app: AppHandle, dir: Option<String>) -> Res<StorageView> {
+    let ui = app.clone();
     blocking(app, move |state| {
         let paths = state.paths();
         duolo_core::storage::choose(paths, dir.as_deref().map(std::path::Path::new))?;
+        let _ = ui.emit(STORAGE_CHANGED, ());
         Ok(storage_view(paths))
     })
     .await
@@ -834,6 +839,7 @@ pub async fn clone_project(
     if dest.exists() {
         return Err(UserError::PathExists { path: dest.display().to_string() }.into());
     }
+    duolo_core::storage::make_dir(&host::projects_dir())?;
     clone_to(app, &state, url, dest.clone(), on_progress).await?;
     Ok(state.engine().add_project(&dest)?.0)
 }
@@ -889,7 +895,7 @@ pub async fn clone_into_group(
         return Err(UserError::NotAFolder { path: group.to_string() }.into());
     }
     let folder = host::projects_dir().join(group);
-    std::fs::create_dir_all(&folder).map_err(anyhow::Error::from)?;
+    duolo_core::storage::make_dir(&folder)?;
     let dest = folder.join(name);
     // Cloned already, by a try at these same repositories that stopped at a later one: used as it is, so trying again
     // goes on from there (a clone that fails leaves nothing behind).

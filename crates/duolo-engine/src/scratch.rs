@@ -31,7 +31,7 @@ impl Engine {
         }
         let dir = parent.join(SCRATCH_FOLDER);
         // A folder left from before (the project was removed) is used again, files and all.
-        std::fs::create_dir_all(&dir)?;
+        duolo_core::storage::make_dir(&dir)?;
         // The folder itself, even inside a repository (dotfiles kept in the home folder): never that repository.
         let (id, _) = self.add_project_as(&dir, false)?;
         self.update(|state| {
@@ -158,6 +158,22 @@ mod tests {
             assert!(matches!(err.downcast_ref(), Some(UserError::StorageUnavailable { .. })), "{err:#}");
         }
         assert_eq!(engine.state().tasks.len(), 1);
+    }
+
+    /// The first use of each makes its folder there: said the same way, not as the system's error.
+    #[test]
+    fn the_projects_duolo_makes_say_when_the_storage_folder_is_gone() {
+        let (dir, mut engine, _) = engine_with_repo();
+        let gone = dir.path().join("gone");
+        std::fs::write(&gone, "").unwrap();
+        let parent = gone.join("DuoloProjects");
+        for err in [
+            engine.scratch_project_in(&parent).unwrap_err(),
+            engine.automations_project_in(&parent).unwrap_err(),
+            engine.open_bot_in(&parent).unwrap_err(),
+        ] {
+            assert!(matches!(err.downcast_ref(), Some(UserError::StorageUnavailable { .. })), "{err:#}");
+        }
     }
 
     #[test]

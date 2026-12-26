@@ -282,7 +282,12 @@ fn main() {
             {
                 let id = app.config().identifier.clone();
                 let paths = host.paths().clone();
-                thread::spawn(move || platform::follow_moved_app(&id, &paths));
+                let handle = app.handle().clone();
+                thread::spawn(move || {
+                    platform::follow_moved_app(&id, &paths);
+                    // The add-project form may have asked where projects go before that was decided.
+                    let _ = handle.emit(commands::STORAGE_CHANGED, ());
+                });
             }
             duolo_host::start_loops(host, ui);
             voice_key::start(app.handle().clone());

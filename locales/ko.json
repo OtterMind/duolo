@@ -1845,7 +1845,7 @@
   "db.selectionHint": "선택한 부분만 실행됩니다",
   "db.copyTable": "표로 복사(스프레드시트에 붙여넣기 가능)",
   "db.copied": "복사됨",
-  "db.tableHint": "더블클릭하면 처음 100행을 봅니다",
+  "db.tableHint": "두 번 클릭하여 테이블 미리 보기",
   "db.noneHint": "에이전트에게 이 연결이 보이지 않습니다",
   "db.readHint": "조회만 가능, 변경 불가",
   "db.writeHint": "조회와 변경 모두 가능",

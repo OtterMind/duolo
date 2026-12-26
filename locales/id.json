@@ -1845,7 +1845,7 @@
   "db.selectionHint": "Jika ada pilihan, hanya bagian terpilih yang dijalankan",
   "db.copyTable": "Salin sebagai tabel (bisa ditempel ke spreadsheet)",
   "db.copied": "Disalin",
-  "db.tableHint": "Klik dua kali untuk melihat 100 baris pertama",
+  "db.tableHint": "Klik dua kali untuk melihat pratinjau tabel",
   "db.noneHint": "Agen tidak melihat koneksi ini",
   "db.readHint": "Bisa membaca, tidak bisa mengubah",
   "db.writeHint": "Bisa membaca dan mengubah data",

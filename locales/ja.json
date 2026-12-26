@@ -1845,7 +1845,7 @@
   "db.selectionHint": "選択中は選択部分だけを実行",
   "db.copyTable": "表としてコピー（スプレッドシートに貼り付け可）",
   "db.copied": "コピーしました",
-  "db.tableHint": "ダブルクリックで先頭 100 行を表示",
+  "db.tableHint": "ダブルクリックしてテーブルをプレビュー",
   "db.noneHint": "エージェントからこの接続は見えません",
   "db.readHint": "照会のみ、変更不可",
   "db.writeHint": "照会も変更も可",

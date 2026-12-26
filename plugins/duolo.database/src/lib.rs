@@ -196,6 +196,62 @@ impl Output {
         self.cut = self.cut.iter().filter(|at| at[1] == column).map(|at| [at[0], 0]).collect();
         self.truncated = false;
     }
+
+    /// A control character can take six bytes in JSON. Check the final text, including values the
+    /// server formatted after the rows were collected, before handing it to the plugin host.
+    fn fit_reply(&mut self) {
+        // Room for the RPC envelope and the fixed fields of Output. Each cell also needs delimiters
+        // and possibly a [row, column] marker in cut.
+        let mut left = duolo_plugin_api::protocol::MAX_MESSAGE_BYTES - 4096;
+        for name in &self.columns {
+            left = left.saturating_sub(3 + json_bytes(name));
+        }
+        for (i, row) in self.rows.iter_mut().enumerate() {
+            let overhead = 3 + 20 * row.len();
+            let needed = overhead + row.iter().flatten().map(|text| json_bytes(text)).sum::<usize>();
+            if needed <= left {
+                left -= needed;
+                continue;
+            }
+            // A later row belongs on the next page. The first must fit even if it is a single
+            // expanded cell, so shorten its values instead.
+            if i == 0 {
+                let share = left.saturating_sub(overhead) / row.len().max(1);
+                for (column, value) in row.iter_mut().enumerate() {
+                    let Some(text) = value else { continue };
+                    let mut budget = share;
+                    let end = text
+                        .bytes()
+                        .take_while(|&b| {
+                            let Some(rest) = budget.checked_sub(json_width(b)) else { return false };
+                            budget = rest;
+                            true
+                        })
+                        .count();
+                    if shorten(text, end) && !self.cut.contains(&[0, column]) {
+                        self.cut.push([0, column]);
+                    }
+                }
+            }
+            let keep = i.max(1);
+            self.truncated |= self.rows.len() > keep;
+            self.rows.truncate(keep);
+            self.cut.retain(|at| at[0] < keep);
+            break;
+        }
+    }
+}
+
+fn json_width(byte: u8) -> usize {
+    match byte {
+        b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 8 | 12 => 2,
+        0..=31 => 6,
+        _ => 1,
+    }
+}
+
+fn json_bytes(text: &str) -> usize {
+    text.bytes().map(json_width).sum()
 }
 
 pub fn run(connection: &Connection, secrets: &Secrets, op: &Operation, access: Access) -> Result<Output> {
@@ -244,6 +300,7 @@ pub fn run(connection: &Connection, secrets: &Secrets, op: &Operation, access: A
         Err(e) => Refusal::failed(format!("{e:#}")),
     })?;
     output.only_cell();
+    output.fit_reply();
     output.elapsed_ms = start.elapsed().as_millis() as u64;
     Ok(output)
 }

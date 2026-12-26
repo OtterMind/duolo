@@ -1845,7 +1845,7 @@
   "db.selectionHint": "Con texto seleccionado, solo se ejecuta la selección",
   "db.copyTable": "Copiar como tabla (para pegar en hojas de cálculo)",
   "db.copied": "Copiado",
-  "db.tableHint": "Doble clic para ver las primeras 100 filas",
+  "db.tableHint": "Haz doble clic para ver una vista previa de la tabla",
   "db.noneHint": "Los agentes no ven esta conexión",
   "db.readHint": "Puede consultar, no cambiar datos",
   "db.writeHint": "Puede consultar y cambiar datos",

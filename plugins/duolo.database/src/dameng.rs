@@ -19,7 +19,7 @@ use tokio::net::TcpStream;
 use tokio::time::{timeout_at, Instant};
 
 use super::guard::one_query;
-use super::{hex, statement, Output, Paging, MAX_BYTES, TIMEOUT};
+use super::{hex, statement, timed_out, Output, Paging, MAX_BYTES, TIMEOUT};
 use crate::model::{Action, Operation, Server};
 
 // Dameng's own schemas are left out. `owner` is the schema, which a user may have several of.
@@ -403,7 +403,10 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
         }
         Ok(out)
     };
-    runtime.block_on(async { timeout_at(deadline, work).await? })
+    let Ok(result) = runtime.block_on(async { timeout_at(deadline, work).await }) else {
+        bail!(timed_out(TIMEOUT));
+    };
+    result
 }
 
 #[cfg(test)]

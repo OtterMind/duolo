@@ -1845,7 +1845,7 @@
   "db.selectionHint": "Seçim varsa yalnızca seçili kısım çalışır",
   "db.copyTable": "Tablo olarak kopyala (elektronik tablolara yapıştırılabilir)",
   "db.copied": "Kopyalandı",
-  "db.tableHint": "İlk 100 satırı görmek için çift tıklayın",
+  "db.tableHint": "Tabloyu önizlemek için çift tıklayın",
   "db.noneHint": "Ajanlar bu bağlantıyı görmez",
   "db.readHint": "Sorgulayabilir, değiştiremez",
   "db.writeHint": "Sorgulayabilir ve değiştirebilir",

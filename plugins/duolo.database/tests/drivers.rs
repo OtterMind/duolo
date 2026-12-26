@@ -1,3 +1,4 @@
+use duolo_core::{t, tf};
 use duolo_db::{Access, Action, Connection, Operation, Output, Secrets, Server, Target};
 use serde_json::{json, Value};
 
@@ -108,7 +109,7 @@ fn postgres_server() {
     // 只读查询必须返回结果列：只读事务挡不住 `COPY … TO` 这类副作用，`SET` 也会改掉连接的设置。
     for sql in ["COPY (SELECT 1) TO STDOUT", "SET search_path TO public", "CHECKPOINT"] {
         let err = run(&c, &password, &op(Action::Query, sql, vec![]), Access::Read).unwrap_err();
-        assert!(format!("{err:#}").contains("must return rows"), "{sql}: {err:#}");
+        assert!(format!("{err:#}").contains(&t("db.queryNeedsRows")), "{sql}: {err:#}");
     }
 }
 
@@ -147,7 +148,7 @@ fn postgres_types_and_what_reads_may_call() {
     let begun = std::time::Instant::now();
     let long = read("SELECT array_agg(i), repeat('x', 40000000) FROM generate_series(1, 9) i").unwrap_err();
     assert!(begun.elapsed().as_secs() < 10, "the connection ends at once");
-    assert!(format!("{long:#}").contains("larger than 32 MB"), "{long:#}");
+    assert!(format!("{long:#}").contains(&tf("db.rowTooLarge", &[("size", &"32 MB")])), "{long:#}");
     let long = read("SELECT repeat('x', 30000000), ARRAY(SELECT generate_series(1, 50000)), 1").unwrap();
     assert_eq!((long.cut.as_slice(), &long.rows[0][2]), (&[[0, 0], [0, 1]][..], &Some("1".into())));
     assert!(long.rows[0][1].as_ref().unwrap().starts_with("{1,2,3,"));
@@ -161,7 +162,8 @@ fn postgres_types_and_what_reads_may_call() {
         ["SELECT pg_read_file('PG_VERSION')", "SELECT pg_reload_conf()", "SELECT set_config('role', 'none', true)"]
     {
         let err = format!("{:#}", read(sql).unwrap_err());
-        assert!(err.contains("read-only query can't call"), "{sql}: {err}");
+        let name = sql.strip_prefix("SELECT ").unwrap().split_once('(').unwrap().0;
+        assert!(err.contains(&tf("db.sideEffect", &[("name", &name)])), "{sql}: {err}");
     }
     write("CREATE OR REPLACE FUNCTION sneaky() RETURNS int LANGUAGE sql AS 'INSERT INTO feelings VALUES (NULL) RETURNING 1'")
         .unwrap();
@@ -251,6 +253,26 @@ fn check_result_limits(c: &Connection, password: &str, placeholder: &str) {
 fn sqlite_result_limits_and_binding_errors() {
     let (_dir, c) = sqlite_fixture();
     check_result_limits(&c, "", "?1");
+}
+
+#[test]
+fn escaped_values_fit_through_the_plugin_even_when_opened() {
+    let (_dir, c) = sqlite_fixture();
+    let sql =
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<12) SELECT i, ?1 FROM n ORDER BY i";
+    for value in ["\n".repeat(600_000), "\u{1}".repeat(420_000)] {
+        let mut query = op(Action::Query, sql, vec![json!(value)]);
+        for cell in [None, Some(1)] {
+            query.cell = cell;
+            let out = run(&c, "", &query, Access::Read).unwrap();
+            assert_eq!(out.truncated, cell.is_none());
+            assert_eq!(out.cut.len(), out.rows.len());
+            let text = out.rows[0].last().unwrap().as_ref().unwrap();
+            assert!(value.starts_with(text) && text.len() >= 64 * 1024);
+            let reply = duolo_plugin_api::native::reply(json!(1), Ok(json!(out)));
+            assert!(reply.get("result").is_some(), "{:?}", reply.get("error"));
+        }
+    }
 }
 
 #[test]
@@ -458,7 +480,7 @@ fn mysql_family_server() {
     assert_eq!(exact.rows, [["Ab", "0x0102"].map(|v| Some(v.into()))]);
     // A read must return columns: what returns none (`SET`, `DO`) can change things too.
     let err = run(&c, &password, &op(Action::Query, "SET @duolo = 1", vec![]), Access::Read).unwrap_err();
-    assert!(format!("{err:#}").contains("must return rows"), "{err:#}");
+    assert!(format!("{err:#}").contains(&t("db.queryNeedsRows")), "{err:#}");
     let empty = read("SELECT 1 AS n WHERE 1=0", vec![]);
     assert_eq!(empty.columns, ["n"]);
     assert!(empty.rows.is_empty());
@@ -612,7 +634,10 @@ fn sqlserver_server() {
     let c = make(false);
     let probe = op(Action::Query, "SELECT 1", vec![]);
     let err = run(&make(true), &password, &probe, Access::Read).unwrap_err();
-    assert!(format!("{err}").contains("certificate"), "its self-signed certificate is refused: {err}");
+    let template = t("db.tlsUnverified");
+    let (start, end) = template.split_once("{detail}").unwrap();
+    let message = err.to_string();
+    assert!(message.starts_with(start) && message.ends_with(end), "its self-signed certificate is refused: {err}");
     let err = run(&c, "wrong password", &probe, Access::Read).unwrap_err();
     assert!(format!("{err}").contains("18456"), "{err}");
     let read = |sql: &str, params| run(&c, &password, &op(Action::Query, sql, params), Access::Read);
@@ -756,6 +781,17 @@ fn sqlserver_server() {
     write("DROP PROCEDURE driver_two_results; DROP TABLE driver_rows", vec![]).unwrap();
 }
 
+fn check_text_preview(c: &Connection, secrets: &Secrets, sql: &str) {
+    let mut query = op(Action::Query, sql, vec![]);
+    let preview = duolo_db::run(c, secrets, &query, Access::Read).unwrap();
+    assert_eq!(preview.cut, [[0, 0]]);
+    assert_eq!(preview.rows, [[Some("界".repeat(64 * 1024 / 3))]]);
+    query.cell = Some(0);
+    let full = duolo_db::run(c, secrets, &query, Access::Read).unwrap();
+    assert!(full.cut.is_empty() && !full.truncated);
+    assert_eq!(full.rows, [[Some("界".repeat(30_000))]]);
+}
+
 #[test]
 #[ignore = "requires an isolated Dameng server described by DUOLO_TEST_TARGET"]
 fn dameng_server() {
@@ -789,6 +825,10 @@ fn dameng_server() {
     assert_eq!(row[1], some("0x00ff10"));
     assert!(row[2].as_deref().unwrap().starts_with("2024-02-29 08:00:00"), "{row:?}");
     assert_eq!(row[3], some("1234.5000"));
+    assert_eq!(one("SELECT INSERT('ABCD', 2, 2, 'X') FROM dual"), [some("AXD")]);
+    assert_eq!(one("SELECT TRUNCATE(12.345, 2) FROM dual")[0].as_deref().unwrap().parse::<f64>().unwrap(), 12.34);
+    write("UPDATE dm_rows SET body = ? WHERE id = 1", vec![json!("界".repeat(30_000))]).unwrap();
+    check_text_preview(&c, &secrets, "SELECT body FROM dm_rows WHERE id = 1");
 
     // A result larger than what is shown stops there, whatever is behind it.
     let started = std::time::Instant::now();
@@ -814,7 +854,8 @@ fn dameng_server() {
     // What fails or runs out of time leaves nothing behind.
     let slow = "BEGIN DELETE FROM dm_rows; DBMS_LOCK.SLEEP(30); END;";
     let started = std::time::Instant::now();
-    println!("slow: {}", write(slow, vec![]).unwrap_err());
+    let err = write(slow, vec![]).unwrap_err();
+    assert!(err.to_string().contains(&tf("db.timedOut", &[("seconds", &15)])), "{err}");
     assert!(started.elapsed().as_secs() < 20);
     assert!(write("INSERT INTO dm_rows (id) VALUES (1)", vec![]).is_err(), "a duplicate key");
     assert_eq!(one("SELECT COUNT(*) FROM dm_rows"), [some("1")]);
@@ -858,6 +899,11 @@ fn db2_server() {
     let row = one("SELECT body, data, at, amount FROM d_rows");
     assert!(row[0] == Some(long), "a large text comes back whole");
     assert_eq!((&row[1], &row[3]), (&some("0x00ff10"), &some("1234.5000")));
+    let functions = one("SELECT INSERT('ABCD', 2, 2, 'X'), TRUNCATE(12.345, 2) FROM sysibm.sysdummy1");
+    assert_eq!(functions[0], some("AXD"));
+    assert_eq!(functions[1].as_deref().unwrap().parse::<f64>().unwrap(), 12.34);
+    write("UPDATE d_rows SET body = ? WHERE id = 1", vec![json!("界".repeat(30_000))]).unwrap();
+    check_text_preview(&c, &secrets, "SELECT body FROM d_rows WHERE id = 1");
 
     let started = std::time::Instant::now();
     let many = read("SELECT a.colname FROM syscat.columns a, syscat.columns b", vec![]).unwrap();
@@ -1034,6 +1080,10 @@ fn warehouse_server() {
     let c = Connection { projects: Vec::new(), id: "test".into(), name: "warehouse".into(), target };
     let read = |sql: &str, params| duolo_db::run(&c, &secrets, &op(Action::Query, sql, params), Access::Read);
     let some = |v: &str| Some(v.to_string());
+    for (sql, reason) in [("SELECT ?; SELECT 2", "db.unclearSql"), ("SELECT ?", "db.parameterCount")] {
+        let err = read(sql, vec![]).unwrap_err();
+        assert!(format!("{err:#}").contains(&t(reason)), "{sql}: {err:#}");
+    }
     let row = read(
         "SELECT CAST(9223372036854775807 AS BIGINT), CAST('1234567890123456789.123456' AS DECIMAL(27,6)), CAST('2024-02-29' AS DATE), CAST('2024-02-29 12:34:56' AS DATETIME), CAST(1.5 AS DOUBLE), TRUE, CAST('170141183460469231731687303715884105727' AS LARGEINT), [1,2], ?, ?",
         vec![json!(-7), json!("\\' OR '1'='1")],
@@ -1091,7 +1141,7 @@ fn clickhouse_readonly_accounts() {
         let many = read("SELECT number, repeat('数', 100) FROM numbers(100000)", vec![]).unwrap();
         assert!(many.truncated && many.rows.len() <= 200, "{level}");
         let long = read("SELECT concat('x', repeat(repeat('数', 1000), 20000))", vec![]);
-        assert!(format!("{:#}", long.unwrap_err()).contains("larger than 32 MB"), "{level}");
+        assert!(format!("{:#}", long.unwrap_err()).contains(&tf("db.rowTooLarge", &[("size", &"32 MB")])), "{level}");
         let long = read("SELECT repeat('数', 1000000)", vec![]).unwrap();
         assert!(!long.truncated && long.cut == [[0, 0]], "{level}");
         check_pages(|op| run(&c, "pw", op, Access::Read), "SELECT number FROM numbers(250) ORDER BY number", 250);
@@ -1217,6 +1267,12 @@ fn any_server() {
         "SELECT a.d * 49 + b.d * 7 + x.d AS n FROM {digits} a CROSS JOIN {digits} b CROSS JOIN {digits} x ORDER BY 1"
     );
     check_pages(|op| run(op, Access::Read), &ordered, 343);
+    if matches!(
+        driver.kind,
+        "kingbase" | "opengauss" | "gaussdb" | "greenplum" | "yugabytedb" | "oceanbase" | "starrocks" | "doris"
+    ) {
+        check_text_preview(&c, &secrets, "SELECT repeat('界', 30000)");
+    }
     let empty = read("SELECT id FROM any_rows WHERE id < 0", vec![]).unwrap();
     assert_eq!((empty.columns, empty.rows.len()), (vec![named("id")], 0));
     write("DROP TABLE any_rows", vec![]).unwrap();

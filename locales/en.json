@@ -1845,7 +1845,7 @@
   "db.selectionHint": "With text selected, only the selection runs",
   "db.copyTable": "Copy as a table (pastes into spreadsheets)",
   "db.copied": "Copied",
-  "db.tableHint": "Double-click to see the first 100 rows",
+  "db.tableHint": "Double-click to preview the table",
   "db.noneHint": "Agents don't see this connection",
   "db.readHint": "Can query, can't change data",
   "db.writeHint": "Can query and change data",

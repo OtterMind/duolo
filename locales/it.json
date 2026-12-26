@@ -1845,7 +1845,7 @@
   "db.selectionHint": "Con testo selezionato viene eseguita solo la selezione",
   "db.copyTable": "Copia come tabella (da incollare nei fogli di calcolo)",
   "db.copied": "Copiato",
-  "db.tableHint": "Doppio clic per vedere le prime 100 righe",
+  "db.tableHint": "Fai doppio clic per vedere l’anteprima della tabella",
   "db.noneHint": "Gli agenti non vedono questa connessione",
   "db.readHint": "Può interrogare, non modificare",
   "db.writeHint": "Può interrogare e modificare",

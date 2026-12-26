@@ -551,10 +551,11 @@ it("turns pages that hold different numbers of rows, and starts over with a new 
     await click("Previous page");
     await click("Previous page");
     expect([range(), firstRow()]).toEqual(["Rows 1–200", "1"]);
-    expect(asked.map((op) => op.offset ?? 0)).toEqual([0, 200, 250, 200, 0]);
+    expect(asked.map((op) => op.offset)).toEqual([undefined, 200, 250, 200, 0]);
     await click("Next page");
     await run();
     expect(range()).toBe("Rows 1–200");
+    expect(asked[asked.length - 1].offset).toBeUndefined();
   } finally {
     await close();
   }

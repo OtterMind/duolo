@@ -1845,7 +1845,7 @@
   "db.selectionHint": "Bei Auswahl wird nur die Auswahl ausgeführt",
   "db.copyTable": "Als Tabelle kopieren (für Tabellenkalkulationen)",
   "db.copied": "Kopiert",
-  "db.tableHint": "Doppelklick zeigt die ersten 100 Zeilen",
+  "db.tableHint": "Doppelklicken, um die Tabellenvorschau zu öffnen",
   "db.noneHint": "Agents sehen diese Verbindung nicht",
   "db.readHint": "Darf abfragen, nicht ändern",
   "db.writeHint": "Darf abfragen und ändern",

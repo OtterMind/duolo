@@ -1845,7 +1845,7 @@
   "db.selectionHint": "Khi có chọn, chỉ chạy phần đã chọn",
   "db.copyTable": "Sao chép dạng bảng (dán vào bảng tính)",
   "db.copied": "Đã sao chép",
-  "db.tableHint": "Nhấp đúp để xem 100 dòng đầu",
+  "db.tableHint": "Nhấp đúp để xem trước bảng",
   "db.noneHint": "Agent không thấy kết nối này",
   "db.readHint": "Được truy vấn, không được sửa",
   "db.writeHint": "Được truy vấn và sửa dữ liệu",

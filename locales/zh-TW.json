@@ -1845,7 +1845,7 @@
   "db.selectionHint": "選取一段時只執行選取的部分",
   "db.copyTable": "複製為表格（可直接貼到試算表）",
   "db.copied": "已複製",
-  "db.tableHint": "按兩下查看前 100 列",
+  "db.tableHint": "按兩下預覽資料表內容",
   "db.noneHint": "Agent 看不到這個連線",
   "db.readHint": "能查，不能改",
   "db.writeHint": "能查也能改資料",

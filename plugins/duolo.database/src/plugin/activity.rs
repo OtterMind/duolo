@@ -275,7 +275,7 @@ impl Database {
                     }
                     _ => return Err(denied()),
                 };
-                self.execute(c, Some(task), op, level, request.clone())?
+                self.execute(c, Some(task), op, level, Some(request.clone()))?
             }
             _ => return Err(denied()),
         };

@@ -278,6 +278,11 @@ fn main() {
                     eprintln!("deleted {swept} images nothing has any more");
                 }
             });
+            #[cfg(windows)]
+            {
+                let id = app.config().identifier.clone();
+                thread::spawn(move || platform::follow_moved_app(&id));
+            }
             duolo_host::start_loops(host, ui);
             voice_key::start(app.handle().clone());
             updater::start(app.handle());

@@ -282,6 +282,7 @@ fn main() {
             voice_key::start(app.handle().clone());
             updater::start(app.handle());
             agent_updates::start(app.handle());
+            duolo_host::stats::start(app.state::<AppState>().host.clone(), platform::PLATFORM);
             // From here on this thread draws the window.
             duolo_engine::held::watch_window_thread();
             Ok(())
@@ -289,6 +290,8 @@ fn main() {
         .on_window_event(|window, event| {
             if let WindowEvent::Focused(focused) = event {
                 window.app_handle().state::<AppState>().alerts.set_focused(*focused);
+                let state = window.app_handle().state::<AppState>();
+                state.host.front.lock().unwrap_or_else(|p| p.into_inner()).set(*focused);
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
@@ -327,6 +330,8 @@ fn main() {
             commands::request_plugin_consent,
             commands::finish_plugin_consent,
             commands::set_keep_awake,
+            commands::usage_sharing,
+            commands::set_share_usage,
             commands::offline_summary,
             commands::set_quit_to_background,
             commands::startup_notices,

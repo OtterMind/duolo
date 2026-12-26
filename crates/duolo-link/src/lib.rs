@@ -33,10 +33,10 @@ use duolo_core::wire::{feature, DesktopMessage, Notice, Overview, OverviewPatch}
 use duolo_core::{Account, Command, Paths, TaskEvent};
 use serde::Serialize;
 
-pub use api::ApiError;
+pub use api::{Api, ApiError};
 pub use desk::{Host, Round};
 
-use crate::api::{api_error, Api};
+use crate::api::api_error;
 use crate::crypto::{Channel, KeyPair};
 use crate::outbox::{Lane, Outbox};
 use crate::saved::{OpenPairing, PhoneRecord, Saved};

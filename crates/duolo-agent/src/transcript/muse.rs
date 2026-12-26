@@ -41,6 +41,18 @@ impl Format for Muse {
         path.file_name().is_some_and(|n| n == "session.jsonl")
     }
 
+    /// The session's metadata, among its first records, names it.
+    fn usage_folder(&self, path: &Path) -> Option<PathBuf> {
+        const LOOK_IN: usize = 50;
+        let lines = super::first_lines(path).take(LOOK_IN);
+        lines.filter_map(|line| serde_json::from_str::<Value>(&line).ok()).flat_map(|v| unwrap_records(&v)).find_map(
+            |entry| {
+                let root = entry.pointer("/payload/record/workspace_root")?.as_str()?;
+                (!root.is_empty()).then(|| PathBuf::from(root))
+            },
+        )
+    }
+
     fn usage_markers(&self) -> &'static [&'static str] {
         &["model_completed", "runtime.session.metadata", "run.model.configured", "runtime.model_reconfigure.completed"]
     }
@@ -168,5 +180,20 @@ mod tests {
         assert_eq!(usages[0].model.as_deref(), Some("llama-4-code"));
         assert_eq!(usages[0].tokens, Tokens { input: 400, cache_read: 600, cache_write: 0, output: 250 });
         assert!(usages[0].key.is_some());
+    }
+
+    #[test]
+    fn the_folder_is_in_the_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("session.jsonl");
+        let meta = json!({
+            "payload_type": "runtime.session.metadata",
+            "payload": {"kind": "metadata", "record": {"workspace_root": "/wt/shop"}}
+        });
+        let frame = json!({"children": [{"record_json": meta.to_string()}]});
+        for line in [meta, frame] {
+            std::fs::write(&file, format!("{}\n{line}\n", json!({"payload_type": "other"}))).unwrap();
+            assert_eq!(Muse.usage_folder(&file), Some(PathBuf::from("/wt/shop")));
+        }
     }
 }

@@ -44,6 +44,13 @@ impl Format for Gemini {
         in_chats && name.starts_with("session-") && (name.ends_with(".jsonl") || name.ends_with(".json"))
     }
 
+    /// `tmp/<project>/.project_root` names the folder of the sessions in `tmp/<project>/chats`.
+    fn usage_folder(&self, path: &Path) -> Option<PathBuf> {
+        let project = path.parent()?.parent()?;
+        let root = std::fs::read_to_string(project.join(".project_root")).ok()?;
+        Some(root.trim()).filter(|root| !root.is_empty()).map(PathBuf::from)
+    }
+
     fn has_whole_file_usage(&self) -> bool {
         true
     }

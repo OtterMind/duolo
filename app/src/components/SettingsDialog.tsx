@@ -55,6 +55,8 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
     "settings.notifyNeedsYou",
     "settings.notifyDone",
     "settings.background",
+    "settings.privacy",
+    "stats.share",
     "settings.onQuit",
     "settings.launchAtLogin",
     "settings.keepAwake",
@@ -519,6 +521,7 @@ function General({ env, onError, accessPath }: { env: Check[] | null; onError(er
       {/* Duolo's notification channels; plugins only decide when to remind (`notify/task`). */}
       <Notifications onError={onError} accessPath={accessPath} />
       <BackgroundSettings onError={onError} />
+      <PrivacySettings onError={onError} />
     </>
   );
 }
@@ -581,6 +584,43 @@ function BackgroundSettings({ onError }: { onError(err: unknown): void }) {
         </label>
         {toggle(t("settings.launchAtLogin"), t("settings.launchAtLoginHint"), settings?.launchAtLogin, api.setLaunchAtLogin, "launchAtLogin")}
         {toggle(t("settings.keepAwake"), t("settings.keepAwakeHint"), settings?.keepAwake, api.setKeepAwake, "keepAwake")}
+      </div>
+    </>
+  );
+}
+
+/** Whether usage statistics are shared; nothing where they are never sent (a development build, a server of one's own). */
+function PrivacySettings({ onError }: { onError(err: unknown): void }) {
+  const { t } = useI18n();
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    api.usageSharing().then((sharing) => setOn(sharing.available ? sharing.on === true : null), onError);
+  }, [onError]);
+  if (on === null) return null;
+  return (
+    <>
+      <div className="settings-group-title">{t("settings.privacy")}</div>
+      <div className="settings-card">
+        <label className="settings-row">
+          <span className="grow">
+            {t("stats.share")}
+            <span className="settings-hint">{t("stats.shareHint")}</span>
+          </span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={on}
+            onChange={(e) => {
+              const next = e.target.checked;
+              setOn(next);
+              api.setShareUsage(next).catch((err) => {
+                onError(err);
+                // It may have been saved all the same: show what it is now.
+                api.usageSharing().then((sharing) => setOn(sharing.on === true), onError);
+              });
+            }}
+          />
+        </label>
       </div>
     </>
   );

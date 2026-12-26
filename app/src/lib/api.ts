@@ -737,6 +737,14 @@ export interface BackgroundSettings {
   keepAwake: boolean;
 }
 
+/** Sharing usage statistics (`view::UsageSharingView`). */
+export interface UsageSharing {
+  /** null: not asked yet, nothing is sent. */
+  on: boolean | null;
+  /** Nothing is ever sent from this build or server: there is nothing to choose. */
+  available: boolean;
+}
+
 /** What quitting does, and what would stop with it (`view::QuitOptionsView`). */
 export interface QuitOptions {
   live: number;
@@ -986,7 +994,7 @@ export interface PluginProblem {
 }
 
 /** One plugin on Settings → Plugins (`PluginInfo` in crates/duolo-plugin-host). */
-export type DesktopPrompt = { kind: "login" } | { kind: "plugin"; plugin: PluginInfo; node: PluginNode | null };
+export type DesktopPrompt = { kind: "login" } | { kind: "shareUsage" } | { kind: "plugin"; plugin: PluginInfo; node: PluginNode | null };
 
 export interface PluginNode {
   state: "ready" | "missing" | "downloading" | "failed" | "unsupported";
@@ -2103,6 +2111,8 @@ export const api = {
   finishPluginConsent: (id: string, fingerprint: string | null) => invoke<void>("finish_plugin_consent", { id, fingerprint }),
   setLoginAsked: () => invoke<void>("set_login_asked"),
   setKeepAwake: (on: boolean) => invoke<void>("set_keep_awake", { on }),
+  usageSharing: () => invoke<UsageSharing>("usage_sharing"),
+  setShareUsage: (on: boolean) => invoke<void>("set_share_usage", { on }),
   offlineSummary: () => invoke<OfflineSummary>("offline_summary"),
 
   /** WSL on this computer, from the registry (nothing elsewhere; nothing is started). */

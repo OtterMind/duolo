@@ -90,12 +90,27 @@ pub struct BackgroundSettingsView {
     pub keep_awake: bool,
 }
 
+/// Sharing usage statistics (Settings → General, the first run).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageSharingView {
+    /// `null`: not asked yet, nothing is sent.
+    pub on: Option<bool>,
+    /// False when nothing is ever sent from here (`crate::stats::available`): there is nothing to choose.
+    pub available: bool,
+}
+
 /// A decision that can only be presented by a visible desktop window.
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum DesktopPrompt {
     Login,
-    Plugin { plugin: Box<PluginInfoView>, node: Option<duolo_plugin_host::NodeInfo> },
+    /// Whether to share usage statistics, for users from before the first run asked.
+    ShareUsage,
+    Plugin {
+        plugin: Box<PluginInfoView>,
+        node: Option<duolo_plugin_host::NodeInfo>,
+    },
 }
 
 /// What quitting does (Settings → General), and what keeps working only while Duolo runs.

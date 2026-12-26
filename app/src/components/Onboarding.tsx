@@ -68,6 +68,12 @@ export function Onboarding({
   const [patrols, setPatrols] = useState<BotHome["patrols"]>([]);
   const [paired, setPaired] = useState<string | null>(null);
 
+  /** Shown on, on the last step, and saved with "Done"; null where nothing is ever sent. */
+  const [shareUsage, setShareUsage] = useState<boolean | null>(null);
+  /** The user set it themselves: saved also when they skip the step. Otherwise skipping is no answer, and they are
+   * asked later (see DesktopPrompts). */
+  const choseSharing = useRef(false);
+
   const [defaults, setDefaults] = useState<{ writer: string; reviewer: string } | null>(null);
   /** The user picked who writes or reviews: later environment checks leave it alone. */
   const picked = useRef(false);
@@ -76,6 +82,7 @@ export function Onboarding({
     api.agentDefaults().then(setDefaults, onError);
     api.botAutonomy().then(setAutonomy, onError);
     api.botHome().then((home) => setPatrols(home.patrols), onError);
+    api.usageSharing().then((sharing) => setShareUsage(sharing.available ? sharing.on !== false : null), onError);
   }, [onError]);
   // The defaults, among the agents the environment check found installed (it may finish after the settings load).
   useEffect(() => {
@@ -98,7 +105,8 @@ export function Onboarding({
     setVisited((v) => new Set(v).add(next));
     setStep(next);
   };
-  const finish = () => {
+  const finish = (skipped: boolean) => {
+    if (shareUsage !== null && (!skipped || choseSharing.current)) void api.setShareUsage(shareUsage).catch(onError);
     // Patrols were seen on the bot step: each is saved as chosen, which also stops the bot's home asking. One after
     // another, as each rewrites the settings file.
     if (visited.has("bot")) {
@@ -106,7 +114,7 @@ export function Onboarding({
     }
     onDone(projects[0]?.id ?? null);
   };
-  const forward = () => (index + 1 < steps.length ? go(steps[index + 1]) : finish());
+  const forward = () => (index + 1 < steps.length ? go(steps[index + 1]) : finish(false));
 
   const agents = agentOptions(env);
   const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? id;
@@ -175,6 +183,17 @@ export function Onboarding({
             {step === "project" && <ProjectStep snap={snap} dragging={dragging} adder={adder} />}
             {step === "bot" && <BotStep autonomy={autonomy} setAutonomy={setAutonomy} patrols={patrols} setPatrols={setPatrols} onError={onError} />}
             {step === "phone" && <PhoneStep onPaired={setPaired} onError={onError} />}
+            {index === steps.length - 1 && shareUsage !== null && (
+              <div className="onboard-list">
+                <label className="onboard-patrol">
+                  <span className="grow">
+                    <span className="onboard-agent-name">{t("stats.share")}</span>
+                    <span className="onboard-agent-status">{t("stats.shareHint")}</span>
+                  </span>
+                  <input type="checkbox" className="switch" checked={shareUsage} onChange={(e) => { choseSharing.current = true; setShareUsage(e.target.checked); }} />
+                </label>
+              </div>
+            )}
           </div>
 
           <div className="onboard-foot">
@@ -184,7 +203,7 @@ export function Onboarding({
               </button>
             )}
             <span className="grow" />
-            <button className="btn onboard-skip" onClick={index + 1 < steps.length ? forward : finish}>
+            <button className="btn onboard-skip" onClick={index + 1 < steps.length ? forward : () => finish(true)}>
               {t("onboard.skip")}
             </button>
             <button className="btn primary" onClick={forward}>

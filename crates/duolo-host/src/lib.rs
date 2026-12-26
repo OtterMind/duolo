@@ -29,6 +29,7 @@ pub mod serve;
 #[cfg(unix)]
 pub mod shell_env;
 mod state;
+pub mod stats;
 pub mod tokens;
 pub mod tools;
 pub mod view;
@@ -52,6 +53,8 @@ pub struct Runtime {
     activity_ui: OnceLock<std::sync::Weak<dyn Ui>>,
     pub confirmations: confirmations::Confirmations,
     pending: Mutex<Vec<reminders::Notice>>,
+    /// When the window was in front, for the usage statistics.
+    pub front: Mutex<stats::Front>,
 }
 
 impl std::ops::Deref for Runtime {
@@ -70,6 +73,7 @@ impl Runtime {
             activity_ui: OnceLock::new(),
             confirmations: Default::default(),
             pending: Default::default(),
+            front: Default::default(),
         }
     }
     /// 连上服务器，等手机来配对、收发（见 `duolo_link`）。没配置服务器时什么也不做。

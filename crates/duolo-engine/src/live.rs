@@ -417,6 +417,8 @@ pub struct Digest {
     pub diff: Option<(u32, u32, u32)>,
     /// 你最后一次给 Agent 发消息的时间（Unix 毫秒），没发过时为 0。
     pub user_at: u64,
+    /// Like `user_at`, without what automations and watched reviews sent in the user's place.
+    pub by_hand_at: u64,
     /// 每个 Agent 最后记下的状态和时间（Unix 毫秒）：重新打开 Duolo、还没恢复时照它显示。
     pub statuses: BTreeMap<u32, (String, u64)>,
     /// 最近一次换账号时开了新会话（[`EventKind::FreshSession`]），之后没再换过写代码的 Agent。
@@ -457,7 +459,7 @@ pub struct FreshSession {
 }
 
 impl Digest {
-    fn apply(&mut self, event: &TaskEvent) {
+    pub(crate) fn apply(&mut self, event: &TaskEvent) {
         self.seq = self.seq.max(event.seq);
         self.at = self.at.max(event.at);
         match &event.kind {
@@ -475,6 +477,9 @@ impl Digest {
                 self.last_from_user = *speaker == Speaker::User;
                 if *speaker == Speaker::User {
                     self.user_at = self.user_at.max(event.at);
+                    if !crate::automation::sent_by_automation(text) && !crate::review_watch::sent_by_watch(text) {
+                        self.by_hand_at = self.by_hand_at.max(event.at);
+                    }
                 }
             }
             EventKind::Prompt { question, detail, options, questions, .. } => {
@@ -708,6 +713,12 @@ impl Engine {
     pub fn touched_at(&mut self, task: TaskId) -> u64 {
         let created = self.state().task(task).map_or(0, |t| t.created_at * 1000);
         self.digest(task).user_at.max(created)
+    }
+
+    /// [`Engine::touched_at`] without what automations and watched reviews sent: when the user last did something in it themselves.
+    pub fn used_at(&mut self, task: TaskId) -> u64 {
+        let created = self.state().task(task).map_or(0, |t| t.created_at * 1000);
+        self.digest(task).by_hand_at.max(created)
     }
 
     /// 任务事件的摘要。第一次要时读一遍事件文件，之后跟着新事件更新。

@@ -1866,6 +1866,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "chrono",
  "duolo-builtins",
  "duolo-chat",
  "duolo-core",
@@ -1879,6 +1880,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "uuid",
  "windows-sys 0.61.2",
 ]
 

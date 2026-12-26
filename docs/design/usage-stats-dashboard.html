@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Duolo 使用统计看板 · 交互设计稿</title>
+<!-- Interactive design draft with sample data; opens offline. Screens: #main, #login, #main-empty, #main-error. -->
+<style>
+body{margin:0;background:#0a0a0c}
+a{color:#e9eaee}a:hover{color:#2bd27a}
+button,select{font:inherit;color:inherit}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid #2bd27a;outline-offset:2px}
+.t{border-collapse:separate;border-spacing:0;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+.t th,.t td{padding:11px 12px;text-align:right;border-bottom:1px solid #26262c;font-weight:400;white-space:nowrap}
+.t thead th{color:#a0a1ab;position:sticky;top:0;background:#151518}
+.t th:first-child{text-align:left}
+.t tbody tr:last-child th,.t tbody tr:last-child td{border-bottom:0}
+.t tbody tr:hover th,.t tbody tr:hover td{background:#1a1a1e}
+input{font:inherit;color:inherit}</style>
+</head>
+<body>
+<div id="app"></div>
+<template id="main">
+<div style="min-height: 100vh; background: #0a0a0c; color: #e9eaee; font-family: Inter, system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 14px; line-height: 1.5">
+<header style="border-bottom: 1px solid #26262c">
+<div style="max-width: 1280px; margin: 0 auto; padding: 10px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px">
+<svg width="26" height="26" viewBox="0 0 63.02 63.02" aria-hidden="true"><circle cx="23.92" cy="31.51" r="23.92" fill="#2bd27a"></circle><circle cx="39.1" cy="31.51" r="21.16" fill="none" stroke="#2bd27a" stroke-width="5.52"></circle></svg>
+<strong style="font-size: 15px; font-weight: 600">Duolo 使用统计</strong>
+<span style="padding: 2px 10px; border: 1px solid #6b5a22; border-radius: 99px; color: #f0c75a; font-size: 12px">示例数据</span>
+<span style="margin-left: auto; color: #a0a1ab; font-size: 13px">admin@example.com</span>
+<a href="Login.dc.html" style="padding: 11px 4px; font-size: 13px">退出</a>
+</div>
+</header>
+<main style="max-width: 1280px; margin: 0 auto; padding: 28px 24px 56px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; margin-bottom: 8px">
+<div style="flex: 1 1 320px">
+<h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.01em">日活和 Token</h1>
+<p style="margin: 4px 0 0; color: #a0a1ab; font-size: 13px">只包含选择分享统计的用户。一个安装是一台电脑，日期按用户当地时间。</p>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px">
+<div style="display: flex; padding: 3px; gap: 2px; border-radius: 10px; background: #1e1e22">
+<sc-for list="{{ranges}}" as="r" hint-placeholder-count="3"><button type="button" aria-pressed="{{r.on}}" onClick="{{r.pick}}" style="min-height: 40px; padding: 0 14px; border: 0; border-radius: 8px; cursor: pointer; font-size: 13px; background: {{r.bg}}">{{r.label}}</button></sc-for>
+</div>
+<x-select aria-label="系统" value="{{platform}}" onChange="{{setPlatform}}" style="min-height: 46px; padding: 0 12px; border: 1px solid #2e2e35; border-radius: 10px; background: #161619; font-size: 13px">
+<x-option value="all">全部系统</x-option><x-option value="mac">macOS</x-option><x-option value="windows">Windows</x-option><x-option value="linux">Linux</x-option>
+</x-select>
+</div>
+</div>
+
+<sc-if value="{{isError}}" hint-placeholder-val="{{false}}">
+<section style="padding: 72px 24px; border: 1px solid #26262c; border-radius: 14px; background: #151518; text-align: center">
+<h2 style="margin: 0; font-size: 18px; font-weight: 600">没能读取统计数据</h2>
+<p style="margin: 8px 0 20px; color: #a0a1ab">服务器没有响应。数据没有丢失，稍后重试即可。</p>
+<button type="button" style="min-height: 44px; padding: 0 20px; border: 0; border-radius: 10px; background: #2bd27a; color: #06150c; font-weight: 600; cursor: pointer">重试</button>
+</section>
+</sc-if>
+<sc-if value="{{isEmpty}}" hint-placeholder-val="{{false}}">
+<section style="padding: 72px 24px; border: 1px solid #26262c; border-radius: 14px; background: #151518; text-align: center">
+<h2 style="margin: 0; font-size: 18px; font-weight: 600">还没有收到统计</h2>
+<p style="margin: 8px auto 0; max-width: 460px; color: #a0a1ab">带统计功能的桌面版发布后，用户选择分享的当天就会有日活。当天的 Token 要等第二天上报后才完整。</p>
+</section>
+</sc-if>
+
+<sc-if value="{{isNormal}}" hint-placeholder-val="{{true}}">
+<section aria-label="概览" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px">
+<sc-for list="{{tiles}}" as="k" hint-placeholder-count="5">
+<div style="padding: 18px 20px; border: 1px solid #26262c; border-radius: 14px; background: #151518">
+<div style="color: #a0a1ab; font-size: 13px">{{k.label}}</div>
+<div style="margin-top: 4px; font-size: 34px; line-height: 1.2; font-weight: 600; letter-spacing: -0.02em">{{k.value}}</div>
+<div style="margin-top: 6px; font-size: 12px; color: #a0a1ab"><span style="color: {{k.tone}}">{{k.delta}}</span> {{k.note}}</div>
+</div>
+</sc-for>
+</section>
+
+<section style="padding: 20px; border: 1px solid #26262c; border-radius: 14px; background: #151518">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px">
+<h2 style="margin: 0; margin-right: auto; font-size: 16px; font-weight: 600">每天活跃安装数</h2>
+<span style="display: flex; align-items: center; gap: 7px; font-size: 13px"><span style="width: 16px; height: 2px; background: #2bd27a"></span>活跃：发过消息或新建任务</span>
+<span style="display: flex; align-items: center; gap: 7px; font-size: 13px; color: #a0a1ab"><span style="width: 16px; height: 2px; background: #85868f"></span>打开过窗口</span>
+</div>
+<div style="display: flex; gap: 10px; margin-top: 18px">
+<div aria-hidden="true" style="width: 40px; height: 200px; display: flex; flex-direction: column; justify-content: space-between; text-align: right; font-size: 11px; line-height: 1; color: #a0a1ab; font-variant-numeric: tabular-nums"><span>{{userTop}}</span><span>{{userMid}}</span><span>0</span></div>
+<div onMouseLeave="{{leave}}" style="position: relative; flex: 1; min-width: 0; height: 200px; border-top: 1px solid #26262c; border-bottom: 1px solid #47474e; box-sizing: border-box">
+<div style="position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid #26262c"></div>
+<svg role="img" aria-label="每天活跃和打开过窗口的安装数，具体数值见每日明细" viewBox="0 0 100 100" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible">
+<path d="{{areaPath}}" fill="#2bd27a" fill-opacity="0.1"></path>
+<path d="{{openPath}}" fill="none" stroke="#85868f" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+<path d="{{activePath}}" fill="none" stroke="#2bd27a" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+</svg>
+<div style="position: absolute; inset: 0; display: flex"><sc-for list="{{cols}}" as="c" hint-placeholder-count="30"><div onMouseEnter="{{c.enter}}" style="flex: 1"></div></sc-for></div>
+<sc-if value="{{hovering}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; top: 0; bottom: 0; left: {{tip.left}}; border-left: 1px solid #85868f; pointer-events: none"></div>
+<div style="position: absolute; left: {{tip.left}}; top: {{tip.dot}}; width: 8px; height: 8px; margin: -6px; border: 2px solid #151518; border-radius: 50%; background: #2bd27a; pointer-events: none"></div>
+<div style="position: absolute; top: 6px; left: {{tip.box}}; z-index: 2; width: 210px; box-sizing: border-box; padding: 10px 12px; border: 1px solid #3d3d47; border-radius: 10px; background: #1e1e22; font-size: 12px; pointer-events: none; white-space: nowrap">
+<div style="margin-bottom: 4px; color: #a0a1ab">{{tip.date}}</div>
+<div><strong style="font-size: 14px">{{tip.active}}</strong> 活跃</div>
+<div><strong style="font-size: 14px">{{tip.opened}}</strong> 打开过窗口</div>
+<div><strong style="font-size: 14px">{{tip.fresh}}</strong> 新增安装</div>
+</div>
+</sc-if>
+</div>
+</div>
+<div aria-hidden="true" style="display: flex; justify-content: space-between; margin: 8px 0 0 50px; font-size: 11px; color: #a0a1ab"><span>{{firstDay}}</span><span>{{midDay}}</span><span>今天</span></div>
+</section>
+
+<section style="padding: 20px; border: 1px solid #26262c; border-radius: 14px; background: #151518">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px">
+<h2 style="margin: 0; margin-right: auto; font-size: 16px; font-weight: 600">每天 Token 用量</h2>
+<div style="display: flex; padding: 3px; gap: 2px; border-radius: 10px; background: #1e1e22">
+<sc-for list="{{metrics}}" as="m" hint-placeholder-count="2"><button type="button" aria-pressed="{{m.on}}" onClick="{{m.pick}}" style="min-height: 38px; padding: 0 12px; border: 0; border-radius: 8px; cursor: pointer; font-size: 13px; background: {{m.bg}}">{{m.label}}</button></sc-for>
+</div>
+</div>
+<div aria-label="只看一个 Agent" style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px">
+<sc-for list="{{legend}}" as="a" hint-placeholder-count="6"><button type="button" aria-pressed="{{a.on}}" onClick="{{a.pick}}" style="display: flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 11px; border: 1px solid {{a.line}}; border-radius: 99px; background: transparent; cursor: pointer; font-size: 13px; opacity: {{a.dim}}"><span style="width: 10px; height: 10px; border-radius: 3px; background: {{a.color}}"></span>{{a.name}}</button></sc-for>
+</div>
+<div style="display: flex; gap: 10px; margin-top: 18px">
+<div aria-hidden="true" style="width: 40px; height: 220px; display: flex; flex-direction: column; justify-content: space-between; text-align: right; font-size: 11px; line-height: 1; color: #a0a1ab; white-space: nowrap; font-variant-numeric: tabular-nums"><span>{{tokenTop}}</span><span>{{tokenMid}}</span><span>0</span></div>
+<div onMouseLeave="{{leave}}" style="position: relative; flex: 1; min-width: 0; height: 220px; border-top: 1px solid #26262c; border-bottom: 1px solid #47474e; box-sizing: border-box">
+<div style="position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid #26262c"></div>
+<div role="img" aria-label="每天各 Agent 的 Token 用量，具体数值见每日明细" style="position: absolute; inset: 0; display: flex">
+<sc-for list="{{cols}}" as="c" hint-placeholder-count="30">
+<div onMouseEnter="{{c.enter}}" style="flex: 1; min-width: 0; height: 100%; padding: 0 1px; box-sizing: border-box; display: flex; justify-content: center; align-items: flex-end; background: {{c.wash}}">
+<div style="width: 100%; max-width: 24px; display: flex; flex-direction: column; gap: {{c.gap}}; border-radius: 4px 4px 0 0; overflow: hidden; opacity: {{c.fade}}"><sc-for list="{{c.segs}}" as="s" hint-placeholder-count="6"><div style="height: {{s.h}}; background: {{s.color}}"></div></sc-for></div>
+</div>
+</sc-for>
+</div>
+<sc-if value="{{hovering}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; top: 6px; left: {{tip.box}}; z-index: 2; width: 210px; box-sizing: border-box; padding: 10px 12px; border: 1px solid #3d3d47; border-radius: 10px; background: #1e1e22; font-size: 12px; pointer-events: none; white-space: nowrap">
+<div style="color: #a0a1ab">{{tip.date}}{{tip.partial}}</div>
+<div style="margin: 2px 0 4px"><strong style="font-size: 14px">{{tip.total}}</strong> 合计</div>
+<sc-for list="{{tip.rows}}" as="x" hint-placeholder-count="6"><div style="display: flex; align-items: center; gap: 8px"><span style="width: 12px; height: 3px; border-radius: 2px; background: {{x.color}}"></span><strong>{{x.value}}</strong><span style="color: #a0a1ab">{{x.name}}</span></div></sc-for>
+</div>
+</sc-if>
+</div>
+</div>
+<div aria-hidden="true" style="display: flex; justify-content: space-between; margin: 8px 0 0 50px; font-size: 11px; color: #a0a1ab"><span>{{firstDay}}</span><span>{{midDay}}</span><span>今天</span></div>
+<p style="margin: 12px 0 0; color: #a0a1ab; font-size: 12px">颜色较浅的最近两天还在上报，数字会继续增加。</p>
+</section>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px">
+<section style="flex: 2 1 560px; min-width: 0; padding: 20px; box-sizing: border-box; border: 1px solid #26262c; border-radius: 14px; background: #151518">
+<h2 style="margin: 0 0 8px; font-size: 16px; font-weight: 600">各 Agent 用量</h2>
+<div style="overflow-x: auto">
+<x-table class="t" style="min-width: 520px">
+<x-thead><x-tr><x-th scope="col" style="width: 26%">Agent</x-th><x-th scope="col" style="width: 16%">Token</x-th><x-th scope="col" style="width: 12%">占比</x-th><x-th scope="col" style="width: 15%">输入</x-th><x-th scope="col" style="width: 16%">缓存读取</x-th><x-th scope="col" style="width: 15%">输出</x-th></x-tr></x-thead>
+<x-tbody><sc-for list="{{agents}}" as="a" hint-placeholder-count="6"><x-tr><x-th scope="row"><span style="display: inline-flex; align-items: center; gap: 8px"><span style="width: 10px; height: 10px; border-radius: 3px; background: {{a.color}}"></span>{{a.name}}</span></x-th><x-td>{{a.total}}</x-td><x-td>{{a.share}}</x-td><x-td>{{a.input}}</x-td><x-td>{{a.cache}}</x-td><x-td>{{a.output}}</x-td></x-tr></sc-for></x-tbody>
+</x-table>
+</div>
+</section>
+<section style="flex: 1 1 300px; min-width: 0; padding: 20px; box-sizing: border-box; border: 1px solid #26262c; border-radius: 14px; background: #151518; display: flex; flex-direction: column; gap: 22px">
+<sc-for list="{{splits}}" as="g" hint-placeholder-count="2">
+<div>
+<h2 style="margin: 0 0 12px; font-size: 16px; font-weight: 600">{{g.title}}</h2>
+<div style="display: flex; flex-direction: column; gap: 10px"><sc-for list="{{g.rows}}" as="x" hint-placeholder-count="3"><div>
+<div style="display: flex; justify-content: space-between; font-size: 13px"><span>{{x.name}}</span><span style="font-variant-numeric: tabular-nums">{{x.value}}</span></div>
+<div style="margin-top: 5px; height: 6px; border-radius: 3px; background: #26262c"><div style="width: {{x.width}}; height: 6px; border-radius: 3px; background: #2bd27a"></div></div>
+</div></sc-for></div>
+</div>
+</sc-for>
+</section>
+</div>
+
+<section style="padding: 20px; border: 1px solid #26262c; border-radius: 14px; background: #151518">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 8px">
+<h2 style="margin: 0; margin-right: auto; font-size: 16px; font-weight: 600">每日明细</h2>
+<span aria-live="polite" style="color: #a0a1ab; font-size: 13px">{{exported}}</span>
+<button type="button" onClick="{{exportCsv}}" style="min-height: 44px; padding: 0 16px; border: 1px solid #2e2e35; border-radius: 10px; background: #1e1e22; cursor: pointer; font-size: 13px">导出 CSV</button>
+</div>
+<div style="max-height: 420px; overflow: auto">
+<x-table class="t" style="min-width: 980px">
+<x-thead><x-tr><x-th scope="col" style="width: 13%">日期</x-th><x-th scope="col" style="width: 7%">活跃</x-th><x-th scope="col" style="width: 7%">打开</x-th><x-th scope="col" style="width: 7%">新增</x-th><x-th scope="col" style="width: 12%">Token</x-th><x-th scope="col" style="width: 10%">Claude Code</x-th><x-th scope="col" style="width: 9%">Codex</x-th><x-th scope="col" style="width: 9%">Antigravity</x-th><x-th scope="col" style="width: 9%">Gemini CLI</x-th><x-th scope="col" style="width: 9%">OpenCode</x-th><x-th scope="col" style="width: 8%">其他</x-th></x-tr></x-thead>
+<x-tbody><sc-for list="{{daily}}" as="d" hint-placeholder-count="10"><x-tr><x-th scope="row">{{d.date}}</x-th><x-td>{{d.active}}</x-td><x-td>{{d.opened}}</x-td><x-td>{{d.fresh}}</x-td><x-td>{{d.total}}</x-td><x-td>{{d.a0}}</x-td><x-td>{{d.a1}}</x-td><x-td>{{d.a2}}</x-td><x-td>{{d.a3}}</x-td><x-td>{{d.a4}}</x-td><x-td>{{d.a5}}</x-td></x-tr></sc-for></x-tbody>
+</x-table>
+</div>
+</section>
+</sc-if>
+</main>
+</div>
+</template>
+<template id="login">
+<div style="min-height: 100vh; box-sizing: border-box; padding: 48px 20px; display: flex; align-items: center; justify-content: center; background: #0a0a0c; color: #e9eaee; font-family: Inter, system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 14px; line-height: 1.6">
+<main style="width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 20px">
+<svg width="40" height="40" viewBox="0 0 63.02 63.02" aria-hidden="true"><circle cx="23.92" cy="31.51" r="23.92" fill="#2bd27a"></circle><circle cx="39.1" cy="31.51" r="21.16" fill="none" stroke="#2bd27a" stroke-width="5.52"></circle></svg>
+
+<sc-if value="{{isEmail}}" hint-placeholder-val="{{true}}">
+<div><h1 style="margin: 0; font-size: 24px; font-weight: 600">Duolo 使用统计</h1><p style="margin: 6px 0 0; color: #a0a1ab">只有管理员可以查看。用你的 Duolo 账号登录。</p></div>
+<form onSubmit="{{sendCode}}" style="display: flex; flex-direction: column; gap: 8px">
+<label for="email" style="font-size: 13px">邮箱</label>
+<input id="email" type="email" autocomplete="email" value="{{email}}" onChange="{{typeEmail}}" style="min-height: 46px; padding: 0 14px; box-sizing: border-box; border: 1px solid #3d3d47; border-radius: 10px; background: #161619">
+<button type="submit" style="margin-top: 8px; min-height: 46px; border: 0; border-radius: 10px; background: #2bd27a; color: #06150c; font-weight: 600; cursor: pointer">发送验证码</button>
+</form>
+</sc-if>
+
+<sc-if value="{{isCode}}" hint-placeholder-val="{{false}}">
+<div><h1 style="margin: 0; font-size: 24px; font-weight: 600">输入验证码</h1><p style="margin: 6px 0 0; color: #a0a1ab">已发送到 {{email}}，10 分钟内有效。</p></div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="code" style="font-size: 13px">6 位数字</label>
+<input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" value="{{code}}" onChange="{{typeCode}}" style="min-height: 52px; padding: 0 14px; box-sizing: border-box; border: 1px solid #3d3d47; border-radius: 10px; background: #161619; font-size: 22px; letter-spacing: 0.3em; font-variant-numeric: tabular-nums">
+<sc-if value="{{canEnter}}" hint-placeholder-val="{{false}}"><a href="Main.dc.html" style="margin-top: 8px; min-height: 46px; display: flex; align-items: center; justify-content: center; border-radius: 10px; background: #2bd27a; color: #06150c; font-weight: 600; text-decoration: none">登录</a></sc-if>
+<sc-if value="{{cannotEnter}}" hint-placeholder-val="{{true}}"><button type="button" disabled="{{incomplete}}" onClick="{{deny}}" style="margin-top: 8px; min-height: 46px; border: 0; border-radius: 10px; background: {{buttonBg}}; color: {{buttonInk}}; font-weight: 600; cursor: pointer">登录</button></sc-if>
+<button type="button" onClick="{{back}}" style="min-height: 44px; border: 0; background: transparent; color: #a0a1ab; cursor: pointer">换一个邮箱</button>
+</div>
+</sc-if>
+
+<sc-if value="{{isDenied}}" hint-placeholder-val="{{false}}">
+<div><h1 style="margin: 0; font-size: 24px; font-weight: 600">这个账号不能查看统计</h1><p style="margin: 6px 0 0; color: #a0a1ab">{{email}} 不在管理员名单里。需要查看的话，请联系负责服务器的同事添加。</p></div>
+<button type="button" onClick="{{back}}" style="min-height: 46px; border: 1px solid #3d3d47; border-radius: 10px; background: #1e1e22; font-weight: 600; cursor: pointer">换一个账号</button>
+</sc-if>
+</main>
+</div>
+</template>
+<script>
+class DCLogic {
+  props = {};
+  setState(next) { Object.assign(this.state, next); draw(); }
+}
+const SCREENS = {
+  main: (() => { const AGENTS = [['Claude Code', '#338ced', 0.5], ['Codex', '#e76624', 0.27], ['Antigravity', '#00a888', 0.09], ['Gemini CLI', '#d28e05', 0.06], ['OpenCode', '#e24d8b', 0.04], ['其他', '#85868f', 0.04]];
+const SHARE = { all: 1, mac: 0.62, windows: 0.27, linux: 0.11 };
+const TODAY = Date.UTC(2026, 11, 26);
+const CACHE = 0.93;
+// Sample data, the same on every load: day 0 is 89 days ago, day 89 is today.
+const DAYS = Array.from({ length: 90 }, (_, i) => {
+  const at = new Date(TODAY - (89 - i) * 864e5);
+  const weekend = [0, 6].includes(at.getUTCDay());
+  const wave = 1 + 0.06 * Math.sin(i * 1.7) + 0.04 * Math.sin(i * 0.6);
+  const late = i === 89 ? 0.55 : 1;
+  const active = (150 + i * 3.4) * (weekend ? 0.68 : 1) * wave * late;
+  const reported = i === 89 ? 0.12 : i === 88 ? 0.7 : 1;
+  const tokens = AGENTS.map(([, , s], k) => active / late * 2.6e7 * s * (1 + 0.18 * Math.sin(i * 0.9 + k * 2)) * reported);
+  return { at, active, opened: active * (1.24 + 0.04 * Math.sin(i)), fresh: (9 + i * 0.12) * wave * late * (weekend ? 0.7 : 1), tokens };
+});
+const int = (n) => Math.round(n).toLocaleString('en-US');
+const big = (n) => n >= 1e8 ? (n >= 1e10 ? int(n / 1e8) : (n / 1e8).toFixed(1)) + ' 亿' : n >= 1e4 ? int(n / 1e4) + ' 万' : int(n);
+const day = (d) => (d.getUTCMonth() + 1) + ' 月 ' + d.getUTCDate() + ' 日';
+const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+const nice = (n) => { const p = 10 ** Math.floor(Math.log10(n)); return [1, 1.6, 2, 3, 4, 6, 8, 10].map((k) => k * p).find((k) => k >= n); };
+class Component extends DCLogic {
+  state = { range: 30, platform: 'all', agent: -1, cache: true, hover: -1, exported: '' };
+  renderVals() {
+    const s = this.state, part = SHARE[s.platform], view = this.props.view ?? '有数据';
+    const scale = part * (s.cache ? 1 : 1 - CACHE);
+    const days = DAYS.slice(-s.range).map((d) => ({ ...d, active: d.active * part, opened: d.opened * part, fresh: d.fresh * part, tokens: d.tokens.map((t) => t * scale) }));
+    const n = days.length;
+    const shown = (d) => s.agent < 0 ? sum(d.tokens) : d.tokens[s.agent];
+    const userTop = nice(Math.max(...days.map((d) => d.opened)));
+    const tokenTop = nice(Math.max(...days.map(shown)));
+    const x = (i) => (i + 0.5) / n * 100;
+    const path = (key) => days.map((d, i) => (i ? 'L' : 'M') + x(i).toFixed(2) + ' ' + (100 - d[key] / userTop * 100).toFixed(2)).join(' ');
+    const activePath = path('active');
+    const all = DAYS.map((d) => d.active * part);
+    const pct = (now, was) => { const p = (now / was - 1) * 100; return { delta: (p >= 0 ? '↑ ' : '↓ ') + Math.abs(p).toFixed(1) + '%', tone: p >= 0 ? '#53c556' : '#f0826f' }; };
+    const tok = (i) => sum(DAYS[i].tokens) * scale;
+    const fresh = sum(days.map((d) => d.fresh));
+    const wau = (e) => sum(all.slice(e - 6, e + 1)) / 7 * 1.9, mau = (e) => sum(all.slice(e - 29, e + 1)) / 30 * 2.9;
+    const h = s.hover >= 0 && s.hover < n ? days[s.hover] : null;
+    const pick = (on) => on ? '#38383f' : 'transparent';
+    const cells = (d) => Object.fromEntries(d.tokens.map((t, k) => ['a' + k, big(t)]));
+    const grand = sum(days.map((d) => sum(d.tokens)));
+    return {
+      isNormal: view === '有数据', isEmpty: view === '没有数据', isError: view === '加载失败',
+      ranges: [7, 30, 90].map((r) => ({ label: '近 ' + r + ' 天', on: s.range === r, bg: pick(s.range === r), pick: () => this.setState({ range: r, hover: -1, exported: '' }) })),
+      platform: s.platform, setPlatform: (e) => this.setState({ platform: e.target.value, exported: '' }),
+      tiles: [
+        { label: '昨天日活', value: int(all[88]), ...pct(all[88], all[81]), note: '比上周同一天' },
+        { label: '7 天活跃', value: int(wau(88)), ...pct(wau(88), wau(81)), note: '比前 7 天' },
+        { label: '30 天活跃', value: int(mau(88)), ...pct(mau(88), mau(58)), note: '比前 30 天' },
+        { label: '新增安装', value: int(fresh), delta: '', tone: '#a0a1ab', note: '近 ' + s.range + ' 天第一次上报' },
+        { label: 'Token（12 月 24 日，已完整）', value: big(tok(87)), ...pct(tok(87), tok(80)), note: '比上周同一天' },
+      ],
+      userTop: int(userTop), userMid: int(userTop / 2), tokenTop: big(tokenTop), tokenMid: big(tokenTop / 2),
+      openPath: path('opened'), activePath, areaPath: activePath + ' L' + x(n - 1) + ' 100 L' + x(0) + ' 100 Z',
+      firstDay: day(days[0].at), midDay: day(days[Math.floor(n / 2)].at),
+      leave: () => this.setState({ hover: -1 }),
+      cols: days.map((d, i) => ({
+        enter: () => this.setState({ hover: i }), wash: s.hover === i ? '#222227' : 'transparent', fade: i >= n - 2 ? 0.5 : 1, gap: n > 60 ? '1px' : '2px',
+        segs: AGENTS.map(([, color], k) => ({ color, k, h: (d.tokens[k] / tokenTop * 208).toFixed(1) + 'px' })).filter((g) => s.agent < 0 || g.k === s.agent).reverse(),
+      })),
+      hovering: !!h,
+      tip: h ? {
+        left: x(s.hover) + '%', dot: (100 - h.active / userTop * 100) + '%', box: s.hover > n / 2 ? 'max(0px, calc(' + x(s.hover) + '% - 222px))' : 'min(calc(' + x(s.hover) + '% + 12px), calc(100% - 210px))',
+        date: day(h.at), partial: s.hover >= n - 2 ? '，还在上报' : '', active: int(h.active), opened: int(h.opened), fresh: int(h.fresh), total: big(shown(h)),
+        rows: AGENTS.map(([name, color], k) => ({ name, color, k, value: big(h.tokens[k]) })).filter((r) => s.agent < 0 || r.k === s.agent),
+      } : { rows: [] },
+      metrics: [[true, '全部 Token'], [false, '不含缓存读取']].map(([v, label]) => ({ label, on: s.cache === v, bg: pick(s.cache === v), pick: () => this.setState({ cache: v }) })),
+      legend: AGENTS.map(([name, color], k) => ({ name, color, on: s.agent === k, line: s.agent === k ? '#85868f' : '#2e2e35', dim: s.agent < 0 || s.agent === k ? 1 : 0.6, pick: () => this.setState({ agent: s.agent === k ? -1 : k }) })),
+      agents: AGENTS.map(([name, color], k) => {
+        const t = sum(days.map((d) => d.tokens[k])), raw = t / (s.cache ? 1 : 1 - CACHE);
+        return { name, color, total: big(t), share: (t / grand * 100).toFixed(1) + '%', input: big(raw * 0.055), cache: s.cache ? big(raw * CACHE) : '不计入', output: big(raw * 0.015) };
+      }),
+      splits: [
+        { title: '系统', rows: [['macOS', 'mac'], ['Windows', 'windows'], ['Linux', 'linux']].filter(([, id]) => s.platform === 'all' || s.platform === id).map(([name, id]) => { const p = s.platform === 'all' ? SHARE[id] : 1; return { name, value: Math.round(p * 100) + '%', width: p * 100 + '%' }; }) },
+        { title: '版本', rows: [['最新版', 0.71], ['上一版', 0.2], ['更早', 0.09]].map(([name, p]) => ({ name, value: Math.round(p * 100) + '%', width: p * 100 + '%' })) },
+      ],
+      daily: days.map((d, i) => ({ date: day(d.at) + (i === n - 1 ? '（今天）' : ''), active: int(d.active), opened: int(d.opened), fresh: int(d.fresh), total: big(sum(d.tokens)), ...cells(d) })).reverse(),
+      exported: s.exported, exportCsv: () => this.setState({ exported: '设计稿不会真的下载；正式版会导出近 ' + s.range + ' 天的明细' }),
+    };
+  }
+}
+ return new Component(); })(),
+  login: (() => { class Component extends DCLogic {
+  state = { step: 'email', email: 'admin@example.com', code: '' };
+  renderVals() {
+    const { step, email, code } = this.state;
+    const full = code.length === 6, admin = email.trim().toLowerCase() === 'admin@example.com';
+    return {
+      isEmail: step === 'email', isCode: step === 'code', isDenied: step === 'denied', email, code,
+      typeEmail: (e) => this.setState({ email: e.target.value }),
+      typeCode: (e) => this.setState({ code: e.target.value.replace(/\D/g, '').slice(0, 6) }),
+      sendCode: (e) => { e.preventDefault(); if (email.includes('@')) this.setState({ step: 'code', code: '' }); },
+      canEnter: full && admin, cannotEnter: !(full && admin), incomplete: !full,
+      buttonBg: full ? '#2bd27a' : '#26262c', buttonInk: full ? '#06150c' : '#a0a1ab',
+      deny: () => this.setState({ step: 'denied' }), back: () => this.setState({ step: 'email', code: '' }),
+    };
+  }
+}
+ return new Component(); })(),
+};
+const VIEWS = { empty: "没有数据", error: "加载失败" };
+const look = (path, scope) => path.trim().split(".").reduce((v, k) => v?.[k], scope);
+const fill = (text, scope) => {
+  const whole = text.match(/^\{\{([^}]*)\}\}$/);
+  return whole ? look(whole[1], scope) : text.replace(/\{\{([^}]*)\}\}/g, (_, p) => look(p, scope) ?? "");
+};
+/** The nodes a template node stands for: `sc-for` and `sc-if` have none of their own. */
+function expand(nodes, scope) {
+  return [...nodes].flatMap((node) => {
+    if (node.nodeType === 3) return node.data.trim() || !/\n/.test(node.data) ? [{ text: String(fill(node.data, scope) ?? "") }] : [];
+    if (node.nodeType !== 1) return [];
+    const tag = node.localName;
+    if (tag === "sc-if") return fill(node.getAttribute("value"), scope) === true ? expand(node.childNodes, scope) : [];
+    if (tag === "sc-for") {
+      const as = node.getAttribute("as");
+      return (fill(node.getAttribute("list"), scope) ?? []).flatMap((item) => expand(node.childNodes, { ...scope, [as]: item }));
+    }
+    const attrs = {}, on = {};
+    for (const { name, value } of node.attributes) {
+      const v = fill(value, scope);
+      if (name.startsWith("on")) on[name.slice(2)] = v;
+      else attrs[name] = name === "href" ? "#" + (v.startsWith("Main") ? "main" : "login") : v;
+    }
+    return [{ tag: tag.replace(/^x-/, ""), ns: node.namespaceURI, attrs, on, kids: expand(node.childNodes, scope) }];
+  });
+}
+/** Brings `el`'s children to `want` in place, so what the pointer is over and what is typed in stay. */
+function patch(el, want) {
+  want.forEach((w, i) => {
+    let have = el.childNodes[i];
+    const same = have && (w.tag ? have.localName === w.tag : have.nodeType === 3);
+    if (!same) {
+      const made = w.tag ? document.createElementNS(w.ns, w.tag) : document.createTextNode("");
+      if (have) el.replaceChild(made, have); else el.appendChild(made);
+      have = made;
+    }
+    if (!w.tag) { if (have.data !== w.text) have.data = w.text; return; }
+    for (const name of have.getAttributeNames()) if (!(name in w.attrs)) have.removeAttribute(name);
+    for (const [name, v] of Object.entries(w.attrs)) {
+      if (name === "disabled") have.disabled = v;
+      else if (name !== "value" || w.tag === "option") { if (have.getAttribute(name) !== String(v)) have.setAttribute(name, v); }
+    }
+    patch(have, w.kids);
+    if ("value" in w.attrs && w.tag !== "option" && have.value !== w.attrs.value) have.value = w.attrs.value;
+    for (const type of ["click", "submit", "mouseenter", "mouseleave", "change"]) have["on" + (type === "change" && w.tag === "input" ? "input" : type)] = w.on[type] ?? null;
+  });
+  while (el.childNodes.length > want.length) el.lastChild.remove();
+}
+let shown;
+function draw() {
+  const [id, view] = location.hash.slice(1).split("-");
+  const name = id === "login" ? "login" : "main";
+  if (shown !== name) { shown = name; if (name === "login") SCREENS.login.state = { step: "email", email: "admin@example.com", code: "" }; scrollTo(0, 0); }
+  SCREENS.main.props = { view: VIEWS[view] };
+  patch(document.getElementById("app"), expand(document.getElementById(name).content.childNodes, SCREENS[name].renderVals()));
+}
+addEventListener("hashchange", draw);
+draw();
+</script>
+</body>
+</html>

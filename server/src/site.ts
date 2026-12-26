@@ -21,7 +21,7 @@ const dir = process.env.DUOLO_SITE_DIR ?? fileURLToPath(new URL("../site/", impo
 const LEGAL_LOCALES = ["en", "zh-CN"] as const;
 
 const files = new Map<string, string>();
-function file(name: string): string {
+export function file(name: string): string {
   let text = files.get(name);
   if (text === undefined) {
     text = readFileSync(`${dir}/${name}`, "utf8");
@@ -607,7 +607,7 @@ export function registerSite(
     } });
   }
   app.get("/", (request, reply) => html(reply, home(ctx(request, reply))));
-  app.get("/robots.txt", async (_, reply) => reply.type("text/plain").send("User-agent: *\nDisallow: /v1/\nDisallow: /demo/\nDisallow: /review-demo\n"));
+  app.get("/robots.txt", async (_, reply) => reply.type("text/plain").send("User-agent: *\nDisallow: /v1/\nDisallow: /demo/\nDisallow: /review-demo\nDisallow: /admin/\n"));
   for (const alias of ["/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"]) {
     app.get(alias, async (_, reply) => reply.redirect(alias === "/favicon.ico" ? "/favicon.png" : "/icon.png"));
   }

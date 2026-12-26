@@ -65,6 +65,12 @@ pub enum UserError {
     AgentNotRunning,
     #[error("an image sent with the message could not be received")]
     ImageUnavailable,
+    #[error("the chat cannot go back to before this message")]
+    CannotRewind,
+    #[error("the agent did not go back: {reason}")]
+    RewindFailed { reason: String },
+    #[error("the conversation went back, but the files did not: {reason}")]
+    RewindFilesFailed { reason: String },
     #[error("too many images in one message")]
     TooManyImages,
     #[error("cannot reach the Duolo server")]
@@ -85,6 +91,10 @@ pub enum UserError {
     CustomAgentIncomplete,
     #[error("{kind} was not added in Settings, so it cannot be removed there")]
     AgentNotRemovable { kind: String },
+    #[error("{file} is not {command}")]
+    AgentLocationWrong { file: String, command: String },
+    #[error("{file} did not answer --version")]
+    AgentLocationFailed { file: String, command: String },
     #[error("{agent} has no build for this system in the ACP Registry")]
     AcpNoBuild { agent: String },
     #[error("{agent} is no longer in the ACP Registry")]
@@ -140,6 +150,9 @@ pub enum UserError {
     TaskNotFound,
     #[error("the task is being closed")]
     TaskClosing,
+    /// Duolo is stopping everything to quit: nothing starts any more.
+    #[error("Duolo is quitting")]
+    Quitting,
     #[error("project not found")]
     ProjectNotFound,
     #[error("the project still has tasks")]
@@ -188,6 +201,16 @@ pub enum UserError {
     NotAFolder { path: String },
     #[error("cannot open {path}")]
     CannotOpenFile { path: String },
+    #[error("{path} was changed or removed since it was opened")]
+    FileChanged { path: String },
+    #[error("{path} already exists")]
+    FileExists { path: String },
+    #[error("{name} can't be the name of a file")]
+    InvalidFileName { name: String },
+    #[error("cannot save {path}: {detail}")]
+    CannotSaveFile { path: String, detail: String },
+    #[error("cannot move {path} to the trash")]
+    CannotTrashFile { path: String },
     #[error("access denied to project folder {path}")]
     ProjectAccessDenied { path: String },
     /// A session's folder is the home folder or a drive's top: too much to add as a project.
@@ -414,6 +437,9 @@ impl UserError {
             Self::BotTask => "botTask",
             Self::AgentNotRunning => "agentNotRunning",
             Self::ImageUnavailable => "imageUnavailable",
+            Self::CannotRewind => "cannotRewind",
+            Self::RewindFailed { .. } => "rewindFailed",
+            Self::RewindFilesFailed { .. } => "rewindFilesFailed",
             Self::TooManyImages => "tooManyImages",
             Self::ServerUnreachable => "serverUnreachable",
             Self::TooManyBundles => "tooManyBundles",
@@ -424,6 +450,8 @@ impl UserError {
             Self::TerminalInChat => "terminalInChat",
             Self::CustomAgentIncomplete => "customAgentIncomplete",
             Self::AgentNotRemovable { .. } => "agentNotRemovable",
+            Self::AgentLocationWrong { .. } => "agentLocationWrong",
+            Self::AgentLocationFailed { .. } => "agentLocationFailed",
             Self::AcpNoBuild { .. } => "acpNoBuild",
             Self::AcpNotListed { .. } => "acpNotListed",
             Self::AcpBadBuild { .. } => "acpBadBuild",
@@ -450,6 +478,7 @@ impl UserError {
             Self::TaskChanged => "taskChanged",
             Self::TaskNotFound => "taskNotFound",
             Self::TaskClosing => "taskClosing",
+            Self::Quitting => "quitting",
             Self::ProjectNotFound => "projectNotFound",
             Self::ProjectHasTasks => "projectHasTasks",
             Self::Cancelled => "cancelled",
@@ -473,6 +502,11 @@ impl UserError {
             Self::PathExists { .. } => "pathExists",
             Self::InvalidCloneUrl { .. } => "invalidCloneUrl",
             Self::CannotOpenFile { .. } => "cannotOpenFile",
+            Self::FileChanged { .. } => "fileChanged",
+            Self::FileExists { .. } => "fileExists",
+            Self::InvalidFileName { .. } => "invalidFileName",
+            Self::CannotSaveFile { .. } => "cannotSaveFile",
+            Self::CannotTrashFile { .. } => "cannotTrashFile",
             Self::ProjectAccessDenied { .. } => "projectAccessDenied",
             Self::ProjectTooBroad { .. } => "projectTooBroad",
             Self::NotAFolder { .. } => "notAFolder",
@@ -600,6 +634,10 @@ impl UserError {
             Self::UnknownAction { kind } | Self::ActionNeedsApproval { kind } | Self::AgentNotRemovable { kind } => {
                 params.insert("kind", kind.clone());
             }
+            Self::AgentLocationWrong { file, command } | Self::AgentLocationFailed { file, command } => {
+                params.insert("file", file.clone());
+                params.insert("command", command.clone());
+            }
             Self::VoiceNotConfigured | Self::LinkNotConfigured | Self::ReviewNotConfigured => {
                 params.insert("config", data_path(|paths| paths.config_file()));
             }
@@ -664,7 +702,9 @@ impl UserError {
             Self::NoPullRequest { branch } => {
                 params.insert("branch", branch.clone());
             }
-            Self::ConfigInvalid { path, detail } | Self::AgentPluginInvalid { path, detail } => {
+            Self::ConfigInvalid { path, detail }
+            | Self::AgentPluginInvalid { path, detail }
+            | Self::CannotSaveFile { path, detail } => {
                 params.insert("path", path.clone());
                 params.insert("detail", detail.clone());
             }
@@ -676,6 +716,9 @@ impl UserError {
             }
             Self::NotAFolder { path }
             | Self::CannotOpenFile { path }
+            | Self::FileChanged { path }
+            | Self::FileExists { path }
+            | Self::CannotTrashFile { path }
             | Self::ProjectAccessDenied { path }
             | Self::ProjectTooBroad { path } => {
                 params.insert("path", path.clone());
@@ -684,7 +727,10 @@ impl UserError {
                 params.insert("name", name.clone());
                 params.insert("base", base.clone());
             }
-            Self::InvalidBranch { name } | Self::BranchExists { name } | Self::BaseNotUsable { name } => {
+            Self::InvalidFileName { name }
+            | Self::InvalidBranch { name }
+            | Self::BranchExists { name }
+            | Self::BaseNotUsable { name } => {
                 params.insert("name", name.clone());
             }
             Self::NothingToMerge { base }
@@ -770,6 +816,9 @@ impl UserError {
             Self::ToolNotFound { tool } => {
                 params.insert("tool", tool.clone());
             }
+            Self::RewindFailed { reason } | Self::RewindFilesFailed { reason } => {
+                params.insert("reason", reason.clone());
+            }
             _ => {}
         }
         params
@@ -828,6 +877,9 @@ mod tests {
             UserError::BotTask,
             UserError::AgentNotRunning,
             UserError::ImageUnavailable,
+            UserError::CannotRewind,
+            UserError::RewindFailed { reason: "x".into() },
+            UserError::RewindFilesFailed { reason: "x".into() },
             UserError::TooManyImages,
             UserError::ServerUnreachable,
             UserError::TooManyBundles,
@@ -838,6 +890,8 @@ mod tests {
             UserError::TerminalInChat,
             UserError::CustomAgentIncomplete,
             UserError::AgentNotRemovable { kind: "k".into() },
+            UserError::AgentLocationWrong { file: "f".into(), command: "c".into() },
+            UserError::AgentLocationFailed { file: "f".into(), command: "c".into() },
             UserError::AcpNoBuild { agent: "a".into() },
             UserError::AcpNotListed { agent: "a".into() },
             UserError::AcpBadBuild { agent: "a".into(), detail: "d".into() },
@@ -858,6 +912,7 @@ mod tests {
             UserError::EarlierSessionGone,
             UserError::TaskNotFound,
             UserError::TaskClosing,
+            UserError::Quitting,
             UserError::ProjectNotFound,
             UserError::ProjectHasTasks,
             UserError::Cancelled,
@@ -882,6 +937,11 @@ mod tests {
             UserError::InvalidCloneUrl { url: "u".into() },
             UserError::NotAFolder { path: "/x".into() },
             UserError::CannotOpenFile { path: "/x".into() },
+            UserError::FileChanged { path: "/x".into() },
+            UserError::FileExists { path: "/x".into() },
+            UserError::InvalidFileName { name: "n".into() },
+            UserError::CannotSaveFile { path: "/x".into(), detail: "d".into() },
+            UserError::CannotTrashFile { path: "/x".into() },
             UserError::ProjectAccessDenied { path: "/x".into() },
             UserError::ProjectTooBroad { path: "/x".into() },
             UserError::NoRepository,
@@ -967,9 +1027,12 @@ mod tests {
             for locale in crate::i18n::locales() {
                 let text = crate::i18n::translate(locale, &key);
                 assert_ne!(text, key, "{locale} has no text for {key}");
+                let mut rest = text.to_string();
                 for name in err.params().keys() {
                     assert!(text.contains(&format!("{{{name}}}")), "{locale} {key} lacks {{{name}}}");
+                    rest = rest.replace(&format!("{{{name}}}"), "");
                 }
+                assert!(!rest.contains('{'), "{locale} {key} names what the error does not give: {rest}");
             }
         }
     }

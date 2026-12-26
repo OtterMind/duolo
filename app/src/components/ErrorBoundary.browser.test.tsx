@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { api } from "../lib/api";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { guardPlugin } from "./PluginGuard";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -52,6 +53,43 @@ it("shows a task page that failed to render in place of it, logs it, and keeps t
     host.remove();
     log.mockRestore();
     record.mockRestore();
+    quiet.mockRestore();
+  }
+});
+
+it("keeps a plugin's error in the plugin's own window, which can be closed", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const log = vi.spyOn(api, "log").mockImplementation(() => {});
+  const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+  const Broken = (_: { onDone(): void }) => {
+    throw new Error("plugin bug");
+  };
+  const Window = guardPlugin(Broken, (p) => p.onDone);
+  const Detail = guardPlugin(Broken);
+  const onDone = vi.fn();
+  try {
+    act(() =>
+      root.render(
+        <ErrorBoundary scope="window">
+          <main>Duolo</main>
+          <Window onDone={onDone} />
+          <Detail onDone={onDone} />
+        </ErrorBoundary>,
+      ),
+    );
+    expect(host.querySelector("main")?.textContent).toBe("Duolo");
+    const alerts = host.querySelectorAll(".crashed");
+    expect(alerts, "a detail of Duolo's own page just disappears").toHaveLength(1);
+    expect(alerts[0].classList).toContain("is-plugin");
+    expect(alerts[0].textContent).toContain("plugin bug");
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("render (plugin): Error: plugin bug"));
+    act(() => alerts[0].querySelector<HTMLButtonElement>("button:last-child")!.click());
+    expect(onDone).toHaveBeenCalledOnce();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    log.mockRestore();
     quiet.mockRestore();
   }
 });

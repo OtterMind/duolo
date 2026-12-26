@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { ChevronRight, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { ChevronRight, Plus, Trash2, TriangleAlert, X } from "lucide-react";
 
 import { useT } from "../i18n";
 import {
@@ -13,7 +13,8 @@ import {
   type Permission,
 } from "../lib/api";
 import { agentOptions, canSetUp, type AgentOption } from "../lib/agents";
-import { isOlder, requestAgentUpdate, versionFor } from "../lib/agentUpdates";
+import { isOlder, offeredRelease, requestAgentUpdate } from "../lib/agentUpdates";
+import { useFreshEnv } from "../lib/useEnvironment";
 import {
   agentPermission,
   loadLaunchSettings,
@@ -29,6 +30,7 @@ import { agentEnabled, allPlugins, loadHostAgents, loadPlugins, pluginsOn, usePl
 import { requestSetup } from "../lib/setup";
 import { AgentIcon } from "./AgentIcon";
 import { CopyCommand, FOLD_MISSING } from "./AgentMenu";
+import { LocateAgent } from "./LocateAgent";
 
 /**
  * Settings' "Agents": how much agents may do without asking (one setting for all, the levels listed), and for each
@@ -38,8 +40,18 @@ import { CopyCommand, FOLD_MISSING } from "./AgentMenu";
  * when many. The newest releases are the background check's (`agent_updates.rs`), not asked again here: opening the
  * page costs no network. Rules in `crates/duolo-engine/src/permissions.rs`.
  */
-export function AgentSettings({ env, onError }: { env: Check[] | null; onError(err: unknown): void }) {
+export function AgentSettings({
+  env,
+  onRefreshEnv,
+  onError,
+}: {
+  env: Check[] | null;
+  onRefreshEnv(): void;
+  onError(err: unknown): void;
+}) {
   const t = useT();
+  // An agent installed or updated outside Duolo (a terminal, its own updater) shows as it is now.
+  useFreshEnv(onRefreshEnv);
   const [settings, setSettings] = useState<LaunchSettings | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -49,11 +61,11 @@ export function AgentSettings({ env, onError }: { env: Check[] | null; onError(e
   // What the environment check found for each one; none while it runs, or for an agent it doesn't list.
   const options = new Map(agentOptions(env).map((a) => [a.id, a]));
   const checks = new Map((env ?? []).filter((c) => c.kind === "agent").map((c) => [c.agent, c]));
-  const rank = (o: AgentOption | undefined) => (!o || o.installed ? 0 : o.app || o.tooOld ? 1 : 2);
+  const rank = (o: AgentOption | undefined) => (!o || o.installed ? 0 : o.app || o.part || o.tooOld ? 1 : 2);
   const agents = allPlugins()
     .filter((p) => p.id !== "shell" && agentEnabled(p.id))
     .sort((a, b) => rank(options.get(a.id)) - rank(options.get(b.id)));
-  // Folded: those not installed, except one too old, one whose desktop app is installed, and the one opened.
+  // Folded: those not installed, except one too old, one whose desktop app or another part is installed, and the one opened.
   const kept = (id: string) => rank(options.get(id)) < 2 || id === open;
   const folded = agents.filter((p) => !kept(p.id)).length;
   const showMissing = expanded || folded < FOLD_MISSING || agents.every((p) => options.get(p.id)?.installed === false);
@@ -114,7 +126,7 @@ export function AgentSettings({ env, onError }: { env: Check[] | null; onError(e
             agent={p.id}
             option={options.get(p.id)}
             check={checks.get(p.id)}
-            latest={releases?.enabled ? versionFor(releases.latest, p.id) : undefined}
+            latest={releases ? offeredRelease(releases, p.id) : undefined}
             name={p.name}
             custom={p.custom}
             chatOnly={p.chatOnly}
@@ -122,6 +134,7 @@ export function AgentSettings({ env, onError }: { env: Check[] | null; onError(e
             open={open === p.id}
             onToggle={() => setOpen((o) => (o === p.id ? null : p.id))}
             onSave={save}
+            onRefreshEnv={onRefreshEnv}
             onError={onError}
           />
         ))}
@@ -421,6 +434,7 @@ function AgentLaunch({
   open,
   onToggle,
   onSave,
+  onRefreshEnv,
   onError,
 }: {
   agent: string;
@@ -438,6 +452,7 @@ function AgentLaunch({
   open: boolean;
   onToggle(): void;
   onSave(next: LaunchSettings): void;
+  onRefreshEnv(): void;
   onError(err: unknown): void;
 }) {
   const t = useT();
@@ -487,6 +502,9 @@ function AgentLaunch({
     .join(" · ");
   // Not installed at all (one too old is installed, only behind).
   const missing = !!option && !option.installed && !option.tooOld;
+  // One the user added says itself what it runs.
+  const locatable = missing && !custom ? option : undefined;
+  const forgetLocation = () => api.setAgentLocation(agent, null).then(onRefreshEnv, onError);
   const version = option?.installed ? (check?.version ?? "") : "";
   const newer = !!version && !!newest && isOlder(version, newest);
   const status = !option
@@ -496,7 +514,9 @@ function AgentLaunch({
       : !option.installed
         ? option.app
           ? t("newTask.appInstalled", { app: option.app })
-          : t("newTask.notInstalled")
+          : option.part
+            ? t("env.partInstalled", option.part)
+            : t("newTask.notInstalled")
         : [
             option.signedIn === false && t("setup.notSignedIn"),
             newer ? t("settings.agentNewer", { version, latest: newest! }) : version,
@@ -528,6 +548,7 @@ function AgentLaunch({
           </span>
           <ChevronRight size={13} strokeWidth={2} className={open ? "is-open" : ""} />
         </button>
+        {locatable && !open && <LocateAgent icon agent={locatable} onLocated={onRefreshEnv} onError={onError} />}
         {action && (
           <button className="btn small" title={action.title} aria-label={action.title} onClick={action.run}>
             {action.label}
@@ -540,6 +561,25 @@ function AgentLaunch({
             <div className="settings-row">
               <code className="grow settings-install">{option.install}</code>
               <CopyCommand command={option.install} />
+            </div>
+          )}
+          {locatable && (
+            <div className="settings-row">
+              <span className="grow settings-hint">{t("agentLocate.hint")}</span>
+              <LocateAgent agent={locatable} onLocated={onRefreshEnv} onError={onError} />
+            </div>
+          )}
+          {check?.location && (
+            <div className="settings-row">
+              <code className="grow settings-install">{check.location}</code>
+              <button
+                className="icon-btn"
+                title={t("agentLocate.forget")}
+                aria-label={t("agentLocate.forget")}
+                onClick={() => void forgetLocation()}
+              >
+                <X size={13} strokeWidth={1.75} />
+              </button>
             </div>
           )}
           <label className="settings-row">

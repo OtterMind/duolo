@@ -14,6 +14,7 @@ pub mod github;
 pub mod gitlab;
 pub mod hook;
 pub mod i18n;
+pub mod keep;
 pub mod log;
 pub mod model;
 pub mod models;
@@ -42,8 +43,9 @@ pub use dispatch::{
 };
 pub use error::UserError;
 pub use event::{
-    screen_key, Command, CommandResult, EventKind, FindingRevision, FormAnswer, HandoffMode, HandoffSeen, Image,
-    PromptTransform, Question, QuestionOption, Speaker, TaskEvent, TextInput,
+    screen_key, without_rewound, ChangedFile, Command, CommandResult, EventKind, FindingRevision, FormAnswer,
+    HandoffMode, HandoffSeen, Image, PromptTransform, Question, QuestionOption, Speaker, TaskEvent, TextInput,
+    ToolCall,
 };
 pub use i18n::{t, tf};
 pub use model::{

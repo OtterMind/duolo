@@ -9,6 +9,9 @@ vi.mock("@tauri-apps/api/event", async (original) => ({
   listen: async () => () => {},
 }));
 
+const chooseFile = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: chooseFile }));
+
 import "../styles.css";
 import { api, type AgentPlugin, type Check, type LaunchSettings } from "../lib/api";
 import { setHostStatus } from "../lib/hosts";
@@ -40,7 +43,7 @@ const mine: AgentPlugin = {
 // The background check's newest releases and its switch, which the page reads when it opens.
 beforeEach(() => {
   vi.spyOn(api, "checkAgentUpdates").mockResolvedValue(true);
-  vi.spyOn(api, "agentUpdates").mockResolvedValue({ enabled: true, latest: {}, dismissed: {} });
+  vi.spyOn(api, "agentUpdates").mockResolvedValue({ enabled: true, latest: {}, dismissed: {}, unreachable: {} });
 });
 
 const click = (element: Element) => act(async () => (element as HTMLButtonElement).click());
@@ -58,7 +61,7 @@ it("adds an agent of the user's own, lists it, and removes it on a second click"
     plugins.mockResolvedValue([]);
   });
   try {
-    await act(async () => root.render(<AgentSettings env={null} onError={(err) => { throw err; }} />));
+    await act(async () => root.render(<AgentSettings env={null} onRefreshEnv={() => {}} onError={(err) => { throw err; }} />));
     await act(async () => page.getByRole("button", { name: "Add agent" }).element().dispatchEvent(new MouseEvent("click", { bubbles: true })));
     const confirm = page.getByRole("button", { name: "Add", exact: true });
     expect((confirm.element() as HTMLButtonElement).disabled).toBe(true);
@@ -96,7 +99,7 @@ it("adds an agent that only speaks ACP, with no terminal options to fill in", as
   vi.spyOn(api, "agentPlugins").mockResolvedValue([]);
   const add = vi.spyOn(api, "addAgent").mockResolvedValue("junie");
   try {
-    await act(async () => root.render(<AgentSettings env={null} onError={(err) => { throw err; }} />));
+    await act(async () => root.render(<AgentSettings env={null} onRefreshEnv={() => {}} onError={(err) => { throw err; }} />));
     await click(page.getByRole("button", { name: "Add agent" }).element());
     await userEvent.fill(page.getByPlaceholder("My Agent"), "Junie");
     // With no terminal command, how the first message is given there doesn't matter.
@@ -133,7 +136,7 @@ it("lists the ACP Registry, adds one of its agents, and can add it again once re
     plugins.mockResolvedValue([toy]);
   });
   try {
-    await act(async () => root.render(<AgentSettings env={null} onError={(err) => { throw err; }} />));
+    await act(async () => root.render(<AgentSettings env={null} onRefreshEnv={() => {}} onError={(err) => { throw err; }} />));
     await click(page.getByRole("button", { name: "Browse the ACP Registry" }).element());
     expect(div.textContent).toContain("Already available");
     expect(div.textContent).toContain("Not available for this system");
@@ -161,7 +164,7 @@ it("offers no terminal arguments for an agent that runs only in chat", async () 
   vi.spyOn(api, "agentPlugins").mockResolvedValue([{ ...mine, chat: true, chatOnly: true }]);
   try {
     await loadPlugins();
-    await act(async () => root.render(<AgentSettings env={null} onError={(err) => { throw err; }} />));
+    await act(async () => root.render(<AgentSettings env={null} onRefreshEnv={() => {}} onError={(err) => { throw err; }} />));
     await click([...div.querySelectorAll(".settings-fold-head")].find((b) => b.textContent?.includes("My Agent"))!);
     expect(div.textContent).toContain("Environment variables");
     expect(div.textContent).not.toContain("Extra arguments");
@@ -190,7 +193,7 @@ it("adds and removes agents on a connected remote host, which has agents of its 
   try {
     await loadPlugins();
     setHostStatus({ id: "wsl:Ubuntu", name: "Ubuntu", status: { state: "connected", os: "linux", arch: "x86_64" } });
-    await act(async () => root.render(<AgentSettings env={null} onError={(err) => { throw err; }} />));
+    await act(async () => root.render(<AgentSettings env={null} onRefreshEnv={() => {}} onError={(err) => { throw err; }} />));
     const where = page.getByRole("combobox", { name: "Add agents on" });
     await act(async () => userEvent.selectOptions(where.element(), "wsl:Ubuntu"));
     await click(page.getByRole("button", { name: "Add agent" }).element());
@@ -251,13 +254,13 @@ it("says which agents are installed and offers to install, update or sign in, fo
     ...missing.map((id) => check(id, `Missing ${id}`, { ok: false, version: "", signedIn: null })),
   ];
   // Newer releases of Ready One (Duolo can run its update) and of Missing m1 (not installed, so nothing to update).
-  vi.spyOn(api, "agentUpdates").mockResolvedValue({ enabled: true, latest: { ready: "1.2.0", m1: "9.0.0" }, dismissed: {} });
+  vi.spyOn(api, "agentUpdates").mockResolvedValue({ enabled: true, latest: { ready: "1.2.0", m1: "9.0.0" }, dismissed: {}, unreachable: {} });
   const setCheck = vi.spyOn(api, "setCheckAgentUpdates").mockResolvedValue();
   const requests: SetupRequest[] = [];
   const stop = onSetupRequest((r) => requests.push(r));
   try {
     await loadPlugins();
-    await act(async () => root.render(<AgentSettings env={env} onError={(err) => { throw err; }} />));
+    await act(async () => root.render(<AgentSettings env={env} onRefreshEnv={() => {}} onError={(err) => { throw err; }} />));
     const names = () => [...div.querySelectorAll(".settings-fold-head")].map((e) => e.textContent ?? "");
     // Installed first, then too old and the one whose desktop app is installed; the rest folded behind one row.
     // Among installed ones the plugins' order stays.
@@ -294,6 +297,115 @@ it("says which agents are installed and offers to install, update or sign in, fo
     expect(page.getByRole("button", { name: "Update Ready One" }).elements()).toHaveLength(0);
   } finally {
     stop();
+    act(() => root.unmount());
+    div.remove();
+    vi.restoreAllMocks();
+  }
+});
+
+it("shows versions as they are now, and doesn't offer a release an update couldn't reach", async () => {
+  const div = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(div);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.spyOn(api, "launchSettings").mockResolvedValue(settings);
+  vi.spyOn(api, "agentPlugins").mockResolvedValue([mine, { ...mine, id: "half", name: "Half" }]);
+  const updates = { enabled: true, latest: { "my-agent": "1.2.0" }, dismissed: { "my-agent": "1.2.0" }, unreachable: {} };
+  vi.spyOn(api, "agentUpdates").mockResolvedValue(updates);
+  const check: Check = {
+    kind: "agent", agent: "my-agent", name: "My Agent", ok: true, command: "my-agent", version: "1.0.0", minimum: "", app: "",
+    install: "", signedIn: true, canInstall: true, canUpdate: false, canSignIn: false, updatable: true,
+  };
+  const half: Check = { ...check, agent: "half", name: "Half", ok: false, command: "half-tui", version: "", part: "half" };
+  const refresh = vi.fn();
+  const show = (version: string) =>
+    act(async () => root.render(
+      <AgentSettings env={[{ ...check, version }, half]} onRefreshEnv={refresh} onError={(err) => { throw err; }} />,
+    ));
+  const offered = () => page.getByRole("button", { name: "Update My Agent" }).elements().length;
+  const focus = () => act(async () => void window.dispatchEvent(new Event("focus")));
+  try {
+    await loadPlugins();
+    await show("1.0.0");
+    // Opening the page checks what is installed now; a release the user only skipped is still offered here.
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(offered()).toBe(1);
+    expect(div.textContent).toContain("You have half, but not half-tui");
+    // Back from a terminal where it was updated: checked again, not on every focus.
+    await focus();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 20_000);
+    await focus();
+    expect(refresh).toHaveBeenCalledTimes(2);
+    await show("1.2.0");
+    expect(offered()).toBe(0);
+    // An update ended short of that release: updating again would change nothing.
+    vi.spyOn(api, "agentUpdates").mockResolvedValue({ ...updates, unreachable: { "my-agent": "1.2.0" } });
+    await act(async () => root.render(null));
+    await show("1.0.0");
+    expect(div.textContent).toContain("1.0.0");
+    expect(offered()).toBe(0);
+    await act(async () => root.render(null));
+    vi.setSystemTime(Date.now() + 20_000);
+    refresh.mockClear();
+    await focus();
+    expect(refresh, "nothing runs once closed").not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    div.remove();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  }
+});
+
+it("takes the program the user chooses for an agent not found, says when it is another one, and forgets it", async () => {
+  const div = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(div);
+  vi.spyOn(api, "launchSettings").mockResolvedValue(settings);
+  vi.spyOn(api, "agentPlugins").mockResolvedValue([{ ...mine, id: "half", name: "Half One", custom: false }, mine]);
+  const missing: Check = {
+    kind: "agent", agent: "half", name: "Half One", ok: false, command: "half-tui", version: "", minimum: "", app: "",
+    install: "npm install -g half", signedIn: null, canInstall: true, canUpdate: false, canSignIn: false, updatable: false,
+  };
+  const refresh = vi.fn();
+  const onError = vi.fn();
+  const set = vi.spyOn(api, "setAgentLocation").mockResolvedValue();
+  const show = (check: Check) =>
+    act(async () => root.render(
+      <AgentSettings env={[check, { ...missing, agent: mine.id, name: mine.name }]} onRefreshEnv={refresh} onError={onError} />,
+    ));
+  const locate = () => page.getByRole("button", { name: "Already installed? Choose where half-tui is" }).elements();
+  try {
+    await loadPlugins();
+    await show(missing);
+    refresh.mockClear();
+    // Only an icon in the list, and none for one the user added (it says itself what it runs).
+    expect(locate()).toHaveLength(1);
+    expect(locate()[0].textContent).toBe("");
+    // Closed without choosing: nothing happens.
+    chooseFile.mockResolvedValueOnce(null);
+    await click(locate()[0]);
+    expect(set).not.toHaveBeenCalled();
+    const wrong = { code: "agentLocationWrong" };
+    chooseFile.mockResolvedValue("/tools/half");
+    set.mockRejectedValueOnce(wrong);
+    await click(locate()[0]);
+    expect(onError).toHaveBeenCalledWith(wrong);
+    expect(refresh).not.toHaveBeenCalled();
+    // Opened, a button with its words instead.
+    await click([...div.querySelectorAll(".settings-fold-head")].find((e) => e.textContent?.includes("Half One"))!);
+    expect(locate()).toHaveLength(1);
+    expect(locate()[0].textContent).toBe("Choose file…");
+    chooseFile.mockResolvedValue("/tools/half-tui");
+    await click(locate()[0]);
+    expect(set).toHaveBeenLastCalledWith("half", "/tools/half-tui");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await show({ ...missing, ok: true, version: "0.20.2", location: "/tools/half-tui" });
+    expect(locate()).toHaveLength(0);
+    expect(div.textContent).toContain("/tools/half-tui");
+    await click(page.getByRole("button", { name: "Stop using this file" }).element());
+    expect(set).toHaveBeenLastCalledWith("half", null);
+    expect(refresh).toHaveBeenCalledTimes(2);
+  } finally {
     act(() => root.unmount());
     div.remove();
     vi.restoreAllMocks();

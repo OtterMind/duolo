@@ -8,7 +8,20 @@ import { pollVisible } from "../lib/visibility";
 import { api, type ProviderUsage, type AccountUsage, type UsageWindow } from "../lib/api";
 import { pluginName } from "../lib/plugins";
 import { requestSetup } from "../lib/setup";
-import { accountName, ago, clock, day, duration, extraText, resetCaption, shortName, summaryWindows, windowName } from "../lib/usage";
+import {
+  accountName,
+  ago,
+  clock,
+  compactSummary,
+  compactSummaryText,
+  day,
+  duration,
+  extraLabelKey,
+  extraText,
+  resetCaption,
+  urgentWindow,
+  windowName,
+} from "../lib/usage";
 import { useAccountUsage } from "../lib/useAccountUsage";
 import { pollAccountUsage } from "../lib/usagePolling";
 import { AgentIcon } from "./AgentIcon";
@@ -63,9 +76,9 @@ export function ProviderUsageRows() {
 }
 
 /**
- * 侧边栏左下角的额度：当前任务的 Agent 用的账号（在跑的是它启动时用的，没在跑的是现在选的），每个窗口用了多少
- * （和 Claude Code 的 `/usage` 一样），排成一行，快用完变黄、用完变红。点一下打开详情（[`UsagePanel`]）。
- * 没选任务、Agent 不支持查额度时什么也不显示，不占位置。
+ * Dedicated quota strip above the sidebar footer for the active task's account (the running writer's account, or the
+ * selected one when idle). Shows each summarized window with a warning/critical accent and opens [`UsagePanel`] on click.
+ * Renders nothing when no task is selected or the agent has no quota source.
  */
 export function UsageMeter({
   task,
@@ -111,46 +124,66 @@ export function UsageMeter({
 
   if (task === null || !usage || usage.task !== task) return null;
   const { data } = usage;
-  const title = t("usage.open", { agent: pluginName(data.agent), account: accountName(t, data) });
+  const summary = compactSummary(t, data.windows);
+  const urgent = urgentWindow(summary.items.map((item) => item.window));
+  const hasDistinctModels = summary.items.some((item) => item.model !== null);
+  const openLabel = t("usage.open", { agent: pluginName(data.agent), account: accountName(t, data) });
+  const extra = !summary.items.length && data.extra ? extraText(t, data.extra, locale) : null;
+  const detailLine =
+    data.windows.length > 0
+      ? compactSummaryText(t, data.windows)
+      : data.extra && extra
+        ? `${t(extraLabelKey(data.extra))} · ${extra}`
+        : null;
+  const title = detailLine ? `${openLabel}\n${detailLine}` : openLabel;
+
   return (
     <>
       <button
         ref={button}
+        type="button"
         className={open ? "usage-meter is-open" : "usage-meter"}
         title={title}
-        aria-label={title}
+        aria-label={openLabel}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        {data.windows.length === 0 ? (
-          data.extra ? (
-            <span className="usage-row usage-normal">
-              <span className="usage-label">
-                {t(
-                  data.extra.kind === "spend"
-                    ? "usage.extraSpend"
-                    : data.extra.kind === "balance"
-                      ? "usage.extraBalance"
-                      : "usage.extraCredits",
-                )}
+        {summary.items.length === 0 ? (
+          data.extra && extra ? (
+            <span className="usage-extra usage-normal">
+              <span className="usage-prefix ellipsis">{t(extraLabelKey(data.extra))}</span>
+              <span className="usage-extra-value">
+                {extra.length > 24 ? extraText(t, data.extra, locale, true) : extra}
               </span>
-              <span className="usage-pct">{extraText(t, data.extra, locale)}</span>
             </span>
           ) : (
-            <span className="usage-row usage-unknown">
-              <span className="usage-label">{t("usage.title")}</span>
-              <span className="usage-pct">{data.problem ? "–" : t("usage.checking")}</span>
+            <span className="usage-extra usage-unknown">
+              <span className="usage-prefix ellipsis">{t("usage.title")}</span>
+              <span className="usage-extra-value ellipsis">{data.problem ? "–" : t("usage.checking")}</span>
             </span>
           )
         ) : (
-          summaryWindows(data.windows)
-            .map((w) => (
-              <span key={`${w.minutes}-${w.model ?? ""}`} className={`usage-row usage-${w.level}`}>
-                <span className="usage-label">{shortName(t, w)}</span>
-                <Bar window={w} />
-                <span className="usage-pct">{Math.round(w.percent)}%</span>
-              </span>
-            ))
+          <>
+            {summary.prefix && <span className="usage-prefix ellipsis">{summary.prefix}</span>}
+            <span
+              className={`usage-items${summary.prefix ? " has-prefix" : ""}${hasDistinctModels ? " has-models" : ""}`}
+            >
+              {summary.items.map((item) => {
+                const w = item.window;
+                return (
+                  <span
+                    key={`${w.minutes}-${w.model ?? ""}`}
+                    className={`usage-row usage-${w.level}${urgent === w ? " is-urgent" : ""}`}
+                  >
+                    {item.model && <span className="usage-item-model ellipsis">{item.model}</span>}
+                    <span className="usage-label">{item.span}</span>
+                    <Bar window={w} />
+                    <span className="usage-pct">{Math.round(w.percent)}%</span>
+                  </span>
+                );
+              })}
+            </span>
+          </>
         )}
       </button>
       {open && (
@@ -229,6 +262,7 @@ function UsagePanel({
     const observer = new ResizeObserver(update);
     observer.observe(anchor.parentElement ?? anchor);
     observer.observe(anchor);
+    observer.observe(panel.current);
     window.addEventListener("resize", update);
     return () => {
       observer.disconnect();
@@ -244,7 +278,14 @@ function UsagePanel({
   useEffect(() => {
     const close = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (!panel.current?.contains(target) && !anchor?.contains(target)) onClose();
+      // Keep the panel open while the user drags the sidebar resizer so it can smoothly track the anchor.
+      if (
+        !panel.current?.contains(target) &&
+        !anchor?.contains(target) &&
+        !(target instanceof Element && target.closest(".sidebar-resizer"))
+      ) {
+        onClose();
+      }
     };
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("mousedown", close, true);
@@ -391,11 +432,9 @@ function UsagePanel({
                   <span className="ellipsis">{accountName(t, o)}</span>
                   {o.plan && <span className="usage-plan">{o.plan}</span>}
                 </div>
-                <div className="meta usage-other-windows">
+                <div className="meta usage-other-windows ellipsis" title={o.windows.length > 0 ? compactSummaryText(t, o.windows) : undefined}>
                   {o.windows.length > 0
-                    ? summaryWindows(o.windows)
-                        .map((w) => `${shortName(t, w)} ${Math.round(w.percent)}%`)
-                        .join(" · ")
+                    ? compactSummaryText(t, o.windows)
                     : o.problem === "signedOut"
                       ? t("usage.signedOut")
                       : o.problem === "expired"

@@ -46,6 +46,7 @@ backtrace = "0.3"
 regex = "1"
 windows-sys = "0.61"
 tempfile = "3"
+encoding_rs = "0.8"
 uuid = { version = "1", features = ["v4"] }
 cpal = "0.18"
 tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }

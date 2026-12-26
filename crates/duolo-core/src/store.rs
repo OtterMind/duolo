@@ -245,19 +245,106 @@ pub fn save_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
 
 /// Publish a complete file, including when multiple threads write to the same path.
 pub fn save_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
-    publish_bytes(path, bytes, false)
+    publish_bytes(path, bytes, false, None)
+}
+
+/// Saves a document of the user's own, not Duolo's data: through a complete file moved into its place like the others,
+/// but who may use it, whether it runs and (on macOS) its tags stay. Where a new file couldn't stand in for the old
+/// one, it is written in place: another name of it (a hard link), another owner, a folder nothing can be added to, or
+/// a WSL share, which doesn't tell Windows the file's mode.
+pub fn replace_document(path: &Path, bytes: &[u8]) -> Result<()> {
+    let cannot = || format!("cannot save {}", path.display());
+    // A read-only file is refused here: moving another one over it would work.
+    let mut file = match File::options().write(true).open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return publish_bytes(path, bytes, false, None),
+        Err(err) => return Err(err).with_context(cannot),
+    };
+    if !only_in_place(path, &file) {
+        match publish_bytes(path, bytes, false, Some(&file)) {
+            Err(err) if denied(&err) => {}
+            result => return result,
+        }
+    }
+    file.write_all(bytes)
+        .and_then(|()| file.set_len(bytes.len() as u64))
+        .and_then(|()| file.sync_all())
+        .with_context(cannot)
+}
+
+fn denied(err: &anyhow::Error) -> bool {
+    err.chain().any(|e| e.downcast_ref::<io::Error>().is_some_and(|e| e.kind() == io::ErrorKind::PermissionDenied))
+}
+
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn only_in_place(_path: &Path, file: &File) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: takes nothing and can't fail.
+    let user = unsafe { libc::geteuid() };
+    file.metadata().is_ok_and(|meta| meta.nlink() > 1 || meta.uid() != user)
+}
+
+#[cfg(not(unix))]
+fn only_in_place(path: &Path, _file: &File) -> bool {
+    let path = path.to_string_lossy();
+    path.starts_with(r"\\") && !path.starts_with(r"\\?\")
+}
+
+/// Whether this user can write the file, asked without opening it: programs watching the folder would take that for a
+/// change. On Windows only opening it tells, which nothing hears of.
+#[allow(unsafe_code)]
+pub fn is_writable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+        // SAFETY: `path` ends with a NUL and lives through the call.
+        unsafe { libc::access(path.as_ptr(), libc::W_OK) == 0 }
+    }
+    #[cfg(not(unix))]
+    File::options().write(true).open(path).is_ok()
+}
+
+/// Gives `to` the group and permissions of `from`, and on macOS its access list and extended attributes (Finder's
+/// tags). Fails when the user can't give a file to that group.
+#[allow(unsafe_code)]
+fn copy_access(from: &File, to: &File) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: both descriptors are open for the whole call. Failing (a disk without them) only leaves them out.
+        unsafe {
+            libc::fcopyfile(
+                from.as_raw_fd(),
+                to.as_raw_fd(),
+                std::ptr::null_mut(),
+                libc::COPYFILE_ACL | libc::COPYFILE_XATTR,
+            )
+        };
+    }
+    let meta = from.metadata()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if to.metadata()?.gid() != meta.gid() {
+            std::os::unix::fs::fchown(to, None, Some(meta.gid()))?;
+        }
+    }
+    to.set_permissions(meta.permissions())
 }
 
 /// Set owner-only permissions before any secrets reach the temporary file.
 pub fn save_private_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    publish_bytes(path, &serde_json::to_vec_pretty(value)?, true)
+    publish_bytes(path, &serde_json::to_vec_pretty(value)?, true, None)
 }
 
-fn publish_bytes(path: &Path, bytes: &[u8], private: bool) -> Result<()> {
+fn publish_bytes(path: &Path, bytes: &[u8], private: bool, like: Option<&File>) -> Result<()> {
     let mut options = File::options();
     options.write(true).create_new(true);
+    // One that gets another file's permissions has them once it is written: nobody else can read it until then.
     #[cfg(unix)]
-    if private {
+    if private || like.is_some() {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
@@ -277,7 +364,10 @@ fn publish_bytes(path: &Path, bytes: &[u8], private: bool) -> Result<()> {
             Err(err) => return Err(err).with_context(|| format!("cannot create {}", tmp.display())),
         }
     };
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| like.map_or(Ok(()), |like| copy_access(like, &file)))
+        .and_then(|()| file.sync_all());
     drop(file);
     if let Err(err) = written.and_then(|()| replace_file(&tmp, path)) {
         let _ = std::fs::remove_file(&tmp);
@@ -422,6 +512,38 @@ mod tests {
         File::options().write(true).open(&old).unwrap().set_modified(hour_ago).unwrap();
         store.load().unwrap();
         assert!(!old.exists() && fresh.exists());
+    }
+
+    /// Who may use a saved file doesn't change with it, and only what the user can write is said to be writable.
+    #[cfg(unix)]
+    #[allow(unsafe_code)]
+    #[test]
+    fn a_saved_document_keeps_its_group_and_mode() {
+        use std::os::unix::fs::{fchown, MetadataExt, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.php");
+        std::fs::write(&path, "one").unwrap();
+        assert!(is_writable(&path));
+        assert!(!is_writable(&dir.path().join("none")));
+        let mut groups = [0; 64];
+        // SAFETY: the array has as many entries as it says.
+        let count = unsafe { libc::getgroups(groups.len() as i32, groups.as_mut_ptr()) }.max(0) as usize;
+        let own = path.metadata().unwrap().gid();
+        // A user in one group only has no other to try.
+        if let Some(other) = groups[..count].iter().copied().find(|g| *g != own) {
+            fchown(File::options().write(true).open(&path).unwrap(), None, Some(other)).unwrap();
+        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let before = path.metadata().unwrap();
+        replace_document(&path, b"two").unwrap();
+        let after = path.metadata().unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        assert_eq!((after.gid(), after.mode()), (before.gid(), before.mode()));
+        assert_ne!(after.ino(), before.ino(), "replaced, not written in place");
+        // SAFETY: takes nothing and can't fail.
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(!is_writable(Path::new("/etc/hosts")), "root's, though its owner can write it");
+        }
     }
 
     #[test]

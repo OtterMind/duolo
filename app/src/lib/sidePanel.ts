@@ -3,6 +3,8 @@
 
 import { useEffect } from "react";
 
+import { isUnder } from "./filePaths";
+
 export type BuiltinSideTab = "changes" | "files" | "terminal" | "review";
 export type SideTabId = BuiltinSideTab | `shell:${number}` | `plugin:${string}`;
 
@@ -27,6 +29,69 @@ export interface SidePanelState {
   active: SideTabId | null;
   /** When true, the shell panel is docked below the main agent terminal instead of inside the side panel. */
   terminalDocked: boolean;
+  /** The file shown in the Files tab. */
+  file?: OpenFile | null;
+  /** Every file open there, in the order of their tabs. */
+  files?: string[];
+  /** The one of them that gives its place to the next file opened: it was only looked at, not edited or kept. */
+  passing?: string | null;
+}
+
+export interface OpenFile {
+  /** As in `DocumentView.path`. */
+  path: string;
+  line?: number;
+  /** Counts the times a file was opened from outside the tab: opening the same one again goes to its line again. */
+  opened: number;
+  /** Picked in the tab's own file tree. */
+  picked?: boolean;
+}
+
+/** Shows a file in the Files tab, opening the panel. */
+export function openFileTab(state: SidePanelState, path: string, line?: number): SidePanelState {
+  return { ...addFile(openTab(state, "files"), path), file: { path, line, opened: (state.file?.opened ?? 0) + 1 } };
+}
+
+function addFile(state: SidePanelState, path: string): SidePanelState {
+  const files = state.files ?? [];
+  if (files.includes(path)) return state;
+  const at = state.passing ? files.indexOf(state.passing) : -1;
+  return { ...state, files: at < 0 ? [...files, path] : files.map((f, i) => (i === at ? path : f)), passing: path };
+}
+
+/** The user edited a file or double-clicked it: its tab stays. */
+export function keepFile(state: SidePanelState, path: string): SidePanelState {
+  const files = state.files ?? [];
+  if (files.includes(path) && state.passing !== path) return state;
+  return { ...state, files: files.includes(path) ? files : [...files, path], passing: state.passing === path ? null : state.passing };
+}
+
+/** Closes a file's tab, or those of a folder's files; the one shown then is its neighbor. */
+export function closeFiles(state: SidePanelState, path: string): SidePanelState {
+  const files = state.files ?? [];
+  const left = files.filter((f) => !isUnder(f, path));
+  const passing = state.passing && isUnder(state.passing, path) ? null : state.passing;
+  const next = { ...state, files: left, passing };
+  if (!state.file || !isUnder(state.file.path, path)) return next;
+  const at = files.slice(0, files.indexOf(state.file.path)).filter((f) => left.includes(f)).length;
+  return pickFile(next, left[Math.min(at, left.length - 1)] ?? null);
+}
+
+/** A file or folder got another name. */
+export function renameFiles(state: SidePanelState, from: string, to: string): SidePanelState {
+  const renamed = (path: string) => (isUnder(path, from) ? to + path.slice(from.length) : path);
+  return {
+    ...state,
+    files: state.files?.map(renamed),
+    passing: state.passing && renamed(state.passing),
+    file: state.file && { ...state.file, path: renamed(state.file.path) },
+  };
+}
+
+/** The user picked another file inside the tab, or none. */
+export function pickFile(state: SidePanelState, path: string | null): SidePanelState {
+  if (path === null) return { ...state, file: null };
+  return { ...addFile(state, path), file: { path, opened: state.file?.opened ?? 0, picked: true } };
 }
 
 export function initialSidePanelState(hasLiveShell = false): SidePanelState {
@@ -63,7 +128,7 @@ export function closeTab(state: SidePanelState, tab: SideTabId): SidePanelState 
   const tabs = state.tabs.filter((t) => t !== tab);
   const active =
     state.active === tab ? (tabs[Math.min(idx, tabs.length - 1)] ?? null) : state.active;
-  return { ...state, tabs, active };
+  return { ...state, tabs, active, ...(tab === "files" && state.file && { file: null }) };
 }
 
 export function togglePanel(state: SidePanelState): SidePanelState {

@@ -23,8 +23,11 @@ pub use history::{
 // 看改动、合并、提 PR：同样不拿着锁做，见 `changes.rs`。
 pub use crate::changes::{
     merge_check, merge_task, pr_target, pull_request, push_merge, set_base, task_branches, task_changes,
-    task_diff_text, task_file_diff, task_files, task_read_file, MergeResult, TaskFileContent, TaskFileEntry, TaskFiles,
+    task_diff_text, task_file_diff, task_files, MergeResult, TaskFileEntry, TaskFiles,
 };
+pub use crate::edit_file::{read_edit, save_edit, EditText, Saved};
+pub use crate::notes::{list_notes, notes_dir, Note};
+pub use crate::text_file::{read_text, TextFile};
 
 #[track_caller]
 fn lock(engine: &Mutex<Engine>) -> crate::held::Held<'_> {
@@ -153,16 +156,15 @@ pub fn review_with(
     engine.start_review_with(task, reason, focus)
 }
 
-/// Checks what creating the task checks ([`Engine::check_task`]), with the branch it will have; then a remote branch
+/// Checks what creating the task checks ([`Engine::task_ground`], then git), with the branch it will have; then a remote branch
 /// picked as the base (`origin/topic`) is fetched, and the local branch tracking it (made now, or moved forward when
 /// behind) becomes the base (`duolo_git::track_remote_branch`). Checked first: a task that can't be made leaves the
 /// user's branches as they were. Fetching takes seconds: without the engine's lock.
 fn local_base(engine: &Mutex<Engine>, project: &ProjectId, opts: &TaskOptions) -> Result<TaskOptions> {
-    let (repo, defaults) = {
-        let engine = lock(engine);
-        let repo = engine.check_task(project, opts)?;
-        (repo, engine.state().project(project).map(|p| p.repo_bases.clone()).unwrap_or_default())
-    };
+    // Bound first: the guard must not live on while git runs.
+    let ground = lock(engine).task_ground(project, opts)?;
+    let repo = ground.check(opts)?;
+    let defaults = ground.project.repo_bases;
     let chosen = opts.branch.as_deref().map(str::trim).filter(|b| !b.is_empty());
     let mut ready = opts.clone();
     // A repository the task chooses no base for starts from the project's default for it (project settings), while
@@ -262,15 +264,23 @@ pub fn create_task(engine: &Mutex<Engine>, project: &ProjectId, prompt: &str, op
         hooked
     };
     confirm_model(engine, opts);
-    // Bound first: a guard in the `match` head would live through the arms, which lock again.
-    let prepared = lock(engine).prepare_task(project, &prompt, &ready);
-    let new = match prepared {
+    let new = match prepare(engine, project, &prompt, &ready) {
         Err(err) if ready.branch != opts.branch && branch_refused(&err) => {
-            lock(engine).prepare_task(project, &prompt, &own(&ready))?
+            prepare(engine, project, &prompt, &own(&ready))?
         }
         other => other?,
     };
     make(engine, new)
+}
+
+/// [`Engine::prepare_task`], with the lock let go while git runs: only the choices and the task's number need it. A
+/// branch of the chosen name made meanwhile is refused by git as the worktree is made.
+fn prepare(engine: &Mutex<Engine>, project: &ProjectId, prompt: &str, opts: &TaskOptions) -> Result<NewTask> {
+    let ground = lock(engine).task_ground(project, opts)?;
+    let looked = ground.look(opts)?;
+    let mut new = lock(engine).prepare_looked(looked, prompt, opts)?;
+    new.name_branch();
+    Ok(new)
 }
 
 /// A model chosen for a new task that its agent's list doesn't have: the list is looked up again first (outside the
@@ -474,11 +484,22 @@ pub fn add_repo(engine: &Mutex<Engine>, project: &ProjectId, name: Option<&str>)
 /// Sends what the user typed to an agent, after the prompt hooks (run without the lock) had their say. The
 /// agent gets the changed text; the task keeps the user's own words.
 pub fn submit(engine: &Mutex<Engine>, key: AgentKey, text: &str) -> Result<()> {
+    submit_as(engine, key, text, true)
+}
+
+/// [`submit`] for a text a plugin sends: what the user held back stays ([`duolo_chat::Outgoing::in_person`]).
+pub fn submit_for_plugin(engine: &Mutex<Engine>, key: AgentKey, text: &str) -> Result<()> {
+    submit_as(engine, key, text, false)
+}
+
+fn submit_as(engine: &Mutex<Engine>, key: AgentKey, text: &str, in_person: bool) -> Result<()> {
     let turn = agent_turn(key);
     let _in_order = turn.lock().unwrap_or_else(|p| p.into_inner());
     let hooks = lock(engine).prompt_hooks();
     let transform = crate::hooks::transform(hooks.as_deref(), key, text);
-    lock(engine).send_transformed(key, text, transform, |engine, sent| engine.submit(key, sent))
+    lock(engine).send_transformed(key, text, transform, |engine, sent| {
+        engine.submit(key, duolo_chat::Outgoing { in_person, ..sent.into() })
+    })
 }
 
 /// Words the user dictated, sent as if typed ([`Engine::dictate`]): after the prompt hooks and in order with the
@@ -525,45 +546,49 @@ pub fn send_comments(engine: &Mutex<Engine>, task: TaskId, comments: &[crate::Li
 
 /// Runs the message hook outside the lock and checks the recipient again before delivery.
 pub fn send_message(engine: &Mutex<Engine>, task: TaskId, text: &str) -> Result<()> {
-    send_message_from(engine, None, task, text, &[])
+    send_message_from(engine, None, task, text, &[], false)
 }
 
 /// [`send_message`] with images (files under `attachments/`, see [`crate::save_image`]); the text may be empty.
 /// Deletes the file of an image taken out of a message before it was sent (see `attachments::discard`).
 pub fn discard_image(engine: &Mutex<Engine>, id: &str) {
-    let (paths, in_use) = {
+    let (paths, mut in_use) = {
         let engine = lock(engine);
         (engine.paths().clone(), engine.images_in_use())
     };
+    in_use.extend(crate::waiting::images(&paths));
     crate::attachments::discard(&paths, id, &in_use);
 }
 
 /// Deletes images nothing has any more (see `attachments::sweep`); reads every event log, so not under the lock.
 pub fn sweep_attachments(engine: &Mutex<Engine>) -> usize {
-    let (paths, in_use) = {
+    let (paths, mut in_use) = {
         let engine = lock(engine);
         (engine.paths().clone(), engine.images_in_use())
     };
+    in_use.extend(crate::waiting::images(&paths));
     crate::attachments::sweep(&paths, &in_use, crate::attachments::UNUSED_FOR)
 }
 
 pub fn send_message_with_images(engine: &Mutex<Engine>, task: TaskId, text: &str, images: &[Image]) -> Result<()> {
-    send_message_from(engine, None, task, text, images)
+    send_message_from(engine, None, task, text, images, false)
 }
 
-/// [`send_message`] for a command with this `origin`; a plugin's own messages skip the hooks.
+/// [`send_message`] for a command with this `origin`; a plugin's own messages skip the hooks. `in_person`: see
+/// [`duolo_chat::Outgoing::in_person`].
 fn send_message_from(
     engine: &Mutex<Engine>,
     origin: Option<&str>,
     task: TaskId,
     text: &str,
     images: &[Image],
+    in_person: bool,
 ) -> Result<()> {
     if text.trim().is_empty() && images.is_empty() {
         return Ok(());
     }
     let key = lock(engine).writer_key(task)?;
-    send_checked(engine, origin, key, text, images, vec![], |_| Ok(()))
+    send_checked(engine, origin, key, text, images, vec![], in_person, |_| Ok(()))
 }
 
 /// Keep prompt hooks and the standard writer checks for messages with session references.
@@ -575,12 +600,141 @@ pub fn send_chat_context(
     images: &[Image],
 ) -> Result<()> {
     let context = lock(engine).prepare_chat_context(key, text, refs)?;
-    send_checked(engine, None, key, &context.text, images, context.references, |engine| {
+    send_checked(engine, None, key, &context.text, images, context.references, true, |engine| {
         engine.check_chat_session(key, &context.session)
     })
 }
 
+/// How long the agent may take to tell its commands.
+const COMMANDS_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The commands and skills `key`'s agent takes in chat mode; empty when it runs none or doesn't tell in time.
+pub fn chat_commands(engine: &Mutex<Engine>, key: AgentKey) -> Vec<duolo_chat::CommandInfo> {
+    let until = Instant::now() + COMMANDS_TIMEOUT;
+    loop {
+        let commands = match lock(engine).chats.get(&key) {
+            Some(chat) if !chat.is_closed() => chat.commands(),
+            _ => return Vec::new(),
+        };
+        if let Some(commands) = commands {
+            return commands;
+        }
+        if Instant::now() >= until {
+            return Vec::new();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// What the tool call `call` ([`duolo_core::ToolCall::id`]) was given and gave back: so far, for a subagent still at
+/// work. None when it is not kept any more.
+pub fn tool_detail(engine: &Mutex<Engine>, key: AgentKey, call: &str) -> Option<duolo_chat::ToolDetail> {
+    let paths = {
+        let engine = lock(engine);
+        if let Some(detail) = engine.chats.get(&key).and_then(|chat| chat.running_detail(call)) {
+            return Some(detail);
+        }
+        engine.paths().clone()
+    };
+    crate::chat_files::read_call(&paths, key.task, call)
+}
+
+/// A message the chat can go back to before, by its event's number; `files`: the task's files can go back too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RewindPoint {
+    pub seq: u64,
+    pub files: bool,
+}
+
+/// The messages `key`'s chat can go back to: those of the session it is on.
+pub fn rewind_points(engine: &Mutex<Engine>, key: AgentKey) -> Vec<RewindPoint> {
+    points_of(engine, key).map(|(points, _)| points).unwrap_or_default().into_iter().map(|p| p.1).collect()
+}
+
+/// Each with what is kept of it; and the task's folder.
+#[allow(clippy::type_complexity)]
+fn points_of(engine: &Mutex<Engine>, key: AgentKey) -> Option<(Vec<(crate::chat_files::Point, RewindPoint)>, PathBuf)> {
+    let (paths, session, folder, events) = {
+        let engine = lock(engine);
+        let task = engine.state().task(key.task)?;
+        let session = task.agent(key.agent)?.session.clone()?;
+        let running = engine.chats.get(&key).is_some_and(|chat| !chat.is_closed());
+        if !running || engine.is_bot(key.task) {
+            return None;
+        }
+        (engine.paths().clone(), session, task.folder().to_path_buf(), engine.events_since(key.task, 0).ok()?)
+    };
+    let there: std::collections::HashSet<u64> =
+        duolo_core::without_rewound(events).into_iter().map(|e| e.seq).collect();
+    let points = crate::chat_files::points(&paths, key.task).into_iter();
+    let points = points.filter(|p| p.agent == key.agent && p.session == session && there.contains(&p.seq));
+    let points = points.map(|p| {
+        let seen = RewindPoint { seq: p.seq, files: p.files.is_some() };
+        (p, seen)
+    });
+    Some((points.collect(), folder))
+}
+
+/// Takes `key`'s chat back to before the user's message `seq` ([`rewind_points`]): the agent forgets it and all after
+/// it. `files`: the task's files go back to how they were then as well; how they are now is kept as a commit, named in
+/// the event. The agent must be done with its turn. An error leaves the conversation as it was; `Ok(Err(_))`: it went
+/// back, but the files did not.
+pub fn rewind_chat(engine: &Mutex<Engine>, key: AgentKey, seq: u64, files: bool) -> Result<Result<()>> {
+    let (points, folder) = points_of(engine, key).ok_or(UserError::CannotRewind)?;
+    let (mut earlier, mut at): (Vec<_>, Vec<_>) =
+        points.into_iter().map(|(p, _)| p).filter(|p| p.seq <= seq).partition(|p| p.seq < seq);
+    let point = at.pop().ok_or(UserError::CannotRewind)?;
+    let commit = point.files.filter(|_| files);
+    if files && !commit.as_ref().is_some_and(|commit| duolo_git::has_commit(&folder, commit)) {
+        return Err(UserError::CannotRewind.into());
+    }
+    let step = {
+        let engine = lock(engine);
+        let chat = engine.chats.get(&key).ok_or(UserError::AgentNotRunning)?;
+        chat.rewind(&point.session, point.place).ok_or(UserError::TaskBusy)?
+    };
+    step.run().map_err(|reason| UserError::RewindFailed { reason })?;
+    let restored = commit.map(|commit| duolo_git::restore_files(&folder, &commit)).transpose();
+    let restored = restored.map_err(|err| UserError::RewindFilesFailed { reason: format!("{err:#}") }.into());
+    let mut engine = lock(engine);
+    // An agent that went on in a copy of the session has the earlier messages there, at the same places.
+    if let Some(session) = step.session().filter(|session| *session != point.session) {
+        for point in &mut earlier {
+            point.session.clone_from(&session);
+            crate::chat_files::save_point(engine.paths(), key.task, point);
+        }
+    }
+    let saved = restored.as_ref().ok().cloned().flatten();
+    // The conversation did go back, whatever became of the files. A new session (Codex's copy) is taken in first.
+    engine.drain_chat(key);
+    engine.record(key.task, duolo_core::EventKind::Rewound { agent: key.agent, to: seq, saved });
+    engine.changes().raise();
+    // Only now may what the user sent meanwhile go: it comes after going back.
+    drop(step);
+    Ok(restored.map(|_| ()))
+}
+
+/// How long an agent may take to say whether it gave a message back.
+const WITHDRAW_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Takes the user's message `id`, waiting in `key`'s chat, back ([`Engine::waiting_messages`]). False when the agent
+/// had read it. Waits for the agent when it was handed the message already.
+pub fn withdraw_message(engine: &Mutex<Engine>, key: AgentKey, id: u64) -> bool {
+    let withdrawal = lock(engine).withdraw_message(key, id);
+    match withdrawal {
+        Some(duolo_chat::Withdrawal::Done(_)) => true,
+        // No answer: it waits again, rather than be dropped by a late one after the caller heard that it stays. Said
+        // just now: the answer is there.
+        Some(duolo_chat::Withdrawal::Asked(told)) => match told.recv_timeout(WITHDRAW_TIMEOUT) {
+            Ok(_) => true,
+            Err(_) => !lock(engine).keep_message(key, id) && told.try_recv().is_ok(),
+        },
+        None => false,
+    }
+}
+
 /// [`send_message_from`] that checks `still` again under the lock, after the hooks, before it delivers.
+#[allow(clippy::too_many_arguments)]
 fn send_checked(
     engine: &Mutex<Engine>,
     origin: Option<&str>,
@@ -588,11 +742,12 @@ fn send_checked(
     text: &str,
     images: &[Image],
     references: Vec<duolo_chat::ContextReference>,
+    in_person: bool,
     still: impl Fn(&mut Engine) -> Result<()>,
 ) -> Result<()> {
     let task = key.task;
     send_checked_with(engine, origin, key, text, images, still, move |engine, original, sent| {
-        engine.send_message_with(task, original, sent, images, references)
+        engine.send_message_with(task, original, sent, images, references, in_person)
     })
 }
 
@@ -837,23 +992,40 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
             create_project(engine, name.as_deref(), url.as_deref()).map(|_| None)
         }
         Command::SendMessage { task, text, images } => {
-            send_message_from(engine, origin, task, &text, &images).map(|()| None)
+            // From this computer's own window: a phone doesn't show what is held, so it doesn't send it either.
+            send_message_from(engine, origin, task, &text, &images, origin.is_none()).map(|()| None)
         }
         Command::Answer { task, option, prompt } => lock(engine).answer(task, option, prompt).map(|()| None),
         Command::AnswerForm { task, prompt, answers } => {
             lock(engine).answer_form(task, &answers, prompt).map(|()| None)
         }
         Command::PressKeys { task, keys, screen } => lock(engine).press_keys(task, &keys, &screen).map(|()| None),
-        Command::Interrupt { task } => lock(engine).interrupt(task).map(|()| None),
+        Command::Interrupt { task, keep } => match origin.is_some() && !from_plugin(origin) && !keep {
+            true => lock(engine).interrupt_from_phone(task),
+            false => lock(engine).interrupt(task),
+        }
+        .map(|()| None),
+        Command::WithdrawMessage { task, message } => {
+            let key = lock(engine).writer_key(task);
+            key.map(|key| {
+                withdraw_message(engine, key, message);
+                None
+            })
+        }
+        Command::SendMessageNow { task, message } => {
+            let mut engine = lock(engine);
+            engine.writer_key(task).and_then(|key| engine.send_waiting_now(key, message)).map(|()| None)
+        }
         Command::StartReview { task } => lock(engine).start_review(task).map(|()| None),
         Command::SwitchWriter { task, agent } => {
             // 和新建任务一样：没人在电脑前点开，直接启动接手的 Agent。
-            switch_writer(engine, task, AgentKind(agent), "")
-                .and_then(|key| lock(engine).start_agent(key))
-                .map(|()| None)
+            switch_writer(engine, task, AgentKind(agent), "").and_then(|key| start_agent(engine, key)).map(|()| None)
         }
         Command::ResumeSession { task } => lock(engine).resume_earlier_session(task).map(|_| None),
         Command::SetTaskAccount { task, account, restart } => {
+            if restart {
+                find_writer(engine, task);
+            }
             let mut engine = lock(engine);
             let id = match account {
                 Some(token) => engine
@@ -867,10 +1039,12 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
         }
         Command::RestartAgent { task } => {
             duolo_core::process::await_shell_env();
+            find_writer(engine, task);
             lock(engine).restart_agent(task).map(|()| None)
         }
         Command::SetSurface { task, surface } => {
             duolo_core::process::await_shell_env();
+            find_writer(engine, task);
             lock(engine).set_surface(task, surface).map(|()| None)
         }
         // As the desktop's dialogs do with what they fill in: the task's title (its issue's) and request. Pushing and
@@ -986,13 +1160,56 @@ fn started_result(engine: &Mutex<Engine>, task: TaskId) -> CommandResult {
     CommandResult { ok: error.is_none(), task: Some(task), error, ..Default::default() }
 }
 
+/// [`Engine::start_agent`], with its program found before the lock is taken: looking through the PATH takes 100 ms and
+/// more on some Windows computers.
+pub fn start_agent(engine: &Mutex<Engine>, key: AgentKey) -> Result<()> {
+    find_programs(engine, key, false);
+    lock(engine).start_agent(key)
+}
+
+/// Whether `key` still waits to be resumed after a restart ([`resume_after_restart`]).
+pub fn is_to_resume(engine: &Mutex<Engine>, key: AgentKey) -> bool {
+    lock(engine).marked_for_restart().contains(&key)
+}
+
+/// When Duolo starts: resumes the agents that ran when it restarted to update, once. Returns the ones started. The
+/// lock is let go between them: with many, the window would wait for them all as it opens.
+pub fn resume_after_restart(engine: &Mutex<Engine>) -> Vec<AgentKey> {
+    let marked = lock(engine).marked_for_restart();
+    let started = marked.into_iter().filter(|&key| {
+        find_programs(engine, key, false);
+        lock(engine).resume_marked(key)
+    });
+    started.collect()
+}
+
+/// Finds the program of the task's writer before the lock is taken to start it again, maybe another way (chat or
+/// terminal).
+pub fn find_writer(engine: &Mutex<Engine>, task: TaskId) {
+    // Bound first: the lock is let go here.
+    let key = lock(engine).writer_key(task);
+    if let Ok(key) = key {
+        find_programs(engine, key, true);
+    }
+}
+
+fn find_programs(engine: &Mutex<Engine>, key: AgentKey, either: bool) {
+    let programs = lock(engine).programs_of(key, either);
+    programs.iter().for_each(duolo_core::process::find_before_start);
+}
+
 /// 手机上建的任务没人在电脑前点开，直接启动 Agent（已经在运行的不动）。
-fn start_unattended(engine: &Mutex<Engine>, id: TaskId) -> Result<()> {
+pub(crate) fn start_unattended(engine: &Mutex<Engine>, id: TaskId) -> Result<()> {
+    let keys = lock(engine).unattended(id)?;
+    keys.iter().for_each(|&key| find_programs(engine, key, false));
     let mut engine = lock(engine);
+    // Asked again: another writer may have taken over while the lock was let go.
     let key = engine.writer_key(id)?;
     if !engine.agent_status(key).is_live() {
         engine.start_agent(key)?;
     }
+    // A setup command that doesn't run doesn't keep the agent from working: it shows in the task's terminal, to be run
+    // again there.
     let _ = engine.start_setup(id);
     Ok(())
 }
@@ -1046,6 +1263,195 @@ mod tests {
     fn git(dir: &Path, args: &[&str]) {
         let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// How often `work` looked through the PATH or ran a program while it held the engine; the fewest of a few tries,
+    /// as other tests change the places looked in, which forgets what was found.
+    fn slow_calls_held(mut work: impl FnMut()) -> usize {
+        let mut once = || {
+            // Not at hand from the last time.
+            duolo_core::process::forget("cat");
+            let before = crate::held::slow_calls();
+            work();
+            crate::held::slow_calls() - before
+        };
+        (0..5).map(|_| once()).min().unwrap()
+    }
+
+    fn repo_at(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        git(dir, &["init", "-q", "-b", "main"]);
+        git(dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first"]);
+    }
+
+    /// Typing and the window wait for the engine's lock: git and the look for the agent's program go on without it.
+    #[test]
+    fn making_and_starting_a_task_runs_nothing_slow_under_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let agent = home.join("agents/idle");
+        std::fs::create_dir_all(&agent).unwrap();
+        // Found through the PATH, by its name.
+        let manifest = "schema = 1\nid = \"idle\"\nname = \"Idle\"\ncommand = \"cat\"\n[start]\nprompt = \"paste\"\n";
+        std::fs::write(agent.join("agent.toml"), manifest).unwrap();
+        let folder = dir.path().join("project");
+        repo_at(&folder.join("api"));
+        repo_at(&folder.join("web"));
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        let project = engine.add_project(&folder).unwrap();
+        let engine = Mutex::new(engine);
+        let made = std::cell::RefCell::new(Vec::new());
+        let writer = Some(AgentKind("idle".into()));
+        let both = vec![folder.join("api"), folder.join("web")];
+        let count = std::cell::Cell::new(0);
+        let make = |repos: &[PathBuf], named: bool| {
+            count.set(count.get() + 1);
+            let branch = named.then(|| format!("topic-{}", count.get()));
+            let opts = TaskOptions {
+                writer: writer.clone(),
+                repo: repos.first().cloned(),
+                repos: repos.to_vec(),
+                branch,
+                ..Default::default()
+            };
+            made.borrow_mut().push(create_task(&engine, &project, "Export orders", &opts).unwrap());
+        };
+        assert_eq!(slow_calls_held(|| make(&both[..1], false)), 0, "one repository");
+        assert_eq!(slow_calls_held(|| make(&both, true)), 0, "two, on a branch the user named");
+        let next = || lock(&engine).writer_key(made.borrow_mut().pop().unwrap()).unwrap();
+        let start = || {
+            let key = next();
+            start_agent(&engine, key).unwrap();
+            assert!(lock(&engine).is_running(key));
+        };
+        assert_eq!(slow_calls_held(start), 0, "starting");
+        (0..5).for_each(|_| make(&both[..1], false));
+        let resume = || {
+            let key = next();
+            let mark = |state: &mut duolo_core::State| {
+                state.task_mut(key.task).unwrap().agent_mut(key.agent).unwrap().resume_on_start = true;
+                Ok(())
+            };
+            lock(&engine).update(mark).unwrap();
+            assert_eq!(resume_after_restart(&engine), [key]);
+            assert!(resume_after_restart(&engine).is_empty(), "only once");
+        };
+        assert_eq!(slow_calls_held(resume), 0, "resuming after a restart");
+        make(&both[..1], false);
+        let task = made.borrow_mut().pop().unwrap();
+        start_unattended(&engine, task).unwrap();
+        let key = lock(&engine).writer_key(task).unwrap();
+        let restart = || {
+            find_writer(&engine, task);
+            lock(&engine).restart_now(key).unwrap();
+            assert!(lock(&engine).is_running(key));
+        };
+        assert_eq!(slow_calls_held(restart), 0, "restarting");
+        // As a phone or an automation makes one: its agent and the project's setup command start with it.
+        let setup = |state: &mut duolo_core::State| {
+            state.project_mut(&project).unwrap().setup = Some("true".into());
+            Ok(())
+        };
+        lock(&engine).update(setup).unwrap();
+        let unattended = || {
+            make(&both[..1], false);
+            let task = made.borrow_mut().pop().unwrap();
+            start_unattended(&engine, task).unwrap();
+            assert!(lock(&engine).state().task(task).unwrap().agents.iter().all(|a| a.launched));
+        };
+        assert_eq!(slow_calls_held(unattended), 0, "with a setup command");
+        let stop = lock(&engine).take_shutdown();
+        stop();
+    }
+
+    /// The lock is let go between the steps: tasks made at once still get branches and folders of their own, an agent
+    /// started from everywhere at once runs once, and one whose start comes after Duolo began to quit doesn't run.
+    #[test]
+    fn steps_without_the_lock_do_not_mix_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let agent = home.join("agents/idle");
+        std::fs::create_dir_all(&agent).unwrap();
+        let starts = dir.path().join("starts");
+        let script = dir.path().join("idle");
+        std::fs::write(&script, format!("#!/bin/sh\necho started >> '{}'\nexec cat\n", starts.display())).unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let manifest = format!(
+            "schema = 1\nid = \"idle\"\nname = \"Idle\"\ncommand = {:?}\n[start]\nprompt = \"paste\"\n",
+            script.display().to_string()
+        );
+        std::fs::write(agent.join("agent.toml"), manifest).unwrap();
+        let folder = dir.path().join("project");
+        repo_at(&folder);
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        let project = engine.add_project(&folder).unwrap();
+        let engine = Mutex::new(engine);
+        let opts = TaskOptions { writer: Some(AgentKind("idle".into())), ..Default::default() };
+        let make = || create_task(&engine, &project, "Export orders", &opts).unwrap();
+        let tasks: Vec<TaskId> = thread::scope(|scope| {
+            let makers: Vec<_> = (0..6).map(|_| scope.spawn(make)).collect();
+            makers.into_iter().map(|maker| maker.join().unwrap()).collect()
+        });
+        let state = lock(&engine).state().clone();
+        let of = |what: fn(&duolo_core::Task) -> String| {
+            tasks.iter().map(|id| what(state.task(*id).unwrap())).collect::<std::collections::HashSet<_>>().len()
+        };
+        assert_eq!((of(|t| t.branch.clone()), of(|t| t.worktree.display().to_string())), (6, 6));
+
+        let key = lock(&engine).writer_key(tasks[0]).unwrap();
+        thread::scope(|scope| (0..6).for_each(|_| drop(scope.spawn(|| start_agent(&engine, key).unwrap()))));
+        let started = || std::fs::read_to_string(&starts).unwrap_or_default().lines().count();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while started() == 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(started(), 1, "started once");
+
+        // Quitting, as the window does and as an update does: what still waited for the lock doesn't start, reviews
+        // neither, and the agents to resume keep their marks for the next start.
+        let late = lock(&engine).writer_key(tasks[1]).unwrap();
+        let mark = |state: &mut duolo_core::State| {
+            state.task_mut(late.task).unwrap().agent_mut(late.agent).unwrap().resume_on_start = true;
+            Ok(())
+        };
+        lock(&engine).update(mark).unwrap();
+        for quit in [|engine: &mut Engine| engine.shutdown(), |engine: &mut Engine| engine.take_shutdown()()] {
+            quit(&mut lock(&engine));
+            let quitting = |err: anyhow::Error| matches!(err.downcast_ref(), Some(UserError::Quitting));
+            assert!(quitting(start_agent(&engine, late).unwrap_err()));
+            assert!(quitting(lock(&engine).start_review(late.task).unwrap_err()));
+            assert!(resume_after_restart(&engine).is_empty());
+            assert!(!lock(&engine).is_running(key) && !lock(&engine).is_running(late));
+            assert_eq!(lock(&engine).marked_for_restart(), [late]);
+            lock(&engine).stay();
+        }
+        assert!(is_to_resume(&engine, late) && !is_to_resume(&engine, key));
+        assert_eq!(resume_after_restart(&engine), [late], "at the next start");
+        assert!(!is_to_resume(&engine, late));
+        lock(&engine).shutdown();
+    }
+
+    /// The name Duolo gives a branch gets a suffix when it is taken, in any of the task's repositories.
+    #[test]
+    fn a_taken_branch_name_gets_a_suffix_in_every_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("project");
+        let both = vec![folder.join("api"), folder.join("web")];
+        both.iter().for_each(|repo| repo_at(repo));
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        let project = engine.add_project(&folder).unwrap();
+        let next = engine.state().next_task_id;
+        let wanted = format!("{}{next}-export-orders", crate::engine::AUTO_BRANCH_PREFIX);
+        git(&both[1], &["branch", &wanted]);
+        let engine = Mutex::new(engine);
+        let opts = TaskOptions { repo: Some(both[0].clone()), repos: both.clone(), ..Default::default() };
+        let id = create_task(&engine, &project, "Export orders", &opts).unwrap();
+        let engine = lock(&engine);
+        let task = engine.state().task(id).unwrap();
+        assert_eq!(task.branch, format!("{wanted}-2"));
+        assert_eq!(task.companions[0].branch, task.branch);
+        assert!(task.companions[0].worktree.join(".git").exists());
     }
 
     /// 做 `work` 的同时不停地拿锁，返回最久等了多久。

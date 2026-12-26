@@ -541,6 +541,35 @@ describe("new task panel draft", () => {
     expect(onCreate.mock.calls[0]).toMatchObject(["a", "", { repo: "/work/a/web", repos: ["/work/a/api"], base: "release", bases: {} }, false]);
   });
 
+  it("selects every repository at once and clears them back to the main one", async () => {
+    reposA = ["/work/a/api", "/work/a/web", "/work/a/docs", "/work/a/cli", "/work/a/sdk"];
+    const onCreate = vi.fn(async () => true);
+    const host = await open(onCreate);
+    const reposSlot = () => host.querySelector<HTMLButtonElement>(".new-task-fields .chip[title='Repositories to change']")!;
+    expect(reposSlot().querySelectorAll(".repo-pill")).toHaveLength(1);
+    act(() => reposSlot().click());
+    const selectAll = () => host.querySelector<HTMLButtonElement>(".scope-menu .menu-title .link-btn")!;
+    const checked = () => [...host.querySelectorAll<HTMLElement>(".scope-repo.is-on .scope-check")].map((c) => c.textContent);
+    const row = (name: string) =>
+      [...host.querySelectorAll<HTMLElement>(".scope-repo")].find((r) => r.querySelector(".scope-check")?.textContent === name)!;
+    act(() => row("web").querySelector<HTMLButtonElement>(".scope-check")!.click());
+    act(() => row("web").querySelector<HTMLButtonElement>(".scope-up")!.click());
+    expect(selectAll().textContent).toBe("Select all");
+    act(() => selectAll().click());
+    expect(checked()).toEqual(["web", "api", "docs", "cli", "sdk"]);
+    expect(selectAll().textContent).toBe("Keep first only");
+    act(() => selectAll().click());
+    expect(checked()).toEqual(["web"]);
+    expect(selectAll().textContent).toBe("Select all");
+    act(() => selectAll().click());
+    expect(checked()).toEqual(["web", "api", "docs", "cli", "sdk"]);
+    enter(host);
+    await act(async () => {});
+    expect(onCreate.mock.calls[0]).toMatchObject([
+      "a", "", { repo: "/work/a/web", repos: ["/work/a/api", "/work/a/docs", "/work/a/cli", "/work/a/sdk"] }, false,
+    ]);
+  });
+
   it("lets the task branch be named in the repositories menu, over the one in the panel", async () => {
     reposA = ["/work/a/api", "/work/a/web"];
     const onCreate = vi.fn(async () => true);

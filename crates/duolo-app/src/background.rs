@@ -193,11 +193,13 @@ fn on_menu(app: &AppHandle, id: &str) {
             if let Some((link, _)) = state.link.get() {
                 link.set_paused(!link.paused());
             }
-            let snapshot = {
-                let mut engine = state.engine();
-                state.snapshot(&mut engine)
-            };
-            refresh(app, snapshot.running, snapshot.needs_input);
+            // Not here: menus are handled on the main thread, which mustn't wait for the engine.
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let state = app.state::<AppState>();
+                let snapshot = state.snapshot(&mut state.engine());
+                refresh(&app, snapshot.running, snapshot.needs_input);
+            });
         }
         "quit" => crate::request_full_quit(app.clone()),
         _ => {}

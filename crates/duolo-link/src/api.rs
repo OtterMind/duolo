@@ -64,6 +64,11 @@ impl Api {
         format!("{}{path}", self.server)
     }
 
+    /// Sends the usage statistics (`POST /v1/stats`), without any sign-in.
+    pub fn send_stats(&self, body: &serde_json::Value) -> Result<()> {
+        check(self.agent.post(self.url("/v1/stats")).send_json(body)?.status().as_u16())
+    }
+
     /// 领一个匿名身份，返回令牌。
     pub fn sign_in_anonymous(&self) -> Result<String> {
         #[derive(Deserialize)]

@@ -40,9 +40,8 @@ pub(crate) fn start(host: Arc<Runtime>) {
 }
 
 /// Where this Duolo's files are and the server it uses, read without keeping the engine.
-fn place(host: &HostState) -> (Paths, String) {
-    let engine = host.engine();
-    (engine.paths().clone(), engine.config().server.clone())
+fn place(host: &HostState) -> (&Paths, String) {
+    (host.paths(), host.engine().config().server.clone())
 }
 
 pub fn current_state(host: &HostState) -> State {
@@ -52,7 +51,7 @@ pub fn current_state(host: &HostState) -> State {
 
 fn round(host: &HostState) -> Result<()> {
     let (paths, server) = place(host);
-    let reports = Reports::new(&paths);
+    let reports = Reports::new(paths);
     match state(&Settings::load(&paths.settings_file()).unwrap_or_default(), &server) {
         State::On => {}
         // The release app may share this folder with a development build: what waits is its to send.
@@ -145,8 +144,8 @@ pub(crate) fn take(paths: &Paths) -> Vec<Report> {
 ///
 /// Asks the remote hosts, so it may take seconds.
 pub fn set_enabled(host: &HostState, on: bool) -> Result<()> {
-    let (paths, _) = place(host);
-    let reports = Reports::new(&paths);
+    let paths = host.paths();
+    let reports = Reports::new(paths);
     if on {
         // Before the sender may collect or send them.
         take_from_hosts(host);
@@ -164,12 +163,12 @@ pub fn set_enabled(host: &HostState, on: bool) -> Result<()> {
 
 /// The user saw the notice.
 pub fn told(host: &HostState) -> Result<()> {
-    let (paths, _) = place(host);
+    let paths = host.paths();
     Settings::update(&paths.settings_file(), |s| s.error_reports_told = Some(true))
 }
 
 pub fn history(host: &HostState) -> Vec<duolo_core::reports::Sent> {
-    Reports::new(&place(host).0).history()
+    Reports::new(host.paths()).history()
 }
 
 /// Logs in a bundle: name, and how much of its end.
@@ -291,26 +290,26 @@ pub fn send_bundle(host: &HostState, text: &str) -> Result<String> {
         status => anyhow::bail!("the server answered {status}"),
     }
     let Answer { id, key } = res.body_mut().read_json().context("unexpected response")?;
-    let mut receipts = receipts_in(&paths);
+    let mut receipts = receipts_in(paths);
     receipts.insert(0, Receipt { id: id.clone(), key, at: now() });
-    save_private_json(&receipts_file(&paths), &receipts)?;
+    save_private_json(&receipts_file(paths), &receipts)?;
     Ok(id)
 }
 
 /// The bundles sent that the server still has, latest first.
 pub fn bundles_sent(host: &HostState) -> Vec<SentBundle> {
-    receipts_in(&place(host).0).into_iter().map(|Receipt { id, at, .. }| SentBundle { id, at }).collect()
+    receipts_in(host.paths()).into_iter().map(|Receipt { id, at, .. }| SentBundle { id, at }).collect()
 }
 
 pub fn delete_bundle(host: &HostState, id: &str) -> Result<()> {
     let (paths, server) = place(host);
-    let mut receipts = receipts_in(&paths);
+    let mut receipts = receipts_in(paths);
     let Some(receipt) = receipts.iter().find(|receipt| receipt.id == id) else { return Ok(()) };
     let url = format!("{}/v1/diagnostics/{id}", server.trim_end_matches('/'));
     let res = agent().delete(url).header("duolo-key", &receipt.key).call().map_err(|_| UserError::ServerUnreachable)?;
     anyhow::ensure!(res.status().is_success(), "the server answered {}", res.status());
     receipts.retain(|receipt| receipt.id != id);
-    save_private_json(&receipts_file(&paths), &receipts)
+    save_private_json(&receipts_file(paths), &receipts)
 }
 
 fn receipts_file(paths: &Paths) -> std::path::PathBuf {

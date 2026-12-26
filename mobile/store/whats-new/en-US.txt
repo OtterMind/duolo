@@ -1,5 +1,3 @@
-• Repeated runs of an automation are folded together at the end of the task list; tap to show them.
-• Long press a message to copy it, or select just part of it.
-• The AI accounts page shows when each usage window resets.
-• Light, dark or system appearance is set on the phone itself, whatever theme the computer uses.
-• With Duolo v0.2.49 on your computer: review and merge GitHub and GitLab merge requests, self-hosted GitLab included.
+• See the messages an agent has not read yet: have one read now, or take it back.
+• Stop an agent without losing the messages still waiting for it.
+• When a conversation goes back to an earlier message on the computer, the phone follows.

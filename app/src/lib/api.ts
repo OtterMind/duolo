@@ -65,12 +65,33 @@ export interface Agent {
   sessionLost?: boolean;
   /** How many messages are queued in Duolo waiting to be delivered to this agent. */
   queuedMessages?: number;
+  /** Some of them don't go by themselves: held since the user stopped the agent in chat mode. */
+  queuedHeld?: boolean;
+  /** Chat mode: the user's messages it has not read yet, in the order they go. Left out when none (or from an older host). */
+  waiting?: WaitingMessage[];
+  /** Chat mode: how full its context is. Left out until it said so. */
+  context?: ContextUse;
+  /** Chat mode: what it runs beside its turn. Left out when nothing does. */
+  background?: BackgroundTask[];
   /** The terminal input box may hold something Duolo didn't send; the next message goes after it. */
   inputHeld?: boolean;
   /** A paired phone shows this terminal and may type into it. */
   phoneWatching?: boolean;
   /** That phone shows the terminal at its own size: narrower here until the user types here. */
   phoneFitted?: boolean;
+}
+
+/** A message in chat mode the agent has not read yet. */
+export interface WaitingMessage {
+  id: number;
+  text: string;
+  images: Image[];
+  /** It can still be taken back. */
+  removable: boolean;
+  /** Its place among those waiting can still change: the agent was not handed it. */
+  movable: boolean;
+  /** The user stopped the agent: it goes when the user sends it, or writes something else. */
+  held: boolean;
 }
 
 /** A way a chat-mode agent offers to sign in (names and descriptions in its own words). */
@@ -98,9 +119,54 @@ export interface LaunchSettings {
   agentEnv: Record<string, Record<string, string>>;
 }
 
+/** How full an agent's context is, in tokens. `window`: how many fit, 0 when not known. */
+export interface ContextUse {
+  tokens: number;
+  window: number;
+}
+
+/** A subagent or a command the agent runs beside its turn. */
+export interface BackgroundTask {
+  id: string;
+  /** The call that started it, for `toolDetail`. */
+  call: string;
+  name: string;
+  command: boolean;
+  doing: string;
+  tools: number;
+  /** Unix ms. */
+  startedAt: number;
+  stoppable: boolean;
+}
+
+/** A command or skill the agent takes at the start of a message; `name` has its sign (`/` or `$`). */
+export interface ChatCommand {
+  name: string;
+  description: string;
+  hint: string;
+}
+
+/** What a tool call was given and gave back (crates/duolo-chat/src/detail.rs). */
+export interface ToolDetail {
+  id: string;
+  input: string;
+  output: string;
+  files: { path: string; patch: string }[];
+  steps: { tool: string; target: string }[];
+  failed: boolean;
+}
+
+/** A message of the user's the chat can go back to before; `files`: the task's files can go back too. */
+export interface RewindPoint {
+  seq: number;
+  files: boolean;
+}
+
 export interface Draft {
   text: string;
   thinking: boolean;
+  /** The end of what it thinks, for agents that tell. */
+  thought?: string;
   tool: string | null;
   target: string | null;
 }
@@ -631,6 +697,10 @@ export interface Check {
   app: string;
   /** That desktop app can be opened from Duolo; missing from older hosts. */
   appOpens?: boolean;
+  /** Not installed, but this other command of the same product is (`dsh` without `dsh-tui`); missing from older hosts. */
+  part?: string;
+  /** The file the user said it is, while that one is in use; missing from older hosts. */
+  location?: string;
   /** 有没有登录；不知道时为 null。 */
   signedIn: boolean | null;
   /** 能一键安装、太旧时能一键升级、能一键登录。 */
@@ -666,6 +736,14 @@ export interface BackgroundSettings {
   /** Asked once, after the first phone paired, whether to start at login. */
   loginAsked: boolean;
   keepAwake: boolean;
+}
+
+/** Sharing usage statistics (`view::UsageSharingView`). */
+export interface UsageSharing {
+  /** null: not asked yet, nothing is sent. */
+  on: boolean | null;
+  /** Nothing is ever sent from this build or server: there is nothing to choose. */
+  available: boolean;
 }
 
 /** What quitting does, and what would stop with it (`view::QuitOptionsView`). */
@@ -723,6 +801,8 @@ export interface AgentUpdates {
   latest: Record<string, string>;
   /** The release of each agent not to hint about, by plugin id. */
   dismissed: Record<string, string>;
+  /** The release an update left each agent short of, by plugin id: not offered in the settings either. */
+  unreachable: Record<string, string>;
 }
 
 /** 能直接安装的 Duolo 新版本（后台查到时发 `app-update` 事件）。 */
@@ -915,7 +995,7 @@ export interface PluginProblem {
 }
 
 /** One plugin on Settings → Plugins (`PluginInfo` in crates/duolo-plugin-host). */
-export type DesktopPrompt = { kind: "login" } | { kind: "plugin"; plugin: PluginInfo; node: PluginNode | null };
+export type DesktopPrompt = { kind: "login" } | { kind: "shareUsage" } | { kind: "plugin"; plugin: PluginInfo; node: PluginNode | null };
 
 export interface PluginNode {
   state: "ready" | "missing" | "downloading" | "failed" | "unsupported";
@@ -1237,13 +1317,38 @@ export interface TaskFiles {
   truncated: boolean;
 }
 
-export interface TaskFileContent {
+/** A file as the side panel shows it. Neither `text` nor `preview`: only another app can open it. */
+export interface DocumentView {
+  /** Relative to the task's folder when inside it, otherwise absolute; opens the same file again. */
   path: string;
-  content: string;
-  binary: boolean;
-  tooLarge: boolean;
-  truncated: boolean;
+  /** A long file's part around the line asked for. */
+  text: { content: string; firstLine: number; shownLines: number; totalLines: number; truncated: boolean } | null;
+  preview: "markdown" | "html" | "image" | null;
+  /** Where the file is served for its preview, see `previewUrl`. */
+  token: string | null;
+  file: string | null;
+  /** Changes when the file does. */
+  version: string;
 }
+
+/** A whole text file to edit, its lines joined with `\n`. */
+export interface EditText {
+  content: string;
+  /** Names these exact contents: saving with it finds out whether the file was changed since. */
+  version: string;
+}
+
+/** A text file in the user's notes' folder. */
+export interface Note {
+  path: string;
+  /** Its first line; empty when it has none. */
+  title: string;
+  excerpt: string;
+  /** Milliseconds since 1970. */
+  modified: number;
+}
+
+type FilePlace = Pick<Task, "worktree" | "host">;
 
 export interface Hunk {
   section: string;
@@ -1424,13 +1529,24 @@ export interface AccountRepo {
   private: boolean;
 }
 
-/** 任务里发生的一件事（和 crates/duolo-core/src/event.rs 一致）。手机端也用同一套格式。 */
+/** One of several files a single tool call changed. */
+export interface ChangedFile {
+  path: string;
+  insertions?: number;
+  deletions?: number;
+}
+
+/** Something that happened in a task (as in crates/duolo-core/src/event.rs); the phones use the same format. */
 export type TaskEvent = { task: number; seq: number; at: number } & (
   | { type: "task_created" | "task_renamed"; title: string; branch: string }
   | { type: "task_closed" }
   | { type: "conversation_started" }
   | { type: "message"; speaker: "user" | "agent"; agent: number; text: string; transform?: { sent: string; plugins: string[] }; images?: Image[] }
-  | { type: "tool"; agent: number; tool: string; target: string }
+  | { type: "tool"; agent: number; tool: string; target: string; call?: { id: string; failed?: boolean; insertions?: number; deletions?: number; files?: ChangedFile[] } }
+  | { type: "thought"; agent: number; text: string }
+  | { type: "compacted"; agent: number }
+  /** The chat went back to before the event `to`: what was said from there on is undone. `saved`: a commit of the files before. */
+  | { type: "rewound"; agent: number; to: number; saved?: string }
   | { type: "status"; agent: number; status: Status }
   | { type: "prompt"; agent: number; question: string; detail: string; options: string[]; questions?: Question[] }
   | { type: "approval"; agent: number; tool: string; target: string }
@@ -1585,7 +1701,7 @@ export interface UiFrame {
 
 /** An exception in the UI, without its text (`duolo_core::errors::UiError`). */
 export interface UiError {
-  source: "uncaught" | "unhandled" | "window" | "pane";
+  source: "uncaught" | "unhandled" | "window" | "pane" | "plugin";
   name: string;
   frames: UiFrame[];
   components: UiFrame[];
@@ -1718,6 +1834,8 @@ export const api = {
   agentChecks: (host: string) => hostCall<Check[]>(host, "agent_checks"),
   addAgent: (agent: CustomAgent, host?: string) => onHost<string>(host, "add_agent", { agent }),
   removeAgent: (agent: string, host?: string) => onHost<void>(host, "remove_agent", { agent }),
+  /** Uses the program at `path` for an agent of this computer, once it has run and said its version; null forgets it. */
+  setAgentLocation: (agent: string, path: string | null) => invoke<void>("set_agent_location", { agent, path }),
   /** The ACP Registry's agents; reads the network. */
   acpRegistry: (host?: string) => onHost<AcpListing[]>(host, "acp_registry"),
   /** Adds an ACP Registry agent (downloading its build); returns its id. */
@@ -1872,6 +1990,17 @@ export const api = {
   newline: (r: AgentRef) => invoke<void>("newline", { ...r }),
   flushQueued: (r: AgentRef) => invoke<void>("flush_queued", { ...r }),
   clearQueued: (r: AgentRef) => invoke<void>("clear_queued", { ...r }),
+  /** Takes a waiting chat message back; false when the agent had read it. */
+  withdrawWaiting: (r: AgentRef, message: number) => invoke<boolean>("withdraw_waiting", { ...r, message }),
+  /** Stops what the agent does so that it reads this waiting chat message now. */
+  sendWaitingNow: (r: AgentRef, message: number) => invoke<void>("send_waiting_now", { ...r, message }),
+  /** Moves a waiting chat message before another, or behind all; false when it was read meanwhile. */
+  moveWaiting: (r: AgentRef, message: number, before: number | null) => invoke<boolean>("move_waiting", { ...r, message, before }),
+  chatCommands: (r: AgentRef) => invoke<ChatCommand[]>("chat_commands", { ...r }),
+  toolDetail: (r: AgentRef, call: string) => invoke<ToolDetail | null>("tool_detail", { ...r, call }),
+  stopBackground: (r: AgentRef, id: string) => invoke<boolean>("stop_background", { ...r, id }),
+  rewindPoints: (r: AgentRef) => invoke<RewindPoint[]>("rewind_points", { ...r }),
+  rewindChat: (r: AgentRef, seq: number, files: boolean) => invoke<unknown>("rewind_chat", { ...r, seq, files }),
   sendChatContext: (r: AgentRef, text: string, refs: import("../ui/context").Reference[], images: Image[]) =>
     invokeLocal<void>("send_chat_context", { ...r, text, refs, images }),
   insertContext: (r: AgentRef, session: number, refs: import("../ui/context").Reference[]) =>
@@ -1885,7 +2014,6 @@ export const api = {
   fileDiff: (task: number, from: string, to: string, path: string, oldPath: string | null) =>
     invoke<FileDiff>("file_diff", { task, from, to, path, oldPath }),
   taskFiles: (task: number) => invoke<TaskFiles>("task_files", { task }),
-  readTaskFile: (task: number, path: string) => invoke<TaskFileContent>("read_task_file", { task, path }),
   /** 把 diff 上的留言组成一条消息发给写代码的 Agent。 */
   sendComments: (task: number, comments: LineComment[]) => invoke<void>("send_comments", { task, comments }),
   /** 提交没提交的改动，合并进基准分支。不能快进时 `mergeCommit` 为 true 才建合并提交。 */
@@ -1911,6 +2039,41 @@ export const api = {
     host ? invokeLocal<void>("host_reveal", { host, path }) : invokeLocal<void>("reveal", { path }),
   openDocument: (path: string, { worktree, host }: Pick<Task, "worktree" | "host">, terminal?: AgentRef) =>
     invokeLocal<void>("open_document", { path, worktree, host, task: terminal?.task, agent: terminal?.agent }),
+  revealDocument: (path: string, { worktree, host }: Pick<Task, "worktree" | "host">, terminal?: AgentRef) =>
+    invokeLocal<void>("open_document", { path, worktree, host, task: terminal?.task, agent: terminal?.agent, reveal: true }),
+  /**
+   * A file for the side panel; `path` is relative to `cwd`, else to `terminal`'s folder, else to the task's. `exact`:
+   * it is a `DocumentView.path` or from the file tree, not text an agent wrote.
+   */
+  viewDocument: (
+    path: string,
+    { worktree, host }: Pick<Task, "worktree" | "host">,
+    { cwd, terminal, line, exact }: { cwd?: string; terminal?: AgentRef; line?: number; exact?: boolean } = {},
+  ) =>
+    invokeLocal<DocumentView>("view_document", {
+      path, worktree, cwd, host, task: terminal?.task, agent: terminal?.agent, line, exact,
+    }),
+  /** All of a file `viewDocument` showed, to edit it; null when it can only be shown. */
+  readDocument: (path: string, { worktree, host }: FilePlace) =>
+    invokeLocal<EditText | null>("read_document", { path, worktree, host }),
+  /**
+   * Saves an edited file and returns its version now. Fails with `fileChanged` when it is no longer `version`; null
+   * writes over whatever is there.
+   */
+  saveDocument: (path: string, { worktree, host }: FilePlace, content: string, version: string | null) =>
+    invokeLocal<string>("save_document", { path, worktree, host, content, version }),
+  /** Makes an empty file or a folder, and the folders it is in. */
+  createDocument: (path: string, { worktree, host }: FilePlace, folder = false) =>
+    invokeLocal<void>("create_document", { path, worktree, host, folder }),
+  renameDocument: (path: string, to: string, { worktree, host }: FilePlace) =>
+    invokeLocal<void>("rename_document", { path, to, worktree, host }),
+  /** Moves a file or folder to the system's trash; a remote host has none. */
+  trashDocument: (path: string, { worktree, host }: FilePlace) =>
+    invokeLocal<void>("trash_document", { path, worktree, host }),
+  /** The folder of the user's notes, made on first use. */
+  notesDir: () => invokeLocal<string>("notes_dir"),
+  /** The notes, the latest first; with `query`, those whose name or text has it. */
+  listNotes: (query: string) => invokeLocal<Note[]>("list_notes", { query }),
   setDefaultReviewer: (agent: string) => invoke<void>("set_default_reviewer", { agent }),
   setDefaultSurface: (surface: Surface) => invoke<void>("set_default_surface", { surface }),
   /** 版本，数据和配置文件在哪里。 */
@@ -1926,7 +2089,8 @@ export const api = {
   worktreeForNewTasks: () => invoke<boolean>("worktree_for_new_tasks"),
   setWorktreeForNewTasks: (on: boolean) => invoke<void>("set_worktree_for_new_tasks", { on }),
   agentUpdates: () => invoke<AgentUpdates>("agent_updates"),
-  dismissAgentUpdate: (agent: string, version: string) => invoke<void>("dismiss_agent_update", { agent, version }),
+  dismissAgentUpdate: (agent: string, version: string, unreachable = false) =>
+    invoke<void>("dismiss_agent_update", { agent, version, unreachable }),
   checkAgentUpdates: () => invoke<boolean>("check_agent_updates"),
   setCheckAgentUpdates: (on: boolean) => invoke<void>("set_check_agent_updates", { on }),
   appInfo: () => invoke<{ version: string; dataDir: string; configFile: string }>("app_info"),
@@ -1992,6 +2156,8 @@ export const api = {
   finishPluginConsent: (id: string, fingerprint: string | null) => invoke<void>("finish_plugin_consent", { id, fingerprint }),
   setLoginAsked: () => invoke<void>("set_login_asked"),
   setKeepAwake: (on: boolean) => invoke<void>("set_keep_awake", { on }),
+  usageSharing: () => invoke<UsageSharing>("usage_sharing"),
+  setShareUsage: (on: boolean) => invoke<void>("set_share_usage", { on }),
   offlineSummary: () => invoke<OfflineSummary>("offline_summary"),
 
   /** WSL on this computer, from the registry (nothing elsewhere; nothing is started). */

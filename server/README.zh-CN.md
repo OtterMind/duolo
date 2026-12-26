@@ -63,6 +63,7 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `OUTBOUND_PROXY_DOMAINS` | 走 `OUTBOUND_PROXY` 的域名，逗号分隔 | `google.com,googleapis.com,github.com` |
 | `APK_DIR` | 一个可写的文件夹：服务端在这里存一份最新发布的 Android `.apk`，`/download/apk` 直接从这里发，给访问不了 GitHub 的手机（国内）用。每个新版本只下载一次（GitHub 在 `OUTBOUND_PROXY_DOMAINS` 里时走代理），按发布记录的 SHA-256 校验后才换上，保留上一版。每个实例各存一份。为空时 `/download/apk` 跳到 GitHub | 空 |
 | `APPLE_APP_BUNDLE_ID` | iPhone 应用里的 Apple 登录（`io.duolo.app`）：Apple 身份令牌的受众。为空就不提供 | 空 |
+| `ADMIN_EMAILS` | 谁可以在 `/admin/stats` 查看使用统计：邮箱，逗号分隔。用邮件验证码登录，12 小时内有效。从名单里去掉并重启后立即失效。`REVIEW_EMAIL` 始终不能进。生产环境必须同时配置 `SMTP_URL`，否则服务端不启动。为空就没有这个页面 | 空 |
 | `REVIEW_EMAIL` / `REVIEW_CODE` | 给应用审核用的账号：这个邮箱用这个 6 位验证码登录，不发邮件 | 空 |
 
 ## 接口
@@ -94,12 +95,30 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `GET /v1/blobs/:id`、`DELETE /v1/blobs/:id` | 收件设备（或发送方）取加密的图片，存好以后删掉 |
 | `GET /v1/connect` | WebSocket 转发，协议见 `src/relay.ts` |
 | `GET /v1/voice` | WebSocket 语音识别，匿名会话也能用。只将录音交给豆包识别，丢弃旧版客户端附带的热词和对话，协议见 `src/voice.ts` |
+| `POST /v1/stats` | 选择分享的桌面端发来的使用统计，不用登录：`{ install, version, platform, days: [{ day, opened, active, tokens: [{ agent, input, cacheRead, cacheWrite, output }] }] }`。每天发的是总数，服务端保留最大值，重复发送没有影响。见[使用统计](#使用统计) |
 | `GET /`、`/privacy`、`/terms`、`/support` | `PUBLIC_URL` 指向的网页（`src/site.ts`）。首页和支持页的文案在 `locales/` 的 `site.*`；隐私政策和使用条款是法律文本，在 `site/` 下，只有英文和简体中文 |
 | `GET /app` | 网站和桌面应用上的手机 App 二维码：iPhone 跳 App Store；Android 打开一页，可选 Google Play 或 `.apk`（中文或设了 `APK_DIR` 时 `.apk` 在前）；微信、QQ、钉钉、微博的内置浏览器提示在浏览器中打开；其他设备跳 `/download#phone` |
 | `GET /v1/app/latest` | 最新的手机 App，手机每天问一次，用来提示更新：`{ ios: { version, url } \| null, android: { version, url, sha256? } \| null }`。`ios` 是 App Store 上的版本（每小时查一次）；`android` 是 `/download/apk` 发的那个（`APK_DIR` 里的，没有时是最新发布的）。从 Google Play 装的 Android 不看它 |
 | `GET /install.sh`、`/install.ps1` | 一行安装脚本（`curl -fsSL $PUBLIC_URL/install.sh \| sh`、`irm $env:PUBLIC_URL/install.ps1 \| iex`），文件在 `site/` 下。文案取自 `locales/` 的 `install.*`，由 `scripts/install-messages.mjs` 写进脚本；测试在 `test/install.test.ts` |
 
 错误统一返回错误码，例如 `{ "error": "invalidPairingCode" }`，客户端按自己的语言显示。
+
+## 使用统计
+
+用户选择分享后，桌面端会上报哪几天用过、Duolo 的任务里用了多少 Token（`src/stats.ts`、`crates/duolo-host/src/stats.rs`），保留 400 天。
+
+管理员（`ADMIN_EMAILS`）在 `/admin/stats` 查看（`src/admin.ts`、`site/admin/`）：每天、7 天和 30 天的活跃安装数，新增安装，每天每个 Agent 的 Token，系统和版本分布，可以导出 CSV。页面只有汇总数字，没有安装编号，只做中文。也可以用 SQL 查看：
+
+```sql
+-- 每天的活跃安装数（active：用户做过操作；opened：窗口到过前台）和 Token
+select * from stats_daily limit 30;
+-- 每天每个 Agent 的 Token
+select * from stats_daily_tokens order by day desc, total desc;
+```
+
+- 一个安装是一台电脑，不是一个人。没有分享的用户不计入，而且谁都能向这个接口发送数据：数字只作估算。每个地址能新增的数据有上限（`src/stats.ts`），一个安装每天最多计 200 亿 Token，不在 `site/agents/names.json` 里的 Agent 计入 `other`。
+- 日期是用户当地的日期。各桌面端在之后某天再次上报后，当天的 Token 才完整；断网的最多晚 30 天。
+- 每套部署有自己的数据库，要把各处的数字加起来。
 
 ## 转发怎么保证送达
 

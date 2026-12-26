@@ -5,11 +5,25 @@ use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::ERROR_SUCCESS;
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, KEY_READ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ,
+    RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
+}
+
+/// Where the variables every program gets are kept: the machine's, and the user's own.
+pub const MACHINE_ENVIRONMENT: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
+pub const USER_ENVIRONMENT: &str = "Environment";
+
+/// A variable as set for the user, then for the machine: also one set since Duolo started.
+pub fn environment(name: &str) -> Vec<String> {
+    [(HKEY_CURRENT_USER, USER_ENVIRONMENT), (HKEY_LOCAL_MACHINE, MACHINE_ENVIRONMENT)]
+        .into_iter()
+        .filter_map(|(root, key)| Key::open(root, key)?.string(name))
+        .filter(|v| !v.trim().is_empty())
+        .collect()
 }
 
 #[derive(Debug)]

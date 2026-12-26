@@ -51,6 +51,7 @@ const reviewer = (id: string, name: string): AgentOption => ({
   id,
   name,
   installed: true,
+  command: id,
   reviews: true,
   install: "",
   tooOld: null,

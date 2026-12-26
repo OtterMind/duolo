@@ -6,6 +6,7 @@
 //! Its questions to the user (`item/tool/requestUserInput`, from its request_user_input tool) are asked as a
 //! form; the answers go back by question id.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use duolo_core::models::ModelInfo;
@@ -13,13 +14,47 @@ use duolo_core::{t, FormAnswer, Permission, Question, QuestionOption};
 use serde_json::{json, Value};
 
 use crate::conversation::Conversation;
+use crate::detail::{self, FilePatch};
 use crate::rpc::{lock, wait, Failure, Incoming, RpcError};
-use crate::{Driver, Entry, Link, ModelSelection, Outgoing, Spec, SETUP_TIMEOUT};
+use crate::{
+    starts_with_command, Asked, BackgroundTask, CommandInfo, Driver, Entry, Inner, Link, ModelSelection, Outgoing,
+    Spec, SETUP_TIMEOUT,
+};
+
+/// The one command of its own terminal the app-server can carry out.
+const COMPACT: &str = "/compact";
 
 #[derive(Default)]
 pub(crate) struct Codex {
     /// Only the driver thread accesses this state, never the reader or engine.
     models: Mutex<Models>,
+    turn: Mutex<Turn>,
+    /// `skills/list`.
+    skills: Asked,
+    last_turn: Mutex<Option<String>>,
+    /// The other threads heard of: subagents, once a call of ours says that it started them ([`Codex::spawned`]).
+    subagents: Mutex<HashMap<String, Subagent>>,
+}
+
+/// A thread other than the conversation's. It may start, and even end, before the call that started it names it.
+#[derive(Default)]
+struct Subagent {
+    /// The turn it is on, by which it is stopped.
+    turn: Option<String>,
+    /// A call of ours started it: it shows as running in the background.
+    ours: bool,
+    /// Its turn ended: whether it failed.
+    ended: Option<bool>,
+}
+
+/// The running turn, as it was started.
+#[derive(Default)]
+struct Turn {
+    /// The id its message was sent with, until Codex records that message under it (see [`Codex::steers`]).
+    client_id: String,
+    /// This Codex records messages under the ids they were sent with. Older ones don't.
+    receipts: bool,
+    permission: Permission,
 }
 
 #[derive(Default)]
@@ -110,10 +145,10 @@ impl Driver for Codex {
     fn incoming(&self, link: &Link, message: Incoming) {
         match message {
             Incoming::Notification { method, params } => {
-                // 子 Agent 的会话不算在对话里。
+                // A subagent's thread is not part of the conversation; what it does shows with the call that started it.
                 if let (Some(thread), Some(ours)) = (params["threadId"].as_str(), link.session()) {
                     if thread != ours {
-                        return;
+                        return self.subagent(link, thread, &method, &params);
                     }
                 }
                 match method.as_str() {
@@ -134,7 +169,18 @@ impl Driver for Codex {
                         }
                         link.end_turn(result);
                     }
-                    _ => link.conversation(|c| notified(c, &method, &params)),
+                    "thread/tokenUsage/updated" => {
+                        let usage = &params["tokenUsage"];
+                        let tokens = usage["last"]["totalTokens"].as_u64().unwrap_or_default();
+                        link.context(tokens, usage["modelContextWindow"].as_u64());
+                    }
+                    "item/started" | "item/completed" if params["item"]["type"] == "userMessage" => {
+                        self.recorded(link, &params["item"]);
+                    }
+                    _ => {
+                        link.conversation(|c| notified(c, &method, &params));
+                        self.spawned(link, &params["item"]);
+                    }
                 }
             }
             Incoming::Request { id, method, params } if method == "item/tool/requestUserInput" => {
@@ -210,6 +256,8 @@ impl Driver for Codex {
             if let Some(resumed) = resumed.filter(|r| r["thread"]["id"].as_str() == Some(id.as_str())) {
                 models.opened(link, &resumed, &cwd);
                 link.history(history(&resumed["thread"]));
+                let turns = resumed["thread"]["turns"].as_array();
+                *lock(&self.last_turn) = turns.and_then(|t| t.last()?["id"].as_str()).map(str::to_string);
                 link.set_session(&id);
                 return Ok(());
             }
@@ -229,7 +277,20 @@ impl Driver for Codex {
     }
 
     fn prompt(&self, link: &Link, message: &Outgoing) -> Result<(), String> {
-        let mut start = json!({"threadId": link.session(), "input": input(message)});
+        if message.text.trim() == COMPACT && message.images.is_empty() {
+            link.sent(message);
+            // It runs as a turn of its own.
+            return match wait(
+                &link.rpc.request("thread/compact/start", json!({"threadId": link.session()})),
+                Some(SETUP_TIMEOUT),
+            ) {
+                Err(Failure::Rejected(err)) => Err(err.message),
+                Err(_) => Ok(()),
+                Ok(_) => link.wait_turn(self),
+            };
+        }
+        let client_id = uuid::Uuid::new_v4().to_string();
+        let mut start = json!({"threadId": link.session(), "input": input(message), "clientUserMessageId": client_id});
         {
             let models = lock(&self.models);
             if let Some(model) = &models.selected.model {
@@ -239,18 +300,52 @@ impl Driver for Codex {
                 start["effort"] = json!(effort);
             }
         }
-        if let Some((approval, sandbox, reviewer)) = policy(link.permission()) {
+        let permission = link.permission();
+        *lock(&self.turn) = Turn { client_id, receipts: false, permission };
+        if let Some((approval, sandbox, reviewer)) = policy(permission) {
             start["approvalPolicy"] = json!(approval);
             start["sandboxPolicy"] = json!({"type": sandbox_policy(sandbox)});
             start["approvalsReviewer"] = json!(reviewer);
         }
         link.sent(message);
         match wait(&link.rpc.request("turn/start", start), Some(SETUP_TIMEOUT)) {
-            Ok(started) => link.set_turn(started["turn"]["id"].as_str().map(str::to_string)),
+            Ok(started) => {
+                let turn = started["turn"]["id"].as_str().map(str::to_string);
+                // Going back to before this message is keeping the turns up to the last one.
+                let before = std::mem::replace(&mut *lock(&self.last_turn), turn.clone());
+                if let Some(before) = before {
+                    link.place(&before);
+                }
+                link.set_turn(turn);
+            }
             Err(Failure::Rejected(err)) => return Err(err.message),
             Err(_) => return Ok(()),
         }
-        link.wait_turn()
+        link.wait_turn(self)
+    }
+
+    fn steers(&self, inner: &Inner, message: &Outgoing) -> bool {
+        let turn = lock(&self.turn);
+        // A permission picked meanwhile, commands and skills (`$name`) only count at the start of a turn.
+        turn.receipts
+            && inner.turn.is_some()
+            && inner.permission == turn.permission
+            && !starts_with_command(message)
+            && !names_skill(&message.text)
+    }
+
+    fn steer(&self, link: &Link, message: &Outgoing, id: &str) -> bool {
+        let steer = json!({
+            "threadId": link.session(),
+            "expectedTurnId": link.turn(),
+            "input": input(message),
+            "clientUserMessageId": id,
+        });
+        let Some(reply) = link.hand_over(id, || link.rpc.request("turn/steer", steer)) else { return true };
+        // Accepted is not read: interrupting the turn drops it. Codex records it once it has ([`Codex::recorded`]);
+        // one still not recorded when the turn ends goes as the next message. An answer that never comes says
+        // nothing either way, so that is left to the record too.
+        !matches!(wait(&reply, Some(SETUP_TIMEOUT)), Err(Failure::Rejected(_)))
     }
 
     fn set_model(&self, link: &Link, choice: ModelSelection) {
@@ -264,11 +359,158 @@ impl Driver for Codex {
         models_of(link)
     }
 
+    fn look_up_commands(&self, link: &Link) -> bool {
+        // Without folders it looks in the session's own.
+        match self.skills.once(|| link.rpc.request("skills/list", json!({}))) {
+            Err(()) => return true,
+            Ok(Some(listed)) => link.commands(commands(&listed)),
+            // An older one can't list them.
+            Ok(None) if link.inner().commands.is_empty() => link.commands(commands(&Value::Null)),
+            Ok(None) => {}
+        }
+        false
+    }
+
+    fn goes_back(&self) -> bool {
+        true
+    }
+
+    fn rewind(&self, link: &Link, place: &str) -> Result<(), String> {
+        // The thread stays as it is; the conversation goes on in a copy that ends there.
+        let fork = json!({"threadId": link.session(), "lastTurnId": place, "excludeTurns": true});
+        match wait(&link.rpc.request("thread/fork", fork), Some(SETUP_TIMEOUT)) {
+            Ok(forked) => {
+                let id = forked["thread"]["id"].as_str().ok_or_else(String::new)?;
+                *lock(&self.last_turn) = Some(place.to_string());
+                link.set_session(id);
+                Ok(())
+            }
+            Err(Failure::Rejected(err)) => Err(err.message),
+            Err(_) => Err(String::new()),
+        }
+    }
+
+    fn stop_background(&self, link: &Link, id: &str) {
+        if let Some(turn) = lock(&self.subagents).get(id).and_then(|s| s.turn.clone()) {
+            drop(link.rpc.request("turn/interrupt", json!({"threadId": id, "turnId": turn})));
+        }
+    }
+
     fn interrupt(&self, link: &Link) {
         if let (Some(thread), Some(turn)) = (link.session(), link.turn()) {
             drop(link.rpc.request("turn/interrupt", json!({"threadId": thread, "turnId": turn})));
         }
     }
+}
+
+/// Its own commands Duolo can carry out, and the skills `skills/list` tells.
+fn commands(listed: &Value) -> Vec<CommandInfo> {
+    let compact = CommandInfo { name: COMPACT.into(), description: t("chat.compactHint"), ..CommandInfo::default() };
+    let skills = listed["data"].as_array().into_iter().flatten().flat_map(|e| e["skills"].as_array()).flatten();
+    let skills = skills.filter(|s| s["enabled"] != false).filter_map(|s| {
+        let said = [&s["interface"]["shortDescription"], &s["shortDescription"], &s["description"]];
+        Some(CommandInfo {
+            name: format!("${}", s["name"].as_str()?),
+            description: said.iter().find_map(|d| d.as_str()).unwrap_or_default().to_string(),
+            ..CommandInfo::default()
+        })
+    });
+    let mut commands: Vec<CommandInfo> = std::iter::once(compact).chain(skills).collect();
+    commands.dedup_by(|a, b| a.name == b.name);
+    commands
+}
+
+impl Codex {
+    /// `thread` is another one than the conversation's: a subagent's, when a call of ours started it.
+    fn subagent(&self, link: &Link, thread: &str, method: &str, params: &Value) {
+        let item = &params["item"];
+        match method {
+            "turn/started" => {
+                let mut subagents = lock(&self.subagents);
+                let subagent = subagents.entry(thread.to_string()).or_default();
+                subagent.turn = params["turn"]["id"].as_str().map(str::to_string);
+                if subagent.ours && subagent.turn.is_some() {
+                    drop(subagents);
+                    link.conversation(|c| c.background_stoppable(thread));
+                }
+            }
+            "turn/completed" => {
+                let failed = params["turn"]["status"] == "failed";
+                let mut subagents = lock(&self.subagents);
+                let subagent = subagents.entry(thread.to_string()).or_default();
+                (subagent.turn, subagent.ended) = (None, Some(failed));
+                drop(subagents);
+                link.conversation(|c| c.background_ended(thread, failed, ""));
+            }
+            "item/started" => link.conversation(|c| match item["type"].as_str() {
+                Some("commandExecution") => c.subagent(thread, "Bash", &command_of(item)),
+                Some("fileChange") => {
+                    c.subagent(thread, "Edit", item["changes"][0]["path"].as_str().unwrap_or_default());
+                }
+                Some("webSearch") => c.subagent(thread, "Search", item["query"].as_str().unwrap_or_default()),
+                Some("mcpToolCall" | "dynamicToolCall") => {
+                    c.subagent(thread, item["tool"].as_str().unwrap_or("Tool"), "");
+                }
+                _ => {}
+            }),
+            "item/completed" if item["type"] == "agentMessage" => {
+                link.conversation(|c| c.subagent(thread, "", item["text"].as_str().unwrap_or_default()));
+            }
+            _ => {}
+        }
+    }
+
+    /// A call that starts subagents, each in a thread of its own.
+    fn spawned(&self, link: &Link, item: &Value) {
+        if item["type"] != "collabAgentToolCall" || item["tool"] != "spawnAgent" {
+            return;
+        }
+        for thread in item["receiverThreadIds"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            let (stoppable, ended) = {
+                let mut subagents = lock(&self.subagents);
+                let subagent = subagents.entry(thread.to_string()).or_default();
+                // The call names it again when it ends.
+                if std::mem::replace(&mut subagent.ours, true) {
+                    continue;
+                }
+                (subagent.turn.is_some(), subagent.ended)
+            };
+            let task = BackgroundTask {
+                id: thread.to_string(),
+                name: item["prompt"].as_str().unwrap_or_default().lines().next().unwrap_or_default().to_string(),
+                started_at: crate::now_millis(),
+                stoppable,
+                ..BackgroundTask::default()
+            };
+            let call = item["id"].as_str().unwrap_or_default();
+            link.conversation(|c| {
+                c.background_as(call, thread, task);
+                if let Some(failed) = ended {
+                    c.background_ended(thread, failed, "");
+                }
+            });
+        }
+    }
+
+    /// Codex recorded a message of the user's: it has read it.
+    fn recorded(&self, link: &Link, item: &Value) {
+        let Some(id) = item["clientId"].as_str() else { return };
+        let mut turn = lock(&self.turn);
+        if turn.client_id == id && !turn.receipts {
+            turn.receipts = true;
+            drop(turn);
+            // Messages may be waiting to be handed over.
+            link.shared.wake.notify_all();
+            return;
+        }
+        drop(turn);
+        link.taken(id, false);
+    }
+}
+
+/// Whether a word of `text` names a skill (`$name`).
+fn names_skill(text: &str) -> bool {
+    text.split_whitespace().any(|w| w.strip_prefix('$').is_some_and(|name| name.starts_with(char::is_alphabetic)))
 }
 
 /// The models it offers (`model/list`), every page of them.
@@ -345,7 +587,10 @@ fn notified(c: &mut Conversation, method: &str, params: &Value) {
         "item/agentMessage/delta" => {
             c.text(false, params["itemId"].as_str(), params["delta"].as_str().unwrap_or_default());
         }
-        "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => c.think(),
+        "item/reasoning/summaryPartAdded" => c.thinks("\n\n"),
+        "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
+            c.thinks(params["delta"].as_str().unwrap_or_default());
+        }
         "item/started" => item(c, &params["item"], false),
         "item/completed" => item(c, &params["item"], true),
         _ => {}
@@ -366,12 +611,14 @@ fn item(c: &mut Conversation, item: &Value, done: bool) {
             tool.kind = "execute".into();
             tool.input = json!({"command": command_of(item)});
             if done {
+                tool.output = item["aggregatedOutput"].as_str().unwrap_or_default().to_string();
                 tool.status = status().into();
             }
         }),
         "fileChange" => c.tool(id, |tool| {
             tool.kind = "edit".into();
             tool.location = item["changes"][0]["path"].as_str().map(str::to_string);
+            tool.files = item["changes"].as_array().into_iter().flatten().filter_map(changed).collect();
             if done {
                 tool.status = status().into();
             }
@@ -387,11 +634,34 @@ fn item(c: &mut Conversation, item: &Value, done: bool) {
             tool.title = item["tool"].as_str().unwrap_or("tool").to_string();
             tool.input = item["arguments"].clone();
             if done {
+                let content = [&item["result"]["content"], &item["contentItems"]];
+                let texts = content.iter().filter_map(|c| c.as_array()).flatten().filter_map(|c| c["text"].as_str());
+                tool.output = texts.chain(item["error"]["message"].as_str()).collect::<Vec<_>>().join("\n");
                 tool.status = status().into();
             }
         }),
+        "collabAgentToolCall" => c.tool(id, |tool| {
+            tool.title = "Agent".into();
+            tool.kind = "think".into();
+            tool.input = json!({"prompt": item["prompt"]});
+            if done {
+                tool.status = status().into();
+            }
+        }),
+        "contextCompaction" if done => c.compacted(),
         _ => {}
     }
+}
+
+/// One file of a `fileChange`: a new or deleted one comes whole, not as a diff.
+fn changed(change: &Value) -> Option<FilePatch> {
+    let diff = change["diff"].as_str().unwrap_or_default();
+    let patch = match change["kind"]["type"].as_str() {
+        Some("add") if !diff.starts_with("@@") => detail::whole('+', diff),
+        Some("delete") if !diff.starts_with("@@") => detail::whole('-', diff),
+        _ => diff.to_string(),
+    };
+    Some(FilePatch { path: change["path"].as_str()?.to_string(), patch })
 }
 
 /// 要运行的命令：它自己拆出来的那条；拆不出来时去掉外面包的 `zsh -lc "…"`。
@@ -511,6 +781,50 @@ mod tests {
         assert_eq!(user_input(&json!({"questions": []})), None);
     }
 
+    /// A subagent's own notices and the call that names it come in any order: it can be stopped once its turn is
+    /// known, and one that has ended isn't listed.
+    #[test]
+    fn subagents_may_start_before_the_call_that_names_them() {
+        let (out, lines) = std::sync::mpsc::channel();
+        let link = Link {
+            deliver: Box::new(|_| {}),
+            shared: std::sync::Arc::default(),
+            rpc: crate::rpc::Rpc::new(out, crate::Protocol::Codex.framing()),
+        };
+        link.set_session("main");
+        let codex = Codex::default();
+        let notice = |method: &str, params: Value| {
+            codex.incoming(&link, Incoming::Notification { method: method.into(), params })
+        };
+        let turn = |thread: &str, method: &str| {
+            notice(
+                method,
+                json!({"threadId": thread, "turn": {"id": format!("{thread}-turn"), "status": "completed"}}),
+            );
+        };
+        let spawn = |method: &str, threads: &[&str]| {
+            let item = json!({"type": "collabAgentToolCall", "tool": "spawnAgent", "id": "call", "prompt": "Look",
+                "receiverThreadIds": threads});
+            notice(method, json!({"threadId": "main", "item": item}));
+        };
+        let running = || link.inner().conversation.running();
+
+        turn("early", "turn/started");
+        turn("gone", "turn/started");
+        turn("gone", "turn/completed");
+        spawn("item/started", &["early", "gone", "late"]);
+        let shown: Vec<_> = running().into_iter().map(|t| (t.id, t.stoppable)).collect();
+        assert_eq!(shown, [("early".into(), true), ("late".into(), false)]);
+        codex.stop_background(&link, "early");
+        assert!(lines.try_iter().any(|line| line.contains("turn/interrupt") && line.contains("early-turn")));
+        turn("late", "turn/started");
+        assert!(running()[1].stoppable);
+        turn("late", "turn/completed");
+        turn("early", "turn/completed");
+        spawn("item/completed", &["early", "gone", "late"]);
+        assert!(running().is_empty(), "named again, but over");
+    }
+
     #[test]
     fn images_go_by_their_files() {
         let message = crate::with_png("Why is this red?");
@@ -530,13 +844,21 @@ mod tests {
             drafts.push(c.draft());
         }
         c.finish_turn();
-        let entries = c.take();
+        let mut entries = c.take();
+        let details: Vec<_> = entries
+            .iter_mut()
+            .filter_map(|e| match e {
+                Entry::Tool { detail, .. } => detail.take(),
+                _ => None,
+            })
+            .collect();
+        assert!(details[1].output.contains("README.md"), "{details:?}");
         assert!(matches!(&entries[0], Entry::Agent(text) if text.contains("hello.txt")), "{entries:#?}");
         assert_eq!(
             entries[1..3],
             [
-                Entry::Tool { tool: "Bash".into(), target: "printf %s hi > hello.txt".into() },
-                Entry::Tool { tool: "Bash".into(), target: "ls".into() },
+                Entry::Tool { tool: "Bash".into(), target: "printf %s hi > hello.txt".into(), detail: None },
+                Entry::Tool { tool: "Bash".into(), target: "ls".into(), detail: None },
             ]
         );
         assert!(matches!(&entries[3..], [Entry::Agent(text)] if text.contains("README.md")), "{entries:#?}");

@@ -772,6 +772,13 @@ impl Engine {
         true
     }
 
+    /// Whether `text` is something Duolo told the bot on its own, still on its way (see [`Engine::take_notice`]).
+    pub(crate) fn is_notice(&self, task: TaskId, text: &str) -> bool {
+        let Some(kept) = self.live.notices.get(&task) else { return false };
+        let words = words_of(text);
+        kept.iter().any(|(sent, _)| *sent == words)
+    }
+
     /// 跟着这个任务：bot 在 `since`（开始发之前的时间）派了活，这一轮停下来时告诉 bot。没有 bot 或者就是 bot 时不跟。
     fn follow(&mut self, task: TaskId, since: u64) {
         if self.dispatch_enabled() && self.state().bot.is_some_and(|bot| bot != task) {
@@ -1059,20 +1066,22 @@ fn start_item(engine: &Mutex<Engine>, plan: &Plan, item: &PlanItem) -> Result<Ta
     };
     let since = now_millis();
     let task = crate::ops::create_task(engine, &project, &item.prompt, &opts)?;
-    let mut engine = lock(engine);
-    engine.update(|state| {
+    let mut held = lock(engine);
+    held.update(|state| {
         if let Some(t) = state.task_mut(task) {
             t.plan = Some(plan.id);
         }
         Ok(())
     })?;
-    let key = engine.writer_key(task)?;
-    engine.start_agent(key)?;
+    // Before it starts: it may stop again before the lock is had once more, and the bot must hear of it.
     if follow {
-        engine.follow(task, since);
+        held.follow(task, since);
     }
-    // 初始化命令没跑起来不影响 Agent 干活，打开任务时还能在终端里看到、重新运行。
-    let _ = engine.start_setup(task);
+    drop(held);
+    if let Err(err) = crate::ops::start_unattended(engine, task) {
+        lock(engine).live.dispatched.remove(&task);
+        return Err(err);
+    }
     Ok(task)
 }
 

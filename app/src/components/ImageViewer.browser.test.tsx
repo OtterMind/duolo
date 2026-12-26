@@ -1,6 +1,5 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { userEvent } from "@vitest/browser/context";
 import { afterEach, expect, it } from "vitest";
 
 import "../styles.css";
@@ -62,7 +61,11 @@ it("closes on Escape and on a click outside the picture", async () => {
   await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(document.querySelector(".image-viewer")).toBeNull();
 
-  const again = await open(picture(400, 300));
-  await userEvent.click(again.viewer, { position: { x: 2, y: 2 } });
+  const { viewer } = await open(picture(400, 300));
+  // What a click in the corner lands on. Not a driven click: the driver gives up on one after a second, too little
+  // while the other test files run alongside.
+  const corner = document.elementFromPoint(2, 2)!;
+  expect(corner).toBe(viewer);
+  await act(async () => corner.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
   expect(document.querySelector(".image-viewer")).toBeNull();
 });

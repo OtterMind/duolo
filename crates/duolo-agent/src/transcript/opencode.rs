@@ -3,6 +3,7 @@
 //! using an incremental `time_updated`/`time_created` watermark so WAL writes only query new/updated rows,
 //! plus legacy `storage/message/<session>/<msg>.json` files.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -77,6 +78,27 @@ impl Format for OpenCode {
         }
     }
 
+    /// The session's folder is in the database, not in the legacy files beside it (their folder is named by its id).
+    fn usage_folder(&self, _path: &Path) -> Option<PathBuf> {
+        None
+    }
+
+    fn own_usage_keys(
+        &self,
+        path: &Path,
+        since: u64,
+        own: &dyn Fn(&str, &Path) -> bool,
+    ) -> Option<anyhow::Result<Vec<String>>> {
+        if path.extension().is_none_or(|e| e != "db") {
+            return None;
+        }
+        // Deleted since its records were read: whose they were can't be known any more.
+        if !path.exists() {
+            return Some(Ok(Vec::new()));
+        }
+        Some(own_keys(path, since, own).map_err(Into::into))
+    }
+
     fn read_usage_file(
         &self,
         path: &Path,
@@ -96,6 +118,62 @@ impl Format for OpenCode {
         }
         None
     }
+}
+
+/// The keys [`read_sqlite_usage`] gives the replies since `since` of the sessions `own` picks, and of the ones they
+/// started (subagents).
+fn own_keys(path: &Path, since: u64, own: &dyn Fn(&str, &Path) -> bool) -> rusqlite::Result<Vec<String>> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    conn.busy_timeout(Duration::from_millis(500))?;
+    // One snapshot for all of it, and an error now when it is locked: the looks at the tables below take that for a
+    // table that isn't there.
+    conn.execute_batch("BEGIN")?;
+    conn.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))?;
+    let mut sessions: Vec<(String, Option<String>, String)> = Vec::new();
+    for table in ["session_v2", "session"] {
+        if !column_exists(&conn, table, "id") {
+            continue;
+        }
+        let column = |name: &str| if column_exists(&conn, table, name) { name.to_string() } else { "NULL".to_string() };
+        let sql = format!("SELECT id, {}, COALESCE({}, '') FROM {table}", column("parent_id"), column("directory"));
+        let mut rows = conn.prepare(&sql)?;
+        let rows = rows.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        for row in rows {
+            sessions.push(row?);
+        }
+    }
+    let mut mine: HashSet<String> =
+        sessions.iter().filter(|(id, _, dir)| own(id, Path::new(dir))).map(|(id, ..)| id.clone()).collect();
+    loop {
+        let started = |parent: &Option<String>| parent.as_ref().is_some_and(|p| mine.contains(p));
+        let more: Vec<String> = sessions
+            .iter()
+            .filter(|(id, parent, _)| !mine.contains(id) && started(parent))
+            .map(|(id, ..)| id.clone())
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        mine.extend(more);
+    }
+    let mut keys: Vec<String> = mine.iter().map(|id| format!("session:{id}")).collect();
+    for table in ["session_message", "message"] {
+        if !table_exists(&conn, table) {
+            continue;
+        }
+        let time_filter = TIME_PREDICATE.replace("{alias}", "m");
+        let mut rows = conn.prepare(&format!("SELECT m.id, m.session_id FROM {table} m WHERE {time_filter}"))?;
+        let rows = rows.query_map([since.saturating_mul(1000) as i64, since as i64], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (id, session) = row?;
+            if mine.contains(&session) {
+                keys.push(format!("{session}:{id}"));
+            }
+        }
+    }
+    Ok(keys)
 }
 
 /// Lookback overlap subtracted from the time watermark on incremental SQLite scans so concurrent

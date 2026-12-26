@@ -8,6 +8,7 @@ import type { BetterAuthOptions } from "better-auth";
 import pg from "pg";
 
 import { REPORTS_SCHEMA } from "./reports.js";
+import { STATS_SCHEMA } from "./stats.js";
 import { VOICE_SCHEMA } from "./voice.js";
 
 export function createPool(databaseUrl: string) {
@@ -102,4 +103,5 @@ export async function migrate(pool: pg.Pool, authOptions: BetterAuthOptions) {
   await pool.query(SCHEMA);
   await pool.query(VOICE_SCHEMA);
   await pool.query(REPORTS_SCHEMA);
+  await pool.query(STATS_SCHEMA);
 }

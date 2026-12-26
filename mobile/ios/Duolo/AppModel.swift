@@ -40,6 +40,29 @@ final class AppModel {
     }
     /// 刚送到电脑、对话里还没出现的话（见 `sent(for:)`）。
     private(set) var echoes: [Echo] = []
+    /// The unread messages of each task that were echoes (`UnreadMessage.listed`).
+    @ObservationIgnored private var unreadCounted: [Int64: Set<Int64>] = [:]
+    /// Where each conversation was read up to when it was left, by computer and task: coming back to it (switching between
+    /// Duolo Bot and a task) shows that spot again instead of the latest lines. Not kept for one left at its end. Lives as
+    /// long as the app.
+    @ObservationIgnored private var readingAtByTask: [String: ReadingAt] = [:]
+    /// `entry`: the line at the top of the screen (`TaskView.Entry.id`), `offset` past its top (≤ 0), its `height` and the
+    /// screen's `viewport` height then; `shown`: how many lines were loaded.
+    struct ReadingAt {
+        let entry: String
+        let offset: CGFloat
+        let height: CGFloat
+        let viewport: CGFloat
+        let shown: Int
+    }
+
+    func readingAt(_ task: Int64) -> ReadingAt? { current.flatMap { readingAtByTask["\($0.id)/\(task)"] } }
+
+    /// `at` nil: read to its end, nothing to keep.
+    func keepReadingAt(_ task: Int64, _ at: ReadingAt?) {
+        guard let current else { return }
+        readingAtByTask["\(current.id)/\(task)"] = at
+    }
     /// Queued messages whose images are going up now, and how many are up (`SyncEngine.uploading`).
     private(set) var uploading: [String: Int] = [:]
     /// 要告诉用户的错误，显示几秒。
@@ -229,6 +252,7 @@ final class AppModel {
         opened = nil
         // Another computer's messages aren't this one's, even to a task with the same number.
         echoes = []
+        unreadCounted = [:]
         queuedAfter = [:]
         // What's read next is compared with this computer's outbox, not the last one's.
         outbox = []
@@ -641,6 +665,7 @@ final class AppModel {
     /// `fresh`: the computer just sent it, newer than any notification it delivered before.
     private func reloadOverview(fresh: Bool = false) {
         overview = current.flatMap { try? store.overview($0.id) }
+        dropListedEchoes()
         if overview?.voice.disabled == true { voice.disable() }
         warmVoice()
         // 调度 bot 置顶，不放进任务列表。
@@ -656,6 +681,20 @@ final class AppModel {
         if let project, overview?.projects.contains(where: { $0.id == project }) == false { self.project = nil }
         if opened != nil { reloadTask() }
         if fresh { clearNotifications(task: opened?.id, fresh: true) }
+    }
+
+    /// What the computer lists as unread it shows itself: gone from there, it was read or taken back, and must not show
+    /// again from here.
+    private func dropListedEchoes() {
+        guard let current, let overview else { return }
+        let ids = Set(overview.tasks.map(\.id))
+        unreadCounted = unreadCounted.filter { ids.contains($0.key) }
+        for task in overview.tasks where !task.unread.isEmpty || unreadCounted[task.id] != nil {
+            let mine = echoes.filter { $0.computer == current.id && $0.task == task.id }
+            let listed = UnreadMessage.listed(mine.map(\.text), in: task.unread, counted: &unreadCounted[task.id, default: []])
+            let gone = Set(listed.map { mine[$0].id })
+            if !gone.isEmpty { echoes.removeAll { gone.contains($0.id) } }
+        }
     }
 
     /// 发件箱里每句话放进去时，对话到了第几条（见 `reloadOutbox`）。
@@ -681,6 +720,7 @@ final class AppModel {
                 echoes.append(Echo(id: item.id, computer: current.id, task: task, text: text, images: images, after: after, at: .now))
             }
         }
+        dropListedEchoes()
         let waiting = Set(outbox.map(\.id))
         queuedAfter = queuedAfter.filter { waiting.contains($0.key) }
         // A message or a new task that didn't go through stays where it was written, to retry. Anything else has no place on
@@ -782,6 +822,18 @@ final class AppModel {
         focus(id)
     }
 
+    /// The open task's conversation didn't come (`EmptyConversation.wait`).
+    func conversationLate(_ id: Int64) {
+        log.notice("conversation of task \(id, privacy: .public) didn't come, link \(String(describing: self.link), privacy: .public)")
+    }
+
+    /// Asks for the open task's conversation again.
+    func reloadConversation(_ id: Int64) {
+        guard opened?.id == id else { return }
+        log.notice("conversation of task \(id, privacy: .public) asked for again")
+        focus(id)
+    }
+
     /// Tells the engine which task is open, after what it was told before.
     private func focus(_ id: Int64?) {
         let before = focusing
@@ -811,6 +863,9 @@ final class AppModel {
         let id = before.id
         var next = before
         let grew = (try? next.live.refresh(from: store, computer: current.id)) ?? false
+        if next.live.last > 0, before.live.last == 0 {
+            log.notice("conversation of task \(id, privacy: .public) read up to \(next.live.last, privacy: .public): \(next.timeline.items.count, privacy: .public) items")
+        }
         var rounds: [Int: (review: ReviewOverview?, output: String)] = [:]
         for round in row(id)?.task.review?.earlier ?? [] {
             if let stored = try? store.reviewRound(current.id, id, round) { rounds[round] = stored }

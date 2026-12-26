@@ -72,6 +72,53 @@ it("opens OSC 8 targets and wrapped file paths on click but not on drag", async 
   }
 });
 
+it("shows files in the side panel, other apps for the rest, and a menu on right click", async () => {
+  const ref = { task: 17, agent: 0 };
+  const host = document.body.appendChild(document.createElement("div"));
+  const task = { worktree: "/work" };
+  const open = vi.spyOn(api, "openDocument").mockResolvedValue(undefined);
+  const shown = { path: "src/a.rs", text: { content: "", firstLine: 1, shownLines: 1, totalLines: 1, truncated: false },
+    preview: null, token: null, file: null, version: "1" };
+  const read = vi.spyOn(api, "viewDocument").mockImplementation((path) =>
+    Promise.resolve(path.endsWith(".pdf") ? { ...shown, path, text: null } : shown));
+  const view = vi.fn();
+  const choose = vi.fn<(choice: DocumentChoice) => void>();
+  const unbind = bindDocuments(host, task, vi.fn(), choose, view);
+  const unmount = mount(ref, host);
+  const { term, el } = terminalFor(ref)!;
+  try {
+    term.resize(40, 8);
+    await new Promise<void>((resolve) => term.write("src/a.rs:12\r\n/tmp/report.pdf", resolve));
+    await new Promise(requestAnimationFrame);
+    const screen = el.querySelector(".xterm-screen")!;
+    const mouse = (types: string[], row: number, init: MouseEventInit = {}) => {
+      const bounds = screen.getBoundingClientRect();
+      const at = { clientX: bounds.left + 2.5 * bounds.width / term.cols, clientY: bounds.top + (row + 0.5) * bounds.height / term.rows };
+      for (const type of types) screen.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, ...at, ...init }));
+    };
+    const click = ["mousemove", "mousedown", "mouseup"];
+    mouse(click, 0);
+    await vi.waitFor(() => expect(view).toHaveBeenCalledWith(shown, 12));
+    expect(read).toHaveBeenCalledWith("src/a.rs", task, { cwd: undefined, terminal: ref, line: 12 });
+    expect(open).not.toHaveBeenCalled();
+    mouse(click, 1);
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith("/tmp/report.pdf", task));
+    mouse(click, 0, { metaKey: isMac, ctrlKey: !isMac });
+    expect(open).toHaveBeenLastCalledWith("src/a.rs", task, ref);
+    expect(view).toHaveBeenCalledTimes(1);
+    mouse(["mousemove", "mousedown", "contextmenu", "mouseup"], 0, { button: 2 });
+    expect(choose).toHaveBeenCalledTimes(1);
+    choose.mock.calls[0][0].menu!.aside!();
+    await vi.waitFor(() => expect(view).toHaveBeenCalledTimes(2));
+  } finally {
+    unbind();
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+    vi.restoreAllMocks();
+  }
+});
+
 it("lets xterm force selection over a file in mouse tracking mode", async () => {
   const ref = { task: 15, agent: 0 };
   const host = document.body.appendChild(document.createElement("div"));

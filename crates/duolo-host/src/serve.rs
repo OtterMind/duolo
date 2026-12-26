@@ -13,6 +13,7 @@ use duolo_core::{AgentKey, TaskId};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::in_order::{self, Lane};
 use crate::rpc::{Hello, Incoming, Out};
 use crate::{commands, live, Error, HostState};
 
@@ -28,11 +29,43 @@ pub fn serve(input: impl BufRead, output: impl std::io::Write + Send + 'static, 
     // Agents that were running when the desktop restarted to update pick up where they were, as the desktop's own.
     let h = host.clone();
     thread::spawn(move || {
-        let resumed = h.engine().resume_after_restart();
+        let resumed = duolo_engine::ops::resume_after_restart(&h.engine);
         if !resumed.is_empty() {
             eprintln!("resumed {} agents after the restart", resumed.len());
         }
     });
+    let run = {
+        let (host, out) = (host.clone(), out.clone());
+        move |id: u64, method: &str, params: Value| {
+            // Answered even when it panics: the desktop would wait for minutes.
+            let work = std::panic::AssertUnwindSafe(|| handle(&host, &out, method, params));
+            let result =
+                std::panic::catch_unwind(work).unwrap_or_else(|_| Err(Error::internal(format!("{method} panicked"))));
+            let _ = out.respond(id, result);
+            // What it changed shows in the next snapshot now, not at the idle pace.
+            if !crate::QUIET_COMMANDS.contains(&method) {
+                host.changed();
+            }
+        }
+    };
+    // Commands may take seconds (worktrees, merges, pull requests): each runs on its own thread so the next message is
+    // read right away, as the desktop runs them off its main thread.
+    let at_once = {
+        let run = run.clone();
+        move |(id, method, params): (u64, String, Value)| {
+            let run = run.clone();
+            thread::spawn(move || run(id, &method, params));
+        }
+    };
+    // But what is typed into the terminals, which keeps its order.
+    let typed = {
+        let at_once = at_once.clone();
+        Lane::start(move |(id, method, params): (u64, String, Value)| match in_order::is_quick(&method, &params) {
+            true => run(id, &method, params),
+            false => at_once((id, method, params)),
+        })
+    };
+    let typed = typed.map_err(|err| eprintln!("serve: no thread for the terminals' input: {err}")).ok();
     for line in input.lines() {
         let Ok(line) = line else { break };
         if line.trim().is_empty() {
@@ -52,17 +85,10 @@ pub fn serve(input: impl BufRead, output: impl std::io::Write + Send + 'static, 
             stop.store(true, Ordering::Relaxed);
             return;
         }
-        // Commands may take seconds (worktrees, merges, pull requests): each runs on its own thread so the next
-        // message is read right away, as the desktop runs them off its main thread.
-        let (host, out) = (host.clone(), out.clone());
-        thread::spawn(move || {
-            let result = handle(&host, &out, &method, message.params);
-            let _ = out.respond(id, result);
-            // What it changed shows in the next snapshot now, not at the idle pace.
-            if !crate::QUIET_COMMANDS.contains(&method.as_str()) {
-                host.changed();
-            }
-        });
+        match typed.as_ref().filter(|_| in_order::is_input(&method)) {
+            Some(typed) => typed.send((id, method, message.params)),
+            None => at_once((id, method, message.params)),
+        }
     }
     stop.store(true, Ordering::Relaxed);
     shut_down(&host);
@@ -117,7 +143,7 @@ fn attach(host: &HostState, out: &Arc<Out>, params: Value) -> Result<Value, Erro
 }
 
 fn projects_by_recent(host: &HostState) -> bool {
-    let path = host.engine().paths().settings_file();
+    let path = host.paths().settings_file();
     duolo_core::Settings::load(&path).unwrap_or_default().projects_by_recent()
 }
 
@@ -130,11 +156,12 @@ fn spawn_loops(host: &Arc<HostState>, out: &Arc<Out>, stop: &Arc<AtomicBool>) {
     thread::spawn(move || {
         let mut last = None;
         let mut last_states = None;
-        let paths = h.engine().paths().clone();
+        let paths = h.paths().clone();
         let mut live = duolo_engine::dispatch::LiveWriter::open(&paths);
         let mut pace = crate::pace::Pace::new(Instant::now());
         let by_recent = projects_by_recent(&h);
         while !s.load(Ordering::Relaxed) {
+            live::keep_waiting_messages(&h, &live);
             crate::before_snapshot(&h);
             let ((snapshot, events), count, busy, quiet, seen, starting) = {
                 let mut engine = h.engine();

@@ -2,6 +2,7 @@ package io.duolo.app.core
 
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -42,6 +43,35 @@ class StoreTest {
         assertTrue(live.refresh(store, "mac"))
         assertEquals(listOf("m1", "m2", "m3", "m4", "m5"), texts(live.timeline))
         assertEquals("the same as reading it all", Timeline(store.events("mac", 3)).items, live.timeline.items)
+    }
+
+    /** An agent that failed to start leaves only its state: read, with nothing to show. */
+    @Test
+    fun aTaskWithNothingSaidIsReadAllTheSame() {
+        val store = store()
+        val live = LiveTimeline(3)
+        live.refresh(store, "mac")
+        assertEquals(0L, live.last)
+        val events = WireJson.parseToJsonElement(
+            """[{"task":3,"seq":1,"at":1,"type":"task_created","title":"t","branch":"b"},{"task":3,"seq":2,"at":2,"type":"status","agent":0,"status":"failed"}]""",
+        ).jsonArray.map { TaskEvent.parse(it.jsonObject) }
+        store.append(events, 3, 2, "mac")
+        assertTrue("the page hears of it", live.refresh(store, "mac"))
+        assertEquals(2L, live.last)
+        assertTrue(live.timeline.items.isEmpty())
+    }
+
+    @Test
+    fun emptyConversationsAreTheContracts() {
+        val contract = Repo.json("mobile/contract/behavior.json").at("emptyConversation")
+        assertEquals(contract.at("waitMs").jsonPrimitive.content.toLong(), EmptyConversation.WAIT_MS)
+        for (c in contract.at("cases").jsonArray) {
+            val text = { key: String -> c.at(key).jsonPrimitive.content }
+            val shown = EmptyConversation.of(
+                text("seq").toLong(), text("stored").toLong(), TaskRow.State.of(text("state"), 0), text("waited").toBoolean(), text("sending").toBoolean(),
+            )
+            assertEquals(text("name"), text("out"), shown.code)
+        }
     }
 
     @Test

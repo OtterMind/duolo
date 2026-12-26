@@ -1,6 +1,7 @@
 /target
 .DS_Store
 node_modules/
+/.pnpm-store/
 /app/dist
 /app/sourcemaps
 /crates/duolo-app/gen

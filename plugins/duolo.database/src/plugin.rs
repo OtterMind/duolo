@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use duolo_plugin_api::protocol::{
     method, CommandRunParams, ErrorCode, GrantInheritParams, GrantSetParams, GrantsGetParams, InitializeResult,
@@ -33,7 +34,12 @@ const HISTORY: usize = 100;
 
 /// The plugin's code, for the host.
 pub fn entry() -> NativeEntry {
-    NativeEntry { id: PLUGIN_ID.into(), manifest: None, make: Arc::new(|| Box::new(Database::default())) }
+    NativeEntry {
+        id: PLUGIN_ID.into(),
+        manifest: None,
+        make: Arc::new(|| Box::new(Database::default())),
+        own_process: true,
+    }
 }
 
 /// One statement run on a connection, for the history tab.
@@ -580,7 +586,19 @@ impl Database {
     /// Starts installing Oracle's client library, or uses a folder that has one; answers with [`Self::oracle_client`].
     fn install_oracle_client(&self, args: Value) -> Result<Job, PluginError> {
         let source: crate::client::Source = parse(args)?;
-        Ok(Box::new(move || crate::client::install(source).map_err(|e| failed(format!("{e:#}")))))
+        let host = self.host()?.clone();
+        Ok(Box::new(move || {
+            let started = crate::client::install(source).map_err(|e| failed(format!("{e:#}")))?;
+            // Duolo stops a plugin it hears nothing from for a few minutes, and the download with it: with the panel
+            // closed, nobody asks how far it is.
+            std::thread::spawn(move || {
+                while crate::client::installing() {
+                    host.log(duolo_plugin_api::protocol::LogLevel::Info, "installing Oracle's client");
+                    std::thread::sleep(Duration::from_secs(60));
+                }
+            });
+            Ok(started)
+        }))
     }
 
     /// Deletes a connection from the library: its links, grants, password and saved queries with it.

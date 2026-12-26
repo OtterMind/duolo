@@ -90,12 +90,27 @@ pub struct BackgroundSettingsView {
     pub keep_awake: bool,
 }
 
+/// Sharing usage statistics (Settings → General, the first run).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageSharingView {
+    /// `null`: not asked yet, nothing is sent.
+    pub on: Option<bool>,
+    /// False when nothing is ever sent from here (`crate::stats::available`): there is nothing to choose.
+    pub available: bool,
+}
+
 /// A decision that can only be presented by a visible desktop window.
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum DesktopPrompt {
     Login,
-    Plugin { plugin: Box<PluginInfoView>, node: Option<duolo_plugin_host::NodeInfo> },
+    /// Whether to share usage statistics, for users from before the first run asked.
+    ShareUsage,
+    Plugin {
+        plugin: Box<PluginInfoView>,
+        node: Option<duolo_plugin_host::NodeInfo>,
+    },
 }
 
 /// What quitting does (Settings → General), and what keeps working only while Duolo runs.
@@ -530,6 +545,18 @@ pub struct AgentView {
     /// How many messages are queued in Duolo waiting to be delivered to this agent. Left out when zero.
     #[serde(skip_serializing_if = "is_zero")]
     pub queued_messages: usize,
+    /// Some of them don't go by themselves: held since the user stopped the agent in chat mode. Left out when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub queued_held: bool,
+    /// Chat mode: the user's messages it has not read yet, in the order they go. Left out when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<WaitingMessageView>,
+    /// Chat mode: how full its context is, once it said so. Left out before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<ContextView>,
+    /// Chat mode: the subagents and commands it runs beside its turn. Left out when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub background: Vec<BackgroundView>,
     /// The terminal input box may hold something Duolo didn't send (the next message goes after it). Left out when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub input_held: bool,
@@ -539,6 +566,87 @@ pub struct AgentView {
     /// That phone shows the terminal at its own size (narrower here until typing here). Left out when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub phone_fitted: bool,
+}
+
+/// A message in chat mode the agent has not read yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitingMessageView {
+    /// For `withdraw_waiting` and `send_waiting_now`.
+    pub id: u64,
+    pub text: String,
+    pub images: Vec<duolo_core::Image>,
+    /// It can still be taken back.
+    pub removable: bool,
+    /// Its place among those waiting can still change: the agent was not handed it.
+    pub movable: bool,
+    /// The user stopped the agent: it goes when the user sends it, or writes something else.
+    pub held: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextView {
+    pub tokens: u64,
+    /// How many fit; 0 when not known.
+    pub window: u64,
+}
+
+/// A subagent or a command the agent runs beside its turn (`stop_background`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundView {
+    pub id: String,
+    /// The call that started it, for `tool_detail`.
+    pub call: String,
+    pub name: String,
+    pub command: bool,
+    /// What it does now.
+    pub doing: String,
+    /// How many tools it used.
+    pub tools: u32,
+    pub started_at: u64,
+    pub stoppable: bool,
+}
+
+impl From<duolo_engine::BackgroundTask> for BackgroundView {
+    fn from(task: duolo_engine::BackgroundTask) -> Self {
+        let duolo_engine::BackgroundTask { id, call, name, command, doing, tools, started_at, stoppable } = task;
+        Self { id, call, name, command, doing, tools, started_at, stoppable }
+    }
+}
+
+/// A command or skill the agent takes at the start of a message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatCommandView {
+    /// With the sign it starts with.
+    pub name: String,
+    pub description: String,
+    /// What to write after it.
+    pub hint: String,
+}
+
+/// A message of the user's the chat can go back to before (`rewind_chat`), by its event's number.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RewindPointView {
+    pub seq: u64,
+    /// The task's files can go back too.
+    pub files: bool,
+}
+
+fn waiting_message_view(waiting: duolo_engine::Waiting) -> Option<WaitingMessageView> {
+    let duolo_engine::Waiting { message, removable, movable } = waiting;
+    let images = message.images.into_iter().map(|a| a.image).collect();
+    Some(WaitingMessageView {
+        id: message.delivery?,
+        text: message.text,
+        images,
+        removable,
+        movable,
+        held: message.held,
+    })
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -551,6 +659,9 @@ fn is_zero(n: &usize) -> bool {
 pub struct DraftView {
     pub text: String,
     pub thinking: bool,
+    /// The end of what it thinks, for agents that tell. Left out when empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub thought: String,
     pub tool: Option<String>,
     pub target: Option<String>,
 }
@@ -558,7 +669,7 @@ pub struct DraftView {
 impl From<Draft> for DraftView {
     fn from(draft: Draft) -> Self {
         let (tool, target) = draft.tool.map_or((None, None), |(tool, target)| (Some(tool), Some(target)));
-        Self { text: draft.text, thinking: draft.thinking, tool, target }
+        Self { text: draft.text, thinking: draft.thinking, thought: draft.thought, tool, target }
     }
 }
 
@@ -983,6 +1094,10 @@ pub struct CheckView {
     pub app: String,
     /// That desktop app can be opened from Duolo.
     pub app_opens: bool,
+    /// Not installed, but this other command of the same product is; empty otherwise.
+    pub part: String,
+    /// The file the user said it is, while in use; empty otherwise.
+    pub location: String,
     /// 有没有登录；不知道时为 null。
     pub signed_in: Option<bool>,
     /// 能一键安装、太旧时能一键升级、能一键登录。
@@ -1011,6 +1126,8 @@ impl From<Check> for CheckView {
             minimum: check.minimum,
             app: check.app,
             app_opens: check.app_opens,
+            part: check.part,
+            location: check.location,
             signed_in: check.signed_in,
             can_install: check.can_install,
             can_update: check.can_update,
@@ -1326,6 +1443,12 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             setup_pending: agent.setup && !agent.launched,
             early_exit: engine.early_exit(task.key(agent.id)),
             queued_messages: engine.queued_messages(task.key(agent.id)),
+            queued_held: engine.queued_held(task.key(agent.id)),
+            context: engine
+                .chat_context(task.key(agent.id))
+                .map(|c| ContextView { tokens: c.tokens, window: c.window }),
+            background: engine.chat_background(task.key(agent.id)).into_iter().map(Into::into).collect(),
+            waiting: engine.waiting_messages(task.key(agent.id)).into_iter().filter_map(waiting_message_view).collect(),
             input_held: engine.input_held(task.key(agent.id)),
             phone_watching: engine.terminal_watched(task.key(agent.id)),
             phone_fitted: engine.phone_fitted(task.key(agent.id)),
@@ -1741,6 +1864,8 @@ pub struct AgentUpdatesView {
     pub latest: std::collections::BTreeMap<String, String>,
     /// The release of each agent not to hint about, by plugin id.
     pub dismissed: std::collections::BTreeMap<String, String>,
+    /// The release an update left each agent short of, by plugin id: not offered in the settings either.
+    pub unreachable: std::collections::BTreeMap<String, String>,
 }
 
 /// 能自动安装的 Duolo 新版本（`app-update` 事件和 `pending_update`）。
@@ -1912,20 +2037,60 @@ impl From<duolo_engine::ops::TaskFiles> for TaskFilesView {
     }
 }
 
-/// Read-only preview of a single file in a task's workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Preview {
+    Markdown,
+    Html,
+    Image,
+}
+
+/// A file as the side panel shows it. Neither `text` nor `preview`: only another app can open it.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TaskFileContentView {
+pub struct DocumentView {
+    /// Relative to the task's folder (with `/`) when inside it, otherwise absolute. Opens the same file again.
     pub path: String,
+    pub text: Option<DocumentText>,
+    pub preview: Option<Preview>,
+    /// Where the preview protocol serves the file: `/<token>/<file>`, and files next to it alike.
+    pub token: Option<String>,
+    pub file: Option<String>,
+    /// Changes when the file does.
+    pub version: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentText {
     pub content: String,
-    pub binary: bool,
-    pub too_large: bool,
+    pub first_line: usize,
+    pub shown_lines: usize,
+    pub total_lines: usize,
     pub truncated: bool,
 }
 
-impl From<duolo_engine::ops::TaskFileContent> for TaskFileContentView {
-    fn from(f: duolo_engine::ops::TaskFileContent) -> Self {
-        Self { path: f.path, content: f.content, binary: f.binary, too_large: f.too_large, truncated: f.truncated }
+/// A whole text file to edit (see `duolo_engine::ops::EditText`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditView {
+    pub content: String,
+    pub version: String,
+}
+
+/// One of the user's notes (see `duolo_engine::ops::Note`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteView {
+    pub path: String,
+    pub title: String,
+    pub excerpt: String,
+    pub modified: u64,
+}
+
+impl From<duolo_engine::ops::Note> for NoteView {
+    fn from(n: duolo_engine::ops::Note) -> Self {
+        Self { path: n.path, title: n.title, excerpt: n.excerpt, modified: n.modified }
     }
 }
 

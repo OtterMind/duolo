@@ -60,6 +60,32 @@ struct StoreTests {
         #expect(live.timeline.items.isEmpty)
     }
 
+    /// An agent that failed to start leaves only its state: read, with nothing to show.
+    @Test func aTaskWithNothingSaidIsReadAllTheSame() throws {
+        let store = try store()
+        var live = LiveTimeline(task: 3)
+        try live.refresh(from: store, computer: "mac")
+        #expect(live.last == 0)
+        let events = try [
+            #"{"task":3,"seq":1,"at":1,"type":"task_created","title":"t","branch":"b"}"#,
+            #"{"task":3,"seq":2,"at":2,"type":"status","agent":0,"status":"failed"}"#,
+        ].map { try JSONDecoder().decode(TaskEvent.self, from: Data($0.utf8)) }
+        _ = try store.append(events, task: 3, latest: 2, for: "mac")
+        #expect(try live.refresh(from: store, computer: "mac"), "the page hears of it")
+        #expect(live.last == 2 && live.timeline.items.isEmpty)
+    }
+
+    @Test func emptyConversationsAreTheContracts() throws {
+        let contract = try Repo.json("mobile/contract/behavior.json")["emptyConversation"]
+        #expect(contract["waitMs"].int == EmptyConversation.wait.components.seconds * 1000)
+        for c in contract["cases"].array {
+            let shown = EmptyConversation.of(
+                seq: try #require(c["seq"].int), stored: try #require(c["stored"].int), state: .init(code: c["state"].string, issues: 0),
+                waited: c["waited"].bool, sending: c["sending"].bool)
+            #expect(shown.rawValue == c["out"].string, "\(c["name"].string)")
+        }
+    }
+
     @Test func anOpenTaskNoticesALogThatStartedOverAndGrewBack() throws {
         let store = try store()
         _ = try store.append(taskEvents(1...2, text: "old"), task: 3, latest: 2, for: "mac")

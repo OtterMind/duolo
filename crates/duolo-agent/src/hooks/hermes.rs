@@ -204,7 +204,7 @@ fn merge(before: &str, command: &str, events: &[HookTarget]) -> Result<String> {
 pub(crate) struct HermesApproval;
 
 impl Approval for HermesApproval {
-    fn approve(&self, home: &Path, _file: &Path, placed: &[Placed]) -> Result<()> {
+    fn approve(&self, home: &Path, _file: &Path, _record: Option<&Path>, placed: &[Placed]) -> Result<()> {
         let file = home.join("shell-hooks-allowlist.json");
         retrying(|| {
             let before = match std::fs::read_to_string(&file) {
@@ -328,15 +328,15 @@ mod tests {
             entry: json!({ "command": command }),
         };
         HermesApproval
-            .approve(home.path(), &home.path().join("config.yaml"), &[place("sh -c ': duolo-hook; a'")])
+            .approve(home.path(), &home.path().join("config.yaml"), None, &[place("sh -c ': duolo-hook; a'")])
             .unwrap();
         let first = std::fs::read_to_string(&file).unwrap();
         HermesApproval
-            .approve(home.path(), &home.path().join("config.yaml"), &[place("sh -c ': duolo-hook; a'")])
+            .approve(home.path(), &home.path().join("config.yaml"), None, &[place("sh -c ': duolo-hook; a'")])
             .unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), first, "once");
         HermesApproval
-            .approve(home.path(), &home.path().join("config.yaml"), &[place("sh -c ': duolo-hook; b'")])
+            .approve(home.path(), &home.path().join("config.yaml"), None, &[place("sh -c ': duolo-hook; b'")])
             .unwrap();
         let list: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         let approvals = list["approvals"].as_array().unwrap();

@@ -12,6 +12,7 @@ pub mod commands;
 pub mod confirmations;
 mod error;
 pub mod hosts;
+pub mod in_order;
 pub mod live;
 mod pace;
 #[doc(hidden)]
@@ -29,6 +30,7 @@ pub mod serve;
 #[cfg(unix)]
 pub mod shell_env;
 mod state;
+pub mod stats;
 pub mod tokens;
 pub mod tools;
 pub mod view;
@@ -52,6 +54,8 @@ pub struct Runtime {
     activity_ui: OnceLock<std::sync::Weak<dyn Ui>>,
     pub confirmations: confirmations::Confirmations,
     pending: Mutex<Vec<reminders::Notice>>,
+    /// When the window was in front, for the usage statistics.
+    pub front: Mutex<stats::Front>,
 }
 
 impl std::ops::Deref for Runtime {
@@ -70,6 +74,7 @@ impl Runtime {
             activity_ui: OnceLock::new(),
             confirmations: Default::default(),
             pending: Default::default(),
+            front: Default::default(),
         }
     }
     /// 连上服务器，等手机来配对、收发（见 `duolo_link`）。没配置服务器时什么也不做。
@@ -193,10 +198,10 @@ pub(crate) fn before_snapshot(host: &HostState) -> (duolo_engine::Registry, Dura
 }
 
 /// Builds the snapshot and pushes it to the UI when it changed, and to phones while any are online. Rounds run when
-/// something changed, not on a fixed beat (see [`pace`]).
+/// something changed, not on a fixed beat (see [`pace`]). After a panic it starts over and shows everything again.
 fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_core::wake::Signal>) {
-    thread::spawn(move || {
-        let paths = state.engine().paths().clone();
+    duolo_core::keep::running("snapshot loop", move || {
+        let paths = state.paths().clone();
         let mut live = duolo_engine::dispatch::LiveWriter::open(&paths);
         let mut pace = pace::Pace::new(std::time::Instant::now());
         let mut last = None;
@@ -208,6 +213,7 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_co
         // Events phones haven't had yet, while the agents' commands were being looked for.
         let mut held_events = Vec::new();
         loop {
+            live::keep_waiting_messages(&state, &live);
             let link = state.link.get();
             let phones = |link: Option<&(duolo_link::Link, Arc<phone::AppHost>)>| {
                 link.map(|(link, _)| (link.wants_updates(), link.holds_pushes()))
@@ -427,6 +433,39 @@ mod tests {
         };
         assert_eq!(searches(false), 1, "the snapshot asks for the agent's version");
         assert_eq!(searches(true), 0);
+    }
+
+    /// A mistake in one round must not leave the window as it was until Duolo is restarted.
+    #[test]
+    fn the_window_is_updated_again_after_a_round_that_panics() {
+        #[derive(Default)]
+        struct FailsOnce {
+            tries: std::sync::atomic::AtomicUsize,
+            shown: duolo_core::wake::Signal,
+        }
+        impl Ui for FailsOnce {
+            fn snapshot(&self, _: &view::Snapshot) {
+                assert!(self.tries.fetch_add(1, Ordering::SeqCst) > 0, "a round that fails");
+                self.shown.raise();
+            }
+            fn events(&self, _: &[TaskEvent]) {}
+            fn background_status(
+                &self,
+                _: &view::Snapshot,
+                _: &[(String, live::StatesReport)],
+                _: &[reminders::Notice],
+            ) {
+            }
+            fn notify(&self, _: &str, _: &str, _: Option<TaskId>) {}
+            fn badge(&self, _: &str, _: Option<u32>) {}
+            fn plugin_event(&self, _: plugins::UiEvent) {}
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(duolo_core::Paths::at(dir.path())).unwrap();
+        let state = Arc::new(Runtime::new(engine, &Default::default()));
+        let ui = Arc::new(FailsOnce::default());
+        spawn_snapshot_loop(state, ui.clone(), Default::default());
+        assert!(ui.shown.wait(Duration::from_secs(20)));
     }
 
     /// Work that panics can be started again: phones would get nothing more otherwise.

@@ -41,6 +41,17 @@ impl Format for Kimi {
         path.file_name().is_some_and(|n| n == "wire.jsonl")
     }
 
+    /// `session_index.jsonl` beside `sessions` lists each session's folder (`workDir`); the session's own folder is
+    /// `sessions/<workspace>/<session>`.
+    fn usage_folder(&self, path: &Path) -> Option<PathBuf> {
+        let session = path.ancestors().nth(3)?;
+        let index = std::fs::read_to_string(session.ancestors().nth(3)?.join("session_index.jsonl")).ok()?;
+        let id = session.file_name()?.to_str()?;
+        index.lines().filter(|line| line.contains(id)).filter_map(|l| serde_json::from_str::<Value>(l).ok()).find_map(
+            |v| (v["sessionId"] == id).then(|| v["workDir"].as_str().filter(|d| !d.is_empty()).map(PathBuf::from))?,
+        )
+    }
+
     fn usage_markers(&self) -> &'static [&'static str] {
         &["\"usage.record\"", "\"config.update\""]
     }

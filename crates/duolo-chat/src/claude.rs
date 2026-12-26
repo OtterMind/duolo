@@ -10,19 +10,28 @@
 //! input (`updatedInput.answers`, by question), which is how the Agent SDK answers them.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use duolo_core::models::ModelInfo;
 use duolo_core::{t, FormAnswer, Permission, Question, QuestionOption};
 use serde_json::{json, Value};
 
 use crate::conversation::Conversation;
-use crate::rpc::{wait, Failure, Incoming};
-use crate::{Driver, Link, Outgoing, Spec, SETUP_TIMEOUT};
+use crate::detail::FilePatch;
+use crate::rpc::{lock, wait, Failure, Incoming};
+use crate::{starts_with_command, BackgroundTask, CommandInfo, Driver, Inner, Link, Outgoing, Spec, SETUP_TIMEOUT};
 
 #[derive(Default)]
 pub(crate) struct Claude {
     /// 用户打断了这一轮：结束时报的错不算错。
     interrupted: AtomicBool,
+    /// This Claude Code says what becomes of each message (`command_lifecycle`, by the `uuid` it was sent with):
+    /// queued, started, completed or cancelled. Older ones don't, so nothing is handed to them mid-turn.
+    receipts: AtomicBool,
+    /// The message the user's turn is about, and whether it has read it.
+    asked: Mutex<(String, bool)>,
+    /// The model of the last reply: its context window is told with the turn's result.
+    model: Mutex<String>,
 }
 
 impl Driver for Claude {
@@ -30,8 +39,21 @@ impl Driver for Claude {
         match message {
             Incoming::Notification { method, params } => {
                 // A child task cannot change the parent's session.
-                if !params["parent_tool_use_id"].is_null() {
-                    return;
+                if let Some(parent) = params["parent_tool_use_id"].as_str() {
+                    return link.conversation(|c| subagent(c, parent, &method, &params));
+                }
+                // A turn of its own begins with an `init` as well, seconds before it says anything.
+                if matches!(method.as_str(), "assistant" | "stream_event")
+                    || (method == "system" && params["subtype"] == "init")
+                {
+                    link.goes_on();
+                }
+                if method == "assistant" {
+                    self.count(link, &params["message"]);
+                }
+                // What is left after summing up; without it, the count stays until the next reply.
+                if let Some(tokens) = params["compact_metadata"]["post_tokens"].as_u64() {
+                    link.context(tokens, None);
                 }
                 // Permission changes emit system/status with an id even before the first
                 // message. Claude has no conversation to resume until a turn starts.
@@ -49,7 +71,10 @@ impl Driver for Claude {
                     link.failed(error);
                 }
                 match method.as_str() {
-                    "result" => link.end_turn(self.outcome(&params)),
+                    // A message it has not read when the turn ends starts the next turn by itself.
+                    "result" => self.ended(link, &params),
+                    "system" => link.conversation(|c| background(c, &params)),
+                    "command_lifecycle" => self.receipt(link, &params),
                     _ => link.conversation(|c| said(c, &method, &params)),
                 }
             }
@@ -101,6 +126,7 @@ impl Driver for Claude {
         }
         let init = wait(&link.rpc.request("initialize", json!({})), Some(SETUP_TIMEOUT))?;
         link.models(models(&init["models"]));
+        link.commands(commands(&init["commands"]));
         if let Some(model) = &spec.model {
             // It refuses one it doesn't know, staying on the one it was on.
             let set = link.rpc.request("set_model", json!({"model": model}));
@@ -130,14 +156,42 @@ impl Driver for Claude {
     fn prompt(&self, link: &Link, message: &Outgoing) -> Result<(), String> {
         self.interrupted.store(false, Ordering::Relaxed);
         let content = content(message)?;
+        let id = uuid::Uuid::new_v4().to_string();
+        *lock(&self.asked) = (id.clone(), false);
+        let session = link.session();
+        if self.receipts.load(Ordering::Relaxed)
+            && link.sent_behind_own_turn(&id, message, || say(link, content.clone(), &id, session))
+        {
+            return link.wait_turn(self);
+        }
         link.sent(message);
-        link.rpc.send(json!({
-            "type": "user",
-            "message": {"role": "user", "content": content},
-            "parent_tool_use_id": null,
-            "session_id": link.session().unwrap_or_default(),
-        }));
-        link.wait_turn()
+        // It can't go back to before a session's first message.
+        if link.session().is_some() {
+            link.place(&id);
+        }
+        say(link, content, &id, link.session());
+        link.wait_turn(self)
+    }
+
+    fn steers(&self, _inner: &Inner, message: &Outgoing) -> bool {
+        self.receipts.load(Ordering::Relaxed) && !starts_with_command(message)
+    }
+
+    fn steer(&self, link: &Link, message: &Outgoing, id: &str) -> bool {
+        // Made up first: reading big images takes a while.
+        let Ok(content) = content(message) else { return false };
+        let session = link.session();
+        link.hand_over(id, || say(link, content, id, session));
+        true
+    }
+
+    fn recalls(&self) -> bool {
+        true
+    }
+
+    fn recall(&self, link: &Link, id: &str) {
+        // Answered by the message's `cancelled` receipt, or its `started` one when it was too late.
+        drop(link.rpc.request("cancel_async_message", json!({"message_uuid": id})));
     }
 
     fn list_models(&self, link: &Link, _spec: &Spec) -> Result<Vec<ModelInfo>, Failure> {
@@ -151,12 +205,45 @@ impl Driver for Claude {
         drop(link.rpc.request("interrupt", json!({})));
     }
 
+    fn goes_back(&self) -> bool {
+        true
+    }
+
+    fn rewind(&self, link: &Link, place: &str) -> Result<(), String> {
+        let asked = link.rpc.request("rewind_conversation", json!({"target_message_uuid": place}));
+        match wait(&asked, Some(SETUP_TIMEOUT)) {
+            Ok(done) if done["rewound"] == true => Ok(()),
+            Ok(refused) => Err(refused["error"].as_str().unwrap_or_default().to_string()),
+            Err(Failure::Rejected(err)) => Err(err.message),
+            Err(_) => Err(String::new()),
+        }
+    }
+
+    fn stop_background(&self, link: &Link, id: &str) {
+        // Told by `task_notification` once it did.
+        drop(link.rpc.request("stop_task", json!({"task_id": id})));
+    }
+
     fn set_permission(&self, link: &Link, permission: Permission) {
         // 不等回复：它按顺序处理，后面发的话照新的来。设不上（例如公司的策略不许）时还有直接回答允许兜底。
         if let Some(mode) = mode(permission) {
             drop(link.rpc.request("set_permission_mode", json!({"mode": mode})));
         }
     }
+}
+
+/// The commands and skills `initialize` lists.
+fn commands(list: &Value) -> Vec<CommandInfo> {
+    let list = list.as_array().map(Vec::as_slice).unwrap_or_default();
+    list.iter()
+        .filter_map(|c| {
+            Some(CommandInfo {
+                name: format!("/{}", c["name"].as_str().filter(|n| !n.is_empty())?),
+                description: c["description"].as_str().unwrap_or_default().to_string(),
+                hint: c["argumentHint"].as_str().unwrap_or_default().to_string(),
+            })
+        })
+        .collect()
 }
 
 /// The models `initialize` lists. Its `default` entry is left out (Duolo offers the default itself): the one it
@@ -203,10 +290,79 @@ fn mode(permission: Permission) -> Option<&'static str> {
     }
 }
 
+/// Writes one message of the user's to `session`.
+fn say(link: &Link, content: Vec<Value>, uuid: &str, session: Option<String>) {
+    link.rpc.send(json!({
+        "type": "user",
+        "uuid": uuid,
+        "message": {"role": "user", "content": content},
+        "parent_tool_use_id": null,
+        "session_id": session.unwrap_or_default(),
+    }));
+}
+
 impl Claude {
-    /// `result`：这一轮成功了没有。
+    fn receipt(&self, link: &Link, receipt: &Value) {
+        if !self.receipts.swap(true, Ordering::Relaxed) {
+            // Messages may be waiting to be handed over.
+            link.shared.wake.notify_all();
+        }
+        let Some(id) = receipt["command_uuid"].as_str() else { return };
+        {
+            let mut asked = lock(&self.asked);
+            asked.1 |= asked.0 == id && matches!(receipt["state"].as_str(), Some("started" | "completed"));
+        }
+        match receipt["state"].as_str() {
+            // Read within a turn it took by itself: that one is the user's now.
+            Some("started" | "completed") => {
+                if link.taken(id, true) {
+                    lock(&self.asked).1 = true;
+                }
+            }
+            Some("cancelled") => link.returned(id),
+            _ => {}
+        }
+    }
+
+    /// A turn ended. One it took by itself (something it left in the background ended) is not the end of the user's,
+    /// sent meanwhile, unless it read that message within it.
+    fn ended(&self, link: &Link, result: &Value) {
+        let window = |usage: &Value| usage["contextWindow"].as_u64();
+        let usage = &result["modelUsage"];
+        let model = lock(&self.model).clone();
+        let most = || usage.as_object().into_iter().flat_map(|m| m.values()).filter_map(window).max();
+        if let Some(window) = window(&usage[&model]).or_else(most) {
+            link.context_window(window);
+        }
+        let outcome = self.outcome(result);
+        let own = result["origin"]["kind"] == "task-notification";
+        if own && !lock(&self.asked).1 {
+            return link.end_own_turn();
+        }
+        lock(&self.asked).1 = false;
+        link.inner().on_its_own = false;
+        if !link.inner().working {
+            return link.end_own_turn();
+        }
+        link.end_turn_unless_handed(outcome);
+    }
+
+    /// What its context holds after `reply`.
+    fn count(&self, link: &Link, reply: &Value) {
+        let usage = &reply["usage"];
+        let parts = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"];
+        let tokens = parts.iter().filter_map(|part| usage[part].as_u64()).sum();
+        link.context(tokens, None);
+        if let Some(model) = reply["model"].as_str().filter(|_| tokens > 0) {
+            *lock(&self.model) = model.to_string();
+        }
+    }
+
+    /// Whether the turn that ended with `result` went well. An interruption counts for one turn: the agent may go on
+    /// with the next message by itself.
     fn outcome(&self, result: &Value) -> Result<(), String> {
-        if result["is_error"].as_bool() != Some(true) || self.interrupted.load(Ordering::Relaxed) {
+        let interrupted = self.interrupted.swap(false, Ordering::Relaxed);
+        if result["is_error"].as_bool() != Some(true) || interrupted {
             return Ok(());
         }
         let errors: Vec<&str> = result["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -235,6 +391,9 @@ fn said(c: &mut Conversation, kind: &str, message: &Value) {
                 Some("content_block_delta") if event["delta"]["type"] == "text_delta" => {
                     c.text(false, id, event["delta"]["text"].as_str().unwrap_or_default());
                 }
+                Some("content_block_delta") if event["delta"]["type"] == "thinking_delta" => {
+                    c.thinks(event["delta"]["thinking"].as_str().unwrap_or_default());
+                }
                 _ => {}
             }
         }
@@ -243,6 +402,13 @@ fn said(c: &mut Conversation, kind: &str, message: &Value) {
             for block in message["message"]["content"].as_array().into_iter().flatten() {
                 match block["type"].as_str() {
                     Some("text") => c.said(id, block["text"].as_str().unwrap_or_default()),
+                    // What it tells the user between tool calls, as its terminal shows it (see the transcript's reader).
+                    Some("thinking") if message["thinking_display"] == "updates" => {
+                        let text = block["thinking"].as_str().unwrap_or_default().trim();
+                        if !text.is_empty() {
+                            c.said(id, text);
+                        }
+                    }
                     Some("tool_use") => tool_use(c, block),
                     _ => {}
                 }
@@ -252,9 +418,86 @@ fn said(c: &mut Conversation, kind: &str, message: &Value) {
             for block in message["message"]["content"].as_array().into_iter().flatten() {
                 if let (Some("tool_result"), Some(id)) = (block["type"].as_str(), block["tool_use_id"].as_str()) {
                     let failed = block["is_error"].as_bool() == Some(true);
-                    c.tool(id, |tool| tool.status = if failed { "failed" } else { "completed" }.into());
+                    c.tool(id, |tool| {
+                        // A subagent's report without what Claude Code wraps around it for the model.
+                        let said = Some(&message["tool_use_result"]).filter(|r| r["agentId"].is_string());
+                        let report = said.map(|r| words(&r["content"])).filter(|text| !text.is_empty());
+                        tool.output = report.unwrap_or_else(|| words(&block["content"]));
+                        if !failed {
+                            tool.files = changed(&message["tool_use_result"]);
+                        }
+                        tool.status = if failed { "failed" } else { "completed" }.into();
+                    });
                 }
             }
+        }
+        _ => {}
+    }
+}
+
+/// The text of a tool's result: a string, or blocks of them.
+fn words(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// What a tool changed, as its result says. Not said for a new file, nor by an older Claude Code: then it is what it
+/// was asked to change.
+fn changed(result: &Value) -> Vec<FilePatch> {
+    let hunks = result["structuredPatch"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let Some(path) = result["filePath"].as_str().filter(|_| !hunks.is_empty()) else { return Vec::new() };
+    let hunk = |h: &Value| {
+        let at = |key: &str| h[key].as_u64().unwrap_or_default();
+        let lines = h["lines"].as_array().into_iter().flatten().filter_map(Value::as_str);
+        let head = format!("@@ -{},{} +{},{} @@", at("oldStart"), at("oldLines"), at("newStart"), at("newLines"));
+        std::iter::once(head).chain(lines.map(str::to_string)).map(|line| line + "\n").collect::<String>()
+    };
+    vec![FilePatch { path: path.to_string(), patch: hunks.iter().map(hunk).collect() }]
+}
+
+/// What a subagent started by the call `parent` says and does.
+fn subagent(c: &mut Conversation, parent: &str, kind: &str, message: &Value) {
+    if kind != "assistant" {
+        return;
+    }
+    for block in message["message"]["content"].as_array().into_iter().flatten() {
+        match block["type"].as_str() {
+            Some("text") => c.subagent(parent, "", block["text"].as_str().unwrap_or_default()),
+            Some("tool_use") => {
+                let target = crate::conversation::target_of(&block["input"]).unwrap_or_default();
+                c.subagent(parent, block["name"].as_str().unwrap_or("Tool"), &target);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `system` messages: the subagents and commands running beside the turn, and the conversation being summed up.
+fn background(c: &mut Conversation, message: &Value) {
+    let id = message["task_id"].as_str().unwrap_or_default();
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+    match message["subtype"].as_str().unwrap_or_default() {
+        "compact_boundary" => c.compacted(),
+        "task_started" => {
+            let task = BackgroundTask {
+                id: id.to_string(),
+                name: text(&message["description"]),
+                command: message["task_type"] == "local_bash",
+                started_at: crate::now_millis(),
+                stoppable: true,
+                ..BackgroundTask::default()
+            };
+            c.background(message["tool_use_id"].as_str().unwrap_or_default(), task);
+        }
+        "task_progress" => {
+            let tools = message["usage"]["tool_uses"].as_u64().and_then(|n| u32::try_from(n).ok());
+            c.background_goes_on(id, message["description"].as_str().unwrap_or_default(), tools);
+        }
+        "task_notification" => {
+            c.background_ended(id, message["status"] == "failed", message["summary"].as_str().unwrap_or_default());
         }
         _ => {}
     }
@@ -359,19 +602,52 @@ mod tests {
         }
         c.finish_turn();
         let entries = c.take();
-        assert_eq!(
-            entries[..2],
-            [
-                Entry::Tool { tool: "Write".into(), target: "hello.txt".into() },
-                Entry::Tool { tool: "Bash".into(), target: "ls".into() },
-            ]
-        );
+        let [write, bash] = [0, 1].map(|i| match &entries[i] {
+            Entry::Tool { tool, target, detail } => (tool.as_str(), target.as_str(), detail.as_deref().unwrap()),
+            other => panic!("{other:?}"),
+        });
+        assert_eq!((write.0, write.1), ("Write", "hello.txt"));
+        assert_eq!(write.2.files, [FilePatch { path: "hello.txt".into(), patch: "+hi\n".into() }]);
+        assert_eq!((bash.0, bash.1), ("Bash", "ls"));
+        assert_eq!((bash.2.input.as_str(), bash.2.output.as_str()), ("ls", "hello.txt\nREADME.md"));
         assert!(
             matches!(&entries[2..], [Entry::Agent(text)] if text.contains("README.md")),
             "流式的片段和写完的消息只记一次：{entries:?}"
         );
         assert!(drafts.iter().any(|d| d.tool == Some(("Bash".into(), "ls".into()))), "在跑命令");
         assert!(drafts.iter().any(|d| !d.text.is_empty() && !d.text.contains("README.md")), "话是一点点写出来的");
+    }
+
+    /// As it came (Claude Code 2.1.357): the model reads the report inside a frame, the user without it.
+    #[test]
+    fn a_subagents_report_comes_without_its_frame() {
+        let mut c = Conversation::new(Path::new("/work/demo"));
+        let call = json!({"type": "tool_use", "id": "t1", "name": "Agent", "input": {"prompt": "Run ls"}});
+        said(&mut c, "assistant", &json!({"message": {"id": "m1", "content": [call]}}));
+        let framed =
+            "[Subagent hand-back] The report follows:\n  Two files.\nagentId: a0f8\n<usage>tool_uses: 1</usage>";
+        let result = json!({"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": framed}]});
+        let report = json!({"agentId": "a0f8", "content": [{"type": "text", "text": "Two files."}]});
+        said(&mut c, "user", &json!({"message": {"content": [result]}, "tool_use_result": report}));
+        c.finish_turn();
+        let entries = c.take();
+        assert!(
+            matches!(&entries[0], Entry::Tool { detail: Some(detail), .. } if detail.output == "Two files."),
+            "{entries:?}"
+        );
+    }
+
+    /// What it says between tool calls may come as a thinking block shown as "updates"; its thinking is not shown.
+    #[test]
+    fn updates_are_part_of_the_conversation() {
+        let mut c = Conversation::new(Path::new("/work/demo"));
+        for (display, text) in [("updates", ""), ("updates", "Reading the config next.\n\n"), ("summarized", "Hm")] {
+            let message = json!({"type": "assistant", "thinking_display": display,
+                "message": {"id": "m1", "content": [{"type": "thinking", "thinking": text}]}});
+            said(&mut c, "assistant", &message);
+        }
+        c.finish_turn();
+        assert_eq!(c.take(), [Entry::Agent("Reading the config next.".into())]);
     }
 
     /// As it asked (Claude Code 2.1.345, stream-json): the answers go back in the tool's input, by question.

@@ -12,7 +12,8 @@ icon_color = "#ef6f2e"
 [install]
 default = "curl -fsSL https://app.factory.ai/cli | sh"
 windows = "irm https://app.factory.ai/cli/windows | iex"
-bin_dirs = ["~/.local/bin"]
+# On Windows its installer puts it into ~/bin.
+bin_dirs = ["~/.local/bin", "~/bin"]
 update_args = ["update"]
 
 [start]

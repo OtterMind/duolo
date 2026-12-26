@@ -268,6 +268,8 @@ kbd {
 
 .sidebar {
   position: relative;
+  /* Wallpaper isolation traps the resizer in this stacking context. Keep its outer 3px above the task area. */
+  z-index: 1;
   /* Narrower than its width when a docked panel and the tasks need the room (.dock). */
   flex: 0 1 auto;
   min-width: 220px;
@@ -809,11 +811,16 @@ body.is-resizing * {
   }
 }
 .foot-stats {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 12px;
+  white-space: nowrap;
   color: var(--dim);
   font: 12px var(--mono);
+}
+.foot-stats:empty {
+  display: none;
 }
 .foot-stats > span {
   display: inline-flex;
@@ -831,8 +838,58 @@ body.is-resizing * {
   font-size: 12px;
 }
 .sidebar-foot {
+  container-type: inline-size;
+  container-name: sidebar-foot;
+  min-width: 0;
+  overflow: hidden;
   gap: 4px;
   padding: 0 8px 0 14px;
+}
+.sidebar-foot > .grow {
+  margin-inline: -2px;
+}
+.widget-shortcuts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+/* Phone and plugin buttons: they scroll when plugins add more than fit, so Settings after them stays reachable. */
+.foot-icons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  /* Shrinks only once the status shortcuts are gone: they are optional, and the launcher opens every widget. */
+  flex: 0 0.001 auto;
+  min-width: 0;
+  overflow-x: auto;
+  /* Room for focus rings, which a scrolling box would clip. */
+  padding-block: 4px;
+  margin-block: -4px;
+  scrollbar-width: none;
+}
+.foot-icons::-webkit-scrollbar {
+  display: none;
+}
+.foot-icons:empty {
+  display: none;
+}
+@container sidebar-foot (max-width: 256px) {
+  .sidebar-foot > .foot-stats {
+    margin-left: -4px;
+  }
+  .sidebar-foot > .icon-btn,
+  .foot-icons > .icon-btn {
+    width: 22px;
+  }
+  .sidebar-foot > .icon-btn + .icon-btn,
+  .sidebar-foot > .icon-btn + .foot-icons,
+  .sidebar-foot > .foot-icons + .icon-btn,
+  .foot-icons > .icon-btn + .icon-btn {
+    margin-left: -2px;
+  }
 }
 .icon-btn {
   flex: none;
@@ -962,30 +1019,69 @@ body.is-resizing * {
   color: var(--text);
 }
 /* 有能直接安装的新版本：侧边栏底部的小图标和设置里"关于"旁边的小点。 */
-/* 左下角的额度：一行很小的进度条（5h、7d），快用完变黄、用完变红；点一下打开详情。 */
+/* Dedicated account quota strip above the sidebar footer; click to open UsagePanel. */
 .usage-meter {
+  container-type: inline-size;
+  container-name: usage-meter;
   flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-right: 4px;
-  padding: 3px 5px;
-  border-radius: 5px;
-  font-size: 10px;
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  overflow: hidden;
+  padding: 0 10px 0 14px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  font-size: 11px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--dim);
+  text-align: left;
 }
 .usage-meter:hover,
 .usage-meter.is-open {
   background: var(--hover);
   color: var(--muted);
 }
+.usage-meter:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+.usage-prefix {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--muted);
+}
+.usage-items {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.usage-items.has-prefix {
+  margin-left: auto;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+.usage-items.has-models {
+  flex: 1 1 auto;
+  gap: 8px;
+}
 .usage-row {
   --usage: var(--muted);
+  flex: none;
   display: flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
+}
+/* Give each duration and percentage room even when one model name is much longer. */
+.usage-items.has-models .usage-row {
+  flex: 1 1 0;
+  min-width: 0;
 }
 .usage-row.usage-warning {
   --usage: var(--need);
@@ -993,15 +1089,26 @@ body.is-resizing * {
 .usage-row.usage-critical {
   --usage: var(--danger);
 }
+.usage-item-model {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--muted);
+}
 .usage-label {
+  flex: none;
   min-width: 14px;
+  white-space: nowrap;
 }
 .usage-bar {
+  flex: none;
   width: 28px;
   height: 3px;
   border-radius: 2px;
   background: var(--line-strong);
   overflow: hidden;
+}
+.usage-meter .usage-bar {
+  width: 26px;
 }
 .usage-bar > span {
   display: block;
@@ -1010,15 +1117,85 @@ body.is-resizing * {
   background: var(--usage);
 }
 .usage-pct {
+  flex: none;
   min-width: 24px;
   text-align: right;
+  white-space: nowrap;
 }
 .usage-warning .usage-pct,
 .usage-critical .usage-pct {
   color: var(--usage);
 }
-.usage-row.usage-unknown .usage-label {
+.usage-extra {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
   min-width: 0;
+}
+.usage-extra .usage-prefix {
+  flex: 1 1 0;
+  color: var(--dim);
+}
+.usage-extra .usage-extra-value {
+  flex: none;
+  white-space: nowrap;
+  text-align: right;
+  color: var(--muted);
+}
+.usage-extra.usage-unknown .usage-extra-value {
+  color: var(--dim);
+}
+/* Four or more windows need about 320px; below that keep only the most urgent one. */
+@container usage-meter (max-width: 330px) {
+  .usage-items:has(.usage-row:nth-child(4)) .usage-row:not(.is-urgent) {
+    display: none;
+  }
+}
+@container usage-meter (max-width: 288px) {
+  .usage-items.has-models {
+    gap: 6px;
+  }
+  .usage-items.has-models .usage-bar {
+    display: none;
+  }
+  .usage-items.has-models .usage-row {
+    gap: 3px;
+  }
+  .usage-items.has-models .usage-pct {
+    min-width: 0;
+  }
+}
+@container usage-meter (max-width: 260px) {
+  .usage-items {
+    gap: 6px;
+  }
+  .usage-items.has-prefix .usage-bar {
+    width: 18px;
+  }
+  .usage-items.has-prefix .usage-row {
+    gap: 3px;
+  }
+  .usage-items.has-prefix .usage-pct {
+    min-width: 22px;
+  }
+  .usage-items:has(.usage-row:nth-child(3)) .usage-row:not(.is-urgent) {
+    display: none;
+  }
+}
+@container usage-meter (max-width: 236px) {
+  .usage-items .usage-bar {
+    width: 18px;
+  }
+  .usage-items .usage-row {
+    gap: 3px;
+  }
+  .usage-items.has-prefix:has(.usage-row:nth-child(2)) .usage-bar {
+    display: none;
+  }
+  .usage-items.has-prefix:has(.usage-row:nth-child(2)) .usage-pct {
+    min-width: 0;
+  }
 }
 
 /* 额度详情：从左下角往上弹出 */
@@ -1214,6 +1391,7 @@ body.is-resizing * {
   position: fixed;
   z-index: 40;
   width: 320px;
+  max-width: calc(100vw - 16px);
   max-height: calc(100vh - 80px);
   overflow-y: auto;
   background: var(--popover);
@@ -1387,6 +1565,7 @@ body.is-resizing * {
 }
 .settings-card.account-table {
   padding: 0;
+  overflow-x: auto;
 }
 .account-row {
   display: grid;
@@ -1410,8 +1589,15 @@ body.is-resizing * {
   color: var(--dim);
   font-size: 11.5px;
 }
+.account-row.account-columns > span {
+  min-width: 0;
+}
 .account-col-name {
   padding-left: 26px;
+}
+.account-col-window {
+  display: block;
+  min-width: 0;
 }
 .account-row.is-chosen {
   background: rgba(var(--tint-rgb), 0.035);
@@ -2193,6 +2379,10 @@ body.is-resizing * {
 .settings-fold-top > .btn {
   flex: none;
   margin-right: 12px;
+}
+.settings-fold-top > .icon-btn {
+  flex: none;
+  margin-right: 6px;
 }
 .settings-fold.is-missing .settings-fold-head > :first-child {
   opacity: 0.55;
@@ -4684,6 +4874,19 @@ button.dropzone.is-over:hover:not(:disabled) {
 .account-picker {
   min-width: 0;
 }
+.account-picker-item > svg {
+  flex: none;
+}
+.account-picker-name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.account-picker-usage.meta {
+  flex: 0 2 auto;
+  min-width: 0;
+  max-width: 48%;
+  font-variant-numeric: tabular-nums;
+}
 /* Which model a task uses: the same chip; the menu's title ends with its spinner and refresh button. */
 .model-title {
   display: flex;
@@ -5101,6 +5304,7 @@ button.dropzone.is-over:hover:not(:disabled) {
 }
 
 .chat {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -5281,6 +5485,323 @@ button.dropzone.is-over:hover:not(:disabled) {
   color: var(--muted);
   line-height: 18px;
   white-space: pre-wrap;
+}
+.chat-waiting {
+  align-self: flex-end;
+  max-width: 80%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.chat-waiting > .chat-user {
+  max-width: 100%;
+  border-style: dashed;
+  background: none;
+  color: var(--muted);
+}
+.chat-waiting-row {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  color: var(--dim);
+  font-size: 12px;
+}
+.chat-waiting-row > span {
+  margin-right: 4px;
+}
+.chat-waiting-row > .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+.chat-waiting.is-dragged {
+  opacity: 0.5;
+}
+.chat-waiting.is-before {
+  box-shadow: 0 -2px 0 var(--focus);
+}
+.chat-waiting.is-after {
+  box-shadow: 0 2px 0 var(--focus);
+}
+.chat-waiting-grip {
+  cursor: grab;
+  touch-action: none;
+}
+/* What can be done with a message shows on it; its row is always there, so nothing moves. */
+.chat-said {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.chat-said.is-user {
+  align-items: flex-end;
+}
+.chat-said-actions {
+  display: flex;
+  height: 24px;
+  margin: 2px 0 -14px -6px;
+  opacity: 0;
+}
+.chat-said:is(:hover, :focus-within) > .chat-said-actions {
+  opacity: 1;
+}
+.chat-said-actions .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+/* A call or a thought that opens. */
+.chat-call {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  scroll-margin-block: 12px;
+}
+.chat-call + .chat-call,
+.chat-call + .chat-tool,
+.chat-tool + .chat-call {
+  margin-top: -6px;
+}
+.chat-call > .chat-tool,
+.chat-background-row > .chat-tool {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  text-align: left;
+}
+.chat-call > .chat-tool:hover,
+.chat-background-row > .chat-tool:hover {
+  color: var(--text);
+}
+.chat-call > .chat-tool > svg:last-child {
+  flex: none;
+}
+.chat-lines {
+  display: inline-flex;
+  flex: none;
+  gap: 5px;
+  font: 11.5px var(--mono);
+}
+.chat-tool-failed {
+  flex: none;
+  color: var(--danger);
+}
+.chat-call-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.chat-call-body pre,
+.chat-patch {
+  max-height: 320px;
+  margin: 0;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--code-block);
+}
+.chat-call-body pre {
+  padding: 8px 10px;
+  font: 12px/1.5 var(--mono);
+  color: var(--text-soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.chat-call-body pre.is-failed {
+  color: var(--danger);
+}
+.chat-patch-path {
+  padding: 6px 10px;
+  color: var(--muted);
+  font: 11.5px var(--mono);
+}
+.chat-call-note {
+  color: var(--dim);
+  font-size: 12px;
+}
+.chat-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 320px;
+  overflow: auto;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}
+.chat-steps .chat-tool + .chat-tool {
+  margin-top: 0;
+}
+.chat-steps .chat-tool {
+  flex: none;
+}
+.chat-step-said,
+.chat-thought-text {
+  color: var(--muted);
+  font: 12.5px/1.6 var(--sans);
+  overflow-wrap: anywhere;
+}
+.chat-step-said {
+  white-space: pre-wrap;
+}
+.chat-thought-text {
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}
+.chat-thought-text.is-draft {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  max-height: 60px;
+  overflow: hidden;
+  white-space: pre-wrap;
+}
+.chat-thought-line {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-background {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 34vh;
+  margin: 4px 0 6px;
+  padding: 6px 10px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.chat-background-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.chat-background-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  font-size: 12px;
+}
+.chat-background-row > .chat-tool {
+  flex: 1;
+  align-self: center;
+}
+.chat-background-row .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+.chat-background-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+.chat-context {
+  position: relative;
+}
+.chat-context svg {
+  transform: rotate(-90deg);
+}
+.chat-context circle {
+  fill: none;
+  stroke-width: 2.5;
+}
+.chat-context-track {
+  stroke: var(--line-strong);
+}
+.chat-context-used {
+  stroke: currentColor;
+}
+.chat-context .is-full {
+  color: var(--need-text);
+}
+.chat-context-count {
+  font: 10.5px var(--mono);
+}
+.chat-context-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: 320px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--popover);
+  box-shadow: 0 8px 24px rgba(var(--shadow-rgb), 0.28);
+  color: var(--text-soft);
+  font-size: 12px;
+}
+.chat-context-menu .btn {
+  flex: none;
+}
+.chat-input .chat-commands {
+  width: min(560px, 100%);
+}
+.chat-command-name {
+  flex: none;
+  font: 12px var(--mono);
+  color: var(--text);
+}
+.chat-command-hint {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 11.5px var(--mono);
+  color: var(--dim);
+}
+.chat-command-about {
+  flex: 1;
+  min-width: 80px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.chat-find {
+  position: absolute;
+  top: 8px;
+  right: 16px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--popover);
+  box-shadow: 0 8px 24px rgba(var(--shadow-rgb), 0.28);
+}
+.chat-find input {
+  width: 180px;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text);
+  font-size: 12.5px;
+}
+.chat-find-count {
+  min-width: 36px;
+  color: var(--dim);
+  font-size: 11.5px;
+  text-align: right;
+}
+::highlight(chat-find) {
+  background-color: rgba(var(--need-deep-rgb), 0.35);
+}
+::highlight(chat-find-current) {
+  background-color: rgba(var(--need-deep-rgb), 0.8);
 }
 .chat-notice {
   color: var(--muted);
@@ -7392,11 +7913,18 @@ button.dropzone.is-over:hover:not(:disabled) {
 .widget-head { margin-bottom: 10px; }
 .widget-head select { flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--raised); border: 0; }
 .widget-grip { display: inline-flex; cursor: grab; touch-action: none; padding: 5px; color: var(--muted); }
-.widget-status { max-width: 6em; overflow: hidden; text-overflow: ellipsis; }
+.btn.widget-status {
+  flex: none;
+  max-width: 6em;
+  padding-inline: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .widget-blocks { overflow-wrap: anywhere; user-select: text; }
 .widget-blocks pre { white-space: pre-wrap; }
 
-.provider-usage { flex: none; max-height: 8rem; overflow: auto; padding: 4px 12px; }
+.provider-usage { flex: none; max-height: 8rem; overflow: auto; padding: 4px 12px; border-top: 1px solid var(--line); }
 .provider-usage-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: baseline; font-size: 11px; }
 
 /* Duolo Bot's side panel (docs/mobile-bot.md): what waits for you, the team, what it can do. The chat stays plain. */
@@ -8476,6 +9004,30 @@ html[data-page-hidden] :is(
   height: 100vh;
   background: var(--bg);
 }
+/* A plugin's window: over the page like the window it replaces, or in the panel it was drawn in. */
+.crashed.is-plugin {
+  position: fixed;
+  z-index: 50;
+  top: 50%;
+  left: 50%;
+  width: 400px;
+  max-width: calc(100vw - 32px);
+  transform: translate(-50%, -50%);
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  box-shadow: 0 20px 48px rgba(var(--shadow-rgb), 0.5);
+}
+.dock > .crashed.is-plugin,
+.native-task-panel > .crashed.is-plugin {
+  position: static;
+  width: auto;
+  max-width: none;
+  transform: none;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
 .crashed-title {
   color: var(--text);
   font-weight: 600;
@@ -8718,10 +9270,11 @@ html[data-page-hidden] :is(
   border-left: 0;
 }
 
-/* Workspace Files tab (left read-only code viewer, right filterable tree with git dots) */
+/* Workspace Files tab: open files as tabs, the viewer or editor, and a filterable tree with git dots */
 .files-panel {
   flex: 1 1 0;
   min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
@@ -8862,6 +9415,426 @@ html[data-page-hidden] :is(
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.files-code-line.is-target {
+  background: var(--active);
+}
+.files-doc {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px 24px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.files-doc img {
+  max-width: 100%;
+}
+.files-image {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  padding: 16px;
+}
+.files-image img {
+  max-width: 100%;
+  max-height: 100%;
+  margin: auto;
+  object-fit: contain;
+}
+.files-page {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  background: #fff; /* fixed: pages that set no background are written for a white one */
+}
+/* A page would swallow the pointer while a divider is dragged over it. */
+.files-split.is-resizing .files-page {
+  pointer-events: none;
+}
+.files-note {
+  flex: none;
+  margin: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+/* A page beside the notes above it, or beside its own source. */
+.files-page-col {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* The text editor, and next to it the preview when both are shown. */
+.files-both {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+}
+.files-both > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.files-both > * + * {
+  border-left: 1px solid var(--line);
+}
+.files-conflict {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(var(--need-rgb), 0.12);
+  color: var(--text);
+  font-size: 12px;
+}
+.files-conflict > .grow {
+  min-width: 180px;
+}
+.files-tabs {
+  flex: none;
+  display: flex;
+  height: 32px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--line);
+}
+.files-tab {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 72px;
+  max-width: 180px;
+  padding: 0 6px 0 12px;
+  border-right: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: default;
+}
+.files-tab > .ellipsis {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.files-tab:hover {
+  background: var(--hover);
+}
+.files-tab.is-on {
+  background: var(--active);
+  color: var(--text);
+}
+.files-tab.is-passing > .ellipsis {
+  font-style: italic;
+}
+.files-tab-close {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  color: var(--dim);
+}
+.files-tab-close:hover {
+  background: var(--control-hover);
+  color: var(--text);
+}
+.files-tab:not(:hover):not(.is-on) .files-tab-close > svg {
+  visibility: hidden;
+}
+/* A dot in the place of the close button while there are unsaved changes; the button is back under the pointer. */
+.files-tab.is-unsaved:not(:hover) .files-tab-close > svg {
+  visibility: hidden;
+}
+.files-tab.is-unsaved:not(:hover) .files-tab-close::before,
+.notes-unsaved {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-soft);
+}
+.files-name-input {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--focus);
+  border-radius: 4px;
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+.tok-heading { color: var(--text-strong); font-weight: 600; }
+.tok-strong { font-weight: 600; }
+.tok-em { font-style: italic; }
+.tok-strike { text-decoration: line-through; }
+.code-editor {
+  min-height: 0;
+  overflow: hidden;
+}
+.code-editor .cm-editor {
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+}
+.code-editor .cm-editor.cm-focused {
+  outline: none;
+}
+.code-editor .cm-scroller {
+  font-family: var(--mono);
+  line-height: 1.55;
+}
+.code-editor .cm-content {
+  padding: 8px 0;
+  caret-color: var(--text);
+}
+.code-editor .cm-line {
+  padding: 0 12px 0 8px;
+}
+.code-editor .cm-editor .cm-cursor,
+.code-editor .cm-editor .cm-dropCursor {
+  border-left-color: var(--text);
+}
+.code-editor .cm-editor .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: var(--selection);
+}
+.code-editor .cm-editor .cm-gutters {
+  border-right: 0;
+  background: var(--bg);
+  color: var(--dim);
+}
+.code-editor .cm-editor .cm-lineNumbers .cm-gutterElement {
+  min-width: 34px;
+  padding: 0 4px 0 8px;
+}
+.code-editor .cm-editor .cm-foldGutter .cm-gutterElement {
+  color: var(--dim);
+  cursor: default;
+}
+/* See-through, or it would cover the selection drawn below the text. */
+.code-editor .cm-editor .cm-activeLine {
+  background: rgba(var(--tint-rgb), 0.04);
+}
+.code-editor .cm-editor .cm-activeLineGutter {
+  background: transparent;
+  color: var(--text-soft);
+}
+.code-editor .cm-editor .cm-selectionMatch,
+.code-editor .cm-editor .cm-matchingBracket {
+  background: rgba(var(--focus-rgb), 0.22);
+}
+.code-editor .cm-editor .cm-nonmatchingBracket {
+  background: rgba(var(--danger-rgb), 0.22);
+}
+.code-editor .cm-editor .cm-searchMatch {
+  background: rgba(var(--need-rgb), 0.28);
+}
+.code-editor .cm-editor .cm-searchMatch-selected {
+  background: rgba(var(--need-rgb), 0.55);
+}
+.code-editor .cm-editor .cm-foldPlaceholder {
+  border: 1px solid var(--border);
+  background: var(--control);
+  color: var(--muted);
+}
+.code-editor .cm-editor .cm-panels {
+  border-bottom: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--text);
+}
+.code-editor .cm-editor .cm-panel.cm-search,
+.code-editor .cm-editor .cm-panel.cm-gotoLine {
+  padding: 6px 28px 6px 10px;
+  font-size: 12px;
+}
+.code-editor .cm-editor .cm-panel label {
+  color: var(--muted);
+  font-size: 12px;
+}
+.code-editor .cm-editor .cm-panel button[name="close"],
+.code-editor .cm-editor .cm-dialog-close {
+  top: 6px;
+  right: 8px;
+  color: var(--muted);
+}
+.code-editor .cm-editor .cm-textfield {
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--input);
+  color: var(--text);
+  font-size: 12px;
+}
+.code-editor .cm-editor .cm-textfield:focus {
+  border-color: var(--focus);
+  outline: none;
+}
+.code-editor .cm-editor .cm-button {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--control);
+  color: var(--text);
+  font-size: 12px;
+}
+.code-editor .cm-editor .cm-button:hover {
+  background: var(--control-hover);
+}
+.cm-editor .cm-tooltip {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--popover);
+  color: var(--text);
+}
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--active);
+  color: var(--text);
+}
+/* Compared with the version on disk. */
+.code-editor .cm-editor .cm-changedLine {
+  background: rgba(var(--diff-add-rgb), 0.14);
+}
+.code-editor .cm-editor .cm-changedText {
+  background: rgba(var(--diff-add-rgb), 0.3);
+}
+.code-editor .cm-editor .cm-deletedChunk {
+  background: rgba(var(--danger-rgb), 0.12);
+}
+.code-editor .cm-editor .cm-deletedChunk .cm-deletedText {
+  background: rgba(var(--danger-rgb), 0.28);
+}
+.code-editor .cm-editor .cm-deletedChunk .cm-chunkButtons button {
+  border: 1px solid var(--border);
+  background: var(--control);
+  color: var(--text);
+}
+/* The user's notes: the list on the left, the note on the right. */
+.notes-page {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.notes-body {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+}
+.notes-list {
+  flex: none;
+  width: 260px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line);
+}
+.notes-rows {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 8px;
+}
+.notes-heading {
+  padding: 8px 8px 4px;
+  color: var(--dim);
+  font-size: 11.5px;
+}
+.notes-row,
+.notes-file {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding-right: 4px;
+  border-radius: 6px;
+}
+.notes-row:hover,
+.notes-file:hover {
+  background: var(--hover);
+}
+.notes-row.is-on,
+.notes-file.is-on {
+  background: var(--active);
+}
+.notes-row > .files-name-input {
+  margin: 6px 4px 6px 8px;
+}
+.notes-row > .icon-btn,
+.notes-file > .icon-btn {
+  flex: none;
+  opacity: 0;
+}
+.notes-row:hover > .icon-btn,
+.notes-file:hover > .icon-btn,
+.notes-row > .icon-btn:focus-visible,
+.notes-file > .icon-btn:focus-visible {
+  opacity: 1;
+}
+.notes-row-open {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 8px;
+  text-align: left;
+}
+.notes-row-title {
+  color: var(--text);
+  font-size: 13px;
+}
+.notes-row-meta {
+  color: var(--dim);
+  font-size: 11.5px;
+}
+.notes-file-open {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  color: var(--text);
+  font-size: 12.5px;
+}
+.notes-unsaved {
+  position: static;
+  flex: none;
+}
+.notes-hint {
+  max-width: 340px;
+  overflow-wrap: anywhere;
+}
+.notes-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.notes-send {
+  width: 260px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+/* Notes are read as text more than as code. */
+.notes-page .code-editor .cm-editor {
+  font-size: 13px;
+}
 .files-status-letter {
   flex: none;
   font-family: var(--mono);
@@ -8886,6 +9859,9 @@ html[data-page-hidden] :is(
 .files-filter-wrap {
   flex: none;
   position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
   padding: 8px;
 }
 .files-filter-ico {
@@ -8897,7 +9873,8 @@ html[data-page-hidden] :is(
   pointer-events: none;
 }
 .files-filter {
-  width: 100%;
+  flex: 1 1 0;
+  min-width: 0;
   height: 28px;
   padding: 0 8px 0 26px;
   border-radius: 6px;

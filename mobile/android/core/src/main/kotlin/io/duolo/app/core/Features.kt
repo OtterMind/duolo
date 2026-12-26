@@ -27,6 +27,10 @@ object Feature {
 
     /** Going on now after running out of usage ([Command.RestartAgent]). */
     const val RESTART_AGENT = "restart_agent"
+    /** The messages an agent has not read yet ([TaskOverview.unread]), taking one back or having it read now
+     *  ([Command.WithdrawMessage], [Command.SendMessageNow]), and stopping the agent without dropping them
+     *  ([Command.Interrupt.keep]). */
+    const val WAITING_MESSAGES = "waiting_messages"
 
     /** Switching the writer between its terminal and chat mode ([Command.SetSurface]). */
     const val SET_SURFACE = "set_surface"

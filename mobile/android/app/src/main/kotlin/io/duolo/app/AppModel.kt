@@ -32,12 +32,14 @@ import io.duolo.app.core.availability
 import io.duolo.app.core.Pending
 import io.duolo.app.core.PlanOverview
 import io.duolo.app.core.PlanTaskState
+import io.duolo.app.core.UnreadMessage
 import io.duolo.app.core.VoiceHints
 import io.duolo.app.core.VoiceOverview
 import io.duolo.app.core.VoiceWarmer
 import io.duolo.app.core.wireName
 import io.duolo.app.core.Command
 import io.duolo.app.core.Computer
+import io.duolo.app.core.EmptyConversation
 import io.duolo.app.core.LiveTimeline
 import io.duolo.app.core.LocalStore
 import io.duolo.app.core.Localizer
@@ -120,6 +122,8 @@ class AppModel(private val app: Application, private val reports: ErrorReportQue
         val review: StoredReview?,
         val rounds: Map<Int, StoredRound> = emptyMap(),
         val unavailable: Set<Int> = emptySet(),
+        /** [LiveTimeline.last]. */
+        val stored: Long = 0,
     )
 
     /** 一句送到了电脑的话：`after` 是那时手机上这个任务最后一条事件的编号，之后的对话里出现了同样的话就不再单独显示。 */
@@ -149,8 +153,26 @@ class AppModel(private val app: Application, private val reports: ErrorReportQue
     /** The open task's timeline as read so far, and the computer it is on. */
     private var live: Pair<String, LiveTimeline>? = null
 
+    /** Where each conversation was read up to when it was left, by computer and task: coming back to it (switching between
+     *  Duolo Bot and a task) shows that spot again instead of the latest lines. Not kept for one left at its end. Lives as long
+     *  as the app. */
+    private val readingAt = mutableMapOf<Pair<String, Long>, ReadingAt>()
+
+    fun readingAt(task: Long): ReadingAt? = current?.let { readingAt[it.id to task] }
+
+    /** [at] null: read to its end, nothing to keep. */
+    fun keepReadingAt(task: Long, at: ReadingAt?) {
+        val key = (current ?: return).id to task
+        if (at == null) readingAt.remove(key) else readingAt[key] = at
+    }
+
+    /** [seq]: the event at the top of the screen; [offset]: how far it was scrolled past (px); [shown]: how many lines were loaded. */
+    data class ReadingAt(val seq: Long, val offset: Int, val shown: Int)
+
     /** 刚送到电脑、对话里还没出现的话（见 [sent]）。 */
     var echoes by mutableStateOf<List<Echo>>(emptyList())
+    /** The unread messages of each task that were echoes ([UnreadMessage.listed]). */
+    private val unreadCounted = mutableMapOf<Long, MutableSet<Long>>()
 
     /** 发件箱里每句话放进去时，对话到了第几条（见 [reloadOutbox]）。在用它的 init 之前初始化。 */
     private val queuedAfter = mutableMapOf<String, Long>()
@@ -381,6 +403,7 @@ class AppModel(private val app: Application, private val reports: ErrorReportQue
         opened = null
         // Another computer's messages aren't this one's, even to a task with the same number.
         echoes = emptyList()
+        unreadCounted.clear()
         queuedAfter.clear()
         // What's read next is compared with this computer's outbox, not the last one's.
         outbox = emptyList()
@@ -759,6 +782,7 @@ class AppModel(private val app: Application, private val reports: ErrorReportQue
     /** [fresh]: the computer just sent it, newer than any notification it delivered before. */
     private fun reloadOverview(fresh: Boolean = false) {
         overview = current?.let { store.overview(it.id) }
+        dropListedEchoes()
         if (overview?.voice?.disabled == true) voice.disable()
         warmVoice()
         // 调度 bot 置顶，不放进任务列表。
@@ -774,6 +798,21 @@ class AppModel(private val app: Application, private val reports: ErrorReportQue
         project?.let { id -> if (overview?.projects?.none { it.id == id } == true) choose(null) }
         if (opened != null) reloadTask()
         if (fresh) clearNotifications(opened?.id, fresh = true)
+    }
+
+    /** What the computer lists as unread it shows itself: gone from there, it was read or taken back, and must not show
+     *  again from here. */
+    private fun dropListedEchoes() {
+        val computer = current ?: return
+        val tasks = overview?.tasks ?: return
+        unreadCounted.keys.retainAll(tasks.map { it.id }.toSet())
+        for (task in tasks) {
+            if (task.unread.isEmpty() && task.id !in unreadCounted) continue
+            val mine = echoes.filter { it.computer == computer.id && it.task == task.id }
+            val listed = UnreadMessage.listed(mine.map { it.text }, task.unread, unreadCounted.getOrPut(task.id) { mutableSetOf() })
+            val gone = listed.map { mine[it].id }.toSet()
+            if (gone.isNotEmpty()) echoes = echoes.filterNot { it.id in gone }
+        }
     }
 
     private fun reloadOutbox() {
@@ -796,6 +835,7 @@ class AppModel(private val app: Application, private val reports: ErrorReportQue
         }
         queuedAfter.keys.retainAll(outbox.map { it.id }.toSet())
         echoes = echoes.filter { now - it.at <= ECHO_MILLIS } + delivered
+        dropListedEchoes()
         // A message or a new task that didn't go through stays where it was written, to retry. Anything else has no place on
         // screen: say why at the top when it just failed (the computer may be too old for it, `computerTooOld`), and let it go.
         val failed = outbox.filter {
@@ -1005,6 +1045,18 @@ class AppModel(private val app: Application, private val reports: ErrorReportQue
         scope.launch { engine?.open(null) }
     }
 
+    /** The open task's conversation didn't come ([EmptyConversation.WAIT_MS]). */
+    fun conversationLate(id: Long) {
+        Log.i(LOG, "conversation of task $id didn't come, link $link")
+    }
+
+    /** Asks for the open task's conversation again. */
+    fun reloadConversation(id: Long) {
+        if (opened?.id != id) return
+        Log.i(LOG, "conversation of task $id asked for again")
+        scope.launch { engine?.open(id) }
+    }
+
     /** Reads only the events stored since the last time, and changes [opened] only when something in it did: a new overview
      *  that leaves the conversation alone doesn't redraw it (docs/design/realtime-sync.md, D1). */
     private fun reloadTask() {
@@ -1020,7 +1072,8 @@ class AppModel(private val app: Application, private val reports: ErrorReportQue
             }
             val rounds = withContext(Dispatchers.IO) { earlier.mapNotNull { round -> store.reviewRound(computer.id, id, round)?.let { round to it } }.toMap() }
             val before = opened?.takeIf { it.id == id } ?: return@launch
-            val next = before.copy(timeline = timeline.timeline, review = review, rounds = rounds, unavailable = before.unavailable - rounds.keys)
+            val next = before.copy(timeline = timeline.timeline, review = review, rounds = rounds, unavailable = before.unavailable - rounds.keys, stored = timeline.last)
+            if (next.stored > 0 && before.stored == 0L) Log.i(LOG, "conversation of task $id read up to ${next.stored}: ${next.timeline.items.size} items")
             if (next != before) opened = next
             // In the conversation now: no longer shown on its own.
             val arrived = arrived(echoes.filter { it.computer == computer.id && it.task == id }, next.timeline)

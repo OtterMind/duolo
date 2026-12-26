@@ -1,0 +1,13 @@
+  Would you like to run the following command?
+
+  Reason: run it
+
+  $ pnpm add csv-stringify
+
+❯ 1. Yes, proceed (y)
+  2. Yes, switch this session to auto mode (r)
+  3. Yes, switch this session to full access mode (f)
+  4. Yes, and don't ask again for commands that start with `pnpm add` (p)
+  5. No, and tell TRAE CLI what to do differently (esc)
+
+  enter confirm  |  esc cancel

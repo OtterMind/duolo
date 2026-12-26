@@ -27,6 +27,8 @@ default = "npm install -g --allow-scripts=@deepseek-ai/dsh-subprocess-local,koff
 # Windows: "pnpm not found"), and can't repair an install already past the pin, which the install does.
 update_reinstalls = true
 npm = "@deepseek-harness-tui/dsh-tui"
+# The official CLI alone (npm, or registered by the desktop app) has no terminal interface: said when only it is there.
+part = "dsh"
 
 [account]
 usage = "deepseek"

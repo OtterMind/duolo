@@ -14,22 +14,49 @@ import {
 import { open } from "@tauri-apps/plugin-dialog";
 import { AtSign, ChevronLeft, ChevronRight, Eye, ImagePlus, Plus, Search, X } from "lucide-react";
 import { errorMessage, useT } from "../i18n";
-import { api, type Task } from "../lib/api";
+import { api, type Image, type Task } from "../lib/api";
+import { draftOf, resetDrafts, setDraft } from "../lib/drafts";
 import { composing, kbd, matches } from "../lib/platform";
 import type { ContextChoice, Reference, TaskSource } from "../ui";
 
 type Source = TaskSource & { title: string };
 type Sources = Record<string, Source>;
 
-/**
- * Unsent composer text by task. The task page unmounts when another task is opened (and remounts when the
- * writing agent changes), so what was typed must outlive it until it is sent or cleared. References are not
- * kept: they point at versions a mounted panel publishes, so they would come back as expired.
- */
-const drafts = new Map<number, string>();
 /** Tests only: start every test without the drafts of the previous one. */
 export function forgetDrafts() {
-  drafts.clear();
+  resetDrafts();
+  returned.clear();
+}
+
+/** A sent message taken back, to go on writing it. */
+type Returned = { text: string; images: Image[] };
+/** The open chat input of each task. */
+const composers = new Map<number, (message: Returned) => void>();
+/** Taken back while the task's chat was closed: for its input when it opens again. */
+const returned = new Map<number, Returned[]>();
+
+/** Puts a message taken back into the task's chat input, also when that was closed before the agent gave it back. */
+export function returnToInput(task: number, message: Returned) {
+  const composer = composers.get(task);
+  if (composer) composer(message);
+  else returned.set(task, [...(returned.get(task) ?? []), message]);
+}
+
+/** This chat input takes the messages of `task` taken back (`returnToInput`). */
+export function useReturned(task: number, take: (message: Returned) => void) {
+  const latest = useRef(take);
+  latest.current = take;
+  useEffect(() => {
+    const composer = (message: Returned) => latest.current(message);
+    composers.set(task, composer);
+    const waiting = returned.get(task) ?? [];
+    returned.delete(task);
+    // The last one first: each goes before what is there.
+    waiting.reverse().forEach(composer);
+    return () => {
+      if (composers.get(task) === composer) composers.delete(task);
+    };
+  }, [task]);
 }
 
 export function mentionAt(text: string, caret: number) {
@@ -41,10 +68,13 @@ export function withReferences(text: string, refs: Reference[], heading: string)
   return refs.length ? `${text}\n\n${heading}\n${JSON.stringify({ duoloContext: refs })}` : text;
 }
 
-/** Only fold our own single-line payload. Never interpret the attached data as Markdown. */
-export function UserMessage({ text }: { text: string }) {
+/** Whether a sent message carries references to sessions after what the user typed. */
+export const hasContext = (text: string) => text.includes('\n{"duoloContext":[');
+
+/** What the user typed and the references sent along; null without any. Only our own single-line payload counts. */
+function splitContext(text: string): { typed: string; labels: string[]; context: string } | null {
   const offset = text.lastIndexOf('\n{"duoloContext":[');
-  if (offset < 0) return <>{text}</>;
+  if (offset < 0) return null;
   try {
     const payload = text.slice(offset + 1);
     const refs = JSON.parse(payload).duoloContext;
@@ -56,21 +86,31 @@ export function UserMessage({ text }: { text: string }) {
     ) {
       const split = text.lastIndexOf("\n\n", offset);
       if (split >= 0 && !text.slice(split + 2, offset).includes("\n")) {
-        return (
-          <>
-            {text.slice(0, split)}
-            <details className="ctx-sent">
-              <summary>{refs.map((r) => "@" + r.label).join(" · ")}</summary>
-              <pre className="ctx-preview selectable">{text.slice(split + 2)}</pre>
-            </details>
-          </>
-        );
+        return { typed: text.slice(0, split), labels: refs.map((r) => r.label), context: text.slice(split + 2) };
       }
     }
   } catch {
     /* Ordinary message with a similar suffix. */
   }
-  return <>{text}</>;
+  return null;
+}
+
+/** A sent message without the references that went along: to write it again. */
+export const typedText = (text: string) => splitContext(text)?.typed ?? text;
+
+/** Folds the references. Never interpret the attached data as Markdown. */
+export function UserMessage({ text }: { text: string }) {
+  const sent = splitContext(text);
+  if (!sent) return <>{text}</>;
+  return (
+    <>
+      {sent.typed}
+      <details className="ctx-sent">
+        <summary>{sent.labels.map((label) => "@" + label).join(" · ")}</summary>
+        <pre className="ctx-preview selectable">{sent.context}</pre>
+      </details>
+    </>
+  );
 }
 
 function ReferencePreview({ item }: { item: Reference }) {
@@ -131,11 +171,11 @@ function useWorkspace(task: Task) {
   const setRefs = (next: Reference[] | ((old: Reference[]) => Reference[])) =>
     update((s) => ({ ...s, refs: typeof next === "function" ? next(s.refs) : next }));
   const setNotice = (value: string) => update((s) => ({ ...s, notice: value }));
-  const [text, setText] = useState(() => drafts.get(task.id) ?? "");
-  useEffect(() => {
-    if (text) drafts.set(task.id, text);
-    else drafts.delete(task.id);
-  }, [task.id, text]);
+  // The task page unmounts when another task is opened (and remounts when the writing agent changes), so what was
+  // typed must outlive it until it is sent or cleared. References are not kept: they point at versions a mounted
+  // panel publishes, so they would come back as expired.
+  const [text, setText] = useState(() => draftOf(task.id));
+  useEffect(() => setDraft(task.id, text), [task.id, text]);
 
   const [focus, setFocus] = useState(0);
   const publish = useCallback((id: string, source: Source | null) => {

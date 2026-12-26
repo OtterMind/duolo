@@ -35,6 +35,12 @@ export function versionFor(map: Record<string, string> | undefined, agent: strin
   return typeof version === "string" ? version : undefined;
 }
 
+/** The newest release of `agent` to offer in the settings: also one the user skipped, not one an update just couldn't reach. */
+export function offeredRelease(info: AgentUpdates, agent: string): string | undefined {
+  const latest = info.enabled ? versionFor(info.latest, agent) : undefined;
+  return latest === versionFor(info.unreachable, agent) ? undefined : latest;
+}
+
 /** Agents whose update the user started here, until it ends. */
 const started = new Set<string>();
 
@@ -65,28 +71,28 @@ export function useAgentUpdates(env: Check[] | null, onUnreachable: (check: Chec
     return () => void unlisten.then((f) => f());
   }, []);
 
-  // Set when an update started here has ended: the environment was read again just before.
-  const [finished, setFinished] = useState<string[]>([]);
+  // Updates started here that have ended, as the check right after found each: a check started since (coming back to
+  // the window) keeps that answer out of `env`, which would still say the old version.
+  const [finished, setFinished] = useState<Check[]>([]);
   useEffect(
     () =>
-      onSetupReady((agent) => {
-        if (started.delete(agent)) setFinished((list) => [...list, agent]);
+      onSetupReady((agent, check) => {
+        if (started.delete(agent) && check) setFinished((list) => [...list, check]);
       }),
     [],
   );
   const unreachable = useRef(onUnreachable);
   unreachable.current = onUnreachable;
   useEffect(() => {
-    if (finished.length === 0 || !env || !info) return;
+    if (finished.length === 0 || !info) return;
     setFinished([]);
-    for (const agent of finished) {
-      const check = env.find((c) => c.kind === "agent" && c.agent === agent);
-      const latest = versionFor(info.latest, agent);
-      if (!check?.version || !latest || !isOlder(check.version, latest)) continue;
-      void api.dismissAgentUpdate(agent, latest).catch(() => {});
+    for (const check of finished) {
+      const latest = versionFor(info.latest, check.agent);
+      if (!check.version || !latest || !isOlder(check.version, latest)) continue;
+      void api.dismissAgentUpdate(check.agent, latest, true).catch(() => {});
       unreachable.current(check, latest);
     }
-  }, [finished, env, info]);
+  }, [finished, info]);
 
   const dismiss = useCallback((agent: string, version: string) => {
     setInfo((i) => i && { ...i, dismissed: { ...i.dismissed, [agent]: version } });

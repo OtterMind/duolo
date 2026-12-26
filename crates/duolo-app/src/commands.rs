@@ -14,7 +14,7 @@ use crate::view::{
     self, AgentUpdatesView, AppUpdateView, AppearanceView, CheckView, DiffView, PluginView, ReleaseView, Snapshot,
     UpdatesView,
 };
-use crate::view::{IssueDraftView, IssueView};
+use crate::view::{ChatCommandView, IssueDraftView, IssueView, RewindPointView};
 use crate::{AppState, OrInternal, Res};
 use duolo_host::commands::{self as host, AutomationInput, ClosedView, RepoView, SetupPreview};
 
@@ -108,7 +108,7 @@ pub fn projects_by_recent(state: State<'_, AppState>) -> bool {
 
 #[tauri::command]
 pub fn set_projects_by_recent(state: State<'_, AppState>, on: bool) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::update(&path, |s| s.projects_by_recent = Some(on))?;
     state.projects_by_recent.store(on, Ordering::Relaxed);
     Ok(())
@@ -124,7 +124,7 @@ pub fn dispatch_enabled(state: State<'_, AppState>) -> bool {
 #[tauri::command]
 pub async fn set_dispatch_enabled(app: AppHandle, on: bool) -> Res<()> {
     blocking(app, move |state| {
-        let path = state.engine().paths().settings_file();
+        let path = state.paths().settings_file();
         Settings::update(&path, |s| s.dispatch_enabled = Some(on))?;
         duolo_engine::dispatch::suspend_if_disabled(&state.engine);
         Ok(())
@@ -135,13 +135,13 @@ pub async fn set_dispatch_enabled(app: AppHandle, on: bool) -> Res<()> {
 /// The task toolbar as the user arranged it: hidden buttons and their order.
 #[tauri::command]
 pub fn task_toolbar(state: State<'_, AppState>) -> TaskToolbar {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::load(&path).unwrap_or_default().task_toolbar.normalized()
 }
 
 #[tauri::command]
 pub fn set_task_toolbar(state: State<'_, AppState>, toolbar: TaskToolbar) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::update(&path, |s| s.task_toolbar = toolbar.normalized())?;
     Ok(())
 }
@@ -250,7 +250,7 @@ pub async fn export_csv(app: AppHandle, data: String) -> Res<()> {
 #[tauri::command]
 pub async fn save_image_file(app: AppHandle, path: String) -> Res<Image> {
     blocking(app, move |state| {
-        let paths = state.engine().paths().clone();
+        let paths = state.paths().clone();
         let data = duolo_engine::attachments::read_image_file(std::path::Path::new(&path))?;
         duolo_engine::attachments::save_image(&paths, &data)
     })
@@ -263,7 +263,7 @@ pub async fn save_image(app: AppHandle, request: tauri::ipc::Request<'_>) -> Res
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err(UserError::ImageUnavailable.into()) };
     let data = data.clone();
     blocking(app, move |state| {
-        let paths = state.engine().paths().clone();
+        let paths = state.paths().clone();
         duolo_engine::attachments::save_image(&paths, &data)
     })
     .await
@@ -300,7 +300,7 @@ pub fn reported_usage(state: State<'_, AppState>) -> Res<Vec<duolo_plugin_host::
 pub async fn plugins(app: AppHandle) -> Res<view::PluginsView> {
     blocking(app, |state| {
         let host = plugin_host(state)?;
-        let dir = state.engine().paths().plugins().display().to_string();
+        let dir = state.paths().plugins().display().to_string();
         let plugins: Vec<view::PluginInfoView> = host.plugins().into_iter().map(Into::into).collect();
         let node = plugins.iter().any(|p| p.info.needs_node).then(|| host.node());
         Ok(view::PluginsView {
@@ -322,7 +322,7 @@ pub async fn plugins(app: AppHandle) -> Res<view::PluginsView> {
 #[tauri::command]
 pub async fn plugin_catalog(app: AppHandle, query: String, refresh: bool) -> Res<view::CatalogView> {
     blocking(app, move |state| {
-        let paths = state.engine().paths().clone();
+        let paths = state.paths().clone();
         let catalogs = duolo_plugin_host::catalog::from_settings(&paths, refresh);
         let installed: Vec<duolo_plugin_host::PluginInfo> = plugin_host(state)?.plugins();
         let entries = catalogs
@@ -345,7 +345,7 @@ pub async fn plugin_catalog(app: AppHandle, query: String, refresh: bool) -> Res
 pub async fn plugin_add(app: AppHandle, id: Option<String>, source: Option<String>) -> Res<view::InstalledView> {
     let notify = app.clone();
     blocking(app, move |state| {
-        let paths = state.engine().paths().clone();
+        let paths = state.paths().clone();
         let installed = match (id, source) {
             (Some(id), _) => duolo_plugin_host::catalog::install(
                 &paths,
@@ -375,7 +375,7 @@ pub async fn plugin_add(app: AppHandle, id: Option<String>, source: Option<Strin
 #[tauri::command]
 pub async fn plugin_remove(app: AppHandle, id: String) -> Res<()> {
     blocking(app, move |state| {
-        duolo_plugin_host::install::remove(state.engine().paths(), &id)?;
+        duolo_plugin_host::install::remove(state.paths(), &id)?;
         plugin_host(state)?.reload();
         Ok(())
     })
@@ -465,11 +465,26 @@ pub fn remove_agent(state: State<'_, AppState>, agent: String) -> Res<()> {
     Ok(host::remove_agent(&state.host, agent)?)
 }
 
+/// Settings → Agents: the user says where an agent's program is (`path` null forgets it). Runs it once to check, so
+/// not under the engine lock.
+#[tauri::command]
+pub async fn set_agent_location(app: AppHandle, agent: String, path: Option<std::path::PathBuf>) -> Res<()> {
+    blocking(app, move |state| {
+        let kind = AgentKind(agent);
+        if let Some(path) = &path {
+            let agents = state.engine().agents().clone();
+            duolo_engine::check_location(agents.get(&kind)?, path)?;
+        }
+        state.engine().set_agent_location(&kind, path)
+    })
+    .await
+}
+
 /// Settings → Appearance: themes and the current choice. Reads plugin files, so not under the engine lock.
 #[tauri::command]
 pub async fn appearance(app: AppHandle) -> Res<AppearanceView> {
     blocking(app, |state| {
-        let paths = state.engine().paths().clone();
+        let paths = state.paths().clone();
         let registry = duolo_plugin_host::Registry::for_mode(
             &paths,
             state.plugins.get().is_some_and(|h| h.safe_mode()),
@@ -485,7 +500,7 @@ pub async fn appearance(app: AppHandle) -> Res<AppearanceView> {
 #[tauri::command]
 pub async fn set_appearance(app: AppHandle, theme: String, theme_light: String, theme_dark: String) -> Res<()> {
     blocking(app, move |state| {
-        let paths = state.engine().paths().clone();
+        let paths = state.paths().clone();
         Settings::update(&paths.settings_file(), |s| {
             s.theme = Some(theme);
             s.theme_light = Some(theme_light);
@@ -505,7 +520,7 @@ pub async fn set_appearance(app: AppHandle, theme: String, theme_light: String, 
 /// Saves how much contrast borders and secondary text have, and how solid floating surfaces are (percent).
 #[tauri::command]
 pub fn set_interface(state: State<'_, AppState>, contrast: u8, glass: u8) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::update(&path, |s| {
         s.appearance_contrast =
             Some(contrast.clamp(Settings::MIN_APPEARANCE_CONTRAST, Settings::MAX_APPEARANCE_CONTRAST));
@@ -517,7 +532,7 @@ pub fn set_interface(state: State<'_, AppState>, contrast: u8, glass: u8) -> Res
 /// Saves the volume (0–100) of plugin sounds and whether they are muted.
 #[tauri::command]
 pub fn set_sound(state: State<'_, AppState>, volume: u8, muted: bool) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::update(&path, |s| {
         s.sound_volume = Some(volume.min(100));
         s.sound_muted = Some(muted);
@@ -597,12 +612,12 @@ pub fn set_auto_check_updates(app: AppHandle, on: bool) -> Res<()> {
 /// Whether a new task gets a git worktree and a branch of its own (on when never set).
 #[tauri::command]
 pub fn worktree_for_new_tasks(state: State<'_, AppState>) -> bool {
-    Settings::load(&state.engine().paths().settings_file()).unwrap_or_default().worktree_for_new_tasks()
+    Settings::load(&state.paths().settings_file()).unwrap_or_default().worktree_for_new_tasks()
 }
 
 #[tauri::command]
 pub fn set_worktree_for_new_tasks(state: State<'_, AppState>, on: bool) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::update(&path, |s| s.worktree_for_new_tasks = Some(on))?;
     Ok(())
 }
@@ -613,10 +628,10 @@ pub fn agent_updates(app: AppHandle) -> AgentUpdatesView {
     crate::agent_updates::view(&app)
 }
 
-/// No hint for `version` of `agent` until a newer one comes out.
+/// No hint for `version` of `agent` until a newer one comes out; `unreachable` when an update ended without reaching it.
 #[tauri::command]
-pub fn dismiss_agent_update(app: AppHandle, agent: String, version: String) {
-    crate::agent_updates::dismiss(&app, &agent, &version);
+pub fn dismiss_agent_update(app: AppHandle, agent: String, version: String, unreachable: bool) {
+    crate::agent_updates::dismiss(&app, &agent, &version, unreachable);
 }
 
 /// Whether the agents' releases are checked in the background.
@@ -957,13 +972,13 @@ pub async fn set_task_model(
 /// 设置里的权限和每种 Agent 多带的参数、环境变量。
 #[tauri::command]
 pub fn launch_settings(state: State<'_, AppState>) -> view::LaunchSettingsView {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::load(&path).unwrap_or_default().into()
 }
 
 #[tauri::command]
 pub fn set_launch_settings(state: State<'_, AppState>, settings: view::LaunchSettingsView) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Ok(Settings::update(&path, |s| {
         s.permission = Some(settings.permission);
         s.agent_permissions = settings.agent_permissions;
@@ -1083,7 +1098,7 @@ pub async fn run_patrol(app: AppHandle) -> Res<usize> {
 /// Turn one patrol on or off; also counts as answering "turn on patrols?" on the home.
 #[tauri::command]
 pub fn set_patrol_enabled(state: State<'_, AppState>, id: String, on: bool) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Ok(Settings::update(&path, |s| {
         s.patrols.insert(id, on);
         s.patrols_asked = Some(true);
@@ -1093,7 +1108,7 @@ pub fn set_patrol_enabled(state: State<'_, AppState>, id: String, on: bool) -> R
 /// "Turn on patrols?" on the home: `on` keeps all on (the default), otherwise turns all off; not asked again.
 #[tauri::command]
 pub fn answer_patrols(state: State<'_, AppState>, on: bool) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Ok(Settings::update(&path, |s| {
         for p in duolo_engine::patrol::patrols() {
             s.patrols.insert(p.id().to_string(), on);
@@ -1111,13 +1126,13 @@ pub fn cancel_wake(state: State<'_, AppState>, id: u64) -> Res<()> {
 /// Whether each risk level needs your approval before the bot does it (Settings → Duolo Bot).
 #[tauri::command]
 pub fn bot_autonomy(state: State<'_, AppState>) -> duolo_core::Autonomy {
-    Settings::load(&state.engine().paths().settings_file()).unwrap_or_default().bot_autonomy()
+    Settings::load(&state.paths().settings_file()).unwrap_or_default().bot_autonomy()
 }
 
 /// Choosing a level replaces any per-risk switches saved by older versions, so the level is what applies.
 #[tauri::command]
 pub fn set_bot_autonomy(state: State<'_, AppState>, level: duolo_core::Autonomy) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Ok(Settings::update(&path, |s| {
         s.bot_autonomy = Some(level);
         s.bot_approval.clear();
@@ -1194,6 +1209,49 @@ pub fn clear_queued(state: State<'_, AppState>, task: u64, agent: u32) -> Res<()
     Ok(host::clear_queued(&state.host, task, agent)?)
 }
 
+/// Async: it may wait for the agent to say whether it had read the message.
+#[tauri::command]
+pub async fn withdraw_waiting(app: AppHandle, task: u64, agent: u32, message: u64) -> Res<bool> {
+    blocking(app, move |state| host::withdraw_waiting(&state.host, task, agent, message)).await
+}
+
+#[tauri::command]
+pub fn move_waiting(state: State<'_, AppState>, task: u64, agent: u32, message: u64, before: Option<u64>) -> Res<bool> {
+    Ok(host::move_waiting(&state.host, task, agent, message, before)?)
+}
+
+/// Async: it may wait for the agent to tell.
+#[tauri::command]
+pub async fn chat_commands(app: AppHandle, task: u64, agent: u32) -> Res<Vec<ChatCommandView>> {
+    blocking(app, move |state| host::chat_commands(&state.host, task, agent)).await
+}
+
+#[tauri::command]
+pub async fn tool_detail(app: AppHandle, task: u64, agent: u32, call: String) -> Res<Option<duolo_engine::ToolDetail>> {
+    blocking(app, move |state| host::tool_detail(&state.host, task, agent, call)).await
+}
+
+#[tauri::command]
+pub fn stop_background(state: State<'_, AppState>, task: u64, agent: u32, id: String) -> Res<bool> {
+    Ok(host::stop_background(&state.host, task, agent, id)?)
+}
+
+#[tauri::command]
+pub async fn rewind_points(app: AppHandle, task: u64, agent: u32) -> Res<Vec<RewindPointView>> {
+    blocking(app, move |state| host::rewind_points(&state.host, task, agent)).await
+}
+
+/// Async: the agent and git take a moment.
+#[tauri::command]
+pub async fn rewind_chat(app: AppHandle, task: u64, agent: u32, seq: u64, files: bool) -> Res<Option<crate::Error>> {
+    blocking(app, move |state| host::rewind_chat(&state.host, task, agent, seq, files)).await
+}
+
+#[tauri::command]
+pub fn send_waiting_now(state: State<'_, AppState>, task: u64, agent: u32, message: u64) -> Res<()> {
+    Ok(host::send_waiting_now(&state.host, task, agent, message)?)
+}
+
 #[tauri::command]
 pub async fn send_chat_context(
     app: AppHandle,
@@ -1252,11 +1310,6 @@ pub async fn file_diff(
 #[tauri::command]
 pub async fn task_files(app: AppHandle, task: u64) -> Res<view::TaskFilesView> {
     blocking(app, move |state| host::task_files(&state.host, task)).await
-}
-
-#[tauri::command]
-pub async fn read_task_file(app: AppHandle, task: u64, path: String) -> Res<view::TaskFileContentView> {
-    blocking(app, move |state| host::read_task_file(&state.host, task, path)).await
 }
 
 /// A call from a plugin's own panel, on its behalf (`Host::ui_call`): the plugin's capabilities apply. Takes as
@@ -1356,7 +1409,8 @@ pub async fn path_readable(path: String) -> Res<bool> {
         .or_internal()
 }
 
-/// Resolve links against the task directory, including the task's own WSL distro.
+/// Resolve links against the task directory, including the task's own WSL distro. `reveal`: shows the file in the
+/// file manager instead of opening it.
 #[tauri::command]
 pub async fn open_document(
     app: AppHandle,
@@ -1365,31 +1419,155 @@ pub async fn open_document(
     host: Option<String>,
     task: Option<u64>,
     agent: Option<u32>,
+    reveal: Option<bool>,
 ) -> Res<()> {
     let distro = host.map(|id| crate::hosts::distro(&app.state::<AppState>(), &id)).transpose()?;
     blocking(app, move |state| {
-        let shell = task
-            .zip(agent)
-            .filter(|_| distro.is_none())
-            .and_then(|(task, agent)| state.engine().session(key(task, agent))?.pid());
-        let base = shell.and_then(crate::platform::terminal_directory).unwrap_or_else(|| PathBuf::from(worktree));
-        crate::platform::open_document(&path, &base.to_string_lossy(), distro.as_deref()).map_err(|err| {
-            if err.kind() == std::io::ErrorKind::PermissionDenied {
-                let path = if let Some(relative) = path.strip_prefix("~/") {
-                    duolo_core::process::home_dir().join(relative)
-                } else {
-                    base.join(path)
-                }
-                .display()
-                .to_string();
-                UserError::ProjectAccessDenied { path }
-            } else {
-                UserError::CannotOpenFile { path }
-            }
-        })?;
+        let base = document_base(state, worktree, distro.as_deref(), task, agent);
+        let open = if reveal == Some(true) { crate::platform::reveal_document } else { crate::platform::open_document };
+        open(&path, &base.to_string_lossy(), distro.as_deref()).map_err(|err| document_error(err, path, &base))?;
         Ok(())
     })
     .await
+}
+
+/// A file for the side panel. `path` is resolved like in `open_document`, against `cwd`, the folder it was printed in
+/// (default: the terminal's, else the task's). `line` is in the part of a long file returned; `exact`: see
+/// `Previews::view`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn view_document(
+    app: AppHandle,
+    path: String,
+    worktree: String,
+    cwd: Option<String>,
+    host: Option<String>,
+    task: Option<u64>,
+    agent: Option<u32>,
+    line: Option<usize>,
+    exact: Option<bool>,
+) -> Res<view::DocumentView> {
+    let distro = host.map(|id| crate::hosts::distro(&app.state::<AppState>(), &id)).transpose()?;
+    blocking(app, move |state| {
+        let base = match cwd {
+            Some(cwd) => PathBuf::from(cwd),
+            None => document_base(state, worktree.clone(), distro.as_deref(), task, agent),
+        };
+        let view = state.previews.view(
+            &path,
+            &base.to_string_lossy(),
+            &worktree,
+            distro.as_deref(),
+            line,
+            exact == Some(true),
+        );
+        Ok(view.map_err(|err| document_error(err, path, &base))?)
+    })
+    .await
+}
+
+/// Runs `work` with the distro of the host a file is on, off the UI's threads.
+async fn on_document<T: Send + 'static>(
+    app: AppHandle,
+    host: Option<String>,
+    work: impl FnOnce(Option<&str>) -> anyhow::Result<T> + Send + 'static,
+) -> Res<T> {
+    let distro = host.map(|id| crate::hosts::distro(&app.state::<AppState>(), &id)).transpose()?;
+    blocking(app, move |_| work(distro.as_deref())).await
+}
+
+/// The whole of a file `view_document` showed, to edit it; null when it can only be shown. Paths here are a
+/// `DocumentView`'s or from the file tree.
+#[tauri::command]
+pub async fn read_document(
+    app: AppHandle,
+    path: String,
+    worktree: String,
+    host: Option<String>,
+) -> Res<Option<view::EditView>> {
+    on_document(app, host, move |distro| crate::documents::read(&path, &worktree, distro)).await
+}
+
+/// Saves an edited file; its version now. `version` is the one that was edited, null to write over any other.
+#[tauri::command]
+pub async fn save_document(
+    app: AppHandle,
+    path: String,
+    worktree: String,
+    host: Option<String>,
+    content: String,
+    version: Option<String>,
+) -> Res<String> {
+    on_document(app, host, move |distro| crate::documents::save(&path, &worktree, distro, &content, version.as_deref()))
+        .await
+}
+
+#[tauri::command]
+pub async fn create_document(
+    app: AppHandle,
+    path: String,
+    worktree: String,
+    host: Option<String>,
+    folder: bool,
+) -> Res<()> {
+    on_document(app, host, move |distro| crate::documents::create(&path, &worktree, distro, folder)).await
+}
+
+#[tauri::command]
+pub async fn rename_document(
+    app: AppHandle,
+    path: String,
+    to: String,
+    worktree: String,
+    host: Option<String>,
+) -> Res<()> {
+    on_document(app, host, move |distro| crate::documents::rename(&path, &to, &worktree, distro)).await
+}
+
+#[tauri::command]
+pub async fn trash_document(app: AppHandle, path: String, worktree: String, host: Option<String>) -> Res<()> {
+    on_document(app, host, move |distro| crate::documents::trash(&path, &worktree, distro)).await
+}
+
+/// The folder of the user's notes, made on first use.
+#[tauri::command]
+pub async fn notes_dir(app: AppHandle) -> Res<String> {
+    blocking(app, |_| Ok(duolo_engine::ops::notes_dir()?.display().to_string())).await
+}
+
+#[tauri::command]
+pub async fn list_notes(app: AppHandle, query: String) -> Res<Vec<view::NoteView>> {
+    blocking(app, move |_| {
+        let notes = duolo_engine::ops::list_notes(&duolo_engine::ops::notes_dir()?, &query)?;
+        Ok(notes.into_iter().map(Into::into).collect())
+    })
+    .await
+}
+
+/// The folder paths printed in a terminal are relative to: its shell's when known, else the task's.
+fn document_base(
+    state: &AppState,
+    worktree: String,
+    distro: Option<&str>,
+    task: Option<u64>,
+    agent: Option<u32>,
+) -> PathBuf {
+    let shell = task
+        .zip(agent)
+        .filter(|_| distro.is_none())
+        .and_then(|(task, agent)| state.engine().session(key(task, agent))?.pid());
+    shell.and_then(crate::platform::terminal_directory).unwrap_or_else(|| PathBuf::from(worktree))
+}
+
+fn document_error(err: std::io::Error, path: String, base: &std::path::Path) -> UserError {
+    if err.kind() != std::io::ErrorKind::PermissionDenied {
+        return UserError::CannotOpenFile { path };
+    }
+    let path = match path.strip_prefix("~/") {
+        Some(relative) => duolo_core::process::home_dir().join(relative),
+        None => base.join(path),
+    };
+    UserError::ProjectAccessDenied { path: path.display().to_string() }
 }
 
 /// 在终端里打开目录。
@@ -1475,13 +1653,13 @@ pub async fn link_unpair(app: AppHandle, id: String) -> Res<()> {
 /// 配好对的手机能不能打开这台电脑本机的网页。
 #[tauri::command]
 pub fn link_localhost(state: State<'_, AppState>) -> bool {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     crate::phone::localhost_enabled(&Settings::load(&path).unwrap_or_default())
 }
 
 #[tauri::command]
 pub fn set_link_localhost(state: State<'_, AppState>, on: bool) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::update(&path, |s| s.phone_localhost = Some(on))?;
     if let Some((_, host)) = state.link.get() {
         host.set_localhost(on);
@@ -1492,13 +1670,13 @@ pub fn set_link_localhost(state: State<'_, AppState>, on: bool) -> Res<()> {
 /// Whether paired phones can see the tasks' terminals and type into them.
 #[tauri::command]
 pub fn link_terminal(state: State<'_, AppState>) -> bool {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::load(&path).unwrap_or_default().phone_terminal()
 }
 
 #[tauri::command]
 pub fn set_link_terminal(state: State<'_, AppState>, on: bool) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::update(&path, |s| s.phone_terminal = Some(on))?;
     if let Some((_, host)) = state.link.get() {
         host.set_terminal(on);
@@ -1581,7 +1759,7 @@ pub fn get_voice_settings(state: State<'_, AppState>) -> Res<VoiceSettings> {
 
 #[tauri::command]
 pub fn set_voice_settings(app: AppHandle, state: State<'_, AppState>, voice: VoiceSettings) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     let mut settings = Settings::load(&path)?;
     settings.voice_organize = Some(voice.organize);
     settings.voice_words = duolo_voice::clean_words(&voice.words);
@@ -1669,7 +1847,7 @@ pub async fn voice_start(
         if control.is_cancelled() {
             return Err(UserError::NotRecording.into());
         }
-        let words = Settings::load(&state.engine().paths().settings_file()).unwrap_or_default().voice_words;
+        let words = Settings::load(&state.paths().settings_file()).unwrap_or_default().voice_words;
         // A remote host's project is named here by its own id.
         let project = project.map(|p| duolo_host::hosts::project_on(&p).map_or(p.clone(), |(_, id)| id.to_string()));
         // A WSL host's task: its words come from its host (asked before taking the engine's lock).
@@ -1802,13 +1980,13 @@ pub struct VoiceResult {
 /// 用户选择的界面语言：`auto` 或语言代码。
 #[tauri::command]
 pub fn get_language(state: State<'_, AppState>) -> Res<String> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Ok(Settings::load(&path)?.language)
 }
 
 #[tauri::command]
 pub fn set_language(state: State<'_, AppState>, language: String) -> Res<()> {
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     let mut settings = Settings::load(&path)?;
     settings.language = language;
     Ok(settings.save(&path)?)
@@ -1888,7 +2066,8 @@ pub async fn delete_diagnostics(app: AppHandle, id: String) -> Res<()> {
     blocking(app, move |state| duolo_host::reports::delete_bundle(state, &id)).await
 }
 
-/// 界面收到了退出请求，会自己处理（见 `request_quit`）。
+/// The UI got the request to quit and handles it (see `request_quit`). Waits its turn behind the other commands
+/// (`crate::in_order`), as the `quit_options` it asks for next: while those are stuck, the system's dialog must ask.
 #[tauri::command]
 pub fn quit_seen(state: State<'_, AppState>) {
     state.quit_seen.store(true, Ordering::Relaxed);
@@ -1947,14 +2126,14 @@ pub fn quit(app: AppHandle, remember: Option<bool>) -> Res<()> {
 /// What quitting does from now on: `None` asks each time again (Settings → General).
 #[tauri::command]
 pub fn set_quit_to_background(app: AppHandle, background: Option<bool>) -> Res<()> {
-    let path = app.state::<AppState>().engine().paths().settings_file();
+    let path = app.state::<AppState>().paths().settings_file();
     Ok(Settings::update(&path, |s| s.quit_to_background = background)?)
 }
 
 /// Starting at login and staying awake (Settings → General).
 #[tauri::command]
 pub fn background_settings(app: AppHandle) -> view::BackgroundSettingsView {
-    let path = app.state::<AppState>().engine().paths().settings_file();
+    let path = app.state::<AppState>().paths().settings_file();
     let settings = Settings::load(&path).unwrap_or_default();
     view::BackgroundSettingsView {
         launch_at_login: crate::platform::launch_at_login(&app.config().identifier),
@@ -1972,7 +2151,7 @@ pub fn set_launch_at_login(app: AppHandle, on: bool) -> Res<()> {
 /// The question about starting at login (asked once, after the first phone pairs) was answered.
 #[tauri::command]
 pub fn set_login_asked(app: AppHandle) -> Res<()> {
-    let path = app.state::<AppState>().engine().paths().settings_file();
+    let path = app.state::<AppState>().paths().settings_file();
     Ok(Settings::update(&path, |s| {
         s.login_asked = Some(true);
         s.login_offer_pending = false;
@@ -1982,21 +2161,43 @@ pub fn set_login_asked(app: AppHandle) -> Res<()> {
 #[tauri::command]
 pub fn set_keep_awake(app: AppHandle, on: bool) -> Res<()> {
     let state = app.state::<AppState>();
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Settings::update(&path, |s| s.keep_awake = Some(on))?;
     state.keep_awake.store(on, Ordering::Relaxed);
+    Ok(())
+}
+
+/// Whether usage statistics are shared (Settings → General, the first run).
+#[tauri::command]
+pub fn usage_sharing(app: AppHandle) -> view::UsageSharingView {
+    let state = app.state::<AppState>();
+    let engine = state.engine();
+    let settings = Settings::load(&engine.paths().settings_file()).unwrap_or_default();
+    view::UsageSharingView {
+        on: settings.share_usage,
+        available: duolo_host::stats::available(&engine.config().server),
+    }
+}
+
+#[tauri::command]
+pub fn set_share_usage(app: AppHandle, on: bool) -> Res<()> {
+    let paths = app.state::<AppState>().engine().paths().clone();
+    Settings::update(&paths.settings_file(), |s| s.share_usage = Some(on))?;
+    if !on {
+        duolo_host::stats::forget(&paths)?;
+    }
     Ok(())
 }
 
 /// Why this computer was offline for phones in the last 30 days (Settings → Phone).
 #[tauri::command]
 pub fn offline_summary(state: State<'_, AppState>) -> crate::uptime::OfflineSummary {
-    let root = state.engine().paths().root().to_path_buf();
+    let root = state.paths().root().to_path_buf();
     crate::uptime::summary(&root)
 }
 
 fn remember_quit_choice(app: &AppHandle, background: bool) -> anyhow::Result<()> {
-    let path = app.state::<AppState>().engine().paths().settings_file();
+    let path = app.state::<AppState>().paths().settings_file();
     Settings::update(&path, |s| s.quit_to_background = Some(background))
 }
 
@@ -2108,7 +2309,7 @@ pub async fn notification_settings(app: AppHandle) -> Res<NotificationSettings> 
 #[tauri::command]
 pub fn set_notification_settings(state: State<'_, AppState>, prefs: crate::alerts::NotifyPrefs) -> Res<()> {
     state.alerts.set_prefs(prefs);
-    let path = state.engine().paths().settings_file();
+    let path = state.paths().settings_file();
     Ok(Settings::update(&path, |s| {
         s.notify_needs_you = Some(prefs.needs_you);
         s.notify_done = Some(prefs.done);
@@ -2156,10 +2357,18 @@ pub async fn next_desktop_prompt(app: AppHandle) -> Res<Option<view::DesktopProm
             state.confirmations.finish(&request);
         }
         if state.link.get().is_some_and(|(link, _)| link.has_phones()) {
-            let path = state.engine().paths().settings_file();
+            let path = state.paths().settings_file();
             if Settings::load(&path)?.login_offer_pending && !crate::platform::launch_at_login(&app_id) {
                 return Ok(Some(view::DesktopPrompt::Login));
             }
+        }
+        // New users choose at the end of the first run, before they have a task.
+        let engine = state.engine();
+        if !engine.state().tasks.is_empty()
+            && duolo_host::stats::available(&engine.config().server)
+            && Settings::load(&engine.paths().settings_file())?.share_usage.is_none()
+        {
+            return Ok(Some(view::DesktopPrompt::ShareUsage));
         }
         Ok(None)
     })

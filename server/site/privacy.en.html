@@ -6,7 +6,7 @@
 <ul>
 <li>Duolo runs coding agents on your computer. It stores project files, agent sessions and task history there. The sections below explain what leaves your device when you use connected features.</li>
 <li>The agents (such as Claude Code or Codex) talk to their own providers using your own accounts with those providers. That traffic does not go through us and is covered by those providers' privacy policies.</li>
-<li>We process data when you sign in, pair devices, use voice input or notifications, try a demo workspace or visit this site. <a href="#deletion">How to delete your account or data</a>.</li>
+<li>We process data when you sign in, pair devices, use voice input or notifications, share usage statistics, try a demo workspace or visit this site. <a href="#deletion">How to delete your account or data</a>.</li>
 <li>We don't sell your data, show ads, or use your data to train models.</li>
 </ul>
 
@@ -30,6 +30,14 @@
 <p>When something goes wrong in Duolo, the apps send us a report: the kind of error, where in Duolo's own code it happened, the names of the last Duolo functions used, how often it happened on which day, and the version, operating system and processor type. Reports never contain your code, conversations, commands, file names, paths, project names or the text of the error. They are not linked to your account or device: we don't store an ID or IP address with them and keep no access log of these requests. We use them only to find and fix errors. The apps tell you about this before the first report is sent; you can turn it off and see what was sent in Settings. With a self-hosted server, nothing is sent to us.</p>
 <h3>Logs you send us</h3>
 <p>You can choose to send us Duolo's recent logs to help with a problem. Duolo removes keys, paths, addresses and project names it recognizes and shows you the text first, which you can change. We store the text you send under a random number, without your account or IP address. Only our developers can read it.</p>
+<h3>Usage statistics</h3>
+<p>If you share usage statistics, the desktop app sends them to our server about once a day. You choose at the end of the first-run guide, where the switch starts on, or when the app asks you; nothing is sent before you have chosen. They contain:</p>
+<ul>
+<li>the days on which Duolo's window was in front and on which you did something in it, such as sending a message to an agent;</li>
+<li>for each day and agent (such as Claude Code; agents you added yourself are only called "other"), the number of tokens used in Duolo's tasks;</li>
+<li>a random installation ID, the Duolo version, and whether the system is macOS, Windows or Linux.</li>
+</ul>
+<p>They never contain code, conversations, file or project names, your account or your email address. The installation ID is not linked to your account or devices, and we do not store your IP address with the statistics. We use them to know how many people use Duolo and how much. You can turn sharing off at any time in Settings → General → Privacy; the app then deletes the installation ID and everything not sent yet. Setting <code>DO_NOT_TRACK=1</code> also turns it off.</p>
 <h3>Demo workspace</h3>
 <p>If you pair with a demo workspace, our server acts as the simulated computer. It processes your sample tasks and messages in memory. The session expires after 90 minutes. Unlinking the phone deletes the server-side session immediately. Use sample text only.</p>
 <h3>This website</h3>
@@ -45,6 +53,7 @@
 <li>Voice usage counts: up to 90 days.</li>
 <li>Error reports: 30 days.</li>
 <li>Logs you send us: 14 days, or until you delete them in Settings.</li>
+<li>Usage statistics: up to 400 days. As they are not linked to your account, deleting the account does not delete them.</li>
 <li>Server access logs: up to 60 days.</li>
 </ul>
 

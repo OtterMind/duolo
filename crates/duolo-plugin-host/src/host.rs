@@ -84,6 +84,9 @@ pub struct HostOptions {
     /// The code of built-in plugins (docs/builtin-plugins.md). Only a built-in plugin with an entry here runs;
     /// the desktop app passes them, and the rest of Duolo never refers to them.
     pub natives: Vec<NativeEntry>,
+    /// This program, which runs a built-in plugin that asks for a process of its own when started for it
+    /// (`native_program::run_if_asked`). Without it such a plugin runs on a thread like the others.
+    pub native_program: Option<PathBuf>,
     /// The manifests of the built-in plugins (`duolo_builtins::manifests`): Duolo doesn't know them itself.
     pub builtins: crate::registry::Builtins,
     /// Where plugins' passwords go (`secrets:own`): the system's credential store.
@@ -103,6 +106,7 @@ impl Default for HostOptions {
             hooks: Budget::default(),
             stuck: Duration::from_secs(30),
             natives: Vec::new(),
+            native_program: None,
             builtins: crate::registry::Builtins::default(),
             secrets: Arc::new(crate::secrets::Keychain::default()),
         }
@@ -256,6 +260,8 @@ struct Inner {
     /// One reload at a time, so an older read of the disk never replaces a newer one. Not the state lock:
     /// reading the plugin folders happens while holding this one only.
     reloading: Mutex<()>,
+    /// Every plugin's process there is, from the moment it is spawned.
+    live: Mutex<Vec<Weak<Process>>>,
     /// Raised when events are queued: the pump delivers them now rather than at its next tick.
     queued: Arc<duolo_core::wake::Signal>,
 }
@@ -312,13 +318,14 @@ impl Host {
             fetch,
             schedules_seen: Mutex::new(None),
             reloading: Mutex::new(()),
+            live: Mutex::default(),
             queued: Arc::new(duolo_core::wake::Signal::new()),
         });
         let host = Self { inner };
         let stop = host.sync_slots(&mut host.state());
         stop_all_in_background(stop);
         let (weak, queued) = (Arc::downgrade(&host.inner), host.inner.queued.clone());
-        thread::spawn(move || pump(weak, &queued));
+        duolo_core::keep::running("plugin events", move || pump(weak.clone(), &queued));
         host
     }
 
@@ -366,7 +373,7 @@ impl Host {
     }
 
     /// The code of a built-in plugin.
-    fn native(&self, plugin: &Plugin) -> Option<duolo_plugin_api::NativeFactory> {
+    fn native<'a>(&'a self, plugin: &Plugin) -> Option<&'a NativeEntry> {
         native_of(&self.inner.options, plugin)
     }
 
@@ -693,7 +700,15 @@ impl Host {
                 data_dir: data.display().to_string(),
             };
             let start = match self.native(&plugin) {
-                Some(make) => Start::Native(make),
+                Some(entry) => match &self.inner.options.native_program {
+                    Some(program) if entry.own_process => Start::NativeProgram(Launch {
+                        program: program.clone(),
+                        args: vec![crate::native_program::PLUGIN_ARG.into(), id.into()],
+                        env: plugin_env(id, &data),
+                        dir: data,
+                    }),
+                    _ => Start::Native(entry.make.clone()),
+                },
                 None => {
                     let launch = launch_of(&plugin, &data).ok_or_else(unavailable)?;
                     let alone = runs_alone(plugin.origin, slot.isolated, &granted);
@@ -737,8 +752,14 @@ impl Host {
         });
         let failed = |detail: String| HostError::Failed { plugin: id.into(), detail };
         let what = start.describe();
+        let mut live = lock(&self.inner.live);
+        // Checked under the lock `shutdown` takes after setting it: nothing starts that it doesn't see.
+        if self.inner.stopped.load(Ordering::SeqCst) {
+            return Err(unavailable());
+        }
         let spawned = match &start {
             Start::Native(make) => Process::spawn_native(id, make, handler),
+            Start::NativeProgram(launch) => Process::spawn_native_program(id, launch, handler),
             Start::Program { launch, shared: Some(script) } => {
                 let main = launch.dir.join(script);
                 let load = |handler| {
@@ -751,6 +772,9 @@ impl Host {
             }
             Start::Program { launch, shared: None } => Process::spawn(id, launch, handler),
         };
+        live.retain(|p| p.strong_count() > 0);
+        live.extend(spawned.as_ref().ok().map(Arc::downgrade));
+        drop(live);
         let process = spawned.map_err(|e| {
             log.write("error", &format!("cannot start {what}: {e}"));
             self.inner.crashed(id, generation);
@@ -886,7 +910,9 @@ impl Host {
     pub fn shutdown(&self) {
         self.inner.stopped.store(true, Ordering::SeqCst);
         self.inner.queued.raise();
-        let processes: Vec<Arc<Process>> = self.state().slots.values_mut().filter_map(|s| s.process.take()).collect();
+        // Also the ones still starting, which no slot has yet: a program that hangs then would outlive Duolo.
+        let processes: Vec<Arc<Process>> = lock(&self.inner.live).drain(..).filter_map(|p| p.upgrade()).collect();
+        self.state().slots.values_mut().for_each(|s| s.process = None);
         let stops: Vec<_> = processes.into_iter().map(|p| thread::spawn(move || p.stop())).collect();
         for stop in stops {
             let _ = stop.join();
@@ -1347,6 +1373,8 @@ impl Inner {
 enum Start {
     /// Built-in code.
     Native(duolo_plugin_api::NativeFactory),
+    /// Built-in code in a process of its own.
+    NativeProgram(Launch),
     /// A program, alone or (`shared`: its script) in the shared JS runner.
     Program { launch: Launch, shared: Option<String> },
 }
@@ -1356,6 +1384,7 @@ impl Start {
     fn describe(&self) -> String {
         match self {
             Self::Native(_) => "built-in code".into(),
+            Self::NativeProgram(_) => "built-in code in its own process".into(),
             Self::Program { launch, .. } => launch.program.display().to_string(),
         }
     }
@@ -1367,9 +1396,9 @@ fn load_registry(paths: &Paths, options: &HostOptions) -> Registry {
 }
 
 /// The code of a built-in plugin, when the host was given it.
-fn native_of(options: &HostOptions, plugin: &Plugin) -> Option<duolo_plugin_api::NativeFactory> {
+fn native_of<'a>(options: &'a HostOptions, plugin: &Plugin) -> Option<&'a NativeEntry> {
     let id = plugin.manifest.as_ref().filter(|_| plugin.origin == Origin::Builtin)?.id.as_str();
-    options.natives.iter().find(|n| n.id == id).map(|n| n.make.clone())
+    options.natives.iter().find(|n| n.id == id)
 }
 
 /// A plugin with a program to run.
@@ -1416,12 +1445,16 @@ fn launch_of(plugin: &Plugin, data: &std::path::Path) -> Option<Launch> {
         program: PathBuf::from(command),
         args,
         dir: plugin.dir.clone()?,
-        env: vec![
-            ("DUOLO_PLUGIN_ID".into(), manifest.id.clone()),
-            ("DUOLO_PLUGIN_DATA".into(), data.display().to_string()),
-            ("DUOLO_PLUGIN_API".into(), format!("{}.{}", API_VERSION.0, API_VERSION.1)),
-        ],
+        env: plugin_env(&manifest.id, data),
     })
+}
+
+fn plugin_env(id: &str, data: &std::path::Path) -> Vec<(String, String)> {
+    vec![
+        ("DUOLO_PLUGIN_ID".into(), id.into()),
+        ("DUOLO_PLUGIN_DATA".into(), data.display().to_string()),
+        ("DUOLO_PLUGIN_API".into(), format!("{}.{}", API_VERSION.0, API_VERSION.1)),
+    ]
 }
 
 fn info(registry: &Registry, plugin: &Plugin, slot: Option<&Slot>, now: Instant) -> PluginInfo {

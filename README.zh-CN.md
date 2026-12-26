@@ -35,7 +35,7 @@ Duolo 是一个并行运行编程 Agent 的桌面应用。每个任务有自己�
 
 ### 所有 Agent，都在一个地方
 
-- **所有命令行 Agent、所有 ACP Agent，跑的都是它本身。** 内置 43 种：Claude Code、Codex、Gemini CLI、Cursor、GitHub Copilot、OpenCode、Grok、Qwen Code、Kimi Code、Droid、Kiro、Aider、Amp 等等。别的命令行 Agent 在「设置 → Agent」里填上命令就能加，或者写[一个文件](docs/agents.md)。支持 [Agent Client Protocol](https://agentclientprotocol.com) 的 Agent 也在那里加：填它的命令，或者在 ACP Registry 里点一下。每个都按它自己的样子运行，可以用它自己的终端，也可以切到同一个会话的聊天视图；模型按任务挑。
+- **所有命令行 Agent、所有 ACP Agent，跑的都是它本身。** 内置 44 种：Claude Code、Codex、Gemini CLI、Cursor、GitHub Copilot、OpenCode、Grok、Qwen Code、Kimi Code、Droid、Kiro、Aider、Amp 等等。别的命令行 Agent 在「设置 → Agent」里填上命令就能加，或者写[一个文件](docs/agents.md)。支持 [Agent Client Protocol](https://agentclientprotocol.com) 的 Agent 也在那里加：填它的命令，或者在 ACP Registry 里点一下。每个都按它自己的样子运行，可以用它自己的终端，也可以切到同一个会话的聊天视图；模型按任务挑。
 - **所有任务并排跑。** 每个任务有自己的分支和 worktree，Agent 之间互不干扰，也不碰你自己那份代码。最多同时看六个。
 - **任务大小随活走。** 一个任务可以同时改几个仓库，都在同一个分支上，合并、提 PR 也一次覆盖全部。临时的小活用快速任务：不要项目也不要 git，它有自己的空文件夹，以后想留下来也能转成项目。
 - **接着上次的做。** 在 Duolo 之外开的会话，不管是哪个已安装的 Agent、在哪个文件夹，都能导入进来，原地接着它自己的历史继续。

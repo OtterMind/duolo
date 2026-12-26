@@ -74,6 +74,9 @@ pub struct Settings {
     /// 每种 Agent 启动时多设的环境变量（终端和聊天模式都设）。
     #[serde(default)]
     pub agent_env: BTreeMap<String, BTreeMap<String, String>>,
+    /// Where the user said an agent's program is, by plugin id, for one Duolo doesn't find by itself.
+    #[serde(default)]
+    pub agent_locations: BTreeMap<String, std::path::PathBuf>,
     /// 侧边栏的项目按你最近动过的排；没有设置过时按你拖好的顺序。
     #[serde(default)]
     pub projects_by_recent: Option<bool>,
@@ -169,6 +172,10 @@ pub struct Settings {
     /// own folder, on the branch checked out there (see `Task::in_place`).
     #[serde(default)]
     pub worktree_for_new_tasks: Option<bool>,
+    /// Share usage statistics (`duolo_host::stats`): the days Duolo was used and the tokens its tasks used. Unset: not
+    /// asked yet, and nothing is kept or sent.
+    #[serde(default)]
+    pub share_usage: Option<bool>,
 }
 
 /// Common build-output and dependency directory names. Directories with `CACHEDIR.TAG` count too (see `duolo_git::build_dirs`).
@@ -239,6 +246,7 @@ impl Default for Settings {
             agent_permissions: BTreeMap::new(),
             agent_args: BTreeMap::new(),
             agent_env: BTreeMap::new(),
+            agent_locations: BTreeMap::new(),
             projects_by_recent: None,
             theme: None,
             theme_light: None,
@@ -268,6 +276,7 @@ impl Default for Settings {
             login_offer_pending: false,
             keep_awake: None,
             worktree_for_new_tasks: None,
+            share_usage: None,
         }
     }
 }

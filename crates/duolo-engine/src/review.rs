@@ -488,13 +488,14 @@ fn run(
     cancelled: &AtomicBool,
 ) -> Result<String, Failed> {
     // The copy as the reviewer may name it, to leave out of what it did (some agents resolve links, see own_paths).
-    // On Windows it may go on with `/` as well as `\`.
+    // On Windows it may go on with `/` as well as `\`, or name it as Git's shell does.
     let mut prefixes: Vec<String> = copy
         .canonicalize()
         .ok()
         .into_iter()
         .chain([copy.to_path_buf()])
         .flat_map(|p| [std::path::MAIN_SEPARATOR, '/'].map(|sep| format!("{}{sep}", p.display())))
+        .chain(shell_names(copy).into_iter().map(|name| format!("{name}/")))
         .collect();
     prefixes.dedup();
     let mut slot = running.lock().unwrap_or_else(|p| p.into_inner());
@@ -648,7 +649,8 @@ fn read_output(stdout: impl Read, stream: Option<Stream>, progress: &Progress, p
     out
 }
 
-/// 结论里提到的副本路径换回任务的 worktree（有的 Agent 写的是解析过链接的真实路径）。
+/// Paths in the copy, as the conclusion names them, written as the task's own. Some agents write the real path, links
+/// resolved; on Windows, Git's shell has its own way to write one.
 fn own_paths(text: String, copy: &Path, worktree: &Path) -> String {
     let mut text = text;
     let real = copy.canonicalize().ok().filter(|real| real != copy);
@@ -657,7 +659,40 @@ fn own_paths(text: String, copy: &Path, worktree: &Path) -> String {
     for from in real.iter().chain(&plain).map(PathBuf::as_path).chain([copy]) {
         text = replace_path(&text, &from.to_string_lossy(), &to, cfg!(windows));
     }
+    for from in shell_names(copy) {
+        text = replace_path(&text, &from, &to, true);
+    }
     text
+}
+
+/// `folder` as the shell of Git for Windows, which agents run their commands in, writes it (`/c/Users/me/x`,
+/// `/tmp/x`). Empty elsewhere.
+fn shell_names(folder: &Path) -> Vec<String> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    let temp = std::env::temp_dir();
+    let real = |path: &Path| duolo_core::paths::real(path).unwrap_or_else(|| path.to_path_buf());
+    let mut names = shell_names_of(&folder.to_string_lossy(), &temp.to_string_lossy());
+    names.extend(shell_names_of(&real(folder).to_string_lossy(), &real(&temp).to_string_lossy()));
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// `C:\a\b` as `/c/a/b`, and as `/tmp/b` when `temp` is `C:\a`: the shell shows the user's temporary folder as `/tmp`.
+fn shell_names_of(folder: &str, temp: &str) -> Vec<String> {
+    let slashed = |path: &str| path.replace('\\', "/").trim_end_matches('/').to_string();
+    let (folder, temp) = (slashed(folder), slashed(temp));
+    let mut names = Vec::new();
+    if let Some((drive, rest)) = folder.split_once(":/").filter(|(drive, _)| drive.len() == 1) {
+        names.push(format!("/{}/{rest}", drive.to_ascii_lowercase()));
+    }
+    let inside = folder.get(..temp.len()).filter(|start| !temp.is_empty() && start.eq_ignore_ascii_case(&temp));
+    if let Some(rest) = inside.map(|_| &folder[temp.len()..]).filter(|rest| rest.starts_with('/')) {
+        names.push(format!("/tmp{rest}"));
+    }
+    names
 }
 
 /// `text` with the path `from` written as `to`. `loose` (Windows): a program may write the path with `/` as well as
@@ -749,6 +784,18 @@ mod tests {
         // Elsewhere `\` is part of a name and letter case tells names apart.
         assert_eq!(replace_path("/w/Copy /w/copy", "/w/copy", "/shop", false), "/w/Copy /shop");
         assert_eq!(replace_path(r"C:\x/y", r"C:\x\y\z", "D:", true), r"C:\x/y");
+    }
+
+    #[test]
+    fn the_copy_is_known_by_the_names_gits_shell_gives_it() {
+        let temp = r"C:\Users\me\Temp\";
+        assert_eq!(shell_names_of(r"D:\duolo\review\1-1", temp), ["/d/duolo/review/1-1"]);
+        assert_eq!(shell_names_of(r"c:\users\me\temp\r\1-1", temp), ["/c/users/me/temp/r/1-1", "/tmp/r/1-1"]);
+        // Next to the temporary folder, not in it; a network share has no drive.
+        assert_eq!(shell_names_of(r"C:\Users\me\Temp2\1-1", temp), ["/c/Users/me/Temp2/1-1"]);
+        assert!(shell_names_of(r"\\nas\work\1-1", temp).is_empty());
+        let said = "see /d/duolo/review/1-1/src/a.rs:3";
+        assert_eq!(replace_path(said, "/d/duolo/review/1-1", r"D:\shop", true), r"see D:\shop/src/a.rs:3");
     }
 
     /// Added, changed, removed and renamed files count, also in a dot folder that came with the code, and permissions

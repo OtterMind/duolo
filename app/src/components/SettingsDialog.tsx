@@ -22,6 +22,7 @@ import {
 import { agentOptions, defaultChoice, rememberChoice } from "../lib/agents";
 import { composing, isMac, isWindows, kbd, VOICE_SHORTCUTS } from "../lib/platform";
 import { agentEnabled, allPlugins, pluginName, pluginOf } from "../lib/plugins";
+import { filesOpenAside, setFilesOpenAside } from "../lib/openFiles";
 import { FONT_SIZES, setTerminalFontSize, terminalFontSize } from "../lib/terminalFont";
 import { AccessRows } from "./SystemAccess";
 import { AccountSettings } from "./AccountSettings";
@@ -55,6 +56,8 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
     "settings.notifyNeedsYou",
     "settings.notifyDone",
     "settings.background",
+    "settings.privacy",
+    "stats.share",
     "settings.onQuit",
     "settings.launchAtLogin",
     "settings.keepAwake",
@@ -104,6 +107,7 @@ const INTROS: Partial<Record<Tab, MessageKey>> = {
 export function SettingsDialog({
   accessPath,
   env,
+  onRefreshEnv,
   appUpdate,
   updating,
   onInstallUpdate,
@@ -113,6 +117,8 @@ export function SettingsDialog({
   accessPath?: string;
   /** 环境检查的结果：哪些 Agent 装了（默认 Agent 只能选装了的）。 */
   env: Check[] | null;
+  /** Checks the environment again: an agent may have been installed or updated outside Duolo. */
+  onRefreshEnv(): void;
   /** 能直接安装的 Duolo 新版本（后台查到的，或者在"关于"里查到的）。 */
   appUpdate: AppUpdate | null;
   updating: boolean;
@@ -277,7 +283,7 @@ export function SettingsDialog({
             {tab === "phone" && <PhoneSettings onError={onError} />}
             {tab === "wsl" && <WslSettings onError={onError} />}
             {tab === "accounts" && <AccountSettings key={accountPlugins.revision} onError={onError} />}
-            {tab === "agents" && <AgentSettings env={env} onError={onError} />}
+            {tab === "agents" && <AgentSettings env={env} onRefreshEnv={onRefreshEnv} onError={onError} />}
             {tab === "plugins" && <PluginSettings onError={onError} />}
           </div>
         </section>
@@ -310,6 +316,7 @@ function General({ env, onError, accessPath }: { env: Check[] | null; onError(er
   const [byRecent, setByRecent] = useState<boolean | null>(null);
   const [dispatch, setDispatch] = useState<boolean | null>(null);
   const [worktree, setWorktree] = useState<boolean | null>(null);
+  const [openAside, setOpenAside] = useState(filesOpenAside);
   const installed = agentOptions(env).filter((a) => a.installed);
 
   useEffect(() => {
@@ -392,6 +399,21 @@ function General({ env, onError, accessPath }: { env: Check[] | null; onError(er
             </button>
           </span>
         </div>
+        <label className="settings-row">
+          <span className="grow">
+            {t("settings.openFilesAside")}
+            <span className="settings-hint">{t("settings.openFilesAsideHint")}</span>
+          </span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={openAside}
+            onChange={(e) => {
+              setOpenAside(e.target.checked);
+              setFilesOpenAside(e.target.checked);
+            }}
+          />
+        </label>
         <label className="settings-row">
           <span className="grow">{t("settings.projectOrder")}</span>
           <select
@@ -502,6 +524,7 @@ function General({ env, onError, accessPath }: { env: Check[] | null; onError(er
       {/* Duolo's notification channels; plugins only decide when to remind (`notify/task`). */}
       <Notifications onError={onError} accessPath={accessPath} />
       <BackgroundSettings onError={onError} />
+      <PrivacySettings onError={onError} />
     </>
   );
 }
@@ -564,6 +587,43 @@ function BackgroundSettings({ onError }: { onError(err: unknown): void }) {
         </label>
         {toggle(t("settings.launchAtLogin"), t("settings.launchAtLoginHint"), settings?.launchAtLogin, api.setLaunchAtLogin, "launchAtLogin")}
         {toggle(t("settings.keepAwake"), t("settings.keepAwakeHint"), settings?.keepAwake, api.setKeepAwake, "keepAwake")}
+      </div>
+    </>
+  );
+}
+
+/** Whether usage statistics are shared; nothing where they are never sent (a development build, a server of one's own). */
+function PrivacySettings({ onError }: { onError(err: unknown): void }) {
+  const { t } = useI18n();
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    api.usageSharing().then((sharing) => setOn(sharing.available ? sharing.on === true : null), onError);
+  }, [onError]);
+  if (on === null) return null;
+  return (
+    <>
+      <div className="settings-group-title">{t("settings.privacy")}</div>
+      <div className="settings-card">
+        <label className="settings-row">
+          <span className="grow">
+            {t("stats.share")}
+            <span className="settings-hint">{t("stats.shareHint")}</span>
+          </span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={on}
+            onChange={(e) => {
+              const next = e.target.checked;
+              setOn(next);
+              api.setShareUsage(next).catch((err) => {
+                onError(err);
+                // It may have been saved all the same: show what it is now.
+                api.usageSharing().then((sharing) => setOn(sharing.on === true), onError);
+              });
+            }}
+          />
+        </label>
       </div>
     </>
   );

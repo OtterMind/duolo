@@ -2,7 +2,8 @@ import type { IMarker, Terminal } from "@xterm/xterm";
 import { listen } from "@tauri-apps/api/event";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { visit } from "unist-util-visit";
-import { api, type AgentRef, type Task, type TaskEvent } from "./api";
+import { api, type AgentRef, type DocumentView, type Task, type TaskEvent } from "./api";
+import { filesOpenAside } from "./openFiles";
 
 /** Decode a local link once. Never turn a protocol or a network share into a worktree path. */
 export function documentPath(uri: string): string | null {
@@ -20,6 +21,12 @@ export function documentPath(uri: string): string | null {
   return localPath(path.replace(/^\/(?=[a-z]:[\\/])/i, ""));
 }
 
+/** The line a link points at: `view.ts:42:5`, `view.ts#L42`. */
+export function documentLine(uri: string): number | undefined {
+  const found = /#L(\d+)(?:[-C].*)?$/i.exec(uri) ?? /:(\d+)(?::\d+)?$/.exec(uri);
+  return Number(found?.[1]) || undefined;
+}
+
 const DRIVE_ROOT = /^[a-z]:[\\/]/i;
 
 function localPath(input: string): string | null {
@@ -35,8 +42,23 @@ function localPath(input: string): string | null {
 const OPEN_DOCUMENT = "duolo:open-document";
 
 type Position = { x: number; y: number };
-interface DocumentRequest { paths: string[]; cwd?: string; terminal?: AgentRef; at?: Position }
-export interface DocumentChoice { paths: string[]; at: Position; open(path: string): void }
+/** `click`: as set in Settings; `other`: the other way (⌘-click); `menu`: let the user pick (right click). */
+export type DocumentAction = "click" | "other" | "menu";
+interface DocumentRequest {
+  paths: string[];
+  /** The line each path points at, where it names one. */
+  lines?: Map<string, number | undefined>;
+  cwd?: string;
+  terminal?: AgentRef;
+  at?: Position;
+  action?: DocumentAction;
+  /** In a repository's Markdown file `/docs/a.md` usually starts at the repository: tried when there is no such file. */
+  rooted?: boolean;
+}
+/** What can be done with one file, for a right click. No `aside`: there is no side panel here. */
+export interface DocumentMenu { aside?(): void; outside(): void; reveal(): void; copy(): void }
+/** Several files to pick one from, or (with `menu`) one file to pick an action for. */
+export interface DocumentChoice { paths: string[]; at: Position; open(path: string): void; menu?: DocumentMenu }
 
 export function requestDocument(element: HTMLElement, request: string | DocumentRequest) {
   const detail = typeof request === "string" ? { paths: [request] } : request;
@@ -48,21 +70,73 @@ export function bindDocuments(
   task: Pick<Task, "worktree" | "host">,
   onError: (err: unknown) => void,
   choose?: (choice: DocumentChoice) => void,
+  /** Shows a file in the task's side panel; without it every file opens in another app. */
+  view?: (document: DocumentView, line?: number) => void,
 ) {
+  let latest = 0;
   const handle = (event: Event) => {
-    const { paths, cwd, terminal, at } = (event as CustomEvent<DocumentRequest>).detail;
-    const open = (path: string) => {
+    const { paths, lines, cwd, terminal, at, action = "click", rooted } = (event as CustomEvent<DocumentRequest>).detail;
+    const resolve = (path: string) => {
       const relative = !/^(?:[a-z]:[\\/]|\/|~\/)/i.test(path);
       const base = relative && cwd ? { ...task, worktree: cwd } : task;
       const ref = relative && !cwd && terminal && !task.host ? terminal : undefined;
-      void (ref ? api.openDocument(path, base, ref) : api.openDocument(path, base)).catch(onError);
+      return { base, ref, cwd: relative ? cwd : undefined };
     };
-    if (paths.length === 1) open(paths[0]);
+    const located = <R,>(path: string, act: (path: string) => Promise<R>) =>
+      act(path).catch((err) => {
+        if (!rooted || !path.startsWith("/")) throw err;
+        return act(path.slice(1)).catch(() => { throw err; });
+      });
+    const outside = (path: string) => located(path, (path) => {
+      const { base, ref } = resolve(path);
+      return ref ? api.openDocument(path, base, ref) : api.openDocument(path, base);
+    }).catch(onError);
+    const aside = view && (async (path: string) => {
+      const line = lines?.get(path);
+      const call = ++latest;
+      try {
+        const document = await located(path, (path) => {
+          const { ref, cwd } = resolve(path);
+          return api.viewDocument(path, task, { cwd, terminal: ref, line });
+        });
+        // A later click wins over a slow file.
+        if (call !== latest) return;
+        if (document.text || document.preview) view(document, line);
+        else await outside(path);
+      } catch (err) {
+        onError(err);
+      }
+    });
+    const open = (path: string) => {
+      const inPanel = aside && filesOpenAside() === (action !== "other");
+      void (inPanel ? aside(path) : outside(path));
+    };
+    const [path] = paths;
+    if (action === "menu" && paths.length === 1) {
+      if (!at) return;
+      choose?.({ paths, at, open, menu: {
+        aside: aside && (() => void aside(path)),
+        outside: () => void outside(path),
+        reveal: () => void located(path, (path) => {
+          const { base, ref } = resolve(path);
+          return api.revealDocument(path, base, ref);
+        }).catch(onError),
+        copy: () => void navigator.clipboard.writeText(path).catch(() => {}),
+      } });
+    } else if (paths.length === 1) open(path);
     else if (paths.length && at) choose?.({ paths, at, open });
   };
   element.addEventListener(OPEN_DOCUMENT, handle);
-  return () => element.removeEventListener(OPEN_DOCUMENT, handle);
+  if (view) element.dataset.documentsAside = "";
+  return () => {
+    latest++;
+    delete element.dataset.documentsAside;
+    element.removeEventListener(OPEN_DOCUMENT, handle);
+  };
 }
+
+/** Whether files named in `element` can open in a side panel (see `bindDocuments`). */
+export const hasDocumentsAside = (element: HTMLElement) => element.closest("[data-documents-aside]") !== null;
 
 // Preserve quoted names, shell escapes and parentheses. A plain filename is not a URI.
 // Match the whole label and title for hit testing, capturing just the destination.
@@ -71,7 +145,13 @@ const TITLE_AND_CLOSE = /(?:[ \t]+(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\((
 const QUOTED = /(?<quote>["'\x60])(?<filename>[^\n]*?)\k<quote>/;
 const UNQUOTED = /(?:\\[ ()#]|[^\s"'\x60<>[\]\u3001\u3002\u3010\u3011\uff08\uff09\uff0c\uff1a\uff1b])+/;
 const TOKEN = new RegExp([DESTINATION.source + TITLE_AND_CLOSE.source, QUOTED.source, UNQUOTED.source].join("|"), "g");
-const BARE_DOCUMENT = /^[^/\\:]+\.(?:png|jpe?g|gif|webp|svg|pdf|html?|md|markdown|txt|mp4|mov|webm|mkv|mp3|m4a|wav|flac)$/i;
+// Not .js, .go, .log and the like: "Node.js" and "console.log" are no files, unless a line follows.
+const BARE_DOCUMENT = new RegExp("^[^/\\\\:]+\\.(?:(?:" +
+  "png|jpe?g|gif|webp|svg|avif|bmp|ico|pdf|html?|md|mdx|markdown|txt|mp4|mov|webm|mkv|mp3|m4a|wav|flac|" +
+  "json|jsonc|toml|ya?ml|xml|csv|tsv|java|kt|rs|py|tsx?|jsx|css|scss|less|vue|svelte|sql|sh|swift|cpp|hpp" +
+  ")(?::\\d+){0,2}|(?:[cm]?js|go|c|h|cc|cs|rb|php|dart|log)(?::\\d+){1,2})$", "i");
+/** A link's own label says nothing else opens it: any file will do. */
+const FILE_NAME = /\.[\w-]+$/;
 
 function looksLikePath(uri: string) {
   if (/^file:\//i.test(uri) || BARE_DOCUMENT.test(uri)) return true;
@@ -83,7 +163,7 @@ function unquotedPath(text: string) {
 }
 
 export function printedDocuments(text: string) {
-  const links: { start: number; end: number; path: string }[] = [];
+  const links: { start: number; end: number; path: string; line?: number }[] = [];
   let prefix: number | undefined;
   let previousEnd = 0;
   for (const match of text.matchAll(TOKEN)) {
@@ -104,9 +184,10 @@ export function printedDocuments(text: string) {
       continue;
     }
     prefix = undefined;
-    const path = markdown || /^file:/i.test(raw) ? documentPath(raw) : localPath(raw);
+    const path = markdown || /^file:/i.test(raw) ? documentPath(raw) : localPath(raw.replace(/#L\d+(?:[-C]\w+)?$/i, ""));
     if (!path) continue;
-    links.push({ start, end: end - 1, path });
+    const line = documentLine(raw);
+    links.push({ start, end: end - 1, path, ...(line && { line }) });
   }
   return links;
 }
@@ -150,7 +231,11 @@ export function trackDirectories(term: Terminal) {
 }
 
 /** xterm uses one-based cell positions. A wide glyph and a UTF-16 code unit can differ in width. */
-export function registerDocuments(term: Terminal, hover: (path: string, row: number) => void, leave: () => void) {
+export function registerDocuments(
+  term: Terminal,
+  hover: (path: string, row: number, line?: number) => void,
+  leave: () => void,
+) {
   term.registerLinkProvider({
     provideLinks(y, callback) {
       const buffer = term.buffer.active;
@@ -171,11 +256,11 @@ export function registerDocuments(term: Terminal, hover: (path: string, row: num
         }
         row++;
       } while (buffer.getLine(row)?.isWrapped && row - y < limit);
-      callback(printedDocuments(text).map(({ start, end, path }) => {
+      callback(printedDocuments(text).map(({ start, end, path, line }) => {
         const a = cells[start];
         const b = cells[end];
         const range = { start: { x: a.x, y: a.y }, end: { x: b.x + b.width - 1, y: b.y } };
-        return { text: path, range, activate() {}, hover: () => hover(path, a.y), leave };
+        return { text: path, range, activate() {}, hover: () => hover(path, a.y, line), leave };
       }));
     },
   });
@@ -186,10 +271,11 @@ export function registerDocuments(term: Terminal, hover: (path: string, row: num
 export function registerDocumentLabels(
   term: Terminal,
   ref: AgentRef,
-  hover: (paths: Set<string>, row: number, valid: () => boolean) => void,
+  hover: (paths: Map<string, number | undefined>, row: number, valid: () => boolean) => void,
   leave: () => void,
 ) {
-  const targets = new Map<string, Set<string> | null>();
+  /** Each label's files, and the line each link points at. */
+  const targets = new Map<string, Map<string, number | undefined> | null>();
   let last = 0;
   let loaded = false;
   let loading: Promise<void> | undefined;
@@ -208,9 +294,11 @@ export function registerDocumentLabels(
         const path = documentPath(node.url);
         const file = path?.split(/[\\/]/).pop();
         const paths = targets.get(label);
-        if (!path || !file || !BARE_DOCUMENT.test(file)) targets.set(label, null);
-        else if (paths === undefined) targets.set(label, new Set([path]));
-        else paths?.add(path);
+        const line = documentLine(node.url);
+        if (!path || !file || !FILE_NAME.test(file)) targets.set(label, null);
+        else if (paths === undefined) targets.set(label, new Map([[path, line]]));
+        // The label on screen could be either link: then no line rather than the wrong one.
+        else paths?.set(path, paths.has(path) && paths.get(path) !== line ? undefined : line);
       });
     }
   };

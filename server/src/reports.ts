@@ -99,7 +99,7 @@ export const Record = z.discriminatedUnion("kind", [
     .object({
       ...common,
       kind: z.literal("ui"),
-      source: z.enum(["uncaught", "unhandled", "window", "pane"]),
+      source: z.enum(["uncaught", "unhandled", "window", "pane", "plugin"]),
       name: symbol,
       frames: uiFrames,
       components: uiFrames.optional(),

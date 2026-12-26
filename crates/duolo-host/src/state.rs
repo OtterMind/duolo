@@ -23,6 +23,7 @@ pub struct HostState {
     /// What this one keeps of its remote hosts for reminders, phones and plugins.
     pub remote: crate::remote::Remote,
     changes: Arc<duolo_core::wake::Signal>,
+    paths: duolo_core::Paths,
 }
 
 impl HostState {
@@ -40,6 +41,7 @@ impl HostState {
         phone.raise_on_change(changes.clone());
         Self {
             changes,
+            paths: engine.paths().clone(),
             engine: Mutex::new(engine),
             projects_by_recent: AtomicBool::new(settings.projects_by_recent()),
             clone_cancel: AtomicBool::new(false),
@@ -60,6 +62,11 @@ impl HostState {
     /// The engine's [`duolo_engine::Engine::changes`], at hand without its lock.
     pub fn changes(&self) -> &Arc<duolo_core::wake::Signal> {
         &self.changes
+    }
+
+    /// Where Duolo keeps its files; they stay the same while it runs, so without the engine's lock.
+    pub fn paths(&self) -> &duolo_core::Paths {
+        &self.paths
     }
 
     #[track_caller]

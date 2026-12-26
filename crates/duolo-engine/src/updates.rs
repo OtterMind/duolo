@@ -173,6 +173,10 @@ pub struct AgentUpdates {
     /// until a newer one comes out.
     #[serde(default)]
     pub dismissed: BTreeMap<String, String>,
+    /// The release an update of each agent ended without reaching (its install channel doesn't have it yet): updating
+    /// again now would change nothing, so the settings don't offer it either until the next check.
+    #[serde(default)]
+    pub unreachable: BTreeMap<String, String>,
 }
 
 impl AgentUpdates {
@@ -199,6 +203,8 @@ impl AgentUpdates {
         self.checked_at = Some(now.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs());
         self.ok = result.is_ok();
         if let Ok(looked_up) = result {
+            // By now its channel may have it: the settings offer it again (the sidebar still doesn't hint).
+            self.unreachable.clear();
             let mut known = std::mem::take(&mut self.latest);
             for (kind, version) in looked_up {
                 if let Some(version) = version.clone().or_else(|| known.remove(&kind.0)) {
@@ -211,6 +217,13 @@ impl AgentUpdates {
     /// No hint for `version` of `agent`, nor for any older one.
     pub fn dismiss(&mut self, agent: &str, version: &str) {
         self.dismissed.insert(agent.to_string(), version.to_string());
+    }
+
+    /// An update of `agent` ended without reaching `version`: not hinted until a newer one comes out, nor
+    /// offered in the settings until the next check.
+    pub fn unreachable(&mut self, agent: &str, version: &str) {
+        self.dismiss(agent, version);
+        self.unreachable.insert(agent.to_string(), version.to_string());
     }
 }
 
@@ -279,6 +292,7 @@ mod tests {
         updates.record(now, &Ok(vec![(kind("claude"), Some("2.2.0".into())), (kind("codex"), None)]));
         updates.record(now, &Err(anyhow::anyhow!("offline")));
         updates.dismiss("codex", "0.1.0");
+        updates.unreachable("claude", "9.9.9");
         updates.save(&path).unwrap();
 
         let loaded = AgentUpdates::load(&path);
@@ -286,6 +300,13 @@ mod tests {
         assert_eq!(loaded.latest["codex"], "0.1.0", "an agent npm skipped keeps its release");
         assert!(!loaded.latest.contains_key("gemini"), "an agent no longer looked up loses its release");
         assert_eq!(loaded.dismissed["codex"], "0.1.0");
+        assert_eq!((&loaded.dismissed["claude"], &loaded.unreachable["claude"]), (&"9.9.9".into(), &"9.9.9".into()));
+        // A failed check says nothing; the next one that goes through offers it in the settings again.
+        let mut later = loaded.clone();
+        later.record(SystemTime::now(), &Err(anyhow::anyhow!("offline")));
+        assert!(!later.unreachable.is_empty());
+        later.record(SystemTime::now(), &Ok(Vec::new()));
+        assert!(later.unreachable.is_empty() && later.dismissed["claude"] == "9.9.9");
         assert_eq!(loaded.checked(), Some((now, false)));
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(AgentUpdates::load(&path), AgentUpdates::default(), "a damaged cache counts as never checked");

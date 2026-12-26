@@ -136,6 +136,8 @@ pub enum UiSource {
     Window,
     /// While rendering one task's page.
     Pane,
+    /// While rendering a built-in plugin's part of the window.
+    Plugin,
 }
 
 /// A place in the built UI; its source maps give the source.

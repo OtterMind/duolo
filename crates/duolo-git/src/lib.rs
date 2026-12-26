@@ -1875,7 +1875,8 @@ mod tests {
         // And forward again, from the commit it returned.
         assert!(has_commit(&wt, &before) && !has_commit(&wt, "0123456789012345678901234567890123456789"));
         restore_files(&wt, &before).unwrap();
-        assert_eq!(std::fs::read_to_string(wt.join("a.txt")).unwrap(), "changed\n");
+        // Git on Windows may write the file back with CRLF line endings (core.autocrlf).
+        assert_eq!(std::fs::read_to_string(wt.join("a.txt")).unwrap().replace("\r\n", "\n"), "changed\n");
         assert!(wt.join("sub/new.txt").exists() && !wt.join("kept.txt").exists());
     }
 
@@ -1884,7 +1885,8 @@ mod tests {
     fn going_back_leaves_what_is_ignored_by_now() {
         let (_dir, _repo, wt) = repo_with_worktree();
         let write = |name: &str, text: &str| std::fs::write(wt.join(name), text).unwrap();
-        let read = |name: &str| std::fs::read_to_string(wt.join(name)).unwrap();
+        // Git on Windows may write files back with CRLF line endings (core.autocrlf).
+        let read = |name: &str| std::fs::read_to_string(wt.join(name)).unwrap().replace("\r\n", "\n");
         write(".env", "OLD=1\n");
         write("Name.txt", "name\n");
         write("was-file", "file\n");

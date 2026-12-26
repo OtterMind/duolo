@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, Copy, ImagePlus, Mic, Plus, RefreshCw, Square, SquareTerminal, Undo2, Wrench } from "lucide-react";
@@ -48,6 +48,7 @@ interface Props {
 /** One thing on the timeline: words said or thought, a tool used, a question asked, what Duolo told the bot on its own,
  *  or that the conversation was compacted or taken back. */
 type Item = Extract<TaskEvent, { type: "message" | "tool" | "prompt" | "notice" | "thought" | "compacted" | "rewound" }>;
+type Message = Extract<Item, { type: "message" }>;
 type Thought = Extract<Item, { type: "thought" }>;
 const SHOWN = ["message", "tool", "prompt", "notice", "thought", "compacted", "rewound"];
 const isItem = (e: TaskEvent): e is Item => SHOWN.includes(e.type);
@@ -272,13 +273,13 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
   };
   // Expanding a tall group should reveal its first rows, even when following the end of the chat.
-  const onGroupToggle = (group: HTMLElement) => {
+  const onGroupToggle = useCallback((group: HTMLElement) => {
     stick.current = false;
     requestAnimationFrame(() => {
       group.scrollIntoView({ block: "nearest" });
       onScroll();
     });
-  };
+  }, []);
   // 内容渲染完又变高了（长代码块、Markdown 折行、字体加载完），窗口大小变了：在底部时照样停在最新的地方。
   useEffect(() => {
     const el = scroller.current;
@@ -378,7 +379,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
 
   const said = items.filter((i) => i.type === "message" && i.speaker === "user").length;
   const points = useRewindPoints(ref, !bot && agent.status === "idle", said);
-  const [back, setBack] = useState<Extract<Item, { type: "message" }> | null>(null);
+  const [back, setBack] = useState<Message | null>(null);
   const backTo = back && points?.get(back.seq);
   // The message is there to write again.
   const rewind = async (files: boolean) => {
@@ -445,7 +446,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
               open={asking}
               bot={!!bot}
               onToggle={onGroupToggle}
-              onRewind={entry.type === "message" && points?.has(entry.seq) ? () => setBack(entry) : undefined}
+              onRewind={entry.type === "message" && points?.has(entry.seq) ? setBack : undefined}
             />
           ))}
           {asking && (
@@ -685,17 +686,18 @@ interface EntryProps {
   bot: boolean;
   onToggle(group: HTMLElement): void;
   /** Goes back to before this message; left out where it can't. */
-  onRewind?(): void;
+  onRewind?(message: Message): void;
 }
 
-function ChatEntry({ entry, ...props }: EntryProps & { entry: Entry }) {
+/** Memoized so typing in the input leaves the conversation alone: keep every prop stable between keys. */
+const ChatEntry = memo(function ChatEntry({ entry, ...props }: EntryProps & { entry: Entry }) {
   if (entry.type === "tools" && !entry.commandsOnly && entry.items.length === 1) {
     return <ChatItem item={entry.items[0]} {...props} open={false} />;
   }
   if (entry.type === "changes") return <TurnChanges items={entry.items} onToggle={props.onToggle} />;
   if (entry.type === "tools" || entry.type === "notices") return <ChatGroup group={entry} {...props} />;
   return <ChatItem item={entry} {...props} open={entry === props.open} />;
-}
+});
 
 function ChatGroup({ group, ...props }: EntryProps & { group: ToolGroup | NoticeGroup }) {
   const t = useT();
@@ -753,7 +755,7 @@ function ChatItem({ item, open, bot, onToggle, onRewind }: Omit<EntryProps, "ope
         </div>
         <div className="chat-said-actions">
           {onRewind && (
-            <button className="icon-btn" title={t("chat.rewind")} aria-label={t("chat.rewind")} onClick={onRewind}>
+            <button className="icon-btn" title={t("chat.rewind")} aria-label={t("chat.rewind")} onClick={() => onRewind(item)}>
               <Undo2 size={13} strokeWidth={1.75} />
             </button>
           )}

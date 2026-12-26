@@ -1,4 +1,4 @@
-import { createContext, useContext, type MouseEvent, type ReactNode } from "react";
+import { createContext, memo, useContext, type MouseEvent, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -15,7 +15,8 @@ function transform(url: string, key: string) {
   return defaultUrlTransform(url);
 }
 
-export function Markdown({ text, rehypePlugins }: { text: string; rehypePlugins?: Options["rehypePlugins"] }) {
+/** Memoized: parsing is slow, and a chat renders again on every key typed in its input. */
+export const Markdown = memo(function Markdown({ text, rehypePlugins }: { text: string; rehypePlugins?: Options["rehypePlugins"] }) {
   return (
     <div className="md">
       <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={rehypePlugins} components={COMPONENTS} urlTransform={transform}>
@@ -23,7 +24,7 @@ export function Markdown({ text, rehypePlugins }: { text: string; rehypePlugins?
       </ReactMarkdown>
     </div>
   );
-}
+});
 
 const InsideLink = createContext(false);
 

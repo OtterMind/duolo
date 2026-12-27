@@ -20,6 +20,10 @@ on:
         description: Release tag, e.g. v0.2.16
         required: true
         type: string
+      phones_only:
+        description: Only submit the phone apps to the App Store and Google Play, also while the release is a draft
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -33,7 +37,7 @@ env:
 
 jobs:
   installers:
-    if: startsWith(github.event.release.tag_name || inputs.tag, 'v') && !github.event.release.prerelease
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'v') && !github.event.release.prerelease && !inputs.phones_only
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -89,7 +93,7 @@ jobs:
           gh release edit "$TAG" --notes-file new-notes.md
 
   fixed-issues:
-    if: startsWith(github.event.release.tag_name || inputs.tag, 'v') && !github.event.release.prerelease
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'v') && !github.event.release.prerelease && !inputs.phones_only
     # After the install commands, which also rewrite the notes.
     needs: installers
     runs-on: ubuntu-latest
@@ -109,7 +113,7 @@ jobs:
         run: node scripts/ci/fixed-issues.mjs "$TAG"
 
   homebrew:
-    if: startsWith(github.event.release.tag_name || inputs.tag, 'v') && !github.event.release.prerelease
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'v') && !github.event.release.prerelease && !inputs.phones_only
     runs-on: ubuntu-latest
     steps:
       - name: Ask the tap to update its cask
@@ -123,7 +127,7 @@ jobs:
           gh workflow run bump.yml -R OtterMind/homebrew-duolo
 
   winget:
-    if: startsWith(github.event.release.tag_name || inputs.tag, 'v') && !github.event.release.prerelease
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'v') && !github.event.release.prerelease && !inputs.phones_only
     runs-on: ubuntu-latest
     steps:
       - name: Check for the token
@@ -149,7 +153,7 @@ jobs:
 
   # ghcr.io/ottermind/duolo, from the release's own files: nothing is compiled here. A preview gets its version's tag only.
   docker:
-    if: startsWith(github.event.release.tag_name || inputs.tag, 'v')
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'v') && !inputs.phones_only
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -225,15 +229,16 @@ jobs:
         if: steps.account.outputs.ok == 'true'
         with:
           ref: ${{ env.TAG }}
-      # The aab release.yml built for this tag (kept with that run, not in the release).
+      # The aab release.yml built for this tag (kept with that run, not in the release). The run's other packages don't
+      # matter: it may still be building them.
       - name: Get the aab
         if: steps.account.outputs.ok == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          run=$(gh run list --workflow release.yml --branch "$TAG" --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')
-          if [ -z "$run" ]; then echo "::error::No successful Release run for $TAG"; exit 1; fi
+          run=$(gh run list --workflow release.yml --branch "$TAG" --event push --limit 1 --json databaseId --jq '.[0].databaseId')
+          if [ -z "$run" ]; then echo "::error::No Release run for $TAG"; exit 1; fi
           gh run download "$run" --name duolo-android --dir "$RUNNER_TEMP/android"
       - name: Send to Google Play
         if: steps.account.outputs.ok == 'true'

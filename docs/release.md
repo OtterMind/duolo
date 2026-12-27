@@ -19,6 +19,9 @@
 - `google-play`（`scripts/ci/google-play.mjs`）：从这个标签的 Release 运行里取 aab（`duolo-android`），上传，放到正式版轨道（审核通过后全量），
   写更新说明，提交审核。用 `GOOGLE_PLAY_SERVICE_ACCOUNT`（服务账号的 JSON 密钥），没有时跳过。
 
+桌面还是草稿、想先提交手机版：在 Actions 里手动运行 **Release published**，填标签并勾上 `phones_only`，只跑上面两个任务。之后正式发布时会再跑
+一遍：App Store 上已经提交的不动，Google Play 用已经上传的那个包。
+
 失败了在 Actions 里重跑那个任务，或者用 `workflow_dispatch` 填标签重跑整个工作流：两个脚本都能从中断的地方接着做。
 本地也能跑：设好同样的环境变量，`node scripts/ci/app-store.mjs 0.2.45`、`node scripts/ci/google-play.mjs Duolo-0.2.45.aab 0.2.45`。
 

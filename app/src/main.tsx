@@ -19,6 +19,7 @@ import { loadPluginWindows } from "./components/PluginGuard";
 import { I18nProvider, loadInitialLocale } from "./i18n";
 import { reportError } from "./lib/errorReport";
 import { parkFocusOffInput } from "./lib/focus";
+import { normalizeMacImeSwitch } from "./lib/ime";
 import { onVisibility } from "./lib/visibility";
 import { isMac, macWindow } from "./lib/platform";
 import { followHostAgents, loadPlugins } from "./lib/plugins";
@@ -35,7 +36,10 @@ applyCachedTheme();
 // no title bar of its own, whatever the system.
 document.documentElement.classList.add(macWindow ? "mac" : "pc");
 if (__WEB__) document.documentElement.classList.add("web");
-if (isMac) parkFocusOffInput();
+if (isMac) {
+  parkFocusOffInput();
+  normalizeMacImeSwitch();
+}
 onVisibility((visible) => {
   document.documentElement.toggleAttribute("data-page-hidden", !visible);
   api.pageVisible(visible);

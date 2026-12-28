@@ -215,11 +215,12 @@ impl SessionSpec {
     fn command(&self) -> Result<CommandBuilder> {
         let spec = self;
         let program = duolo_core::process::resolve(&spec.program);
-        let mut cmd = if let Some((node, script)) = duolo_core::process::npm_shim(&program) {
-            // An npm shim only runs node on the package's script: started directly, arguments with line breaks
-            // (an agent's instructions) get through, which cmd.exe cannot pass.
-            let mut cmd = CommandBuilder::new(node);
-            cmd.arg(script);
+        let mut cmd = if let Some((program, script)) = duolo_core::process::npm_shim(&program) {
+            // An npm shim only runs node on the package's script, or the package's native program: started directly,
+            // arguments with line breaks (an agent's instructions) or quotes (JSON) get through, which cmd.exe
+            // cannot pass.
+            let mut cmd = CommandBuilder::new(program);
+            cmd.args(script);
             cmd.args(&spec.args);
             cmd
         } else if duolo_core::process::is_batch_file(&program) {
@@ -1536,6 +1537,36 @@ mod tests {
         for line in ["1=\"--continue\"", "2=\"50% %PATH% done\"", "3=\"a & b > c\""] {
             assert!(screen.contains(line), "{line} not in:\n{screen}");
         }
+    }
+
+    /// npm's shim for a package that is a native program (Claude Code): a JSON argument (`--mcp-config`) arrives whole.
+    /// Through cmd.exe its quotes were doubled, which such a program reads as the argument's end.
+    #[cfg(windows)]
+    #[test]
+    fn an_npm_installed_native_program_gets_json_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("node_modules").join("fake-agent").join("bin");
+        std::fs::create_dir_all(&package).unwrap();
+        // node itself stands in for the native program.
+        let node = duolo_core::process::resolve("node");
+        std::fs::copy(&node, package.join("agent.exe")).unwrap();
+        let shim =
+            "@ECHO off\r\nSETLOCAL\r\nSET dp0=%~dp0\r\n\"%dp0%\\node_modules\\fake-agent\\bin\\agent.exe\"   %*\r\n";
+        let program = dir.path().join("claude.cmd");
+        std::fs::write(&program, shim).unwrap();
+        let script = dir.path().join("args.js");
+        std::fs::write(&script, "require('fs').writeFileSync(process.env.AGENT_LOG, JSON.stringify([process.execPath, ...process.argv.slice(2)]))")
+            .unwrap();
+        let log = dir.path().join("agent.log");
+        let json =
+            r#"{"mcpServers":{"x":{"url":"http://127.0.0.1:1/mcp","headers":{"Authorization":"Bearer ${TOKEN}"}}}}"#;
+        let mut spec = spec(program.to_str().unwrap(), &[script.to_str().unwrap(), "--mcp-config", json, "a\nb"]);
+        spec.env.push(("AGENT_LOG".into(), log.display().to_string()));
+        let mut s = Session::spawn(spec).unwrap();
+        wait_until(|| s.poll_exit().is_some());
+        let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&log).unwrap()).unwrap();
+        assert!(got[0].ends_with("agent.exe"), "{got:?}");
+        assert_eq!(got[1..], ["--mcp-config", json, "a\nb"]);
     }
 
     /// 停止时，批处理文件启动的进程也要结束，工作目录才能删。

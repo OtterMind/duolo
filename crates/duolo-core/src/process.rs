@@ -444,7 +444,7 @@ pub fn resolve(program: impl AsRef<OsStr>) -> PathBuf {
     find_to_run(program).unwrap_or_else(|| PathBuf::from(program))
 }
 
-/// Finds `program` and what it runs through (node, for an npm shim) before it is started under the engine's lock:
+/// Finds `program` and what it runs through (what is behind an npm shim) before it is started under the engine's lock:
 /// there [`resolve`] then has them at hand.
 pub fn find_before_start(program: impl AsRef<OsStr>) {
     npm_shim(&resolve(program));
@@ -464,9 +464,9 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     COMMANDS.set(COMMANDS.get() + 1);
     let program = resolve(program);
     let mut cmd = match npm_shim(&program) {
-        Some((node, script)) => {
-            let mut cmd = native_command(node);
-            cmd.arg(script);
+        Some((program, script)) => {
+            let mut cmd = native_command(program);
+            cmd.args(script);
             cmd
         }
         None => native_command(program),
@@ -1132,32 +1132,50 @@ pub fn known_through_cmd(program: impl AsRef<OsStr>) -> bool {
     known.is_some_and(|path| is_batch_file(&path) && npm_shim(&path).is_none())
 }
 
-/// What a Windows npm shim (`claude.cmd` from `npm i -g`, written by npm's cmd-shim) runs: node, and the package's
-/// script. The shim only does `node "%dp0%\node_modules\…\cli.js" %*`, so Duolo starts node itself and the
-/// arguments reach the script as they are, line breaks included. None for any other file, and on other systems.
-pub fn npm_shim(program: &std::path::Path) -> Option<(PathBuf, PathBuf)> {
+/// What a Windows npm shim (`claude.cmd` from `npm i -g`, written by npm's cmd-shim) runs: node and the package's
+/// script, or, for a package that is a native program (Claude Code since 2.1), that program and no script. The shim
+/// only does `node "%dp0%\node_modules\…\cli.js" %*` or `"%dp0%\node_modules\…\claude.exe" %*`, so Duolo starts it
+/// itself and the arguments arrive as they are: line breaks, and quotes too. cmd.exe needs those doubled, which some
+/// native programs don't take for one quote (Claude Code 2.1.113 to 2.1.220 or later): `--mcp-config`'s JSON came
+/// apart and it didn't start. None for any other file, and on other systems.
+pub fn npm_shim(program: &std::path::Path) -> Option<(PathBuf, Option<PathBuf>)> {
     if !is_batch_file(program) {
         return None;
     }
     let dir = program.parent()?;
-    let script = dir.join(shim_script(&std::fs::read_to_string(program).ok()?)?);
+    let target = dir.join(shim_target(&std::fs::read_to_string(program).ok()?)?);
+    if !target.is_file() {
+        return None;
+    }
+    if is_exe(&target.to_string_lossy()) {
+        return Some((target, None));
+    }
     let node = Some(dir.join("node.exe")).filter(|n| n.is_file()).or_else(|| find_to_run(OsStr::new("node")))?;
-    script.is_file().then_some((node, script))
+    Some((node, Some(target)))
 }
 
-/// The script an npm shim hands to node, relative to the shim's folder: the quoted `%dp0%\…` (or the older
-/// `%~dp0\…`) word on the line that passes the arguments on (`%*`). None when the text is not such a shim.
-fn shim_script(text: &str) -> Option<String> {
+fn is_exe(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".exe")
+}
+
+/// The script an npm shim hands to node, or the native program it starts, relative to the shim's folder: the quoted
+/// `%dp0%\…` (or the older `%~dp0\…`) word on the line that passes the arguments on (`%*`). None when the text is not
+/// such a shim; a program counts only inside `node_modules`, as a batch file of the user's own may start one too.
+fn shim_target(text: &str) -> Option<String> {
     if !text.contains("node") {
         return None;
     }
     let line = text.lines().find(|l| l.trim_end().ends_with("%*"))?;
     // The quoted words: every other piece between quotes.
-    let words = line.split('"').skip(1).step_by(2);
-    let script = words
-        .filter_map(|w| w.strip_prefix(r"%dp0%\").or_else(|| w.strip_prefix(r"%~dp0\")))
-        .find(|w| [".js", ".cjs", ".mjs"].iter().any(|ext| w.to_ascii_lowercase().ends_with(ext)))?;
-    (!script.contains('%')).then(|| script.replace('\\', std::path::MAIN_SEPARATOR_STR))
+    let words = || {
+        let quoted = line.split('"').skip(1).step_by(2);
+        quoted.filter_map(|w| w.strip_prefix(r"%dp0%\").or_else(|| w.strip_prefix(r"%~dp0\")))
+    };
+    let is_script = |w: &&str| [".js", ".cjs", ".mjs"].iter().any(|ext| w.to_ascii_lowercase().ends_with(ext));
+    let target = words()
+        .find(is_script)
+        .or_else(|| words().find(|w| is_exe(w) && w.split(['\\', '/']).any(|part| part == "node_modules")))?;
+    (!target.contains('%')).then(|| target.replace('\\', std::path::MAIN_SEPARATOR_STR))
 }
 
 /// A command as the user types it in a task's shell (`$SHELL` on macOS and Linux, PowerShell on Windows), with
@@ -1511,15 +1529,21 @@ mod tests {
                     title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js\" %*\r\n";
         let sep = std::path::MAIN_SEPARATOR_STR;
         let expected = ["node_modules", "@anthropic-ai", "claude-code", "cli.js"].join(sep);
-        assert_eq!(shim_script(shim), Some(expected));
+        assert_eq!(shim_target(shim), Some(expected));
         // The older one.
         let old =
             "@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\node_modules\\x\\bin\\x.js\" %*\r\n\
                    ) ELSE (\r\n  node  \"%~dp0\\node_modules\\x\\bin\\x.js\" %*\r\n)";
-        assert_eq!(shim_script(old), Some(["node_modules", "x", "bin", "x.js"].join(sep)));
+        assert_eq!(shim_target(old), Some(["node_modules", "x", "bin", "x.js"].join(sep)));
+        // A package that is a native program: there is no node in between.
+        let native = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\n\
+                      CALL :find_dp0\r\n\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*\r\n";
+        let expected = ["node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe"].join(sep);
+        assert_eq!(shim_target(native), Some(expected));
         // A batch file of the user's own stays a batch file.
-        assert_eq!(shim_script("@echo off\r\nC:\\tools\\agent.exe %*\r\n"), None);
-        assert_eq!(shim_script("@\"%~dp0\\run.cmd\" %*"), None);
+        assert_eq!(shim_target("@echo off\r\nC:\\tools\\agent.exe %*\r\n"), None);
+        assert_eq!(shim_target("@\"%~dp0\\run.cmd\" %*"), None);
+        assert_eq!(shim_target("@set KEY=1\r\n@rem not node\r\n@\"%~dp0\\agent.exe\" %*\r\n"), None);
         // Never on other systems.
         if !cfg!(windows) {
             assert_eq!(npm_shim(std::path::Path::new("/usr/local/bin/claude.cmd")), None);

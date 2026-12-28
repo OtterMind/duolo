@@ -3,6 +3,10 @@
 //! 独立的 `duolo` 程序和桌面应用共用这些命令：桌面应用启动 Agent 时，把一个叫 `duolo` 的小脚本放进它的 PATH，
 //! 脚本带上 [`CLI_ARG`] 运行桌面应用自己，Agent 不用另外装命令行就能建定时任务、开新任务。
 
+// First: its `println!` and the like take the standard ones' place in the modules below.
+#[macro_use]
+mod output;
+
 mod bot;
 pub mod host_actions;
 mod hosts;
@@ -395,17 +399,22 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     }
     // A command for a task on one of the desktop's hosts (`wsl:Ubuntu/12`, `ssh:devbox/3`) runs there.
     if let Some((host, rest)) = hosts::forwarded(&args) {
-        return hosts::run_in(&host, &rest).unwrap_or_else(|err| {
+        duolo_core::errors::action("cli.on_host");
+        let code = hosts::run_in(&host, &rest).and_then(|code| Ok(output::finish().map(|()| code)?));
+        return code.unwrap_or_else(|err| {
             eprintln!("duolo: {}", duolo_core::error::describe(&err));
             ExitCode::FAILURE
         });
     }
-    let parsed = localized_command().try_get_matches_from(spaced(args)).and_then(|m| Cli::from_arg_matches(&m));
+    let parsed = localized_command().try_get_matches_from(spaced(args)).and_then(|m| {
+        duolo_core::errors::action(&command_name(&m));
+        Cli::from_arg_matches(&m)
+    });
     let cli = match parsed {
         Ok(cli) => cli,
         Err(err) => exit_with(err),
     };
-    match run(cli) {
+    match run(cli).and_then(|()| Ok(output::finish()?)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             match err.downcast_ref::<Plain>() {
@@ -417,8 +426,23 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     }
 }
 
+/// `cli.automation.ls`, for the records of errors: the names of the subcommands, never what they were given.
+fn command_name(matches: &clap::ArgMatches) -> String {
+    let mut name = String::from("cli");
+    let mut at = matches;
+    while let Some((sub, matches)) = at.subcommand() {
+        name = format!("{name}.{sub}");
+        at = matches;
+    }
+    name
+}
+
 /// What `args` print on each remote host, under its name, with its tasks written `#<host>/<number>`.
 fn print_hosts(hosts: &[String], args: &[&str]) {
+    // Nobody reads on (`duolo ls | head -1`): don't wait for servers to answer.
+    if output::closed() {
+        return;
+    }
     for (host, answer) in hosts.iter().zip(hosts::ask_all(hosts, args)) {
         println!("\n{}", tf("cli.onHost", &[("host", host)]));
         match answer {
@@ -1005,16 +1029,13 @@ fn hosted_action(engine: Engine, id: TaskId, action: PrCmd, by_bot: bool) -> Res
         if by_bot {
             bail!(UserError::ActionNeedsApproval { kind: "pr merge".into() });
         }
-        let target = hosted::Target {
-            repo: row.name.clone(),
-            number: pr.number,
-            url: pr.url.clone(),
-            head: pr.head.clone(),
-            base: pr.base.clone(),
-        };
+        let target = hosted::Target::of(&row.name, pr);
         let result =
             hosted::run(&engine, id, &target, hosted::Action::Merge { how: duolo_git::MergeHow::Merge, auto })?;
         println!("{}  {}", pr.url, t(if result.merged == Some(true) { "changes.prMerged" } else { "hosted.pending" }));
+        if result.merged == Some(true) {
+            duolo_engine::changes::merged_now(&engine, id, &target);
+        }
     } else {
         let mut engine = engine.into_inner().unwrap_or_else(|p| p.into_inner());
         let task = engine.state().task(id).ok_or(UserError::TaskNotFound)?;
@@ -1788,7 +1809,15 @@ fn clip(text: &str, width: usize) -> String {
 mod tests {
     use unicode_width::UnicodeWidthStr;
 
-    use super::{clip, pad};
+    use super::{clip, command_name, localized_command, pad};
+
+    #[test]
+    fn error_records_name_the_command_without_what_it_was_given() {
+        let name = |args: &[&str]| command_name(&localized_command().try_get_matches_from(args).unwrap());
+        assert_eq!(name(&["duolo", "automation", "ls"]), "cli.automation.ls");
+        assert_eq!(name(&["duolo", "new", "a secret"]), "cli.new");
+        assert_eq!(name(&["duolo"]), "cli");
+    }
 
     /// A title wider than its column (a CJK one) is cut to it, so the columns after it stay in line.
     #[test]

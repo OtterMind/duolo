@@ -284,6 +284,52 @@ fn says_that_the_connection_ended_when_ssh_doesnt() {
     assert!(!output.status.success() && said.contains("ssh:box"), "{output:?}");
 }
 
+/// `duolo diff ssh:box/1 | head -1` ends with `head`, not once the whole diff came over.
+#[test]
+fn a_diff_nobody_reads_on_ends() {
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join(".duolo/bin").join(duolo_host::rpc::build());
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = |path: PathBuf, text: &str| {
+        std::fs::write(&path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    script(home.path().join("ssh"), "#!/bin/sh\nfor command; do :; done\nexec sh -c \"$command\"\n");
+    script(bin.join("duolo"), "#!/bin/sh\nexec yes\n");
+    let launch = serde_json::json!({ "kind": "ssh", "target": "box", "mode": "system" });
+    let hosts = serde_json::json!({ "hosts": [{ "id": "ssh:box", "name": "box", "launch": launch }] });
+    std::fs::write(home.path().join("hosts.json"), hosts.to_string()).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(home.path().to_path_buf()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    );
+    let mut duolo = Command::new(env!("CARGO_BIN_EXE_duolo"))
+        .args(["diff", "ssh:box/1"])
+        .env("PATH", path.unwrap())
+        .env("HOME", home.path())
+        .env("DUOLO_HOME", home.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = [0; 2];
+    let read = duolo.stdout.take().unwrap().read_exact(&mut line);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        match duolo.try_wait().unwrap() {
+            Some(status) => break Some(status),
+            None if Instant::now() > deadline => break None,
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    if status.is_none() {
+        let _ = duolo.kill();
+        let _ = duolo.wait();
+    }
+    read.unwrap();
+    assert_eq!(&line, b"y\n");
+    assert!(status.expect("still copying").success());
+}
+
 /// A config that runs a command of its own at each login doesn't get in the way of Duolo's.
 #[test]
 fn runs_its_own_command_whatever_the_config_runs() {

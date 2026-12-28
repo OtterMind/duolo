@@ -134,29 +134,6 @@ struct AppUpdateReminder: View {
     }
 }
 
-/// Over the tab bar until answered: errors are reported to Duolo's developers. Nothing is sent before.
-struct ErrorReportsNotice: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        if model.errorReportsNotice {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(model.t("reports.notice")).font(.footnote)
-                HStack(spacing: 20) {
-                    Spacer()
-                    Button(model.t("reports.turnOff")) { model.setErrorReports(false) }.foregroundStyle(Color.secondary)
-                    Button(model.t("notice.ok")) { model.toldAboutErrorReports() }
-                }
-                .font(.footnote.weight(.semibold))
-            }
-            .padding(12)
-            .background(Palette.raised, in: .rect(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Palette.line))
-            .padding(.horizontal, 16).padding(.bottom, 8)
-        }
-    }
-}
-
 /// What was sent, exactly as it was.
 struct SentErrorReports: View {
     @Environment(AppModel.self) private var model

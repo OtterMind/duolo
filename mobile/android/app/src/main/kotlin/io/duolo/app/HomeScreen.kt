@@ -162,7 +162,6 @@ fun HomeScreen(
         if (!keyboard) {
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { barHeight = it.height }.graphicsLayer { translationY = slide }) {
                 if (shown != HomeTab.Settings) {
-                    ErrorReportsNotice()
                     AppUpdateReminder()
                     NotificationReminder()
                 }

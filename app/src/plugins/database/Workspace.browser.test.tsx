@@ -298,6 +298,29 @@ it("turns pages that hold different numbers of rows, and starts over with a new 
   }
 });
 
+it("starts Shift selection afresh on a shorter page and after running the query again", async () => {
+  const w = await open({ library: [entry("a", "A", { target: postgres })], run: many });
+  const pick = (row: number, shiftKey = false) =>
+    act(async () => void w.box.querySelector(`tr[data-row="${row}"] td`)!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, shiftKey })));
+  const selected = () => w.all('tr[aria-selected="true"] .db-rownum').map((el) => el.textContent);
+  try {
+    await w.query("SELECT * FROM items ORDER BY id");
+    await run(w);
+    await pick(199);
+    await pick(198, true);
+    expect(selected()).toEqual(["199", "200"]);
+    await w.press("Next page");
+    await pick(1, true);
+    expect(selected()).toEqual(["201", "202"]);
+    await pick(8);
+    await run(w);
+    await act(async () => void w.box.querySelector(".db-grid")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: true, bubbles: true })));
+    expect(selected()).toEqual(["1"]);
+  } finally {
+    await w.close();
+  }
+});
+
 it("asks for all of a value that was cut short, and says when another one is in its place", async () => {
   const whole = "long".repeat(300) + " and the end";
   let moved = false;
@@ -355,6 +378,19 @@ async function table(affected: (sql: string) => number, now: (string | null)[][]
   };
   return { w, cell, edit };
 }
+
+it("forgets a selection on a discarded row before extending it again", async () => {
+  const { w, cell } = await table(() => 1);
+  try {
+    await w.press("Add row");
+    await act(async () => void cell(2, 0).dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+    await w.press("Discard");
+    await act(async () => void cell(0, 0).dispatchEvent(new MouseEvent("mousedown", { bubbles: true, shiftKey: true })));
+    expect(w.all('tr[aria-selected="true"] .db-rownum').map((el) => el.textContent)).toEqual(["1"]);
+  } finally {
+    await w.close();
+  }
+});
 
 it("keeps changes to a table in the grid until they are saved, by key", async () => {
   const { w, cell, edit } = await table(() => 1);

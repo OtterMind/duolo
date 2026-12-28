@@ -32,7 +32,7 @@ const CSP =
 const SignIn = z.object({ email: z.string().trim().toLowerCase().email().max(254), otp: z.string().regex(/^\d{6}$/) });
 
 const Query = z.object({
-  /** The reader's own day: days are the users' local ones, and "today" is still being counted. */
+  /** The day in Beijing, wherever the reader is: days are the users' local ones, and "today" is still being counted. */
   today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((day) => plausible(day, Date.now())),
   range: z.enum(["7", "30", "90"]).transform(Number),
   platform: z.enum(["all", "mac", "windows", "linux"]),

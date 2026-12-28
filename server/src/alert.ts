@@ -51,8 +51,8 @@ const WORDS = {
   },
 };
 const SYSTEMS = { macos: "macOS", windows: "Windows", linux: "Linux", ios: "iOS", android: "Android" };
-/** Frames and names shown; the rest is at /v1/reports/groups/<id>. */
-const FRAMES = 6;
+/** Frames and names shown; the rest is at /v1/reports/groups/<id>. A panic's first eight or so only record it. */
+const FRAMES = 16;
 const NAMES = 5;
 
 function places(record: Record): string[] {

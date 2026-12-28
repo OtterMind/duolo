@@ -1,15 +1,18 @@
 //! `duolo status`：所有项目和任务现在怎么样，调度 bot 回答进度前先看这个。
 //! 实时状态（在写、等你、审阅中）由桌面应用写下，应用没开时只有记在状态里的（审阅结论、方案）。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use duolo_core::text::{format_elapsed, now_secs};
-use duolo_core::{t, tf, Automation, Decision, PlanStatus, Review, Task, TaskId, Verdict};
+use duolo_core::{t, tf, Automation, Decision, Plan, PlanStatus, Review, State, Task, TaskId, Verdict};
 use duolo_engine::dispatch::LiveTask;
 use duolo_engine::Engine;
 use serde_json::{json, Value};
 
 type Live = BTreeMap<TaskId, LiveTask>;
+
+/// How many of the latest plans the JSON has whatever became of them.
+const LATEST_PLANS: usize = 10;
 
 /// 给人看的。
 pub(crate) fn print(engine: &Engine, live: Option<&Live>) {
@@ -92,9 +95,24 @@ pub(crate) fn print_plans(engine: &Engine, waiting: bool) {
     }
 }
 
-/// 给调度 bot 读的。
+/// The plans worth reading with every status: waiting for approval, being started, with a task not archived yet, and
+/// the latest few. A plan is kept for every request ever made, so all of them would soon be most of the output;
+/// `duolo plan ls` lists them.
+fn current_plans(state: &State) -> Vec<&Plan> {
+    let tasks: HashSet<_> = state.tasks.iter().map(|task| task.id).collect();
+    // By its items: a plan may go on with a task that another one made, or nobody's plan did.
+    let open = |plan: &Plan| plan.items.iter().any(|i| i.created.or(i.task).is_some_and(|id| tasks.contains(&id)));
+    let earlier = state.plans.len().saturating_sub(LATEST_PLANS);
+    let kept = |(at, plan): &(usize, &Plan)| {
+        *at >= earlier || plan.status == PlanStatus::Proposed || plan.starting || open(plan)
+    };
+    state.plans.iter().enumerate().filter(kept).map(|(_, plan)| plan).collect()
+}
+
+/// What the dispatch bot reads.
 pub(crate) fn json(engine: &Engine, live: Option<&Live>) -> Value {
     let state = engine.state();
+    let plans = current_plans(state);
     let agents: Vec<Value> = engine
         .available_agents()
         .iter()
@@ -122,7 +140,8 @@ pub(crate) fn json(engine: &Engine, live: Option<&Live>) -> Value {
         "default_writer": engine.default_writer().0,
         "default_reviewer": engine.default_reviewer().0,
         "projects": projects,
-        "plans": state.plans,
+        "plans": plans,
+        "older_plans": state.plans.len() - plans.len(),
         "automations": state.automations.iter().map(automation_json).collect::<Vec<_>>(),
     })
 }
@@ -249,4 +268,37 @@ fn review_text(task: &Task, reviewing: bool) -> Option<String> {
         }
     };
     Some(format!("{} ({})", text, tf("review.round", &[("n", &r.round.max(1))])))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_has_the_plans_under_way_and_the_latest() {
+        let mut state = State::default();
+        for id in 1..=30 {
+            let status = if id == 2 { "proposed" } else { "approved" };
+            let plan = json!({ "id": id, "title": "Plan", "created_at": id, "items": [], "status": status });
+            state.plans.push(serde_json::from_value(plan).unwrap());
+        }
+        state.plans[4].starting = true;
+        let task = json!({
+            "id": 1, "project": "shop", "title": "Fix the cart", "prompt": "", "branch": "", "base": "main",
+            "worktree": "wt1", "created_at": 1, "agents": [], "plan": 8
+        });
+        state.tasks.push(serde_json::from_value(task).unwrap());
+        // Made by one plan, continued by a later one; the task of a third is archived.
+        for (at, item) in [
+            (7, json!({ "title": "Fix", "prompt": "", "created": 1 })),
+            (11, json!({ "title": "Test", "prompt": "", "task": 1, "created": 1 })),
+            (13, json!({ "title": "Gone", "prompt": "", "created": 9 })),
+        ] {
+            state.plans[at].items.push(serde_json::from_value(item).unwrap());
+        }
+        let ids = |state: &State| current_plans(state).iter().map(|p| p.id).collect::<Vec<_>>();
+        assert_eq!(ids(&state), [vec![2, 5, 8, 12], (21..=30).collect()].concat());
+        state.plans.truncate(3);
+        assert_eq!(ids(&state), [1, 2, 3]);
+    }
 }

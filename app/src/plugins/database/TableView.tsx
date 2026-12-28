@@ -130,7 +130,14 @@ export function TableView({ doc, update, connection, catalog, active, tools, onO
   }, [page, edits, keys, shown, first]);
   const count = countEdits(edits);
 
-  const change = (next: Edits) => update({ edits: next, passing: false });
+  const change = (next: Edits) => {
+    // Removing an unsaved row can move or drop the cells at the selected indices.
+    if (next.added.length < edits.added.length) {
+      setSelected([]);
+      setCursor(null);
+    }
+    update({ edits: next, passing: false });
+  };
   const set = (row: number, column: string, to: string | null) => {
     const { key, state } = rows[row];
     if (key === null || state === "removed") return;
@@ -204,7 +211,7 @@ export function TableView({ doc, update, connection, catalog, active, tools, onO
       if (done) await load(starts, columns!);
       setError(done ? t("db.savedSome", { done, count: statements.length, detail: why }) : why);
     } finally {
-      update({ edits: left });
+      change(left);
       setSaving(false);
     }
   };

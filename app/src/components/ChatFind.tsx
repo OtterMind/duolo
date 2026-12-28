@@ -127,10 +127,13 @@ export function ChatFind({ chat, column, version, onJump }: {
   }, [current, word, index]);
 
   if (!open) return null;
-  const close = () => {
-    setOpen(false);
+  const clearMatches = () => {
     setFound([]);
     seen.current = "";
+  };
+  const close = () => {
+    setOpen(false);
+    clearMatches();
     chat.current?.querySelector<HTMLElement>(".chat-input textarea")?.focus();
   };
   const step = (by: number) => found.length > 0 && setIndex((index + by + found.length) % found.length);
@@ -142,7 +145,11 @@ export function ChatFind({ chat, column, version, onJump }: {
         value={word}
         placeholder={t("chat.find")}
         aria-label={t("chat.find")}
-        onChange={(e) => setWord(e.target.value)}
+        onChange={(e) => {
+          // The old ranges must not count as a jump for the new word while its search is pending.
+          clearMatches();
+          setWord(e.target.value);
+        }}
         onKeyDown={(e) => {
           if (composing(e.nativeEvent)) return;
           if (e.key === "Escape") close();

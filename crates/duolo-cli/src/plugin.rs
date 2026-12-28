@@ -473,9 +473,9 @@ fn logs(paths: &Paths, id: &str, follow: bool) -> Result<()> {
     Ok(())
 }
 
-/// Polls the log once a second and prints what is new, until the user presses Ctrl-C.
+/// Polls the log once a second and prints what is new, until the user presses Ctrl-C or nobody reads it any more.
 fn follow_log(log: &PluginLog, mut seen: Vec<String>) {
-    loop {
+    while !crate::output::closed() {
         std::thread::sleep(Duration::from_secs(1));
         let now = log.tail(1000);
         for line in new_lines(&seen, &now) {

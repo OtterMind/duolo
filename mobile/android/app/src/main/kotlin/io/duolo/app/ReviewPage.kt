@@ -66,11 +66,17 @@ fun ReviewPage(id: Long, close: () -> Unit) {
             Label(t("mobile.review.title"), Modifier.align(Alignment.Center).semantics { heading() }, size = 17.sp, weight = FontWeight.SemiBold)
             HeaderButton(t("mobile.done"), Modifier.align(Alignment.CenterEnd), FontWeight.SemiBold, close)
         }
-        Column(
-            Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
-            Arrangement.spacedBy(12.dp),
-        ) {
-            if (row != null) ReviewContent(row)
+        val review = row?.task?.review
+        val picks = review?.let { rememberFindingPicks(id, it) }
+        // The bar keeps its height; the findings scroll in what is left above it.
+        Column(Modifier.navigationBarsPadding()) {
+            Column(
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 12.dp),
+                Arrangement.spacedBy(12.dp),
+            ) {
+                if (row != null) ReviewContent(row, picks)
+            }
+            if (row != null && row.state != TaskRow.State.Reviewing && review != null && picks != null) SendFindingsBar(row.task, review, picks)
         }
     }
     if (reviewAgain && row != null) ReviewSheet(row.task) { reviewAgain = false }
@@ -81,7 +87,7 @@ private fun HeaderButton(text: String, modifier: Modifier, weight: FontWeight = 
     Label(text, modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp), weight = weight, maxLines = 1)
 
 @Composable
-private fun ReviewContent(row: TaskRow) {
+private fun ReviewContent(row: TaskRow, picks: FindingPicks?) {
     val model = LocalModel.current
     val t = model.t
     val review = row.task.review
@@ -94,7 +100,7 @@ private fun ReviewContent(row: TaskRow) {
             Label("${t("state.reviewing")} · ${row.task.reviewer.name}", size = 14.sp, weight = FontWeight.Medium, color = palette.muted)
         }
         review == null -> Label(t("mobile.review.none"), size = 15.sp, color = palette.muted)
-        review.findings.isNotEmpty() -> FindingsSection(row.task, review)
+        review.findings.isNotEmpty() && picks != null -> FindingsSection(row.task, review, picks)
         else -> {
             val style = statusStyle(reviewState(review), t)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

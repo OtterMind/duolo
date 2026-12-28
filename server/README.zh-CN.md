@@ -96,7 +96,7 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `GET /v1/blobs/:id`、`DELETE /v1/blobs/:id` | 收件设备（或发送方）取加密的图片，存好以后删掉 |
 | `GET /v1/connect` | WebSocket 转发，协议见 `src/relay.ts` |
 | `GET /v1/voice` | WebSocket 语音识别，匿名会话也能用。只将录音交给豆包识别，丢弃旧版客户端附带的热词和对话，协议见 `src/voice.ts` |
-| `POST /v1/stats` | 选择分享的桌面端发来的使用统计，不用登录：`{ install, version, platform, days: [{ day, opened, active, tokens: [{ agent, input, cacheRead, cacheWrite, output }] }] }`。每天发的是总数，服务端保留最大值，重复发送没有影响。见[使用统计](#使用统计) |
+| `POST /v1/stats` | 没有关闭统计的桌面端发来的使用统计，不用登录：`{ install, version, platform, days: [{ day, opened, active, tokens: [{ agent, input, cacheRead, cacheWrite, output }] }] }`。每天发的是总数，服务端保留最大值，重复发送没有影响。见[使用统计](#使用统计) |
 | `GET /`、`/privacy`、`/terms`、`/support` | `PUBLIC_URL` 指向的网页（`src/site.ts`）。首页和支持页的文案在 `locales/` 的 `site.*`；隐私政策和使用条款是法律文本，在 `site/` 下，只有英文和简体中文 |
 | `GET /app` | 网站和桌面应用上的手机 App 二维码：iPhone 跳 App Store；Android 打开一页，可选 Google Play 或 `.apk`（中文或设了 `APK_DIR` 时 `.apk` 在前）；微信、QQ、钉钉、微博的内置浏览器提示在浏览器中打开；其他设备跳 `/download#phone` |
 | `GET /v1/app/latest` | 最新的手机 App，手机每天问一次，用来提示更新：`{ ios: { version, url } \| null, android: { version, url, sha256? } \| null }`。`ios` 是 App Store 上的版本（每小时查一次）；`android` 是 `/download/apk` 发的那个（`APK_DIR` 里的，没有时是最新发布的）。从 Google Play 装的 Android 不看它 |
@@ -106,7 +106,7 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 
 ## 使用统计
 
-用户选择分享后，桌面端会上报哪几天用过、Duolo 的任务里用了多少 Token（`src/stats.ts`、`crates/duolo-host/src/stats.rs`），保留 400 天。
+除非用户关闭，桌面端会上报哪几天用过、Duolo 的任务里用了多少 Token（`src/stats.ts`、`crates/duolo-host/src/stats.rs`），保留 400 天。
 
 管理员（`ADMIN_EMAILS`）在 `/admin/stats` 查看（`src/admin.ts`、`site/admin/`）：每天、7 天和 30 天的活跃安装数，新增安装，每天每个 Agent 的 Token，系统和版本分布，可以导出 CSV。页面只有汇总数字，没有安装编号，只做中文。也可以用 SQL 查看：
 
@@ -117,8 +117,8 @@ select * from stats_daily limit 30;
 select * from stats_daily_tokens order by day desc, total desc;
 ```
 
-- 一个安装是一台电脑，不是一个人。没有分享的用户不计入，而且谁都能向这个接口发送数据：数字只作估算。每个地址能新增的数据有上限（`src/stats.ts`），一个安装每天最多计 200 亿 Token，不在 `site/agents/names.json` 里的 Agent 计入 `other`。
-- 日期是用户当地的日期。各桌面端在之后某天再次上报后，当天的 Token 才完整；断网的最多晚 30 天。
+- 一个安装是一台电脑，不是一个人。关闭了统计的用户不计入，而且谁都能向这个接口发送数据：数字只作估算。每个地址能新增的数据有上限（`src/stats.ts`），一个安装每天最多计 200 亿 Token，不在 `site/agents/names.json` 里的 Agent 计入 `other`。
+- 日期是用户当地的日期；页面上的“今天”按北京时间算。各桌面端在之后某天再次上报后，当天的 Token 才完整；断网的最多晚 30 天。
 - 每套部署有自己的数据库，要把各处的数字加起来。
 
 ## 转发怎么保证送达

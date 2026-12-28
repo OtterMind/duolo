@@ -18,6 +18,13 @@ pub struct Target {
     pub base: String,
 }
 
+impl Target {
+    pub fn of(repo: &str, review: &Review) -> Self {
+        let (url, head, base) = (review.url.clone(), review.head.clone(), review.base.clone());
+        Self { repo: repo.to_string(), number: review.number, url, head, base }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Action {

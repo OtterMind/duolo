@@ -67,9 +67,11 @@ struct SignInView: View {
                     Text(t.error(failure.code)).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.bad)
                         .multilineTextAlignment(compact ? .leading : .center).padding(.top, 12)
                 }
-                if !compact {
+                if compact {
+                    SignInAgreement(server: server).padding(.top, 24)
+                } else {
                     VStack(spacing: 8) {
-                        PrivacyPolicyLink()
+                        if ErrorReport.isOfficial(server) { SignInAgreement(server: server).multilineTextAlignment(.center) } else { PrivacyPolicyLink() }
                         Text(t("mobile.pair.privacy")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.dim).multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity).padding(.top, 32)
@@ -205,5 +207,30 @@ struct SignInView: View {
             }
             working = false
         }
+    }
+}
+
+/// What signing in to a server of Duolo's developers agrees to; nothing for a server of the user's own.
+struct SignInAgreement: View {
+    @Environment(AppModel.self) private var model
+    let server: URL
+
+    var body: some View {
+        if ErrorReport.isOfficial(server) {
+            Text(text).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.dim).tint(Palette.greenText)
+        }
+    }
+
+    private var text: AttributedString {
+        let t = model.t
+        let markdown = t("mobile.signIn.agree", [
+            "terms": link(t("mobile.signIn.terms"), "/terms"), "privacy": link(t("mobile.signIn.privacy"), "/privacy"),
+        ])
+        return (try? AttributedString(markdown: markdown)) ?? AttributedString(markdown)
+    }
+
+    private func link(_ name: String, _ path: String) -> String {
+        let page = server.appending(path: path).appending(queryItems: [URLQueryItem(name: "lang", value: model.t.locale.identifier)])
+        return "[\(name)](\(page.absoluteString))"
     }
 }

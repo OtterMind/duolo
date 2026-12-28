@@ -413,10 +413,11 @@ export function FilesPanel({
 
   const startNaming = (next: Naming) => {
     setShowTree(true);
-    // The tree shows only what matches while filtering.
+    // Filtering temporarily opens matching paths. Keep the name input visible when the filter clears.
     setQuery("");
-    if (next.kind !== "rename" && next.at) {
-      const folders = next.at.split("/").map((_, i, all) => all.slice(0, i + 1).join("/"));
+    const folder = next.kind === "rename" ? parentOf(next.at) : next.at;
+    if (folder) {
+      const folders = folder.split("/").map((_, i, all) => all.slice(0, i + 1).join("/"));
       setExpanded((prev) => new Set([...prev, ...folders]));
     }
     setNaming(next);

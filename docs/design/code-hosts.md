@@ -34,6 +34,12 @@ A review's files, people and stack load on demand: one paged files call (GitHub 
 
 Verified against CE 14.10.5 and 19.7. Before 15.7 there is no `merge_requests/:iid/diffs`, so the files fall back to `changes`, whose `overflow` marks a cut list. `detailed_merge_status` (15.6) falls back to `merge_status`, `draft` (14.0) to `work_in_progress`, and the auto-merge flag is read from `merge_when_pipeline_succeeds`. glab reports errors as `glab: HTTP 404` on older servers and `(HTTP 404)` on newer ones; both are recognised.
 
+### After a merge
+
+A merge on the code host changes nothing in the local repository, so the task's changes would still count what went in. When the desktop or `duolo serve` sees that a review is merged (the Changes panel's lookup, a merge from Duolo, the background watch), `changes::merged` fetches the remote branch the task's base tracks: in the background, once per review and base, with two more tries when it fails or the merge isn't there yet, and not at all when the branch has the review's head. `duolo pr merge` fetches once before it ends, for 10 seconds at most. git runs in the repository's own folder, so the worktree can be closed meanwhile, and no local branch moves. The count goes by the refs (`diffs.rs`) and drops to what is left.
+
+It stays after a squashed or rebased merge, whose commits are not the task's; when the review went into another branch than the task's base tracks (a stacked review moved to main, a fork); and when nobody looks at the review (no open Changes panel, no watch).
+
 ## Comparison with Orca
 
 Compared with the local Orca 1.4.214 sources under `src/main/ipc/source-control`, `src/main/github`, `src/main/gitlab` and `src/main/source-control`. This table distinguishes the task review flow from the rest of Orca's work-item and repository tools.

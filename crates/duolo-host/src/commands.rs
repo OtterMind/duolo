@@ -1099,7 +1099,14 @@ host_commands! {
     /// Each of the task's repositories with its branch's pull request and how its checks went. Called
     /// when the user looks, not polled.
     fn task_pull_requests(host, task: u64) -> Vec<view::RepoPrView> {
-        Ok(duolo_engine::changes::task_pull_requests(&host.engine, TaskId(task))?
+        let repos = duolo_engine::changes::task_pull_requests(&host.engine, TaskId(task))?;
+        for (repo, pr) in repos.iter().filter_map(|r| Some((r, r.pr.as_ref()?))) {
+            if pr.state == duolo_git::ReviewState::Merged {
+                let review = duolo_engine::hosted::Target::of(&repo.name, pr);
+                duolo_engine::changes::merged(&host.engine, TaskId(task), &review);
+            }
+        }
+        Ok(repos
             .into_iter()
             .map(|r| view::RepoPrView {
                 name: r.name,
@@ -1132,7 +1139,11 @@ host_commands! {
     }
 
     fn hosted_review(host, task: u64, target: duolo_engine::hosted::Target, action: duolo_engine::hosted::Action) -> view::HostedResult {
-        duolo_engine::hosted::run(&host.engine, TaskId(task), &target, action).map(view::HostedResult::from)
+        let outcome = duolo_engine::hosted::run(&host.engine, TaskId(task), &target, action)?;
+        if outcome.merged == Some(true) {
+            duolo_engine::changes::merged(&host.engine, TaskId(task), &target);
+        }
+        Ok(view::HostedResult::from(outcome))
     }
 
     /// Which remote branches a pull request can go to, and the default.

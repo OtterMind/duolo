@@ -9,6 +9,7 @@ struct ReviewPage: View {
     @Environment(\.dismiss) private var dismiss
     let id: Int64
     @State private var reviewAgain = false
+    @State private var picks = FindingPicks()
 
     var body: some View {
         let t = model.t
@@ -20,6 +21,11 @@ struct ReviewPage: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20).padding(.vertical, 12)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let row, row.state != .reviewing, let review = row.task.review {
+                    SendFindingsBar(task: row.task, review: review, picks: $picks)
+                }
             }
             .background(Palette.bg)
             .navigationTitle(t("mobile.review.title"))
@@ -61,7 +67,8 @@ struct ReviewPage: View {
                     issues: review.issues)
                 if let output = model.reviewOutput(row.task, review) { reviewText(row, review, output) }
             } else {
-                FindingsSection(task: row.task, review: review)
+                // A new round starts over: what was opened in the last one is folded away.
+                FindingsSection(task: row.task, review: review, picks: $picks).id(review.round)
             }
         } else {
             Text(t("mobile.review.none")).font(.app(15)).foregroundStyle(Palette.muted)

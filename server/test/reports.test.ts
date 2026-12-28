@@ -120,6 +120,9 @@ it("groups a panic with a message across versions, and tells different failures 
   const panic = contract.accepted[0].record as Extract<ErrorRecord, { kind: "panic" }>;
   const later = { ...panic, version: "0.4.0", at: "crates/duolo-core/src/log.rs:40:5" };
   expect(groupOf(later).id).toBe(groupOf(panic).id);
+  const numbered = { ...panic, message: "os error 32" };
+  expect(groupOf({ ...numbered, at: later.at }).id).not.toBe(groupOf(numbered).id);
+  expect(groupOf({ ...numbered, message: "os error 28" }).id).not.toBe(groupOf(numbered).id);
   const failure = contract.accepted[2].record as Extract<ErrorRecord, { kind: "failure" }>;
   expect(groupOf({ ...failure, cause: "io.NotFound" }).id).not.toBe(groupOf(failure).id);
 });

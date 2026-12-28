@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import { AtSign, BarChart3, Copy, Download, Rows4, Table2 } from "lucide-react";
 import { errorMessage, useT } from "../../i18n";
 import type { DatabaseConnection, DatabaseResult } from "./api";
@@ -31,6 +31,8 @@ export function ResultView({ connection, report, onChange, onReference, onKeep, 
   const starts = report.starts ?? [0];
   const first = starts[starts.length - 1];
   const [cursor, setCursor] = useState<Cell | null>(null);
+  // Both turning a page and running a query again replace the rows.
+  useLayoutEffect(() => setCursor(null), [result]);
   const [chart, setChart] = useState(false);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<{ result: DatabaseResult; cell: Cell } | null>(null);
@@ -98,7 +100,6 @@ export function ResultView({ connection, report, onChange, onReference, onKeep, 
             starts={starts}
             onError={setError}
             onPage={(page, from) => {
-              setCursor(null);
               onChange({ ...report, id: crypto.randomUUID(), time: Date.now() / 1000, selected: undefined, result: page, starts: from });
             }}
           />

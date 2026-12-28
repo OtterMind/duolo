@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
-import { ErrorReportsNotice, ErrorReportSettings, LogsDialog } from "./ErrorReports";
+import { ErrorReportSettings, LogsDialog } from "./ErrorReports";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -23,25 +23,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("tells about error reports only until answered", async () => {
+it("reports errors until turned off", async () => {
   const state = vi.spyOn(api, "errorReports").mockResolvedValue("on");
-  await show(<ErrorReportsNotice key="on" onError={vi.fn()} />);
-  expect(host.querySelector(".reports-notice")).toBeNull();
-
-  state.mockResolvedValue("untold");
-  const told = vi.spyOn(api, "errorReportsTold").mockResolvedValue();
-  await show(<ErrorReportsNotice key="untold" onError={vi.fn()} />);
-  await click("OK");
-  expect(told).toHaveBeenCalledOnce();
-  expect(host.querySelector(".reports-notice")).toBeNull();
-});
-
-it("turns error reports off from the notice", async () => {
-  vi.spyOn(api, "errorReports").mockResolvedValue("untold");
   const set = vi.spyOn(api, "setErrorReports").mockResolvedValue();
-  await show(<ErrorReportsNotice onError={vi.fn()} />);
-  await click("Turn off");
+  await show(<ErrorReportSettings onError={vi.fn()} />);
+  const toggle = host.querySelector<HTMLInputElement>(".switch")!;
+  expect(toggle.checked).toBe(true);
+  state.mockResolvedValue("off");
+  await act(async () => toggle.click());
   expect(set).toHaveBeenCalledWith(false);
+  expect(toggle.checked).toBe(false);
 });
 
 it("says why errors aren't reported when it isn't the user's choice", async () => {

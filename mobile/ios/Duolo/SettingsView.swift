@@ -70,7 +70,7 @@ struct SettingsView: View {
                 }
                 Section {
                     Toggle(t("reports.toggle"), isOn: Binding(
-                        get: { model.errorReportsOn && model.errorReportsServer != nil }, set: { model.setErrorReports($0) }))
+                        get: { model.errorReportsOn && model.errorReportsAgreed && model.errorReportsServer != nil }, set: { model.setErrorReports($0) }))
                         .disabled(model.errorReportsServer == nil)
                     Button(t("reports.sent")) { showReports = true }.foregroundStyle(Color.primary)
                 } footer: {

@@ -2103,12 +2103,6 @@ pub async fn set_error_reports(app: AppHandle, on: bool) -> Res<()> {
     blocking(app, move |state| duolo_host::reports::set_enabled(state, on)).await
 }
 
-/// The user saw that errors are sent.
-#[tauri::command]
-pub fn error_reports_told(state: State<'_, AppState>) -> Res<()> {
-    Ok(duolo_host::reports::told(&state)?)
-}
-
 #[tauri::command]
 pub fn sent_error_reports(state: State<'_, AppState>) -> Vec<duolo_core::reports::Sent> {
     duolo_host::reports::history(&state)
@@ -2245,9 +2239,9 @@ pub fn set_keep_awake(app: AppHandle, on: bool) -> Res<()> {
 pub fn usage_sharing(app: AppHandle) -> view::UsageSharingView {
     let state = app.state::<AppState>();
     let engine = state.engine();
-    let settings = Settings::load(&engine.paths().settings_file()).unwrap_or_default();
+    let settings = Settings::load(&engine.paths().settings_file()).unwrap_or_else(|_| Settings::lost());
     view::UsageSharingView {
-        on: settings.share_usage,
+        on: settings.shares_usage(),
         available: duolo_host::stats::available(&engine.config().server),
     }
 }
@@ -2258,6 +2252,23 @@ pub fn set_share_usage(app: AppHandle, on: bool) -> Res<()> {
     Settings::update(&paths.settings_file(), |s| s.share_usage = Some(on))?;
     if !on {
         duolo_host::stats::forget(&paths)?;
+    }
+    Ok(())
+}
+
+/// Whether Duolo quit during the first-run guide: it opens again.
+#[tauri::command]
+pub fn first_run_unfinished(app: AppHandle) -> bool {
+    let path = app.state::<AppState>().paths().settings_file();
+    Settings::load(&path).is_ok_and(|s| s.first_run_over == Some(false))
+}
+
+/// The UI started without the first-run guide or it was left (`over`), or it opened.
+#[tauri::command]
+pub fn set_first_run_over(app: AppHandle, over: bool) -> Res<()> {
+    let path = app.state::<AppState>().paths().settings_file();
+    if Settings::load(&path)?.first_run_over != Some(over) {
+        Settings::update(&path, |s| s.first_run_over = Some(over))?;
     }
     Ok(())
 }
@@ -2429,14 +2440,6 @@ pub async fn next_desktop_prompt(app: AppHandle) -> Res<Option<view::DesktopProm
             if Settings::load(&path)?.login_offer_pending && !crate::platform::launch_at_login(&app_id) {
                 return Ok(Some(view::DesktopPrompt::Login));
             }
-        }
-        // New users choose at the end of the first run, before they have a task.
-        let engine = state.engine();
-        if !engine.state().tasks.is_empty()
-            && duolo_host::stats::available(&engine.config().server)
-            && Settings::load(&engine.paths().settings_file())?.share_usage.is_none()
-        {
-            return Ok(Some(view::DesktopPrompt::ShareUsage));
         }
         Ok(None)
     })

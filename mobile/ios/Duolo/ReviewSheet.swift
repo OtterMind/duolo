@@ -106,23 +106,11 @@ struct EarlierRounds: View {
     var body: some View {
         let t = model.t
         VStack(alignment: .leading, spacing: 8) {
-            Button { withAnimation { open.toggle() } } label: {
-                HStack(spacing: 4) {
-                    Icon(open ? "chevron-down" : "chevron-right", size: 14)
-                    Text(t("review.earlier", ["n": "\(rounds.count)"]))
-                }
-                .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted).frame(minHeight: 44).contentShape(Rectangle())
-            }
+            Fold(title: t("review.earlier", ["n": "\(rounds.count)"]), open: open) { open.toggle() }
             if open {
                 ForEach(rounds.reversed(), id: \.self) { round in
                     VStack(alignment: .leading, spacing: 8) {
-                        Button { withAnimation { shown = shown == round ? nil : round } } label: {
-                            HStack(spacing: 4) {
-                                Icon(shown == round ? "chevron-down" : "chevron-right", size: 12)
-                                Text(t("review.round", ["n": "\(round)"]))
-                            }
-                            .font(.app(14, .medium)).frame(minHeight: 40).contentShape(Rectangle())
-                        }
+                        Fold(title: t("review.round", ["n": "\(round)"]), open: shown == round) { shown = shown == round ? nil : round }
                         if shown == round { content(round) }
                     }
                 }
@@ -156,7 +144,9 @@ struct EarlierRounds: View {
             if review.findings.isEmpty {
                 MarkdownText(ReviewText.body(output))
             } else {
-                ForEach(review.findings) { finding in FindingRow(finding: finding, decide: nil) }
+                VStack(spacing: 0) {
+                    ForEach(review.findings) { finding in FindingRow(finding: finding, decide: nil) }
+                }
             }
         }
     }

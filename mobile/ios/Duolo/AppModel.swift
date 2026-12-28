@@ -83,7 +83,7 @@ final class AppModel {
     // MARK: Error reports (AppModel+Reports.swift)
 
     var errorReportsOn = true
-    var errorReportsTold = false
+    var errorReportsAgreed = false
     @ObservationIgnored let errorReports = ErrorReportQueue(file: .applicationSupportDirectory.appending(path: "reports.json"))
     @ObservationIgnored let crashes = CrashReceiver()
 

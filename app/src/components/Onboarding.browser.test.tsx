@@ -21,7 +21,7 @@ beforeEach(async () => {
   for (const name of Object.keys(api) as (keyof typeof api)[]) {
     if (typeof api[name] === "function") vi.spyOn(api, name as never).mockReturnValue(new Promise(() => {}) as never);
   }
-  vi.spyOn(api, "usageSharing").mockResolvedValue({ on: null, available: true });
+  vi.spyOn(api, "usageSharing").mockResolvedValue({ on: true, available: true });
   vi.spyOn(api, "setShareUsage").mockResolvedValue();
   done = vi.fn();
   const adder = {} as never;
@@ -47,14 +47,15 @@ it("shares usage statistics, shown on, when the user is done", async () => {
   expect(done).toHaveBeenCalled();
 });
 
-it("takes skipping the step as no answer", async () => {
+it("leaves the default when the step is skipped", async () => {
   await click(button(".onboard-skip"));
   expect(done).toHaveBeenCalled();
   expect(api.setShareUsage).not.toHaveBeenCalled();
 });
 
-it("keeps a choice made before skipping", async () => {
+it("saves a choice at once, however the guide is left", async () => {
   await click(toggle());
-  await click(button(".onboard-skip"));
   expect(api.setShareUsage).toHaveBeenCalledWith(false);
+  await click(button(".onboard-skip"));
+  expect(api.setShareUsage).toHaveBeenCalledTimes(1);
 });

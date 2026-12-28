@@ -89,6 +89,7 @@ export const HERE: Record<string, (args: Args, call: Call) => unknown> = {
   background_settings: (): BackgroundSettings => ({ launchAtLogin: false, loginAsked: true, keepAwake: false }),
   quit_options: (): QuitOptions => ({ live: 0, kept: 0, keeps: false, remembered: null, phones: 0, automations: 0 }),
   offline_summary: (): OfflineSummary => ({ sleep: 0, update: 0, quit: 0, crash: 0 }),
+  first_run_unfinished: no,
   usage_sharing: (): UsageSharing => ({ on: false, available: false }),
   notification_settings: (): NotificationSettings => ({
     needsYou: false, done: false, permission: "unknown", microphone: "unknown", accessibility: "unknown",
@@ -123,12 +124,12 @@ export const ABSENT = new Set([
   "host_end_forward", "host_forward", "host_forwards", "host_log", "host_open_terminal", "host_open_vscode",
   "host_put_images", "host_reconnect", "host_remove", "host_reveal", "host_stop_agents", "host_update",
   // The computer the desktop app runs on: its windows, files, settings and updates.
-  "delete_diagnostics", "diagnostics", "dismiss_agent_update", "error_reports", "error_reports_told", "export_csv",
+  "delete_diagnostics", "diagnostics", "dismiss_agent_update", "error_reports", "export_csv",
   "go_background", "install_update", "open_agent_app", "open_document", "open_system_settings", "open_terminal",
   "quit", "quit_seen", "request_full_quit", "request_system_permission", "reveal", "send_diagnostics",
   "sent_diagnostics", "sent_error_reports", "set_auto_check_updates", "set_check_agent_updates", "set_error_reports",
   "set_keep_awake", "set_launch_at_login", "set_login_asked", "set_notification_settings",
-  "set_on_quit", "set_share_usage", "set_storage_location", "set_agent_location",
+  "set_on_quit", "set_share_usage", "set_first_run_over", "set_storage_location", "set_agent_location",
   // The side panel's browser: `localhost` there would be the user's own computer, not the server.
   "refuses_frames",
   // Editing files, the notes page.

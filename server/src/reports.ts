@@ -131,9 +131,14 @@ export function groupOf(record: Record): { id: string; title: string } {
   const [key, title]: [unknown[], string] = (() => {
     switch (record.kind) {
       case "panic":
-        // Without the line: code above moves it from version to version.
+        // Without the line: code above moves it from version to version. The system's error number (`os error 32`)
+        // says too little to go without it.
         return [
-          [record.at.replace(/:\d+:\d+$/, ""), record.message ?? "", record.message ? "" : record.at],
+          [
+            record.at.replace(/:\d+:\d+$/, ""),
+            record.message ?? "",
+            record.message && !/^os error -?\d+$/.test(record.message) ? "" : record.at,
+          ],
           `panic at ${record.at}${record.message ? `: ${record.message}` : ""}`,
         ];
       case "ui": {

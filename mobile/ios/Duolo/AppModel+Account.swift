@@ -125,6 +125,7 @@ extension AppModel {
     }
 
     private func signedIn(_ account: Account) async {
+        if ErrorReport.isOfficial(account.server) { agreeToErrorReports() }
         keep(account)
         await adoptComputers(account)
     }

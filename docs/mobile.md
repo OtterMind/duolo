@@ -502,7 +502,7 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
 
 ## 错误报告
 
-崩溃按 `mobile/contract/reports.json` 的格式发给 Duolo 的开发者，两端行为一致：用户看过提示前不发，设置里能关、能看发送过的内容，
+崩溃按 `mobile/contract/reports.json` 的格式发给 Duolo 的开发者，两端行为一致：登录页写明登录即同意发送，用户登录官方服务器或在设置里打开之前不发，不弹提示；设置里能关、能看发送过的内容，
 一天最多一次，用自托管服务器时不发。见 [error-reporting.md](error-reporting.md)。
 
 ## 多语言

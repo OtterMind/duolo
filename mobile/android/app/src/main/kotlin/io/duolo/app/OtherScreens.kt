@@ -326,7 +326,7 @@ fun SettingsScreen(addComputer: () -> Unit, accounts: () -> Unit) {
                         Label(t(if (model.errorReportsPossible) "reports.toggleHint" else "reports.otherServer"), size = 13.sp, color = palette.dim)
                     }
                     Switch(
-                        model.errorReportsOn && model.errorReportsPossible, model::setErrorReports,
+                        model.errorReportsOn && model.errorReportsAgreed && model.errorReportsPossible, model::setErrorReports,
                         Modifier.semantics { contentDescription = t("reports.toggle") }, enabled = model.errorReportsPossible,
                         colors = SwitchDefaults.colors(checkedTrackColor = palette.green, checkedThumbColor = Color.White),
                     )

@@ -257,6 +257,19 @@ it("shows Markdown beside its source, following the typing", async () => {
   await until(() => host.querySelector(".files-doc h2")?.textContent === "More");
 });
 
+it("renames a file found by filtering inside a collapsed folder", async () => {
+  await render();
+  const input = host.querySelector<HTMLInputElement>(".files-filter")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "app.ts");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await menu("app.ts", "Rename");
+  expect(input.value).toBe("");
+  await giveName("main.ts");
+  expect(row("main.ts").title).toBe("src/main.ts");
+});
+
 it("makes, renames and deletes files in the tree", async () => {
   await render();
   await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="New file"]')!.click());

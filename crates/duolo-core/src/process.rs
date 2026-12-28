@@ -463,14 +463,13 @@ fn find_to_run(program: &OsStr) -> Option<PathBuf> {
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     COMMANDS.set(COMMANDS.get() + 1);
     let program = resolve(program);
-    #[allow(unused_mut)]
     let mut cmd = match npm_shim(&program) {
         Some((node, script)) => {
-            let mut cmd = Command::new(node);
+            let mut cmd = native_command(node);
             cmd.arg(script);
             cmd
         }
-        None => Command::new(program),
+        None => native_command(program),
     };
     if let Some(path) = search_path() {
         cmd.env("PATH", path);
@@ -480,6 +479,12 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     for name in removed {
         cmd.env_remove(name);
     }
+    cmd
+}
+
+fn native_command(program: impl AsRef<OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -506,8 +511,7 @@ pub struct OneShot {
     pub env: Vec<(String, String)>,
     /// 运行前关掉不在允许名单里的功能（见 [`FeatureGate`]）。
     pub features: Option<FeatureGate>,
-    /// Turns off the MCP servers the user set up for it that aren't allowed, the same way: they run outside its
-    /// sandbox, so a read-only run must not start them.
+    /// MCP servers run outside the sandbox. Verify they are all off before spawning.
     pub mcp_servers: Option<FeatureGate>,
     /// Small files it is pointed at (name, content), e.g. a settings file that turns hooks off: written under
     /// Duolo's data folder before it runs, and `{files}` in [`OneShot::env`] values and in its arguments is that
@@ -562,21 +566,21 @@ pub struct FeatureGate {
     pub allow: Vec<String>,
     /// 关掉一个功能的参数，`{feature}` 换成功能名。
     pub disable: Vec<String>,
-    /// Asks every time rather than once per version of the program: what it lists follows the user's own settings
-    /// (the MCP servers they added), not the program.
-    pub fresh: bool,
+    /// Run options that also apply to the MCP listing, each followed by its value.
+    pub config_flags: Vec<String>,
+    /// Diagnostic for a listed server without a configured transport, and the extra arguments to supply it.
+    pub missing_transport: String,
+    pub fallback: Vec<String>,
 }
 
+mod mcp;
+#[cfg(test)]
+mod mcp_tests;
+
 impl FeatureGate {
-    /// 要关掉的功能的参数。列不出来时为空（还有命令本身写死的限制）。A fresh listing is asked as `run` will
-    /// run (its account's variables, its folder): another account may have other servers, and turning off one it
-    /// doesn't have fails the run.
-    pub fn disable_args(&self, program: &str, run: &OneShot, dir: Option<&std::path::Path>) -> Vec<String> {
-        let listing = if self.fresh {
-            probe_fresh(program, &self.list, run, dir)
-        } else {
-            probe(program, &self.list, PROBE_TIMEOUT)
-        };
+    /// Version-keyed features retain their best-effort compatibility checks.
+    pub fn disable_args(&self, program: &str) -> Vec<String> {
+        let listing = probe(program, &self.list, PROBE_TIMEOUT);
         if listing.is_none() {
             eprintln!("cannot list what to turn off with {program} {}: running it as it is", self.list.join(" "));
         }
@@ -586,10 +590,7 @@ impl FeatureGate {
             .into_iter()
             .filter(|name| !self.allow.contains(name))
             .collect();
-        // What a fresh listing names (the user's MCP servers) can always be turned off; a program's own list may name
-        // features it won't take a setting for (Codex 0.175 lists `pets`), which would fail the whole run.
-        let names = if self.fresh { names } else { self.accepted(program, names) };
-        names.iter().flat_map(|name| self.args_for(name)).collect()
+        self.accepted(program, names).iter().flat_map(|name| self.args_for(name)).collect()
     }
 
     fn args_for(&self, name: &str) -> Vec<String> {
@@ -623,9 +624,8 @@ impl FeatureGate {
     }
 
     /// `names` without the ones `ok` refuses, the whole set having been refused already: halves that pass are kept
-    /// whole, so finding the one or two refused takes a few runs, not one per feature. When every one is refused the
-    /// check itself is what fails (a broken config, a listing that won't take settings), so all of them stay in and
-    /// the run fails as it would have, rather than start with everything on.
+    /// whole, so finding the one or two refused takes a few runs, not one per feature. When every one is refused:
+    /// the check itself may be broken, so keep the settings and let the run fail.
     fn refusing(program: &str, names: Vec<String>, ok: &dyn Fn(&[String]) -> bool) -> Vec<String> {
         fn split(names: &[String], ok: &dyn Fn(&[String]) -> bool) -> Vec<String> {
             if names.len() == 1 {
@@ -666,14 +666,6 @@ type AcceptedCache =
 fn accepted_cache() -> &'static AcceptedCache {
     static CACHE: std::sync::OnceLock<AcceptedCache> = std::sync::OnceLock::new();
     CACHE.get_or_init(Default::default)
-}
-
-/// Like [`probe`], without remembering: asked again every time, with `run`'s environment and in `dir`.
-fn probe_fresh(program: &str, args: &[String], run: &OneShot, dir: Option<&std::path::Path>) -> Option<String> {
-    let argv: Vec<String> = std::iter::once(program.to_string()).chain(args.iter().cloned()).collect();
-    let ask = OneShot { argv, env: run.env.clone(), env_remove: run.env_remove.clone(), ..OneShot::default() };
-    let (status, out) = output_within(Prompted::new_in(&ask, None, dir)?, PROBE_TIMEOUT).ok()?;
-    status.success().then_some(out)
 }
 
 /// 问程序一件事（版本号、功能列表）最长等多久。
@@ -727,10 +719,12 @@ pub fn remember(program: &str, args: &[String], output: &str) -> Option<String> 
     Some(output.to_string())
 }
 
-/// `<功能名> … <true|false>` 的行里开着的功能名。
+fn name_ok(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Names enabled in a feature or server listing.
 fn parse_enabled(listing: &str) -> Vec<String> {
-    let name_ok =
-        |name: &str| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     // Or a JSON array of `{"name": …, "enabled": true|false}` (Codex's `mcp list --json`).
     if let Ok(serde_json::Value::Array(items)) = serde_json::from_str(listing.trim()) {
         return items
@@ -780,9 +774,8 @@ pub struct Prompted {
     pub cmd: Command,
     /// 要写进标准输入的提示词。
     stdin: Option<String>,
-    /// Why its [`OneShot::files`] could not be written: then it is not started (they may be what keeps it safe,
-    /// e.g. a settings file that turns hooks off).
-    files_failed: Option<crate::UserError>,
+    /// A failed safety check prevents spawning the agent.
+    startup_error: Option<crate::UserError>,
 }
 
 impl Prompted {
@@ -810,7 +803,7 @@ impl Prompted {
         for key in &one.env_remove {
             cmd.env_remove(key);
         }
-        let mut files_failed = None;
+        let mut startup_error = None;
         let mut folder = String::new();
         if !one.files.is_empty() {
             let failed = |path: &std::path::Path, detail: String| crate::UserError::AgentFilesFailed {
@@ -820,28 +813,33 @@ impl Prompted {
             match files {
                 Some(base) => match write_files(base, &one.files) {
                     Ok(dir) => folder = dir.display().to_string(),
-                    Err((path, err)) => files_failed = Some(failed(&path, err.to_string())),
+                    Err((path, err)) => startup_error = Some(failed(&path, err.to_string())),
                 },
                 None => {
                     let why = crate::tf("process.dataFolderUnknown", &[("var", &crate::paths::HOME_ENV)]);
-                    files_failed = Some(failed(std::path::Path::new("agent-files"), why));
+                    startup_error = Some(failed(std::path::Path::new("agent-files"), why));
                 }
             }
         }
-        cmd.args(one.argv.iter().skip(1).map(|arg| arg.replace("{files}", &folder)));
+        let mut args: Vec<_> = one.argv.iter().skip(1).map(|arg| arg.replace("{files}", &folder)).collect();
         let env: Vec<(String, String)> =
             one.env.iter().map(|(k, v)| (k.clone(), v.replace("{files}", &folder))).collect();
-        // Asking the agent which features it has starts it: not when it would not be started anyway.
-        if files_failed.is_none() {
-            let run = OneShot { env: env.clone(), env_remove: one.env_remove.clone(), ..OneShot::default() };
-            for gate in one.features.iter().chain(&one.mcp_servers) {
-                cmd.args(gate.disable_args(one.program(), &run, dir));
-            }
-        }
         cmd.envs(env);
         if let Some(dir) = dir {
             cmd.current_dir(dir).env("PWD", dir);
         }
+        if startup_error.is_none() {
+            if let Some(features) = &one.features {
+                args.extend(features.disable_args(one.program()));
+            }
+            if let Some(gate) = &one.mcp_servers {
+                match gate.verified_args(&cmd, &args) {
+                    Ok(disable) => args.extend(disable),
+                    Err(error) => startup_error = Some(error),
+                }
+            }
+        }
+        cmd.args(args);
         let mut stdin = None;
         match prompt {
             Some(prompt) if batch => {
@@ -859,7 +857,7 @@ impl Prompted {
             None => {}
         }
         cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
-        Self { cmd, stdin, files_failed }
+        Self { cmd, stdin, startup_error }
     }
 
     /// Sends the supplied request through the same pipe on all platforms.
@@ -877,7 +875,7 @@ impl Prompted {
 
     /// 启动，连同它之后启动的子进程一起管理（见 [`spawn_tree`]）。
     pub fn spawn(mut self) -> io::Result<(Child, ProcessTree)> {
-        if let Some(why) = self.files_failed {
+        if let Some(why) = self.startup_error {
             return Err(io::Error::other(why));
         }
         let (mut child, tree) = spawn_tree(&mut self.cmd)?;
@@ -1059,19 +1057,17 @@ fn collect_tree_output(cmd: &mut Command, input: Option<&[u8]>, timeout: Duratio
         let _ = child.wait();
         return Err(io::ErrorKind::TimedOut.into());
     };
-    let stdout = stdout.join().unwrap_or_default();
-    let stderr = stderr.join().unwrap_or_default();
+    let stdout = stdout.join().map_err(|_| io::ErrorKind::BrokenPipe)??;
+    let stderr = stderr.join().map_err(|_| io::ErrorKind::BrokenPipe)??;
     Ok(std::process::Output { status, stdout, stderr })
 }
 
 /// Reads a child's pipe to the end on a thread of its own.
-fn read_all(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+fn read_all(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<io::Result<Vec<u8>>> {
     std::thread::spawn(move || {
         let mut out = Vec::new();
-        if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_end(&mut out);
-        }
-        out
+        pipe.ok_or(io::ErrorKind::BrokenPipe)?.read_to_end(&mut out)?;
+        Ok(out)
     })
 }
 
@@ -1563,7 +1559,7 @@ mod tests {
             list: vec![prog.display().to_string(), "features".into(), "list".into()],
             allow: vec!["shell_tool".into()],
             disable: vec!["-c".into(), "features.{feature}=false".into()],
-            fresh: false,
+            ..Default::default()
         };
         let one = OneShot {
             argv: vec!["sh".into(), "-c".into(), "echo \"$*\"".into(), "sh".into(), "exec".into()],
@@ -1591,12 +1587,12 @@ mod tests {
             list: vec![prog.display().to_string(), "features".into(), "list".into()],
             allow: Vec::new(),
             disable: vec!["-c".into(), "features.{feature}=false".into()],
-            fresh: false,
+            ..Default::default()
         };
-        let args = gate.disable_args("sh", &OneShot::default(), None);
+        let args = gate.disable_args("sh");
         assert_eq!(args.join(" "), "-c features.apps=false -c features.hooks=false");
         // Asked again (as on the next run), the answer is the same.
-        assert_eq!(gate.disable_args("sh", &OneShot::default(), None), args);
+        assert_eq!(gate.disable_args("sh"), args);
     }
 
     /// A listing that fails with any setting at all (a broken config) says nothing about the features: they are all
@@ -1613,55 +1609,9 @@ mod tests {
             list: vec![prog.display().to_string(), "features".into(), "list".into()],
             allow: Vec::new(),
             disable: vec!["-c".into(), "features.{feature}=false".into()],
-            fresh: false,
-        };
-        assert_eq!(
-            gate.disable_args("sh", &OneShot::default(), None).join(" "),
-            "-c features.apps=false -c features.hooks=false"
-        );
-    }
-
-    /// MCP servers the user added run outside the sandbox: listed as JSON each time, the ones on are turned off.
-    /// They are listed as the run will run, with its account's variables and in its folder: another account has
-    /// other servers.
-    #[cfg(unix)]
-    #[test]
-    fn mcp_servers_are_turned_off_as_listed_for_the_run() {
-        let listing = r#"[{"name":"seo","enabled":true},{"name":"off","enabled":false},{"name":"a.b","enabled":true}]"#;
-        assert_eq!(parse_enabled(listing), ["seo"]);
-        let dir = tempfile::tempdir().unwrap();
-        let (home, work) = (dir.path().join("account"), dir.path().join("work"));
-        std::fs::create_dir_all(&home).unwrap();
-        std::fs::create_dir_all(&work).unwrap();
-        std::fs::write(home.join("servers"), r#"[{"name":"seo","enabled":true}]"#).unwrap();
-        // A fake agent: `mcp` lists its account's servers and notes where it ran; otherwise it prints its arguments.
-        let prog = dir.path().join("agent.sh");
-        let script = "if [ \"$1\" = mcp ]; then pwd > \"$AGENT_HOME/where\"; cat \"$AGENT_HOME/servers\"; else echo \"$*\"; fi\n";
-        std::fs::write(&prog, script).unwrap();
-        let one = OneShot {
-            argv: vec!["sh".into(), prog.display().to_string(), "exec".into()],
-            env: vec![("AGENT_HOME".into(), home.display().to_string())],
-            mcp_servers: Some(FeatureGate {
-                list: vec![prog.display().to_string(), "mcp".into(), "list".into()],
-                allow: Vec::new(),
-                disable: vec!["-c".into(), "mcp_servers.{feature}.enabled=false".into()],
-                fresh: true,
-            }),
             ..Default::default()
         };
-        let run = || {
-            let mut prompted = Prompted::build(&one, Some("go"), false, None, Some(&work));
-            prompted.cmd.stdout(Stdio::piped());
-            let (child, _tree) = prompted.spawn().unwrap();
-            String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
-        };
-        assert_eq!(run().trim(), "exec -c mcp_servers.seo.enabled=false go");
-        let listed_in = std::fs::read_to_string(home.join("where")).unwrap();
-        assert_eq!(std::fs::canonicalize(listed_in.trim()).unwrap(), std::fs::canonicalize(&work).unwrap());
-        // One the user adds later is turned off too, without waiting for the program to change.
-        std::fs::write(home.join("servers"), r#"[{"name":"seo","enabled":true},{"name":"db","enabled":true}]"#)
-            .unwrap();
-        assert!(run().contains("mcp_servers.db.enabled=false"));
+        assert_eq!(gate.disable_args("sh").join(" "), "-c features.apps=false -c features.hooks=false");
     }
 
     #[test]
@@ -1691,13 +1641,13 @@ mod tests {
             list: vec!["-c".into(), format!("touch '{}'", probed.display())],
             allow: Vec::new(),
             disable: vec!["--disable".into(), "{feature}".into()],
-            fresh: false,
+            ..Default::default()
         };
         let argv = ["sh", "-c", "true"].map(String::from).to_vec();
         let one =
             OneShot { files: vec![("settings.json".into(), "{}".into())], features: Some(features), ..argv.into() };
         let prompted = Prompted::build(&one, None, false, Some(&blocked), None);
-        assert!(prompted.files_failed.is_some());
+        assert!(prompted.startup_error.is_some());
         assert!(!probed.exists());
     }
 

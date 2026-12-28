@@ -153,10 +153,12 @@ function expectInside(menu: HTMLElement) {
 describe("Live findings", () => {
   it("shows only tentative, read-only findings during a new round and replaces them on completion", () => {
     const first = { ...task.review!.findings[0], text: "Possible duplicate", reply: null, open: true };
-    const shown = { ...task, reviewingSince: 100, reviewProgress: ["Inspecting files"], reviewPreview: [first] };
+    const shown = { ...task, reviewingSince: 100, reviewProgress: ["Reading order.rs", "Inspecting files"], reviewPreview: [first] };
     renderPanel(many, "done", null, shown);
     expect(document.querySelector(".review-preview .finding-text")?.textContent).toBe(first.text);
     expect(document.querySelector(".review-progress")?.textContent).toBe("Inspecting files");
+    act(() => namedButton("All progress").click());
+    expect([...document.querySelectorAll(".review-log > div")].map((d) => d.textContent)).toEqual(["Reading order.rs", "Inspecting files"]);
     expect(document.querySelector(".finding-pick, .finding-actions, .review-round")).toBeNull();
     const update = (next: Task) => act(() => root!.render(
       <ReviewPanel task={next} agents={many} envStatus="done" onError={() => {}} onClose={() => {}} />,
@@ -167,6 +169,14 @@ describe("Live findings", () => {
     update({ ...shown, reviewingSince: null });
     expect(document.querySelector(".review-preview")).toBeNull();
     expect(document.querySelector(".finding-text")?.textContent).toBe("Check the total");
+  });
+
+  it("shows the whole note until the reviewer's first step", () => {
+    renderPanel(many, "done", null, { ...task, reviewingSince: 100, reviewProgress: [] } as Task);
+    document.querySelector<HTMLElement>(".review-panel")!.style.width = "260px";
+    const note = document.querySelector(".review-summary")!;
+    expect(note.textContent).toContain("keep working with Writer");
+    expect(note.scrollHeight).toBeLessThanOrEqual(note.clientHeight);
   });
 });
 
@@ -260,6 +270,10 @@ describe("Re-review", () => {
   });
 
   it("doesn't ask to install a reviewer while the check is still running, or when it failed", () => {
+    renderPanel([], "checking", null, { ...task, review: null } as Task);
+    expect(document.querySelector(".review-body")?.textContent).toBe("Checking which agents can review…");
+    act(() => root?.unmount());
+    document.body.innerHTML = "";
     renderPanel([], "checking", null);
     expect(openPicker().querySelector(".review-note")?.textContent).toBe("Checking which agents can review…");
     act(() => root?.unmount());
@@ -294,6 +308,9 @@ const toFix = (verdict: string) =>
     },
   }) as unknown as Task;
 
+const namedButton = (name: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>(".review-panel button")].find((b) => b.textContent === name)!;
+
 const sendButton = () =>
   [...document.querySelectorAll<HTMLButtonElement>(".review-foot .btn-split > .btn")][0];
 
@@ -303,10 +320,7 @@ describe("Sending findings", () => {
     renderPanel(many, "done", null, toFix("issues"));
     expect(sendButton().textContent).toBe("Send 1 to Writer");
     expect(document.body.textContent).not.toContain("Naming");
-    const toggle = [...document.querySelectorAll<HTMLButtonElement>(".review-toggle")].find((b) =>
-      b.textContent?.includes("Optional (P2): 1"),
-    );
-    act(() => toggle!.click());
+    act(() => namedButton("Optional (1)").click());
     expect(document.body.textContent).toContain("Naming");
     const picks = [...document.querySelectorAll<HTMLInputElement>(".finding-pick")];
     expect(picks.map((p) => p.checked)).toEqual([true, false, false]);
@@ -314,6 +328,59 @@ describe("Sending findings", () => {
     expect(sendButton().textContent).toBe("Send 2 to Writer");
     act(() => sendButton().click());
     expect(send).toHaveBeenLastCalledWith(task.id, 1, [1, 2], undefined);
+  });
+
+  it("ticks everything at once, showing the optional ones it ticks, and unticks it again", () => {
+    renderPanel(many, "done", null, toFix("issues"));
+    act(() => namedButton("Select all").click());
+    expect([...document.querySelectorAll<HTMLInputElement>(".finding-pick")].map((p) => p.checked)).toEqual([true, true, true]);
+    expect(document.body.textContent).toContain("Naming");
+    expect(sendButton().textContent).toBe("Send 3 to Writer");
+    // Folding them away again works while they are ticked, and unticking doesn't fold them.
+    act(() => namedButton("Optional (1)").click());
+    expect(document.body.textContent).not.toContain("Naming");
+    act(() => namedButton("Optional (1)").click());
+    act(() => [...document.querySelectorAll<HTMLInputElement>(".finding-pick")][2].click());
+    expect(document.body.textContent).toContain("Naming");
+    act(() => namedButton("Select all").click());
+    act(() => namedButton("Deselect all").click());
+    expect(sendButton().disabled).toBe(true);
+    expect(namedButton("Select all")).toBeDefined();
+  });
+
+  it("puts what the writer declined first, and folds away what is settled", () => {
+    const decide = vi.spyOn(api, "decideFinding").mockResolvedValue();
+    const mixed = toFix("issues") as unknown as { review: { findings: unknown[] } };
+    mixed.review.findings = [
+      open(1, "critical", "Charges twice"),
+      { ...open(2, "suggestion", "A rare case"), reply: { fixed: false, note: "Can't happen", at: 1 } },
+      { ...open(3, "suggestion", "Already fixed"), reply: { fixed: true, note: "Capped", at: 1 }, open: false },
+    ];
+    renderPanel(many, "done", null, mixed as unknown as Task);
+    expect([...document.querySelectorAll(".finding-text")].map((f) => f.textContent)).toEqual(["A rare case", "Charges twice"]);
+    expect(document.querySelector(".finding-note")?.textContent).toBe("Writer isn’t changing it: Can't happen");
+    act(() => namedButton("Handled (1)").click());
+    expect(document.body.textContent).toContain("Already fixed");
+    act(() => namedButton("Leave It").click());
+    expect(decide).toHaveBeenCalledWith(task.id, 2, "accepted");
+  });
+
+  it("says a review passed that only has optional findings, with nothing to fix", () => {
+    const passed = toFix("pass") as unknown as { review: { findings: unknown[] } };
+    passed.review.findings = [open(1, "style", "Naming"), open(2, "style", "Wording")];
+    renderPanel(many, "done", null, passed as unknown as Task);
+    expect(document.querySelector(".review-passed")?.textContent).toBe("Passed");
+    expect(document.querySelector(".finding-group")).toBeNull();
+    act(() => namedButton("Select all").click());
+    expect(sendButton().textContent).toBe("Send 2 to Writer");
+  });
+
+  it("still shows an earlier round in full", () => {
+    const earlier = { ...task.review!, round: 1, finishedAt: 1, output: "Everything it wrote" };
+    renderPanel(many, "done", null, { ...toFix("issues"), earlierReviews: [earlier] } as unknown as Task);
+    act(() => namedButton("Earlier rounds (1)").click());
+    act(() => [...document.querySelectorAll<HTMLButtonElement>(".is-earlier button")][0].click());
+    expect(document.querySelector(".is-earlier")?.textContent).toContain("Everything it wrote");
   });
 
   it("hands them to another agent, which takes the task over", () => {
@@ -348,7 +415,7 @@ describe("Sending findings", () => {
     const queued = toFix("issues") as unknown as { review: { findings: Array<Record<string, unknown>> } };
     queued.review.findings = [{ ...open(1, "critical", "Charges twice"), queued: true }];
     renderPanel(many, "done", null, queued as unknown as Task);
-    expect(document.querySelector(".finding-decision")?.textContent).toBe("Queued to send");
+    expect(document.querySelector(".finding-note")?.textContent).toBe("Queued to send");
     expect(document.querySelector(".finding-pick")).toBeNull();
     expect(sendButton()).toBeUndefined();
   });
@@ -380,7 +447,7 @@ describe("Self-review and independent review", () => {
     const native = vi.spyOn(api, "startSelfReview").mockResolvedValue();
     const start = vi.spyOn(api, "startReview").mockResolvedValue();
     renderPanel([writer, other], "done", null, first);
-    const button = document.querySelector<HTMLButtonElement>(".review-first button")!;
+    const button = document.querySelector<HTMLButtonElement>(".review-self button")!;
     expect(button.textContent).toContain("Writer");
     act(() => button.click());
     expect(native).toHaveBeenCalledWith(task.id, task.agents[0].id);
@@ -390,8 +457,8 @@ describe("Self-review and independent review", () => {
   it.each([true, false])("can go straight to another reviewer (native support %s)", (canSelfReview) => {
     const start = vi.spyOn(api, "startReview").mockResolvedValue();
     renderPanel([writer, other, { ...other, id: "other-writer", reviews: false }], "done", null, { ...first, canSelfReview });
-    expect(!!document.querySelector(".review-first")).toBe(canSelfReview);
-    const choices = document.querySelectorAll<HTMLButtonElement>(".review-body .menu-item");
+    expect(!!document.querySelector(".review-self")).toBe(canSelfReview);
+    const choices = document.querySelectorAll<HTMLButtonElement>(".review-body .menu-list:not(.review-self) .menu-item");
     expect(choices).toHaveLength(1);
     expect(reachable(choices[0])).toBe(true);
     act(() => choices[0].click());
@@ -402,7 +469,7 @@ describe("Self-review and independent review", () => {
     const start = vi.spyOn(api, "startReview").mockResolvedValue();
     const review = { ...task.review!, selfReview: true, reviewer: { kind: writer.id, name: writer.name } };
     renderPanel([writer, other], "done", null, { ...task, review });
-    expect(document.querySelector(".review-head")?.textContent).toContain(writer.name);
+    expect(document.querySelector(".review-line")?.textContent).toContain(writer.name);
     expect(start).not.toHaveBeenCalled();
     act(() => document.querySelector<HTMLButtonElement>(".review-foot .btn")!.click());
     const menu = document.querySelector<HTMLElement>(".review-foot .dropdown")!;

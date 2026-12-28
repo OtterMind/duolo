@@ -3224,6 +3224,13 @@ body.is-dragging-pane * {
   border-left: 1px solid var(--line);
   background: var(--side);
 }
+.review-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 16px;
+  user-select: text;
+}
+/* The title bar of the panels beside a task (changes, plugins). */
 .review-head {
   display: flex;
   align-items: center;
@@ -3235,47 +3242,47 @@ body.is-dragging-pane * {
 .review-head .meta {
   font-weight: 400;
 }
-.review-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 14px 16px;
-  user-select: text;
-}
-.review-first {
-  display: grid;
-  gap: 8px;
-  padding-bottom: 12px;
-  margin-bottom: 8px;
-  border-bottom: 1px solid var(--line);
-}
-.review-body > .menu-list {
-  max-height: none;
+/* Who reviewed, which round and when: one quiet line above the conclusion. */
+.review-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+  color: var(--dim);
+  font-size: 12px;
 }
 .review-note {
   margin: 0;
   color: var(--dim);
   line-height: 1.7;
 }
-.review-preview > .review-note {
-  margin: 10px 0 6px;
-  color: var(--text);
+.review-body .review-note {
+  margin-bottom: 8px;
+  font-size: 12px;
 }
-/* What the reviewer did lately, while it runs: the newest line stays in view. */
+.review-summary {
+  margin: 0;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+/* The newest thing the reviewer did; all of it is in .review-log. */
 .review-progress {
-  margin: 10px 0 0;
-  padding: 8px 10px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.review-log {
   max-height: 240px;
   overflow-y: auto;
-  background: var(--raised);
-  border-radius: 6px;
-  font: 11.5px/1.6 var(--mono);
+  font: 11.5px/1.8 var(--mono);
   color: var(--dim);
 }
-.review-progress > div {
+.review-log > div {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.review-progress > div:last-child {
+.review-log > div:last-child {
   color: var(--text);
 }
 .review-text {
@@ -3286,142 +3293,189 @@ body.is-dragging-pane * {
 .review-text.is-failed {
   color: var(--danger);
 }
-/* 一轮审阅：最近一轮在上，之前的折起来。 */
-.review-round + .review-round,
-.review-round.is-earlier {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-.review-round.is-earlier {
-  opacity: 0.75;
-}
-.review-round-head {
+.review-passed {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 6px;
+  margin-bottom: 2px;
   font-weight: 500;
 }
-.review-round-head .meta {
+.review-passed svg {
+  color: var(--pass);
+}
+/* The agents to start a review with, in line with the text above them. */
+.review-body > .menu-list {
+  max-height: none;
+  margin: 0 -8px;
+}
+.review-self {
+  padding-top: 8px;
+}
+/* A button that is only its words until pointed at; its words line up with the text around it. */
+.quiet-btn {
+  flex: none;
+  max-width: calc(100% + 16px);
+  height: 26px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.quiet-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.review-more {
+  margin-top: 14px;
+}
+.review-more-names {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0 -8px;
+}
+.review-more-names .quiet-btn {
+  margin: 0;
+  color: var(--dim);
+}
+.review-more-names .quiet-btn:hover,
+.review-more-names .quiet-btn[aria-expanded="true"] {
+  color: var(--text);
+}
+.review-part {
+  padding: 8px 0 6px;
+}
+.review-round.is-earlier + .review-round.is-earlier {
+  margin-top: 18px;
+}
+/* The findings: a plain list on the panel, under what is asked of the user. */
+.finding-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.finding-group.is-wait {
+  color: var(--need-text);
+}
+.finding-count {
   color: var(--dim);
   font-weight: 400;
 }
-.review-round .review-note {
-  margin-bottom: 8px;
-}
-.review-summary {
-  margin: 0 0 10px;
-  line-height: 1.6;
+.review-optional {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 .review-toggle {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-top: 4px;
-  padding: 2px 0;
-  border: none;
-  background: none;
+  height: 30px;
   color: var(--dim);
-  font: inherit;
-  cursor: pointer;
+  font-size: 12px;
 }
 .review-toggle:hover {
   color: var(--text);
 }
-.review-earlier {
-  margin-top: 16px;
-}
 .findings {
-  margin: 0 0 8px;
+  margin: 0;
   padding: 0;
   list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 .finding {
-  padding: 9px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--bg);
-}
-.finding.is-settled {
-  opacity: 0.6;
-}
-.finding-head {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  gap: 10px;
+  padding: 7px 0;
+}
+.finding-body {
+  flex: 1;
   min-width: 0;
-  margin-bottom: 4px;
-  font-size: 11.5px;
 }
-.finding-no {
-  color: var(--dim);
-}
+/* A thin ring, and once ticked just the tick, in the color of the text. */
 .finding-pick {
+  appearance: none;
+  -webkit-appearance: none;
   flex: none;
-  margin: 0;
+  position: relative;
+  width: 14px;
+  height: 14px;
+  margin: 3px 0 0;
+  border: 1.25px solid var(--dim);
+  border-radius: 50%;
+  color: var(--text);
 }
-.finding-sev {
-  flex: none;
-  padding: 0 6px;
-  border-radius: 4px;
-  line-height: 18px;
+/* Easier to hit than it looks. */
+.finding-pick::before {
+  content: "";
+  position: absolute;
+  inset: -7px;
 }
-.finding-sev.sev-critical {
-  color: var(--danger);
-  background: rgba(var(--danger-rgb), 0.14);
+.finding-pick:hover {
+  border-color: var(--text);
 }
-.finding-sev.sev-suggestion {
-  color: var(--need);
-  background: rgba(var(--need-rgb), 0.14);
+.finding-pick:checked {
+  border-color: transparent;
 }
-.finding-sev.sev-style {
-  color: var(--dim);
-  background: var(--hover);
+.finding-pick:checked::after {
+  content: "";
+  position: absolute;
+  left: 3.5px;
+  top: -1px;
+  width: 4px;
+  height: 9px;
+  border: solid currentColor;
+  border-width: 0 1.75px 1.75px 0;
+  transform: rotate(45deg);
 }
-.finding-loc {
-  min-width: 0;
-  color: var(--dim);
-  font: 11px var(--mono);
+.finding-pick:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .finding-text {
   line-height: 1.6;
   word-break: break-word;
 }
-.finding-reply {
+.finding.is-settled .finding-text {
+  color: var(--muted);
+}
+.finding-meta {
   display: flex;
-  align-items: flex-start;
-  gap: 5px;
-  margin-top: 6px;
-  font-size: 12px;
-  line-height: 1.5;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 2px;
   color: var(--dim);
+  font-size: 11px;
 }
-.finding-reply svg {
-  flex: none;
-  margin-top: 3px;
+.finding-meta code {
+  min-width: 0;
+  font: 11px var(--mono);
 }
-.finding-reply.is-fixed b {
-  color: var(--pass);
+.finding-meta .sev-critical {
+  color: var(--danger);
 }
-.finding-reply.is-declined b {
-  color: var(--need);
-}
-.finding-reply b {
-  font-weight: 500;
-}
-.finding-decision {
+.finding-note {
   margin-top: 4px;
+  color: var(--muted);
   font-size: 12px;
-  color: var(--dim);
+  line-height: 1.6;
+  word-break: break-word;
 }
 .finding-actions {
   display: flex;
-  gap: 6px;
-  margin-top: 8px;
+  gap: 22px;
+  margin-top: 4px;
+}
+.finding-actions .quiet-btn {
+  color: var(--text);
 }
 .review-foot {
   position: relative;
@@ -3433,6 +3487,11 @@ body.is-dragging-pane * {
   padding: 0 10px;
   border-top: 1px solid var(--line);
   font-size: 12px;
+}
+/* In line with the text above, and room around the buttons that are only words. */
+.review-panel .review-foot {
+  gap: 18px;
+  padding: 0 16px;
 }
 /* One line, as tall as the other bottom bars: small buttons, long labels cut rather than wrapped. */
 .review-foot > * {
@@ -4001,9 +4060,6 @@ body.is-dragging-pane * {
 }
 
 /* Error reports and logs (ErrorReports.tsx) */
-.reports-notice p {
-  margin: 0;
-}
 .dialog.reports-dialog {
   width: 720px;
   max-width: calc(100vw - 32px);

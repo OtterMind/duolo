@@ -36,6 +36,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -460,62 +461,171 @@ private fun PlanNote(icon: Int, title: String, text: String, warn: Boolean) {
     }
 }
 
-/** The latest review's findings: the writer's replies; those it declined are yours to decide; the ticked ones go back to
- *  be fixed (P0 by default), to the writer or to another agent that takes the task over. */
+/** Which findings of a review go back to be fixed, and by whom, while its page is open. */
+class FindingPicks(private val review: ReviewOverview, private val ticked: MutableState<List<Int>?>, private val fixer: MutableState<String?>) {
+    /** Those ticked by hand, else the defaults ([ReviewOverview.defaultPicks]). */
+    var ids: Set<Int>
+        get() = ticked.value?.toSet() ?: review.defaultPicks
+        set(ids) { ticked.value = ids.toList() }
+
+    /** Who fixes them, when not the writer. */
+    var fixerKind: String? by fixer
+}
+
+/** The picks made in this round: a new round starts over. */
 @Composable
-fun FindingsSection(task: TaskOverview, review: ReviewOverview) {
+fun rememberFindingPicks(task: Long, review: ReviewOverview): FindingPicks {
+    val ticked = rememberSaveable(task, review.round) { mutableStateOf<List<Int>?>(null) }
+    val fixer = rememberSaveable(task, review.round) { mutableStateOf<String?>(null) }
+    return FindingPicks(review, ticked, fixer)
+}
+
+/** Who did this review: the agent as the computer lists it, else the task's reviewer. */
+private fun AppModel.reviewer(review: ReviewOverview, task: TaskOverview): AgentOption =
+    review.reviewer?.let { kind -> overview?.agents?.firstOrNull { it.kind == kind } } ?: task.reviewer
+
+/** The latest review's findings: those the writer declined are yours to decide, first; then those that can go back to be
+ *  fixed, P0 ticked by default ([SendFindingsBar] sends them); what is settled is folded away. */
+@Composable
+fun FindingsSection(task: TaskOverview, review: ReviewOverview, picks: FindingPicks) {
     val model = LocalModel.current
     val t = model.t
-    val reviewer = review.reviewer?.let { kind -> model.overview?.agents?.firstOrNull { it.kind == kind } } ?: task.reviewer
-    // 你说还是要改的那条电脑已经交回去了，不再发。
-    val todo = review.findings.filter { it.toSend }
-    // The findings ticked by hand in this round; null while the defaults stand.
-    var ticked by rememberSaveable(task.id, review.round) { mutableStateOf<List<Int>?>(null) }
-    val picks = ticked?.toSet() ?: review.defaultPicks
-    val picked = todo.filter { it.id in picks }
-    // Who fixes them, when not the writer.
-    var fixerKind by rememberSaveable(task.id, review.round) { mutableStateOf<String?>(null) }
-    val agents = model.overview?.agentsFor(task) ?: listOf(task.writer)
-    val fixer = fixerKind?.let { kind -> agents.firstOrNull { it.kind == kind } } ?: task.writer
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        HorizontalDivider(color = palette.line)
-        Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            AgentMark(reviewer, 16.dp)
-            Label(t("mobile.review.by", "agent" to reviewer.name), weight = FontWeight.SemiBold)
-            Label(t("review.round", "n" to review.round), size = 14.sp, color = palette.muted)
-        }
-        review.reason?.let { Label(t("review.reason", "reason" to it), size = 14.sp, color = palette.muted) }
-        review.focus?.let { Label(t("review.focus", "focus" to it), size = 14.sp, color = palette.muted) }
-        if (review.verdict == "rework") Label(t("review.rework", "agent" to reviewer.name), size = 14.sp, color = palette.wait)
-        review.findings.forEach { f ->
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (f.toSend) {
-                    val on = f.id in picks
-                    Box(
-                        Modifier.size(32.dp, 44.dp).toggleable(on, role = Role.Checkbox) { ticked = (if (it) picks + f.id else picks - f.id).toList() }
-                            .semantics { contentDescription = f.text },
-                        Alignment.Center,
-                    ) {
-                        Icon(if (on) R.drawable.ic_check_circle_fill else R.drawable.ic_circle, size = 20.dp, tint = if (on) palette.green else palette.dim)
-                    }
-                }
-                FindingRow(f, Modifier.weight(1f)) { decision -> model.decideFinding(task, review, f, decision) }
+    val reviewer = model.reviewer(review, task)
+    val waiting = review.findings.filter { it.awaitsYou }
+    val fixing = review.findings.filter { it.open && it.fixed == null }
+    val handled = review.findings.filter { !it.open }
+    val todo = fixing.filter { it.toSend }
+    val extra = todo.filter { it.severity == "style" }
+    val main = fixing - extra.toSet()
+    val all = todo.all { it.id in picks.ids }
+    // P2 is optional: folded away until opened, unless one of them goes back by default. Select all opens it, so none is
+    // ticked unseen.
+    var optionalOpen by rememberSaveable(task.id, review.round) { mutableStateOf<Boolean?>(null) }
+    val showsExtra = optionalOpen ?: extra.any { it.id in review.defaultPicks }
+    // Nothing else to look at: what became of the findings is the result.
+    var handledOpen by rememberSaveable(task.id, review.round) { mutableStateOf<Boolean?>(null) }
+    val showsHandled = handledOpen ?: (waiting.isEmpty() && fixing.isEmpty())
+    val canSend = model.overview?.reviewsDisabled != true
+    // Ticks everything that can go back, or unticks it all.
+    val selectAll = @Composable {
+        if (canSend && todo.size > 1) {
+            Box(
+                Modifier.clickable(role = Role.Button) {
+                    picks.ids = if (all) emptySet() else todo.map { it.id }.toSet()
+                    if (!all) optionalOpen = true
+                }.defaultMinSize(minHeight = 48.dp).padding(start = 16.dp),
+                Alignment.Center,
+            ) {
+                Label(t(if (all) "review.deselectAll" else "review.selectAll"), size = 14.sp, weight = FontWeight.Medium, maxLines = 1)
             }
         }
-        if (todo.isNotEmpty() && model.overview?.reviewsDisabled != true) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                BigButton(
-                    t("review.sendItems", "n" to picked.size, "agent" to fixer.name), Modifier.weight(1f),
-                    enabled = picked.isNotEmpty() && model.pending(task.id).isEmpty(),
-                ) {
-                    // Always named: with none, the computer sends only the P0 ones.
-                    model.sendFindings(task, review, picked.map { it.id }, fixer.kind.takeIf { it != task.writer.kind })
-                }
-                if (model.availability(Feature.SEND_FINDINGS_TO, task).isAvailable) FixerMenu(agents, fixer) { fixerKind = it.kind }
+    }
+    Column {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Who reviewed, which round and when: one quiet line above the conclusion.
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                AgentMark(reviewer, 14.dp)
+                Label(
+                    listOf(reviewer.name, t("review.round", "n" to review.round), Times.ago(t, review.finishedAt)).joinToString(" · "),
+                    size = 13.sp, color = palette.muted,
+                )
             }
-            if (fixer.kind != task.writer.kind) Label(t("review.fixerNote", "agent" to task.writer.name), size = 13.sp, color = palette.muted)
+            if (review.verdict == "pass" && review.staleBase == null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(R.drawable.ic_check, size = 16.dp, tint = stateFill.pass)
+                    Label(t("review.metaPass"), size = 15.sp, weight = FontWeight.Medium)
+                }
+            }
+            if (review.summary.isNotEmpty()) Label(review.summary, size = 15.sp)
+            review.reason?.let { Label(t("review.reason", "reason" to it), size = 13.sp, color = palette.muted) }
+            review.focus?.let { Label(t("review.focus", "focus" to it), size = 13.sp, color = palette.muted) }
+            if (review.verdict == "rework") Label(t("review.rework", "agent" to reviewer.name), size = 13.sp, color = palette.wait)
+        }
+        if (waiting.isNotEmpty()) {
+            GroupHead(t("review.toDecide"), waiting.size, palette.wait)
+            waiting.forEach { f -> FindingRow(f, writer = task.writer.name) { decision -> model.decideFinding(task, review, f, decision) } }
+        }
+        if (main.isNotEmpty()) {
+            GroupHead(t("review.toFix"), main.size, palette.muted, selectAll)
+            main.forEach { PickRow(it, picks, canSend) }
+        }
+        if (extra.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Fold(t("review.optionalItems", "n" to extra.size), showsExtra) { optionalOpen = !showsExtra }
+                if (main.isEmpty()) selectAll()
+            }
+            if (showsExtra) extra.forEach { PickRow(it, picks, canSend) }
+        }
+        if (handled.isNotEmpty()) {
+            Fold(t("review.handled", "n" to handled.size), showsHandled) { handledOpen = !showsHandled }
+            if (showsHandled) handled.forEach { FindingRow(it, decide = null) }
         }
         if (review.earlier.isNotEmpty() && model.availability(Feature.REVIEW_ROUNDS, task).isAvailable) EarlierRounds(task, review.earlier)
+    }
+}
+
+@Composable
+private fun GroupHead(title: String, count: Int, color: Color, trailing: @Composable () -> Unit = {}) =
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(min = 48.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+        Label(title, Modifier.semantics { heading() }, size = 13.sp, weight = FontWeight.SemiBold, color = color)
+        Label("$count", size = 13.sp, color = palette.muted)
+        Spacer(Modifier.weight(1f))
+        trailing()
+    }
+
+/** A quiet line that opens what is folded away below it. */
+@Composable
+fun Fold(title: String, open: Boolean, toggle: () -> Unit) = Row(
+    Modifier.clickable(role = Role.Button, onClick = toggle).defaultMinSize(minHeight = 48.dp),
+    Arrangement.spacedBy(6.dp),
+    Alignment.CenterVertically,
+) {
+    Label(title, size = 13.sp, color = palette.muted)
+    Icon(if (open) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right, size = 12.dp, tint = palette.muted)
+}
+
+/** One still to be fixed, with its tick when it can go with the others: a thin ring, and once ticked just the tick. */
+@Composable
+private fun PickRow(f: FindingOverview, picks: FindingPicks, canSend: Boolean) {
+    if (!canSend || !f.toSend) return FindingRow(f, decide = null)
+    val on = f.id in picks.ids
+    // The whole row ticks it: the ring alone would be hard to hit.
+    Row(
+        Modifier.toggleable(on, role = Role.Checkbox) { picks.ids = if (it) picks.ids + f.id else picks.ids - f.id },
+        Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            if (on) R.drawable.ic_check else R.drawable.ic_circle, Modifier.padding(top = 10.dp), size = 20.dp,
+            tint = if (on) palette.text else palette.dim,
+        )
+        FindingRow(f, Modifier.weight(1f), decide = null)
+    }
+}
+
+/** Sends the ticked findings to be fixed, by the writer or by another agent that takes the task over. Stays at the bottom
+ *  of the page; nothing when there is none to send. */
+@Composable
+fun SendFindingsBar(task: TaskOverview, review: ReviewOverview, picks: FindingPicks, modifier: Modifier = Modifier) {
+    val model = LocalModel.current
+    val t = model.t
+    // One you wanted fixed anyway was already handed back by the computer: not sent again.
+    val todo = review.findings.filter { it.toSend }
+    if (todo.isEmpty() || model.overview?.reviewsDisabled == true) return
+    val picked = todo.filter { it.id in picks.ids }
+    val agents = model.overview?.agentsFor(task) ?: listOf(task.writer)
+    val fixer = picks.fixerKind?.let { kind -> agents.firstOrNull { it.kind == kind } } ?: task.writer
+    Column(modifier.padding(horizontal = 20.dp, vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
+        if (fixer.kind != task.writer.kind) Label(t("review.fixerNote", "agent" to task.writer.name), size = 13.sp, color = palette.muted)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            BigButton(
+                t("review.sendItems", "n" to picked.size, "agent" to fixer.name), Modifier.weight(1f),
+                enabled = picked.isNotEmpty() && model.pending(task.id).isEmpty(),
+            ) {
+                // Always named: with none, the computer sends only the P0 ones.
+                model.sendFindings(task, review, picked.map { it.id }, fixer.kind.takeIf { it != task.writer.kind })
+            }
+            if (model.availability(Feature.SEND_FINDINGS_TO, task).isAvailable) FixerMenu(agents, fixer) { picks.fixerKind = it.kind }
+        }
     }
 }
 
@@ -547,54 +657,61 @@ private fun FixerMenu(agents: List<AgentOption>, current: AgentOption, choose: (
     }
 }
 
-/** [decide]: your decision on one the writer declined; null where it can't be decided any more (an earlier round). */
+/** [writer]: who declined it, where that is for you to decide on. [decide]: your decision on it; null where it can't be
+ *  decided any more (an earlier round). */
 @Composable
-fun FindingRow(f: FindingOverview, modifier: Modifier = Modifier, decide: ((String) -> Unit)?) {
+fun FindingRow(f: FindingOverview, modifier: Modifier = Modifier, writer: String? = null, decide: ((String) -> Unit)?) {
     val t = LocalModel.current.t
-    val severity: Color = when (f.severity) {
-        "critical" -> palette.bad
-        "style" -> palette.gray
-        else -> palette.wait
+    val level = when (f.severity) {
+        "critical" -> "P0" to "review.severity.critical"
+        "style" -> "P2" to "review.severity.style"
+        else -> "P1" to "review.severity.suggestion"
     }
-    val pass = stateFill.pass
-    Column(
-        modifier.fillMaxWidth().alpha(if (f.open) 1f else 0.6f).clip(RoundedCornerShape(12.dp)).background(palette.raised).padding(12.dp),
-        Arrangement.spacedBy(6.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Label("${f.id}", size = 13.sp, color = palette.muted)
-            val key = when (f.severity) {
-                "critical" -> "review.severity.critical"
-                "style" -> "review.severity.style"
-                else -> "review.severity.suggestion"
-            }
+    Column(modifier.fillMaxWidth().padding(vertical = 9.dp), Arrangement.spacedBy(4.dp)) {
+        Label(f.text, size = 15.sp, color = if (f.open) palette.text else palette.muted)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Label(
-                t(key), Modifier.clip(RoundedCornerShape(4.dp)).background(severity.copy(alpha = 0.14f)).padding(horizontal = 6.dp, vertical = 1.dp),
-                size = 12.sp, weight = FontWeight.Medium, color = severity,
+                level.first, Modifier.semantics { contentDescription = t(level.second) }, size = 12.sp,
+                color = if (f.severity == "critical") palette.bad else palette.muted,
             )
-            f.location?.let { Text(it, color = palette.muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 1) }
-        }
-        Label(f.text, size = 15.sp)
-        f.fixed?.let { fixed ->
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Icon(if (fixed) R.drawable.ic_check else R.drawable.ic_skip, Modifier.padding(top = 3.dp), size = 14.dp, tint = if (fixed) pass else palette.wait)
-                val line = buildAnnotatedString {
-                    withStyle(SpanStyle(color = if (fixed) pass else palette.wait, fontWeight = FontWeight.Medium)) {
-                        append(t(if (fixed) "review.replyFixed" else "review.replyDeclined"))
-                    }
-                    if (f.note.isNotEmpty()) withStyle(SpanStyle(color = palette.muted)) { append(" · ${f.note}") }
-                }
-                Text(line, fontSize = 14.sp, lineHeight = 21.sp)
+            f.location?.let {
+                Text(
+                    // Cut at the start: the file and line say the most, and the folders tell two files of one name apart.
+                    it, Modifier.weight(1f, fill = false), color = palette.muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.StartEllipsis,
+                )
             }
+            Label("#${f.id}", size = 12.sp, color = palette.muted)
         }
-        if (f.decision == "accepted") Label(t("review.accepted"), size = 13.sp, color = palette.muted)
-        if ((f.decision == "must_fix" || f.sent) && f.fixed == null) Label(t("review.sentBack"), size = 13.sp, color = palette.muted)
-        else if (f.queued && f.fixed == null) Label(t("review.queued"), size = 13.sp, color = palette.muted)
+        f.fixed?.let { fixed ->
+            FindingNote(
+                if (writer != null && !fixed && f.note.isNotEmpty()) t("review.declined", "agent" to writer, "note" to f.note)
+                else listOf(t(if (fixed) "review.replyFixed" else "review.replyDeclined"), f.note).filter { it.isNotEmpty() }.joinToString(" · "),
+            )
+        }
+        if (f.decision == "accepted") FindingNote(t("review.accepted"))
+        if ((f.decision == "must_fix" || f.sent) && f.fixed == null) FindingNote(t("review.sentBack"))
+        else if (f.queued && f.fixed == null) FindingNote(t("review.queued"))
         if (f.awaitsYou && decide != null && LocalModel.current.overview?.reviewsDisabled != true) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                BigButton(t("review.accept"), Modifier.weight(1f), primary = false) { decide("accepted") }
-                BigButton(t("review.insist"), Modifier.weight(1f), primary = false) { decide("must_fix") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AnswerButton(t("review.accept")) { decide("accepted") }
+                AnswerButton(t("review.insist")) { decide("must_fix") }
             }
         }
     }
+}
+
+@Composable
+private fun FindingNote(text: String) = Label(text, size = 14.sp, color = palette.muted)
+
+/** A small button, as easy to hit as a big one. */
+@Composable
+private fun AnswerButton(text: String, onClick: () -> Unit) = Box(
+    Modifier.clip(RoundedCornerShape(24.dp)).clickable(role = Role.Button, onClick = onClick).defaultMinSize(minHeight = 48.dp).padding(vertical = 6.dp),
+    Alignment.Center,
+) {
+    Box(
+        Modifier.defaultMinSize(minHeight = 36.dp).clip(RoundedCornerShape(18.dp)).background(palette.button).padding(horizontal = 16.dp, vertical = 7.dp),
+        Alignment.Center,
+    ) { Label(text, size = 14.sp, weight = FontWeight.Medium) }
 }

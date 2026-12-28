@@ -22,7 +22,8 @@ export function AgentList({
   reviewing = false,
   onPick,
 }: {
-  title: string;
+  /** Left out where the text around the list already says what it is for. */
+  title?: string;
   agents: AgentOption[];
   selected: string;
   /** Picking a reviewer: those that can't be limited to reading are marked. */
@@ -41,7 +42,7 @@ export function AgentList({
   const shown = showMissing ? ordered : ordered.filter(kept);
   return (
     <>
-      <div className="menu-title">{title}</div>
+      {title && <div className="menu-title">{title}</div>}
       <div className="menu-list">
         {shown.map((a) =>
           a.installed ? (

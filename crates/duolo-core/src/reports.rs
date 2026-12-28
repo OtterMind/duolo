@@ -41,8 +41,6 @@ pub struct Sent {
 #[serde(rename_all = "snake_case")]
 pub enum State {
     On,
-    /// The user hasn't been told about it yet: errors wait.
-    Untold,
     /// Turned off by the user.
     Off,
     /// `DO_NOT_TRACK` is set, or this is a CI job.
@@ -80,11 +78,10 @@ fn state_in(settings: &Settings, server: &str, development: bool, env: impl Fn(&
     if development && !local {
         return State::Development;
     }
-    match (settings.error_reports, settings.error_reports_told) {
-        (Some(false), _) => State::Off,
-        (_, Some(true)) => State::On,
-        _ => State::Untold,
+    if settings.error_reports == Some(false) {
+        return State::Off;
     }
+    State::On
 }
 
 #[derive(Debug, Clone)]
@@ -181,6 +178,11 @@ impl Reports {
         }
     }
 
+    /// Forgets those waiting that aren't to be sent.
+    pub fn retain(&self, keep: impl Fn(&Report) -> bool) {
+        self.pending().iter().filter(|report| !keep(report)).for_each(|report| self.dropped(report));
+    }
+
     pub fn clear(&self) {
         let _ = std::fs::remove_dir_all(self.pending_dir());
     }
@@ -275,22 +277,22 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_sent_before_the_user_was_told_or_against_their_word() {
+    fn errors_are_sent_unless_the_user_or_the_environment_says_no() {
         let official = crate::config::DEFAULT_SERVER;
         let none = |_: &str| None;
-        let settings = |on, told| Settings { error_reports: on, error_reports_told: told, ..Settings::default() };
-        assert_eq!(state_in(&settings(None, None), official, false, none), State::Untold);
-        assert_eq!(state_in(&settings(None, Some(true)), official, false, none), State::On);
-        assert_eq!(state_in(&settings(Some(false), Some(true)), official, false, none), State::Off);
-        let told = settings(Some(true), Some(true));
-        assert_eq!(state_in(&told, "https://duolo.example.com", false, none), State::OtherServer);
-        assert_eq!(state_in(&told, "", false, none), State::OtherServer);
-        assert_eq!(state_in(&told, official, true, none), State::Development);
-        assert_eq!(state_in(&told, "http://localhost:8787", true, none), State::On);
+        let settings = |on| Settings { error_reports: on, ..Settings::default() };
+        assert_eq!(state_in(&settings(Some(true)), official, false, none), State::On);
+        assert_eq!(state_in(&settings(Some(false)), official, false, none), State::Off);
+        let unset = settings(None);
+        assert_eq!(state_in(&unset, official, false, none), State::On);
+        assert_eq!(state_in(&unset, "https://duolo.example.com", false, none), State::OtherServer);
+        assert_eq!(state_in(&unset, "", false, none), State::OtherServer);
+        assert_eq!(state_in(&unset, official, true, none), State::Development);
+        assert_eq!(state_in(&unset, "http://localhost:8787", true, none), State::On);
         for name in ["DO_NOT_TRACK", "CI"] {
             let env = |value: &'static str| move |n: &str| (n == name).then(|| value.to_string());
-            assert_eq!(state_in(&told, official, false, env("1")), State::Environment);
-            assert_eq!(state_in(&told, official, false, env("0")), State::On);
+            assert_eq!(state_in(&unset, official, false, env("1")), State::Environment);
+            assert_eq!(state_in(&unset, official, false, env("0")), State::On);
         }
     }
 }

@@ -110,7 +110,13 @@ fn run_over_ssh(host: &str, args: &[OsString]) -> anyhow::Result<Option<i32>> {
         std::thread::spawn(move || std::io::copy(&mut std::io::stdin().lock(), &mut input));
     }
     let started = duolo_host::ssh::skip_greeting(&mut output)?;
-    std::io::copy(&mut output, &mut std::io::stdout().lock())?;
+    // One that only reads ends with its reader; one that changes something is heard to its end.
+    let only_reads = args.first().is_some_and(|command| command == "diff" || command == "log");
+    let copied = std::io::copy(&mut output, &mut crate::output::Stdout { fails: only_reads });
+    if only_reads && crate::output::closed() {
+        return Ok(Some(0));
+    }
+    copied?;
     let code = handle.exit_code().and_then(|code| i32::try_from(code).ok());
     if !started && code.is_none_or(|code| code == SSH_FAILED) {
         return Err(handle.failure().into());

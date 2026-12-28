@@ -42,7 +42,6 @@ import { Confirm, type ConfirmSpec } from "./components/Confirm";
 import { AccessDialog, remindForTask } from "./components/SystemAccess";
 import { enqueueAccess, hasSeenAccess, receivedFirstPrompt, type AccessPrompt } from "./lib/systemAccess";
 import { DesktopPrompts } from "./components/DesktopPrompts";
-import { ErrorReportsNotice } from "./components/ErrorReports";
 import { QuitDialog } from "./components/QuitDialog";
 import { HandoffDialog, type Handoff } from "./components/HandoffDialog";
 import { AutomationsPage } from "./components/AutomationsPage";
@@ -501,6 +500,11 @@ export function App() {
   useEffect(() => {
     if (view.kind !== "empty") setOnboarding(false);
   }, [view.kind]);
+  /** Whether the guide is needed is known. */
+  const [started, setStarted] = useState(false);
+  useEffect(() => {
+    if (!__WEB__ && started) api.setFirstRunOver(!onboarding).catch(fail);
+  }, [started, onboarding, fail]);
 
   /**
    * A project was added (`known`: the projects before): one already there opens its latest task; a new one, or one
@@ -695,6 +699,7 @@ export function App() {
     void (async () => {
       const s = await refresh();
       const requested = await api.takeOpenRequest();
+      const unfinished = await api.firstRunUnfinished().catch(() => false);
       // New users see permissions inside onboarding, just before choosing a folder.
       if (!__WEB__ && !hasSeenAccess("intro") && (requested || userProjects(s).length || allTasks(s).length)) setAccess("intro");
       if (requested) return addProject(requested);
@@ -711,10 +716,10 @@ export function App() {
         openTask(first);
         const restored = last.grid.filter((id) => findTask(s, id));
         if (restored.length >= 2 && restored.includes(first)) setGrid(restored);
-      } else if (userProjects(s).length > 0) await createTask(userProjects(s)[0].id, "");
       // With remote hosts it isn't the first run: their projects come once they are connected.
-      else if (remote.length === 0) setOnboarding(true);
-    })();
+      } else if (remote.length === 0 && (unfinished || userProjects(s).length === 0)) setOnboarding(true);
+      else if (userProjects(s).length > 0) await createTask(userProjects(s)[0].id, "");
+    })().then(() => setStarted(true));
   }, [refresh, addProject, openTask, createTask]);
   useEffect(() => {
     const task = awaited;
@@ -1559,7 +1564,6 @@ export function App() {
         />
       )}
       {notices.length > 0 && <Notice problems={notices} onClose={clearNotices} />}
-      {!toast && <ErrorReportsNotice onError={fail} />}
       {toast && (
         <div className="toast" onClick={() => setToast(null)}>
           {toast}

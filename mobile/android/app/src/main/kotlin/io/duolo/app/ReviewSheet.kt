@@ -132,24 +132,10 @@ fun EarlierRounds(task: TaskOverview, rounds: List<Int>) {
     val t = model.t
     var open by rememberSaveable(task.id) { mutableStateOf(false) }
     var shown by rememberSaveable(task.id) { mutableStateOf<Int?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            Modifier.clickable(role = Role.Button) { open = !open }.defaultMinSize(minHeight = 44.dp),
-            Arrangement.spacedBy(4.dp),
-            Alignment.CenterVertically,
-        ) {
-            Icon(if (open) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right, size = 14.dp, tint = palette.muted)
-            Label(t("review.earlier", "n" to rounds.size), size = 14.sp, color = palette.muted)
-        }
+    Column {
+        Fold(t("review.earlier", "n" to rounds.size), open) { open = !open }
         if (open) rounds.reversed().forEach { round ->
-            Row(
-                Modifier.clickable(role = Role.Button) { shown = if (shown == round) null else round }.defaultMinSize(minHeight = 40.dp),
-                Arrangement.spacedBy(4.dp),
-                Alignment.CenterVertically,
-            ) {
-                Icon(if (shown == round) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right, size = 12.dp)
-                Label(t("review.round", "n" to round), size = 14.sp, weight = FontWeight.Medium)
-            }
+            Fold(t("review.round", "n" to round), shown == round) { shown = if (shown == round) null else round }
             if (shown == round) RoundContent(task, round)
         }
     }

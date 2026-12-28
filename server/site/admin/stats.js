@@ -36,10 +36,8 @@ const tokens = (n) => (n >= 1e10 ? `${int(n / 1e8)} 亿` : n >= 1e8 ? `${(n / 1e
 const sum = (list) => list.reduce((a, b) => a + b, 0);
 const dayName = (day) => `${Number(day.slice(5, 7))} 月 ${Number(day.slice(8))} 日`;
 const dayBefore = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) - n * DAY_MS).toISOString().slice(0, 10);
-const today = () => {
-  const now = new Date();
-  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-};
+/** The day it is in Beijing, wherever the page is opened: most users are there. */
+const today = () => new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 const used = (row) => row.input + row.cacheWrite + row.output + (state.cache ? row.cacheRead : 0);
 const colorOf = (agent) => COLORS[data.drawn.indexOf(agent)] ?? REST_COLOR;
 const groupOf = (agent) => (data.drawn.includes(agent) ? agent : REST);
@@ -153,11 +151,11 @@ function draw(failed = false) {
     h("header", { className: "top" }, h("div", { className: "row" }, h("img", { src: "/icon.png", alt: "", width: 28, height: 28 }), h("strong", { className: "grow" }, "Duolo 使用统计"), h("span", { className: "dim small" }, data?.email ?? ""), signOut)),
     h("main", { className: "page" },
       h("div", { className: "row" },
-        h("div", { className: "grow" }, h("h1", {}, "日活和 Token"), h("p", { className: "dim small" }, "只包含选择分享统计的用户。一个安装是一台电脑，日期按用户当地时间。")),
+        h("div", { className: "grow" }, h("h1", {}, "日活和 Token"), h("p", { className: "dim small" }, "只包含没有关闭统计的用户。一个安装是一台电脑。“今天”按北京时间算，每个用户的用量记在他当地的日期。")),
         toggles("时间", [7, 30, 90].map((range) => [`近 ${range} 天`, { range }])), system),
       failed ? message("没能读取统计数据", "服务器没有响应。数据没有丢失，稍后重试即可。", h("button", { className: "button primary", onclick: load }, "重试"))
         : !data ? message("正在读取…", "")
-        : empty ? message(state.platform === "all" ? "还没有收到统计" : "这个系统还没有统计", "用户选择分享的当天就会有日活；当天的 Token 要等第二天上报后才完整。")
+        : empty ? message(state.platform === "all" ? "还没有收到统计" : "这个系统还没有统计", "用户使用当天就会有日活；当天的 Token 要等第二天上报后才完整。")
         : content()),
   );
 }
@@ -196,6 +194,7 @@ function tiles(days) {
     return h("div", { className: "card tile" }, h("span", { className: "dim small" }, label), h("strong", {}, value), h("small", {}, delta, note));
   };
   return h("section", { className: "tiles", "aria-label": "概览" },
+    tile("今天日活（到目前为止）", int(days.at(-1).active), `${int(days.at(-1).opened)} 台打开过窗口`),
     tile("昨天日活", int(p.day), "比上周同一天", p.day, p.dayBefore),
     tile("7 天活跃", int(p.week), "比前 7 天", p.week, p.weekBefore),
     tile("30 天活跃", int(p.month), "比前 30 天", p.month, p.monthBefore),

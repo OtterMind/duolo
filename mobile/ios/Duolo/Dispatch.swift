@@ -553,85 +553,219 @@ private struct PlanNote: View {
     }
 }
 
-/// The latest review's findings: the writer's replies; those it declined are yours to decide; the ticked ones go back to
-/// be fixed (P0 by default), to the writer or to another agent that takes the task over.
+/// Which findings of a review go back to be fixed, and by whom, while its page is open.
+struct FindingPicks {
+    /// The findings ticked by hand in a round; nil while the defaults stand (`ReviewOverview.defaultPicks`).
+    private var ticked: (round: Int, ids: Set<Int>)?
+    /// Who fixes them, when not the writer.
+    private var fixer: (round: Int, agent: AgentOption)?
+
+    func ids(_ review: ReviewOverview) -> Set<Int> {
+        if let ticked, ticked.round == review.round { return ticked.ids }
+        return review.defaultPicks
+    }
+
+    mutating func set(_ ids: Set<Int>, _ review: ReviewOverview) { ticked = (review.round, ids) }
+
+    func fixer(_ review: ReviewOverview, _ task: TaskOverview) -> AgentOption {
+        fixer.flatMap { $0.round == review.round ? $0.agent : nil } ?? task.writer
+    }
+
+    mutating func setFixer(_ agent: AgentOption, _ review: ReviewOverview) { fixer = (review.round, agent) }
+}
+
+/// The latest review's findings: those the writer declined are yours to decide, first; then those that can go back to be
+/// fixed, P0 ticked by default (`SendFindingsBar` sends them); what is settled is folded away.
 struct FindingsSection: View {
     @Environment(AppModel.self) private var model
     let task: TaskOverview
     let review: ReviewOverview
+    @Binding var picks: FindingPicks
 
-    /// The findings ticked by hand in this round; nil while the defaults stand (`ReviewOverview.defaultPicks`).
-    @State private var ticked: (round: Int, ids: Set<Int>)?
-    /// Who fixes them, when not the writer.
-    @State private var fixer: (round: Int, agent: AgentOption)?
+    @State private var optionalOpen: Bool?
+    @State private var handledOpen: Bool?
 
     var body: some View {
         let t = model.t
-        // 你说还是要改的那条电脑已经交回去了，不再发。
-        let todo = review.findings.filter(\.toSend)
-        let picks = picks
-        let picked = todo.filter { picks.contains($0.id) }
-        let fixedBy = fixer.flatMap { $0.round == review.round ? $0.agent : nil } ?? task.writer
-        VStack(alignment: .leading, spacing: 12) {
-            Palette.line.frame(height: 1)
-            HStack(spacing: 8) {
-                AgentMark(agent: reviewer, size: 16)
-                Text(t("mobile.review.by", ["agent": reviewer.name])).font(.app(16, .semibold))
-                Text(t("review.round", ["n": "\(review.round)"])).font(.app(14)).foregroundStyle(Palette.muted)
+        let waiting = review.findings.filter(\.awaitsYou)
+        let fixing = review.findings.filter { $0.open && $0.fixed == nil }
+        let handled = review.findings.filter { !$0.open }
+        let todo = fixing.filter(\.toSend)
+        let extra = todo.filter { $0.severity == "style" }
+        let main = fixing.filter { f in !extra.contains { $0.id == f.id } }
+        let ids = picks.ids(review)
+        let all = todo.allSatisfy { ids.contains($0.id) }
+        // P2 is optional: folded away until opened, unless one of them goes back by default. Select all opens it, so none
+        // is ticked unseen.
+        let showsExtra = optionalOpen ?? extra.contains { review.defaultPicks.contains($0.id) }
+        let canSend = model.overview?.reviewsDisabled != true
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                ReviewHead(reviewer: reviewer, review: review)
+                if review.verdict == "pass", review.staleBase == nil {
+                    HStack(spacing: 6) {
+                        Icon("check", size: 16).foregroundStyle(StateFill.pass)
+                        Text(t("review.metaPass")).font(.app(15, .medium))
+                    }
+                }
+                if !review.summary.isEmpty { Text(review.summary).font(.app(15)) }
+                if let reason = review.reason { Text(t("review.reason", ["reason": reason])).font(.app(13)).foregroundStyle(Palette.muted) }
+                if let focus = review.focus { Text(t("review.focus", ["focus": focus])).font(.app(13)).foregroundStyle(Palette.muted) }
+                if review.verdict == "rework" {
+                    Text(t("review.rework", ["agent": reviewer.name])).font(.app(13)).foregroundStyle(Palette.wait)
+                }
             }
-            if let reason = review.reason { Text(t("review.reason", ["reason": reason])).font(.app(14)).foregroundStyle(Palette.muted) }
-            if let focus = review.focus { Text(t("review.focus", ["focus": focus])).font(.app(14)).foregroundStyle(Palette.muted) }
-            if review.verdict == "rework" {
-                Text(t("review.rework", ["agent": reviewer.name])).font(.app(14)).foregroundStyle(Palette.wait)
-            }
-            ForEach(review.findings) { finding in
-                HStack(alignment: .top, spacing: 6) {
-                    if finding.toSend { pick(finding, on: picks.contains(finding.id)) }
-                    FindingRow(finding: finding) { decision in
+            if !waiting.isEmpty {
+                head(t("review.toDecide"), waiting.count, color: Palette.wait) { EmptyView() }
+                ForEach(waiting) { finding in
+                    FindingRow(finding: finding, writer: task.writer.name) { decision in
                         Task { await model.decideFinding(task, review: review, finding: finding, decision: decision) }
                     }
                 }
             }
-            if !todo.isEmpty, model.overview?.reviewsDisabled != true {
-                HStack(spacing: 8) {
-                    Button(t("review.sendItems", ["n": "\(picked.count)", "agent": fixedBy.name])) {
-                        // Always named: with none, the computer sends only the P0 ones.
-                        let to = fixedBy.kind == task.writer.kind ? nil : fixedBy.kind
-                        Task { await model.sendFindings(task, review: review, items: picked.map(\.id), fixer: to) }
-                    }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(picked.isEmpty || !model.pending(for: task.id).isEmpty)
-                    if model.availability(Feature.sendFindingsTo, task: task).isAvailable { fixerMenu(fixedBy) }
+            if !main.isEmpty {
+                head(t("review.toFix"), main.count, color: Palette.muted) { if canSend, todo.count > 1 { selectAll(todo, all) } }
+                ForEach(main) { row($0, ids, canSend) }
+            }
+            if !extra.isEmpty {
+                HStack {
+                    Fold(title: t("review.optionalItems", ["n": "\(extra.count)"]), open: showsExtra) { optionalOpen = !showsExtra }
+                    Spacer()
+                    if main.isEmpty, canSend, todo.count > 1 { selectAll(todo, all) }
                 }
-                if fixedBy.kind != task.writer.kind {
-                    Text(t("review.fixerNote", ["agent": task.writer.name])).font(.app(13)).foregroundStyle(Palette.muted)
-                }
+                if showsExtra { ForEach(extra) { row($0, ids, canSend) } }
+            }
+            if !handled.isEmpty {
+                // Nothing else to look at: what became of the findings is the result.
+                let open = handledOpen ?? (waiting.isEmpty && fixing.isEmpty)
+                Fold(title: t("review.handled", ["n": "\(handled.count)"]), open: open) { handledOpen = !open }
+                if open { ForEach(handled) { FindingRow(finding: $0, decide: nil) } }
             }
             if !review.earlier.isEmpty, model.availability(Feature.reviewRounds, task: task).isAvailable {
                 EarlierRounds(task: task, rounds: review.earlier)
             }
         }
-        .padding(.top, 6)
     }
 
-    /// The findings that go when sending: those ticked in this round, else the defaults.
-    private var picks: Set<Int> {
-        if let ticked, ticked.round == review.round { return ticked.ids }
-        return review.defaultPicks
-    }
-
-    /// Whether this finding goes to be fixed with the others.
-    private func pick(_ finding: FindingOverview, on: Bool) -> some View {
+    /// Ticks everything that can go back, or unticks it all.
+    private func selectAll(_ todo: [FindingOverview], _ all: Bool) -> some View {
         Button {
-            var ids = picks
-            if on { ids.remove(finding.id) } else { ids.insert(finding.id) }
-            ticked = (review.round, ids)
+            picks.set(all ? [] : Set(todo.map(\.id)), review)
+            if !all { optionalOpen = true }
         } label: {
-            Icon(on ? "check-circle-fill" : "circle", size: 20).foregroundStyle(on ? Palette.green : Palette.dim)
-                .frame(width: 32, height: 44).contentShape(Rectangle())
+            Text(model.t(all ? "review.deselectAll" : "review.selectAll"))
+                .font(.app(14, .medium)).foregroundStyle(Palette.text).frame(minHeight: 44).contentShape(Rectangle())
         }
-        .accessibilityLabel(finding.text)
-        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func head(_ title: String, _ count: Int, color: Color, @ViewBuilder trailing: () -> some View) -> some View {
+        HStack(spacing: 6) {
+            Text(title).font(.app(13, .semibold)).foregroundStyle(color).accessibilityAddTraits(.isHeader)
+            Text("\(count)").font(.app(13)).foregroundStyle(Palette.muted)
+            Spacer()
+            trailing()
+        }
+        .frame(minHeight: 44).padding(.top, 6)
+    }
+
+    /// One still to be fixed, with its tick when it can go with the others: a thin ring, and once ticked just the tick.
+    @ViewBuilder private func row(_ finding: FindingOverview, _ ids: Set<Int>, _ canSend: Bool) -> some View {
+        if canSend, finding.toSend {
+            let on = ids.contains(finding.id)
+            // The whole row ticks it: the ring alone would be hard to hit.
+            Button {
+                picks.set(on ? ids.subtracting([finding.id]) : ids.union([finding.id]), review)
+            } label: {
+                HStack(alignment: .top, spacing: 12) {
+                    Icon(on ? "check" : "circle", size: 20).foregroundStyle(on ? Palette.text : Palette.dim).padding(.top, 10)
+                    FindingRow(finding: finding, decide: nil).multilineTextAlignment(.leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(on ? .isSelected : [])
+        } else {
+            FindingRow(finding: finding, decide: nil)
+        }
+    }
+
+    private var reviewer: AgentOption { model.reviewer(of: review, task) }
+}
+
+extension AppModel {
+    /// Who did this review: the agent as the computer lists it, else the task's reviewer.
+    func reviewer(of review: ReviewOverview, _ task: TaskOverview) -> AgentOption {
+        review.reviewer.flatMap { kind in overview?.agents.first { $0.kind == kind } } ?? task.reviewer
+    }
+}
+
+/// Who reviewed, which round and when: one quiet line above the conclusion.
+struct ReviewHead: View {
+    @Environment(AppModel.self) private var model
+    let reviewer: AgentOption
+    let review: ReviewOverview
+
+    var body: some View {
+        HStack(spacing: 7) {
+            AgentMark(agent: reviewer, size: 14)
+            Text([reviewer.name, model.t("review.round", ["n": "\(review.round)"]), model.ago(review.finishedAt)].joined(separator: " · "))
+        }
+        .font(.app(13)).foregroundStyle(Palette.muted)
+    }
+}
+
+/// A quiet line that opens what is folded away below it.
+struct Fold: View {
+    let title: String
+    let open: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button { withAnimation { toggle() } } label: {
+            HStack(spacing: 6) {
+                Text(title)
+                Icon(open ? "chevron-down" : "chevron-right", size: 12)
+            }
+            .font(.app(13)).foregroundStyle(Palette.muted).frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Sends the ticked findings to be fixed, by the writer or by another agent that takes the task over. Stays at the bottom
+/// of the page; nothing when there is none to send.
+struct SendFindingsBar: View {
+    @Environment(AppModel.self) private var model
+    let task: TaskOverview
+    let review: ReviewOverview
+    @Binding var picks: FindingPicks
+
+    var body: some View {
+        let t = model.t
+        // One you wanted fixed anyway was already handed back by the computer: not sent again.
+        let todo = review.findings.filter(\.toSend)
+        if !todo.isEmpty, model.overview?.reviewsDisabled != true {
+            let ids = picks.ids(review)
+            let picked = todo.filter { ids.contains($0.id) }
+            let fixer = picks.fixer(review, task)
+            VStack(alignment: .leading, spacing: 8) {
+                if fixer.kind != task.writer.kind {
+                    Text(t("review.fixerNote", ["agent": task.writer.name])).font(.app(13)).foregroundStyle(Palette.muted)
+                }
+                HStack(spacing: 8) {
+                    Button(t("review.sendItems", ["n": "\(picked.count)", "agent": fixer.name])) {
+                        // Always named: with none, the computer sends only the P0 ones.
+                        let to = fixer.kind == task.writer.kind ? nil : fixer.kind
+                        Task { await model.sendFindings(task, review: review, items: picked.map(\.id), fixer: to) }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(picked.isEmpty || !model.pending(for: task.id).isEmpty)
+                    if model.availability(Feature.sendFindingsTo, task: task).isAvailable { fixerMenu(fixer) }
+                }
+            }
+            .padding(.horizontal, 20).padding(.vertical, 10)
+            .background(Palette.bg)
+        }
     }
 
     /// Who fixes the ticked findings: the writer, or another agent that takes the task over.
@@ -640,7 +774,7 @@ struct FindingsSection: View {
             Section(model.t("review.fixerTitle")) {
                 ForEach(model.overview?.agents(for: task) ?? [task.writer], id: \.kind) { agent in
                     Button {
-                        fixer = (review.round, agent)
+                        picks.setFixer(agent, review)
                     } label: {
                         if agent.kind == current.kind { Label(agent.name, systemImage: "checkmark") } else { Text(agent.name) }
                     }
@@ -648,65 +782,67 @@ struct FindingsSection: View {
             }
         } label: {
             Icon("chevron-down", size: 14).foregroundStyle(Palette.text)
-                .frame(width: 44, height: 44).background(Palette.raised, in: .rect(cornerRadius: 10)).contentShape(Rectangle())
+                .frame(width: 50, height: 50).background(Palette.button, in: .circle).contentShape(Circle())
         }
         .accessibilityLabel(model.t("review.fixerTitle"))
-    }
-
-    private var reviewer: AgentOption {
-        review.reviewer.flatMap { kind in model.overview?.agents.first { $0.kind == kind } } ?? task.reviewer
     }
 }
 
 struct FindingRow: View {
     @Environment(AppModel.self) private var model
     let finding: FindingOverview
+    /// Who declined it, where that is for you to decide on.
+    var writer: String?
     /// Your decision on one the writer declined; nil where it can't be decided any more (an earlier round).
     var decide: ((String) -> Void)?
 
     var body: some View {
         let t = model.t
         let f = finding
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text("\(f.id)").font(.app(13)).foregroundStyle(Palette.muted)
-                Text(t(f.severity == "critical" ? "review.severity.critical" : f.severity == "style" ? "review.severity.style" : "review.severity.suggestion"))
-                    .font(.app(12, .medium)).foregroundStyle(severityColor)
-                    .padding(.horizontal, 6).padding(.vertical, 1).background(severityColor.opacity(0.14), in: .rect(cornerRadius: 4))
+        VStack(alignment: .leading, spacing: 4) {
+            Text(f.text).font(.app(15)).foregroundStyle(f.open ? Palette.text : Palette.muted)
+            HStack(spacing: 8) {
+                Text(f.severity == "critical" ? "P0" : f.severity == "style" ? "P2" : "P1")
+                    .foregroundStyle(f.severity == "critical" ? Palette.bad : Palette.muted)
+                    .accessibilityLabel(
+                        t(f.severity == "critical" ? "review.severity.critical" : f.severity == "style" ? "review.severity.style" : "review.severity.suggestion"))
                 if let location = f.location {
-                    Text(location).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.muted).lineLimit(1)
+                    // Cut at the start: the file and line say the most, and the folders tell two files of one name apart.
+                    Text(location).font(.code(12)).lineLimit(1).truncationMode(.head)
                 }
+                Text("#\(f.id)").fixedSize()
             }
-            Text(f.text).font(.app(15))
+            .font(.app(12, relativeTo: .caption)).foregroundStyle(Palette.muted)
             if let fixed = f.fixed {
-                HStack(alignment: .top, spacing: 5) {
-                    Icon(fixed ? "check" : "skip", size: 14).foregroundStyle(fixed ? StateFill.pass : Palette.wait).padding(.top, 2)
-                    (Text(t(fixed ? "review.replyFixed" : "review.replyDeclined")).font(.app(14, .medium))
-                        .foregroundColor(fixed ? StateFill.pass : Palette.wait)
-                        + Text(f.note.isEmpty ? "" : " · \(f.note)").font(.app(14)).foregroundColor(Palette.muted))
+                if let writer, !fixed, !f.note.isEmpty {
+                    note(t("review.declined", ["agent": writer, "note": f.note]))
+                } else {
+                    note([t(fixed ? "review.replyFixed" : "review.replyDeclined"), f.note].filter { !$0.isEmpty }.joined(separator: " · "))
                 }
             }
-            if f.decision == "accepted" { Text(t("review.accepted")).font(.app(13)).foregroundStyle(Palette.muted) }
-            if f.decision == "must_fix" || f.sent, f.fixed == nil { Text(t("review.sentBack")).font(.app(13)).foregroundStyle(Palette.muted) }
-            else if f.queued, f.fixed == nil { Text(t("review.queued")).font(.app(13)).foregroundStyle(Palette.muted) }
+            if f.decision == "accepted" { note(t("review.accepted")) }
+            if f.decision == "must_fix" || f.sent, f.fixed == nil { note(t("review.sentBack")) }
+            else if f.queued, f.fixed == nil { note(t("review.queued")) }
             if f.awaitsYou, let decide, model.overview?.reviewsDisabled != true {
-                HStack(spacing: 10) {
-                    Button(t("review.accept")) { decide("accepted") }.buttonStyle(SecondaryButtonStyle())
-                    Button(t("review.insist")) { decide("must_fix") }.buttonStyle(SecondaryButtonStyle())
+                HStack(spacing: 8) {
+                    answer("review.accept") { decide("accepted") }
+                    answer("review.insist") { decide("must_fix") }
                 }
             }
         }
-        .padding(12)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.raised, in: .rect(cornerRadius: 12))
-        .opacity(f.open ? 1 : 0.6)
     }
 
-    private var severityColor: Color {
-        switch finding.severity {
-        case "critical": Palette.bad
-        case "style": Palette.gray
-        default: Palette.wait
+    private func note(_ text: String) -> some View { Text(text).font(.app(14)).foregroundStyle(Palette.muted) }
+
+    /// A small button, as easy to hit as a big one.
+    private func answer(_ key: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(model.t(key)).font(.app(14, .medium)).foregroundStyle(Palette.text)
+                .padding(.horizontal, 16).frame(minHeight: 36).background(Palette.button, in: .capsule)
+                .padding(.vertical, 4).contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
     }
 }

@@ -50,10 +50,11 @@ pub struct Settings {
     /// Check in the background for newer releases of the installed agents; on when never set.
     #[serde(default)]
     pub check_agent_updates: Option<bool>,
-    /// Send error records to Duolo's developers ([`crate::reports`]); on when never set, once the user was told.
+    /// Send error records to Duolo's developers ([`crate::reports`]); on when never set.
     #[serde(default)]
     pub error_reports: Option<bool>,
-    /// The user saw that errors are sent and how to turn it off.
+    /// Whether the user answered the notice of 0.2.53, which sent nothing before that; still written so that such a
+    /// version doesn't show it again.
     #[serde(default)]
     pub error_reports_told: Option<bool>,
     /// 配好对的手机能不能打开这台电脑本机的网页（localhost 预览）；没有设置过时开着。
@@ -177,10 +178,14 @@ pub struct Settings {
     /// own folder, on the branch checked out there (see `Task::in_place`).
     #[serde(default)]
     pub worktree_for_new_tasks: Option<bool>,
-    /// Share usage statistics (`duolo_host::stats`): the days Duolo was used and the tokens its tasks used. Unset: not
-    /// asked yet, and nothing is kept or sent.
+    /// Share usage statistics (`duolo_host::stats`): the days Duolo was used and the tokens its tasks used; on when never
+    /// set (see [`Self::shares_usage`]).
     #[serde(default)]
     pub share_usage: Option<bool>,
+    /// The first-run guide, where usage statistics can be turned off before any are sent: false while it is open, also
+    /// when Duolo quit during it; true once it was left, or wasn't needed; unset before the UI first started.
+    #[serde(default)]
+    pub first_run_over: Option<bool>,
     /// Where new worktrees, quick tasks, projects and clones go (see [`crate::storage`]). Unset: the usual places, and
     /// Duolo may pick a folder; empty: the usual places, as the user chose.
     #[serde(default)]
@@ -290,6 +295,7 @@ impl Default for Settings {
             keep_awake: None,
             worktree_for_new_tasks: None,
             share_usage: None,
+            first_run_over: None,
             storage_dir: None,
             earlier_storage_dirs: Vec::new(),
         }
@@ -309,12 +315,19 @@ pub enum OnQuit {
 }
 
 impl Settings {
-    /// 读取；文件损坏时按默认值（只是偏好，下次修改时会重新写好）。
+    /// A damaged file is as good as none, except for what may be sent (see [`Self::lost`]); the next change writes a
+    /// good one.
     pub fn load(path: &Path) -> Result<Self> {
         match load_json(path) {
-            Err(err) if err.chain().any(|e| e.is::<serde_json::Error>()) => Ok(Self::default()),
+            Err(err) if err.chain().any(|e| e.is::<serde_json::Error>()) => Ok(Self::lost()),
             result => result,
         }
+    }
+
+    /// The defaults, for when what the user chose can't be known: they may have turned off what is sent to Duolo's
+    /// developers, so that is off.
+    pub fn lost() -> Self {
+        Self { error_reports: Some(false), share_usage: Some(false), ..Self::default() }
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
@@ -458,6 +471,10 @@ impl Settings {
 
     pub fn sound_muted(&self) -> bool {
         self.sound_muted.unwrap_or(false)
+    }
+
+    pub fn shares_usage(&self) -> bool {
+        self.share_usage.unwrap_or(true)
     }
 
     /// What quitting does from now on; None: asks each time.
@@ -679,11 +696,16 @@ mod tests {
     }
 
     #[test]
-    fn damaged_file_is_default() {
+    fn damaged_file_is_default_and_sends_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         std::fs::write(&path, "{\"language\":").unwrap();
-        assert_eq!(Settings::load(&path).unwrap(), Settings::default());
+        let loaded = Settings::load(&path).unwrap();
+        assert_eq!(Settings { error_reports: None, share_usage: None, ..loaded.clone() }, Settings::default());
+        assert!(loaded.error_reports == Some(false) && !loaded.shares_usage());
+        // The next change writes a good file: still off.
+        Settings::update(&path, |s| s.language = "ja".into()).unwrap();
+        assert!(!Settings::load(&path).unwrap().shares_usage());
     }
 
     #[test]

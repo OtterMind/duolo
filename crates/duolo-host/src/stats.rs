@@ -1,4 +1,4 @@
-//! Usage statistics, when the user shares them (Settings → General): which days Duolo was used, and how many tokens
+//! Usage statistics, unless the user turns them off (Settings → General): which days Duolo was used, and how many tokens
 //! the agents used in Duolo's own tasks each day. Never code, conversations, names, paths or the account.
 //!
 //! - **Only behind the scenes.** Everything runs on one thread; a server that can't be reached is tried again later,
@@ -261,7 +261,8 @@ fn tick(host: &Runtime, platform: &str, send: bool, read: bool) -> Result<bool> 
         (engine.paths().clone(), engine.config().server.clone())
     };
     // Settings that can't be read now don't say it was turned off: that would forget the installation.
-    let sharing = || Settings::load(&paths.settings_file()).map(|s| s.share_usage == Some(true));
+    let settings = || Settings::load(&paths.settings_file());
+    let sharing = || settings().map(|s| s.shares_usage());
     let shared = sharing()?;
     let opened = host.front.lock().unwrap_or_else(|p| p.into_inner()).take(unix_now());
     if !shared {
@@ -269,7 +270,8 @@ fn tick(host: &Runtime, platform: &str, send: bool, read: bool) -> Result<bool> 
         forget(&paths)?;
         return Ok(false);
     }
-    if !available(&server) {
+    // The first-run guide has a switch for it.
+    if !available(&server) || settings()?.first_run_over != Some(true) {
         return Ok(false);
     }
     let offset = chrono::Local::now().offset().local_minus_utc() / 60;
@@ -374,6 +376,13 @@ mod tests {
         saved.sent(100, false);
         saved.note(100, false);
         assert!(saved.days[&100].active && saved.days[&100].sent);
+    }
+
+    #[test]
+    fn it_is_on_unless_turned_off() {
+        let settings = |share_usage| Settings { share_usage, ..Settings::default() };
+        assert!(settings(None).shares_usage() && settings(Some(true)).shares_usage());
+        assert!(!settings(Some(false)).shares_usage());
     }
 
     #[test]

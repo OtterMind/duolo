@@ -614,7 +614,7 @@ function PrivacySettings({ onError }: { onError(err: unknown): void }) {
   const { t } = useI18n();
   const [on, setOn] = useState<boolean | null>(null);
   useEffect(() => {
-    api.usageSharing().then((sharing) => setOn(sharing.available ? sharing.on === true : null), onError);
+    api.usageSharing().then((sharing) => setOn(sharing.available ? sharing.on : null), onError);
   }, [onError]);
   if (on === null) return null;
   return (
@@ -636,7 +636,7 @@ function PrivacySettings({ onError }: { onError(err: unknown): void }) {
               api.setShareUsage(next).catch((err) => {
                 onError(err);
                 // It may have been saved all the same: show what it is now.
-                api.usageSharing().then((sharing) => setOn(sharing.on === true), onError);
+                api.usageSharing().then((sharing) => setOn(sharing.on), onError);
               });
             }}
           />

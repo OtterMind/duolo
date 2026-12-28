@@ -59,7 +59,6 @@ struct HomeView: View {
                     let away = barHidden && !voiceOver
                     VStack(spacing: 0) {
                         if shown != .settings {
-                            ErrorReportsNotice()
                             AppUpdateReminder()
                             NotificationReminder()
                         }

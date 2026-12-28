@@ -1,4 +1,4 @@
-// Usage statistics from desktops whose users share them (crates/duolo-host/src/stats.rs): the days Duolo was used and
+// Usage statistics from desktops whose users didn't turn them off (crates/duolo-host/src/stats.rs): the days Duolo was used and
 // the tokens its tasks used, by agent. No sign-in: an installation is a random id, kept apart from accounts, devices
 // and addresses.
 //

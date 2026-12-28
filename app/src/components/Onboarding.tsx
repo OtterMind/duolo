@@ -72,11 +72,8 @@ export function Onboarding({
   const [patrols, setPatrols] = useState<BotHome["patrols"]>([]);
   const [paired, setPaired] = useState<string | null>(null);
 
-  /** Shown on, on the last step, and saved with "Done"; null where nothing is ever sent. */
+  /** On unless turned off, on the last step; null where nothing is ever sent. */
   const [shareUsage, setShareUsage] = useState<boolean | null>(null);
-  /** The user set it themselves: saved also when they skip the step. Otherwise skipping is no answer, and they are
-   * asked later (see DesktopPrompts). */
-  const choseSharing = useRef(false);
 
   const [defaults, setDefaults] = useState<{ writer: string; reviewer: string } | null>(null);
   /** The user picked who writes or reviews: later environment checks leave it alone. */
@@ -86,7 +83,7 @@ export function Onboarding({
     api.agentDefaults().then(setDefaults, onError);
     api.botAutonomy().then(setAutonomy, onError);
     if (!__WEB__) api.botHome().then((home) => setPatrols(home.patrols), onError);
-    api.usageSharing().then((sharing) => setShareUsage(sharing.available ? sharing.on !== false : null), onError);
+    api.usageSharing().then((sharing) => setShareUsage(sharing.available ? sharing.on : null), onError);
   }, [onError]);
   // The defaults, among the agents the environment check found installed (it may finish after the settings load).
   useEffect(() => {
@@ -110,13 +107,19 @@ export function Onboarding({
     setStep(next);
   };
   const finish = (skipped: boolean) => {
-    if (shareUsage !== null && (!skipped || choseSharing.current)) void api.setShareUsage(shareUsage).catch(onError);
+    // Skipping leaves the default; a choice was saved when it was made.
+    if (shareUsage !== null && !skipped) void api.setShareUsage(shareUsage).catch(onError);
     // Patrols were seen on the bot step: each is saved as chosen, which also stops the bot's home asking. One after
     // another, as each rewrites the settings file.
     if (visited.has("bot")) {
       void patrols.reduce((done, p) => done.then(() => api.setPatrolEnabled(p.id, p.enabled)), Promise.resolve()).catch(onError);
     }
     onDone(projects[0]?.id ?? null);
+  };
+  /** Saved at once: the guide can also be left from the sidebar. */
+  const shareChosen = (on: boolean) => {
+    setShareUsage(on);
+    void api.setShareUsage(on).catch(onError);
   };
   const forward = () => (index + 1 < steps.length ? go(steps[index + 1]) : finish(false));
 
@@ -194,7 +197,7 @@ export function Onboarding({
                     <span className="onboard-agent-name">{t("stats.share")}</span>
                     <span className="onboard-agent-status">{t("stats.shareHint")}</span>
                   </span>
-                  <input type="checkbox" className="switch" checked={shareUsage} onChange={(e) => { choseSharing.current = true; setShareUsage(e.target.checked); }} />
+                  <input type="checkbox" className="switch" checked={shareUsage} onChange={(e) => shareChosen(e.target.checked)} />
                 </label>
               </div>
             )}

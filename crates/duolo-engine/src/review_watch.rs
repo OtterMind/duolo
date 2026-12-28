@@ -244,6 +244,9 @@ fn look(engine: &Mutex<Engine>, due: &Due, notify: &dyn Fn(TaskId, &str, &str)) 
         activity: host.activity(&review)?,
     };
     let done = review.state != ReviewState::Open;
+    if review.state == ReviewState::Merged {
+        crate::changes::merged(engine, due.task, &crate::hosted::Target::of(&due.watch.repo, &review));
+    }
     // Under the lock, against what is stored now, not what was read before the look: the user may have commented
     // meanwhile (see [`heard`]), or turned the watch off. The head whose checks go to the writer is marked before
     // they are sent: a failure to send is not tried again for it, and the user still hears the checks failed.

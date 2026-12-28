@@ -64,7 +64,11 @@ export function Grid({ label, columns, rows, selected, onSelect, cursor, onCurso
   const range = (a: number, b: number) => Array.from({ length: Math.abs(b - a) + 1 }, (_, i) => Math.min(a, b) + i);
 
   useLayoutEffect(() => {
-    if (!cursor) return;
+    if (!cursor) {
+      // A cleared cursor starts a fresh Shift selection, even when the grid stays mounted.
+      anchor.current = 0;
+      return;
+    }
     const el = box.current?.querySelector<HTMLElement>(`tr[data-row="${cursor.row}"]`)?.children[cursor.column + 1] as HTMLElement | undefined;
     const view = box.current;
     if (!el || !view) return;

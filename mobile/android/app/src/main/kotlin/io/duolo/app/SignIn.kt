@@ -1,6 +1,7 @@
 package io.duolo.app
 
 import io.duolo.app.core.AppError
+import io.duolo.app.core.ErrorReport
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -26,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,6 +48,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -174,14 +180,39 @@ fun SignInScreen(server: String, compact: Boolean = false, onSignedIn: () -> Uni
         (failure ?: model.browserSignInFailure)?.let {
             Label(t.error(it.code), Modifier.padding(top = 12.dp), size = 14.sp, color = palette.bad, align = text)
         }
-        if (!compact) {
+        if (compact) {
+            VSpace(24)
+            SignInAgreement(server, text)
+        } else {
             VSpace(32)
-            PrivacyPolicyLink(alignment = Alignment.Center)
+            if (ErrorReport.isOfficial(server)) SignInAgreement(server, text) else PrivacyPolicyLink(alignment = Alignment.Center)
             Label(
                 t("mobile.pair.privacy"), Modifier.fillMaxWidth().padding(vertical = 16.dp), size = 13.sp, color = palette.dim, align = TextAlign.Center,
             )
         }
     } }
+}
+
+/** What signing in to a server of Duolo's developers agrees to; nothing for a server of the user's own. */
+@Composable
+private fun SignInAgreement(server: String, align: TextAlign) {
+    if (!ErrorReport.isOfficial(server)) return
+    val t = LocalModel.current.t
+    val links = listOf("terms", "privacy").map { path ->
+        t("mobile.signIn.$path") to Uri.parse(server).buildUpon().path("/$path").appendQueryParameter("lang", t.code).build().toString()
+    }
+    val line = t("mobile.signIn.agree", "terms" to links[0].first, "privacy" to links[1].first)
+    val style = TextLinkStyles(SpanStyle(color = palette.greenText))
+    Text(
+        buildAnnotatedString {
+            append(line)
+            for ((name, url) in links) {
+                val at = line.indexOf(name)
+                if (at >= 0) addLink(LinkAnnotation.Url(url, style), at, at + name.length)
+            }
+        },
+        Modifier.fillMaxWidth(), color = palette.dim, fontSize = 13.sp, lineHeight = 19.sp, textAlign = align,
+    )
 }
 
 /** A "Continue with …" button: the provider's mark, then its name. `tint = null` keeps the mark's own colors. */

@@ -22,6 +22,8 @@ const EVERY: Duration = Duration::from_secs(15 * 60);
 const LONGEST: Duration = Duration::from_secs(6 * 3600);
 const TIMEOUT: Duration = Duration::from_secs(20);
 const HOST_TIMEOUT: Duration = Duration::from_secs(10);
+/// The one release that asked first: what it recorded was to be sent only once the user had answered its notice.
+const ASKED_FIRST: &str = "0.2.53";
 
 pub(crate) fn start(host: Arc<Runtime>) {
     let spawned = thread::Builder::new().name("reports".into()).spawn(move || {
@@ -46,16 +48,18 @@ fn place(host: &HostState) -> (&Paths, String) {
 
 pub fn current_state(host: &HostState) -> State {
     let (paths, server) = place(host);
-    state(&Settings::load(&paths.settings_file()).unwrap_or_default(), &server)
+    state(&Settings::load(&paths.settings_file()).unwrap_or_else(|_| Settings::lost()), &server)
 }
 
 fn round(host: &HostState) -> Result<()> {
     let (paths, server) = place(host);
     let reports = Reports::new(paths);
-    match state(&Settings::load(&paths.settings_file()).unwrap_or_default(), &server) {
+    // Can't be read now: whether it was turned off isn't known, so neither sent nor forgotten.
+    let settings = Settings::load(&paths.settings_file())?;
+    match state(&settings, &server) {
         State::On => {}
         // The release app may share this folder with a development build: what waits is its to send.
-        State::Untold | State::Development => return Ok(()),
+        State::Development => return Ok(()),
         State::Off | State::Environment | State::OtherServer => {
             reports.clear();
             take_from_hosts(host);
@@ -63,7 +67,12 @@ fn round(host: &HostState) -> Result<()> {
         }
     }
     take_from_hosts(host).into_iter().for_each(|report| reports.put(report));
+    reports.retain(|report| may_send(&settings, report));
     send(&reports, |due| post(&server, due))
+}
+
+fn may_send(settings: &Settings, report: &Report) -> bool {
+    settings.error_reports_told == Some(true) || report.record.version != ASKED_FIRST
 }
 
 /// Takes what waits on the connected remote hosts, which know nothing of the setting here: while it is off, what they
@@ -159,12 +168,6 @@ pub fn set_enabled(host: &HostState, on: bool) -> Result<()> {
         reports.clear();
     }
     Ok(())
-}
-
-/// The user saw the notice.
-pub fn told(host: &HostState) -> Result<()> {
-    let paths = host.paths();
-    Settings::update(&paths.settings_file(), |s| s.error_reports_told = Some(true))
 }
 
 pub fn history(host: &HostState) -> Vec<duolo_core::reports::Sent> {
@@ -365,6 +368,30 @@ mod tests {
         assert!(send(&reports, |_| anyhow::bail!("offline")).is_err());
         assert_eq!(reports.due().len(), 1);
         assert!(reports.history().is_empty());
+    }
+
+    #[test]
+    fn what_waited_for_an_answer_that_never_came_is_forgotten() {
+        let (_dir, reports) = with_reports(&["new"]);
+        let error = Error::Failure { name: "command.x".into(), code: "old".into(), cause: None };
+        reports.add(&Record { version: ASKED_FIRST.into(), ..Record::new(Program::App, error) }, 1);
+        let answered = Settings { error_reports_told: Some(true), ..Settings::default() };
+        reports.retain(|report| may_send(&answered, report));
+        assert_eq!(reports.due().len(), 2);
+        reports.retain(|report| may_send(&Settings::default(), report));
+        assert!(reports.take().iter().all(|report| report.record.version != ASKED_FIRST));
+    }
+
+    #[test]
+    fn nothing_is_sent_or_forgotten_while_the_settings_cannot_be_read() {
+        let (dir, reports) = with_reports(&["a"]);
+        let paths = Paths::at(dir.path());
+        let host = HostState::new(duolo_engine::Engine::open(paths.clone()).unwrap());
+        let _ = std::fs::remove_file(paths.settings_file());
+        std::fs::create_dir(paths.settings_file()).unwrap();
+        assert!(round(&host).is_err());
+        assert_eq!(reports.due().len(), 1);
+        assert_ne!(current_state(&host), State::On);
     }
 
     #[test]

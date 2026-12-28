@@ -104,10 +104,13 @@ allow = [
 disable = ["--disable", "{feature}"]
 
 # `-c mcp_servers={}` above merges into the user's config instead of replacing it, so the servers they added still
-# start: list them each run and turn every one off.
+# start. Verify every server is off, supplying a transport only for an injected entry missing one.
 [review.mcp_servers]
 list = ["mcp", "list", "--json"]
 disable = ["-c", "mcp_servers.{feature}.enabled=false"]
+config_flags = ["-c", "--disable"]
+missing_transport = 'invalid transport in `mcp_servers.{feature}`'
+fallback = ["-c", 'mcp_servers.{feature}.command="false"']
 
 # 起分支名、整理口述：只要它回一句话，什么工具都不用。
 [quick]
@@ -127,6 +130,9 @@ disable = ["-c", "features.{feature}=false"]
 [quick.mcp_servers]
 list = ["mcp", "list", "--json"]
 disable = ["-c", "mcp_servers.{feature}.enabled=false"]
+config_flags = ["-c", "--disable"]
+missing_transport = 'invalid transport in `mcp_servers.{feature}`'
+fallback = ["-c", 'mcp_servers.{feature}.command="false"']
 
 [screen]
 # 信任目录、是否升级这样的对话框，底部写着 "enter continue"（旧版是 "Press enter to continue"）。

@@ -1651,6 +1651,7 @@ class AppModel(private val app: Application, private val reports: ErrorReportQue
     }
 
     private suspend fun signedIn(account: Account) {
+        if (ErrorReport.isOfficial(account.server)) agreeToErrorReports()
         keep(account)
         adoptComputers(account)
     }
@@ -1766,24 +1767,26 @@ class AppModel(private val app: Application, private val reports: ErrorReportQue
 
     var errorReportsOn by mutableStateOf(prefs.getBoolean("errorReports", true))
         private set
-    private var errorReportsTold by mutableStateOf(prefs.getBoolean("errorReportsTold", false))
+
+    /** Nothing is sent before: the user agrees by signing in, where it says so (`SignInAgreement`), or by turning it on
+     *  in Settings. Kept under the name of 0.2.53, where they agreed by answering a notice. */
+    var errorReportsAgreed by mutableStateOf(prefs.getBoolean("errorReportsTold", false))
+        private set
 
     /** Whether reports go anywhere: not with a server of the user's own. */
     val errorReportsPossible: Boolean get() = ErrorReport.isOfficial(homeServer)
-
-    /** Whether the user is still to be told, before anything is sent. */
-    val errorReportsNotice: Boolean get() = !errorReportsTold && errorReportsPossible
 
     /** Either way what waited is forgotten: what happened while it was off is not sent once it is on again. */
     fun setErrorReports(on: Boolean) {
         errorReportsOn = on
         prefs.edit { putBoolean("errorReports", on) }
-        toldAboutErrorReports()
+        agreeToErrorReports()
         scope.launch(Dispatchers.IO) { reports.clear() }
     }
 
-    fun toldAboutErrorReports() {
-        errorReportsTold = true
+    /** Whether they are sent once agreed to is [errorReportsOn]: turned off before, they stay off. */
+    private fun agreeToErrorReports() {
+        errorReportsAgreed = true
         prefs.edit { putBoolean("errorReportsTold", true) }
     }
 
@@ -1792,7 +1795,7 @@ class AppModel(private val app: Application, private val reports: ErrorReportQue
     /** When the app comes to the front. */
     private fun sendErrorReports() {
         val server = homeServer
-        val send = !BuildConfig.DEBUG && errorReportsOn && errorReportsTold && errorReportsPossible
+        val send = !BuildConfig.DEBUG && errorReportsOn && errorReportsAgreed && errorReportsPossible
         scope.launch(Dispatchers.IO) {
             Crashes.collect(app, reports)
             if (send) reports.send(Crashes.day()) { ServerApi(server, http).sendReports(it) }

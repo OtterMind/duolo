@@ -182,12 +182,56 @@ fn split_remote<'a>(name: &'a str, remotes: &[String]) -> Option<(&'a str, &'a s
 }
 
 /// How long fetching from a remote may take before it is given up (a server that doesn't answer, a dead connection).
-pub(crate) const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+pub const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Fetches the remotes' branches (`git fetch --all --prune`), never asking for a password. Takes seconds and needs the
 /// network: never while holding the engine's lock. Given up after [`FETCH_TIMEOUT`].
 pub fn fetch_branches(root: &Path) -> Result<()> {
     git_within(root, &["fetch", "--quiet", "--all", "--prune", "--no-tags"], FETCH_TIMEOUT)
+}
+
+/// The remote branch a review was merged into on the code host, which the local copy knows nothing of until it is
+/// fetched: changes are counted from there too (see [`fork_point`]).
+#[derive(Debug)]
+pub struct MergedBase {
+    /// The repository's own git folder, where git runs: a worktree can't be moved or deleted on Windows meanwhile.
+    common: PathBuf,
+    remote: String,
+    branch: String,
+    /// `refs/remotes/origin/main`
+    tracking: String,
+    head: String,
+}
+
+impl MergedBase {
+    /// For a review of `head` that went into `into`, from the checkout at `worktree` based on `base`. None when a
+    /// fetch wouldn't change what counts: `base` tracks no remote branch, or another than the review went into.
+    pub fn find(worktree: &Path, base: &str, into: &str, head: &str) -> Result<Option<Self>> {
+        let base = base_ref(worktree, base);
+        let full = |name: &str| git(worktree, &["rev-parse", "--verify", "--quiet", "--symbolic-full-name", name]);
+        let Ok(tracking) = full(&format!("{base}@{{upstream}}")).or_else(|_| full(&base)) else { return Ok(None) };
+        let remotes: Vec<String> = git(worktree, &["remote"])?.lines().map(String::from).collect();
+        let name = tracking.strip_prefix("refs/remotes/").and_then(|name| split_remote(name, &remotes));
+        let Some((remote, branch)) = name.filter(|(_, branch)| *branch == into) else { return Ok(None) };
+        let (remote, branch) = (remote.to_string(), branch.to_string());
+        let common = worktree.join(git(worktree, &["rev-parse", "--git-common-dir"])?);
+        Ok(Some(Self { common, remote, branch, tracking, head: head.to_string() }))
+    }
+
+    fn has_head(&self) -> bool {
+        git(&self.common, &["merge-base", "--is-ancestor", &self.head, &self.tracking]).is_ok()
+    }
+
+    /// Fetches the branch unless it has the review's commits, and tells whether it has them now: not after a squashed
+    /// or rebased merge. Moves no local branch. Needs the network: never while holding the engine's lock.
+    pub fn fetch(&self, timeout: std::time::Duration) -> Result<bool> {
+        if self.has_head() {
+            return Ok(true);
+        }
+        let refspec = format!("+refs/heads/{}:{}", self.branch, self.tracking);
+        git_within(&self.common, &["fetch", "--quiet", "--no-tags", &self.remote, &refspec], timeout)?;
+        Ok(self.has_head())
+    }
 }
 
 /// The local branch to start a task from when `base` is a remote-tracking branch (`origin/topic`); None for any other
@@ -2379,6 +2423,45 @@ mod tests {
         std::fs::write(repo.join("other.txt"), "1\n").unwrap();
         commit_all(&repo, "others").unwrap();
         assert_ne!(glance(&paths), committed, "the base branch moved");
+    }
+
+    /// A task whose pull request was merged on the code host has no changes once its base was fetched.
+    #[test]
+    fn a_merge_on_the_remote_counts_once_its_base_is_fetched() {
+        let (dir, repo, wt) = repo_with_worktree();
+        let main = current_branch(&repo).unwrap();
+        // Without a remote there is nothing to fetch.
+        assert!(MergedBase::find(&wt, &main, &main, "HEAD").unwrap().is_none());
+
+        let host = dir.path().join("host.git");
+        git(dir.path(), &["clone", "-q", "--bare", &repo.to_string_lossy(), &host.to_string_lossy()]).unwrap();
+        git(&repo, &["remote", "add", "origin", &host.to_string_lossy()]).unwrap();
+        git(&repo, &["fetch", "-q", "origin"]).unwrap();
+        git(&repo, &["branch", "-q", &format!("--set-upstream-to=origin/{main}"), &main]).unwrap();
+        std::fs::write(wt.join("mine.txt"), "1\n").unwrap();
+        commit_all(&wt, "mine").unwrap();
+        let head = git(&wt, &["rev-parse", "HEAD"]).unwrap();
+        // Merged there, as the code host does: this repository hears nothing of it.
+        git(&wt, &["push", "-q", "origin", &format!("HEAD:refs/heads/{main}")]).unwrap();
+        git(&repo, &["update-ref", &format!("refs/remotes/origin/{main}"), &main]).unwrap();
+        assert_eq!(diff_stat(&wt, &main).unwrap().files, 1);
+        let (stamp, local) = (refs_stamp(&wt, &main), git(&repo, &["rev-parse", &main]).unwrap());
+
+        let merged = |head: &str| MergedBase::find(&wt, &main, &main, head).unwrap().unwrap();
+        assert!(merged(&head).fetch(FETCH_TIMEOUT).unwrap());
+        assert!(diff_stat(&wt, &main).unwrap().is_empty());
+        assert_ne!(refs_stamp(&wt, &main), stamp, "the task is counted again");
+        assert_eq!(git(&repo, &["rev-parse", &main]).unwrap(), local, "the user's branch stays");
+
+        // Went into another branch than the task's changes are counted from: a fetch wouldn't change them.
+        assert!(MergedBase::find(&wt, &main, "release", &head).unwrap().is_none());
+        // Squashed: what went in isn't the task's commit.
+        let squashed = "0123456789012345678901234567890123456789";
+        assert!(!merged(squashed).fetch(FETCH_TIMEOUT).unwrap());
+        // It has the merge now: the remote isn't asked again.
+        std::fs::remove_dir_all(&host).unwrap();
+        assert!(merged(&head).fetch(FETCH_TIMEOUT).unwrap());
+        assert!(merged(squashed).fetch(FETCH_TIMEOUT).is_err(), "asked for another");
     }
 
     /// A stamp proves nothing while a file it stamps was just written: another write could share its timestamp.

@@ -7,38 +7,6 @@ import { api, type DiagnosticsSent, type ErrorReportsState, type SentErrorReport
 import { useModalFocus } from "../lib/modal";
 import { composing } from "../lib/platform";
 
-/** Raised when the setting changes, for the notice about it. */
-const CHANGED = "error-reports-changed";
-
-/**
- * Says once that errors are reported, in a corner: nothing is sent before the user answers it, and nothing waits on
- * the answer (docs/error-reporting.md).
- */
-export function ErrorReportsNotice({ onError }: { onError(err: unknown): void }) {
-  const t = useT();
-  const [shown, setShown] = useState(false);
-  useEffect(() => {
-    const refresh = () => void api.errorReports().then((state) => setShown(state === "untold"), () => {});
-    refresh();
-    window.addEventListener(CHANGED, refresh);
-    return () => window.removeEventListener(CHANGED, refresh);
-  }, []);
-  if (!shown) return null;
-  const answer = (save: Promise<void>) => {
-    setShown(false);
-    save.catch(onError);
-  };
-  return (
-    <div className="toast reports-notice" role="status">
-      <p>{t("reports.notice")}</p>
-      <div className="dialog-actions">
-        <button className="btn small" onClick={() => answer(api.setErrorReports(false))}>{t("reports.turnOff")}</button>
-        <button className="btn small primary" onClick={() => answer(api.errorReportsTold())}>{t("notice.ok")}</button>
-      </div>
-    </div>
-  );
-}
-
 const WHY_OFF = {
   environment: "reports.environment",
   other_server: "reports.otherServer",
@@ -63,7 +31,6 @@ export function ErrorReportSettings({ onError }: { onError(err: unknown): void }
     try {
       await api.setErrorReports(on);
       setState(await api.errorReports());
-      window.dispatchEvent(new Event(CHANGED));
     } catch (err) {
       onError(err);
     }
@@ -86,7 +53,7 @@ export function ErrorReportSettings({ onError }: { onError(err: unknown): void }
         <input
           type="checkbox"
           className="switch"
-          checked={state === "on" || state === "untold"}
+          checked={state === "on"}
           disabled={state === null || whyOff !== null}
           onChange={(e) => void toggle(e.target.checked)}
         />

@@ -767,8 +767,7 @@ export interface BackgroundSettings {
 
 /** Sharing usage statistics (`view::UsageSharingView`). */
 export interface UsageSharing {
-  /** null: not asked yet, nothing is sent. */
-  on: boolean | null;
+  on: boolean;
   /** Nothing is ever sent from this build or server: there is nothing to choose. */
   available: boolean;
 }
@@ -1030,7 +1029,7 @@ export interface PluginProblem {
 }
 
 /** One plugin on Settings → Plugins (`PluginInfo` in crates/duolo-plugin-host). */
-export type DesktopPrompt = { kind: "login" } | { kind: "shareUsage" } | { kind: "plugin"; plugin: PluginInfo; node: PluginNode | null };
+export type DesktopPrompt = { kind: "login" } | { kind: "plugin"; plugin: PluginInfo; node: PluginNode | null };
 
 export interface PluginNode {
   state: "ready" | "missing" | "downloading" | "failed" | "unsupported";
@@ -1761,7 +1760,7 @@ export interface UiError {
 }
 
 /** Whether errors are reported, and if not, why (`duolo_core::reports::State`). */
-export type ErrorReportsState = "on" | "untold" | "off" | "environment" | "other_server" | "development";
+export type ErrorReportsState = "on" | "off" | "environment" | "other_server" | "development";
 
 /** An error report as it was sent (`duolo_core::reports::Sent`). */
 export interface SentErrorReport {
@@ -1785,7 +1784,6 @@ export interface StorageLocation {
 export const api = {
   errorReports: () => invoke<ErrorReportsState>("error_reports"),
   setErrorReports: (on: boolean) => invoke<void>("set_error_reports", { on }),
-  errorReportsTold: () => invoke<void>("error_reports_told"),
   sentErrorReports: () => invoke<SentErrorReport[]>("sent_error_reports"),
   /** Duolo's logs with private things taken out, to look through before sending. */
   diagnostics: () => invoke<{ text: string; canSend: boolean }>("diagnostics"),
@@ -2230,6 +2228,10 @@ export const api = {
   setKeepAwake: (on: boolean) => invoke<void>("set_keep_awake", { on }),
   usageSharing: () => invoke<UsageSharing>("usage_sharing"),
   setShareUsage: (on: boolean) => invoke<void>("set_share_usage", { on }),
+  /** Whether Duolo quit during the first-run guide. */
+  firstRunUnfinished: () => invoke<boolean>("first_run_unfinished"),
+  /** The first-run guide opened (false), or was left or isn't needed: usage statistics wait for that. */
+  setFirstRunOver: (over: boolean) => invoke<void>("set_first_run_over", { over }),
   offlineSummary: () => invoke<OfflineSummary>("offline_summary"),
 
   /** WSL on this computer, from the registry (nothing elsewhere; nothing is started). */

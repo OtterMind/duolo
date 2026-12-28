@@ -41,7 +41,7 @@ button:disabled { cursor: default; }
 .switch button { min-height: 40px; padding: 0 14px; border: 0; border-radius: 8px; background: none; font-size: 13px; }
 .switch button[aria-pressed="true"] { background: var(--on); }
 select { appearance: none; min-height: 46px; padding: 0 32px 0 12px; border: 1px solid #2e2e35; border-radius: 10px; background: linear-gradient(45deg, transparent 50%, var(--dim) 50%) right 17px center / 5px 5px no-repeat, linear-gradient(-45deg, transparent 50%, var(--dim) 50%) right 12px center / 5px 5px no-repeat, #161619; font-size: 13px; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
 .tile { padding: 18px 20px; }
 .tile strong { display: block; margin: 4px 0 6px; font-size: 34px; line-height: 1.2; font-weight: 600; letter-spacing: -0.02em; }
 .tile small { font-size: 12px; color: var(--dim); }

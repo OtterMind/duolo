@@ -95,7 +95,7 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 | `GET /v1/blobs/:id`, `DELETE /v1/blobs/:id` | The recipient (or the sender) takes a sealed image, and deletes it once it has it |
 | `GET /v1/connect` | WebSocket relay. The protocol is described in `src/relay.ts` |
 | `GET /v1/voice` | WebSocket voice recognition, anonymous sessions allowed. Only audio goes to Doubao for recognition. Legacy task hints are discarded. The protocol is described in `src/voice.ts` |
-| `POST /v1/stats` | Usage statistics from desktops whose users share them, no sign-in: `{ install, version, platform, days: [{ day, opened, active, tokens: [{ agent, input, cacheRead, cacheWrite, output }] }] }`. Each day comes as totals and the biggest is kept, so sending again is harmless. See [Usage statistics](#usage-statistics) |
+| `POST /v1/stats` | Usage statistics from desktops whose users didn't turn them off, no sign-in: `{ install, version, platform, days: [{ day, opened, active, tokens: [{ agent, input, cacheRead, cacheWrite, output }] }] }`. Each day comes as totals and the biggest is kept, so sending again is harmless. See [Usage statistics](#usage-statistics) |
 | `GET /`, `/privacy`, `/terms`, `/support` | The website at `PUBLIC_URL` (`src/site.ts`). The home and support pages use `site.*` in `locales/`; the privacy policy and terms are legal texts in `site/`, in English and Simplified Chinese only |
 | `GET /app` | The phone app QR code on the website and in the desktop app: an iPhone goes to the App Store; Android gets a page with Google Play and the `.apk` (the `.apk` first in Chinese or with `APK_DIR`); a chat app's built-in browser (WeChat, QQ, DingTalk, Weibo) is asked to open the page in the browser; anything else goes to `/download#phone` |
 | `GET /v1/app/latest` | The newest phone apps, which the apps ask once a day to offer an update: `{ ios: { version, url } \| null, android: { version, url, sha256? } \| null }`. `ios` is the App Store version (looked up hourly); `android` is the `.apk` at `/download/apk` (the one in `APK_DIR`, else the latest release's). An Android app installed by Google Play ignores it |
@@ -105,7 +105,7 @@ Errors are returned as codes, for example `{ "error": "invalidPairingCode" }`, a
 
 ## Usage statistics
 
-Desktops whose users share usage statistics report the days they were used and the tokens used in Duolo's tasks (`src/stats.ts`, `crates/duolo-host/src/stats.rs`). Kept for 400 days.
+Desktops report the days they were used and the tokens used in Duolo's tasks (`src/stats.ts`, `crates/duolo-host/src/stats.rs`), unless the user turned it off. Kept for 400 days.
 
 Admins (`ADMIN_EMAILS`) read them at `/admin/stats` (`src/admin.ts`, `site/admin/`): daily, 7-day and 30-day active installations, new ones, tokens by day and agent, systems and versions, with a CSV export. It shows totals only, never installation ids, and is in Chinese only. Or with SQL:
 
@@ -116,8 +116,8 @@ select * from stats_daily limit 30;
 select * from stats_daily_tokens order by day desc, total desc;
 ```
 
-- An installation is a computer, not a person. Users who don't share aren't counted, and anyone can post to the endpoint: take the numbers as estimates. What one address can add is limited (`src/stats.ts`), an installation counts for at most 20 billion tokens a day, and agents missing from `site/agents/names.json` count as `other`.
-- Days are the user's local ones. A day's tokens are complete once each desktop has reported on a later day; one that was offline reports up to 30 days late.
+- An installation is a computer, not a person. Users who turned it off aren't counted, and anyone can post to the endpoint: take the numbers as estimates. What one address can add is limited (`src/stats.ts`), an installation counts for at most 20 billion tokens a day, and agents missing from `site/agents/names.json` count as `other`.
+- Days are the user's local ones; "today" on the page is Beijing's. A day's tokens are complete once each desktop has reported on a later day; one that was offline reports up to 30 days late.
 - Each deployment has its own database: add the numbers of all of them up.
 
 ## How delivery is guaranteed

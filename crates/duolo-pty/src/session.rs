@@ -1550,8 +1550,8 @@ mod tests {
         // node itself stands in for the native program.
         let node = duolo_core::process::resolve("node");
         std::fs::copy(&node, package.join("agent.exe")).unwrap();
-        let shim =
-            "@ECHO off\r\nSETLOCAL\r\nSET dp0=%~dp0\r\n\"%dp0%\\node_modules\\fake-agent\\bin\\agent.exe\"   %*\r\n";
+        let shim = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\n\
+                    CALL :find_dp0\r\n\"%dp0%\\node_modules\\fake-agent\\bin\\agent.exe\"   %*\r\n";
         let program = dir.path().join("claude.cmd");
         std::fs::write(&program, shim).unwrap();
         let script = dir.path().join("args.js");

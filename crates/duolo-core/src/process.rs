@@ -1167,15 +1167,47 @@ fn shim_target(text: &str) -> Option<String> {
     }
     let line = text.lines().find(|l| l.trim_end().ends_with("%*"))?;
     // The quoted words: every other piece between quotes.
-    let words = || {
-        let quoted = line.split('"').skip(1).step_by(2);
-        quoted.filter_map(|w| w.strip_prefix(r"%dp0%\").or_else(|| w.strip_prefix(r"%~dp0\")))
-    };
-    let is_script = |w: &&str| [".js", ".cjs", ".mjs"].iter().any(|ext| w.to_ascii_lowercase().ends_with(ext));
-    let target = words()
-        .find(is_script)
-        .or_else(|| words().find(|w| is_exe(w) && w.split(['\\', '/']).any(|part| part == "node_modules")))?;
+    let words = line.split('"').skip(1).step_by(2);
+    let target = words
+        .filter_map(|w| w.strip_prefix(r"%dp0%\").or_else(|| w.strip_prefix(r"%~dp0\")))
+        .find(|w| [".js", ".cjs", ".mjs"].iter().any(|ext| w.to_ascii_lowercase().ends_with(ext)))
+        .or_else(|| native_shim_target(text))?;
     (!target.contains('%')).then(|| target.replace('\\', std::path::MAIN_SEPARATOR_STR))
+}
+
+/// Only bypass cmd-shim's own setup and a direct invocation. A custom wrapper may need to set an environment
+/// variable, pass extra arguments, or simply mention an executable as an argument to a different command.
+fn native_shim_target(text: &str) -> Option<&str> {
+    let mut lines = text.trim().lines();
+    let call = lines.next_back()?.strip_suffix(" %*")?.trim_end();
+    let target = if let Some(path) = call.strip_prefix(r#""%dp0%\"#) {
+        let header = [
+            "@ECHO off",
+            "GOTO start",
+            ":find_dp0",
+            "SET dp0=%~dp0",
+            "EXIT /b",
+            ":start",
+            "SETLOCAL",
+            "CALL :find_dp0",
+        ];
+        if !lines.eq(header) {
+            return None;
+        }
+        path
+    } else {
+        if lines.next().is_some() {
+            return None;
+        }
+        call.strip_prefix(r#"@"%~dp0\"#)?
+    };
+    let target = target.strip_suffix('"')?;
+    let path = target.strip_prefix(r"node_modules\")?;
+    if !is_exe(path) || path.contains(['"', ':']) || path.split(['\\', '/']).any(|part| matches!(part, "" | "." | ".."))
+    {
+        return None;
+    }
+    Some(target)
 }
 
 /// A command as the user types it in a task's shell (`$SHELL` on macOS and Linux, PowerShell on Windows), with
@@ -1521,6 +1553,26 @@ mod tests {
     }
 
     #[test]
+    fn a_native_npm_shim_must_only_forward_the_arguments() {
+        let header = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\n\
+                      CALL :find_dp0\r\n";
+        let command = r#""%dp0%\node_modules\tool\bin\tool.exe"   %*"#;
+        let shim = format!("{header}{command}");
+        for batch in [
+            format!("{header}echo {command}"),
+            format!("{header}SET API_HOST=local\r\n{command}"),
+            format!("{shim}\r\necho done"),
+            shim.replace("   %*", " --profile work %*"),
+            shim.replace(r"tool\bin", r"..\other"),
+            shim.replace("tool.exe", r#"tool.exe" "other.exe"#),
+            shim.replace("tool.exe", "%BIN%.exe"),
+            "SET API_HOST=local\r\n@\"%~dp0\\node_modules\\tool\\bin\\tool.exe\" %*".into(),
+        ] {
+            assert_eq!(shim_target(&batch), None, "{batch}");
+        }
+    }
+
+    #[test]
     fn sees_through_npm_shims() {
         // What npm 10's cmd-shim writes.
         let shim = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\n\
@@ -1539,7 +1591,8 @@ mod tests {
         let native = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\n\
                       CALL :find_dp0\r\n\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*\r\n";
         let expected = ["node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe"].join(sep);
-        assert_eq!(shim_target(native), Some(expected));
+        assert_eq!(shim_target(native).as_deref(), Some(expected.as_str()));
+        assert_eq!(shim_target(r#"@"%~dp0\node_modules\@anthropic-ai\claude-code\bin\claude.exe" %*"#), Some(expected));
         // A batch file of the user's own stays a batch file.
         assert_eq!(shim_target("@echo off\r\nC:\\tools\\agent.exe %*\r\n"), None);
         assert_eq!(shim_target("@\"%~dp0\\run.cmd\" %*"), None);

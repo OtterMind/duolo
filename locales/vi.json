@@ -754,6 +754,8 @@
   "error.sessionNotKnownYet": "Duolo chưa xác định được cuộc hội thoại này thuộc phiên nào, nên chế độ trò chuyện không thể tiếp tục nó. Cuộc hội thoại vẫn ở terminal; hãy thử chuyển lại sau vài giây.",
   "error.sessionUnknown": "Duolo không xác định được cuộc trò chuyện này thuộc phiên nào (một tác vụ khác đang làm việc trong cùng thư mục, hoặc agent đã dừng trước khi cho biết), nên chế độ trò chuyện không thể tiếp tục. Cuộc trò chuyện vẫn ở trong terminal.",
   "error.agentFilesFailed": "Duolo không ghi được {path}, tệp agent cần để chạy an toàn, nên agent không được khởi động: {detail}",
+  "error.mcpVerificationFailed": "Duolo không thể xác nhận rằng tất cả máy chủ MCP đã bị vô hiệu hóa. Agent chưa khởi động. Hãy kiểm tra cài đặt MCP hoặc tắt plugin tương ứng trong ứng dụng máy tính rồi thử lại.",
+  "error.mcpServerVerificationFailed": "Duolo không thể xác nhận rằng các máy chủ MCP sau đã bị vô hiệu hóa: {servers}. Agent chưa khởi động. Hãy kiểm tra cài đặt MCP hoặc tắt plugin tương ứng trong ứng dụng máy tính rồi thử lại.",
   "process.dataFolderUnknown": "Duolo không tìm thấy thư mục dữ liệu của mình (không có thư mục chính); hãy đặt {var} thành một thư mục nó dùng được.",
   "task.surfaceTerminal": "Terminal: dòng lệnh riêng của {agent}",
   "task.surfaceChat": "Trò chuyện: nói chuyện với {agent} tại đây, cùng phiên",

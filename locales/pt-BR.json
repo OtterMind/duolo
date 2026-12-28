@@ -754,6 +754,8 @@
   "error.sessionNotKnownYet": "O Duolo ainda não encontrou em qual sessão está esta conversa, então o modo de chat não conseguiria continuá-la. Ela continua no terminal; tente trocar de novo em alguns segundos.",
   "error.sessionUnknown": "O Duolo não consegue saber em qual sessão está esta conversa (outra tarefa trabalha na mesma pasta ou o agente parou antes de informar), então o modo de chat não pôde continuá-la. Ela continua no terminal.",
   "error.agentFilesFailed": "O Duolo não conseguiu gravar {path}, de que o agente precisa para rodar com segurança, então ele não foi iniciado: {detail}",
+  "error.mcpVerificationFailed": "O Duolo não conseguiu confirmar se todos os servidores MCP estão desativados. O agente não foi iniciado. Verifique as configurações de MCP ou desative o plugin correspondente no aplicativo para computador e tente novamente.",
+  "error.mcpServerVerificationFailed": "O Duolo não conseguiu confirmar se os seguintes servidores MCP estão desativados: {servers}. O agente não foi iniciado. Verifique as configurações de MCP ou desative o plugin correspondente no aplicativo para computador e tente novamente.",
   "process.dataFolderUnknown": "O Duolo não encontrou sua pasta de dados (não há pasta pessoal); defina {var} com uma pasta que ele possa usar.",
   "task.surfaceTerminal": "Terminal: a linha de comando do {agent}",
   "task.surfaceChat": "Chat: converse com o {agent} aqui, mesma sessão",

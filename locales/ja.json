@@ -754,6 +754,8 @@
   "error.sessionNotKnownYet": "この会話がどのセッションか Duolo がまだ特定できていないため、チャットモードで続けられません。会話はターミナルのままです。数秒後にもう一度切り替えてください。",
   "error.sessionUnknown": "この会話がどのセッションか判別できません（同じフォルダーで別のタスクが動いているか、エージェントがセッションを伝える前に止まりました）。そのためチャットモードでは続けられません。会話はターミナルに残ります。",
   "error.agentFilesFailed": "Agent を安全に動かすために必要な {path} を Duolo が書き込めなかったため、起動しませんでした：{detail}",
+  "error.mcpVerificationFailed": "Duolo はすべての MCP サーバーが無効になっていることを確認できませんでした。Agent は起動していません。MCP 設定を確認するか、デスクトップアプリで該当するプラグインを無効にしてから、もう一度お試しください。",
+  "error.mcpServerVerificationFailed": "Duolo は次の MCP サーバーが無効になっていることを確認できませんでした：{servers}。Agent は起動していません。MCP 設定を確認するか、デスクトップアプリで該当するプラグインを無効にしてから、もう一度お試しください。",
   "process.dataFolderUnknown": "Duolo がデータフォルダを見つけられませんでした（ホームフォルダがありません）。使えるフォルダを {var} に設定してください。",
   "task.surfaceTerminal": "ターミナル：{agent} 自身のコマンドライン",
   "task.surfaceChat": "チャット：ここで {agent} と会話（同じセッションを継続）",

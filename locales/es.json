@@ -754,6 +754,8 @@
   "error.sessionNotKnownYet": "Duolo aún no ha encontrado en qué sesión está esta conversación, así que el modo chat no podría continuarla. Se queda en la terminal; vuelve a cambiar en unos segundos.",
   "error.sessionUnknown": "Duolo no puede saber en qué sesión está esta conversación (otra tarea trabaja en la misma carpeta o el agente se detuvo antes de indicarlo), así que el modo chat no pudo continuarla. Se queda en la terminal.",
   "error.agentFilesFailed": "Duolo no pudo escribir {path}, que el agente necesita para ejecutarse de forma segura, así que no se inició: {detail}",
+  "error.mcpVerificationFailed": "Duolo no pudo confirmar que todos los servidores MCP estén desactivados. El agente no se inició. Revisa la configuración de MCP o desactiva el complemento correspondiente en la aplicación de escritorio y vuelve a intentarlo.",
+  "error.mcpServerVerificationFailed": "Duolo no pudo confirmar que los siguientes servidores MCP estén desactivados: {servers}. El agente no se inició. Revisa la configuración de MCP o desactiva el complemento correspondiente en la aplicación de escritorio y vuelve a intentarlo.",
   "process.dataFolderUnknown": "Duolo no encontró su carpeta de datos (no hay carpeta personal); define {var} con una carpeta que pueda usar.",
   "task.surfaceTerminal": "Terminal: la línea de comandos de {agent}",
   "task.surfaceChat": "Chat: habla con {agent} aquí, misma sesión",

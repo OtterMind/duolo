@@ -754,6 +754,8 @@
   "error.sessionNotKnownYet": "Duolo hat noch nicht erkannt, in welcher Sitzung dieses Gespräch läuft, daher könnte der Chatmodus es nicht fortsetzen. Es bleibt im Terminal; versuche es in ein paar Sekunden erneut.",
   "error.sessionUnknown": "Duolo kann nicht erkennen, in welcher Sitzung diese Unterhaltung läuft (eine andere Aufgabe arbeitet im selben Ordner, oder der Agent hat angehalten, bevor er es mitgeteilt hat). Der Chatmodus konnte sie daher nicht fortsetzen. Sie bleibt im Terminal.",
   "error.agentFilesFailed": "Duolo konnte {path} nicht schreiben, das der Agent für einen sicheren Lauf braucht, daher wurde er nicht gestartet: {detail}",
+  "error.mcpVerificationFailed": "Duolo konnte nicht bestätigen, dass alle MCP-Server deaktiviert sind. Der Agent wurde nicht gestartet. Prüfen Sie die MCP-Einstellungen oder deaktivieren Sie das entsprechende Plugin in der Desktop-App und versuchen Sie es erneut.",
+  "error.mcpServerVerificationFailed": "Duolo konnte nicht bestätigen, dass folgende MCP-Server deaktiviert sind: {servers}. Der Agent wurde nicht gestartet. Prüfen Sie die MCP-Einstellungen oder deaktivieren Sie das entsprechende Plugin in der Desktop-App und versuchen Sie es erneut.",
   "process.dataFolderUnknown": "Duolo hat seinen Datenordner nicht gefunden (kein Home-Ordner). Setze {var} auf einen Ordner, den es verwenden kann.",
   "task.surfaceTerminal": "Terminal: die eigene Befehlszeile von {agent}",
   "task.surfaceChat": "Chat: hier mit {agent} sprechen, gleiche Sitzung",

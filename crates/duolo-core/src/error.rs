@@ -97,6 +97,8 @@ pub enum UserError {
     SessionUnavailable,
     #[error("cannot write {path}, which the agent needs to run safely: {detail}")]
     AgentFilesFailed { path: String, detail: String },
+    #[error("could not verify that all MCP servers are disabled")]
+    McpVerificationFailed { servers: String },
     #[error("the account is gone")]
     AccountNotFound,
     #[error("the model does not support that reasoning effort")]
@@ -404,6 +406,8 @@ impl UserError {
             Self::SessionUnavailable => "sessionUnavailable",
             Self::SessionUnknown => "sessionUnknown",
             Self::AgentFilesFailed { .. } => "agentFilesFailed",
+            Self::McpVerificationFailed { servers } if servers.is_empty() => "mcpVerificationFailed",
+            Self::McpVerificationFailed { .. } => "mcpServerVerificationFailed",
             Self::AccountNotFound => "accountNotFound",
             Self::UnsupportedEffort => "unsupportedEffort",
             Self::ModelInvalid => "modelInvalid",
@@ -569,6 +573,9 @@ impl UserError {
             Self::AgentFilesFailed { path, detail } => {
                 params.insert("path", path.clone());
                 params.insert("detail", detail.clone());
+            }
+            Self::McpVerificationFailed { servers } if !servers.is_empty() => {
+                params.insert("servers", servers.clone());
             }
             Self::ActionInvalid { kind, detail } => {
                 params.insert("kind", kind.clone());
@@ -798,6 +805,8 @@ mod tests {
             UserError::HistoryUnavailable,
             UserError::SessionUnavailable,
             UserError::AgentFilesFailed { path: "p".into(), detail: "d".into() },
+            UserError::McpVerificationFailed { servers: String::new() },
+            UserError::McpVerificationFailed { servers: "example".into() },
             UserError::AccountNotFound,
             UserError::UnsupportedEffort,
             UserError::ModelInvalid,

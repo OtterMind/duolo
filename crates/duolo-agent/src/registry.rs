@@ -260,6 +260,20 @@ mod tests {
         registry.iter().map(Plugin::id).collect()
     }
 
+    #[test]
+    fn codex_checks_mcp_with_the_run_settings() {
+        let registry = Registry::builtin();
+        let codex = registry.get(&AgentKind("codex".into())).unwrap();
+        for run in [codex.review(), codex.quick(), codex.self_review()] {
+            let gate = run.unwrap().mcp_servers.unwrap();
+            assert_eq!(gate.list, ["mcp", "list", "--json"]);
+            assert_eq!(gate.config_flags, ["-c", "--disable"]);
+            assert_eq!(gate.disable, ["-c", "mcp_servers.{feature}.enabled=false"]);
+            assert_eq!(gate.missing_transport, "invalid transport in `mcp_servers.{feature}`");
+            assert_eq!(gate.fallback, ["-c", r#"mcp_servers.{feature}.command="false""#]);
+        }
+    }
+
     /// On a computer with the Codex (or ChatGPT) desktop app: the Codex CLI inside it is found, a Store app's too.
     #[test]
     #[ignore = "needs the Codex desktop app installed"]

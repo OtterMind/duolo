@@ -754,6 +754,8 @@
   "error.sessionNotKnownYet": "Duolo 还没认出这段对话在哪个会话里，聊天模式接不上它。对话留在终端里；过几秒再切换试试。",
   "error.sessionUnknown": "Duolo 分不清这段对话是哪个会话（同一个文件夹里还有别的任务，或者 Agent 还没说出会话就停了），所以聊天模式没法接着聊。对话留在终端里。",
   "error.agentFilesFailed": "Duolo 写不了 {path}（Agent 要靠它才能安全运行），所以没有启动它：{detail}",
+  "error.mcpVerificationFailed": "Duolo 无法确认所有 MCP 服务均已禁用。Agent 未启动。请检查 MCP 配置，或在桌面应用中禁用对应插件后重试。",
+  "error.mcpServerVerificationFailed": "Duolo 无法确认以下 MCP 服务已禁用：{servers}。Agent 未启动。请检查 MCP 配置，或在桌面应用中禁用对应插件后重试。",
   "process.dataFolderUnknown": "Duolo 找不到自己的数据目录（没有家目录），请把 {var} 设成一个它能用的文件夹。",
   "task.surfaceTerminal": "终端：用 {agent} 自己的命令行",
   "task.surfaceChat": "聊天：在这里和 {agent} 对话，接着同一个会话",

@@ -456,6 +456,12 @@ pub struct FeaturesSpec {
     pub allow: Vec<String>,
     /// 关掉一个功能的参数，`{feature}` 换成功能名。
     pub disable: Vec<String>,
+    #[serde(default)]
+    pub config_flags: Vec<String>,
+    #[serde(default)]
+    pub missing_transport: String,
+    #[serde(default)]
+    pub fallback: Vec<String>,
 }
 
 /// 怎么从画面认出它的状态，统一按小写比较。

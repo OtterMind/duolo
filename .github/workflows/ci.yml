@@ -53,6 +53,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
+      - name: Verify the Unix MCP timeout guard runs
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        shell: bash
+        run: |
+          set -eo pipefail
+          cargo test -p duolo-core --lib process::mcp_tests::mcp_timeout_blocks_spawn -- --exact \
+            | tee "$RUNNER_TEMP/mcp-timeout.log"
+          grep -F 'test result: ok. 1 passed;' "$RUNNER_TEMP/mcp-timeout.log"
       # clippy 没过也跑测试，一次看全。
       - run: cargo test --workspace --no-fail-fast
         if: ${{ !cancelled() }}

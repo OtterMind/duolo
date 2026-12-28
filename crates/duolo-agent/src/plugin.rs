@@ -965,14 +965,16 @@ impl Plugin {
     fn headless(&self, spec: &HeadlessSpec) -> OneShot {
         let mut argv = vec![self.command().to_string()];
         argv.extend(headless_args(spec, self.version().as_deref()));
-        let gate = |f: &crate::manifest::FeaturesSpec, fresh: bool| FeatureGate {
+        let gate = |f: &crate::manifest::FeaturesSpec| FeatureGate {
             list: f.list.clone(),
             allow: f.allow.clone(),
             disable: f.disable.clone(),
-            fresh,
+            config_flags: f.config_flags.clone(),
+            missing_transport: f.missing_transport.clone(),
+            fallback: f.fallback.clone(),
         };
-        let features = spec.features.as_ref().map(|f| gate(f, false));
-        let mcp_servers = spec.mcp_servers.as_ref().map(|f| gate(f, true));
+        let features = spec.features.as_ref().map(gate);
+        let mcp_servers = spec.mcp_servers.as_ref().map(gate);
         OneShot {
             argv,
             separator: spec.separator.clone(),

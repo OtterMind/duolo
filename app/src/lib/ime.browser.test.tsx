@@ -1,8 +1,10 @@
-import { act, useState } from "react";
+import { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import { userEvent } from "@vitest/browser/context";
 
 import { api } from "./api";
+import { parkFocusOffInput } from "./focus";
 import { normalizeMacImeSwitch } from "./ime";
 import { disposeTask, mount, terminalFor } from "./terminals";
 
@@ -35,8 +37,13 @@ afterEach(() => {
   host = null;
 });
 
-/** Replays the captured macOS WKWebView Simplified Pinyin preedit sequence at the current caret. */
-function setPreedit(el: HTMLTextAreaElement | HTMLInputElement, before: string, after: string, preedit: string, key?: { key: string; code: string; keyCode: number }) {
+function setPreedit(
+  el: HTMLTextAreaElement | HTMLInputElement,
+  before: string,
+  after: string,
+  preedit: string,
+  key?: { key: string; code: string; keyCode: number },
+) {
   el.dispatchEvent(new CompositionEvent("compositionupdate", { data: preedit, bubbles: true }));
   el.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertCompositionText", data: preedit, isComposing: true, bubbles: true }));
   setNativeValue(el, before + preedit + after);
@@ -51,7 +58,6 @@ function setPreedit(el: HTMLTextAreaElement | HTMLInputElement, before: string, 
   }
 }
 
-/** Replays WKWebView's deleteCompositionText -> insertFromComposition -> compositionend commit sequence. */
 function commitComposition(el: HTMLTextAreaElement | HTMLInputElement, before: string, after: string, committed: string) {
   el.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteCompositionText", data: null, isComposing: true, bubbles: true }));
   setNativeValue(el, before + after);
@@ -97,10 +103,25 @@ it("strips Apple Pinyin syllable spaces committed on CapsLock in xterm without d
 
     expect(sent()).toEqual(["agy"]);
     expect(textarea.value).toBe("");
-    spy.mockClear();
+  } finally {
+    unmount();
+    disposeTask(ref.task);
+  }
+});
 
-    // Non-empty hidden textarea prefix (e.g. "/" typed before composition, as in `/agy` + CapsLock)
-    // followed immediately by a back-to-back composition before xterm's setTimeout(0) flushes.
+it("handles a non-empty xterm hidden textarea prefix and an immediate back-to-back composition", () => {
+  disposeIme = normalizeMacImeSwitch();
+  const ref = { task: 136, agent: 0 };
+  host = document.body.appendChild(document.createElement("div"));
+  host.style.cssText = "width: 600px; height: 200px";
+  const spy = vi.spyOn(api, "write").mockResolvedValue();
+  const unmount = mount(ref, host);
+  const { term } = terminalFor(ref)!;
+  const textarea = term.textarea!;
+  const sent = () => spy.mock.calls.map(([, data]) => data);
+  vi.useFakeTimers();
+  try {
+    term.focus();
     textarea.value = "/";
     textarea.setSelectionRange(1, 1);
     textarea.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
@@ -111,7 +132,6 @@ it("strips Apple Pinyin syllable spaces committed on CapsLock in xterm without d
     textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Unidentified", code: "Unidentified", keyCode: 0, isComposing: true, bubbles: true }));
     commitComposition(textarea, "/", "", "ag y");
 
-    // Second composition starts immediately before xterm flushes the first.
     textarea.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
     setPreedit(textarea, "/agy", "", "ni hao");
     commitComposition(textarea, "/agy", "", "\u4f60\u597d");
@@ -125,7 +145,7 @@ it("strips Apple Pinyin syllable spaces committed on CapsLock in xterm without d
   }
 });
 
-it("strips Apple Pinyin syllable spaces committed on CapsLock in a React controlled textarea and preserves caret and surrounding text", () => {
+it("strips syllable spaces in a React controlled textarea across separate commit ticks and preserves caret and surrounding text", () => {
   disposeIme = normalizeMacImeSwitch();
   host = document.body.appendChild(document.createElement("div"));
   const seenChanges: string[] = [];
@@ -152,8 +172,6 @@ it("strips Apple Pinyin syllable spaces committed on CapsLock in a React control
   const textarea = host.querySelector("textarea")!;
   textarea.focus();
 
-  // Reproduce Test B (including a Tab keydown mid-composition) right in the middle of "hello |world",
-  // with separate React commit cycles between insertFromComposition and compositionend (matching the 3ms gap in WKWebView).
   act(() => {
     textarea.setSelectionRange(6, 6);
     textarea.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
@@ -185,19 +203,74 @@ it("strips Apple Pinyin syllable spaces committed on CapsLock in a React control
   expect(textarea.selectionStart).toBe(9);
   expect(textarea.selectionEnd).toBe(9);
 
-  // A subsequent React re-render must keep the normalized value rather than reverting to "hello ag yworld".
   act(() => triggerRerender?.());
   expect(textarea.value).toBe("hello agyworld");
   expect(latest).toBe("hello agyworld");
 });
 
-it("strips syllable spaces in plain text inputs and safely ignores non-selectable input types", () => {
+it("dispatches the normalized input after target compositionend finishes for IME-aware React handlers", () => {
   disposeIme = normalizeMacImeSwitch();
   host = document.body.appendChild(document.createElement("div"));
+  let committed = "";
+  function ImeAwareInput() {
+    const composing = useRef(false);
+    return (
+      <input
+        type="text"
+        onCompositionStart={() => {
+          composing.current = true;
+        }}
+        onCompositionEnd={() => {
+          composing.current = false;
+        }}
+        onChange={(e) => {
+          if (!composing.current) committed = e.target.value;
+        }}
+      />
+    );
+  }
+  root = createRoot(host);
+  act(() => root!.render(<ImeAwareInput />));
+  const input = host.querySelector("input")!;
+  input.focus();
+
+  act(() => {
+    input.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
+    setPreedit(input, "", "", "ag y", { key: "y", code: "KeyY", keyCode: 89 });
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "CapsLock", code: "CapsLock", keyCode: 20, isComposing: true, bubbles: true }));
+    commitComposition(input, "", "", "ag y");
+  });
+
+  expect(input.value).toBe("agy");
+  expect(committed).toBe("agy");
+});
+
+it("preserves WebKit's native undo stack after normalizing a focused textarea", async () => {
+  disposeIme = normalizeMacImeSwitch();
+  host = document.body.appendChild(document.createElement("div"));
+  const textarea = host.appendChild(document.createElement("textarea"));
+  textarea.focus();
+
+  await userEvent.type(textarea, "hello ");
+  textarea.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
+  textarea.dispatchEvent(new CompositionEvent("compositionupdate", { data: "ag y", bubbles: true }));
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "y", code: "KeyY", keyCode: 229, isComposing: true, bubbles: true }));
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "CapsLock", code: "CapsLock", keyCode: 20, isComposing: true, bubbles: true }));
+  document.execCommand("insertText", false, "ag y");
+  textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "ag y", bubbles: true }));
+
+  expect(textarea.value).toBe("hello agy");
+  expect(document.execCommand("undo")).toBe(true);
+  expect(textarea.value).not.toBe("hello agy");
+});
+
+it("strips syllable spaces in text and email inputs and safely skips non-text inputs", () => {
+  disposeIme = normalizeMacImeSwitch();
+  host = document.body.appendChild(document.createElement("div"));
+
   const textInput = host.appendChild(document.createElement("input"));
   textInput.type = "text";
   textInput.focus();
-
   textInput.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
   setPreedit(textInput, "", "", "du o lo", { key: "o", code: "KeyO", keyCode: 79 });
   textInput.dispatchEvent(new KeyboardEvent("keydown", { key: "CapsLock", code: "CapsLock", keyCode: 20, isComposing: true, bubbles: true }));
@@ -205,38 +278,122 @@ it("strips syllable spaces in plain text inputs and safely ignores non-selectabl
   expect(textInput.value).toBe("duolo");
   expect(textInput.selectionEnd).toBe(5);
 
-  const emailInput = host.appendChild(document.createElement("input"));
-  emailInput.type = "email";
+  let emailState = "";
+  function EmailBox() {
+    const [email, setEmail] = useState("user@");
+    emailState = email;
+    return <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />;
+  }
+  const emailHost = host.appendChild(document.createElement("div"));
+  root = createRoot(emailHost);
+  act(() => root!.render(<EmailBox />));
+  const emailInput = emailHost.querySelector("input")!;
   emailInput.focus();
-  expect(() => {
+  act(() => {
     emailInput.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
-    setPreedit(emailInput, "", "", "ag y", { key: "y", code: "KeyY", keyCode: 89 });
+    setPreedit(emailInput, "user@", "", "ag y", { key: "y", code: "KeyY", keyCode: 89 });
     emailInput.dispatchEvent(new KeyboardEvent("keydown", { key: "CapsLock", code: "CapsLock", keyCode: 20, isComposing: true, bubbles: true }));
-    commitComposition(emailInput, "", "", "ag y");
+    commitComposition(emailInput, "user@", "", "ag y");
+  });
+  expect(emailInput.value).toBe("user@agy");
+  expect(emailState).toBe("user@agy");
+
+  const numberInput = host.appendChild(document.createElement("input"));
+  numberInput.type = "number";
+  numberInput.focus();
+  expect(() => {
+    numberInput.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
+    setPreedit(numberInput, "", "", "1 2", { key: "2", code: "Digit2", keyCode: 50 });
+    numberInput.dispatchEvent(new KeyboardEvent("keydown", { key: "CapsLock", code: "CapsLock", keyCode: 20, isComposing: true, bubbles: true }));
+    commitComposition(numberInput, "", "", "1 2");
   }).not.toThrow();
 });
 
-it("leaves Enter commits, Chinese candidates, dictation, Space-confirmed input, and continued compositions untouched", () => {
+it("catches CapsLock when parkFocusOffInput parked focus onto document.body before the keypress", () => {
+  host = document.body.appendChild(document.createElement("div"));
+  host.innerHTML = `<div data-focus-home><textarea></textarea></div><p>outside</p>`;
+  const textarea = host.querySelector("textarea")!;
+  const outside = host.querySelector("p")!;
+  parkFocusOffInput();
+  disposeIme = normalizeMacImeSwitch();
+
+  textarea.focus();
+  textarea.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
+  setPreedit(textarea, "", "", "ag y", { key: "y", code: "KeyY", keyCode: 89 });
+
+  outside.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+  expect(document.activeElement).toBe(document.body);
+
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "CapsLock", code: "CapsLock", keyCode: 20, isComposing: true, bubbles: true }));
+  expect(document.activeElement).toBe(textarea);
+
+  commitComposition(textarea, "", "", "ag y");
+  expect(textarea.value).toBe("agy");
+});
+
+it("still normalizes when pointer-leave blur arrives during the CapsLock commit window", () => {
   disposeIme = normalizeMacImeSwitch();
   host = document.body.appendChild(document.createElement("div"));
   const textarea = host.appendChild(document.createElement("textarea"));
   textarea.focus();
 
-  // 1. Control group: Enter commit already strips spaces ("ne w" -> "new").
+  textarea.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
+  setPreedit(textarea, "", "", "ag y", { key: "y", code: "KeyY", keyCode: 89 });
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "CapsLock", code: "CapsLock", keyCode: 20, isComposing: true, bubbles: true }));
+  textarea.dispatchEvent(new FocusEvent("blur"));
+  commitComposition(textarea, "", "", "ag y");
+  expect(textarea.value).toBe("agy");
+});
+
+it("does not strip spaces for dictation even if navigation, shortcuts, CapsLock, or Enter follow", () => {
+  disposeIme = normalizeMacImeSwitch();
+  host = document.body.appendChild(document.createElement("div"));
+  const textarea = host.appendChild(document.createElement("textarea"));
+  textarea.focus();
+
+  textarea.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
+  setPreedit(textarea, "", "", "hello world");
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", code: "ArrowRight", keyCode: 39, isComposing: true, bubbles: true }));
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", keyCode: 65, metaKey: true, isComposing: true, bubbles: true }));
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "CapsLock", code: "CapsLock", keyCode: 20, isComposing: true, bubbles: true }));
+  commitComposition(textarea, "", "", "hello world");
+  expect(textarea.value).toBe("hello world");
+
+  textarea.value = "";
+  textarea.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
+  setPreedit(textarea, "", "", "hello world");
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "CapsLock", code: "CapsLock", keyCode: 20, isComposing: true, bubbles: true }));
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, isComposing: true, bubbles: true }));
+  commitComposition(textarea, "", "", "hello world");
+  expect(textarea.value).toBe("hello world");
+});
+
+it("does not strip spaces on Enter, candidate selection, modified CapsLock, bare Space, or non-letter commits", () => {
+  disposeIme = normalizeMacImeSwitch();
+  host = document.body.appendChild(document.createElement("div"));
+  const textarea = host.appendChild(document.createElement("textarea"));
+  textarea.focus();
+
   textarea.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
   setPreedit(textarea, "", "", "ne w", { key: "w", code: "KeyW", keyCode: 87 });
   commitComposition(textarea, "", "", "new");
   expect(textarea.value).toBe("new");
 
-  // 2. macOS Dictation / voice composition with spaces (even if CapsLock is pressed) has no typed keydowns.
   textarea.value = "";
   textarea.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
-  setPreedit(textarea, "", "", "hello world");
+  setPreedit(textarea, "", "", "hello world", { key: "d", code: "KeyD", keyCode: 68 });
   textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "CapsLock", code: "CapsLock", keyCode: 20, isComposing: true, bubbles: true }));
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "1", code: "Digit1", keyCode: 229, isComposing: true, bubbles: true }));
   commitComposition(textarea, "", "", "hello world");
   expect(textarea.value).toBe("hello world");
 
-  // 3. CapsLock that does not end composition (followed by more composition updates) must not strip later commits.
+  textarea.value = "";
+  textarea.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
+  setPreedit(textarea, "", "", "hello world", { key: "d", code: "KeyD", keyCode: 68 });
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "CapsLock", code: "CapsLock", keyCode: 20, shiftKey: true, isComposing: true, bubbles: true }));
+  commitComposition(textarea, "", "", "hello world");
+  expect(textarea.value).toBe("hello world");
+
   textarea.value = "";
   textarea.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
   setPreedit(textarea, "", "", "he l", { key: "l", code: "KeyL", keyCode: 76 });
@@ -245,7 +402,6 @@ it("leaves Enter commits, Chinese candidates, dictation, Space-confirmed input, 
   commitComposition(textarea, "", "", "hello world");
   expect(textarea.value).toBe("hello world");
 
-  // 4. Bare Space pressed during composition prevents stripping even if CapsLock follows.
   textarea.value = "";
   textarea.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
   setPreedit(textarea, "", "", "ag y", { key: "y", code: "KeyY", keyCode: 89 });
@@ -254,7 +410,6 @@ it("leaves Enter commits, Chinese candidates, dictation, Space-confirmed input, 
   commitComposition(textarea, "", "", "ag y");
   expect(textarea.value).toBe("ag y");
 
-  // 5. Chinese candidate commit or non-preedit candidate ("hello world") stays untouched.
   textarea.value = "";
   textarea.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
   setPreedit(textarea, "", "", "he l lo", { key: "o", code: "KeyO", keyCode: 79 });
@@ -269,27 +424,10 @@ it("leaves Enter commits, Chinese candidates, dictation, Space-confirmed input, 
   commitComposition(textarea, "", "", "\u4f60\u597d");
   expect(textarea.value).toBe("\u4f60\u597d");
 
-  // 6. Digits without Latin letters stay untouched.
   textarea.value = "";
   textarea.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
   setPreedit(textarea, "", "", "1 2", { key: "2", code: "Digit2", keyCode: 50 });
   textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "CapsLock", code: "CapsLock", keyCode: 20, isComposing: true, bubbles: true }));
   commitComposition(textarea, "", "", "1 2");
   expect(textarea.value).toBe("1 2");
-
-  // 7. Pointer-leave blur during the 90-120ms CapsLock commit window still normalizes the ending composition,
-  // and the next composition starts clean.
-  textarea.value = "";
-  textarea.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
-  setPreedit(textarea, "", "", "ag y", { key: "y", code: "KeyY", keyCode: 89 });
-  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "CapsLock", code: "CapsLock", keyCode: 20, isComposing: true, bubbles: true }));
-  textarea.dispatchEvent(new FocusEvent("blur"));
-  commitComposition(textarea, "", "", "ag y");
-  expect(textarea.value).toBe("agy");
-
-  textarea.value = "";
-  textarea.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
-  setPreedit(textarea, "", "", "hello world");
-  commitComposition(textarea, "", "", "hello world");
-  expect(textarea.value).toBe("hello world");
 });

@@ -116,7 +116,7 @@ export const ABSENT = new Set([
   "finish_plugin_consent", "github_issue", "plugin_add", "plugin_call", "plugin_catalog", "plugin_disable",
   "plugin_enable", "plugin_install_node", "plugin_log", "plugin_remove", "plugin_run", "request_plugin_consent",
   // Phones, voice.
-  "link_decide_pairing", "link_hide_previews", "link_install_code", "link_localhost", "link_pair", "link_phones",
+  "link_hide_previews", "link_install_code", "link_localhost", "link_pair", "link_phones",
   "link_status", "link_terminal", "link_unpair", "set_link_localhost", "set_link_paused", "set_link_terminal",
   "set_voice_settings", "voice_cancel", "voice_finish", "voice_start", "voice_status", "voice_stop_capture",
   // Other hosts.

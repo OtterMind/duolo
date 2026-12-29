@@ -228,6 +228,7 @@ it("says which agents are installed and offers to install, update or sign in, fo
     builtin("old", "Old One"),
     builtin("out", "Signed Out"),
     builtin("ready", "Ready One"),
+    builtin("half", "Chat Half"),
   ]);
   const check = (id: string, name: string, over: Partial<Check>): Check => ({
     kind: "agent",
@@ -249,6 +250,7 @@ it("says which agents are installed and offers to install, update or sign in, fo
   const env = [
     check("ready", "Ready One", { updatable: true }),
     check("out", "Signed Out", { signedIn: false }),
+    check("half", "Chat Half", { signedIn: null, command: "half-tui", part: "half" }),
     check("old", "Old One", { ok: false, version: "0.1.0", minimum: "0.2.0", canUpdate: true }),
     check("app", "From App", { ok: false, version: "", signedIn: null, app: "From App Desktop" }),
     ...missing.map((id) => check(id, `Missing ${id}`, { ok: false, version: "", signedIn: null })),
@@ -270,6 +272,10 @@ it("says which agents are installed and offers to install, update or sign in, fo
     expect(names()[1]).toContain("Ready One");
     expect(names()[1]).toContain("1.0.0 · 1.2.0 available");
     expect(names().some((n) => n.includes("Old One") && n.includes("0.1.0, too old (needs 0.2.0 or later)"))).toBe(true);
+    // Its chat program alone is installed: it can be used, and its terminal interface installed.
+    expect(names().some((n) => n.includes("Chat Half") && n.includes("Chat only: the terminal needs half-tui"))).toBe(true);
+    await click(page.getByRole("button", { name: "Install half-tui" }).element());
+    expect(requests.pop()).toEqual({ agent: "half", step: "install" });
     expect(names().some((n) => n.includes("From App") && n.includes("You have From App Desktop"))).toBe(true);
     expect(div.textContent).not.toContain("Missing m1");
     expect(div.textContent).toContain("5 more not installed");
@@ -283,8 +289,8 @@ it("says which agents are installed and offers to install, update or sign in, fo
 
     await click(page.getByRole("button", { name: "5 more not installed" }).element());
     expect(div.textContent).toContain("Missing m1");
-    // From App and the five not installed.
-    expect(page.getByRole("button", { name: /^Install / }).elements()).toHaveLength(6);
+    // From App, the five not installed and Chat Half's terminal interface.
+    expect(page.getByRole("button", { name: /^Install / }).elements()).toHaveLength(7);
     await click(page.getByRole("button", { name: "Install Missing m5" }).element());
     expect(requests[requests.length - 1]).toEqual({ agent: "m5" });
     // Opened, one not installed shows its install command to copy.

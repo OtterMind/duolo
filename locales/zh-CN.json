@@ -196,6 +196,7 @@
   "env.voice": "语音",
   "env.missing": "没有找到 {command}",
   "env.partInstalled": "已装 {part}，还缺 {command}",
+  "env.chatOnly": "只能聊天：终端还需要 {command}",
   "env.tooOld": "版本 {version} 太旧：Duolo 需要 {minimum} 以上。用安装命令更新一下。",
   "env.installHint": "安装后重新打开 Duolo。",
   "env.notInConfig": "配置里没有",

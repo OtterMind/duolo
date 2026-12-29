@@ -175,6 +175,21 @@ pub struct Install {
     /// A command of the same product that isn't enough for Duolo: when only it is found, the user hears what is
     /// missing rather than that nothing is installed.
     pub part: Option<String>,
+    /// Two npm packages of the install command that are released apart: which version of one the other supports.
+    pub matching: Option<MatchingSpec>,
+}
+
+/// Before a one-click install or update, `package` in the install command gets the newest version that `with` (at its
+/// own newest) declares support for in its `peerDependencies`, up to `package`'s `latest`. The version written in the
+/// command is for when npm can't be asked, and for copying.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MatchingSpec {
+    pub package: String,
+    pub with: String,
+    /// The entry of `peerDependencies` that tells, when it isn't `package` itself: one released in step with it.
+    #[serde(default)]
+    pub peer: Option<String>,
 }
 
 impl Install {
@@ -447,6 +462,8 @@ pub(crate) fn parse_models(format: ListFormat, output: &str) -> Vec<duolo_core::
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HeadlessSpec {
+    /// The program to run when it is not the terminal's `command`.
+    pub command: Option<String>,
     pub args: Vec<String>,
     /// Arguments of `args` only versions from this one on take (argument → version, e.g. `"--restricted" = "2.1.248"`):
     /// left out for an older version, which would refuse to run. Kept when the version can't be read.
@@ -783,12 +800,20 @@ pub const CHAT_PROTOCOLS: &[&str] = &["acp", "claude", "codex", "pi"];
 pub struct ChatSpec {
     /// One of the protocols in [`CHAT_PROTOCOLS`].
     pub protocol: String,
-    /// Minimum CLI version for chat mode only. Older releases can still run in the terminal.
+    /// Minimum version of the program chat mode runs. Older releases can still run in the terminal.
     #[serde(default)]
     pub minimum_version: Option<String>,
     /// The program for chat mode when it is not the terminal's `command` (Mistral Vibe's `vibe-acp`).
     #[serde(default)]
     pub command: Option<String>,
+    /// `command` is enough to use the agent in chat mode: where the terminal's command is missing, it runs only in
+    /// chat mode there (DeepSeek Harness: the official `dsh` chats, its terminal interface is another package).
+    /// `command` must answer `--version` with one: another product's program of the same name is not taken for it.
+    #[serde(default)]
+    pub alone: bool,
+    /// Like [`Install::bundled`], for `command`: full paths inside desktop apps, used when it is found nowhere else.
+    #[serde(default)]
+    pub bundled: Vec<String>,
     /// It runs only in chat mode: an ACP agent without a terminal interface. Its tasks start in chat mode and
     /// can't move to the terminal; `command` is then the chat program.
     #[serde(default)]
@@ -1113,6 +1138,11 @@ impl Manifest {
                 );
             }
             ensure!(CHAT_PROTOCOLS.contains(&chat.protocol.as_str()), "unknown chat protocol {:?}", chat.protocol);
+            ensure!(
+                !chat.alone || (chat.command.is_some() && !chat.only),
+                "chat.alone needs chat.command, without only"
+            );
+            ensure!(chat.bundled.is_empty() || chat.command.is_some(), "chat.bundled needs chat.command");
         }
         if let Some(color) = &self.icon_color {
             let hex = color.strip_prefix('#').unwrap_or_default();

@@ -196,6 +196,7 @@
   "env.voice": "音声",
   "env.missing": "{command} が見つかりません",
   "env.partInstalled": "{part} はありますが、{command} がありません",
+  "env.chatOnly": "チャットのみ：ターミナルには {command} が必要です",
   "env.tooOld": "バージョン {version} は古すぎます。Duolo には {minimum} 以上が必要です。インストールコマンドで更新してください。",
   "env.installHint": "インストール後に Duolo を開き直してください。",
   "env.notInConfig": "設定にありません",

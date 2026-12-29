@@ -97,6 +97,10 @@ impl Plugin {
             }
         }
         set(&mut self.manifest.command, &changes.command);
+        // A command the user named that is missing must not become another program, as in `Registry::load`.
+        if let (true, Some(chat)) = (changes.command.is_some(), &mut self.manifest.chat) {
+            chat.alone = false;
+        }
         set(&mut self.manifest.start.args, &changes.args);
         set(&mut self.manifest.start.resume_args, &changes.resume_args);
         // 自己改了怎么恢复会话、又没说按编号怎么恢复：按编号的也不用插件的了，免得和改过的对不上。
@@ -147,6 +151,9 @@ impl Plugin {
     pub fn probe_hook_version(&self) {
         if self.manifest.hooks.is_some() || self.manifest.chat.as_ref().is_some_and(|c| c.minimum_version.is_some()) {
             process::probe(self.command(), &["--version".into()], std::time::Duration::from_secs(10));
+        }
+        if let Some(command) = self.lone_chat_command() {
+            process::probe(command, &["--version".into()], std::time::Duration::from_secs(10));
         }
     }
 
@@ -251,7 +258,9 @@ impl Plugin {
     /// The part of the product found on this computer when its own command isn't, see `[install].part`. Looks through
     /// the PATH: not under the engine's lock.
     pub fn installed_part(&self) -> Option<&str> {
-        self.manifest.install.part.as_deref().filter(|part| process::find(part).is_some())
+        // One that is enough for chat mode and still doesn't count is too old, or another product's.
+        let other = |part: &str| self.lone_chat_command() == Some(part) && !self.recognizes_chat(part);
+        self.manifest.install.part.as_deref().filter(|part| process::find(part).is_some() && !other(part))
     }
 
     /// The folders official install scripts put the command in; one naming a variable this system lacks is left out.
@@ -289,6 +298,26 @@ impl Plugin {
     /// Where desktop apps carry the command, see `[install].bundled`; those this system can't have are left out.
     pub fn app_commands(&self) -> Vec<std::path::PathBuf> {
         self.manifest.install.bundled.iter().map(|d| expand(d)).filter(|d| !d.as_os_str().is_empty()).collect()
+    }
+
+    /// Where desktop apps carry the program for chat mode, see `[chat].bundled`, as [`Plugin::app_commands`].
+    pub fn app_chat_commands(&self) -> Vec<std::path::PathBuf> {
+        let bundled = self.manifest.chat.as_ref().map(|c| c.bundled.as_slice()).unwrap_or_default();
+        bundled.iter().map(|d| expand(d)).filter(|d| !d.as_os_str().is_empty()).collect()
+    }
+
+    /// The packages of its install command to match with each other, see `[install].matching`.
+    pub fn matching(&self) -> Option<&crate::manifest::MatchingSpec> {
+        self.manifest.install.matching.as_ref()
+    }
+
+    /// The same agent, installed with `command`.
+    pub(crate) fn installed_with(&self, command: String) -> Self {
+        let mut plugin = self.clone();
+        let install = &mut plugin.manifest.install;
+        install.default = command;
+        (install.macos, install.windows, install.linux) = (None, None, None);
+        plugin
     }
 
     /// 太旧时一键升级的命令：`version` 是装的版本，比 `update_since` 还旧（或读不出来）时为 None。
@@ -550,15 +579,52 @@ impl Plugin {
         option_name(&self.manifest.start.instructions_args, "{instructions")
     }
 
-    /// 本机找得到它的命令（不保证能运行）。
+    /// Its command is found on this computer (it may still not run), or the program that is enough for chat mode.
     pub fn is_installed(&self) -> bool {
         process::find(self.command()).is_some()
+            || self.lone_chat_command().is_some_and(|c| process::find(c).is_some() && self.recognizes_chat(c))
     }
 
     /// [`Plugin::is_installed`] as last looked up (`process::find_known`): for every agent at once, or under the
     /// engine's lock.
     pub fn known_installed(&self) -> bool {
-        process::find_known(self.command()).is_some()
+        process::find_known(self.command()).is_some() || self.chats_alone()
+    }
+
+    /// The program chat mode runs.
+    pub fn chat_command(&self) -> &str {
+        self.manifest.chat.as_ref().and_then(|c| c.command.as_deref()).unwrap_or(self.command())
+    }
+
+    /// The program that is enough to use it in chat mode without the terminal's command, see `[chat].alone`.
+    pub fn lone_chat_command(&self) -> Option<&str> {
+        self.manifest.chat.as_ref().filter(|c| c.alone)?.command.as_deref()
+    }
+
+    /// On this computer it only chats: the terminal's command is missing, the program for chat mode is there
+    /// (`[chat].alone`). As last looked up, like [`Plugin::known_installed`].
+    pub fn chats_alone(&self) -> bool {
+        self.lone_chat_command().is_some_and(|c| {
+            process::find_known(self.command()).is_none() && process::find_known(c).is_some() && self.recognizes_chat(c)
+        })
+    }
+
+    /// `command` isn't known to be too old for chat mode, or another product's of the same name (FreeSurfer has a
+    /// `dsh` too): one that was asked and told no version. One not asked yet passes.
+    fn recognizes_chat(&self, command: &str) -> bool {
+        let minimum = self.chat_minimum_version();
+        process::probed(command, &["--version".to_string()])
+            .is_none_or(|out| version_in(&out).is_some_and(|v| minimum.is_none_or(|min| !is_older(&v, min))))
+    }
+
+    /// The oldest version of [`Plugin::chat_command`] that works, see `[chat].minimum_version`.
+    pub fn chat_minimum_version(&self) -> Option<&str> {
+        self.manifest.chat.as_ref()?.minimum_version.as_deref()
+    }
+
+    /// The programs that tell whether it is installed.
+    pub fn commands(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.command()).chain(self.lone_chat_command())
     }
 
     /// Its first message goes in as it starts (an argument or an option), not pasted once its screen is ready.
@@ -934,12 +1000,14 @@ impl Plugin {
     /// 在聊天模式下启动它的命令；只能在终端里用时为 None。
     pub fn chat(&self) -> Option<ChatLaunch> {
         let spec = self.manifest.chat.as_ref()?;
-        if spec.minimum_version.as_ref().is_some_and(|min| self.version().is_some_and(|v| is_older(&v, min))) {
+        let version =
+            || process::probed(self.chat_command(), &["--version".to_string()]).and_then(|out| version_in(&out));
+        if spec.minimum_version.as_ref().is_some_and(|min| version().is_some_and(|v| is_older(&v, min))) {
             return None;
         }
         Some(ChatLaunch {
             protocol: spec.protocol.clone(),
-            program: spec.command.clone().unwrap_or_else(|| self.command().to_string()),
+            program: self.chat_command().to_string(),
             args: spec.args.clone(),
             resume_session_args: spec.resume_session_args.clone(),
             resume_args: spec.resume_args.clone(),
@@ -947,9 +1015,10 @@ impl Plugin {
         })
     }
 
-    /// It runs only in chat mode (`[chat].only`): it has no terminal interface.
+    /// It runs only in chat mode: it has no terminal interface (`[chat].only`), or not on this computer
+    /// ([`Plugin::chats_alone`]).
     pub fn chat_only(&self) -> bool {
-        self.manifest.chat.as_ref().is_some_and(|c| c.only)
+        self.manifest.chat.as_ref().is_some_and(|c| c.only) || self.chats_alone()
     }
 
     /// It stands for the ACP Registry's agent `id` (`[chat].registry`).
@@ -989,7 +1058,7 @@ impl Plugin {
     /// written. Empty through a Windows batch file other than an npm shim, which cannot carry the multi-line text.
     pub fn chat_instructions_args(&self, text: &str) -> Vec<String> {
         let Some(spec) = &self.manifest.chat else { return Vec::new() };
-        if process::runs_through_cmd(self.command()) {
+        if process::runs_through_cmd(self.chat_command()) {
             return Vec::new();
         }
         let args = spec.instructions_args.as_ref().unwrap_or(&self.manifest.start.instructions_args);
@@ -1056,7 +1125,7 @@ impl Plugin {
     }
 
     fn headless(&self, spec: &HeadlessSpec) -> OneShot {
-        let mut argv = vec![self.command().to_string()];
+        let mut argv = vec![spec.command.as_deref().unwrap_or(self.command()).to_string()];
         argv.extend(headless_args(spec, self.version().as_deref()));
         let gate = |f: &crate::manifest::FeaturesSpec| FeatureGate {
             list: f.list.clone(),

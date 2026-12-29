@@ -310,12 +310,15 @@ impl Run {
         account: Option<&Account>,
         failed: &Mutex<Option<(String, String)>>,
     ) -> Result<Outcome, String> {
-        let agents = self.agents();
+        let mut agents = self.agents();
         // An update that installs again needs the same Node.
         let installs = step == SetupStep::Install
             || (step == SetupStep::Update && agents.get(kind).is_ok_and(|p| p.updates_by_installing()));
-        if let (true, Some(npm)) = (installs, npm_install_of(&agents, kind)) {
+        if installs && npm_install_of(&agents, kind).is_some() {
             self.output.say(&t("setup.checkingNode"));
+            agents = install::matched(agents, kind);
+        }
+        if let (true, Some(npm)) = (installs, npm_install_of(&agents, kind)) {
             let ranges = install::node_ranges(&npm.packages);
             let mut have = install::user_node();
             // Told to install Node, the user may just have (nvm changes only the login shell's PATH): read it again.

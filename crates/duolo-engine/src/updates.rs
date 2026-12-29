@@ -44,11 +44,11 @@ pub fn duolo_update(current: &str) -> Result<Option<Release>> {
 /// The newest release on npm of each installed agent whose plugin names its package (`[install].npm`), looked up
 /// at once: every agent looked up, with None when npm didn't answer for it. A command a desktop app carries is updated
 /// with the app, and one a package manager owns moves only to what that manager offers (`managed_install`), so both
-/// are left out. Err only when there was something to look up and none of it could be (offline).
+/// are left out, as is one of which only the chat program is there: the package is its terminal interface. Err only when there was something to look up and none of it could be (offline).
 pub fn agent_versions(agents: &Registry) -> Result<Vec<(AgentKind, Option<String>)>> {
     let packages: Vec<(AgentKind, String)> = agents
         .iter()
-        .filter(|p| p.is_installed() && !p.runs_from_app() && !managed_install(p.command()))
+        .filter(|p| p.is_installed() && !p.chats_alone() && !p.runs_from_app() && !managed_install(p.command()))
         .filter_map(|p| Some((p.kind(), p.npm_package()?.to_string())))
         .collect();
     let looked_up: Vec<(AgentKind, Option<String>)> = std::thread::scope(|scope| {

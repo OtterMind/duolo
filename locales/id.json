@@ -196,6 +196,7 @@
   "env.voice": "Suara",
   "env.missing": "{command} tidak ditemukan",
   "env.partInstalled": "{part} sudah terpasang, tetapi {command} belum ada",
+  "env.chatOnly": "Hanya obrolan: terminal memerlukan {command}",
   "env.tooOld": "Versi {version} terlalu lama: Duolo memerlukan {minimum} atau lebih baru. Perbarui dengan perintah instalasi.",
   "env.installHint": "Instal, lalu buka Duolo lagi.",
   "env.notInConfig": "tidak ada di konfigurasi",

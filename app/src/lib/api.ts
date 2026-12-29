@@ -726,7 +726,7 @@ export interface Check {
   app: string;
   /** That desktop app can be opened from Duolo; missing from older hosts. */
   appOpens?: boolean;
-  /** Not installed, but this other command of the same product is (`dsh` without `dsh-tui`); missing from older hosts. */
+  /** `command` isn't installed, but this other one of the same product is (`dsh` without `dsh-tui`): with `ok`, enough for chat, and `version` is its. Missing from older hosts. */
   part?: string;
   /** The file the user said it is, while that one is in use; missing from older hosts. */
   location?: string;

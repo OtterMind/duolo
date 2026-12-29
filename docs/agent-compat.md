@@ -288,7 +288,7 @@ Grok 1.0.92 要注意的（实测）：
 
 | | DeepSeek Harness | Hermes | Qwen Code | Kilo Code | goose | GitHub Copilot |
 |---|---|---|---|---|---|---|
-| 验证的版本 | dsh 0.2.2-rc.5、dsh-tui 0.20.2 | 0.23.6 | 0.29.5 | 7.8.40 | 1.62.0 | 1.0.121 |
+| 验证的版本 | dsh 0.4.0-rc.1、dsh-tui 0.22.2 | 0.23.6 | 0.29.5 | 7.8.40 | 1.62.0 | 1.0.121 |
 | 终端里 | `dsh-tui --backend=dsh` | `hermes chat --tui`（全屏界面） | `qwen` | `kilo` | `goose session`（逐行的界面） | `copilot --no-auto-update` |
 | 状态 | OSC 7501 | OSC 7501 | OSC 7501 | 认画面（它不报告） | OSC 7501 | OSC 7501 |
 | 会话编号 | 从会话文件夹认（`~/.dsh/sessions/<目录>/<编号>/`） | Duolo 起名（`--continue <名字> --create-if-missing`） | Duolo 定（`--session-id`） | 用它的命令列出会话认（`session list --format json`） | 用它的命令列出会话认（`session list --format json`） | Duolo 定（`--session-id`） |
@@ -301,7 +301,7 @@ Grok 1.0.92 要注意的（实测）：
 | 当审阅者（终端里） | `DSH_PERMISSION_MODE=read-only` | 不能（没有只读模式） | `--approval-mode plan` | `--agent plan` | `GOOSE_MODE=chat`（不给工具） | `--plan` |
 | `[review]`、起名 | 只做审阅：headless 配置加只读沙箱、从不询问（实测运行命令、写文件都被沙箱拒绝） | 只做审阅：只给文件工具（`-t file`），没有只读模式（`may_write`） | 都做：plan 模式、只给读文件和搜索的工具（`--core-tools`）、不加载扩展和 MCP、不存会话 | 只做审阅：和 OpenCode 一样的临时只读 agent（`KILO_CONFIG_CONTENT`） | 只做审阅：`goose run`，只带 developer 扩展，没有只读模式（`may_write`） | 只做审阅：只给 `view,grep,glob`（`--available-tools`）、不连内置的 GitHub MCP；起名不做（每次都用掉账号的高级请求额度） |
 | 最低版本 | 0.20.0 | 0.23.0 | 0.16.0 | 不设 | 不设 | 1.0.88 |
-| 聊天模式 | ACP（`dsh-tui dsh --profile acp`），接回用 `session/resume`（不回放历史） | ACP（`hermes acp`） | ACP（`qwen --acp`） | ACP（`kilo acp`） | ACP（`goose acp`） | ACP（`copilot --acp`） |
+| 聊天模式 | ACP（官方的 `dsh --profile acp`，不经过 dsh-tui；只装了它或桌面客户端也能聊天），接回用 `session/resume`（不回放历史） | ACP（`hermes acp`） | ACP（`qwen --acp`） | ACP（`kilo acp`） | ACP（`goose acp`） | ACP（`copilot --acp`） |
 
 要注意的（实测）：
 - DeepSeek Harness 要 Node 24.9 以上；会话准备好之前回车会被吞（最多 24 秒），靠 `submit_retry` 再按。

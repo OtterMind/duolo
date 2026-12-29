@@ -25,6 +25,9 @@ export const requestSetup = (agent: string, account?: string) => request?.({ age
 export const requestChatLogin = (agent: string, task: number, method: string) =>
   request?.({ agent, step: "chatLogin", chat: { task, method } });
 
+/** Installs what is still missing of one that is installed in part (it only chats, without its terminal interface). */
+export const requestInstall = (agent: string) => request?.({ agent, step: "install" });
+
 /** 升级到最新版本（不旧也升级）。 */
 export const requestUpdate = (agent: string) => request?.({ agent, step: "update" });
 

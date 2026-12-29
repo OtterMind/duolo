@@ -89,6 +89,7 @@ update_args = ["update"]   # 太旧时一键升级：用它自己的升级命令
 update_since = "0.126.0"   # 从这个版本起才有 update_args；更旧的只能手动升级
 # update_reinstalls = true # Instead of update_args: one-click update runs the install command again (after the same Node check), for an agent whose own updater needs what users may not have
 npm = "@openai/codex"      # Package name on npm: Duolo looks up its newest release twice a day (and in Settings → About); with update_args, the sidebar update button offers it
+# matching = { package = "toy-core", with = "toy-tui", peer = "toy-agent" }  # Two npm packages of the command released apart: one-click install and update put in the newest `package` that `with` declares in its peerDependencies (under `peer`, or `package` itself), up to `package`'s latest; the version written in the command is for copying and for when npm can't be asked
 # part = "toy-core"        # Another command of the same product that isn't enough for Duolo: when only it is found, the lists say what is still missing instead of "Not installed"
 
 [account]                  # 账号：一键登录，以及认出用同一个账号的桌面客户端
@@ -148,6 +149,7 @@ full = { TOY_MODE = "auto" }
                            # 改动由 Duolo 写进副本里的 DUOLO_REVIEW.md，审阅者不用自己运行 git
                            # 用选中的账号运行（和它的会话一样，见 [account]）；报告额度用完（limit_errors）时换下一个账号重审
                            # 审阅中界面上显示它在做什么：默认是它写到 stderr 的内容
+# command = "toy-core"     # The program to run when it is not the agent's command
 args = ["-p"]
 args_since = { "--restricted" = "2.1.248" }  # args 里从某个版本起才有的参数：装的版本更旧时不加（加了它会拒绝运行），读不出版本时照加
 self_review_args = []      # Optional native review subcommand appended to args for the writer's first pass.
@@ -283,8 +285,10 @@ chat_ids = false           # 聊天协议给的编号不能用在 args 里（Qwe
 
 [chat]                     # 聊天模式：不开终端，Duolo 通过协议和它对话、自己画界面；没有就只能在终端里用
 protocol = "acp"           # acp (Agent Client Protocol), claude (stream-json), codex (app-server), pi (native JSONL RPC)
-# minimum_version = "0.80.4" # Optional. Older versions can still run in the terminal.
+# minimum_version = "0.80.4" # Optional, of the program chat mode runs. Older versions can still run in the terminal.
 # command = "toy-acp"      # 聊天模式的程序不是上面的 command 时写（Mistral Vibe 的 vibe-acp）
+# alone = true             # That command is enough for chat mode: where the terminal's command is missing, the agent still counts as installed there and only chats (DeepSeek Harness's official `dsh`). It must answer `--version`; another product's program of the same name is not taken for it
+# bundled = ["/Applications/Toy.app/Contents/Resources/toy-acp"]  # Like [install].bundled, for that command
 # only = true              # 只有聊天模式、没有终端界面：任务总在聊天模式里，不能切到终端（这时 command 就是聊天的程序）
 # registry = "toy"         # 它在 ACP Registry 里的 id，设置里不再重复提供
 args = ["acp"]             # 跟在命令后面

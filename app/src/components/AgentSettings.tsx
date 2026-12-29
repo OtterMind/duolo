@@ -27,7 +27,7 @@ import {
 } from "../lib/permissions";
 import { useHosts } from "../lib/hosts";
 import { agentEnabled, allPlugins, loadHostAgents, loadPlugins, pluginsOn, usePluginsRevision } from "../lib/plugins";
-import { requestSetup } from "../lib/setup";
+import { requestInstall, requestSetup } from "../lib/setup";
 import { AgentIcon } from "./AgentIcon";
 import { CopyCommand, FOLD_MISSING } from "./AgentMenu";
 import { LocateAgent } from "./LocateAgent";
@@ -522,11 +522,13 @@ function AgentLaunch({
         : [
             option.signedIn === false && t("setup.notSignedIn"),
             newer ? t("settings.agentNewer", { version, latest: newest! }) : version,
+            option.part && t("env.chatOnly", option.part),
             summary,
           ]
             .filter(Boolean)
             .join(" · ");
-  // One thing to do, the most needed first: install or update one too old, sign in, then update to a newer release.
+  // One thing to do, the most needed first: install or update one too old, sign in, update to a newer release, then
+  // install the terminal interface of one that only chats.
   const action = !option
     ? null
     : canSetUp(option)
@@ -537,7 +539,9 @@ function AgentLaunch({
         ? { label: t("setup.signIn"), title: t("setup.signInTitle", { agent: name }), run: () => requestSetup(agent) }
         : newer && check?.updatable
           ? { label: t("setup.update"), title: t("setup.updateTitle", { agent: name }), run: () => requestAgentUpdate(agent) }
-          : null;
+          : option.installed && option.part && option.canInstall
+            ? { label: t("setup.install"), title: t("setup.installTitle", { agent: option.part.command }), run: () => requestInstall(agent) }
+            : null;
 
   return (
     <div className={`settings-fold ${missing ? "is-missing" : ""}`}>

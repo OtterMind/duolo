@@ -196,6 +196,7 @@
   "env.voice": "Giọng nói",
   "env.missing": "Không tìm thấy {command}",
   "env.partInstalled": "Đã có {part}, nhưng còn thiếu {command}",
+  "env.chatOnly": "Chỉ trò chuyện: terminal cần {command}",
   "env.tooOld": "Phiên bản {version} quá cũ: Duolo cần {minimum} trở lên. Hãy cập nhật bằng lệnh cài đặt.",
   "env.installHint": "Cài đặt rồi mở lại Duolo.",
   "env.notInConfig": "không có trong cấu hình",

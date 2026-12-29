@@ -205,7 +205,8 @@ fn background_prompts_are_kept_apart_from_options() {
             // A prompt joined to its flag (`--prompt=…`) is one argument: nothing can swallow it.
             let apart = command.separator.is_some() || command.prompt_flag.is_some();
             assert!(apart, "{}: {:?}", p.id(), command.argv);
-            assert_eq!(command.argv[0], p.command());
+            // Or the product's program for chat mode, which may run headless too (`dsh`).
+            assert!([p.command(), p.chat_command()].contains(&command.argv[0].as_str()), "{:?}", command.argv);
         }
     }
 }

@@ -82,6 +82,10 @@ impl Engine {
             return Err(UserError::ChatUnsupported.into());
         }
         if surface == Surface::Terminal && self.chat_only(&kind) {
+            // It has a terminal interface, which isn't installed here: says which program is missing.
+            if let Some(plugin) = self.agents.get(&kind).ok().filter(|p| p.chats_alone()) {
+                return Err(UserError::CommandNotFound { program: plugin.command().into() }.into());
+            }
             return Err(UserError::ChatOnly.into());
         }
         // A conversation its chat mode cannot pick up stays where it is, instead of the task starting over in a
@@ -1725,6 +1729,41 @@ submit_delay_ms = 400
         let err = engine.set_surface(task, Surface::Terminal).unwrap_err();
         assert_eq!(err.downcast_ref(), Some(&UserError::ChatOnly));
         assert_eq!(engine.default_surface(), Surface::Terminal, "what it has to do is not taken as a choice");
+        engine.shutdown();
+    }
+
+    /// Its terminal interface isn't installed, its program for chat mode is: it chats, and moving to the terminal names
+    /// what is missing. Telling so looks for nothing under the lock once its programs were looked for.
+    #[test]
+    fn an_agent_whose_chat_program_alone_is_installed_runs_in_chat() {
+        let exe = format!("{:?}", std::env::current_exe().unwrap().display().to_string());
+        let lone = format!("command = {exe}\nalone = true\n");
+        let (dir, engine, project) = engine_with_protocol("permission.txt", "acp", &lone);
+        let fake = AgentKind("fake".into());
+        assert!(!engine.chat_only(&fake), "both are there");
+        drop(engine);
+        let file = dir.path().join("home/agents/fake/agent.toml");
+        let manifest = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, manifest.replacen(&exe, "\"duolo-no-such-terminal\"", 1)).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        let opts =
+            crate::TaskOptions { writer: Some(fake.clone()), surface: Some(Surface::Terminal), ..Default::default() };
+        let task = engine.create_task_with(&project, "x", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        // Tests adding places to look in forget what was found: the best of a few tries.
+        let looks = || {
+            engine.agents().look_up_commands();
+            let before = crate::held::slow_calls();
+            assert!(engine.chat_only(&fake) && engine.runs_in_chat(key));
+            crate::held::slow_calls() - before
+        };
+        assert_eq!((0..20).map(|_| looks()).min(), Some(0));
+        let err = engine.set_surface(task, Surface::Terminal).unwrap_err();
+        let missing = UserError::CommandNotFound { program: "duolo-no-such-terminal".into() };
+        assert_eq!(err.downcast_ref(), Some(&missing));
+        engine.start_agent(key).unwrap();
+        assert!(engine.chats.contains_key(&key), "started in chat");
         engine.shutdown();
     }
 

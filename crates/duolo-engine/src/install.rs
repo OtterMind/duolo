@@ -7,8 +7,10 @@
 
 use std::time::Duration;
 
+use duolo_agent::Registry;
 use duolo_core::process::{self, output_within, OneShot, Prompted};
 use duolo_core::text::{satisfies, version_in};
+use duolo_core::AgentKind;
 
 /// npm's registry, and a mirror asked when it can't be reached.
 const NPM_REGISTRY: &str = "https://registry.npmjs.org";
@@ -66,13 +68,92 @@ pub fn node_ranges(packages: &[String]) -> Vec<(String, String)> {
 
 fn engines_node(package: &str) -> Option<String> {
     let (name, tag) = name_and_tag(package);
+    let manifest = npm_manifest(name, tag)?;
+    Some(manifest.pointer("/engines/node").and_then(|v| v.as_str()).unwrap_or("*").trim().to_string())
+}
+
+/// What npm knows of a package's version (its `package.json`); None when neither registry answers for it.
+fn npm_manifest(name: &str, tag: &str) -> Option<serde_json::Value> {
     let agent: ureq::Agent =
         ureq::Agent::config_builder().timeout_global(Some(TIMEOUT)).user_agent("duolo").build().into();
     [NPM_REGISTRY, NPM_MIRROR].iter().find_map(|registry| {
         let mut response = agent.get(&format!("{registry}/{name}/{tag}")).call().ok()?;
-        let manifest: serde_json::Value = response.body_mut().read_json().ok()?;
-        Some(manifest.pointer("/engines/node").and_then(|v| v.as_str()).unwrap_or("*").trim().to_string())
+        response.body_mut().read_json().ok()
     })
+}
+
+/// `agents`, with `kind`'s install command naming the version its other package supports (`[install].matching`). As it
+/// was when the agent has no such pair, the user wrote another command, or npm can't tell.
+pub fn matched(agents: Registry, kind: &AgentKind) -> Registry {
+    match agents.get(kind).ok().and_then(matched_command) {
+        Some(command) => agents.installing_with(kind, command),
+        None => agents,
+    }
+}
+
+fn matched_command(plugin: &duolo_agent::Plugin) -> Option<String> {
+    let spec = plugin.matching()?;
+    let command = plugin.install_runnable()?;
+    // Nothing to ask npm for when the command doesn't install it.
+    with_version(command, &spec.package, "latest")?;
+    let version = |manifest: serde_json::Value| Some(manifest.get("version")?.as_str()?.to_string());
+    let (with, latest) = std::thread::scope(|scope| {
+        let with = scope.spawn(|| npm_manifest(&spec.with, "latest"));
+        let latest = npm_manifest(&spec.package, "latest").and_then(version);
+        (with.join().ok().flatten(), latest)
+    });
+    let with = with?;
+    let peer = spec.peer.as_deref().unwrap_or(&spec.package);
+    let range = with.get("peerDependencies")?.get(peer)?.as_str()?;
+    let newest = newest_declared(range, &latest?)?;
+    npm_manifest(&spec.package, &newest)?;
+    with_version(command, &spec.package, &newest)
+}
+
+/// `command` with `package` at `version`; None when it doesn't install that package.
+fn with_version(command: &str, package: &str, version: &str) -> Option<String> {
+    let mut found = false;
+    let words: Vec<String> = command
+        .split(' ')
+        .map(|word| {
+            if word.is_empty() || name_and_tag(word).0 != package {
+                return word.to_string();
+            }
+            found = true;
+            format!("{package}@{version}")
+        })
+        .collect();
+    found.then(|| words.join(" "))
+}
+
+/// The newest version `range` declares support for, `latest` at most: `latest` itself when a range such as `^1.2`
+/// takes it, else the newest of the versions it lists one by one (`0.3.0-rc.5 || 0.4.0-rc.1`), as packages do for
+/// pre-releases, which ranges leave out.
+fn newest_declared(range: &str, latest: &str) -> Option<String> {
+    let top = release(latest)?;
+    let (listed, ranges): (Vec<&str>, Vec<&str>) =
+        range.split("||").map(str::trim).filter(|set| !set.is_empty()).partition(|set| release(set).is_some());
+    if top.1.is_empty() && ranges.iter().any(|set| satisfies(latest, set)) {
+        return Some(latest.to_string());
+    }
+    let listed = listed.into_iter().filter_map(|v| Some((release(v)?, v)));
+    listed.filter(|(v, _)| newer(v, &top).is_le()).max_by(|(a, _), (b, _)| newer(a, b)).map(|(_, v)| v.to_string())
+}
+
+/// A full version as npm orders them: its three numbers and its pre-release parts. None for anything else.
+fn release(version: &str) -> Option<([u64; 3], Vec<&str>)> {
+    let version = version.split('+').next()?;
+    let (numbers, pre) = version.split_once('-').map_or((version, None), |(numbers, pre)| (numbers, Some(pre)));
+    let numbers: Vec<u64> = numbers.split('.').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+    Some((numbers.try_into().ok()?, pre.map(|pre| pre.split('.').collect()).unwrap_or_default()))
+}
+
+fn newer(a: &([u64; 3], Vec<&str>), b: &([u64; 3], Vec<&str>)) -> std::cmp::Ordering {
+    // Numbers before words, by value; words by their letters.
+    let part = |p: &&str| p.parse::<u64>().map_or((1, 0, p.to_string()), |n| (0, n, String::new()));
+    let parts = |v: &[&str]| v.iter().map(part).collect::<Vec<_>>();
+    // A release comes after its own pre-releases.
+    (a.0, a.1.is_empty(), parts(&a.1)).cmp(&(b.0, b.1.is_empty(), parts(&b.1)))
 }
 
 /// Whether the user's Node can install and run the packages.
@@ -263,6 +344,48 @@ mod tests {
         assert_eq!(name_and_tag("@scope/name"), ("@scope/name", "latest"));
         assert_eq!(name_and_tag("openclaw@2.1.0"), ("openclaw", "2.1.0"));
         assert_eq!(name_and_tag("@deepseek-ai/dsh@0.3.0-rc.2"), ("@deepseek-ai/dsh", "0.3.0-rc.2"));
+    }
+
+    #[test]
+    fn the_newest_version_declared_up_to_latest() {
+        // As dsh-TUI 0.22.2 lists them.
+        let listed = "^0.1.0-rc.6 || 0.3.0-alpha.1 || 0.3.0-rc.2 || 0.3.0-rc.5 || 0.4.0-rc.1 || 0.4.0-rc.2";
+        let newest = |range, latest| newest_declared(range, latest);
+        assert_eq!(newest(listed, "0.4.0-rc.1").as_deref(), Some("0.4.0-rc.1"), "not the one ahead of latest");
+        assert_eq!(newest(listed, "0.4.0-rc.10").as_deref(), Some("0.4.0-rc.2"), "latest isn't supported yet");
+        assert_eq!(newest(listed, "0.4.0").as_deref(), Some("0.4.0-rc.2"));
+        assert_eq!(newest(listed, "0.3.0-rc.1").as_deref(), Some("0.3.0-alpha.1"));
+        assert_eq!(newest("^1.2.0 || 1.0.0", "1.4.1").as_deref(), Some("1.4.1"));
+        assert_eq!(newest("^1.2.0 || 1.0.0", "2.0.0").as_deref(), Some("1.0.0"));
+        assert_eq!(newest("^1.2.0", "2.0.0"), None);
+        assert_eq!(newest(listed, "nightly"), None);
+    }
+
+    #[test]
+    fn puts_a_version_into_an_install_command() {
+        let command = "npm install -g --allow-scripts=@x/cli-sub,koffi @x/cli@1.0.0-rc.1 @y/cli-tui";
+        assert_eq!(
+            with_version(command, "@x/cli", "1.1.0").as_deref(),
+            Some("npm install -g --allow-scripts=@x/cli-sub,koffi @x/cli@1.1.0 @y/cli-tui")
+        );
+        assert_eq!(with_version("npm i -g @y/cli-tui", "@x/cli", "1.1.0"), None);
+        // Every built-in pair is in its own command.
+        for plugin in Registry::builtin().iter() {
+            let Some(spec) = plugin.matching() else { continue };
+            for package in [&spec.package, &spec.with] {
+                assert!(with_version(plugin.install(), package, "1.0.0").is_some(), "{}: {package}", plugin.id());
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "asks npm's registry"]
+    fn matches_dsh_with_what_dsh_tui_supports() {
+        let agents = matched(Registry::builtin(), &AgentKind("dsh".into()));
+        let command = agents.get(&AgentKind("dsh".into())).unwrap().install().to_string();
+        let packages = npm_install(&command).unwrap().packages;
+        println!("{command}");
+        assert!(npm_manifest("@deepseek-ai/dsh", name_and_tag(&packages[0]).1).is_some());
     }
 
     #[test]

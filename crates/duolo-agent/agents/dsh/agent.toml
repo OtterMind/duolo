@@ -24,15 +24,19 @@ minimum_version = "0.20.0"
 # A pin left behind breaks too: dsh 0.4 rewrites $DSH_HOME/storages/workspace.json from version 2 to 3, and dsh 0.3
 # refuses it afterwards ("stored version 3 is not accepted by version 2"), so dsh-TUI stays at "Starting DSH…". The
 # official desktop app shares that folder and brings its own dsh, so it is enough that the app is newer than the pin.
-# Move the pin as soon as dsh-TUI declares a newer dsh. 0.4.0-rc.1 is dsh's `latest`, and dsh-TUI 0.22.0 to 0.22.2
+# One-click install and update ask npm which dsh the newest dsh-TUI supports (`matching`); the version written here is
+# for copying and for when npm can't be asked, so keep moving it when dsh-TUI declares a newer dsh. 0.4.0-rc.1 is dsh's `latest`, and dsh-TUI 0.22.0 to 0.22.2
 # declare it; 0.4.0-rc.2 (`next`) only 0.22.2 does.
 default = "npm install -g --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs @deepseek-ai/dsh@0.4.0-rc.1 @deepseek-harness-tui/dsh-tui"
 # Updated by running the install again: `dsh-tui update` needs pnpm, which most users don't have (checked on
 # Windows: "pnpm not found"), and can't repair an install already past the pin, which the install does.
 update_reinstalls = true
 npm = "@deepseek-harness-tui/dsh-tui"
-# The official CLI alone (npm, or registered by the desktop app) has no terminal interface: said when only it is there.
+# The official CLI alone (npm, or registered by the desktop app) has no terminal interface: said when only it is there
+# and can't be used for chat mode either (see [chat]).
 part = "dsh"
+# dsh-TUI lists every package of dsh's but `dsh` itself; they are all released with the same version.
+matching = { package = "@deepseek-ai/dsh", with = "@deepseek-harness-tui/dsh-tui", peer = "@deepseek-ai/dsh-agent" }
 
 [account]
 usage = "deepseek"
@@ -57,11 +61,11 @@ ask = { DSH_PERMISSION_MODE = "read-only" }
 edits = { DSH_PERMISSION_MODE = "workspace-write" }
 full = { DSH_PERMISSION_MODE = "danger-full-access" }
 
-# Background review: dsh's own headless profile (through dsh-TUI's pass-through to the official CLI) in the read-only
-# sandbox, never asking. Checked on dsh 0.2.2-rc.5 with a prompt asking it to run a command, write a file and fix the
+# Background review: the official CLI's own headless profile in the read-only sandbox, never asking. Checked on dsh 0.2.2-rc.5 with a prompt asking it to run a command, write a file and fix the
 # bug: the sandbox refused all three ("Operation not permitted") and it reviewed.
 [review]
-args = ["dsh", "--profile", "headless", "--permission-mode", "read-only", "--approval-policy", "never"]
+command = "dsh"
+args = ["--profile", "headless", "--permission-mode", "read-only", "--approval-policy", "never"]
 separator = "--"
 
 [screen]
@@ -77,11 +81,23 @@ choosing = ["enter confirm · esc reject", "esc skip the guide"]
 # Pressed again while it still reports what it did at the paste (it reports its status).
 submit_retry = { every_ms = 1000, for_ms = 30000 }
 
-# Chat mode: the official ACP server, through dsh-TUI's pass-through to dsh. Chats and the terminal share the
-# session store under $DSH_HOME/sessions, so the same session id resumes in either (it supports session/resume).
+# Chat mode: the official CLI's ACP server, without dsh-TUI, as Orca does: whatever keeps dsh-TUI from starting (it and
+# dsh are released apart) leaves chats alone, and who has only the official CLI can chat. Chats and the terminal share
+# the session store under $DSH_HOME/sessions, so the same session id resumes in either (it supports session/resume).
+# The desktop app carries the CLI and the Node it runs on; looked at in its 0.4.0-rc.2 for macOS, the Windows path is
+# from an install (stablyai/orca#83444). The Linux AppImage has no fixed place.
 [chat]
 protocol = "acp"
-args = ["dsh", "--profile", "acp"]
+command = "dsh"
+alone = true
+minimum_version = "0.2.0"
+bundled = [
+    "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
+    "~/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
+    "{LOCALAPPDATA}/Programs/DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd",
+    "{ProgramFiles}/DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd",
+]
+args = ["--profile", "acp"]
 
 # Only the session id is read (see crates/duolo-agent/src/transcript/dsh.rs).
 [transcript]

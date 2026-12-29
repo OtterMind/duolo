@@ -1105,7 +1105,7 @@ pub struct CheckView {
     pub app: String,
     /// That desktop app can be opened from Duolo.
     pub app_opens: bool,
-    /// Not installed, but this other command of the same product is; empty otherwise.
+    /// `command` isn't installed, but this other one of the same product is (enough for chat when `ok`); empty otherwise.
     pub part: String,
     /// The file the user said it is, while in use; empty otherwise.
     pub location: String,

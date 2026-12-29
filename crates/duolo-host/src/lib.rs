@@ -194,19 +194,21 @@ impl Drop for Claim {
 }
 
 /// Looks for the commands of the tasks' agents that weren't yet, without the engine's lock: the snapshot asks for their
-/// versions under it. Nothing to do before the first environment check, when no version is known. Returns the agents,
-/// and how long it waited for the lock.
+/// versions under it. Before the first environment check no version is known: only those that tell whether an agent
+/// runs in chat mode or in the terminal here (`[chat].alone`) are needed. Returns the agents, and how long it waited
+/// for the lock.
 pub(crate) fn before_snapshot(host: &HostState) -> (duolo_engine::Registry, Duration) {
     let asked = std::time::Instant::now();
     let engine = host.engine();
     let waited = asked.elapsed();
     let agents = engine.agents().clone();
-    let kinds: std::collections::HashSet<_> = match duolo_core::process::anything_probed() {
-        true => engine.state().tasks.iter().flat_map(|t| &t.agents).map(|a| a.kind.clone()).collect(),
-        false => Default::default(),
-    };
+    let kinds: std::collections::HashSet<_> =
+        engine.state().tasks.iter().flat_map(|t| &t.agents).map(|a| a.kind.clone()).collect();
     drop(engine);
-    duolo_core::process::look_up(kinds.iter().filter_map(|kind| agents.get(kind).ok()).map(|p| p.command()));
+    let probed = duolo_core::process::anything_probed();
+    let asked = kinds.iter().filter_map(|kind| agents.get(kind).ok());
+    let asked = asked.filter(|p| probed || p.lone_chat_command().is_some());
+    duolo_core::process::look_up(asked.flat_map(|p| p.commands()));
     (agents, waited)
 }
 

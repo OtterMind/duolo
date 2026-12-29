@@ -196,6 +196,7 @@
   "env.voice": "Voix",
   "env.missing": "{command} introuvable",
   "env.partInstalled": "{part} est installé, mais il manque {command}",
+  "env.chatOnly": "Chat uniquement : le terminal nécessite {command}",
   "env.tooOld": "La version {version} est trop ancienne : Duolo nécessite {minimum} ou plus. Mettez-la à jour avec la commande d'installation.",
   "env.installHint": "Installez-le, puis rouvrez Duolo.",
   "env.notInConfig": "absent de la configuration",

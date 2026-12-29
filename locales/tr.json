@@ -196,6 +196,7 @@
   "env.voice": "Ses",
   "env.missing": "{command} bulunamadı",
   "env.partInstalled": "{part} yüklü, ancak {command} eksik",
+  "env.chatOnly": "Yalnızca sohbet: terminal için {command} gerekli",
   "env.tooOld": "{version} sürümü çok eski: Duolo için {minimum} veya üstü gerekiyor. Kurulum komutuyla güncelleyin.",
   "env.installHint": "Kurduktan sonra Duolo'yu yeniden açın.",
   "env.notInConfig": "yapılandırmada yok",

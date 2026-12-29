@@ -90,6 +90,7 @@ update_since = "0.126.0"   # 从这个版本起才有 update_args；更旧的只
 # update_reinstalls = true # Instead of update_args: one-click update runs the install command again (after the same Node check), for an agent whose own updater needs what users may not have
 npm = "@openai/codex"      # Package name on npm: Duolo looks up its newest release twice a day (and in Settings → About); with update_args, the sidebar update button offers it
 # matching = { package = "toy-core", with = "toy-tui", peer = "toy-agent" }  # Two npm packages of the command released apart: one-click install and update put in the newest `package` that `with` declares in its peerDependencies (under `peer`, or `package` itself), up to `package`'s latest; the version written in the command is for copying and for when npm can't be asked
+# copy = { package_json = ["{TOY_HOME}/copy/package.json", "~/.toy/copy/package.json"], update = ["toy", "plugin", "add", "toy-tui@{version}"] }  # The program runs from a copy of its package that the command doesn't reach: after a one-click install or update, a copy older than the installed version (`<command> --version`) is updated with this
 # part = "toy-core"        # Another command of the same product that isn't enough for Duolo: when only it is found, the lists say what is still missing instead of "Not installed"
 
 [account]                  # 账号：一键登录，以及认出用同一个账号的桌面客户端

@@ -177,6 +177,19 @@ pub struct Install {
     pub part: Option<String>,
     /// Two npm packages of the install command that are released apart: which version of one the other supports.
     pub matching: Option<MatchingSpec>,
+    /// The program runs from a copy of its package that the install command doesn't reach.
+    pub copy: Option<CopySpec>,
+}
+
+/// A copy of the npm package kept apart from the installed one, which is what runs: after a one-click install or
+/// update, an older copy is brought to the installed version. There is none before the first launch, which makes it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CopySpec {
+    /// Where the copy's `package.json` is: the first path whose variables are set (`{VAR}`, `~`).
+    pub package_json: Vec<String>,
+    /// What updates it; `{version}` is the installed version.
+    pub update: Vec<String>,
 }
 
 /// Before a one-click install or update, `package` in the install command gets the newest version that `with` (at its

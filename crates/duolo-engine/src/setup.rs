@@ -77,6 +77,26 @@ pub fn start_setup(
     Ok(session)
 }
 
+/// After an install or update that went well: brings the copy the program runs from to the version just installed
+/// (`[install].copy`), output to `sink`. None when there is nothing to do. Runs the program to ask its version.
+pub fn start_copy_update(agents: &Registry, kind: &AgentKind, size: Size, sink: OutputSink) -> Result<Option<Session>> {
+    let plugin = agents.get(kind)?;
+    let installed = crate::env::command_check(crate::CheckKind::Agent, plugin.name(), plugin.command()).version;
+    let Some(argv) = plugin.copy_update(&installed) else { return Ok(None) };
+    let session = Session::spawn(SessionSpec {
+        program: argv[0].clone(),
+        args: argv[1..].to_vec(),
+        cwd: process::home_dir(),
+        env: plugin.start_env(),
+        env_remove: agents.env_remove(),
+        size,
+        rules: Rules::default(),
+        on_output: None,
+    })?;
+    session.attach(sink);
+    Ok(Some(session))
+}
+
 /// Agents on this computer that can install another: found, run in a terminal (not chat-only, which speaks ACP),
 /// given their first message when started (not pasted in, which would need to watch its screen), and able to ask
 /// before each step, as the window tells the user they will. The default writer first.
@@ -231,9 +251,71 @@ fn installs_through_a_terminal() {
     }
 }
 
+/// The copy dsh-TUI runs from, brought to the installed version: run with `DSH_HOME` at a folder where an older one
+/// was launched, and `dsh`, `dsh-tui` and pnpm on the PATH.
+#[cfg(test)]
+#[test]
+#[ignore = "runs dsh, over the network"]
+fn updates_the_copy_dsh_tui_runs_from() {
+    let (agents, kind) = (Registry::builtin(), AgentKind("dsh".into()));
+    let update = || start_copy_update(&agents, &kind, Size::new(30, 120), Box::new(|_| {})).unwrap();
+    let mut session = update().expect("the copy is older than the one installed");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(300);
+    let exit = loop {
+        if let Some(exit) = session.poll_exit() {
+            break exit;
+        }
+        assert!(std::time::Instant::now() < end, "still running");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    };
+    assert!(exit.success);
+    assert!(update().is_none(), "still older");
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// npm updates the installed package only: an older copy the program runs from is updated after it, once.
+    #[test]
+    fn an_older_copy_is_updated_after_an_install() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let program = |name: &str, script: &str| {
+            std::fs::write(at(name), format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(at(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let copy = at("copy.json");
+        let put = |version: &str| std::fs::write(&copy, format!("{{\"version\": \"{version}\"}}")).unwrap();
+        program("tui", "echo '@x/tui 0.22.2 (launcher)'; echo 'profile: 0.22.1'");
+        program("core", &format!("echo \"{{\\\"version\\\": \\\"$2\\\"}}\" > '{}'", copy.display()));
+        std::fs::create_dir_all(at("agents/x")).unwrap();
+        let text = format!(
+            "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = {:?}\n[install]\ndefault = \"npm i -g x\"\n\
+             copy = {{ package_json = [\"{{DUOLO_TEST_UNSET}}/no.json\", {:?}], update = [{:?}, \"add\", \"{{version}}\"] }}\n",
+            at("tui"),
+            copy,
+            at("core")
+        );
+        std::fs::write(at("agents/x/agent.toml"), text).unwrap();
+        let (agents, problems) = Registry::load(&duolo_core::Config::default(), &at("agents"));
+        assert!(problems.is_empty(), "{problems:?}");
+        let update =
+            || start_copy_update(&agents, &AgentKind("x".into()), Size::new(10, 40), Box::new(|_| {})).unwrap();
+        assert!(update().is_none(), "never launched: no copy yet");
+        put("0.23.0");
+        assert!(update().is_none(), "a newer copy stays");
+        put("0.22.1");
+        let mut session = update().expect("older than the one installed");
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while session.poll_exit().is_none() {
+            assert!(std::time::Instant::now() < end, "still running");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(std::fs::read_to_string(&copy).unwrap().contains("0.22.2"));
+        assert!(update().is_none(), "done");
+    }
 
     #[test]
     fn install_runs_in_the_users_shell() {

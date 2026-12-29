@@ -14,8 +14,8 @@ use std::time::Duration;
 use duolo_core::{t, tf, AgentKind, UserError};
 use duolo_engine::install::{self, Cause, NodeNeed};
 use duolo_engine::{
-    helpers, npm_install_of, start_fix, start_login_command, start_setup, Account, AccountSource, OutputSink, Registry,
-    Session, SetupStep, Size,
+    helpers, npm_install_of, start_copy_update, start_fix, start_login_command, start_setup, Account, AccountSource,
+    OutputSink, Registry, Session, SetupStep, Size,
 };
 use duolo_host::agent_path;
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -348,17 +348,22 @@ impl Run {
         self.output.clear();
         let session = start_setup(&agents, kind, step, account, self.size, self.output.sink(self.size))
             .map_err(|e| e.to_string())?;
-        let outcome = self.wait(session).ok_or_default()?;
+        let mut outcome = self.wait(session).ok_or_default()?;
+        if outcome.success {
+            agent_path::refresh_path();
+            // The program may run from a copy of its own that the install left as it was.
+            let copy = installs.then(|| start_copy_update(&agents, kind, self.size, self.output.sink(self.size)));
+            if let Some(session) = copy.transpose().map_err(|e| e.to_string())?.flatten() {
+                outcome = self.wait(session).ok_or_default()?;
+            }
+        }
         let printed = self.output.text();
         // Kept when it succeeds too: the command may still not be found, and what it printed says where it went.
         *lock(failed) = Some((kind.0.clone(), install::last_lines(&printed, PROMPT_LINES, PROMPT_CHARS)));
-        if outcome.success {
-            agent_path::refresh_path();
-            // `curl … | sh` ends well when the download failed (the shell was given nothing to run): why, when it
-            // still isn't found.
-            if agents.get(kind).is_ok_and(|p| p.is_installed()) {
-                return Ok(outcome);
-            }
+        // `curl … | sh` ends well when the download failed (the shell was given nothing to run): why, when it still
+        // isn't found.
+        if outcome.success && agents.get(kind).is_ok_and(|p| p.is_installed()) {
+            return Ok(outcome);
         }
         let cause = install::diagnose(&printed).map(|cause| match cause {
             Cause::NodeMissing => "nodeMissing",

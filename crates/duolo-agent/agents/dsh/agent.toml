@@ -25,8 +25,9 @@ minimum_version = "0.20.0"
 # refuses it afterwards ("stored version 3 is not accepted by version 2"), so dsh-TUI stays at "Starting DSH…". The
 # official desktop app shares that folder and brings its own dsh, so it is enough that the app is newer than the pin.
 # One-click install and update ask npm which dsh the newest dsh-TUI supports (`matching`); the version written here is
-# for copying and for when npm can't be asked, so keep moving it when dsh-TUI declares a newer dsh. 0.4.0-rc.1 is dsh's `latest`, and dsh-TUI 0.22.0 to 0.22.2
-# declare it; 0.4.0-rc.2 (`next`) only 0.22.2 does.
+# for copying and for when npm can't be asked, so keep moving it when dsh-TUI declares a newer dsh. dsh-TUI 0.22.0 to
+# 0.22.2 declare 0.4.0-rc.1; only 0.22.2 declares 0.4.0-rc.2, which an older copy in the profile ([install.copy])
+# doesn't start with, and the copied command doesn't update that copy.
 default = "npm install -g --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs @deepseek-ai/dsh@0.4.0-rc.1 @deepseek-harness-tui/dsh-tui"
 # Updated by running the install again: `dsh-tui update` needs pnpm, which most users don't have (checked on
 # Windows: "pnpm not found"), and can't repair an install already past the pin, which the install does.
@@ -37,6 +38,17 @@ npm = "@deepseek-harness-tui/dsh-tui"
 part = "dsh"
 # dsh-TUI lists every package of dsh's but `dsh` itself; they are all released with the same version.
 matching = { package = "@deepseek-ai/dsh", with = "@deepseek-harness-tui/dsh-tui", peer = "@deepseek-ai/dsh-agent" }
+
+# dsh-TUI runs from the copy in its profile, which its first launch makes and `npm install -g` leaves as it was. Checked
+# on Windows: with the copy at 0.22.1 (which declares dsh up to 0.4.0-rc.1), updating to dsh 0.4.0-rc.2 and dsh-TUI
+# 0.22.2 left "the dsh-tui profile has no dsh-tui row"; a copy of an older minor version isn't started at all. This is
+# the command dsh-TUI itself names for it; like the first launch, it needs pnpm.
+[install.copy]
+package_json = [
+    "{DSH_HOME}/profiles/dsh-tui/node_modules/@deepseek-harness-tui/dsh-tui/package.json",
+    "~/.dsh/profiles/dsh-tui/node_modules/@deepseek-harness-tui/dsh-tui/package.json",
+]
+update = ["dsh", "plugin", "--profile", "dsh-tui", "add", "@deepseek-harness-tui/dsh-tui@{version}"]
 
 [account]
 usage = "deepseek"

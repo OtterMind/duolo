@@ -274,7 +274,7 @@ pub(crate) fn signed_in(status: OneShot) -> Option<bool> {
     output_within(prompted, VERSION_TIMEOUT).ok().map(|(status, _)| status.success())
 }
 
-fn command_check(kind: CheckKind, name: &str, command: &str) -> Check {
+pub(crate) fn command_check(kind: CheckKind, name: &str, command: &str) -> Check {
     // Looked for anew: it may have just been installed, or updated to another place.
     process::forget(command);
     check_within(kind, name, OneShot::from(vec![command.to_string(), "--version".into()]), VERSION_TIMEOUT)

@@ -313,6 +313,16 @@ impl Plugin {
         self.manifest.install.matching.as_ref()
     }
 
+    /// The command that brings the copy it runs from to `installed`, the version just installed
+    /// (`[install].copy`); None when it has no copy, or one as new. Reads a file.
+    pub fn copy_update(&self, installed: &str) -> Option<Vec<String>> {
+        let spec = self.manifest.install.copy.as_ref()?;
+        let file = spec.package_json.iter().map(|p| expand(p)).find(|p| !p.as_os_str().is_empty())?;
+        let package: serde_json::Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+        let older = is_older(package.get("version")?.as_str()?, installed);
+        older.then(|| spec.update.iter().map(|arg| arg.replace("{version}", installed)).collect())
+    }
+
     /// The same agent, installed with `command`.
     pub(crate) fn installed_with(&self, command: String) -> Self {
         let mut plugin = self.clone();

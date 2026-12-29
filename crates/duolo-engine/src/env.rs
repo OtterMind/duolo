@@ -125,6 +125,10 @@ fn agent_check(agents: &Registry, kind: &AgentKind) -> Check {
             let mut check = command_check(CheckKind::Agent, plugin.name(), plugin.command());
             // Without the terminal's command, the program for chat mode may be enough.
             let alone = plugin.lone_chat_command().filter(|_| !check.ok).and_then(|c| chat_check(plugin.name(), c));
+            if check.ok && plugin.chat_minimum_version().is_some() && plugin.chat_command() != plugin.command() {
+                // Whether chat mode is offered depends on the version of its own program (`Plugin::chat`).
+                process::probe(plugin.chat_command(), &["--version".to_string()], VERSION_TIMEOUT);
+            }
             let mut minimum = plugin.minimum_version();
             if let Some(alone) = &alone {
                 minimum = plugin.chat_minimum_version();
@@ -277,16 +281,29 @@ fn command_check(kind: CheckKind, name: &str, command: &str) -> Check {
 }
 
 /// The program that is enough for chat mode, when it is there and tells its version: another product's of the same name
-/// may not. That is noted for `Plugin::chats_alone`, which is asked under the engine's lock.
+/// may not. That is noted for `Plugin::chats_alone`, which is asked under the engine's lock. One that took too long
+/// to answer (its first run, a virus scan) is taken for the one meant, as other agents are.
 fn chat_check(name: &str, command: &str) -> Option<Check> {
-    let check = command_check(CheckKind::Agent, name, command);
-    if check.ok && check.version.is_empty() {
+    process::forget(command);
+    let argv = OneShot::from(vec![command.to_string(), "--version".into()]);
+    let (check, in_time) = answer_within(CheckKind::Agent, name, argv, VERSION_TIMEOUT);
+    chat_program(command, check, in_time)
+}
+
+fn chat_program(command: &str, check: Check, in_time: bool) -> Option<Check> {
+    let unknown = check.ok && check.version.is_empty() && in_time;
+    if unknown {
         process::remember(command, &["--version".to_string()], "");
     }
-    (check.ok && !check.version.is_empty()).then_some(check)
+    (check.ok && !unknown).then_some(check)
 }
 
 fn check_within(kind: CheckKind, name: &str, command: OneShot, timeout: Duration) -> Check {
+    answer_within(kind, name, command, timeout).0
+}
+
+/// The check, and whether the command ended within `timeout`.
+fn answer_within(kind: CheckKind, name: &str, command: OneShot, timeout: Duration) -> (Check, bool) {
     let base = Check {
         kind,
         agent: String::new(),
@@ -307,8 +324,10 @@ fn check_within(kind: CheckKind, name: &str, command: OneShot, timeout: Duration
         updatable: false,
         can_sign_in: false,
     };
-    let Some(prompted) = Prompted::new(&command, None) else { return base };
-    match output_within(prompted, timeout) {
+    let Some(prompted) = Prompted::new(&command, None) else { return (base, true) };
+    let answer = output_within(prompted, timeout);
+    let in_time = !matches!(&answer, Err(err) if err.kind() == ErrorKind::TimedOut);
+    let check = match answer {
         Ok((status, out)) if status.success() => {
             // 记下来：启动 Agent 时要按版本决定用哪些功能，那时拿着锁，不能再运行它。
             process::remember(command.program(), &command.argv[1..], &out);
@@ -321,7 +340,8 @@ fn check_within(kind: CheckKind, name: &str, command: OneShot, timeout: Duration
         // version unknown. Only a command that can't be started is missing.
         Ok(_) => Check { ok: true, detail: String::new(), ..base },
         Err(_) => base,
-    }
+    };
+    (check, in_time)
 }
 
 #[cfg(test)]
@@ -410,6 +430,52 @@ mod tests {
         let (both, plugin) = look(&dir.path().join("lone"), "");
         assert!(both.ok && both.part.is_empty() && both.version == "9.1.0", "{both:?}");
         assert!(!plugin.chat_only());
+    }
+
+    /// Only one that answered without a version is another product's: a slow one is asked again, not ruled out.
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_chat_program_is_not_taken_for_another() {
+        let check = |script: &str| {
+            let argv = ["sh", "-c", script].map(String::from).to_vec();
+            answer_within(CheckKind::Agent, "x", argv.into(), Duration::from_millis(300))
+        };
+        let version = ["--version".to_string()];
+        let (slow, in_time) = check("sleep 30");
+        assert!(!in_time && chat_program("duolo-test-slow-chat", slow, in_time).is_some());
+        assert_eq!(process::probed("duolo-test-slow-chat", &version), None);
+        let (other, in_time) = check("exit 1");
+        assert!(in_time && chat_program("duolo-test-other-chat", other, in_time).is_none());
+        assert_eq!(process::probed("duolo-test-other-chat", &version).as_deref(), Some(""));
+    }
+
+    #[cfg(unix)]
+    fn lone_agent(dir: &Path, chat: &str, tui: Option<&str>) -> (Registry, AgentKind) {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = dir.join("agents/lone");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, script) in [("chat", Some(chat)), ("tui", tui)] {
+            let Some(script) = script else { continue };
+            std::fs::write(dir.join(name), format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let text = format!(
+            "schema = 1\nid = \"lone\"\nname = \"Lone\"\ncommand = \"{0}/tui\"\n\
+             [chat]\nprotocol = \"acp\"\ncommand = \"{0}/chat\"\nalone = true\nminimum_version = \"0.2.0\"\n",
+            dir.display()
+        );
+        std::fs::write(folder.join("agent.toml"), text).unwrap();
+        (Registry::load(&Config::default(), &dir.join("agents")).0, AgentKind("lone".into()))
+    }
+
+    /// Both are installed and the one for chat mode is too old for it: only the terminal is offered.
+    #[cfg(unix)]
+    #[test]
+    fn an_old_chat_program_beside_the_terminals_offers_no_chat() {
+        let dir = tempfile::tempdir().unwrap();
+        let (agents, kind) = lone_agent(dir.path(), "echo 0.1.9", Some("echo 9.1.0"));
+        assert!(agent_check(&agents, &kind).ok, "the terminal works");
+        assert!(agents.get(&kind).unwrap().chat().is_none(), "chat needs 0.2.0");
     }
 
     /// The official CLI without the terminal interface Duolo runs (`dsh` without `dsh-tui`): says what is missing.

@@ -129,7 +129,7 @@ impl Registry {
             let owned = plugin.clone();
             duolo_core::process::set_fallback(plugin.command(), move || owned.app_commands());
         }
-        for plugin in found.iter().filter(|p| !p.app_chat_commands().is_empty()) {
+        for plugin in found.iter().filter(|p| !p.app_chat_commands().is_empty() && !renamed(p)) {
             let owned = plugin.clone();
             duolo_core::process::set_fallback(plugin.chat_command(), move || owned.app_chat_commands());
         }
@@ -292,15 +292,24 @@ mod tests {
         std::fs::create_dir_all(plugins.join("toyapp")).unwrap();
         let manifest = format!(
             "schema = 1\nid = \"toyapp\"\nname = \"Toy\"\ncommand = \"duolo-test-toyapp\"\n\
-             [install]\nbundled = [{:?}]\n",
+             [install]\ndefault = \"npm i -g toy@1 toy-tui\"\nbundled = [{0:?}]\n\
+             matching = {{ package = \"toy\", with = \"toy-tui\" }}\n\
+             [chat]\nprotocol = \"acp\"\ncommand = \"duolo-test-toyapp-chat\"\nalone = true\nbundled = [{0:?}]\n",
             app.display().to_string()
         );
         std::fs::write(plugins.join("toyapp/agent.toml"), manifest).unwrap();
-        Registry::load(&Config::default(), &plugins);
-        assert_eq!(duolo_core::process::find("duolo-test-toyapp"), Some(app.clone()));
+        // Nor does its program for chat mode, which nothing gave a place yet.
         let renamed = config("[agents.toyapp]\ncommand = \"duolo-test-toyapp-renamed\"\n");
         Registry::load(&renamed, &plugins);
         assert_eq!(duolo_core::process::find("duolo-test-toyapp-renamed"), None);
+        assert_eq!(duolo_core::process::find("duolo-test-toyapp-chat"), None);
+        let (agents, _) = Registry::load(&Config::default(), &plugins);
+        assert_eq!(duolo_core::process::find("duolo-test-toyapp"), Some(app.clone()));
+        assert_eq!(duolo_core::process::find("duolo-test-toyapp-chat"), Some(app.clone()));
+        assert!(agents.find("toyapp").unwrap().matching().is_some());
+        // The versions in an install command of the user's own stay.
+        let own = config("[agents.toyapp]\ninstall = \"npm i -g toy@0.9 toy-tui@0.9\"\n");
+        assert!(Registry::load(&own, &plugins).0.find("toyapp").unwrap().matching().is_none());
     }
 
     fn install(dir: &Path, name: &str, manifest: &str) {

@@ -21,7 +21,9 @@ impl Engine {
             return true;
         }
         let Some(agent) = self.state.task(key.task).and_then(|t| t.agent(key.agent)) else { return false };
-        let chat = agent.surface == Surface::Chat || self.chat_only(&agent.kind);
+        // One running in the terminal stays there, also when its program is gone meanwhile (being updated).
+        let in_terminal = || self.sessions.get(&key).is_some_and(|s| s.exited_after().is_none());
+        let chat = agent.surface == Surface::Chat || (self.chat_only(&agent.kind) && !in_terminal());
         chat && agent.role == AgentRole::Writer && self.supports_chat(&agent.kind)
     }
 
@@ -1765,6 +1767,99 @@ submit_delay_ms = 400
         engine.start_agent(key).unwrap();
         assert!(engine.chats.contains_key(&key), "started in chat");
         engine.shutdown();
+    }
+
+    /// Its terminal interface goes while it runs (npm puts a new version in its place): the task stays in the terminal
+    /// it runs in, and only what starts next runs in chat.
+    #[cfg(unix)]
+    #[test]
+    fn a_running_terminal_stays_one_when_its_program_goes() {
+        use std::os::unix::fs::PermissionsExt;
+        let exe = format!("{:?}", std::env::current_exe().unwrap().display().to_string());
+        let lone = format!("command = {exe}\nalone = true\n");
+        let (dir, engine, project) = engine_with_protocol("permission.txt", "acp", &lone);
+        drop(engine);
+        let tui = dir.path().join("fake-tui");
+        std::fs::write(&tui, "#!/bin/sh\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&tui, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let file = dir.path().join("home/agents/fake/agent.toml");
+        let manifest = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, manifest.replacen(&exe, &format!("{:?}", tui.display().to_string()), 1)).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        let fake = AgentKind("fake".into());
+        let opts =
+            crate::TaskOptions { writer: Some(fake.clone()), surface: Some(Surface::Terminal), ..Default::default() };
+        let task = engine.create_task_with(&project, "x", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        assert_eq!(engine.surface_of(key), Surface::Terminal);
+        std::fs::remove_file(&tui).unwrap();
+        engine.agents().look_up_commands();
+        assert!(engine.chat_only(&fake), "what starts now can only chat");
+        assert_eq!(engine.surface_of(key), Surface::Terminal);
+        engine.stop_agent(key);
+        assert_eq!(engine.surface_of(key), Surface::Chat);
+        engine.shutdown();
+    }
+
+    /// Its terminal interface was gone when last looked for (npm was updating it) and is back: starting looks again.
+    #[cfg(unix)]
+    #[test]
+    fn a_terminal_program_back_again_is_used() {
+        use std::os::unix::fs::PermissionsExt;
+        let exe = format!("{:?}", std::env::current_exe().unwrap().display().to_string());
+        let (dir, engine, project) =
+            engine_with_protocol("permission.txt", "acp", &format!("command = {exe}\nalone = true\n"));
+        drop(engine);
+        let tui = dir.path().join("fake-tui");
+        let put = || {
+            std::fs::write(&tui, "#!/bin/sh\nexec sleep 60\n").unwrap();
+            std::fs::set_permissions(&tui, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let file = dir.path().join("home/agents/fake/agent.toml");
+        let manifest = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, manifest.replacen(&exe, &format!("{:?}", tui.display().to_string()), 1)).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        let fake = AgentKind("fake".into());
+        put();
+        let opts =
+            crate::TaskOptions { writer: Some(fake.clone()), surface: Some(Surface::Terminal), ..Default::default() };
+        let task = engine.create_task_with(&project, "x", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        std::fs::remove_file(&tui).unwrap();
+        engine.agents().look_up_commands();
+        assert!(engine.chat_only(&fake));
+        put();
+        let engine = Mutex::new(engine);
+        crate::ops::start_agent(&engine, key).unwrap();
+        assert_eq!(engine.lock().unwrap().surface_of(key), Surface::Terminal);
+        engine.into_inner().unwrap().shutdown();
+    }
+
+    /// Reviewers run in the terminal: one that only chats here is refused, not left in the task unable to start.
+    #[test]
+    fn a_reviewer_needs_the_terminal_interface() {
+        let exe = format!("{:?}", std::env::current_exe().unwrap().display().to_string());
+        let lone = format!("command = {exe}\nalone = true\n[start]\nreview_args = [\"--read-only\"]\n");
+        let (dir, engine, project) = engine_with_protocol("permission.txt", "acp", &lone);
+        drop(engine);
+        let file = dir.path().join("home/agents/fake/agent.toml");
+        let manifest = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, manifest.replacen(&exe, "\"duolo-no-such-terminal\"", 1)).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        let fake = AgentKind("fake".into());
+        assert!(engine.agents().get(&fake).unwrap().is_installed(), "offered in the picker");
+        let opts = crate::TaskOptions { writer: Some(fake.clone()), ..Default::default() };
+        let task = engine.create_task_with(&project, "x", &opts).unwrap();
+        let err = engine.start_reviewer_with(task, fake).unwrap_err();
+        assert_eq!(err.downcast_ref(), Some(&UserError::ReviewNotConfigured));
+        let reviewers =
+            engine.state().task(task).unwrap().agents.iter().filter(|a| a.role == AgentRole::Reviewer).count();
+        engine.shutdown();
+        assert_eq!(reviewers, 0, "a reviewer that can't start was left in the task");
     }
 
     /// An agent added in Settings that talks ACP through the fake agent; with a terminal command too when `terminal`.

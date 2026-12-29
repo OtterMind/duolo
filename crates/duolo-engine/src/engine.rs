@@ -2815,7 +2815,8 @@ impl Engine {
         let in_chat = self.runs_in_chat(key);
         let Ok(plugin) = self.plugin_of(key) else { return Vec::new() };
         let chat = plugin.chat().filter(|_| in_chat || either).map(|chat| chat.program);
-        let terminal = (!in_chat || either).then(|| plugin.command().to_string());
+        // It chats because the terminal's command was missing when last looked for: that may have changed.
+        let terminal = (!in_chat || either || plugin.chats_alone()).then(|| plugin.command().to_string());
         let mut programs: Vec<String> = chat.into_iter().chain(terminal).collect();
         programs.dedup();
         programs

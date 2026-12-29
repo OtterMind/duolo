@@ -189,7 +189,8 @@ export function SetupDialog({
     const fresh = env && agentOptions(env).find((a) => a.id === agent.id);
     // Another agent may have installed it, whatever it ended with; one still too old (a failed update) isn't.
     const installing = finished === "install" || finished === "update" || finished === "fix";
-    if (!success && !(finished === "fix" && fresh?.installed && !fresh.tooOld)) {
+    // Nor is one that still only chats: what was to be installed is its terminal interface.
+    if (!success && !(finished === "fix" && fresh?.installed && !fresh.tooOld && !fresh.part)) {
       const why = exit.cause ? t(CAUSE[exit.cause], { agent: agent.name, need: exit.detail ?? "" }) : t("setup.failed");
       return setPhase({ kind: "failed", why, helpers: installing ? (exit.helpers ?? []) : undefined });
     }
@@ -202,8 +203,10 @@ export function SetupDialog({
       notifySetupReady(agent.id);
       return;
     }
-    if (!fresh?.installed || (installing && fresh.tooOld)) {
-      const why = fresh?.tooOld ? t("newTask.tooOld", fresh.tooOld) : t("setup.notFound", { agent: agent.name });
+    if (!fresh?.installed || (installing && (fresh.tooOld || fresh.part))) {
+      const why = fresh?.tooOld
+        ? t("newTask.tooOld", fresh.tooOld)
+        : t("setup.notFound", { agent: fresh?.installed && fresh.part ? fresh.part.command : agent.name });
       return setPhase({ kind: "failed", why, helpers: installing ? (exit.helpers ?? []) : undefined });
     }
     const needsSignIn = initialStep === "install" && installing && fresh.canSignIn && fresh.signedIn !== true;
@@ -299,7 +302,7 @@ export function SetupDialog({
             {phase.why}
           </p>
         )}
-        {phase.kind === "failed" && phase.helpers && !agent.installed && !agent.tooOld && (
+        {phase.kind === "failed" && phase.helpers && (!agent.installed || agent.part) && !agent.tooOld && (
           // Installed after all, where Duolo doesn't look: goes on as after an install that worked.
           <div className="setup-help">
             <span className="settings-hint">{t("agentLocate.hint")}</span>

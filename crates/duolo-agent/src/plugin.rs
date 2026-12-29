@@ -116,6 +116,8 @@ impl Plugin {
             let own = &mut self.manifest.install;
             own.default.clone_from(install);
             (own.macos, own.windows, own.linux) = (None, None, None);
+            // The versions in it are the user's choice.
+            own.matching = None;
         }
         self.review_command = changes.review_command.clone().filter(|argv| !argv.is_empty());
         self
@@ -159,7 +161,7 @@ impl Plugin {
 
     /// Read the cached version without running a process under the engine lock.
     pub fn version(&self) -> Option<String> {
-        process::probed(self.command(), &["--version".to_string()]).and_then(|out| version_in(&out))
+        known_version(self.command())
     }
 
     /// The hook events `version` knows, each with the tools it is for. None without hooks, when the version can't
@@ -720,9 +722,10 @@ impl Plugin {
     }
 
     /// It can review in the terminal without changing anything: it declares how it is started read-only
-    /// (`review_args` or `review_env`).
+    /// (`review_args` or `review_env`), and has a terminal interface here.
     pub fn reviews_in_terminal(&self) -> bool {
-        !self.manifest.start.review_args.is_empty() || !self.manifest.start.review_env.is_empty()
+        let start = &self.manifest.start;
+        (!start.review_args.is_empty() || !start.review_env.is_empty()) && !self.chat_only()
     }
 
     /// Arguments always passed in the terminal (`[start].always_args`).
@@ -1000,9 +1003,8 @@ impl Plugin {
     /// 在聊天模式下启动它的命令；只能在终端里用时为 None。
     pub fn chat(&self) -> Option<ChatLaunch> {
         let spec = self.manifest.chat.as_ref()?;
-        let version =
-            || process::probed(self.chat_command(), &["--version".to_string()]).and_then(|out| version_in(&out));
-        if spec.minimum_version.as_ref().is_some_and(|min| version().is_some_and(|v| is_older(&v, min))) {
+        let version = known_version(self.chat_command());
+        if spec.minimum_version.as_ref().is_some_and(|min| version.is_some_and(|v| is_older(&v, min))) {
             return None;
         }
         Some(ChatLaunch {
@@ -1125,8 +1127,9 @@ impl Plugin {
     }
 
     fn headless(&self, spec: &HeadlessSpec) -> OneShot {
-        let mut argv = vec![spec.command.as_deref().unwrap_or(self.command()).to_string()];
-        argv.extend(headless_args(spec, self.version().as_deref()));
+        let program = spec.command.as_deref().unwrap_or(self.command());
+        let mut argv = vec![program.to_string()];
+        argv.extend(headless_args(spec, known_version(program).as_deref()));
         let gate = |f: &crate::manifest::FeaturesSpec| FeatureGate {
             list: f.list.clone(),
             allow: f.allow.clone(),
@@ -1555,6 +1558,11 @@ fn settings_env(path: &Path) -> Vec<(String, String)> {
             Some((name.clone(), text))
         })
         .collect()
+}
+
+/// The version `program` told when last asked, see [`Plugin::version`].
+fn known_version(program: &str) -> Option<String> {
+    process::probed(program, &["--version".to_string()]).and_then(|out| version_in(&out))
 }
 
 /// `spec.args` as `version` takes them: without the ones it is too old for (`args_since`).
@@ -2651,6 +2659,20 @@ disable = ["--disable", "{feature}"]
         // The built-in DeepSeek Harness: its own updater needs pnpm.
         let builtin = crate::Registry::builtin();
         assert!(builtin.get(&duolo_core::model::AgentKind("dsh".into())).unwrap().updates_by_installing());
+    }
+
+    /// With a program of its own for reviews, that one's version counts, not the terminal's.
+    #[test]
+    fn review_arguments_fit_the_program_that_reviews() {
+        let text = "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"duolo-test-toy-tui\"\n[review]\n\
+                    command = \"duolo-test-toy-core\"\nargs = [\"-p\", \"--restricted\"]\n\
+                    args_since = { \"--restricted\" = \"2.0.0\" }\n";
+        let plugin = Plugin::new(Manifest::parse(text).unwrap(), None);
+        let version = ["--version".to_string()];
+        process::remember("duolo-test-toy-tui", &version, "3.0.0");
+        process::remember("duolo-test-toy-core", &version, "1.5.0");
+        let argv = plugin.review().unwrap().argv;
+        assert!(!argv.contains(&"--restricted".to_string()), "{argv:?}");
     }
 
     /// An argument only newer versions take is left out for an older one, which would refuse to run with it; kept

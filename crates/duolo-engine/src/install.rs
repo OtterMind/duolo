@@ -128,12 +128,16 @@ fn with_version(command: &str, package: &str, version: &str) -> Option<String> {
 
 /// The newest version `range` declares support for, `latest` at most: `latest` itself when a range such as `^1.2`
 /// takes it, else the newest of the versions it lists one by one (`0.3.0-rc.5 || 0.4.0-rc.1`), as packages do for
-/// pre-releases, which ranges leave out.
+/// pre-releases: a range takes one only when it names an earlier pre-release of the same version (`^0.4.0-rc.1`).
 fn newest_declared(range: &str, latest: &str) -> Option<String> {
     let top = release(latest)?;
     let (listed, ranges): (Vec<&str>, Vec<&str>) =
         range.split("||").map(str::trim).filter(|set| !set.is_empty()).partition(|set| release(set).is_some());
-    if top.1.is_empty() && ranges.iter().any(|set| satisfies(latest, set)) {
+    let named = |set: &str| {
+        let words = set.split_whitespace().map(|w| w.trim_start_matches(['^', '~', '>', '=', '<', 'v']));
+        words.filter_map(release).any(|v| v.0 == top.0 && !v.1.is_empty() && newer(&v, &top).is_le())
+    };
+    if ranges.iter().any(|set| satisfies(latest, set) && (top.1.is_empty() || named(set))) {
         return Some(latest.to_string());
     }
     let listed = listed.into_iter().filter_map(|v| Some((release(v)?, v)));
@@ -358,6 +362,11 @@ mod tests {
         assert_eq!(newest("^1.2.0 || 1.0.0", "1.4.1").as_deref(), Some("1.4.1"));
         assert_eq!(newest("^1.2.0 || 1.0.0", "2.0.0").as_deref(), Some("1.0.0"));
         assert_eq!(newest("^1.2.0", "2.0.0"), None);
+        // Pre-releases in a range, as npm takes them.
+        assert_eq!(newest("0.4.0-rc.2 || ^0.5.0-rc.1", "0.5.0-rc.3").as_deref(), Some("0.5.0-rc.3"));
+        assert_eq!(newest("0.4.0-rc.2 || ^0.5.0-rc.4", "0.5.0-rc.3").as_deref(), Some("0.4.0-rc.2"));
+        assert_eq!(newest("0.4.0-rc.2 || ^0.5.0-rc.1", "0.5.1-rc.1").as_deref(), Some("0.4.0-rc.2"));
+        assert_eq!(newest(">=0.5.0-rc.1 <0.6.0", "0.5.0-rc.3").as_deref(), Some("0.5.0-rc.3"));
         assert_eq!(newest(listed, "nightly"), None);
     }
 

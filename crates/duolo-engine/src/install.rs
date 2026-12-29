@@ -5,11 +5,12 @@
 //!
 //! The network calls take a few seconds: never while holding the engine's lock.
 
+use std::path::Path;
 use std::time::Duration;
 
-use duolo_agent::Registry;
+use duolo_agent::{NeedSpec, Registry};
 use duolo_core::process::{self, output_within, OneShot, Prompted};
-use duolo_core::text::{satisfies, version_in};
+use duolo_core::text::{is_older, satisfies, version_in};
 use duolo_core::AgentKind;
 
 /// npm's registry, and a mirror asked when it can't be reached.
@@ -110,6 +111,38 @@ fn matched_command(plugin: &duolo_agent::Plugin) -> Option<String> {
     with_version(command, &spec.package, &newest)
 }
 
+/// Another command an agent needs, on this computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tool {
+    /// There, and recent enough as far as it says.
+    Met,
+    Missing,
+    TooOld,
+}
+
+/// Looks for the commands `kind` needs besides its own (`[install].needs`): each with how it was found. Runs them.
+pub fn tools(agents: &Registry, kind: &AgentKind) -> Vec<(NeedSpec, Tool)> {
+    let needs = agents.get(kind).map(|plugin| plugin.needs().to_vec()).unwrap_or_default();
+    let found = |need: NeedSpec| {
+        let tool = match (process::find(&need.command), &need.minimum_version) {
+            (None, _) => Tool::Missing,
+            (Some(path), Some(min)) if version_of(&path).is_some_and(|version| is_older(&version, min)) => Tool::TooOld,
+            _ => Tool::Met,
+        };
+        (need, tool)
+    };
+    needs.into_iter().map(found).collect()
+}
+
+/// `agents`, with `kind`'s install command also installing `packages`.
+pub fn with_packages(agents: Registry, kind: &AgentKind, packages: &[&str]) -> Registry {
+    let command = agents.get(kind).ok().and_then(|plugin| plugin.install_runnable()).map(str::to_string);
+    match command.filter(|command| !packages.is_empty() && npm_install(command).is_some()) {
+        Some(command) => agents.installing_with(kind, format!("{command} {}", packages.join(" "))),
+        None => agents,
+    }
+}
+
 /// `command` with `package` at `version`; None when it doesn't install that package.
 fn with_version(command: &str, package: &str, version: &str) -> Option<String> {
     let mut found = false;
@@ -200,8 +233,11 @@ pub fn node_need(have: Option<&str>, ranges: &[(String, String)]) -> NodeNeed {
 /// The user's Node version, asked now (not from the cache: they may just have upgraded); None without node and npm.
 pub fn user_node() -> Option<String> {
     process::find("npm")?;
-    let node = process::find("node")?;
-    let prompted = Prompted::new(&OneShot::from(vec![node.display().to_string(), "--version".into()]), None)?;
+    version_of(&process::find("node")?)
+}
+
+fn version_of(program: &Path) -> Option<String> {
+    let prompted = Prompted::new(&OneShot::from(vec![program.display().to_string(), "--version".into()]), None)?;
     let (status, out) = output_within(prompted, TIMEOUT).ok()?;
     status.success().then(|| version_in(&out)).flatten()
 }
@@ -368,6 +404,49 @@ mod tests {
         assert_eq!(newest("0.4.0-rc.2 || ^0.5.0-rc.1", "0.5.1-rc.1").as_deref(), Some("0.4.0-rc.2"));
         assert_eq!(newest(">=0.5.0-rc.1 <0.6.0", "0.5.0-rc.3").as_deref(), Some("0.5.0-rc.3"));
         assert_eq!(newest(listed, "nightly"), None);
+    }
+
+    /// Only a command that isn't there is installed along; one of the user's own is left as it is.
+    #[cfg(unix)]
+    #[test]
+    fn installs_the_commands_an_agent_needs_along_with_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let tool = dir.path().join("tool");
+        let folder = dir.path().join("agents/toy");
+        std::fs::create_dir_all(&folder).unwrap();
+        let text = format!(
+            "schema = 1\nid = \"toy\"\nname = \"Toy\"\ncommand = \"toy\"\n[install]\n\
+             default = \"npm install -g toy\"\n\
+             needs = [{{ command = {:?}, package = \"tool@latest-11\", minimum_version = \"10.0.0\" }}]\n",
+            tool.display().to_string()
+        );
+        std::fs::write(folder.join("agent.toml"), text).unwrap();
+        let (agents, problems) = Registry::load(&duolo_core::Config::default(), &dir.path().join("agents"));
+        assert!(problems.is_empty(), "{problems:?}");
+        let kind = AgentKind("toy".into());
+        let found = || tools(&agents, &kind).remove(0).1;
+        assert_eq!(found(), Tool::Missing);
+        for (script, is) in [("echo 9.15.9", Tool::TooOld), ("echo 10.0.0", Tool::Met), ("exit 1", Tool::Met)] {
+            let _ = std::fs::remove_file(&tool);
+            std::fs::write(&tool, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(found(), is, "{script}");
+        }
+        let command = |packages: &[&str]| {
+            let agents = with_packages(agents.clone(), &kind, packages);
+            agents.get(&kind).unwrap().install().to_string()
+        };
+        assert_eq!(command(&["tool@latest-11"]), "npm install -g toy tool@latest-11");
+        assert_eq!(command(&[]), "npm install -g toy");
+    }
+
+    /// `needs` works through the install command: it has to be npm's.
+    #[test]
+    fn built_in_needs_are_installed_by_npm() {
+        for plugin in Registry::builtin().iter().filter(|plugin| !plugin.needs().is_empty()) {
+            assert!(npm_install(plugin.install()).is_some(), "{}", plugin.id());
+        }
     }
 
     #[test]

@@ -31,8 +31,8 @@ minimum_version = "0.17.0"
 # 0.22.2 declare 0.4.0-rc.1; only 0.22.2 declares 0.4.0-rc.2, which an older copy in the profile ([install.copy])
 # doesn't start with, and the copied command doesn't update that copy.
 default = "npm install -g --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs @deepseek-ai/dsh@0.4.0-rc.1 @deepseek-harness-tui/dsh-tui"
-# Updated by running the install again: `dsh-tui update` needs pnpm, which most users don't have (checked on
-# Windows: "pnpm not found"), and can't repair an install already past the pin, which the install does.
+# Updated by running the install again: `dsh-tui update` can't repair an install already past the pin, which the
+# install does, and doesn't bring pnpm where it is missing (see `needs`).
 update_reinstalls = true
 npm = "@deepseek-harness-tui/dsh-tui"
 # The official CLI alone (npm, or registered by the desktop app) has no terminal interface: said when only it is there
@@ -40,6 +40,10 @@ npm = "@deepseek-harness-tui/dsh-tui"
 part = "dsh"
 # dsh-TUI lists every package of dsh's but `dsh` itself; they are all released with the same version.
 matching = { package = "@deepseek-ai/dsh", with = "@deepseek-harness-tui/dsh-tui", peer = "@deepseek-ai/dsh-agent" }
+# Its first launch and every update make that profile with pnpm 10 or later, and without one it ends at once ("not found
+# — needed for install/update: npm install -g pnpm"). Checked with pnpm 11 and 12. It is built with 11, which has no
+# install scripts; 12 fetches its program with one, and npm no longer runs those unless told to.
+needs = [{ command = "pnpm", package = "pnpm@latest-11", minimum_version = "10.0.0" }]
 
 # dsh-TUI runs from the copy in its profile, which its first launch makes and `npm install -g` leaves as it was. Checked
 # on Windows: with the copy at 0.22.1 (which declares dsh up to 0.4.0-rc.1), updating to dsh 0.4.0-rc.2 and dsh-TUI

@@ -462,6 +462,11 @@ impl Plugin {
         self.app_chat_places().iter().map(|d| expand(d)).filter(|d| !d.as_os_str().is_empty()).collect()
     }
 
+    /// Other commands it can't run without, see `[install].needs`.
+    pub fn needs(&self) -> &[crate::manifest::NeedSpec] {
+        &self.manifest.install.needs
+    }
+
     /// The packages of its install command to match with each other, see `[install].matching`.
     pub fn matching(&self) -> Option<&crate::manifest::MatchingSpec> {
         self.manifest.install.matching.as_ref()

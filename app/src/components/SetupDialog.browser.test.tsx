@@ -243,6 +243,23 @@ describe("SetupDialog", () => {
     root = null;
     await settle();
   });
+  it("says which other command is too old for the agent", async () => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+    const start = vi.spyOn(api, "setupStart").mockResolvedValueOnce({ run: 5, account: null });
+    vi.spyOn(api, "setupStop").mockResolvedValue();
+    vi.spyOn(api, "setupResize").mockResolvedValue();
+    vi.spyOn(api, "setupAiPrompt").mockResolvedValue("");
+    const env = [agent("reviewer-a", "Reviewer A", false)];
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => root!.render(<SetupDialog agent={agentOptions(env)[0]} step="install" checkEnv={async () => env} onClose={() => {}} />));
+    await vi.waitFor(() => expect(start).toHaveBeenCalled());
+    await act(() => emit("setup-exit", { run: 5, success: false, cause: "toolTooOld", detail: "pnpm 10.0.0", helpers: [] }));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Reviewer A needs pnpm 10.0.0 or later"));
+    act(() => root!.unmount());
+    root = null;
+    await settle();
+  });
+
   // An npm agent the user's Node is too old for: the dialog says which Node it needs, and another agent on this
   // computer installs it in the same window, or the user copies what happened for their own AI.
   it("hands a failed install to another agent, or to the user's AI", async () => {

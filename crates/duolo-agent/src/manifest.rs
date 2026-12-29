@@ -321,6 +321,22 @@ pub struct Install {
     pub matching: Option<MatchingSpec>,
     /// The program runs from a copy of its package that the install command doesn't reach.
     pub copy: Option<CopySpec>,
+    /// Other commands it can't run without, which npm has too.
+    pub needs: Vec<NeedSpec>,
+}
+
+/// A command of another product that the agent runs itself. One-click install and update put `package` into the `npm
+/// install -g` when the user has no such command. One they have is left alone: npm wouldn't replace what Homebrew or
+/// corepack put there, and the whole install would fail.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NeedSpec {
+    pub command: String,
+    /// As npm installs it, `name@tag`.
+    pub package: String,
+    /// The oldest version that does: with an older one the user is told, before anything is installed.
+    #[serde(default)]
+    pub minimum_version: Option<String>,
 }
 
 /// A copy of the npm package kept apart from the installed one, which is what runs: after a one-click install or
@@ -1306,6 +1322,16 @@ impl Manifest {
         }
         if let Some(npm) = &self.install.npm {
             ensure!(!npm.trim().is_empty() && !npm.contains(char::is_whitespace), "install.npm must be a package name");
+        }
+        for need in &self.install.needs {
+            // Both become words of a command line.
+            let word = |text: &str| !text.is_empty() && !text.contains(char::is_whitespace);
+            ensure!(
+                word(&need.package) && !need.command.is_empty(),
+                "install.needs: name a command and its npm package"
+            );
+            let version = need.minimum_version.as_deref().is_none_or(|v| duolo_core::text::parse_version(v).is_some());
+            ensure!(version, "install.needs: minimum_version must be a version like 1.2.3");
         }
         ensure!(self.install.namesakes.iter().all(|p| p.len() > 1), "install.namesakes must be parts of paths");
         for spec in [&self.review, &self.quick].into_iter().flatten() {

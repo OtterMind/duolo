@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use duolo_core::{t, tf, AgentKind, UserError};
-use duolo_engine::install::{self, Cause, NodeNeed};
+use duolo_engine::install::{self, Cause, NodeNeed, Tool};
 use duolo_engine::{
     helpers, npm_install_of, start_copy_update, start_fix, start_limit_reset, start_login_command, start_setup,
     Account, AccountSource, OutputSink, Registry, Session, SetupStep, Size,
@@ -64,11 +64,11 @@ pub struct SetupRun {
 #[derive(Debug, Default, Clone, serde::Serialize)]
 struct Outcome {
     success: bool,
-    /// Why it failed, when known: `nodeNeeded` (checked before installing), `nodeMissing`, `nodeTooOld`, `permission`,
-    /// `network`.
+    /// Why it failed, when known: `nodeNeeded` and `toolTooOld` (checked before installing), `nodeMissing`,
+    /// `nodeTooOld`, `permission`, `network`.
     #[serde(skip_serializing_if = "Option::is_none")]
     cause: Option<&'static str>,
-    /// What goes with the cause: the Node it needs.
+    /// What goes with the cause: the Node, or the other command and its version, it needs.
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
     /// Agents on this computer that could install it instead.
@@ -332,9 +332,29 @@ impl Run {
         // An update that installs again needs the same Node.
         let installs = step == SetupStep::Install
             || (step == SetupStep::Update && agents.get(kind).is_ok_and(|p| p.updates_by_installing()));
+        let name = agents.get(kind).map(|p| p.name().to_string()).unwrap_or_else(|_| kind.0.clone());
+        let mut along = None;
         if installs && npm_install_of(&agents, kind).is_some() {
             self.output.say(&t("setup.checkingNode"));
             agents = install::matched(agents, kind);
+            let mut tools = install::tools(&agents, kind);
+            // As with Node below: the user may just have installed it.
+            if tools.iter().any(|(_, tool)| *tool != Tool::Met) && agent_path::refresh_path() {
+                tools = install::tools(&agents, kind);
+            }
+            if let Some((old, _)) = tools.iter().find(|(_, tool)| *tool == Tool::TooOld) {
+                let need = format!("{} {}", old.command, old.minimum_version.as_deref().unwrap_or_default());
+                let why = tf("setup.cause.toolTooOld", &[("agent", &name), ("need", &need)]);
+                *lock(failed) = Some((kind.0.clone(), format!("{}\n{why}", self.output.text().trim_end())));
+                return Ok(Outcome::failed("toolTooOld", Some(need)));
+            }
+            tools.retain(|(_, tool)| *tool == Tool::Missing);
+            if !tools.is_empty() {
+                let packages: Vec<&str> = tools.iter().map(|(need, _)| need.package.as_str()).collect();
+                agents = install::with_packages(agents, kind, &packages);
+                let commands: Vec<&str> = tools.iter().map(|(need, _)| need.command.as_str()).collect();
+                along = Some(tf("setup.alsoInstalls", &[("agent", &name), ("tool", &commands.join(", "))]));
+            }
         }
         if let (true, Some(npm)) = (installs, npm_install_of(&agents, kind)) {
             let ranges = install::node_ranges(&npm.packages);
@@ -349,7 +369,6 @@ impl Run {
                     Some((Outcome::failed("nodeMissing", None), t("setup.cause.nodeMissing")))
                 }
                 NodeNeed::Missing { need } | NodeNeed::TooOld { need, .. } => {
-                    let name = agents.get(kind).map(|p| p.name().to_string()).unwrap_or_else(|_| kind.0.clone());
                     let why = tf("setup.cause.nodeNeeded", &[("agent", &name), ("need", &need)]);
                     Some((Outcome::failed("nodeNeeded", Some(need)), why))
                 }
@@ -364,6 +383,9 @@ impl Run {
             }
         }
         self.output.clear();
+        if let Some(along) = along {
+            self.output.say(&along);
+        }
         let session =
             start_setup(&agents, kind, step, account, &self.user_env(kind), self.size, self.output.sink(self.size))
                 .map_err(|e| e.to_string())?;

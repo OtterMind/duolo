@@ -918,8 +918,8 @@ export interface SetupExit {
   run: number;
   success: boolean;
   /** Why it failed, when Duolo knows. */
-  cause?: "nodeNeeded" | "nodeMissing" | "nodeTooOld" | "permission" | "network";
-  /** The Node it needs (`nodeNeeded`). */
+  cause?: "nodeNeeded" | "nodeMissing" | "nodeTooOld" | "toolTooOld" | "permission" | "network";
+  /** The Node it needs (`nodeNeeded`), or the other command and its version (`toolTooOld`). */
   detail?: string;
   /** Agents on this computer that could install it instead, the default writer first. */
   helpers?: string[];

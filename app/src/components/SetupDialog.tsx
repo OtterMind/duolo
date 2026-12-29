@@ -33,6 +33,7 @@ const CAUSE = {
   nodeNeeded: "setup.cause.nodeNeeded",
   nodeMissing: "setup.cause.nodeMissing",
   nodeTooOld: "setup.cause.nodeTooOld",
+  toolTooOld: "setup.cause.toolTooOld",
   permission: "setup.cause.permission",
   network: "setup.cause.network",
 } as const satisfies Record<NonNullable<SetupExit["cause"]>, string>;

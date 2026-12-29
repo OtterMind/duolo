@@ -122,6 +122,11 @@ impl Conversation {
         self.flush();
     }
 
+    /// Whether what it is streaming as thinking so far is exactly `text`.
+    pub fn thinking_is(&self, text: &str) -> bool {
+        self.thinking && self.thought.trim() == text.trim()
+    }
+
     pub fn think(&mut self) {
         self.flush();
         self.thinking = true;

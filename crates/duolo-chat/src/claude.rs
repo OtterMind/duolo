@@ -451,9 +451,11 @@ fn said(c: &mut Conversation, kind: &str, message: &Value) {
                 match block["type"].as_str() {
                     Some("text") => c.said(id, block["text"].as_str().unwrap_or_default()),
                     // What it tells the user between tool calls, as its terminal shows it (see the transcript's reader).
+                    // With a model that returns its reasoning (Claude Code 2.1.358), the same text also came as
+                    // streamed thinking first: it is that Thought already, and saying it would show it twice.
                     Some("thinking") if message["thinking_display"] == "updates" => {
                         let text = block["thinking"].as_str().unwrap_or_default().trim();
-                        if !text.is_empty() {
+                        if !text.is_empty() && !c.thinking_is(text) {
                             c.said(id, text);
                         }
                     }
@@ -696,6 +698,27 @@ mod tests {
         }
         c.finish_turn();
         assert_eq!(c.take(), [Entry::Agent("Reading the config next.".into())]);
+    }
+
+    /// Claude Code 2.1.358 with a model that returns its reasoning streams the thinking as `thinking_delta` and
+    /// sends the same text again in the `assistant` message, still marked `thinking_display: "updates"`. It is one
+    /// Thought, not a Thought and a message.
+    #[test]
+    fn streamed_thinking_is_not_said_again_as_an_update() {
+        let mut c = Conversation::new(Path::new("/work/demo"));
+        let start = json!({"type": "content_block_start", "content_block": {"type": "thinking"}});
+        said(&mut c, "stream_event", &json!({"type": "stream_event", "event": start}));
+        for chunk in ["The user ", "wants two words."] {
+            let delta = json!({"type": "thinking_delta", "thinking": chunk});
+            let event = json!({"type": "content_block_delta", "delta": delta});
+            said(&mut c, "stream_event", &json!({"type": "stream_event", "event": event}));
+        }
+        let message = json!({"type": "assistant", "thinking_display": "updates",
+            "message": {"id": "m1", "content": [{"type": "thinking", "thinking": "The user wants two words."}]}});
+        said(&mut c, "assistant", &message);
+        said(&mut c, "assistant", &json!({"message": {"id": "m1", "content": [{"type": "text", "text": "正常"}]}}));
+        c.finish_turn();
+        assert_eq!(c.take(), [Entry::Thought("The user wants two words.".into()), Entry::Agent("正常".into())]);
     }
 
     /// As it asked (Claude Code 2.1.345, stream-json): the answers go back in the tool's input, by question.

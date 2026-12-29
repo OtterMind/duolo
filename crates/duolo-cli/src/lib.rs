@@ -34,7 +34,8 @@ use duolo_engine::{check_environment, Engine, TaskOptions};
     name = "duolo",
     // Not `duolo.exe` on Windows: help shows the command as you type it.
     bin_name = "duolo",
-    version,
+    // Not Cargo's version, which releases don't change: they are built with their tag.
+    version = duolo_core::build(),
     args_conflicts_with_subcommands = true,
     disable_help_flag = true,
     disable_version_flag = true,

@@ -228,7 +228,7 @@ impl Acp {
         let init = json!({
             "protocolVersion": 1,
             "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
-            "clientInfo": {"name": "duolo", "version": env!("CARGO_PKG_VERSION")},
+            "clientInfo": {"name": "duolo", "version": duolo_core::build()},
         });
         wait(&link.rpc.request("initialize", init), Some(SETUP_TIMEOUT))
     }

@@ -835,8 +835,8 @@ fn newer_than_this(text: &str) -> Option<Problem> {
     let range = value.get("engines")?.get("duolo")?.as_str()?;
     let minimum = range.trim().strip_prefix(">=").map(str::trim)?;
     duolo_core::text::parse_version(minimum)?;
-    duolo_core::text::is_older(crate::DUOLO_VERSION, minimum)
-        .then(|| Problem::error(Code::EnginesNewer, &[("range", &range), ("current", &crate::DUOLO_VERSION)]))
+    duolo_core::text::is_older(duolo_core::build(), minimum)
+        .then(|| Problem::error(Code::EnginesNewer, &[("range", &range), ("current", &duolo_core::build())]))
 }
 
 struct Validator<'a> {
@@ -884,8 +884,8 @@ impl Validator<'_> {
         let minimum = range.trim().strip_prefix(">=").map(str::trim);
         match minimum.filter(|v| duolo_core::text::parse_version(v).is_some()) {
             None => self.error(Code::Engines, &[("range", range)]),
-            Some(v) if duolo_core::text::is_older(crate::DUOLO_VERSION, v) => {
-                self.error(Code::EnginesNewer, &[("range", range), ("current", &crate::DUOLO_VERSION)])
+            Some(v) if duolo_core::text::is_older(duolo_core::build(), v) => {
+                self.error(Code::EnginesNewer, &[("range", range), ("current", &duolo_core::build())])
             }
             Some(_) => {}
         }

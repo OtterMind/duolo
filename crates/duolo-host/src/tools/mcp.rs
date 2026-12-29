@@ -30,7 +30,7 @@ pub fn mcp_reply(
             json!({
                 "protocolVersion": version,
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": server_name(plugin), "version": env!("CARGO_PKG_VERSION")},
+                "serverInfo": {"name": server_name(plugin), "version": duolo_core::build()},
             })
         }
         Some("ping") => json!({}),

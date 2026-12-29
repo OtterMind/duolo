@@ -43,7 +43,7 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
 fn build_rows(app: &mut App, width: usize) -> Vec<(Line<'static>, Option<Item>)> {
     let header = row(
         vec![Span::styled("duolo", theme::strong())],
-        Span::styled(concat!("v", env!("CARGO_PKG_VERSION")), theme::faint()),
+        Span::styled(format!("v{}", duolo_core::build()), theme::faint()),
         width,
         Style::new(),
     );

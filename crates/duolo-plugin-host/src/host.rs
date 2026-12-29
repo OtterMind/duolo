@@ -28,7 +28,7 @@ use duolo_plugin_api::protocol::{
     LogParams, NotifyParams, ScheduleFireParams, SecretSetParams, SecretValue, StorageKey, StorageKeys,
     StorageSetParams, StorageValue, TaskCreateBefore, ToolCallParams, UrlOpenParams,
 };
-use duolo_plugin_api::{Capability, Execution, NativeEntry, TaskEvent, API_VERSION, DUOLO_VERSION};
+use duolo_plugin_api::{Capability, Execution, NativeEntry, TaskEvent, API_VERSION};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -693,7 +693,7 @@ impl Host {
             let data = self.inner.paths.plugin_data().join(id);
             let init = InitializeParams {
                 api: API_VERSION,
-                duolo: DUOLO_VERSION.into(),
+                duolo: duolo_core::build().into(),
                 plugin: id.into(),
                 locale: self.inner.desk.locale(),
                 capabilities: granted.clone(),

@@ -173,7 +173,7 @@ impl Registry {
                     let id = agent.package()?;
                     Some(builtin(&format!(
                         "schema = 1\nid = {id:?}\nname = {:?}\ndescription = \"%{description_key}%\"\nversion = {:?}\nexecution = \"data\"\n[[contributes.agents]]\nnative = {:?}\n",
-                        agent.name(), env!("CARGO_PKG_VERSION"), agent.id()
+                        agent.name(), duolo_core::build(), agent.id()
                     )))
                 })
                 .collect()

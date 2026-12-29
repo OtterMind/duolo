@@ -702,7 +702,7 @@ pub fn log_stderr(dir: &Path) {
         }
     }
     let log = duolo_core::log::Log::new(dir, "duolo.log");
-    log.write(&format!("started {} ({})", env!("CARGO_PKG_VERSION"), std::process::id()));
+    log.write(&format!("started {} ({})", duolo_core::build(), std::process::id()));
     // Reads for as long as the app runs: a full pipe would make the next eprintln wait.
     let _ = std::thread::Builder::new().name("duolo-stderr".into()).spawn(move || {
         let mut lines = io::BufReader::new(reader);

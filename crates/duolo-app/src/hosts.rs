@@ -100,7 +100,10 @@ pub fn start(app: &AppHandle) {
     let _ = state.hosts.set(hosts.clone());
     match HostsFile::load(&paths) {
         Ok(file) => file.hosts.into_iter().for_each(|entry| hosts.connect_quietly(entry)),
-        Err(err) => eprintln!("hosts: {err:#}"),
+        Err(err) => {
+            eprintln!("hosts: {err:#}");
+            duolo_core::errors::failed("hosts.load", &err);
+        }
     }
 }
 
@@ -397,6 +400,7 @@ fn edit_hosts_file<T>(state: &AppState, change: impl FnOnce(&mut HostsFile) -> T
     let (mut file, aside) = HostsFile::load_or_set_aside(&paths);
     if let Some(aside) = aside {
         eprintln!("hosts: hosts.json was broken; kept as {} and started over", aside.display());
+        duolo_core::errors::failure("hosts.load", "internal", Some("json.broken"));
     }
     let changed = change(&mut file);
     file.save(&paths)?;

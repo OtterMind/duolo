@@ -190,8 +190,11 @@ mod tests {
             explicit: Some(dir.path().to_path_buf()),
             default: dir.path().to_path_buf(),
             command: "kimi".into(),
+            args: Vec::new(),
+            added: false,
             env: Vec::new(),
             env_remove: Vec::new(),
+            saved: Vec::new(),
         };
         let q = Kimi.query(&at, 1_900_000_000).unwrap();
         assert_eq!(q.url, "https://api.kimi.com/coding/v1/usages");

@@ -15,18 +15,22 @@
 ## 第 1 步：本地捕获（已完成）
 
 `duolo_core::errors` 把记录写进 `~/.duolo/logs/errors.log`，一行一条：UTC 时间、空格、JSON（`Record`）。超过 1 MB 换到 `errors.log.1`。
+一直运行的程序启动后调 `write_behind`：除了崩溃，写日志和存报告都在单独的线程上做，因为很多错误是拿着引擎的锁时报的。
+退出前调 `settle` 等它写完。要扔掉还没发的报告时用 `errors::forget`，不直接 `Reports::clear`：排队的也得一起扔掉。
 
 | 来源 | 怎么收 | 记录里有什么 |
 |---|---|---|
-| Rust panic | `errors::install` 装的 panic hook，桌面应用、命令行、`duolo serve` 都装 | 源码位置、每一帧的模块名和模块内偏移；panic 信息只有在源码里就是固定字符串时才记，拼出来的只留系统错误码（`os error 32`） |
+| Rust panic | `errors::install` 装的 panic hook，桌面应用、命令行、`duolo serve`、内置插件自己的进程都装 | 源码位置、每一帧的模块名和模块内偏移；panic 信息只有在源码里就是固定字符串时才记，拼出来的只留系统错误码（`os error 32`） |
 | 界面异常 | `app/src/lib/errorReport.ts`：`error`、`unhandledrejection`、`ErrorBoundary` | 错误类型、堆栈和组件栈里属于 Duolo 自己脚本的位置 |
-| 命令失败 | `app/src/lib/invoke.ts`：界面调用的命令返回错误时；`errors::failed` 用于后台 | 命令名、`UserError` 错误码；内部错误另记类别（`io.NotFound`），不记原文；主机没连上（`hostNotConnected`）不算命令失败，不记 |
+| 命令失败 | `app/src/lib/invoke.ts`：界面调用的命令返回错误时；`errors::failed` 用于后台（写不进文件、Agent 起不来、更新装不上……）、手机发来的命令、命令行的内部错误 | 命令名、`UserError` 错误码；内部错误另记类别（`io.NotFound`），不记原文；主机没连上（`hostNotConnected`）不算命令失败，不记；Tauri 自己拒绝的（参数对不上）记成 `internal` / `refused` |
+| 内置插件 | 插件进程意外退出由宿主记（`plugin.<id>`）；插件自己用 `errors::failure` 记失败的类别 | 固定的名字和类别，如 `plugin.duolo.database.connect`、`mysql.timed_out`；多半是我们的问题的用 `internal`（会告警），密码错、连不上的用 `plain`（只计数） |
 | 原生崩溃 | `duolo-app/src/crashes.rs`：下次启动时读系统写的崩溃报告（macOS 的 `.ips`、Windows 的 `Report.wer`） | 信号或异常码、每一帧的模块名和偏移（Windows 只有出错的那一个地址） |
 | 没有正常退出 | `duolo-app/src/uptime.rs` 发现上次没有正常退出，又找不到系统的崩溃报告（Linux 总是这样） | 只有这件事本身；断电、强制退出也算 |
 
 每条记录还带最近 20 个界面命令的名字（`errors::action`），不带参数，命令行带的是运行的那条命令（`cli.automation.ls`）；以及系统版本（`system`，如 `15.2`、`10.0.26100`、`ubuntu 22.04`，
 取自 `duolo_core::system`），只收数字和 Linux 发行版的 ID。不收机型：它更容易让人认出是谁。
 
+- 后台失败只写 `eprintln!` 的话，我们收不到：不该发生的，旁边再加一行 `errors::failed("<名字>", &err)`。网络不通这类平常的事不加。
 - 同一个错误一次运行只记一条，一次运行最多 100 条。
 - 抛出的不是 `Error`（命令返回的错误对象、字符串）时不记，只写日志：没有堆栈，内容又不能要。
 
@@ -68,6 +72,7 @@
 
 - 入口：设置 → 关于、出错页面、反馈窗口的“附上日志”（反馈是公开的 GitHub issue，里面只放编号）。
 - 内容：`errors.log`、`duolo.log`、`link.log` 和各远程主机日志的末尾，合计最多 1 MB。
+  内置插件记的警告和错误也在 `duolo.log` 里（`plugin <id>: …`）；其他插件的日志不收。
 - 脱敏（`duolo_core::redact`）：写日志时去掉密钥和令牌；打包时再去掉路径、网址、邮箱、IP，以及这台电脑上的项目、任务、分支、主机名和用户名。
   靠规则不可能找全，所以用户先看到全部文字，可以改，**发送的就是框里的文字**。
 - `POST /v1/diagnostics` 返回编号（`D-` 加 10 位）和删除用的钥匙，钥匙只留在用户电脑上。服务器保留 14 天，用户在设置里可以提前删除。

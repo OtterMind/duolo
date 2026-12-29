@@ -321,6 +321,15 @@ fn message(record: &Value) -> Vec<Entry> {
     message_for_role(role, &record["content"])
 }
 
+/// A message of the user's or the agent's, whatever is in it, other than the context Gemini CLI writes as the user's.
+fn says_something(record: &Value) -> bool {
+    let role = record["role"].as_str().or_else(|| record["type"].as_str());
+    let content = &record["content"];
+    let text = content.as_str().or_else(|| content.pointer("/0/text").and_then(Value::as_str));
+    matches!(role, Some("user" | "assistant" | "gemini"))
+        && !text.is_some_and(|text| text.trim_start().starts_with("<session_context>"))
+}
+
 fn truncate_entry(entry: Entry) -> Option<Entry> {
     match entry {
         Entry::User(text) => Some(Entry::User(truncate_chars(&text, 4096))),
@@ -434,7 +443,7 @@ fn indexed_file(
         return None;
     }
     let mut matched = here.is_none().then_some(0);
-    let mut title = None;
+    let (mut title, mut said) = (None, false);
     for record in std::iter::once(first).chain(records) {
         if let (Some(here), Some(p)) = (here, record["cwd"].as_str()) {
             let index = here(Path::new(p))?;
@@ -447,9 +456,13 @@ fn indexed_file(
             title = Some(text);
             break;
         }
+        said |= says_something(&record);
     }
     let index = matched?;
     let mut row = HistoricalSession::in_file(&id, title.as_deref(), path);
+    // Gemini CLI writes the file, with its own context in it, before the user says anything. A message that makes no
+    // title (pasted markup, a picture) is one all the same.
+    row.empty = title.is_none() && !said && fs::metadata(path).is_ok_and(|m| m.len() <= super::HEAD_BYTES);
     if wanted.is_some() {
         row.messages = if gemini_log { gemini_excerpt(path) } else { excerpt(path, message) };
     }
@@ -770,6 +783,28 @@ mod tests {
             assert_eq!(plugin.history(cwd, &home, vec![], Some("s")).unwrap().len(), 1);
             assert!(plugin.history(Path::new("/other"), &home, vec![], None).unwrap().is_empty(), "{kind}");
         }
+    }
+
+    #[test]
+    fn a_gemini_session_nobody_said_anything_in_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::At(dir.path().into());
+        let context = r#"{"sessionId":"s","kind":"main"}
+{"type":"user","content":[{"text":"<session_context>\nThis is the Gemini CLI.\n</session_context>"}]}
+"#;
+        write(&dir.path().join(".gemini/tmp/shop/.project_root"), "/work/shop");
+        write(&dir.path().join(".gemini/tmp/shop/chats/session-a.jsonl"), context);
+        let said = context.replace(r#""s""#, r#""t""#) + r#"{"type":"user","content":[{"text":"Change tax"}]}"#;
+        write(&dir.path().join(".gemini/tmp/shop/chats/session-b.jsonl"), &said);
+        // No title can be made of it, but it was said.
+        let pasted =
+            context.replace(r#""s""#, r#""u""#) + r#"{"type":"user","content":[{"text":"<div>a</div> why?"}]}"#;
+        write(&dir.path().join(".gemini/tmp/shop/chats/session-c.jsonl"), &pasted);
+        let gemini = Registry::builtin().get(&AgentKind("gemini".into())).unwrap().clone();
+        let mut rows = gemini.history(Path::new("/work/shop"), &home, vec![], None).unwrap();
+        rows.sort_by(|a, b| a.id.cmp(&b.id));
+        let found: Vec<_> = rows.iter().map(|r| (r.id.as_str(), r.title.as_str(), r.empty)).collect();
+        assert_eq!(found, [("s", "s", true), ("t", "Change tax", false), ("u", "u", false)]);
     }
 
     #[test]

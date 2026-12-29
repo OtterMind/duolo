@@ -23,12 +23,15 @@ impl Format for Kimi {
     fn parse(&self, event: &Value) -> Option<HookEvent> {
         let tool = || event["tool_name"].as_str().unwrap_or("tool").to_string();
         let id = || event["tool_call_id"].as_str().unwrap_or_default().to_string();
+        let session = || event["session_id"].as_str().unwrap_or_default().to_string();
         match event["hook_event_name"].as_str()? {
             "SessionStart" => event["session_id"].as_str().map(|id| HookEvent::Session(id.to_string())),
             "PermissionRequest" => {
                 Some(HookEvent::Approval { tool: tool(), target: tool_target(&event["tool_input"]) })
             }
-            "StopFailure" => event["error_type"].as_str().map(|e| HookEvent::Failed(e.to_string())),
+            "StopFailure" => {
+                event["error_type"].as_str().map(|e| HookEvent::Failed { error: e.to_string(), session: session() })
+            }
             "PreToolUse" => {
                 Some(HookEvent::ToolStarted { id: id(), tool: tool(), input: questions(&event["tool_input"]) })
             }
@@ -161,7 +164,10 @@ mod tests {
             Some(HookEvent::Approval { tool: "Bash".into(), target: "touch hello.txt".into() })
         );
         let failed = json!({"hook_event_name":"StopFailure","session_id":"s","error_type":"APIStatusError","error_message":"429"});
-        assert_eq!(Kimi.parse(&failed), Some(HookEvent::Failed("APIStatusError".into())));
+        assert_eq!(
+            Kimi.parse(&failed),
+            Some(HookEvent::Failed { error: "APIStatusError".into(), session: "s".into() })
+        );
         let asked = json!({"hook_event_name":"PreToolUse","session_id":"s","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Pick colors","header":"Colors","options":[{"label":"Red"},{"label":"Green"}],"multi_select":true}]},"tool_call_id":"call_00_T6"});
         let Some(HookEvent::ToolStarted { id, tool, input }) = Kimi.parse(&asked) else { panic!() };
         assert_eq!((id.as_str(), tool.as_str()), ("call_00_T6", "AskUserQuestion"));

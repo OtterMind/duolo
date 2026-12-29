@@ -119,6 +119,7 @@ pub fn run_due(engine: &Mutex<Engine>) -> Vec<TaskId> {
             Ok(launches) => launches,
             Err(err) => {
                 eprintln!("automations: {err:#}");
+                duolo_core::errors::failed("automation.due", &err);
                 return Vec::new();
             }
         }
@@ -130,6 +131,7 @@ pub fn run_due(engine: &Mutex<Engine>) -> Vec<TaskId> {
             Ok(task) => RunOutcome::Started { task: *task },
             Err(err) => {
                 eprintln!("automation {} failed: {err:#}", launch.automation.id);
+                duolo_core::errors::failed("automation.run", err);
                 let user = err.chain().find_map(|e| e.downcast_ref::<UserError>());
                 RunOutcome::Failed {
                     error: user.map_or("internal", UserError::code).into(),
@@ -153,7 +155,10 @@ pub fn run_due(engine: &Mutex<Engine>) -> Vec<TaskId> {
         match recorded {
             Ok(Some(name)) => guard.tell_bot_paused(&name),
             Ok(None) => {}
-            Err(err) => eprintln!("automation {id}: {err:#}"),
+            Err(err) => {
+                eprintln!("automation {id}: {err:#}");
+                duolo_core::errors::failed("automation.save", &err);
+            }
         }
         drop(guard);
         started.extend(result.ok());
@@ -576,7 +581,10 @@ pub fn send_digest(engine: &Mutex<Engine>) {
             engine.tell_bot_later(&note);
         }
         Ok(_) => {}
-        Err(err) => eprintln!("automation digest: {err:#}"),
+        Err(err) => {
+            eprintln!("automation digest: {err:#}");
+            duolo_core::errors::failed("automation.digest", &err);
+        }
     }
 }
 
@@ -642,6 +650,7 @@ impl Engine {
                 Ok(paused) => paused,
                 Err(err) => {
                     eprintln!("automation {}: {err:#}", run.automation);
+                    duolo_core::errors::failed("automation.save", &err);
                     continue;
                 }
             };

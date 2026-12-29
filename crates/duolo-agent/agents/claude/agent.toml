@@ -19,27 +19,43 @@ npm = "@anthropic-ai/claude-code"
 # Claude 的订阅（Pro、Max）直接登录 Claude Code，额度和客户端共用。装了 Claude 桌面版就说明用户有这个账号。
 [account]
 status_args = ["auth", "status"]
+# 2.1.39 takes "auth status" for a prompt and answers it, on the user's quota.
+status_since = "2.1.41"
 login_args = ["auth", "login"]
+# On macOS the sign-in is in the keychain, an item for each config folder: signing out deletes that folder's only, and
+# leaves its settings.json alone (checked on 2.1.345).
+logout_args = ["auth", "logout"]
 apps = [
-  { name = "Claude", macos = ["/Applications/Claude.app", "~/Applications/Claude.app"], windows = ["{LOCALAPPDATA}/AnthropicClaude/claude.exe"] },
+  { name = "Claude", macos = ["/Applications/Claude.app", "~/Applications/Claude.app"], windows = ["{LOCALAPPDATA}/AnthropicClaude/claude.exe", "{LOCALAPPDATA}/Packages/Claude_pzs8sxrjxfjjc"] },
 ]
 # 多个账号：每个账号一个配置文件夹，启动时用 CLAUDE_CONFIG_DIR 指过去（Orca 也是这么做的）。
 home_env = "CLAUDE_CONFIG_DIR"
 home = "~/.claude"
+sign_in = [".credentials.json"]
 # 新账号的文件夹里链接到 ~/.claude 的：对话记录在这些账号之间共用，换了账号能用 --resume 接着做。
 # 登录信息（.claude.json、钥匙串里的）每个账号自己的。
 share = [
-  "projects", "history.jsonl", "file-history", "todos", "plans", "shell-snapshots", "session-env", "paste-cache",
+  "projects/", "history.jsonl", "file-history", "todos", "plans", "shell-snapshots", "session-env", "paste-cache",
   "settings.json", "CLAUDE.md", "agents", "commands", "skills", "plugins", "output-styles", "keybindings.json",
 ]
 # Orca 里登录好的账号（它的"账号"设置），直接用，不用再登录一次。
 import = [
-  { name = "Orca", macos = ["~/Library/Application Support/orca/claude-profiles/*/home"], linux = ["~/.config/orca/claude-profiles/*/home"], windows = ["{APPDATA}/orca/claude-profiles/*/home"] },
+  { name = "Orca", macos = ["~/Library/Application Support/orca/claude-profiles/*/home"], linux = ["~/.config/orca/claude-profiles/*/home"], windows = ["{APPDATA}/orca/claude-profiles/*/home"], chosen = "activeClaudeManagedAccountId" },
 ]
-# 额度用完时报的错误类型（StopFailure 钩子、stream-json 的出错回复）。
+# The kinds of error it reports (StopFailure hook, stream-json's failed reply) when usage ran out, and when the sign-in
+# expired ("Login expired · Please run /login", "OAuth session expired and could not be refreshed"; seen on 2.1.345).
 limit_errors = ["rate_limit"]
+sign_in_errors = ["authentication_failed"]
+# With one of these it doesn't use the account's sign-in (Claude Code's docs, "Authentication precedence"). In the
+# terminal it asks first about ANTHROPIC_API_KEY, and keeps the last 20 characters of one declined (seen on 2.1.345);
+# with `-p` it always uses it.
+own_key = { vars = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"], settings = "settings.json", setting = "apiKeyHelper", folder_settings = [".claude/settings.json", ".claude/settings.local.json"], declined = { var = "ANTHROPIC_API_KEY", file = ".claude.json", list = "/customApiKeyResponses/rejected" } }
 # 左下角的额度：读这个账号的 OAuth 令牌（只读、不刷新），查 /usage 用的同一个接口。
 usage = "claude"
+# Its usage-limit resets (Anthropic gives them now and then): Claude Code asks which one and confirms. The page is where
+# Anthropic's help says to use them (support.claude.com, "What is a limit reset?"); not every account has the command.
+reset_command = "/limit-reset"
+reset_page = "https://claude.ai/settings/usage"
 
 [start]
 mcp_http_args = ["--mcp-config", '{"mcpServers":{"{name}":{"type":"http","url":{url_json},"headers":{"Authorization":"Bearer ${DUOLO_TOOLS_SESSION}"}}}}']
@@ -71,7 +87,7 @@ full = ["--dangerously-skip-permissions"]
 [hooks]
 format = "claude"
 args = ["--settings", "{settings}"]
-# StopFailure: the turn stopped on an error, with its kind (a spent account goes on as another).
+# StopFailure: the turn stopped on an error, with its kind (a spent or signed-out account goes on as another).
 # Stop: lists what runs on in the background; it reports working (OSC 7501) until that ends, though the turn is over.
 # UserPromptSubmit: the next turn starts (also when a finished background command wakes it).
 events = { SessionStart = "1.0.62", UserPromptSubmit = "1.0.53", Stop = "1.0.31", PermissionRequest = "2.0.45", StopFailure = "2.1.78", PreToolUse = "1.0.23", PostToolUse = "1.0.23", PostToolUseFailure = "2.0.56" }

@@ -701,7 +701,7 @@ private fun Conversation(
                     // Buttons only while the task still waits on it (its waiting key), and the computer knows how.
                     val waits = (if (item.note == "failed") "restart-${item.seq}" else "quota-${item.seq}") in row.task.waiting
                     val tryNow = waits && model.availability(Feature.RESTART_AGENT, row.task).isAvailable
-                    val others = waits && item.note == "waiting" && row.task.accountPinned &&
+                    val others = waits && item.note.startsWith("waiting") && row.task.accountPinned &&
                         model.availability(Feature.TASK_ACCOUNT, row.task).isAvailable
                     AccountLine(
                         item,
@@ -817,11 +817,13 @@ private fun AccountLine(item: Timeline.Item.Account, tryNow: (() -> Unit)?, useO
         "back" -> t("accountNote.lineBack")
         "failed" -> t("accountNote.lineFailed")
         "waiting" -> item.resetsAt?.let { t("accountNote.lineWaitingUntil", "time" to Times.clock(t, it)) } ?: t("accountNote.lineWaiting")
+        "waitingSignedOut" -> t("accountNote.lineWaitingSignedOut")
+        "signedOut" -> t("accountNote.lineSignedOut")
         else -> t("accountNote.lineSwitched")
     }
     val icon = when (item.note) {
         "failed" -> R.drawable.ic_alert
-        "waiting" -> R.drawable.ic_clock
+        "waiting", "waitingSignedOut" -> R.drawable.ic_clock
         else -> R.drawable.ic_sync
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -10,9 +10,9 @@ import { Popover } from "./AgentMenu";
 /** Account lists that can't be read just leave the picker out. */
 function ignore() {}
 
-/** An account's name as Settings → AI accounts shows it (`n`: its place in the list). */
+/** An account's name as Settings → AI accounts shows it (`n`: its place in the list, for a host that doesn't number them). */
 export function accountLabel(t: ReturnType<typeof useI18n>["t"], a: AgentAccount, n: number) {
-  return a.email || (a.source === "default" ? t("account.default") : t("account.unnamed", { n }));
+  return a.name || a.email || (a.source === "default" ? t("account.default") : t("account.unnamed", { n: a.number ?? n }));
 }
 
 /** The account's tightest window, or when it is back when used up. */

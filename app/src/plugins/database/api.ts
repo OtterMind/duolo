@@ -61,7 +61,7 @@ export interface DatabaseLibraryEntry extends DatabaseConnection {
  *  ran since Duolo started, the last one at `last` (Unix seconds). */
 export interface DatabaseGrant { task: number; access: DatabaseAccess; overridden: boolean; used: number; last: number | null }
 /** What "Test connection" reached. */
-export interface DatabaseCheck { version: string; tables: number; elapsedMs: number; truncated?: boolean; superuser?: boolean }
+export interface DatabaseCheck { version: string; /** Null: listing them took too long. */ tables: number | null; elapsedMs: number; truncated?: boolean; superuser?: boolean }
 export interface DatabaseOperation { action: "schema" | "query" | "execute"; table?: string; schema?: string; sql?: string; params?: unknown[]; offset?: number; cell?: number; search?: string }
 /** `truncated`: there are more rows. `cut`: the values cut short, as [row, column]. */
 export interface DatabaseResult { columns: string[]; rows: (string | null)[][]; affected: number | null; elapsedMs: number; truncated: boolean; cut?: [number, number][] }

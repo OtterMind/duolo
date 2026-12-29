@@ -17,6 +17,10 @@ windows = "irm https://qoder.com.cn/install.ps1 | iex"
 bin_dirs = ["~/.qoder-cn/bin/qoderclicn"]
 update_args = ["update"]
 
+[account]
+# Its own /login, as Orca does; not yet run here.
+login_command = "/login"
+
 [start]
 prompt = "argument"
 separator = "--"

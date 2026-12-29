@@ -112,12 +112,21 @@ pub enum UserError {
     HistoryUnavailable,
     #[error("the session cannot be imported from this folder")]
     SessionUnavailable,
+    #[error("Orca's data could not be read")]
+    OrcaUnreadable,
+    /// Orca has the project otherwise than it was shown before moving over, or not any more.
+    #[error("{path} changed in Orca since it was listed")]
+    OrcaChanged { path: String },
     #[error("cannot write {path}, which the agent needs to run safely: {detail}")]
     AgentFilesFailed { path: String, detail: String },
     #[error("could not verify that all MCP servers are disabled")]
     McpVerificationFailed { servers: String },
     #[error("the account is gone")]
     AccountNotFound,
+    #[error("cannot move the account's folder {path}, so the account stays, maybe signed out: {detail}")]
+    AccountNotMoved { path: String, detail: String },
+    #[error("{agent} couldn't start after switching accounts, and no account is left that it may switch to by itself")]
+    ChooseAccount { agent: String },
     #[error("the model does not support that reasoning effort")]
     UnsupportedEffort,
     #[error("not a model name")]
@@ -134,6 +143,8 @@ pub enum UserError {
     UsageResetNothing,
     #[error("no usage-limit resets are left")]
     UsageResetNoCredit,
+    #[error("the system's credential store failed: {detail}")]
+    CredentialStoreFailed { detail: String },
     #[error("the earlier session can no longer be resumed")]
     EarlierSessionGone,
     #[error("the agent is no longer waiting for this answer")]
@@ -151,6 +162,13 @@ pub enum UserError {
     /// A phone's handoff was confirmed for a writer or status that changed since (`HandoffSeen`).
     #[error("the task changed since it was looked at")]
     TaskChanged,
+    /// The account to go on with isn't the one chosen for the agent any more.
+    #[error("another account was chosen meanwhile")]
+    AccountChanged,
+    /// Which session the task's conversation is in isn't known, or it can't be resumed: started again, its agent couldn't
+    /// go on with it.
+    #[error("the session of task {task:?} is not known, so it was not started again")]
+    WouldStartOver { task: String },
     #[error("task not found")]
     TaskNotFound,
     #[error("the task is being closed")]
@@ -520,11 +538,15 @@ impl UserError {
             Self::SessionNotKnownYet => "sessionNotKnownYet",
             Self::HistoryUnavailable => "historyUnavailable",
             Self::SessionUnavailable => "sessionUnavailable",
+            Self::OrcaUnreadable => "orcaUnreadable",
+            Self::OrcaChanged { .. } => "orcaChanged",
             Self::SessionUnknown => "sessionUnknown",
             Self::AgentFilesFailed { .. } => "agentFilesFailed",
             Self::McpVerificationFailed { servers } if servers.is_empty() => "mcpVerificationFailed",
             Self::McpVerificationFailed { .. } => "mcpServerVerificationFailed",
             Self::AccountNotFound => "accountNotFound",
+            Self::AccountNotMoved { .. } => "accountNotMoved",
+            Self::ChooseAccount { .. } => "chooseAccount",
             Self::UnsupportedEffort => "unsupportedEffort",
             Self::ModelInvalid => "modelInvalid",
             Self::ModelRestartUnsafe => "modelRestartUnsafe",
@@ -533,6 +555,7 @@ impl UserError {
             Self::UsageResetFailed => "usageResetFailed",
             Self::UsageResetNothing => "usageResetNothing",
             Self::UsageResetNoCredit => "usageResetNoCredit",
+            Self::CredentialStoreFailed { .. } => "credentialStoreFailed",
             Self::EarlierSessionGone => "earlierSessionGone",
             Self::PromptChanged => "promptChanged",
             Self::CommandExpired => "commandExpired",
@@ -540,6 +563,8 @@ impl UserError {
             Self::CommandUnconfirmed => "commandUnconfirmed",
             Self::ReviewChanged => "reviewChanged",
             Self::TaskChanged => "taskChanged",
+            Self::AccountChanged => "accountChanged",
+            Self::WouldStartOver { .. } => "wouldStartOver",
             Self::TaskNotFound => "taskNotFound",
             Self::TaskClosing => "taskClosing",
             Self::Quitting => "quitting",
@@ -700,6 +725,9 @@ impl UserError {
                 params.insert("repo", repo.clone());
                 params.insert("detail", detail.clone());
             }
+            Self::CredentialStoreFailed { detail } => {
+                params.insert("detail", detail.clone());
+            }
             Self::CommandNotFound { program } => {
                 params.insert("program", program.clone());
             }
@@ -724,7 +752,7 @@ impl UserError {
             Self::VoiceNotConfigured | Self::LinkNotConfigured | Self::ReviewNotConfigured => {
                 params.insert("config", data_path(|paths| paths.config_file()));
             }
-            Self::AgentFilesFailed { path, detail } => {
+            Self::AgentFilesFailed { path, detail } | Self::AccountNotMoved { path, detail } => {
                 params.insert("path", path.clone());
                 params.insert("detail", detail.clone());
             }
@@ -739,7 +767,10 @@ impl UserError {
                 params.insert("location", location.clone());
                 params.insert("detail", detail.clone());
             }
-            Self::AcpNoBuild { agent } | Self::AcpNotListed { agent } => {
+            Self::WouldStartOver { task } => {
+                params.insert("task", task.clone());
+            }
+            Self::AcpNoBuild { agent } | Self::AcpNotListed { agent } | Self::ChooseAccount { agent } => {
                 params.insert("agent", agent.clone());
             }
             Self::AcpBadBuild { agent, detail } => {
@@ -812,7 +843,8 @@ impl UserError {
             | Self::FileExists { path }
             | Self::CannotTrashFile { path }
             | Self::ProjectAccessDenied { path }
-            | Self::ProjectTooBroad { path } => {
+            | Self::ProjectTooBroad { path }
+            | Self::OrcaChanged { path } => {
                 params.insert("path", path.clone());
             }
             Self::BranchBesideBase { name, base } => {
@@ -1037,10 +1069,14 @@ mod tests {
             UserError::SessionUnknown,
             UserError::HistoryUnavailable,
             UserError::SessionUnavailable,
+            UserError::OrcaUnreadable,
+            UserError::OrcaChanged { path: "/x".into() },
             UserError::AgentFilesFailed { path: "p".into(), detail: "d".into() },
             UserError::McpVerificationFailed { servers: String::new() },
             UserError::McpVerificationFailed { servers: "example".into() },
             UserError::AccountNotFound,
+            UserError::AccountNotMoved { path: "/x".into(), detail: "busy".into() },
+            UserError::ChooseAccount { agent: "a".into() },
             UserError::UnsupportedEffort,
             UserError::ModelInvalid,
             UserError::ModelRestartUnsafe,
@@ -1049,6 +1085,7 @@ mod tests {
             UserError::UsageResetFailed,
             UserError::UsageResetNothing,
             UserError::UsageResetNoCredit,
+            UserError::CredentialStoreFailed { detail: "x".into() },
             UserError::EarlierSessionGone,
             UserError::TaskNotFound,
             UserError::TaskClosing,
@@ -1154,6 +1191,8 @@ mod tests {
             UserError::HostTooOld { host: "h".into() },
             UserError::ReviewChanged,
             UserError::TaskChanged,
+            UserError::AccountChanged,
+            UserError::WouldStartOver { task: "a".into() },
             UserError::HostDisconnected { host: "h".into() },
             UserError::HostNotResponding { host: "h".into() },
             UserError::HostOtherBuild { host: "h".into(), theirs: "1".into(), ours: "2".into() },

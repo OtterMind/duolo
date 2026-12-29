@@ -22,6 +22,16 @@ update_args = ["upgrade"]
 [account]
 login_args = ["login"]
 usage = "kimi"
+# Several accounts, a KIMI_CODE_HOME each: the sign-in is in its credentials folder. Not sharing config.toml: signing
+# in writes the provider and the default model there, which would change the default account's.
+home_env = "KIMI_CODE_HOME"
+home = "~/.kimi-code"
+login_file = { file = "credentials" }
+sign_in = ["credentials"]
+share = [
+  "sessions/", "session_index.jsonl", "projects.json", "file-history", "user-history", "workspace-trust", "tui.toml",
+  "mcp.json", "AGENTS.md", "skills",
+]
 
 [start]
 # Over ACP it read this (not a plain AGENTS.md) outside a git repository and followed it (checked on 2.9.0).

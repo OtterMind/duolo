@@ -35,6 +35,9 @@ npm = "@openai/codex"
 [account]
 status_args = ["login", "status"]
 login_args = ["login"]
+# For a sign-in kept in the system's credential store (its `cli_auth_credentials_store`), an entry for each
+# CODEX_HOME (codex-rs/login, auth/storage.rs).
+logout_args = ["logout"]
 # On Windows both come from the Microsoft Store: their folder under Packages (OpenAI's publisher id) says they are
 # installed; ChatGPT can also be started through its app execution alias.
 apps = [
@@ -44,12 +47,16 @@ apps = [
 # 多个账号：每个账号一个 CODEX_HOME。对话记录、配置链接到 ~/.codex，换了账号能接着做。
 home_env = "CODEX_HOME"
 home = "~/.codex"
-share = ["sessions", "archived_sessions", "history.jsonl", "config.toml", "AGENTS.md", "prompts", "skills", "rules"]
+sign_in = ["auth.json"]
+share = ["sessions/", "archived_sessions/", "history.jsonl", "config.toml", "AGENTS.md", "prompts", "skills", "rules"]
 import = [
-  { name = "Orca", macos = ["~/Library/Application Support/orca/codex-accounts/*/home"], linux = ["~/.config/orca/codex-accounts/*/home"], windows = ["{APPDATA}/orca/codex-accounts/*/home"] },
+  { name = "Orca", macos = ["~/Library/Application Support/orca/codex-accounts/*/home"], linux = ["~/.config/orca/codex-accounts/*/home"], windows = ["{APPDATA}/orca/codex-accounts/*/home"], chosen = "activeCodexManagedAccountId" },
 ]
-# 聊天模式（app-server）里一轮失败时的 codexErrorInfo。终端里没有钩子报这个，只能手动换。
+# codexErrorInfo of a failed turn in chat mode (app-server): usage ran out, or the sign-in expired ("Your access token
+# could not be refreshed. Please log out and sign in again."; seen on 0.177.3, whose `login status` still says signed
+# in). No hook says it in the terminal: switched by hand there.
 limit_errors = ["usageLimitExceeded"]
+sign_in_errors = ["unauthorized"]
 # 左下角的额度：用 ChatGPT 登录时读 auth.json 里的令牌（只读、不刷新），查 /status 用的同一个接口。
 usage = "codex"
 # A provider of the user's own in config.toml (`model_provider` with its API key in an environment variable)
@@ -78,6 +85,8 @@ edits = ["-a", "on-request", "-s", "workspace-write"]
 auto = ["--approve-for-me"]
 full = ["--dangerously-bypass-approvals-and-sandbox"]
 flags = ["--ask-for-approval", "--sandbox", "--full-auto", "--yolo"]
+# `--approve-for-me`: 0.146.1 refuses to start with it.
+since = { auto = "0.147.0" }
 
 # 只读沙箱由系统强制（macOS、Linux）。沙箱管不到的也关掉：MCP 服务、联网搜索；
 # 功能只留下运行只读命令要用的，其余开着的一律关掉（连到云端应用、插件、浏览器、钩子……），以后新加的功能也默认关着。

@@ -108,7 +108,7 @@ export function ReviewPanel({
               })}
           </p>
         )}
-        {running && pluginOf(task.reviewer.kind)?.reviewsReadOnly === false && (
+        {running && (task.reviewingReadOnly ?? pluginOf(task.reviewer.kind)?.reviewsReadOnly) === false && (
           <p className="review-note">{t("review.notReadOnly", { agent: task.reviewer.name })}</p>
         )}
         {preview.length > 0 && (

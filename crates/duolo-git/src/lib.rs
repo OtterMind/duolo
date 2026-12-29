@@ -1445,6 +1445,74 @@ fn git_dir(worktree: &Path) -> Option<PathBuf> {
     Some(worktree.join(text.trim().strip_prefix("gitdir:")?.trim())).filter(|dir| dir.is_dir())
 }
 
+/// The checkout a linked worktree was made from, for a `path` in one: found without starting git. `None` for a path in
+/// a repository's own checkout, in a submodule or in none, and when the repository has no checkout (a bare one).
+pub fn main_checkout(path: &Path) -> Option<PathBuf> {
+    let top = path.ancestors().find(|dir| dir.join(".git").exists())?;
+    let git_dir = git_dir(top)?;
+    // Only a linked worktree's folder says where the shared one is.
+    let common = std::fs::read_to_string(git_dir.join("commondir")).ok()?;
+    let common = duolo_core::paths::real(&git_dir.join(common.trim()))?;
+    let main =
+        common.parent().filter(|_| common.file_name().is_some_and(|name| name == ".git") && !is_bare(&common))?;
+    Some(main.to_path_buf())
+}
+
+/// Whether the repository in the git folder `dir` says it has no checkout (`core.bare`): one made with
+/// `git clone --bare url proj/.git` looks like that of a checkout at `proj`. Read without starting git, which writes
+/// it into one of these two files (the second with `extensions.worktreeConfig`).
+fn is_bare(dir: &Path) -> bool {
+    let bare = |file: &str| {
+        let text = std::fs::read_to_string(dir.join(file)).ok()?;
+        let mut core = false;
+        let mut found = None;
+        for line in text.lines().map(str::trim) {
+            if line.starts_with('[') {
+                core = line.to_ascii_lowercase().starts_with("[core]");
+            } else if core {
+                let (key, value) = line.split_once('=').unwrap_or((line, "true"));
+                if key.trim().eq_ignore_ascii_case("bare") {
+                    let value = value.split(['#', ';']).next().unwrap_or_default().trim().to_ascii_lowercase();
+                    found = Some(matches!(value.as_str(), "true" | "yes" | "on" | "1"));
+                }
+            }
+        }
+        found
+    };
+    bare("config.worktree").or_else(|| bare("config")).unwrap_or(false)
+}
+
+/// The folders of the worktrees linked to the repository checked out at `root`, from its own records and without
+/// starting git; none when it is a bare one, which [`main_checkout`] doesn't lead back to either. One whose folder was
+/// deleted without telling git is still among them, unless something else is there now.
+pub fn linked_worktrees(root: &Path) -> Vec<PathBuf> {
+    if is_bare(&root.join(".git")) {
+        return Vec::new();
+    }
+    let Ok(records) = std::fs::read_dir(root.join(".git").join("worktrees")) else { return Vec::new() };
+    // The folder's own link leads back to its record; another repository made there since has a link or folder of its own.
+    let is_its = |folder: &PathBuf, record: &Path| {
+        let same = |dir: PathBuf| dir.canonicalize().ok() == record.canonicalize().ok();
+        !folder.exists() || git_dir(folder).is_some_and(same)
+    };
+    let mut found: Vec<PathBuf> = records
+        .flatten()
+        .filter_map(|record| {
+            // The worktree's `.git` file; relative to the record with `worktree.useRelativePaths`.
+            let link = std::fs::read_to_string(record.path().join("gitdir")).ok()?;
+            let link = PathBuf::from(link.trim());
+            let folder = link.parent()?;
+            let folder = match folder.is_absolute() {
+                true => duolo_core::paths::native(folder.to_path_buf()),
+                false => duolo_core::paths::real(&record.path().join(folder))?,
+            };
+            Some(folder).filter(|folder| is_its(folder, &record.path()))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
 /// [`RefsStamp`] of `worktree` for `base`; `None` when its git folder isn't where git usually puts it.
 pub fn refs_stamp(worktree: &Path, base: &str) -> Option<RefsStamp> {
     let taken = std::time::SystemTime::now();
@@ -1554,6 +1622,56 @@ mod tests {
             }
         });
         assert_eq!((0..12).filter(|n| dir.path().join(format!("tree-{n}/.git")).exists()).count(), 6);
+    }
+
+    /// A linked worktree leads to its repository and back, from the records alone.
+    #[test]
+    fn a_linked_worktree_and_its_repository_find_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = duolo_core::paths::real(dir.path()).unwrap();
+        let repo = root.join("shop");
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        init_repo(&repo).unwrap();
+        assert!(linked_worktrees(&repo).is_empty());
+        let base = current_branch(&repo).unwrap();
+        let (one, two) = (root.join("trees/one"), root.join("trees/two"));
+        add_worktree(&repo, &two, "two", &base).unwrap();
+        add_worktree(&repo, &one, "one", &base).unwrap();
+        std::fs::create_dir_all(one.join("src/api")).unwrap();
+
+        assert_eq!(linked_worktrees(&repo), [one.clone(), two.clone()]);
+        assert!(linked_worktrees(&one).is_empty());
+        for path in [&one, &one.join("src/api"), &two] {
+            assert_eq!(main_checkout(path).as_deref(), Some(repo.as_path()), "{}", path.display());
+        }
+        assert_eq!(main_checkout(&repo.join("src")), None);
+        assert_eq!(main_checkout(&root), None);
+
+        // As git writes them with `worktree.useRelativePaths`.
+        let record = repo.join(".git/worktrees/one");
+        std::fs::write(record.join("gitdir"), "../../../../trees/one/.git\n").unwrap();
+        std::fs::write(one.join(".git"), "gitdir: ../../shop/.git/worktrees/one\n").unwrap();
+        assert_eq!(linked_worktrees(&repo), [one.clone(), two.clone()]);
+        assert_eq!(main_checkout(&one), Some(repo.clone()));
+
+        // A bare repository has no checkout to go to.
+        let bare = root.join("bare.git");
+        git(&root, &["clone", "-q", "--bare", repo.to_str().unwrap(), bare.to_str().unwrap()]).unwrap();
+        let tree = root.join("trees/bare");
+        git(&bare, &["worktree", "add", "-q", tree.to_str().unwrap(), &base]).unwrap();
+        assert_eq!(main_checkout(&tree), None);
+        // Nor one kept where a checkout has its `.git`.
+        let around = root.join("around");
+        git(&root, &["clone", "-q", "--bare", repo.to_str().unwrap(), around.join(".git").to_str().unwrap()]).unwrap();
+        let tree = around.join("main");
+        git(&around, &["worktree", "add", "-q", tree.to_str().unwrap(), &base]).unwrap();
+        assert_eq!((main_checkout(&tree), linked_worktrees(&around)), (None, vec![]));
+        // As git keeps it when worktrees have settings of their own.
+        git(&around, &["config", "extensions.worktreeConfig", "true"]).unwrap();
+        git(&around, &["config", "--unset", "core.bare"]).unwrap();
+        git(&around, &["config", "--worktree", "core.bare", "true"]).unwrap();
+        assert!(around.join(".git/config.worktree").exists());
+        assert_eq!(main_checkout(&tree), None);
     }
 
     /// Told without git what git would say: also past a `.git` that is none.

@@ -92,6 +92,7 @@ pub fn run_now(engine: &Mutex<Engine>) -> usize {
             Ok(found) => found,
             Err(err) => {
                 eprintln!("patrol {}: {err:#}", patrol.id());
+                duolo_core::errors::failed("patrol.run", &err);
                 continue;
             }
         };
@@ -103,6 +104,7 @@ pub fn run_now(engine: &Mutex<Engine>) -> usize {
         });
         if let Err(err) = saved {
             eprintln!("patrol {}: {err:#}", patrol.id());
+            duolo_core::errors::failed("patrol.run", &err);
         }
         if let Some(note) = note {
             engine.tell_bot_later(&note);

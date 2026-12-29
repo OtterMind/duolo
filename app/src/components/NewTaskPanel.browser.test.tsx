@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import "../styles.css";
 import type { AgentOption } from "../lib/agents";
+import { AgentList } from "./AgentMenu";
 import { AgentPicker } from "./NewTaskPanel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -88,4 +89,28 @@ describe("AgentPicker", () => {
     act(() => items[1].click());
     expect(picks).toEqual(["shell", "agent-2"]);
   });
+});
+
+it("only folds missing commands and shows the reason on each unavailable row", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  const missing = { installed: false, signedIn: null };
+  const agents = [
+    ...many,
+    { ...agent("broken"), ...missing, broken: true, app: "Its App" },
+    { ...agent("old"), ...missing, tooOld: { version: "1.0.16", minimum: "1.1.0" }, app: "Its App" },
+    { ...agent("part"), ...missing, part: { part: "tool", command: "tool-tui" } },
+    { ...agent("cli"), ...missing, app: "Desktop" },
+  ];
+  act(() => root!.render(<AgentList title="Agent" agents={agents} selected="agent-0" onPick={() => {}} />));
+  const rows = [...host.querySelectorAll<HTMLElement>(".menu-item.is-disabled")];
+  expect(host.textContent).toContain("8 more not installed");
+  expect(rows.map((row) => row.querySelector(".meta")?.textContent)).toEqual([
+    "broken is installed but can't be run",
+    "1.0.16, too old (needs 1.1.0 or later)",
+    "You have tool, but not tool-tui",
+    "You have Desktop, but not cli",
+  ]);
+  for (const row of rows.slice(0, 3)) expect(row.title).toBe(row.querySelector(".meta")?.textContent);
+  expect(rows[3].title).toContain("command line, cli, which is installed separately");
 });

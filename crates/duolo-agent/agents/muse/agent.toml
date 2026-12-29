@@ -2,8 +2,8 @@
 # A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
 # No screen words of its own: its status comes from OSC 7501 or a spinner in its terminal title when it shows one,
 # else from how recently it wrote anything. Hooks: see [hooks].
-# From its documentation and the agent catalog of Orca (github.com/stablyai/orca); not yet run against a real
-# install here. Check it (docs/agents.md, "Adding a built-in") before declaring more.
+# From its documentation and the agent catalog of Orca (github.com/stablyai/orca). 1.5.5 was run here signed out only:
+# its options, resuming and where the sign-in goes. No live turn yet (docs/agents.md, "Adding a built-in").
 schema = 1
 id = "muse"
 name = "Muse Code"
@@ -15,13 +15,35 @@ default = "curl -fsSL https://dev.meta.ai/install.sh | bash"
 macos = "brew install --cask muse-code"
 
 [account]
+login_args = ["login"]
 usage = "muse"
+# Several accounts, as Orca does: a folder each, with the sign-in (`muse/auth.json`), the settings and the
+# conversations in it. Checked on 1.5.5 with a made-up key: it is saved there and nothing in the default folder changes.
+# META_API_KEY goes before any sign-in, so it is emptied. The commands Muse runs see the account's config folder: git's
+# and gh's are shared with it.
+home_env = "XDG_CONFIG_HOME"
+home = "~/.config"
+not_windows = true
+own_sessions_since = "0.0.0"
+login_file = { file = "muse/auth.json", optional = true }
+sign_in = ["muse/auth.json"]
+share = ["git", "gh"]
+# Its failed turns have a hook, but not one that says why.
+checks_usage = true
+
+[account.home_vars]
+XDG_DATA_HOME = "{home}/data"
+XDG_STATE_HOME = "{home}/state"
+TBH_CREDENTIAL_BACKEND = "file"
+META_API_KEY = ""
 
 [start]
 # Trusts the task's folder instead of asking first.
 always_args = ["--trust-workspace"]
 # It reads a first message shaped like one of its subcommands as that subcommand, even after `--`.
 prompt = "paste"
+# By the id its SessionStart hook gives (1.5.5 takes it after the other options).
+resume_session_args = ["resume", "{session}"]
 
 [permissions]
 full = ["--yolo"]
@@ -47,4 +69,4 @@ format = "muse"
 file = ".config/muse/settings.json"
 env = "XDG_CONFIG_HOME"
 env_file = "muse/settings.json"
-events = { SessionStart = "1.3.0", PermissionRequest = "1.3.0" }
+events = { SessionStart = "1.3.0", PermissionRequest = "1.3.0", StopFailure = "1.3.0" }

@@ -1,0 +1,15 @@
+╭─ ◆ ZCODE  v4.2.1-57 ─────────────────────────────────────────────────────╮
+│ ~/work                                                                   │
+│ Model access is not configured · Run /login.                             │
+│ Ask a task about this workspace                                          │
+╰─ /help commands · /status details · /quota balances ─────────────────────╯
+
+Welcome to ZCode CLI
+Set up model access to get started. Model access is not configured yet.
+Filter: type to search
+
+→ Sign in (OAuth or API key)      Z.AI / BigModel Coding Plan sign-in or a pasted API key
+  Custom provider                 Add an API-key provider without signing in
+  Skip for now                    Start without model access; run /setup or /login later
+
+Up/Down choose · Enter select · Esc skip

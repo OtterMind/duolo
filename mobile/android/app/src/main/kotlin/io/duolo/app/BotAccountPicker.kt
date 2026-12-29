@@ -158,7 +158,7 @@ private fun BotAccountOption(
             Label(name, size = 15.sp, weight = FontWeight.Medium)
             if (detail != null) Label(detail, size = 13.sp, color = if (unavailable) palette.wait else palette.muted)
         }
-        if (current) Label(LocalModel.current.t("usage.chosen"), size = 12.sp, color = palette.muted)
+        if (current) Label(LocalModel.current.t("bot.accountInUse"), size = 12.sp, color = palette.muted)
         if (selected) Icon(R.drawable.ic_check, size = 16.dp, tint = palette.greenText)
     }
 }

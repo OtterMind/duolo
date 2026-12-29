@@ -26,26 +26,38 @@ pub trait Secrets: Send + Sync + std::fmt::Debug {
 /// The system's credential store.
 #[derive(Debug)]
 pub struct Keychain {
+    /// What the service names start with: plugins and accounts can't reach each other's.
+    prefix: &'static str,
     /// The data folder when it is not the usual one, as part of every service name.
     home: Option<String>,
 }
 
 impl Default for Keychain {
     fn default() -> Self {
-        Self::for_home(std::env::var_os(duolo_core::paths::HOME_ENV).filter(|dir| !dir.is_empty()).map(Into::into))
+        Self::for_home(own_home())
     }
+}
+
+/// `DUOLO_HOME`, when set.
+fn own_home() -> Option<std::path::PathBuf> {
+    std::env::var_os(duolo_core::paths::HOME_ENV).filter(|dir| !dir.is_empty()).map(Into::into)
 }
 
 impl Keychain {
     /// `home` is `DUOLO_HOME`; `None` for the usual data folder, whose services keep their names.
     pub fn for_home(home: Option<std::path::PathBuf>) -> Self {
-        Self { home: home.map(|dir| dir.display().to_string()) }
+        Self { prefix: "io.duolo.plugin", home: home.map(|dir| dir.display().to_string()) }
+    }
+
+    /// What the user saved for agents' accounts (Settings → AI accounts): Duolo's own, by agent id instead of plugin id.
+    pub fn for_accounts() -> Self {
+        Self { prefix: "io.duolo.account", ..Self::default() }
     }
 
     fn service(&self, plugin: &str) -> String {
         match &self.home {
-            Some(home) => format!("io.duolo.plugin.{plugin} ({home})"),
-            None => format!("io.duolo.plugin.{plugin}"),
+            Some(home) => format!("{}.{plugin} ({home})", self.prefix),
+            None => format!("{}.{plugin}", self.prefix),
         }
     }
 
@@ -134,5 +146,6 @@ mod tests {
         assert_eq!(Keychain::for_home(None).service("duolo.database"), "io.duolo.plugin.duolo.database");
         let test = Keychain::for_home(Some("/tmp/duolo-test".into()));
         assert_eq!(test.service("duolo.database"), "io.duolo.plugin.duolo.database (/tmp/duolo-test)");
+        assert_ne!(Keychain::for_accounts().service("opencode"), Keychain::default().service("opencode"));
     }
 }

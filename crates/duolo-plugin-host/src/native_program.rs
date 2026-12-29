@@ -8,9 +8,11 @@ use std::io::BufReader;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use duolo_plugin_api::native::{dispatch, reply, Dispatched};
+use duolo_core::errors::{self, Program};
+use duolo_core::Paths;
+use duolo_plugin_api::native::{dispatch, reply, set_asked, Dispatched};
 use duolo_plugin_api::protocol::{method, ErrorCode, MAX_PENDING};
 use duolo_plugin_api::{HostApi, NativeEntry, NativePlugin, PluginError};
 use serde_json::Value;
@@ -20,12 +22,24 @@ use crate::rpc::{parse_any_size, write_lines, CallError, Connection, Incoming};
 
 /// The first argument of such a process; the plugin's id follows.
 pub const PLUGIN_ARG: &str = "__plugin";
+/// After the plugin's id when `duolo serve` starts it: the same program is the `duolo` command or the desktop app too.
+const SERVE_ARG: &str = "serve";
+
+/// What the program is started with to run the plugin `id`.
+pub(crate) fn args(id: &str) -> Vec<String> {
+    let serve = (errors::program() == Some(Program::Serve)).then(|| SERVE_ARG.into());
+    [PLUGIN_ARG.into(), id.into()].into_iter().chain(serve).collect()
+}
 /// The longest Duolo takes to answer the plugin: more than anything it may be asked for.
 const HOST_ANSWERS_WITHIN: Duration = Duration::from_secs(120);
 
 /// When `args` (the program's name first) ask for a plugin's process, runs the plugin until Duolo closes its stdin.
-/// Call it first thing in `main`.
-pub fn run_if_asked(args: &[OsString], natives: impl FnOnce() -> Vec<NativeEntry>) -> Option<ExitCode> {
+/// Call it first thing in `main`. What goes wrong in it is recorded as `program`'s, or as that of `duolo serve`.
+pub fn run_if_asked(
+    args: &[OsString],
+    program: Program,
+    natives: impl FnOnce() -> Vec<NativeEntry>,
+) -> Option<ExitCode> {
     if args.get(1).is_none_or(|arg| arg != PLUGIN_ARG) {
         return None;
     }
@@ -34,6 +48,11 @@ pub fn run_if_asked(args: &[OsString], natives: impl FnOnce() -> Vec<NativeEntry
         eprintln!("no built-in plugin {id:?}");
         return Some(ExitCode::FAILURE);
     };
+    // Duolo catches a panic here and answers with it, so without a record nobody but the user would hear of it.
+    if let Ok(paths) = Paths::discover() {
+        let serve = args.get(3).is_some_and(|arg| arg == SERVE_ARG);
+        errors::install(&paths, if serve { Program::Serve } else { program });
+    }
     serve(id, (entry.make)());
     Some(ExitCode::SUCCESS)
 }
@@ -54,7 +73,7 @@ fn serve(id: &str, mut plugin: Box<dyn NativePlugin>) {
             match parse_any_size(&line, &id) {
                 Ok(Incoming::Reply { id, result }) => answers.deliver(id, result),
                 Ok(Incoming::Request { method, params, .. } | Incoming::Notification { method, params }) => {
-                    if todo.send((method, params, line)).is_err() {
+                    if todo.send((method, params, line, Instant::now())).is_err() {
                         break;
                     }
                 }
@@ -65,13 +84,14 @@ fn serve(id: &str, mut plugin: Box<dyn NativePlugin>) {
     });
     let host: Arc<dyn HostApi> = Arc::new(Remote(conn.clone()));
     let jobs = Arc::new(AtomicUsize::new(0));
-    for (name, params, line) in messages {
+    for (name, params, line, arrived) in messages {
         // Its texts are in the language of the Duolo that asks, which this process can't see change.
         if matches!(name.as_str(), method::INITIALIZE | method::LOCALE_CHANGED) {
             if let Some(locale) = params.get("locale").and_then(Value::as_str) {
                 duolo_core::i18n::set_locale(locale);
             }
         }
+        set_asked(arrived);
         match dispatch(plugin.as_mut(), &host, &line) {
             Dispatched::Now(Some(answer)) => {
                 conn.send_line(answer.to_string());

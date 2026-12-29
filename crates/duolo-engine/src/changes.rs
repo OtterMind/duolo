@@ -269,6 +269,8 @@ pub fn task_files(engine: &Mutex<Engine>, id: TaskId) -> Result<TaskFiles> {
 }
 
 fn list_worktree_files(root: &std::path::Path) -> Result<TaskFiles> {
+    // Moved or deleted outside Duolo, or on a drive that isn't connected: said as such.
+    duolo_core::paths::check_run_dir(root)?;
     list_worktree_files_with_limit(root, MAX_TASK_FILES)
 }
 
@@ -946,6 +948,13 @@ mod tests {
         assert!(text.contains("\n1. src/a.rs (line 3)\n```\nlet x = 1;\n```\nUse a constant\n"), "{text}");
         assert!(text.contains("2. README.md (lines 10-12, removed lines"), "{text}");
         assert!(text.contains("````\n```sh\nrun\n```\n````\nWhy was this removed?"), "{text}");
+    }
+
+    #[test]
+    fn the_files_of_a_folder_that_is_gone_say_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = list_worktree_files(&dir.path().join("gone")).unwrap_err();
+        assert!(matches!(err.downcast_ref(), Some(UserError::FolderGone { .. })), "{err:#}");
     }
 
     #[test]

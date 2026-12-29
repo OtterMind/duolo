@@ -103,14 +103,30 @@ const BRANCH_MAX_CHARS: usize = 50;
 /// The version in a `--version` output, e.g. `codex-cli 0.169.1` → `0.169.1`, `2.1.311 (Claude Code)` → `2.1.311`,
 /// `Hermes Agent v0.23.6 (2026.9.24)` → `0.23.6`, `GitHub Copilot CLI 1.0.121.` → `1.0.121` (the sentence's full
 /// stop is not part of it).
+///
+/// Looked for in every line: some say something else first (a warning, that updates are out), whose first number
+/// (`2 updates available`) would make a new one look old. The first that starts like `1.2` counts, whatever follows
+/// (`0.21.0rc1`): passing over it would take a later line's (`Python 3.11.9`). Without any, the first line's number.
 pub fn version_in(output: &str) -> Option<String> {
-    output
-        .lines()
-        .next()?
-        .split_whitespace()
-        .map(|w| w.strip_prefix('v').filter(|rest| rest.starts_with(|c: char| c.is_ascii_digit())).unwrap_or(w))
-        .find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit()))
-        .map(|w| w.trim_end_matches(|c: char| !c.is_ascii_alphanumeric()).into())
+    let mut fallback = None;
+    for (i, line) in output.lines().enumerate() {
+        for word in line.split_whitespace() {
+            let word = word.strip_prefix('v').unwrap_or(word);
+            if !word.starts_with(|c: char| c.is_ascii_digit()) {
+                continue;
+            }
+            let word = word.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+            if word.split_once('.').is_some_and(|(major, rest)| {
+                major.chars().all(|c| c.is_ascii_digit()) && rest.starts_with(|c: char| c.is_ascii_digit())
+            }) {
+                return Some(word.to_owned());
+            }
+            if i == 0 {
+                fallback.get_or_insert(word);
+            }
+        }
+    }
+    fallback.map(str::to_owned)
 }
 
 /// `2.1.311`、`v0.169.1`、`1.2.3-beta.1` 的数字部分；不像版本号时为 None。

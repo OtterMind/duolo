@@ -30,12 +30,12 @@ impl Engine {
     pub fn launch_line(&self, key: AgentKey) -> Result<String> {
         let task = self.state.task(key.task).ok_or(UserError::TaskNotFound)?;
         let agent = task.agent(key.agent).context("agent not found")?;
-        let plugin = self.agents.get(&agent.kind)?;
+        let plugin = self.plugin_of(key)?;
         let mut prefs = self.launch_prefs(key);
         // The model it was started on: a model it doesn't know is one reason it quits at once.
         let model = self.terminal_model(key).model;
         prefs.args.extend(self.terminal_effort_args(key, model.as_deref(), &prefs.args));
-        let launch = plugin.launch(Start {
+        let mut launch = plugin.launch(Start {
             role: agent.role,
             resume: false,
             session: None,
@@ -46,9 +46,8 @@ impl Engine {
             args: &prefs.args,
             model: model.as_deref(),
         });
-        let env: Vec<(String, String)> =
-            launch.env.into_iter().chain(prefs.env).chain(self.account_vars(key)).collect();
-        Ok(duolo_core::process::shell_line(&env, &launch.program, &launch.args))
+        plugin.run_as(&self.used_account(key), &prefs.env).launch(&mut launch.args, &mut launch.env);
+        Ok(duolo_core::process::shell_line(&launch.env, &launch.program, &launch.args))
     }
 
     /// Opens a shell in the task with the agent's command typed in, not run: the user presses Enter to see what
@@ -65,6 +64,33 @@ impl Engine {
 mod tests {
     use crate::engine::tests::engine_with_repo;
     use crate::status::AgentStatus;
+
+    /// The command typed is the one that failed: that of the release in the task, not of the one elsewhere.
+    #[test]
+    fn the_command_offered_is_the_one_of_its_release() {
+        use duolo_core::{AgentKind, Permission};
+        let (dir, engine, _) = engine_with_repo();
+        drop(engine);
+        let home = dir.path().join("home");
+        let plugin = home.join("agents/old");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let manifest = "schema = 1\nid = \"old\"\nname = \"Old\"\ncommand = \"duolo-test-launch-line\"\n\
+                        [permissions]\nauto = [\"--auto\"]\nsince = { auto = \"2.0.0\" }\n";
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = crate::Engine::open(duolo_core::Paths::at(&home)).unwrap();
+        let project = engine.add_project(&dir.path().join("shop")).unwrap();
+        let kind = AgentKind("old".into());
+        let opts =
+            crate::TaskOptions { writer: Some(kind.clone()), permission: Some(Permission::Auto), ..Default::default() };
+        let task = engine.create_task_with(&project, "Fix it", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        for (version, passed) in [("1.0.0", false), ("2.0.0", true)] {
+            let plugin = engine.agents().get(&kind).unwrap().at_release(Some(version.into()));
+            engine.releases.insert((task, kind.clone()), Some(plugin));
+            let line = engine.launch_line(key).unwrap();
+            assert_eq!(line.contains("--auto"), passed, "{version}: {line}");
+        }
+    }
 
     #[test]
     fn an_agent_quitting_at_once_is_reported_with_its_command() {

@@ -1,6 +1,7 @@
 //! ClickHouse, over its HTTP interface. Parameters are `{p1:Type}`, `{p2:Type}`, sent apart from the SQL.
 use std::io::{BufRead, BufReader, Read};
 use std::net::SocketAddr;
+use std::time::Instant;
 
 use crate::model::{Action, Operation, Server};
 use anyhow::{bail, ensure, Result};
@@ -14,7 +15,7 @@ use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 use ureq::Agent;
 
-use super::{row_too_large, statement, Output, Paging, MAX_ROW, TIMEOUT};
+use super::{deadline, left, row_too_large, statement, timed_out, trace, Output, Paging, CONNECT, MAX_ROW, TIMEOUT};
 
 const TABLES: &str =
     "SELECT database AS schema, name, if(engine LIKE '%View', 'VIEW', 'TABLE') AS type FROM system.tables
@@ -55,6 +56,8 @@ enum Settings {
 }
 /// ClickHouse's `READONLY` error.
 const READONLY: &str = "164";
+/// The query took longer than `max_execution_time`.
+const TIMEOUT_EXCEEDED: u32 = 159;
 
 /// A parameter's text, escaped as in ClickHouse's tab-separated format, which it is read as.
 fn parameter(v: Value) -> String {
@@ -66,7 +69,13 @@ fn parameter(v: Value) -> String {
     text.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r")
 }
 
-pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) -> Result<Output> {
+pub(super) fn run(
+    s: &Server,
+    via: Option<SocketAddr>,
+    password: &str,
+    op: &Operation,
+    until: Instant,
+) -> Result<Output> {
     let (sql, params) = statement(
         op,
         TABLES,
@@ -75,8 +84,10 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
         "positionCaseInsensitiveUTF8(name, {p1:String}) > 0",
         Paging::Limit,
     );
+    let limit = left(deadline(until))?;
     let config = Agent::config_builder()
-        .timeout_global(Some(TIMEOUT))
+        .timeout_global(Some(limit))
+        .timeout_connect(Some(CONNECT.min(limit)))
         .http_status_as_error(false)
         // Credentials go to this server only.
         .max_redirects(0)
@@ -104,7 +115,7 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
         if settings != Settings::None {
             request = request
                 .query("output_format_json_quote_denormals", "1")
-                .query("max_execution_time", TIMEOUT.as_secs().to_string());
+                .query("max_execution_time", limit.as_secs().max(1).to_string());
             if op.action != Action::Execute {
                 request = request
                     .query("max_result_rows", Output::of(op).wanted().to_string())
@@ -120,6 +131,7 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
         }
         request.send(sql.as_str())
     };
+    trace::step("request");
     let mut response = send(Settings::All)?;
     if response.headers().get("X-ClickHouse-Exception-Code").is_some_and(|code| code == READONLY) {
         // Either the statement is a change, or the account is a read-only one, which may not send settings. Only when
@@ -140,6 +152,15 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
         response.body_mut().as_reader().take(16 * 1024).read_to_end(&mut text)?;
         let text = String::from_utf8_lossy(&text);
         let text = text.trim();
+        let code = response.headers().get("X-ClickHouse-Exception-Code").and_then(|code| code.to_str().ok());
+        // A number, or something else than ClickHouse wrote it: its words are not for the records of errors.
+        let code = code.and_then(|code| code.trim().parse::<u32>().ok());
+        if code == Some(TIMEOUT_EXCEEDED) {
+            bail!(timed_out(TIMEOUT));
+        }
+        if let Some(code) = code.filter(|_| !text.is_empty()) {
+            bail!(crate::ServerError::new(text, code));
+        }
         if text.is_empty() {
             bail!("HTTP {}", response.status());
         }

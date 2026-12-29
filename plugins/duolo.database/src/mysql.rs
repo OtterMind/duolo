@@ -1,5 +1,6 @@
 //! MySQL and the databases that speak its protocol. Prepared statements: parameters are sent apart from the SQL.
 use std::net::SocketAddr;
+use std::time::Instant;
 
 use crate::model::{Action, Operation, Server};
 use anyhow::{ensure, Result};
@@ -12,9 +13,11 @@ use sqlx_core::{
     type_info::TypeInfo, types::Type, value::ValueRef, Either,
 };
 use sqlx_mysql::{types::MySqlTime, MySql, MySqlConnectOptions, MySqlConnection, MySqlRow, MySqlSslMode};
-use tokio::time::{timeout, timeout_at, Instant};
+use tokio::time::{timeout, timeout_at};
 
-use super::{hex, mysql_text, statement, Output, Paging, TIMEOUT};
+use super::{
+    connect_timed_out, deadline, dial, hex, mysql_text, statement, timed_out, trace, Output, Paging, CONNECT, TIMEOUT,
+};
 
 pub(super) const TABLES: &str = "SELECT table_schema AS `schema`, table_name AS name, table_type AS type
     FROM information_schema.tables WHERE table_schema=DATABASE()";
@@ -60,6 +63,7 @@ fn cell(row: &MySqlRow, i: usize, action: Action) -> Result<Option<String>> {
 }
 
 async fn execute(conn: &mut MySqlConnection, s: &Server, op: &Operation) -> Result<Output> {
+    trace::step("start transaction");
     if s.driver.read_only && op.action != Action::Execute {
         conn.execute("SET SESSION TRANSACTION READ ONLY").await?;
     }
@@ -76,6 +80,7 @@ async fn execute(conn: &mut MySqlConnection, s: &Server, op: &Operation) -> Resu
         let escapes = mysql_text::escapes(conn).await?;
         ensure!(mysql_text::reads(&sql, escapes), "{}", t("db.queryNeedsRows"));
     }
+    trace::step("prepare");
     let stmt = conn.prepare(&sql).await?;
     if op.action == Action::Query && stmt.columns().is_empty() {
         // Preparing doesn't tell the columns of some statements that do return rows (`SHOW CREATE TABLE`).
@@ -96,6 +101,7 @@ async fn execute(conn: &mut MySqlConnection, s: &Server, op: &Operation) -> Resu
         };
     }
     let mut out = Output { columns: stmt.columns().iter().map(|c| c.name().to_owned()).collect(), ..Output::of(op) };
+    trace::step("run");
     let mut stream = conn.fetch_many(q);
     while let Some(item) = stream.try_next().await? {
         match item {
@@ -118,12 +124,13 @@ async fn execute(conn: &mut MySqlConnection, s: &Server, op: &Operation) -> Resu
         }
     }
     drop(stream);
+    trace::step("commit");
     conn.execute("COMMIT").await?;
     Ok(out)
 }
 
 /// Where and as whom to connect.
-pub(super) fn options(s: &Server, via: Option<SocketAddr>, password: &str) -> MySqlConnectOptions {
+fn options(s: &Server, via: Option<SocketAddr>, password: &str) -> MySqlConnectOptions {
     let (host, port) = via.map_or_else(|| (s.host.clone(), s.port), |a| (a.ip().to_string(), a.port()));
     let mut options = MySqlConnectOptions::new()
         .host(&host)
@@ -148,22 +155,67 @@ pub(super) fn options(s: &Server, via: Option<SocketAddr>, password: &str) -> My
     options
 }
 
-pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) -> Result<Output> {
-    let options = options(s, via, password);
+/// Connects and signs in, in a time of its own. Also how to connect to the same server again.
+pub(super) async fn connect(
+    s: &Server,
+    via: Option<SocketAddr>,
+    password: &str,
+    until: Instant,
+) -> Result<(MySqlConnection, MySqlConnectOptions)> {
+    let mut options = options(s, via, password);
+    let work = async {
+        // The driver tries the addresses of a name in turn, each for as long as the system waits. With TLS it needs the
+        // name, for the certificate.
+        if via.is_none() && !s.tls {
+            trace::step("connect: find the address");
+            if let Some(address) = dial::pick(&s.host, s.port).await? {
+                options = options.host(&address.to_string());
+            }
+        }
+        trace::step("connect and sign in");
+        let conn = options.connect().await?;
+        anyhow::Ok((conn, options))
+    };
+    timeout_at(until.min(Instant::now() + CONNECT).into(), work)
+        .await
+        .map_err(|_| anyhow::anyhow!(connect_timed_out()))?
+}
+
+pub(super) fn run(
+    s: &Server,
+    via: Option<SocketAddr>,
+    password: &str,
+    op: &Operation,
+    until: Instant,
+) -> Result<Output> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    runtime.block_on(async {
-        let deadline = Instant::now() + TIMEOUT;
-        let mut conn = timeout_at(deadline, options.connect()).await??;
+    let result = runtime.block_on(async {
+        let (mut conn, options) = connect(s, via, password, until).await?;
+        let deadline = deadline(until).into();
+        let late = |_| anyhow::anyhow!(timed_out(TIMEOUT));
         // A named lock tells this connection apart, for `cancel`: servers behind one load balancer may use the same
         // connection number. The server lets it go with the connection.
         let marker = format!("duolo:{}", uuid::Uuid::new_v4());
-        timeout_at(deadline, query("SELECT GET_LOCK(?, 0)").bind(&marker).fetch_one(&mut conn)).await??;
+        trace::step("named lock");
+        let lock = query("SELECT GET_LOCK(?, 0)").bind(&marker).fetch_one(&mut conn);
+        let locked = match timeout_at(deadline, lock).await.map_err(late)? {
+            Ok(_) => true,
+            // Not every server has named locks (OceanBase 4.1). Its statement ends with the connection then.
+            Err(sqlx_core::Error::Database(_)) => false,
+            Err(e) => return Err(e.into()),
+        };
         let result = timeout_at(deadline, execute(&mut conn, s, op)).await;
-        if result.is_err() || matches!(&result, Ok(Ok(out)) if out.truncated && op.action != Action::Execute) {
+        let stopped =
+            result.is_err() || matches!(&result, Ok(Ok(out)) if out.truncated && op.action != Action::Execute);
+        if locked && stopped {
+            trace::step("cancel");
             let _ = timeout(std::time::Duration::from_secs(2), cancel(&options, &marker)).await;
         }
-        result?
-    })
+        result.map_err(late)?
+    });
+    // Dropping it would wait for a name still being looked up.
+    runtime.shutdown_background();
+    result
 }
 
 async fn cancel(options: &MySqlConnectOptions, marker: &str) -> Result<()> {

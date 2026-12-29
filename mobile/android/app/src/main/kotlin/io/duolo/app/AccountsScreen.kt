@@ -200,9 +200,14 @@ private fun AccountCard(agent: AgentAccounts, account: AccountOverview, index: I
         else -> t("account.sourceApp", "app" to account.source)
     }
     // The default account without an email is already named so: its source once, not twice (as on the computer).
-    val named = account.email.isEmpty() && account.source == "default"
-    val details = listOfNotNull(source.takeUnless { named }, account.plan, if (account.inUse > 0) t("mobile.accounts.inUse", "n" to account.inUse) else null)
-        .joinToString(" · ")
+    val named = account.name.isEmpty() && account.email.isEmpty() && account.source == "default"
+    val details = listOfNotNull(
+        account.email.takeIf { it.isNotEmpty() && account.name.isNotEmpty() },
+        source.takeUnless { named },
+        account.plan,
+        if (account.paused) t("account.paused") else null,
+        if (account.inUse > 0) t("mobile.accounts.inUse", "n" to account.inUse) else null,
+    ).joinToString(" · ")
     Column(
         modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.raised)
             .border(1.5.dp, if (account.chosen) palette.green else palette.raised, RoundedCornerShape(14.dp)).padding(14.dp),

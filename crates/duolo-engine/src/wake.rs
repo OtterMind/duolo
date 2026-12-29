@@ -135,7 +135,10 @@ pub fn run_due(engine: &Mutex<Engine>) {
     match fired {
         Ok(notes) if !notes.is_empty() => engine.tell_bot_later(&notes.join("\n\n")),
         Ok(_) => {}
-        Err(err) => eprintln!("wake: {err:#}"),
+        Err(err) => {
+            eprintln!("wake: {err:#}");
+            duolo_core::errors::failed("bot.wake", &err);
+        }
     }
 }
 

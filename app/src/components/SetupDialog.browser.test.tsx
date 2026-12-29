@@ -11,6 +11,7 @@ import { api, type Check, type Task } from "../lib/api";
 import { agentOptions } from "../lib/agents";
 import { useEnvironment, type Environment } from "../lib/useEnvironment";
 import { ReviewPanel } from "./ReviewPanel";
+import { loadPlugins } from "../lib/plugins";
 import { onSetupReady } from "../lib/setup";
 import { SetupDialog } from "./SetupDialog";
 
@@ -339,6 +340,25 @@ describe("SetupDialog", () => {
     }
   });
 
+  // The installer ended well, but the copy found first still has no Node to run with: restarting Duolo wouldn't help.
+  it("says the command can't be run when it is there but broken", async () => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+    const start = vi.spyOn(api, "setupStart").mockResolvedValue({ run: 8, account: null });
+    vi.spyOn(api, "setupStop").mockResolvedValue();
+    vi.spyOn(api, "setupResize").mockResolvedValue();
+    vi.spyOn(api, "setupAiPrompt").mockResolvedValue("help");
+    const env = [{ ...agent("reviewer-a", "Reviewer A", false), broken: true }];
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => root!.render(<SetupDialog agent={agentOptions(env)[0]} step="install" checkEnv={async () => env} onClose={() => {}} />));
+    await vi.waitFor(() => expect(start).toHaveBeenCalled());
+    await act(() => emit("setup-exit", { run: 8, success: true }));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("reviewer-a is installed but can't be run"));
+    expect(document.body.textContent).not.toContain("Restart Duolo");
+    act(() => root!.unmount());
+    root = null;
+    await settle();
+  });
+
   // The old version still runs: an update that failed, and a helper that failed too, didn't make it ready.
   it("doesn't call a failed update done while the old version is there", async () => {
     mockIPC(() => undefined, { shouldMockEvents: true });
@@ -365,4 +385,244 @@ describe("SetupDialog", () => {
     root = null;
     await settle();
   });
+});
+
+it("says what to type in an agent that signs in from its own interface, and ends when the user is done", async () => {
+  mockIPC(() => undefined, { shouldMockEvents: true });
+  vi.spyOn(api, "agentPlugins").mockResolvedValue([
+    { id: "inside", name: "Inside", accounts: false, loginCommand: "/login" } as Awaited<ReturnType<typeof api.agentPlugins>>[number],
+  ]);
+  await loadPlugins();
+  const checks = [agent("inside", "Inside", true)];
+  const start = vi.spyOn(api, "setupStart").mockResolvedValue({ run: 1, account: null });
+  const stopped = vi.spyOn(api, "setupStop").mockResolvedValue(undefined);
+  vi.spyOn(api, "setupSignedIn").mockResolvedValue(null);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(<SetupDialog agent={agentOptions(checks)[0]} account="" checkEnv={async () => checks} onClose={() => {}} />),
+  );
+  await settle();
+  expect(start.mock.calls[0].slice(0, 3)).toEqual(["inside", "login", ""]);
+  expect(document.body.textContent).toContain("Type /login in it");
+  await act(async () => document.querySelector<HTMLElement>(".dialog-actions .btn.primary")!.click());
+  await settle();
+  expect(stopped).toHaveBeenCalled();
+  expect(document.querySelector(".setup-result")?.textContent).toContain("Inside uses this sign-in the next time it starts");
+  // Its listener ends a moment after it closes: before the mocks go.
+  await act(async () => root!.unmount());
+  root = null;
+  await settle();
+});
+
+it("adds an account to an agent that signs in from its own interface, and sees by itself that it is signed in", async () => {
+  mockIPC(() => undefined, { shouldMockEvents: true });
+  vi.spyOn(api, "agentPlugins").mockResolvedValue([
+    { id: "inside", name: "Inside", accounts: true, switchesAccounts: false, loginCommand: "/login" } as Awaited<ReturnType<typeof api.agentPlugins>>[number],
+  ]);
+  await loadPlugins();
+  const checks = [agent("inside", "Inside", true)];
+  vi.spyOn(api, "setupStart").mockResolvedValue({ run: 1, account: "/accounts/2", signsIn: "/accounts/2" });
+  vi.spyOn(api, "setupStop").mockResolvedValue(undefined);
+  const removed = vi.spyOn(api, "removeAccount").mockResolvedValue(undefined);
+  const signedIn = vi.spyOn(api, "setupSignedIn").mockResolvedValue(true);
+  const told = vi.spyOn(api, "accountSignedIn").mockResolvedValue(undefined);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(<SetupDialog agent={agentOptions(checks)[0]} account="new" checkEnv={async () => checks} onClose={() => {}} />),
+  );
+  await settle();
+  expect(document.body.textContent).toContain("Type /login in it");
+  await vi.waitFor(() => expect(document.querySelector(".setup-result")).not.toBeNull(), { timeout: 5000 });
+  expect(signedIn).toHaveBeenCalledWith("inside", "/accounts/2");
+  expect(told.mock.calls, "switching may use it again").toEqual([["inside", "/accounts/2"]]);
+  expect(document.querySelector(".setup-result")?.textContent).toContain("Click it in the list");
+  expect(removed).not.toHaveBeenCalled();
+  await act(async () => root!.unmount());
+  root = null;
+  await settle();
+}, 10_000);
+
+// Signed in already, or nothing tells (a sign-in page that keeps serving).
+it.each([true, null])("lets signing in run to its end when the account counts as signed in: %s", async (signedIn) => {
+  mockIPC(() => undefined, { shouldMockEvents: true });
+  vi.spyOn(api, "agentPlugins").mockResolvedValue([
+    { id: "toy", name: "Toy", accounts: true } as Awaited<ReturnType<typeof api.agentPlugins>>[number],
+  ]);
+  await loadPlugins();
+  const checks = [{ ...agent("toy", "Toy", true), canSignIn: true }];
+  vi.spyOn(api, "setupStart").mockResolvedValue({ run: 1, account: null });
+  vi.spyOn(api, "setupStop").mockResolvedValue(undefined);
+  vi.spyOn(api, "setupSignedIn").mockResolvedValue(signedIn);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(<SetupDialog agent={agentOptions(checks)[0]} account="/accounts/2" checkEnv={async () => checks} onClose={() => {}} />),
+  );
+  await act(async () => new Promise((done) => setTimeout(done, 3500)));
+  expect(document.querySelector(".setup-result")).toBeNull();
+  await act(async () => document.querySelector<HTMLElement>(".dialog-actions .btn.primary")!.click());
+  await settle();
+  expect(document.querySelector(".setup-result")).not.toBeNull();
+  await act(async () => root!.unmount());
+  root = null;
+  await settle();
+}, 10_000);
+
+it.each([
+  ["", false, true],
+  ["/accounts/2", false, true],
+  ["/accounts/2", true, false],
+  ["/accounts/2", null, false],
+] as const)("checks the change in sign-in after an interrupted interactive login (%s, %s)", async (account, before, expected) => {
+  mockIPC(() => undefined, { shouldMockEvents: true });
+  vi.spyOn(api, "agentPlugins").mockResolvedValue([
+    { id: "inside", name: "Inside", accounts: !!account, loginCommand: "/login" } as Awaited<ReturnType<typeof api.agentPlugins>>[number],
+  ]);
+  await loadPlugins();
+  const checks = [agent("inside", "Inside", true)];
+  vi.spyOn(api, "setupStart").mockResolvedValue({ run: 1, account: null });
+  vi.spyOn(api, "setupStop").mockResolvedValue(undefined);
+  const check = vi.spyOn(api, "setupSignedIn").mockResolvedValueOnce(before).mockResolvedValue(true);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(<SetupDialog agent={agentOptions(checks)[0]} account={account} checkEnv={async () => checks} onClose={() => {}} />),
+  );
+  await settle();
+  await act(async () => emit("setup-exit", { run: 1, success: false }));
+  await settle();
+  expect(check).toHaveBeenCalledWith("inside", account);
+  expect(document.querySelector(".setup-result .warn") === null).toBe(expected);
+  expect(document.querySelector(".setup-result")).not.toBeNull();
+  await act(async () => root!.unmount());
+  root = null;
+  await settle();
+});
+
+it.each([true, false])("checks usage after an interrupted reset and closes only when the change is confirmed (%s)", async (changed) => {
+  mockIPC(() => undefined, { shouldMockEvents: true });
+  vi.spyOn(api, "agentPlugins").mockResolvedValue([
+    { id: "inside", name: "Inside", accounts: true, resetCommand: "/reset" } as Awaited<ReturnType<typeof api.agentPlugins>>[number],
+  ]);
+  await loadPlugins();
+  const checks = [agent("inside", "Inside", true)];
+  vi.spyOn(api, "setupStart").mockResolvedValue({ run: 1, account: null });
+  vi.spyOn(api, "setupStop").mockResolvedValue(undefined);
+  const refresh = vi.spyOn(api, "limitResetUsed").mockResolvedValue(changed);
+  const close = vi.fn();
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(<SetupDialog agent={agentOptions(checks)[0]} step="limitReset" account="/accounts/2" checkEnv={async () => checks} onClose={close} />),
+  );
+  await settle();
+  await act(async () => emit("setup-exit", { run: 1, success: false }));
+  await settle();
+  expect(refresh).toHaveBeenCalledWith("inside", "/accounts/2");
+  expect(close).toHaveBeenCalledTimes(changed ? 1 : 0);
+  expect(document.querySelector(".setup-result .warn") === null).toBe(changed);
+  await act(async () => root!.unmount());
+  root = null;
+  await settle();
+});
+
+it("does not accept a failed sign-in just because its interface was open for several seconds", async () => {
+  mockIPC(() => undefined, { shouldMockEvents: true });
+  vi.spyOn(api, "agentPlugins").mockResolvedValue([
+    { id: "inside", name: "Inside", accounts: true, loginCommand: "/auth" } as Awaited<ReturnType<typeof api.agentPlugins>>[number],
+  ]);
+  await loadPlugins();
+  const checks = [agent("inside", "Inside", true)];
+  const now = Date.now();
+  const time = vi.spyOn(Date, "now").mockReturnValue(now);
+  vi.spyOn(api, "setupStart").mockResolvedValue({ run: 1, account: "/accounts/2" });
+  vi.spyOn(api, "setupStop").mockResolvedValue(undefined);
+  vi.spyOn(api, "setupSignedIn").mockResolvedValue(null);
+  const removed = vi.spyOn(api, "removeAccount").mockResolvedValue(undefined);
+  const ready = vi.fn();
+  const stop = onSetupReady(ready);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(<SetupDialog agent={agentOptions(checks)[0]} account="new" checkEnv={async () => checks} onClose={() => {}} />),
+  );
+  await settle();
+  time.mockReturnValue(now + 6000);
+  await act(async () => emit("setup-exit", { run: 1, success: false }));
+  await settle();
+  stop();
+  expect(ready).not.toHaveBeenCalled();
+  expect(document.querySelector(".setup-result .warn")).not.toBeNull();
+  await act(async () => document.querySelector<HTMLElement>(".dialog-actions .btn")!.click());
+  expect(removed).toHaveBeenCalledWith("inside", "/accounts/2");
+  await act(async () => root!.unmount());
+  root = null;
+  await settle();
+});
+
+it("says so when an agent that signs in from its own interface can't start", async () => {
+  mockIPC(() => undefined, { shouldMockEvents: true });
+  vi.spyOn(api, "agentPlugins").mockResolvedValue([
+    { id: "inside", name: "Inside", accounts: false, loginCommand: "/login" } as Awaited<ReturnType<typeof api.agentPlugins>>[number],
+  ]);
+  await loadPlugins();
+  const checks = [agent("inside", "Inside", true)];
+  vi.spyOn(api, "setupStart").mockResolvedValue({ run: 1, account: null });
+  vi.spyOn(api, "setupStop").mockResolvedValue(undefined);
+  vi.spyOn(api, "setupSignedIn").mockResolvedValue(null);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(<SetupDialog agent={agentOptions(checks)[0]} account="" checkEnv={async () => checks} onClose={() => {}} />),
+  );
+  await settle();
+  await act(async () => emit("setup-exit", { run: 1, success: false }));
+  await settle();
+  expect(document.querySelector(".setup-result .warn")).not.toBeNull();
+  await act(async () => root!.unmount());
+  root = null;
+  await settle();
+});
+
+// Switching by itself may choose another account while the browser is open.
+it("says which account was signed in when none was given", async () => {
+  mockIPC(() => undefined, { shouldMockEvents: true });
+  const signedOut = { ...agent("toy", "Toy", true), canSignIn: true, signedIn: false };
+  vi.spyOn(api, "setupStart").mockResolvedValue({ run: 1, account: null, signsIn: "/accounts/1" });
+  vi.spyOn(api, "setupStop").mockResolvedValue(undefined);
+  const asked = vi.spyOn(api, "setupSignedIn").mockResolvedValue(false);
+  const told = vi.spyOn(api, "accountSignedIn").mockResolvedValue(undefined);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(<SetupDialog agent={agentOptions([signedOut])[0]} checkEnv={async () => [{ ...signedOut, signedIn: true }]} onClose={() => {}} />),
+  );
+  await settle();
+  asked.mockResolvedValue(true);
+  await act(async () => { await emit("setup-exit", { run: 1, success: true }); });
+  await vi.waitFor(() => expect(told.mock.calls).toEqual([["toy", "/accounts/1"]]));
+  await act(async () => root!.unmount());
+  root = null;
+});
+
+it("follows the account it signs in to when another is chosen meanwhile", async () => {
+  mockIPC(() => undefined, { shouldMockEvents: true });
+  const signedOut = { ...agent("toy", "Toy", true), canSignIn: true, signedIn: false };
+  vi.spyOn(api, "setupStart").mockResolvedValue({ run: 1, account: null, signsIn: "/accounts/1" });
+  const stop = vi.spyOn(api, "setupStop").mockResolvedValue(undefined);
+  // The one new tasks use by now is signed in; this one isn't yet.
+  let another = false;
+  const asked = vi.spyOn(api, "setupSignedIn").mockImplementation(async (_, id) => (id === "/accounts/1" ? false : another));
+  const told = vi.spyOn(api, "accountSignedIn").mockResolvedValue(undefined);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(<SetupDialog agent={agentOptions([signedOut])[0]} checkEnv={async () => [{ ...signedOut, signedIn: true }]} onClose={() => {}} />),
+  );
+  await settle();
+  another = true;
+  asked.mockClear();
+  await vi.waitFor(() => expect(asked).toHaveBeenCalled(), 10_000);
+  await settle();
+  expect(stop).not.toHaveBeenCalled();
+  // Ended without signing in: the other account being signed in doesn't make it look done.
+  await act(async () => { await emit("setup-exit", { run: 1, success: true }); });
+  await settle();
+  expect(asked.mock.calls.every(([, id]) => id === "/accounts/1")).toBe(true);
+  expect(told).not.toHaveBeenCalled();
+  await act(async () => root!.unmount());
+  root = null;
 });

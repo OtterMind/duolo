@@ -19,8 +19,8 @@ public struct Timeline: Hashable, Sendable {
         case review(seq: Int64, reviewer: String, ok: Bool, verdict: String, issues: Int, summary: String)
         /// 换账号时上下文太大，开了新会话接着做。`current`：之后没再换过写代码的 Agent，还能改为接回原会话。
         case fresh(seq: Int64, tokens: Int64, window: Int64, current: Bool)
-        /// How the agent went on after running out of usage: `note` is `switched`, `back`, `failed` or `waiting`
-        /// (`resetsAt`: Unix ms, when known). A switch to a new session is said by `fresh`.
+        /// How the agent went on when its account couldn't: `note` is `switched`, `signedOut` (switched, as the sign-in
+        /// expired), `back`, `failed`, `waiting` or `waitingSignedOut` (`resetsAt`: Unix ms, when known). A switch to a new session is said by `fresh`.
         case account(seq: Int64, note: String, resetsAt: Int64?)
         /// What Duolo told Duolo Bot on its own, back to back, with the bot's answers until the user spoke: one item,
         /// folded, so the conversation stays the user's (mobile/contract/behavior.json `timeline`).
@@ -141,8 +141,9 @@ public struct Timeline: Hashable, Sendable {
             items.append(.fresh(seq: event.seq, tokens: tokens, window: window, current: true))
             times[event.seq] = event.at
         // A new session that started is said by `fresh`; one that didn't is said here.
-        case .accountSwitched(let from, let to, let fresh, let resumed) where !fresh || !resumed:
-            items.append(.account(seq: event.seq, note: !resumed ? "failed" : from == to ? "back" : "switched", resetsAt: nil))
+        case .accountSwitched(let from, let to, let fresh, let resumed, let signedOut) where !fresh || !resumed:
+            let note = !resumed ? "failed" : from == to ? "back" : signedOut ? "signedOut" : "switched"
+            items.append(.account(seq: event.seq, note: note, resetsAt: nil))
             times[event.seq] = event.at
         case .agentError(let text):
             activity = nil
@@ -153,8 +154,8 @@ public struct Timeline: Hashable, Sendable {
             }
             items.append(.error(seq: event.seq, text: text))
             times[event.seq] = event.at
-        case .noAccountLeft(let resetsAt):
-            items.append(.account(seq: event.seq, note: "waiting", resetsAt: resetsAt))
+        case .noAccountLeft(let resetsAt, let signedOut):
+            items.append(.account(seq: event.seq, note: signedOut ? "waitingSignedOut" : "waiting", resetsAt: resetsAt))
             times[event.seq] = event.at
         case .rewound(let to):
             activity = nil

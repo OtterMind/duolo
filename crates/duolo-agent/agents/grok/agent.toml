@@ -4,18 +4,34 @@ schema = 1
 id = "grok"
 name = "Grok"
 command = "grok"
-minimum_version = "1.0.92"
+# Older ones run too: 1.0.0, 1.0.30, 1.0.50, 1.0.67, 1.0.77 and 1.0.88 take every option used here and answer ACP's
+# initialize. winget doesn't update it by itself, so old ones are around. The hooks name their own version.
+minimum_version = "1.0.0"
 
 [install]
 default = "curl -fsSL https://x.ai/cli/install.sh | bash"
 windows = "winget install --id xAI.GrokBuild -e"
 bin_dirs = ["~/.grok/bin"]
+# The regular expression tool (Homebrew's `grok`).
+namesakes = ["/Cellar/grok/"]
 update_args = ["update"]
 
 # 它没有查登录状态的命令：装好后直接接着登录。
 [account]
 login_args = ["login"]
 usage = "grok"
+# Several accounts, a GROK_HOME each: the sign-in is in its auth.json (its user guide, 02-authentication; an empty one
+# is signed out on 1.0.116). No limit_errors: its `rate_limit` is also said of a service at capacity (10-hooks), which
+# is no reason to switch.
+home_env = "GROK_HOME"
+home = "~/.grok"
+login_file = { file = "auth.json" }
+sign_in = ["auth.json"]
+share = [
+  "sessions/", "config.toml", "pager.toml", "keybindings.toml", "sandbox.toml", "lsp.json", "trusted_folders.toml",
+  "hooks", "skills", "agents", "roles", "personas", "rules", "workflows", "plugins", "installed-plugins",
+  "plugin-data", "marketplace-cache", "memory", "memory-v2",
+]
 
 [start]
 # Extra rules appended to its system prompt (`grok --help`, 1.0.104).

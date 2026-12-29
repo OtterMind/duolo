@@ -12,7 +12,7 @@ import {
   type LaunchSettings,
   type Permission,
 } from "../lib/api";
-import { agentOptions, canSetUp, type AgentOption } from "../lib/agents";
+import { agentIssue, agentOptions, agentRank, canSetUp, type AgentOption } from "../lib/agents";
 import { isOlder, offeredRelease, requestAgentUpdate } from "../lib/agentUpdates";
 import { useFreshEnv } from "../lib/useEnvironment";
 import {
@@ -61,11 +61,11 @@ export function AgentSettings({
   // What the environment check found for each one; none while it runs, or for an agent it doesn't list.
   const options = new Map(agentOptions(env).map((a) => [a.id, a]));
   const checks = new Map((env ?? []).filter((c) => c.kind === "agent").map((c) => [c.agent, c]));
-  const rank = (o: AgentOption | undefined) => (!o || o.installed ? 0 : o.app || o.part || o.tooOld ? 1 : 2);
+  const rank = (o: AgentOption | undefined) => (o ? agentRank(o) : 0);
   const agents = allPlugins()
     .filter((p) => p.id !== "shell" && agentEnabled(p.id))
     .sort((a, b) => rank(options.get(a.id)) - rank(options.get(b.id)));
-  // Folded: those not installed, except one too old, one whose desktop app or another part is installed, and the one opened.
+  // Folded: those not installed, except one too old, one that can't run, one whose desktop app or another part is installed, and the one opened.
   const kept = (id: string) => rank(options.get(id)) < 2 || id === open;
   const folded = agents.filter((p) => !kept(p.id)).length;
   const showMissing = expanded || folded < FOLD_MISSING || agents.every((p) => options.get(p.id)?.installed === false);
@@ -511,22 +511,16 @@ function AgentLaunch({
   const newer = !!version && !!newest && isOlder(version, newest);
   const status = !option
     ? summary
-    : option.tooOld
-      ? t("newTask.tooOld", option.tooOld)
-      : !option.installed
-        ? option.app
-          ? t("newTask.appInstalled", { app: option.app })
-          : option.part
-            ? t("env.partInstalled", option.part)
-            : t("newTask.notInstalled")
-        : [
-            option.signedIn === false && t("setup.notSignedIn"),
-            newer ? t("settings.agentNewer", { version, latest: newest! }) : version,
-            option.part && t("env.chatOnly", option.part),
-            summary,
-          ]
-            .filter(Boolean)
-            .join(" · ");
+    : !option.installed
+      ? agentIssue(t, option, "settings")
+      : [
+          option.signedIn === false && t("setup.notSignedIn"),
+          newer ? t("settings.agentNewer", { version, latest: newest! }) : version,
+          option.part && t("env.chatOnly", option.part),
+          summary,
+        ]
+          .filter(Boolean)
+          .join(" · ");
   // One thing to do, the most needed first: install or update one too old, sign in, update to a newer release, then
   // install the terminal interface of one that only chats.
   const action = !option

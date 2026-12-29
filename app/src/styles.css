@@ -1646,6 +1646,71 @@ body.is-resizing * {
 .account-reset {
   flex: none;
 }
+.account-row.is-dragged {
+  opacity: 0.5;
+}
+.account-row.is-before {
+  box-shadow: 0 -2px 0 var(--focus);
+}
+.account-row.is-after {
+  box-shadow: 0 2px 0 var(--focus);
+}
+.account-grip {
+  flex: none;
+  width: 16px;
+  margin-left: -6px;
+  cursor: grab;
+  touch-action: none;
+}
+/* What is saved for reading an account's usage, under its row. */
+.usage-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 12px;
+}
+.account-row + .usage-keys {
+  border-top: 1px solid var(--line);
+}
+.usage-keys .settings-hint {
+  margin: 0;
+}
+.usage-keys-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px 12px;
+}
+.usage-key {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+.usage-key label {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.usage-key .text-input,
+.usage-key select {
+  width: 100%;
+  box-sizing: border-box;
+}
+.usage-key-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+.usage-keys-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+/* The provider's page, apart from what ends the window. */
+.setup-page {
+  margin-right: auto;
+}
 .account-reset.is-confirming {
   color: var(--orange);
   border-color: var(--orange);
@@ -1708,6 +1773,10 @@ body.is-resizing * {
   font-size: 10.5px;
   line-height: 15px;
 }
+.account-tag.is-paused {
+  border-color: var(--line-focus);
+  color: var(--muted);
+}
 .account-meta {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1744,6 +1813,47 @@ body.is-resizing * {
   white-space: nowrap;
   color: var(--dim);
   font-size: 11px;
+}
+/* The agents with one sign-in: a line with the account and its buttons, its quota windows below. */
+.account-other {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 8px 9px 12px;
+  font-size: 12.5px;
+}
+.account-other + .account-other {
+  border-top: 1px solid var(--line);
+}
+.account-other-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+}
+.account-other-line .btn.small {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.account-other-line .spinning {
+  animation: spin 0.9s linear infinite;
+}
+.account-meta.is-signed-out {
+  color: var(--need-text);
+}
+.account-other-windows {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 8px 12px;
+  padding-left: 24px;
+}
+.account-other-window {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 .account-signed-out {
   display: flex;
@@ -3836,6 +3946,38 @@ body.is-dragging-pane * {
   color: var(--dim);
   pointer-events: none;
 }
+.agent-starting {
+  position: absolute;
+  inset: 0;
+  /* As .terminal-ended below: over xterm's own layers. */
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.agent-starting-status {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 12px 24px 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+}
+.agent-starting-status p {
+  margin: 2px 0 0;
+  color: var(--dim);
+  font-size: 12px;
+}
+.agent-starting-status time {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.agent-starting-status > .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .terminal-ended {
   position: absolute;
   /* xterm 里几层透明的元素（输入框、装饰）带着 z-index，不盖过它们的话按钮点不到。 */
@@ -5113,6 +5255,22 @@ button.dropzone.is-over:hover:not(:disabled) {
 }
 .bot-account-options .grow .meta {
   max-width: none;
+}
+.move-tasks {
+  margin-top: 12px;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.move-task {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  min-width: 0;
+}
+.move-task > svg,
+.move-task > .meta {
+  flex: none;
 }
 .bot-account-setup {
   display: flex;
@@ -9178,6 +9336,95 @@ html[data-page-hidden] :is(
 }
 .history-bar .settings-segmented button:disabled {
   opacity: 0.6;
+}
+
+/* Moving over from Orca: its projects, each with the last conversations in it. */
+.dialog.orca-move {
+  display: flex;
+  flex-direction: column;
+  width: min(580px, calc(100vw - 32px));
+  max-height: calc(100vh - 40px);
+  gap: 12px;
+  overflow: auto;
+}
+.orca-move > h2,
+.orca-move > .dialog-actions,
+.dialog.orca-move p {
+  margin: 0;
+}
+.orca-list {
+  flex: 0 1 auto;
+  min-height: 84px;
+  max-height: min(40vh, 350px);
+  padding: 5px 0;
+  overflow: auto;
+  border-block: 1px solid var(--border);
+}
+.orca-list > p {
+  padding: 8px 10px;
+}
+.orca-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 7px;
+}
+.orca-row:hover {
+  background: var(--hover);
+}
+.orca-row.is-session {
+  padding-left: 34px;
+  font-size: 12.5px;
+}
+.orca-row > * {
+  flex: none;
+}
+.orca-row > .grow {
+  flex: 1;
+  min-width: 0;
+}
+.orca-row .ellipsis {
+  display: block;
+}
+.orca-row small,
+.orca-row time {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.orca-row small {
+  display: block;
+  margin-top: 2px;
+}
+.orca-row .orca-problem {
+  color: var(--danger-text);
+}
+.orca-notes {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.orca-status,
+.orca-done,
+.orca-warn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dialog.orca-move .orca-warn {
+  color: var(--danger-text);
+  font-size: 12px;
+}
+.orca-failed {
+  display: grid;
+  gap: 2px;
+  padding: 6px 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 /* A checkbox with its label on one line, in a dialog. */

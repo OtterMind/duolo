@@ -417,7 +417,7 @@ struct TaskView: View {
                         // Buttons only while the task still waits on it (its waiting key), and the computer knows how.
                         let waits = row.task.waiting.contains(note == "failed" ? "restart-\(seq)" : "quota-\(seq)")
                         let tryNow = waits && model.availability(Feature.restartAgent, task: row.task).isAvailable
-                        let others = waits && note == "waiting" && row.task.accountPinned
+                        let others = waits && note.hasPrefix("waiting") && row.task.accountPinned
                             && model.availability(Feature.taskAccount, task: row.task).isAvailable
                         AccountLine(
                             note: note, resetsAt: resetsAt,
@@ -1074,11 +1074,13 @@ struct AccountLine: View {
         case "back": t("accountNote.lineBack")
         case "failed": t("accountNote.lineFailed")
         case "waiting": resetsAt.map { t("accountNote.lineWaitingUntil", ["time": model.clock($0)]) } ?? t("accountNote.lineWaiting")
+        case "waitingSignedOut": t("accountNote.lineWaitingSignedOut")
+        case "signedOut": t("accountNote.lineSignedOut")
         default: t("accountNote.lineSwitched")
         }
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Icon(note == "failed" ? "alert" : note == "waiting" ? "clock" : "sync", size: 14).accessibilityHidden(true)
+                Icon(note == "failed" ? "alert" : note.hasPrefix("waiting") ? "clock" : "sync", size: 14).accessibilityHidden(true)
                 Text(text).multilineTextAlignment(.leading)
             }
             HStack(spacing: 20) {

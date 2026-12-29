@@ -579,7 +579,9 @@ export function Connect({
         {!removing && !busy && checked && (
           <small className="db-checked" role="status">
             <Check size={13} strokeWidth={2.4} />
-            {t("db.tested", { driver: driverName, version: checked.version, ms: checked.elapsedMs, count: checked.truncated ? checked.tables + "+" : checked.tables })}
+            {checked.tables === null
+              ? t("db.testedSlow", { driver: driverName, version: checked.version, ms: checked.elapsedMs })
+              : t("db.tested", { driver: driverName, version: checked.version, ms: checked.elapsedMs, count: checked.truncated ? checked.tables + "+" : checked.tables })}
           </small>
         )}
         {!removing && !busy && checked?.superuser && <small className="db-hint db-superuser">{t("db.superuser")}</small>}

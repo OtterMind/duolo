@@ -40,6 +40,7 @@ pub(crate) fn register_cli_tools(engine: &mut Engine, paths: &Paths) {
             natives: duolo_builtins::natives(),
             native_program: std::env::current_exe().ok(),
             builtins: crate::builtins().clone(),
+            warnings_to_stderr: false,
             ..Default::default()
         };
         let host = duolo_plugin_host::Host::start(paths.clone(), Arc::new(crate::plugin::CliDesk), options);

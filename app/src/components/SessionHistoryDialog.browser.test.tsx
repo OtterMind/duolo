@@ -226,6 +226,16 @@ it("loads every session when asked, copies the resume command and shows a sessio
   copied.mockRestore();
 });
 
+it("doesn't put a worktree kept elsewhere inside the project's folder", async () => {
+  mockIPC((cmd) => {
+    if (cmd === "history_agents") return [["writer", "Writer"]];
+    if (cmd !== "session_history") return;
+    return { sessions: [row("tax", { title: "Fix tax", folder: "/trees/tax", inside: "/trees/tax" })], more: false };
+  });
+  await render(null);
+  expect(rows()[0].textContent).toContain("Shop · /trees/tax");
+});
+
 it("ignores the answer for a scope left before it came", async () => {
   let finish!: (result: unknown) => void;
   mockIPC((cmd, args) => {

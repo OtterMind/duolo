@@ -181,6 +181,7 @@ impl Server {
         }
         self.stop.store(true, Ordering::Relaxed);
         self.plans.raise();
+        self.host.deliveries.raise();
         self.host.changed();
     }
 
@@ -238,7 +239,7 @@ impl Server {
             let state = engine.state();
             state.automations.iter().any(|a| a.enabled) || state.plans.iter().any(|p| p.starting)
         };
-        !starts_by_itself && !engine.busy() && engine.live_agent_count() == 0
+        !starts_by_itself && !engine.has_deliveries() && !engine.busy() && engine.live_agent_count() == 0
     }
 
     /// Serves one desktop until it goes away or asks the host to exit.
@@ -766,6 +767,8 @@ impl Server {
         let server = self.clone();
         thread::spawn(move || server.push_snapshots());
         let server = self.clone();
+        thread::spawn(move || live::deliver_messages(&server.host, || server.stopped()));
+        let server = self.clone();
         thread::spawn(move || {
             while !server.stopped() {
                 live::start_plans(&server.host);
@@ -805,7 +808,7 @@ impl Server {
                 let mut engine = h.engine();
                 // Before reading in: whatever another process changes from here on shows to the next look.
                 let seen = engine.outside_stamp();
-                let polled = live::poll(&mut engine, h.projects_by_recent.load(Ordering::Relaxed));
+                let polled = live::poll(h, &mut engine, h.projects_by_recent.load(Ordering::Relaxed));
                 let starting = engine.state().plans.iter().any(|p| p.starting);
                 (polled, engine.live_agent_count(), engine.busy(), engine.output_quiet_for(), seen, starting)
             };

@@ -8,7 +8,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub use duolo_agent::ResetOutcome;
 use duolo_agent::{Account, Extra, Home, Plugin, UsageReport, UsageWindow};
-use duolo_core::{AgentKind, AgentRole, Settings, TaskId};
+use duolo_core::settings::AccountNote;
+use duolo_core::{AgentKind, AgentRole, Settings, TaskId, UserEnv};
 
 use crate::engine::Engine;
 
@@ -26,14 +27,56 @@ pub struct UsageTarget {
     source: &'static dyn duolo_agent::UsageSource,
     plugin: Plugin,
     account: Account,
+    /// The name the user gave the account ([`Engine::account_note`]).
+    name: String,
+    /// Which values the user saved for reading its usage ([`AccountNote::usage_keys`]).
+    saved: Vec<String>,
     home: Home,
+    set: UserEnv,
     env_remove: Vec<String>,
 }
 
+/// The values the user saved for reading an account's usage, kept in the system's credential store by the host. Reading
+/// one can take a while: never while holding the engine's lock.
+pub trait UsageKeys: std::fmt::Debug + Send + Sync {
+    /// `account`: [`Account::id`]. None when it isn't there any more.
+    fn get(&self, agent: &str, account: &str, name: &str) -> anyhow::Result<Option<String>>;
+}
+
 impl UsageTarget {
+    pub(crate) fn new(
+        source: &'static dyn duolo_agent::UsageSource,
+        plugin: Plugin,
+        account: Account,
+        note: AccountNote,
+        home: Home,
+        set: UserEnv,
+        env_remove: Vec<String>,
+    ) -> Self {
+        // One a newer or older version of the plugin asked for is left alone.
+        let mut saved = note.usage_keys;
+        saved.retain(|name| plugin.usage_keys().iter().any(|key| key.env == *name));
+        Self { source, plugin, account, name: note.name, saved, home, set, env_remove }
+    }
+
     /// The account it reads ([`Account::id`]).
     pub fn account_id(&self) -> String {
         self.account.id()
+    }
+
+    /// The user can save a value for reading its usage under this name (`[account].usage_keys`).
+    pub fn takes_key(&self, name: &str) -> bool {
+        self.plugin.usage_keys().iter().any(|key| key.env == name)
+    }
+
+    /// Duolo can spend one of its usage-limit resets itself ([`UsageCache::reset`]).
+    pub fn offers_reset(&self) -> bool {
+        self.source.offers_reset()
+    }
+
+    /// Whether `window` of its usage limits turns on `model` ([`duolo_agent::UsageSource::limits`]).
+    pub fn limits(&self, window: &UsageWindow, model: &str) -> bool {
+        self.source.limits(window, model)
     }
 }
 
@@ -65,6 +108,8 @@ pub enum ResetProblem {
 pub struct AccountUsage {
     pub agent: AgentKind,
     pub account: Account,
+    /// The name the user gave it; empty for who is signed in.
+    pub name: String,
     /// 登录的邮箱，凭据里没有时为 None。
     pub email: Option<String>,
     /// 套餐（`Max 20x`、`Pro`…）。
@@ -151,16 +196,17 @@ impl Engine {
     pub fn account_usage_target(&self, kind: &AgentKind, account: Account) -> Option<UsageTarget> {
         let plugin = self.agents.get(kind).ok()?;
         let source = duolo_agent::usage_source(plugin.usage_source()?)?;
-        let settings = Settings::load(&self.paths.settings_file()).unwrap_or_default();
-        let home = self.live.home.with_vars(settings.env_for(&kind.0));
         let env_remove = self.agents.env_remove();
-        Some(UsageTarget { source, plugin: plugin.clone(), account, home, env_remove })
-    }
-
-    /// 一种 Agent 所有账号（设置里的账号列表、详情里的"其他账号"）；插件不支持查额度时为空。
-    pub fn usage_targets(&self, kind: &AgentKind) -> Vec<UsageTarget> {
-        let accounts = self.accounts_of(kind).unwrap_or_default();
-        accounts.into_iter().filter_map(|account| self.account_usage_target(kind, account)).collect()
+        let note = self.account_note(kind, &account.id());
+        Some(UsageTarget::new(
+            source,
+            plugin.clone(),
+            account,
+            note,
+            self.live.home.clone(),
+            self.user_env(kind),
+            env_remove,
+        ))
     }
 
     /// Where every agent keeps its sessions, for counting the tokens they used (`duolo_agent::tokens`): in every
@@ -174,9 +220,10 @@ impl Engine {
             .iter()
             .filter_map(|plugin| {
                 let kind = plugin.kind();
-                let home = self.live.home.with_vars(plugin.start_env().into_iter().chain(settings.env_for(&kind.0)));
+                let set = settings.env_for(&kind.0);
                 let accounts = plugin.account_folders(&self.own_accounts(&kind), &self.live.home);
-                let homes: Vec<_> = accounts.iter().map(|account| plugin.home_for(&home, account)).collect();
+                let homes: Vec<_> =
+                    accounts.iter().map(|account| plugin.home_for(&self.live.home, account, &set)).collect();
                 plugin.token_source(&homes, &cwds)
             })
             .collect()
@@ -185,14 +232,8 @@ impl Engine {
     /// One account's usage target, by its id (`Account::id`), or by the one phones know it by when `token` is set
     /// (`account_token`).
     pub fn usage_target_of(&self, kind: &AgentKind, id: &str, token: bool) -> Option<UsageTarget> {
-        let matches = |account: &Account| {
-            if token {
-                crate::accounts::account_token(&account.id()) == id
-            } else {
-                account.id() == id
-            }
-        };
-        let account = self.accounts_of(kind).ok()?.into_iter().find(matches)?;
+        let id = if token { self.account_by_token(kind, id)? } else { id.to_string() };
+        let account = self.account_at(kind, &id)?;
         self.account_usage_target(kind, account)
     }
 }
@@ -201,6 +242,7 @@ impl Engine {
 #[derive(Debug, Clone, Default)]
 pub struct UsageCache {
     entries: Arc<Mutex<HashMap<String, Entry>>>,
+    keys: Option<Arc<dyn UsageKeys>>,
 }
 
 #[derive(Debug, Default)]
@@ -279,6 +321,16 @@ fn key_of(target: &UsageTarget) -> String {
 }
 
 impl UsageCache {
+    /// Reads what the user saved for an account's usage from `keys`.
+    pub fn with_keys(keys: Arc<dyn UsageKeys>) -> Self {
+        Self { keys: Some(keys), ..Self::default() }
+    }
+
+    /// Drops what is known of an account's usage: it was read with a key the user has changed since.
+    pub fn forget(&self, target: &UsageTarget) {
+        self.lock().remove(&key_of(target));
+    }
+
     /// Return a fresh snapshot, waiting for a provider request when the cache expires.
     pub fn get(&self, target: &UsageTarget) -> AccountUsage {
         self.get_with(target, Read::Automatic)
@@ -310,10 +362,10 @@ impl UsageCache {
             if background {
                 let (cache, key, target) = (self.clone(), key.clone(), target.clone());
                 std::thread::spawn(move || {
-                    flight.get_or_init(|| cache.refresh(&key, &target));
+                    flight.get_or_init(|| cache.refresh(&key, &target, &flight));
                 });
             } else {
-                flight.get_or_init(|| self.refresh(&key, target));
+                flight.get_or_init(|| self.refresh(&key, target, &flight));
             }
         }
         self.read(&key, target)
@@ -351,6 +403,7 @@ impl UsageCache {
         AccountUsage {
             agent: target.plugin.kind(),
             account: target.account.clone(),
+            name: target.name.clone(),
             email: fetched.and_then(|f| f.email.clone()),
             plan: fetched.and_then(|f| f.plan.clone()),
             // 令牌里记的是签发时的订阅期限，已经过去了说明不准（订阅多半已经续上），不显示。
@@ -363,10 +416,16 @@ impl UsageCache {
         }
     }
 
-    fn refresh(&self, key: &str, target: &UsageTarget) {
-        let result = fetch(target);
+    fn refresh(&self, key: &str, target: &UsageTarget, flight: &Arc<OnceLock<()>>) {
+        let result = fetch(target, self.keys.as_deref());
+        self.landed(key, target, flight, result);
+    }
+
+    /// Keeps what request `flight` found, unless the account was forgotten meanwhile ([`UsageCache::forget`]).
+    fn landed(&self, key: &str, target: &UsageTarget, flight: &Arc<OnceLock<()>>, result: Result<Fetched, Failure>) {
         let mut entries = self.lock();
-        let entry = entries.entry(key.to_string()).or_default();
+        let mine = |entry: &&mut Entry| entry.flight.as_ref().is_some_and(|f| Arc::ptr_eq(f, flight));
+        let Some(entry) = entries.get_mut(key).filter(mine) else { return };
         entry.flight = None;
         // Keep the previous successful reading on failure until its retention period expires.
         match result {
@@ -400,7 +459,7 @@ pub fn spend_reset(target: &UsageTarget) -> Result<ResetOutcome, ResetProblem> {
     if !target.source.offers_reset() {
         return Err(ResetProblem::NotOffered);
     }
-    let at = target.plugin.usage_location(&target.home, &target.account).ok_or(ResetProblem::SignedOut)?;
+    let at = target.plugin.usage_location(&target.home, &target.account, &target.set).ok_or(ResetProblem::SignedOut)?;
     // Named once: tried again after a failed answer, it isn't spent a second time.
     let request = uuid::Uuid::new_v4().to_string();
     let outcome = spend(target, &at, &request);
@@ -460,10 +519,21 @@ fn busy_for(retry_after: Option<&str>) -> Duration {
 const MAX_STEPS: usize = 8;
 
 /// Read credentials and fetch usage from the provider (never includes tokens in error strings).
-fn fetch(target: &UsageTarget) -> Result<Fetched, Failure> {
+fn fetch(target: &UsageTarget, keys: Option<&dyn UsageKeys>) -> Result<Fetched, Failure> {
     let signed_out = |why: &str| Failure::new(UsageProblem::SignedOut, why);
-    let mut at = target.plugin.usage_location(&target.home, &target.account).ok_or_else(|| signed_out("no folder"))?;
+    let mut at = target
+        .plugin
+        .usage_location(&target.home, &target.account, &target.set)
+        .ok_or_else(|| signed_out("no folder"))?;
     at.env_remove = target.env_remove.clone();
+    if let Some(keys) = keys {
+        for name in &target.saved {
+            let value = keys
+                .get(target.plugin.id(), &target.account.id(), name)
+                .map_err(|err| Failure::new(UsageProblem::Failed, format!("cannot read the saved {name}: {err}")))?;
+            at.saved.extend(value.map(|value| (name.clone(), value)));
+        }
+    }
     let plan = target.source.plan(&at, unix_now()).map_err(|why| match why {
         duolo_agent::NoQuery::SignedOut => signed_out("no token"),
         duolo_agent::NoQuery::Expired => Failure::new(UsageProblem::Expired, "the token has expired"),
@@ -644,6 +714,26 @@ mod tests {
             assert!(!background);
             assert!(Arc::ptr_eq(&first, &joined.unwrap()));
         }
+    }
+
+    /// The key was changed while a request with the old one ran: what that finds says nothing about the new one.
+    #[test]
+    fn a_request_from_before_the_account_was_forgotten_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(duolo_core::Paths::at(dir.path())).unwrap();
+        let target = engine.usage_target_of(&AgentKind("minimax".into()), "", false).unwrap();
+        let (cache, key) = (UsageCache::default(), key_of(&target));
+        let start = || cache.lock().entry(key.clone()).or_default().request(Read::Manual, Instant::now()).0.unwrap();
+        let old = start();
+        cache.forget(&target);
+        cache.landed(&key, &target, &old, Err(Failure::new(UsageProblem::SignedOut, "old key")));
+        assert!(cache.cached(&target).problem.is_none(), "none is running");
+        let new = start();
+        cache.landed(&key, &target, &old, Err(Failure::new(UsageProblem::SignedOut, "old key")));
+        assert!(cache.lock()[&key].flight.is_some(), "the new one still runs");
+        cache.landed(&key, &target, &new, Ok(fetched(Instant::now())));
+        let now = cache.cached(&target);
+        assert!(now.problem.is_none() && now.windows.len() == 1);
     }
 
     #[test]

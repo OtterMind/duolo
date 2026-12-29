@@ -378,6 +378,19 @@ impl Home {
         }
     }
 
+    /// Where the desktop app `app` keeps its data (Electron's `userData`), whether or not it is there.
+    pub fn app_data(&self, app: &str) -> PathBuf {
+        let set = |name: &str| self.env_dir(name).filter(|dir| dir.is_absolute());
+        let base = if cfg!(target_os = "macos") {
+            self.home().join("Library").join("Application Support")
+        } else if cfg!(windows) {
+            set("APPDATA").unwrap_or_else(|| self.home().join("AppData").join("Roaming"))
+        } else {
+            set("XDG_CONFIG_HOME").unwrap_or_else(|| self.home().join(".config"))
+        };
+        base.join(app)
+    }
+
     /// The first of the environment variables `envs` that is set, else `default` under the home folder. A value
     /// is read the way agents do: `~` is the home folder, a relative path is from `cwd` (where the agent runs).
     pub(crate) fn data_dir(&self, default: &str, envs: &[&str], cwd: &Path) -> PathBuf {

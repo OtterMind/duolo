@@ -14,6 +14,10 @@ icon_color = "#d97757"
 default = "npm install -g @gitlawb/openclaude"
 npm = "@gitlawb/openclaude"
 
+[account]
+# Its own /provider picks a provider and signs in to it. From its README.
+login_command = "/provider"
+
 [start]
 prompt = "argument"
 # A trailing option that takes a value would take the first message as it.

@@ -11,10 +11,10 @@ use tiberius::{
     AuthMethod, Client, ColumnData, ColumnType, Config, EncryptionLevel, Query, QueryItem, QueryStream, Row,
 };
 use tokio::net::TcpStream;
-use tokio::time::{timeout_at, Instant};
+use tokio::time::timeout_at;
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
-use super::{hex, statement, timed_out, Output, Paging, MAX_BYTES, TIMEOUT};
+use super::{deadline, hex, statement, timed_out, trace, Output, Paging, MAX_BYTES, TIMEOUT};
 
 const TABLES: &str =
     "SELECT s.name AS [schema], o.name AS name, CASE o.type WHEN 'V' THEN 'VIEW' ELSE 'TABLE' END AS type
@@ -366,7 +366,7 @@ async fn connect(s: &Server, via: Option<SocketAddr>, password: &str) -> Result<
     }
     let mut address = via.map_or_else(|| (s.host.trim().to_owned(), s.port), |a| (a.ip().to_string(), a.port()));
     for _ in 0..3 {
-        let tcp = TcpStream::connect((address.0.as_str(), address.1)).await?;
+        let tcp = crate::dial::dial(&address.0, address.1).await?;
         tcp.set_nodelay(true)?;
         match Client::connect(config.clone(), tcp.compat_write()).await {
             // Azure SQL may send the client on to the machine that has the database.
@@ -384,7 +384,13 @@ async fn connect(s: &Server, via: Option<SocketAddr>, password: &str) -> Result<
     bail!("Redirected too many times")
 }
 
-pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) -> Result<Output> {
+pub(super) fn run(
+    s: &Server,
+    via: Option<SocketAddr>,
+    password: &str,
+    op: &Operation,
+    until: std::time::Instant,
+) -> Result<Output> {
     let (sql, params) = statement(
         op,
         TABLES,
@@ -398,18 +404,24 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
     ensure!(parameters(&found) == params.len(), "{}", t("db.parameterCount"));
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let work = async {
+        trace::step("connect and sign in");
         let mut conn = connect(s, via, password).await?;
+        trace::step("run");
         if op.action == Action::Execute {
             write(&mut conn, sql, params).await
         } else {
             read(&mut conn, sql, params, Output::of(op)).await
         }
     };
-    let result = runtime.block_on(async { timeout_at(Instant::now() + TIMEOUT, work).await });
+    let result = runtime.block_on(async { timeout_at(deadline(until).into(), work).await });
+    // Looking up a name can't be stopped, and isn't waited for.
+    runtime.shutdown_background();
     let Ok(result) = result else { bail!(timed_out(TIMEOUT)) };
     result.map_err(|e| match e.downcast::<tiberius::error::Error>() {
         // The server's message as it wrote it, with its number to look it up by.
-        Ok(tiberius::error::Error::Server(e)) => anyhow::anyhow!("{} ({})", e.message(), e.code()),
+        Ok(tiberius::error::Error::Server(e)) => {
+            crate::ServerError::new(format!("{} ({})", e.message(), e.code()), e.code()).into()
+        }
         Ok(e) => e.into(),
         Err(e) => e,
     })

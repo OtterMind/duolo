@@ -6,6 +6,7 @@ mod client;
 mod dameng;
 mod db2;
 mod detect;
+mod dial;
 mod duckdb;
 mod gauss;
 mod guard;
@@ -15,8 +16,10 @@ mod mysql_text;
 mod oracle;
 mod pg;
 mod plugin;
+mod probe;
 mod sqlite;
 mod sqlserver;
+mod trace;
 mod tunnel;
 mod wire;
 
@@ -53,11 +56,56 @@ impl std::fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
+/// A server's error from a driver that has no type of its own for it: what the server said, and its number for the log.
+#[derive(Debug)]
+struct ServerError {
+    text: String,
+    code: String,
+}
+
+impl ServerError {
+    fn new(text: impl Into<String>, code: impl std::fmt::Display) -> Self {
+        Self { text: text.into(), code: code.to_string() }
+    }
+}
+
+impl std::fmt::Display for ServerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl std::error::Error for ServerError {}
+
 fn timed_out(after: Duration) -> String {
     duolo_core::tf("db.timedOut", &[("seconds", &after.as_secs())])
 }
 
 const TIMEOUT: Duration = Duration::from_secs(15);
+/// For connecting and signing in, where that is timed apart from the statement (MySQL, ClickHouse).
+const CONNECT: Duration = Duration::from_secs(10);
+
+/// For all of a statement, from when it was asked for: reading the password, the SSH tunnel, connecting, running it.
+/// Duolo stops waiting after 30 seconds and tells the user it failed (`HostOptions::call_timeout`); a change committed
+/// after that would be made twice by whoever tries again.
+const ANSWER: Duration = Duration::from_secs(27);
+
+/// When a statement that starts now has to be done, of which `until` is the last moment.
+fn deadline(until: Instant) -> Instant {
+    until.min(Instant::now() + TIMEOUT)
+}
+
+/// The time left until `until`; an error when there is none.
+fn left(until: Instant) -> Result<Duration> {
+    let left = until.saturating_duration_since(Instant::now());
+    ensure!(left >= Duration::from_millis(1), "{}", timed_out(TIMEOUT));
+    Ok(left)
+}
+
+fn connect_timed_out() -> String {
+    duolo_core::tf("db.connectTimedOut", &[("seconds", &CONNECT.as_secs())])
+}
+
 const MAX_ROWS: usize = 200;
 const MAX_BYTES: usize = 512 * 1024;
 /// How much of a value a page of rows shows. The rest is asked for by itself (`Operation::cell`).
@@ -255,6 +303,123 @@ fn json_bytes(text: &str) -> usize {
 }
 
 pub fn run(connection: &Connection, secrets: &Secrets, op: &Operation, access: Access) -> Result<Output> {
+    traced(connection, secrets, op, access, Instant::now()).result
+}
+
+/// How a statement went, with what the log needs to tell why it failed.
+struct Traced {
+    result: Result<Output>,
+    /// Its steps and how long each took (`trace`).
+    steps: String,
+    /// The kind of failure, without the server's own words: those may quote the statement or the data.
+    cause: Option<String>,
+}
+
+/// `asked`: when Duolo began to wait for it.
+fn traced(connection: &Connection, secrets: &Secrets, op: &Operation, access: Access, asked: Instant) -> Traced {
+    trace::start();
+    let mut cause = None;
+    // A driver may give up on an answer it doesn't expect with a panic, which would end without a word to the user.
+    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        execute(connection, secrets, op, access, asked + ANSWER, &mut cause)
+    }));
+    let result = ran.unwrap_or_else(|panic| {
+        let what = panic.downcast_ref::<String>().map(String::as_str).or(panic.downcast_ref::<&str>().copied());
+        // The message may quote a value. Where it was is in the record of the panic (`duolo_core::errors`).
+        cause = Some("the driver crashed".into());
+        Err(Refusal(duolo_core::tf("db.driverCrashed", &[("detail", &what.unwrap_or("panic"))])).into())
+    });
+    Traced { result, steps: trace::finish(), cause }
+}
+
+/// What the PostgreSQL and MySQL clients say of a server without TLS.
+const NO_TLS: &str = "server does not support TLS";
+
+/// `e` when TLS is what failed, with what to do about it: the form turns TLS on for a server elsewhere, which many
+/// inside a company's network don't have, or have with a certificate they made themselves.
+fn tls_refusal(e: &anyhow::Error) -> Option<Refusal> {
+    if e.chain().any(|e| e.to_string().contains(NO_TLS)) {
+        return Some(Refusal(duolo_core::t("db.noTls")));
+    }
+    let detail = e.chain().find_map(|e| match e.downcast_ref::<sqlx_core::Error>() {
+        Some(sqlx_core::Error::Tls(detail)) => Some(detail.to_string()),
+        _ => e.downcast_ref::<native_tls::Error>().map(ToString::to_string),
+    })?;
+    Some(Refusal(duolo_core::tf("db.tlsFailed", &[("detail", &detail.trim_end_matches('.'))])))
+}
+
+/// The kind of failure `e` is: a server's error by its number, a timeout by the step it was in, never their text.
+fn cause_of(e: &anyhow::Error) -> String {
+    if [timed_out(TIMEOUT), timed_out(ANSWER), connect_timed_out()].contains(&e.to_string()) {
+        return format!("timed out: {}", trace::at().unwrap_or("start"));
+    }
+    for e in e.chain() {
+        if let Some(e) = e.downcast_ref::<sqlx_core::Error>() {
+            match e {
+                sqlx_core::Error::Database(e) => {
+                    let number = e.try_downcast_ref::<sqlx_mysql::MySqlDatabaseError>().map(|e| e.number());
+                    return format!("server error {} ({})", number.unwrap_or(0), e.code().unwrap_or_default());
+                }
+                sqlx_core::Error::Protocol(_) => return "unexpected answer".into(),
+                sqlx_core::Error::Tls(_) => return "TLS".into(),
+                _ => {}
+            }
+        }
+        if let Some(code) = e.downcast_ref::<postgres::Error>().and_then(|e| e.code()) {
+            // `statement_timeout`, which every transaction here sets.
+            if *code == postgres::error::SqlState::QUERY_CANCELED {
+                return format!("timed out: {}", trace::at().unwrap_or("start"));
+            }
+            return format!("server error {}", code.code());
+        }
+        if let Some(e) = e.downcast_ref::<ServerError>() {
+            return format!("server error {}", e.code);
+        }
+        if let Some(rusqlite::Error::SqliteFailure(e, _) | rusqlite::Error::SqlInputError { error: e, .. }) =
+            e.downcast_ref::<rusqlite::Error>()
+        {
+            // Only the time limit interrupts a statement.
+            if e.code == rusqlite::ErrorCode::OperationInterrupted {
+                return "timed out: run".into();
+            }
+            return format!("server error {}", e.extended_code);
+        }
+        match e.downcast_ref::<tiberius::error::Error>() {
+            Some(tiberius::error::Error::Io { kind, .. }) => return format!("network: {kind:?}"),
+            Some(tiberius::error::Error::Tls(_)) => return "TLS".into(),
+            Some(tiberius::error::Error::Protocol(_)) => return "unexpected answer".into(),
+            _ => {}
+        }
+        match e.downcast_ref::<ureq::Error>() {
+            Some(ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect)) => {
+                return "timed out: connect".into()
+            }
+            Some(ureq::Error::Timeout(_)) => return format!("timed out: {}", trace::at().unwrap_or("start")),
+            Some(ureq::Error::Io(e)) => return format!("network: {:?}", e.kind()),
+            Some(ureq::Error::HostNotFound) => return "network: HostNotFound".into(),
+            Some(ureq::Error::ConnectionFailed) => return "network: ConnectionFailed".into(),
+            Some(ureq::Error::Tls(_) | ureq::Error::NativeTls(_)) => return "TLS".into(),
+            _ => {}
+        }
+        if e.is::<native_tls::Error>() || e.to_string().contains(NO_TLS) {
+            return "TLS".into();
+        }
+        if let Some(e) = e.downcast_ref::<std::io::Error>() {
+            let code = e.raw_os_error().map(|code| format!(" (os error {code})"));
+            return format!("network: {:?}{}", e.kind(), code.unwrap_or_default());
+        }
+    }
+    "other".into()
+}
+
+fn execute(
+    connection: &Connection,
+    secrets: &Secrets,
+    op: &Operation,
+    access: Access,
+    until: Instant,
+    cause: &mut Option<String>,
+) -> Result<Output> {
     if op.action == Action::Execute && access != Access::Write {
         return Err(Refusal::access().into());
     }
@@ -265,9 +430,13 @@ pub fn run(connection: &Connection, secrets: &Secrets, op: &Operation, access: A
             "SQL request exceeds limit"
         );
         ensure!(op.action == Action::Schema || !op.sql.trim().is_empty(), "Empty SQL statement");
+        // It waited too long for its turn, or for the password.
+        ensure!(Instant::now() < until, "{}", timed_out(ANSWER));
         let server = match &connection.target {
-            Target::File { driver, path } if driver.protocol == Protocol::Duckdb => return duckdb::run(path, op),
-            Target::File { path, .. } => return sqlite::run(path, op),
+            Target::File { driver, path } if driver.protocol == Protocol::Duckdb => {
+                return duckdb::run(path, op, until)
+            }
+            Target::File { path, .. } => return sqlite::run(path, op, until),
             Target::Server(server) => server,
         };
         ensure!(
@@ -275,9 +444,16 @@ pub fn run(connection: &Connection, secrets: &Secrets, op: &Operation, access: A
             "{}",
             duolo_core::t("db.missingDetails")
         );
+        if server.ssh.is_some() {
+            trace::step("SSH tunnel");
+        }
+        let opening = Instant::now();
         // Held until the statement is done. A tunnel being opened doesn't count as the statement's time.
         let tunnel =
             server.ssh.as_ref().map(|ssh| tunnel::open(ssh, &secrets.ssh, &server.host, server.port)).transpose()?;
+        if let Some(ssh) = server.ssh.as_ref().filter(|_| Instant::now() >= until) {
+            return Err(tunnel::failed(ssh, timed_out(opening.elapsed())).into());
+        }
         start = Instant::now();
         let via = tunnel.as_ref().map(tunnel::Lease::address);
         let run = match server.driver.protocol {
@@ -291,7 +467,7 @@ pub fn run(connection: &Connection, secrets: &Secrets, op: &Operation, access: A
             Protocol::MysqlText => mysql_text::run,
             Protocol::Sqlite | Protocol::Duckdb => unreachable!("its target is a file"),
         };
-        run(server, via, &secrets.password, op).map_err(|e| {
+        run(server, via, &secrets.password, op, until).map_err(|e| {
             let refusal = tunnel.as_ref().and_then(tunnel::Lease::refusal);
             match (refusal, &server.ssh) {
                 (Some(why), Some(ssh)) => tunnel::failed(ssh, why).into(),
@@ -299,9 +475,12 @@ pub fn run(connection: &Connection, secrets: &Secrets, op: &Operation, access: A
             }
         })
     })();
-    let mut output = result.map_err(|e: anyhow::Error| match e.downcast::<Refusal>() {
-        Ok(refusal) => refusal,
-        Err(e) => Refusal::failed(format!("{e:#}")),
+    let mut output = result.map_err(|e: anyhow::Error| {
+        *cause = Some(cause_of(&e));
+        match e.downcast::<Refusal>() {
+            Ok(refusal) => refusal,
+            Err(e) => tls_refusal(&e).unwrap_or_else(|| Refusal::failed(format!("{e:#}"))),
+        }
     })?;
     output.only_cell();
     output.fit_reply();
@@ -369,6 +548,18 @@ mod tests {
 
     fn text(size: usize) -> Option<String> {
         Some("数".repeat(size / 3))
+    }
+
+    #[test]
+    fn a_failure_of_tls_says_what_to_do() {
+        let none = anyhow::Error::from(sqlx_core::Error::Tls("server does not support TLS".into()));
+        assert_eq!(tls_refusal(&none), Some(Refusal(duolo_core::t("db.noTls"))));
+        let untrusted = anyhow::Error::from(sqlx_core::Error::Tls("not trusted.".into()));
+        assert_eq!(
+            tls_refusal(&untrusted),
+            Some(Refusal(duolo_core::tf("db.tlsFailed", &[("detail", &"not trusted")])))
+        );
+        assert_eq!(tls_refusal(&anyhow::anyhow!("Access denied")), None);
     }
 
     #[test]

@@ -158,14 +158,14 @@ pub fn set_enabled(host: &HostState, on: bool) -> Result<()> {
     if on {
         // Before the sender may collect or send them.
         take_from_hosts(host);
-        reports.clear();
+        duolo_core::errors::forget(&reports);
     }
     Settings::update(&paths.settings_file(), |s| {
         s.error_reports = Some(on);
         s.error_reports_told = Some(true);
     })?;
     if !on {
-        reports.clear();
+        duolo_core::errors::forget(&reports);
     }
     Ok(())
 }

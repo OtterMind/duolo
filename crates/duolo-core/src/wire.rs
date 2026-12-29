@@ -617,6 +617,16 @@ pub struct AccountOverview {
     pub id: String,
     /// `default`, `duolo`, or the other app's name.
     pub source: String,
+    /// The name the user gave it on the desktop, shown instead of the email.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Its number when neither is known ("Account 2"), whatever its place in the list. Absent from an older desktop:
+    /// its place then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
+    /// The user left it out of switching automatically.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub email: String,
     /// Unknown when the agent can't tell.

@@ -23,8 +23,11 @@ pub fn refresh_path() -> bool {
     }
 }
 
-/// Only what is quick (the registry and npm's settings on Windows): before every environment check.
+/// Only what is quick (the registry and npm's settings on Windows, the usual install places elsewhere): before every
+/// environment check.
 pub fn refresh_quick() {
+    #[cfg(unix)]
+    crate::shell_env::refresh_dirs();
     #[cfg(windows)]
     windows::refresh(true);
 }
@@ -100,7 +103,7 @@ mod windows {
         files.extend(node.into_iter().chain(dirs.clone()).map(|d| d.join("etc").join("npmrc")));
         for file in files {
             let Ok(text) = std::fs::read(&file) else { continue };
-            dirs.extend(super::npmrc_dirs(&String::from_utf8_lossy(&text), &home, expand));
+            dirs.extend(super::npmrc_dirs(&String::from_utf8_lossy(&text), &home, "", expand));
         }
         dirs.into_iter().filter(|d| d.is_absolute() && d.is_dir()).collect()
     }
@@ -132,9 +135,13 @@ fn expand_percent(text: &str, var: impl Fn(&str) -> Option<String>) -> String {
 
 /// The folders an npm settings file (`.npmrc`, pnpm's `rc`) puts global commands in: `prefix` (npm) and
 /// `global-bin-dir` (pnpm). Values as npm reads them: quoted ones are JSON, `\\` is one backslash, `;` and `#` start a
-/// comment, `${NAME}` is a variable, `~/` the home folder.
-#[cfg(any(windows, test))]
-fn npmrc_dirs(text: &str, home: &std::path::Path, var: impl Fn(&str) -> Option<String>) -> Vec<std::path::PathBuf> {
+/// comment, `${NAME}` is a variable, `~/` the home folder. `bin`: the folder of `prefix` they are in, none on Windows.
+pub(crate) fn npmrc_dirs(
+    text: &str,
+    home: &std::path::Path,
+    bin: &str,
+    var: impl Fn(&str) -> Option<String>,
+) -> Vec<std::path::PathBuf> {
     let mut dirs = Vec::new();
     for line in text.trim_start_matches('\u{feff}').lines() {
         let Some((key, value)) = line.split_once('=') else { continue };
@@ -154,15 +161,15 @@ fn npmrc_dirs(text: &str, home: &std::path::Path, var: impl Fn(&str) -> Option<S
         if value.is_empty() || value.contains("${") {
             continue;
         }
-        dirs.push(match value.strip_prefix("~/").or_else(|| value.strip_prefix("~\\")) {
+        let dir = match value.strip_prefix("~/").or_else(|| value.strip_prefix("~\\")) {
             Some(rest) => home.join(rest),
-            None => value.into(),
-        });
+            None => std::path::PathBuf::from(value),
+        };
+        dirs.push(if key.trim() == "prefix" && !bin.is_empty() { dir.join(bin) } else { dir });
     }
     dirs
 }
 
-#[cfg(any(windows, test))]
 fn npmrc_value(value: &str) -> String {
     if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
         // Written by hand with single backslashes (`"D:\npm"`) it is no JSON, or one with a line break for `\n`: as it is.
@@ -201,7 +208,7 @@ mod tests {
 
     #[test]
     fn global_folders_are_read_from_npm_settings() {
-        let read = |text: &str| npmrc_dirs(text, Path::new("home"), var);
+        let read = |text: &str| npmrc_dirs(text, Path::new("home"), "", var);
         let is = |text: &str, dir: &str| assert_eq!(read(text), [PathBuf::from(dir)], "{text}");
         is("registry=https://registry.npmmirror.com\r\nprefix=D:\\nodejs\\node_global\r\n", r"D:\nodejs\node_global");
         is(r"prefix = D:\\nodejs\\node_global", r"D:\nodejs\node_global");

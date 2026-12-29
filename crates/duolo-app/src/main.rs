@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use duolo_core::errors::Program;
 use duolo_core::{Paths, UserError};
 use duolo_engine::Engine;
 #[cfg(unix)]
@@ -128,8 +129,13 @@ fn hold() {
     duolo_core::process::new_session();
     let mut args = std::env::args_os().skip(2);
     let (Some(socket), Some(build)) = (args.next(), args.next()) else { std::process::exit(2) };
+    // Its panics too: every agent's terminal ends with it.
+    if let Ok(paths) = Paths::discover() {
+        duolo_core::errors::install(&paths, Program::App);
+    }
     if let Err(err) = duolo_engine::kept::run_holder(std::path::Path::new(&socket), &build.to_string_lossy()) {
         eprintln!("holder: {err}");
+        duolo_core::errors::failed("holder.run", &err.into());
         std::process::exit(1);
     }
 }
@@ -149,7 +155,7 @@ fn main() {
     }
     // A built-in plugin's own process (`NativeEntry::own_process`), started by the plugin host: no window either.
     let args: Vec<_> = std::env::args_os().collect();
-    if let Some(code) = duolo_plugin_host::native_program::run_if_asked(&args, duolo_builtins::natives) {
+    if let Some(code) = duolo_plugin_host::native_program::run_if_asked(&args, Program::App, duolo_builtins::natives) {
         std::process::exit(i32::from(code != std::process::ExitCode::SUCCESS));
     }
     // `duolo` in an agent's conversation runs this program too (the script on its PATH adds `__cli`, see
@@ -172,13 +178,20 @@ fn main() {
     shell_env::start();
     let paths = match Paths::discover() {
         Ok(paths) => paths,
-        Err(err) => return cannot_start(&err),
+        Err(err) => {
+            duolo_core::i18n::apply_preference(duolo_core::settings::LANGUAGE_AUTO);
+            return cannot_start(&err);
+        }
     };
     platform::log_stderr(&paths.logs());
-    duolo_core::errors::install(&paths, duolo_core::errors::Program::App);
+    duolo_core::errors::install(&paths, Program::App);
+    duolo_core::errors::write_behind();
     let mut engine = match Engine::open(paths) {
         Ok(engine) => engine,
-        Err(err) => return cannot_start(&err),
+        Err(err) => {
+            duolo_core::i18n::apply_preference(duolo_core::settings::LANGUAGE_AUTO);
+            return cannot_start(&err);
+        }
     };
     duolo_cli::host_actions::register(&mut engine);
     duolo_host::agent_path::start();
@@ -190,7 +203,10 @@ fn main() {
         let bin = engine.paths().root().join("bin");
         match platform::install_cli(&bin, &platform::cli_program(exe.clone())) {
             Ok(()) => engine.set_cli_dir(bin),
-            Err(err) => eprintln!("cannot install the duolo command: {err}"),
+            Err(err) => {
+                eprintln!("cannot install the duolo command: {err}");
+                duolo_core::errors::failed("cli.install", &err.into());
+            }
         }
         // The agents that go on without Duolo run it too.
         engine.set_hook_program(platform::cli_program(exe));
@@ -216,7 +232,6 @@ fn main() {
             show_main_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         // 记住窗口的大小、位置和是否最大化，下次照原样打开（Warp、Orca 都这样）。
         // 不记"是否可见"：macOS 上关窗口只是隐藏，记下来下次启动窗口就出不来了。
         .plugin(
@@ -251,8 +266,12 @@ fn main() {
             }
             None => {}
         });
-    let app = builder
+    let built = builder
         .setup(|app| {
+            if let Err(err) = open_main_window(app) {
+                no_main_window(app, &err);
+                return Ok(());
+            }
             // A version downloaded before installs first, while nothing runs and the window is still hidden.
             updater::init(app.handle());
             agent_updates::init(app.handle());
@@ -287,6 +306,7 @@ fn main() {
             duolo_host::plugins::start(&host, ui.clone(), plugins::options());
             if let Err(e) = duolo_host::tools::listen(&host) {
                 eprintln!("tool listener: {e}");
+                duolo_core::errors::failed("tools.listen", &e);
             }
             let settings = duolo_core::Settings::load(&app.state::<AppState>().paths().settings_file());
             let voice = settings.as_ref().map_or(true, duolo_core::Settings::voice_enabled);
@@ -427,8 +447,13 @@ fn main() {
             commands::history_agents,
             commands::session_history,
             commands::import_session,
+            commands::orca_found,
+            commands::orca_scan,
+            commands::orca_import,
             commands::session_preview,
             commands::resume_command,
+            commands::first_start_pending,
+            commands::unrecorded_turns,
             commands::export_csv,
             commands::save_image,
             commands::save_image_file,
@@ -511,6 +536,7 @@ fn main() {
             commands::resume_earlier_session,
             commands::restart_agent,
             commands::set_task_account,
+            commands::follow_chosen_account,
             commands::fork_task,
             commands::open_shell,
             commands::open_launch_shell,
@@ -566,7 +592,15 @@ fn main() {
             commands::agent_accounts,
             commands::agent_models,
             commands::choose_account,
+            commands::rename_account,
+            commands::pause_account,
+            commands::order_accounts,
             commands::remove_account,
+            commands::set_usage_keys,
+            commands::removed_accounts,
+            commands::restore_accounts,
+            commands::account_signed_in,
+            commands::limit_reset_used,
             commands::reset_usage_limit,
             commands::auto_switch_account,
             commands::set_auto_switch_account,
@@ -653,8 +687,12 @@ fn main() {
             #[cfg(target_os = "macos")]
             platform::migrate_bundle_id(&context.config().identifier);
             context
-        })
-        .expect("cannot start Duolo");
+        });
+    let app = match built {
+        Ok(app) => app,
+        // Not a panic: without a console nobody would see one, and its record wouldn't say what failed.
+        Err(err) => return cannot_start(&err.into()),
+    };
 
     app.run(|app, event| match event {
         #[cfg(target_os = "macos")]
@@ -670,6 +708,7 @@ fn main() {
             // Nothing is left to end after `quit_now`; otherwise the system ends Duolo, not the user the agents.
             let leave = state.engine().take_leave();
             leave();
+            duolo_core::errors::settle();
         }
         _ => {}
     });
@@ -726,15 +765,55 @@ fn themed_background(app: &tauri::App) {
     }
 }
 
-/// 打不开数据目录（没有权限、磁盘只读……）：弹窗说明原因再退出，不然双击图标会毫无反应。
+/// The window described in tauri.conf.json, which says `"create": false`: Tauri panics when one it makes itself fails.
+fn open_main_window(app: &tauri::App) -> tauri::Result<()> {
+    for window in &app.config().app.windows {
+        tauri::WebviewWindowBuilder::from_config(app.handle(), window)?.build()?;
+    }
+    Ok(())
+}
+
+/// As [`cannot_start`], with the event loop running already.
+fn no_main_window(app: &tauri::App, err: &tauri::Error) {
+    eprintln!("duolo: no window: {err}");
+    duolo_core::errors::failure("app.start", "internal", Some(&format!("window.{}", part_of(err))));
+    duolo_core::errors::settle();
+    let message = UserError::CannotStart { detail: err.to_string() }.localized();
+    #[cfg(windows)]
+    {
+        let _ = app;
+        platform::alert("Duolo", &message);
+        std::process::exit(1);
+    }
+    #[cfg(not(windows))]
+    app.dialog().message(message).title("Duolo").kind(MessageDialogKind::Error).show(|_| std::process::exit(1));
+}
+
+/// The data folder can't be opened (no permission, a read-only disk), or the window system doesn't start: says why and
+/// ends, as otherwise opening Duolo would do nothing at all.
 fn cannot_start(err: &anyhow::Error) {
     eprintln!("duolo: {err:#}");
-    duolo_core::i18n::apply_preference(duolo_core::settings::LANGUAGE_AUTO);
+    match err.downcast_ref::<tauri::Error>() {
+        Some(err) => duolo_core::errors::failure("app.start", "internal", Some(&part_of(err))),
+        None => duolo_core::errors::failed("app.start", err),
+    }
+    duolo_core::errors::settle();
     let message = UserError::CannotStart { detail: format!("{err:#}") }.localized();
+    // The system's own message box: what failed may be what a window of Duolo's needs.
+    #[cfg(windows)]
+    platform::alert("Duolo", &message);
+    #[cfg(not(windows))]
+    show_and_exit(message);
+    std::process::exit(1);
+}
+
+/// Shows `message` in a dialog without the main window, and exits when it is closed.
+#[cfg(not(windows))]
+fn show_and_exit(message: String) {
     let mut context = context();
-    // 不开主窗口：没有数据，界面什么也显示不了。
+    // No main window: without data the UI has nothing to show.
     context.config_mut().app.windows.clear();
-    let shown = tauri::Builder::default()
+    let _ = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -743,8 +822,15 @@ fn cannot_start(err: &anyhow::Error) {
             Ok(())
         })
         .run(context);
-    if shown.is_err() {
-        std::process::exit(1);
+}
+
+/// The part of the window system that failed to start, for the record of it: never the error's text.
+fn part_of(err: &tauri::Error) -> String {
+    match err {
+        tauri::Error::PluginInitialization(plugin, _) => format!("plugin.{plugin}"),
+        tauri::Error::Runtime(_) => "runtime".into(),
+        tauri::Error::Io(err) => format!("io.{:?}", err.kind()),
+        _ => "other".into(),
     }
 }
 

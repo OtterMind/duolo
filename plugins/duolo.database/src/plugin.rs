@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use duolo_plugin_api::protocol::{
     method, CommandRunParams, ErrorCode, GrantInheritParams, GrantSetParams, GrantsGetParams, InitializeResult,
+    LogLevel::{Info, Warn},
     ProjectGrants, SecretSetParams, SecretValue, StorageKey, StorageKeys, StorageSetParams, StorageValue,
     ToolCallParams,
 };
@@ -250,7 +251,7 @@ impl Database {
                 Ok(old) => old,
                 Err(err) => {
                     let message = format!("skipping the connections of {project}: {}", err.message);
-                    self.host()?.log(duolo_plugin_api::protocol::LogLevel::Warn, &message);
+                    self.host()?.log(Warn, &message);
                     continue;
                 }
             };
@@ -390,13 +391,33 @@ impl Database {
         about: About,
     ) -> Result<Job, PluginError> {
         let (host, history, status) = (self.host()?.clone(), self.history.clone(), self.status.clone());
+        // Duolo has been waiting since then, also while the password is read.
+        let asked = duolo_plugin_api::native::asked();
         Ok(Box::new(move || {
-            let result = secrets(host.as_ref(), &c).and_then(|secrets| {
-                crate::run(&c, &secrets, &op, access).map_err(|e| match e.downcast::<crate::Refusal>() {
-                    Ok(user) => refused(user),
-                    Err(e) => failed(format!("{e:#}")),
+            let who = if task.is_some() { "an agent's" } else { "the user's" };
+            let what = match op.action {
+                Action::Schema => "table list",
+                Action::Query => "query",
+                Action::Execute => "change",
+            };
+            let result = secrets(host.as_ref(), &c)
+                .inspect_err(|err| {
+                    host.log(Warn, &format!("reading the password of {}: {}", about_target(&c), err.message));
                 })
-            });
+                .and_then(|secrets| {
+                    let ran = crate::traced(&c, &secrets, &op, access, asked);
+                    let steps = &ran.steps;
+                    // Its kind only: the server's words may quote the statement or the data.
+                    if let Some(cause) = &ran.cause {
+                        let text = format!("{who} {what} on {} failed: {cause} [{steps}]", about_target(&c));
+                        host.log(Warn, &text);
+                        // A slow or refused statement is the user's own; an answer the driver can't read isn't.
+                        if matches!(kind_of(cause), Kind::Ours(kind) if kind != TIMED_OUT) {
+                            record("statement", &c, cause);
+                        }
+                    }
+                    ran.result.map_err(told)
+                });
             let result = result.map(Arc::new);
             let Some(record_id) = record_id else {
                 return to_value(result?.as_ref());
@@ -551,6 +572,7 @@ impl Database {
         let mut library = self.library()?;
         library.push(c.clone());
         if let Err(err) = self.save_secrets(&c, secrets).and_then(|()| self.save_library(&library)) {
+            self.host()?.log(Warn, &format!("saving {}: {}", about_target(&c), err.message));
             let _ = self.forget_password(&c);
             return Err(err);
         }
@@ -586,6 +608,7 @@ impl Database {
         let library: Vec<Connection> =
             self.library()?.into_iter().map(|saved| if saved.id == old.id { c.clone() } else { saved }).collect();
         if let Err(err) = self.save_secrets(&c, secrets).and_then(|()| self.save_library(&library)) {
+            self.host()?.log(Warn, &format!("saving {}: {}", about_target(&c), err.message));
             // Unmoved, these are the ones the saved connection uses.
             if moved {
                 let _ = self.forget_password(&c);
@@ -630,7 +653,7 @@ impl Database {
     /// Connects once, remembers whether it worked, and says what it reached: the server's version and how
     /// many tables it has.
     fn check(&self, c: &Connection, secrets: &Secrets) -> Result<Value, PluginError> {
-        let result = check(c, secrets);
+        let result = check(self.host()?, c, secrets);
         self.status.lock().unwrap_or_else(|p| p.into_inner()).insert(c.id.clone(), result.is_ok());
         result
     }
@@ -654,9 +677,9 @@ impl Database {
         let secrets = self.resolve_secrets(old.as_ref(), &target, typed)?;
         let id = old.map(|c| c.id).unwrap_or_default();
         let c = Connection { id, name: String::new(), target, projects: Vec::new() };
-        let status = self.status.clone();
+        let (host, status) = (self.host()?.clone(), self.status.clone());
         Ok(Box::new(move || {
-            let result = check(&c, &secrets);
+            let result = check(&host, &c, &secrets);
             // Only a saved connection has a status; a new one is not in the list yet.
             if !c.id.is_empty() {
                 status.lock().unwrap_or_else(|p| p.into_inner()).insert(c.id.clone(), result.is_ok());
@@ -684,7 +707,7 @@ impl Database {
             std::thread::spawn(move || {
                 while client.installing() {
                     let text = format!("installing the client of {}", client.name());
-                    host.log(duolo_plugin_api::protocol::LogLevel::Info, &text);
+                    host.log(Info, &text);
                     std::thread::sleep(Duration::from_secs(60));
                 }
             });
@@ -741,7 +764,7 @@ impl Database {
         }
         if let Err(err) = self.revoke(project, id) {
             let message = format!("clearing the grants to {id} in {project}: {}", err.message);
-            self.host()?.log(duolo_plugin_api::protocol::LogLevel::Warn, &message);
+            self.host()?.log(Warn, &message);
         }
         Ok(())
     }
@@ -759,7 +782,7 @@ impl Database {
         // connections linked to their project and linking again starts from no access.
         let warn = |what: &str, err: PluginError| {
             if let Ok(host) = self.host() {
-                host.log(duolo_plugin_api::protocol::LogLevel::Warn, &format!("{what}: {}", err.message));
+                host.log(Warn, &format!("{what}: {}", err.message));
             }
         };
         if let Err(err) = self.forget_queries(c) {
@@ -867,9 +890,141 @@ fn client_of(args: &Value) -> Result<&'static crate::client::Client, PluginError
 const CHECK: Duration = Duration::from_secs(24);
 
 /// Connects and asks for the server's version and its tables: a connection is saved only when it works.
-fn check(c: &Connection, secrets: &Secrets) -> Result<Value, PluginError> {
-    let (c, secrets) = (c.clone(), secrets.clone());
-    within(CHECK, move || reach(&c, &secrets))
+fn check(host: &Arc<dyn HostApi>, c: &Connection, secrets: &Secrets) -> Result<Value, PluginError> {
+    let (host, c, secrets) = (host.clone(), c.clone(), secrets.clone());
+    within(CHECK, move || {
+        let mut notes = Vec::new();
+        let result = reach(&host, &c, &secrets, &mut notes);
+        let failed = result.is_err();
+        // Apart, as it takes seconds the user needn't wait for.
+        std::thread::spawn(move || {
+            notes.into_iter().for_each(|note| note.tell(host.as_ref(), &c));
+            // Behind a jump host only that one can tell.
+            if let Target::Server(server) = &c.target {
+                if failed && server.ssh.is_none() {
+                    let found = crate::probe::probe(server);
+                    host.log(Warn, &format!("reaching the {} server: {found}", server.driver.kind));
+                }
+            }
+        });
+        result
+    })
+}
+
+/// A connection for the log: its kind and settings, not its name, address or account.
+fn about_target(c: &Connection) -> String {
+    match &c.target {
+        Target::File { driver, .. } => driver.kind.into(),
+        Target::Server(s) => format!(
+            "{} ({}, port {}, TLS {}{})",
+            s.driver.kind,
+            crate::probe::host_kind(&s.host),
+            s.port,
+            if s.tls { "on" } else { "off" },
+            if s.ssh.is_some() { ", over SSH" } else { "" },
+        ),
+    }
+}
+
+const TIMED_OUT: &str = "timed_out";
+
+/// A failure's kind for the records sent to Duolo's developers (docs/error-reporting.md): a word of Duolo's own, or the
+/// server's error number.
+#[derive(Debug, PartialEq, Eq)]
+enum Kind {
+    /// May well be Duolo's fault, or its driver's: the developers are told.
+    Ours(&'static str),
+    /// A wrong password, a server that is off or can't be reached: only counted.
+    Theirs(String),
+}
+
+/// Whether `code` is a server's error number or an SQLSTATE (`42P01`): anything else a server sends in its place could be
+/// a word of the user's.
+fn is_code(code: &str) -> bool {
+    let digits = code.strip_prefix('-').unwrap_or(code);
+    let number = !digits.is_empty() && digits.len() <= 10 && digits.bytes().all(|b| b.is_ascii_digit());
+    let state = code.len() == 5 && code.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_uppercase());
+    number || state && code.bytes().any(|b| b.is_ascii_digit())
+}
+
+/// `cause` as `crate::cause_of` tells it.
+fn kind_of(cause: &str) -> Kind {
+    let word = |text: &str| text.split_whitespace().next().unwrap_or_default().to_string();
+    if let Some(step) = cause.strip_prefix("timed out: ") {
+        // Most servers that don't answer at all are off, or behind a firewall.
+        match step.starts_with("connect") {
+            true => Kind::Theirs("timed_out.connecting".into()),
+            false => Kind::Ours(TIMED_OUT),
+        }
+    } else if cause.starts_with("unexpected answer") {
+        Kind::Ours("unexpected_answer")
+    } else if cause.starts_with("the driver crashed") {
+        Kind::Ours("crashed")
+    } else if let Some(number) = cause.strip_prefix("server error ") {
+        let number = word(number);
+        Kind::Theirs(if is_code(&number) { format!("server.{number}") } else { "other".into() })
+    } else if let Some(kind) = cause.strip_prefix("network: ") {
+        Kind::Theirs(format!("network.{}", word(kind)))
+    } else {
+        Kind::Theirs(if cause == "TLS" { "tls" } else { "other" }.into())
+    }
+}
+
+/// Records that `what` failed on a connection, by the kind of database and of failure alone.
+fn record(what: &str, c: &Connection, cause: &str) {
+    let (code, kind) = match kind_of(cause) {
+        // A server with very many tables is slow to list them.
+        Kind::Ours(TIMED_OUT) if what == "tables" => ("plain", TIMED_OUT.into()),
+        Kind::Ours(kind) => ("internal", kind.to_string()),
+        Kind::Theirs(kind) => ("plain", kind),
+    };
+    let cause = format!("{}.{kind}", c.target.driver().kind);
+    duolo_core::errors::failure(&format!("plugin.{PLUGIN_ID}.{what}"), code, Some(&cause));
+}
+
+/// An error's words without what the connection names: a server repeats the account and the address it sees.
+fn without_names(c: &Connection, text: &str) -> String {
+    let file = |path: &std::path::Path| {
+        [Some(path.as_os_str()), path.file_name(), path.file_stem()]
+            .into_iter()
+            .flatten()
+            .map(|name| (name.to_string_lossy().into_owned(), "[file]"))
+            .collect::<Vec<_>>()
+    };
+    let mut names = vec![(c.name.clone(), "[name]")];
+    match &c.target {
+        Target::File { path, .. } => names.extend(file(path)),
+        Target::Server(s) => {
+            names.extend([(s.host.clone(), "[host]"), (s.user.clone(), "[user]"), (s.database.clone(), "[database]")]);
+            if let Some(ssh) = &s.ssh {
+                names.push((ssh.host.clone(), "[host]"));
+                names.extend(ssh.user.clone().map(|user| (user, "[user]")));
+                names.extend(ssh.key.iter().flat_map(|key| file(key)));
+            }
+        }
+    }
+    // Oracle and Db2 repeat a name in capitals.
+    names.extend(names.clone().into_iter().map(|(name, with)| (name.to_uppercase(), with)));
+    names.retain(|(name, _)| !name.trim().is_empty());
+    names.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
+    // However short ("app", "crm"), which `private` would leave: these are this connection's own.
+    let text = names
+        .iter()
+        .fold(text.to_owned(), |text, (name, with)| duolo_core::redact::replace_word(&text, name.trim(), with));
+    duolo_core::redact::private(&text, &[])
+}
+
+/// A statement's error, as the panel or the agent gets it.
+fn told(e: anyhow::Error) -> PluginError {
+    match e.downcast::<crate::Refusal>() {
+        Ok(user) => refused(user),
+        Err(e) => failed(format!("{e:#}")),
+    }
+}
+
+/// The thread at work on it is gone without an answer.
+fn ended() -> PluginError {
+    refused(crate::Refusal(duolo_core::tf("db.driverCrashed", &[("detail", &"panic")])))
 }
 
 /// What `work` answers, unless it takes too long. It ends by itself then, as every step of it has a limit of its own.
@@ -884,42 +1039,128 @@ fn within(
     answer.recv_timeout(most).unwrap_or_else(|e| {
         Err(match e {
             std::sync::mpsc::RecvTimeoutError::Timeout => refused(crate::Refusal::failed(crate::timed_out(most))),
-            std::sync::mpsc::RecvTimeoutError::Disconnected => failed("the check ended without an answer"),
+            std::sync::mpsc::RecvTimeoutError::Disconnected => ended(),
         })
     })
 }
 
-fn reach(c: &Connection, secrets: &Secrets) -> Result<Value, PluginError> {
-    let begun = std::time::Instant::now();
-    let run = |action, sql: &str| {
-        let op = Operation {
-            action,
-            offset: 0,
-            cell: None,
-            search: String::new(),
-            sql: sql.into(),
-            params: vec![],
-            table: None,
-            schema: None,
-        };
-        crate::run(c, secrets, &op, Access::Read).map_err(|e| match e.downcast::<crate::Refusal>() {
-            Ok(user) => refused(user),
-            Err(e) => failed(format!("{e:#}")),
-        })
+/// Asking whether the account is a superuser.
+const ROLE: &str = "role";
+
+/// What trying a connection has to say in the log. Told once the outcome is handed over: Duolo answers each line, and
+/// waiting for that must not count as the server's time.
+struct Note {
+    level: duolo_plugin_api::protocol::LogLevel,
+    text: String,
+    /// What failed and its cause, to record.
+    failed: Option<(&'static str, String)>,
+}
+
+impl Note {
+    fn tell(self, host: &dyn HostApi, c: &Connection) {
+        host.log(self.level, &self.text);
+        if let Some((what, cause)) = self.failed {
+            record(what, c, &cause);
+        }
+    }
+}
+
+/// One of Duolo's own statements on a connection being tried. An error comes with whether the statement ran out of time.
+fn attempt(
+    c: &Connection,
+    secrets: &Secrets,
+    what: &str,
+    action: Action,
+    sql: &str,
+) -> (Result<crate::Output, (PluginError, bool)>, Note) {
+    let op = Operation {
+        action,
+        offset: 0,
+        cell: None,
+        search: String::new(),
+        sql: sql.into(),
+        params: vec![],
+        table: None,
+        schema: None,
     };
-    let first = run(Action::Query, c.target.driver().version)?;
-    let tables = run(Action::Schema, "")?;
-    // Only told: not knowing is no reason to refuse the connection, nor is having no time left to ask.
-    let superuser = c.target.driver().protocol == Protocol::Postgres
-        && begun.elapsed() + crate::TIMEOUT < CHECK
-        && run(Action::Query, "SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user")
-            .is_ok_and(|out| out.rows.first().is_some_and(|row| row[0].as_deref() == Some("true")));
+    let ran = crate::traced(c, secrets, &op, Access::Read, std::time::Instant::now());
+    let (about, steps) = (about_target(c), ran.steps);
+    match ran.result.map_err(told) {
+        Ok(out) => {
+            (Ok(out), Note { level: Info, text: format!("trying {about}: {what} read [{steps}]"), failed: None })
+        }
+        Err(e) => {
+            // The statement is Duolo's own, so the server's words quote nothing of the user's.
+            let (cause, words) = (ran.cause.unwrap_or_else(|| "other".into()), without_names(c, &e.message));
+            let text = format!("trying {about}: {what} failed: {cause} [{steps}]: {words}");
+            let slow = kind_of(&cause) == Kind::Ours(TIMED_OUT);
+            // Without the role the connection works all the same.
+            let note = match what == ROLE {
+                true => Note { level: Info, text, failed: None },
+                false => {
+                    let part = if action == Action::Schema { "tables" } else { "connect" };
+                    Note { level: Warn, text, failed: Some((part, cause)) }
+                }
+            };
+            (Err((e, slow)), note)
+        }
+    }
+}
+
+fn reach(
+    host: &Arc<dyn HostApi>,
+    c: &Connection,
+    secrets: &Secrets,
+    notes: &mut Vec<Note>,
+) -> Result<Value, PluginError> {
+    let begun = std::time::Instant::now();
+    let (first, note) = attempt(c, secrets, "version", Action::Query, c.target.driver().version);
+    notes.push(note);
+    let first = first.map_err(|(e, _)| e)?;
     let text = first.rows.first().and_then(|row| row.first().cloned().flatten()).unwrap_or_default();
+    let found = format!("trying {}: it is version {text}", c.target.driver().kind);
+    notes.push(Note { level: Info, text: found, failed: None });
+    let tables = tables_within(CHECK.saturating_sub(begun.elapsed() + Duration::from_secs(1)), host, c, secrets)?;
+    // Only told: not knowing is no reason to refuse the connection, nor is having no time left to ask.
+    let superuser = c.target.driver().protocol == Protocol::Postgres && begun.elapsed() + crate::TIMEOUT < CHECK && {
+        let sql = "SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user";
+        let (role, note) = attempt(c, secrets, ROLE, Action::Query, sql);
+        notes.push(note);
+        role.is_ok_and(|out| out.rows.first().is_some_and(|row| row[0].as_deref() == Some("true")))
+    };
     // "16.2 (Debian 16.2-1)" → "16.2".
     let version = text.split_whitespace().next().unwrap_or_default();
-    Ok(
-        json!({ "version": version, "tables": tables.rows.len(), "truncated":tables.truncated, "elapsedMs": first.elapsed_ms, "superuser": superuser }),
-    )
+    Ok(json!({
+        "version": version,
+        "tables": tables.as_ref().map(|t| t.rows.len()),
+        "truncated": tables.is_some_and(|t| t.truncated),
+        "elapsedMs": first.elapsed_ms,
+        "superuser": superuser,
+    }))
+}
+
+/// The connection's tables, or `None` when listing them runs out of time: the connection works all the same, and a
+/// server with very many of them must not be refused.
+fn tables_within(
+    most: Duration,
+    host: &Arc<dyn HostApi>,
+    c: &Connection,
+    secrets: &Secrets,
+) -> Result<Option<crate::Output>, PluginError> {
+    use std::sync::mpsc::RecvTimeoutError;
+    let (tx, listed) = std::sync::mpsc::channel();
+    let (host, c, secrets) = (host.clone(), c.clone(), secrets.clone());
+    std::thread::spawn(move || {
+        let (tables, note) = attempt(&c, &secrets, "table list", Action::Schema, "");
+        let _ = tx.send(tables);
+        note.tell(host.as_ref(), &c);
+    });
+    match listed.recv_timeout(most) {
+        Ok(Ok(tables)) => Ok(Some(tables)),
+        Ok(Err((_, true))) | Err(RecvTimeoutError::Timeout) => Ok(None),
+        Ok(Err((e, false))) => Err(e),
+        Err(RecvTimeoutError::Disconnected) => Err(ended()),
+    }
 }
 
 /// The same server and account, whose saved password may be kept when other settings change. The way there counts:
@@ -978,7 +1219,7 @@ impl NativePlugin for Database {
     fn activate(&mut self, host: Arc<dyn HostApi>) -> Result<InitializeResult, PluginError> {
         self.host = Some(host);
         if let Err(err) = self.tidy() {
-            self.host()?.log(duolo_plugin_api::protocol::LogLevel::Warn, &format!("moving old connections: {err}"));
+            self.host()?.log(Warn, &format!("moving old connections: {err}"));
         }
         Ok(InitializeResult { commands: COMMANDS.iter().map(|c| c.to_string()).collect(), ..Default::default() })
     }
@@ -1197,6 +1438,10 @@ mod tests {
         legacy: Mutex<Value>,
         /// Methods, or keys, that fail, as a full disk or a locked credential store would.
         failing: Mutex<Vec<&'static str>>,
+        /// `warn: …`
+        logged: Mutex<Vec<String>>,
+        /// How long Duolo takes to answer a line for the log.
+        slow_log: Duration,
     }
 
     impl HostApi for FakeHost {
@@ -1204,6 +1449,9 @@ mod tests {
             // A project on another host (WSL): Duolo keeps no grants for it.
             if name.starts_with("grants/") && params["project"] == "remote" {
                 return Err(PluginError::new(ErrorCode::CommandFailed, "on another host"));
+            }
+            if name == method::LOG {
+                std::thread::sleep(self.slow_log);
             }
             let key = params["key"].as_str().unwrap_or_default();
             if self.failing.lock().unwrap().iter().any(|f| *f == name || *f == key) {
@@ -1268,7 +1516,12 @@ mod tests {
                     let agent = json!({"kind":"test","name":"Test"});
                     json!({"rev":1,"tasks":[{"id":3,"project":"shop","updatedAt":1,"title":"Test","status":"idle","writer":agent,"reviewer":agent}]})
                 }
-                method::LOG => Value::Null,
+                method::LOG => {
+                    let line =
+                        format!("{}: {}", params["level"].as_str().unwrap(), params["message"].as_str().unwrap());
+                    self.logged.lock().unwrap().push(line);
+                    Value::Null
+                }
                 other => panic!("the database plugin does not call {other}"),
             })
         }
@@ -1279,6 +1532,173 @@ mod tests {
         let mut plugin = Database::default();
         plugin.activate(host.clone()).unwrap();
         (plugin, host)
+    }
+
+    #[test]
+    fn a_failure_is_recorded_by_its_kind_alone() {
+        assert_eq!(kind_of("timed out: run"), Kind::Ours("timed_out"));
+        assert_eq!(kind_of("timed out: connect and sign in"), Kind::Theirs("timed_out.connecting".into()));
+        assert_eq!(kind_of("unexpected answer"), Kind::Ours("unexpected_answer"));
+        assert_eq!(kind_of("the driver crashed"), Kind::Ours("crashed"));
+        assert_eq!(kind_of("server error 1045 (28000)"), Kind::Theirs("server.1045".into()));
+        assert_eq!(kind_of("server error 42P01"), Kind::Theirs("server.42P01".into()));
+        assert_eq!(kind_of("server error -2501"), Kind::Theirs("server.-2501".into()));
+        assert_eq!(kind_of("server error private_db"), Kind::Theirs("other".into()));
+        assert_eq!(kind_of("server error CRMDB"), Kind::Theirs("other".into()));
+        assert_eq!(
+            kind_of("network: ConnectionRefused (os error 61)"),
+            Kind::Theirs("network.ConnectionRefused".into())
+        );
+        assert_eq!(kind_of("TLS"), Kind::Theirs("tls".into()));
+        assert_eq!(kind_of("anything else, private too"), Kind::Theirs("other".into()));
+    }
+
+    #[test]
+    fn a_connections_own_names_are_left_out_however_short() {
+        let of = |target: Value| -> Connection {
+            serde_json::from_value(json!({ "id": "c", "name": "Shop", "target": target })).unwrap()
+        };
+        let server = of(json!({"kind":"mysql","host":"db","port":3306,"database":"crm","user":"app","tls":false}));
+        let said = "Access denied for user 'app'@'10.1.2.3' to database 'CRM' on db, not apple";
+        assert_eq!(
+            without_names(&server, said),
+            "Access denied for user '[user]'@'[ip]' to database '[database]' on [host], not apple"
+        );
+        let file = of(json!({"kind":"sqlite","path":"/Users/jane/My Data/big shop.db"}));
+        let text = without_names(&file, "cannot open /Users/jane/My Data/big shop.db: big shop.db is locked");
+        assert_eq!(text, "cannot open [file]: [file] is locked");
+    }
+
+    /// With a server that turns everyone away as MySQL does (`Access denied`), naming the account.
+    #[test]
+    fn a_failed_connection_is_logged_without_its_names() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for tcp in listener.incoming() {
+                let said = b"\xff\x15\x04#28000Access denied for user 'shopkeeper'@'janes-mac' to 'warehouse'";
+                let mut tcp = tcp.unwrap();
+                tcp.write_all(&[said.len() as u8, 0, 0, 0]).unwrap();
+                tcp.write_all(said).unwrap();
+            }
+        });
+        let (mut db, host) = start(json!({}));
+        let target = json!({"kind":"mysql","host":"127.0.0.1","port":port,"database":"warehouse","user":"shopkeeper","tls":false});
+        let err = run(&mut db, "test", json!({"target":target,"password":"open-sesame"})).unwrap_err();
+        assert!(err.message.contains("shopkeeper"), "the user sees it as it is: {}", err.message);
+        // What the probe found comes a moment later.
+        let reached = || host.logged.lock().unwrap().iter().any(|l| l.contains("reaching the mysql server"));
+        let begun = std::time::Instant::now();
+        while !reached() && begun.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let log = host.logged.lock().unwrap().join("\n");
+        assert!(log.contains("version failed: server error 1045 (28000) [connect: find the address "), "{log}");
+        assert!(log.contains(" ms, connect and sign in "), "{log}");
+        assert!(log.contains("greeted after") && log.contains("by error 1045"), "{log}");
+        for private in ["shopkeeper", "warehouse", "janes-mac", "open-sesame"] {
+            assert!(!log.contains(private), "{private}: {log}");
+        }
+    }
+
+    #[test]
+    fn a_table_list_that_fails_is_no_slow_one_however_long_the_log_takes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shop.db");
+        std::fs::write(&path, "not a database, and long enough to have a header of one".repeat(20)).unwrap();
+        let c: Connection =
+            serde_json::from_value(json!({"id":"c","name":"Shop","target":{"kind":"sqlite","path":path}})).unwrap();
+        let host: Arc<dyn HostApi> = Arc::new(FakeHost { slow_log: Duration::from_secs(4), ..FakeHost::default() });
+        let listed = tables_within(Duration::from_secs(2), &host, &c, &Secrets::default());
+        assert!(listed.is_err(), "{listed:?}");
+    }
+
+    #[test]
+    fn a_change_duolo_gave_up_on_while_it_waited_its_turn_is_not_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shop.db");
+        rusqlite::Connection::open(&path).unwrap().execute_batch("CREATE TABLE t (n INTEGER)").unwrap();
+        let mut db = Database::default();
+        db.activate(Arc::new(FakeHost::default())).unwrap();
+        let target = json!({"kind":"sqlite","path":path});
+        let id = run(&mut db, "add", json!({"projects":[],"name":"Shop","target":target,"password":""})).unwrap();
+        let mut insert =
+            || run(&mut db, "run", json!({"id":id,"operation":{"action":"execute","sql":"INSERT INTO t VALUES (1)"}}));
+        let now = std::time::Instant::now();
+        let Some(long_ago) = now.checked_sub(crate::ANSWER) else { return };
+        duolo_plugin_api::native::set_asked(long_ago);
+        assert!(insert().is_err());
+        duolo_plugin_api::native::set_asked(now);
+        insert().unwrap();
+        let rows: i64 =
+            rusqlite::Connection::open(&path).unwrap().query_row("SELECT count(*) FROM t", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 1);
+    }
+
+    #[test]
+    fn a_statement_ends_before_duolo_stops_waiting_for_it() {
+        // Takes connections and never says a word.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let kinds = ["mysql", "starrocks", "postgres", "sqlserver", "dameng", "clickhouse"];
+        for (kind, tls) in kinds.into_iter().flat_map(|kind| [(kind, false), (kind, true)]) {
+            let c: Connection = serde_json::from_value(json!({"id":"c","name":"Shop","target":{
+                "kind":kind,"host":"127.0.0.1","port":port,"database":"shop","user":"app","tls":tls
+            }}))
+            .unwrap();
+            let op: Operation = serde_json::from_value(json!({"action":"execute","sql":"DELETE FROM t"})).unwrap();
+            let secrets = Secrets { password: "x".into(), ssh: String::new() };
+            // Reading the password and the SSH tunnel took this long.
+            let begun = std::time::Instant::now();
+            let Some(asked) = begun.checked_sub(crate::ANSWER - Duration::from_secs(1)) else { return };
+            let ran = crate::traced(&c, &secrets, &op, Access::Write, asked);
+            assert!(ran.result.is_err());
+            assert!(begun.elapsed() < Duration::from_secs(4), "{kind}, TLS {tls}: {:?}", begun.elapsed());
+        }
+    }
+
+    #[test]
+    fn only_a_number_from_clickhouse_is_its_error_code() {
+        use std::io::{Read, Write};
+        for (code, cause) in [("private_db", "other"), ("60", "server error 60"), ("159", "timed out: request")] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            std::thread::spawn(move || {
+                let (mut tcp, _) = listener.accept().unwrap();
+                let _ = tcp.read(&mut [0; 4096]);
+                let head =
+                    format!("HTTP/1.1 500 Error\r\nX-ClickHouse-Exception-Code: {code}\r\nContent-Length: 4\r\n");
+                tcp.write_all(format!("{head}Connection: close\r\n\r\nfail").as_bytes()).unwrap();
+                // Closing with some of the request unread would throw the answer away.
+                tcp.shutdown(std::net::Shutdown::Write).unwrap();
+                let _ = tcp.read_to_end(&mut Vec::new());
+            });
+            let c: Connection = serde_json::from_value(json!({"id":"c","name":"Shop","target":{
+                "kind":"clickhouse","host":"127.0.0.1","port":port,"database":"shop","user":"app","tls":false
+            }}))
+            .unwrap();
+            let op: Operation = serde_json::from_value(json!({"action":"query","sql":"SELECT 1"})).unwrap();
+            let ran = crate::traced(&c, &Secrets::default(), &op, Access::Read, std::time::Instant::now());
+            assert_eq!(ran.cause.as_deref(), Some(cause));
+        }
+    }
+
+    #[test]
+    fn a_failed_statement_is_logged_without_its_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shop.db");
+        std::fs::write(&path, "").unwrap();
+        let (mut db, host) = start(json!({}));
+        let add = json!({"projects":[],"name":"Shop","target":{"kind":"sqlite","path":path},"password":""});
+        let id = run(&mut db, "add", add).unwrap();
+        let sql = json!({"action":"query","sql":"SELECT 'a private value' FROM no_such_table"});
+        run(&mut db, "run", json!({"id":id,"operation":sql})).unwrap_err();
+        let log = host.logged.lock().unwrap().join("\n");
+        assert!(log.contains("warn: the user's query on sqlite failed: "), "{log}");
+        for private in ["private value", "no_such_table", "shop.db"] {
+            assert!(!log.contains(private), "{private}: {log}");
+        }
     }
 
     fn run(plugin: &mut Database, command: &str, args: Value) -> Result<Value, PluginError> {

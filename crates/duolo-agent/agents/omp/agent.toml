@@ -18,6 +18,10 @@ bin_dirs = ["~/.local/bin", "{PI_INSTALL_DIR}", "{LOCALAPPDATA}/omp"]
 update_args = ["update"]
 npm = "@oh-my-pi/pi-coding-agent"
 
+[account]
+# Built on Pi: its own /login, as Orca does; not yet run here.
+login_command = "/login"
+
 [start]
 # Pi's option (OMP is built on Pi). Not yet seen in a live turn here; Orca (1.4.301) hands its standing instructions over this way.
 instructions_args = ["--append-system-prompt", "{instructions}"]

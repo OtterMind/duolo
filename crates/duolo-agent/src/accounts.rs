@@ -6,6 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
+use duolo_core::process::OneShot;
+
 use crate::manifest::AppSpec;
 
 /// 一个账号。
@@ -58,6 +60,30 @@ pub(crate) fn imported(spec: &AppSpec, expand: impl Fn(&str) -> PathBuf) -> Vec<
     found.into_iter().map(|dir| Account { dir: Some(dir), source: AccountSource::App(spec.name.clone()) }).collect()
 }
 
+/// What makes a command of an agent run as one of its accounts: the variables the user gave the agent in Settings, then
+/// the account's, and the arguments right after the command. Only [`crate::Plugin::run_as`] makes one, and every command
+/// line is completed with it, so none can leave a part out.
+#[derive(Debug, Clone)]
+pub struct RunAs {
+    pub(crate) vars: Vec<(String, String)>,
+    pub(crate) args: Vec<String>,
+}
+
+impl RunAs {
+    /// Completes the arguments and the variables of a launch.
+    pub fn launch(&self, args: &mut Vec<String>, env: &mut Vec<(String, String)>) {
+        args.splice(0..0, self.args.iter().cloned());
+        env.extend(self.vars.iter().cloned());
+    }
+
+    /// Completes a command that runs once.
+    pub fn command(&self, mut command: OneShot) -> OneShot {
+        command.argv.splice(1..1, self.args.iter().cloned());
+        command.env.extend(self.vars.iter().cloned());
+        command
+    }
+}
+
 /// 在 Duolo 里添加的账号：`root` 下每个文件夹一个，按名字（添加的先后）排序。
 pub(crate) fn own(root: &Path) -> Vec<Account> {
     let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
@@ -66,25 +92,85 @@ pub(crate) fn own(root: &Path) -> Vec<Account> {
     dirs.into_iter().map(|dir| Account { dir: Some(dir), source: AccountSource::Duolo }).collect()
 }
 
-/// 准备新账号的文件夹：`share` 里的（对话记录等）链接到默认文件夹 `home` 里的同名文件，换了账号还能接着以前的对话。
-/// 默认文件夹里还没有的不链接（它会在新账号的文件夹里自己建）。Windows 上建链接要额外的权限，不链接。
+/// Prepares a new account's folder: what `share` names (conversations and so on) links to the same in the default
+/// folder `home`. A trailing slash declares a directory to create before the first session. Other missing paths
+/// are left alone. Not on Windows, where links need a permission of their own.
 pub(crate) fn prepare(dir: &Path, home: &Path, share: &[String]) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
     for name in share {
-        let (target, link) = (home.join(name), dir.join(name));
-        if target.exists() && std::fs::symlink_metadata(&link).is_err() {
-            std::os::unix::fs::symlink(&target, &link)?;
-        }
+        share_path(dir, home, name)?;
     }
     #[cfg(not(unix))]
     let _ = (home, share);
     Ok(())
 }
 
+/// Add a missing link without changing an existing link or a directory the account has started using privately.
+#[cfg(unix)]
+pub(crate) fn share_path(dir: &Path, home: &Path, name: &str) -> std::io::Result<()> {
+    let path = name.trim_end_matches('/');
+    let (target, link) = (home.join(path), dir.join(path));
+    if link.symlink_metadata().is_ok() {
+        return Ok(());
+    }
+    if name.ends_with('/') {
+        std::fs::create_dir_all(&target)?;
+    } else if !target.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = link.parent().filter(|p| *p != dir) {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::os::unix::fs::symlink(target, link)
+}
+
+/// Whether the folders `share` declares (conversations and so on) are the same ones in `dir` as in the default folder
+/// `home`, whoever linked them.
+pub(crate) fn is_shared(dir: &Path, home: &Path, share: &[String]) -> bool {
+    let same = |name: &String| match (dir.join(name).canonicalize(), home.join(name).canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    let mut folders = share.iter().filter(|name| name.ends_with('/')).peekable();
+    folders.peek().is_some() && folders.all(same)
+}
+
+/// Deletes `name` in an account's `folder`, unless it is reached through a link: that is another folder's.
+pub(crate) fn delete_in(folder: &Path, name: &str) -> std::io::Result<()> {
+    let path = folder.join(name);
+    let Ok(meta) = path.symlink_metadata() else { return Ok(()) };
+    if !path.parent().unwrap_or(folder).canonicalize()?.starts_with(folder.canonicalize()?) {
+        return Ok(());
+    }
+    if meta.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_is_shared_only_through_a_link_to_the_default_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (home, dir) = (tmp.path().join("default"), tmp.path().join("account"));
+        let share = ["sessions/", "archived/", "history.jsonl"].map(String::from);
+        for name in ["sessions", "archived"] {
+            std::fs::create_dir_all(home.join(name)).unwrap();
+        }
+        std::fs::create_dir_all(dir.join("archived")).unwrap();
+        std::os::unix::fs::symlink(home.join("sessions"), dir.join("sessions")).unwrap();
+        assert!(!is_shared(&dir, &home, &share), "one of them is its own");
+        std::fs::remove_dir(dir.join("archived")).unwrap();
+        assert!(!is_shared(&dir, &home, &share), "one of them is missing");
+        std::os::unix::fs::symlink(home.join("archived"), dir.join("archived")).unwrap();
+        assert!(is_shared(&dir, &home, &share));
+        assert!(!is_shared(&dir, &home, &share[2..]), "nothing says that conversations are");
+    }
 
     #[test]
     fn finds_accounts_and_shares_history() {
@@ -98,7 +184,7 @@ mod tests {
             name: "App".into(),
             macos: vec!["{root}/app/profiles/*/home".into()],
             linux: vec!["{root}/app/profiles/*/home".into()],
-            windows: Vec::new(),
+            ..Default::default()
         };
         let expand = |p: &str| PathBuf::from(p.replace("{root}", &root.display().to_string()));
         let found = imported(&spec, expand);
@@ -109,11 +195,22 @@ mod tests {
         let home = root.join("home");
         std::fs::create_dir_all(home.join("projects")).unwrap();
         let dir = root.join("own/1");
-        prepare(&dir, &home, &["projects".into(), "missing".into()]).unwrap();
+        std::fs::create_dir_all(home.join("app/chats")).unwrap();
+        prepare(&dir, &home, &["projects".into(), "missing".into(), "app/chats".into()]).unwrap();
+        assert_eq!(std::fs::read_link(dir.join("app/chats")).unwrap(), home.join("app/chats"));
+        assert!(!dir.join("app").is_symlink(), "only what is shared in it");
         assert_eq!(std::fs::read_link(dir.join("projects")).unwrap(), home.join("projects"));
         assert!(!dir.join("missing").exists());
         // 再准备一次不出错。
         prepare(&dir, &home, &["projects".into()]).unwrap();
+        // Only what is in the folder itself is deleted.
+        std::fs::write(home.join("projects/login"), "default's").unwrap();
+        std::fs::create_dir(dir.join("tokens")).unwrap();
+        std::fs::write(dir.join("tokens/a"), "x").unwrap();
+        for name in ["projects/login", "tokens", "missing"] {
+            delete_in(&dir, name).unwrap();
+        }
+        assert!(home.join("projects/login").is_file() && !dir.join("tokens").exists());
         assert_eq!(own(&root.join("own")), [Account { dir: Some(dir), source: AccountSource::Duolo }]);
     }
 }

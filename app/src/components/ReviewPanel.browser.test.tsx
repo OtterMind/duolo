@@ -206,6 +206,22 @@ describe("Re-review", () => {
     expect(writer.querySelector("[title]")?.getAttribute("title")).toContain("Reviewer 2 can't be limited to reading");
   });
 
+  it("says how the running review really runs, once that is known", async () => {
+    const plugin = { id: "reviewer-a", reviews: true, reviewsReadOnly: true } as unknown as AgentPlugin;
+    vi.spyOn(api, "agentPlugins").mockResolvedValue([plugin]);
+    await loadPlugins();
+    const note = (reviewingReadOnly: boolean | null) => {
+      document.body.innerHTML = "";
+      renderPanel(many, "done", null, { ...task, reviewingSince: 1_700_000_000, reviewingReadOnly });
+      const text = document.body.textContent ?? "";
+      act(() => root!.unmount());
+      return text.includes("Reviewer A can't be limited to reading");
+    };
+    expect(note(null)).toBe(false);
+    expect(note(true)).toBe(false);
+    expect(note(false)).toBe(true);
+  });
+
   it("keeps every reviewer reachable from the top pane of a split at its shortest", () => {
     const start = vi.spyOn(api, "startReview").mockResolvedValue();
     renderPanel(many, "done", 140);

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ChevronRight, Copy, Download, LogIn, ShieldAlert } from "lucide-react";
 
 import { useT } from "../i18n";
-import { canSetUp, type AgentOption } from "../lib/agents";
+import { agentIssue, agentRank, canSetUp, type AgentOption } from "../lib/agents";
 import { composing } from "../lib/platform";
 import { pluginOf } from "../lib/plugins";
 import { requestSetup } from "../lib/setup";
@@ -32,13 +32,12 @@ export function AgentList({
 }) {
   const t = useT();
   const [expanded, setExpanded] = useState(false);
-  // Folded behind one row: those not installed, except the one picked and those whose app is installed.
-  const kept = (a: AgentOption) => a.installed || a.id === selected || !!a.app;
+  // Keep the current selection visible even if it has since been uninstalled.
+  const kept = (a: AgentOption) => agentRank(a) < 2 || a.id === selected;
   const folded = agents.filter((a) => !kept(a)).length;
   // With none installed, every one is shown: picking one to install is the only thing to do here.
   const showMissing = expanded || folded < FOLD_MISSING || agents.every((a) => !a.installed);
-  const rank = (a: AgentOption) => (a.installed ? 0 : a.app ? 1 : 2);
-  const ordered = [...agents].sort((a, b) => rank(a) - rank(b));
+  const ordered = [...agents].sort((a, b) => agentRank(a) - agentRank(b));
   const shown = showMissing ? ordered : ordered.filter(kept);
   return (
     <>
@@ -60,18 +59,10 @@ export function AgentList({
               {a.id === selected && <Check size={13} strokeWidth={2} />}
             </button>
           ) : (
-            <div key={a.id} className="menu-item is-disabled" title={t("newTask.notInstalled")}>
+            <div key={a.id} className="menu-item is-disabled" title={agentIssue(t, a)}>
               <AgentIcon kind={a.id} size={14} />
               <span>{a.name}</span>
-              <span className="meta">
-                {a.tooOld
-                  ? t("newTask.tooOld", a.tooOld)
-                  : a.app
-                    ? t("newTask.appInstalled", { app: a.app })
-                    : a.part
-                      ? t("env.partInstalled", a.part)
-                      : t("newTask.notInstalled")}
-              </span>
+              <span className="meta">{agentIssue(t, a, "menu")}</span>
               <span className="grow" />
               {a.install && <CopyCommand command={a.install} />}
               {canSetUp(a) && <SetupButton agent={a} />}

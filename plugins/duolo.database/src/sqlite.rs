@@ -9,19 +9,19 @@ use rusqlite::limits::Limit;
 use rusqlite::types::{Value, ValueRef};
 use rusqlite::{params_from_iter, Batch, Connection, OpenFlags};
 
-use super::{hex, statement, Output, Paging, MAX_ROW, TIMEOUT};
+use super::{deadline, hex, left, statement, Output, Paging, MAX_ROW};
 
-pub(super) fn run(path: &Path, op: &Operation) -> Result<Output> {
+pub(super) fn run(path: &Path, op: &Operation, until: Instant) -> Result<Output> {
     ensure!(path.is_absolute() && path.is_file(), "{}", duolo_core::tf("db.fileMissing", &[("database", &"SQLite")]));
     let write = op.action == Action::Execute;
     let flags = if write { OpenFlags::SQLITE_OPEN_READ_WRITE } else { OpenFlags::SQLITE_OPEN_READ_ONLY };
     // 不接收 URI 或 CREATE 标志；文件不存在时不能悄悄建一个空数据库。
     let mut db = Connection::open_with_flags(path, flags)?;
-    db.busy_timeout(TIMEOUT)?;
+    let deadline = deadline(until);
+    db.busy_timeout(left(deadline)?)?;
     db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;")?;
     db.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_ROW as i32)?;
     db.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
-    let deadline = Instant::now() + TIMEOUT;
     db.progress_handler(1000, Some(move || Instant::now() >= deadline));
     if !write {
         return execute(&db, op);

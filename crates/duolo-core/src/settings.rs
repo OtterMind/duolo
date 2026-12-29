@@ -15,6 +15,22 @@ use crate::store::{load_json, save_json};
 /// 跟随系统语言。
 pub const LANGUAGE_AUTO: &str = "auto";
 
+/// What the user set for one account.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AccountNote {
+    /// The name it goes by; empty for who is signed in.
+    pub name: String,
+    /// Left out when switching automatically; the user can still pick it.
+    pub paused: bool,
+    /// Taken off Duolo's list, for a sign-in that isn't Duolo's to delete (this computer's own, another app's).
+    pub removed: bool,
+    /// Which values the user saved for reading its usage, by variable name. The values themselves are in the system's
+    /// credential store, never here.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub usage_keys: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -33,6 +49,11 @@ pub struct Settings {
     pub accounts: BTreeMap<String, String>,
     #[serde(default)]
     pub account_version: String,
+    /// What the user set for accounts, by agent (plugin id), then account (its folder, empty for the default one).
+    pub account_notes: BTreeMap<String, BTreeMap<String, AccountNote>>,
+    /// An agent's accounts in the order the user gave them, which is also the one they are switched in. Those not in it
+    /// come after, in the order they were added.
+    pub account_order: BTreeMap<String, Vec<String>>,
     /// 一个账号的额度用完时自动换下一个账号接着做；没有设置过时开着。
     pub auto_switch_account: Option<bool>,
     /// 自动换账号时，上下文太大就开新会话接着做，不接回原来的会话；没有设置过时开着。
@@ -249,6 +270,8 @@ impl Default for Settings {
             surface: None,
             account_version: String::new(),
             accounts: Default::default(),
+            account_notes: Default::default(),
+            account_order: Default::default(),
             auto_switch_account: None,
             fresh_session_on_switch: None,
             notify_needs_you: None,
@@ -537,9 +560,30 @@ impl Settings {
         self.agent_args.get(agent).and_then(|text| split_args(text)).unwrap_or_default()
     }
 
-    /// 这种 Agent 多设的环境变量。
-    pub fn env_for(&self, agent: &str) -> Vec<(String, String)> {
-        self.agent_env.get(agent).into_iter().flatten().map(|(k, v)| (k.clone(), v.clone())).collect()
+    /// The variables the user gave this kind of agent.
+    pub fn env_for(&self, agent: &str) -> UserEnv {
+        UserEnv(self.agent_env.get(agent).into_iter().flatten().map(|(k, v)| (k.clone(), v.clone())).collect())
+    }
+}
+
+/// The variables the user gave an agent in Settings. Whatever runs the agent as an account, or looks for that account's
+/// data, asks for them: they may name another folder, signed in as somebody else. A type of its own, which only
+/// [`Settings::env_for`] fills, so a caller without them doesn't compile rather than looking in the wrong place.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UserEnv(Vec<(String, String)>);
+
+impl UserEnv {
+    /// Only those whose name `keep` accepts.
+    pub fn only(&self, keep: impl Fn(&str) -> bool) -> Self {
+        Self(self.0.iter().filter(|(name, _)| keep(name)).cloned().collect())
+    }
+}
+
+impl std::ops::Deref for UserEnv {
+    type Target = [(String, String)];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
     }
 }
 

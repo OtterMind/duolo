@@ -15,6 +15,10 @@ command = "command-code"
 default = "npm install -g command-code"
 npm = "command-code"
 
+[account]
+# From its documentation (quickstart); not yet run here.
+login_args = ["login"]
+
 [start]
 # Skips its first-run trust question, which would take the first message.
 always_args = ["--trust"]

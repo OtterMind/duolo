@@ -208,8 +208,8 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
         }
 
         /**
-         * How the agent went on after running out of usage: [note] is `switched`, `back`, `failed` or `waiting`
-         * ([resetsAt]: Unix ms, when known). A switch to a new session is said by [Fresh].
+         * How the agent went on when its account couldn't: [note] is `switched`, `signedOut` (switched, as the sign-in
+         * expired), `back`, `failed`, `waiting` or `waitingSignedOut` ([resetsAt]: Unix ms, when known). A switch to a new session is said by [Fresh].
          */
         data class Account(override val seq: Long, val note: String, val resetsAt: Long?) : Item
 
@@ -315,7 +315,12 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
                 // A new session that started is said by Fresh; one that didn't is said here.
                 is TaskEvent.Kind.AccountSwitched -> if (!kind.fresh || !kind.resumed) {
                     endGroup()
-                    val note = if (!kind.resumed) "failed" else if (kind.from == kind.to) "back" else "switched"
+                    val note = when {
+                        !kind.resumed -> "failed"
+                        kind.from == kind.to -> "back"
+                        kind.signedOut -> "signedOut"
+                        else -> "switched"
+                    }
                     list += Item.Account(event.seq, note, null)
                     at[event.seq] = event.at
                 }
@@ -331,7 +336,7 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
                 }
                 is TaskEvent.Kind.NoAccountLeft -> {
                     endGroup()
-                    list += Item.Account(event.seq, "waiting", kind.resetsAt)
+                    list += Item.Account(event.seq, if (kind.signedOut) "waitingSignedOut" else "waiting", kind.resetsAt)
                     at[event.seq] = event.at
                 }
                 is TaskEvent.Kind.Rewound -> {

@@ -69,6 +69,7 @@ pub(crate) fn save_call(paths: &Paths, task: TaskId, detail: &ToolDetail) {
     }
     if let Err(err) = append(&path, detail) {
         eprintln!("cannot keep a tool call of task {}: {err:#}", task.0);
+        duolo_core::errors::failed("chat.write", &err);
     }
 }
 
@@ -86,6 +87,7 @@ pub(crate) fn read_call(paths: &Paths, task: TaskId, id: &str) -> Option<ToolDet
 pub(crate) fn save_point(paths: &Paths, task: TaskId, point: &Point) {
     if let Err(err) = append(&points_file(paths, task), point) {
         eprintln!("cannot keep a point of task {}: {err:#}", task.0);
+        duolo_core::errors::failed("chat.write", &err);
     }
 }
 

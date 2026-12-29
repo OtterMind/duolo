@@ -350,9 +350,11 @@ impl Desk for AppDesk {
             }
             m::REVIEW_START => {
                 let p: p::ReviewStartParams = parse(params)?;
+                let kind = p.reviewer.map(duolo_core::AgentKind);
+                duolo_engine::ops::find_reviewer(engine, p.task, kind.as_ref());
                 let mut engine = state.engine();
-                match p.reviewer {
-                    Some(kind) => engine.review_with(p.task, duolo_core::AgentKind(kind))?,
+                match kind {
+                    Some(kind) => engine.review_with(p.task, kind)?,
                     None => engine.start_review(p.task)?,
                 }
                 Ok(serde_json::Value::Null)
@@ -397,8 +399,8 @@ impl Desk for AppDesk {
     fn ask_agent(&self, prompt: &str) -> Result<String, String> {
         use duolo_core::process::{output_within, Prompted};
         // Taken out under the lock, run without it: an answer takes seconds.
-        let agent =
-            self.runtime().map_err(|e| e.localized())?.engine().quick_agent().ok_or("no agent for small jobs")?;
+        let runtime = self.runtime().map_err(|e| e.localized())?;
+        let agent = duolo_engine::ops::quick_agent(&runtime.engine).ok_or("no agent for small jobs")?;
         let asked = Prompted::new(&agent, Some(prompt)).ok_or("the agent takes no prompt")?;
         let (status, out) = output_within(asked, ASK_TIMEOUT).map_err(|e| e.to_string())?;
         if status.success() {

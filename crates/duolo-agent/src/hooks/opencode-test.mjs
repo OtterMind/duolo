@@ -50,8 +50,35 @@ await send("session.created", { info: { id: "child", parentID: "s" } });
 await send("session.created", { info: { id: "s" } });
 await send("permission.asked", { sessionID: "s", permission: "edit", metadata, patterns: ["src/*"] });
 await send("session.error", { sessionID: "s", error: { name: "provider.auth" } });
+await send("session.status", { sessionID: "s", status: { type: "busy" } });
+await send("session.status", { sessionID: "s", status: { type: "retry", action: { reason: "account_rate_limit" } } });
+// Nothing it says counts until it was tried again, and then once.
+const part = (more) => send("message.part.updated", { part: { sessionID: "s", type: "text", ...more } });
+await part({ text: "from before" });
+await send("session.status", { sessionID: "s", status: { type: "busy" } });
+await part({ text: "" });
+await part({ type: "step-start" });
+await part({ text: "Going on" });
+await part({ text: "Going on with it" });
 await v1["tool.execute.before"]({ ...tool, callID: "t" }, { args: input });
 await v1["tool.execute.after"]({ ...tool, callID: "t" });
+
+// The commands it runs get the user's folders back, only when an account's took their place.
+const shell = { env: {} };
+await v1["shell.env"]({}, shell);
+assert.deepEqual(shell.env, {});
+process.env.XDG_DATA_HOME = "/accounts/1";
+process.env.XDG_STATE_HOME = "/accounts/1/state";
+process.env.OPENCODE_DB = "/accounts/1/opencode/opencode.db";
+process.env.DUOLO_USER_DATA_HOME = "/home/me/.local/share";
+await v1["shell.env"]({}, shell);
+assert.deepEqual(shell.env, { XDG_DATA_HOME: "/home/me/.local/share" });
+let before;
+await plugin.setup({ location: other, shell: { hook: async (name, fn) => { before = [name, fn]; } } });
+const made = { env: { XDG_DATA_HOME: "/accounts/1", XDG_STATE_HOME: "/accounts/1/state", OPENCODE_DB: process.env.OPENCODE_DB, OPENCODE_AUTH_CONTENT: "", PATH: "/bin" } };
+before[1](made);
+assert.equal(before[0], "create.before");
+assert.deepEqual(made.env, { XDG_DATA_HOME: "/home/me/.local/share", PATH: "/bin" });
 
 process.env.DUOLO_HOOK_PID = "another-process";
 const nested = await import("./duolo-hooks.mjs?nested");

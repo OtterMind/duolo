@@ -1007,6 +1007,12 @@ public struct AccountOverview: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     /// `default`, `duolo`, or the other app's name.
     public var source: String
+    /// The name the user gave it on the computer, shown instead of the email; empty for none.
+    public var name: String
+    /// Its number when neither is known ("Account 2"); nil from an older computer: its place in the list then.
+    public var number: Int?
+    /// The user left it out of switching automatically.
+    public var paused: Bool
     public var email: String
     public var signedIn: Bool?
     public var chosen: Bool
@@ -1029,6 +1035,9 @@ public struct AccountOverview: Codable, Hashable, Sendable, Identifiable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         source = try c.value(.source, or: "")
+        name = try c.value(.name, or: "")
+        number = try c.decodeIfPresent(Int.self, forKey: .number)
+        paused = try c.value(.paused, or: false)
         email = try c.value(.email, or: "")
         signedIn = try c.decodeIfPresent(Bool.self, forKey: .signedIn)
         chosen = try c.value(.chosen, or: false)

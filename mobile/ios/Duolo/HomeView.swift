@@ -72,13 +72,17 @@ struct HomeView: View {
             .background(Palette.bg)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Route.self) { route in
+                // `.id`: a notification tapped with another task open replaces the page at the same depth. SwiftUI would
+                // keep that page and only change its id: no `onAppear`, so the task was never opened (it spun until opened
+                // again), and what was typed for the other task stayed in its input.
                 switch route {
-                case .task(let id): TaskView(id: id)
+                case .task(let id): TaskView(id: id).id(id)
                 case .automation(let id):
                     AutomationDetailView(id: id) {
                         showAllProjects(for: $0)
                         path.append(.task($0))
                     }
+                    .id(id)
                 }
             }
         }

@@ -199,6 +199,7 @@ fn forget(engine: &Mutex<Engine>, due: &Due) {
     });
     if let Err(err) = removed {
         eprintln!("review watch: cannot end the watch of {}: {err:#}", due.watch.url);
+        duolo_core::errors::failed("review_watch.save", &err);
     }
 }
 
@@ -277,7 +278,10 @@ fn look(engine: &Mutex<Engine>, due: &Due, notify: &dyn Fn(TaskId, &str, &str)) 
                 news.retain(|c| *c != Change::Failed);
                 news.push(Change::SentToFix);
             }
-            Err(err) => eprintln!("review watch: cannot send the failed checks of {}: {err:#}", review.url),
+            Err(err) => {
+                eprintln!("review watch: cannot send the failed checks of {}: {err:#}", review.url);
+                duolo_core::errors::failed("review_watch.send", &err);
+            }
         }
     }
     let number = format!("{}{}", if review.forge == duolo_git::Forge::GitLab { "!" } else { "#" }, review.number);

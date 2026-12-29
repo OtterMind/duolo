@@ -30,6 +30,7 @@ import { AccountSettings } from "./AccountSettings";
 import { AgentSettings } from "./AgentSettings";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { ErrorReportSettings } from "./ErrorReports";
+import { OrcaMigration, useOrcaFound } from "./OrcaMigration";
 import { PhoneSettings } from "./PhoneSettings";
 import { HostSettings } from "./SshSettings";
 import { StorageLocation } from "./StorageLocation";
@@ -54,6 +55,7 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
     "access.microphone",
     "access.disk",
     "access.files",
+    "orca.title",
     "settings.notifications",
     "settings.notifyNeedsYou",
     "settings.notifyDone",
@@ -82,7 +84,7 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
     "update.agentCheck",
     "settings.agentVersions",
   ],
-  accounts: ["account.autoSwitch", "account.freshSession", "account.add", "usage.title"],
+  accounts: ["account.autoSwitch", "account.freshSession", "account.add", "account.others", "setup.signIn", "usage.title"],
   voice: ["settings.voiceOn", "settings.hotkey", "settings.voiceWords"],
   phone: ["phone.pair", "phone.paired", "phone.localhost", "phone.hidePreviews"],
   hosts: ["ssh.title", "ssh.intro", "ssh.ports", "host.viewLog", "settings.wsl"],
@@ -132,7 +134,7 @@ export function SettingsDialog({
   const accountPlugins = useAccountPlugins();
   const ref = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
-  const hasAccounts = allPlugins().some((p) => p.accounts);
+  const hasAccounts = allPlugins().some((p) => p.accounts || p.hasAccount);
   // Groups, each under its own heading: the app, agents and their accounts, input and the phone, plugins and about.
   const groups: { title: MessageKey; items: { id: Tab; label: string; icon: typeof Mic }[] }[] = [
     {
@@ -286,7 +288,7 @@ export function SettingsDialog({
             {tab === "voice" && <Voice onError={onError} />}
             {tab === "phone" && <PhoneSettings onError={onError} />}
             {tab === "hosts" && <HostSettings onError={onError} />}
-            {tab === "accounts" && <AccountSettings key={accountPlugins.revision} onError={onError} />}
+            {tab === "accounts" && <AccountSettings key={accountPlugins.revision} env={env} onRefreshEnv={onRefreshEnv} onError={onError} />}
             {tab === "agents" && <AgentSettings env={env} onRefreshEnv={onRefreshEnv} onError={onError} />}
             {tab === "plugins" && <PluginSettings onError={onError} />}
           </div>
@@ -322,6 +324,8 @@ function General({ env, onError, accessPath }: { env: Check[] | null; onError(er
   const [worktree, setWorktree] = useState<boolean | null>(null);
   const [openAside, setOpenAside] = useState(filesOpenAside);
   const installed = agentOptions(env).filter((a) => a.installed);
+  const orca = useOrcaFound();
+  const [moving, setMoving] = useState(false);
 
   useEffect(() => {
     api.projectsByRecent().then(setByRecent, onError);
@@ -529,6 +533,18 @@ function General({ env, onError, accessPath }: { env: Check[] | null; onError(er
           </label>
         )}
       </div>
+      {orca && (
+        <div className="settings-card">
+          <div className="settings-row">
+            <span className="grow">
+              {t("orca.title")}
+              <span className="settings-hint">{t("orca.hint")}</span>
+            </span>
+            <button className="btn small" onClick={() => setMoving(true)}>{t("orca.open")}</button>
+          </div>
+        </div>
+      )}
+      {moving && <OrcaMigration onClose={() => setMoving(false)} />}
       {dispatch && <BotSettings env={env} onError={onError} />}
       {/* Duolo's notification channels; plugins only decide when to remind (`notify/task`). */}
       {!__WEB__ && (

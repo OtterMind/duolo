@@ -15,7 +15,19 @@ default = "npm install -g @google/gemini-cli"
 npm = "@google/gemini-cli"
 
 [account]
+# No command for it: its own /auth, as Orca does.
+login_command = "/auth"
 usage = "gemini"
+# Several accounts, a GEMINI_CLI_HOME each, with a .gemini folder in it: a Google sign-in is in its oauth_creds.json.
+# Not sharing settings.json: signing in writes the way to sign in there, which would change the default account's.
+home_env = "GEMINI_CLI_HOME"
+home = "~"
+login_file = { file = ".gemini/oauth_creds.json", optional = true, name_file = ".gemini/google_accounts.json", name = "/active" }
+sign_in = [".gemini/oauth_creds.json", ".gemini/google_accounts.json"]
+share = [
+  ".gemini/tmp/", ".gemini/history/", ".gemini/projects.json", ".gemini/GEMINI.md", ".gemini/commands",
+  ".gemini/skills", ".gemini/agents", ".gemini/extensions",
+]
 
 [history]
 format = "gemini"
@@ -90,6 +102,8 @@ interrupt = "\u001B"
 
 # Chat mode: `gemini --acp`, the same sessions as the terminal.
 [chat]
+# The first to answer ACP's initialize with these arguments (0.32.1 doesn't); an older one runs in the terminal.
+minimum_version = "0.33.0"
 protocol = "acp"
 # Its entry in the ACP Registry, which Settings then doesn't offer again.
 registry = "gemini"

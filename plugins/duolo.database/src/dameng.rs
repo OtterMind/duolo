@@ -19,7 +19,7 @@ use tokio::net::TcpStream;
 use tokio::time::{timeout_at, Instant};
 
 use super::guard::one_query;
-use super::{hex, statement, timed_out, Output, Paging, MAX_BYTES, TIMEOUT};
+use super::{deadline, hex, statement, timed_out, trace, Output, Paging, MAX_BYTES, TIMEOUT};
 use crate::model::{Action, Operation, Server};
 
 // Dameng's own schemas are left out. `owner` is the schema, which a user may have several of.
@@ -66,7 +66,7 @@ impl Session {
     async fn open(s: &Server, via: Option<SocketAddr>, password: &str, read_only: bool) -> Result<Self> {
         let tcp = match via {
             Some(tunnel) => TcpStream::connect(tunnel).await?,
-            None => TcpStream::connect((s.host.trim(), s.port)).await?,
+            None => crate::dial::dial(&s.host, s.port).await?,
         };
         tcp.set_nodelay(true)?;
         let keys = DhKeyPair::generate();
@@ -166,7 +166,7 @@ impl Session {
         let frame = self.codec.decode(raw, startup)?;
         if frame.ret_code() < 0 && frame.ret_code() != ROWS_LEFT {
             let e = msg::parse_error(&frame, self.encoding);
-            bail!("{} ({})", e.message.trim(), e.code);
+            bail!(crate::ServerError::new(format!("{} ({})", e.message.trim(), e.code), e.code));
         }
         Ok(frame)
     }
@@ -182,7 +182,8 @@ impl Session {
     ) -> Result<Output> {
         let frame = self.ask(msg::alloc_request()).await?;
         let (id, base_name) = msg::parse_alloc(&frame)?;
-        let seconds = left.saturating_duration_since(Instant::now()).as_secs().max(1) as i32;
+        // Rounded up: the time limit here comes first, whose error says what it is.
+        let seconds = left.saturating_duration_since(Instant::now()).as_secs() as i32 + 1;
         let frame = self
             .ask(msg::prepare_request(
                 id,
@@ -373,14 +374,22 @@ fn bind(wanted: &ParamDesc, value: Json, encoding: Encoding) -> Result<(ExecPara
     Ok((ExecParamType { io_type: 0, col_type, prec, scale }, data))
 }
 
-pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) -> Result<Output> {
+pub(super) fn run(
+    s: &Server,
+    via: Option<SocketAddr>,
+    password: &str,
+    op: &Operation,
+    until: std::time::Instant,
+) -> Result<Output> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let deadline = Instant::now() + TIMEOUT;
+    let deadline = Instant::from_std(deadline(until));
     let work = async {
         // A read-only session refuses changes itself, but one statement can hold several, the first of which might
         // end that: so a read is also held to one query.
         let read = op.action != Action::Execute;
+        trace::step("connect and sign in");
         let mut session = Session::open(s, via, password, read).await?;
+        trace::step("run");
         let schema = s.database.trim();
         if !schema.is_empty() {
             let set = format!("SET SCHEMA \"{}\"", schema.replace('"', "\"\""));
@@ -403,9 +412,10 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
         }
         Ok(out)
     };
-    let Ok(result) = runtime.block_on(async { timeout_at(deadline, work).await }) else {
-        bail!(timed_out(TIMEOUT));
-    };
+    let result = runtime.block_on(async { timeout_at(deadline, work).await });
+    // Looking up a name can't be stopped, and isn't waited for.
+    runtime.shutdown_background();
+    let Ok(result) = result else { bail!(timed_out(TIMEOUT)) };
     result
 }
 

@@ -313,6 +313,48 @@ it("does not recreate or reconnect a closed shell when a stale snapshot remounts
   }
 });
 
+it("draws dim text at half strength on a light page, on the terminal's background and on a cell's own", async () => {
+  const ref = { task: 16, agent: 0 };
+  const root = document.documentElement;
+  root.style.setProperty("--bg", "#ffffff"); // fixed: a light theme
+  root.style.setProperty("--term-foreground", "#202020"); // fixed: the same
+  const host = document.body.appendChild(document.createElement("div"));
+  host.style.cssText = "width: 600px; height: 300px";
+  const unmount = mount(ref, host);
+  const { term, webgl } = terminalFor(ref)!;
+  try {
+    term.resize(20, 5);
+    // Solid blocks, so the middle of a cell is the text's color whatever the font.
+    await new Promise<void>((resolve) => term.write("\x1b[2m██\x1b[48;2;240;240;240m██\x1b[0m██\r\n", resolve));
+    const canvas = webgl!.canvases.find((c) => c.getContext("webgl2"))!;
+    // The canvas over a white page. It can only be read right after it is drawn.
+    const shown = () => new Promise<number[]>((resolve) => {
+      const drawn = term.onRender(() => {
+        drawn.dispose();
+        const page = document.createElement("canvas");
+        page.width = canvas.width;
+        page.height = canvas.height;
+        const context = page.getContext("2d")!;
+        context.fillStyle = "white";
+        context.fillRect(0, 0, page.width, page.height);
+        context.drawImage(canvas, 0, 0);
+        const cell = { width: canvas.width / term.cols, height: canvas.height / term.rows };
+        resolve([0, 2, 4].map((x) => context.getImageData(Math.floor((x + 0.5) * cell.width), Math.floor(cell.height / 2), 1, 1).data[0]));
+      });
+      term.refresh(0, term.rows - 1);
+    });
+    const near = (value: number) => expect.closeTo(value, -1); // within 5 of 255
+    // Halfway from #202020 to white, halfway from #202020 to #f0f0f0, and #202020 itself.
+    await expect.poll(shown).toEqual([near(0x90), near(0x88), near(0x20)]);
+  } finally {
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+    root.style.removeProperty("--bg");
+    root.style.removeProperty("--term-foreground");
+  }
+});
+
 it("gives the WebGL context back when taken out or while the window is hidden", async () => {
   const ref = { task: 15, agent: 0 };
   const host = document.body.appendChild(document.createElement("div"));

@@ -8,6 +8,21 @@ command = "pi"
 default = "npm install -g @earendil-works/pi-coding-agent"
 # 查最新版本用（设置的"关于"）；不管用什么方式装的，版本号都和 npm 上的一致。
 npm = "@earendil-works/pi-coding-agent"
+# CLN's `pi`, which prints digits of pi (Homebrew's `cln`).
+namesakes = ["/Cellar/cln/"]
+
+[account]
+# `pi auth login` wants the provider named (1.6.0): its own /login, as Orca does.
+login_command = "/login"
+# Several accounts, a PI_CODING_AGENT_DIR each: the sign-ins (one per provider) are in its auth.json.
+home_env = "PI_CODING_AGENT_DIR"
+home = "~/.pi/agent"
+login_file = { file = "auth.json" }
+sign_in = ["auth.json"]
+share = [
+  "sessions/", "settings.json", "models.json", "mcp.json", "keybindings.json", "AGENTS.md", "extensions", "skills",
+  "prompts", "themes", "tools", "npm", "git",
+]
 
 [start]
 prompt = "argument"

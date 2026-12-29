@@ -11,17 +11,15 @@ use crate::view::{self, Snapshot};
 use crate::HostState;
 
 /// One round of the snapshot loop, under the engine lock: takes in what other processes changed, then builds the
-/// snapshot and collects the new task events.
-pub fn poll(engine: &mut Engine, projects_by_recent: bool) -> (Snapshot, Vec<TaskEvent>) {
+/// snapshot and collects the new task events. What waits to be delivered goes in [`deliver_messages`], woken here.
+pub fn poll(host: &HostState, engine: &mut Engine, projects_by_recent: bool) -> (Snapshot, Vec<TaskEvent>) {
     // `duolo new` or the terminal UI may have just changed a task.
     engine.sync();
     engine.retry_failed_resumes();
     engine.retry_restarts();
     engine.poll_reviews();
-    // Messages the command line and the dispatch bot left for tasks (`duolo send`, approved plans). They may start an
-    // agent: not before the login shell's first read settled (a few seconds at most), so it has the user's variables.
-    if duolo_core::process::wait_for_shell_env(std::time::Duration::ZERO) {
-        engine.deliver_inbox();
+    if engine.has_deliveries() {
+        host.deliveries.raise();
     }
     let events = engine.poll_events();
     (view::snapshot(engine, projects_by_recent), events)
@@ -44,6 +42,7 @@ pub fn write_live(writer: &mut LiveWriter, paths: &Paths, snapshot: &Snapshot) {
     });
     if let Err(err) = writer.write(paths, tasks) {
         eprintln!("live: {err:#}");
+        duolo_core::errors::failed("live.write", &err);
     }
 }
 
@@ -74,6 +73,22 @@ pub(crate) fn wait_for_round(
     }
 }
 
+/// Messages the command line and the dispatch bot left for tasks (`duolo send`, approved plans), given to their agents
+/// until `stopped`. A loop of its own: they may start an agent, whose version is asked first, which takes a moment.
+pub fn deliver_messages(host: &HostState, stopped: impl Fn() -> bool) {
+    // Agents start with the user's variables.
+    duolo_core::process::await_shell_env();
+    while !stopped() {
+        if !duolo_engine::ops::deliver_messages(&host.engine).is_empty() {
+            host.changed();
+        }
+        host.deliveries.wait(DELIVERIES_EVERY);
+    }
+}
+
+/// Its look when nothing woke it.
+const DELIVERIES_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Starts the plans the bot submitted that need no approval (see `duolo_engine::dispatch::start_pending`).
 /// Called about once a second in a loop of its own: creating worktrees takes seconds.
 pub fn start_plans(host: &HostState) {
@@ -87,6 +102,7 @@ pub fn run_due(host: &HostState) {
     duolo_engine::automation::run_due(&host.engine);
     duolo_engine::patrol::run_due(&host.engine);
     duolo_engine::wake::run_due(&host.engine);
+    crate::quota_wait::check_failures(host);
     crate::quota_wait::resume_due(host);
 }
 

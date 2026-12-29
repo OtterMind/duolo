@@ -33,16 +33,18 @@ mod live;
 pub mod models;
 mod notes;
 pub mod ops;
+mod orca;
 pub mod patrol;
 mod permissions;
 mod prompt;
-mod quota_wait;
+mod quota;
 mod restart;
 mod review;
 pub mod review_watch;
 mod reviewer;
 mod scratch;
 pub use scratch::QUICK_PROJECT;
+mod release;
 mod setup;
 mod shells;
 mod status;
@@ -56,7 +58,7 @@ mod updates;
 pub mod usage;
 mod waiting;
 
-pub use accounts::{account_status, account_token, AccountStatus};
+pub use accounts::{account_status, account_token, AccountList, AccountReader, AccountStatus};
 pub use automation::AutomationDraft;
 pub use changes::LineComment;
 pub use duolo_agent::custom::{CustomAgent, NewAgent};
@@ -65,14 +67,15 @@ pub use duolo_chat::{BackgroundTask, CommandInfo, ContextUse, Draft, Login, Logi
 pub use duolo_git::DiffStat;
 pub use duolo_pty::{terminal_directory, OutputSink, Session, Shown, Size, Watcher};
 pub use engine::{project_repos, repo_name, repos_in, Closed, Closing, Engine, NewTask, OutsideStamp, TaskOptions};
-pub use env::{check_environment, check_location, Check, CheckKind};
+pub use env::{agent_usable, agent_usable_now, check_environment, check_location, Check, CheckKind, ChosenAccounts};
 pub use handoff::{LOG_LIMIT, LOG_MESSAGE_CHARS};
 pub use live::{Digest, DigestPrompt, FreshSession, Switched};
 pub use permissions::chat_permissions;
-pub use quota_wait::QuotaWait;
+pub use quota::{Cause, LimitCheck, Next, QuotaWait, WaitCheck, WaitStep};
 pub use restart::RestartMarks;
 pub use setup::{
-    helpers, npm_install_of, signed_in, start_copy_update, start_fix, start_login_command, start_setup, SetupStep,
+    helpers, npm_install_of, start_copy_update, start_fix, start_limit_reset, start_login_command, start_setup,
+    SetupStep,
 };
 pub use status::{AgentStatus, Summary};
 pub use updates::{agent_versions, duolo_update, AgentUpdates, Release, UpdateSchedule};

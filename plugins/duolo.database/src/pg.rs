@@ -1,5 +1,6 @@
 use std::error::Error;
 use std::net::SocketAddr;
+use std::time::{Duration, Instant};
 
 use crate::model::{Action, Operation, Server};
 use anyhow::{ensure, Result};
@@ -15,7 +16,10 @@ use postgres_native_tls::MakeTlsConnector;
 use serde_json::Value;
 
 use super::wire::Connector;
-use super::{beginning, guard, hex, statement, Output, Paging, Refusal, MAX_BYTES, TIMEOUT};
+use super::{
+    beginning, connect_timed_out, deadline, guard, hex, left, statement, trace, Output, Paging, Refusal, CONNECT,
+    MAX_BYTES,
+};
 
 // 让 PostgreSQL 按预编译语句的实际类型解析绑定参数（也支持数值、枚举、UUID 和日期）。
 #[derive(Debug)]
@@ -178,15 +182,18 @@ fn write_out(tx: &mut Transaction<'_>, kind: &str, unread: &[Unread]) -> Result<
 
 /// How long a statement may take and wait, set in the transaction: poolers (PgBouncer, and the ones clouds put in front)
 /// refuse settings sent on connecting, and one set for the session would stay for whoever gets the connection next.
-fn limits(kind: &str) -> &'static str {
+fn limits(kind: &str, most: Duration) -> String {
+    let (most, locked) = (most.as_millis(), most.as_millis().min(10_000));
     match kind {
         // Forked from PostgreSQL before it had the others.
-        "gaussdb" | "opengauss" => "SET LOCAL statement_timeout=15000",
+        "gaussdb" | "opengauss" => format!("SET LOCAL statement_timeout={most}"),
         // Greenplum 6 is PostgreSQL 9.4, which has no limit for an idle transaction.
-        "greenplum" => "SET LOCAL statement_timeout=15000; SET LOCAL lock_timeout=10000",
+        "greenplum" => format!("SET LOCAL statement_timeout={most}; SET LOCAL lock_timeout={locked}"),
         _ => {
-            "SET LOCAL statement_timeout=15000; SET LOCAL lock_timeout=10000; \
-             SET LOCAL idle_in_transaction_session_timeout=30000"
+            format!(
+                "SET LOCAL statement_timeout={most}; SET LOCAL lock_timeout={locked}; \
+                 SET LOCAL idle_in_transaction_session_timeout=30000"
+            )
         }
     }
 }
@@ -204,10 +211,33 @@ fn forget_lookups(tx: &mut Transaction<'_>) -> Result<()> {
     Ok(tx.batch_execute(&names.join(";"))?)
 }
 
-pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) -> Result<Output> {
+fn pick(s: &Server, until: Instant) -> Result<Option<SocketAddr>> {
+    trace::step("connect: find the address");
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let most = until.min(Instant::now() + CONNECT);
+    let picked =
+        runtime.block_on(async { tokio::time::timeout_at(most.into(), crate::dial::pick(&s.host, s.port)).await });
+    // The lookup can't be stopped, and isn't waited for.
+    runtime.shutdown_background();
+    let Ok(picked) = picked else { anyhow::bail!(connect_timed_out()) };
+    Ok(picked?.map(|address| SocketAddr::new(address, s.port)))
+}
+
+pub(super) fn run(
+    s: &Server,
+    via: Option<SocketAddr>,
+    password: &str,
+    op: &Operation,
+    until: Instant,
+) -> Result<Output> {
+    // The client gives each address of a name the whole time, one after the other, and looking it up none at all.
+    let via = match via {
+        None if !s.host.starts_with('/') => pick(s, until)?,
+        via => via,
+    };
     let mut tries = 0..5;
     loop {
-        let result = attempt(s, via, password, op);
+        let result = attempt(s, via, password, op, until);
         // A name left on a pooler's connection all the same, by a transaction that failed. It comes up while preparing,
         // before anything ran, and the next try uses other names.
         let taken = result.as_ref().is_err_and(|e| {
@@ -228,7 +258,7 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
     }
 }
 
-fn attempt(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) -> Result<Output> {
+fn attempt(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation, until: Instant) -> Result<Output> {
     ensure!(!s.database.trim().is_empty(), "{}", t("db.missingDetails"));
     if op.action == Action::Query {
         if let Some(name) = guard::reaches_out(&op.sql) {
@@ -236,26 +266,29 @@ fn attempt(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) 
         }
     }
     let mut cfg = Config::new();
-    if let Some(tunnel) = via {
+    if let Some(address) = via {
         // `host` stays the name the certificate is checked against.
-        cfg.hostaddr(tunnel.ip());
+        cfg.hostaddr(address.ip());
     }
     cfg.host(&s.host)
         .port(via.map_or(s.port, |a| a.port()))
         .dbname(&s.database)
         .user(&s.user)
         .password(password)
-        .connect_timeout(TIMEOUT);
+        .connect_timeout(left(deadline(until))?);
     let tls = s.tls.then(|| native_tls::TlsConnector::new().map(MakeTlsConnector::new)).transpose()?;
-    // Without TLS too, for the client to go through `Connector`: "direct" is TLS without asking the server first.
-    let negotiation = if tls.is_some() { SslNegotiation::Postgres } else { SslNegotiation::Direct };
+    // For the client to go through `Connector` right away, also without TLS: "direct" is TLS without asking the server
+    // first, which `Connector` does itself.
+    let negotiation = SslNegotiation::Direct;
     let gauss = matches!(s.driver.kind, "gaussdb" | "opengauss");
     // A socket's folder instead of a host: the client has no TLS without a host's name, so no `Connector` either, and
     // a row of any size is taken in.
     let mode = if s.host.starts_with('/') && !s.tls { SslMode::Disable } else { SslMode::Require };
-    let mut client = cfg.ssl_mode(mode).ssl_negotiation(negotiation).connect(Connector { tls, gauss })?;
+    trace::step("connect and sign in");
+    let mut client = cfg.ssl_mode(mode).ssl_negotiation(negotiation).connect(Connector { tls, gauss, until })?;
+    trace::step("start transaction");
     let mut tx = client.build_transaction().read_only(op.action != Action::Execute).start()?;
-    tx.batch_execute(limits(s.driver.kind))?;
+    tx.batch_execute(&limits(s.driver.kind, left(deadline(until))?))?;
     let (sql, values) = statement(op,
         "SELECT table_schema::text AS schema, table_name::text AS name, table_type::text AS type FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')",
         "SELECT c.column_name::text AS name, c.data_type::text AS type, c.is_nullable::text AS nullable,
@@ -266,6 +299,7 @@ fn attempt(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) 
                         WHERE k.contype='p' AND n.nspname=c.table_schema AND r.relname=c.table_name
                           AND a.attname=c.column_name AND a.attnum = ANY (k.conkey)) AS pk
          FROM information_schema.columns c WHERE c.table_name=$1 AND c.table_schema=COALESCE(NULLIF($2::text,''), current_schema()::text) ORDER BY c.ordinal_position", Some(op.schema.as_deref().unwrap_or("")), "strpos(lower(name), lower($1)) > 0", Paging::Limit);
+    trace::step("prepare");
     let stmt = tx.prepare(&sql)?;
     // A read-only transaction doesn't hold back everything (`COPY … TO`): a query must return columns, as for MySQL.
     ensure!(op.action != Action::Query || !stmt.columns().is_empty(), "{}", t("db.queryNeedsRows"));
@@ -307,6 +341,7 @@ fn attempt(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) 
         }
         Ok(kept)
     };
+    trace::step("run");
     if op.action == Action::Execute {
         let mut rows = tx.query_raw(&stmt, params.iter())?;
         while let Some(row) = rows.next()? {
@@ -334,12 +369,15 @@ fn attempt(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) 
     if looked_up {
         forget_lookups(&mut tx)?;
     }
+    // The limit is each statement's own, and there were several.
+    left(until)?;
+    trace::step("commit");
     tx.commit()?;
     if !unread.is_empty() {
         // Apart from the statement, which this can't undo any more.
         let mut write = |part: &[Unread]| {
             let mut tx = client.build_transaction().read_only(true).start()?;
-            tx.batch_execute(limits(s.driver.kind))?;
+            tx.batch_execute(&limits(s.driver.kind, left(deadline(until))?))?;
             let texts = write_out(&mut tx, s.driver.kind, part)?;
             tx.commit()?;
             for (at, text) in part.iter().zip(texts) {
@@ -347,12 +385,11 @@ fn attempt(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) 
             }
             anyhow::Ok(())
         };
-        let begun = std::time::Instant::now();
         if write(&unread).is_err() {
             // One value the server doesn't take back (a `ROW(…)`) fails them all: each type by itself then.
             unread.sort_by_key(|u| u.ty.oid());
             for part in unread.chunk_by(|a, b| a.ty == b.ty) {
-                if begun.elapsed() < TIMEOUT {
+                if Instant::now() < until {
                     let _ = write(part);
                 }
             }

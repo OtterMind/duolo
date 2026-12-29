@@ -752,10 +752,8 @@ fn full_access_on_claude_and_codex() {
             assert_ne!(c.status(), Status::Asking, "不该问");
             c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
         });
-        assert!(
-            matches!(updates.last(), Some(Update::Entry(Entry::Agent(text))) if text.contains("README.md")),
-            "{updates:#?}"
-        );
+        let said = updates.iter().rfind(|u| **u != Update::Answered);
+        assert!(matches!(said, Some(Update::Entry(Entry::Agent(text))) if text.contains("README.md")), "{updates:#?}");
         c.stop();
     }
 }
@@ -769,11 +767,10 @@ fn codex_turn_and_resumed_thread() {
     assert_eq!((ask.tool.as_str(), ask.target.as_str()), ("Bash", "printf %s hi > hello.txt"));
     assert_eq!(ask.options.len(), 3);
     assert!(c.answer(ask.id, 0));
-    updates.extend(until(&mut c, "the reply", |c, u| {
-        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
-    }));
+    updates.extend(until(&mut c, "the reply", |c, u| c.status() == Status::Idle && u.contains(&Update::Answered)));
     let thread = "01a212e4-ec52-77d3-a85f-f991647c34b2";
     assert_eq!(updates[0], Update::Session(thread.into()));
+    updates.retain(|u| *u != Update::Answered);
     assert!(
         matches!(updates.last(), Some(Update::Entry(Entry::Agent(text))) if text.contains("README.md")),
         "{updates:#?}"

@@ -56,7 +56,8 @@ pub struct SessionView {
     pub folder: String,
     /// The project that folder is in; None: resuming adds one.
     pub project: Option<String>,
-    /// The folder inside that project's root; empty at the root or in no project.
+    /// The folder inside that project's root; empty at the root or in no project. The whole path in a worktree of the
+    /// project's repository that is elsewhere.
     pub inside: String,
     /// The nested repository it works in.
     pub repo: Option<String>,
@@ -70,6 +71,79 @@ pub struct SessionHistoryView {
     pub sessions: Vec<SessionView>,
     /// Only the newest were read: there are more.
     pub more: bool,
+}
+
+/// What can be moved over from Orca (`orca_scan`).
+#[derive(Debug, Serialize)]
+pub struct OrcaScanView {
+    pub projects: Vec<OrcaProjectView>,
+    /// How many of its projects are on other computers, which are left out.
+    pub remote: usize,
+    /// Agents with accounts signed in to in Orca: the name and how many.
+    pub accounts: Vec<(String, usize)>,
+    /// An agent goes on with the account Orca uses: something to do without any project.
+    pub switches: bool,
+    /// Agents whose sessions could not be read, by name.
+    pub failed: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OrcaProjectView {
+    pub path: String,
+    /// The folder it is, or would be, a project of.
+    pub root: String,
+    pub name: String,
+    /// The Duolo project it already is.
+    pub project: Option<String>,
+    /// Why it can't be added.
+    pub problem: Option<crate::error::Error>,
+    /// The branch new tasks start from and the command they run first, as set in Orca.
+    pub base: Option<String>,
+    pub setup: Option<String>,
+    /// The setup command that isn't taken over: Orca asks first or skips it, or it only works there.
+    pub setup_left: Option<String>,
+    /// The last session in each of its checkouts, newest first.
+    pub sessions: Vec<OrcaSessionView>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OrcaSessionView {
+    pub id: String,
+    pub title: String,
+    /// Unix seconds.
+    pub updated: u64,
+    /// The agent's kind.
+    pub kind: String,
+    pub folder: String,
+    /// The task already resuming it.
+    pub task: Option<u64>,
+}
+
+/// A project chosen to be added (`orca_import`), with the folder and the setup command the user was shown.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct OrcaProjectArg {
+    pub path: String,
+    pub root: String,
+    pub setup: Option<String>,
+}
+
+/// A session chosen to be moved over (`orca_import`).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct OrcaPickArg {
+    /// The folder (`root`) of the project it was listed in.
+    pub project: String,
+    pub folder: String,
+    pub kind: String,
+    pub session: String,
+}
+
+/// What was moved over (`orca_import`).
+#[derive(Debug, Serialize)]
+pub struct OrcaImportedView {
+    pub projects: usize,
+    pub tasks: usize,
+    /// What could not be, by its folder, and why.
+    pub failed: Vec<(String, crate::error::Error)>,
 }
 
 /// One turn of a session's conversation (`session_preview`).
@@ -227,6 +301,8 @@ pub struct TaskView {
     pub checkouts: Vec<CheckoutView>,
     /// 正在后台审阅时的开始时间（Unix 秒）。
     pub reviewing_since: Option<u64>,
+    /// Whether the running review only reads; None before that is known, and when none runs.
+    pub reviewing_read_only: Option<bool>,
     /// The base branch the running review compares with; the task's base may have changed since it started.
     pub reviewing_base: Option<String>,
     /// What the running review's reviewer did lately (what it said, the files it read), oldest first.
@@ -316,13 +392,23 @@ pub struct ModelNoteView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum AccountNoteView {
-    /// `until`: when usage is back (Unix milliseconds), when known.
+    /// `until`: when usage is back (Unix milliseconds), when known. `choose`: no account is left it may go on with by
+    /// itself, so the user chooses one. `signed_out`: its account's sign-in expired, and the others ran out.
     #[serde(rename_all = "camelCase")]
-    Waiting { seq: u64, agent: String, until: Option<u64> },
+    Waiting { seq: u64, agent: String, until: Option<u64>, choose: bool, signed_out: bool },
     #[serde(rename_all = "camelCase")]
     Failed { seq: u64, agent: String, to: String },
+    /// `apart`: in a new session, as the new account can't open the old one's conversations.
     #[serde(rename_all = "camelCase")]
-    Switched { seq: u64, agent: String, from: String, to: String },
+    Switched {
+        seq: u64,
+        agent: String,
+        from: String,
+        to: String,
+        apart: bool,
+        /// `from` was signed out, not out of usage.
+        signed_out: bool,
+    },
 }
 
 /// 换账号时开的新会话：事件编号（关掉提示时按它记住）、原来会话的上下文和模型窗口（token）。
@@ -996,8 +1082,22 @@ pub struct PluginView {
     /// It reviews with read-only tools (`Engine::reviews_read_only`); otherwise it is told not to change anything and
     /// checked afterwards.
     pub reviews_read_only: bool,
-    /// 能不能用多个账号。
+    /// It can be used with more than one account.
     pub accounts: bool,
+    /// When one of them runs out it says so, and the next takes over by itself (`Plugin::reports_limits`).
+    pub switches_accounts: bool,
+    /// One can't open another's conversations: going on with another starts a new session (`Plugin::sessions_apart`).
+    pub sessions_apart: bool,
+    /// Settings → AI accounts has something to show or do about its account (`Plugin::has_account`).
+    pub has_account: bool,
+    /// What to type in it to sign in, when it has no command for that (`Plugin::login_command`).
+    pub login_command: Option<String>,
+    /// Its usage-limit resets are used in the agent itself, opened with this command (`Plugin::reset_command`).
+    pub reset_command: Option<String>,
+    /// The provider's page for using them.
+    pub reset_page: Option<String>,
+    /// What the user can save for reading its accounts' usage (`Plugin::usage_keys`).
+    pub usage_keys: Vec<UsageKeyView>,
     /// 在终端里能选的权限。
     pub permissions: Vec<Permission>,
     /// 聊天模式下能选的权限。
@@ -1015,6 +1115,15 @@ pub struct PluginView {
     pub command_tools: Vec<String>,
 }
 
+/// One value the user can save for reading an account's usage.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageKeyView {
+    pub name: String,
+    /// `apiKey`, `cookie`, `group`, `workspace` or `region` (`global` / `china`).
+    pub kind: &'static str,
+}
+
 impl PluginView {
     /// `custom_review`: a `review_command` in config.toml reviews in every agent's place ([`Engine::custom_review`]).
     /// Without the engine, so its lock isn't held for all of them.
@@ -1030,6 +1139,17 @@ impl PluginView {
             chat: plugin.chat().is_some(),
             reviews_read_only: !custom_review && plugin.reviews_read_only(),
             accounts: plugin.account_env().is_some(),
+            switches_accounts: plugin.switches_accounts(),
+            sessions_apart: plugin.account_env().is_some() && plugin.sessions_apart(),
+            has_account: plugin.has_account(),
+            login_command: plugin.login_command().map(Into::into),
+            reset_command: plugin.reset_command().map(Into::into),
+            reset_page: plugin.reset_page().map(Into::into),
+            usage_keys: plugin
+                .usage_keys()
+                .iter()
+                .map(|key| UsageKeyView { name: key.env.clone(), kind: key.kind.as_str() })
+                .collect(),
             permissions: plugin.permissions(),
             chat_permissions: duolo_engine::chat_permissions(plugin),
             custom: plugin.is_custom(),
@@ -1107,6 +1227,8 @@ pub struct CheckView {
     pub app_opens: bool,
     /// `command` isn't installed, but this other one of the same product is (enough for chat when `ok`); empty otherwise.
     pub part: String,
+    /// Its command is there but can't be run.
+    pub broken: bool,
     /// The file the user said it is, while in use; empty otherwise.
     pub location: String,
     /// 有没有登录；不知道时为 null。
@@ -1138,6 +1260,7 @@ impl From<Check> for CheckView {
             app: check.app,
             app_opens: check.app_opens,
             part: check.part,
+            broken: check.broken,
             location: check.location,
             signed_in: check.signed_in,
             can_install: check.can_install,
@@ -1444,7 +1567,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
                 Surface::Chat => "chat",
             },
             chat: agent.role == AgentRole::Writer
-                && engine.supports_chat(&agent.kind)
+                && engine.plugin_in(task.id, &agent.kind).is_ok_and(|p| p.chat().is_some())
                 && !engine.chat_only(&agent.kind),
             draft: engine.chat_draft(task.key(agent.id)).map(Into::into),
             error: engine.chat_error(task.key(agent.id)),
@@ -1503,7 +1626,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         let key = task.key(a.id);
         let (model_in_use, effort_in_use) = engine.model_in_use(key).map_or((None, None), |(m, e)| (Some(m), e));
         let chat = engine.surface_of(key) == Surface::Chat;
-        let plugin = engine.agents().get(&a.kind).ok()?;
+        let plugin = engine.plugin_in(task.id, &a.kind).ok()?;
         if !chat && !plugin.picks_model() {
             return None;
         }
@@ -1565,8 +1688,9 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             Vec::new()
         },
         can_self_review: !task.in_place
-            && task.agent_with_role(AgentRole::Writer).is_some_and(|a| engine.can_self_review(&a.kind)),
+            && task.agent_with_role(AgentRole::Writer).is_some_and(|a| engine.can_self_review(task.id, &a.kind)),
         reviewing_since: engine.review_started_at(task.id),
+        reviewing_read_only: engine.review_only_reads(task.id),
         reviewing_base: engine.review_base(task.id),
         review_progress: engine.review_progress(task.id),
         review_preview: engine.review_preview(task.id).iter().map(|f| finding_view(f, false)).collect(),
@@ -1626,19 +1750,20 @@ fn account_note(
     digest: &duolo_engine::Digest,
 ) -> Option<AccountNoteView> {
     let kind_of = |agent: u32| task.agent(agent).map(|a| a.kind.clone());
-    // The folder of the account a token names (tokens are what events keep).
+    // The folder of the account a token names (tokens are what events keep). One removed since stays its token: empty
+    // is the default account.
     let folder = |engine: &Engine, kind: &duolo_core::AgentKind, token: &str| {
-        engine
-            .accounts_of(kind)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|a| a.id())
-            .find(|id| duolo_engine::account_token(id) == token)
-            .unwrap_or_default()
+        engine.account_by_token(kind, token).unwrap_or_else(|| token.to_string())
     };
     if let Some(wait) = engine.quota_wait(task.id) {
         let until = wait.until.map(|s| s * 1000);
-        return Some(AccountNoteView::Waiting { seq: wait.seq, agent: wait.kind.0.clone(), until });
+        return Some(AccountNoteView::Waiting {
+            seq: wait.seq,
+            agent: wait.kind.0.clone(),
+            until,
+            choose: wait.needs_choice,
+            signed_out: wait.cause == duolo_engine::Cause::SignedOut,
+        });
     }
     let switched = digest.switched.as_ref()?;
     let kind = kind_of(switched.agent)?;
@@ -1655,7 +1780,14 @@ fn account_note(
     if engine.started_account(key).is_some_and(|now| now != to) {
         return None;
     }
-    Some(AccountNoteView::Switched { seq: switched.seq, agent: kind.0, from, to })
+    Some(AccountNoteView::Switched {
+        seq: switched.seq,
+        agent: kind.0,
+        from,
+        to,
+        apart: switched.apart,
+        signed_out: switched.signed_out,
+    })
 }
 
 /// `base` is the task's base now: a round that compared with another names it in `stale_base`.
@@ -1720,11 +1852,29 @@ pub struct AccountView {
     pub signed_in: Option<bool>,
     /// 是不是现在选的。
     pub chosen: bool,
+    /// The name the user gave it; empty for who is signed in.
+    pub name: String,
+    /// The user left it out of switching automatically.
+    pub paused: bool,
+    /// Its number for one nobody is known to be signed in to ("Account 2"): the order it was added in, whatever order
+    /// the accounts are in now.
+    pub number: usize,
+    /// The names of the values saved for reading its usage ([`UsageKeyView::name`]); never the values.
+    pub usage_keys: Vec<String>,
 }
 
 impl AccountView {
-    pub fn new(account: &duolo_engine::Account, status: duolo_engine::AccountStatus, chosen: &str) -> Self {
+    pub fn new(
+        account: &duolo_engine::Account,
+        status: duolo_engine::AccountStatus,
+        chosen: &str,
+        (number, note): (usize, duolo_core::settings::AccountNote),
+    ) -> Self {
         Self {
+            name: note.name,
+            paused: note.paused,
+            number,
+            usage_keys: note.usage_keys,
             id: account.id(),
             source: account_source(account),
             email: status.email.unwrap_or_default(),
@@ -1744,6 +1894,8 @@ pub struct UsageView {
     pub account: String,
     /// 账号从哪里来（同 [`AccountView::source`]）。
     pub source: String,
+    /// The name the user gave the account (as [`AccountView::name`]).
+    pub name: String,
     /// 登录的邮箱，不知道时为空。
     pub email: String,
     /// 套餐（`Max 20x`、`Pro`…），不知道时为 null。
@@ -1821,6 +1973,7 @@ impl UsageView {
             agent: usage.agent.0,
             account: usage.account.id(),
             source: account_source(&usage.account),
+            name: usage.name,
             email: usage.email.unwrap_or_default(),
             plan: usage.plan,
             renews_at: usage.renews_at,
@@ -2353,6 +2506,32 @@ mod tests {
         assert_eq!(view.state, TaskState::NeedsYou);
         assert_eq!(view.agents[0].logins[0].id, "pi_terminal_login");
         engine.shutdown();
+    }
+
+    /// Went on with the default account after one that was removed since: a switch, not usage that is back.
+    #[test]
+    fn a_switch_from_a_removed_account_is_still_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = duolo_core::Paths::at(dir.path().join("home"));
+        let folder = dir.path().join("project");
+        std::fs::create_dir(&folder).unwrap();
+        let mut engine = Engine::open(paths.clone()).unwrap();
+        let project = engine.add_project(&folder).unwrap();
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        let agent = engine.state().task(task).unwrap().agent_with_role(AgentRole::Writer).unwrap().id;
+        drop(engine);
+        let line = serde_json::json!({
+            "task": task.0, "seq": 9, "at": 1, "type": "account_switched",
+            "agent": agent, "from": "ab12cd34ef56ab78", "to": "", "resumed": true,
+        });
+        let log = paths.root().join("events").join(format!("{}.jsonl", task.0));
+        let before = std::fs::read_to_string(&log).unwrap();
+        std::fs::write(&log, format!("{before}{line}\n")).unwrap();
+        let mut engine = Engine::open(paths).unwrap();
+        let tasks = snapshot(&mut engine, false).projects.into_iter().flat_map(|p| p.tasks);
+        let note = tasks.filter_map(|t| t.account_note).next();
+        let Some(AccountNoteView::Switched { from, to, .. }) = note else { panic!("{note:?}") };
+        assert_eq!((from.as_str(), to.as_str()), ("ab12cd34ef56ab78", ""));
     }
 
     #[test]

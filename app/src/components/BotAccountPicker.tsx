@@ -86,7 +86,7 @@ function BotAccounts({ task, agent, close }: Props & { close(): void }) {
         <span className="ellipsis" title={name}>{name}</span>
         {detail && <span className="meta ellipsis" title={detail}>{detail}</span>}
       </span>
-      {id === active && <span className="meta">{t("usage.chosen")}</span>}
+      {id === active && <span className="meta">{t("bot.accountInUse")}</span>}
       {id === selected && <Check size={15} />}
     </button>
   );

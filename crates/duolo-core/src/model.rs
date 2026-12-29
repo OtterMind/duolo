@@ -174,6 +174,10 @@ pub struct AgentSpec {
     /// Agent 自己的会话编号（从它的会话记录里读到的），恢复时按它找回这一次会话。
     #[serde(default)]
     pub session: Option<String>,
+    /// The account the session is in, for an agent that keeps each account's apart: its folder, empty for the default
+    /// one. None for other agents, and when not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_account: Option<String>,
     /// A session explicitly picked from history must never fall back to a fresh conversation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub imported: bool,
@@ -208,6 +212,7 @@ impl AgentSpec {
             role,
             launched: false,
             session: None,
+            session_account: None,
             imported: false,
             prompt: None,
             left: None,

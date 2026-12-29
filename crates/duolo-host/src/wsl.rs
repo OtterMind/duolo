@@ -80,25 +80,7 @@ pub fn mounted_folder(path: &str) -> Result<String, UserError> {
     Ok(linux.to_string())
 }
 
-/// Windows drive mount points from the distro's live mount table. WSL 1 exposes drvfs directly;
-/// WSL 2 exports it over 9p. procfs escapes whitespace and backslashes in mount points.
-pub fn drive_mounts(table: &str) -> Vec<String> {
-    table
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_ascii_whitespace();
-            let source = fields.next()?;
-            let mount = fields.next()?;
-            let fs = fields.next()?;
-            if !(fs == "drvfs" || (fs == "9p" && fields.next()?.contains("aname=drvfs")))
-                || source.as_bytes().get(1) != Some(&b':')
-            {
-                return None;
-            }
-            Some(mount.replace(r"\040", " ").replace(r"\011", "\t").replace(r"\012", "\n").replace(r"\134", "\\"))
-        })
-        .collect()
-}
+pub use duolo_core::process::drive_mounts;
 
 /// What a file or folder pasted for an agent in `distro` becomes there.
 #[derive(Debug, Clone, PartialEq, Eq)]

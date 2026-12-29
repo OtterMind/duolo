@@ -83,6 +83,10 @@ impl Format for Antigravity {
                 });
                 Some(HookEvent::Approval { tool: "ask_permission".into(), target })
             }
+            // Its `error` is only words for the user.
+            "Stop" if event["terminationReason"].as_str() == Some("ERROR") => {
+                Some(HookEvent::TurnFailed { model: event["modelName"].as_str().unwrap_or_default().to_string() })
+            }
             _ => None,
         }
     }
@@ -168,5 +172,9 @@ mod tests {
         assert_eq!(Antigravity.parse(&other), None);
         let stop = json!({"hookEventName": "Stop", "conversationId": "r", "terminationReason": "NO_TOOL_CALL"});
         assert_eq!(Antigravity.parse(&stop), None);
+        // As agy 1.6.3 sent it, in the terminal and over ACP alike, for a turn the provider refused.
+        let failed = json!({"hookEventName": "Stop", "conversationId": "r", "rootConversationId": "r",
+            "terminationReason": "ERROR", "error": "API key not valid.", "fullyIdle": true, "modelName": "gemini-4-neon-high"});
+        assert_eq!(Antigravity.parse(&failed), Some(HookEvent::TurnFailed { model: "gemini-4-neon-high".into() }));
     }
 }

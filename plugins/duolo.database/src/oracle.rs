@@ -11,7 +11,7 @@ use oracle::sql_type::{Blob, Clob, OracleType, ToSql};
 use oracle::{Connection, Connector, SqlValue};
 use serde_json::Value as Json;
 
-use super::{hex, statement, timed_out, Output, Paging, MAX_BYTES, MAX_ROWS, TIMEOUT};
+use super::{deadline, hex, left, statement, timed_out, trace, Output, Paging, MAX_BYTES, MAX_ROWS, TIMEOUT};
 
 // Every schema not maintained by Oracle itself (`oracle_maintained` exists since 12c), as PostgreSQL lists every
 // schema but its catalogs. Aliases are quoted so the columns come back lower case, as from the other drivers.
@@ -132,9 +132,7 @@ fn rows(result: oracle::ResultSet<oracle::Row>, out: &mut Output) -> Result<()> 
 /// Oracle has no statement timeout of its own: each round trip gets what is left until the deadline, and the
 /// server rolls back whatever a session cut short hadn't committed.
 fn limit(conn: &Connection, deadline: Instant) -> Result<()> {
-    let left = deadline.saturating_duration_since(Instant::now());
-    ensure!(left >= Duration::from_millis(1), "{}", timed_out(TIMEOUT));
-    conn.set_call_timeout(Some(left))?;
+    conn.set_call_timeout(Some(left(deadline)?))?;
     Ok(())
 }
 
@@ -170,6 +168,8 @@ fn execute(conn: &Connection, op: &Operation, deadline: Instant) -> Result<Outpu
             stmt.execute(&params)?;
             out.affected = Some(stmt.row_count()?);
         }
+        // Not once Duolo has told that it failed.
+        limit(conn, deadline)?;
         conn.commit()?;
         return Ok(out);
     }
@@ -204,7 +204,7 @@ fn execute(conn: &Connection, op: &Operation, deadline: Instant) -> Result<Outpu
 fn message(e: anyhow::Error) -> anyhow::Error {
     match e.downcast::<oracle::Error>() {
         Ok(e) => match e.db_error() {
-            Some(db) => anyhow::anyhow!("{}", db.message()),
+            Some(db) => crate::ServerError::new(db.message(), db.code()).into(),
             None => e.into(),
         },
         Err(e) => e,
@@ -213,27 +213,35 @@ fn message(e: anyhow::Error) -> anyhow::Error {
 
 /// A connect descriptor rather than an Easy Connect string: every client since 12c reads it, and it carries the
 /// connect timeout. The values go in as they are, so nothing in them may close or open a clause.
-fn descriptor(host: &str, port: u16, service: &str, tls: bool) -> Result<String> {
+fn descriptor(host: &str, port: u16, service: &str, tls: bool, wait: Duration) -> Result<String> {
     let plain = |s: &str| !s.contains(['(', ')', '=', '"', '\'', '\\']) && !s.chars().any(char::is_whitespace);
     ensure!(plain(host) && plain(service), "{}", t("db.invalidAddress"));
     let protocol = if tls { "TCPS" } else { "TCP" };
     Ok(format!(
         "(DESCRIPTION=(CONNECT_TIMEOUT={})(ADDRESS=(PROTOCOL={protocol})(HOST={host})(PORT={port}))(CONNECT_DATA=(SERVICE_NAME={service})))",
-        TIMEOUT.as_secs()
+        wait.as_secs().max(1)
     ))
 }
 
-pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) -> Result<Output> {
+pub(super) fn run(
+    s: &Server,
+    via: Option<SocketAddr>,
+    password: &str,
+    op: &Operation,
+    until: Instant,
+) -> Result<Output> {
     ensure!(!s.database.trim().is_empty(), "{}", duolo_core::t("db.missingDetails"));
     if let Err(e) = crate::client::ORACLE.load() {
         bail!(crate::Refusal(e));
     }
-    let deadline = Instant::now() + TIMEOUT;
+    let deadline = deadline(until);
     let (host, port) = via.map_or_else(|| (s.host.trim().to_owned(), s.port), |a| (a.ip().to_string(), a.port()));
-    let conn = Connector::new(&s.user, password, descriptor(&host, port, s.database.trim(), s.tls)?)
+    trace::step("connect and sign in");
+    let conn = Connector::new(&s.user, password, descriptor(&host, port, s.database.trim(), s.tls, left(deadline)?)?)
         .driver_name("Duolo")
         .connect()
         .map_err(|e| message(e.into()))?;
+    trace::step("run");
     let result = execute(&conn, op, deadline);
     let _ = conn.close();
     result.map_err(|e| match e.downcast_ref::<oracle::Error>() {
@@ -280,9 +288,11 @@ mod tests {
 
     #[test]
     fn a_descriptor_takes_no_clauses_from_its_values() {
-        assert!(descriptor("db.example.com", 1521, "ORCLPDB1", false).unwrap().contains("(SERVICE_NAME=ORCLPDB1)"));
-        assert!(descriptor("db", 2484, "x", true).unwrap().contains("(PROTOCOL=TCPS)(HOST=db)(PORT=2484)"));
-        assert!(descriptor("db)(HOST=evil", 1521, "x", false).is_err());
-        assert!(descriptor("db", 1521, "x)(SID=y", false).is_err());
+        assert!(descriptor("db.example.com", 1521, "ORCLPDB1", false, TIMEOUT)
+            .unwrap()
+            .contains("(SERVICE_NAME=ORCLPDB1)"));
+        assert!(descriptor("db", 2484, "x", true, TIMEOUT).unwrap().contains("(PROTOCOL=TCPS)(HOST=db)(PORT=2484)"));
+        assert!(descriptor("db)(HOST=evil", 1521, "x", false, TIMEOUT).is_err());
+        assert!(descriptor("db", 1521, "x)(SID=y", false, TIMEOUT).is_err());
     }
 }

@@ -4,7 +4,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, Copy, ImagePlus, Mic, Plus, RefreshCw, Square, SquareTerminal, Undo2, Wrench } from "lucide-react";
 
 import { errorCode, errorMessage, useT } from "../i18n";
-import { api, type Agent, type AgentLogin, type Task, type TaskEvent } from "../lib/api";
+import { api, type Agent, type AgentLogin, type SessionTurn, type Task, type TaskEvent } from "../lib/api";
 import { onSetupReady, requestChatLogin, requestSetup } from "../lib/setup";
 import { onHostConnected, taskOn } from "../lib/hosts";
 import { isCommandTool } from "../lib/plugins";
@@ -723,6 +723,33 @@ interface EntryProps {
   onToggle(group: HTMLElement): void;
   /** Goes back to before this message; left out where it can't. */
   onRewind?(message: Message): void;
+}
+
+const nothing = () => {};
+
+/** The newest `count` entries of an agent's conversation, there before the agent is: from Duolo's own record, or from
+ *  the agent's when that lacks what was said in its terminal. */
+export function RecentConversation({ task, agent, count }: { task: Task; agent: number; count: number }) {
+  const kindOf = useCallback((id: number) => task.agents.find((a) => a.id === id)?.kind, [task.agents]);
+  const { items } = useTimeline(task.id, kindOf);
+  const [turns, setTurns] = useState<Item[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const show = (found: SessionTurn[] | null) => alive && setTurns((found ?? []).map((turn, seq) => ({
+      type: "message", task: task.id, seq, at: 0, agent, speaker: turn.user ? "user" : "agent", text: turn.text,
+    })));
+    // An older host doesn't know this, and its records may not be readable: Duolo's own stays.
+    api.unrecordedTurns({ task: task.id, agent }).then(show, () => {});
+    return () => {
+      alive = false;
+    };
+  }, [task.id, agent]);
+  const entries = useMemo(() => {
+    // A task's record is of all its agents.
+    const own = turns.length ? turns : items.filter((item) => item.agent === agent);
+    return fold(own, kindOf).slice(-count);
+  }, [turns, items, agent, kindOf, count]);
+  return entries.map((entry) => <ChatEntry key={entry.seq} entry={entry} open={null} bot={false} onToggle={nothing} />);
 }
 
 /** Memoized so typing in the input leaves the conversation alone: keep every prop stable between keys. */

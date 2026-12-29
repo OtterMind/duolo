@@ -138,9 +138,41 @@ Codex 回复里的会话编号要和要接的一致，Claude Code 的接回参�
 
 ### 3. 版本
 
-- `minimum_version`：更旧的在环境检查和选 Agent 的菜单里显示"版本太旧"，不能选；读不出版本时照样用。
-- 版本号由环境检查问一次（`--version`），按程序的真实路径和修改时间记住（`duolo_core::process::probe`），
-  启动 Agent 时只看记住的，不拿着锁去运行它。
+- Set `minimum_version` to the oldest release that supports the required terminal arguments. Older versions stay
+  visible in the agent list with their version and the minimum required for an update.
+  - Orca applies its `minimumVersions` to chat. Check terminal support separately. Antigravity, for example, can
+    start in a terminal at 1.1.0 and supports chat at 1.5.0.
+  - Set separate limits for `[chat]`, `[review]` and `[quick]` with `minimum_version`. Use `[permissions].since`
+    for individual permission levels and declare the first supported release of each hook event.
+  - Test each release with an empty home directory. Copilot can run a newer copy from `~/.copilot/pkg`.
+    Use the same `--no-auto-update` flag for version checks and task launches.
+- Duolo also searches npm's configured prefix and nvm's other Node installations, those after a
+  copy bundled with a desktop app. In WSL it skips Windows drives during automatic discovery. A user can still give a
+  command's full path there, or select a file that passes the CLI check.
+- Use `[install].namesakes` to skip unrelated commands, including editor launchers and Homebrew tools with the
+  same name. Check that a genuine CLI later on PATH is still selected.
+- A command that fails to start, exits with 126, 127 or 9009, is ended by the system when asked its version (a
+  broken signature, a missing library), or rejects an explicit `version_args` probe is shown as installed but unusable. A generic `--version` probe may fail on a working user-defined command.
+- A failed sign-in probe can leave the status unknown. For a CLI that could treat the probe as a prompt, declare
+  `[account].status_since` so Duolo requires a known compatible version before asking.
+- 一个程序的情况（什么版本、能不能运行）只有一份记录，只在运行它时写（`duolo_core::process::ask`，记录在
+  `process/known.rs`）：按调用的那个文件记（两个命令可以是同一个启动器的链接），文件变了就作废。不要另开一张表记同一件事。
+  没答上来、答的是空话都不算知道：之前答过的不会被它盖掉，下次运行前再问。
+- 版本是「某个任务里的某个 Agent」的，不是整台电脑的：版本管理器、自己写的启动脚本按所在文件夹挑版本
+  （`process::picks_by_folder`，看是哪种文件，不看大小；npm 装出来的、原生程序不算），在任务的文件夹里问，
+  记在任务上（`duolo-engine/src/release.rs`，`Engine::plugin_in`）。**决定怎么启动时用 `Engine::plugin_in` / `plugin_of`，
+  不用 `agents().get()`**：后者的版本只用来事先在界面上说明，不能用来拒绝或放行。
+- 所有启动都先准备（找程序、问版本，不拿锁），再拿锁启动：`ops` 里的函数都这样做，新加的入口也从那里走
+  （`make_ready`、`make_kind_ready`），并加进测试 `however_an_agent_is_started_it_is_the_release_of_its_task` 的表里。
+  留给任务的话、Duolo 自己会重启的 Agent 由 `ops::deliver_messages` 在单独的线程里准备。额度用完马上换账号重启的，
+  用它这次启动时问到的版本。后台审阅在自己的线程、自己的副本里问，再决定怎么审（`review::Ways`）。
+- 最前面的一份运行不了时用后面能运行的那份，检查环境、审阅、启动都一样（`process::settle_version`）。
+- 清单里新加按版本区分的字段时，加进 `Manifest::versions()`：校验、启动前要不要问版本都看这张表。表里什么都没有的 Agent
+  （用户自己加的多半如此）只确认一次能不能运行，不在每次启动前问。
+- 很快就答错的（退出码不为 0、没输出）下次启动前再问；超时的一分钟内不再等（`process::slow_to_answer`），重新检查环境不受此限。
+  用户自己写的审阅命令（`review_command`，全局的或某个 Agent 的）不问版本：它不是那个 Agent，也不一定认识这个参数。
+- 没说版本的当最新版；只有选项已经被新版去掉的（`models.until`、`start.review_until`）当不支持。
+- 原生程序写的、按项目挑版本的启动器认不出来，除非它在 `shims` 文件夹里或者是 Volta。
 - 钩子事件按版本装（见第 5 节）。
 - 从失败中学：带了可有可无的选项（定会话编号的 `session_id_args`、追加说明的 `instructions_args`），却马上出错退出、
   报错的那一行说不认得这个选项的（`unknown`、`unexpected`、`unrecognized`……，只列出选项的用法说明不算），
@@ -212,9 +244,13 @@ Codex 回复里的会话编号要和要接的一致，Claude Code 的接回参�
   - DeepSeek dsh：不装（要往它的 profile 里装钩子包再加补丁，也没有授权、出错事件）。
   - Antigravity：`~/.gemini/config/hooks.json` 里 Duolo 自己的一组：SessionStart（1.6.0 实测）、
     PreToolUse 只接 ask_permission 当请求授权（未实测）。agy 1.6.0 不认 `GEMINI_HOME`，钩子只从 `$HOME/.gemini` 读。
-  - Devin（并进 `~/.config/devin/config.json`，Windows 用 `%APPDATA%/devin/config.json`）、Muse（`managed_hooks_path` 指向 Duolo 自己的文件）、
+  - Devin（并进 `~/.config/devin/config.json`，Windows 用 `%APPDATA%/devin/config.json`）、Muse（`managed_hooks_path` 指向 Duolo 自己的文件，另有 StopFailure）、
     jcode（并进 `~/.jcode/config.toml`）、Amp（插件）：照 Orca 的代码和样例，没装，未实测。
   - OpenCode：插件目录放 `duolo-hooks.js`，接收主会话开始、请求授权、执行失败和 `question` 工具的事件。
+    1.x 的配置目录里没有列着它那个 npm 包的 `package-lock.json` 时，启动就要装，只要有插件就等装完才画界面
+    （网络慢时 50 秒，下载源不通时一直是黑的；npm 关掉锁文件时每次启动都这样；升级 OpenCode 不会重装。1.19.6 实测）。
+    Duolo 不能成为它等的原因：这个文件里列着它的包才放脚本，否则不放，放过的也先拿掉（插件声明的 `[first_start]`），
+    那时靠画面和 `[session_list]`。
     同一个默认导出提供 V1（1.18.29 起）的 `server` 和 V2 的 `setup`，已在 1.19.6 和 2.6.6 实测。
     V2 终端任务装好钩子后带 `--standalone`，让运行插件的服务继承这个任务的 `DUOLO_HOOK_DIR`。
     显式指定 `--server` 时仍连接指定的服务，无法保证收到任务钩子。
@@ -257,11 +293,14 @@ Pi 的 `ctx.ui.custom()` 不通过 RPC 发送界面，这类扩展要在终端�
 | 确认框 | 带编号，手机上能回答 | 带编号 | **不带编号**，按回车就是"允许一次"，手机可照画面按键 | 不要求确认 | 单选框写法 `3 (●) Yes, proceed`，编号不连续：按画面上的编号回答，手机上能答 | 还没实测（账号没通过资格检查），先靠它报告的 `blocked` 状态 |
 | 只读审阅 | `--restricted`、`--strict-mcp-config`、只给读文件的工具 | 只读沙箱、关掉 MCP 和联网搜索、功能白名单 | 临时定义的 agent：工具先全关（`"*": false`），只开读文件、搜索的；写、运行命令、联网、项目外的目录一律拒绝 | `--tools read,grep,find,ls`，不连 MCP、不加载扩展和技能 | `--tools read_file,grep,list_dir`（只给这些）、`dontAsk`、关掉 MCP、子代理、联网搜索和记忆（实测写不了文件） | `--print` 加 plan 模式、`--sandbox`、不读斜杠命令，`--settings` 里拒绝写文件、命令、MCP、联网，不出副本（只在用户选它当审阅者时跑）；终端里当审阅者用 `--mode plan` |
 | 钩子 | `SessionStart`、`PermissionRequest`、`StopFailure`、`Stop` / `UserPromptSubmit`（一轮的结束和开始）；`PreToolUse` / `PostToolUse`（只对 AskUserQuestion，终端里的表单） | 并进 `~/.codex/hooks.json` 并记下批准：`SessionStart`、`PermissionRequest`、`PreToolUse` / `PostToolUse`（只对 request_user_input） | 插件 `duolo-hooks.js`：会话、授权、出错、question 工具（终端里的表单） | 扩展 `duolo-hooks.js`：会话编号 | `~/.grok/hooks/duolo.json`：`SessionStart`、`StopFailure` | `~/.gemini/config/hooks.json` 里 Duolo 的一组：`SessionStart`、ask_permission 当授权 |
-| 最低版本 | 不设（各功能有退路） | 0.136.0 | 不设 | 不设 | 1.0.92 | 1.5.16 |
+| 最低版本 | 不设（各功能有退路） | 0.136.0 | 不设 | 不设 | 1.0.0 | 1.1.0 |
 | 聊天模式 | stream-json | app-server | ACP（`opencode acp`） | 原生 RPC（`pi --mode rpc`） | ACP（`grok agent stdio`） | ACP（`agy acp`，握手和新建会话实测通过） |
 
 Antigravity 1.5.16 要注意的（实测，2026-11-29）：
-- 命令是 `agy`，装 Antigravity 桌面应用不会带上它；`gemini` 是另一个 Agent。
+- The CLI is installed separately from Antigravity and Antigravity IDE. Some old IDE launchers are also called
+  `agy`. The plugin declares their paths under `[install].namesakes`.
+- The releases checked on 2026-12-28 list `--mode plan` and `--mode accept-edits` from 1.1.0,
+  `--mode auto` from 1.3.5, `--settings` from 1.4.10 and `agy acp` from 1.5.0.
 - 一台电脑只有一个登录（系统钥匙串），换 `GEMINI_HOME` 隔离不了账号，所以不做多账号。
 - 账号没通过 Antigravity 的资格检查时，启动后显示 "Eligibility check failed" 和验证链接，不会开始干活。
 - 聊天模式（`agy acp`）的登录和终端里的分开（Orca 的文档这样写），聊天里没登录时要另外登录。
@@ -272,6 +311,17 @@ OpenCode 1.19.6 要注意的（实测）：
 - 模型不回答时 `opencode run` 不报错，一直等（遇到过它的某个免费模型暂时不回答）；审阅最长等 30 分钟，可以随时停。
 - 同一个仓库的 worktree 算同一个项目，`--continue` 会跨任务，所以只按编号恢复。
 - 无界面运行时，要问用户的权限没人回答就会一直等，所以审阅、起名用的 agent 把要问的都改成拒绝。
+- `--pure` 不启动外部插件，但项目里 `.opencode/plugins` 的文件还是会被读入，顶层的代码会执行一次（`session list` 也会）。
+
+OpenCode 2.x 要注意的（2.0.0、2.1.0、2.3.1、2.6.7 实测）：
+- 官方安装脚本和 Homebrew 装的是 2.x，npm 的 `opencode-ai` 还是 1.x，两种都要能用。命令都叫 `opencode`；`opencode2` 是测试版时期的名字。
+- 终端界面不认 `--model`、`--agent`，`opencode run` 不认 `--pure`：不是忽略，是报错退出。所以终端里不能选模型、不能当审阅者
+  （`models.until`、`start.review_until`），后台审阅照常。
+- 默认连一个共用的后台服务，Duolo 设的环境变量传不进去：审阅会报 `Agent not found: "duolo-review"`。要带 `--standalone`。
+- 1.x 的 `agent`、`tools`、`permission` 写法它还认，会换成新的规则；让审阅者写文件、运行命令，都没有工具可用，
+  被审阅的项目自己的 `opencode.json` 里放开权限也没用。
+- 没有代替 `--pure` 的参数。项目里 `.opencode/plugins` 的插件一启动就会运行，和权限无关，`OPENCODE_CONFIG_PROJECT_DISABLE=1`
+  才不加载（项目里设的模型也跟着不用了）；用户自己的全局插件用 `"plugins": ["-*", "opencode.*"]` 关掉，但文件本身还是会被读入一次。
 
 Grok 1.0.92 要注意的（实测）：
 - Esc 打断不了，要 Ctrl+C（空闲时按一下什么也不做）；⌥↵ 和 Ctrl+J 都是换行。
@@ -300,7 +350,7 @@ Grok 1.0.92 要注意的（实测）：
 | 权限怎么选 | 环境变量 `DSH_PERMISSION_MODE`（`[permissions.env]`） | `--yolo` | `--approval-mode` | `--auto` | 环境变量 `GOOSE_MODE` | `--allow-all` |
 | 当审阅者（终端里） | `DSH_PERMISSION_MODE=read-only` | 不能（没有只读模式） | `--approval-mode plan` | `--agent plan` | `GOOSE_MODE=chat`（不给工具） | `--plan` |
 | `[review]`、起名 | 只做审阅：headless 配置加只读沙箱、从不询问（实测运行命令、写文件都被沙箱拒绝） | 只做审阅：只给文件工具（`-t file`），没有只读模式（`may_write`） | 都做：plan 模式、只给读文件和搜索的工具（`--core-tools`）、不加载扩展和 MCP、不存会话 | 只做审阅：和 OpenCode 一样的临时只读 agent（`KILO_CONFIG_CONTENT`） | 只做审阅：`goose run`，只带 developer 扩展，没有只读模式（`may_write`） | 只做审阅：只给 `view,grep,glob`（`--available-tools`）、不连内置的 GitHub MCP；起名不做（每次都用掉账号的高级请求额度） |
-| 最低版本 | 0.20.0 | 0.23.0 | 0.16.0 | 不设 | 不设 | 1.0.88 |
+| 最低版本（整体 / 聊天模式） | 0.17.0 / 官方 dsh 0.2.0 | 0.21.0 / 0.23.0 | 0.13.0 / 0.16.0 | 不设 | 不设 | 1.0.52 / 1.0.88 |
 | 聊天模式 | ACP（官方的 `dsh --profile acp`，不经过 dsh-tui；只装了它或桌面客户端也能聊天），接回用 `session/resume`（不回放历史） | ACP（`hermes acp`） | ACP（`qwen --acp`） | ACP（`kilo acp`） | ACP（`goose acp`） | ACP（`copilot --acp`） |
 
 要注意的（实测）：
@@ -340,7 +390,7 @@ Grok 1.0.92 要注意的（实测）：
 Cursor（`cursor-agent acp`）、Droid（`droid exec --output-format acp`）、Kiro（`kiro-cli acp`）、Auggie（`auggie --acp`）、
 Qoder（`qodercli --acp`）的聊天模式按 ACP Registry 给的命令接上了，`real_chat_commands` 的 ACP 握手都通过；还没登录，没跑过真实的对话
 （要用户先登录：`cursor-agent login`、`droid` 里登录或 `FACTORY_API_KEY`、`kiro-cli login` 或 `KIRO_API_KEY`、`auggie auth login`、
-`qodercli login`）。Devin、Autohand、Muse、Mistral Vibe 的终端接不回会话，切换会丢对话，没接聊天模式，要用聊天就从 ACP Registry 加。
+`qodercli login`）。Autohand、Muse、Mistral Vibe 没接聊天模式，要用聊天就从 ACP Registry 加。Devin 3000.14 起接了聊天模式（`devin acp`）。
 
 Cursor 的 ACP 断线后不重试（终端里会重试）：把 `\n\nError: RetriableError: …` 作为单独一块文字发出，然后照样返回 `end_turn`
 （读 2026.12.23 的包核对的，没在真实断线时跑过）。协议里没有别的信号，所以只有这一处看它说的字：`[chat].connection_errors`
@@ -351,7 +401,20 @@ Cursor 的 ACP 断线后不重试（终端里会重试）：把 `\n\nError: Retr
 等的时候换了进程（切到终端）由新进程接着做，退出了就把原因记进对话；新开的会话不带这句话。
 它改了措辞就退回到只显示那行字。等它自己会重试或返回错误，就删掉这一条。
 
-Devin CLI 3000.16.16 在测试机上启动后不输出任何东西（连 `--help` 也是），原因还没查清。
+Devin CLI 3000.16.16 在测试机上启动后不输出任何东西（连 `--help` 也是），原因还没查清；3000.18.13 正常。
+它的终端没有报告出错的钩子，所以额度用完自动换账号只在聊天模式里有：消息被拒的错误里有 `[chat].limit_messages` 写的话才算
+（照 Orca 的代码，没在额度真的用完时跑过）。Muse 靠 `StopFailure` 钩子（照 Orca 的代码，没登录，未实测）。
+
+### ZCode
+
+最后验证：2026-12-28，macOS，zcode-app-cli 4.2.1-57。没有账号：装在隔离的目录里，模型用本地的模拟服务。
+
+- 实测能用：发消息、确认框（`→` 光标的编号列表）、`--mode yolo/build/edit/guarded`、`--continue`（按目录）、`--resume sess_…`。
+- 第一句话用 `--prompt=<文字>`：`-p` 后面的文字以 `-` 开头时会被当成参数。
+- 钩子在 `~/.zcode` 的设置里，默认整个关着：Duolo 并进自己的钩子时会把 `hooks.enabled` 打开。用户自己写了钩子又关着的，不动它，
+  也就没有钩子（打开会让用户关掉的那些跑起来）。
+- 新版的登录信息加密，只有它自己能读：查额度要在设置 → AI 账号里填 API Key（旧版写在 `~/.zcode/cli/config.json` 里的直接用）。
+  额度接口照 Orca，没用真实账号查过。
 
 ### TRAE CLI
 

@@ -33,9 +33,11 @@ public struct TaskEvent: Codable, Hashable, Sendable {
         case freshSession(tokens: Int64, window: Int64)
         /// An account ran out and the agent went on with `to` (tokens, `""` is the default account); `from == to` when it
         /// waited for that account's usage. `fresh`: in a new session. `resumed`: false when it couldn't start.
-        case accountSwitched(from: String, to: String, fresh: Bool, resumed: Bool)
+        /// `signedOut`: `from` didn't run out, its sign-in expired.
+        case accountSwitched(from: String, to: String, fresh: Bool, resumed: Bool, signedOut: Bool)
         /// Every account ran out: it waits for usage and goes on by itself. `resetsAt`: Unix ms, when known.
-        case noAccountLeft(resetsAt: Int64?)
+        /// `signedOut`: the sign-in of the one it used expired, the others ran out.
+        case noAccountLeft(resetsAt: Int64?, signedOut: Bool)
         /// Duolo Bot started over in a new conversation: what came before is an earlier one.
         case conversationStarted
         /// Something Duolo told Duolo Bot on its own (a task stopped, a summary, a patrol), not the user.
@@ -56,6 +58,7 @@ public struct TaskEvent: Codable, Hashable, Sendable {
         case transform, reviewer, ok, verdict, issues, summary, files, insertions, deletions, tokens, window, images
         case from, to, fresh, resumed
         case resetsAt = "resets_at"
+        case signedOut = "signed_out"
     }
 
     public init(from decoder: Decoder) throws {
@@ -95,8 +98,12 @@ public struct TaskEvent: Codable, Hashable, Sendable {
         case "account_switched":
             return .accountSwitched(
                 from: try text(.from), to: try text(.to), fresh: try c.decodeIfPresent(Bool.self, forKey: .fresh) ?? false,
-                resumed: try c.decodeIfPresent(Bool.self, forKey: .resumed) ?? true)
-        case "no_account_left": return .noAccountLeft(resetsAt: try c.decodeIfPresent(Int64.self, forKey: .resetsAt))
+                resumed: try c.decodeIfPresent(Bool.self, forKey: .resumed) ?? true,
+                signedOut: try c.decodeIfPresent(Bool.self, forKey: .signedOut) ?? false)
+        case "no_account_left":
+            return .noAccountLeft(
+                resetsAt: try c.decodeIfPresent(Int64.self, forKey: .resetsAt),
+                signedOut: try c.decodeIfPresent(Bool.self, forKey: .signedOut) ?? false)
         case "review_finished":
             return .reviewFinished(
                 ok: try c.decode(Bool.self, forKey: .ok), verdict: try text(.verdict),

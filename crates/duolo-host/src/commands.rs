@@ -375,12 +375,12 @@ host_commands! {
 
     /// Whether each agent on this host is installed, signed in and new enough (runs their `--version` at once).
     fn agent_checks(host) -> Vec<view::CheckView> {
-        let (config, agents) = {
+        let (config, agents, accounts) = {
             let engine = host.engine();
-            (engine.config().clone(), engine.available_agents())
+            (engine.config().clone(), engine.available_agents(), engine.chosen_accounts())
         };
         crate::agent_path::refresh_quick();
-        let checks = duolo_engine::check_environment(&config, &agents);
+        let checks = duolo_engine::check_environment(&config, &agents, &accounts.read());
         Ok(checks.into_iter().filter(|c| c.kind == duolo_engine::CheckKind::Agent).map(Into::into).collect())
     }
 
@@ -424,9 +424,54 @@ host_commands! {
         Ok(crate::accounts::reset_usage_limit(host, &AgentKind(agent), &id, false)?.to_string())
     }
 
-    /// Removes an account added in Duolo.
+    /// Names an account; an empty name goes back to who is signed in.
+    fn rename_account(host, agent: String, id: String, name: String) -> () {
+        let kind = AgentKind(agent);
+        ops::change_accounts(&host.engine, &kind, |engine, all| engine.rename_account(&kind, &id, &name, all))
+    }
+
+    /// Leaves an account out when switching automatically, or no longer.
+    fn pause_account(host, agent: String, id: String, paused: bool) -> () {
+        let kind = AgentKind(agent);
+        ops::change_accounts(&host.engine, &kind, |engine, all| engine.pause_account(&kind, &id, paused, all))
+    }
+
+    /// Puts an agent's accounts in this order, which is also the one they are switched in.
+    fn order_accounts(host, agent: String, ids: Vec<String>) -> () {
+        let kind = AgentKind(agent);
+        ops::change_accounts(&host.engine, &kind, |engine, all| engine.order_accounts(&kind, ids, all))
+    }
+
+    /// How many of an agent's accounts were taken off the list and can be brought back.
+    fn removed_accounts(host, agent: String) -> usize {
+        let reader = host.engine().account_reader(&AgentKind(agent))?;
+        Ok(reader.removed_count())
+    }
+
+    /// Lists the accounts taken off the list again.
+    fn restore_accounts(host, agent: String) -> () {
+        ops::restore_accounts(&host.engine, &AgentKind(agent))
+    }
+
+    /// The user signed account `id` in: switching may use it again.
+    fn account_signed_in(host, agent: String, id: String) -> () {
+        host.engine().signed_in(&AgentKind(agent), &id);
+        Ok(())
+    }
+
+    /// A usage-limit reset may have been used in the agent itself: what waits for the account goes on if so.
+    fn limit_reset_used(host, agent: String, id: String) -> bool {
+        crate::accounts::limit_reset_used(host, &AgentKind(agent), &id)
+    }
+
+    /// Removes an account, preserving private sessions and leaving external sign-ins in place.
     fn remove_account(host, agent: String, id: String) -> () {
-        host.engine().remove_account(&AgentKind(agent), &id)
+        crate::accounts::remove_account(host, &AgentKind(agent), &id)
+    }
+
+    /// Saves values for reading an account's usage in the system's credential store; one without a value is deleted.
+    fn set_usage_keys(host, agent: String, id: String, keys: std::collections::BTreeMap<String, Option<String>>) -> () {
+        crate::accounts::set_usage_keys(host, &AgentKind(agent), &id, keys)
     }
 
     /// The quota of the writer's account. Explicit refreshes bypass the cache and join any pending fetch.
@@ -449,7 +494,8 @@ host_commands! {
 
     /// Every account of an agent with its quota, in the order of `agent_accounts`.
     fn agent_usage(host, agent: String, force: Option<bool>) -> Vec<view::UsageView> {
-        let targets = host.engine().usage_targets(&AgentKind(agent));
+        let reader = host.engine().account_reader(&AgentKind(agent))?;
+        let targets = reader.usage_targets(&reader.read());
         Ok(host.usage.all(&targets, force == Some(true)).into_iter().map(view::UsageView::new).collect())
     }
 
@@ -659,7 +705,7 @@ host_commands! {
 
     fn start_reviewer(host, task: u64) -> u32 {
         launches();
-        Ok(host.engine().start_reviewer(TaskId(task))?.agent)
+        Ok(ops::start_reviewer(&host.engine, TaskId(task))?.agent)
     }
 
     /// Switches the writing agent: the current one stops and `kind` continues in the same worktree, with `request`
@@ -679,7 +725,7 @@ host_commands! {
     /// After an account switch started a new session, goes back to the earlier one. Returns the agent resumed.
     fn resume_earlier_session(host, task: u64) -> u32 {
         launches();
-        Ok(host.engine().resume_earlier_session(TaskId(task))?.agent)
+        Ok(ops::resume_earlier_session(&host.engine, TaskId(task))?.agent)
     }
 
     /// The task's agent waiting for usage to come back, or that failed to start after switching accounts, goes on
@@ -714,6 +760,13 @@ host_commands! {
             ops::find_writer(&host.engine, TaskId(task));
         }
         host.engine().set_task_account(TaskId(task), account.as_deref(), restart)
+    }
+
+    /// The task's running writer `agent` goes on with `account`, just chosen for its kind. `drop_draft`: the user knows that what is
+    /// typed in its terminal and not sent is lost.
+    fn follow_chosen_account(host, task: u64, agent: u32, account: String, drop_draft: bool) -> () {
+        launches();
+        ops::follow_chosen_account(&host.engine, key(task, agent), &account, drop_draft)
     }
 
     /// The models `agent` offers with `account` (an account's folder; none: the one chosen for the agent). `refresh`:
@@ -843,12 +896,76 @@ host_commands! {
         Ok(task.0)
     }
 
+    /// Whether Orca was used on this host: only then is moving over from it offered.
+    fn orca_found(host) -> bool {
+        Ok(ops::orca_found(&host.engine))
+    }
+
+    /// The projects, conversations and accounts that can be moved over from Orca.
+    fn orca_scan(host) -> view::OrcaScanView {
+        launches();
+        let scan = ops::orca_scan(&host.engine)?;
+        let session = |s: ops::OrcaScanSession| view::OrcaSessionView {
+            id: s.session.id,
+            title: s.session.title,
+            updated: s.session.updated,
+            kind: s.kind.0,
+            folder: s.folder.display().to_string(),
+            task: s.task.map(|task| task.0),
+        };
+        let project = |p: ops::OrcaScanProject| view::OrcaProjectView {
+            path: p.path.display().to_string(),
+            root: p.root.display().to_string(),
+            name: p.name,
+            project: p.project.map(|id| id.0),
+            problem: p.problem.map(Into::into),
+            base: p.base,
+            setup: p.setup,
+            setup_left: p.setup_left,
+            sessions: p.sessions.into_iter().map(session).collect(),
+        };
+        Ok(view::OrcaScanView {
+            projects: scan.projects.into_iter().map(project).collect(),
+            remote: scan.remote,
+            accounts: scan.accounts,
+            switches: scan.switches,
+            failed: scan.failed,
+        })
+    }
+
+    /// Moves `projects`, as `orca_scan` showed them, and `sessions` over; what fails is in the answer.
+    fn orca_import(host, projects: Vec<view::OrcaProjectArg>, sessions: Vec<view::OrcaPickArg>) -> view::OrcaImportedView {
+        launches();
+        let project = |p: view::OrcaProjectArg| ops::OrcaProjectPick {
+            path: PathBuf::from(p.path),
+            root: PathBuf::from(p.root),
+            setup: p.setup,
+        };
+        let projects: Vec<ops::OrcaProjectPick> = projects.into_iter().map(project).collect();
+        let pick = |s: view::OrcaPickArg| ops::OrcaPick {
+            project: PathBuf::from(s.project),
+            folder: PathBuf::from(s.folder),
+            kind: AgentKind(s.kind),
+            session: s.session,
+        };
+        let sessions: Vec<ops::OrcaPick> = sessions.into_iter().map(pick).collect();
+        let done = ops::orca_import(&host.engine, &projects, &sessions)?;
+        let failed = done.failed.into_iter().map(|(path, err)| (path.display().to_string(), err.into()));
+        Ok(view::OrcaImportedView { projects: done.projects.len(), tasks: done.tasks.len(), failed: failed.collect() })
+    }
+
     /// A session's latest turns, to look at before resuming it.
     fn session_preview(host, folder: String, kind: String, session: String) -> Vec<view::TurnView> {
         check_project_access(Path::new(&folder))?;
         launches();
         let turns = ops::session_preview(&host.engine, Path::new(&folder), &AgentKind(kind), &session)?;
         Ok(turns.into_iter().map(|(user, text)| view::TurnView { user, text }).collect())
+    }
+
+    /// A terminal agent's latest turns when the task's events don't have them, for a terminal that is still empty.
+    fn unrecorded_turns(host, task: u64, agent: u32) -> Option<Vec<view::TurnView>> {
+        let turns = ops::unrecorded_turns(&host.engine, key(task, agent))?;
+        Ok(turns.map(|turns| turns.into_iter().map(|(user, text)| view::TurnView { user, text }).collect()))
     }
 
     /// A command line that resumes a session in its folder, to run in a terminal of the user's own.
@@ -894,7 +1011,7 @@ host_commands! {
 
     fn start_self_review(host, task: u64, agent: u32) -> () {
         launches();
-        host.engine().start_self_review(key(task, agent))
+        ops::start_self_review(&host.engine, key(task, agent))
     }
 
     fn cancel_review(host, task: u64) -> () {
@@ -951,6 +1068,11 @@ host_commands! {
     /// Moves a message waiting in the agent's chat before `before`, or behind all; false when it was read meanwhile.
     fn move_waiting(host, task: u64, agent: u32, message: u64, before: Option<u64>) -> bool {
         Ok(host.engine().move_waiting(key(task, agent), message, before))
+    }
+
+    /// Whether the agent still downloads what it needs on its first start, for a terminal that stays empty.
+    fn first_start_pending(host, task: u64, agent: u32) -> bool {
+        ops::first_start_pending(&host.engine, key(task, agent))
     }
 
     /// The commands and skills the agent takes in chat mode; may wait for it to tell.

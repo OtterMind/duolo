@@ -9,13 +9,14 @@ use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, ensure, Context, Result};
 use duolo_core::{t, tf};
 use libloading::Library;
 use serde_json::Value;
 
-use super::{statement, timed_out, Output, Paging, TIMEOUT};
+use super::{deadline, left, statement, timed_out, Output, Paging, TIMEOUT};
 use crate::model::{Action, Operation};
 
 const TABLES: &str = r#"SELECT table_schema AS "schema", table_name AS "name", table_type AS "type"
@@ -198,14 +199,14 @@ impl Database {
         Ok(prepared)
     }
 
-    /// Runs `work`, whose statement is interrupted when it takes longer than allowed.
-    fn interrupted_after<T>(&self, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    /// Runs `work`, whose statement is interrupted when it takes longer than `most`.
+    fn interrupted_after<T>(&self, most: Duration, work: impl FnOnce() -> Result<T>) -> Result<T> {
         let stop = Interrupt(self.api.interrupt, self.connection);
         let (finished, wait) = mpsc::channel::<()>();
         std::thread::scope(|scope| {
             let timer = scope.spawn(move || {
                 let stop = stop;
-                let late = wait.recv_timeout(TIMEOUT) == Err(mpsc::RecvTimeoutError::Timeout);
+                let late = wait.recv_timeout(most) == Err(mpsc::RecvTimeoutError::Timeout);
                 if late {
                     // SAFETY: the scope keeps the connection alive until this thread has ended.
                     unsafe { (stop.0)(stop.1) };
@@ -354,7 +355,7 @@ fn without_end(sql: &str) -> impl Iterator<Item = &str> {
 /// One per file. DuckDB keeps two from writing a file at once with a lock that holds between programs, not within one.
 static FILES: Mutex<BTreeMap<PathBuf, Arc<RwLock<()>>>> = Mutex::new(BTreeMap::new());
 
-pub(super) fn run(path: &Path, op: &Operation) -> Result<Output> {
+pub(super) fn run(path: &Path, op: &Operation, until: Instant) -> Result<Output> {
     ensure!(path.is_absolute() && path.is_file(), "{}", tf("db.fileMissing", &[("database", &"DuckDB")]));
     if let Err(e) = crate::client::DUCKDB.load() {
         bail!(crate::Refusal(e));
@@ -379,7 +380,7 @@ pub(super) fn run(path: &Path, op: &Operation) -> Result<Output> {
         _reading = file.read().unwrap_or_else(PoisonError::into_inner);
     }
     let db = Database::open(api, path, write)?;
-    db.interrupted_after(|| {
+    db.interrupted_after(left(deadline(until))?, || {
         // The statement as it was written first, so that an error speaks of that.
         let own = db.prepare(&sql)?;
         const SELECT: i32 = 1;

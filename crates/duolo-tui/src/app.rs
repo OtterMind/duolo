@@ -116,8 +116,9 @@ impl App {
         {
             let env = Arc::clone(&env);
             let (config, agents) = (engine.config().clone(), engine.available_agents());
+            let accounts = engine.chosen_accounts();
             thread::spawn(move || {
-                let checks = check_environment(&config, &agents);
+                let checks = check_environment(&config, &agents, &accounts.read());
                 *env.lock().unwrap_or_else(|p| p.into_inner()) = Some(checks);
             });
         }
@@ -366,11 +367,24 @@ impl App {
     fn create_and_start(&mut self, project: &ProjectId, prompt: &str) -> anyhow::Result<TaskId> {
         let id = self.engine.create_task(project, prompt)?;
         let key = self.engine.state().task(id).map(|t| t.key(0)).expect("task was just created");
-        self.engine.start_agent(key)?;
+        self.start_agent(key)?;
         Ok(id)
     }
 
     // ---- 任务和 Agent ----
+
+    /// How an agent starts depends on its version: asked first, in case the check at the start isn't over yet.
+    fn start_agent(&mut self, key: AgentKey) -> anyhow::Result<()> {
+        let agent = self.engine.state().task(key.task).and_then(|t| t.agent(key.agent)).map(|a| a.kind.clone());
+        self.learn_release(key.task, agent);
+        self.engine.start_agent(key)
+    }
+
+    fn learn_release(&mut self, task: TaskId, agent: Option<AgentKind>) {
+        if let Some(kind) = agent {
+            self.engine.learn_release(task, &kind);
+        }
+    }
 
     /// 选中的 Agent 没在运行时启动它（第一次启动或恢复会话）。
     pub fn ensure_selected_agent_running(&mut self) {
@@ -378,7 +392,7 @@ impl App {
         if self.engine.agent_status(key).is_live() {
             return;
         }
-        if let Err(err) = self.engine.start_agent(key) {
+        if let Err(err) = self.start_agent(key) {
             self.error(duolo_core::error::describe(&err));
         }
     }
@@ -397,6 +411,7 @@ impl App {
             self.info(t("tui.selectTaskFirst"));
             return;
         };
+        self.learn_release(task, self.engine.reviewer_of(task).ok());
         match self.engine.start_reviewer(task) {
             Ok(key) => {
                 self.activate(Item::Agent(key));
@@ -421,7 +436,7 @@ impl App {
             .engine
             .available_agents()
             .iter()
-            .filter(|p| (!reviewing || p.reviews_in_terminal()) && p.is_installed())
+            .filter(|p| (!reviewing || p.may_review_in_terminal()) && p.is_installed())
             .map(|p| (p.kind(), p.name().to_string()))
             .collect();
         if agents.is_empty() {
@@ -451,6 +466,7 @@ impl App {
         self.mode = Mode::Normal;
         let (kind, _) = form.agents[form.agent].clone();
         let request = form.request.text().trim().to_string();
+        self.learn_release(form.task, Some(kind.clone()));
         let result = match form.action {
             AgentAction::Fork => self.engine.fork_task(form.task, kind, &request).map(|id| self.open_task(id)),
             AgentAction::Relay => {
@@ -528,7 +544,7 @@ impl App {
             .flat_map(|t| t.agents.iter().filter(|a| !a.launched).map(move |a| t.key(a.id)))
             .collect();
         for key in pending {
-            if let Err(err) = self.engine.start_agent(key) {
+            if let Err(err) = self.start_agent(key) {
                 self.error(duolo_core::error::describe(&err));
             }
         }

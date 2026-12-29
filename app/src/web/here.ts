@@ -135,5 +135,7 @@ export const ABSENT = new Set([
   // Editing files, the notes page.
   "create_document", "list_notes", "notes_dir", "rename_document", "save_document", "trash_document",
   // Installing an agent and signing in to it: in a shell on the server for now.
-  "setup_ai_prompt", "setup_resize", "setup_signed_in", "setup_start", "setup_stop", "setup_write",
+  "limit_reset_used", "account_signed_in", "setup_ai_prompt", "setup_resize", "setup_signed_in", "setup_start", "setup_stop", "setup_write",
+  // API keys for the server's credential store.
+  "set_usage_keys",
 ]);

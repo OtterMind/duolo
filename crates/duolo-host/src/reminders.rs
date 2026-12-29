@@ -142,10 +142,14 @@ pub fn word_each(snapshot: &Snapshot, task: &TaskView, keys: &[String]) -> Vec<W
                 worded.keys.clone_from(&reviews);
             }
             "quota" => {
-                let Some(AccountNoteView::Waiting { agent, until, .. }) = &task.account_note else { continue };
+                let Some(AccountNoteView::Waiting { agent, until, choose, signed_out, .. }) = &task.account_note else {
+                    continue;
+                };
                 let agent = agent_name(snapshot, agent);
                 let left = until.map(|at| at.saturating_sub(duolo_core::text::now_secs() * 1000) / 60_000);
                 worded.text = match left {
+                    _ if *choose => tf("accountNote.choose", &[("agent", &agent)]),
+                    _ if *signed_out => tf("accountNote.waitingSignedOut", &[("agent", &agent)]),
                     Some(minutes) if minutes >= 60 => {
                         tf("notify.quotaWaitHours", &[("agent", &agent), ("count", &minutes.div_ceil(60))])
                     }

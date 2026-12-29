@@ -49,6 +49,9 @@ static EMAIL: LazyLock<Regex> = LazyLock::new(|| regex(r"\b[\w.+-]+@[\w-]+(?:\.[
 /// `git@host:owner/repo`.
 static SSH_REMOTE: LazyLock<Regex> = LazyLock::new(|| regex(r#"\b[\w.-]+@[\w.-]+:[^/\s"'`][^\s"'`]*"#));
 static IP: LazyLock<Regex> = LazyLock::new(|| regex(r"\b\d{1,3}(?:\.\d{1,3}){3}\b"));
+/// The client as MySQL names it, by whatever its address resolves to: `'app'@'janes-mac.example.com'`,
+/// `Host 'janes-mac' is not allowed to connect`. Not one already taken out.
+static CLIENT: LazyLock<Regex> = LazyLock::new(|| regex(r"(@|\b[Hh]ost )'[^'\[\n]+'"));
 const PATH_START: &str = r"(?:/|~[/\\]|[A-Za-z]:[/\\]|\\\\)";
 static QUOTED_PATH: LazyLock<Regex> =
     LazyLock::new(|| regex(&format!(r#""{PATH_START}[^"\n]+"|'{PATH_START}[^'\n]+'|`{PATH_START}[^`\n]+`"#)));
@@ -89,6 +92,7 @@ fn without(text: &str, names: &[&(String, &str)]) -> String {
         (&*QUOTED_PATH, "[path]"),
         (&*PATH, "$1[path]"),
         (&*IP, "[ip]"),
+        (&*CLIENT, "$1'[host]'"),
     ] {
         if let Cow::Owned(changed) = pattern.replace_all(&text, with) {
             text = Cow::Owned(changed);
@@ -116,7 +120,8 @@ fn own_url(url: &str) -> Option<&str> {
     crate::reports::is_official(host).then_some(host)
 }
 
-fn replace_word(text: &str, word: &str, with: &str) -> String {
+/// `text` with `with` in place of `word`, where it isn't part of a longer one.
+pub fn replace_word(text: &str, word: &str, with: &str) -> String {
     let inside = |c: char| c.is_alphanumeric() || c == '_';
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -160,6 +165,9 @@ mod tests {
             (r#"cwd="/home/jane/my app" ok"#, "cwd=[path] ok"),
             ("push to git@github.com:acme/secret.git failed", "push to [url] failed"),
             ("GET https://github.com/acme/secret/pull/3 404", "GET [url] 404"),
+            ("denied for 'app'@'janes-mac.example.com' (using", "denied for 'app'@'[host]' (using"),
+            ("denied for 'app'@'10.1.2.3'", "denied for 'app'@'[ip]'"),
+            ("Host 'janes-mac' is blocked", "Host '[host]' is blocked"),
             ("mail jane@example.com from 192.168.1.20", "mail [email] from [ip]"),
             ("save@tauri://localhost/assets/index-a1.js:1:20", "save@tauri://localhost/assets/index-a1.js:1:20"),
             ("connecting https://duolo.io/v1/connect?token=x", "connecting https://duolo.io"),

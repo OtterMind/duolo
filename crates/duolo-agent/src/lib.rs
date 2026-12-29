@@ -18,10 +18,12 @@ mod trust;
 mod usage;
 mod usage_sources;
 
-pub use accounts::{Account, AccountSource};
+pub use accounts::{Account, AccountSource, RunAs};
 pub use hooks::HookEvent;
-pub use manifest::{AskSpec, Keys, Manifest, PromptVia, Screen, SubmitRetry, CHAT_PROTOCOLS};
-pub use plugin::{is_model_name, ChatLaunch, InstructionsVia, Launch, Plugin, Start};
+pub use manifest::{
+    AskSpec, Keys, Manifest, PromptVia, Screen, SubmitRetry, UsageKeyKind, UsageKeySpec, CHAT_PROTOCOLS,
+};
+pub use plugin::{is_model_name, named_after, ChatLaunch, InstructionsVia, Launch, Plugin, Start};
 pub use registry::Registry;
 pub use transcript::{Context, Entry, Found, HistoricalSession, Home, InUse, Sessions, Stream, StreamLine, Watch};
 pub use usage::{

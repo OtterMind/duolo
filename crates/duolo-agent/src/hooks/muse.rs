@@ -31,6 +31,10 @@ impl Format for Muse {
         if session.is_some() && event["turn_id"].as_str() == session {
             return None;
         }
+        // It says that the turn failed, not why: the account's usage tells (`[account].checks_usage`).
+        if event["hook_event_name"] == "StopFailure" {
+            return Some(HookEvent::TurnFailed { model: event["model"].as_str().unwrap_or_default().to_string() });
+        }
         Claude.parse(event)
     }
 
@@ -122,5 +126,9 @@ mod tests {
         let ask = json!({"hook_event_name": "PermissionRequest", "session_id": "s1", "turn_id": "t1",
             "tool_name": "Bash", "tool_input": {"command": "rm -rf build"}});
         assert_eq!(Muse.parse(&ask), Some(HookEvent::Approval { tool: "Bash".into(), target: "rm -rf build".into() }));
+        let failed = json!({"hook_event_name": "StopFailure", "session_id": "s1", "turn_id": "t1", "model": "spark"});
+        assert_eq!(Muse.parse(&failed), Some(HookEvent::TurnFailed { model: "spark".into() }));
+        let child = json!({"hook_event_name": "StopFailure", "session_id": "c1", "turn_id": "c1"});
+        assert_eq!(Muse.parse(&child), None);
     }
 }

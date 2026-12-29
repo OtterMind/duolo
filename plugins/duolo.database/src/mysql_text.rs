@@ -2,19 +2,17 @@
 //! goes as text, with the parameters written into it. They have no read-only transactions either, so a query is looked
 //! through first; so is one for TiDB.
 use std::net::SocketAddr;
+use std::time::Instant;
 
 use anyhow::{ensure, Result};
 use duolo_core::t;
 use futures_util::TryStreamExt;
 use serde_json::Value;
-use sqlx_core::{
-    column::Column, connection::ConnectOptions, executor::Executor, row::Row, type_info::TypeInfo, value::ValueRef,
-    Either,
-};
+use sqlx_core::{column::Column, executor::Executor, row::Row, type_info::TypeInfo, value::ValueRef, Either};
 use sqlx_mysql::{MySqlConnection, MySqlRow};
-use tokio::time::{timeout, timeout_at, Instant};
+use tokio::time::{timeout, timeout_at};
 
-use super::{guard, hex, mysql, statement, Output, Paging, TIMEOUT};
+use super::{deadline, guard, hex, mysql, statement, timed_out, trace, Output, Paging, TIMEOUT};
 use crate::model::{Action, Operation, Server};
 
 /// The unique key of their tables is what the primary key is elsewhere: a row with the same one replaces the other.
@@ -179,11 +177,12 @@ fn cell(row: &MySqlRow, i: usize) -> Result<Option<String>> {
     }))
 }
 
-async fn execute(conn: &mut MySqlConnection, s: &Server, op: &Operation) -> Result<Output> {
+async fn execute(conn: &mut MySqlConnection, s: &Server, op: &Operation, seconds: u64) -> Result<Output> {
+    trace::step("set limits");
     // The server ends what takes longer by itself: there is no transaction to undo it with.
-    conn.execute(format!("SET query_timeout = {}", TIMEOUT.as_secs()).as_str()).await?;
+    conn.execute(format!("SET query_timeout = {seconds}").as_str()).await?;
     // For changes, where that has a limit of its own.
-    let _ = conn.execute(format!("SET insert_timeout = {}", TIMEOUT.as_secs()).as_str()).await;
+    let _ = conn.execute(format!("SET insert_timeout = {seconds}").as_str()).await;
     let escapes = escapes(conn).await?;
     let (sql, params) = statement(
         op,
@@ -196,6 +195,7 @@ async fn execute(conn: &mut MySqlConnection, s: &Server, op: &Operation) -> Resu
     let sql = fill(&sql, &params, escapes).map_err(|why| anyhow::anyhow!(t(why)))?;
     ensure!(op.action == Action::Execute || reads(&sql, escapes), "{}", t("db.queryNeedsRows"));
     let mut out = Output::of(op);
+    trace::step("run");
     let mut stream = conn.fetch_many(sql.as_str());
     while let Some(item) = stream.try_next().await? {
         match item {
@@ -226,15 +226,38 @@ async fn execute(conn: &mut MySqlConnection, s: &Server, op: &Operation) -> Resu
     Ok(out)
 }
 
-pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) -> Result<Output> {
-    let options = mysql::options(s, via, password);
+/// Whether a server's error is about the limit set above. StarRocks and Doris have no error number of their own
+/// for it: "Query exceeded time limit of 15 seconds", "query timeout".
+fn ran_out(e: &anyhow::Error) -> bool {
+    let Some(sqlx_core::Error::Database(e)) = e.downcast_ref::<sqlx_core::Error>() else { return false };
+    let text = e.message().to_lowercase();
+    text.contains("timeout") || text.contains("time limit")
+}
+
+pub(super) fn run(
+    s: &Server,
+    via: Option<SocketAddr>,
+    password: &str,
+    op: &Operation,
+    until: Instant,
+) -> Result<Output> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    runtime.block_on(async {
-        let deadline = Instant::now() + TIMEOUT;
-        let mut conn = timeout_at(deadline, options.connect()).await??;
+    let result = runtime.block_on(async {
+        let (mut conn, _) = mysql::connect(s, via, password, until).await?;
+        let deadline = deadline(until);
+        let seconds = deadline.saturating_duration_since(Instant::now()).as_secs().max(1);
+        let late = || anyhow::anyhow!(timed_out(TIMEOUT));
+        let begun = Instant::now();
         // A moment more than the server has, for its own message.
-        timeout_at(deadline + std::time::Duration::from_secs(2), execute(&mut conn, s, op)).await?
-    })
+        let work = execute(&mut conn, s, op, seconds);
+        let result =
+            timeout_at((deadline + std::time::Duration::from_secs(2)).into(), work).await.map_err(|_| late())?;
+        // Its words alone don't tell: they quote the statement, which may have a column named `timeout`.
+        let spent = begun.elapsed().as_secs() + 1 >= seconds;
+        result.map_err(|e| if spent && ran_out(&e) { late() } else { e })
+    });
+    runtime.shutdown_background();
+    result
 }
 
 #[cfg(test)]

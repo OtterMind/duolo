@@ -34,6 +34,7 @@ mod kiro;
 mod muse;
 mod script;
 mod text;
+mod zcode;
 
 /// What Duolo uses from a hook.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,8 +43,14 @@ pub enum HookEvent {
     Session(String),
     /// It asks for approval: the tool, and what for (a file path, a command).
     Approval { tool: String, target: String },
-    /// The turn stopped on an error: its kind (a spent account, see the plugin's `[account].limit_errors`).
-    Failed(String),
+    /// The turn of `session` (empty when not told) stopped on an error: its kind (a spent or signed-out account,
+    /// see the plugin's `[account].limit_errors` and `sign_in_errors`).
+    Failed { error: String, session: String },
+    /// The turn stopped on an error it doesn't give the kind of, with the model it ran on: reading the usage tells
+    /// whether that ran out (see the plugin's `[account].checks_usage`).
+    TurnFailed { model: String },
+    /// After running out of usage ([`HookEvent::Failed`]) `session` tried again by itself, and goes on.
+    UsageBack { session: String },
     /// A tool call starts: its id, the tool and its input (a form's questions, see the `ask` module).
     ToolStarted { id: String, tool: String, input: Value },
     /// A tool call ended (also failed): its id and the tool.
@@ -53,6 +60,8 @@ pub enum HookEvent {
     /// The turn ended though the agent may go on reporting working, for commands it left running in the background:
     /// it takes the next message. Claude Code says what is left: not this while an agent of its own still works.
     TurnOver,
+    /// A turn got through: the model answered, so the account it runs with is signed in. Nothing else follows from it.
+    Answered,
 }
 
 /// One event to install: its name, and the tools it is for (a matcher), if only some.
@@ -73,6 +82,11 @@ pub(crate) trait Format: std::fmt::Debug + Send + Sync {
     fn install(&self, file: &Path, command: &str, events: &[HookTarget]) -> Result<Vec<Placed>> {
         install_json(file, &self.hooks(command, events))
     }
+    /// Takes out what an earlier start placed in `file`, when merely having it there holds the agent up. Hooks only
+    /// listed in a file don't.
+    fn leave_out(&self, _file: &Path) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// The formats, by the name a plugin's `[hooks].format` gives. Each lives in its own file of this folder.
@@ -91,6 +105,7 @@ pub(crate) fn format(name: &str) -> Option<&'static dyn Format> {
         "kimi" => Some(&kimi::Kimi),
         "kiro" => Some(&kiro::Kiro),
         "muse" => Some(&muse::Muse),
+        "zcode" => Some(&zcode::Zcode),
         // No hook commands: a script of theirs reports the same events (see the `script` module).
         "opencode" => Some(&script::OPENCODE),
         "pi" => Some(&script::PI),

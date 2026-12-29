@@ -321,22 +321,31 @@ pub enum EventKind {
     /// Agent `agent`'s account ran out and it went on with account `to`; `from` == `to` when it waited for that
     /// account's usage to come back. Accounts are named by their token (`account_token` in duolo-engine, empty for
     /// the default account), never their folder or email. `fresh`: it went on in a new session
-    /// ([`EventKind::FreshSession`] follows). `resumed`: false when it couldn't be started again.
+    /// ([`EventKind::FreshSession`] follows). `apart`: it did because the new account can't open the old one's
+    /// conversations, which nothing else says. `resumed`: false when it couldn't be started again. `signed_out`: `from`
+    /// didn't run out, its sign-in expired.
     AccountSwitched {
         agent: u32,
         from: String,
         to: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         fresh: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        apart: bool,
         #[serde(default = "yes")]
         resumed: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        signed_out: bool,
     },
     /// Agent `agent`'s account ran out and no account could go on: it waits for usage to come back and then goes on by
-    /// itself. `resets_at` (Unix milliseconds): the earliest any of them is back, when known.
+    /// itself. `resets_at` (Unix milliseconds): the earliest any of them is back, when known. `signed_out`: its account
+    /// didn't run out, its sign-in expired, so signing in again goes on too.
     NoAccountLeft {
         agent: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resets_at: Option<u64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        signed_out: bool,
     },
     /// Agent `agent` was started without the model chosen for the task (`model`): it isn't among the models the agent
     /// offers, or the agent refused it. It runs on its own default.

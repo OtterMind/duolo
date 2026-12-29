@@ -324,6 +324,7 @@ impl Link {
         };
         if let Err(err) = link.save() {
             eprintln!("link: cannot save: {err:#}");
+            duolo_core::errors::failed("link.save", &err);
         }
         if !link.inner.options.server.is_empty() {
             relay::spawn(link.clone());
@@ -1045,6 +1046,7 @@ impl Link {
         }
         if let Err(err) = saved.save(&self.inner.options.paths.link_file()) {
             eprintln!("link: cannot persist command: {err:#}");
+            duolo_core::errors::failed("link.save", &err);
             return desk::Verdict::StorageFailure;
         }
         shared.saved = saved;
@@ -1063,6 +1065,7 @@ impl Link {
         }
         if let Err(err) = self.save() {
             eprintln!("link: cannot save the command result: {err:#}");
+            duolo_core::errors::failed("link.save", &err);
         }
     }
 
@@ -1204,6 +1207,7 @@ impl Link {
         if changed {
             if let Err(err) = self.save() {
                 eprintln!("link: cannot save the phone's features: {err:#}");
+                duolo_core::errors::failed("link.save", &err);
             }
         }
         changed

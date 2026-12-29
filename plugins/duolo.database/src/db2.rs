@@ -18,7 +18,7 @@ use libloading::Library;
 use serde_json::Value;
 
 use super::guard::one_query;
-use super::{hex, statement, timed_out, Output, Paging, MAX_BYTES, TIMEOUT};
+use super::{deadline, hex, left, statement, timed_out, trace, Output, Paging, MAX_BYTES, TIMEOUT};
 use crate::model::{Action, Operation, Server};
 
 const TABLES: &str = r#"SELECT RTRIM(tabschema) AS "schema", tabname AS "name",
@@ -193,7 +193,11 @@ impl Object {
         };
         ensure!([SUCCESS, SUCCESS_WITH_INFO].contains(&found), "The Db2 client failed without a message ({code})");
         let len = text.iter().position(|c| *c == 0).unwrap_or(text.len());
-        bail!(message(&String::from_utf16_lossy(&text[..len])).to_owned())
+        // SQL0952N: the statement ran out of the time it was given.
+        if native == -952 {
+            bail!(timed_out(TIMEOUT));
+        }
+        bail!(crate::ServerError::new(message(&String::from_utf16_lossy(&text[..len])), native))
     }
 }
 
@@ -224,7 +228,7 @@ struct Connection {
 }
 
 impl Connection {
-    fn open(cli: &'static Cli, string: &str) -> Result<Self> {
+    fn open(cli: &'static Cli, string: &str, wait: Duration) -> Result<Self> {
         let env = Object::new(cli, ENV, null_mut())?;
         const ODBC_VERSION: i32 = 200;
         // SAFETY: attributes that take a number, on handles that are alive; the string ends in a zero.
@@ -236,7 +240,7 @@ impl Connection {
             // Ends a connection whose server has gone silent, which the query's own limit can't.
             const RECEIVE_TIMEOUT: i32 = 2547;
             for (attribute, value) in
-                [(LOGIN_TIMEOUT, TIMEOUT.as_secs()), (AUTOCOMMIT, 0), (RECEIVE_TIMEOUT, TIMEOUT.as_secs() + 5)]
+                [(LOGIN_TIMEOUT, wait.as_secs().max(1)), (AUTOCOMMIT, 0), (RECEIVE_TIMEOUT, wait.as_secs() + 5)]
             {
                 dbc.check((cli.set_connection)(dbc.handle, attribute, value as usize, 0))?;
             }
@@ -422,7 +426,7 @@ fn cell(stmt: &Object, n: u16, kind: i16) -> Result<Option<String>> {
 
 /// A local address that leads to `host` over TLS, checked as the other drivers do: against the system's certificates.
 /// IBM's client would need a store of its own set up. It takes one connection.
-fn over_tls(host: &str, port: u16, via: Option<SocketAddr>) -> Result<SocketAddr> {
+fn over_tls(host: &str, port: u16, via: Option<SocketAddr>, deadline: Instant) -> Result<SocketAddr> {
     let host = host.to_owned();
     let (tx, ready) = mpsc::channel();
     std::thread::spawn(move || {
@@ -434,14 +438,14 @@ fn over_tls(host: &str, port: u16, via: Option<SocketAddr>) -> Result<SocketAddr
             let open = async {
                 let tcp = match via {
                     Some(tunnel) => tokio::net::TcpStream::connect(tunnel).await?,
-                    None => tokio::net::TcpStream::connect((host.as_str(), port)).await?,
+                    None => crate::dial::dial(&host, port).await?,
                 };
                 let tls = tokio_native_tls::TlsConnector::from(native_tls::TlsConnector::new()?);
                 let server = tls.connect(&host, tcp).await?;
                 let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
                 anyhow::Ok((server, listener.local_addr()?, listener))
             };
-            let (mut server, listener) = match tokio::time::timeout(TIMEOUT, open).await {
+            let (mut server, listener) = match tokio::time::timeout_at(deadline.into(), open).await {
                 Ok(Ok((server, address, listener))) => {
                     let _ = tx.send(Ok(address));
                     (server, listener)
@@ -483,17 +487,25 @@ impl Turn {
     }
 }
 
-pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Operation) -> Result<Output> {
+pub(super) fn run(
+    s: &Server,
+    via: Option<SocketAddr>,
+    password: &str,
+    op: &Operation,
+    until: Instant,
+) -> Result<Output> {
     ensure!(!s.database.trim().is_empty(), "{}", duolo_core::t("db.missingDetails"));
     if let Err(e) = crate::client::DB2.load() {
         bail!(crate::Refusal(e));
     }
-    let deadline = Instant::now() + TIMEOUT;
-    let address = if s.tls { Some(over_tls(s.host.trim(), s.port, via)?) } else { via };
+    let deadline = deadline(until);
+    trace::step("connect");
+    let address = if s.tls { Some(over_tls(s.host.trim(), s.port, via, deadline)?) } else { via };
     let (host, port) = address.map_or_else(|| (s.host.trim().to_owned(), s.port), |a| (a.ip().to_string(), a.port()));
     let string = connection_string(s, &host, port, password)?;
     // The library's own limit ends a query, not a procedure that waits: that one is left behind on a thread of its
     // own, where it is undone once the server answers.
+    trace::step("request");
     let turn = Arc::new(Turn::default());
     let (tx, done) = mpsc::channel();
     let (op, theirs) = (op.clone(), turn.clone());
@@ -510,7 +522,7 @@ pub(super) fn run(s: &Server, via: Option<SocketAddr>, password: &str, op: &Oper
 
 fn work(string: &str, op: &Operation, deadline: Instant, turn: &Turn) -> Result<Output> {
     let cli = CLI.get().context("The Db2 client isn't loaded")?;
-    let connection = Connection::open(cli, string)?;
+    let connection = Connection::open(cli, string, left(deadline)?)?;
     let (sql, params) = statement(
         op,
         TABLES,

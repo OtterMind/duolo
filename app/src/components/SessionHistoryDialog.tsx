@@ -148,12 +148,13 @@ export function SessionHistoryDialog(props: Props) {
   const more = Object.values(listings).some((listing) => listing.state === "done" && listing.more);
 
   const projectName = (row: HistoricalSession) => (row.project ? byId.get(row.project)?.name ?? "" : "");
-  /** The project and the folder inside it; the full folder when it is in none. */
+  /** The project and the folder inside it; the full folder when it is in none, or in a worktree elsewhere. */
   const where = (row: HistoricalSession) => {
     const name = projectName(row);
     if (!name || row.inside == null) return row.folder;
     const inside = row.inside;
     if (scope === "project") return inside;
+    if (inside === row.folder) return `${name} · ${row.folder}`;
     return inside ? `${name} / ${inside}` : name;
   };
 

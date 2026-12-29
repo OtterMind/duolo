@@ -39,7 +39,7 @@ pub struct UsageReport {
     pub plan: Option<String>,
     /// Account email or login discovered from the response when not already known from credentials.
     pub email: Option<String>,
-    /// Available usage-limit reset credits (Codex).
+    /// Available usage-limit reset credits. None when it isn't known, not when there are none.
     pub reset_credits: Option<u32>,
 }
 
@@ -169,14 +169,21 @@ pub enum UsagePlan {
 pub struct UsageLocation {
     /// An explicitly selected account directory.
     pub explicit: Option<PathBuf>,
+    /// It is an account added next to the default one, not the default one in a folder the user's variable names.
+    pub added: bool,
     /// Default agent directory when an explicit account is absent.
     pub default: PathBuf,
     /// Agent CLI command name (e.g. `agy`, `grok`, `muse`).
     pub command: String,
+    /// Arguments that go right after it to run as the account ([`crate::Plugin::account_args`]).
+    pub args: Vec<String>,
     /// Environment variables configured for this agent (start env + user settings).
     pub env: Vec<(String, String)>,
     /// Environment variables stripped before spawning child processes.
     pub env_remove: Vec<String>,
+    /// What the user saved for reading this account's usage (`[account].usage_keys`), by variable. Only for asking the
+    /// provider: not in `env`, which commands are run with.
+    pub saved: Vec<(String, String)>,
 }
 
 impl UsageLocation {
@@ -184,8 +191,17 @@ impl UsageLocation {
         self.explicit.as_deref().unwrap_or(&self.default)
     }
 
-    /// Look up an environment variable in the agent's configured env first, then the host process env.
+    /// What the user saved in Settings under this variable's name.
+    pub fn saved(&self, name: &str) -> Option<String> {
+        self.saved.iter().find(|(k, _)| k == name).map(|(_, v)| v.trim().to_string()).filter(|v| !v.is_empty())
+    }
+
+    /// Look up what the user saved in Settings, then an environment variable in the agent's configured env, then the
+    /// host process env.
     pub fn env_var(&self, name: &str) -> Option<String> {
+        if let Some(saved) = self.saved(name) {
+            return Some(saved);
+        }
         let windows = cfg!(windows);
         let found = self
             .env
@@ -245,6 +261,12 @@ pub trait UsageSource: std::fmt::Debug + Send + Sync {
     /// None where the provider has none, or for missing or expired credentials.
     fn reset(&self, _at: &UsageLocation, _now: u64, _request: &str) -> Option<ResetQuery> {
         None
+    }
+
+    /// Whether `window` limits turns on `model`, for a provider whose windows are each for some of its models. Yes when
+    /// it can't be told.
+    fn limits(&self, _window: &UsageWindow, _model: &str) -> bool {
+        true
     }
 
     /// Who is signed in, read from the account's files without asking the provider (no token in it): two folders

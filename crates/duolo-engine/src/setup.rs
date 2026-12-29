@@ -8,7 +8,7 @@ use anyhow::Result;
 use std::path::Path;
 
 use duolo_agent::{Account, Home, Registry, Start};
-use duolo_core::{process, AgentKind, AgentRole, Permission, UserError};
+use duolo_core::{process, AgentKind, AgentRole, Permission, UserEnv, UserError};
 use duolo_pty::{OutputSink, Rules, Session, SessionSpec, Size};
 
 use crate::install::{npm_install, NpmInstall};
@@ -24,6 +24,8 @@ pub enum SetupStep {
     ChatLogin,
     /// Another agent on this computer installs it (see [`start_fix`]).
     Fix,
+    /// Opens the agent as an account, to use one of its usage-limit resets there (see [`start_limit_reset`]).
+    LimitReset,
 }
 
 /// The plugin's install command when it is `npm install -g …`.
@@ -37,6 +39,7 @@ pub fn start_setup(
     kind: &AgentKind,
     step: SetupStep,
     account: Option<&Account>,
+    set: &UserEnv,
     size: Size,
     sink: OutputSink,
 ) -> Result<Session> {
@@ -45,7 +48,7 @@ pub fn start_setup(
     // The one a desktop app carries is updated by installing the CLI of the user's own, which goes ahead of it; one
     // that says so is updated by installing it again.
     let step = if step == SetupStep::Update && plugin.updates_by_installing() { SetupStep::Install } else { step };
-    let (program, args, env) = match step {
+    let (program, mut args, mut env) = match step {
         SetupStep::Install => {
             let (program, args) = shell(plugin.install_runnable().ok_or_else(missing)?);
             (program, args, Vec::new())
@@ -54,15 +57,18 @@ pub fn start_setup(
             let argv = plugin.update_command(plugin.version().as_deref()).ok_or_else(missing)?;
             (argv[0].clone(), argv[1..].to_vec(), plugin.start_env())
         }
-        // 带着启动时的环境变量：登录到和平时运行时同一处，也不趁登录自动升级（Orca 的 loginEnv）。
+        // With the variables it starts with: signed in where it runs later, and no self-update meanwhile (Orca's
+        // loginEnv). One that signs in only from its own interface is started, and the window says what to type.
         SetupStep::Login => {
-            let args = plugin.login_args().ok_or_else(missing)?;
+            let args = plugin.login_args().or(plugin.login_command().map(|_| &[][..])).ok_or_else(missing)?;
             (plugin.command().to_string(), args.to_vec(), plugin.start_env())
         }
-        SetupStep::ChatLogin | SetupStep::Fix => return Err(missing().into()),
+        SetupStep::ChatLogin | SetupStep::Fix | SetupStep::LimitReset => return Err(missing().into()),
     };
-    // 登录某个账号：在它的文件夹里登录（见 `accounts.rs`）。
-    let env = env.into_iter().chain(account.map(|a| plugin.account_vars(a)).unwrap_or_default()).collect();
+    // Signing in to an account: in its folder (see `accounts.rs`).
+    if let Some(account) = account.filter(|_| step == SetupStep::Login) {
+        plugin.run_as(account, set).launch(&mut args, &mut env);
+    }
     let session = Session::spawn(SessionSpec {
         program,
         args,
@@ -81,7 +87,8 @@ pub fn start_setup(
 /// (`[install].copy`), output to `sink`. None when there is nothing to do. Runs the program to ask its version.
 pub fn start_copy_update(agents: &Registry, kind: &AgentKind, size: Size, sink: OutputSink) -> Result<Option<Session>> {
     let plugin = agents.get(kind)?;
-    let installed = crate::env::command_check(crate::CheckKind::Agent, plugin.name(), plugin.command()).version;
+    let ask = plugin.version_args();
+    let installed = crate::env::command_check(crate::CheckKind::Agent, plugin.name(), plugin.command(), ask).version;
     let Some(argv) = plugin.copy_update(&installed) else { return Ok(None) };
     let session = Session::spawn(SessionSpec {
         program: argv[0].clone(),
@@ -117,16 +124,48 @@ pub fn helpers(agents: &Registry, preferred: &AgentKind, except: &AgentKind) -> 
 pub fn start_fix(
     agents: &Registry,
     helper: &AgentKind,
+    set: &UserEnv,
     prompt: &str,
     dir: &Path,
     size: Size,
     sink: OutputSink,
 ) -> Result<Session> {
-    let plugin = agents.get(helper)?;
+    start_with(agents, helper, &Account::default_account(), set, prompt, dir, size, sink)
+}
+
+/// Opens `kind` as `account` in the terminal with its command for using a usage-limit reset
+/// ([`duolo_agent::Plugin::reset_command`]): the agent says what the account holds and asks before using one. Runs in
+/// `dir`, as [`start_fix`].
+pub fn start_limit_reset(
+    agents: &Registry,
+    kind: &AgentKind,
+    account: &Account,
+    set: &UserEnv,
+    dir: &Path,
+    size: Size,
+    sink: OutputSink,
+) -> Result<Session> {
+    let command = agents.get(kind)?.reset_command().ok_or(UserError::UsageResetNotOffered)?;
+    start_with(agents, kind, account, set, command, dir, size, sink)
+}
+
+/// Starts `kind` as `account` in the terminal with `prompt` as its first message, in `dir`, trusted beforehand.
+#[allow(clippy::too_many_arguments)]
+fn start_with(
+    agents: &Registry,
+    kind: &AgentKind,
+    account: &Account,
+    set: &UserEnv,
+    prompt: &str,
+    dir: &Path,
+    size: Size,
+    sink: OutputSink,
+) -> Result<Session> {
+    let plugin = agents.get(kind)?;
     std::fs::create_dir_all(dir)?;
     // Not trusted when it can't be written down: then it asks, and still starts.
-    let _ = plugin.trust(&Home::User.with_vars(plugin.start_env()), dir, dir);
-    let launch = plugin.launch(Start {
+    let _ = plugin.trust(&plugin.home_for(&Home::User, account, set), dir, dir);
+    let mut launch = plugin.launch(Start {
         role: AgentRole::Writer,
         resume: false,
         session: None,
@@ -140,6 +179,7 @@ pub fn start_fix(
     if launch.paste.is_some() {
         return Err(UserError::CommandNotFound { program: plugin.command().into() }.into());
     }
+    plugin.run_as(account, set).launch(&mut launch.args, &mut launch.env);
     let session = Session::spawn(SessionSpec {
         program: launch.program,
         args: launch.args,
@@ -173,17 +213,6 @@ pub fn start_login_command(
     })?;
     session.attach(sink);
     Ok(session)
-}
-
-/// 现在登录了没有：登录时浏览器授权完，有的 CLI（Windows 上的 Codex）不会自己退出，界面靠这个判断已经好了。
-/// 插件不知道怎么查、查不出来时为 None。要一小会儿，不要拿着引擎的锁调用。
-pub fn signed_in(agents: &Registry, kind: &AgentKind) -> Option<bool> {
-    let plugin = agents.get(kind).ok()?;
-    if plugin.uses_own_provider(&duolo_agent::Account::default_account()) {
-        return Some(true);
-    }
-    let status = plugin.account_status()?;
-    crate::env::signed_in(duolo_core::process::OneShot { env_remove: agents.env_remove(), ..status })
 }
 
 /// 运行一行安装脚本的程序和参数。
@@ -226,7 +255,9 @@ fn installs_through_a_terminal() {
             Box::new(move |bytes: &[u8]| printed.lock().unwrap().extend_from_slice(bytes))
         };
         let kind = AgentKind(kind.into());
-        let mut session = start_setup(&agents, &kind, SetupStep::Install, None, Size::new(30, 120), sink).unwrap();
+        let mut session =
+            start_setup(&agents, &kind, SetupStep::Install, None, &UserEnv::default(), Size::new(30, 120), sink)
+                .unwrap();
         let end = std::time::Instant::now() + std::time::Duration::from_secs(300);
         let exit = loop {
             if let Some(exit) = session.poll_exit() {
@@ -326,9 +357,58 @@ mod tests {
         assert_eq!(args, ["-lc", "echo hi"]);
         // 没有这个插件时什么也不运行。
         let size = Size::new(10, 40);
-        assert!(
-            start_setup(&agents, &AgentKind("gone".into()), SetupStep::Login, None, size, Box::new(|_| {})).is_err()
-        );
+        assert!(start_setup(
+            &agents,
+            &AgentKind("gone".into()),
+            SetupStep::Login,
+            None,
+            &UserEnv::default(),
+            size,
+            Box::new(|_| {})
+        )
+        .is_err());
+    }
+
+    /// Its command for using a reset is run as the account, by the agent itself; one without such a command isn't started.
+    #[cfg(unix)]
+    #[test]
+    fn a_limit_reset_opens_the_agent_as_the_account() {
+        use std::sync::{Arc, Mutex};
+        let dir = tempfile::tempdir().unwrap();
+        let write = |id: &str, account: &str| {
+            let plugin = dir.path().join("agents").join(id);
+            std::fs::create_dir_all(&plugin).unwrap();
+            let toml = format!(
+                "schema = 1\nid = \"{id}\"\nname = \"{id}\"\ncommand = \"sh\"\n\n[start]\n\
+                 args = [\"-c\", 'echo \"as=$TOY_ACCOUNT in=$TOY_REGION said=$1\"', \"sh\"]\nprompt = \"argument\"\n\n\
+                 [account]\nhome_env = \"TOY_ACCOUNT\"\nhome = \"~/.toy-none\"\n{account}"
+            );
+            std::fs::write(plugin.join("agent.toml"), toml).unwrap();
+        };
+        write("resets", "reset_command = \"/limits\"\n");
+        write("plain", "");
+        let (agents, _) = Registry::load(&duolo_core::Config::default(), &dir.path().join("agents"));
+        let account = Account { dir: Some("/toy/2".into()), source: duolo_agent::AccountSource::Duolo };
+        let work = dir.path().join("work");
+        let mut settings = duolo_core::Settings::default();
+        settings.agent_env.insert("resets".into(), [("TOY_REGION".to_string(), "eu".to_string())].into());
+        let set = settings.env_for("resets");
+        let start = |id: &str, sink: OutputSink| {
+            start_limit_reset(&agents, &AgentKind(id.into()), &account, &set, &work, Size::new(10, 80), sink)
+        };
+        assert!(start("plain", Box::new(|_| {})).is_err());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&seen);
+        let mut session =
+            start("resets", Box::new(move |bytes| kept.lock().unwrap().extend_from_slice(bytes))).unwrap();
+        let text = || String::from_utf8_lossy(&seen.lock().unwrap()).into_owned();
+        for _ in 0..100 {
+            if text().contains("said=") && session.poll_exit().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(text().contains("as=/toy/2 in=eu said=/limits"), "{}", text());
     }
 
     /// The helping agent starts in the folder it is given, trusted before it starts.
@@ -366,8 +446,16 @@ mod tests {
             let printed = std::sync::Arc::clone(&printed);
             Box::new(move |bytes: &[u8]| printed.lock().unwrap().extend_from_slice(bytes))
         };
-        let mut session =
-            start_fix(&agents, &AgentKind("helper".into()), "install toy", &help, Size::new(10, 200), sink).unwrap();
+        let mut session = start_fix(
+            &agents,
+            &AgentKind("helper".into()),
+            &UserEnv::default(),
+            "install toy",
+            &help,
+            Size::new(10, 200),
+            sink,
+        )
+        .unwrap();
         let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while session.poll_exit().is_none() {
             assert!(std::time::Instant::now() < end, "still running");

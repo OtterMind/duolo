@@ -227,6 +227,7 @@ const messageLanes = new Map<string, Promise<unknown>>();
 const IN_ORDER = new Set([
   "write", "newline", "flush_queued", "clear_queued", "insert_context", "send_chat_context", "send_text",
   "send_dictated", "restart_agent", "resume_earlier_session", "chat_new_session", "chat_sign_in", "set_task_account",
+  "follow_chosen_account",
   "send_waiting_now", "move_waiting", "new_bot_conversation", "set_bot_agent", "set_surface", "set_task_permission",
   "set_task_model",
 ]);

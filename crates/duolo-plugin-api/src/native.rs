@@ -9,7 +9,9 @@
 //! ([`NativeEntry::own_process`]). Work that takes a while (a database query) is a [`Job`]: it runs on a
 //! thread of its own, so the plugin's other calls don't wait behind it.
 
+use std::cell::Cell;
 use std::sync::Arc;
+use std::time::Instant;
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -167,6 +169,21 @@ impl std::fmt::Debug for Dispatched {
             Self::Later { id, .. } => f.debug_struct("Later").field("id", id).finish_non_exhaustive(),
         }
     }
+}
+
+thread_local! {
+    static ASKED: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Since when Duolo has been waiting for the call the plugin is answering, on the plugin's thread: calls may have waited
+/// behind another one. Duolo gives up on a call after a while, and what a plugin still does then nobody hears of.
+pub fn asked() -> Instant {
+    ASKED.get().unwrap_or_else(Instant::now)
+}
+
+/// For whoever calls [`dispatch`]: when the message it is about to hand over arrived.
+pub fn set_asked(at: Instant) {
+    ASKED.set(Some(at));
 }
 
 /// Answers one host → plugin message (a JSON-RPC line) with `plugin`. Used by the host's native runner; kept

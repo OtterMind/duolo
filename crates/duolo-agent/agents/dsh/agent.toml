@@ -13,7 +13,9 @@ id = "dsh"
 name = "DeepSeek Harness"
 command = "dsh-tui"
 icon_color = "#4d6bfe"
-minimum_version = "0.20.0"
+# The first checked that reports its status (OSC 7501); those before 0.15.0 also ignore DSH_PERMISSION_MODE, which
+# would let a read-only reviewer write. Chat and [review] run dsh itself, and say which dsh they need.
+minimum_version = "0.17.0"
 
 [install]
 # dsh is pinned to the newest release dsh-TUI declares (its peerDependencies): the two packages are released apart,
@@ -51,7 +53,11 @@ package_json = [
 update = ["dsh", "plugin", "--profile", "dsh-tui", "add", "@deepseek-harness-tui/dsh-tui@{version}"]
 
 [account]
+# Its own page for signing in and saving API keys, opened in the browser (as Orca does, `dsh web`), through dsh-TUI's
+# pass-through. It keeps serving until the user is done. Checked on dsh 0.3.0-rc.2 (`--profile web --help`).
+login_args = ["dsh", "--profile", "web"]
 usage = "deepseek"
+usage_keys = [{ env = "DEEPSEEK_API_KEY", kind = "api_key" }]
 
 [start]
 # Pins the official engine: dsh-TUI can also drive other agents' backends (experimental) and boots the one it last used.
@@ -77,6 +83,7 @@ full = { DSH_PERMISSION_MODE = "danger-full-access" }
 # bug: the sandbox refused all three ("Operation not permitted") and it reviewed.
 [review]
 command = "dsh"
+minimum_version = "0.2.0"
 args = ["--profile", "headless", "--permission-mode", "read-only", "--approval-policy", "never"]
 separator = "--"
 

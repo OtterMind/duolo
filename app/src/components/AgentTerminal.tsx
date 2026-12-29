@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { errorCode, errorMessage, useT } from "../i18n";
 import { api, type Agent, type Task } from "../lib/api";
 import { isLive } from "../lib/format";
@@ -7,6 +7,7 @@ import { requestShell } from "../lib/shellPanel";
 import { createTerminalResizeController } from "../lib/paneResize";
 import { onTerminalFontSizeChange } from "../lib/terminalFont";
 import * as terminals from "../lib/terminals";
+import { StartingAgent } from "./StartingAgent";
 import { WallpaperLayer } from "./WallpaperLayer";
 
 /** Wait for pane resizing to settle before asking the PTY to redraw. */
@@ -30,6 +31,10 @@ export function AgentTerminal({ task, agent, onHandoff, onError }: {
   // Its command isn't on this computer: offer to install it (then it starts by itself).
   const [missing, setMissing] = useState(false);
   const live = isLive(agent.status);
+  const empty = useSyncExternalStore(
+    useCallback((changed) => terminals.onEmptyChange({ task: task.id, agent: agent.id }, changed), [task.id, agent.id]),
+    () => terminals.emptySince(ref),
+  );
   const ended = agent.status === "exited" || agent.status === "failed";
   // Quit right after starting: it most likely could not start, and what it printed may be lost (macOS).
   const early = ended && agent.kind !== "shell" && agent.earlyExit != null;
@@ -126,6 +131,9 @@ export function AgentTerminal({ task, agent, onHandoff, onError }: {
       <div ref={host} className="terminal" />
       {(starting || agent.status === "not_started") && !live && !failure && (
         <div className="terminal-note">{t("task.starting", { agent: agent.name })}</div>
+      )}
+      {live && empty !== null && agent.kind !== "shell" && (
+        <StartingAgent key={empty} task={task} agent={agent} since={empty} />
       )}
       {failure && !live && !starting && (
         <div className="terminal-ended">

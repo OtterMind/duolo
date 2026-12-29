@@ -1,25 +1,45 @@
-import { useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { LogIn, MoreHorizontal, Plus, RotateCw, TriangleAlert } from "lucide-react";
+import { GripVertical, KeyRound, LogIn, MoreHorizontal, Plus, RotateCw, TriangleAlert } from "lucide-react";
 
-import { useI18n, useT } from "../i18n";
-import { api, type AccountUsage, type AgentAccount, type UsageWindow } from "../lib/api";
-import { clock, day, duration, extraText, resetCaption, windowName } from "../lib/usage";
+import { useI18n } from "../i18n";
+import { api, type AccountUsage, type AgentAccount, type Check, type UsageKey, type UsageWindow } from "../lib/api";
+import { clock, day, duration, extraLine, resetCaption, windowName } from "../lib/usage";
+import { agentOptions } from "../lib/agents";
+import { listOf } from "../lib/format";
 import { allPlugins } from "../lib/plugins";
-import { onSetupReady, requestSetup } from "../lib/setup";
+import { onSetupReady, requestLimitReset, requestSetup } from "../lib/setup";
 import { AgentIcon } from "./AgentIcon";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { useAccountUsage } from "../lib/useAccountUsage";
+import { accountLabel } from "./AccountPicker";
+import { offerToMove } from "./MoveTasks";
+import { RenameInput } from "./RenameInput";
+import { UsageKeys } from "./UsageKeys";
 import { accountsChanged } from "./UsageMeter";
 
 /**
- * 设置里的"AI 账号"（Agent 登录 AI 服务商用的账号，不是 Duolo 的账号）：每种能用多个账号的 Agent 一张表，
- * 一行一个账号（默认的、在 Duolo 里添加的、别的软件里登录好的，例如 Orca），每个额度窗口一列。点一行就用它；
- * 额度用完时自动换下一个（见 `crates/duolo-engine/src/accounts.rs`）。
+ * Settings → AI accounts: the accounts agents sign in to their AI providers with (not a Duolo account). Each agent that
+ * can use several gets a table, a row per account (this computer's own sign-in, those added in Duolo, those signed in to
+ * in other apps such as Orca) and a column per quota window. Clicking a row makes it the default, which new tasks use;
+ * any other can be removed. When one runs out the next takes over
+ * (`crates/duolo-engine/src/accounts.rs`). The other installed agents share one table ([`OtherAgents`]).
  */
-export function AccountSettings({ onError }: { onError(err: unknown): void }) {
-  const t = useT();
-  const agents = allPlugins().filter((p) => p.accounts);
+export function AccountSettings({ env = null, onRefreshEnv, onError }: {
+  env?: Check[] | null;
+  /** Checks the agents' sign-ins again: which account counts changed. */
+  onRefreshEnv?(): void;
+  onError(err: unknown): void;
+}) {
+  const { t, locale } = useI18n();
+  const installed = new Map(agentOptions(env).filter((a) => a.installed || a.tooOld).map((a) => [a.id, a]));
+  const several = allPlugins().filter((p) => p.accounts);
+  const agents = env === null ? several : several.filter((p) => installed.has(p.id));
+  /** Those that say when an account ran out, so that the next takes over by itself. */
+  const switching = agents.filter((p) => p.switchesAccounts !== false);
+  const others = allPlugins()
+    .filter((p) => !p.accounts && p.hasAccount && installed.has(p.id))
+    .map((p) => ({ id: p.id, name: p.name, signIn: !__WEB__ && (!!p.loginCommand || !!installed.get(p.id)?.canSignIn), keys: __WEB__ ? undefined : p.usageKeys }));
   const [auto, setAuto] = useState<boolean | null>(null);
   const [fresh, setFresh] = useState<boolean | null>(null);
 
@@ -34,15 +54,19 @@ export function AccountSettings({ onError }: { onError(err: unknown): void }) {
     return () => void switched.then((stop) => stop()).catch(console.error);
   }, [onError]);
 
-  if (agents.length === 0) return null;
+  if (agents.length === 0 && others.length === 0) return null;
   return (
     <>
-      {auto !== null && (
+      {switching.length > 0 && auto !== null && (
         <div className="settings-card">
           <label className="settings-row">
             <span className="grow">
               {t("account.autoSwitch")}
-              <span className="settings-hint">{t("account.addedBody")}</span>
+              <span className="settings-hint">
+                {switching.length < agents.length
+                  ? t("account.autoSwitchOnly", { agents: listOf(locale, switching.map((p) => p.name)) })
+                  : t("account.addedBody")}
+              </span>
             </span>
             <input
               type="checkbox"
@@ -83,9 +107,126 @@ export function AccountSettings({ onError }: { onError(err: unknown): void }) {
         </div>
       )}
       {agents.map((p) => (
-        <AgentAccounts key={p.id} agent={p.id} name={p.name} onError={onError} />
+        <AgentAccounts
+          key={p.id}
+          agent={p.id}
+          name={p.name}
+          // An installed version may be too old to sign in with a command. In a browser there is no terminal for it.
+          signIn={!__WEB__ && (!!p.loginCommand || installed.get(p.id)?.canSignIn !== false)}
+          switches={p.switchesAccounts !== false}
+          resetsInside={!!p.resetCommand}
+          keys={__WEB__ ? undefined : p.usageKeys}
+          onDefault={onRefreshEnv}
+          onError={onError}
+        />
       ))}
+      {others.length > 0 && (
+        <section className="account-section">
+          <div className="account-head">
+            <h3>{t("account.others")}</h3>
+            <span className="meta">{t("account.othersHint")}</span>
+          </div>
+          <div className="settings-card account-table">
+            {others.map((a) => (
+              <OtherAgent key={a.id} agent={a.id} name={a.name} signIn={a.signIn} keys={a.keys} onError={onError} />
+            ))}
+          </div>
+        </section>
+      )}
     </>
+  );
+}
+
+/** An agent with one sign-in on this computer: who it is, its quota windows, and signing in (again). */
+function OtherAgent({ agent, name, signIn, keys = [], onError }: {
+  agent: string;
+  name: string;
+  signIn: boolean;
+  keys?: UsageKey[];
+  onError(err: unknown): void;
+}) {
+  const { t, locale } = useI18n();
+  const { accounts, rows, refresh } = useAccountUsage(agent, undefined, onError);
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  useEffect(() => onSetupReady((id) => {
+    if (id === agent) void refresh(true);
+  }), [agent, refresh]);
+  const refreshNow = () => {
+    setBusy(true);
+    void refresh(true).catch(onError).finally(() => setBusy(false));
+  };
+  const account = accounts?.[0];
+  const u = rows[0];
+  const signedOut = account?.signedIn === false;
+  const read = !!u && (u.windows.length > 0 || !!u.extra);
+  const meta = [
+    account?.email || u?.email,
+    u?.plan,
+    u?.extra ? extraLine(t, u.extra, locale) : null,
+    u?.renewsAt != null ? t("usage.renews", { date: day(u.renewsAt, locale) }) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  // A usage source may cover one provider of several (OpenCode's is OpenCode Go), and some sign-ins are where Duolo
+  // doesn't look: without a sign-in check, "signed out" there only means there is no usage to show.
+  const note = signedOut
+    ? t("usage.signedOut")
+    : !u || read
+      ? null
+      : u.problem === "expired"
+        ? t("usage.expired", { agent: name })
+        : u.problem === "failed"
+          ? t("usage.failed")
+          : u.problem === "signedOut" || u.checkedAt !== null
+            ? t("account.noUsage")
+            : t("usage.checking");
+  return (
+    <div className="account-other" data-agent={agent}>
+      <div className="account-other-line">
+        <AgentIcon kind={agent} size={14} />
+        <span className="account-main grow">
+          <span className="account-name">{name}</span>
+          {meta && <span className="account-meta">{meta}</span>}
+          {note && <span className={signedOut ? "account-meta is-signed-out" : "account-meta"}>{note}</span>}
+        </span>
+        {u && (
+          <button className="icon-btn" title={t("usage.refresh")} aria-label={t("usage.refresh")} disabled={busy} onClick={refreshNow}>
+            <RotateCw size={13} strokeWidth={2} className={busy ? "spinning" : undefined} />
+          </button>
+        )}
+        {keys.length > 0 && account && (
+          <button
+            className="icon-btn"
+            title={t("account.keys")}
+            aria-label={t("account.keys")}
+            aria-expanded={editing}
+            onClick={() => setEditing(!editing)}
+          >
+            <KeyRound size={13} strokeWidth={2} />
+          </button>
+        )}
+        {signIn && accounts && (
+          <button className="btn small" onClick={() => requestSetup(agent, "")}>
+            <LogIn size={12} strokeWidth={2} />
+            {t(!signedOut && (account?.signedIn || read) ? "usage.signIn" : "setup.signIn")}
+          </button>
+        )}
+      </div>
+      {!signedOut && !!u?.windows.length && (
+        <div className="account-other-windows">
+          {u.windows.map((w) => (
+            <div key={windowKey(w)} className="account-other-window">
+              <span className="account-cell-caption" title={windowName(t, w)}>{windowName(t, w)}</span>
+              <WindowCell window={w} />
+            </div>
+          ))}
+        </div>
+      )}
+      {editing && account && (
+        <UsageKeys agent={agent} account={account} keys={keys} onSaved={refreshNow} onClose={() => setEditing(false)} onError={onError} />
+      )}
+    </div>
   );
 }
 
@@ -94,19 +235,42 @@ const windowKey = (w: UsageWindow) => `${w.minutes}-${w.model ?? ""}`;
 /** Used up in any window: it can't be used until that one resets. */
 const usedUp = (u: AccountUsage | undefined) => !!u?.windows.some((w) => w.percent >= 100);
 
-function AgentAccounts({ agent, name, onError }: { agent: string; name: string; onError(err: unknown): void }) {
+/**
+ * `switches`: the next account takes over by itself when one runs out, in the order of the list. `resetsInside`: its
+ * usage-limit resets are used in the agent itself. `keys`: what can be saved for reading an account's usage. `onDefault`:
+ * another account is the default now.
+ */
+function AgentAccounts({ agent, name, signIn, switches, resetsInside, keys = [], onDefault, onError }: {
+  agent: string;
+  name: string;
+  signIn: boolean;
+  switches: boolean;
+  resetsInside: boolean;
+  keys?: UsageKey[];
+  onDefault?(): void;
+  onError(err: unknown): void;
+}) {
   const { t, locale } = useI18n();
   const { accounts, setAccounts, rows, refresh } = useAccountUsage(agent, undefined, onError);
   const usage = new Map(rows.map(row => [row.account, row]));
-  const [menu, setMenu] = useState<{ account: AgentAccount; at: { x: number; y: number } } | null>(null);
+  const [menu, setMenu] = useState<{ account: AgentAccount; name: string; at: { x: number; y: number } } | null>(null);
   // What a refresh or a reset is doing or did, by the heading: each says what came of it.
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  // The one being dragged, and the one it would go before (null: behind all).
+  const [drag, setDrag] = useState<{ id: string; before: string | null } | null>(null);
+  const lines = useRef(new Map<string, HTMLElement>());
   // An account whose reset was asked once: a second click within a few seconds spends it.
   const [confirming, setConfirming] = useState<string | null>(null);
   useEffect(() => onSetupReady(id => {
     if (id === agent) void refresh(true);
   }), [agent, refresh]);
+  // Sign-ins taken off the list that can be brought back.
+  const [removed, setRemoved] = useState(0);
+  const countRemoved = useCallback(() => api.removedAccounts(agent).then((n) => setRemoved(n ?? 0), () => {}), [agent]);
+  useEffect(() => void countRemoved(), [countRemoved]);
   useEffect(() => {
     // The default account's id is "": only null means none.
     if (confirming === null) return;
@@ -158,16 +322,69 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
     }
   };
 
-  const choose = (a: AgentAccount) =>
+  const choose = (a: AgentAccount, name: string) =>
     api
       .chooseAccount(agent, a.id)
       .then(() => {
         setAccounts((list) => list.map((x) => ({ ...x, chosen: x.id === a.id })));
         accountsChanged();
+        onDefault?.();
+        offerToMove({ agent, account: a.id, name });
       })
       .catch(onError);
-  const label = (a: AgentAccount, i: number) =>
-    a.email || (a.source === "default" ? t("account.default") : t("account.unnamed", { n: i }));
+  /** Taking it off the list, or back on it: the list is read again. */
+  const relist = async (save: Promise<void>, said: string | null) => {
+    try {
+      await save;
+      setNotice(said);
+      accountsChanged();
+      await Promise.all([refresh(), countRemoved()]);
+    } catch (error) {
+      onError(error);
+    }
+  };
+  // Its own folder is deleted with it; another sign-in stays where it is.
+  const remove = (a: AgentAccount) =>
+    void relist(api.removeAccount(agent, a.id), a.source === "duolo" ? null : t("account.removedKept", { agent: name }));
+  /** Who is signed in: as the agent says, or its provider with the usage. */
+  const nameOf = (a: AgentAccount) => a.email || usage.get(a.id)?.email;
+  const label = (a: AgentAccount, i: number) => accountLabel(t, { ...a, email: nameOf(a) ?? "" }, i);
+  /** Shown at once; when it isn't saved, the list is read again. */
+  const change = (list: (accounts: AgentAccount[]) => AgentAccount[], save: () => Promise<void>) => {
+    setAccounts(list);
+    save()
+      .then(accountsChanged)
+      .catch((error) => {
+        onError(error);
+        void refresh();
+      });
+  };
+  const patch = (a: AgentAccount, to: Partial<AgentAccount>) => (list: AgentAccount[]) =>
+    list.map((x) => (x.id === a.id ? { ...x, ...to } : x));
+  /** Puts an account before another (null: behind all): the list is the order they are switched in. */
+  const place = (id: string, before: string | null) => {
+    const old = accounts ?? [];
+    const moved = old.find((x) => x.id === id);
+    if (!moved || before === id) return;
+    const list = old.filter((x) => x.id !== id);
+    const at = before === null ? list.length : list.findIndex((x) => x.id === before);
+    if (at < 0) return;
+    list.splice(at, 0, moved);
+    if (list.every((x, i) => x.id === old[i].id)) return;
+    change(() => list, () => api.orderAccounts(agent, list.map((x) => x.id)));
+  };
+  /** Moves an account one place. */
+  const move = (a: AgentAccount, by: 1 | -1) => {
+    const list = accounts ?? [];
+    const at = list.findIndex((x) => x.id === a.id);
+    if (at < 0 || !list[at + by]) return;
+    place(a.id, by < 0 ? list[at - 1].id : (list[at + 2]?.id ?? null));
+  };
+  const dropAt = (y: number) =>
+    accounts?.find((x) => {
+      const box = lines.current.get(x.id)?.getBoundingClientRect();
+      return box && y < box.top + box.height / 2;
+    })?.id ?? null;
   const source = (a: AgentAccount) =>
     a.source === "default"
       ? t("account.default")
@@ -193,17 +410,30 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
     const signedOut = a.signedIn === false;
     return { signedOut, available: !signedOut && !usedUp(usage.get(a.id)) };
   };
-  const rank = (a: AgentAccount) => (a.chosen ? 0 : status(a).available ? 1 : 2);
-  const sorted = accounts?.map((a, i) => ({ a, i })).sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i);
   const available = accounts?.filter((a) => status(a).available).length ?? 0;
 
-  const entries = (a: AgentAccount): MenuEntry[] => [
-    ...(a.chosen ? [] : [{ label: t("account.use"), run: () => void choose(a) }]),
-    { label: t("usage.signIn"), run: () => requestSetup(agent, a.id) },
+  const entries = (a: AgentAccount, name: string): MenuEntry[] => [
+    ...(a.chosen ? [] : [{ label: t("account.use"), run: () => void choose(a, name) }]),
+    ...(signIn ? [{ label: t("usage.signIn"), run: () => requestSetup(agent, a.id) }] : []),
     { label: t("usage.refresh"), run: () => void refreshNow() },
-    ...(a.source === "duolo"
-      ? [{ sep: true as const }, { label: t("account.remove"), danger: true, run: () => void api.removeAccount(agent, a.id).then(() => refresh(), onError) }]
+    ...(resetsInside && !__WEB__ ? [{ label: t("usage.resetInside"), run: () => requestLimitReset(agent, a.id) }] : []),
+    ...(keys.length > 0 ? [{ label: t("account.keys"), run: () => setEditing(a.id) }] : []),
+    { sep: true as const },
+    { label: t("sidebar.rename"), run: () => setRenaming(a.id) },
+    ...(accounts && accounts.length > 1
+      ? [
+          ...(accounts[0].id === a.id ? [] : [{ label: t("account.moveUp"), run: () => move(a, -1) }]),
+          ...(accounts[accounts.length - 1].id === a.id ? [] : [{ label: t("account.moveDown"), run: () => move(a, 1) }]),
+          ...(switches
+            ? [{
+                label: a.paused ? t("account.unpause") : t("account.pause"),
+                run: () => change(patch(a, { paused: !a.paused }), () => api.pauseAccount(agent, a.id, !a.paused)),
+              }]
+            : []),
+        ]
       : []),
+    // The default one stays: another is made the default first.
+    ...(a.chosen ? [] : [{ sep: true as const }, { label: t("account.remove"), danger: true, run: () => remove(a) }]),
   ];
 
   return (
@@ -217,7 +447,12 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
         <button className="icon-btn" title={t("usage.refresh")} aria-label={t("usage.refresh")} disabled={busy} onClick={() => void refreshNow()}>
           <RotateCw size={13} strokeWidth={2} className={busy ? "spinning" : undefined} />
         </button>
-        {!__WEB__ && (
+        {removed > 0 && (
+          <button className="btn small" title={t("account.restoreHint")} onClick={() => void relist(api.restoreAccounts(agent), null)}>
+            {t("account.restore", { n: removed })}
+          </button>
+        )}
+        {signIn && (
           <button className="btn small" onClick={() => requestSetup(agent, "new")}>
             <Plus size={12} strokeWidth={2} />
             {t("account.add")}
@@ -240,37 +475,101 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
           </div>
         )}
         {accounts === null && <div className="account-row meta">{t("common.pleaseWait")}</div>}
-        {sorted?.map(({ a, i }) => {
+        {accounts?.map((a, i) => {
           const u = usage.get(a.id);
           const meta = [
+            a.name ? nameOf(a) : null,
             u?.plan,
-            a.email || a.source !== "default" ? source(a) : null,
-            u?.extra ? extraText(t, u.extra, locale) : null,
+            a.name || nameOf(a) || a.source !== "default" ? source(a) : null,
+            u?.extra ? extraLine(t, u.extra, locale) : null,
             u?.renewsAt != null ? t("usage.renews", { date: day(u.renewsAt, locale) }) : null,
             u?.resetCredits ? t("usage.resetCredits", { n: u.resetCredits }) : null,
+            // With columns, theirs say it.
+            columns.length === 0 && u?.problem === "expired" ? t("usage.expired", { agent: name }) : null,
+            columns.length === 0 && u?.problem === "failed" ? t("usage.failed") : null,
+            // Not said to be signed out: it may be signed in where Duolo doesn't look.
+            a.signedIn !== false && u?.problem === "signedOut" ? t("account.noUsage") : null,
           ]
             .filter(Boolean)
             .join(" · ");
           const { signedOut, available } = status(a);
           return (
-            <div key={a.id} className={`account-row${a.chosen ? " is-chosen" : ""}${!available && !a.chosen ? " is-out" : ""}`} style={grid}>
+            <Fragment key={a.id}>
+            <div
+              ref={(el) => void (el ? lines.current.set(a.id, el) : lines.current.delete(a.id))}
+              className={[
+                "account-row",
+                a.chosen && "is-chosen",
+                !available && !a.chosen && "is-out",
+                drag?.id === a.id && "is-dragged",
+                drag && drag.id !== a.id && drag.before === a.id && "is-before",
+                drag && drag.id !== a.id && drag.before === null && i === accounts.length - 1 && "is-after",
+              ].filter(Boolean).join(" ")}
+              style={grid}
+            >
               <span className="account-name-cell">
+              {accounts.length > 1 && (
+                <button
+                  className="icon-btn account-grip"
+                  title={t("chat.moveWaiting")}
+                  aria-label={t("chat.moveWaiting")}
+                  onPointerDown={(e) => {
+                    if (e.button !== 0) return;
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    setDrag({ id: a.id, before: a.id });
+                  }}
+                  onPointerMove={(e) => drag && setDrag({ id: drag.id, before: dropAt(e.clientY) })}
+                  onPointerUp={() => {
+                    setDrag(null);
+                    if (drag) place(drag.id, drag.before);
+                  }}
+                  onPointerCancel={() => setDrag(null)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+                    move(a, e.key === "ArrowUp" ? -1 : 1);
+                    e.preventDefault();
+                  }}
+                >
+                  <GripVertical size={13} strokeWidth={1.75} />
+                </button>
+              )}
+              {renaming === a.id ? (
+                <RenameInput
+                  initial={a.name ?? ""}
+                  label={t("sidebar.rename")}
+                  placeholder={label({ ...a, name: "" }, i)}
+                  onDone={(name) => {
+                    setRenaming(null);
+                    if (name !== null && name !== (a.name ?? "")) change(patch(a, { name }), () => api.renameAccount(agent, a.id, name));
+                  }}
+                />
+              ) : (
               <button
                 className="account-pick"
                 aria-pressed={a.chosen}
                 title={a.chosen ? t("usage.chosenHint") : t("usage.switchHint")}
-                onClick={() => !a.chosen && void choose(a)}
+                onClick={() => !a.chosen && void choose(a, label(a, i))}
               >
                 <span className="account-radio" />
                 <span className="account-main">
                   <span className="account-title">
                     <span className="account-name">{label(a, i)}</span>
                     {a.chosen && <span className="account-tag">{t("usage.chosen")}</span>}
+                    {a.paused && switches && (
+                      <span className="account-tag is-paused" title={t("account.pausedHint")}>{t("account.paused")}</span>
+                    )}
                   </span>
                   {meta && <span className="account-meta">{meta}</span>}
                 </span>
               </button>
-              {u?.resetCredits ? (
+              )}
+              {resetsInside ? (
+                !__WEB__ && (u?.resetCredits || usedUp(u)) && !signedOut ? (
+                  <button className="btn small account-reset" title={t("usage.resetInsideTip", { agent: name })} onClick={() => requestLimitReset(agent, a.id)}>
+                    {t("usage.resetInside")}
+                  </button>
+                ) : null
+              ) : u?.resetCredits ? (
                 <button
                   className={`btn small account-reset${confirming === a.id ? " is-confirming" : ""}`}
                   disabled={busy}
@@ -285,10 +584,12 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
                 <span className="account-signed-out" style={{ gridColumn: `span ${Math.max(1, columns.length)}` }}>
                   <TriangleAlert size={13} strokeWidth={2} />
                   <span className="grow">{t("usage.signedOut")}</span>
-                  <button className="btn small" onClick={() => requestSetup(agent, a.id)}>
-                    <LogIn size={12} strokeWidth={2} />
-                    {t("usage.signIn")}
-                  </button>
+                  {signIn && (
+                    <button className="btn small" onClick={() => requestSetup(agent, a.id)}>
+                      <LogIn size={12} strokeWidth={2} />
+                      {t("usage.signIn")}
+                    </button>
+                  )}
                 </span>
               ) : u?.problem && u.problem !== "signedOut" && u.windows.length === 0 && columns.length > 0 ? (
                 <span className="account-cell meta" style={{ gridColumn: `span ${columns.length}` }}>
@@ -304,16 +605,27 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
                 aria-label={t("common.more")}
                 onClick={(e) => {
                   const box = e.currentTarget.getBoundingClientRect();
-                  setMenu({ account: a, at: { x: box.right - 180, y: box.bottom + 4 } });
+                  setMenu({ account: a, name: label(a, i), at: { x: box.right - 180, y: box.bottom + 4 } });
                 }}
               >
                 <MoreHorizontal size={15} strokeWidth={1.75} />
               </button>
             </div>
+            {editing === a.id && (
+              <UsageKeys
+                agent={agent}
+                account={a}
+                keys={keys}
+                onSaved={() => void refresh(true).catch(onError)}
+                onClose={() => setEditing(null)}
+                onError={onError}
+              />
+            )}
+            </Fragment>
           );
         })}
       </div>
-      {menu && <ContextMenu at={menu.at} entries={entries(menu.account)} onDismiss={() => setMenu(null)} />}
+      {menu && <ContextMenu at={menu.at} entries={entries(menu.account, menu.name)} onDismiss={() => setMenu(null)} />}
     </section>
   );
 }

@@ -122,6 +122,7 @@ extension JSONValue {
                 #expect(a.autoSwitch && a.agents.map(\.agent.kind) == ["claude", "codex"] && a.agents.allSatisfy(\.usage))
                 let claude = a.agents[0].accounts
                 #expect(claude.map(\.id) == ["", "9f86d081884c7d65", "60303ae22b998861"] && claude.map(\.chosen) == [false, true, false])
+                #expect(claude[1].name == "Work" && claude[1].number == 1 && claude[1].paused && claude[0].name.isEmpty)
                 #expect(claude[0].exhaustedAt == 1_795_369_000_000 && claude[0].windows[0].level == "critical" && claude[0].windows[1].model == "Opus")
                 #expect(claude[0].extra == .spend(currency: "USD", spent: 12.5, limit: 50.25) && claude[0].plan == "Max 5x")
                 #expect(claude[1].inUse == 2 && claude[1].windows[0].percent == 82.5 && claude[1].windows[0].runsOutAt == 1_795_370_900_000)

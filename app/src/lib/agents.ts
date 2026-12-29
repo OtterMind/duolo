@@ -3,6 +3,7 @@
 // 选项来自环境检查：每一种 Agent 插件都列出来，本机没装的标成"未安装"并给出安装命令。
 // 默认值：上次的选择 → config.toml 的默认 → 任意一个装了的；审阅优先选和写代码不同的 Agent。
 
+import type { Translate } from "../i18n";
 import type { Check, SetupStep } from "./api";
 import { agentEnabled, pluginOf } from "./plugins";
 
@@ -24,6 +25,8 @@ export interface AgentOption {
   appOpens: boolean;
   /** `command` isn't installed, but another one of the same product (`part`) is. With `installed`, that is enough for chat. */
   part?: { part: string; command: string };
+  /** Its command is there but can't be run. */
+  broken?: boolean;
   /** 有没有登录；不知道时为 null。 */
   signedIn: boolean | null;
   /** 能一键安装、太旧时能一键升级、能一键登录。 */
@@ -56,6 +59,7 @@ export function agentOptions(env: Check[] | null): AgentOption[] {
       app: c.app,
       appOpens: c.appOpens ?? false,
       part: c.part ? { part: c.part, command: c.command } : undefined,
+      broken: c.broken,
       signedIn: c.signedIn,
       canInstall: c.canInstall,
       canUpdate: c.canUpdate,
@@ -77,6 +81,22 @@ export function isInstalled(env: Check[] | null, id: string) {
   const option = agentOptions(env).find((a) => a.id === id);
   // 环境检查还没结果时先当作可用，避免按钮闪一下变灰。
   return env === null || option?.installed === true;
+}
+
+/** Only agents with no sign of an installation may be folded into the missing group. */
+export const agentRank = (a: AgentOption) => (a.installed ? 0 : a.tooOld || a.broken || a.part || a.app ? 1 : 2);
+
+/** Explain why an agent is unavailable. The menu has room for a short label and a full tooltip. */
+export function agentIssue(t: Translate, a: AgentOption, where: "menu" | "settings" | "onboarding" | "detail" = "detail") {
+  if (a.tooOld) return t(where === "onboarding" ? "onboard.agentTooOld" : "newTask.tooOld", a.tooOld);
+  if (a.broken) return t("env.cannotRun", { command: a.command });
+  if (a.part) return t("env.partInstalled", a.part);
+  if (a.app) {
+    if (where === "menu") return t("env.partInstalled", { part: a.app, command: a.command });
+    if (where === "settings") return t("newTask.appInstalled", { app: a.app, command: a.command });
+    return t("setup.appFound", { app: a.app, agent: a.name, command: a.command });
+  }
+  return t(where === "onboarding" ? "onboard.agentMissing" : "newTask.notInstalled");
 }
 
 export function defaultChoice(env: Check[] | null, configured: { writer: string } | null): AgentChoice {

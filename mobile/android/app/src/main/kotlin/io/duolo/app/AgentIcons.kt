@@ -48,4 +48,5 @@ val agentIcons: Map<String, Int> = mapOf(
     "reasonix" to R.drawable.ic_agent_reasonix,
     "rovo" to R.drawable.ic_agent_rovo,
     "trae" to R.drawable.ic_agent_trae,
+    "zcode" to R.drawable.ic_agent_zcode,
 )

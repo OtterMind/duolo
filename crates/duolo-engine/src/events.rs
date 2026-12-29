@@ -92,7 +92,10 @@ impl EventLog {
             };
             match result {
                 Ok(()) => written.append(&mut queue),
-                Err(err) => eprintln!("cannot write {} events for task {}: {err:#}", queue.len(), task.0),
+                Err(err) => {
+                    eprintln!("cannot write {} events for task {}: {err:#}", queue.len(), task.0);
+                    duolo_core::errors::failed("events.write", &err);
+                }
             }
         }
         written

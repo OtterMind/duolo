@@ -1,0 +1,18 @@
+╭─ ◆ ZCODE  v4.2.1-57 ─────────────────────────────────────────────────────╮
+│ ~/work                                                                   │
+│ Ask a task about this workspace                                          │
+╰─ /help commands · /status details · /quota balances ─────────────────────╯
+
+ › RUNIT please
+
+ ■ Bash touch made.txt · rejected
+
+ Hello there
+
+ › SLOWLY now
+
+ waiting for model… ── [ 🕑 2s ]
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ◈ custom/m1 ─ ◉ build ─ ⚡ enabled ─ ctx 100% left ─ session 0 tokens

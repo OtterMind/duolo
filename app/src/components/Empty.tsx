@@ -79,16 +79,20 @@ function Welcome({
 
 /**
  * The environment checks: git, the agent CLIs, voice. Agents that aren't installed are left out once one is; with
- * none installed they are all listed, with how to install them. One installed but too old still shows.
+ * none installed they are all listed, with how to install them. One too old, or that can't be run, still shows.
  */
-function EnvLine({ env }: { env: Check[] | null }) {
+export function EnvLine({ env }: { env: Check[] | null }) {
   const t = useT();
   const voiceEnabled = useVoiceEnabled();
   if (!env || env.length === 0) return null;
   const anyAgent = env.some((c) => c.kind === "agent" && c.ok);
-  const shown = (c: Check) => (c.kind === "voice" ? voiceEnabled : c.kind !== "agent" || c.ok || c.minimum || !anyAgent);
+  const shown = (c: Check) => (c.kind === "voice" ? voiceEnabled : c.kind !== "agent" || c.ok || c.minimum || c.broken || !anyAgent);
   env = env.filter(shown);
   const missing = env.filter((c) => !c.ok && c.kind !== "voice");
+  const why = (c: Check) => {
+    if (c.minimum) return `${c.name} ${t("newTask.tooOld", { version: c.version, minimum: c.minimum })}`;
+    return t(c.broken ? "env.cannotRun" : "env.missing", { command: c.command });
+  };
   return (
     <p className="env">
       {env.map((c) => {
@@ -105,7 +109,7 @@ function EnvLine({ env }: { env: Check[] | null }) {
       })}
       {missing.length > 0 && (
         <span className="bad block">
-          {missing.map((c) => t("env.missing", { command: c.command })).join(" · ")} — {t("env.installHint")}
+          {missing.map(why).join(" · ")} — {t("env.installHint")}
         </span>
       )}
     </p>

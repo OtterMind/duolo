@@ -231,6 +231,7 @@ fn save(file: &Path, saved: &Saved) -> bool {
         .and_then(|bytes| duolo_core::store::save_bytes(file, &bytes));
     if let Err(err) = &written {
         eprintln!("tokens: {err:#}");
+        duolo_core::errors::failed("tokens.save", err);
     }
     written.is_ok()
 }

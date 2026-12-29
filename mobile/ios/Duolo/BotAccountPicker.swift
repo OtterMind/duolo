@@ -143,7 +143,7 @@ private struct BotAccountSheet: View {
                 }
             }
             Spacer(minLength: 0)
-            if id == task.account { Text(model.t("usage.chosen")).font(.app(12)).foregroundStyle(Palette.muted) }
+            if id == task.account { Text(model.t("bot.accountInUse")).font(.app(12)).foregroundStyle(Palette.muted) }
             if id == selected { Icon("check", size: 16).foregroundStyle(Palette.greenText) }
         }
         .padding(14).contentShape(Rectangle())

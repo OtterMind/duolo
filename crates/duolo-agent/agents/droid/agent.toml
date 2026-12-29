@@ -16,6 +16,10 @@ windows = "irm https://app.factory.ai/cli/windows | iex"
 bin_dirs = ["~/.local/bin", "~/bin"]
 update_args = ["update"]
 
+[account]
+# No command for it (`droid --help`, 1.40.0): its own /login, as Orca does.
+login_command = "/login"
+
 [start]
 prompt = "argument"
 separator = "--"

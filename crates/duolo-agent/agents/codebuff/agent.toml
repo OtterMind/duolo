@@ -14,5 +14,9 @@ icon_color = "#2bd17e"
 default = "npm install -g codebuff"
 npm = "codebuff"
 
+[account]
+# From its documentation; not yet run here.
+login_args = ["login"]
+
 [start]
 prompt = "paste"

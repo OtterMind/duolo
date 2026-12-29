@@ -111,7 +111,7 @@
 - 原则写在 `docs/architecture.md`："Agent 进程属于启动它的进程"；各进程通过 `state.json`（`Engine::update` 加锁读改写）和
   `~/.duolo/events/<任务>.jsonl` 协作，别的进程换掉了这里的 Agent，由这里的 `Engine::adopt` 停掉（`engine.rs` 第 507 行起）。
 - 桌面进程里还跑着这些后台循环（都在 `main.rs`）：
-  - `spawn_snapshot_loop`（250ms）：读别的进程的修改、`deliver_inbox`（命令行和 bot 发给任务的话）、取新事件、生成快照推给界面，
+  - `spawn_snapshot_loop`（250ms）：读别的进程的修改、取新事件、生成快照推给界面，
     **同时推给手机**（`link.publish`）、发推送、把事件交给插件、写实时状态文件给命令行；
   - `spawn_plan_loop`：启动 bot 不需要批准的方案；
   - `spawn_automation_loop`：定时任务、巡检、bot 的提醒（`automation::run_due`、`patrol::run_due`、`wake::run_due`）；
@@ -142,7 +142,7 @@
 | 功能 | 依赖点 | 证据 |
 |---|---|---|
 | `duolo new` | 只建任务和 worktree，Agent 由打开任务的界面启动 | `crates/duolo-cli/src/lib.rs` 第 664 行起；文案 `cli.taskHint` "Open it in Duolo and its agent starts automatically." |
-| `duolo send` / bot 派活 | 话记在 `Task.inbox`，由桌面的快照循环 `deliver_inbox` 发出 | `crates/duolo-engine/src/dispatch.rs` 的 `post_message`、`deliver_inbox`（注释"桌面应用调用"）；`lib.rs` 第 808 行起看实时状态文件判断应用开没开，文案 `cli.sentLater` "It will be sent when Duolo is open." |
+| `duolo send` / bot 派活 | 话记在 `Task.inbox`，由桌面单独的线程（`live::deliver_messages`）发出 | `crates/duolo-engine/src/dispatch.rs` 的 `post_message`、`deliver_inbox`（注释"桌面应用调用"）；`lib.rs` 第 808 行起看实时状态文件判断应用开没开，文案 `cli.sentLater` "It will be sent when Duolo is open." |
 | `duolo answer` | `queue_answer` 排队，由桌面发出 | `lib.rs` 第 819 行起 |
 | `duolo switch` | 只改状态，在跑的 Agent 由桌面停、在打开任务时启动新的 | `lib.rs` 第 692 行起的注释 |
 | `duolo status` | 读桌面写的实时状态文件（`write_live`） | `main.rs` 的 `write_live`，`crates/duolo-engine/src/dispatch.rs` |

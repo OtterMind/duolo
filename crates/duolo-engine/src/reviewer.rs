@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use duolo_agent::{Home, Plugin, Screen, Start};
+use duolo_core::process::OneShot;
 use duolo_core::{store, t, AgentRole, Permission};
 use duolo_pty::{AgentState, Rules, Session, SessionSpec, Size};
 
@@ -58,7 +59,7 @@ pub(crate) fn withhold(env: &mut Vec<(String, String)>, env_remove: &mut Vec<Str
     env.extend([("GIT_ALLOW_PROTOCOL", "file"), ("GIT_TERMINAL_PROMPT", "0")].map(|(k, v)| (k.into(), v.into())));
 }
 
-/// The variables from the user's settings file a review may take (see `Plugin::review_settings_env`): not those kept
+/// The variables of the user's own a review may take (see `Plugin::review_user_env`): not those kept
 /// from every agent (`env_remove`), nor, for a reviewer that may write, [`WITHHELD`] ones, which `withhold` keeps
 /// when they are set on purpose.
 pub(crate) fn settings_vars(
@@ -81,11 +82,12 @@ const ENTER_DELAY: Duration = Duration::from_millis(500);
 #[derive(Debug, Clone)]
 pub(crate) struct Interactive {
     pub(crate) plugin: Plugin,
-    pub(crate) permission: Permission,
+    /// The permission the user gives it for writing.
+    pub(crate) to_write: Permission,
     /// The user's arguments for this kind of agent.
     pub(crate) args: Vec<String>,
-    /// The user's variables for this kind of agent and the account's.
-    pub(crate) env: Vec<(String, String)>,
+    /// As the account, with the user's variables for this kind of agent.
+    pub(crate) run: duolo_agent::RunAs,
     pub(crate) env_remove: Vec<String>,
     /// Where it keeps its data, to note that the copy is trusted.
     pub(crate) home: Home,
@@ -125,8 +127,23 @@ pub(crate) enum Step {
 }
 
 impl Interactive {
+    /// Edits without asking, to write its conclusion; asks to run commands, which ends the review. Only a release
+    /// without that mode gets the permission it has for writing.
+    fn permission(&self) -> Permission {
+        match self.plugin.permissions().contains(&Permission::Edits) {
+            true => Permission::Edits,
+            false => self.to_write,
+        }
+    }
+
     pub(crate) fn program(&self) -> &str {
         self.plugin.command()
+    }
+
+    /// As it is started, to ask its version.
+    pub(crate) fn asked(&self) -> OneShot {
+        let (env, env_remove) = (self.plugin.start_env(), self.env_remove.clone());
+        self.run.command(OneShot { env, env_remove, ..vec![self.program().to_string()].into() })
     }
 
     pub(crate) fn start(&self, copy: &Path, prompt: &str) -> anyhow::Result<Live> {
@@ -139,26 +156,26 @@ impl Interactive {
         let file = copy.join(CONCLUSION_FILE);
         let _ = std::fs::remove_file(&file);
         // As a writer: read-only, it couldn't write its conclusion.
-        let launch = self.plugin.launch(Start {
+        let mut launch = self.plugin.launch(Start {
             role: AgentRole::Writer,
             resume: false,
             session: None,
             hooks: None,
             prompt: Some(&prompt),
             instructions: None,
-            permission: self.permission,
+            permission: self.permission(),
             args: &self.args,
             model: None,
         });
         let screen = self.plugin.screen();
-        let mut env: Vec<_> = launch.env.into_iter().chain(self.env.iter().cloned()).collect();
+        self.run.launch(&mut launch.args, &mut launch.env);
         let mut env_remove = self.env_remove.clone();
-        withhold(&mut env, &mut env_remove);
+        withhold(&mut launch.env, &mut env_remove);
         let session = Session::spawn(SessionSpec {
             program: launch.program,
             args: launch.args,
             cwd: copy.to_path_buf(),
-            env,
+            env: launch.env,
             env_remove,
             size: Size::new(40, 120),
             rules: Rules { approval: screen.approval.clone(), busy: screen.busy.clone() },

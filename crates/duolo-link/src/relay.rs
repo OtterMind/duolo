@@ -119,6 +119,7 @@ fn claim(link: &Link) -> Option<Option<FileLock>> {
         Ok(file) => file,
         Err(err) => {
             eprintln!("link: cannot open {}: {err}", path.display());
+            duolo_core::errors::failed("link.lock", &err.into());
             return Some(None);
         }
     };
@@ -127,6 +128,7 @@ fn claim(link: &Link) -> Option<Option<FileLock>> {
         Err(std::fs::TryLockError::WouldBlock) => None,
         Err(std::fs::TryLockError::Error(err)) => {
             eprintln!("link: cannot lock {}: {err}", path.display());
+            duolo_core::errors::failed("link.lock", &err.into());
             Some(None)
         }
     }

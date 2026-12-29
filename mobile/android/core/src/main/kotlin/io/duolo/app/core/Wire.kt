@@ -578,6 +578,12 @@ data class AccountOverview(
     val id: String,
     /** `default`, `duolo`, or the other app's name. */
     val source: String = "",
+    /** The name the user gave it on the computer, shown instead of the email; empty for none. */
+    val name: String = "",
+    /** Its number when neither is known ("Account 2"); null from an older computer: its place in the list then. */
+    val number: Int? = null,
+    /** The user left it out of switching automatically. */
+    val paused: Boolean = false,
     val email: String = "",
     val signedIn: Boolean? = null,
     val chosen: Boolean = false,
@@ -778,12 +784,22 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
 
         /**
          * An account ran out and the agent went on with [to] (tokens, "" is the default account); [from] == [to] when it
-         * waited for that account's usage. [fresh]: in a new session. [resumed]: false when it couldn't start.
+         * waited for that account's usage. [fresh]: in a new session. [resumed]: false when it couldn't start. [signedOut]:
+         * [from] didn't run out, its sign-in expired.
          */
-        data class AccountSwitched(val from: String, val to: String, val fresh: Boolean, val resumed: Boolean) : Kind
+        data class AccountSwitched(
+            val from: String,
+            val to: String,
+            val fresh: Boolean,
+            val resumed: Boolean,
+            val signedOut: Boolean,
+        ) : Kind
 
-        /** Every account ran out: it waits for usage and goes on by itself. [resetsAt]: Unix ms, when known. */
-        data class NoAccountLeft(val resetsAt: Long?) : Kind
+        /**
+         * Every account ran out: it waits for usage and goes on by itself. [resetsAt]: Unix ms, when known. [signedOut]:
+         * the sign-in of the one it used expired, the others ran out.
+         */
+        data class NoAccountLeft(val resetsAt: Long?, val signedOut: Boolean) : Kind
 
         /** Duolo Bot started over in a new conversation: what came before is an earlier one. */
         data object ConversationStarted : Kind
@@ -830,10 +846,14 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
                     text("to"),
                     o["fresh"]?.jsonPrimitive?.booleanOrNull ?: false,
                     o["resumed"]?.jsonPrimitive?.booleanOrNull ?: true,
+                    o["signed_out"]?.jsonPrimitive?.booleanOrNull ?: false,
                 )
                 "agent_error" -> Kind.AgentError(text("text"))
                 "rewound" -> Kind.Rewound(o.getValue("to").jsonPrimitive.long)
-                "no_account_left" -> Kind.NoAccountLeft(o["resets_at"]?.takeIf { it != JsonNull }?.jsonPrimitive?.long)
+                "no_account_left" -> Kind.NoAccountLeft(
+                    o["resets_at"]?.takeIf { it != JsonNull }?.jsonPrimitive?.long,
+                    o["signed_out"]?.jsonPrimitive?.booleanOrNull ?: false,
+                )
                 "review_finished" -> Kind.ReviewFinished(
                     o.getValue("ok").jsonPrimitive.content.toBooleanStrict(),
                     text("verdict"),

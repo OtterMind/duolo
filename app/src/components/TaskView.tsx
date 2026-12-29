@@ -8,6 +8,7 @@ import { bindDocuments, type DocumentChoice } from "../lib/documentLinks";
 import { useDiff } from "../lib/useDiff";
 import type { AgentOption, EnvStatus } from "../lib/agents";
 import { isLive, writerOf } from "../lib/format";
+import { tildify } from "../lib/projects";
 import * as terminals from "../lib/terminals";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import {
@@ -70,6 +71,8 @@ import { FreshSessionBar } from "./FreshSessionBar";
 
 interface Props {
   project: string;
+  /** The project's folder. */
+  root: string;
   task: Task;
   voice: Voice;
   /** 聊天模式下，语音文字插到对话的输入框里。 */
@@ -324,7 +327,8 @@ function TaskBody(props: Props) {
           // 没有用 git：没有分支，也算不出改了多少。
           <span className="topbar-meta" data-tauri-drag-region title={task.worktree}>
             <Folder size={12} strokeWidth={1.75} />
-            {t("task.inFolder")}
+            {/* A conversation moved over or imported may be in another checkout, such as a worktree from Orca. */}
+            <span className="ellipsis">{task.worktree === props.root ? t("task.inFolder") : tildify(task.worktree)}</span>
           </span>
         ) : (
           <span

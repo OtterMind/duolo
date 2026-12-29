@@ -33,6 +33,11 @@ pub const REFUSED: &[&str] = &[
     "phone_created_by",
     "phone_creation_result",
     "phone_repo_branches",
+    // API keys are put into the host's credential store from the desktop.
+    "set_usage_keys",
+    // Follows the agent opened in the setup dialog, which a browser doesn't have.
+    "limit_reset_used",
+    "account_signed_in",
     // Answered by the browser's own watch of the terminal (`serve::Server::handle_viewer`).
     "write",
     "resize",
@@ -74,6 +79,11 @@ pub const ALLOWED: &[&str] = &[
     "choose_account",
     "reset_usage_limit",
     "remove_account",
+    "rename_account",
+    "pause_account",
+    "order_accounts",
+    "removed_accounts",
+    "restore_accounts",
     "account_usage",
     "token_usage",
     "agent_usage",
@@ -101,13 +111,19 @@ pub const ALLOWED: &[&str] = &[
     "chat_sign_in",
     "chat_new_session",
     "set_task_account",
+    "follow_chosen_account",
     "agent_models",
     "create_task",
     "history_agents",
     "session_history",
     "import_session",
+    "orca_found",
+    "orca_scan",
+    "orca_import",
     "session_preview",
     "resume_command",
+    "first_start_pending",
+    "unrecorded_turns",
     "fork_task",
     "open_shell",
     "open_launch_shell",
@@ -201,12 +217,12 @@ fn update(host: &HostState, change: impl FnOnce(&mut Settings)) -> Result<()> {
 
 host_commands! {
     fn environment(host) -> Vec<CheckView> {
-        let (config, agents) = {
+        let (config, agents, accounts) = {
             let engine = host.engine();
-            (engine.config().clone(), engine.available_agents())
+            (engine.config().clone(), engine.available_agents(), engine.chosen_accounts())
         };
         crate::agent_path::refresh_quick();
-        Ok(duolo_engine::check_environment(&config, &agents).into_iter().map(Into::into).collect())
+        Ok(duolo_engine::check_environment(&config, &agents, &accounts.read()).into_iter().map(Into::into).collect())
     }
 
     fn agent_defaults(host) -> AgentDefaults {

@@ -15,6 +15,11 @@ pub struct HostState {
     pub phone: crate::phone::PhoneView,
     /// The quota its accounts have left: a host's agents use the accounts signed in on it.
     pub usage: duolo_engine::usage::UsageCache,
+    /// What the user saved for reading that quota (`crate::accounts::set_usage_keys`).
+    pub usage_keys: crate::accounts::UsageKeyStore,
+    /// The usage of the accounts an agent was opened for to use a reset, as it was then
+    /// (`crate::accounts::limit_reset_opened`).
+    pub(crate) resets: crate::accounts::OpenResets,
     /// The tokens its agents used, as read so far.
     pub tokens: duolo_engine::tokens::TokenLedger,
     /// The remote hosts this one runs (the desktop's WSL distros), set when they are started; never on a remote
@@ -24,6 +29,8 @@ pub struct HostState {
     pub remote: crate::remote::Remote,
     /// The built-in plugins, whose themes browsers get (`duolo serve --web`); set by the program that has them.
     pub builtins: OnceLock<&'static duolo_plugin_host::Builtins>,
+    /// Raised when something waits for `live::deliver_messages`.
+    pub(crate) deliveries: duolo_core::wake::Signal,
     changes: Arc<duolo_core::wake::Signal>,
     paths: duolo_core::Paths,
 }
@@ -41,14 +48,18 @@ impl HostState {
         remote.raise_on_change(changes.clone());
         let phone = crate::phone::PhoneView::default();
         phone.raise_on_change(changes.clone());
+        let usage_keys = crate::accounts::UsageKeyStore::default();
         Self {
             changes,
+            deliveries: Default::default(),
             paths: engine.paths().clone(),
             engine: Mutex::new(engine),
             projects_by_recent: AtomicBool::new(settings.projects_by_recent()),
             clone_cancel: AtomicBool::new(false),
             phone,
-            usage: Default::default(),
+            usage: duolo_engine::usage::UsageCache::with_keys(Arc::new(usage_keys.clone())),
+            usage_keys,
+            resets: Default::default(),
             tokens,
             hosts: OnceLock::new(),
             remote,

@@ -90,8 +90,9 @@ fn read_expected_login(at: &UsageLocation) -> Option<(String, String)> {
     }
     let default_dir = at.explicit.clone().unwrap_or_else(|| duolo_core::process::home_dir().join(".copilot"));
     candidates.push(default_dir.join("config.json"));
+    // Where older versions kept the default account's: not one added in Duolo's.
     #[cfg(target_os = "linux")]
-    if let Some(xdg) = at.env_var("XDG_CONFIG_HOME") {
+    if let Some(xdg) = at.env_var("XDG_CONFIG_HOME").filter(|_| !at.added) {
         candidates.push(PathBuf::from(xdg).join("copilot/config.json"));
     }
     for path in candidates {
@@ -246,41 +247,6 @@ fn normalize_plan(sku: Option<&str>, plan: Option<&str>) -> Option<String> {
         other if !other.is_empty() => plan_name(other),
         _ => None,
     }
-}
-
-/// Strip `//` line comments from JSONC while leaving strings intact.
-fn strip_jsonc(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut chars = input.chars().peekable();
-    let mut in_str = false;
-    let mut escaped = false;
-    while let Some(c) = chars.next() {
-        if in_str {
-            out.push(c);
-            if escaped {
-                escaped = false;
-            } else if c == '\\' {
-                escaped = true;
-            } else if c == '"' {
-                in_str = false;
-            }
-            continue;
-        }
-        if c == '"' {
-            in_str = true;
-            out.push(c);
-        } else if c == '/' && chars.peek() == Some(&'/') {
-            for next in chars.by_ref() {
-                if next == '\n' {
-                    out.push('\n');
-                    break;
-                }
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 #[cfg(test)]

@@ -18,6 +18,8 @@ update_args = ["update"]
 npm = "@tencent-ai/codebuddy-code"
 
 [account]
+# No command for it: its own /login, as Orca does.
+login_command = "/login"
 # Its desktop app uses the same account: with it installed and this CLI not, Duolo offers to install the CLI.
 # From 5.0 the app is "WorkBuddy Code.app" ("WorkBuddy Code CN.app" for the China edition; same bundle ids,
 # com.tencent.codebuddy / com.tencent.codebuddycn), read from the 5.1.0 downloads. On Windows its product.json
@@ -100,6 +102,8 @@ submit_delay_ms = 300
 
 # Chat mode: `codebuddy --acp`, the same sessions as the terminal.
 [chat]
+# The first to answer ACP's initialize with these arguments (2.7.0 doesn't); an older one runs in the terminal.
+minimum_version = "2.8.0"
 protocol = "acp"
 # Its entry in the ACP Registry, which Settings then doesn't offer again.
 registry = "codebuddy-code"

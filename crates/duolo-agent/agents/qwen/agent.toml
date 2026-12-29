@@ -7,13 +7,18 @@ id = "qwen"
 name = "Qwen Code"
 command = "qwen"
 icon_color = "#615ced"
-minimum_version = "0.16.0"
+# The first with `--append-system-prompt`. Orca holds only its chat to 0.16.0 ([chat]) and starts any in the terminal.
+minimum_version = "0.13.0"
 
 [install]
 default = "npm install -g @qwen-code/qwen-code"
 # Where its standalone Windows installer puts it (as Orca looks).
 bin_dirs = ["{LOCALAPPDATA}/qwen-code/bin"]
 npm = "@qwen-code/qwen-code"
+
+[account]
+# `qwen auth` was removed: (`qwen --help`, 0.31.0): its own /auth connects a provider, as Orca does.
+login_command = "/auth"
 
 [start]
 prompt = "flag"
@@ -33,6 +38,7 @@ edits = ["--approval-mode", "auto-edit"]
 auto = ["--approval-mode", "auto"]
 full = ["--approval-mode", "yolo"]
 flags = ["--yolo", "-y"]
+since = { auto = "0.16.0" }
 
 # Background review: plan mode (no edits, no state-changing commands) with only the tools that look at files, no
 # extensions, no MCP servers, nothing saved as a session. Checked on 0.29.5 with a DeepSeek key: it reads the change
@@ -103,6 +109,7 @@ newline = "\n"
 
 # Chat mode: `qwen --acp`, sharing sessions with the terminal.
 [chat]
+minimum_version = "0.16.0"
 protocol = "acp"
 # Its entry in the ACP Registry, which Settings then doesn't offer again.
 registry = "qwen-code"

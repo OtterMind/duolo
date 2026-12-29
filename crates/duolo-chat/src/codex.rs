@@ -181,6 +181,8 @@ impl Driver for Codex {
                             .or_else(|| info.as_object().and_then(|o| o.keys().next()).map(String::as_str));
                         if let Some(kind) = kind {
                             link.failed(kind);
+                        } else if turn["status"] == "completed" {
+                            link.answered();
                         }
                         link.end_turn(result);
                     }

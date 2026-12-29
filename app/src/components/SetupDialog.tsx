@@ -6,7 +6,8 @@ import { CircleCheck, Copy, ExternalLink, Sparkles, TriangleAlert } from "lucide
 
 import { errorMessage, useT } from "../i18n";
 import { api, type Check, type SetupExit, type SetupStep } from "../lib/api";
-import { agentOptions, firstSetupStep, type AgentOption } from "../lib/agents";
+import { agentIssue, agentOptions, firstSetupStep, type AgentOption } from "../lib/agents";
+import { pluginOf } from "../lib/plugins";
 import { notifySetupReady } from "../lib/setup";
 import { terminalFamily, terminalTheme } from "../lib/terminals";
 import { AgentIcon } from "./AgentIcon";
@@ -24,6 +25,7 @@ const TITLE = {
   login: "setup.signInTitle",
   chatLogin: "setup.signInTitle",
   fix: "setup.fixTitle",
+  limitReset: "usage.resetInsideTitle",
 } as const satisfies Record<SetupStep, string>;
 
 /** Why an install failed, by cause (see `SetupExit.cause`). */
@@ -65,6 +67,16 @@ export function SetupDialog({
   const t = useT();
   // A helper can repair either operation, and the environment check can change the agent's reported status.
   const [initialStep] = useState(() => step ?? (account === undefined ? firstSetupStep(agent) : "login"));
+  /** It signs in from its own interface only: what to type there. It then runs on, so the user says when it's done. */
+  const loginCommand = agent.canSignIn ? null : (pluginOf(agent.id)?.loginCommand ?? null);
+  const { resetCommand, resetPage } = pluginOf(agent.id) ?? {};
+  /**
+   * Nothing will tell when signing in is through: the account is signed in already, or whether it is can't be read. The
+   * user says when it's done, if it doesn't end by itself.
+   */
+  const [again, setAgain] = useState(false);
+  /** Ends the running step as done, for one that doesn't end by itself. */
+  const endStep = useRef<(() => void) | null>(null);
   /** 第几次运行哪一步：换一步、重试都是新的一次，开一个新终端。 */
   const [run, setRun] = useState<{ step: SetupStep; n: number; helper?: string }>({
     step: initialStep,
@@ -84,6 +96,8 @@ export function SetupDialog({
   const [aiPrompt, setAiPrompt] = useState<string | null>(null);
   /** Helpers asked already: each is offered once, so two can't take turns. */
   const asked = useRef(new Set<string>());
+  /** The account being signed in to: with none given, the one new tasks used when it started. */
+  const signsIn = useRef<string | undefined>(undefined);
   const host = useRef<HTMLDivElement>(null);
   const done = useRef<HTMLButtonElement>(null);
 
@@ -112,12 +126,18 @@ export function SetupDialog({
       void api.setupResize(term.rows, term.cols).catch(() => {});
     });
     resize.observe(host.current);
+    signsIn.current = undefined;
     let current = true;
     let finished = false;
+    let startedSignedOut = account === "new";
     const finish = (exit: Omit<SetupExit, "run">) => {
       if (!current || finished) return;
       finished = true;
-      void next(step, exit);
+      void next(step, exit, startedSignedOut);
+    };
+    endStep.current = () => {
+      void api.setupStop().catch(() => {});
+      finish({ success: true });
     };
     // 先订阅再开始：命令出错时可能马上就结束了。只认这次开始的那个（事件带着第几次）。
     let runId: number | null = null;
@@ -128,8 +148,13 @@ export function SetupDialog({
       else if (e.payload.run === runId) finish(e.payload);
     });
     void exited
-      .then(() =>
-        api.setupStart(
+      .then(async () => {
+        // An existing login must not make a failed reauthentication look successful.
+        if (step === "login" && loginCommand && account !== "new") {
+          startedSignedOut = (await api.setupSignedIn(agent.id, target.current).catch(() => null)) === false;
+        }
+        if (!current || finished) return;
+        const started = await api.setupStart(
           agent.id,
           step,
           target.current,
@@ -138,26 +163,40 @@ export function SetupDialog({
           (bytes) => term.write(bytes),
           chat,
           run.helper,
-        ),
-      )
-      .then((started) => {
+        );
         runId = started.run;
+        signsIn.current = started.signsIn;
         if (started.account) target.current = added.current = started.account;
         const ended = early.find((exit) => exit.run === started.run);
         if (ended) finish(ended);
       })
       .catch((err: unknown) => current && setPhase({ kind: "failed", why: String(err) }));
-    // 登录：浏览器授权完，有的 CLI 不会自己退出（Windows 上的 Codex，Orca 也是这么处理的）。查到登录了就算完成。
-    const poll =
-      step === "login" && agent.canSignIn
-        ? window.setInterval(() => {
-            void api.setupSignedIn(agent.id, target.current).then((ok) => {
-              if (ok !== true || !current || finished) return;
-              void api.setupStop().catch(() => {});
-              finish({ success: true });
-            }, () => {});
-          }, SIGN_IN_POLL_MS)
-        : undefined;
+    // Signing in: some CLIs don't end once the browser is through (Codex on Windows; Orca handles it the same way), so
+    // the account being signed in ends the step. One that signs in from its own interface runs on after it: only for an
+    // account just added, which starts signed out, is it watched.
+    // An account signed in already (again, with an expired sign-in or as someone else) says nothing by being so: it
+    // ends by itself, or when the user says so.
+    let poll: number | undefined;
+    const watch = () => {
+      if (!current) return;
+      poll = window.setInterval(() => {
+        // Not before it is known which account that is: with none given, another may be chosen while this one signs in.
+        if (finished || signsIn.current === undefined) return;
+        void api.setupSignedIn(agent.id, signsIn.current).then((ok) => {
+          if (ok !== true || !current || finished) return;
+          void api.setupStop().catch(() => {});
+          finish({ success: true });
+        }, () => {});
+      }, SIGN_IN_POLL_MS);
+    };
+    setAgain(false);
+    if (step === "login" && account === "new" && (agent.canSignIn || loginCommand)) watch();
+    else if (step === "login" && agent.canSignIn) {
+      void api.setupSignedIn(agent.id, target.current).then((ok) => {
+        if (ok !== true) watch();
+        if (ok !== false && current) setAgain(true);
+      }, watch);
+    }
     return () => {
       current = false;
       window.clearInterval(poll);
@@ -169,8 +208,14 @@ export function SetupDialog({
     };
   }, [run]);
 
+  /** Switching accounts may use this one again. The agent's own check doesn't tell: it says signed in once expired too. */
+  const signedIn = async () => {
+    if (signsIn.current === undefined) return;
+    await api.accountSignedIn(agent.id, signsIn.current).catch((err) => console.error(err));
+  };
+
   /** A step ended: checks the environment again and picks the next step. */
-  const next = async (finished: SetupStep, exit: Omit<SetupExit, "run">) => {
+  const next = async (finished: SetupStep, exit: Omit<SetupExit, "run">, startedSignedOut = false) => {
     const { success } = exit;
     // Signed in the way the chat offered: that task's chat starts again (also when it sits idle, refused a turn),
     // and no other; whether it worked shows there.
@@ -184,9 +229,27 @@ export function SetupDialog({
       }
       return;
     }
+    // Whether a reset was used shows in the account's usage, read again.
+    if (finished === "limitReset") {
+      const changed = await api.limitResetUsed(agent.id, account ?? "").catch(() => false);
+      if (!success && !changed) return setPhase({ kind: "failed", why: t("setup.failed") });
+      notifySetupReady(agent.id);
+      return close();
+    }
     const env = await checkEnv();
     setEnv(env);
     const fresh = env && agentOptions(env).find((a) => a.id === agent.id);
+    if (finished === "login" && (account !== undefined || loginCommand)) {
+      const ok = await api.setupSignedIn(agent.id, signsIn.current ?? target.current).catch(() => null);
+      if (ok === false || (!success && !(startedSignedOut && ok === true))) {
+        return setPhase({ kind: "failed", why: t("setup.failed") });
+      }
+      added.current = null;
+      await signedIn();
+      setPhase({ kind: "done" });
+      notifySetupReady(agent.id);
+      return;
+    }
     // Another agent may have installed it, whatever it ended with; one still too old (a failed update) isn't.
     const installing = finished === "install" || finished === "update" || finished === "fix";
     // Nor is one that still only chats: what was to be installed is its terminal interface.
@@ -194,24 +257,23 @@ export function SetupDialog({
       const why = exit.cause ? t(CAUSE[exit.cause], { agent: agent.name, need: exit.detail ?? "" }) : t("setup.failed");
       return setPhase({ kind: "failed", why, helpers: installing ? (exit.helpers ?? []) : undefined });
     }
-    // 登录某个账号：只看这个账号登录好了没有。
-    if (account !== undefined) {
-      const ok = await api.setupSignedIn(agent.id, target.current).catch(() => null);
-      if (ok === false) return setPhase({ kind: "failed", why: t("setup.failed") });
-      added.current = null;
-      setPhase({ kind: "done" });
-      notifySetupReady(agent.id);
-      return;
-    }
     if (!fresh?.installed || (installing && (fresh.tooOld || fresh.part))) {
-      const why = fresh?.tooOld
-        ? t("newTask.tooOld", fresh.tooOld)
-        : t("setup.notFound", { agent: fresh?.installed && fresh.part ? fresh.part.command : agent.name });
+      // There, but too old or unable to run: restarting Duolo wouldn't help.
+      const unusable = fresh && (fresh.tooOld || fresh.broken);
+      const missing = fresh?.installed && fresh.part ? fresh.part.command : agent.name;
+      const why = unusable ? agentIssue(t, fresh) : t("setup.notFound", { agent: missing });
       return setPhase({ kind: "failed", why, helpers: installing ? (exit.helpers ?? []) : undefined });
     }
     const needsSignIn = initialStep === "install" && installing && fresh.canSignIn && fresh.signedIn !== true;
     if (needsSignIn) return setRun((r) => ({ step: "login", n: r.n + 1 }));
-    if (finished === "login" && fresh.signedIn === false) return setPhase({ kind: "failed", why: t("setup.failed") });
+    if (finished === "login") {
+      // `fresh` is about the account chosen by now.
+      const ok = signsIn.current === undefined
+        ? fresh.signedIn
+        : await api.setupSignedIn(agent.id, signsIn.current).catch(() => null);
+      if (ok === false) return setPhase({ kind: "failed", why: t("setup.failed") });
+      await signedIn();
+    }
     setPhase({ kind: "done" });
     notifySetupReady(agent.id, env?.find((c) => c.kind === "agent" && c.agent === agent.id));
   };
@@ -257,19 +319,26 @@ export function SetupDialog({
   };
 
   const adding = account === "new";
+  // Its accounts are switched by hand only: it doesn't say when one runs out.
+  const manual = pluginOf(agent.id)?.switchesAccounts === false;
+  // Signed in to the only account it has, which Duolo often can't check.
+  const single = account !== undefined && !pluginOf(agent.id)?.accounts;
   const title =
     // Duolo only knows the agent's own sign-in ended, not that it worked: keep the step's title.
-    phase.kind === "done" && run.step !== "chatLogin"
+    phase.kind === "done" && run.step !== "chatLogin" && !single
       ? t(adding ? "account.added" : "setup.ready", { agent: agent.name })
       : t(adding ? "account.addTitle" : TITLE[run.step], { agent: agent.name, helper: nameOf(run.helper) });
-  const hint = adding
-    ? t("account.addHint", { agent: agent.name })
+  const hint = adding && !loginCommand
+    ? t(manual ? "account.addHintManual" : "account.addHint", { agent: agent.name })
     : {
         install: t("setup.installHint", { command: agent.install }),
         update: t("setup.updateHint", { agent: agent.name }),
-        login: t("setup.signInHint", { agent: agent.name }),
+        login: loginCommand
+          ? t("setup.signInInsideHint", { agent: agent.name, command: loginCommand })
+          : t("setup.signInHint", { agent: agent.name }),
         chatLogin: t("setup.chatLoginHint", { agent: agent.name }),
         fix: t("setup.fixHint", { helper: nameOf(run.helper) }),
+        limitReset: t("usage.resetInsideHint", { agent: agent.name, command: resetCommand ?? "" }),
       }[run.step];
 
   return (
@@ -287,8 +356,10 @@ export function SetupDialog({
             {t(
               run.step === "chatLogin"
                 ? "setup.chatLoginDone"
+                : single
+                ? "setup.signInDone"
                 : account !== undefined
-                  ? "account.addedBody"
+                  ? manual ? "account.addedManual" : "account.addedBody"
                   : initialStep !== "update" && agent.canSignIn
                     ? "setup.readyBody"
                     : "setup.readyInstalledBody",
@@ -339,10 +410,24 @@ export function SetupDialog({
           </div>
         )}
         <div className="dialog-actions">
-          {phase.kind === "running" && (
-            <button className="btn" onClick={onClose}>
-              {t("common.cancel")}
+          {run.step === "limitReset" && resetPage && (
+            // Its command isn't there for every account and version; the page is the provider's own way.
+            <button className="btn setup-page" onClick={() => void api.openUrl(resetPage).catch(helpFailed)}>
+              <ExternalLink size={13} strokeWidth={1.75} />
+              {t("usage.resetPage", { site: new URL(resetPage).host })}
             </button>
+          )}
+          {phase.kind === "running" && (
+            <>
+              <button className="btn" onClick={onClose}>
+                {t("common.cancel")}
+              </button>
+              {(run.step === "limitReset" || (run.step === "login" && (loginCommand || again))) && (
+                <button className="btn primary" onClick={() => endStep.current?.()}>
+                  {t("setup.done")}
+                </button>
+              )}
+            </>
           )}
           {phase.kind === "failed" && (
             <>

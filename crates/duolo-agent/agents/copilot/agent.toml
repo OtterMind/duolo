@@ -8,7 +8,8 @@ id = "copilot"
 name = "GitHub Copilot"
 command = "copilot"
 icon_color = "#8957e5"
-minimum_version = "1.0.88"
+# The first with `--session-id`. Orca holds only its chat to 1.0.88 ([chat]) and starts any in the terminal.
+minimum_version = "1.0.52"
 
 [install]
 # The official script installs its native build into ~/.local/bin, no Node needed; on Windows it runs winget, whose
@@ -16,12 +17,30 @@ minimum_version = "1.0.88"
 default = "curl -fsSL https://gh.io/copilot-install | bash"
 windows = "winget install --id GitHub.Copilot -e"
 bin_dirs = ["~/.local/bin"]
+# Homebrew's AWS Copilot and VS Code's Windows shim, which can offer to install a missing CLI.
+namesakes = ["/Cellar/copilot/", "/copilot-shim/copilot.exe", "/copilot-shim/copilot.cmd", "/copilot-shim/copilot.bat"]
+# It runs the newest copy it has downloaded, unless told not to, as Duolo starts it: that one's version is asked.
+version_args = ["--no-auto-update", "--version"]
 npm = "@github/copilot"
 
 # Signs in with a GitHub account (device code in the browser); an existing `gh` login is used too.
 [account]
 login_args = ["login"]
 usage = "copilot"
+# Several accounts, a COPILOT_HOME each: its config.json says who is signed in, and the token is in the system's
+# credential store under that name (`copilot login --help`, `copilot help config`). Signed out it borrows the GitHub
+# CLI's sign-in (seen on 1.0.121), so the default account may work without one.
+home_env = "COPILOT_HOME"
+home = "~/.copilot"
+login_file = { file = "config.json", key = "lastLoggedInUser", name = "/lastLoggedInUser/login" }
+# Who is signed in, the token too where there is no credential store (its /logout's help); besides that only what was
+# shown already and the trusted folders. The token in the credential store is by user name: the default account may be
+# signed in as the same one, so it stays until the user signs out in Copilot itself.
+sign_in = ["config.json"]
+share = [
+  "session-state/", "session-store.db", "settings.json", "mcp-config.json", "copilot-instructions.md", "instructions",
+  "agents", "skills", "hooks", "command-history-state.json",
+]
 
 [start]
 # Over ACP it read this from a working directory outside a git repository and followed it (checked on 1.0.121).
@@ -97,6 +116,7 @@ home_env = "COPILOT_HOME"
 
 # Chat mode: `copilot --acp`, the same sessions as the terminal.
 [chat]
+minimum_version = "1.0.88"
 protocol = "acp"
 # Its entry in the ACP Registry, which Settings then doesn't offer again.
 registry = "github-copilot-cli"

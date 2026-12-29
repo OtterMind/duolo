@@ -1249,10 +1249,12 @@ final class AppModel {
         return reply
     }
 
-    /// The name an account goes by: its email, or by where it came from (`index` from the agent's list, like the desktop).
+    /// The name an account goes by, like the desktop: the one the user gave it, its email, or by where it came from
+    /// (`index` in the agent's list, for a computer that doesn't number them).
     func accountName(_ account: AccountOverview, index: Int) -> String {
+        if !account.name.isEmpty { return account.name }
         if !account.email.isEmpty { return account.email }
-        return account.source == "default" ? t("account.default") : t("account.unnamed", ["n": "\(index)"])
+        return account.source == "default" ? t("account.default") : t("account.unnamed", ["n": "\(account.number ?? index)"])
     }
 
     /// Agents of `agent` started from now on use `account`; the switch can be undone for a while. A decision: shown once

@@ -13,10 +13,36 @@ update_args = ["upgrade"]
 # 查最新版本用（设置的"关于"）；不管用什么方式装的，版本号都和 npm 上的一致。
 npm = "opencode-ai"
 
-# 登录是选一家模型服务、填它的账号或密钥；没有查登录状态的命令，装好后直接接着登录。
+# Signing in is picking a model provider and giving its account or key. No command says whether it is signed in: the
+# file does, up to 2.0, which keeps the sign-in in its database.
 [account]
 login_args = ["auth", "login"]
 usage = "opencode"
+# Only OpenCode Go's usage is read, with the key in its sign-in; saved instead: a Go API key, or the console's cookie,
+# which also gives the prepaid balance.
+usage_keys = [
+  { env = "OPENCODE_API_KEY", kind = "api_key" },
+  { env = "OPENCODE_COOKIE", kind = "cookie" },
+  { env = "OPENCODE_WORKSPACE", kind = "workspace" },
+]
+login_file = { file = "opencode/auth.json", until = "2.0.0" }
+# Several accounts: a data folder each, as Orca does. The sign-in is in it; the conversations are in a database that
+# OPENCODE_DB points back at the default one's (checked on 1.19.6: `session list` is the same, `auth list` its own).
+# From 2.0 the database holds the sign-in too, so each account has its own, and its own state folder, where the
+# server they would otherwise share is noted. The hook plugin below gives the commands it runs the user's folder back.
+home_env = "XDG_DATA_HOME"
+home = "~/.local/share"
+# OPENCODE_AUTH_CONTENT holds a whole sign-in and goes before the account's own: emptied, as Orca does.
+home_vars = { DUOLO_USER_DATA_HOME = "{default}", OPENCODE_AUTH_CONTENT = "" }
+shared_vars = { OPENCODE_DB = "{default}/opencode/opencode.db" }
+own_vars = { XDG_STATE_HOME = "{home}/state", OPENCODE_DB = "{home}/opencode/opencode.db" }
+own_sessions_since = "2.0.0"
+sign_in = ["opencode/auth.json"]
+share = ["opencode/snapshot", "opencode/storage", "opencode/worktree", "opencode/mcp-auth.json"]
+# What it says when OpenCode Go's usage ran out: 1.x while it waits to try again, 2.0 as the turn's error (its types
+# from Orca, not yet seen here). `free_tier_limit` is left out: that
+# one is of the free models, not of an account.
+limit_errors = ["account_rate_limit", "provider.go-limit", "provider.quota", "provider.chatgpt-limit"]
 
 [start]
 # Over ACP it read this from a working directory outside a git repository and followed it (checked on 1.19.6).
@@ -27,8 +53,10 @@ prompt_flag = "--prompt="
 # 不写 resume_args：它的 --continue 接的是同一个仓库里最近的会话，会接到别的任务（另一个 worktree）的会话上。
 # 会话编号用它自己的命令列出来（见下面的 [session_list]），按编号恢复。
 resume_session_args = ["--session", "{session}"]
-# 在终端里审阅时用它自带的只读 agent。
+# Reviewing in the terminal: its own read-only agent. OpenCode 2.0 dropped --agent from its TUI (only `opencode run`
+# keeps it) and exits on it, so from 2.0 it reviews in the background only.
 review_args = ["--agent", "plan"]
+review_until = "2.0.0"
 # 不在启动时自己升级。
 env = { OPENCODE_DISABLE_AUTOUPDATE = "true" }
 
@@ -36,24 +64,38 @@ env = { OPENCODE_DISABLE_AUTOUPDATE = "true" }
 # 只有"都不问"：没明确拒绝的都允许。其余按 opencode.json 里的 permission。
 full = ["--auto"]
 
-# 后台审阅：临时定义一个 agent，先关掉全部工具（`"*": false`，用户配置的 MCP 工具也一起关掉），只打开读文件、搜索的；
-# 写文件、运行命令、联网、碰项目外的目录一律拒绝：没人回答的询问会让它一直等着。--pure 不加载外部插件。
+# Background review: defines an agent for this run, with every tool off (`"*": false`, the user's MCP tools too) but the
+# ones that read and search. Writing, running commands, the network and folders outside the project are denied, not
+# asked for: a question nobody answers would keep it waiting forever.
+# Outside plugins aren't started: with --pure on 1.x (1.19.6 still imports the files in the reviewed code's
+# .opencode/plugins, which runs their top level). 2.0 has no such option and refuses to run with it; there `plugins`
+# turns off the user's (imported still), and OPENCODE_CONFIG_PROJECT_DISABLE skips the settings and plugins in the
+# reviewed code altogether. 1.x ignores both.
+# On 2.x the shared background service doesn't get these variables and says the agent isn't found: --standalone runs a
+# server of its own. (All checked on 1.19.6, 2.0.0, 2.1.0, 2.3.1 and 2.6.7.)
 [review]
-args = ["run", "--pure", "--agent", "duolo-review"]
+args = ["run", "--pure", "--standalone", "--agent", "duolo-review"]
+args_since = { "--standalone" = "2.0.0" }
+args_until = { "--pure" = "2.0.0" }
 separator = "--"
 
 [review.env]
 OPENCODE_DISABLE_AUTOUPDATE = "true"
-OPENCODE_CONFIG_CONTENT = '{"agent":{"duolo-review":{"mode":"primary","description":"Duolo read-only review","tools":{"*":false,"read":true,"grep":true,"glob":true,"list":true},"permission":{"edit":"deny","bash":"deny","webfetch":"deny","external_directory":"deny","doom_loop":"deny"}}}}'
+OPENCODE_CONFIG_PROJECT_DISABLE = "1"
+OPENCODE_CONFIG_CONTENT = '{"plugins":["-*","opencode.*"],"agent":{"duolo-review":{"mode":"primary","description":"Duolo read-only review","tools":{"*":false,"read":true,"grep":true,"glob":true,"list":true},"permission":{"edit":"deny","bash":"deny","webfetch":"deny","external_directory":"deny","doom_loop":"deny"}}}}'
 
-# 起分支名、整理口述：只要它回一句话。只留读文件一个工具：一个工具都不给的 agent 它会一直卡着不回答（1.19.6）。
+# Naming branches, tidying dictation: a one-line answer, started the same way. It keeps one tool, reading files: an agent
+# with no tools at all hangs without answering (1.19.6).
 [quick]
-args = ["run", "--pure", "--agent", "duolo-quick"]
+args = ["run", "--pure", "--standalone", "--agent", "duolo-quick"]
+args_since = { "--standalone" = "2.0.0" }
+args_until = { "--pure" = "2.0.0" }
 separator = "--"
 
 [quick.env]
 OPENCODE_DISABLE_AUTOUPDATE = "true"
-OPENCODE_CONFIG_CONTENT = '{"agent":{"duolo-quick":{"mode":"primary","description":"Duolo short answers","tools":{"*":false,"read":true},"permission":{"edit":"deny","bash":"deny","webfetch":"deny","external_directory":"deny"}}}}'
+OPENCODE_CONFIG_PROJECT_DISABLE = "1"
+OPENCODE_CONFIG_CONTENT = '{"plugins":["-*","opencode.*"],"agent":{"duolo-quick":{"mode":"primary","description":"Duolo short answers","tools":{"*":false,"read":true},"permission":{"edit":"deny","bash":"deny","webfetch":"deny","external_directory":"deny"}}}}'
 
 [screen]
 # 它不报告状态（OSC 7501），只能认画面。确认框的选项没有编号（Allow once / Allow always / Reject），
@@ -82,6 +124,7 @@ format = "opencode"
 home = ".local/share"
 home_env = "XDG_DATA_HOME"
 file = "opencode/opencode.db"
+file_env = "OPENCODE_DB"
 
 # 聊天模式：`opencode acp` 用 ACP 对话（1.19.6 实测：握手、开会话、接回会话、工具调用、请求授权）。
 # 和终端里是同一套会话，编号一样，两种模式可以来回切换。
@@ -91,6 +134,8 @@ protocol = "acp"
 registry = ["opencode", "opencode-v2"]
 args = ["acp"]
 env = { OPENCODE_DISABLE_AUTOUPDATE = "true" }
+# Over ACP a spent usage looks like a turn that doesn't end.
+hooks = true
 
 # Choosing the model a task runs on (docs/agents.md). `opencode models` prints a `provider/model` id per line.
 # OpenCode 2.0 dropped --model from its TUI (only `opencode run` keeps it) and exits on it, so from 2.0 the
@@ -110,8 +155,19 @@ env = "XDG_CONFIG_HOME"
 env_file = "opencode/plugins/duolo-hooks.js"
 private_server = { flag = "--standalone", since = "2.0.0", server_flag = "--server" }
 # OpenCode documents the default object entrypoint for V1 starting at 1.18.29.
-events = { SessionStart = "1.18.29", PermissionRequest = "1.18.29", StopFailure = "1.18.29", PreToolUse = "1.18.29", PostToolUse = "1.18.29" }
+events = { SessionStart = "1.18.29", PermissionRequest = "1.18.29", StopFailure = "1.18.29", UsageBack = "1.18.29", PreToolUse = "1.18.29", PostToolUse = "1.18.29" }
 matchers = { PreToolUse = "^question$", PostToolUse = "^question$" }
+
+# V1 installs an npm package into its config folder when its lock file doesn't list it, and shows nothing until that is
+# done when it finds any plugin: 50 s on a slow network, for good with a registry that doesn't answer, 2 s without a
+# plugin. With npm set to keep no lock file, that is on every start. An update of OpenCode doesn't install it again
+# (all 1.19.6). Not checked on V2, so left as it was there.
+[first_start]
+file = ".config/opencode/package-lock.json"
+env = "XDG_CONFIG_HOME"
+env_file = "opencode/package-lock.json"
+contains = '"node_modules/@opencode-ai/plugin"'
+until = "2.0.0"
 
 # Its question tool's form, answered a step at a time (checked live on 1.19.6). A number picks an option (the only
 # question's sends it, otherwise it moves to the next tab) or ticks one in a multi-select; the row after the options

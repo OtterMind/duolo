@@ -15,7 +15,7 @@ use duolo_agent::{Account, Plugin};
 use duolo_chat::{Chat, Protocol};
 use duolo_core::models::ModelInfo;
 use duolo_core::process::{output_within, OneShot, Prompted};
-use duolo_core::{AgentKey, AgentKind, AgentRole, Settings, TaskModel, UserError};
+use duolo_core::{AgentKey, AgentKind, AgentRole, Settings, TaskModel, UserEnv, UserError};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::Engine;
@@ -140,6 +140,7 @@ impl Inner {
         change(&mut lists);
         if let Err(err) = duolo_core::store::save_json(&self.file, &lists) {
             eprintln!("cannot save the model lists: {err:#}");
+            duolo_core::errors::failed("models.save", &err);
         }
         self.lists = Some(lists);
     }
@@ -170,8 +171,9 @@ fn can_list(plugin: &Plugin) -> bool {
 pub struct ModelTarget {
     plugin: Plugin,
     account: Account,
-    /// The variables it starts with: the user's for this kind of agent, then the account's.
-    env: Vec<(String, String)>,
+    set: UserEnv,
+    /// With the user's variables for this kind of agent.
+    run: duolo_agent::RunAs,
     env_remove: Vec<String>,
     version: Option<String>,
     /// The settings file its default model comes from.
@@ -214,9 +216,7 @@ impl ModelTarget {
         // Before it is read: written meanwhile, the list is stale.
         let settings = self.settings.as_deref().map(written_at);
         let (models, source, terminal) = if let Some(command) = self.plugin.model_list() {
-            let mut env = command.env.clone();
-            env.extend(self.env.iter().cloned());
-            let command = OneShot { env, env_remove: self.env_remove.clone(), ..command };
+            let command = OneShot { env_remove: self.env_remove.clone(), ..self.run.command(command) };
             let run = Prompted::new_in(&command, None, Some(&dir)).context("cannot run the model list")?;
             let run = match self.plugin.model_list_input() {
                 Some(input) => run.with_stdin(format!("{input}\n")),
@@ -231,13 +231,14 @@ impl ModelTarget {
                 self.plugin.mark_configured_model(file, &mut models);
             }
             (models, ListSource::Command, true)
-        } else if let Some((protocol, launch)) = self.handshake() {
+        } else if let Some((protocol, mut launch)) = self.handshake() {
+            self.run.launch(&mut launch.args, &mut launch.env);
             let spec = duolo_chat::Spec {
                 protocol,
                 acp_model_list: self.plugin.acp_model_list().map(String::from),
                 program: launch.program,
                 args: launch.args,
-                env: launch.env.into_iter().chain(self.env.iter().cloned()).collect(),
+                env: launch.env,
                 env_remove: self.env_remove.clone(),
                 cwd: dir,
                 ..Default::default()
@@ -380,7 +381,7 @@ impl ModelCache {
     /// listed or failed just now: each task made with a model the agent doesn't list would wait for it again. Takes
     /// seconds: never with the engine's lock held.
     pub fn confirm(&self, target: &ModelTarget, model: &str) {
-        if !target.plugin.strict_models(&target.account) {
+        if !target.plugin.strict_models(&target.account, &target.set) {
             return;
         }
         let key = key_of(&target.kind(), &target.account_id());
@@ -421,16 +422,13 @@ impl Engine {
     pub fn model_target(&self, kind: &AgentKind, account: Option<&str>) -> Result<ModelTarget> {
         let plugin = self.agents.get(kind)?.clone();
         let account = match account {
-            Some(id) => self
-                .accounts_of(kind)?
-                .into_iter()
-                .find(|a| a.id() == id)
-                .ok_or(duolo_core::UserError::AccountNotFound)?,
+            Some(id) => self.account_at(kind, id).ok_or(duolo_core::UserError::AccountNotFound)?,
             None => self.chosen_account(kind),
         };
         let settings = Settings::load(&self.paths.settings_file()).unwrap_or_default();
-        let env: Vec<_> = settings.env_for(&kind.0).into_iter().chain(plugin.account_vars(&account)).collect();
-        let home = self.live.home.with_vars(plugin.start_env().into_iter().chain(env.iter().cloned()));
+        let set = settings.env_for(&kind.0);
+        let run = plugin.run_as(&account, &set);
+        let home = plugin.home_for(&self.live.home, &account, &set);
         let version = plugin.version();
         let args = settings.args_for(&kind.0);
         Ok(ModelTarget {
@@ -439,7 +437,8 @@ impl Engine {
             settings: plugin.model_settings_file(&home),
             plugin,
             account,
-            env,
+            set,
+            run,
             env_remove: self.agents.env_remove(),
             version,
         })
@@ -640,7 +639,7 @@ impl Engine {
         if !plugin.picks_model() || plugin.sets_model(&self.launch_prefs(key).args) {
             return none;
         }
-        let account = self.accounts.used.get(&key).cloned().unwrap_or_else(Account::default_account);
+        let account = self.used_account(key);
         let cache_key = key_of(&plugin.kind(), &account.id());
         let list = {
             let mut cache = self.models.lock();
@@ -653,7 +652,7 @@ impl Engine {
             }
             list.clone()
         };
-        if !can_list(plugin) || !plugin.strict_models(&account) {
+        if !can_list(plugin) || !plugin.strict_models(&account, &self.user_env(&plugin.kind())) {
             return given;
         }
         if list.stale(plugin.version().as_deref(), unix_now()) {
@@ -791,7 +790,7 @@ mod tests {
         catalog.models[0].efforts = vec!["medium".into(), "high".into()];
         catalog.models[1].efforts = vec!["low".into()];
         engine.models.put(&kind, "", catalog);
-        let args = |engine: &Engine| engine.session_spec(key, false, None).unwrap().0.args;
+        let args = |engine: &Engine| engine.session_spec(key, false, None, None).unwrap().0.args;
 
         let typed = crate::TaskOptions { model: Some("--help".into()), ..opts.clone() };
         let invalid = engine.create_task_with(&project, "y", &typed).unwrap_err();
@@ -848,7 +847,7 @@ mod tests {
         catalog.models[0].default = true;
         catalog.models[0].efforts = vec!["high".into()];
         engine.models.put(&kind, "", catalog);
-        let args = |engine: &Engine| engine.session_spec(key, false, None).unwrap().0.args;
+        let args = |engine: &Engine| engine.session_spec(key, false, None, None).unwrap().0.args;
         let names = |args: &[String], model: &str| args.windows(2).any(|pair| pair == ["--model", model]);
         engine
             .update(|state| {
@@ -924,7 +923,7 @@ mod tests {
         let chosen = engine.state().task(task).unwrap().model.clone();
         assert_eq!(chosen, Some(TaskModel { agent: claude.clone(), id: "opus".into(), effort: None, since: 0 }));
         let model_arg = |engine: &Engine| {
-            let (spec, _) = engine.session_spec(key, true, None).unwrap();
+            let (spec, _) = engine.session_spec(key, true, None, None).unwrap();
             spec.args.windows(2).find(|w| w[0] == "--model").map(|w| w[1].clone())
         };
         // No list: given as it is, the agent tells.

@@ -44,7 +44,9 @@ import {
   type Surface,
 } from "../lib/api";
 import {
+  agentIssue,
   agentOptions,
+  agentRank,
   canSetUp,
   defaultChoice,
   noAgentInstalled,
@@ -1506,15 +1508,14 @@ function NoAgentNotice({ agents, onRecheck }: { agents: AgentOption[]; onRecheck
           {t("newTask.recheck")}
         </button>
       </div>
-      {/* 装了同一个账号的桌面客户端的排在前面：这些用户已经有账号，装上登录就能用。 */}
       {agents
         .filter((a) => a.install)
-        .sort((a, b) => Number(!!b.app) - Number(!!a.app))
+        .sort((a, b) => agentRank(a) - agentRank(b))
         .map((a) => (
           <div key={a.id} className="install-row">
             <AgentIcon kind={a.id} size={14} />
             <div className="grow install-what">
-              {a.app && <span className="install-app">{t("setup.appFound", { app: a.app, agent: a.name })}</span>}
+              {agentRank(a) === 1 && <span className="install-app">{agentIssue(t, a)}</span>}
               <code>{a.install}</code>
             </div>
             <CopyCommand command={a.install} />
@@ -1548,9 +1549,7 @@ function SetupHint({ agents, writer }: { agents: AgentOption[]; writer: string }
     <div className="panel-notice setup-hint" role="status">
       <AgentIcon kind={agent.id} size={14} />
       <span className="grow">
-        {selected
-          ? t("setup.notSignedInHint", { agent: agent.name })
-          : t("setup.appFound", { app: agent.app, agent: agent.name })}
+        {selected ? t("setup.notSignedInHint", { agent: agent.name }) : agentIssue(t, agent)}
       </span>
       <button className="btn small primary" onClick={() => requestSetup(agent.id)}>
         {t(selected ? "setup.signIn" : agent.canSignIn ? "setup.installAndSignIn" : "setup.install")}

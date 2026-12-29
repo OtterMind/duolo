@@ -170,6 +170,7 @@ pub fn run_web(
             if waiting.load(Ordering::SeqCst) {
                 // A desktop's daemon serves browsers for this one: whoever stops this wants none served.
                 let _ = request(&paths, "web_unwanted", &Value::Null);
+                duolo_core::errors::settle();
                 std::process::exit(0);
             }
             let _ = serving.wait().send(Ends::Terminated);

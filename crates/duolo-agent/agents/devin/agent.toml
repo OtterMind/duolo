@@ -2,8 +2,8 @@
 # A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
 # No screen words or transcript of its own: its status comes from OSC 7501 or a spinner in its terminal title when it
 # shows one, else from how recently it wrote anything. Hooks: see [hooks].
-# From its documentation and the agent catalog of Orca (github.com/stablyai/orca); not yet run against a real
-# install here. Check it (docs/agents.md, "Adding a built-in") before declaring more.
+# From its documentation and the agent catalog of Orca (github.com/stablyai/orca). 3000.18.13 was run here signed out
+# only: its options and the chat handshake. No live turn yet (docs/agents.md, "Adding a built-in").
 schema = 1
 id = "devin"
 name = "Devin"
@@ -19,12 +19,25 @@ update_args = ["update"]
 
 [account]
 login_args = ["auth", "login"]
+# Several accounts: a data folder each, with the sign-in and the conversations in it, as Orca does (src/main/devin/).
+# On Windows it reads APPDATA, which can't be moved for it alone. In the terminal nothing says that usage ran out, so
+# there it is switched by hand; in chat mode the refused message does (`limit_messages` below).
+# Unlike OpenCode's, the commands it runs see the account's folder as XDG_DATA_HOME too.
+home_env = "XDG_DATA_HOME"
+home = "~/.local/share"
+home_vars = { XDG_STATE_HOME = "{home}/state" }
+not_windows = true
+own_sessions_since = "0.0.0"
+sign_in = ["devin/credentials.toml"]
+login_file = { file = "devin/credentials.toml", optional = true }
 
 [start]
 # Not yet seen in a live turn here; Orca (1.4.301) hands its standing instructions over this way.
 instructions_file = "AGENTS.local.md"
 prompt = "argument"
 separator = "--"
+# By the id its SessionStart hook gives, the one its chat mode takes too (Orca; `devin --help` of 3000.18.13).
+resume_session_args = ["--resume", "{session}"]
 
 [permissions]
 full = ["--permission-mode", "bypass", "--respect-workspace-trust", "false"]
@@ -36,6 +49,16 @@ flags = ["--permission-mode"]
 may_write = true  # Nothing in these options keeps it from writing, so treat it as a reviewer that may.
 args = ["--respect-workspace-trust", "false", "-p"]
 separator = "--"
+
+# Chat mode: `devin acp`, the ACP Registry's command. Checked on 3000.18.13 signed out: the handshake answers with
+# `loadSession`. In this process: the daemon it may otherwise share keeps the account of whoever started it (Orca).
+# When usage ran out it refuses the message with these words (error -32010), as Orca reads it; not yet seen here.
+[chat]
+protocol = "acp"
+minimum_version = "3000.14.30821"
+registry = "devin"
+args = ["acp", "--process-model", "in-process"]
+limit_messages = ["usage quota has been exhausted", "Reached free model rate limit"]
 
 # Hooks merged into its own config.json, as Orca does (src/main/devin/): Claude Code's layout, events and payloads
 # (`session_id`, `tool_name`, `tool_input`). Its matchers are regexes, and none are needed here.

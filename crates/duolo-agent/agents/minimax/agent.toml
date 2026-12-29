@@ -13,13 +13,21 @@ icon_color = "#f23f5d"
 [install]
 default = "curl -fsSL https://filecdn.minimax.chat/public/install.sh | bash"
 windows = "irm https://filecdn.minimax.chat/public/install.ps1 | iex"
-# On Windows its installer (install.ps1) puts it there; the variable moves it.
-bin_dirs = ["{MCODE_INSTALL_DIR}", "~/.minimax-code"]
+# Its installers put it in the folder's `bin` (install.sh) or, on Windows, in the folder itself (install.ps1); the
+# variable moves the folder.
+bin_dirs = ["{MCODE_INSTALL_DIR}/bin", "{MCODE_INSTALL_DIR}", "~/.minimax-code/bin", "~/.minimax-code"]
 npm = "@minimax-ai/code"
 
 [account]
 login_args = ["login"]
 usage = "minimax"
+# Its sign-in has no key the usage can be asked with: one of the plan's API key and the console's cookie does.
+usage_keys = [
+  { env = "MINIMAX_API_KEY", kind = "api_key" },
+  { env = "MINIMAX_COOKIE", kind = "cookie" },
+  { env = "MINIMAX_GROUP_ID", kind = "group" },
+  { env = "MINIMAX_ENDPOINT_MODE", kind = "region" },
+]
 
 [start]
 prompt = "argument"

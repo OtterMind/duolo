@@ -121,18 +121,24 @@ impl Observer {
     }
 }
 
-/// Every account's quota as last read, for plugins (`usage/accounts`). Cached values; a read is started in the
-/// background when one is old.
-pub fn usage_accounts(state: &Runtime) -> Vec<duolo_plugin_api::protocol::UsageAccount> {
-    let targets = {
+/// Snapshot the configuration first. Directory and login reads for every agent run outside the engine lock.
+fn usage_targets(state: &Runtime) -> Vec<duolo_engine::usage::UsageTarget> {
+    let readers = {
         let engine = state.engine();
         engine
             .agents()
             .iter()
             .filter(|p| p.usage_source().is_some())
-            .flat_map(|p| engine.usage_targets(&p.kind()))
+            .filter_map(|p| engine.account_reader(&p.kind()).ok())
             .collect::<Vec<_>>()
     };
+    readers.into_iter().flat_map(|r| r.usage_targets(&r.read())).collect()
+}
+
+/// Every account's quota as last read, for plugins (`usage/accounts`). Cached values; a read is started in the
+/// background when one is old.
+pub fn usage_accounts(state: &Runtime) -> Vec<duolo_plugin_api::protocol::UsageAccount> {
+    let targets = usage_targets(state);
     state
         .usage
         .all(&targets, false)
@@ -163,15 +169,7 @@ pub fn start(state: Arc<Runtime>) {
             let Some(host) = state.plugins.get() else { return };
             let limits = state.engine().take_quota_limits();
             if host.observes_quota() {
-                let targets = {
-                    let engine = state.engine();
-                    engine
-                        .agents()
-                        .iter()
-                        .filter(|p| p.usage_source().is_some())
-                        .flat_map(|p| engine.usage_targets(&p.kind()))
-                        .collect::<Vec<_>>()
-                };
+                let targets = usage_targets(&state);
                 let snapshots = state.usage.all(&targets, false);
                 let now = duolo_core::text::now_secs();
                 let mut present = HashSet::new();

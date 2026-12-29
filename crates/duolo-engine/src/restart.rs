@@ -115,6 +115,7 @@ impl Engine {
             Ok(started) => started,
             Err(err) => {
                 eprintln!("resume after restart: task {} agent {}: {err:#}", key.task, key.agent);
+                duolo_core::errors::failed("agent.resume", &err);
                 false
             }
         }

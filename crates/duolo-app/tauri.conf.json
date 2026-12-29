@@ -20,6 +20,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Duolo",
         "visible": false,
         "width": 1280,

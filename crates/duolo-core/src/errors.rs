@@ -10,7 +10,9 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::panic::PanicHookInfo;
-use std::sync::{Mutex, OnceLock, TryLockError};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{mpsc, Mutex, OnceLock, TryLockError};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -195,14 +197,28 @@ impl Recorder {
     }
 
     fn keep(&self, record: &Record, count: u32, log: bool) {
+        // A panic may end the process at once, so only what Duolo goes on after is left for the thread.
+        let later = QUEUE.get().filter(|_| matches!(record.error, Error::Failure { .. }));
+        let job = || Job::Keep { record: Box::new(record.clone()), count, log, era: ERA.load(Ordering::SeqCst) };
+        if later.is_none_or(|queue| queue.send(job()).is_err()) {
+            self.write(record, log);
+            self.reports.add(record, count);
+        }
+    }
+
+    fn write(&self, record: &Record, log: bool) {
         if let Some(line) = log.then(|| serde_json::to_string(record).ok()).flatten() {
             self.log.write(&line);
         }
-        self.reports.add(record, count);
     }
 }
 
 static RECORDER: OnceLock<Recorder> = OnceLock::new();
+static QUEUE: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
+/// Goes up when what waits to be sent is forgotten: reports from before are no longer to be saved.
+static ERA: AtomicU32 = AtomicU32::new(0);
+/// Held while the thread saves a report. Never taken where errors are recorded, which must not wait.
+static SAVING: Mutex<()> = Mutex::new(());
 static ACTIONS: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
 /// Records this process's errors from now on. Panics still print to stderr as before. Only the first call counts.
@@ -217,6 +233,61 @@ pub fn install(paths: &Paths, program: Program) {
         print(info);
         record(panic_error(info));
     }));
+}
+
+/// Whose errors this process records, once [`install`] told.
+pub fn program() -> Option<Program> {
+    RECORDER.get().map(|recorder| recorder.program)
+}
+
+enum Job {
+    Keep {
+        record: Box<Record>,
+        count: u32,
+        log: bool,
+        era: u32,
+    },
+    /// Everything before it is saved.
+    Settled(mpsc::Sender<()>),
+}
+
+/// From now on failures are logged and saved for sending on a thread of their own: many are told with the engine's lock
+/// held, and both use the disk. For a program that keeps running; it calls [`settle`] before it ends.
+pub fn write_behind() {
+    let Some(recorder) = RECORDER.get() else { return };
+    let (queue, jobs) = mpsc::channel();
+    let work = move || {
+        for job in jobs {
+            match job {
+                Job::Keep { record, count, log, era } => {
+                    recorder.write(&record, log);
+                    let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+                    if era == ERA.load(Ordering::SeqCst) {
+                        recorder.reports.add(&record, count);
+                    }
+                }
+                Job::Settled(done) => drop(done.send(())),
+            }
+        }
+    };
+    if std::thread::Builder::new().name("errors".into()).spawn(work).is_ok() {
+        let _ = QUEUE.set(queue);
+    }
+}
+
+/// Waits a moment for what [`write_behind`] has left to save.
+pub fn settle() {
+    let (done, settled) = mpsc::channel();
+    if QUEUE.get().is_some_and(|queue| queue.send(Job::Settled(done)).is_ok()) {
+        let _ = settled.recv_timeout(Duration::from_secs(2));
+    }
+}
+
+/// Forgets what waits to be sent, also what [`write_behind`] has yet to save.
+pub fn forget(reports: &Reports) {
+    let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+    ERA.fetch_add(1, Ordering::SeqCst);
+    reports.clear();
 }
 
 /// Nothing happens before [`install`].

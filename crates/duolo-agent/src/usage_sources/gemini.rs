@@ -119,6 +119,8 @@ fn read_gemini_token(at: &UsageLocation, now: u64) -> Result<(String, Option<Str
     let gemini_home = at
         .explicit
         .clone()
+        // The folder GEMINI_CLI_HOME names has a .gemini folder in it.
+        .map(|home| home.join(".gemini"))
         .or_else(|| at.env_var("GEMINI_CLI_HOME").map(|h| PathBuf::from(h).join(".gemini")))
         .unwrap_or_else(|| duolo_core::process::home_dir().join(".gemini"));
     if let Some(creds) = read_json(&gemini_home.join("oauth_creds.json")) {
@@ -132,8 +134,10 @@ fn read_gemini_token(at: &UsageLocation, now: u64) -> Result<(String, Option<Str
         }
     }
 
-    // 2. Fallback: OpenCode's auth.json google oauth entry (matching Orca).
-    for path in opencode_auth_paths(at) {
+    // 2. Fallback: OpenCode's auth.json google oauth entry (matching Orca). Not for an account added
+    // next to the default one, which that sign-in isn't.
+    let shared = if at.added { Vec::new() } else { opencode_auth_paths(at) };
+    for path in shared {
         let Some(auth) = read_json(&path) else { continue };
         let Some(google) = auth.get("google").filter(|v| v.get("type").and_then(Value::as_str) == Some("oauth")) else {
             continue;

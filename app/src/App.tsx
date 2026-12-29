@@ -38,6 +38,7 @@ import { Empty } from "./components/Empty";
 import { Onboarding } from "./components/Onboarding";
 import { TaskView } from "./components/TaskView";
 import { Confirm, type ConfirmSpec } from "./components/Confirm";
+import { MoveTasks } from "./components/MoveTasks";
 import { AccessDialog, remindForTask } from "./components/SystemAccess";
 import { enqueueAccess, hasSeenAccess, receivedFirstPrompt, type AccessPrompt } from "./lib/systemAccess";
 import { DesktopPrompts } from "./components/DesktopPrompts";
@@ -1345,6 +1346,7 @@ export function App() {
                 <ErrorBoundary key={task.id} scope="pane">
                   <TaskView
                     project={project.id}
+                    root={project.root}
                     task={task}
                     bot={
                       snap && task.id === snap.bot
@@ -1546,6 +1548,7 @@ export function App() {
         />
       )}
       <HostQuestions onError={fail} />
+      <MoveTasks snap={snap} onError={fail} />
       {confirm && <Confirm spec={confirm} onDone={() => setConfirm(null)} onError={fail} />}
       {access && snap && !notices.length && !confirm && !quitAsk && (
         <AccessDialog key={typeof access === "string" ? access : access.folderError} prompt={access}

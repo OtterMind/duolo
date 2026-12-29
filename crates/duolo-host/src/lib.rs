@@ -151,6 +151,8 @@ pub fn start_loops(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
     spawn_automation_loop(state.clone());
     spawn_review_watch_loop(state.clone(), ui);
     reports::start(state.clone());
+    let messages = state.clone();
+    duolo_core::keep::running("message loop", move || live::deliver_messages(&messages, || false));
     spawn_plan_loop(state, plans);
 }
 
@@ -245,8 +247,11 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_co
                 // Before reading in: whatever another process changes from here on shows to the next look.
                 let seen = engine.outside_stamp();
                 let accounts = engine.accounts_rev();
-                let (snapshot, events) =
-                    live::poll(&mut engine, state.projects_by_recent.load(std::sync::atomic::Ordering::Relaxed));
+                let (snapshot, events) = live::poll(
+                    &state,
+                    &mut engine,
+                    state.projects_by_recent.load(std::sync::atomic::Ordering::Relaxed),
+                );
                 let overview = link.filter(|_| for_phones).map(|(_, host)| host.overview(&mut engine, &snapshot));
                 // Reminders plugins asked for since the last snapshot (when to remind is theirs, see `alerts`):
                 // a system notification here, a push to the phone.

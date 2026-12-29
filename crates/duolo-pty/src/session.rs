@@ -215,11 +215,13 @@ impl SessionSpec {
     fn command(&self) -> Result<CommandBuilder> {
         let spec = self;
         let program = duolo_core::process::resolve(&spec.program);
-        let mut cmd = if let Some((node, script)) = duolo_core::process::npm_shim(&program) {
-            // An npm shim only runs node on the package's script: started directly, arguments with line breaks
-            // (an agent's instructions) get through, which cmd.exe cannot pass.
-            let mut cmd = CommandBuilder::new(node);
-            cmd.arg(script);
+        let path = duolo_core::process::search_path_for(&program);
+        let mut cmd = if let Some((program, script)) = duolo_core::process::npm_shim(&program) {
+            // An npm shim only runs node on the package's script, or the package's native program: started directly,
+            // arguments with line breaks (an agent's instructions) or quotes (JSON) get through, which cmd.exe
+            // cannot pass.
+            let mut cmd = CommandBuilder::new(program);
+            cmd.args(script);
             cmd.args(&spec.args);
             cmd
         } else if duolo_core::process::is_batch_file(&program) {
@@ -244,7 +246,7 @@ impl SessionSpec {
         cmd.env("COLORTERM", "truecolor");
         // Always given: on Windows portable-pty would otherwise put the registry's PATH in place of Duolo's, losing
         // what the one Duolo was started with has on top (a Node put first by the terminal it was started from).
-        if let Some(path) = duolo_core::process::search_path().or_else(|| std::env::var_os("PATH")) {
+        if let Some(path) = path.or_else(|| std::env::var_os("PATH")) {
             cmd.env("PATH", path);
         }
         // The login shell's variables read after startup (API keys, proxies); the spec's own still win.
@@ -436,6 +438,7 @@ impl Session {
                 }
                 Err(err) => {
                     eprintln!("the holder didn't start {program}: {err:#}");
+                    duolo_core::errors::failed("agent.hold", &err);
                     // At hand for `Session::start_here`, which is called under a lock.
                     duolo_core::process::find_before_start(&program);
                     link.give_up();
@@ -770,6 +773,12 @@ impl Session {
             Some(Reported::Working) if self.turn_over.load(Ordering::Relaxed) => Some(Reported::Done),
             _ => reported,
         }
+    }
+
+    /// Its turn is over ([`Session::reported`] says done) with commands left running in the background, which end with it.
+    pub fn commands_left(&self) -> bool {
+        let reported = self.reported.lock().unwrap_or_else(|p| p.into_inner());
+        *reported == Some(Reported::Working) && self.turn_over.load(Ordering::Relaxed)
     }
 
     /// Its hooks say the turn ended with only commands left running in the background (`true`), or that a turn
@@ -1347,9 +1356,10 @@ mod tests {
                       printf '\\033]7501;state=working\\007'; sleep 10";
         let mut session = Session::spawn(spec("sh", &["-c", script])).unwrap();
         wait_until(|| session.working_reports() == 1);
+        assert!(!session.commands_left());
         session.set_turn_over(true);
         assert_eq!(session.state(), AgentState::Idle);
-        assert!(session.is_ready_for_input());
+        assert!(session.is_ready_for_input() && session.commands_left());
         session.write(b"x").unwrap();
         wait_until(|| session.working_reports() == 2);
         assert_eq!(session.state(), AgentState::Idle, "still only the command: it says working again");
@@ -1360,6 +1370,7 @@ mod tests {
         session.write(b"x").unwrap();
         wait_until(|| *session.reported.lock().unwrap() == Some(Reported::Done));
         session.set_turn_over(true);
+        assert!(!session.commands_left(), "they ended");
         session.write(b"x").unwrap();
         wait_until(|| session.working_reports() == 3);
         assert_eq!(session.state(), AgentState::Running, "said late, it doesn't hide the next turn");
@@ -1536,6 +1547,36 @@ mod tests {
         for line in ["1=\"--continue\"", "2=\"50% %PATH% done\"", "3=\"a & b > c\""] {
             assert!(screen.contains(line), "{line} not in:\n{screen}");
         }
+    }
+
+    /// npm's shim for a package that is a native program (Claude Code): a JSON argument (`--mcp-config`) arrives whole.
+    /// Through cmd.exe its quotes were doubled, which such a program reads as the argument's end.
+    #[cfg(windows)]
+    #[test]
+    fn an_npm_installed_native_program_gets_json_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("node_modules").join("fake-agent").join("bin");
+        std::fs::create_dir_all(&package).unwrap();
+        // node itself stands in for the native program.
+        let node = duolo_core::process::resolve("node");
+        std::fs::copy(&node, package.join("agent.exe")).unwrap();
+        let shim = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\n\
+                    CALL :find_dp0\r\n\"%dp0%\\node_modules\\fake-agent\\bin\\agent.exe\"   %*\r\n";
+        let program = dir.path().join("claude.cmd");
+        std::fs::write(&program, shim).unwrap();
+        let script = dir.path().join("args.js");
+        std::fs::write(&script, "require('fs').writeFileSync(process.env.AGENT_LOG, JSON.stringify([process.execPath, ...process.argv.slice(2)]))")
+            .unwrap();
+        let log = dir.path().join("agent.log");
+        let json =
+            r#"{"mcpServers":{"x":{"url":"http://127.0.0.1:1/mcp","headers":{"Authorization":"Bearer ${TOKEN}"}}}}"#;
+        let mut spec = spec(program.to_str().unwrap(), &[script.to_str().unwrap(), "--mcp-config", json, "a\nb"]);
+        spec.env.push(("AGENT_LOG".into(), log.display().to_string()));
+        let mut s = Session::spawn(spec).unwrap();
+        wait_until(|| s.poll_exit().is_some());
+        let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&log).unwrap()).unwrap();
+        assert!(got[0].ends_with("agent.exe"), "{got:?}");
+        assert_eq!(got[1..], ["--mcp-config", json, "a\nb"]);
     }
 
     /// 停止时，批处理文件启动的进程也要结束，工作目录才能删。

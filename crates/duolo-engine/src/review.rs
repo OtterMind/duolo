@@ -12,12 +12,12 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use duolo_agent::{Entry, Stream};
+use duolo_agent::{Entry, Plugin, Stream};
 use duolo_core::config::{REVIEW_FILE, SINCE_IN_FILE, SINCE_UNKNOWN};
 use duolo_core::process::{self, OneShot, Prompted};
 use duolo_core::proctree::ProcessTree;
@@ -36,7 +36,7 @@ const PROGRESS_LINES: usize = 40;
 const PROGRESS_CHARS: usize = 240;
 
 /// A review that didn't come to a conclusion: why, as the reviewer said it, and the error it reported (one of its
-/// plugin's `account.limit_errors` when the account ran out).
+/// plugin's `account.limit_errors` when the account ran out, of its `sign_in_errors` when it was signed out).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Failed {
     pub(crate) text: String,
@@ -125,6 +125,72 @@ impl Reviewer {
             Self::Interactive(_) => true,
         }
     }
+
+    /// What it runs, to ask which release that is.
+    fn asked(&self) -> OneShot {
+        match self {
+            Self::Command { command, .. } => (**command).clone(),
+            Self::Interactive(agent) => agent.asked(),
+        }
+    }
+}
+
+/// One way a review can run, with what the reviewer is told then.
+pub(crate) struct Way {
+    pub(crate) reviewer: Reviewer,
+    pub(crate) told: Instructions,
+}
+
+/// How a review runs. Which release reviews is only known once it is asked in the copy (a project may ask for one of
+/// its own), and that takes a moment: both ways are put together under the engine's lock, and the review picks one
+/// where it runs. So it doesn't matter who starts it, or whether anything asked for the version before.
+pub(crate) struct Ways {
+    /// The agent that reviews; None for a command of the user's own (`review_command`, for all agents or for this
+    /// one), which isn't asked anything: it may not know the arguments, and its version isn't the agent's.
+    pub(crate) plugin: Option<Plugin>,
+    pub(crate) way: Way,
+    /// For a release too old for `way`.
+    pub(crate) older: Option<Older>,
+}
+
+pub(crate) struct Older {
+    /// The first version `way` is for.
+    pub(crate) minimum: String,
+    /// None: it can't review then.
+    pub(crate) way: Option<Way>,
+}
+
+impl Ways {
+    fn pick(self, copy: &Path) -> Result<Way, Failed> {
+        let Some(plugin) = self.plugin else { return Ok(self.way) };
+        // The first copy that runs, as an environment check finds it: this may be a process where none came before.
+        plugin.learn_version();
+        // A program of its own for reviews has versions of its own.
+        let own = plugin.review_program().filter(|_| matches!(self.way.reviewer, Reviewer::Command { .. }));
+        let ask = plugin.version_args_of(own.unwrap_or(plugin.command()));
+        let version = process::version_in_folder(&self.way.reviewer.asked(), &ask, copy);
+        // One that doesn't say is taken for a current one, as everywhere.
+        let older_than = |min: &str| version.as_ref().filter(|version| duolo_core::text::is_older(version, min));
+        let minimum = plugin.minimum_version().filter(|_| own.is_none());
+        if let Some((minimum, version)) = minimum.and_then(|min| Some((min, older_than(min)?))) {
+            return Err(Failed::said(tf("env.tooOld", &[("version", version), ("minimum", &minimum)])));
+        }
+        let mut way = match self.older {
+            Some(older) if older_than(&older.minimum).is_some() => {
+                let way = older.way.ok_or_else(|| Failed::said(UserError::ReviewNotConfigured.localized()))?;
+                if own.is_some() {
+                    // The terminal's program, not asked yet.
+                    return Self { plugin: Some(plugin), way, older: None }.pick(copy);
+                }
+                way
+            }
+            _ => self.way,
+        };
+        if let Reviewer::Interactive(agent) = &mut way.reviewer {
+            agent.plugin = plugin.at_release(version);
+        }
+        Ok(way)
+    }
 }
 
 /// 一个正在运行的审阅。
@@ -142,6 +208,8 @@ pub(crate) struct ReviewJob {
     result: Arc<Mutex<Option<Result<String, Failed>>>>,
     /// The snapshot commit it reviews, once the copy is made.
     commit: Arc<Mutex<Option<String>>>,
+    /// Its reviewer may write in the copy; set once it is picked ([`Ways::pick`]).
+    may_write: Arc<OnceLock<bool>>,
     /// What a reviewer that may write was found to have done (see [`changed_in_copy`]), for the user to see.
     overstepped: Arc<Mutex<Vec<String>>>,
     progress: Progress,
@@ -162,8 +230,8 @@ pub(crate) struct ReviewJob {
 pub(crate) struct Companion {
     pub name: String,
     pub worktree: PathBuf,
-    /// Where its branch forked from its base: its changes since are written for the reviewer.
-    pub fork: String,
+    /// Its base branch: its changes since it forked from there are written for the reviewer.
+    pub base: String,
 }
 
 /// How a multi-repo task's copy is laid out, as its folder is: a folder holding each repository's checkout by name,
@@ -176,21 +244,29 @@ pub(crate) struct Layout {
     pub companions: Vec<Companion>,
 }
 
+/// What the reviewer is told.
+pub(crate) struct Instructions {
+    /// `{commit}` in it is where the task forked from its base.
+    pub prompt: String,
+    /// Follows it as it is: the user and earlier rounds may say `{commit}` in it.
+    pub more: String,
+}
+
 impl ReviewJob {
-    /// 在后台把 `worktree` 检出到 `copy`，在那里运行审阅命令，结束后删掉 `copy`。
-    /// `fork` 是任务从基准分支分出来的提交，副本里写一份从它开始的改动给审阅者看。
+    /// Checks `worktree` out into `copy` in the background, picks how to review there, runs that and removes `copy` once
+    /// it ends. The changes since the task forked from `base` are written into the copy for the reviewer. All git runs
+    /// in the background: this is called with the engine's lock held.
     /// `since` is the snapshot the previous round reviewed: what changed after it is written into the copy too, and
-    /// `{since}` in the prompt says whether it could be.
+    /// `{since}` in what it is told says whether it could be.
     pub(crate) fn spawn(
-        reviewer: Reviewer,
-        prompt: &str,
+        ways: Ways,
         worktree: PathBuf,
         copy: PathBuf,
-        fork: String,
+        base: String,
         since: Option<String>,
         layout: Option<Layout>,
     ) -> Result<Self> {
-        let program = match &reviewer {
+        let program = match &ways.way.reviewer {
             Reviewer::Command { command, .. } if command.argv.is_empty() => {
                 return Err(UserError::ReviewNotConfigured.into());
             }
@@ -198,16 +274,17 @@ impl ReviewJob {
             Reviewer::Interactive(agent) => agent.program(),
         };
         // Say that the command is missing first, rather than make a copy for nothing.
-        if process::find(program).is_none() {
+        // Under the engine's lock: searched for only when it isn't where it was last seen (`ops::find_reviewer`).
+        if process::find_known(program).or_else(|| process::find_to_run(program)).is_none() {
             return Err(UserError::CommandNotFound { program: program.into() }.into());
         }
-        let prompt = prompt.to_string();
         let done = Arc::new(AtomicBool::new(false));
         let running = Arc::new(Mutex::new(None));
         let cancelled = Arc::new(AtomicBool::new(false));
         let result = Arc::new(Mutex::new(None));
         let commit = Arc::new(Mutex::new(None));
         let overstepped = Arc::new(Mutex::new(Vec::new()));
+        let may_write = Arc::new(OnceLock::new());
         let progress = Progress::default();
         let job = Self {
             started_at: duolo_core::text::now_secs(),
@@ -216,6 +293,7 @@ impl ReviewJob {
             cancelled: Arc::clone(&cancelled),
             result: Arc::clone(&result),
             commit: Arc::clone(&commit),
+            may_write: Arc::clone(&may_write),
             overstepped: Arc::clone(&overstepped),
             progress: Arc::clone(&progress),
             reviewer: None,
@@ -227,32 +305,43 @@ impl ReviewJob {
             account: None,
         };
         thread::Builder::new().name("duolo-review".into()).spawn(move || {
-            let mut before = None;
+            let (mut before, mut interactive) = (None, None);
+            let fork = fork_of(&worktree, &base);
             let prepared = match &layout {
                 Some(layout) => prepare_layout(&worktree, &copy, &fork, since.as_deref(), layout),
                 None => prepare(&worktree, &copy, &fork, since.as_deref()),
             };
             // Paths in the copy are said back as the task's own: its folder for a multi-repo task.
             let own = layout.as_ref().map_or_else(|| worktree.clone(), |l| l.root.clone());
-            let outcome = match prepared {
-                Ok((snapshot, known)) => {
+            let prepared = prepared
+                .map_err(|err| Failed::said(tf("review.copyFailed", &[("detail", &format!("{err:#}"))])))
+                .and_then(|(snapshot, known)| {
                     *commit.lock().unwrap_or_else(|p| p.into_inner()) = Some(snapshot);
+                    Ok((ways.pick(&copy)?, known))
+                });
+            let outcome = match prepared {
+                Ok((Way { reviewer, told }, known)) => {
+                    let prompt = told.prompt.replace("{commit}", &fork) + &told.more;
                     let prompt = prompt.replace("{since}", if known { SINCE_IN_FILE } else { SINCE_UNKNOWN });
+                    let _ = may_write.set(reviewer.may_write());
                     before = reviewer.may_write().then(|| files_in(&copy));
-                    match &reviewer {
+                    match reviewer {
                         Reviewer::Command { command, stream, .. } => {
                             // Here, as it is first asked which features are on (see `FeatureGate`): in the copy, as
                             // the account it runs as, the way it then runs.
                             let mut review =
-                                Prompted::new_in(command, Some(&prompt), Some(&copy)).expect("argv is not empty");
+                                Prompted::new_in(&command, Some(&prompt), Some(&copy)).expect("argv is not empty");
                             review.cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-                            run(review, *stream, &progress, &copy, &running, &cancelled)
+                            run(review, stream, &progress, &copy, &running, &cancelled)
                         }
-                        Reviewer::Interactive(agent) => run_interactive(agent, &prompt, &copy, &running, &cancelled),
+                        Reviewer::Interactive(agent) => {
+                            let agent = interactive.insert(agent);
+                            run_interactive(agent, &prompt, &copy, &running, &cancelled)
+                        }
                     }
                     .map(|out| own_paths(out, &copy, &own))
                 }
-                Err(err) => Err(Failed::said(tf("review.copyFailed", &[("detail", &format!("{err:#}"))]))),
+                Err(failed) => Err(failed),
             };
             if let Some(before) = &before {
                 let changed = changed_in_copy(&copy, before);
@@ -263,7 +352,7 @@ impl ReviewJob {
             }
             // 删不掉的下次启动时再删（remove_leftovers）。
             let _ = duolo_git::remove_snapshot(&copy);
-            if let Reviewer::Interactive(agent) = &reviewer {
+            if let Some(agent) = &interactive {
                 agent.finished(&copy);
             }
             *result.lock().unwrap_or_else(|p| p.into_inner()) = Some(outcome);
@@ -277,6 +366,10 @@ impl ReviewJob {
     /// counting reviews never waits on one.
     pub(crate) fn is_running(&self) -> bool {
         !self.cancelled.load(Ordering::SeqCst) && !self.done.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn only_reads(&self) -> Option<bool> {
+        self.may_write.get().map(|may| !may)
     }
 
     pub(crate) fn started_at(&self) -> u64 {
@@ -330,6 +423,11 @@ impl Drop for ReviewJob {
     }
 }
 
+/// The commit where the branch in `worktree` forked from `base`; the name of `base` when that can't be told.
+pub(crate) fn fork_of(worktree: &Path, base: &str) -> String {
+    duolo_git::fork_point(worktree, base).unwrap_or_else(|_| base.to_string())
+}
+
 /// 把任务现在的样子检出到副本，写好给审阅者看的改动: the snapshot commit, and whether what changed since `since` (the
 /// previous round's snapshot) could be written too.
 fn prepare(worktree: &Path, copy: &Path, fork: &str, since: Option<&str>) -> Result<(String, bool)> {
@@ -367,7 +465,7 @@ fn prepare_layout(
     let mut report = format!("# Repository `{}` (the main one)\n\n{main_report}", layout.main);
     for c in &layout.companions {
         let snapshot = duolo_git::snapshot(&c.worktree, &copy.join(&c.name))?;
-        let changes = duolo_git::changes_report(&c.worktree, &c.fork, &snapshot)?;
+        let changes = duolo_git::changes_report(&c.worktree, &fork_of(&c.worktree, &c.base), &snapshot)?;
         report.push_str(&format!("\n\n# Repository `{}`\n\n{changes}", c.name));
     }
     std::fs::write(copy.join(REVIEW_FILE), report)?;
@@ -830,8 +928,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let command = OneShot::from(vec!["git".into()]);
         let job = ReviewJob::spawn(
-            Reviewer::Command { command: Box::new(command), stream: None, may_write: false },
-            "Review changes",
+            Ways {
+                way: Way {
+                    reviewer: Reviewer::Command { command: Box::new(command), stream: None, may_write: false },
+                    told: Instructions { prompt: "Review changes".into(), more: String::new() },
+                },
+                older: None,
+                plugin: None,
+            },
             dir.path().join("missing"),
             dir.path().join("copy"),
             "HEAD".into(),

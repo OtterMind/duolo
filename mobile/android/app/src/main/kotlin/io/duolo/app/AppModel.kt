@@ -1393,11 +1393,13 @@ class AppModel(private val app: Application, private val reports: ErrorReportQue
         return reply
     }
 
-    /** The name an account goes by: its email, or by where it came from ([index] from the agent's list, like the desktop). */
+    /** The name an account goes by, like the desktop: the one the user gave it, its email, or by where it came from
+     *  ([index] in the agent's list, for a computer that doesn't number them). */
     fun accountName(account: AccountOverview, index: Int): String = when {
+        account.name.isNotEmpty() -> account.name
         account.email.isNotEmpty() -> account.email
         account.source == "default" -> t("account.default")
-        else -> t("account.unnamed", "n" to index)
+        else -> t("account.unnamed", "n" to (account.number ?: index))
     }
 
     /** Agents of [agent] started from now on use [account]; the switch can be undone for a while. A decision: shown once the

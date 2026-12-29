@@ -51,6 +51,7 @@ impl Keeper {
                 }
                 if let Err(err) = duolo_core::store::save_private_json(&path, &File { messages }) {
                     eprintln!("waiting messages: {err:#}");
+                    duolo_core::errors::failed("messages.save", &err);
                 }
             }
         });
@@ -71,6 +72,7 @@ fn read(paths: &Paths) -> Vec<Saved> {
         Ok(file) => file.messages,
         Err(err) => {
             eprintln!("waiting messages: {err:#}");
+            duolo_core::errors::failed("messages.load", &err);
             Vec::new()
         }
     }

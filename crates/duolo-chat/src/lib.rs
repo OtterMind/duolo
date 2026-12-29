@@ -161,6 +161,9 @@ pub struct Spec {
     /// How the text begins that ends a turn cut short by a lost connection, for an agent that reports such a turn as
     /// finished (`[chat].connection_errors` of its plugin). It is then told to go on.
     pub connection_errors: Vec<String>,
+    /// Words in the error a message is refused with that mean usage ran out (`[chat].limit_messages` of its plugin):
+    /// reported as [`Update::Failed`] with those words.
+    pub limit_messages: Vec<String>,
     /// How long to wait before each time in a row it is told to go on without getting any work done in between
     /// ([`CONTINUE_AFTER`]); after the last one the turn failed.
     pub continue_after: Vec<Duration>,
@@ -408,6 +411,9 @@ pub enum Update {
     Detail(ToolDetail),
     /// 这一轮因为出错停了：协议里的错误类型（例如额度用完了）。
     Failed(String),
+    /// A turn got through: the model answered, so its account is signed in. Said by a protocol that tells it from a turn
+    /// that was stopped or failed (Codex's).
+    Answered,
     /// The user's turn failed, in the agent's own words (a missing API key, a refused request): what [`Chat::error`]
     /// says now, reported once, for clients that only see the task's events (phones).
     TurnFailed(String),
@@ -1432,6 +1438,11 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
         }
         link.changed();
         let result = driver.prompt(link, &message);
+        if let Err(said) = &result {
+            if let Some(limit) = spec.limit_messages.iter().find(|words| said.contains(words.as_str())) {
+                link.failed(limit);
+            }
+        }
         let mut inner = link.inner();
         let error = result.is_ok().then(|| inner.conversation.cut_error(&spec.connection_errors)).flatten();
         // Handed over and never read: they go as messages of their own. (A process that is gone leaves them for the
@@ -1781,6 +1792,10 @@ impl Link {
     /// The user stopped this turn. A stop just before the agent was given its prompt found no turn to stop.
     fn is_stopping(&self) -> bool {
         self.inner().stopping
+    }
+
+    fn answered(&self) {
+        self.inner().updates.push(Update::Answered);
     }
 
     /// 协议报的错误类型。

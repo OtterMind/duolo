@@ -3,6 +3,7 @@ import { ArrowRightLeft, Hourglass, RotateCw, TriangleAlert, X } from "lucide-re
 
 import { useI18n } from "../i18n";
 import { api, type AgentAccount, type Task } from "../lib/api";
+import { accountLabel } from "./AccountPicker";
 import { pluginName } from "../lib/plugins";
 import { clock } from "../lib/usage";
 
@@ -52,8 +53,8 @@ export function AccountNoteBar({ task, onError }: { task: Task; onError(err: unk
   const name = (account: string) => {
     const at = accounts.findIndex((a) => a.id === account);
     const a = accounts[at];
-    if (a?.email) return a.email;
-    return account === "" ? t("account.default") : t("account.unnamed", { n: at < 0 ? "?" : at });
+    if (a) return accountLabel(t, a, at);
+    return account === "" ? t("account.default") : t("account.unnamed", { n: "?" });
   };
   const restart = () => {
     setBusy(true);
@@ -71,20 +72,26 @@ export function AccountNoteBar({ task, onError }: { task: Task; onError(err: unk
   let action: { label: string; run(): void } | null = null;
   if (note.kind === "waiting") {
     icon = <Hourglass size={14} strokeWidth={1.75} className="dim" />;
-    text =
-      note.until != null
-        ? t("accountNote.waitingUntil", { agent: who, time: clock(note.until / 1000, locale) })
-        : t("accountNote.waiting", { agent: who });
+    text = note.choose
+      ? t("accountNote.choose", { agent: who })
+      : note.signedOut
+        ? t("accountNote.waitingSignedOut", { agent: who })
+        : note.until != null
+          ? t("accountNote.waitingUntil", { agent: who, time: clock(note.until / 1000, locale) })
+          : t("accountNote.waiting", { agent: who });
     action = { label: t("accountNote.tryNow"), run: restart };
   } else if (note.kind === "failed") {
     icon = <TriangleAlert size={14} strokeWidth={1.75} className="dim" />;
     text = t("accountNote.failed", { agent: who, account: name(note.to) });
     action = { label: t("accountNote.tryAgain"), run: restart };
   } else if (note.from === note.to) {
-    // Went on with the same account after waiting: usage is back, nothing was switched.
+    // Went on with the same account after waiting: usage is back (or it was signed in again), nothing was switched.
     text = t("accountNote.lineBack");
   } else {
-    text = t("accountNote.switched", { agent: who, from: name(note.from), to: name(note.to) });
+    const said = note.signedOut
+      ? note.apart ? "accountNote.switchedSignedOutApart" : "accountNote.switchedSignedOut"
+      : note.apart ? "accountNote.switchedApart" : "accountNote.switched";
+    text = t(said, { agent: who, from: name(note.from), to: name(note.to) });
   }
 
   return (

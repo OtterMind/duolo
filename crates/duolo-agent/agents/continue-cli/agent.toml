@@ -13,6 +13,10 @@ command = "cn"
 default = "npm install -g @continuedev/cli"
 npm = "@continuedev/cli"
 
+[account]
+# From its README; not yet run here.
+login_args = ["login"]
+
 [start]
 prompt = "paste"
 # Plan mode: only the tools that read.

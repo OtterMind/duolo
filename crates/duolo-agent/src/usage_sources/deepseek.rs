@@ -1,15 +1,26 @@
-//! DeepSeek prepaid balance via `GET https://api.deepseek.com/user/balance` using `DEEPSEEK_API_KEY`.
+//! DeepSeek prepaid balance via `GET https://api.deepseek.com/user/balance` with the key DeepSeek Harness uses:
+//! `DEEPSEEK_API_KEY`, else the one saved in its own settings (`$DSH_HOME/.credentials.yaml`).
+
+use std::path::PathBuf;
 
 use super::*;
 
 #[derive(Debug)]
 pub(crate) struct DeepSeek;
 
+const KEY: &str = "DEEPSEEK_API_KEY";
 const DEEPSEEK_BALANCE: &str = "https://api.deepseek.com/user/balance";
 
 impl UsageSource for DeepSeek {
     fn query(&self, at: &UsageLocation, _now: u64) -> Result<UsageQuery, NoQuery> {
-        let key = at.env_var("DEEPSEEK_API_KEY").ok_or(NoQuery::SignedOut)?;
+        let home = || at.env_var("DSH_HOME").map(PathBuf::from);
+        let key = at
+            .env_var(KEY)
+            .or_else(|| {
+                let home = home().unwrap_or_else(|| duolo_core::process::home_dir().join(".dsh"));
+                saved_key(&std::fs::read_to_string(home.join(".credentials.yaml")).ok()?)
+            })
+            .ok_or(NoQuery::SignedOut)?;
         Ok(UsageQuery {
             url: DEEPSEEK_BALANCE.to_string(),
             headers: vec![
@@ -23,6 +34,18 @@ impl UsageSource for DeepSeek {
             parse: parse_deepseek,
         })
     }
+}
+
+/// The key in dsh's credentials file, which it writes one to a line under `refs:` (seen in 0.3.0-rc.2):
+/// `  DEEPSEEK_API_KEY: sk-…`, maybe quoted.
+fn saved_key(text: &str) -> Option<String> {
+    let mut refs = text.lines().skip_while(|line| line.trim_end() != "refs:").skip(1);
+    let found = refs
+        .by_ref()
+        .take_while(|line| line.trim().is_empty() || line.starts_with([' ', '\t']))
+        .find_map(|line| line.trim().strip_prefix(KEY)?.strip_prefix(':'))?;
+    let key = found.trim().trim_matches(['"', '\'']);
+    (!key.is_empty()).then(|| key.to_string())
 }
 
 fn parse_deepseek(body: &Value) -> UsageReport {
@@ -65,8 +88,6 @@ fn parse_decimal(value: Option<&Value>) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
     use serde_json::json;
 
@@ -90,13 +111,25 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_key_saved_in_dsh() {
+        let file = "version: 1\nrefs:\n  OTHER_KEY: x\n  DEEPSEEK_API_KEY: sk-saved\n";
+        assert_eq!(saved_key(file).as_deref(), Some("sk-saved"));
+        assert_eq!(saved_key("refs:\n  DEEPSEEK_API_KEY: \"sk-q\"\n").as_deref(), Some("sk-q"));
+        assert_eq!(saved_key("refs:\n  A: b\nother:\n  DEEPSEEK_API_KEY: no\n"), None);
+        assert_eq!(saved_key("version: 1\n"), None);
+    }
+
+    #[test]
     fn uses_configured_env_key() {
         let at = UsageLocation {
             explicit: None,
             default: PathBuf::from("/tmp"),
             command: "dsh-tui".into(),
+            args: Vec::new(),
+            added: false,
             env: vec![("DEEPSEEK_API_KEY".into(), "sk-test".into())],
             env_remove: Vec::new(),
+            saved: Vec::new(),
         };
         let query = DeepSeek.query(&at, 0).unwrap();
         assert_eq!(query.url, DEEPSEEK_BALANCE);

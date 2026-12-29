@@ -1,0 +1,25 @@
+╭─ ◆ ZCODE  v4.2.1-57 ─────────────────────────────────────────────────────╮
+│ ~/work                                                                   │
+│ Ask a task about this workspace                                          │
+╰─ /help commands · /status details · /quota balances ─────────────────────╯
+
+ › RUNIT please
+
+ ◆ Bash touch made.txt · waiting for permission
+
+ Activity · 1 active tool
+  ○ Bash
+
+Permission · Bash
+High risk tools require explicit approval
+
+ Risk: high
+ touch made.txt
+Filter: type to search
+
+→ 1. Allow once                   Approve only this request
+  2. Always allow in this projec  Allow matching Bash requests
+  3. Deny and tell ZCode why      Return feedback so the agent can adjust
+  4. Deny
+
+Type to filter · number selects · Up/Down choose · Ctrl+O details · ←/→ or PgUp/PgDn scroll · Enter confirm · Esc cancel

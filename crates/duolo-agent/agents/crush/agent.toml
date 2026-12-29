@@ -15,6 +15,10 @@ default = "npm install -g @charmland/crush"
 macos = "brew install charmbracelet/tap/crush"
 npm = "@charmland/crush"
 
+[account]
+# Signs in to Charm Hyper, its default provider; keys of others are added in Crush. From its documentation.
+login_args = ["login"]
+
 [start]
 prompt = "paste"
 

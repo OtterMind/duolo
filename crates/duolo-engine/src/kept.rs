@@ -137,6 +137,7 @@ impl Engine {
             match Session::spawn_held(spec.clone(), holder, serde_json::to_value(label)?) {
                 Err(err) if !matches!(err.downcast_ref(), Some(UserError::CommandNotFound { .. })) => {
                     eprintln!("task {} agent {}: not held: {err:#}", key.task, key.agent);
+                    duolo_core::errors::failed("agent.hold", &err);
                 }
                 result => return result,
             }
@@ -153,7 +154,10 @@ impl Engine {
                     self.sessions.insert(key, session);
                     self.new_session_id(key);
                 }
-                Err(err) => eprintln!("task {} agent {}: {err:#}", key.task, key.agent),
+                Err(err) => {
+                    eprintln!("task {} agent {}: {err:#}", key.task, key.agent);
+                    duolo_core::errors::failed("agent.pick_up", &err);
+                }
             }
             self.changes.raise();
         }
@@ -224,8 +228,8 @@ impl Engine {
             self.tools.restore(key, token, label.var(PORT_ENV).and_then(|port| port.parse().ok()));
         }
         let kind = self.plugin_of(key).map(|plugin| plugin.kind()).ok();
-        let accounts = kind.and_then(|kind| self.accounts_of(&kind).ok()).unwrap_or_default();
-        if let Some(account) = accounts.into_iter().find(|a| Some(a.id()) == label.account) {
+        let account = kind.zip(label.account.as_deref()).and_then(|(kind, id)| self.account_at(&kind, id));
+        if let Some(account) = account {
             self.accounts.used.insert(key, account);
         }
         self.sizes.insert(key, session.size());
@@ -245,6 +249,7 @@ impl Engine {
             });
             if let Err(err) = cleared {
                 eprintln!("task {} agent {}: {err:#}", key.task, key.agent);
+                duolo_core::errors::failed("agent.pick_up", &err);
             }
         }
         self.live.catch_up.insert(key, catch_up);
@@ -270,6 +275,7 @@ pub fn open_holder(engine: &Mutex<Engine>, program: &Path, build: &str) {
     let holder = Holder::open(&root, program, build, &log);
     if let Err(err) = &holder {
         eprintln!("agents end with Duolo: {err:#}");
+        duolo_core::errors::failed("agent.hold", err);
     }
     lock(engine).set_holder(holder.ok());
 }
@@ -313,6 +319,7 @@ pub fn pick_up(engine: &Mutex<Engine>, take: bool) -> usize {
             }
             Err(err) => {
                 eprintln!("task {} agent {}: cannot pick it up: {err:#}", key.task, key.agent);
+                duolo_core::errors::failed("agent.pick_up", &err);
                 unreached.insert(key);
             }
         }
@@ -510,6 +517,8 @@ mod tests {
         let root = engine.paths().root().to_path_buf();
         let engine = Mutex::new(engine);
         expect_holder(&engine);
+        // As `ops::start_agent` does before the lock.
+        duolo_core::process::find_before_start("sh");
         let slow = crate::held::slow_calls();
         let asked = Instant::now();
         lock(&engine).start_agent(early).unwrap();

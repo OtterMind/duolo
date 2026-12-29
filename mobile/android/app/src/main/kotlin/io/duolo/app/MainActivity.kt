@@ -47,6 +47,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -257,12 +258,16 @@ private fun MainScreens(debugRoute: String?) {
         }
         composable("task/{id}", listOf(navArgument("id") { type = NavType.LongType })) { entry ->
             val id = entry.arguments!!.getLong("id")
-            TaskScreen(
-                id, back = { nav.popBackStack() },
-                openLocalhost = { nav.navigate("localhost?url=${android.net.Uri.encode(it.url)}") },
-                openChanges = { nav.navigate("changes/$id") { launchSingleTop = true } },
-                openTerminal = { nav.navigate("terminal/$id") { launchSingleTop = true } },
-            )
+            // Keyed: `launchSingleTop` keeps the page when a notification opens another task over the one open, and what was
+            // typed for that one would stay in the new one's input.
+            key(id) {
+                TaskScreen(
+                    id, back = { nav.popBackStack() },
+                    openLocalhost = { nav.navigate("localhost?url=${android.net.Uri.encode(it.url)}") },
+                    openChanges = { nav.navigate("changes/$id") { launchSingleTop = true } },
+                    openTerminal = { nav.navigate("terminal/$id") { launchSingleTop = true } },
+                )
+            }
         }
         composable("terminal/{id}", listOf(navArgument("id") { type = NavType.LongType })) { entry ->
             TerminalScreen(

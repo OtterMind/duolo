@@ -5,8 +5,16 @@ pub(crate) struct ClaudeOauth;
 
 /// Fixed destination for the account token.
 const CLAUDE_USAGE: &str = "https://api.anthropic.com/api/oauth/usage";
+/// The same, answering with the usage-limit resets the account holds (as Claude Code asks for them).
+const CLAUDE_RESETS: &str = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1";
 
 impl UsageSource for ClaudeOauth {
+    fn plan(&self, at: &UsageLocation, now: u64) -> Result<UsagePlan, NoQuery> {
+        let query = self.query(at, now)?;
+        let (email, plan, renews_at) = (query.email.clone(), query.plan.clone(), query.renews_at);
+        Ok(UsagePlan::Steps { email, plan, renews_at, stepper: Box::new(ClaudeSteps { query, now, report: None }) })
+    }
+
     fn query(&self, at: &UsageLocation, now: u64) -> Result<UsageQuery, NoQuery> {
         let credentials = claude_credentials(at).ok_or(NoQuery::SignedOut)?;
         let oauth = credentials.get("claudeAiOauth").ok_or(NoQuery::SignedOut)?;
@@ -44,6 +52,82 @@ impl UsageSource for ClaudeOauth {
             Some(format!("{user}\n{organization}"))
         })
     }
+}
+
+/// The account's usage, then, once a limit is used up, how many usage-limit resets it holds: until then there is nothing
+/// to use one on, and usage is read every few minutes for every account. The second is extra: whatever it answers, the
+/// usage stands.
+#[derive(Debug)]
+struct ClaudeSteps {
+    query: UsageQuery,
+    now: u64,
+    report: Option<UsageReport>,
+}
+
+impl ClaudeSteps {
+    fn get(&self, url: &str) -> StepAction {
+        StepAction::Http(UsageHttpRequest {
+            method: HttpMethod::Get,
+            url: url.to_string(),
+            headers: self.query.headers.clone(),
+            body: None,
+            content_type: None,
+            timeout: std::time::Duration::from_secs(10),
+        })
+    }
+}
+
+impl UsageStepper for ClaudeSteps {
+    fn start(&mut self) -> StepAction {
+        self.get(&self.query.url)
+    }
+
+    fn step(&mut self, input: StepInput) -> StepAction {
+        if let Some(mut report) = self.report.take() {
+            if let StepInput::Http { status: 200..=299, body, .. } = input {
+                report.reset_credits = serde_json::from_str(&body).ok().and_then(|body| claude_resets(&body, self.now));
+            }
+            return StepAction::Done(report);
+        }
+        let (status, body, retry_after) = match input {
+            StepInput::Http { status, body, retry_after } => (status, body, retry_after),
+            StepInput::HttpError(why) => return StepAction::Failed(why),
+            _ => return StepAction::Failed("unexpected answer".into()),
+        };
+        match status {
+            401 | 403 if self.query.renewable => StepAction::Expired("the token was refused"),
+            401 | 403 => StepAction::SignedOut("the token was refused"),
+            429 => StepAction::RateLimited { retry_after, why: "too many requests".into() },
+            200..=299 => match serde_json::from_str(&body) {
+                Ok(body) => {
+                    let report = self.query.parse(&body);
+                    if report.windows.iter().all(|w| w.percent < 100.0) {
+                        return StepAction::Done(report);
+                    }
+                    self.report = Some(report);
+                    self.get(CLAUDE_RESETS)
+                }
+                Err(err) => StepAction::Failed(format!("unreadable answer: {err}")),
+            },
+            status => StepAction::Failed(format!("answered {status}")),
+        }
+    }
+}
+
+/// How many usage-limit resets the account holds, without paused and expired ones. None when the provider doesn't say:
+/// not the same as none left.
+fn claude_resets(body: &Value, now: u64) -> Option<u32> {
+    let held = body.get("cedar_ember")?;
+    if held.get("eligible").and_then(Value::as_bool) != Some(true) {
+        return Some(0);
+    }
+    let left = |grant: &Value| -> Option<u32> {
+        let paused = grant.get("paused").and_then(Value::as_bool) == Some(true);
+        let ends = grant.get("ends_at").and_then(Value::as_str).and_then(parse_time);
+        let left = u32::try_from(grant.get("resets_left")?.as_u64()?).ok()?;
+        (!paused && ends.is_none_or(|at| at > now)).then_some(left)
+    };
+    Some(held.get("grants")?.as_array()?.iter().filter_map(left).fold(0, u32::saturating_add))
 }
 
 /// Claude's profile: who is signed in (`oauthAccount`), next to the default folder rather than in it.
@@ -162,8 +246,11 @@ mod tests {
             explicit: Some(dir.to_path_buf()),
             default: dir.join("unused"),
             command: "claude".into(),
+            args: Vec::new(),
+            added: false,
             env: Vec::new(),
             env_remove: Vec::new(),
+            saved: Vec::new(),
         }
     }
 
@@ -218,6 +305,65 @@ mod tests {
         assert_eq!(claude_spend(&legacy), Some(Extra::Spend { currency: "EUR".into(), spent: 2.5, limit: Some(20.0) }));
         let off = json!({"extra_usage": {"is_enabled": false, "used_credits": 250}});
         assert_eq!(claude_spend(&off), None);
+    }
+
+    #[test]
+    fn counts_the_resets_an_account_holds() {
+        let held = json!({"cedar_ember": {"eligible": true, "grants": [
+            {"id": "a", "resets_left": 2, "usable_now": true},
+            {"id": "b", "resets_left": 1, "ends_at": "2026-12-01T12:00:00Z"},
+            {"id": "gone", "resets_left": 4, "ends_at": "2020-01-01T00:00:00Z"},
+            {"id": "off", "resets_left": 4, "paused": true},
+            {"id": "odd", "resets_left": "many"}
+        ]}});
+        assert_eq!(claude_resets(&held, NOW), Some(3));
+        for none in [
+            json!({"cedar_ember": {"eligible": false, "ineligible_reason": "surface", "grants": [{"resets_left": 1}]}}),
+            json!({"cedar_ember": {"eligible": true, "grants": [{"resets_left": 0}]}}),
+            json!({"cedar_ember": null}),
+        ] {
+            assert_eq!(claude_resets(&none, NOW), Some(0), "{none}");
+        }
+        for unsaid in [json!({"five_hour": {"utilization": 1.0}}), json!({"cedar_ember": {"eligible": true}})] {
+            assert_eq!(claude_resets(&unsaid, NOW), None, "{unsaid}");
+        }
+    }
+
+    /// Asking for the resets never costs the usage already read.
+    #[test]
+    fn the_usage_stands_whatever_is_said_of_resets() {
+        let query = || UsageQuery {
+            url: CLAUDE_USAGE.into(),
+            headers: vec![("Authorization".into(), "Bearer tok".into())],
+            email: None,
+            plan: None,
+            renews_at: None,
+            renewable: true,
+            parse: parse_claude,
+        };
+        let http = |status, body: Value| StepInput::Http { status, body: body.to_string(), retry_after: None };
+        let usage = || http(200, json!({"five_hour": {"utilization": 100.0}}));
+        let resets = json!({"cedar_ember": {"eligible": true, "grants": [{"resets_left": 1}]}});
+        for (second, count) in [
+            (http(200, resets), Some(1)),
+            (http(429, json!({})), None),
+            (http(401, json!({})), None),
+            (StepInput::HttpError("offline".into()), None),
+        ] {
+            let mut steps = ClaudeSteps { query: query(), now: NOW, report: None };
+            assert!(matches!(steps.start(), StepAction::Http(first) if first.url == CLAUDE_USAGE));
+            assert!(matches!(steps.step(usage()), StepAction::Http(next) if next.url == CLAUDE_RESETS));
+            let StepAction::Done(report) = steps.step(second) else { panic!("not done") };
+            assert_eq!((report.windows.len(), report.reset_credits), (1, count));
+        }
+        let mut steps = ClaudeSteps { query: query(), now: NOW, report: None };
+        steps.start();
+        assert!(matches!(steps.step(http(401, json!({}))), StepAction::Expired(_)));
+        // With usage left there is nothing to reset: one request.
+        let mut steps = ClaudeSteps { query: query(), now: NOW, report: None };
+        steps.start();
+        let left = http(200, json!({"five_hour": {"utilization": 99.5}}));
+        assert!(matches!(steps.step(left), StepAction::Done(report) if report.reset_credits.is_none()));
     }
 
     #[test]

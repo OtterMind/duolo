@@ -234,7 +234,7 @@ fn read_and_publish(timeout: Duration) -> bool {
 
 /// What every start adds: the usual install places, and a language for programs that would take Chinese for ASCII.
 fn defaults() {
-    duolo_core::process::add_search_dirs(install_dirs(&duolo_core::process::home_dir()));
+    refresh_dirs();
     // Started from the Dock there is no language: use UTF-8, as the system's own terminal does.
     if ["LC_ALL", "LC_CTYPE", "LANG"].iter().all(|name| std::env::var_os(name).is_none_or(|v| v.is_empty())) {
         std::env::set_var("LANG", if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" });
@@ -305,11 +305,53 @@ fn retry(cache: Option<PathBuf>) {
 /// Where command-line tools are usually installed. Started from the Dock without the login shell read, PATH lacks them.
 /// Only looked in last, never ahead of the user's own PATH (see `EXTRA_DIRS`). Version managers first: they own node,
 /// which `codex` needs.
-fn install_dirs(home: &Path) -> Vec<PathBuf> {
+/// Return the shared PATH additions and the Nodes whose commands run with that Node (see `LOOKUP_DIRS`): nvm's default
+/// one is both, as it may not be the one Duolo started with.
+fn install_dirs(home: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let within = |name: &str, dir: &str| moved_to(name).map(|d| d.join(dir));
     let mut dirs: Vec<PathBuf> =
-        [".local/share/mise/shims", ".asdf/shims", ".volta/bin"].iter().map(|dir| home.join(dir)).collect();
+        [within("MISE_DATA_DIR", "shims"), within("ASDF_DATA_DIR", "shims"), within("VOLTA_HOME", "bin")]
+            .into_iter()
+            .flatten()
+            .collect();
+    dirs.extend([".local/share/mise/shims", ".asdf/shims", ".volta/bin"].iter().map(|dir| home.join(dir)));
     dirs.extend(fnm_dirs(home).into_iter().map(|dir| dir.join("aliases/default/bin")));
-    dirs.extend(nvm_node(home));
+    let mut lookup = Vec::new();
+    let mut npm_configs = Vec::new();
+    for nvm in nvm_dirs(home) {
+        let bins: Vec<PathBuf> = nvm_nodes(&nvm).into_iter().filter(|dir| dir.is_dir()).collect();
+        if let Some(default) = bins.first() {
+            if let Some(prefix) = default.parent() {
+                npm_configs.push(prefix.join("etc/npmrc"));
+            }
+            dirs.push(default.clone());
+        }
+        lookup.extend(bins);
+    }
+    dirs.extend([within("BUN_INSTALL", "bin"), moved_to("PNPM_HOME"), within("N_PREFIX", "bin")].into_iter().flatten());
+    // Read the user's and global npm settings without running npm or reading a project's .npmrc.
+    let npm = |key: &str| moved_to(key).or_else(|| moved_to(&key.to_ascii_lowercase()));
+    if let Some(prefix) = npm("NPM_CONFIG_PREFIX") {
+        dirs.push(prefix.join("bin"));
+        npm_configs.insert(0, prefix.join("etc/npmrc"));
+    }
+    if let Some(global) = npm("NPM_CONFIG_GLOBALCONFIG") {
+        npm_configs = vec![global];
+    } else {
+        if cfg!(target_os = "macos") {
+            npm_configs.push("/opt/homebrew/etc/npmrc".into());
+        }
+        npm_configs.extend(["/usr/local/etc/npmrc".into(), "/etc/npmrc".into()]);
+    }
+    let user = npm("NPM_CONFIG_USERCONFIG").into_iter().chain([home.join(".npmrc")]);
+    for file in user.chain(npm_configs) {
+        if !file.is_file() {
+            continue;
+        }
+        let Ok(npmrc) = std::fs::read(file) else { continue };
+        let var = |name: &str| duolo_core::process::var_os(name)?.into_string().ok();
+        dirs.extend(crate::agent_path::npmrc_dirs(&String::from_utf8_lossy(&npmrc), home, "bin", var));
+    }
     dirs.extend([".bun/bin", ".local/share/pnpm", ".yarn/bin", ".npm-global/bin"].iter().map(|dir| home.join(dir)));
     if cfg!(target_os = "macos") {
         dirs.push(home.join("Library/pnpm"));
@@ -320,8 +362,14 @@ fn install_dirs(home: &Path) -> Vec<PathBuf> {
         dirs.extend(["/home/linuxbrew/.linuxbrew/bin", "/snap/bin"].map(PathBuf::from));
     }
     dirs.push("/nix/var/nix/profiles/default/bin".into());
-    dirs.extend([".nix-profile/bin", ".local/bin", "bin"].map(|dir| home.join(dir)));
-    dirs.into_iter().filter(|dir| dir.is_dir()).collect()
+    dirs.extend([".nix-profile/bin", ".local/bin", "bin", ".vite-plus/bin"].map(|dir| home.join(dir)));
+    // MacPorts, last as in Orca.
+    if cfg!(target_os = "macos") {
+        dirs.push("/opt/local/bin".into());
+    }
+    // Never a relative one (`prefix=packages` in npm's settings): on an agent's PATH that is a folder of the project.
+    dirs.retain(|dir| dir.is_absolute() && dir.is_dir());
+    (dirs, lookup)
 }
 
 /// fnm's folders, in the order fnm looks: `FNM_DIR`, the XDG data folder, the old `~/.fnm`, and on macOS
@@ -337,17 +385,16 @@ fn fnm_dirs(home: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// The Node nvm uses: its `default` alias (`22`, `v22.3.1`, or other aliases such as `lts/*`), else the newest
-/// installed, as nvm does without one.
-fn nvm_node(home: &Path) -> Option<PathBuf> {
-    let nvm = home.join(".nvm");
+/// The Nodes nvm has in `nvm`, the one it uses first: its `default` alias (`22`, `v22.3.1`, or other aliases such as
+/// `lts/*`), else the newest installed, as nvm does without one. Then the others, newest first: what npm installed with
+/// one of those is there only.
+fn nvm_nodes(nvm: &Path) -> Vec<PathBuf> {
     let version =
         |name: &str| -> Vec<u64> { name.trim_start_matches('v').split('.').filter_map(|n| n.parse().ok()).collect() };
-    let installed: Vec<String> = std::fs::read_dir(nvm.join("versions/node"))
-        .ok()?
-        .flatten()
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect();
+    let Ok(entries) = std::fs::read_dir(nvm.join("versions/node")) else { return Vec::new() };
+    let mut installed: Vec<String> =
+        entries.flatten().filter_map(|entry| entry.file_name().into_string().ok()).collect();
+    installed.sort_by_key(|name| std::cmp::Reverse(version(name)));
     let read = |alias: &str| std::fs::read_to_string(nvm.join("alias").join(alias)).ok().map(|t| t.trim().to_string());
     let mut wanted = read("default");
     // An alias naming another one, as nvm writes them: `lts/*` names `lts/jod`, which names `v22.…`. One that comes
@@ -363,10 +410,28 @@ fn nvm_node(home: &Path) -> Option<PathBuf> {
         wanted = Some(next);
     }
     let prefix = wanted.map(|w| version(&w)).filter(|v| !v.is_empty());
-    let matches = |name: &&String| prefix.as_ref().is_none_or(|p| version(name).starts_with(p));
-    let newest = |list: &mut dyn Iterator<Item = &String>| list.max_by_key(|name| version(name)).cloned();
-    let chosen = newest(&mut installed.iter().filter(matches)).or_else(|| newest(&mut installed.iter()))?;
-    Some(nvm.join("versions/node").join(chosen).join("bin"))
+    if let Some(used) = prefix.and_then(|p| installed.iter().position(|name| version(name).starts_with(&p))) {
+        installed[..=used].rotate_right(1);
+    }
+    installed.iter().map(|name| nvm.join("versions/node").join(name).join("bin")).collect()
+}
+
+/// nvm's folders: where the user moved it to, and its usual one.
+fn nvm_dirs(home: &Path) -> Vec<PathBuf> {
+    dedup(moved_to("NVM_DIR").into_iter().chain([home.join(".nvm")]).collect())
+}
+
+/// Where the user moved a tool's folder to, by the variable it reads.
+fn moved_to(name: &str) -> Option<PathBuf> {
+    duolo_core::process::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute())
+}
+
+/// The usual install places as they are now: one that wasn't there at the start is, once something was installed in
+/// it. Quick (a few folders looked at).
+pub fn refresh_dirs() {
+    let (shared, lookup) = install_dirs(&duolo_core::process::home_dir());
+    duolo_core::process::add_search_dirs(shared);
+    duolo_core::process::add_lookup_dirs(lookup);
 }
 
 fn dedup(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
@@ -592,31 +657,54 @@ mod tests {
         for dir in [".local/bin", ".nvm/versions/node/v9.1.0/bin", ".nvm/versions/node/v22.3.1/bin"] {
             std::fs::create_dir_all(home.path().join(dir)).unwrap();
         }
-        let dirs = install_dirs(home.path());
+        let (dirs, _) = install_dirs(home.path());
         assert!(dirs.contains(&home.path().join(".local/bin")));
         assert!(dirs.contains(&home.path().join(".nvm/versions/node/v22.3.1/bin")), "versions compare as numbers");
         assert!(!dirs.contains(&home.path().join(".bun/bin")), "only folders that exist");
         // nvm's default alias wins over the newest, also through another alias.
         std::fs::create_dir_all(home.path().join(".nvm/alias/lts")).unwrap();
         std::fs::write(home.path().join(".nvm/alias/default"), "9\n").unwrap();
-        assert!(install_dirs(home.path()).contains(&home.path().join(".nvm/versions/node/v9.1.0/bin")));
+        assert!(install_dirs(home.path()).0.contains(&home.path().join(".nvm/versions/node/v9.1.0/bin")));
         std::fs::write(home.path().join(".nvm/alias/default"), "lts/old").unwrap();
         std::fs::write(home.path().join(".nvm/alias/lts/old"), "v9.1.0").unwrap();
-        assert!(install_dirs(home.path()).contains(&home.path().join(".nvm/versions/node/v9.1.0/bin")));
+        assert!(install_dirs(home.path()).0.contains(&home.path().join(".nvm/versions/node/v9.1.0/bin")));
         // nvm's most common: `default` → `lts/*` → `lts/old` → the version.
         std::fs::write(home.path().join(".nvm/alias/default"), "lts/*").unwrap();
         std::fs::write(home.path().join(".nvm/alias/lts/*"), "lts/old").unwrap();
-        assert!(install_dirs(home.path()).contains(&home.path().join(".nvm/versions/node/v9.1.0/bin")));
+        assert!(install_dirs(home.path()).0.contains(&home.path().join(".nvm/versions/node/v9.1.0/bin")));
         // Aliases naming each other: none preferred, the newest.
         std::fs::write(home.path().join(".nvm/alias/lts/*"), "lts/old").unwrap();
         std::fs::write(home.path().join(".nvm/alias/lts/old"), "lts/*").unwrap();
-        assert!(install_dirs(home.path()).contains(&home.path().join(".nvm/versions/node/v22.3.1/bin")));
+        assert!(install_dirs(home.path()).0.contains(&home.path().join(".nvm/versions/node/v22.3.1/bin")));
         std::fs::write(home.path().join(".nvm/alias/lts/old"), "v9.1.0").unwrap();
         // One it doesn't have: the newest.
         std::fs::write(home.path().join(".nvm/alias/default"), "18").unwrap();
-        assert!(install_dirs(home.path()).contains(&home.path().join(".nvm/versions/node/v22.3.1/bin")));
+        assert!(install_dirs(home.path()).0.contains(&home.path().join(".nvm/versions/node/v22.3.1/bin")));
+        // The others are looked in too, but only looked in.
+        std::fs::write(home.path().join(".nvm/alias/default"), "9").unwrap();
+        let other = home.path().join(".nvm/versions/node/v22.3.1/bin");
+        let (shared, lookup) = install_dirs(home.path());
+        assert!(!shared.contains(&other) && lookup.contains(&other));
+        // The default one is both: its commands run with it, also when Duolo started with another.
+        let default = home.path().join(".nvm/versions/node/v9.1.0/bin");
+        assert!(shared.contains(&default) && lookup.contains(&default));
+        // Where npm's settings say its global commands go.
+        std::fs::create_dir_all(home.path().join("packages/bin")).unwrap();
+        std::fs::write(home.path().join(".npmrc"), "prefix=~/packages\n").unwrap();
+        assert!(install_dirs(home.path()).0.contains(&home.path().join("packages/bin")));
+        // Node's global npm settings, alongside the default installation.
+        let global = home.path().join(".nvm/versions/node/v9.1.0/etc");
+        std::fs::create_dir_all(&global).unwrap();
+        std::fs::create_dir_all(home.path().join("global/bin")).unwrap();
+        std::fs::write(global.join("npmrc"), "prefix=~/global\n").unwrap();
+        if moved_to("NPM_CONFIG_GLOBALCONFIG").or_else(|| moved_to("npm_config_globalconfig")).is_none() {
+            assert!(install_dirs(home.path()).0.contains(&home.path().join("global/bin")));
+        }
+        // Tests run in the crate's folder, which has a `src`.
+        std::fs::write(home.path().join(".npmrc"), "prefix=src/..\n").unwrap();
+        assert!(install_dirs(home.path()).0.iter().all(|dir| dir.is_absolute()));
         std::fs::create_dir_all(home.path().join(".local/share/fnm/aliases/default/bin")).unwrap();
-        assert!(install_dirs(home.path()).contains(&home.path().join(".local/share/fnm/aliases/default/bin")));
+        assert!(install_dirs(home.path()).0.contains(&home.path().join(".local/share/fnm/aliases/default/bin")));
     }
 
     /// A login shell that stays after printing (seen on a Mac whose profile starts helpers): it and what it started
@@ -670,23 +758,24 @@ mod tests {
     }
 
     /// A profile that keeps printing is cut off at the timeout; one that printed the end marker is done at once.
+    ///
+    /// The system's own shell reads it: macOS checks an executable it hasn't seen before it runs, one after another, so
+    /// a script written here as the shell started seconds late while something else was being built.
     #[test]
     fn a_shell_that_keeps_printing_is_not_waited_for() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let shell = dir.path().join("shell");
-        let write = |script: &str| {
-            std::fs::write(&shell, script).unwrap();
-            std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let env: HashMap<OsString, OsString> =
+            [("PATH".into(), "/usr/bin:/bin".into()), ("HOME".into(), home.path().into())].into();
+        let read = |profile: &str, timeout: Duration| {
+            std::fs::write(home.path().join(".profile"), profile).unwrap();
+            let started = std::time::Instant::now();
+            let vars = login_env_of("/bin/sh", timeout, Some(&env));
+            assert!(started.elapsed() < Duration::from_secs(5), "waited {:?}", started.elapsed());
+            vars
         };
-        write("#!/bin/sh\nwhile :; do echo noise; done\n");
-        let started = std::time::Instant::now();
-        assert!(login_env_of(shell.to_str().unwrap(), Duration::from_secs(1), None).is_none());
-        assert!(started.elapsed() < Duration::from_secs(5));
-        write(&format!("#!/bin/sh\nprintf '{BEGIN}PATH=/bin\\000{END}'\nwhile :; do echo noise; done\n"));
-        let started = std::time::Instant::now();
-        assert!(login_env_of(shell.to_str().unwrap(), SLOW_TIMEOUT, None).is_some());
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(read("while :; do echo noise; done\n", Duration::from_secs(1)).is_none());
+        let printed = format!("printf '{BEGIN}PATH=/bin\\000{END}'\nwhile :; do echo noise; done\n");
+        assert!(read(&printed, SLOW_TIMEOUT).is_some());
     }
 
     /// A file already at the name it would take is left alone; the one it makes is gone once opened.

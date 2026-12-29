@@ -25,7 +25,7 @@ use duolo_core::{t, tf, Paths};
 use duolo_plugin_api::protocol::{
     hook, method, ActionStateParams, AgentPromptBefore, CommandRunParams, ErrorCode, EventsSinceParams, ExecuteParams,
     GrantInheritParams, GrantSetParams, GrantsGetParams, InitializeParams, InitializeResult, LegacySecretParams,
-    LogParams, NotifyParams, ScheduleFireParams, SecretSetParams, SecretValue, StorageKey, StorageKeys,
+    LogLevel, LogParams, NotifyParams, ScheduleFireParams, SecretSetParams, SecretValue, StorageKey, StorageKeys,
     StorageSetParams, StorageValue, TaskCreateBefore, ToolCallParams, UrlOpenParams,
 };
 use duolo_plugin_api::{Capability, Execution, NativeEntry, TaskEvent, API_VERSION};
@@ -89,6 +89,9 @@ pub struct HostOptions {
     pub native_program: Option<PathBuf>,
     /// The manifests of the built-in plugins (`duolo_builtins::manifests`): Duolo doesn't know them itself.
     pub builtins: crate::registry::Builtins,
+    /// Warnings of built-in plugins also go to stderr, which the desktop and `duolo serve` keep in `duolo.log`. Not in
+    /// a command, whose stderr the user reads.
+    pub warnings_to_stderr: bool,
     /// Where plugins' passwords go (`secrets:own`): the system's credential store.
     pub secrets: Arc<dyn crate::secrets::Secrets>,
 }
@@ -108,6 +111,7 @@ impl Default for HostOptions {
             natives: Vec::new(),
             native_program: None,
             builtins: crate::registry::Builtins::default(),
+            warnings_to_stderr: true,
             secrets: Arc::new(crate::secrets::Keychain::default()),
         }
     }
@@ -581,6 +585,7 @@ impl Host {
             generation: 0,
             desk: self.inner.desk.clone(),
             log: Arc::new(PluginLog::new(&self.inner.paths.plugin_data().join(plugin))),
+            warnings_to_stderr: origin == Origin::Builtin && self.inner.options.warnings_to_stderr,
             storage: Storage::new(self.inner.paths.plugin_data().join(plugin)),
         };
         handler.dispatch(name, params).map_err(|(code, detail)| {
@@ -703,7 +708,7 @@ impl Host {
                 Some(entry) => match &self.inner.options.native_program {
                     Some(program) if entry.own_process => Start::NativeProgram(Launch {
                         program: program.clone(),
-                        args: vec![crate::native_program::PLUGIN_ARG.into(), id.into()],
+                        args: crate::native_program::args(id),
                         env: plugin_env(id, &data),
                         dir: data,
                     }),
@@ -748,6 +753,7 @@ impl Host {
             generation,
             desk: self.inner.desk.clone(),
             log: log.clone(),
+            warnings_to_stderr: origin == Origin::Builtin && self.inner.options.warnings_to_stderr,
             storage: Storage::new(self.inner.paths.plugin_data().join(id)),
         });
         let failed = |detail: String| HostError::Failed { plugin: id.into(), detail };
@@ -1340,6 +1346,10 @@ impl Inner {
             }
             decision
         };
+        // Duolo's own plugins only: what another does wrong, or is called, is nothing to send.
+        if lock(&self.state).registry.get(id).is_some_and(|p| p.origin == Origin::Builtin) {
+            duolo_core::errors::failure(&format!("plugin.{id}"), "internal", Some("crashed"));
+        }
         if decision == Decision::Disable {
             let name = {
                 let state = lock(&self.state);
@@ -1538,6 +1548,8 @@ struct PluginHandler {
     generation: u64,
     desk: Arc<dyn Desk>,
     log: Arc<PluginLog>,
+    /// A built-in plugin's, where `HostOptions` has them there.
+    warnings_to_stderr: bool,
     storage: Storage,
     /// Ids of its task actions and menu items, the only buttons whose state it may set.
     actions: Vec<String>,
@@ -1651,6 +1663,10 @@ impl PluginHandler {
             method::LOG => {
                 let p: LogParams = params(value)?;
                 self.log.write(&format!("{:?}", p.level).to_lowercase(), &p.message);
+                // What goes wrong in Duolo's own plugins is Duolo's to look into: also in `duolo.log`, which users send.
+                if self.warnings_to_stderr && matches!(p.level, LogLevel::Warn | LogLevel::Error) {
+                    eprintln!("plugin {}: {}", self.id, p.message.replace(['\r', '\n'], " "));
+                }
                 Ok(Value::Null)
             }
             method::USAGE_ACCOUNTS => Ok(serde_json::to_value(self.desk.usage_accounts()).unwrap_or_default()),

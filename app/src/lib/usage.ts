@@ -107,9 +107,10 @@ export function extraText(t: Translate, extra: ExtraUsage, locale: string, compa
     : t("usage.spentNoLimit", { spent });
 }
 
-/** 账号叫什么：邮箱，没有时按来源。 */
-export function accountName(t: Translate, usage: Pick<AccountUsage, "email" | "source">) {
+/** What an account is called: the name the user gave it, the email, or where it came from. */
+export function accountName(t: Translate, usage: Pick<AccountUsage, "name" | "email" | "source">) {
   return (
+    usage.name ||
     usage.email ||
     (usage.source === "default"
       ? t("account.default")
@@ -203,3 +204,9 @@ export function extraLabelKey(extra: ExtraUsage) {
       ? "usage.extraBalance"
       : "usage.extraCredits";
 }
+
+/** Extra usage as one phrase among others: a number of credits says what it is, an amount of money doesn't. */
+export const extraLine = (t: Translate, extra: ExtraUsage, locale: string) =>
+  extra.kind === "credits" && !extra.unlimited
+    ? extraText(t, extra, locale)
+    : t("usage.extraLine", { label: t(extraLabelKey(extra)), value: extraText(t, extra, locale) });

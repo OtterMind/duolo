@@ -58,7 +58,7 @@ impl Engine {
     pub(crate) fn prepare_switch(&self, id: TaskId, kind: &AgentKind) -> Result<Option<PathBuf>> {
         self.check_open(id)?;
         let plugin = self.available_agent(kind)?;
-        if !plugin.is_installed() {
+        if !plugin.known_installed() {
             return Err(UserError::CommandNotFound { program: plugin.command().into() }.into());
         }
         let old = self.writer_key(id)?;
@@ -91,7 +91,7 @@ impl Engine {
         let note = with_request(note, request);
         let revived = revived.map(|r| r.id);
         // 接手的照旧在聊天模式下运行，它不支持时在终端里。
-        let surface = self.surface_for(&kind, current.surface);
+        let surface = self.surface_for(Some(id), &kind, current.surface);
         let departure = Departure { at: now_secs(), seq: self.live.log.last_seq(id), commit: snapshot };
 
         let new_id = self.replace_writer(id, old.agent, departure, |t| {
@@ -136,7 +136,12 @@ impl Engine {
     /// 用现在选的账号马上启动。原来的会话换下来，之后可以接回（[`Engine::resume_earlier_session`]）。
     /// 换上以后就返回 Ok，启动失败也一样。
     /// 不记代码的样子（git 不拿着锁做），接回时让它自己看 git。
-    pub(crate) fn fresh_session(&mut self, key: AgentKey, context: Context) -> Result<AgentKey> {
+    pub(crate) fn fresh_session(
+        &mut self,
+        key: AgentKey,
+        context: Context,
+        account: &duolo_agent::Account,
+    ) -> Result<AgentKey> {
         let task = self.state.task(key.task).ok_or(UserError::TaskNotFound)?;
         let current = task.agent(key.agent).ok_or(UserError::AgentNotRunning)?;
         let intro = format!(
@@ -152,11 +157,20 @@ carry over, so you get this handoff instead."
         let window = context.window.unwrap_or_default();
         self.record(key.task, EventKind::FreshSession { from: key.agent, to: new_id, tokens: context.tokens, window });
         let next = AgentKey { task: key.task, agent: new_id };
-        // 已经换上了：启动不了时任务里显示重新启动，不再退回去接原会话。
-        if let Err(err) = self.start_agent(next) {
+        // It has taken over: when it can't start, the task shows starting it again rather than going back to the
+        // earlier session.
+        self.note_turn(next);
+        if let Err(err) = self.spawn_as(next, false, Some(account)) {
             eprintln!("cannot start the fresh session: {err:#}");
+            duolo_core::errors::failed("agent.fresh_session", &err);
         }
         Ok(next)
+    }
+
+    /// The agent [`Engine::resume_earlier_session`] goes back to.
+    pub(crate) fn earlier_kind(&mut self, id: TaskId) -> Option<AgentKind> {
+        let fresh = self.digest(id).fresh?;
+        self.state.task(id)?.retired.iter().find(|a| a.id == fresh.from).map(|a| a.kind.clone())
     }
 
     /// 换账号时开了新会话后，改为接回原来的会话：停下新会话，原来的用现在选的账号接回来，
@@ -233,7 +247,7 @@ carry over, so you get this handoff instead."
         let from = self.writer_key(id)?;
         let current = parent.agent(from.agent).ok_or(UserError::AgentNotRunning)?;
         let handoff = self.handoff(&parent, current).map(|text| format!("{text}\n\n{FORK_NOTE}"));
-        let surface = self.surface_for(&kind, current.surface);
+        let surface = self.surface_for(None, &kind, current.surface);
         let project_root = self.state.project(&parent.project).ok_or(UserError::ProjectNotFound)?.root.clone();
         let repo = parent.repo.clone().unwrap_or_else(|| project_root.clone());
         let request = request.trim();
@@ -532,6 +546,36 @@ mod tests {
         assert_eq!(engine.queued_texts(key).map(|q| q.len()), Some(1), "the handoff stays");
         assert!(engine.is_finding_queued(id, 1, 1));
         engine.shutdown();
+    }
+
+    /// Nothing of an agent whose plugin is turned off runs, not even to ask its version: neither when its task is opened
+    /// nor when a task is handed to it.
+    #[cfg(unix)]
+    #[test]
+    fn a_disabled_agent_is_not_asked_anything() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, engine, project) = engine();
+        drop(engine);
+        let (home, ran) = (dir.path().join("home"), dir.path().join("ran"));
+        let program = dir.path().join("disabled-agent");
+        std::fs::write(&program, format!("#!/bin/sh\ntouch '{}'\necho 9.9.9\n", ran.display())).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let config =
+            format!("[agents.claude]\ncommand = {:?}\n[agents.toy]\ncommand = \"sh\"\n", program.display().to_string());
+        std::fs::write(home.join("config.toml"), config).unwrap();
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        let claude = AgentKind("claude".into());
+        let task = |engine: &mut Engine, writer: &str| {
+            let opts = crate::TaskOptions { writer: Some(AgentKind(writer.into())), ..Default::default() };
+            engine.create_task_with(&project, "Export orders", &opts).unwrap()
+        };
+        let (own, other) = (task(&mut engine, "claude"), task(&mut engine, "toy"));
+        engine.set_agent_packages(|id| id != "duolo.agent-claude");
+        let key = engine.writer_key(own).unwrap();
+        let engine = std::sync::Mutex::new(engine);
+        assert!(crate::ops::start_agent(&engine, key).is_err());
+        assert!(crate::ops::switch_writer(&engine, other, claude, "").is_err());
+        assert!(!ran.exists());
     }
 
     #[test]

@@ -14,6 +14,8 @@ icon_color = "#ff6f3c"
 [install]
 default = "curl -fsSL https://github.com/block/goose/releases/download/stable/download_cli.sh | bash"
 bin_dirs = ["~/.local/bin"]
+# The database migration tool (Homebrew's `goose`, or `go install`) and the Goose language.
+namesakes = ["/Cellar/goose/", "/Cellar/goose-lang/", "/go/bin/goose"]
 update_args = ["update"]
 
 [account]

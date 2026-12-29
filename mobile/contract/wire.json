@@ -404,6 +404,9 @@
               {
                 "id": "9f86d081884c7d65",
                 "source": "duolo",
+                "name": "Work",
+                "number": 1,
+                "paused": true,
                 "email": "b@example.com",
                 "signedIn": true,
                 "chosen": true,

@@ -10,7 +10,9 @@ id = "hermes"
 name = "Hermes"
 command = "hermes"
 icon_color = "#b59a5b"
-minimum_version = "0.23.0"
+# 0.21.0 takes every option used here, 0.19.0 lacks `--create-if-missing`; between them unchecked. Orca holds only its
+# chat to 0.23.0 ([chat]) and starts any in the terminal.
+minimum_version = "0.21.0"
 
 [install]
 default = "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash"
@@ -23,6 +25,10 @@ update_args = ["update"]
 format = "hermes"
 home = ".hermes"
 home_env = "HERMES_HOME"
+
+[account]
+# Picks the provider and signs in to it; it has no separate sign-in (checked on 0.23.6).
+login_args = ["model"]
 
 [start]
 # Over ACP it read this from a working directory outside a git repository and followed it (checked on 0.23.6).
@@ -78,6 +84,7 @@ events = { on_session_start = "0.23.0", pre_approval_request = "0.23.0" }
 # known to Duolo only by the name it gave them (its session list has no machine-readable form to find the id),
 # which chat mode does not take: a conversation started in the terminal stays there.
 [chat]
+minimum_version = "0.23.0"
 protocol = "acp"
 args = ["acp"]
 continues_terminal = false

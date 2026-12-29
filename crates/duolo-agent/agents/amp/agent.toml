@@ -14,6 +14,12 @@ icon_color = "#f34e3f"
 default = "curl -fsSL https://ampcode.com/install.sh | bash"
 # AMP_HOME moves it.
 bin_dirs = ["{AMP_HOME}/bin", "~/.amp/bin"]
+# The text editor (Homebrew's `amp`).
+namesakes = ["/Cellar/amp/"]
+
+[account]
+# From its command list; not yet run here.
+login_args = ["login"]
 
 [start]
 prompt = "paste"

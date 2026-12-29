@@ -13,9 +13,10 @@ export function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
   const result = call<T>(cmd, args);
   if (UNRECORDED.has(cmd)) return result;
   return result.catch((err: unknown) => {
-    const { code, cause } = (err && typeof err === "object" ? err : {}) as { code?: unknown; cause?: unknown };
+    // Tauri's own refusals (no such command, arguments that don't fit) are plain text, and always Duolo's fault.
+    const kind = err && typeof err === "object" ? err : { code: "internal", cause: "refused" };
+    const { code, cause } = kind as { code?: unknown; cause?: unknown };
     if (typeof code === "string" && EXPECTED.has(code)) throw err;
-    // Tauri's own refusals (arguments that don't fit) are plain text.
     const method = cmd === "host_call" && (args as Record<string, unknown>).method;
     const failed = {
       name: typeof method === "string" ? method : cmd,

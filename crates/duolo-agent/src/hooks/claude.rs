@@ -28,16 +28,22 @@ impl Format for Claude {
     fn parse(&self, event: &Value) -> Option<HookEvent> {
         let tool = || event["tool_name"].as_str().unwrap_or("tool").to_string();
         let id = || event["tool_use_id"].as_str().unwrap_or_default().to_string();
+        let session = || event["session_id"].as_str().unwrap_or_default().to_string();
         match event["hook_event_name"].as_str()? {
             "SessionStart" => event["session_id"].as_str().map(|id| HookEvent::Session(id.to_string())),
             "PermissionRequest" => {
                 Some(HookEvent::Approval { tool: tool(), target: tool_target(&event["tool_input"]) })
             }
-            "StopFailure" => event["error"].as_str().map(|e| HookEvent::Failed(e.to_string())),
+            "StopFailure" => {
+                event["error"].as_str().map(|e| HookEvent::Failed { error: e.to_string(), session: session() })
+            }
+            "UsageBack" => Some(HookEvent::UsageBack { session: session() }),
             "PreToolUse" => Some(HookEvent::ToolStarted { id: id(), tool: tool(), input: event["tool_input"].clone() }),
             "PostToolUse" | "PostToolUseFailure" => Some(HookEvent::ToolEnded { id: id(), tool: tool() }),
             "UserPromptSubmit" => Some(HookEvent::TurnStarted),
-            "Stop" => only_commands_left(&event["background_tasks"]).then_some(HookEvent::TurnOver),
+            // One that failed is a StopFailure instead; one the user cut short may have had no answer.
+            "Stop" if only_commands_left(&event["background_tasks"]) => Some(HookEvent::TurnOver),
+            "Stop" if event["is_interrupt"] != true => Some(HookEvent::Answered),
             _ => None,
         }
     }
@@ -68,12 +74,13 @@ mod tests {
         let task =
             |kind: &str, status: &str| json!({"id": "b1", "type": kind, "status": status, "command": "sleep 45"});
         let stop = |tasks: Value| Claude.parse(&json!({"hook_event_name": "Stop", "background_tasks": tasks}));
+        let answered = Some(HookEvent::Answered);
         assert_eq!(stop(json!([task("shell", "running")])), Some(HookEvent::TurnOver));
         assert_eq!(stop(json!([task("shell", "running"), task("monitor", "running")])), Some(HookEvent::TurnOver));
-        assert_eq!(stop(json!([task("shell", "running"), task("subagent", "running")])), None, "an agent at work");
-        assert_eq!(stop(json!([task("shell", "completed")])), None);
-        assert_eq!(stop(json!([])), None);
-        assert_eq!(stop(Value::Null), None, "an older version");
+        assert_eq!(stop(json!([task("shell", "running"), task("subagent", "running")])), answered, "an agent at work");
+        assert_eq!(stop(json!([task("shell", "completed")])), answered);
+        assert_eq!(stop(json!([])), answered);
+        assert_eq!(stop(Value::Null), answered, "an older version");
         let prompt = json!({"hook_event_name": "UserPromptSubmit", "prompt": "hi"});
         assert_eq!(Claude.parse(&prompt), Some(HookEvent::TurnStarted));
     }
@@ -92,9 +99,12 @@ mod tests {
         assert_eq!(Claude.parse(&start), Some(HookEvent::Session("abc".into())));
         let ask = json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "pnpm test\nmore", "description": "Run tests"}});
         assert_eq!(Claude.parse(&ask), Some(HookEvent::Approval { tool: "Bash".into(), target: "pnpm test".into() }));
-        assert_eq!(Claude.parse(&json!({"hook_event_name": "Stop"})), None);
+        assert_eq!(Claude.parse(&json!({"hook_event_name": "Stop"})), Some(HookEvent::Answered));
         let limit = json!({"hook_event_name": "StopFailure", "error": "rate_limit", "error_details": "429"});
-        assert_eq!(Claude.parse(&limit), Some(HookEvent::Failed("rate_limit".into())));
+        assert_eq!(
+            Claude.parse(&limit),
+            Some(HookEvent::Failed { error: "rate_limit".into(), session: String::new() })
+        );
         let pre = json!({"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_use_id": "t1", "tool_input": {"questions": []}});
         let started =
             HookEvent::ToolStarted { id: "t1".into(), tool: "AskUserQuestion".into(), input: json!({"questions": []}) };
@@ -125,7 +135,10 @@ mod tests {
         let approval = HookEvent::Approval { tool: "run_shell_command".into(), target: "touch duolo-q.txt".into() };
         assert_eq!(Claude.parse(&ask), Some(approval));
         let failed = json!({"session_id": "9404", "hook_event_name": "StopFailure", "error": "authentication_failed", "error_details": "401 Authentication Fails"});
-        assert_eq!(Claude.parse(&failed), Some(HookEvent::Failed("authentication_failed".into())));
+        assert_eq!(
+            Claude.parse(&failed),
+            Some(HookEvent::Failed { error: "authentication_failed".into(), session: "9404".into() })
+        );
         let form = json!({"hook_event_name": "PreToolUse", "tool_name": "ask_user_question", "tool_input": {"questions": []}, "tool_use_id": "toolu_1", "tool_call_id": "call_00"});
         let started = HookEvent::ToolStarted {
             id: "toolu_1".into(),

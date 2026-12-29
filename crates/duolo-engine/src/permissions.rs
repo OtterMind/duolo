@@ -7,7 +7,7 @@
 use anyhow::Result;
 use duolo_agent::Plugin;
 use duolo_chat::Protocol;
-use duolo_core::{AgentKey, AgentRole, Permission, Settings, TaskId, UserError};
+use duolo_core::{AgentKey, AgentRole, Permission, Settings, TaskId, UserEnv, UserError};
 
 use crate::engine::Engine;
 
@@ -23,7 +23,7 @@ pub(crate) struct LaunchPrefs {
     pub permission: Permission,
     /// 多带的参数（只在终端里启动时带，见 `Plugin::launch`）。
     pub args: Vec<String>,
-    pub env: Vec<(String, String)>,
+    pub env: UserEnv,
 }
 
 impl Engine {

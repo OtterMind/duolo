@@ -27,6 +27,7 @@ pub const COMMANDS: &[&str] = &[
     "chat_new_session",
     "chat_sign_in",
     "set_task_account",
+    "follow_chosen_account",
     "new_bot_conversation",
     "set_bot_agent",
     "set_surface",
@@ -54,6 +55,7 @@ const LAUNCHES: &[&str] = &[
     "chat_new_session",
     "chat_sign_in",
     "set_task_account",
+    "follow_chosen_account",
     "set_surface",
     "set_task_model",
 ];

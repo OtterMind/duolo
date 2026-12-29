@@ -22,8 +22,12 @@ impl UsageSource for Antigravity {
         // agy 1.4.2+ checks for "true" (not "1") to suppress background auto-updates during probes.
         env.push(("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()));
         let command = if at.command.is_empty() { "agy".to_string() } else { at.command.clone() };
-        let stepper = AntigravityStepper { command, env, stage: Stage::Version };
+        let stepper = AntigravityStepper { command, args: at.args.clone(), env, stage: Stage::Version };
         Ok(UsagePlan::Steps { email: None, plan: None, renews_at: None, stepper: Box::new(stepper) })
+    }
+
+    fn limits(&self, window: &UsageWindow, model: &str) -> bool {
+        limits_model(window, model)
     }
 }
 
@@ -37,35 +41,30 @@ enum Stage {
 #[derive(Debug)]
 struct AntigravityStepper {
     command: String,
+    /// Those that run it as the account.
+    args: Vec<String>,
     env: Vec<(String, String)>,
     stage: Stage,
 }
 
 impl AntigravityStepper {
+    fn argv(&self, rest: &[&str]) -> Vec<String> {
+        let rest = rest.iter().map(|arg| arg.to_string());
+        std::iter::once(self.command.clone()).chain(self.args.iter().cloned()).chain(rest).collect()
+    }
+
     fn probe_cmd(&self, flag: &str) -> UsageCommandRequest {
         UsageCommandRequest {
-            command: OneShot {
-                argv: vec![self.command.clone(), flag.into()],
-                env: self.env.clone(),
-                ..Default::default()
-            },
+            command: OneShot { argv: self.argv(&[flag]), env: self.env.clone(), ..Default::default() },
             timeout: PROBE_TIMEOUT,
         }
     }
 
     fn usage_cmd(&self, legacy: bool) -> UsageCommandRequest {
         let argv = if legacy {
-            vec![
-                self.command.clone(),
-                "-p".into(),
-                "/usage".into(),
-                "--output-format".into(),
-                "json".into(),
-                "--print-timeout".into(),
-                "20s".into(),
-            ]
+            self.argv(&["-p", "/usage", "--output-format", "json", "--print-timeout", "20s"])
         } else {
-            vec![self.command.clone(), "usage".into(), "--output-format".into(), "json".into()]
+            self.argv(&["usage", "--output-format", "json"])
         };
         UsageCommandRequest {
             command: OneShot { argv, env: self.env.clone(), ..Default::default() },
@@ -203,6 +202,12 @@ fn classify_antigravity_output(stdout: &str, stderr: &str, success: bool) -> Opt
     None
 }
 
+/// Its windows are per group of models, named `Gemini` and `Claude & GPT`; the model by its id (`gemini-4-neon-high`).
+fn limits_model(window: &UsageWindow, model: &str) -> bool {
+    let Some(group) = window.model.as_deref().filter(|_| !model.is_empty()) else { return true };
+    group.to_lowercase().contains("gemini") == model.to_lowercase().starts_with("gemini")
+}
+
 fn parse_antigravity_usage(data: &Value) -> UsageReport {
     let mut windows = Vec::new();
     for group in data.get("groups").and_then(Value::as_array).into_iter().flatten() {
@@ -265,6 +270,37 @@ fn strip_direction_suffix(name: &str) -> &str {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn stepper(args: &[&str]) -> AntigravityStepper {
+        let args = args.iter().map(|a| a.to_string()).collect();
+        AntigravityStepper { command: "agy".into(), args, env: Vec::new(), stage: Stage::Version }
+    }
+
+    #[test]
+    fn a_window_limits_the_models_of_its_group() {
+        let window = |model: Option<&str>| UsageWindow {
+            minutes: 300,
+            percent: 100.0,
+            resets_at: None,
+            model: model.map(String::from),
+        };
+        let limits = |group: Option<&str>, model: &str| limits_model(&window(group), model);
+        assert!(limits(Some("Gemini"), "gemini-4-neon-high"));
+        assert!(!limits(Some("Gemini"), "claude-sonnet-5-5"));
+        assert!(limits(Some("Claude & GPT"), "claude-sonnet-5-5"));
+        assert!(!limits(Some("Claude & GPT"), "gemini-4-neon-high"));
+        assert!(limits(None, "gemini-4-neon-high") && limits(Some("Gemini"), ""), "not told: it may");
+    }
+
+    #[test]
+    fn an_account_in_a_folder_is_asked_with_its_option_first() {
+        let mut of_account = stepper(&["--gemini_dir", "/a"]);
+        let StepAction::Command(first) = of_account.start() else { panic!("runs a command") };
+        assert_eq!(first.command.argv, ["agy", "--gemini_dir", "/a", "--version"]);
+        let version = StepInput::Command { success: true, stdout: "1.6.3\n".into(), stderr: String::new() };
+        let StepAction::Command(usage) = of_account.step(version) else { panic!("asks its usage") };
+        assert_eq!(usage.command.argv, ["agy", "--gemini_dir", "/a", "usage", "--output-format", "json"]);
+    }
 
     #[test]
     fn parses_agy_usage_json() {
@@ -329,7 +365,7 @@ mod tests {
     #[test]
     fn gates_usage_invocation_on_version_and_help() {
         // Modern agy (>= 1.5.22) uses `agy usage --output-format json`.
-        let mut modern = AntigravityStepper { command: "agy".into(), env: Vec::new(), stage: Stage::Version };
+        let mut modern = stepper(&[]);
         let StepAction::Command(probe) = modern.start() else { panic!("expected --version probe") };
         assert_eq!(probe.command.argv, ["agy", "--version"]);
         let next = modern.step(StepInput::Command { success: true, stdout: "1.5.32\n".into(), stderr: String::new() });
@@ -337,20 +373,20 @@ mod tests {
         assert_eq!(cmd.command.argv, ["agy", "usage", "--output-format", "json"]);
 
         // 1.1.11..1.5.21 uses `agy -p /usage`.
-        let mut mid = AntigravityStepper { command: "agy".into(), env: Vec::new(), stage: Stage::Version };
+        let mut mid = stepper(&[]);
         let _ = mid.start();
         let next = mid.step(StepInput::Command { success: true, stdout: "1.5.16\n".into(), stderr: String::new() });
         let StepAction::Command(cmd) = next else { panic!("expected legacy print usage, got {next:?}") };
         assert_eq!(cmd.command.argv[1..3], ["-p", "/usage"]);
 
         // Older than 1.1.11 refuses without invoking a prompt.
-        let mut old = AntigravityStepper { command: "agy".into(), env: Vec::new(), stage: Stage::Version };
+        let mut old = stepper(&[]);
         let _ = old.start();
         let next = old.step(StepInput::Command { success: true, stdout: "1.0.9\n".into(), stderr: String::new() });
         assert!(matches!(next, StepAction::Failed(_)));
 
         // Unparseable version on a dev build checks `--help` (written to stderr by real agy) before running `usage`.
-        let mut dev_with_usage = AntigravityStepper { command: "agy".into(), env: Vec::new(), stage: Stage::Version };
+        let mut dev_with_usage = stepper(&[]);
         let _ = dev_with_usage.start();
         let next =
             dev_with_usage.step(StepInput::Command { success: true, stdout: "dev\n".into(), stderr: String::new() });
@@ -365,7 +401,7 @@ mod tests {
         assert_eq!(cmd.command.argv, ["agy", "usage", "--output-format", "json"]);
 
         // Unparseable version without `usage` in `--help` refuses cleanly.
-        let mut unknown = AntigravityStepper { command: "agy".into(), env: Vec::new(), stage: Stage::Version };
+        let mut unknown = stepper(&[]);
         let _ = unknown.start();
         let _ = unknown.step(StepInput::Command { success: true, stdout: "dev\n".into(), stderr: String::new() });
         let refused = unknown.step(StepInput::Command {
@@ -376,7 +412,7 @@ mod tests {
         assert!(matches!(refused, StepAction::Failed(_)));
 
         // Non-zero `--version` never misparses a version number from error output.
-        let mut broken = AntigravityStepper { command: "agy".into(), env: Vec::new(), stage: Stage::Version };
+        let mut broken = stepper(&[]);
         let _ = broken.start();
         let failed = broken.step(StepInput::Command {
             success: false,

@@ -80,6 +80,7 @@ fn change(app: &AppHandle, edit: impl FnOnce(&mut AgentUpdates)) {
     };
     if let Err(err) = saved {
         eprintln!("agent updates: cannot save: {err:#}");
+        duolo_core::errors::failed("agent_updates.save", &err);
     }
     let _ = app.emit("agent-updates", view(app));
 }

@@ -95,6 +95,7 @@ mod windows {
         });
         copied.unwrap_or_else(|err| {
             eprintln!("holder: runs from {}: {err}", program.display());
+            duolo_core::errors::failed_std("holder.copy", &err);
             program.to_path_buf()
         })
     }

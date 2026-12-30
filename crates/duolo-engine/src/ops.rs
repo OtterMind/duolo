@@ -143,8 +143,14 @@ pub fn send_findings(
 /// Finds what a review by `kind` (the task's own reviewer when None) runs, before the lock is taken to start it.
 pub fn find_reviewer(engine: &Mutex<Engine>, task: TaskId, kind: Option<&AgentKind>) {
     // Bound first: the lock is let go here.
-    let programs = lock(engine).review_programs(task, kind);
+    let (programs, kind) = {
+        let engine = lock(engine);
+        (engine.review_programs(task, kind), kind.cloned().or_else(|| engine.reviewer_of(task).ok()))
+    };
     programs.iter().for_each(duolo_core::process::find_before_start);
+    if let Some(kind) = kind {
+        share_account_files(engine, &kind);
+    }
 }
 
 /// [`Engine::start_self_review`], what it runs found before the lock is taken.
@@ -1202,10 +1208,8 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
         Ok(task) => CommandResult { ok: true, task, error: None, url, ..Default::default() },
         Err(err) => {
             let user = err.chain().find_map(|e| e.downcast_ref::<UserError>());
-            if user.is_none() {
-                // The answer says only `internal`: what it was is known here alone.
-                eprintln!("{name}: {err:#}");
-            }
+            // The answer says only what kind it was: the rest is known here alone.
+            eprintln!("{name}: {err:#}");
             duolo_core::errors::failed(&name, &err);
             let code = user.map_or("internal", UserError::code);
             let params =
@@ -1445,10 +1449,20 @@ fn make_ready(engine: &Mutex<Engine>, key: AgentKey, either: bool) {
 
 /// Which release of `kind` runs in the task, also for one that isn't in it yet (`release.rs`).
 fn make_kind_ready(engine: &Mutex<Engine>, task: TaskId, kind: &AgentKind) {
+    share_account_files(engine, kind);
     let ask = lock(engine).release_ask(task, kind);
     if let Some(ask) = ask {
         let answer = ask.answer();
         lock(engine).learned(ask, answer);
+    }
+}
+
+/// What the config shared by the accounts of `kind` names, there for each of them.
+fn share_account_files(engine: &Mutex<Engine>, kind: &AgentKind) {
+    // Bound first: the lock is let go here.
+    let reader = lock(engine).account_reader(kind);
+    if let Ok(reader) = reader {
+        reader.share_named_files();
     }
 }
 
@@ -1476,6 +1490,7 @@ fn place_session(engine: &Mutex<Engine>, key: AgentKey) {
     let Some(account) = session.find() else { return };
     if let Err(err) = lock(engine).place_session(key, &session.id, &account) {
         eprintln!("cannot note the account of a session: {err:#}");
+        duolo_core::errors::failed("accounts.place", &err);
     }
 }
 

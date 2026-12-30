@@ -40,14 +40,21 @@ const PROGRESS_CHARS: usize = 240;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Failed {
     pub(crate) text: String,
+    /// Why, in a word for the error records.
+    pub(crate) why: &'static str,
     pub(crate) error: Option<String>,
+    /// What is known of the agent, told here as it takes a look at files.
+    pub(crate) facts: Vec<duolo_core::errors::Fact>,
 }
 
 impl Failed {
-    fn said(text: String) -> Self {
-        Self { text, error: None }
+    fn said(why: &'static str, text: String) -> Self {
+        Self { text, why, error: None, facts: Vec::new() }
     }
 }
+
+/// [`Failed::why`] of a review the user or Duolo ended.
+pub(crate) const STOPPED: &str = "stopped";
 
 /// Only the final answer gets persisted. Bound the live preview sent in every snapshot.
 const PREVIEW_LIMIT: usize = 50;
@@ -173,11 +180,13 @@ impl Ways {
         let older_than = |min: &str| version.as_ref().filter(|version| duolo_core::text::is_older(version, min));
         let minimum = plugin.minimum_version().filter(|_| own.is_none());
         if let Some((minimum, version)) = minimum.and_then(|min| Some((min, older_than(min)?))) {
-            return Err(Failed::said(tf("env.tooOld", &[("version", version), ("minimum", &minimum)])));
+            return Err(Failed::said("too_old", tf("env.tooOld", &[("version", version), ("minimum", &minimum)])));
         }
         let mut way = match self.older {
             Some(older) if older_than(&older.minimum).is_some() => {
-                let way = older.way.ok_or_else(|| Failed::said(UserError::ReviewNotConfigured.localized()))?;
+                let way = older
+                    .way
+                    .ok_or_else(|| Failed::said("not_configured", UserError::ReviewNotConfigured.localized()))?;
                 if own.is_some() {
                     // The terminal's program, not asked yet.
                     return Self { plugin: Some(plugin), way, older: None }.pick(copy);
@@ -306,6 +315,7 @@ impl ReviewJob {
         };
         thread::Builder::new().name("duolo-review".into()).spawn(move || {
             let (mut before, mut interactive) = (None, None);
+            let agent = ways.plugin.clone();
             let fork = fork_of(&worktree, &base);
             let prepared = match &layout {
                 Some(layout) => prepare_layout(&worktree, &copy, &fork, since.as_deref(), layout),
@@ -314,7 +324,7 @@ impl ReviewJob {
             // Paths in the copy are said back as the task's own: its folder for a multi-repo task.
             let own = layout.as_ref().map_or_else(|| worktree.clone(), |l| l.root.clone());
             let prepared = prepared
-                .map_err(|err| Failed::said(tf("review.copyFailed", &[("detail", &format!("{err:#}"))])))
+                .map_err(|err| Failed::said("copy_failed", tf("review.copyFailed", &[("detail", &format!("{err:#}"))])))
                 .and_then(|(snapshot, known)| {
                     *commit.lock().unwrap_or_else(|p| p.into_inner()) = Some(snapshot);
                     Ok((ways.pick(&copy)?, known))
@@ -355,6 +365,10 @@ impl ReviewJob {
             if let Some(agent) = &interactive {
                 agent.finished(&copy);
             }
+            let outcome = outcome.map_err(|failed| {
+                let facts = agent.as_ref().map(|plugin| crate::start_log::plugin_facts(plugin, plugin.command()));
+                Failed { facts: facts.unwrap_or_default(), ..failed }
+            });
             *result.lock().unwrap_or_else(|p| p.into_inner()) = Some(outcome);
             done.store(true, Ordering::SeqCst);
         })?;
@@ -538,16 +552,17 @@ fn run_interactive(
 ) -> Result<String, Failed> {
     let lock = || running.lock().unwrap_or_else(|p| p.into_inner());
     if cancelled.load(Ordering::SeqCst) {
-        return Err(Failed::said(t("review.didNotFinish")));
+        return Err(Failed::said(STOPPED, t("review.didNotFinish")));
     }
     // Started without the lock, which cancelling takes (holding the engine's): it writes files and starts processes.
-    let live = agent.start(copy, prompt).map_err(|err| Failed::said(failure_text(&format!("{err:#}"))))?;
+    let live =
+        agent.start(copy, prompt).map_err(|err| Failed::said("not_started", failure_text(&format!("{err:#}"))))?;
     {
         let mut slot = lock();
         if cancelled.load(Ordering::SeqCst) {
             drop(slot);
             stop(Some(Running::Interactive(Box::new(live))));
-            return Err(Failed::said(t("review.didNotFinish")));
+            return Err(Failed::said(STOPPED, t("review.didNotFinish")));
         }
         *slot = Some(Running::Interactive(Box::new(live)));
     }
@@ -556,18 +571,18 @@ fn run_interactive(
         let mut slot = lock();
         // Cancelled.
         let Some(Running::Interactive(live)) = slot.as_mut() else {
-            return Err(Failed::said(t("review.didNotFinish")));
+            return Err(Failed::said(STOPPED, t("review.didNotFinish")));
         };
         let outcome = match live.step() {
-            Step::Working if started.elapsed() > TIMEOUT => Err(Failed::said(t("review.didNotFinish"))),
+            Step::Working if started.elapsed() > TIMEOUT => Err(Failed::said("timed_out", t("review.didNotFinish"))),
             Step::Working => {
                 drop(slot);
                 thread::sleep(Duration::from_millis(200));
                 continue;
             }
-            Step::Done(answer) if answer.is_empty() => Err(Failed::said(t("review.noOutput"))),
+            Step::Done(answer) if answer.is_empty() => Err(Failed::said("no_output", t("review.noOutput"))),
             Step::Done(answer) => Ok(answer),
-            Step::Failed(said) => Err(Failed::said(failure_text(&said))),
+            Step::Failed(said) => Err(Failed::said("agent_failed", failure_text(&said))),
         };
         let done = slot.take();
         drop(slot);
@@ -598,19 +613,22 @@ fn run(
     prefixes.dedup();
     let mut slot = running.lock().unwrap_or_else(|p| p.into_inner());
     if cancelled.load(Ordering::SeqCst) {
-        return Err(Failed::said(t("review.didNotFinish")));
+        return Err(Failed::said(STOPPED, t("review.didNotFinish")));
     }
     let (mut child, tree) = review.spawn().map_err(|err| {
         // Refused before it started (the files it needs could not be written): say why, in the user's language.
-        Failed::said(match err.get_ref().and_then(|e| e.downcast_ref::<duolo_core::UserError>()) {
-            Some(user) => format!("{}\n{}", t("review.didNotFinish"), user.localized()),
-            None => failure_text(&err.to_string()),
-        })
+        Failed::said(
+            "not_started",
+            match err.get_ref().and_then(|e| e.downcast_ref::<duolo_core::UserError>()) {
+                Some(user) => format!("{}\n{}", t("review.didNotFinish"), user.localized()),
+                None => failure_text(&err.to_string()),
+            },
+        )
     })?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         drop(slot);
         stop(Some(Running::Command { child, tree }));
-        return Err(Failed::said(t("review.didNotFinish")));
+        return Err(Failed::said(STOPPED, t("review.didNotFinish")));
     };
     *slot = Some(Running::Command { child, tree });
     drop(slot);
@@ -671,7 +689,15 @@ fn run(
             || failure_text(if err.trim().is_empty() { &out.text } else { &err }),
             |s| format!("{}\n{s}", t("review.didNotFinish")),
         ),
+        why: match (&status, &out.error) {
+            (None, _) if cancelled.load(Ordering::SeqCst) => STOPPED,
+            (None, _) if started.elapsed() > TIMEOUT => "timed_out",
+            (None, _) => STOPPED,
+            (_, Some(_)) => "agent_error",
+            (Some(_), None) => "agent_failed",
+        },
         error: out.error.clone(),
+        facts: Vec::new(),
     };
     match (status, out.answer.clone()) {
         (Some(status), Some(Ok(answer))) if status.success() && !answer.is_empty() => Ok(answer),
@@ -681,9 +707,11 @@ fn run(
             Ok(out.text.trim().to_string())
         }
         (Some(status), None) if stream.is_some() && status.success() && out.error.is_none() => {
-            Err(Failed::said(t("review.didNotFinish")))
+            Err(Failed::said("no_answer", t("review.didNotFinish")))
         }
-        (Some(status), _) if status.success() && out.error.is_none() => Err(Failed::said(t("review.noOutput"))),
+        (Some(status), _) if status.success() && out.error.is_none() => {
+            Err(Failed::said("no_output", t("review.noOutput")))
+        }
         _ => Err(failed(None)),
     }
 }

@@ -563,6 +563,7 @@ pub(crate) fn take_back_task(task: &Task, made: &[bool], fork: bool, project: Op
             if task.existing_branch {
                 if let Err(err) = duolo_git::remove_worktree(repo, checkout.worktree, false) {
                     eprintln!("kept {} of a task that wasn't added: {err:#}", checkout.worktree.display());
+                    duolo_core::errors::failed("worktree.remove", &err);
                 }
                 continue;
             }
@@ -958,6 +959,7 @@ pub struct Engine {
     /// Agents started with optional options (assigned session id, extra instructions) and still in the grace
     /// period: the options they were given.
     trying: HashMap<AgentKey, Vec<String>>,
+    pub(crate) start_log: crate::start_log::StartLog,
     /// 钩子命令用的程序（Duolo 自己，见 `duolo_core::hook`）；没设置时不装钩子。
     pub(crate) hook_program: Option<PathBuf>,
     /// 放 `duolo` 命令的目录，排在 Agent 的 PATH 最前面（见 [`Engine::set_cli_dir`]）。
@@ -1130,6 +1132,7 @@ impl Engine {
             reviewed_from: HashMap::new(),
             releases: HashMap::new(),
             trying: HashMap::new(),
+            start_log: Default::default(),
             hook_program: None,
             cli_dir: None,
             refused_options: HashMap::new(),
@@ -2246,6 +2249,7 @@ impl Engine {
     pub fn finish_close(&mut self, id: TaskId, result: Result<Closed>) -> Result<Closed> {
         self.closing.remove(&id);
         let closed = result?;
+        self.forget_starts(id);
         // The task's folder is gone: the agents' trust records for it go too (one still there, a task run in
         // the project folder, keeps them; see `Plugin::forget_trust`). Its hook events are not needed either.
         if let Some(task) = self.state.task(id) {
@@ -2809,6 +2813,7 @@ impl Engine {
                                 stopped.push((id, kind.clone(), account.clone(), cause));
                             }
                         }
+                        note_failed_review(id, &failed);
                         (false, failed.text)
                     }
                 };
@@ -3170,6 +3175,7 @@ impl Engine {
         spec.env.extend(self.tool_session(key));
         self.launch_env.insert(key, spec.env.clone());
         self.trust_folder(key);
+        self.log_start(key, &spec.program, &spec.args, resumed);
         let session = self.start_session(key, spec)?;
         if resumed {
             self.fresh_starts.remove(&key);
@@ -3383,6 +3389,9 @@ impl Engine {
 
     fn write_with(&mut self, key: AgentKey, bytes: &[u8], from_scroll: bool) -> Result<()> {
         self.user_typed_with(key, bytes, from_scroll);
+        if !from_scroll && crate::start_log::is_typed(bytes) {
+            self.typed_to(key);
+        }
         self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?.write(bytes)?;
         if !bytes.is_empty() {
             self.note_turn(key);
@@ -4125,6 +4134,21 @@ fn follow_up(task: &Task, queued: &HashMap<u32, HashSet<u32>>) -> Option<String>
     let settled = if items.is_empty() { String::new() } else { REVIEW_SETTLED.replace("{items}", &items.join("\n")) };
     let template = if rounds.last().is_some_and(|r| r.self_review) { REVIEW_AFTER_SELF } else { REVIEW_FOLLOW_UP };
     Some(template.replace("{findings}", &handed).replace("{settled}", &settled))
+}
+
+/// Notes a review that came to nothing: why, and which agent it was. What was said goes to `duolo.log` only.
+fn note_failed_review(id: TaskId, failed: &crate::review::Failed) {
+    // None: a command of the user's own.
+    let agent = failed.facts.iter().find(|(name, _)| *name == "agent").map_or("own_command", |(_, id)| id);
+    let said: Vec<&str> = failed.text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    let said: String = said.join(" / ").chars().take(1000).collect();
+    duolo_core::log::note(&format!("review of task {id} by {agent} failed ({}): {said}", failed.why));
+    if failed.why == crate::review::STOPPED {
+        return;
+    }
+    // Counted, not alerted about: most are the account's or the network's.
+    let name = format!("review.{agent}");
+    duolo_core::errors::failure_with(&name, "reviewFailed", Some(failed.why), failed.facts.clone());
 }
 
 /// The screen of an agent that exited right away says it does not take `option`: a line names it next to an

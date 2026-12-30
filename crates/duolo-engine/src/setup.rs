@@ -67,6 +67,7 @@ pub fn start_setup(
     };
     // Signing in to an account: in its folder (see `accounts.rs`).
     if let Some(account) = account.filter(|_| step == SetupStep::Login) {
+        plugin.share_named_files(account, set);
         plugin.run_as(account, set).launch(&mut args, &mut env);
     }
     let session = Session::spawn(SessionSpec {
@@ -180,6 +181,7 @@ fn start_with(
     if launch.paste.is_some() {
         return Err(UserError::CommandNotFound { program: plugin.command().into() }.into());
     }
+    plugin.share_named_files(account, set);
     plugin.run_as(account, set).launch(&mut launch.args, &mut launch.env);
     let session = Session::spawn(SessionSpec {
         program: launch.program,

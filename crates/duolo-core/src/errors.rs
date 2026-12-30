@@ -7,7 +7,7 @@
 //! exceptions are a panic message that is a literal in the source, and the system's error number in any other.
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::panic::PanicHookInfo;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -29,6 +29,9 @@ const MAX_FRAMES: usize = 64;
 const MAX_NAME: usize = 200;
 /// What was done last, kept for each record.
 const MAX_ACTIONS: usize = 20;
+/// As the server takes them (server/src/reports.ts).
+const MAX_FACTS: usize = 16;
+const MAX_FACT: usize = 40;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
@@ -43,6 +46,10 @@ pub struct Record {
     /// The commands run before it, latest last: their names in the source, never what they were given.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<String>,
+    /// What it happened with, for finding out why: the agent and its version, how it was started. Words and numbers of
+    /// Duolo's own choosing, like the rest; two errors that differ only here are the same error.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub facts: BTreeMap<String, String>,
     #[serde(flatten)]
     pub error: Error,
 }
@@ -57,6 +64,7 @@ impl Record {
             arch: std::env::consts::ARCH.into(),
             program,
             actions: Vec::new(),
+            facts: BTreeMap::new(),
             error,
         }
     }
@@ -171,7 +179,7 @@ impl Recorder {
         Self { program, log: Log::new(&paths.logs(), FILE), reports: Reports::new(paths), seen: Mutex::default() }
     }
 
-    fn record(&self, error: Error) {
+    fn record(&self, error: Error, facts: BTreeMap<String, String>) {
         let mut hasher = DefaultHasher::new();
         error.hash(&mut hasher);
         let times = {
@@ -192,7 +200,7 @@ impl Recorder {
         if !times.is_power_of_two() {
             return;
         }
-        let record = Record { actions: actions(), ..Record::new(self.program, error) };
+        let record = Record { actions: actions(), facts, ..Record::new(self.program, error) };
         self.keep(&record, times - times / 2, times == 1);
     }
 
@@ -292,8 +300,12 @@ pub fn forget(reports: &Reports) {
 
 /// Nothing happens before [`install`].
 fn record(error: Error) {
+    record_with(error, BTreeMap::new());
+}
+
+fn record_with(error: Error, facts: BTreeMap<String, String>) {
     if let Some(recorder) = RECORDER.get() {
-        recorder.record(error);
+        recorder.record(error, facts);
     }
 }
 
@@ -302,17 +314,42 @@ pub fn ui(error: UiError) {
     record(Error::Ui(bounded(error)));
 }
 
+/// Something an error happened with ([`Record::facts`]): its name, and a word or number.
+pub type Fact = (&'static str, String);
+
 /// Records that `name` (as the source calls it) failed with `err`, of which only the kind is kept.
 pub fn failed(name: &str, err: &anyhow::Error) {
+    failed_with(name, err, Vec::new());
+}
+
+/// As [`failed`], with what it happened with.
+pub fn failed_with(name: &str, err: &anyhow::Error, mut facts: Vec<Fact>) {
     let user = err.chain().find_map(|e| e.downcast_ref::<UserError>());
-    failure(name, user.map_or("internal", |e| e.code()), cause(err).as_deref());
+    let os_error = err.chain().find_map(|e| e.downcast_ref::<std::io::Error>()?.raw_os_error());
+    facts.extend(os_error.map(|code| ("os_error", code.to_string())));
+    failure_with(name, user.map_or("internal", |e| e.code()), cause(err).as_deref(), facts);
+}
+
+/// [`failed`] for an error that is no `anyhow` one.
+pub fn failed_std(name: &str, err: &(dyn std::error::Error + 'static)) {
+    let io = std::iter::successors(Some(err), |e| e.source()).find_map(|e| e.downcast_ref::<std::io::Error>());
+    let cause = io.map(|io| format!("io.{:?}", io.kind()));
+    let os_error = io.and_then(|io| io.raw_os_error()).map(|code| ("os_error", code.to_string()));
+    failure_with(name, "internal", cause.as_deref(), os_error.into_iter().collect());
 }
 
 /// As [`failed`], with the kind already told.
 pub fn failure(name: &str, code: &str, cause: Option<&str>) {
+    failure_with(name, code, cause, Vec::new());
+}
+
+/// As [`failure`], with what it happened with. A fact that isn't a word or number is left out.
+pub fn failure_with(name: &str, code: &str, cause: Option<&str>, facts: Vec<Fact>) {
     if is_name(name) && is_name(code) {
         let cause = cause.filter(|cause| is_name(cause)).map(Into::into);
-        record(Error::Failure { name: name.into(), code: code.into(), cause });
+        let facts = facts.into_iter().filter(|(name, value)| is_name(name) && is_fact(value)).take(MAX_FACTS);
+        let facts = facts.map(|(name, value)| (name.to_string(), value)).collect();
+        record_with(Error::Failure { name: name.into(), code: code.into(), cause }, facts);
     }
 }
 
@@ -339,9 +376,71 @@ fn earlier(version: Option<String>, error: Error) {
     }
 }
 
+/// Git's commands as Duolo runs them, the only words of a failed one that are kept: the rest names files and branches.
+const GIT: [&str; 42] = [
+    "add",
+    "apply",
+    "branch",
+    "cat-file",
+    "check-ignore",
+    "check-ref-format",
+    "checkout",
+    "clone",
+    "commit",
+    "commit-tree",
+    "config",
+    "diff",
+    "diff-files",
+    "diff-tree",
+    "fetch",
+    "for-each-ref",
+    "gc",
+    "init",
+    "log",
+    "ls-files",
+    "ls-remote",
+    "ls-tree",
+    "merge",
+    "merge-base",
+    "merge-tree",
+    "mv",
+    "push",
+    "read-tree",
+    "rebase",
+    "remote",
+    "restore",
+    "rev-list",
+    "rev-parse",
+    "show",
+    "stash",
+    "status",
+    "symbolic-ref",
+    "update-index",
+    "update-ref",
+    "var",
+    "worktree",
+    "write-tree",
+];
+
+/// The git command of `args`: the first word after git's own options. Any later one may be the user's.
+fn git_command(args: &str) -> &'static str {
+    let mut words = args.split_whitespace();
+    while let Some(word) = words.next() {
+        match word {
+            "-c" | "-C" => drop(words.next()),
+            option if option.starts_with('-') => {}
+            _ => return GIT.iter().find(|known| **known == word).copied().unwrap_or("other"),
+        }
+    }
+    "other"
+}
+
 /// The kind of error at the bottom of `err`, without its text.
 pub fn cause(err: &anyhow::Error) -> Option<String> {
     err.chain().find_map(|e| {
+        if let Some(UserError::GitFailed { command, .. }) = e.downcast_ref::<UserError>() {
+            return Some(format!("git.{}", git_command(command)));
+        }
         if let Some(io) = e.downcast_ref::<std::io::Error>() {
             return Some(format!("io.{:?}", io.kind()));
         }
@@ -374,6 +473,11 @@ fn is_name(text: &str) -> bool {
     text.len() <= 80
         && text.starts_with(|c: char| c.is_ascii_alphabetic())
         && text.chars().all(|c| c.is_ascii_alphanumeric() || "_.:-".contains(c))
+}
+
+/// A word or number: no spaces and no slashes, so no sentence and no path.
+fn is_fact(text: &str) -> bool {
+    !text.is_empty() && text.len() <= MAX_FACT && text.chars().all(|c| c.is_ascii_alphanumeric() || "_.:+-".contains(c))
 }
 
 fn panic_error(info: &PanicHookInfo<'_>) -> Error {
@@ -537,15 +641,51 @@ mod tests {
     }
 
     #[test]
+    fn a_git_failure_is_named_by_its_command_not_by_the_users_words() {
+        assert_eq!(git_command("commit -q -m Show status in the log"), "commit");
+        assert_eq!(git_command("-c core.quotepath=off --no-pager diff --stat"), "diff");
+        assert_eq!(git_command("my-alias status"), "other");
+        assert_eq!(git_command(""), "other");
+    }
+
+    #[test]
+    fn keeps_what_it_happened_with_and_no_text() {
+        for fact in ["codex", "0.180.0", "npm_shim", "2.1.0-beta+1", "255"] {
+            assert!(is_fact(fact), "{fact}");
+        }
+        for text in ["", "C:\\Users\\someone", "/home/someone", "my project", &"x".repeat(41)] {
+            assert!(!is_fact(text), "{text}");
+        }
+        let git = |command: &str| {
+            let failed = UserError::GitFailed { command: command.into(), detail: "secret".into() };
+            cause(&anyhow::Error::from(failed).context("making the task"))
+        };
+        assert_eq!(git("worktree add /home/someone/x -b secret").as_deref(), Some("git.worktree"));
+        assert_eq!(git("-c core.editor=true rebase secret").as_deref(), Some("git.rebase"));
+        assert_eq!(git("secret").as_deref(), Some("git.other"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let recorder = Recorder::new(&paths, Program::App);
+        let failure = || Error::Failure { name: "agent.start".into(), code: "internal".into(), cause: None };
+        let version = |v: &str| BTreeMap::from([("agent_version".to_string(), v.to_string())]);
+        recorder.record(failure(), version("1.0.0"));
+        recorder.record(failure(), version("2.0.0"));
+        let written = read(&paths);
+        assert_eq!(written.len(), 1, "the same error");
+        assert_eq!(written[0].facts, version("1.0.0"));
+    }
+
+    #[test]
     fn writes_the_same_error_once_and_stops_at_the_limit() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
         let recorder = Recorder::new(&paths, Program::App);
-        recorder.record(Error::Ui(ui_error(1)));
-        recorder.record(Error::Ui(ui_error(1)));
+        recorder.record(Error::Ui(ui_error(1)), BTreeMap::new());
+        recorder.record(Error::Ui(ui_error(1)), BTreeMap::new());
         assert_eq!(read(&paths).len(), 1);
         for line in 2..500 {
-            recorder.record(Error::Ui(ui_error(line)));
+            recorder.record(Error::Ui(ui_error(line)), BTreeMap::new());
         }
         assert_eq!(read(&paths).len(), MAX_PER_RUN);
     }
@@ -555,7 +695,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
         let recorder = Recorder::new(&paths, Program::App);
-        (0..9).for_each(|_| recorder.record(Error::UncleanExit));
+        (0..9).for_each(|_| recorder.record(Error::UncleanExit, BTreeMap::new()));
         assert_eq!(Reports::new(&paths).take().iter().map(|r| r.count).collect::<Vec<_>>(), [8]);
     }
 

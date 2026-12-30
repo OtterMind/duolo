@@ -1142,10 +1142,14 @@ impl Engine {
 
     /// 状态变化、等你选的提示，以及 Agent 准备好之后补发排队的消息。
     fn poll_agent_states(&mut self) {
+        self.tell_failed_exits();
         let keys: Vec<AgentKey> = self.sessions.keys().chain(self.chats.keys()).copied().collect();
         for key in keys {
             let status = self.agent_status(key);
             let code = status.code();
+            if let AgentStatus::Exited(exit) = status {
+                self.note_exit(key, exit);
+            }
             // At work: what it says goes into its record now, read as it comes rather than at the idle pace.
             if status == AgentStatus::Running {
                 if let Some(watch) = self.live.watchers.get(&key) {
@@ -3167,6 +3171,7 @@ impl Engine {
         }
         self.leave_form_to_user(key);
         self.hold_mine(key);
+        self.typed_to(key);
         self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?.write(bytes)
     }
 

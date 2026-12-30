@@ -122,6 +122,7 @@ pub fn serve(input: impl BufRead, output: impl std::io::Write + Send + 'static, 
 impl Server {
     /// Starts the background loops, and the agents that were running when the host restarted to update.
     pub fn start(host: Arc<HostState>, light: bool) -> Arc<Self> {
+        duolo_core::log::keep_notes();
         let server = Arc::new(Self {
             host,
             client: Mutex::default(),
@@ -350,6 +351,7 @@ impl Server {
                 Ok(message) => message,
                 Err(err) => {
                     eprintln!("serve: unreadable message: {err}");
+                    duolo_core::errors::failed_std("serve.message", &err);
                     continue;
                 }
             };

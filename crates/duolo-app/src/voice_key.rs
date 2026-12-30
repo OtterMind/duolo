@@ -181,6 +181,7 @@ pub fn start(app: AppHandle) {
         .build();
     if let Err(err) = app.plugin(plugin) {
         eprintln!("voice: cannot set up the shortcut: {err}");
+        duolo_core::errors::failed_std("voice.shortcut", &err);
         return;
     }
     thread::spawn(move || loop {

@@ -95,6 +95,9 @@ impl Engine {
     /// Asks which release of `kind` runs in `task`, before it is started there. Runs it: only where nothing else waits
     /// for the engine (`ops::start_agent` elsewhere).
     pub fn learn_release(&mut self, task: TaskId, kind: &AgentKind) {
+        if let Ok(reader) = self.account_reader(kind) {
+            reader.share_named_files();
+        }
         if let Some(ask) = self.release_ask(task, kind) {
             let answer = ask.answer();
             self.learned(ask, answer);

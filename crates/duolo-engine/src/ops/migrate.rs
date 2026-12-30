@@ -341,6 +341,7 @@ fn choose_accounts(engine: &Mutex<Engine>, used: &[(AgentKind, Account)]) {
         if starts_with_orcas(&engine, kind) {
             if let Err(err) = engine.choose_account(kind, &account.id()) {
                 eprintln!("cannot go on with Orca's account of {}: {err:#}", kind.0);
+                duolo_core::errors::failed("orca.account", &err);
             }
         }
     }

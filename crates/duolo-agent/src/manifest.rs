@@ -143,6 +143,9 @@ pub struct AccountSpec {
     /// Linked from a new account's folder to the default one (conversations and so on, `/` for one deeper): after
     /// switching accounts, earlier conversations are still there to go on with.
     pub share: Vec<String>,
+    /// Files a shared config names by a path relative to its folder: linked as well, or the agent looks for them in the
+    /// account's folder and doesn't start.
+    pub share_named: Option<ShareNamedSpec>,
     /// The files, or folders, in it that hold a sign-in and nothing the user would miss: removing the account deletes
     /// them. Everything else in the folder is kept (`removed-accounts/`), so one missing here leaves a sign-in behind,
     /// never loses data. An agent with several accounts declares this, `logout_args` or both.
@@ -233,6 +236,15 @@ pub struct InstructionsByFile {
     pub args: Vec<String>,
     /// The first version seen to read the file.
     pub since: String,
+}
+
+/// The strings at `keys` in the TOML `file` in the account's folder are paths of files. A key in a table is written with
+/// dots, `*` for a table of any name: `agents.*.config_file`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ShareNamedSpec {
+    pub file: String,
+    pub keys: Vec<String>,
 }
 
 /// Where the config names the model provider: a top-level `key` of the TOML `file` in the account's folder. A
@@ -1314,6 +1326,18 @@ impl Manifest {
                         .components()
                         .all(|part| matches!(part, std::path::Component::Normal(_)))),
                 "account.share needs relative paths within the account"
+            );
+            ensure!(
+                account.share_named.as_ref().is_none_or(|named| account.share.contains(&named.file)),
+                "account.share_named needs a file of account.share"
+            );
+            ensure!(
+                account
+                    .share_named
+                    .iter()
+                    .flat_map(|named| &named.keys)
+                    .all(|key| key.split('.').all(|k| !k.is_empty())),
+                "account.share_named.keys can't be empty"
             );
             ensure!(!account.checks_usage || account.usage.is_some(), "account.checks_usage needs account.usage");
             ensure!(

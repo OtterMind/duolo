@@ -138,6 +138,7 @@ pub fn start() {
             // Too slow the first time: what the user starts goes on with what there is.
             0 => {
                 eprintln!("shell env: no answer in {} s, going on without it", TIMEOUT.as_secs());
+                duolo_core::errors::failure("shell_env.read", "shellSlow", None);
                 duolo_core::process::settle_shell_env();
             }
             // Agents to resume waited for this one too.
@@ -148,6 +149,7 @@ pub fn start() {
             eprintln!("shell env: read in {} ms", started.elapsed().as_millis());
         } else {
             eprintln!("shell env: cannot read the login shell");
+            duolo_core::errors::failure("shell_env.read", "internal", Some("unanswered"));
         }
     });
 }
@@ -300,6 +302,7 @@ fn retry(cache: Option<PathBuf>) {
         std::thread::sleep(RETRY_EVERY);
     }
     eprintln!("shell env: cannot read PATH from the login shell");
+    duolo_core::errors::failure("shell_env.path", "internal", Some("unanswered"));
 }
 
 /// Where command-line tools are usually installed. Started from the Dock without the login shell read, PATH lacks them.

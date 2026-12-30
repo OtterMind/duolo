@@ -97,6 +97,7 @@ fn holders(root: &Path) -> (Vec<(PathBuf, Status)>, bool) {
                 Err(err) => {
                     silent |= err.is::<io::Error>();
                     eprintln!("holder {}: {err:#}", socket.display());
+                    duolo_core::errors::failed("holder.ask", &err);
                 }
             },
             Err(err) if err.kind() == io::ErrorKind::ConnectionRefused => {
@@ -107,6 +108,7 @@ fn holders(root: &Path) -> (Vec<(PathBuf, Status)>, bool) {
             Err(err) => {
                 silent = true;
                 eprintln!("holder {}: {err}", socket.display());
+                duolo_core::errors::failed_std("holder.ask", &err);
             }
         }
     }
@@ -187,6 +189,7 @@ impl Holder {
                     anyhow::bail!("the holder ended ({status})");
                 }
                 eprintln!("the holder ended ({status}); starting another");
+                duolo_core::errors::failure("holder.start", "holderEnded", None);
                 thread::sleep(START_AGAIN);
                 (socket, child) = start()?;
                 starts += 1;
@@ -291,6 +294,7 @@ impl Kept {
             let ids = terminals.iter().filter(|t| t.socket == socket).map(|t| t.terminal.id).collect();
             if let Err(err) = end(socket, ids) {
                 eprintln!("holder {}: {err:#}", socket.display());
+                duolo_core::errors::failed("holder.ask", &err);
                 all = false;
             }
         }
@@ -401,6 +405,7 @@ impl Link {
                 let ended = end(&socket, vec![id]);
                 if let Err(err) = &ended {
                     eprintln!("holder {}: {err:#}", socket.display());
+                    duolo_core::errors::failed("holder.ask", err);
                 }
                 ended.is_ok()
             }

@@ -78,7 +78,12 @@ impl Pending {
         if !self.is_ready(version) {
             return None;
         }
-        fs::read(self.dir.join(PACKAGE)).inspect_err(|err| eprintln!("update: cannot read the package: {err}")).ok()
+        fs::read(self.dir.join(PACKAGE))
+            .inspect_err(|err| {
+                eprintln!("update: cannot read the package: {err}");
+                duolo_core::errors::failed_std("update.read", err);
+            })
+            .ok()
     }
 
     fn is_ready(&self, version: &str) -> bool {
@@ -102,7 +107,8 @@ impl Pending {
         for name in [MANIFEST, PACKAGE] {
             match fs::remove_file(self.dir.join(name)) {
                 Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
-                    eprintln!("update: cannot remove the old package: {err}")
+                    eprintln!("update: cannot remove the old package: {err}");
+                    duolo_core::errors::failed_std("update.clear", &err);
                 }
                 _ => {}
             }

@@ -247,6 +247,7 @@ impl ModelTarget {
 
     /// Looks the list up: runs the agent, for seconds.
     fn look_up(&self) -> Result<ModelList> {
+        self.plugin.share_named_files(&self.account, &self.set);
         // An empty folder of its own: nothing of a project is read, and nothing is left in one.
         let dir = std::env::temp_dir().join(format!("duolo-models-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
@@ -400,6 +401,11 @@ impl ModelCache {
                     }
                     Err(err) => {
                         eprintln!("cannot list the models of {}: {err:#}", target.plugin.id());
+                        duolo_core::errors::failed_with(
+                            "models.list",
+                            &err,
+                            crate::start_log::plugin_facts(&target.plugin, target.plugin.command()),
+                        );
                         inner.failed.insert(key.clone(), Instant::now());
                     }
                 }
@@ -570,6 +576,7 @@ impl Engine {
         });
         if let Err(err) = dropped {
             eprintln!("task {} agent {}: cannot drop its model: {err:#}", key.task, key.agent);
+            duolo_core::errors::failed("models.drop", &err);
         }
         self.changes.raise();
     }

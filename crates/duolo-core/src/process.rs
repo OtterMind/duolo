@@ -1629,6 +1629,71 @@ fn behind_nvmd(program: &std::path::Path) -> Option<PathBuf> {
     candidates.into_iter().find(|path| path.is_file())
 }
 
+/// Where `program` was last found; the name as given when it wasn't. Looks for nothing: error records are written under
+/// the engine's lock, long after the start.
+fn last_found(program: &OsStr) -> PathBuf {
+    let known = found_cache().programs.get(program).and_then(|(_, path)| path.clone());
+    known.unwrap_or_else(|| PathBuf::from(program))
+}
+
+/// [`npm_shim`] with the node last found.
+fn last_shim(path: &std::path::Path) -> Option<(PathBuf, Option<PathBuf>)> {
+    shim_with(path, || Some(last_found(OsStr::new("node"))).filter(|node| node.is_file()))
+}
+
+/// How `program` is started, in a word for an error report: it says nothing of where it is. Looks for no program.
+pub fn launch_kind(program: impl AsRef<OsStr>) -> &'static str {
+    let path = last_found(program.as_ref());
+    let shim = last_shim(&path);
+    match () {
+        _ if is_batch_file(&path) && shim.is_none() => "batch",
+        _ if goes_through_cmd(&path, shim.as_ref()) => "through_cmd",
+        _ if shim.is_some() => "npm_shim",
+        _ => "program",
+    }
+}
+
+/// What put `program` (or the node it runs on) where it is, in a word for an error report: a version manager or an
+/// installer known by its folder's name. The rest are `other`: a folder's name may be the user's.
+/// Looks for no program.
+pub fn comes_from(program: impl AsRef<OsStr>) -> &'static str {
+    let path = last_found(program.as_ref());
+    let runs_on = last_shim(&path).map(|(node, _)| node);
+    // On Windows the node an npm shim runs may be nvm-desktop's though the shim isn't.
+    let node = (cfg!(windows) && is_batch_file(&path)).then(|| last_found(OsStr::new("node")));
+    manager_of([node.as_deref(), Some(&path), runs_on.as_deref()].into_iter().flatten())
+}
+
+fn manager_of<'a>(paths: impl Iterator<Item = &'a std::path::Path>) -> &'static str {
+    const FOLDERS: [(&str, &str); 18] = [
+        (".nvmd", "nvmd"),
+        (".volta", "volta"),
+        ("volta", "volta"),
+        (".nvm", "nvm"),
+        ("nvm", "nvm"),
+        ("nvm4w", "nvm"),
+        ("fnm", "fnm"),
+        ("fnm_multishells", "fnm"),
+        ("mise", "mise"),
+        (".asdf", "asdf"),
+        (".bun", "bun"),
+        ("pnpm", "pnpm"),
+        ("scoop", "scoop"),
+        ("chocolatey", "chocolatey"),
+        ("homebrew", "homebrew"),
+        ("Cellar", "homebrew"),
+        ("WindowsApps", "store"),
+        ("WinGet", "winget"),
+    ];
+    let known = |path: &std::path::Path| {
+        path.components().find_map(|part| {
+            let part = part.as_os_str();
+            FOLDERS.iter().find(|(folder, _)| part.eq_ignore_ascii_case(folder)).map(|(_, name)| *name)
+        })
+    };
+    paths.into_iter().find_map(known).unwrap_or("other")
+}
+
 /// `text` can go on a command line as one argument, next to `others`. False only where the system would refuse to start
 /// the program: Windows takes 32,767 characters for the whole line, Linux 128 KB for one argument, macOS 1 MB for all
 /// of them and the variables.
@@ -1660,6 +1725,13 @@ pub fn known_through_cmd(program: impl AsRef<OsStr>) -> bool {
 /// native programs don't take for one quote (Claude Code 2.1.113 to 2.1.220 or later): `--mcp-config`'s JSON came
 /// apart and it didn't start. None for any other file, and on other systems.
 pub fn npm_shim(program: &std::path::Path) -> Option<(PathBuf, Option<PathBuf>)> {
+    shim_with(program, || find_to_run(OsStr::new("node")))
+}
+
+fn shim_with(
+    program: &std::path::Path,
+    find_node: impl FnOnce() -> Option<PathBuf>,
+) -> Option<(PathBuf, Option<PathBuf>)> {
     if !cfg!(windows) {
         return None;
     }
@@ -1679,7 +1751,7 @@ pub fn npm_shim(program: &std::path::Path) -> Option<(PathBuf, Option<PathBuf>)>
     if is_exe(&target.to_string_lossy()) {
         return Some((target, None));
     }
-    let node = Some(dir.join("node.exe")).filter(|n| n.is_file()).or_else(|| find_to_run(OsStr::new("node")))?;
+    let node = Some(dir.join("node.exe")).filter(|n| n.is_file()).or_else(find_node)?;
     let node = behind_nvmd(&node).unwrap_or(node);
     // A version manager's `node.cmd`: started directly it is cmd.exe all the same.
     (!is_batch_file(&node)).then_some((node, Some(target)))
@@ -2374,6 +2446,26 @@ mod tests {
         if !cfg!(windows) {
             assert_eq!(npm_shim(std::path::Path::new("/usr/local/bin/claude.cmd")), None);
         }
+    }
+
+    /// Asked under the engine's lock, long after the start.
+    #[test]
+    fn telling_how_a_program_was_started_looks_for_none() {
+        find("sh");
+        found_cache().programs.get_mut(OsStr::new("sh")).unwrap().0 = Instant::now() - JUST_FOUND * 2;
+        let before = slow_calls();
+        for program in ["sh", "duolo-never-looked-for"] {
+            assert_eq!((launch_kind(program), comes_from(program)), ("program", "other"));
+        }
+        assert_eq!(slow_calls(), before);
+    }
+
+    #[test]
+    fn names_a_version_manager_and_no_folder_of_the_users() {
+        let of = |paths: &[&str]| manager_of(paths.iter().map(std::path::Path::new));
+        assert_eq!(of(&["/home/a/.nvmd/bin/node", "/opt/homebrew/bin/codex"]), "nvmd");
+        assert_eq!(of(&["/home/a/.nvm/versions/node/v22/bin/codex"]), "nvm");
+        assert_eq!(of(&["/home/volta-fan/secret/bin/codex"]), "other");
     }
 
     #[test]

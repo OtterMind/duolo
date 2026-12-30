@@ -194,6 +194,11 @@ impl Plugin {
         self
     }
 
+    /// What an error record calls it: its id only where it ships with Duolo. Any other's is what the user called it.
+    pub fn reported_id(&self) -> &str {
+        self.package.map_or("custom", |_| self.id())
+    }
+
     /// The built-in package backing this adapter, including local configuration overrides.
     pub fn package(&self) -> Option<&'static str> {
         self.package
@@ -884,6 +889,33 @@ impl Plugin {
         accounts::prepare(dir, &default, spec.map(|a| a.share.as_slice()).unwrap_or_default())
     }
 
+    /// Links what the shared config names for `account`, when it is one of Duolo's own profiles. That may have changed
+    /// since the account was added, by a tool that sets the agent up: before each run. Reads files: not under the
+    /// engine's lock.
+    #[cfg(not(unix))]
+    pub fn share_named_files(&self, _: &Account, _: &UserEnv) {}
+
+    #[cfg(unix)]
+    pub fn share_named_files(&self, account: &Account, set: &UserEnv) {
+        let Some(spec) = &self.manifest.account else { return };
+        let (Some(named), Some(dir), accounts::AccountSource::Duolo) =
+            (&spec.share_named, &account.dir, &account.source)
+        else {
+            return;
+        };
+        if let Err(err) = accounts::share_named(dir, &self.default_folder(set), named, &spec.sign_in) {
+            eprintln!("cannot share what {} names in {}: {err}", named.file, dir.display());
+            duolo_core::errors::failed_std("accounts.share", &err);
+        }
+    }
+
+    /// [`Plugin::share_named_files`] for all the profiles in `own_root`.
+    pub fn share_named_in(&self, own_root: &Path, set: &UserEnv) {
+        if self.manifest.account.as_ref().is_some_and(|a| a.share_named.is_some()) {
+            accounts::own(own_root).iter().for_each(|account| self.share_named_files(account, set));
+        }
+    }
+
     /// Older profiles may predate the first session. Only backfill explicitly shared directories in Duolo's
     /// own profiles, leaving optional files and externally managed accounts alone.
     #[cfg(unix)]
@@ -898,6 +930,7 @@ impl Plugin {
             for name in directories.clone() {
                 if let Err(err) = accounts::share_path(&dir, &default, name) {
                     eprintln!("cannot restore shared directory in {}: {err}", dir.display());
+                    duolo_core::errors::failed_std("accounts.share", &err);
                 }
             }
         }
@@ -2058,6 +2091,7 @@ impl Plugin {
         for name in &spec.sign_in {
             if let Err(err) = accounts::delete_in(folder, name) {
                 eprintln!("cannot delete {name} of a removed {} account: {err}", self.id());
+                duolo_core::errors::failed_std("accounts.delete", &err);
             }
         }
     }
@@ -3837,6 +3871,43 @@ disable = ["--disable", "{feature}"]
             assert!(link.status.success(), "{link:?}");
         }
         assert!(!apart(&app) && !apart(&duolo));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_as_another_account_finds_what_the_config_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, own) = (dir.path().join("default"), dir.path().join("1"));
+        std::fs::create_dir_all(&home).unwrap();
+        let codex = crate::Registry::builtin().get(&AgentKind("codex".into())).unwrap().clone();
+        let mut settings = duolo_core::Settings::default();
+        let vars = [("CODEX_HOME".to_string(), home.display().to_string())];
+        settings.agent_env.insert("codex".into(), vars.into_iter().collect());
+        let set = settings.env_for("codex");
+        std::fs::write(home.join("config.toml"), "model = \"m\"\n").unwrap();
+        codex.prepare_account(&own, &set).unwrap();
+        // A tool sets Codex up after the account was added.
+        std::fs::write(home.join("config.toml"), "model_catalog_json = \"tool-models.json\"\n").unwrap();
+        std::fs::write(home.join("tool-models.json"), "{}").unwrap();
+        let account = |source| Account { dir: Some(own.clone()), source };
+        codex.share_named_files(&account(crate::AccountSource::App("Orca".into())), &set);
+        assert!(!own.join("tool-models.json").exists(), "another app's");
+        codex.share_named_in(dir.path(), &set);
+        assert!(own.join("tool-models.json").is_file());
+
+        // Its sign-in stays the account's own, whatever the config says.
+        std::fs::write(home.join("auth.json"), "default's").unwrap();
+        std::os::unix::fs::symlink(home.join("auth.json"), home.join("alias.json")).unwrap();
+        std::fs::hard_link(home.join("auth.json"), home.join("same.json")).unwrap();
+        std::fs::write(home.join("env.json"), "a server's").unwrap();
+        let config = "model_catalog_json = \"auth.json\"\nmodel_instructions_file = \"alias.json\"\n\
+                      experimental_compact_prompt_file = \"same.json\"\n\
+                      [mcp_servers.local.env]\nconfig_file = \"env.json\"\n";
+        std::fs::write(home.join("config.toml"), config).unwrap();
+        codex.share_named_in(dir.path(), &set);
+        for name in ["auth.json", "alias.json", "same.json", "env.json"] {
+            assert!(own.join(name).symlink_metadata().is_err(), "{name}");
+        }
     }
 
     #[test]

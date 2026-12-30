@@ -1,4 +1,3 @@
-• Tapping a notification while another task is open now opens the right task.
-• Switch the account Duolo Bot uses from the message box, with your account names and order from the desktop.
-• Pairing works on the first scan.
-• Review findings are a plain list, and you can select them all at once.
+• After you send a message, its words no longer stay in the input under the hint, also when dictated.
+• The keyboard closes after sending in a task, as with Duolo Bot.
+• A simpler hint in the task's message box.

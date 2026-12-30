@@ -59,6 +59,7 @@ Developer ID Application 证书签名，再交给苹果公证，下载后能直�
 ### 自动更新
 
 已装的 Duolo 用 Tauri 的更新插件（tauri-plugin-updater）更新：启动半分钟后和以后每 6 小时在后台查一次
+国内镜像 `https://dl.ottermind.cn/updater/latest.json`，镜像取不到时查
 `https://github.com/OtterMind/duolo/releases/latest/download/latest.json`（没查成、没下载成的半小时后再试，设置的"关于"里能关掉），
 查到新版本就在后台下载，用 `tauri.conf.json` 里 `plugins.updater.pubkey` 的公钥校验签名，存到 `~/.duolo/updates/`；
 存好了才在侧边栏底部的齿轮旁边多一个小图标，打开窗口时问要不要重启。运行中绝不自动重启（Agent 可能在干活）：
@@ -76,6 +77,18 @@ Developer ID Application 证书签名，再交给苹果公证，下载后能直�
 - 清单里没有的情况查不到更新包，设置的"关于"里退回到按 GitHub 最新版本提示、打开下载页：Linux 用 deb 装的
   （只有 AppImage 能自动更新）、Windows 用 msi 装的（自动更新换的是 NSIS 安装包）。
 - 开发版（debug 构建）不检查也不安装，免得把开发中的程序换成发布版。
+
+### 自动更新的国内镜像
+
+草稿正式发布后，**Mirror updater to OSS** 工作流（`.github/workflows/mirror-oss.yml`）把 `latest.json` 和它指向的安装包传到阿里云 OSS
+（桶 `duolo` 的 `updater/`，CDN 域名 `dl.ottermind.cn`），只改清单里的下载地址，包和签名不变：
+
+- 只同步 GitHub 当前的 latest 正式版；预览版和旧版本跳过，不报错。
+- 先传安装包，确认公网能下载，再传清单。失败不影响 GitHub 上的发布；镜像会停在上一个版本，已装的 Duolo 也就暂时查不到新版本，
+  所以要重跑：Actions → Mirror updater to OSS → Run workflow，填标签。发布后又改过 `latest.json`（例如晚补 Windows 条目）、撤回了版本时也要重跑。
+- 用 `OSS_KEY_ID`、`OSS_KEY_SECRET` 两个 Secrets：一个 RAM 用户的 AccessKey，能写 `updater/*`、设置文件的读写权限（`oss:PutObjectAcl`）、
+  刷新 CDN（`cdn:RefreshObjectCaches`）。
+- 桶是私有的，只有传上去的文件设成公共读，所以这个桶的"阻止公共访问"要关着。
 
 ## Windows 版
 

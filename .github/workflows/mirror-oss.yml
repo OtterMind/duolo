@@ -4,12 +4,16 @@
 # manifest already points at, rewrites only their URLs to the mirror, and uploads the
 # bytes unchanged — the Tauri signatures are over the bytes, so they keep verifying.
 #
+# Only GitHub's latest release is mirrored. Clients ask the mirror first, so a preview or an
+# older version there would reach everyone; those are skipped, without an error.
+#
 # Layout on the bucket (kept parallel to GitHub's releases/download/<tag>/<file>):
 #   oss://<bucket>/updater/<tag>/<file>   the packages (immutable, long cache)
 #   oss://<bucket>/updater/latest.json    the manifest (no-cache, refreshed each release)
 #
-# One-time setup (see docs): a RAM user whose AccessKey can write this bucket's
-# updater/* and refresh the CDN, stored as the OSS_KEY_ID / OSS_KEY_SECRET secrets.
+# One-time setup (docs/release.md): a RAM user whose AccessKey can write this bucket's
+# updater/*, set the ACL of what it writes and refresh the CDN, stored as the OSS_KEY_ID /
+# OSS_KEY_SECRET secrets.
 name: Mirror updater to OSS
 
 on:
@@ -18,74 +22,134 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to mirror, e.g. v0.2.54
+        description: Release tag to mirror (GitHub's latest release), e.g. v0.2.54
         required: true
 
+# One at a time, whatever the tag: they all write the same latest.json.
 concurrency:
-  group: mirror-oss-${{ github.event.release.tag_name || inputs.tag }}
+  group: mirror-oss
   cancel-in-progress: false
+
+# The tools below come from outside GitHub: they get no way to change the repository or its releases.
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  OSS_BUCKET: duolo
+  OSS_ENDPOINT: oss-cn-beijing.aliyuncs.com
+  MIRROR_HOST: https://dl.ottermind.cn/updater
 
 jobs:
   mirror:
+    if: ${{ !github.event.release.prerelease }}
     runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      OSS_BUCKET: duolo
-      OSS_ENDPOINT: oss-cn-beijing.aliyuncs.com
-      MIRROR_HOST: https://dl.ottermind.cn/updater
-      OSS_KEY_ID: ${{ secrets.OSS_KEY_ID }}
-      OSS_KEY_SECRET: ${{ secrets.OSS_KEY_SECRET }}
+    timeout-minutes: 60
     steps:
-      - name: Resolve the tag
+      - name: Check that it is the latest release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          tag="${{ github.event.release.tag_name || inputs.tag }}"
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "bad tag: $tag"; exit 1; }
-          echo "TAG=$tag" >> "$GITHUB_ENV"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::notice::$TAG is not a stable desktop release: not mirrored"; exit 0; }
+          # GitHub can take a moment to call a release just published the latest.
+          for wait in 0 5 10 20 30; do
+            sleep "$wait"
+            latest=$(gh release view --json tagName --jq .tagName || true)
+            if [ "$latest" = "$TAG" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          done
+          [ -n "$latest" ] || { echo "::error::Cannot ask GitHub for the latest release"; exit 1; }
+          echo "::notice::The latest release is $latest: $TAG is not mirrored"
 
       - name: Download the manifest and the packages it points at
+        if: steps.latest.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           mkdir -p out && cd out
-          gh release download "$TAG" -R "$GH_REPO" -p latest.json --clobber
+          get() {
+            for wait in 5 15 30 0; do
+              gh release download "$TAG" -p "$1" --clobber && return
+              sleep "$wait"
+            done
+            echo "::error::Cannot download $1 of $TAG"
+            return 1
+          }
+          get latest.json
           jq -e --arg v "${TAG#v}" '.version == $v and (.platforms | length) > 0' latest.json
           # The exact files the manifest serves (darwin aarch64/x86_64 share one archive).
           jq -r '.platforms[].url | split("/") | last' latest.json | sort -u > files.txt
-          while read -r f; do
-            [ -n "$f" ] && gh release download "$TAG" -R "$GH_REPO" -p "$f" --clobber
-          done < files.txt
-          echo "mirroring:"; cat files.txt
-
-      - name: Rewrite the manifest URLs to the mirror (bytes/signatures unchanged)
-        run: |
-          cd out
+          while read -r f; do get "$f"; done < files.txt
+          # Only the URLs change: the signatures are over the bytes.
           jq --arg b "$MIRROR_HOST/$TAG" '
             .platforms |= with_entries(.value.url = ($b + "/" + (.value.url | split("/") | last)))
           ' latest.json > latest.mirror.json
           cat latest.mirror.json
 
-      - name: Install ossutil
+      - name: Install ossutil and the Aliyun CLI
+        if: steps.latest.outputs.ok == 'true'
         run: |
-          curl -fsSL -o ossutil64 https://gosspublic.alicdn.com/ossutil/1.7.19/ossutil64
+          get() { curl -fsSL --retry 5 --retry-all-errors -o "$1" "$2" && echo "$3  $1" | sha256sum -c -; }
+          get ossutil.zip https://gosspublic.alicdn.com/ossutil/1.7.19/ossutil-v1.7.19-linux-amd64.zip \
+            dcc512e4a893e16bbee63bc769339d8e56b21744fd83c8212a9d8baf28767343
+          unzip -p ossutil.zip ossutil-v1.7.19-linux-amd64/ossutil64 > ossutil64
           chmod +x ossutil64
-          ./ossutil64 config -e "$OSS_ENDPOINT" -i "$OSS_KEY_ID" -k "$OSS_KEY_SECRET" >/dev/null
-
-      - name: Upload packages (immutable), then the manifest (no-cache)
-        run: |
-          cd out
-          while read -r f; do
-            [ -n "$f" ] || continue
-            ../ossutil64 cp -f "$f" "oss://$OSS_BUCKET/updater/$TAG/$f" \
-              --meta "Cache-Control:public, max-age=31536000, immutable"
-          done < files.txt
-          # The manifest lives at a stable path, so it must never be served stale.
-          ../ossutil64 cp -f latest.mirror.json "oss://$OSS_BUCKET/updater/latest.json" \
-            --meta "Cache-Control:no-cache"
-
-      - name: Refresh the CDN for the manifest
-        run: |
-          curl -fsSL -o aliyun.tgz https://aliyuncli.alicdn.com/aliyun-cli-linux-latest-amd64.tgz
+          get aliyun.tgz https://aliyuncli.alicdn.com/aliyun-cli-linux-3.7.7-amd64.tgz \
+            9eccdb6756e624484e61c719c0e01ae40f1386a193ddd1d91a6da82fb7a09ca2
           tar -xzf aliyun.tgz
+
+      # The bucket is private: only the files uploaded here are made readable by everyone.
+      - name: Upload the packages (immutable)
+        if: steps.latest.outputs.ok == 'true'
+        env:
+          OSS_KEY_ID: ${{ secrets.OSS_KEY_ID }}
+          OSS_KEY_SECRET: ${{ secrets.OSS_KEY_SECRET }}
+        run: |
+          ./ossutil64 config -e "$OSS_ENDPOINT" -i "$OSS_KEY_ID" -k "$OSS_KEY_SECRET" >/dev/null
+          while read -r f; do
+            ./ossutil64 cp -f "out/$f" "oss://$OSS_BUCKET/updater/$TAG/$f" --acl public-read \
+              --meta "Cache-Control:public, max-age=31536000, immutable"
+          done < out/files.txt
+
+      # Before the manifest: clients are never sent to a package they can't get.
+      - name: Check that everyone can download the packages
+        if: steps.latest.outputs.ok == 'true'
+        run: |
+          while read -r f; do
+            size=$(stat -c %s "out/$f")
+            for wait in 5 15 30 0; do
+              served=$(curl -fsSI "$MIRROR_HOST/$TAG/$f" | tr -d '\r' | awk 'tolower($1) == "content-length:" { print $2 }' || true)
+              [ "$served" != "$size" ] || break
+              sleep "$wait"
+            done
+            [ "$served" = "$size" ] || { echo "::error::$MIRROR_HOST/$TAG/$f serves '${served:-nothing}', not $size bytes"; exit 1; }
+            echo "$f: $size bytes"
+          done < out/files.txt
+
+      - name: Upload the manifest (no-cache) and refresh the CDN
+        if: steps.latest.outputs.ok == 'true'
+        env:
+          OSS_KEY_ID: ${{ secrets.OSS_KEY_ID }}
+          OSS_KEY_SECRET: ${{ secrets.OSS_KEY_SECRET }}
+        run: |
+          # The manifest lives at a stable path, so it must never be served stale.
+          ./ossutil64 cp -f out/latest.mirror.json "oss://$OSS_BUCKET/updater/latest.json" --acl public-read \
+            --meta "Cache-Control:no-cache"
           ./aliyun configure set --profile mirror --mode AK \
             --access-key-id "$OSS_KEY_ID" --access-key-secret "$OSS_KEY_SECRET" --region cn-hangzhou
+          # The next step tells whether the new manifest is served, refreshed or not.
           ./aliyun cdn RefreshObjectCaches --profile mirror \
-            --ObjectPath "$MIRROR_HOST/latest.json" --ObjectType File
+            --ObjectPath "$MIRROR_HOST/latest.json" --ObjectType File ||
+            echo "::warning::Cannot refresh the CDN: does the RAM user have the permission?"
+
+      - name: Check that the mirror serves the new manifest
+        if: steps.latest.outputs.ok == 'true'
+        run: |
+          for wait in 10 20 30 60 60 60 0; do
+            if curl -fsS "$MIRROR_HOST/latest.json" | cmp - out/latest.mirror.json; then exit 0; fi
+            sleep "$wait"
+          done
+          echo "::error::$MIRROR_HOST/latest.json is not the manifest of $TAG"
+          exit 1

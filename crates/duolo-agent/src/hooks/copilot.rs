@@ -102,7 +102,7 @@ mod tests {
     fn copilot_hooks_are_a_file_of_duolos_own() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("hooks/duolo.json");
-        let command = super::super::shared_command(&dir.path().join("Duolo Test"));
+        let command = super::super::shared_command(&dir.path().join("Duolo Test"), false);
         let events = [("SessionStart", None), ("Notification", Some("permission_prompt"))];
         Copilot.install(&file, &command, &events).unwrap();
         let first = std::fs::read_to_string(&file).unwrap();

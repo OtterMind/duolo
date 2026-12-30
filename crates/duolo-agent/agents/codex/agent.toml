@@ -172,6 +172,8 @@ file = ".codex/hooks.json"
 env = "CODEX_HOME"
 env_file = "hooks.json"
 approve = "codex"
+# 0.180.0 ran them in PowerShell on Windows, where a quoted program failed with "hook exited with code 1".
+powershell = true
 events = { SessionStart = "0.133.0", PermissionRequest = "0.133.0", PreToolUse = "0.133.0", PostToolUse = "0.133.0" }
 matchers = { PreToolUse = "^request_user_input$", PostToolUse = "^request_user_input$" }
 

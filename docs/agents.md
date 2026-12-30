@@ -269,6 +269,7 @@ args = ["--settings", "{settings}"]   # Pass settings at launch, or use file bel
 # env_file = "hooks.json"
 # approve = "codex"         # Record approval of Duolo's own hooks (codex or hermes, see Approval).
 # approve_file = "../toy.toml"  # With codex: where it is recorded, relative to the hooks file's folder (default config.toml there).
+# powershell = true        # On Windows it may run its hooks in PowerShell, which takes a quoted program for a text: Duolo's command is written for both that and cmd.exe. Codex declares this
 # private_server = { flag = "--standalone", since = "2.0.0", server_flag = "--server" }
 # Use a per-task server for terminal hooks from this version on, unless the user chose a server.
 # Minimum versions per event. Skip events on older or unknown versions.

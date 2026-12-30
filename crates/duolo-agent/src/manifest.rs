@@ -983,6 +983,9 @@ pub struct HooksSpec {
     /// left out (Codex: `config.toml`).
     #[serde(default)]
     pub approve_file: Option<String>,
+    /// On Windows it may run hook commands in PowerShell, not only in cmd.exe: Duolo's is written for both.
+    #[serde(default)]
+    pub powershell: bool,
     /// Run the hook host with this task's environment when the agent normally uses a shared service.
     #[serde(default)]
     pub private_server: Option<PrivateServer>,

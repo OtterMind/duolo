@@ -120,9 +120,12 @@ const MARK: &str = ": duolo-hook;";
 
 /// The command of a hook merged into an agent's own file. It runs for that agent outside Duolo too, so it does
 /// nothing there (no `DUOLO_HOOK_DIR`), nor when this program has gone (moved, uninstalled); it reads its input
-/// all the same, for the agent not to wait on it.
-pub(crate) fn shared_command(program: &Path) -> String {
+/// all the same, for the agent not to wait on it. `powershell`: see `HooksSpec::powershell`.
+pub(crate) fn shared_command(program: &Path, powershell: bool) -> String {
     let program = program.display().to_string();
+    if cfg!(windows) && powershell {
+        return any_windows_shell(&program, std::env::var("SystemRoot").ok().as_deref());
+    }
     if cfg!(windows) {
         // cmd.exe: no such check; the program itself does nothing without the variable.
         return format!("\"{program}\" {}", duolo_core::hook::HOOK_ARG);
@@ -135,8 +138,22 @@ pub(crate) fn shared_command(program: &Path) -> String {
     )
 }
 
+/// The hook command as both PowerShell and cmd.exe run it (as Orca writes Codex's; checked on 0.180.0 with spaces,
+/// `&`, brackets and Chinese in the folder's name). PowerShell takes a quoted program for a text, so the path goes bare,
+/// or through cmd.exe where it can't: `--%` has PowerShell pass the rest on as it is, and `@` keeps cmd.exe from
+/// dropping the quotes.
+fn any_windows_shell(program: &str, windows: Option<&str>) -> String {
+    let arg = duolo_core::hook::HOOK_ARG;
+    let bare = |path: &str| path.chars().all(|c| c.is_alphanumeric() || r"\/:._-".contains(c));
+    if bare(program) {
+        return format!("{program} {arg}");
+    }
+    let windows = windows.filter(|dir| !dir.is_empty() && bare(dir)).unwrap_or(r"C:\Windows");
+    format!("{windows}\\System32\\cmd.exe --% /d /v:off /c @\"{program}\" {arg}")
+}
+
 fn is_ours(command: &str) -> bool {
-    command.starts_with(MARK) || (cfg!(windows) && command.ends_with(&format!("\" {}", duolo_core::hook::HOOK_ARG)))
+    command.starts_with(MARK) || (cfg!(windows) && command.ends_with(&format!(" {}", duolo_core::hook::HOOK_ARG)))
 }
 
 /// Where Duolo's hook went in an agent's file: the event, and the places of its group and handler there.
@@ -257,10 +274,11 @@ impl CodexApproval {
 
 impl Approval for CodexApproval {
     fn approve(&self, home: &Path, file: &Path, record: Option<&Path>, placed: &[Placed]) -> Result<()> {
-        // Codex names the file by its folder's real path.
-        let real = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+        // Codex names the file by its folder's real path, on Windows as `C:\…`: another way of writing it and it asks
+        // the user to review the hooks, with the request waiting behind that.
+        let real = duolo_core::paths::real(home).unwrap_or_else(|| home.to_path_buf());
         let name = file.file_name().context("hooks file has no name")?;
-        let source = real.join(name).display().to_string().replace('\\', "/");
+        let source = real.join(name).display().to_string();
         let config = record.map_or_else(|| home.join("config.toml"), Path::to_path_buf);
         retrying(|| {
             let before = match std::fs::read_to_string(&config) {
@@ -312,7 +330,13 @@ fn canonical(value: &Value) -> Value {
 /// `text` with the TOML table under `header` replaced by `body` (up to the next table), or `body` added at the end.
 fn with_section(text: &str, header: &str, body: &str) -> String {
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let Some(start) = lines.iter().position(|l| l.trim_end() == header) else {
+    // Codex may quote the name another way.
+    let table = header.parse::<toml::Table>().ok();
+    let same = |line: &str| {
+        line.trim_end() == header
+            || line.trim_start().starts_with('[') && table.is_some() && line.parse::<toml::Table>().ok() == table
+    };
+    let Some(start) = lines.iter().position(|l| same(l)) else {
         let mut out = text.trim_end_matches('\n').to_string();
         if !out.is_empty() {
             out.push_str("\n\n");
@@ -343,7 +367,7 @@ mod tests {
         std::fs::write(&program, "#!/bin/sh\necho \"ran $1\"\n").unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let command = shared_command(&program);
+        let command = shared_command(&program, false);
         assert!(is_ours(&command));
         let run = |env: Option<&str>, program_there: bool| {
             if !program_there {
@@ -431,8 +455,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(home.path().join("config.toml.duolo-backup")).unwrap(), original);
         let text = std::fs::read_to_string(&config).unwrap();
         let table: toml::Table = text.parse().unwrap();
-        let real =
-            std::fs::canonicalize(home.path()).unwrap().join("hooks.json").display().to_string().replace('\\', "/");
+        let real = duolo_core::paths::real(home.path()).unwrap().join("hooks.json").display().to_string();
         let state = &table["hooks"]["state"][&format!("{real}:pre_tool_use:1:0")];
         assert_eq!(
             state["trusted_hash"].as_str(),
@@ -453,9 +476,21 @@ mod tests {
         let record = folder.join("../agent.toml");
         CodexApproval.approve(&folder, &folder.join("hooks.json"), Some(&record), &placed).unwrap();
         let table: toml::Table = std::fs::read_to_string(home.path().join("agent.toml")).unwrap().parse().unwrap();
-        let file = std::fs::canonicalize(&folder).unwrap().join("hooks.json").display().to_string().replace('\\', "/");
+        let file = duolo_core::paths::real(&folder).unwrap().join("hooks.json").display().to_string();
         assert_eq!(table["hooks"]["state"][&format!("{file}:session_start:0:0")]["enabled"].as_bool(), Some(true));
         assert!(!folder.join("config.toml").exists());
+    }
+
+    #[test]
+    fn a_hook_command_for_any_windows_shell_starts_with_no_quote() {
+        let command = |program: &str| any_windows_shell(program, Some(r"D:\Windows"));
+        assert_eq!(command(r"C:\Users\用户\Duolo\Duolo.exe"), r"C:\Users\用户\Duolo\Duolo.exe __hook");
+        for folder in ["Jo Smith", "R&D", "a(1)", "it's"] {
+            let program = format!(r"C:\Users\{folder}\Duolo.exe");
+            let through = format!(r#"D:\Windows\System32\cmd.exe --% /d /v:off /c @"{program}" __hook"#);
+            assert_eq!(command(&program), through);
+        }
+        assert!(any_windows_shell(r"C:\a b", None).starts_with(r"C:\Windows\System32\cmd.exe "));
     }
 
     #[test]
@@ -464,5 +499,8 @@ mod tests {
         assert_eq!(with_section(text, "[x]", "[x]\nk = 2\n"), "a = 1\n\n[x]\nk = 2\n\n[y]\nz = 2\n");
         assert_eq!(with_section(text, "[w]", "[w]\n"), "a = 1\n\n[x]\nk = 1\n\n[y]\nz = 2\n\n[w]\n");
         assert_eq!(with_section("", "[w]", "[w]\n"), "[w]\n");
+        // As Codex may have written it when the user approved the hooks there.
+        let theirs = "[s.\"C:\\\\a\"]\nk = 1\n";
+        assert_eq!(with_section(theirs, r"[s.'C:\a']", "[s.'C:\\a']\nk = 2\n"), "[s.'C:\\a']\nk = 2\n");
     }
 }

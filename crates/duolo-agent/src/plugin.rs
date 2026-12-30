@@ -342,7 +342,7 @@ impl Plugin {
             format.leave_out(&path)?;
             return Ok(false);
         }
-        let placed = format.install(&path, &hooks::shared_command(program), &events)?;
+        let placed = format.install(&path, &hooks::shared_command(program, spec.powershell), &events)?;
         if let Some(approval) = spec.approve.as_deref().and_then(hooks::approval) {
             let folder = path.parent().unwrap_or(Path::new("."));
             let record = spec.approve_file.as_ref().map(|name| folder.join(name));

@@ -13,13 +13,19 @@ use serde_json::Value as Json;
 
 use super::{deadline, hex, left, statement, timed_out, trace, Output, Paging, MAX_BYTES, MAX_ROWS, TIMEOUT};
 
-// Every schema not maintained by Oracle itself (`oracle_maintained` exists since 12c), as PostgreSQL lists every
-// schema but its catalogs. Aliases are quoted so the columns come back lower case, as from the other drivers.
+// Every schema not maintained by Oracle itself, as PostgreSQL lists every schema but its catalogs. Aliases are
+// quoted so the columns come back lower case, as from the other drivers.
 const TABLES: &str = r#"SELECT owner AS "schema", table_name AS "name", 'TABLE' AS "type" FROM all_tables
       WHERE owner IN (SELECT username FROM all_users WHERE oracle_maintained = 'N') AND (dropped IS NULL OR dropped = 'NO')
     UNION ALL
     SELECT owner, view_name, 'VIEW' FROM all_views
       WHERE owner IN (SELECT username FROM all_users WHERE oracle_maintained = 'N')"#;
+// Before 12c `all_users` has no `oracle_maintained` column, so Oracle's own accounts are named directly.
+const TABLES_BEFORE_12C: &str = r#"SELECT owner AS "schema", table_name AS "name", 'TABLE' AS "type" FROM all_tables
+      WHERE owner NOT IN ('ANONYMOUS', 'APEX_030200', 'APEX_040000', 'APEX_040200', 'APEX_PUBLIC_USER', 'APPQOSSYS', 'AUDSYS', 'CTXSYS', 'DBSFWUSER', 'DBSNMP', 'DIP', 'DVSYS', 'DVF', 'EXFSYS', 'FLOWS_FILES', 'GSMADMIN_INTERNAL', 'GSMCATUSER', 'GSMROOTUSER', 'GSMUSER', 'LBACSYS', 'MDDATA', 'MDSYS', 'MGMT_VIEW', 'OJVMSYS', 'OLAPSYS', 'ORACLE_OCM', 'ORDDATA', 'ORDPLUGINS', 'ORDSYS', 'OUTLN', 'OWBSYS', 'OWBSYS_AUDIT', 'REMOTE_SCHEDULER_AGENT', 'SI_INFORMTN_SCHEMA', 'SPATIAL_CSW_ADMIN_USR', 'SPATIAL_WFS_ADMIN_USR', 'SYS', 'SYS$UMF', 'SYSBACKUP', 'SYSDG', 'SYSKM', 'SYSRAC', 'SYSTEM', 'TSMSYS', 'WMSYS', 'XDB', 'XS$NULL') AND (dropped IS NULL OR dropped = 'NO')
+    UNION ALL
+    SELECT owner, view_name, 'VIEW' FROM all_views
+      WHERE owner NOT IN ('ANONYMOUS', 'APEX_030200', 'APEX_040000', 'APEX_040200', 'APEX_PUBLIC_USER', 'APPQOSSYS', 'AUDSYS', 'CTXSYS', 'DBSFWUSER', 'DBSNMP', 'DIP', 'DVSYS', 'DVF', 'EXFSYS', 'FLOWS_FILES', 'GSMADMIN_INTERNAL', 'GSMCATUSER', 'GSMROOTUSER', 'GSMUSER', 'LBACSYS', 'MDDATA', 'MDSYS', 'MGMT_VIEW', 'OJVMSYS', 'OLAPSYS', 'ORACLE_OCM', 'ORDDATA', 'ORDPLUGINS', 'ORDSYS', 'OUTLN', 'OWBSYS', 'OWBSYS_AUDIT', 'REMOTE_SCHEDULER_AGENT', 'SI_INFORMTN_SCHEMA', 'SPATIAL_CSW_ADMIN_USR', 'SPATIAL_WFS_ADMIN_USR', 'SYS', 'SYS$UMF', 'SYSBACKUP', 'SYSDG', 'SYSKM', 'SYSRAC', 'SYSTEM', 'TSMSYS', 'WMSYS', 'XDB', 'XS$NULL')"#;
 // Without a schema the session's own: an empty string binds as NULL in Oracle, which NVL replaces.
 const COLUMNS: &str = r#"SELECT c.column_name AS "name",
       c.data_type || CASE
@@ -137,13 +143,17 @@ fn limit(conn: &Connection, deadline: Instant) -> Result<()> {
 }
 
 fn execute(conn: &Connection, op: &Operation, deadline: Instant) -> Result<Output> {
+    // `oracle_maintained` in `all_users` exists only since 12c; earlier releases use the named list of Oracle's
+    // own accounts. Reading the version takes no round trip: the client keeps it from the sign-in.
+    let (version, _) = conn.server_version()?;
+    let tables = if version.major() >= 12 { TABLES } else { TABLES_BEFORE_12C };
     let (sql, params) = statement(
         op,
-        TABLES,
+        tables,
         COLUMNS,
         Some(op.schema.as_deref().unwrap_or("")),
         r#"instr(lower("name"), lower(:1)) > 0"#,
-        Paging::OffsetFetch,
+        Paging::Rownum,
     );
     let sql = trim(&sql);
     let params: Vec<_> = params.into_iter().map(bind).collect();

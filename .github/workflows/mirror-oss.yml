@@ -1,0 +1,91 @@
+# Mirrors each desktop release's self-update package and manifest to Aliyun OSS,
+# so clients in mainland China fetch them from the CDN (dl.ottermind.cn) instead of
+# GitHub. It runs after the GitHub release is published, downloads the exact files the
+# manifest already points at, rewrites only their URLs to the mirror, and uploads the
+# bytes unchanged — the Tauri signatures are over the bytes, so they keep verifying.
+#
+# Layout on the bucket (kept parallel to GitHub's releases/download/<tag>/<file>):
+#   oss://<bucket>/updater/<tag>/<file>   the packages (immutable, long cache)
+#   oss://<bucket>/updater/latest.json    the manifest (no-cache, refreshed each release)
+#
+# One-time setup (see docs): a RAM user whose AccessKey can write this bucket's
+# updater/* and refresh the CDN, stored as the OSS_KEY_ID / OSS_KEY_SECRET secrets.
+name: Mirror updater to OSS
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to mirror, e.g. v0.2.54
+        required: true
+
+concurrency:
+  group: mirror-oss-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      OSS_BUCKET: duolo
+      OSS_ENDPOINT: oss-cn-beijing.aliyuncs.com
+      MIRROR_HOST: https://dl.ottermind.cn/updater
+      OSS_KEY_ID: ${{ secrets.OSS_KEY_ID }}
+      OSS_KEY_SECRET: ${{ secrets.OSS_KEY_SECRET }}
+    steps:
+      - name: Resolve the tag
+        run: |
+          tag="${{ github.event.release.tag_name || inputs.tag }}"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "bad tag: $tag"; exit 1; }
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+
+      - name: Download the manifest and the packages it points at
+        run: |
+          mkdir -p out && cd out
+          gh release download "$TAG" -R "$GH_REPO" -p latest.json --clobber
+          jq -e --arg v "${TAG#v}" '.version == $v and (.platforms | length) > 0' latest.json
+          # The exact files the manifest serves (darwin aarch64/x86_64 share one archive).
+          jq -r '.platforms[].url | split("/") | last' latest.json | sort -u > files.txt
+          while read -r f; do
+            [ -n "$f" ] && gh release download "$TAG" -R "$GH_REPO" -p "$f" --clobber
+          done < files.txt
+          echo "mirroring:"; cat files.txt
+
+      - name: Rewrite the manifest URLs to the mirror (bytes/signatures unchanged)
+        run: |
+          cd out
+          jq --arg b "$MIRROR_HOST/$TAG" '
+            .platforms |= with_entries(.value.url = ($b + "/" + (.value.url | split("/") | last)))
+          ' latest.json > latest.mirror.json
+          cat latest.mirror.json
+
+      - name: Install ossutil
+        run: |
+          curl -fsSL -o ossutil64 https://gosspublic.alicdn.com/ossutil/1.7.19/ossutil64
+          chmod +x ossutil64
+          ./ossutil64 config -e "$OSS_ENDPOINT" -i "$OSS_KEY_ID" -k "$OSS_KEY_SECRET" >/dev/null
+
+      - name: Upload packages (immutable), then the manifest (no-cache)
+        run: |
+          cd out
+          while read -r f; do
+            [ -n "$f" ] || continue
+            ../ossutil64 cp -f "$f" "oss://$OSS_BUCKET/updater/$TAG/$f" \
+              --meta "Cache-Control:public, max-age=31536000, immutable"
+          done < files.txt
+          # The manifest lives at a stable path, so it must never be served stale.
+          ../ossutil64 cp -f latest.mirror.json "oss://$OSS_BUCKET/updater/latest.json" \
+            --meta "Cache-Control:no-cache"
+
+      - name: Refresh the CDN for the manifest
+        run: |
+          curl -fsSL -o aliyun.tgz https://aliyuncli.alicdn.com/aliyun-cli-linux-latest-amd64.tgz
+          tar -xzf aliyun.tgz
+          ./aliyun configure set --profile mirror --mode AK \
+            --access-key-id "$OSS_KEY_ID" --access-key-secret "$OSS_KEY_SECRET" --region cn-hangzhou
+          ./aliyun cdn RefreshObjectCaches --profile mirror \
+            --ObjectPath "$MIRROR_HOST/latest.json" --ObjectType File

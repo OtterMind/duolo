@@ -32,6 +32,10 @@ const TICK: Duration = Duration::from_secs(60);
 /// Gives up on a server that does not answer, or a download that stopped coming; the next check tries again.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const STALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// A download cut short by the network is retried this many times, waiting this long between tries,
+/// before it is reported; a 404 or a bad signature is not retried (see [`transient`]).
+const DOWNLOAD_TRIES: u32 = 3;
+const RETRY_BACKOFF: Duration = Duration::from_secs(3);
 /// In `Paths::updates`: the manifest of the downloaded version (`Update::raw_json`) and its package.
 const MANIFEST: &str = "update.json";
 const PACKAGE: &str = "package";
@@ -252,6 +256,19 @@ async fn download(app: AppHandle, update: Update) {
     }
 }
 
+/// Whether `err` is a download cut short by the network—a reset, an early EOF, a stalled read—that a
+/// retry may get past, as opposed to a 404 or a signature mismatch that will fail the same way again.
+/// The manifest is matched the same way (`duolo_core::errors::cause`), which is how these surface as
+/// `io.ConnectionReset` / `io.UnexpectedEof` in the error reports.
+fn transient(err: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, TimedOut, UnexpectedEof};
+    err.chain().any(|e| {
+        e.downcast_ref::<std::io::Error>().is_some_and(|io| {
+            matches!(io.kind(), UnexpectedEof | ConnectionReset | ConnectionAborted | BrokenPipe | TimedOut)
+        })
+    })
+}
+
 /// The package of `update`: the one on disk, or downloaded (its signature checked) and saved. A second caller
 /// waits for the download under way and takes what it saved.
 async fn fetch(app: &AppHandle, update: &Update) -> Result<Vec<u8>> {
@@ -264,7 +281,23 @@ async fn fetch(app: &AppHandle, update: &Update) -> Result<Vec<u8>> {
             return Ok(bytes);
         }
     }
-    let bytes = update.download(|_, _| {}, || {}).await.context("cannot download the update")?;
+    // A download from the mirror or GitHub can be cut short mid-stream; retry the transient ones before
+    // giving up, so a single network hiccup doesn't fail the update or get reported as an error.
+    let mut tries = 0;
+    let bytes = loop {
+        match update.download(|_, _| {}, || {}).await {
+            Ok(bytes) => break bytes,
+            Err(err) => {
+                tries += 1;
+                let err = anyhow::Error::new(err).context("cannot download the update");
+                if tries >= DOWNLOAD_TRIES || !transient(&err) {
+                    return Err(err);
+                }
+                eprintln!("update: download attempt {tries} failed, retrying: {err:#}");
+                tokio::time::sleep(RETRY_BACKOFF).await;
+            }
+        }
+    };
     if let Err(err) = pending.save(update, &bytes) {
         eprintln!("update: cannot save the package: {err:#}");
     }
@@ -429,6 +462,19 @@ fn view(update: &Update, ready: bool) -> AppUpdateView {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn transient_tells_network_hiccups_from_hard_failures() {
+        // Cut-short downloads, even wrapped the way the real error is, are worth another try.
+        let reset = anyhow::Error::new(Error::from(ErrorKind::ConnectionReset)).context("cannot download the update");
+        assert!(transient(&reset));
+        assert!(transient(&anyhow::Error::new(Error::from(ErrorKind::UnexpectedEof))));
+        assert!(transient(&anyhow::Error::new(Error::from(ErrorKind::TimedOut))));
+        // A denied read or a plain message (a 404) will fail the same way again.
+        assert!(!transient(&anyhow::Error::new(Error::from(ErrorKind::PermissionDenied))));
+        assert!(!transient(&anyhow::anyhow!("HTTP status 404")));
+    }
 
     #[test]
     fn a_forgotten_package_leaves_nothing_behind() {

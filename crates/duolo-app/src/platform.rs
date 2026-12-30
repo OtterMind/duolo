@@ -642,6 +642,7 @@ fn copy_if_changed(from: &Path, to: &Path) -> io::Result<()> {
     if let Err(err) = duolo_core::store::replace_file(&tmp, to) {
         let _ = std::fs::remove_file(&tmp);
         eprintln!("cannot update {}: {err}", to.display());
+        duolo_core::errors::failed_std("cli.update", &err);
     }
     Ok(())
 }
@@ -729,7 +730,9 @@ pub fn log_stderr(dir: &Path) {
         }
     }
     let log = duolo_core::log::Log::new(dir, "duolo.log");
-    log.write(&format!("started {} ({})", duolo_core::build(), std::process::id()));
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    let system = duolo_core::system::version().unwrap_or("?");
+    log.write(&format!("started {} ({}) on {os} {system} {arch}", duolo_core::build(), std::process::id()));
     // Reads for as long as the app runs: a full pipe would make the next eprintln wait.
     let _ = std::thread::Builder::new().name("duolo-stderr".into()).spawn(move || {
         let mut lines = io::BufReader::new(reader);
@@ -1412,7 +1415,10 @@ impl KeepAwake {
         if on && hold.is_none() {
             match awake::Hold::start() {
                 Ok(started) => *hold = Some(started),
-                Err(err) => eprintln!("keep awake: {err}"),
+                Err(err) => {
+                    eprintln!("keep awake: {err}");
+                    duolo_core::errors::failed_std("awake.start", &err);
+                }
             }
         } else if !on {
             // Dropping it releases the hold.

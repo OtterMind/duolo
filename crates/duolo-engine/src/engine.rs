@@ -29,7 +29,7 @@ use crate::status::{AgentStatus, Summary};
 /// 关闭任务时 worktree 改成的名字：`.closing-<Unix 秒>-<任务编号>`。
 const CLOSING_PREFIX: &str = ".closing-";
 /// 恢复会话后在这段时间内（或者还没画出输入框时）异常退出，就认为没有可以恢复的会话。
-const RESUME_GRACE: Duration = Duration::from_secs(5);
+pub(crate) const RESUME_GRACE: Duration = Duration::from_secs(5);
 /// On Windows the pseudo terminal (ConPTY) hands a paste and an Enter written right behind it to the agent in one
 /// go, and agents that tell a paste by how much arrives at once take that Enter as a new line in the input box: the
 /// message would sit there unsent. So the Enter waits at least this long there (see `[keys].submit_delay_ms`).
@@ -563,6 +563,7 @@ pub(crate) fn take_back_task(task: &Task, made: &[bool], fork: bool, project: Op
             if task.existing_branch {
                 if let Err(err) = duolo_git::remove_worktree(repo, checkout.worktree, false) {
                     eprintln!("kept {} of a task that wasn't added: {err:#}", checkout.worktree.display());
+                    duolo_core::errors::failed("worktree.remove", &err);
                 }
                 continue;
             }
@@ -946,6 +947,8 @@ pub struct Engine {
     next_session_id: u64,
     /// 以"恢复会话"方式启动、还在观察期内的 Agent。
     pub(crate) resuming: HashSet<AgentKey>,
+    /// Terminals whose last start opened a new session rather than resuming one.
+    fresh_starts: HashSet<AgentKey>,
     /// Of those, the ones restarted while working on the task (another model, permission or mode, see
     /// [`Engine::relaunch`]): a resume that fails is not replaced by a fresh start, which would give the request
     /// again and redo what was done. Set before the start, which keeps it only when it resumes.
@@ -956,6 +959,8 @@ pub struct Engine {
     /// Agents started with optional options (assigned session id, extra instructions) and still in the grace
     /// period: the options they were given.
     trying: HashMap<AgentKey, Vec<String>>,
+    /// Starts that may fail for a cmd.exe Duolo doesn't see ([`crate::hidden_cmd`]).
+    pub(crate) hidden_cmd: crate::hidden_cmd::HiddenCmd,
     /// 钩子命令用的程序（Duolo 自己，见 `duolo_core::hook`）；没设置时不装钩子。
     pub(crate) hook_program: Option<PathBuf>,
     /// 放 `duolo` 命令的目录，排在 Agent 的 PATH 最前面（见 [`Engine::set_cli_dir`]）。
@@ -1123,10 +1128,12 @@ impl Engine {
             session_ids: HashMap::new(),
             next_session_id: 1,
             resuming: HashSet::new(),
+            fresh_starts: HashSet::new(),
             keep_session: HashSet::new(),
             reviewed_from: HashMap::new(),
             releases: HashMap::new(),
             trying: HashMap::new(),
+            hidden_cmd: crate::hidden_cmd::HiddenCmd::new(),
             hook_program: None,
             cli_dir: None,
             refused_options: HashMap::new(),
@@ -2253,10 +2260,12 @@ impl Engine {
             }
             // The environments its agents were started with (they may hold an account's keys) are not needed now.
             self.launch_env.retain(|key, _| key.task != id);
+            self.fresh_starts.retain(|key| key.task != id);
             for agent in task.agents.iter().chain(&task.retired) {
                 let dir = self.hook_dir(task.key(agent.id));
                 let _ = std::fs::remove_dir_all(&dir);
                 let _ = std::fs::remove_file(dir.with_extension("settings.json"));
+                let _ = std::fs::remove_file(self.instructions_path(task.key(agent.id)));
             }
             self.forget_handoffs(id);
         }
@@ -2804,6 +2813,7 @@ impl Engine {
                                 stopped.push((id, kind.clone(), account.clone(), cause));
                             }
                         }
+                        note_failed_review(id, job.reviewer.as_ref().and_then(|k| self.agents.get(k).ok()), &failed);
                         (false, failed.text)
                     }
                 };
@@ -2928,6 +2938,13 @@ impl Engine {
         // What to start again, and whether fresh: one decision per process.
         let mut retry: Vec<(AgentKey, bool)> = Vec::new();
         let mut keep: Vec<AgentKey> = Vec::new();
+        // First: a session that wasn't resumed only for this is resumed again, not replaced.
+        for (key, fresh) in self.retry_without_cmd() {
+            self.trying.remove(&key);
+            self.resuming.remove(&key);
+            keep.extend(self.keep_session.contains(&key).then_some(key));
+            retry.push((key, fresh));
+        }
         // Exited with an error right away, complaining about an optional option: it does not know that option.
         // Remember it for this kind of agent and start again without it, the same way as before (a resumed
         // session is resumed again, not replaced).
@@ -2995,6 +3012,31 @@ impl Engine {
     /// 当前进程的编号；没有进程时为 None。
     pub fn session_id(&self, key: AgentKey) -> Option<u64> {
         self.sessions.contains_key(&key).then(|| self.session_ids.get(&key).copied()).flatten()
+    }
+
+    /// `key`'s terminal ended with an error right after it opened a new session, and none is on record: it never had a
+    /// conversation, so nothing is lost by starting over.
+    pub(crate) fn never_got_going(&self, key: AgentKey) -> bool {
+        if !self.fresh_starts.contains(&key) {
+            return false;
+        }
+        let ended = self.sessions.get(&key).and_then(|s| s.exited_after());
+        if !ended.is_some_and(|(exit, ran)| !exit.success && ran < crate::early_exit::EARLY_EXIT) {
+            return false;
+        }
+        let Some(task) = self.state.task(key.task) else { return false };
+        match task.agent(key.agent).and_then(|agent| agent.session.as_deref()) {
+            None => true,
+            // Duolo chose the id before the start.
+            Some(id) => {
+                self.plugin_of(key).is_ok_and(|p| p.session_file_missing(task.folder(), &self.home_of(key), id))
+            }
+        }
+    }
+
+    /// The optional options `key` was started with, while it may still refuse them.
+    pub(crate) fn tried_options(&self, key: AgentKey) -> &[String] {
+        self.trying.get(&key).map_or(&[], Vec::as_slice)
     }
 
     /// This kind of agent refused `option` earlier in this run.
@@ -3108,14 +3150,22 @@ impl Engine {
         let plugin = self.plugin_of(key)?;
         let can_assign =
             plugin.assigns_session() && !plugin.session_id_option().is_some_and(|o| self.refuses(kind.as_ref(), o));
-        let instructions = plugin.instructions_option().map(str::to_string);
+        let instructions = [plugin.instructions_option(), plugin.instructions_file_option()];
+        let instructions = instructions.map(|option| option.map(str::to_string));
         let assigned = (!resumed && can_assign).then(|| uuid::Uuid::new_v4().to_string());
         let (mut spec, paste_later) = self.session_spec(key, fresh, assigned.as_deref(), change.handoff.as_deref())?;
         let unavailable = self.terminal_model(key).unavailable;
         spec.env.extend(self.tool_session(key));
         self.launch_env.insert(key, spec.env.clone());
         self.trust_folder(key);
+        self.watch_for_cmd(key, &spec.program, &spec.args, resumed);
+        self.log_start(key, &spec.program, &spec.args, resumed);
         let session = self.start_session(key, spec)?;
+        if resumed {
+            self.fresh_starts.remove(&key);
+        } else {
+            self.fresh_starts.insert(key);
+        }
         self.sessions.insert(key, session);
         self.changes.raise();
         self.forget_sent_images(key);
@@ -3193,12 +3243,10 @@ impl Engine {
             self.resuming.remove(&key);
         }
         let plugin = self.plugin_of(key)?;
-        let trying: Vec<String> = [assigned.as_ref().and(plugin.session_id_option()), instructions.as_deref()]
-            .into_iter()
-            .flatten()
-            .filter(|o| !self.refuses(kind.as_ref(), o))
-            .map(str::to_string)
-            .collect();
+        let mut trying: Vec<&str> = instructions.iter().flatten().map(String::as_str).collect();
+        trying.extend(assigned.as_ref().and(plugin.session_id_option()));
+        let trying: Vec<String> =
+            trying.into_iter().filter(|o| !self.refuses(kind.as_ref(), o)).map(str::to_string).collect();
         if trying.is_empty() {
             self.trying.remove(&key);
         } else {
@@ -3329,6 +3377,10 @@ impl Engine {
 
     fn write_with(&mut self, key: AgentKey, bytes: &[u8], from_scroll: bool) -> Result<()> {
         self.user_typed_with(key, bytes, from_scroll);
+        // Not a terminal's own answer to what the program asks it, which starts with an escape.
+        if bytes.first().is_some_and(|first| *first != 0x1b) {
+            self.typed_to(key);
+        }
         self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?.write(bytes)?;
         if !bytes.is_empty() {
             self.note_turn(key);
@@ -3609,6 +3661,40 @@ impl Engine {
         self.paths.hooks().join(format!("{}-{}", key.task, key.agent))
     }
 
+    /// The file with Duolo's instructions for `key`, beside its hooks' settings. It stays until the task is closed: the
+    /// agent may read it again.
+    pub(crate) fn instructions_path(&self, key: AgentKey) -> PathBuf {
+        self.hook_dir(key).with_extension("instructions.md")
+    }
+
+    /// Writes `text` where `key`'s agent reads its instructions from and returns the options that say so
+    /// ([`Plugin::instructions_by_file`]). None where they go another way, also when the file can't be written or this
+    /// kind of agent refused the option.
+    pub(crate) fn write_instructions(
+        &self,
+        key: AgentKey,
+        plugin: &Plugin,
+        chat: bool,
+        own_args: &[String],
+        text: &str,
+    ) -> Option<Vec<String>> {
+        // One that doesn't know the option for the text doesn't know the one for a file either.
+        let options = [plugin.instructions_file_option(), plugin.instructions_option()];
+        if options.into_iter().flatten().any(|o| self.refuses(Some(&plugin.kind()), o)) {
+            return None;
+        }
+        let path = self.instructions_path(key);
+        let args = plugin.instructions_by_file(path.to_str()?, chat, own_args)?;
+        match duolo_core::store::save_private_bytes(&path, text.as_bytes()) {
+            Ok(()) => Some(args),
+            Err(err) => {
+                eprintln!("cannot write the instructions of {}: {err:#}", plugin.id());
+                duolo_core::errors::failed("agent.instructions", &err);
+                None
+            }
+        }
+    }
+
     /// Gets its hooks ready: clears the events left from last time, and writes the settings file handed over at its
     /// start (its path), or merges Duolo's hooks into the agent's own file (the events' folder then). None without
     /// hooks.
@@ -3692,14 +3778,16 @@ impl Engine {
         let text = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer);
         let instructions =
             text.clone().filter(|_| !plugin.instructions_option().is_some_and(|o| self.refuses(Some(&agent.kind), o)));
-        // Through a Windows batch file the options carry none (see `Plugin::launch`).
-        let passed = instructions.is_some()
-            && !plugin.instructions_args("").is_empty()
-            && !duolo_core::process::runs_through_cmd(plugin.command());
+        let prefs = self.launch_prefs(key);
+        let by_file = text.as_deref().and_then(|t| self.write_instructions(key, plugin, false, &prefs.args, t));
+        // Through a Windows batch file the options carry no text (see `Plugin::launch`).
+        let passed = by_file.is_some()
+            || instructions.is_some()
+                && !plugin.instructions_args("").is_empty()
+                && !duolo_core::process::runs_through_cmd(plugin.command());
         let brief = self.prepare_bot_instructions(key, plugin, false, text.as_deref(), passed)?;
         let rebrief = Self::with_bot_brief(brief, None).filter(|_| resume);
         let prompt = if resume { prompt } else { Self::with_bot_brief(brief, prompt) };
-        let prefs = self.launch_prefs(key);
         let mut args = prefs.args.clone();
         args.extend(self.tool_args(key, plugin));
         let model = self.terminal_model(key).model;
@@ -3711,6 +3799,7 @@ impl Engine {
             hooks: hooks.as_deref(),
             prompt: prompt.as_deref(),
             instructions: instructions.as_deref(),
+            instructions_by_file: by_file.as_deref(),
             permission: prefs.permission,
             args: &args,
             model: model.as_deref(),
@@ -4034,6 +4123,21 @@ fn follow_up(task: &Task, queued: &HashMap<u32, HashSet<u32>>) -> Option<String>
     let settled = if items.is_empty() { String::new() } else { REVIEW_SETTLED.replace("{items}", &items.join("\n")) };
     let template = if rounds.last().is_some_and(|r| r.self_review) { REVIEW_AFTER_SELF } else { REVIEW_FOLLOW_UP };
     Some(template.replace("{findings}", &handed).replace("{settled}", &settled))
+}
+
+/// Notes a review that came to nothing: why, and which agent it was. What was said goes to `duolo.log` only.
+fn note_failed_review(id: TaskId, reviewer: Option<&Plugin>, failed: &crate::review::Failed) {
+    // One the user added is called what they like.
+    let agent = reviewer.map_or("none", |p| if p.is_custom() { "custom" } else { p.id() });
+    let said: Vec<&str> = failed.text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    let said: String = said.join(" / ").chars().take(1000).collect();
+    eprintln!("review of task {id} by {agent} failed ({}): {said}", failed.why);
+    if failed.why == crate::review::STOPPED {
+        return;
+    }
+    let facts = reviewer.map(crate::hidden_cmd::plugin_facts).unwrap_or_default();
+    // Counted, not alerted about: most are the account's or the network's.
+    duolo_core::errors::failure_with(&format!("review.{agent}"), "reviewFailed", Some(failed.why), facts);
 }
 
 /// The screen of an agent that exited right away says it does not take `option`: a line names it next to an

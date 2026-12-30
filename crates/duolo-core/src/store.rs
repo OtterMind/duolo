@@ -332,6 +332,11 @@ pub fn save_private_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     publish_bytes(path, &serde_json::to_vec_pretty(value)?, true, None)
 }
 
+/// [`save_bytes`], for this user's eyes only.
+pub fn save_private_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+    publish_bytes(path, bytes, true, None)
+}
+
 /// Whether `name` is a file [`publish_bytes`] is still writing, or left behind when Duolo was ended in the middle.
 pub fn is_temporary(name: &str) -> bool {
     let number = |part: Option<&str>| part.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));

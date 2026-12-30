@@ -163,6 +163,7 @@ impl Interactive {
             hooks: None,
             prompt: Some(&prompt),
             instructions: None,
+            instructions_by_file: None,
             permission: self.permission(),
             args: &self.args,
             model: None,

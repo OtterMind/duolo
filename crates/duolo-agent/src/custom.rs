@@ -248,6 +248,7 @@ mod tests {
             hooks: None,
             prompt: Some(prompt),
             instructions: None,
+            instructions_by_file: None,
             permission: duolo_core::Permission::Full,
             args: &[],
             model: None,

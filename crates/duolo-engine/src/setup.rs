@@ -172,6 +172,7 @@ fn start_with(
         hooks: None,
         prompt: Some(prompt),
         instructions: None,
+        instructions_by_file: None,
         permission: Permission::Ask,
         args: &[],
         model: None,

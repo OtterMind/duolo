@@ -19,6 +19,8 @@ pub(crate) const INSTRUCTIONS: &str = "{instructions}";
 /// Like [`INSTRUCTIONS`], quoted as a JSON string (also a TOML basic string), for an option that takes a value of
 /// its own syntax (Codex's `-c key=value`).
 pub(crate) const INSTRUCTIONS_JSON: &str = "{instructions_json}";
+/// In `instructions_by_file`: the path of the file with the instructions.
+pub(crate) const FILE: &str = "{file}";
 /// Replaced by the model's id in `models.args`.
 pub(crate) const MODEL: &str = "{model}";
 /// Replaced by the chosen reasoning level in `models.effort_args`.
@@ -141,6 +143,9 @@ pub struct AccountSpec {
     /// Linked from a new account's folder to the default one (conversations and so on, `/` for one deeper): after
     /// switching accounts, earlier conversations are still there to go on with.
     pub share: Vec<String>,
+    /// Files a shared config names by a path relative to its folder: linked as well, or the agent looks for them in the
+    /// account's folder and doesn't start.
+    pub share_named: Option<ShareNamedSpec>,
     /// The files, or folders, in it that hold a sign-in and nothing the user would miss: removing the account deletes
     /// them. Everything else in the folder is kept (`removed-accounts/`), so one missing here leaves a sign-in behind,
     /// never loses data. An agent with several accounts declares this, `logout_args` or both.
@@ -222,6 +227,23 @@ pub struct LoginFileSpec {
     /// The file that says who is signed in (`file` when not given) and where in it (a JSON pointer).
     pub name_file: Option<String>,
     pub name: Option<String>,
+}
+
+/// See [`StartSpec::instructions_by_file`].
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct InstructionsByFile {
+    pub args: Vec<String>,
+    /// The first version seen to read the file.
+    pub since: String,
+}
+
+/// The strings under `keys`, in any table of the TOML `file` in the account's folder, are paths of files.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ShareNamedSpec {
+    pub file: String,
+    pub keys: Vec<String>,
 }
 
 /// Where the config names the model provider: a top-level `key` of the TOML `file` in the account's folder. A
@@ -441,6 +463,11 @@ pub struct StartSpec {
     /// `{instructions}` is the text, `{instructions_json}` the same text quoted as a JSON string. Passed at every
     /// start, resuming too. Left empty for an agent without such options, which then gets them another way.
     pub instructions_args: Vec<String>,
+    /// The same with the instructions in a file of Duolo's, `{file}` being its path: what starts the agent then has
+    /// nothing to trip over (see [`duolo_core::process::runs_through_cmd`]), nor does the text count for the length
+    /// of the command line. Used instead of `instructions_args` by a version known to be `instructions_by_file.since`
+    /// or later; `instructions_args` stay for the others.
+    pub instructions_by_file: Option<InstructionsByFile>,
     /// An instructions file the agent reads from its working directory on its own (e.g. `AGENTS.md`, or a path
     /// under it like `.kimi-code/AGENTS.md`). Where `instructions_args` can't carry them and the folder is Duolo's
     /// own (Duolo Bot's), Duolo writes the instructions there instead.
@@ -1117,6 +1144,10 @@ pub struct ChatSpec {
     /// chat command does not take them (`goose acp` rejects the terminal's --system).
     #[serde(default)]
     pub instructions_args: Option<Vec<String>>,
+    /// Codex's app-server: the instructions go in the request that opens, resumes or forks the thread
+    /// (`developerInstructions`), so on no command line, whose length and quoting depend on what starts the agent.
+    #[serde(default)]
+    pub instructions_in_session: bool,
     /// ACP: the `_meta` that opens a session with the instructions, as JSON with `{instructions_json}` in place of
     /// them (Antigravity's `{"antigravity":{"systemPrompt":{"append":{instructions_json}}}}`). Sent when opening,
     /// loading and resuming a session.
@@ -1250,6 +1281,7 @@ impl Manifest {
             self.permissions.since.iter().map(|(level, v)| (format!("permissions.since.{level:?}"), v.as_str())),
         );
         all.extend(one("start.review_until", self.start.review_until.as_ref()));
+        all.extend(one("start.instructions_by_file.since", self.start.instructions_by_file.as_ref().map(|f| &f.since)));
         for (name, spec) in [("review", &self.review), ("quick", &self.quick)] {
             let Some(spec) = spec else { continue };
             all.extend(one(&format!("{name}.minimum_version"), spec.minimum_version.as_ref()));
@@ -1294,6 +1326,10 @@ impl Manifest {
                         .all(|part| matches!(part, std::path::Component::Normal(_)))),
                 "account.share needs relative paths within the account"
             );
+            ensure!(
+                account.share_named.as_ref().is_none_or(|named| account.share.contains(&named.file)),
+                "account.share_named needs a file of account.share"
+            );
             ensure!(!account.checks_usage || account.usage.is_some(), "account.checks_usage needs account.usage");
             ensure!(
                 account.login_file.as_ref().is_none_or(|f| !f.file.trim().is_empty() && account.home.is_some()),
@@ -1331,6 +1367,10 @@ impl Manifest {
                 "instructions_args must contain {INSTRUCTIONS} or {INSTRUCTIONS_JSON}"
             );
         }
+        if let Some(by_file) = &self.start.instructions_by_file {
+            ensure!(by_file.args.iter().any(|a| a.contains(FILE)), "instructions_by_file.args must contain {FILE}");
+            ensure!(!self.start.instructions_args.is_empty(), "instructions_by_file needs instructions_args");
+        }
         if let Some(name) = &self.start.instructions_file {
             let relative = !name.starts_with('/')
                 && !name.contains(['\\', ':'])
@@ -1342,6 +1382,13 @@ impl Manifest {
         }
         let chat_hooks = self.chat.as_ref().is_some_and(|c| c.hooks);
         ensure!(!chat_hooks || self.hooks.is_some(), "chat.hooks needs [hooks]");
+        if let Some(chat) = self.chat.as_ref().filter(|c| c.instructions_in_session) {
+            ensure!(chat.protocol == "codex", "chat.instructions_in_session is for the codex protocol only");
+            ensure!(
+                chat.instructions_args.is_none(),
+                "chat.instructions_in_session leaves no use for instructions_args"
+            );
+        }
         if let Some(chat) = self.chat.as_ref().filter(|c| c.instructions_meta.is_some()) {
             ensure!(chat.protocol == "acp", "chat.instructions_meta is for the acp protocol only");
         }
@@ -1633,6 +1680,10 @@ mod tests {
         );
         fails(&format!("{MINIMAL}[start]\nsession_id_args = [\"--id\"]\n"), "session_id_args must contain");
         fails(&format!("{MINIMAL}[chat]\nprotocol = \"smoke-signals\"\n"), "unknown chat protocol");
+        fails(
+            &format!("{MINIMAL}[chat]\nprotocol = \"acp\"\ninstructions_in_session = true\n"),
+            "for the codex protocol only",
+        );
         fails(
             &format!(
                 "{MINIMAL}[chat]\nprotocol = \"claude\"\ninstructions_meta = '{{\"rules\":{{instructions_json}}}}'\n"

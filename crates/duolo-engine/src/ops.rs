@@ -1202,10 +1202,8 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
         Ok(task) => CommandResult { ok: true, task, error: None, url, ..Default::default() },
         Err(err) => {
             let user = err.chain().find_map(|e| e.downcast_ref::<UserError>());
-            if user.is_none() {
-                // The answer says only `internal`: what it was is known here alone.
-                eprintln!("{name}: {err:#}");
-            }
+            // The answer says only what kind it was: the rest is known here alone.
+            eprintln!("{name}: {err:#}");
             duolo_core::errors::failed(&name, &err);
             let code = user.map_or("internal", UserError::code);
             let params =
@@ -1476,6 +1474,7 @@ fn place_session(engine: &Mutex<Engine>, key: AgentKey) {
     let Some(account) = session.find() else { return };
     if let Err(err) = lock(engine).place_session(key, &session.id, &account) {
         eprintln!("cannot note the account of a session: {err:#}");
+        duolo_core::errors::failed("accounts.place", &err);
     }
 }
 

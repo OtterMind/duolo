@@ -16,6 +16,7 @@ mod conformance;
 mod diffs;
 mod early_exit;
 mod edit_file;
+mod hidden_cmd;
 pub use early_exit::EARLY_EXIT;
 pub use events::read_since as events_since;
 pub mod dispatch;

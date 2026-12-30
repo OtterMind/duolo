@@ -1285,10 +1285,11 @@ impl Prompted {
                 }
             }
         }
-        cmd.args(args);
+        cmd.args(&args);
         let mut stdin = None;
         match prompt {
-            Some(prompt) if batch => {
+            // Too long for an argument: the same way.
+            Some(prompt) if batch || !fits_an_argument(prompt, &args) => {
                 cmd.args(&one.stdin_args);
                 stdin = Some(prompt.to_string());
             }
@@ -1558,24 +1559,167 @@ fn is_batch_path(program: &OsStr) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
 }
 
-/// The command goes through cmd.exe, which cannot carry arguments with line breaks: a batch file that is not an
-/// npm shim (see [`npm_shim`]). Always false on other systems.
+/// The command goes through cmd.exe, which cannot carry arguments with line breaks, takes at most 8191 characters and
+/// may run what follows a `|` or `&` in them: a batch file that is not an npm shim (see [`npm_shim`]), or a program that
+/// hands its arguments to cmd.exe itself ([`hands_to_cmd`], [`set_through_cmd`]). Always false on other systems, but for
+/// what [`set_through_cmd`] was told.
 pub fn runs_through_cmd(program: impl AsRef<OsStr>) -> bool {
+    goes_through_cmd(&resolve(program))
+}
+
+fn goes_through_cmd(path: &std::path::Path) -> bool {
+    if THROUGH_CMD.read().unwrap_or_else(|p| p.into_inner()).iter().any(|known| known == path) {
+        return true;
+    }
     if !cfg!(windows) {
         return false;
     }
-    let program = resolve(program);
-    is_batch_file(&program) && npm_shim(&program).is_none()
+    match npm_shim(path) {
+        Some((program, _)) => hands_to_cmd(&program),
+        None => is_batch_file(path) || hands_to_cmd(path),
+    }
+}
+
+/// Programs seen to hand their arguments to cmd.exe, by where they are: nothing in the file says so.
+static THROUGH_CMD: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
+
+/// Remembers, while Duolo runs, whether `program` hands its arguments to cmd.exe without showing it: it failed to start
+/// with arguments cmd.exe trips over ([`trips_cmd`]).
+pub fn set_through_cmd(program: impl AsRef<OsStr>, through: bool) {
+    let path = resolve(program);
+    let mut known = THROUGH_CMD.write().unwrap_or_else(|p| p.into_inner());
+    known.retain(|other| *other != path);
+    if through {
+        known.push(path);
+    }
+}
+
+/// `args` would not get through a cmd.exe that doesn't know their quoting: too long for it, or with characters it reads
+/// as its own once a quote inside an argument ended the quoting.
+pub fn trips_cmd(args: &[String]) -> bool {
+    const CMD_CHARS: usize = 8191;
+    args.iter().map(|arg| arg.encode_utf16().count() + 3).sum::<usize>() > CMD_CHARS
+        || args.iter().any(|arg| arg.contains(['|', '&', '<', '>', '^', '\r', '\n']))
+}
+
+/// Volta's and nvm-desktop's programs run what they stand for as `cmd.exe /C <command> <arguments>` (the
+/// `create_command` of both), quoted for a program rather than for cmd.exe: Volta's `node.exe` beside `volta-shim.exe`,
+/// and up to 1.x links to that shim; nvm-desktop's `node.exe` in `.nvmd\bin`.
+fn hands_to_cmd(program: &std::path::Path) -> bool {
+    if nvmd_home(program).is_some() {
+        return true;
+    }
+    const SHIM: &str = "volta-shim";
+    let real = std::fs::canonicalize(program).unwrap_or_else(|_| program.to_path_buf());
+    real.file_stem().is_some_and(|name| name.eq_ignore_ascii_case(SHIM))
+        || real.parent().is_some_and(|dir| dir.join(SHIM).with_extension("exe").is_file())
+}
+
+/// nvm-desktop's folder, when `program` is one of the programs it has in `bin` there: copies of its `nvmd.exe`.
+fn nvmd_home(program: &std::path::Path) -> Option<&std::path::Path> {
+    let bin = program.parent()?;
+    let named = |path: &std::path::Path, name: &str| path.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name));
+    let home = bin.parent().filter(|_| named(bin, "bin"))?;
+    (bin.join("nvmd.exe").is_file() || named(home, ".nvmd")).then_some(home)
+}
+
+/// What nvm-desktop's `program` runs, so that it can be started without the cmd.exe in between: the one of the Node
+/// chosen there for every folder. A project's own Node (`.nvmdrc`) is for the project's commands, which still find
+/// nvm-desktop's `node` on the PATH; an agent runs on the user's.
+fn behind_nvmd(program: &std::path::Path) -> Option<PathBuf> {
+    let home = nvmd_home(program)?;
+    let settings = std::fs::read(home.join("setting.json")).ok();
+    let settings = settings.and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok());
+    let versions = settings.as_ref().and_then(|s| s["directory"].as_str()).filter(|dir| !dir.is_empty());
+    let versions = versions.map_or_else(|| home.join("versions"), PathBuf::from);
+    let wanted = std::fs::read_to_string(home.join("default")).ok()?;
+    let wanted = wanted.trim().trim_start_matches('v');
+    // Named in full, or by its start (`22`, `22.14`): the latest of those.
+    let numbers = |version: &str| version.split('.').map(|n| n.parse::<u64>().ok()).collect::<Option<Vec<_>>>();
+    let start = numbers(wanted)?;
+    let installed = std::fs::read_dir(versions).ok()?.flatten().filter_map(|entry| {
+        let version = numbers(entry.file_name().to_str()?.trim_start_matches('v'))?;
+        version.starts_with(&start).then(|| (version, entry.path()))
+    });
+    let folder = installed.max()?.1;
+    let name = program.file_stem()?;
+    let candidates = ["exe", "cmd"].map(|ext| folder.join(name).with_extension(ext));
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+/// How `program` is started, in a word for an error report: it says nothing of where it is.
+pub fn launch_kind(program: impl AsRef<OsStr>) -> &'static str {
+    let path = resolve(program);
+    match () {
+        _ if is_batch_file(&path) && npm_shim(&path).is_none() => "batch",
+        _ if goes_through_cmd(&path) => "through_cmd",
+        _ if npm_shim(&path).is_some() => "npm_shim",
+        _ => "program",
+    }
+}
+
+/// What put `program` (or the node it runs on) where it is, in a word for an error report: a version manager or an
+/// installer known by its folder's name. The rest are `other`: a folder's name may be the user's.
+pub fn comes_from(program: impl AsRef<OsStr>) -> &'static str {
+    let path = resolve(program);
+    let runs_on = npm_shim(&path).map(|(node, _)| node);
+    // On Windows the node an npm shim runs may be nvm-desktop's though the shim isn't.
+    let node = (cfg!(windows) && is_batch_file(&path)).then(|| resolve("node"));
+    manager_of([node.as_deref(), Some(&path), runs_on.as_deref()].into_iter().flatten())
+}
+
+fn manager_of<'a>(paths: impl Iterator<Item = &'a std::path::Path>) -> &'static str {
+    const FOLDERS: [(&str, &str); 18] = [
+        (".nvmd", "nvmd"),
+        (".volta", "volta"),
+        ("volta", "volta"),
+        (".nvm", "nvm"),
+        ("nvm", "nvm"),
+        ("nvm4w", "nvm"),
+        ("fnm", "fnm"),
+        ("fnm_multishells", "fnm"),
+        ("mise", "mise"),
+        (".asdf", "asdf"),
+        (".bun", "bun"),
+        ("pnpm", "pnpm"),
+        ("scoop", "scoop"),
+        ("chocolatey", "chocolatey"),
+        ("homebrew", "homebrew"),
+        ("Cellar", "homebrew"),
+        ("WindowsApps", "store"),
+        ("WinGet", "winget"),
+    ];
+    let known = |path: &std::path::Path| {
+        path.components().find_map(|part| {
+            let part = part.as_os_str();
+            FOLDERS.iter().find(|(folder, _)| part.eq_ignore_ascii_case(folder)).map(|(_, name)| *name)
+        })
+    };
+    paths.into_iter().find_map(known).unwrap_or("other")
+}
+
+/// `text` can go on a command line as one argument, next to `others`. False only where the system would refuse to start
+/// the program: Windows takes 32,767 characters for the whole line, Linux 128 KB for one argument, macOS 1 MB for all
+/// of them and the variables.
+pub fn fits_an_argument<'a>(text: &'a str, others: impl IntoIterator<Item = &'a String>) -> bool {
+    // Left for the program's path and what is added after this is asked (hooks, MCP servers).
+    const MARGIN: usize = 4_000;
+    match std::env::consts::OS {
+        "windows" => {
+            // Quoted, and a quote inside takes a backslash.
+            let length = |arg: &str| arg.encode_utf16().count() + arg.matches('"').count() + 3;
+            length(text) + others.into_iter().map(|arg| length(arg)).sum::<usize>() <= 32_767 - MARGIN
+        }
+        "linux" => text.len() < 128 * 1024,
+        _ => text.len() <= 900_000,
+    }
 }
 
 /// [`runs_through_cmd`] as far as known, for showing what an agent can do rather than starting it: false for a program
 /// never looked for, which isn't looked for now either.
 pub fn known_through_cmd(program: impl AsRef<OsStr>) -> bool {
-    if !cfg!(windows) {
-        return false;
-    }
     let known = found_cache().programs.get(program.as_ref()).and_then(|(_, path)| path.clone());
-    known.is_some_and(|path| is_batch_file(&path) && npm_shim(&path).is_none())
+    known.is_some_and(|path| goes_through_cmd(&path))
 }
 
 /// What a Windows npm shim (`claude.cmd` from `npm i -g`, written by npm's cmd-shim) runs: node and the package's
@@ -1585,6 +1729,14 @@ pub fn known_through_cmd(program: impl AsRef<OsStr>) -> bool {
 /// native programs don't take for one quote (Claude Code 2.1.113 to 2.1.220 or later): `--mcp-config`'s JSON came
 /// apart and it didn't start. None for any other file, and on other systems.
 pub fn npm_shim(program: &std::path::Path) -> Option<(PathBuf, Option<PathBuf>)> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let behind = behind_nvmd(program);
+    let program = behind.as_deref().unwrap_or(program);
+    if behind.is_some() && !is_batch_file(program) {
+        return Some((program.to_path_buf(), None));
+    }
     if !is_batch_file(program) {
         return None;
     }
@@ -1597,7 +1749,9 @@ pub fn npm_shim(program: &std::path::Path) -> Option<(PathBuf, Option<PathBuf>)>
         return Some((target, None));
     }
     let node = Some(dir.join("node.exe")).filter(|n| n.is_file()).or_else(|| find_to_run(OsStr::new("node")))?;
-    Some((node, Some(target)))
+    let node = behind_nvmd(&node).unwrap_or(node);
+    // A version manager's `node.cmd`: started directly it is cmd.exe all the same.
+    (!is_batch_file(&node)).then_some((node, Some(target)))
 }
 
 fn is_exe(path: &str) -> bool {
@@ -1660,7 +1814,30 @@ fn native_shim_target(text: &str) -> Option<&str> {
 /// its environment variables: `env A=1 prog 'arg'`, or `$env:A='1'; & 'prog' 'arg'`. Every word is quoted, so
 /// spaces and special characters stay as they are.
 pub fn shell_line(env: &[(String, String)], program: &str, args: &[String]) -> String {
-    shell_line_for(cfg!(windows), env, program, args)
+    // What cmd.exe reads as its own in an argument keeps the script, which passes it on as it is.
+    let plain = !args.iter().any(|arg| arg.contains(['|', '&', '<', '>', '^', '%', '"', '\r', '\n']));
+    let name = if plain { name_in_shell(program) } else { program.to_string() };
+    shell_line_for(cfg!(windows), env, &name, args)
+}
+
+/// `program` as a line for the user's shell names it. PowerShell takes the `codex.ps1` npm puts beside `codex.cmd`
+/// for `codex`, and Windows' default execution policy runs no scripts: there a batch file is named with its
+/// extension. As far as known, so nothing is looked for: a program never looked for keeps its name.
+pub fn name_in_shell(program: &str) -> String {
+    let known = found_cache().programs.get(OsStr::new(program)).and_then(|(_, path)| path.clone());
+    match known {
+        Some(path) if cfg!(windows) => name_in_powershell(program, &path),
+        _ => program.to_string(),
+    }
+}
+
+fn name_in_powershell(program: &str, found: &std::path::Path) -> String {
+    match found.extension() {
+        Some(ext) if is_batch_path(found.as_os_str()) && !is_batch_path(OsStr::new(program)) => {
+            format!("{program}.{}", ext.to_string_lossy().to_ascii_lowercase())
+        }
+        _ => program.to_string(),
+    }
 }
 
 fn shell_line_for(powershell: bool, env: &[(String, String)], program: &str, args: &[String]) -> String {
@@ -1799,6 +1976,15 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "still running");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+    }
+
+    /// `codex` alone is npm's `codex.ps1` in PowerShell, which the default execution policy refuses.
+    #[test]
+    fn powershell_is_given_the_batch_file_rather_than_the_script_beside_it() {
+        let named = |program: &str, found: &str| super::name_in_powershell(program, std::path::Path::new(found));
+        assert_eq!(named("codex", "npm/codex.CMD"), "codex.cmd");
+        assert_eq!(named("codex.cmd", "npm/codex.cmd"), "codex.cmd");
+        assert_eq!(named("codex", "bin/codex.exe"), "codex");
     }
 
     #[test]
@@ -2257,6 +2443,86 @@ mod tests {
         if !cfg!(windows) {
             assert_eq!(npm_shim(std::path::Path::new("/usr/local/bin/claude.cmd")), None);
         }
+    }
+
+    #[test]
+    fn names_a_version_manager_and_no_folder_of_the_users() {
+        let of = |paths: &[&str]| manager_of(paths.iter().map(std::path::Path::new));
+        assert_eq!(of(&["/home/a/.nvmd/bin/node", "/opt/homebrew/bin/codex"]), "nvmd");
+        assert_eq!(of(&["/home/a/.nvm/versions/node/v22/bin/codex"]), "nvm");
+        assert_eq!(of(&["/home/volta-fan/secret/bin/codex"]), "other");
+    }
+
+    #[test]
+    fn knows_what_cmd_cannot_take() {
+        let args = |arg: &str| vec!["-c".to_string(), arg.to_string()];
+        assert!(!trips_cmd(&args(r#"url="http://127.0.0.1:1/mcp/x""#)));
+        assert!(trips_cmd(&args("`duolo automation ls|run`")) && trips_cmd(&args("a\nb")));
+        assert!(!trips_cmd(&args(&"x".repeat(8000))) && trips_cmd(&args(&"x".repeat(8200))));
+    }
+
+    /// nvm-desktop's `node.exe` runs `cmd.exe /C node …`: the Node it stands for is started instead.
+    #[test]
+    fn finds_the_node_behind_nvm_desktop() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join(".nvmd");
+        let (bin, other) = (home.join("bin"), dir.path().join("other"));
+        let put = |path: PathBuf, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let node = put(bin.join("node.exe"), "");
+        assert!(hands_to_cmd(&node));
+        assert_eq!(behind_nvmd(&node), None, "no Node chosen");
+        for version in ["20.1.0", "22.9.0", "22.14.0"] {
+            put(home.join("versions").join(version).join("node.exe"), "");
+        }
+        put(home.join("default"), "v20.1.0\n");
+        assert_eq!(behind_nvmd(&node), Some(home.join("versions/20.1.0/node.exe")));
+        put(home.join("default"), "22");
+        assert_eq!(behind_nvmd(&node), Some(home.join("versions/22.14.0/node.exe")));
+        // What npm installed for that Node, and a program it doesn't have.
+        let codex = put(bin.join("codex.exe"), "");
+        assert_eq!(behind_nvmd(&codex), None);
+        put(home.join("versions/22.14.0/codex.cmd"), "");
+        assert_eq!(behind_nvmd(&codex), Some(home.join("versions/22.14.0/codex.cmd")));
+        // The versions kept elsewhere.
+        put(other.join("22.1.0/node.exe"), "");
+        put(home.join("setting.json"), &serde_json::json!({ "directory": other }).to_string());
+        assert_eq!(behind_nvmd(&node), Some(other.join("22.1.0/node.exe")));
+        // Any other Node is as it was.
+        let plain = put(dir.path().join("nodejs/node.exe"), "");
+        assert!(!hands_to_cmd(&plain) && behind_nvmd(&plain).is_none());
+    }
+
+    /// Only what the system would refuse goes another way: everything that started before starts as it did.
+    #[test]
+    fn a_prompt_leaves_the_command_line_only_when_it_cannot_be_on_it() {
+        let limit = match std::env::consts::OS {
+            "windows" => 28_000,
+            "linux" => 131_000,
+            _ => 900_000,
+        };
+        assert!(fits_an_argument(&"x".repeat(limit), &[]) && !fits_an_argument(&"x".repeat(limit + 1_000), &[]));
+        let instructions = "x".repeat(12_000);
+        assert_eq!(fits_an_argument(&"x".repeat(20_000), &[instructions]), !cfg!(windows));
+    }
+
+    #[test]
+    fn remembers_a_program_that_hides_cmd() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join(if cfg!(windows) { "agent.exe" } else { "agent" });
+        std::fs::write(&program, "").unwrap();
+        assert!(!runs_through_cmd(&program));
+        set_through_cmd(&program, true);
+        assert!(runs_through_cmd(&program));
+        assert_eq!(launch_kind(&program), "through_cmd");
+        set_through_cmd(&program, false);
+        assert!(!runs_through_cmd(&program));
+        // Volta's own programs, by what is beside them.
+        std::fs::write(dir.path().join("volta-shim.exe"), "").unwrap();
+        assert!(hands_to_cmd(&program));
     }
 
     #[test]

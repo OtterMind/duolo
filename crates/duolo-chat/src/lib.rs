@@ -142,6 +142,8 @@ pub struct Spec {
     /// ACP: the `_meta` sent when opening, loading or resuming the session (Duolo's instructions, for an agent
     /// that takes them there).
     pub session_meta: Option<serde_json::Value>,
+    /// Codex: Duolo's instructions, as the thread's `developerInstructions`.
+    pub instructions: Option<String>,
     /// 新开会话时第一句话（需求或交接说明）。接回原来的会话时不发。
     pub prompt: Option<String>,
     /// Images that go with `prompt`.
@@ -638,6 +640,8 @@ struct Inner {
     /// What [`Chat::list_models`] waits for: the models, or why there are none.
     listed: Option<Result<Vec<ModelInfo>, String>>,
     stderr: VecDeque<String>,
+    /// All of its stderr was read.
+    stderr_over: bool,
 }
 
 impl Inner {
@@ -804,11 +808,15 @@ impl Chat {
         thread::Builder::new().name("duolo-chat-stderr".into()).spawn(move || {
             for_each_line(stderr, |line| {
                 let mut inner = lock(&stderr_shared.inner);
-                inner.stderr.push_back(line);
+                inner.stderr.push_back(duolo_core::text::decode_local(line));
                 if inner.stderr.len() > STDERR_LINES {
                     inner.stderr.pop_front();
                 }
             });
+            lock(&stderr_shared.inner).stderr_over = true;
+            if let Some(changes) = &stderr_shared.changes {
+                changes.raise();
+            }
         })?;
         let (driver_link, driver_driver) = (link.clone(), driver.clone());
         thread::Builder::new().name("duolo-chat-driver".into()).spawn(move || match list_only {
@@ -1135,6 +1143,17 @@ impl Chat {
         inner.failed.clone().or_else(|| inner.error.clone()).or_else(|| failed.then(tail).flatten())
     }
 
+    /// It has had its session open: an exit after that is not a failed start.
+    pub fn was_ready(&self) -> bool {
+        self.link.inner().ready
+    }
+
+    /// What it said last on stderr has been read, or is not worth waiting for any more: its exit can be told.
+    pub fn has_said_all(&self) -> bool {
+        let inner = self.link.inner();
+        inner.stderr_over || inner.closed.is_some_and(|at| at.elapsed() >= CLOSED_GRACE)
+    }
+
     /// It refused to work until the user signs in: the ways it offers; empty otherwise.
     pub fn logins(&self) -> Vec<Login> {
         self.link.inner().logins.clone()
@@ -1296,6 +1315,8 @@ fn wait_exit(child: &mut Child, timeout: Duration) -> bool {
 /// Reader thread: dispatches replies to waiters and passes everything else to the protocol driver.
 fn read(stdout: impl std::io::Read, link: &Link, driver: &dyn Driver, record: Option<&Recorder>) {
     for_each_line(stdout, |line| {
+        // The protocols are UTF-8: a byte that isn't doesn't stop the rest.
+        let line = String::from_utf8_lossy(line).into_owned();
         if let Some(record) = record {
             record.line("<< ", &line);
         }
@@ -1322,8 +1343,9 @@ fn read(stdout: impl std::io::Read, link: &Link, driver: &dyn Driver, record: Op
     }
 }
 
-/// Reads `\n`-delimited lines, replacing invalid UTF-8 bytes instead of stopping the reader on them.
-fn for_each_line(reader: impl std::io::Read, mut on_line: impl FnMut(String)) {
+/// Reads `\n`-delimited lines as they are: what isn't UTF-8 (cmd.exe's errors, in the system's code page) doesn't stop
+/// the reader.
+fn for_each_line(reader: impl std::io::Read, mut on_line: impl FnMut(&[u8])) {
     let mut reader = BufReader::new(reader);
     let mut buf = Vec::new();
     loop {
@@ -1337,7 +1359,7 @@ fn for_each_line(reader: impl std::io::Read, mut on_line: impl FnMut(String)) {
                         buf.pop();
                     }
                 }
-                on_line(String::from_utf8_lossy(&buf).into_owned());
+                on_line(&buf);
             }
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
@@ -2126,7 +2148,7 @@ mod tests {
     fn for_each_line_survives_invalid_utf8_and_crlf() {
         let input: &[u8] = b"first\r\nbad\xff\xfebytes\nlast";
         let mut lines = Vec::new();
-        for_each_line(input, |line| lines.push(line));
+        for_each_line(input, |line| lines.push(String::from_utf8_lossy(line).into_owned()));
         assert_eq!(lines, vec!["first", "bad\u{fffd}\u{fffd}bytes", "last"]);
     }
 

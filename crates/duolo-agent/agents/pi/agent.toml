@@ -38,6 +38,7 @@ review_args = ["--tools", "read,grep,find,ls"]
 # Appended to its system prompt (it reads a file when given an existing path; the text is never one). Checked on
 # 1.6.0.
 instructions_args = ["--append-system-prompt", "{instructions}"]
+instructions_by_file = { args = ["--append-system-prompt", "{file}"], since = "1.6.0" }
 # 不在启动时去查新版本。
 env = { PI_SKIP_VERSION_CHECK = "1" }
 

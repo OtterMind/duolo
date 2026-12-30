@@ -14,6 +14,8 @@ use serde_json::{json, Value};
 
 /// 录下来的收发文件的路径。
 pub const FIXTURE_ENV: &str = "DUOLO_FAKE_ACP";
+/// A file the fake agent writes every message it is sent to, one a line.
+pub const RECEIVED_ENV: &str = "DUOLO_FAKE_RECEIVED";
 
 /// 设了 [`FIXTURE_ENV`] 时照着它回答，直到标准输入关闭；没设时什么也不做。
 pub fn serve_if_asked() {
@@ -120,6 +122,10 @@ fn serve(fixture: &str, input: impl BufRead, output: &mut impl Write) {
     // The session options set so far, for a turn to tell.
     let mut set = Vec::new();
     while let Some(line) = lines.next() {
+        if let Some(path) = std::env::var_os(RECEIVED_ENV) {
+            let log = std::fs::OpenOptions::new().create(true).append(true).open(path);
+            log.and_then(|mut log| writeln!(log, "{line}")).expect("log of what was received");
+        }
         let Ok(received) = serde_json::from_str::<Value>(&line) else { continue };
         let Some(kind) = kind(&received) else { continue };
         let id = command_id(&received).cloned();

@@ -36,7 +36,7 @@ const WORDS = {
   zh: {
     fresh: "Duolo 新错误", spiking: "Duolo 错误突然变多", error: "错误", kind: "类型", device: "设备", program: "程序",
     version: "版本", day: "发生日期（用户当地）", received: "收到时间", first: "首次收到", recent: "最近 24 小时",
-    systems: "系统分布", versions: "版本分布", actions: "出错前的操作", frames: "代码位置", id: "错误编号",
+    systems: "系统分布", versions: "版本分布", actions: "出错前的操作", facts: "当时的情况", frames: "代码位置", id: "错误编号",
     times: (n: number) => `${n} 次`, reports: (r: number, n: number) => `${r} 份报告，共 ${n} 次`,
     kinds: { panic: "程序崩溃", ui: "界面错误", failure: "操作失败", native: "系统级崩溃", unclean_exit: "没有正常退出" },
     programs: { app: "桌面应用", cli: "命令行", serve: "远程主机", phone: "手机应用" },
@@ -44,7 +44,7 @@ const WORDS = {
   en: {
     fresh: "Duolo: new error", spiking: "Duolo: error suddenly common", error: "Error", kind: "Kind", device: "Device",
     program: "Program", version: "Version", day: "Happened on (sender's day)", received: "Received", first: "First received",
-    recent: "Last 24 hours", systems: "Systems", versions: "Versions", actions: "Last actions", frames: "Where", id: "ID",
+    recent: "Last 24 hours", systems: "Systems", versions: "Versions", actions: "Last actions", facts: "With", frames: "Where", id: "ID",
     times: (n: number) => `${n}x`, reports: (r: number, n: number) => `${r} reports, ${n} times`,
     kinds: { panic: "panic", ui: "interface error", failure: "failed command", native: "native crash", unclean_exit: "unclean exit" },
     programs: { app: "desktop app", cli: "command line", serve: "remote host", phone: "phone app" },
@@ -87,6 +87,7 @@ function describe(alert: ErrorAlert, lang: keyof typeof WORDS, now: number) {
     [w.error, alert.title],
     [w.systems, tally(recent.systems.map(([os, n]) => [system(os), n]))],
     [w.versions, tally(recent.versions)],
+    [w.facts, Object.entries(record.facts ?? {}).map(([name, value]) => `${name}=${value}`).join(", ")],
     [w.actions, (record.actions ?? []).slice(-8).join(" → ")],
     [w.frames, places(record).slice(0, FRAMES).join("\n")],
     [w.id, alert.id],

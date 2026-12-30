@@ -264,6 +264,8 @@ impl OwnFolder {
             Err(err) => err.to_string(),
         };
         eprintln!("cannot sign a removed {} account out: {failed}", self.plugin.id());
+        let agent = if self.plugin.is_custom() { "custom" } else { self.plugin.id() };
+        duolo_core::errors::failure_with("accounts.sign_out", "internal", None, vec![("agent", agent.to_string())]);
     }
 }
 

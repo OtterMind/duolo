@@ -1997,6 +1997,7 @@ pub async fn voice_start(
         .inspect_err(|e| {
             crate::voice_key::set_recording(false);
             eprintln!("voice: cannot start: {e:#}");
+            duolo_core::errors::failed("voice.start", e);
         })?;
         let mut slot = state.recorder.lock().unwrap_or_else(|p| p.into_inner());
         if let Err(err) = crate::voice_key::check(generation) {
@@ -2118,10 +2119,61 @@ pub fn ui_error(error: duolo_core::errors::UiError) {
     duolo_core::errors::ui(error);
 }
 
-/// Records that a command the UI called failed: its name and the error's kind.
+/// A command that failed, as the UI tells of it (`app/src/lib/invoke.ts`).
+#[derive(serde::Deserialize)]
+pub struct FailedCommand {
+    name: String,
+    code: String,
+    cause: Option<String>,
+    /// For `duolo.log` on this computer only.
+    message: Option<String>,
+    /// On this computer: what is known of its agent goes in the record, not which one it is.
+    task: Option<u64>,
+    agent: Option<u32>,
+    /// `plugin_call`: whose, and which of its commands.
+    plugin: Option<String>,
+    call: Option<String>,
+}
+
+/// Records that a command the UI called failed: its name, the error's kind and what is known of the agent it was about.
+/// What the error said goes to `duolo.log`.
 #[tauri::command]
-pub fn command_failed(name: String, code: String, cause: Option<String>) {
-    duolo_core::errors::failure(&format!("command.{name}"), &code, cause.as_deref());
+pub fn command_failed(state: State<'_, AppState>, failed: FailedCommand) {
+    let FailedCommand { mut name, code, cause, message, task, agent, plugin, call } = failed;
+    if let Some(plugin) = &plugin {
+        // An installed plugin's id and commands are its author's words.
+        let builtin = state.plugins.get().is_some_and(|host| host.is_builtin(plugin));
+        let call = call.unwrap_or_default().replace('/', ".");
+        name = if builtin { format!("{name}.{plugin}.{call}") } else { format!("{name}.installed") };
+    }
+    if worth_a_line(&name, &code) {
+        let task = task.map(|task| format!(" (task {task})")).unwrap_or_default();
+        let message: String = message.unwrap_or_default().chars().take(MESSAGE_CHARS).collect();
+        eprintln!("command {name}{task} failed, {code}: {}", message.replace(['\r', '\n'], " / "));
+    }
+    let facts = task.map(|task| {
+        let engine = state.engine();
+        let key = agent.map(|agent| key(task, agent)).or_else(|| engine.writer_of(TaskId(task)));
+        key.map(|key| engine.agent_facts(key)).unwrap_or_default()
+    });
+    duolo_core::errors::failure_with(&format!("command.{name}"), &code, cause.as_deref(), facts.unwrap_or_default());
+}
+
+const MESSAGE_CHARS: usize = 1000;
+
+/// A command asked every few seconds may fail each time: the same failure is written once in a while.
+fn worth_a_line(name: &str, code: &str) -> bool {
+    use std::time::{Duration, Instant};
+    const AGAIN: Duration = Duration::from_secs(5 * 60);
+    static WRITTEN: std::sync::Mutex<Vec<(String, Instant)>> = std::sync::Mutex::new(Vec::new());
+    let what = format!("{name} {code}");
+    let mut written = WRITTEN.lock().unwrap_or_else(|p| p.into_inner());
+    written.retain(|(_, at)| at.elapsed() < AGAIN);
+    let fresh = written.iter().all(|(other, _)| *other != what);
+    if fresh {
+        written.push((what, Instant::now()));
+    }
+    fresh
 }
 
 /// Whether error records are sent to Duolo's developers (docs/error-reporting.md).

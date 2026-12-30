@@ -42,6 +42,7 @@ impl Engine {
             hooks: None,
             prompt: None,
             instructions: None,
+            instructions_by_file: None,
             permission: prefs.permission,
             args: &prefs.args,
             model: model.as_deref(),

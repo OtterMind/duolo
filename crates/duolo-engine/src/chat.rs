@@ -72,9 +72,14 @@ impl Engine {
         if self.surface_of(key) == surface {
             return self.start_agent(key);
         }
+        let anew = self.never_got_going(key);
         self.update(|state| {
             if let Some(agent) = state.task_mut(task).and_then(|t| t.agent_mut(key.agent)) {
                 agent.surface = surface;
+                if anew {
+                    agent.launched = false;
+                    agent.session = None;
+                }
             }
             Ok(())
         })?;
@@ -100,7 +105,10 @@ impl Engine {
         let agent = self.state.task(task).and_then(|t| t.agent(key.agent));
         let started = agent.is_some_and(|a| a.launched);
         let continues = self.agents.get(&kind).is_ok_and(|p| p.chat_continues_terminal());
-        let moving = surface == Surface::Chat && self.surface_of(key) == Surface::Terminal && started;
+        let moving = surface == Surface::Chat
+            && self.surface_of(key) == Surface::Terminal
+            && started
+            && !self.never_got_going(key);
         if moving && !continues {
             return Err(UserError::ChatCannotContinue.into());
         }
@@ -197,7 +205,9 @@ impl Engine {
         let plugin = self.plugin_of(key)?;
         let mut launch = plugin.chat().ok_or(UserError::ChatUnsupported)?;
         let text = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer);
-        let instructions = text.as_deref().map(|text| plugin.chat_instructions_args(text)).unwrap_or_default();
+        let by_file = text.as_deref().and_then(|text| self.write_instructions(key, plugin, true, &[], text));
+        let instructions =
+            by_file.or_else(|| text.as_deref().map(|text| plugin.chat_instructions_args(text))).unwrap_or_default();
         let session_meta = text.as_deref().and_then(|text| plugin.chat_instructions_meta(text));
         let brief = self.prepare_bot_instructions(key, plugin, true, text.as_deref(), !instructions.is_empty())?;
         let rebrief = Self::with_bot_brief(brief, None);
@@ -255,6 +265,7 @@ impl Engine {
             resume_latest: resumed && agent.session.is_none() && !crate::live::shares_folder(&self.state, key),
             require_session: resumed,
             session_meta,
+            instructions: text.filter(|_| plugin.instructions_in_session()),
             prompt: if resumed { prompt.clone() } else { Self::with_bot_brief(brief, prompt.clone()) },
             images: if resumed || prompt.is_none() { Vec::new() } else { self.request_images(key)? },
             prompt_delivery: None,
@@ -294,6 +305,8 @@ impl Engine {
             _ => None,
         };
         let delivery = spec.prompt_delivery;
+        self.watch_for_cmd(key, &spec.program, &spec.args, resumed);
+        self.log_start(key, &spec.program, &spec.args, resumed);
         // A session picked up again is given the handover note instead (see `chat_ready`), followed the same way.
         let note = resumed && agent.resume_note.is_some();
         let chat = Chat::spawn_with_context(spec, self.context_delivery(key))?;

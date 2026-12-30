@@ -1139,6 +1139,7 @@ impl Engine {
 
     /// 状态变化、等你选的提示，以及 Agent 准备好之后补发排队的消息。
     fn poll_agent_states(&mut self) {
+        self.tell_failed_exits();
         let keys: Vec<AgentKey> = self.sessions.keys().chain(self.chats.keys()).copied().collect();
         for key in keys {
             let status = self.agent_status(key);
@@ -1175,6 +1176,9 @@ impl Engine {
                     }
                     if was.as_deref() == Some("running") && self.awaits_run_result(key.task) {
                         self.live.run_stops.push((key, code));
+                    }
+                    if let AgentStatus::Exited(exit) = status {
+                        self.note_exit(key, exit);
                     }
                     self.live.status_since.insert(key, crate::events::now_millis());
                     self.record(key.task, EventKind::Status { agent: key.agent, status: code.into() });

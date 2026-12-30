@@ -25,6 +25,8 @@ login_command = "/login"
 [start]
 # Pi's option (OMP is built on Pi). Not yet seen in a live turn here; Orca (1.4.301) hands its standing instructions over this way.
 instructions_args = ["--append-system-prompt", "{instructions}"]
+# "Append text or file contents" (its `--help`, 17.0.5), as Orca 1.4.301 uses from there on; no live turn seen here.
+instructions_by_file = { args = ["--append-system-prompt", "{file}"], since = "17.0.5" }
 prompt = "argument"
 separator = "--"
 

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use duolo_agent::Registry;
-use duolo_chat::testing::{serve_if_asked, FIXTURE_ENV};
+use duolo_chat::testing::{serve_if_asked, FIXTURE_ENV, RECEIVED_ENV};
 use duolo_chat::{Attachment, Chat, Entry, Outgoing, Protocol, Spec, Status, Update, Withdrawal};
 use duolo_core::{AgentKind, Config, Permission};
 
@@ -1037,6 +1037,40 @@ fn a_required_session_that_cannot_be_loaded_fails() {
     assert_eq!(c.error(), Some(duolo_core::t("chat.sessionNotPickedUp")));
     assert!(c.session_lost(), "the user can tell it to start a new one");
     assert!(updates.iter().chain(&c.take_updates()).all(|u| !matches!(u, Update::Session(_))), "no new session");
+}
+
+/// Duolo's instructions go in the requests that open, resume and fork the thread, not on the command line: some
+/// launchers on Windows hand that to cmd.exe, which takes 8191 characters and runs what follows a `|`.
+#[test]
+fn codex_gets_its_instructions_with_the_thread() {
+    let text = format!("Run `duolo automation ls|run`.\n{}", "x".repeat(20_000));
+    let dir = tempfile::tempdir().unwrap();
+    let asked = |fixture: &str, session: Option<&str>, method: &str| {
+        let log = dir.path().join(format!("{}.log", method.replace('/', "-")));
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(fixture);
+        let mut c = Chat::spawn(Spec {
+            program: std::env::current_exe().unwrap().display().to_string(),
+            args: vec!["fake_agent".into(), "--exact".into(), "--nocapture".into(), "--test-threads=1".into()],
+            env: vec![
+                (FIXTURE_ENV.into(), fixture.display().to_string()),
+                (RECEIVED_ENV.into(), log.display().to_string()),
+            ],
+            cwd: dir.path().to_path_buf(),
+            protocol: Protocol::Codex,
+            session: session.map(Into::into),
+            instructions: Some(text.clone()),
+            ..Spec::default()
+        })
+        .unwrap();
+        until(&mut c, "the thread", |c, _| c.status() == Status::Idle);
+        c.stop();
+        let sent = std::fs::read_to_string(log).unwrap();
+        let sent: Vec<serde_json::Value> = sent.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let request = sent.into_iter().find(|m| m["method"] == method).unwrap();
+        request["params"]["developerInstructions"].as_str().map(str::to_string)
+    };
+    assert_eq!(asked("codex-rewind.txt", None, "thread/start").as_ref(), Some(&text));
+    assert_eq!(asked("codex-resume-fails.txt", Some("t-1"), "thread/resume").as_ref(), Some(&text));
 }
 
 /// Codex refuses to resume the thread: with the session required, no `thread/start` follows (the fixture would

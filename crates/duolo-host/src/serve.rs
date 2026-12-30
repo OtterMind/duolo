@@ -350,6 +350,7 @@ impl Server {
                 Ok(message) => message,
                 Err(err) => {
                     eprintln!("serve: unreadable message: {err}");
+                    duolo_core::errors::failed_std("serve.message", &err);
                     continue;
                 }
             };

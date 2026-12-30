@@ -70,6 +70,7 @@ pub fn off_main(
                 Ok(started) => drop(lanes.insert(lane.clone(), started)),
                 Err(err) => {
                     eprintln!("commands: no thread for {lane:?}: {err}");
+                    duolo_core::errors::failed_std("commands.thread", &err);
                     return handler(invoke);
                 }
             }

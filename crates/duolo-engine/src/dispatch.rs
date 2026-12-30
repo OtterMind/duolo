@@ -312,7 +312,7 @@ impl Engine {
     }
 
     /// Duolo Bot's folder is Duolo's own, so the bot's instructions (`text`) go there for an agent that gets them
-    /// neither by its options (`passed`) nor by the session's `_meta` (in `chat` mode): into the file it reads
+    /// neither by its options (`passed`) nor as its session opens (in `chat` mode): into the file it reads
     /// (`instructions_file`), else into [`BOT_BRIEF_FILE`], which a new session is then asked to read first
     /// (returns true: the caller sends [`BOT_BRIEF`]). A file of the user's by that name keeps what they wrote, with
     /// the instructions in a block of Duolo's at its end. What was written there for another agent before is
@@ -330,7 +330,7 @@ impl Engine {
             return Ok(false);
         }
         let Some(folder) = self.state().task(key.task).map(|t| t.worktree.clone()) else { return Ok(false) };
-        let meta = chat && plugin.instructions_via(true) == InstructionsVia::Meta;
+        let meta = chat && matches!(plugin.instructions_via(true), InstructionsVia::Session | InstructionsVia::Meta);
         let via = text.filter(|_| !passed && !meta).map(|_| plugin.instructions_file().unwrap_or(BOT_BRIEF_FILE));
         if let (Some(name), Some(text)) = (via, text) {
             let marked = format!("{BOT_FILE_MARK}\n\n{text}");

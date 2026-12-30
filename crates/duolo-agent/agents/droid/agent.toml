@@ -27,6 +27,9 @@ separator = "--"
 resume_args = ["--resume", "--last"]
 resume_session_args = ["--resume", "{session}"]
 instructions_args = ["--append-system-prompt", "{instructions}"]
+# Orca 1.4.301 hands them over this way from 0.236.0 on. On 1.42.0 the terminal and `droid exec` read the file before
+# they sign in; no live turn seen here.
+instructions_by_file = { args = ["--append-system-prompt-file", "{file}"], since = "1.42.0" }
 
 # Its autonomy levels: low edits files, medium also runs reversible commands, high runs anything.
 [permissions]

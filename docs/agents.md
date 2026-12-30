@@ -109,6 +109,7 @@ apps = [                   # 装了这些客户端，说明用户有这个账号
 home_env = "TOY_HOME"      # 选账号的环境变量
 home = "~/.toy"            # 不设 home_env 时它用的文件夹（默认账号）
 share = ["sessions/"]      # 新账号的文件夹里链接到默认文件夹的：对话记录共用，换了账号能接着做
+# share_named = { file = "config.toml", keys = ["model_catalog_json"] }   # Files that shared TOML config names under these keys by a relative path: linked too, before each run. Codex declares this
 # sign_in = ["auth.json"]   # Files or folders that hold a sign-in and nothing the user would miss: deleted when the account is removed; the rest of its folder is kept
 # logout_args = ["auth", "logout"]  # Signs out without asking, run as an account being removed: for a sign-in in the system's credential store. Only when it leaves other accounts signed in. An agent with several accounts declares sign_in, logout_args or both
 # home_args = ["--home", "{home}"]  # For an agent that takes the folder as an option: right after its command on every run as another account
@@ -151,6 +152,7 @@ review_args = []           # Added when started as a reviewer in the terminal.
 # review_until = "2.0.0"   # From this version on the terminal takes no review_args (OpenCode 2's TUI): not offered as a reviewer there
 review_env = { TOY_MODE = "read-only" }  # 作为审阅者启动时设置的环境变量（只读模式靠环境变量选的 Agent）
 instructions_args = ["--append-system-prompt", "{instructions}"]  # 写代码时追加到系统提示的说明（怎么用 duolo 命令），{instructions} 换成说明，{instructions_json} 换成加了引号的 JSON 字符串（Codex 的 -c 要 TOML 值）；没有"追加"这种参数的不写
+instructions_by_file = { args = ["--append-system-prompt-file", "{file}"], since = "2.1.40" }  # 从哪个版本起能从文件里读这段说明：Duolo 写好文件，命令行只传路径。要先有 instructions_args，版本不够、用户自己带了这个选项时仍用它。写之前用真的 Agent 在终端和聊天模式里都试过
 instructions_file = "AGENTS.md"  # 它自己会读的工作目录里的说明文件（可以带子目录，如 .kimi-code/AGENTS.md）。没有 instructions_args 时，Duolo 只在自己的文件夹（Duolo Bot 的）里把说明写进去
 instructions_file_text = "---\nalwaysApply: true\n---\n{instructions}"  # 文件要自己的开头时（Cursor 规则的 front matter）；不写就是说明本身
 # Optional, once per tool plugin. Prefer HTTP when the agent can read the bearer token from its environment.
@@ -346,6 +348,7 @@ args = ["acp"]             # 跟在命令后面
 env = { TOY_NO_UPDATE = "1" }
 # resume_session_args = ["--resume", "{session}"]  # 只有接回会话靠启动参数的协议（claude）要写
 # instructions_args = []                         # 聊天模式追加说明的参数；不写时用 [start] 的，命令不认的写成 []（例如 goose acp）
+# instructions_in_session = true                 # codex：说明放在开会话的请求里（developerInstructions），不走启动参数
 # instructions_meta = '{"antigravity":{"systemPrompt":{"append":{instructions_json}}}}'  # ACP：开会话（新开、接回）时带的 _meta，说明换进 {instructions_json}
 # hooks = true             # Its [hooks] run in chat mode too, only for what the protocol doesn't say: that usage ran out
 # limit_messages = ["usage exhausted"]   # ACP: a message the agent refuses with an error saying one of these ran out of usage (Devin, which has no error type for it). Only the error's own text is looked at, never what the model says

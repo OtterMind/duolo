@@ -93,7 +93,10 @@ pub(super) fn everywhere(
                 more |= cut;
             }
             Err(err) if i == 0 => return Err(err),
-            Err(err) => eprintln!("cannot read the conversations of an account of {}: {err:#}", reader.plugin.id()),
+            Err(err) => {
+                eprintln!("cannot read the conversations of an account of {}: {err:#}", reader.plugin.id());
+                duolo_core::errors::failed("history.read", &err);
+            }
         }
     }
     // Stable: of two that are as new, the first account's.
@@ -440,7 +443,11 @@ pub fn resume_command(engine: &Mutex<Engine>, folder: &Path, kind: &AgentKind, i
     // Not found, the agent says so itself.
     let at = if readers.len() > 1 { find_session(&readers, folder, id).map_or(0, |(at, _)| at) } else { 0 };
     let Reader { plugin, account, set, .. } = readers.swap_remove(at);
-    let argv = plugin.resume_command(id).ok_or(UserError::SessionUnavailable)?;
+    let mut argv = plugin.resume_command(id).ok_or(UserError::SessionUnavailable)?;
+    if let Some(program) = argv.first_mut() {
+        duolo_core::process::resolve(&*program);
+        *program = duolo_core::process::name_in_shell(program);
+    }
     // The account and the place it was found in: another may not have it.
     let command = plugin.run_as(&account, &plugin.data_vars(&set)).command(argv.into());
     Ok(command_line(&folder.display().to_string(), &command.env, &command.argv, cfg!(windows)))

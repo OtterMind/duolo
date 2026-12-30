@@ -405,6 +405,7 @@ mod tests {
             hooks: None,
             prompt,
             instructions: None,
+            instructions_by_file: None,
             permission: duolo_core::Permission::Own,
             args: &[],
             model: None,

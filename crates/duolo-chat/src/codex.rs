@@ -32,6 +32,8 @@ pub(crate) struct Codex {
     /// `skills/list`.
     skills: Asked,
     last_turn: Mutex<Option<String>>,
+    /// [`Spec::instructions`], for a thread forked later.
+    instructions: Mutex<Option<String>>,
     /// The other threads heard of: subagents, once a call of ours says that it started them ([`Codex::spawned`]).
     subagents: Mutex<HashMap<String, Subagent>>,
 }
@@ -256,7 +258,11 @@ impl Driver for Codex {
             }
             None => None,
         };
+        lock(&self.instructions).clone_from(&spec.instructions);
         let policy = |mut params: Value| {
+            if let Some(text) = &spec.instructions {
+                params["developerInstructions"] = json!(text);
+            }
             if let Some(model) = &models.selected.model {
                 params["model"] = json!(model);
             }
@@ -409,7 +415,10 @@ impl Driver for Codex {
 
     fn rewind(&self, link: &Link, place: &str) -> Result<(), String> {
         // The thread stays as it is; the conversation goes on in a copy that ends there.
-        let fork = json!({"threadId": link.session(), "lastTurnId": place, "excludeTurns": true});
+        let mut fork = json!({"threadId": link.session(), "lastTurnId": place, "excludeTurns": true});
+        if let Some(text) = &*lock(&self.instructions) {
+            fork["developerInstructions"] = json!(text);
+        }
         match wait(&link.rpc.request("thread/fork", fork), Some(SETUP_TIMEOUT)) {
             Ok(forked) => {
                 let id = forked["thread"]["id"].as_str().ok_or_else(String::new)?;

@@ -1,0 +1,49 @@
+//! In a program of its own: what records errors is set once a process.
+#![cfg(unix)]
+
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use duolo_core::errors::{self, Program};
+use duolo_core::Paths;
+use duolo_engine::Engine;
+
+/// The agent's process starts, so no command of Duolo's fails; without a record nobody hears of it.
+#[test]
+fn an_agent_that_fails_to_start_is_recorded_without_its_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let (home, repo) = (dir.path().join("home"), dir.path().join("shop"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    let commit = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"];
+    for args in [&["init", "-q", "--template=", "-b", "main"][..], &commit] {
+        assert!(Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
+    }
+    let config = "[agents.claude]\ncommand = \"sh\"\nargs = [\"-c\", \"echo secret-words; exit 7\", \"agent\"]\n";
+    std::fs::write(home.join("config.toml"), config).unwrap();
+    let paths = Paths::at(&home);
+    errors::install(&paths, Program::App);
+    let mut engine = Engine::open(paths.clone()).unwrap();
+    engine.set_agent_home(dir.path().join("user-home"));
+    let project = engine.add_project(&repo).unwrap();
+    let task = engine.create_task(&project, "Fix the export").unwrap();
+    let key = engine.state().task(task).unwrap().key(0);
+    engine.start_agent(key).unwrap();
+
+    let log = paths.logs().join(errors::FILE);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let recorded = loop {
+        engine.retry_failed_resumes();
+        engine.poll_events();
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        if text.contains("agent.start") {
+            break text;
+        }
+        assert!(Instant::now() < deadline, "nothing recorded: {text}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(recorded.contains("agent.start.claude") && recorded.contains("exit_7.program"), "{recorded}");
+    assert!(!recorded.contains("secret-words"), "what the agent said stays out: {recorded}");
+    assert_eq!(recorded.lines().count(), 1, "once: {recorded}");
+    engine.shutdown();
+}

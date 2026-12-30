@@ -43,11 +43,13 @@ pub(crate) struct Failed {
     /// Why, in a word for the error records.
     pub(crate) why: &'static str,
     pub(crate) error: Option<String>,
+    /// What is known of the agent, told here as it takes a look at files.
+    pub(crate) facts: Vec<duolo_core::errors::Fact>,
 }
 
 impl Failed {
     fn said(why: &'static str, text: String) -> Self {
-        Self { text, why, error: None }
+        Self { text, why, error: None, facts: Vec::new() }
     }
 }
 
@@ -313,6 +315,7 @@ impl ReviewJob {
         };
         thread::Builder::new().name("duolo-review".into()).spawn(move || {
             let (mut before, mut interactive) = (None, None);
+            let agent = ways.plugin.clone();
             let fork = fork_of(&worktree, &base);
             let prepared = match &layout {
                 Some(layout) => prepare_layout(&worktree, &copy, &fork, since.as_deref(), layout),
@@ -362,6 +365,10 @@ impl ReviewJob {
             if let Some(agent) = &interactive {
                 agent.finished(&copy);
             }
+            let outcome = outcome.map_err(|failed| {
+                let facts = agent.as_ref().map(|plugin| crate::hidden_cmd::plugin_facts(plugin, plugin.command()));
+                Failed { facts: facts.unwrap_or_default(), ..failed }
+            });
             *result.lock().unwrap_or_else(|p| p.into_inner()) = Some(outcome);
             done.store(true, Ordering::SeqCst);
         })?;
@@ -690,6 +697,7 @@ fn run(
             (Some(_), None) => "agent_failed",
         },
         error: out.error.clone(),
+        facts: Vec::new(),
     };
     match (status, out.answer.clone()) {
         (Some(status), Some(Ok(answer))) if status.success() && !answer.is_empty() => Ok(answer),

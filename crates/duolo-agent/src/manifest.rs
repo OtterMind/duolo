@@ -238,7 +238,8 @@ pub struct InstructionsByFile {
     pub since: String,
 }
 
-/// The strings under `keys`, in any table of the TOML `file` in the account's folder, are paths of files.
+/// The strings at `keys` in the TOML `file` in the account's folder are paths of files. A key in a table is written with
+/// dots, `*` for a table of any name: `agents.*.config_file`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShareNamedSpec {
@@ -1329,6 +1330,14 @@ impl Manifest {
             ensure!(
                 account.share_named.as_ref().is_none_or(|named| account.share.contains(&named.file)),
                 "account.share_named needs a file of account.share"
+            );
+            ensure!(
+                account
+                    .share_named
+                    .iter()
+                    .flat_map(|named| &named.keys)
+                    .all(|key| key.split('.').all(|k| !k.is_empty())),
+                "account.share_named.keys can't be empty"
             );
             ensure!(!account.checks_usage || account.usage.is_some(), "account.checks_usage needs account.usage");
             ensure!(

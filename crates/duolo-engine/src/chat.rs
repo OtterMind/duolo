@@ -206,6 +206,7 @@ impl Engine {
         let mut launch = plugin.chat().ok_or(UserError::ChatUnsupported)?;
         let text = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer);
         let by_file = text.as_deref().and_then(|text| self.write_instructions(key, plugin, true, &[], text));
+        let trying = by_file.as_ref().and(plugin.instructions_file_option()).map(str::to_string);
         let instructions =
             by_file.or_else(|| text.as_deref().map(|text| plugin.chat_instructions_args(text))).unwrap_or_default();
         let session_meta = text.as_deref().and_then(|text| plugin.chat_instructions_meta(text));
@@ -305,6 +306,7 @@ impl Engine {
             _ => None,
         };
         let delivery = spec.prompt_delivery;
+        self.try_options(key, trying.into_iter().collect());
         self.watch_for_cmd(key, &spec.program, &spec.args, resumed);
         self.log_start(key, &spec.program, &spec.args, resumed);
         // A session picked up again is given the handover note instead (see `chat_ready`), followed the same way.

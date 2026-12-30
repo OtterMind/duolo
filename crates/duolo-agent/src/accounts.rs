@@ -130,35 +130,48 @@ pub(crate) fn share_path(dir: &Path, home: &Path, name: &str) -> std::io::Result
 }
 
 /// Links the files the config shared with the default folder `home` names by a relative path (`spec`). A config of the
-/// account's own is left alone, and so is any file it has.
+/// account's own is left alone, and so is any file it has. What it signs in with (`sign_in`) is never linked.
 #[cfg(unix)]
-pub(crate) fn share_named(dir: &Path, home: &Path, spec: &ShareNamedSpec) -> std::io::Result<()> {
-    let same = |a: &Path, b: &Path| a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b));
-    if same(dir, home) || !same(&dir.join(&spec.file), &home.join(&spec.file)) {
+pub(crate) fn share_named(dir: &Path, home: &Path, spec: &ShareNamedSpec, sign_in: &[String]) -> std::io::Result<()> {
+    if is_same_file(dir, home) || !is_same_file(&dir.join(&spec.file), &home.join(&spec.file)) {
         return Ok(());
     }
     let Ok(config) = std::fs::read_to_string(home.join(&spec.file))?.parse::<toml::Table>() else { return Ok(()) };
+    let config = toml::Value::Table(config);
     let mut names = Vec::new();
-    named_in(&config, &spec.keys, &mut names);
+    for key in &spec.keys {
+        named_at(&config, &key.split('.').collect::<Vec<_>>(), &mut names);
+    }
+    let signs_in = |path: &Path| sign_in.iter().any(|file| is_same_file(&home.join(file), &home.join(path)));
     for name in names {
         let path: PathBuf = Path::new(name).components().filter(|part| *part != Component::CurDir).collect();
         let inside = path.components().all(|part| matches!(part, Component::Normal(_)));
-        if let Some(path) = path.to_str().filter(|_| inside && home.join(&path).is_file()) {
+        if let Some(path) = path.to_str().filter(|_| inside && home.join(&path).is_file() && !signs_in(&path)) {
             share_path(dir, home, path)?;
         }
     }
     Ok(())
 }
 
+/// The strings at `path` in `value`; `*` stands for any name.
 #[cfg(unix)]
-fn named_in<'a>(table: &'a toml::Table, keys: &[String], names: &mut Vec<&'a str>) {
-    for (key, value) in table {
-        match value {
-            toml::Value::Table(table) => named_in(table, keys, names),
-            toml::Value::String(name) if keys.contains(key) => names.push(name),
-            _ => {}
+fn named_at<'a>(value: &'a toml::Value, path: &[&str], names: &mut Vec<&'a str>) {
+    match (path, value) {
+        ([], toml::Value::String(name)) => names.push(name),
+        (["*", rest @ ..], toml::Value::Table(table)) => table.values().for_each(|v| named_at(v, rest, names)),
+        ([key, rest @ ..], toml::Value::Table(table)) => {
+            table.get(*key).into_iter().for_each(|v| named_at(v, rest, names))
         }
+        _ => {}
     }
+}
+
+/// `a` and `b` are the same file, also through a link of either kind.
+#[cfg(unix)]
+fn is_same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let of = |path: &Path| path.metadata().ok().map(|meta| (meta.dev(), meta.ino()));
+    of(a).is_some_and(|a| of(b) == Some(a))
 }
 
 /// Whether the folders `share` declares (conversations and so on) are the same ones in `dir` as in the default folder
@@ -224,17 +237,20 @@ mod tests {
                       [p.two]\ncatalog = \"../outside.json\"\n[p.three]\ncatalog = \"gone.json\"\n\
                       [agents.a]\nfile = \"./agents/a.toml\"\n";
         std::fs::write(home.join("config.toml"), config).unwrap();
-        let spec = ShareNamedSpec { file: "config.toml".into(), keys: vec!["catalog".into(), "file".into()] };
+        let spec = ShareNamedSpec {
+            file: "config.toml".into(),
+            keys: ["catalog", "p.*.catalog", "agents.*.file"].map(String::from).to_vec(),
+        };
 
         std::fs::write(dir.join("config.toml"), config).unwrap();
-        share_named(&dir, &home, &spec).unwrap();
+        share_named(&dir, &home, &spec, &[]).unwrap();
         assert!(!dir.join("models.json").exists(), "a config of the account's own");
 
         std::fs::remove_file(dir.join("config.toml")).unwrap();
         std::fs::write(dir.join("mine.json"), "account's").unwrap();
         share_path(&dir, &home, "config.toml").unwrap();
         for _ in 0..2 {
-            share_named(&dir, &home, &spec).unwrap();
+            share_named(&dir, &home, &spec, &[]).unwrap();
         }
         assert_eq!(std::fs::read_link(dir.join("models.json")).unwrap(), home.join("models.json"));
         assert_eq!(std::fs::read_link(dir.join("agents/a.toml")).unwrap(), home.join("agents/a.toml"));

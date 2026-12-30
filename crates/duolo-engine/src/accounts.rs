@@ -168,6 +168,11 @@ impl AccountReader {
         Settings::load(&self.settings).unwrap_or_default().env_for(self.plugin.id())
     }
 
+    /// Before an agent runs: which account it will run as may still change, so for all of Duolo's own.
+    pub(crate) fn share_named_files(&self) {
+        self.plugin.share_named_in(&self.root, &self.user_env());
+    }
+
     pub fn read(&self) -> AccountList {
         let folders = self.plugin.account_folders(&self.root, &self.home);
         let set = self.user_env();
@@ -264,7 +269,7 @@ impl OwnFolder {
             Err(err) => err.to_string(),
         };
         eprintln!("cannot sign a removed {} account out: {failed}", self.plugin.id());
-        let agent = if self.plugin.is_custom() { "custom" } else { self.plugin.id() };
+        let agent = self.plugin.reported_id();
         duolo_core::errors::failure_with("accounts.sign_out", "internal", None, vec![("agent", agent.to_string())]);
     }
 }

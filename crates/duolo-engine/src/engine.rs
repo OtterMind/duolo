@@ -2813,7 +2813,7 @@ impl Engine {
                                 stopped.push((id, kind.clone(), account.clone(), cause));
                             }
                         }
-                        note_failed_review(id, job.reviewer.as_ref().and_then(|k| self.agents.get(k).ok()), &failed);
+                        note_failed_review(id, &failed);
                         (false, failed.text)
                     }
                 };
@@ -2950,20 +2950,26 @@ impl Engine {
         // session is resumed again, not replaced).
         let keys: Vec<AgentKey> = self.trying.keys().copied().collect();
         for key in keys {
+            if let Some(chat) = self.chats.get_mut(&key) {
+                if chat.was_ready() {
+                    self.trying.remove(&key);
+                } else if matches!(chat.status(), duolo_chat::Status::Exited { .. }) && chat.has_said_all() {
+                    let said = chat.error().unwrap_or_default();
+                    if self.learn_refusal(key, &said) {
+                        // A first start is one again: the chat had no session.
+                        retry.push((key, false));
+                    }
+                }
+                continue;
+            }
             let Some(session) = self.sessions.get_mut(&key) else {
                 self.trying.remove(&key);
                 continue;
             };
             match session.poll_exit() {
                 Some(exit) if !exit.success => {
-                    let options = self.trying.remove(&key).unwrap_or_default();
-                    let Ok(plugin) = self.plugin_of(key) else { continue };
-                    let kind = plugin.kind();
-                    let said =
-                        self.sessions.get(&key).map(|s| s.with_screen(|screen| screen.contents())).unwrap_or_default();
-                    let refused: Vec<String> = options.into_iter().filter(|o| refuses_option(&said, o)).collect();
-                    if !refused.is_empty() {
-                        self.refused_options.entry(kind).or_default().extend(refused);
+                    let said = session.with_screen(|screen| screen.contents());
+                    if self.learn_refusal(key, &said) {
                         let resumed = self.resuming.remove(&key);
                         // Resumed again, as before: a restart's still may not start over.
                         keep.extend(self.keep_session.contains(&key).then_some(key));
@@ -3020,6 +3026,10 @@ impl Engine {
         if !self.fresh_starts.contains(&key) {
             return false;
         }
+        // It may have done what it was asked: whether to ask again is the user's to decide.
+        if self.has_worked(key) {
+            return false;
+        }
         let ended = self.sessions.get(&key).and_then(|s| s.exited_after());
         if !ended.is_some_and(|(exit, ran)| !exit.success && ran < crate::early_exit::EARLY_EXIT) {
             return false;
@@ -3032,6 +3042,28 @@ impl Engine {
                 self.plugin_of(key).is_ok_and(|p| p.session_file_missing(task.folder(), &self.home_of(key), id))
             }
         }
+    }
+
+    /// `key` was started with `options`, which it may refuse.
+    pub(crate) fn try_options(&mut self, key: AgentKey, options: Vec<String>) {
+        if options.is_empty() {
+            self.trying.remove(&key);
+        } else {
+            self.trying.insert(key, options);
+        }
+    }
+
+    /// `key` ended saying `said`: those of the options it tried that it refused are remembered for this kind of agent.
+    /// Whether there were any.
+    fn learn_refusal(&mut self, key: AgentKey, said: &str) -> bool {
+        let options = self.trying.remove(&key).unwrap_or_default();
+        let Ok(kind) = self.plugin_of(key).map(Plugin::kind) else { return false };
+        let refused: Vec<String> = options.into_iter().filter(|o| refuses_option(said, o)).collect();
+        let any = !refused.is_empty();
+        if any {
+            self.refused_options.entry(kind).or_default().extend(refused);
+        }
+        any
     }
 
     /// The optional options `key` was started with, while it may still refuse them.
@@ -3247,11 +3279,7 @@ impl Engine {
         trying.extend(assigned.as_ref().and(plugin.session_id_option()));
         let trying: Vec<String> =
             trying.into_iter().filter(|o| !self.refuses(kind.as_ref(), o)).map(str::to_string).collect();
-        if trying.is_empty() {
-            self.trying.remove(&key);
-        } else {
-            self.trying.insert(key, trying);
-        }
+        self.try_options(key, trying);
         // 定好编号的新会话要从头读，不能当成恢复的（恢复的会跳过已有的内容）。
         self.watch_transcript(key, resumed);
         if assigned.is_some() {
@@ -4126,18 +4154,18 @@ fn follow_up(task: &Task, queued: &HashMap<u32, HashSet<u32>>) -> Option<String>
 }
 
 /// Notes a review that came to nothing: why, and which agent it was. What was said goes to `duolo.log` only.
-fn note_failed_review(id: TaskId, reviewer: Option<&Plugin>, failed: &crate::review::Failed) {
-    // One the user added is called what they like.
-    let agent = reviewer.map_or("none", |p| if p.is_custom() { "custom" } else { p.id() });
+fn note_failed_review(id: TaskId, failed: &crate::review::Failed) {
+    // None: a command of the user's own.
+    let agent = failed.facts.iter().find(|(name, _)| *name == "agent").map_or("own_command", |(_, id)| id);
     let said: Vec<&str> = failed.text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
     let said: String = said.join(" / ").chars().take(1000).collect();
     duolo_core::log::note(&format!("review of task {id} by {agent} failed ({}): {said}", failed.why));
     if failed.why == crate::review::STOPPED {
         return;
     }
-    let facts = reviewer.map(crate::hidden_cmd::plugin_facts).unwrap_or_default();
     // Counted, not alerted about: most are the account's or the network's.
-    duolo_core::errors::failure_with(&format!("review.{agent}"), "reviewFailed", Some(failed.why), facts);
+    let name = format!("review.{agent}");
+    duolo_core::errors::failure_with(&name, "reviewFailed", Some(failed.why), failed.facts.clone());
 }
 
 /// The screen of an agent that exited right away says it does not take `option`: a line names it next to an

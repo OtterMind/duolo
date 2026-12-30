@@ -143,8 +143,14 @@ pub fn send_findings(
 /// Finds what a review by `kind` (the task's own reviewer when None) runs, before the lock is taken to start it.
 pub fn find_reviewer(engine: &Mutex<Engine>, task: TaskId, kind: Option<&AgentKind>) {
     // Bound first: the lock is let go here.
-    let programs = lock(engine).review_programs(task, kind);
+    let (programs, kind) = {
+        let engine = lock(engine);
+        (engine.review_programs(task, kind), kind.cloned().or_else(|| engine.reviewer_of(task).ok()))
+    };
     programs.iter().for_each(duolo_core::process::find_before_start);
+    if let Some(kind) = kind {
+        share_account_files(engine, &kind);
+    }
 }
 
 /// [`Engine::start_self_review`], what it runs found before the lock is taken.
@@ -1443,10 +1449,20 @@ fn make_ready(engine: &Mutex<Engine>, key: AgentKey, either: bool) {
 
 /// Which release of `kind` runs in the task, also for one that isn't in it yet (`release.rs`).
 fn make_kind_ready(engine: &Mutex<Engine>, task: TaskId, kind: &AgentKind) {
+    share_account_files(engine, kind);
     let ask = lock(engine).release_ask(task, kind);
     if let Some(ask) = ask {
         let answer = ask.answer();
         lock(engine).learned(ask, answer);
+    }
+}
+
+/// What the config shared by the accounts of `kind` names, there for each of them.
+fn share_account_files(engine: &Mutex<Engine>, kind: &AgentKind) {
+    // Bound first: the lock is let go here.
+    let reader = lock(engine).account_reader(kind);
+    if let Ok(reader) = reader {
+        reader.share_named_files();
     }
 }
 

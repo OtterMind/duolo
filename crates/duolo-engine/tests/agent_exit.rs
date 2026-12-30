@@ -57,3 +57,17 @@ fn an_agent_that_fails_to_start_is_recorded_without_its_words() {
     assert_eq!(recorded.lines().count(), 1, "once: {recorded}");
     engine.shutdown();
 }
+
+/// An agent that doesn't ship with Duolo, added by hand: what it is called is the user's.
+#[test]
+fn an_agent_of_the_users_own_is_not_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let agent = dir.path().join("agents/private-client");
+    std::fs::create_dir_all(&agent).unwrap();
+    let manifest = "schema = 1\nid = \"private-client\"\nname = \"Private\"\ncommand = \"sh\"\n";
+    std::fs::write(agent.join("agent.toml"), manifest).unwrap();
+    let engine = Engine::open(Paths::at(dir.path())).unwrap();
+    let own = engine.agents().get(&duolo_core::AgentKind("private-client".into())).unwrap();
+    assert_eq!(own.reported_id(), "custom");
+    assert!(engine.agents().iter().filter(|p| p.package().is_some()).all(|p| p.reported_id() == p.id()));
+}

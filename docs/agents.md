@@ -109,7 +109,7 @@ apps = [                   # 装了这些客户端，说明用户有这个账号
 home_env = "TOY_HOME"      # 选账号的环境变量
 home = "~/.toy"            # 不设 home_env 时它用的文件夹（默认账号）
 share = ["sessions/"]      # 新账号的文件夹里链接到默认文件夹的：对话记录共用，换了账号能接着做
-# share_named = { file = "config.toml", keys = ["model_catalog_json"] }   # Files that shared TOML config names under these keys by a relative path: linked too, before each run. Codex declares this
+# share_named = { file = "config.toml", keys = ["model_catalog_json"] }   # Files that shared TOML config names at these keys (`agents.*.config_file` for one in a table) by a relative path: linked too, before each run, never what is in `sign_in`. Codex declares this
 # sign_in = ["auth.json"]   # Files or folders that hold a sign-in and nothing the user would miss: deleted when the account is removed; the rest of its folder is kept
 # logout_args = ["auth", "logout"]  # Signs out without asking, run as an account being removed: for a sign-in in the system's credential store. Only when it leaves other accounts signed in. An agent with several accounts declares sign_in, logout_args or both
 # home_args = ["--home", "{home}"]  # For an agent that takes the folder as an option: right after its command on every run as another account

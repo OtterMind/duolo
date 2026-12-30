@@ -775,6 +775,12 @@ impl Session {
         }
     }
 
+    /// It reported that it worked, or worked and waits for the user.
+    pub fn has_worked(&self) -> bool {
+        let after_work = |reported| matches!(reported, Reported::Working | Reported::Done | Reported::Blocked);
+        self.working_reports() > 0 || self.reported().is_some_and(after_work)
+    }
+
     /// Its turn is over ([`Session::reported`] says done) with commands left running in the background, which end with it.
     pub fn commands_left(&self) -> bool {
         let reported = self.reported.lock().unwrap_or_else(|p| p.into_inner());

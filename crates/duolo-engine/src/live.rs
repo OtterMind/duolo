@@ -979,7 +979,7 @@ impl Engine {
     /// The events the agents' hooks wrote (see `duolo_core::hook`): the session id is the one they give, and an
     /// approval asked for is recorded.
     /// In chat mode only running out of usage counts (`[chat].hooks`): the rest comes over the protocol.
-    fn poll_hooks(&mut self) {
+    pub(crate) fn poll_hooks(&mut self) {
         let chats = self.chats.keys().filter(|key| self.plugin_of(**key).is_ok_and(|p| p.chat_hooks()));
         let keys: Vec<AgentKey> = self.sessions.keys().chain(chats).copied().collect();
         for key in keys {
@@ -992,6 +992,9 @@ impl Engine {
             let plugin = plugin.clone();
             let chat = self.chats.contains_key(&key);
             for event in found {
+                if !matches!(event, HookEvent::Session(_)) {
+                    self.hook_told_of_work(key);
+                }
                 match event {
                     HookEvent::Failed { error, session } => {
                         // A waiting process may already have recovered later in this batch. Discard the rest
@@ -3168,6 +3171,7 @@ impl Engine {
         }
         self.leave_form_to_user(key);
         self.hold_mine(key);
+        self.typed_to(key);
         self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?.write(bytes)
     }
 

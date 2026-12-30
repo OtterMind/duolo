@@ -47,6 +47,10 @@ pub(crate) struct HiddenCmd {
     /// Those whose end since they started was noted. The status doesn't tell: one that is started again and fails at once
     /// has the same as before.
     ended: HashSet<AgentKey>,
+    /// Those whose hooks told of work since they started.
+    worked: HashSet<AgentKey>,
+    /// [`plugin_facts`] as each was started.
+    facts: HashMap<AgentKey, Vec<Fact>>,
     /// Exits to note once all the agent said was read.
     exits: Vec<(AgentKey, Exit)>,
 }
@@ -59,20 +63,19 @@ impl HiddenCmd {
             fine: HashSet::new(),
             typed: HashSet::new(),
             ended: HashSet::new(),
+            worked: HashSet::new(),
+            facts: HashMap::new(),
             exits: Vec::new(),
         }
     }
 }
 
-/// What is known about an agent, for an error record.
-pub(crate) fn plugin_facts(plugin: &Plugin) -> Vec<Fact> {
-    facts_of(plugin, plugin.command())
-}
-
-fn facts_of(plugin: &Plugin, program: &str) -> Vec<Fact> {
-    // One the user added is called what they like.
-    let mut facts = vec![("agent", if plugin.is_custom() { "custom" } else { plugin.id() }.to_string())];
-    facts.extend(plugin.version().map(|version| ("agent_version", version)));
+/// What is known about an agent, for an error record. Reads files of the program's: under the engine's lock only as it
+/// is started.
+pub(crate) fn plugin_facts(plugin: &Plugin, program: &str) -> Vec<Fact> {
+    let mut facts = vec![("agent", plugin.reported_id().to_string())];
+    // What another says its version is may be any word.
+    facts.extend(plugin.package().and(plugin.version()).map(|version| ("agent_version", version)));
     facts.push(("launch", process::launch_kind(program).to_string()));
     facts.push(("node", process::comes_from(program).to_string()));
     facts
@@ -91,6 +94,7 @@ impl Engine {
         self.hidden_cmd.exits.retain(|(other, _)| *other != key);
         self.hidden_cmd.typed.remove(&key);
         self.hidden_cmd.ended.remove(&key);
+        self.hidden_cmd.worked.remove(&key);
         let again = self.hidden_cmd.starts.remove(&key).is_some_and(|w| w.again && w.program == program);
         let prone = self.hidden_cmd.possible
             && !self.hidden_cmd.fine.contains(program)
@@ -109,8 +113,21 @@ impl Engine {
         }
     }
 
+    pub(crate) fn hook_told_of_work(&mut self, key: AgentKey) {
+        self.hidden_cmd.worked.insert(key);
+    }
+
+    /// `key` said, since it was started, that it worked: a start that failed never got there.
+    pub(crate) fn has_worked(&self, key: AgentKey) -> bool {
+        self.hidden_cmd.worked.contains(&key) || self.sessions.get(&key).is_some_and(|session| session.has_worked())
+    }
+
     /// The agents to start again for a cmd.exe that may be hidden in front of them, and whether in a new session.
     pub(crate) fn retry_without_cmd(&mut self) -> Vec<(AgentKey, bool)> {
+        if !self.hidden_cmd.starts.is_empty() {
+            // What an agent that ended just now told last.
+            self.poll_hooks();
+        }
         let keys: Vec<AgentKey> = self.hidden_cmd.starts.keys().copied().collect();
         let mut retry = Vec::new();
         for key in keys {
@@ -151,13 +168,22 @@ impl Engine {
         if let Some(chat) = self.chats.get_mut(&key) {
             return match chat.status() {
                 _ if chat.was_ready() => Went::Well,
-                duolo_chat::Status::Exited { success: false, .. } if chat.has_said_all() => Went::Failed,
+                duolo_chat::Status::Exited { success: false, .. } if chat.has_said_all() => {
+                    let said = chat.error().unwrap_or_default();
+                    match self.tried_options(key).iter().any(|option| refuses_option(&said, option)) {
+                        true => Went::Well,
+                        false => Went::Failed,
+                    }
+                }
                 duolo_chat::Status::Exited { success: true, .. } => Went::Well,
                 _ => Went::Unknown,
             };
         }
+        let worked = self.has_worked(key);
         let Some(session) = self.sessions.get_mut(&key) else { return Went::Well };
         match session.poll_exit() {
+            // Seen late, it counts as having run until then: rather no second try than doing the work twice.
+            Some(_) if worked || session.exited_after().is_none_or(|(_, ran)| ran >= RESUME_GRACE) => Went::Well,
             Some(exit) if !exit.success => {
                 // It took the option and refused it: `retry_failed_resumes` starts it without.
                 let said = session.with_screen(|screen| screen.contents());
@@ -211,13 +237,16 @@ impl Engine {
             ("launched", agent.launched.to_string()),
             ("session", agent.session.is_some().to_string()),
         ];
-        let Ok(plugin) = self.plugin_of(key) else { return facts };
-        facts.extend(facts_of(plugin, if chat { plugin.chat_command() } else { plugin.command() }));
+        // As it was started: finding it out again may take a while, and everything waits for the engine meanwhile.
+        facts.extend(self.hidden_cmd.facts.get(&key).into_iter().flatten().cloned());
         facts
     }
 
     /// Notes in `duolo.log` how `key` is started: the program, where it was found and how much it is given, not what.
-    pub(crate) fn log_start(&self, key: AgentKey, program: &str, args: &[String], resumed: bool) {
+    pub(crate) fn log_start(&mut self, key: AgentKey, program: &str, args: &[String], resumed: bool) {
+        if let Ok(facts) = self.plugin_of(key).map(|plugin| plugin_facts(plugin, program)) {
+            self.hidden_cmd.facts.insert(key, facts);
+        }
         let facts = self.agent_facts(key);
         let of = |name: &str| facts.iter().find(|(n, _)| *n == name).map_or("?", |(_, value)| value);
         let chars: usize = args.iter().map(|arg| arg.chars().count()).sum();
@@ -265,19 +294,13 @@ impl Engine {
         } else {
             return;
         };
-        let Ok(plugin) = self.plugin_of(key) else { return };
-        let program = match self.chats.contains_key(&key) {
-            true => plugin.chat_command(),
-            false => plugin.command(),
-        };
-        let started = process::launch_kind(program);
         let mut facts = self.agent_facts(key);
+        let of = |name: &str| facts.iter().find(|(n, _)| *n == name).map(|(_, value)| value.clone());
+        let (Some(id), Some(started)) = (of("agent"), of("launch")) else { return };
         if let Some((_, ran)) = self.sessions.get(&key).and_then(|session| session.exited_after()) {
             facts.push(("ran_ms", ran.as_millis().to_string()));
         }
         facts.push(("said", if said.trim().is_empty() { "nothing" } else { "something" }.to_string()));
-        // One the user added is called what they like.
-        let id = if plugin.is_custom() { "custom" } else { plugin.id() };
         let lines: Vec<&str> = said.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
         let last = lines[lines.len().saturating_sub(10)..].join(" / ");
         let last: String = last.chars().take(SAID_CHARS).collect();
@@ -398,7 +421,10 @@ mod tests {
         assert!(!run(&mut engine, Duration::from_secs(1), |_| starts(dir.path()).len() > 1), "ended by the user");
 
         engine.start_agent(key).unwrap();
-        assert!(run(&mut engine, Duration::from_secs(20), |engine| engine.hidden_cmd.fine.contains(&program)));
+        // Resumed for good too: an exit before that starts it over.
+        let settled =
+            |engine: &mut Engine| engine.hidden_cmd.fine.contains(&program) && !engine.resuming.contains(&key);
+        assert!(run(&mut engine, Duration::from_secs(20), settled));
         engine.sessions.get_mut(&key).unwrap().write(b"q\r").unwrap();
         assert!(run(&mut engine, Duration::from_secs(20), |engine| !engine.is_running(key)));
         engine.start_agent(key).unwrap();
@@ -457,6 +483,89 @@ mod tests {
         engine.set_surface(task, Surface::Chat).unwrap();
         assert_eq!(engine.surface_of(key), Surface::Chat);
         engine.shutdown();
+    }
+
+    /// `run` for long enough that a second start would have come.
+    fn starts_once(script: &str, during: impl Fn(&mut Engine, TaskId, AgentKey)) {
+        let (dir, mut engine, task, _) =
+            engine(&format!("echo \"$*--end--\" >> \"$(dirname \"$0\")/starts\"\n{script}"), "");
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        assert!(run(&mut engine, Duration::from_secs(20), |_| !starts(dir.path()).is_empty()));
+        during(&mut engine, task, key);
+        assert!(run(&mut engine, Duration::from_secs(20), |engine| !engine.is_running(key)));
+        run(&mut engine, Duration::from_millis(600), |_| false);
+        assert_eq!(starts(dir.path()).len(), 1, "{:?}", starts(dir.path()));
+        engine.shutdown();
+    }
+
+    #[test]
+    fn one_the_user_interrupts_is_not_started_again() {
+        starts_once("stty raw -echo; dd bs=1 count=1 2> /dev/null; exit 130", |engine, task, _| {
+            std::thread::sleep(Duration::from_millis(500));
+            engine.interrupt(task).unwrap();
+        });
+    }
+
+    /// The request may have been carried out: asking again is the user's to decide, also by going to chat.
+    #[test]
+    fn one_that_worked_is_not_started_again() {
+        let work =
+            "printf '\\033]7501;state=working:app=t\\033\\\\'; sleep 0.3; printf '\\033]7501;state=done:app=t\\033\\\\'; sleep 0.3; exit 3";
+        starts_once(work, |engine, _, key| {
+            assert!(run(engine, Duration::from_secs(20), |engine| !engine.is_running(key)));
+            assert!(engine.has_worked(key) && !engine.never_got_going(key));
+        });
+    }
+
+    #[test]
+    fn one_that_ran_for_a_while_is_not_started_again_however_late_that_is_seen() {
+        starts_once("sleep 1; exit 3", |_, _, _| std::thread::sleep(RESUME_GRACE + Duration::from_millis(500)));
+    }
+
+    /// A launcher that says it is a new version and refuses the option: chat mode goes on with the text.
+    #[test]
+    fn a_chat_that_refuses_the_file_gets_the_text() {
+        let script = "[ \"$1\" = --version ] && echo '2.1.345 (Claude Code)' && exit 0\n\
+                      echo \"$*--end--\" >> \"$(dirname \"$0\")/starts\"\n\
+                      case \"$*\" in *prompt-file*) echo \"error: unknown option '--append-system-prompt-file'\" >&2; exit 1;; esac\n\
+                      cat > /dev/null";
+        let (dir, mut engine, task, _) = engine(script, "");
+        let key = engine.writer_key(task).unwrap();
+        engine.plugin_of(key).unwrap().learn_version();
+        engine.set_surface(task, Surface::Chat).unwrap();
+        engine.start_agent(key).unwrap();
+        assert!(
+            run(&mut engine, Duration::from_secs(20), |_| starts(dir.path()).len() > 1),
+            "{:?}",
+            starts(dir.path())
+        );
+        run(&mut engine, Duration::from_millis(600), |_| false);
+        let started = starts(dir.path());
+        assert_eq!(started.len(), 2, "{started:?}");
+        assert!(started[0].contains("prompt-file") && !started[1].contains("prompt-file"), "{started:?}");
+        assert!(started[1].contains("duolo automation"), "{started:?}");
+        assert!(engine.is_running(key));
+        engine.shutdown();
+    }
+
+    /// Long after the start, where its program is may have been forgotten.
+    #[test]
+    fn telling_what_an_agent_is_looks_for_nothing() {
+        let (_dir, mut engine, task, program) = engine("cat", "");
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let known = engine.agent_facts(key);
+        assert!(
+            known.iter().any(|(name, id)| *name == "agent" && id != "custom")
+                && known.contains(&("launch", "program".to_string()))
+        );
+        process::forget(&program);
+        let engine = std::sync::Mutex::new(engine);
+        let before = crate::held::slow_calls();
+        assert_eq!(crate::held::lock(&engine).agent_facts(key), known);
+        assert_eq!(crate::held::slow_calls(), before);
+        engine.into_inner().unwrap().shutdown();
     }
 
     /// In chat mode too, where a first start that fails has no terminal to show it.

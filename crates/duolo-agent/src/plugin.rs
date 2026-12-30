@@ -194,6 +194,11 @@ impl Plugin {
         self
     }
 
+    /// What an error record calls it: its id only where it ships with Duolo. Any other's is what the user called it.
+    pub fn reported_id(&self) -> &str {
+        self.package.map_or("custom", |_| self.id())
+    }
+
     /// The built-in package backing this adapter, including local configuration overrides.
     pub fn package(&self) -> Option<&'static str> {
         self.package
@@ -790,8 +795,6 @@ impl Plugin {
 
     /// What makes a command of this agent run as `account`.
     pub fn run_as(&self, account: &Account, set: &UserEnv) -> RunAs {
-        #[cfg(unix)]
-        self.share_named_files(account, set);
         let own = self.account_vars(account, set);
         let kept = set.iter().filter(|(name, _)| own.iter().all(|(other, _)| other != name));
         RunAs { vars: kept.chain(&own).cloned().collect(), args: self.account_args(account) }
@@ -886,17 +889,30 @@ impl Plugin {
         accounts::prepare(dir, &default, spec.map(|a| a.share.as_slice()).unwrap_or_default())
     }
 
-    /// What the config names may have changed since the account was added, by a tool that sets the agent up: looked at
-    /// before each run. Only in Duolo's own profiles.
+    /// Links what the shared config names for `account`, when it is one of Duolo's own profiles. That may have changed
+    /// since the account was added, by a tool that sets the agent up: before each run. Reads files: not under the
+    /// engine's lock.
+    #[cfg(not(unix))]
+    pub fn share_named_files(&self, _: &Account, _: &UserEnv) {}
+
     #[cfg(unix)]
-    fn share_named_files(&self, account: &Account, set: &UserEnv) {
-        let named = self.manifest.account.as_ref().and_then(|a| a.share_named.as_ref());
-        let (Some(named), Some(dir), accounts::AccountSource::Duolo) = (named, &account.dir, &account.source) else {
+    pub fn share_named_files(&self, account: &Account, set: &UserEnv) {
+        let Some(spec) = &self.manifest.account else { return };
+        let (Some(named), Some(dir), accounts::AccountSource::Duolo) =
+            (&spec.share_named, &account.dir, &account.source)
+        else {
             return;
         };
-        if let Err(err) = accounts::share_named(dir, &self.default_folder(set), named) {
+        if let Err(err) = accounts::share_named(dir, &self.default_folder(set), named, &spec.sign_in) {
             eprintln!("cannot share what {} names in {}: {err}", named.file, dir.display());
             duolo_core::errors::failed_std("accounts.share", &err);
+        }
+    }
+
+    /// [`Plugin::share_named_files`] for all the profiles in `own_root`.
+    pub fn share_named_in(&self, own_root: &Path, set: &UserEnv) {
+        if self.manifest.account.as_ref().is_some_and(|a| a.share_named.is_some()) {
+            accounts::own(own_root).iter().for_each(|account| self.share_named_files(account, set));
         }
     }
 
@@ -1635,7 +1651,7 @@ impl Plugin {
         let version = if program == self.command() { self.version() } else { known_version(program) };
         let options = [self.instructions_option(), self.instructions_file_option()];
         let names = |arg: &String| options.contains(&arg.split('=').next());
-        if version.is_none_or(|v| is_older(&v, &spec.since))
+        if !version.is_some_and(|v| duolo_core::text::reaches(&v, &spec.since))
             || self.manifest.start.args.iter().chain(own_args).any(names)
         {
             return None;
@@ -3260,7 +3276,7 @@ a/b/three
         assert_eq!(new.instructions_by_file("/d/i.md", false, &[]), by_file);
         assert_eq!(new.instructions_by_file("/d/i.md", true, &[]), by_file);
         assert_eq!(new.instructions_file_option(), Some("--system-file"));
-        for old in [Some("2.0.9"), None] {
+        for old in [Some("2.0.9"), Some("2.0.0rc1"), None] {
             assert_eq!(plugin(old, acp).instructions_by_file("/d/i.md", false, &[]), None, "{old:?}");
         }
         for own in ["--system", "--system=mine", "--system-file", "--system-file=/me.md"] {
@@ -3874,10 +3890,24 @@ disable = ["--disable", "{feature}"]
         std::fs::write(home.join("config.toml"), "model_catalog_json = \"tool-models.json\"\n").unwrap();
         std::fs::write(home.join("tool-models.json"), "{}").unwrap();
         let account = |source| Account { dir: Some(own.clone()), source };
-        codex.run_as(&account(crate::AccountSource::App("Orca".into())), &set);
+        codex.share_named_files(&account(crate::AccountSource::App("Orca".into())), &set);
         assert!(!own.join("tool-models.json").exists(), "another app's");
-        codex.run_as(&account(crate::AccountSource::Duolo), &set);
+        codex.share_named_in(dir.path(), &set);
         assert!(own.join("tool-models.json").is_file());
+
+        // Its sign-in stays the account's own, whatever the config says.
+        std::fs::write(home.join("auth.json"), "default's").unwrap();
+        std::os::unix::fs::symlink(home.join("auth.json"), home.join("alias.json")).unwrap();
+        std::fs::hard_link(home.join("auth.json"), home.join("same.json")).unwrap();
+        std::fs::write(home.join("env.json"), "a server's").unwrap();
+        let config = "model_catalog_json = \"auth.json\"\nmodel_instructions_file = \"alias.json\"\n\
+                      experimental_compact_prompt_file = \"same.json\"\n\
+                      [mcp_servers.local.env]\nconfig_file = \"env.json\"\n";
+        std::fs::write(home.join("config.toml"), config).unwrap();
+        codex.share_named_in(dir.path(), &set);
+        for name in ["auth.json", "alias.json", "same.json", "env.json"] {
+            assert!(own.join(name).symlink_metadata().is_err(), "{name}");
+        }
     }
 
     #[test]

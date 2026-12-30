@@ -51,7 +51,7 @@ sign_in = ["auth.json"]
 share = ["sessions/", "archived_sessions/", "history.jsonl", "config.toml", "AGENTS.md", "prompts", "skills", "rules"]
 # Paths Codex takes from the folder of config.toml as it is given, not of the file the link leads to (0.177.3). magpie
 # sets the first one to a list of models beside it.
-share_named = { file = "config.toml", keys = ["model_catalog_json", "model_instructions_file", "experimental_compact_prompt_file", "config_file"] }
+share_named = { file = "config.toml", keys = ["model_catalog_json", "model_instructions_file", "experimental_compact_prompt_file", "profiles.*.model_catalog_json", "profiles.*.model_instructions_file", "profiles.*.experimental_compact_prompt_file", "agents.*.config_file"] }
 import = [
   { name = "Orca", macos = ["~/Library/Application Support/orca/codex-accounts/*/home"], linux = ["~/.config/orca/codex-accounts/*/home"], windows = ["{APPDATA}/orca/codex-accounts/*/home"], chosen = "activeCodexManagedAccountId" },
 ]

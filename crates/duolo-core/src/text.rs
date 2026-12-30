@@ -144,6 +144,11 @@ pub fn is_older(version: &str, minimum: &str) -> bool {
     }
 }
 
+/// `version` can be read and is `minimum` or newer: for what an older one would fail with.
+pub fn reaches(version: &str, minimum: &str) -> bool {
+    parse_version(version).zip(parse_version(minimum)).is_some_and(|(v, m)| v >= m)
+}
+
 /// Whether `version` is in an npm range such as `package.json`'s `engines.node` (`^24.22.3 || >=26.13.1`,
 /// `>=18 <23`, `22.x`, `1.2 - 1.4`). Pre-release tags are ignored. A range it can't read lets anything through, as
 /// [`is_older`] does: only a range that is understood keeps a version out.

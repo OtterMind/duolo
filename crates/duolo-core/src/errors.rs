@@ -377,7 +377,7 @@ fn earlier(version: Option<String>, error: Error) {
 }
 
 /// Git's commands as Duolo runs them, the only words of a failed one that are kept: the rest names files and branches.
-const GIT: [&str; 39] = [
+const GIT: [&str; 42] = [
     "add",
     "apply",
     "branch",
@@ -386,6 +386,8 @@ const GIT: [&str; 39] = [
     "check-ref-format",
     "checkout",
     "clone",
+    "commit",
+    "commit-tree",
     "config",
     "diff",
     "diff-files",
@@ -400,6 +402,7 @@ const GIT: [&str; 39] = [
     "ls-tree",
     "merge",
     "merge-base",
+    "merge-tree",
     "mv",
     "push",
     "read-tree",
@@ -419,12 +422,24 @@ const GIT: [&str; 39] = [
     "write-tree",
 ];
 
+/// The git command of `args`: the first word after git's own options. Any later one may be the user's.
+fn git_command(args: &str) -> &'static str {
+    let mut words = args.split_whitespace();
+    while let Some(word) = words.next() {
+        match word {
+            "-c" | "-C" => drop(words.next()),
+            option if option.starts_with('-') => {}
+            _ => return GIT.iter().find(|known| **known == word).copied().unwrap_or("other"),
+        }
+    }
+    "other"
+}
+
 /// The kind of error at the bottom of `err`, without its text.
 pub fn cause(err: &anyhow::Error) -> Option<String> {
     err.chain().find_map(|e| {
         if let Some(UserError::GitFailed { command, .. }) = e.downcast_ref::<UserError>() {
-            let command = command.split_whitespace().find_map(|word| GIT.iter().find(|known| **known == word));
-            return Some(format!("git.{}", command.copied().unwrap_or("other")));
+            return Some(format!("git.{}", git_command(command)));
         }
         if let Some(io) = e.downcast_ref::<std::io::Error>() {
             return Some(format!("io.{:?}", io.kind()));
@@ -623,6 +638,14 @@ mod tests {
         for text in ["cannot open /home/someone", "(os error /home/someone)", "(os error ", "Os { code: x, "] {
             assert_eq!(os_error(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_git_failure_is_named_by_its_command_not_by_the_users_words() {
+        assert_eq!(git_command("commit -q -m Show status in the log"), "commit");
+        assert_eq!(git_command("-c core.quotepath=off --no-pager diff --stat"), "diff");
+        assert_eq!(git_command("my-alias status"), "other");
+        assert_eq!(git_command(""), "other");
     }
 
     #[test]

@@ -4131,7 +4131,7 @@ fn note_failed_review(id: TaskId, reviewer: Option<&Plugin>, failed: &crate::rev
     let agent = reviewer.map_or("none", |p| if p.is_custom() { "custom" } else { p.id() });
     let said: Vec<&str> = failed.text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
     let said: String = said.join(" / ").chars().take(1000).collect();
-    eprintln!("review of task {id} by {agent} failed ({}): {said}", failed.why);
+    duolo_core::log::note(&format!("review of task {id} by {agent} failed ({}): {said}", failed.why));
     if failed.why == crate::review::STOPPED {
         return;
     }

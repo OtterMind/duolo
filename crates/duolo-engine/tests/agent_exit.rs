@@ -19,7 +19,7 @@ fn an_agent_that_fails_to_start_is_recorded_without_its_words() {
     for args in [&["init", "-q", "--template=", "-b", "main"][..], &commit] {
         assert!(Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
     }
-    let config = "[agents.claude]\ncommand = \"sh\"\nargs = [\"-c\", \"echo secret-words; exit 7\", \"agent\"]\n";
+    let config = "[agents.claude]\ncommand = \"sh\"\nargs = [\"-c\", \"[ -e left ] || { touch left; read x; exit 130; }; echo secret-words; exit 7\", \"agent\"]\n";
     std::fs::write(home.join("config.toml"), config).unwrap();
     let paths = Paths::at(&home);
     errors::install(&paths, Program::App);
@@ -28,6 +28,16 @@ fn an_agent_that_fails_to_start_is_recorded_without_its_words() {
     let project = engine.add_project(&repo).unwrap();
     let task = engine.create_task(&project, "Fix the export").unwrap();
     let key = engine.state().task(task).unwrap().key(0);
+    engine.start_agent(key).unwrap();
+    // The first time the user ends it, which is no failure.
+    engine.write(key, b"q\r").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while engine.session(key).is_some_and(|session| session.exited_after().is_none()) {
+        engine.poll_events();
+        assert!(Instant::now() < deadline, "it goes on");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    engine.poll_events();
     engine.start_agent(key).unwrap();
 
     let log = paths.logs().join(errors::FILE);

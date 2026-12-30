@@ -705,6 +705,7 @@ pub fn attach_console() {
 #[allow(unsafe_code)]
 pub fn log_stderr(dir: &Path) {
     use std::io::{BufRead, Read};
+    duolo_core::log::keep_notes();
     if !stderr_discarded() {
         return;
     }

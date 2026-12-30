@@ -1144,6 +1144,9 @@ impl Engine {
         for key in keys {
             let status = self.agent_status(key);
             let code = status.code();
+            if let AgentStatus::Exited(exit) = status {
+                self.note_exit(key, exit);
+            }
             // At work: what it says goes into its record now, read as it comes rather than at the idle pace.
             if status == AgentStatus::Running {
                 if let Some(watch) = self.live.watchers.get(&key) {
@@ -1176,9 +1179,6 @@ impl Engine {
                     }
                     if was.as_deref() == Some("running") && self.awaits_run_result(key.task) {
                         self.live.run_stops.push((key, code));
-                    }
-                    if let AgentStatus::Exited(exit) = status {
-                        self.note_exit(key, exit);
                     }
                     self.live.status_since.insert(key, crate::events::now_millis());
                     self.record(key.task, EventKind::Status { agent: key.agent, status: code.into() });

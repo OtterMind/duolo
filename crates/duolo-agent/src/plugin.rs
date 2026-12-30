@@ -1231,7 +1231,10 @@ impl Plugin {
             }
             match (start.prompt, spec.prompt) {
                 (None, _) => {}
-                (Some(prompt), _) if batch || !process::fits_an_argument(prompt, &args) => {
+                // With what goes in front of it: the flag, or a space.
+                (Some(prompt), _)
+                    if batch || !process::fits_an_argument(&format!("{} {prompt}", spec.prompt_flag), &args) =>
+                {
                     paste = Some(prompt.to_string())
                 }
                 (Some(prompt), PromptVia::Paste) => paste = Some(prompt.to_string()),
@@ -1618,8 +1621,9 @@ impl Plugin {
 
     /// The options that give it Duolo's instructions in `file` (`[start].instructions_by_file`), in chat mode (`chat`)
     /// or in its terminal. None where they go another way: it declares none, its version is unknown or doesn't read a
-    /// file yet, chat mode has options of its own, the user's (`own_args`, or `args` in config.toml) have the option that carries the text (Claude
-    /// Code 2.1.40 doesn't start with both), or the path itself would not get through cmd.exe.
+    /// file yet, chat mode has options of its own, the user's (`own_args`, or `args` in config.toml)
+    /// have the option for a file (theirs would be overridden) or for the text (Claude Code 2.1.40 doesn't start with
+    /// both), or the path itself would not get through cmd.exe.
     pub fn instructions_by_file(&self, file: &str, chat: bool, own_args: &[String]) -> Option<Vec<String>> {
         let spec = self.manifest.start.instructions_by_file.as_ref()?;
         let program = if chat { self.chat_command() } else { self.command() };
@@ -1629,7 +1633,8 @@ impl Plugin {
             return None;
         }
         let version = if program == self.command() { self.version() } else { known_version(program) };
-        let names = |arg: &String| arg.split('=').next() == self.instructions_option();
+        let options = [self.instructions_option(), self.instructions_file_option()];
+        let names = |arg: &String| options.contains(&arg.split('=').next());
         if version.is_none_or(|v| is_older(&v, &spec.since))
             || self.manifest.start.args.iter().chain(own_args).any(names)
         {
@@ -3258,7 +3263,7 @@ a/b/three
         for old in [Some("2.0.9"), None] {
             assert_eq!(plugin(old, acp).instructions_by_file("/d/i.md", false, &[]), None, "{old:?}");
         }
-        for own in ["--system", "--system=mine"] {
+        for own in ["--system", "--system=mine", "--system-file", "--system-file=/me.md"] {
             assert_eq!(new.instructions_by_file("/d/i.md", false, &[own.into()]), None, "{own}");
         }
         assert_eq!(plugin(Some("2.1.0"), "").instructions_by_file("/d/i.md", true, &[]), None, "it has no chat mode");

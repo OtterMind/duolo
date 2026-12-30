@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 
 use duolo_agent::Plugin;
 use duolo_core::errors::Fact;
-use duolo_core::{process, AgentKey, AgentRole, Surface, TaskId};
+use duolo_core::{log, process, AgentKey, AgentRole, Surface, TaskId};
 use duolo_pty::Exit;
 
 use crate::early_exit::EARLY_EXIT;
@@ -42,13 +42,25 @@ pub(crate) struct HiddenCmd {
     starts: HashMap<AgentKey, Watched>,
     /// Programs that took such arguments.
     fine: HashSet<String>,
+    /// Those the user typed to since they started.
+    typed: HashSet<AgentKey>,
+    /// Those whose end since they started was noted. The status doesn't tell: one that is started again and fails at once
+    /// has the same as before.
+    ended: HashSet<AgentKey>,
     /// Exits to note once all the agent said was read.
     exits: Vec<(AgentKey, Exit)>,
 }
 
 impl HiddenCmd {
     pub(crate) fn new() -> Self {
-        Self { possible: cfg!(windows), starts: HashMap::new(), fine: HashSet::new(), exits: Vec::new() }
+        Self {
+            possible: cfg!(windows),
+            starts: HashMap::new(),
+            fine: HashSet::new(),
+            typed: HashSet::new(),
+            ended: HashSet::new(),
+            exits: Vec::new(),
+        }
     }
 }
 
@@ -77,6 +89,8 @@ impl Engine {
     /// `key` is about to be started as `program args`.
     pub(crate) fn watch_for_cmd(&mut self, key: AgentKey, program: &str, args: &[String], resumed: bool) {
         self.hidden_cmd.exits.retain(|(other, _)| *other != key);
+        self.hidden_cmd.typed.remove(&key);
+        self.hidden_cmd.ended.remove(&key);
         let again = self.hidden_cmd.starts.remove(&key).is_some_and(|w| w.again && w.program == program);
         let prone = self.hidden_cmd.possible
             && !self.hidden_cmd.fine.contains(program)
@@ -89,6 +103,7 @@ impl Engine {
 
     /// The user typed to `key`: if it ends now, that may be their doing.
     pub(crate) fn typed_to(&mut self, key: AgentKey) {
+        self.hidden_cmd.typed.insert(key);
         if self.hidden_cmd.starts.get(&key).is_some_and(|w| !w.again) {
             self.hidden_cmd.starts.remove(&key);
         }
@@ -160,9 +175,15 @@ impl Engine {
     /// `key` exited, as `duolo.log` says. Where it failed, or the user is told that it did ([`Engine::early_exit`]), it
     /// is recorded once what it said last was read ([`Engine::tell_failed_exits`]).
     pub(crate) fn note_exit(&mut self, key: AgentKey, exit: Exit) {
+        if !self.hidden_cmd.ended.insert(key) {
+            return;
+        }
         if let Some((_, ran)) = self.sessions.get(&key).and_then(|session| session.exited_after()) {
             let seconds = ran.as_secs_f32();
-            eprintln!("task {} agent {}: ended, exit {} after {seconds:.1} s", key.task, key.agent, exit.code);
+            log::note(&format!(
+                "task {} agent {}: ended, exit {} after {seconds:.1} s",
+                key.task, key.agent, exit.code
+            ));
         }
         if !exit.success || self.early_exit(key).is_some() {
             self.hidden_cmd.exits.push((key, exit));
@@ -200,7 +221,7 @@ impl Engine {
         let facts = self.agent_facts(key);
         let of = |name: &str| facts.iter().find(|(n, _)| *n == name).map_or("?", |(_, value)| value);
         let chars: usize = args.iter().map(|arg| arg.chars().count()).sum();
-        eprintln!(
+        log::note(&format!(
             "task {} agent {}: starting {} {} in {} ({}), {} from {}, {} arguments of {chars} characters: {}",
             key.task,
             key.agent,
@@ -212,7 +233,7 @@ impl Engine {
             of("node"),
             args.len(),
             process::resolve(program).display()
-        );
+        ));
     }
 
     pub(crate) fn tell_failed_exits(&mut self) {
@@ -260,7 +281,12 @@ impl Engine {
         let lines: Vec<&str> = said.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
         let last = lines[lines.len().saturating_sub(10)..].join(" / ");
         let last: String = last.chars().take(SAID_CHARS).collect();
-        eprintln!("task {} agent {}: {what} {id} failed, exit {} ({started}): {last}", key.task, key.agent, exit.code);
+        let (task, agent, code) = (key.task, key.agent, exit.code);
+        log::note(&format!("task {task} agent {agent}: {what} {id} failed, exit {code} ({started}): {last}"));
+        if !self.chats.contains_key(&key) && self.hidden_cmd.typed.contains(&key) {
+            // They may have ended it themselves.
+            return;
+        }
         // The words stay in the log on this computer: they may hold a path or what the user wrote.
         let cause = format!("exit_{}.{started}", exit.code);
         duolo_core::errors::failure_with(&format!("{what}.{id}"), "internal", Some(&cause), facts);

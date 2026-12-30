@@ -1287,9 +1287,12 @@ impl Prompted {
         }
         cmd.args(&args);
         let mut stdin = None;
+        // One that takes it only after a flag isn't known to read its input.
+        let reads_stdin = one.prompt_flag.is_none() || !one.stdin_args.is_empty();
+        let flag = one.prompt_flag.as_deref().unwrap_or(" ");
         match prompt {
             // Too long for an argument: the same way.
-            Some(prompt) if batch || !fits_an_argument(prompt, &args) => {
+            Some(prompt) if batch || reads_stdin && !fits_an_argument(&format!("{flag}{prompt}"), &args) => {
                 cmd.args(&one.stdin_args);
                 stdin = Some(prompt.to_string());
             }
@@ -1568,13 +1571,17 @@ pub fn runs_through_cmd(program: impl AsRef<OsStr>) -> bool {
 }
 
 fn goes_through_cmd(path: &std::path::Path) -> bool {
+    hidden_cmd(path, || npm_shim(path))
+}
+
+fn hidden_cmd(path: &std::path::Path, shim: impl FnOnce() -> Option<(PathBuf, Option<PathBuf>)>) -> bool {
     if THROUGH_CMD.read().unwrap_or_else(|p| p.into_inner()).iter().any(|known| known == path) {
         return true;
     }
     if !cfg!(windows) {
         return false;
     }
-    match npm_shim(path) {
+    match shim() {
         Some((program, _)) => hands_to_cmd(&program),
         None => is_batch_file(path) || hands_to_cmd(path),
     }
@@ -1647,24 +1654,38 @@ fn behind_nvmd(program: &std::path::Path) -> Option<PathBuf> {
     candidates.into_iter().find(|path| path.is_file())
 }
 
-/// How `program` is started, in a word for an error report: it says nothing of where it is.
+/// Where `program` was last found; the name as given when it wasn't. Looks for nothing: error records are written under
+/// the engine's lock, long after the start.
+fn last_found(program: &OsStr) -> PathBuf {
+    let known = found_cache().programs.get(program).and_then(|(_, path)| path.clone());
+    known.unwrap_or_else(|| PathBuf::from(program))
+}
+
+/// [`npm_shim`] with the node last found.
+fn last_shim(path: &std::path::Path) -> Option<(PathBuf, Option<PathBuf>)> {
+    shim_with(path, || Some(last_found(OsStr::new("node"))).filter(|node| node.is_file()))
+}
+
+/// How `program` is started, in a word for an error report: it says nothing of where it is. Looks for no program.
 pub fn launch_kind(program: impl AsRef<OsStr>) -> &'static str {
-    let path = resolve(program);
+    let path = last_found(program.as_ref());
+    let shim = last_shim(&path);
     match () {
-        _ if is_batch_file(&path) && npm_shim(&path).is_none() => "batch",
-        _ if goes_through_cmd(&path) => "through_cmd",
-        _ if npm_shim(&path).is_some() => "npm_shim",
+        _ if is_batch_file(&path) && shim.is_none() => "batch",
+        _ if hidden_cmd(&path, || shim.clone()) => "through_cmd",
+        _ if shim.is_some() => "npm_shim",
         _ => "program",
     }
 }
 
 /// What put `program` (or the node it runs on) where it is, in a word for an error report: a version manager or an
 /// installer known by its folder's name. The rest are `other`: a folder's name may be the user's.
+/// Looks for no program.
 pub fn comes_from(program: impl AsRef<OsStr>) -> &'static str {
-    let path = resolve(program);
-    let runs_on = npm_shim(&path).map(|(node, _)| node);
+    let path = last_found(program.as_ref());
+    let runs_on = last_shim(&path).map(|(node, _)| node);
     // On Windows the node an npm shim runs may be nvm-desktop's though the shim isn't.
-    let node = (cfg!(windows) && is_batch_file(&path)).then(|| resolve("node"));
+    let node = (cfg!(windows) && is_batch_file(&path)).then(|| last_found(OsStr::new("node")));
     manager_of([node.as_deref(), Some(&path), runs_on.as_deref()].into_iter().flatten())
 }
 
@@ -1729,6 +1750,13 @@ pub fn known_through_cmd(program: impl AsRef<OsStr>) -> bool {
 /// native programs don't take for one quote (Claude Code 2.1.113 to 2.1.220 or later): `--mcp-config`'s JSON came
 /// apart and it didn't start. None for any other file, and on other systems.
 pub fn npm_shim(program: &std::path::Path) -> Option<(PathBuf, Option<PathBuf>)> {
+    shim_with(program, || find_to_run(OsStr::new("node")))
+}
+
+fn shim_with(
+    program: &std::path::Path,
+    find_node: impl FnOnce() -> Option<PathBuf>,
+) -> Option<(PathBuf, Option<PathBuf>)> {
     if !cfg!(windows) {
         return None;
     }
@@ -1748,7 +1776,7 @@ pub fn npm_shim(program: &std::path::Path) -> Option<(PathBuf, Option<PathBuf>)>
     if is_exe(&target.to_string_lossy()) {
         return Some((target, None));
     }
-    let node = Some(dir.join("node.exe")).filter(|n| n.is_file()).or_else(|| find_to_run(OsStr::new("node")))?;
+    let node = Some(dir.join("node.exe")).filter(|n| n.is_file()).or_else(find_node)?;
     let node = behind_nvmd(&node).unwrap_or(node);
     // A version manager's `node.cmd`: started directly it is cmd.exe all the same.
     (!is_batch_file(&node)).then_some((node, Some(target)))
@@ -2443,6 +2471,18 @@ mod tests {
         if !cfg!(windows) {
             assert_eq!(npm_shim(std::path::Path::new("/usr/local/bin/claude.cmd")), None);
         }
+    }
+
+    /// Asked under the engine's lock, long after the start.
+    #[test]
+    fn telling_how_a_program_was_started_looks_for_none() {
+        find("sh");
+        found_cache().programs.get_mut(OsStr::new("sh")).unwrap().0 = Instant::now() - JUST_FOUND * 2;
+        let before = slow_calls();
+        for program in ["sh", "duolo-never-looked-for"] {
+            assert_eq!((launch_kind(program), comes_from(program)), ("program", "other"));
+        }
+        assert_eq!(slow_calls(), before);
     }
 
     #[test]

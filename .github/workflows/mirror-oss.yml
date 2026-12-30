@@ -119,8 +119,9 @@ jobs:
         run: |
           while read -r f; do
             size=$(stat -c %s "out/$f")
-            for wait in 5 15 30 0; do
-              served=$(curl -fsSI "$MIRROR_HOST/$TAG/$f" | tr -d '\r' | awk 'tolower($1) == "content-length:" { print $2 }' || true)
+            # From GitHub's machines abroad a connection to the CDN hangs now and then.
+            for wait in 5 10 20 30 60 60 0; do
+              served=$(curl -fsSI --connect-timeout 10 --max-time 60 "$MIRROR_HOST/$TAG/$f" | tr -d '\r' | awk 'tolower($1) == "content-length:" { print $2 }' || true)
               [ "$served" != "$size" ] || break
               sleep "$wait"
             done
@@ -148,7 +149,7 @@ jobs:
         if: steps.latest.outputs.ok == 'true'
         run: |
           for wait in 10 20 30 60 60 60 0; do
-            if curl -fsS "$MIRROR_HOST/latest.json" | cmp - out/latest.mirror.json; then exit 0; fi
+            if curl -fsS --connect-timeout 10 --max-time 60 "$MIRROR_HOST/latest.json" | cmp - out/latest.mirror.json; then exit 0; fi
             sleep "$wait"
           done
           echo "::error::$MIRROR_HOST/latest.json is not the manifest of $TAG"

@@ -70,6 +70,18 @@ impl HiddenCmd {
     }
 }
 
+/// The user pressed keys, rather than their terminal answering what the program asks it: that starts with an escape too.
+pub(crate) fn is_typed(bytes: &[u8]) -> bool {
+    match bytes {
+        [] => false,
+        [0x1b] | [0x1b, b'[' | b'O', b'A'..=b'D'] => true,
+        // A key by its number (Kitty; its answer has a `?`), or a paste.
+        [0x1b, b'[', b'0'..=b'9', .., b'u'] => true,
+        [0x1b, ..] => bytes.starts_with(b"\x1b[200~"),
+        _ => true,
+    }
+}
+
 /// What is known about an agent, for an error record. Reads files of the program's: under the engine's lock only as it
 /// is started.
 pub(crate) fn plugin_facts(plugin: &Plugin, program: &str) -> Vec<Fact> {
@@ -113,6 +125,17 @@ impl Engine {
         }
     }
 
+    /// `task` is closed.
+    pub(crate) fn forget_starts(&mut self, task: TaskId) {
+        let known = &mut self.hidden_cmd;
+        known.starts.retain(|key, _| key.task != task);
+        known.facts.retain(|key, _| key.task != task);
+        for keys in [&mut known.typed, &mut known.ended, &mut known.worked] {
+            keys.retain(|key| key.task != task);
+        }
+        known.exits.retain(|(key, _)| key.task != task);
+    }
+
     pub(crate) fn hook_told_of_work(&mut self, key: AgentKey) {
         self.hidden_cmd.worked.insert(key);
     }
@@ -148,10 +171,10 @@ impl Engine {
                         continue;
                     }
                     watched.again = true;
-                    eprintln!(
+                    log::note(&format!(
                         "task {} agent {}: failed to start, trying again as if through cmd.exe",
                         key.task, key.agent
-                    );
+                    ));
                     let (program, resumed) = (watched.program.clone(), watched.resumed);
                     if let AgentStatus::Exited(exit) = self.agent_status(key) {
                         self.tell_failed_exit(key, exit);
@@ -167,7 +190,9 @@ impl Engine {
     fn how_it_went(&mut self, key: AgentKey) -> Went {
         if let Some(chat) = self.chats.get_mut(&key) {
             return match chat.status() {
-                _ if chat.was_ready() => Went::Well,
+                _ if chat.was_ready() || chat.has_answered() => Went::Well,
+                // cmd.exe ends at once: one that took its time, or never answered, has another reason.
+                _ if chat.started().elapsed() >= EARLY_EXIT => Went::Well,
                 duolo_chat::Status::Exited { success: false, .. } if chat.has_said_all() => {
                     let said = chat.error().unwrap_or_default();
                     match self.tried_options(key).iter().any(|option| refuses_option(&said, option)) {
@@ -281,8 +306,8 @@ impl Engine {
             return;
         }
         let (what, said) = if let Some(chat) = self.chats.get_mut(&key) {
-            // Said to the user, who can start a new one.
-            if chat.session_lost() {
+            // Said to the user, who can start a new one, or sign in.
+            if chat.session_lost() || !chat.logins().is_empty() {
                 return;
             }
             (if chat.was_ready() { "agent.exit" } else { "agent.start" }, chat.error().unwrap_or_default())
@@ -516,6 +541,30 @@ mod tests {
             assert!(run(engine, Duration::from_secs(20), |engine| !engine.is_running(key)));
             assert!(engine.has_worked(key) && !engine.never_got_going(key));
         });
+    }
+
+    #[test]
+    fn keys_are_typed_and_a_terminals_answers_are_not() {
+        for keys in ["q", "\r", "\x03", "\x1b", "\x1b[A", "\x1bOB", "\x1b[27u", "\x1b[200~text\x1b[201~"] {
+            assert!(is_typed(keys.as_bytes()), "{keys:?}");
+        }
+        for answer in ["", "\x1b[1;1R", "\x1b[?62;4c", "\x1b[?1u", "\x1b[I", "\x1b]11;rgb:0/0/0\x07", "\x1b[<0;5;5M"] {
+            assert!(!is_typed(answer.as_bytes()), "{answer:?}");
+        }
+    }
+
+    /// It speaks its protocol, so nothing in front of it broke its arguments: a refused sign-in, say.
+    #[test]
+    fn a_chat_that_answered_is_not_started_again() {
+        let script = "echo \"$*--end--\" >> \"$(dirname \"$0\")/starts\"\necho '{\"type\":\"x\"}'; sleep 0.3; exit 1";
+        let (dir, mut engine, task, _) = engine(script, "");
+        let key = engine.writer_key(task).unwrap();
+        engine.set_surface(task, Surface::Chat).unwrap();
+        engine.start_agent(key).unwrap();
+        assert!(run(&mut engine, Duration::from_secs(20), |engine| !engine.is_running(key)));
+        run(&mut engine, Duration::from_millis(600), |_| false);
+        assert_eq!(starts(dir.path()).len(), 1, "{:?}", starts(dir.path()));
+        engine.shutdown();
     }
 
     #[test]

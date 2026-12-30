@@ -261,6 +261,7 @@ impl OwnFolder {
     fn sign_out(&self) {
         let account = Account { dir: Some(self.dir.clone()), source: AccountSource::Duolo };
         let set = Settings::load(&self.settings).unwrap_or_default().env_for(self.plugin.id());
+        self.plugin.share_named_files(&account, &set);
         let Some(run) = self.plugin.sign_out(&account, &set).filter(|_| self.plugin.is_installed()) else { return };
         let Some(run) = Prompted::new(&OneShot { env_remove: self.env_remove.clone(), ..run }, None) else { return };
         let failed = match output_within(run, SIGN_OUT_WITHIN) {
@@ -975,6 +976,7 @@ pub fn account_status(agents: &Registry, kind: &AgentKind, account: &Account, se
         return AccountStatus { signed_in: Some(false), email: None };
     }
     plugin.probe_status_version();
+    plugin.share_named_files(account, set);
     let Some(status) = plugin.account_status_of(account, set) else { return on_file() };
     let status = OneShot { env_remove: agents.env_remove(), ..status };
     let Some(run) = Prompted::new(&status, None) else { return AccountStatus::default() };
@@ -1479,6 +1481,36 @@ mod tests {
         std::fs::set_permissions(removed.join("toy"), std::fs::Permissions::from_mode(0o755)).unwrap();
         remove().unwrap();
         assert!(!account.exists());
+    }
+
+    /// A config that names a file which isn't in the account's folder fails every command there, the sign-in check too.
+    #[cfg(unix)]
+    #[test]
+    fn the_sign_in_check_finds_what_the_shared_config_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = duolo_core::Paths::at(dir.path().join("home"));
+        let (plugin, program, default) =
+            (paths.agents().join("toy"), dir.path().join("toy"), dir.path().join("default"));
+        crate::engine::tests::write_script(&program, "#!/bin/sh\n[ -f \"$TOY_HOME/models.json\" ]\n");
+        std::fs::create_dir_all(&plugin).unwrap();
+        std::fs::create_dir_all(&default).unwrap();
+        let manifest = format!(
+            "schema = 1\nid = 'toy'\nname = 'Toy'\ncommand = {:?}\n[account]\nhome_env = 'TOY_HOME'\nhome = {:?}\n\
+             status_args = ['status']\nshare = ['config.toml']\nshare_named = {{ file = 'config.toml', keys = ['models'] }}\n",
+            program.display().to_string(),
+            default.display().to_string()
+        );
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        std::fs::write(default.join("config.toml"), "").unwrap();
+        let kind = AgentKind("toy".into());
+        let engine = Engine::open(paths).unwrap();
+        let folder = engine.new_account_dir(&kind).unwrap();
+        // A tool sets the agent up after the account was added.
+        std::fs::write(default.join("config.toml"), "models = 'models.json'\n").unwrap();
+        std::fs::write(default.join("models.json"), "{}").unwrap();
+        let account = Account { dir: Some(folder), source: AccountSource::Duolo };
+        let status = account_status(engine.agents(), &kind, &account, &UserEnv::default());
+        assert_eq!(status.signed_in, Some(true));
     }
 
     /// A sign-in in the system's credential store goes by the account's folder: the agent signs out while that is still

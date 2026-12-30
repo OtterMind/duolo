@@ -2250,6 +2250,7 @@ impl Engine {
     pub fn finish_close(&mut self, id: TaskId, result: Result<Closed>) -> Result<Closed> {
         self.closing.remove(&id);
         let closed = result?;
+        self.forget_starts(id);
         // The task's folder is gone: the agents' trust records for it go too (one still there, a task run in
         // the project folder, keeps them; see `Plugin::forget_trust`). Its hook events are not needed either.
         if let Some(task) = self.state.task(id) {
@@ -3405,8 +3406,7 @@ impl Engine {
 
     fn write_with(&mut self, key: AgentKey, bytes: &[u8], from_scroll: bool) -> Result<()> {
         self.user_typed_with(key, bytes, from_scroll);
-        // Not a terminal's own answer to what the program asks it, which starts with an escape.
-        if bytes.first().is_some_and(|first| *first != 0x1b) {
+        if !from_scroll && crate::hidden_cmd::is_typed(bytes) {
             self.typed_to(key);
         }
         self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?.write(bytes)?;

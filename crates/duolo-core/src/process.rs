@@ -1593,7 +1593,7 @@ static THROUGH_CMD: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 /// Remembers, while Duolo runs, whether `program` hands its arguments to cmd.exe without showing it: it failed to start
 /// with arguments cmd.exe trips over ([`trips_cmd`]).
 pub fn set_through_cmd(program: impl AsRef<OsStr>, through: bool) {
-    let path = resolve(program);
+    let path = last_found(program.as_ref());
     let mut known = THROUGH_CMD.write().unwrap_or_else(|p| p.into_inner());
     known.retain(|other| *other != path);
     if through {

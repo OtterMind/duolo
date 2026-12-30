@@ -404,7 +404,7 @@ impl ModelCache {
                         duolo_core::errors::failed_with(
                             "models.list",
                             &err,
-                            crate::hidden_cmd::plugin_facts(&target.plugin, target.plugin.command()),
+                            crate::start_log::plugin_facts(&target.plugin, target.plugin.command()),
                         );
                         inner.failed.insert(key.clone(), Instant::now());
                     }

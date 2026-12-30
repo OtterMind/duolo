@@ -366,7 +366,7 @@ impl ReviewJob {
                 agent.finished(&copy);
             }
             let outcome = outcome.map_err(|failed| {
-                let facts = agent.as_ref().map(|plugin| crate::hidden_cmd::plugin_facts(plugin, plugin.command()));
+                let facts = agent.as_ref().map(|plugin| crate::start_log::plugin_facts(plugin, plugin.command()));
                 Failed { facts: facts.unwrap_or_default(), ..failed }
             });
             *result.lock().unwrap_or_else(|p| p.into_inner()) = Some(outcome);

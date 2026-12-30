@@ -29,7 +29,7 @@ use crate::status::{AgentStatus, Summary};
 /// 关闭任务时 worktree 改成的名字：`.closing-<Unix 秒>-<任务编号>`。
 const CLOSING_PREFIX: &str = ".closing-";
 /// 恢复会话后在这段时间内（或者还没画出输入框时）异常退出，就认为没有可以恢复的会话。
-pub(crate) const RESUME_GRACE: Duration = Duration::from_secs(5);
+const RESUME_GRACE: Duration = Duration::from_secs(5);
 /// On Windows the pseudo terminal (ConPTY) hands a paste and an Enter written right behind it to the agent in one
 /// go, and agents that tell a paste by how much arrives at once take that Enter as a new line in the input box: the
 /// message would sit there unsent. So the Enter waits at least this long there (see `[keys].submit_delay_ms`).
@@ -947,8 +947,8 @@ pub struct Engine {
     next_session_id: u64,
     /// 以"恢复会话"方式启动、还在观察期内的 Agent。
     pub(crate) resuming: HashSet<AgentKey>,
-    /// Terminals whose last start opened a new session rather than resuming one.
-    fresh_starts: HashSet<AgentKey>,
+    /// Terminals whose last start opened a new session rather than resuming one, and whose hooks told of no work since.
+    pub(crate) fresh_starts: HashSet<AgentKey>,
     /// Of those, the ones restarted while working on the task (another model, permission or mode, see
     /// [`Engine::relaunch`]): a resume that fails is not replaced by a fresh start, which would give the request
     /// again and redo what was done. Set before the start, which keeps it only when it resumes.
@@ -959,8 +959,7 @@ pub struct Engine {
     /// Agents started with optional options (assigned session id, extra instructions) and still in the grace
     /// period: the options they were given.
     trying: HashMap<AgentKey, Vec<String>>,
-    /// Starts that may fail for a cmd.exe Duolo doesn't see ([`crate::hidden_cmd`]).
-    pub(crate) hidden_cmd: crate::hidden_cmd::HiddenCmd,
+    pub(crate) start_log: crate::start_log::StartLog,
     /// 钩子命令用的程序（Duolo 自己，见 `duolo_core::hook`）；没设置时不装钩子。
     pub(crate) hook_program: Option<PathBuf>,
     /// 放 `duolo` 命令的目录，排在 Agent 的 PATH 最前面（见 [`Engine::set_cli_dir`]）。
@@ -1133,7 +1132,7 @@ impl Engine {
             reviewed_from: HashMap::new(),
             releases: HashMap::new(),
             trying: HashMap::new(),
-            hidden_cmd: crate::hidden_cmd::HiddenCmd::new(),
+            start_log: Default::default(),
             hook_program: None,
             cli_dir: None,
             refused_options: HashMap::new(),
@@ -2939,13 +2938,6 @@ impl Engine {
         // What to start again, and whether fresh: one decision per process.
         let mut retry: Vec<(AgentKey, bool)> = Vec::new();
         let mut keep: Vec<AgentKey> = Vec::new();
-        // First: a session that wasn't resumed only for this is resumed again, not replaced.
-        for (key, fresh) in self.retry_without_cmd() {
-            self.trying.remove(&key);
-            self.resuming.remove(&key);
-            keep.extend(self.keep_session.contains(&key).then_some(key));
-            retry.push((key, fresh));
-        }
         // Exited with an error right away, complaining about an optional option: it does not know that option.
         // Remember it for this kind of agent and start again without it, the same way as before (a resumed
         // session is resumed again, not replaced).
@@ -3027,11 +3019,8 @@ impl Engine {
         if !self.fresh_starts.contains(&key) {
             return false;
         }
-        // It may have done what it was asked: whether to ask again is the user's to decide.
-        if self.has_worked(key) {
-            return false;
-        }
-        let ended = self.sessions.get(&key).and_then(|s| s.exited_after());
+        // One that worked may have done what it was asked: whether to ask again is the user's to decide.
+        let ended = self.sessions.get(&key).filter(|s| !s.has_worked()).and_then(|s| s.exited_after());
         if !ended.is_some_and(|(exit, ran)| !exit.success && ran < crate::early_exit::EARLY_EXIT) {
             return false;
         }
@@ -3065,11 +3054,6 @@ impl Engine {
             self.refused_options.entry(kind).or_default().extend(refused);
         }
         any
-    }
-
-    /// The optional options `key` was started with, while it may still refuse them.
-    pub(crate) fn tried_options(&self, key: AgentKey) -> &[String] {
-        self.trying.get(&key).map_or(&[], Vec::as_slice)
     }
 
     /// This kind of agent refused `option` earlier in this run.
@@ -3191,7 +3175,6 @@ impl Engine {
         spec.env.extend(self.tool_session(key));
         self.launch_env.insert(key, spec.env.clone());
         self.trust_folder(key);
-        self.watch_for_cmd(key, &spec.program, &spec.args, resumed);
         self.log_start(key, &spec.program, &spec.args, resumed);
         let session = self.start_session(key, spec)?;
         if resumed {
@@ -3406,7 +3389,7 @@ impl Engine {
 
     fn write_with(&mut self, key: AgentKey, bytes: &[u8], from_scroll: bool) -> Result<()> {
         self.user_typed_with(key, bytes, from_scroll);
-        if !from_scroll && crate::hidden_cmd::is_typed(bytes) {
+        if !from_scroll && crate::start_log::is_typed(bytes) {
             self.typed_to(key);
         }
         self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?.write(bytes)?;

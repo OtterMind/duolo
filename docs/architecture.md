@@ -287,8 +287,8 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
   版本不知道、不够新，用户自己的参数里已经有这个选项，文件写不进去，或者它说不认得这个选项的，照旧把说明放进参数。
   Codex 的聊天模式不走参数：说明放在 `thread/start`、`thread/resume`、`thread/fork` 的 `developerInstructions` 里（`[chat].instructions_in_session`）。
   Windows 上经过 cmd.exe 启动的 Agent 带不了这些参数，算作没有（`process::runs_through_cmd`）：批处理文件（不是 npm 的），以及自己把参数转交给
-  cmd.exe 的程序。cmd.exe 最多收 8191 个字符，还会把说明里的 `|` 当成管道。nvm-desktop 的 `node.exe` 就是这样转交的，它背后真正的 node 从它的设置里找得到，直接启动，参数照带（`behind_nvmd`）；Volta 的程序从文件就认得出；别的启动器看不出来，所以带着这种参数一启动就失败时，
-  按经过 cmd.exe 的方式再启动一次（不带说明，需求改为粘贴；Duolo Bot 从文件里读说明），成功就在这次运行里记住这个程序，仍然失败就不算它的（`hidden_cmd.rs`）。
+  cmd.exe 的程序。cmd.exe 最多收 8191 个字符，还会把说明里的 `|` 当成管道。nvm-desktop 的 `node.exe` 就是这样转交的，它背后真正的 node 从它的设置里找得到，直接启动，参数照带（`behind_nvmd`）；Volta 的程序从文件就认得出。别的启动器从文件看不出来，Duolo 不猜、也不自动再启动一次（Agent 退出的原因太多，猜错会把需求做两遍）：
+  终端里第一次启动就失败的可以切到聊天模式（`Engine::never_got_going`），遇到新的启动器就加进 `hands_to_cmd`。
   太长的需求在哪个系统上都不放进参数（`process::fits_an_argument`）：终端里粘贴，一次性的命令从标准输入给。
   它会自己读工作目录里某个说明文件的，写 `instructions_file`（DeepSeek Harness、OpenCode 读 `AGENTS.md`）：只在 Duolo
   自己的文件夹（Duolo Bot 的）里，Duolo 每次启动时把说明写进这个文件，带标记；你自己有同名文件时不覆盖，说明放进文件末尾

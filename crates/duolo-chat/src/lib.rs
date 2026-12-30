@@ -633,8 +633,6 @@ struct Inner {
     logins: Vec<Login>,
     /// It stopped because the earlier session could not be picked up (`Spec::require_session`).
     session_lost: bool,
-    /// It said something in its protocol.
-    answered: bool,
     /// Signing in on this process ([`Chat::sign_in`]): messages wait until it is done.
     signing_in: bool,
     /// Going back to an earlier message ([`Rewind`]): messages wait until it is done.
@@ -1150,11 +1148,6 @@ impl Chat {
         self.link.inner().ready
     }
 
-    /// The agent itself runs and speaks its protocol: what goes wrong after that is not how it was started.
-    pub fn has_answered(&self) -> bool {
-        self.link.inner().answered
-    }
-
     /// What it said last on stderr has been read, or is not worth waiting for any more: its exit can be told.
     pub fn has_said_all(&self) -> bool {
         let inner = self.link.inner();
@@ -1326,9 +1319,6 @@ fn read(stdout: impl std::io::Read, link: &Link, driver: &dyn Driver, record: Op
         let line = String::from_utf8_lossy(line).into_owned();
         if let Some(record) = record {
             record.line("<< ", &line);
-        }
-        if line.trim_start().starts_with('{') {
-            link.inner().answered = true;
         }
         if let Some(message) = link.rpc.dispatch(&line) {
             driver.incoming(link, message);

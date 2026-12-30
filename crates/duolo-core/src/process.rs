@@ -1564,41 +1564,16 @@ fn is_batch_path(program: &OsStr) -> bool {
 
 /// The command goes through cmd.exe, which cannot carry arguments with line breaks, takes at most 8191 characters and
 /// may run what follows a `|` or `&` in them: a batch file that is not an npm shim (see [`npm_shim`]), or a program that
-/// hands its arguments to cmd.exe itself ([`hands_to_cmd`], [`set_through_cmd`]). Always false on other systems, but for
-/// what [`set_through_cmd`] was told.
+/// hands its arguments to cmd.exe itself ([`hands_to_cmd`]). Always false on other systems.
 pub fn runs_through_cmd(program: impl AsRef<OsStr>) -> bool {
-    goes_through_cmd(&resolve(program))
+    let path = resolve(program);
+    goes_through_cmd(&path, npm_shim(&path).as_ref())
 }
 
-fn goes_through_cmd(path: &std::path::Path) -> bool {
-    hidden_cmd(path, || npm_shim(path))
-}
-
-fn hidden_cmd(path: &std::path::Path, shim: impl FnOnce() -> Option<(PathBuf, Option<PathBuf>)>) -> bool {
-    if THROUGH_CMD.read().unwrap_or_else(|p| p.into_inner()).iter().any(|known| known == path) {
-        return true;
-    }
-    if !cfg!(windows) {
-        return false;
-    }
-    match shim() {
-        Some((program, _)) => hands_to_cmd(&program),
-        None => is_batch_file(path) || hands_to_cmd(path),
-    }
-}
-
-/// Programs seen to hand their arguments to cmd.exe, by where they are: nothing in the file says so.
-static THROUGH_CMD: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
-
-/// Remembers, while Duolo runs, whether `program` hands its arguments to cmd.exe without showing it: it failed to start
-/// with arguments cmd.exe trips over ([`trips_cmd`]).
-pub fn set_through_cmd(program: impl AsRef<OsStr>, through: bool) {
-    let path = last_found(program.as_ref());
-    let mut known = THROUGH_CMD.write().unwrap_or_else(|p| p.into_inner());
-    known.retain(|other| *other != path);
-    if through {
-        known.push(path);
-    }
+/// `shim` is what [`npm_shim`] says of `path`.
+fn goes_through_cmd(path: &std::path::Path, shim: Option<&(PathBuf, Option<PathBuf>)>) -> bool {
+    cfg!(windows)
+        && shim.map_or_else(|| is_batch_file(path) || hands_to_cmd(path), |(program, _)| hands_to_cmd(program))
 }
 
 /// `args` would not get through a cmd.exe that doesn't know their quoting: too long for it, or with characters it reads
@@ -1672,7 +1647,7 @@ pub fn launch_kind(program: impl AsRef<OsStr>) -> &'static str {
     let shim = last_shim(&path);
     match () {
         _ if is_batch_file(&path) && shim.is_none() => "batch",
-        _ if hidden_cmd(&path, || shim.clone()) => "through_cmd",
+        _ if goes_through_cmd(&path, shim.as_ref()) => "through_cmd",
         _ if shim.is_some() => "npm_shim",
         _ => "program",
     }
@@ -1740,7 +1715,7 @@ pub fn fits_an_argument<'a>(text: &'a str, others: impl IntoIterator<Item = &'a 
 /// never looked for, which isn't looked for now either.
 pub fn known_through_cmd(program: impl AsRef<OsStr>) -> bool {
     let known = found_cache().programs.get(program.as_ref()).and_then(|(_, path)| path.clone());
-    known.is_some_and(|path| goes_through_cmd(&path))
+    known.is_some_and(|path| goes_through_cmd(&path, npm_shim(&path).as_ref()))
 }
 
 /// What a Windows npm shim (`claude.cmd` from `npm i -g`, written by npm's cmd-shim) runs: node and the package's
@@ -2550,17 +2525,11 @@ mod tests {
     }
 
     #[test]
-    fn remembers_a_program_that_hides_cmd() {
+    fn knows_voltas_programs() {
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join(if cfg!(windows) { "agent.exe" } else { "agent" });
         std::fs::write(&program, "").unwrap();
-        assert!(!runs_through_cmd(&program));
-        set_through_cmd(&program, true);
-        assert!(runs_through_cmd(&program));
-        assert_eq!(launch_kind(&program), "through_cmd");
-        set_through_cmd(&program, false);
-        assert!(!runs_through_cmd(&program));
-        // Volta's own programs, by what is beside them.
+        assert!(!hands_to_cmd(&program));
         std::fs::write(dir.path().join("volta-shim.exe"), "").unwrap();
         assert!(hands_to_cmd(&program));
     }

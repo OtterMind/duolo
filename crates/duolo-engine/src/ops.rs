@@ -237,6 +237,12 @@ fn local_base(engine: &Mutex<Engine>, project: &ProjectId, opts: &TaskOptions) -
         }
     }
     if let Some(repo) = repo {
+        // With no base chosen the task starts from the repository's current branch, as `look` would default it. Naming
+        // it here lets `tracked_base` fetch and fast-forward it first, so a new task begins from what is on the remote
+        // now rather than a local copy that may be behind.
+        if ready.base.as_deref().map(str::trim).is_none_or(str::is_empty) {
+            ready.base = duolo_git::current_branch(&repo).ok();
+        }
         if let Some(local) = tracked_base(&repo, ready.base.clone().as_deref(), chosen)? {
             ready.base = Some(local);
         }
@@ -261,6 +267,14 @@ fn tracked_base(repo: &Path, base: Option<&str>, chosen: Option<&str>) -> Result
         return Ok(None);
     };
     if !duolo_git::has_commits(repo) {
+        return Ok(None);
+    }
+    // A local base branch that follows a remote is refreshed in place before the task starts from it: its upstream is
+    // fetched and the branch fast-forwarded to it, so the task begins from what is on the remote now, not a local copy
+    // that may be behind. The branch keeps its name and base (the task already starts from it), and is left as it is
+    // when it tracks no remote or cannot be fast-forwarded; see [`duolo_git::refresh_tracking_base`].
+    if duolo_git::branch_exists(repo, base) {
+        duolo_git::refresh_tracking_base(repo, base)?;
         return Ok(None);
     }
     // The local branch that will track the base is made only when the task's branch can be made next to it, as git
@@ -2408,6 +2422,72 @@ mod tests {
         lock(&engine).close_task(id).unwrap();
         create_task(&engine, &project, "Three", &right_on("origin/topic")).unwrap();
         assert_eq!(rev(&root, "topic"), rev(&root, "origin/topic"));
+        lock(&engine).shutdown();
+    }
+
+    /// A new task whose base is a local branch that follows a remote fetches and fast-forwards it first, so it starts
+    /// from what is on the remote now and the local branch is brought up to date as well.
+    #[test]
+    fn a_new_task_fast_forwards_the_local_base_branch_to_the_remote() {
+        let (dir, engine, project) = crate::engine::tests::engine_with_repo();
+        let root = engine.state().project(&project).unwrap().root.clone();
+        let upstream = dir.path().join("upstream.git");
+        git(&root, &["branch", "-M", "main"]);
+        git(dir.path(), &["clone", "-q", "--bare", &root.to_string_lossy(), &upstream.to_string_lossy()]);
+        git(&root, &["remote", "add", "origin", &upstream.to_string_lossy()]);
+        // Local `main` tracks `origin/main`.
+        git(&root, &["push", "-q", "-u", "origin", "main"]);
+        // The remote's `main` moves ahead through another clone; the repo has not fetched it.
+        let other = dir.path().join("other");
+        git(dir.path(), &["clone", "-q", &upstream.to_string_lossy(), &other.to_string_lossy()]);
+        let commit = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "more"];
+        git(&other, &commit);
+        git(&other, &["push", "-q", "origin", "main"]);
+        let behind = rev(&root, "main");
+        let engine = Mutex::new(engine);
+
+        // No base chosen: the task starts from `main`, fetched and fast-forwarded before it does.
+        let id = create_task(&engine, &project, "Add a field", &TaskOptions::default()).unwrap();
+        let task = lock(&engine).state().task(id).unwrap().clone();
+        assert_eq!(task.base, "main");
+        let ahead = rev(&root, "origin/main");
+        assert_ne!(behind, ahead, "the remote was ahead to begin with");
+        assert_eq!(rev(&root, "main"), ahead, "local main was fast-forwarded to the remote");
+        assert_eq!(rev(&task.worktree, "HEAD"), ahead, "the task starts from the remote tip");
+        lock(&engine).shutdown();
+    }
+
+    /// A base branch whose name differs from the upstream it follows (`dev` tracking `origin/main`) is fast-forwarded
+    /// in place: the task keeps that branch as its base rather than switching to a branch named after the remote.
+    #[test]
+    fn a_base_that_follows_a_differently_named_remote_is_refreshed_in_place() {
+        let (dir, engine, project) = crate::engine::tests::engine_with_repo();
+        let root = engine.state().project(&project).unwrap().root.clone();
+        let upstream = dir.path().join("upstream.git");
+        git(&root, &["branch", "-M", "main"]);
+        git(dir.path(), &["clone", "-q", "--bare", &root.to_string_lossy(), &upstream.to_string_lossy()]);
+        git(&root, &["remote", "add", "origin", &upstream.to_string_lossy()]);
+        git(&root, &["push", "-q", "-u", "origin", "main"]);
+        // `dev` follows `origin/main`, under a different name.
+        git(&root, &["branch", "dev"]);
+        git(&root, &["branch", "-q", "--set-upstream-to=origin/main", "dev"]);
+        let main_before = rev(&root, "main");
+        // The remote's `main` moves ahead.
+        let other = dir.path().join("other");
+        git(dir.path(), &["clone", "-q", &upstream.to_string_lossy(), &other.to_string_lossy()]);
+        let commit = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "more"];
+        git(&other, &commit);
+        git(&other, &["push", "-q", "origin", "main"]);
+        let engine = Mutex::new(engine);
+
+        let opts = TaskOptions { base: Some("dev".into()), ..Default::default() };
+        let id = create_task(&engine, &project, "Add a field", &opts).unwrap();
+        let task = lock(&engine).state().task(id).unwrap().clone();
+        let ahead = rev(&root, "origin/main");
+        assert_eq!(task.base, "dev", "the base stays the branch the user chose, not one named after the remote");
+        assert_eq!(rev(&root, "dev"), ahead, "dev itself was fast-forwarded to the remote");
+        assert_eq!(rev(&root, "main"), main_before, "a differently named branch is left where it was");
+        assert_eq!(rev(&task.worktree, "HEAD"), ahead, "the task starts from the remote tip");
         lock(&engine).shutdown();
     }
 

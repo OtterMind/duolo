@@ -310,6 +310,34 @@ pub fn tracking_name(root: &Path, base: &str) -> Option<String> {
     split_remote(base, &remotes).map(|(_, branch)| branch.to_string())
 }
 
+/// The remote-tracking branch a local branch follows, in short form (`origin/main`), or None when it tracks none.
+fn upstream_short(root: &Path, branch: &str) -> Option<String> {
+    let name =
+        git(root, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", &format!("{branch}@{{upstream}}")]).ok()?;
+    (!name.is_empty()).then_some(name)
+}
+
+/// Fetch the remote branch a local branch `base` follows and fast-forward `base` itself to it, so a task starting from
+/// `base` begins from what is on the remote now. `base` keeps its name and commit when it tracks no remote, when it
+/// cannot be fast-forwarded (its checkout has changes, or it has commits of its own), or when the fetch fails. Unlike
+/// [`track_remote_branch`], which makes or moves the local branch the remote names, this moves the given branch, whose
+/// name may differ from its upstream's (`dev` tracking `origin/main`). It talks to the remote, so never while holding
+/// the engine's lock; it is given up after [`FETCH_TIMEOUT`].
+pub fn refresh_tracking_base(root: &Path, base: &str) -> Result<()> {
+    let Some(upstream) = upstream_short(root, base) else { return Ok(()) };
+    let remotes: Vec<String> = git(root, &["remote"])?.lines().map(String::from).collect();
+    let Some((remote, branch)) = split_remote(&upstream, &remotes) else { return Ok(()) };
+    let remote_ref = format!("refs/remotes/{upstream}");
+    let refspec = format!("+refs/heads/{branch}:{remote_ref}");
+    if let Err(err) = git_within(root, &["fetch", "--quiet", "--no-tags", remote, &refspec], FETCH_TIMEOUT) {
+        eprintln!("fetching {upstream} before starting a task from {base}: {err:#}");
+    }
+    if let Err(err) = merge::fast_forward(root, base, &remote_ref) {
+        eprintln!("starting a task from {base} as it is, not moved to {upstream}: {err:#}");
+    }
+    Ok(())
+}
+
 /// Whether the local branches `names` can all be made in `root` as things are: none of them exists, and git can keep
 /// them side by side (not `topic` with `topic/fix`, nor `main` with `MAIN` where file names ignore case). Git itself
 /// answers, by preparing a ref transaction that makes them and dropping it: nothing is made.

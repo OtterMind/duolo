@@ -85,9 +85,7 @@ impl From<anyhow::Error> for Error {
             return remote.clone();
         }
         match err.chain().find_map(|e| e.downcast_ref::<UserError>()) {
-            Some(user) => {
-                Self { message: format!("{err:#}"), cause: duolo_core::errors::cause(&err), ..user.clone().into() }
-            }
+            Some(user) => Self { message: format!("{err:#}"), ..user.clone().into() },
             None => Self { cause: duolo_core::errors::cause(&err), ..Self::internal(format!("{err:#}")) },
         }
     }

@@ -134,7 +134,6 @@ fn record(root: &Path, entry: Entry) {
     let file = std::fs::OpenOptions::new().create(true).append(true).open(log_file(root));
     if let Err(err) = file.and_then(|mut f| writeln!(f, "{line}")) {
         eprintln!("uptime: {err}");
-        duolo_core::errors::failed_std("uptime.write", &err);
     }
 }
 

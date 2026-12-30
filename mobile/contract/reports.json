@@ -43,7 +43,6 @@
         "system": "ubuntu 22.04",
         "arch": "x86_64",
         "program": "serve",
-        "facts": { "agent": "codex", "agent_version": "0.180.0", "launch": "npm_shim", "node": "nvmd" },
         "kind": "failure",
         "name": "command.create_task",
         "code": "internal",
@@ -101,7 +100,6 @@
   "refused": [
     { "why": "a field nobody defined", "change": { "path": "/Users/someone/repo" } },
     { "why": "an action that is not a name", "change": { "actions": ["open /Users/someone/repo"] } },
-    { "why": "a fact that is a path", "change": { "facts": { "node": "/Users/someone/bin/node" } } },
     { "why": "a version that is not one", "change": { "version": "0.3.0 on Anna's Mac" } },
     { "why": "a system version that is not one", "change": { "system": "Anna's Mac" } }
   ]

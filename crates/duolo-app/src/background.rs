@@ -49,7 +49,6 @@ pub fn enter(app: &AppHandle) {
                 Ok(()) => true,
                 Err(err) => {
                     eprintln!("tray: {err:#}");
-                    duolo_core::errors::failed_std("tray.show", &err);
                     false
                 }
             };
@@ -112,7 +111,6 @@ pub fn refresh(app: &AppHandle, working: usize, waiting: usize) {
         let Some(tray) = handle.tray_by_id(TRAY_ID) else { return };
         if let Err(err) = update_tray(&handle, &tray, &status) {
             eprintln!("tray: {err:#}");
-            duolo_core::errors::failed_std("tray.show", &err);
         }
     });
 }

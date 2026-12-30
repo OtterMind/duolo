@@ -91,7 +91,6 @@ fn unavailable(dir: &Path) -> anyhow::Error {
 pub fn make_dir(dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir).map_err(|err| {
         eprintln!("cannot make {}: {err}", dir.display());
-        crate::errors::failed_std("storage.make", &err);
         unavailable(dir)
     })
 }

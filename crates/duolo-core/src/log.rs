@@ -6,29 +6,11 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex,
-    },
+    sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 const MAX_BYTES: u64 = 1 << 20;
-
-static NOTES_KEPT: AtomicBool = AtomicBool::new(false);
-
-/// This program's stderr goes to a log: [`note`] writes to it from now on.
-pub fn keep_notes() {
-    NOTES_KEPT.store(true, Ordering::Relaxed);
-}
-
-/// Writes down something ordinary for `duolo.log`. Nothing in the terminal UI or a command, whose stderr is the user's
-/// screen.
-pub fn note(line: &str) {
-    if NOTES_KEPT.load(Ordering::Relaxed) {
-        eprintln!("{line}");
-    }
-}
 
 /// One log file, `<dir>/<name>`.
 #[derive(Debug)]

@@ -307,7 +307,6 @@ impl Engine {
         };
         let delivery = spec.prompt_delivery;
         self.try_options(key, trying.into_iter().collect());
-        self.log_start(key, &spec.program, &spec.args, resumed);
         // A session picked up again is given the handover note instead (see `chat_ready`), followed the same way.
         let note = resumed && agent.resume_note.is_some();
         let chat = Chat::spawn_with_context(spec, self.context_delivery(key))?;

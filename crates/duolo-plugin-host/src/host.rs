@@ -542,11 +542,6 @@ impl Host {
         self.call(plugin, method::TOOL_CALL, serde_json::to_value(params).unwrap_or_default())
     }
 
-    /// `plugin` came with Duolo, so its id and its commands' names are Duolo's own words.
-    pub fn is_builtin(&self, plugin: &str) -> bool {
-        self.state().registry.active().any(|p| p.id() == plugin && p.origin == Origin::Builtin)
-    }
-
     /// A call made by a plugin's own UI (its panels in the desktop app), on its behalf: the same capability check
     /// and the same methods as a program's request. Errors from the desktop app come back as they are, so a
     /// `UserError` still reaches the UI with its code.

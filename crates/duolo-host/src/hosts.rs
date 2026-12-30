@@ -661,8 +661,6 @@ impl Hosts {
             None => "closed its output before answering and is still running".to_string(),
         };
         eprintln!("hosts: {} {how}; it printed: {printed:?}", entry.name);
-        let how = if exited.is_some() { "ended" } else { "silent" };
-        duolo_core::errors::failure("hosts.start", "hostNotAnswering", Some(how));
     }
 
     /// Connects the host again after the next wait, unless it was connected, stopped or removed meanwhile, or its
@@ -793,7 +791,6 @@ impl Hosts {
                 cmd.stdin(Stdio::null());
                 if let Err(err) = duolo_core::process::output_tree_within(&mut cmd, Duration::from_secs(30)) {
                     eprintln!("hosts: couldn't end the host in {distro}: {err}");
-                    duolo_core::errors::failed_std("hosts.end", &err);
                 }
             });
         }
@@ -1070,7 +1067,6 @@ impl Hosts {
                     Ok(marked) => marked.as_u64().unwrap_or(0) as usize,
                     Err(err) => {
                         eprintln!("host {}: cannot prepare the restart: {err}", entry.id);
-                        duolo_core::errors::failure("hosts.prepare_restart", err.code(), None);
                         0
                     }
                 })

@@ -222,7 +222,6 @@ pub fn archive_quiet(engine: &Mutex<Engine>) {
         }
         if let Err(err) = crate::ops::close_task(engine, task) {
             eprintln!("automation: cannot archive task {task}: {err:#}");
-            duolo_core::errors::failed("automation.archive", &err);
         }
     }
 }

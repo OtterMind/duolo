@@ -93,10 +93,7 @@ pub(super) fn everywhere(
                 more |= cut;
             }
             Err(err) if i == 0 => return Err(err),
-            Err(err) => {
-                eprintln!("cannot read the conversations of an account of {}: {err:#}", reader.plugin.id());
-                duolo_core::errors::failed("history.read", &err);
-            }
+            Err(err) => eprintln!("cannot read the conversations of an account of {}: {err:#}", reader.plugin.id()),
         }
     }
     // Stable: of two that are as new, the first account's.

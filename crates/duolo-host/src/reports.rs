@@ -108,16 +108,8 @@ fn send(reports: &Reports, post: impl Fn(&[Report]) -> Result<Answer>) -> Result
     }
     // One of them spoils the rest.
     for report in &due {
-        let mut told = report.clone();
-        let mut answer = post(std::slice::from_ref(&told))?;
-        if answer == Answer::Refused && !told.record.facts.is_empty() {
-            // A server from before facts refuses what has them.
-            told.record.facts.clear();
-            answer = post(std::slice::from_ref(&told))?;
-        }
-        match answer {
-            // As it was sent: the user can look at it.
-            Answer::Taken => reports.sent(&told),
+        match post(std::slice::from_ref(report))? {
+            Answer::Taken => reports.sent(report),
             Answer::Refused => reports.dropped(report),
         }
     }

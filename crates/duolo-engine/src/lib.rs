@@ -47,7 +47,6 @@ pub use scratch::QUICK_PROJECT;
 mod release;
 mod setup;
 mod shells;
-mod start_log;
 mod status;
 mod switch;
 mod tools;

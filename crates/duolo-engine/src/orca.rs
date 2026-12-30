@@ -89,7 +89,6 @@ pub(crate) fn read(dir: &Path) -> Result<Option<OrcaData>> {
     }
     .map_err(|err| {
         eprintln!("cannot read Orca's data: {err:#}");
-        duolo_core::errors::failed("orca.read", &err);
         UserError::OrcaUnreadable
     })?;
     let mut data = OrcaData { settings, ..Default::default() };

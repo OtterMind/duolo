@@ -1071,7 +1071,6 @@ pub fn refresh_menu(app: &AppHandle) {
         let _ = app.run_on_main_thread(move || {
             if let Err(err) = set_menu(&handle, duolo_core::i18n::locale()) {
                 eprintln!("menu: {err}");
-                duolo_core::errors::failed_std("menu.set", &err);
             }
         });
     }

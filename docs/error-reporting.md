@@ -22,23 +22,13 @@
 |---|---|---|
 | Rust panic | `errors::install` 装的 panic hook，桌面应用、命令行、`duolo serve`、内置插件自己的进程都装 | 源码位置、每一帧的模块名和模块内偏移；panic 信息只有在源码里就是固定字符串时才记，拼出来的只留系统错误码（`os error 32`） |
 | 界面异常 | `app/src/lib/errorReport.ts`：`error`、`unhandledrejection`、`ErrorBoundary` | 错误类型、堆栈和组件栈里属于 Duolo 自己脚本的位置 |
-| 命令失败 | `app/src/lib/invoke.ts`：界面调用的命令返回错误时；`errors::failed` 用于后台（写不进文件、Agent 起不来、更新装不上……）、手机发来的命令、命令行的内部错误 | 命令名、`UserError` 错误码；内部错误另记类别（`io.NotFound`），不记原文；用户能处理的错误也带类别（`git.worktree` 是哪个 git 子命令失败）；`plugin_call` 只有内置插件记插件和命令名，装的插件记成 `plugin_call.installed`；主机没连上（`hostNotConnected`）不算命令失败，不记；Tauri 自己拒绝的（参数对不上）记成 `internal` / `refused` |
-| Agent 启动失败、聊天中断 | `duolo-engine/src/start_log.rs`：Agent 的进程启动了，随后自己带着错误退出（终端里 10 秒内，聊天模式任何时候）。它不是 Duolo 的命令失败，上一行收不到 | `agent.start.<Agent>` 或 `agent.exit.<Agent>`（用户自己加的 Agent 记成 `custom`），退出码和启动方式（`exit_255.program`；还有 `npm_shim`、`batch`、`through_cmd`）。它最后说的几行只写进本机的 `duolo.log` |
-| 审阅失败 | `Engine::poll_reviews`：审阅没有得出结论（用户自己停的不算） | `review.<Agent>`，原因是固定的词（`timed_out`、`no_output`、`agent_error`、`not_started`……），错误码 `reviewFailed`，只计数、不告警 |
+| 命令失败 | `app/src/lib/invoke.ts`：界面调用的命令返回错误时；`errors::failed` 用于后台（写不进文件、Agent 起不来、更新装不上……）、手机发来的命令、命令行的内部错误 | 命令名、`UserError` 错误码；内部错误另记类别（`io.NotFound`），不记原文；主机没连上（`hostNotConnected`）不算命令失败，不记；Tauri 自己拒绝的（参数对不上）记成 `internal` / `refused` |
 | 内置插件 | 插件进程意外退出由宿主记（`plugin.<id>`）；插件自己用 `errors::failure` 记失败的类别 | 固定的名字和类别，如 `plugin.duolo.database.connect`、`mysql.timed_out`；多半是我们的问题的用 `internal`（会告警），密码错、连不上的用 `plain`（只计数） |
 | 原生崩溃 | `duolo-app/src/crashes.rs`：下次启动时读系统写的崩溃报告（macOS 的 `.ips`、Windows 的 `Report.wer`） | 信号或异常码、每一帧的模块名和偏移（Windows 只有出错的那一个地址） |
 | 没有正常退出 | `duolo-app/src/uptime.rs` 发现上次没有正常退出，又找不到系统的崩溃报告（Linux 总是这样） | 只有这件事本身；断电、强制退出也算 |
 
 每条记录还带最近 20 个界面命令的名字（`errors::action`），不带参数，命令行带的是运行的那条命令（`cli.automation.ls`）；以及系统版本（`system`，如 `15.2`、`10.0.26100`、`ubuntu 22.04`，
 取自 `duolo_core::system`），只收数字和 Linux 发行版的 ID。不收机型：它更容易让人认出是谁。
-
-和 Agent 有关的记录另带几项事实（`facts`，`Engine::agent_facts`）：是哪个 Agent、它的版本、终端还是聊天、怎么启动的（`launch`）、`node` 来自哪个版本管理器
-（`node`，如 `nvmd`、`volta`，认不出的是 `other`）、有没有会话、运行了多久、有没有输出；系统错误带错误号（`os_error`）。
-每项只能是 40 个字以内的字母、数字和 `_.:+-`，不合格的整项丢掉，所以放不进路径和句子。
-旧的服务端不认识 `facts`，会拒绝整条：客户端被拒绝后去掉它再发一次。自己部署时先更新服务端，再发新版客户端。
-
-本机的 `duolo.log` 写得更全，用户发来日志就能看出问题在哪：启动时的系统和处理器；每次启动 Agent（版本、方式、程序的位置、参数个数和长度，不写参数内容）；
-每次退出（退出码、运行了多久）；启动失败时屏幕上最后 10 行；命令失败和审阅失败的错误原文（同一个命令的同一种错误 5 分钟写一次）。
 
 - 后台失败只写 `eprintln!` 的话，我们收不到：不该发生的，旁边再加一行 `errors::failed("<名字>", &err)`。网络不通这类平常的事不加。
 - 同一个错误一次运行只记一条，一次运行最多 100 条。

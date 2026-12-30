@@ -143,7 +143,6 @@ fn signed_in_as(agents: &Registry, plugin: &duolo_agent::Plugin, account: Option
     if plugin.uses_own_provider(&account, &set) {
         return Some(true);
     }
-    plugin.share_named_files(&account, &set);
     signed_in(OneShot { env_remove: agents.env_remove(), ..plugin.account_status_of(&account, &set)? })
 }
 

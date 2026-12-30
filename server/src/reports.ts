@@ -80,8 +80,6 @@ create index if not exists diagnostic_created on diagnostic (created_at);
 
 /** A name out of source code: no spaces between words, no slashes. */
 const action = z.string().regex(/^[A-Za-z][\w.:-]{0,79}$/);
-/** A word or number the app itself chose, such as an agent's version: no spaces, no slashes. */
-const fact = z.string().regex(/^[\w.:+-]{1,40}$/);
 const symbol = z.string().min(1).max(200);
 const fileName = z.string().min(1).max(200).regex(/^[^/\\]*$/);
 const position = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -98,9 +96,6 @@ const common = {
   arch: z.string().regex(/^\w{1,20}$/),
   program: z.enum(["app", "cli", "serve", "phone"]),
   actions: z.array(action).max(20).optional(),
-  // What it happened with (the agent, how it was started). Not part of what makes two reports the same error. Older apps
-  // send none.
-  facts: z.record(action, fact).refine((facts) => Object.keys(facts).length <= 16).optional(),
 };
 
 export const Record = z.discriminatedUnion("kind", [

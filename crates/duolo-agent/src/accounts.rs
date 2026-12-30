@@ -4,15 +4,11 @@
 //! 账号从哪里来：默认的（不设这个变量）；在 Duolo 里添加的（`~/.duolo/accounts/<插件 id>/<编号>`，
 //! 对话记录等链接到默认文件夹，换了账号还能接着以前的对话）；别的软件里登录好的（`[account].import`）。
 
-#[cfg(unix)]
-use std::path::Component;
 use std::path::{Path, PathBuf};
 
 use duolo_core::process::OneShot;
 
 use crate::manifest::AppSpec;
-#[cfg(unix)]
-use crate::manifest::ShareNamedSpec;
 
 /// 一个账号。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,51 +125,6 @@ pub(crate) fn share_path(dir: &Path, home: &Path, name: &str) -> std::io::Result
     std::os::unix::fs::symlink(target, link)
 }
 
-/// Links the files the config shared with the default folder `home` names by a relative path (`spec`). A config of the
-/// account's own is left alone, and so is any file it has. What it signs in with (`sign_in`) is never linked.
-#[cfg(unix)]
-pub(crate) fn share_named(dir: &Path, home: &Path, spec: &ShareNamedSpec, sign_in: &[String]) -> std::io::Result<()> {
-    if is_same_file(dir, home) || !is_same_file(&dir.join(&spec.file), &home.join(&spec.file)) {
-        return Ok(());
-    }
-    let Ok(config) = std::fs::read_to_string(home.join(&spec.file))?.parse::<toml::Table>() else { return Ok(()) };
-    let config = toml::Value::Table(config);
-    let mut names = Vec::new();
-    for key in &spec.keys {
-        named_at(&config, &key.split('.').collect::<Vec<_>>(), &mut names);
-    }
-    let signs_in = |path: &Path| sign_in.iter().any(|file| is_same_file(&home.join(file), &home.join(path)));
-    for name in names {
-        let path: PathBuf = Path::new(name).components().filter(|part| *part != Component::CurDir).collect();
-        let inside = path.components().all(|part| matches!(part, Component::Normal(_)));
-        if let Some(path) = path.to_str().filter(|_| inside && home.join(&path).is_file() && !signs_in(&path)) {
-            share_path(dir, home, path)?;
-        }
-    }
-    Ok(())
-}
-
-/// The strings at `path` in `value`; `*` stands for any name.
-#[cfg(unix)]
-fn named_at<'a>(value: &'a toml::Value, path: &[&str], names: &mut Vec<&'a str>) {
-    match (path, value) {
-        ([], toml::Value::String(name)) => names.push(name),
-        (["*", rest @ ..], toml::Value::Table(table)) => table.values().for_each(|v| named_at(v, rest, names)),
-        ([key, rest @ ..], toml::Value::Table(table)) => {
-            table.get(*key).into_iter().for_each(|v| named_at(v, rest, names))
-        }
-        _ => {}
-    }
-}
-
-/// `a` and `b` are the same file, also through a link of either kind.
-#[cfg(unix)]
-fn is_same_file(a: &Path, b: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let of = |path: &Path| path.metadata().ok().map(|meta| (meta.dev(), meta.ino()));
-    of(a).is_some_and(|a| of(b) == Some(a))
-}
-
 /// Whether the folders `share` declares (conversations and so on) are the same ones in `dir` as in the default folder
 /// `home`, whoever linked them.
 pub(crate) fn is_shared(dir: &Path, home: &Path, share: &[String]) -> bool {
@@ -219,45 +170,6 @@ mod tests {
         std::os::unix::fs::symlink(home.join("archived"), dir.join("archived")).unwrap();
         assert!(is_shared(&dir, &home, &share));
         assert!(!is_shared(&dir, &home, &share[2..]), "nothing says that conversations are");
-    }
-
-    /// magpie has Codex's config name its list of models (`model_catalog_json = "magpie-models.json"`): without it in the
-    /// account's folder Codex 0.177.3 ends with "No such file or directory".
-    #[test]
-    fn what_the_shared_config_names_is_shared_too() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (home, dir) = (tmp.path().join("default"), tmp.path().join("account"));
-        std::fs::create_dir_all(home.join("agents")).unwrap();
-        std::fs::create_dir_all(&dir).unwrap();
-        for file in ["models.json", "mine.json", "agents/a.toml", "unnamed.json"] {
-            std::fs::write(home.join(file), "default's").unwrap();
-        }
-        std::fs::write(tmp.path().join("outside.json"), "x").unwrap();
-        let config = "catalog = \"models.json\"\nother = \"unnamed.json\"\n[p.one]\ncatalog = \"mine.json\"\n\
-                      [p.two]\ncatalog = \"../outside.json\"\n[p.three]\ncatalog = \"gone.json\"\n\
-                      [agents.a]\nfile = \"./agents/a.toml\"\n";
-        std::fs::write(home.join("config.toml"), config).unwrap();
-        let spec = ShareNamedSpec {
-            file: "config.toml".into(),
-            keys: ["catalog", "p.*.catalog", "agents.*.file"].map(String::from).to_vec(),
-        };
-
-        std::fs::write(dir.join("config.toml"), config).unwrap();
-        share_named(&dir, &home, &spec, &[]).unwrap();
-        assert!(!dir.join("models.json").exists(), "a config of the account's own");
-
-        std::fs::remove_file(dir.join("config.toml")).unwrap();
-        std::fs::write(dir.join("mine.json"), "account's").unwrap();
-        share_path(&dir, &home, "config.toml").unwrap();
-        for _ in 0..2 {
-            share_named(&dir, &home, &spec, &[]).unwrap();
-        }
-        assert_eq!(std::fs::read_link(dir.join("models.json")).unwrap(), home.join("models.json"));
-        assert_eq!(std::fs::read_link(dir.join("agents/a.toml")).unwrap(), home.join("agents/a.toml"));
-        assert_eq!(std::fs::read_to_string(dir.join("mine.json")).unwrap(), "account's", "kept");
-        let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
-        names.sort();
-        assert_eq!(names, ["agents", "config.toml", "mine.json", "models.json"], "and nothing else");
     }
 
     #[test]

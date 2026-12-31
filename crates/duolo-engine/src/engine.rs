@@ -3341,6 +3341,7 @@ impl Engine {
     }
 
     pub fn stop_agent(&mut self, key: AgentKey) {
+        self.live.typed.remove(&key);
         self.sessions.remove(&key);
         self.release_chat(key);
         self.chats.remove(&key);
@@ -3492,6 +3493,10 @@ impl Engine {
         let session = self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?;
         let working = session.working_reports();
         session.paste(text)?;
+        // Submitting bypasses user_typed, and even a newline trimmed from a draft reaches the shell.
+        if submit.is_some() || !text.is_empty() {
+            self.live.typed.remove(&key);
+        }
         if let Some(message) = submit {
             // A delayed Enter is pressed by `poll_submits`.
             let mut claim = None;

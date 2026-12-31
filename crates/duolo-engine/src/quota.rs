@@ -1150,6 +1150,8 @@ impl Engine {
 
     /// The user spoke to the agent: it no longer waits on its own.
     pub(crate) fn user_took_over(&mut self, key: AgentKey) {
+        // A launch command must not be pasted into what the user typed or queued.
+        self.live.typed.remove(&key);
         self.accounts.limits.end(key);
         self.accounts.limits.tries.remove(&key);
     }

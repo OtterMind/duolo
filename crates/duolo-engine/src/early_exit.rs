@@ -136,6 +136,89 @@ mod tests {
         assert!(!screen(&engine).lines().any(|l| l.trim() == "not signed in"), "not run: {}", screen(&engine));
         engine.shutdown();
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_quiet_shell_waits_for_its_prompt_before_pasting_the_launch_command() {
+        let (dir, engine, _) = engine_with_repo();
+        drop(engine);
+        let home = dir.path().join("home");
+        let config = r#"[agents.claude]
+command = "sh"
+args = ["-c", "echo launch-test"]
+[agents.shell]
+command = "sh"
+args = ["-c", "while [ ! -f ready ]; do sleep 0.1; done; printf 'ready> '; read line"]
+"#;
+        std::fs::write(home.join("config.toml"), config).unwrap();
+        let mut engine = crate::Engine::open(duolo_core::Paths::at(&home)).unwrap();
+        let project = engine.add_project(&dir.path().join("shop")).unwrap();
+        let task = engine.create_task(&project, "Fix it").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let shell = engine.open_launch_shell(key).unwrap();
+        let manual = engine.open_launch_shell(key).unwrap();
+        engine.write(manual, b"\x1b[12;4R").unwrap();
+        assert!(engine.live.typed.contains_key(&manual), "terminal reply");
+        engine.write(manual, b"x").unwrap();
+        assert!(!engine.live.typed.contains_key(&manual), "user took over");
+        engine.close_shell(manual).unwrap();
+
+        let submitted = engine.open_launch_shell(key).unwrap();
+        engine.submit(submitted, "manual").unwrap();
+        assert!(!engine.live.typed.contains_key(&submitted), "user submitted a message");
+        engine.close_shell(submitted).unwrap();
+
+        let pasted = engine.open_launch_shell(key).unwrap();
+        engine.paste(pasted, "manual", true).unwrap();
+        assert!(!engine.live.typed.contains_key(&pasted), "a paste with its own Enter");
+        engine.close_shell(pasted).unwrap();
+
+        let newline = engine.open_launch_shell(key).unwrap();
+        engine.paste(newline, "", false).unwrap();
+        assert!(engine.live.typed.contains_key(&newline), "empty paste");
+        engine.paste(newline, "\n", false).unwrap();
+        assert!(!engine.live.typed.contains_key(&newline), "a pasted newline still reaches the shell");
+        engine.close_shell(newline).unwrap();
+
+        let dictated = engine.open_launch_shell(key).unwrap();
+        engine.dictate(dictated, "manual", None).unwrap();
+        assert!(!engine.live.typed.contains_key(&dictated), "user dictated a message");
+        engine.close_shell(dictated).unwrap();
+
+        let ended = engine.open_launch_shell(key).unwrap();
+        engine.session_mut(ended).unwrap().stop();
+        assert!(engine.write(ended, b"x").is_err());
+        assert!(engine.paste(ended, "manual", false).is_err());
+        assert!(engine.live.typed.contains_key(&ended), "rejected input did not take over");
+        engine.poll_events();
+        assert!(!engine.live.typed.contains_key(&ended), "no prefill after exit");
+        engine.close_shell(ended).unwrap();
+
+        let closed = engine.open_launch_shell(key).unwrap();
+        engine.close_shell(closed).unwrap();
+        assert!(!engine.live.typed.contains_key(&closed));
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while engine.agent_status(shell) != AgentStatus::Idle {
+            assert!(std::time::Instant::now() < deadline, "waiting for the idle timeout");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        engine.poll_events();
+        assert!(engine.live.typed.contains_key(&shell), "the blank shell is still starting");
+        let path = engine.state().task(task).unwrap().worktree.join("ready");
+        std::fs::write(path, "").unwrap();
+        loop {
+            engine.poll_events();
+            let shown = engine.session(shell).unwrap().with_screen(|s| s.contents());
+            if shown.contains("launch-test") {
+                assert!(shown.starts_with("ready> "), "{shown}");
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "not pasted: {shown}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        engine.shutdown();
+    }
 }
 
 /// Starts whose agent is a script.

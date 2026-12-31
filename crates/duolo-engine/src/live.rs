@@ -1216,13 +1216,12 @@ impl Engine {
             }
             if status == AgentStatus::Idle && self.can_take_message(key) {
                 self.live.settled.insert(key);
-            }
-            // 准备好输入框、没有在等用户选什么之后，把排队的消息发过去。
-            // A command typed for the user, who decides whether to run it.
-            if status == AgentStatus::Idle && self.live.typed.contains_key(&key) {
+                // A quiet shell can still be starting. Only prefill once it accepts input, without Enter.
                 if let Some(text) = self.live.typed.remove(&key) {
                     let _ = self.paste(key, &text, false);
                 }
+            } else if matches!(status, AgentStatus::Exited(_)) {
+                self.live.typed.remove(&key);
             }
             // Also while it works, for a terminal agent declared to keep a message typed mid-turn: a queued one need
             // not wait for the whole turn to end.
@@ -3041,6 +3040,7 @@ impl Engine {
 
     /// Agent 新启动了：重新看它准备好没有。
     pub(crate) fn unsettle(&mut self, key: AgentKey) {
+        self.live.typed.remove(&key);
         self.live.settled.remove(&key);
     }
 
@@ -3297,7 +3297,7 @@ impl Engine {
         self.live.prompt.remove(&key);
         self.live.forms.remove(&key);
         self.live.typing.remove(&key);
-        self.live.settled.remove(&key);
+        self.unsettle(key);
         if let (Some(rewrites), Some(successor)) = (self.live.rewrites.remove(&key), successor) {
             self.live.rewrites.entry(successor).or_default().extend(rewrites);
         }
@@ -3329,6 +3329,7 @@ impl Engine {
         self.live.prompt.retain(|k, _| k.task != task);
         self.live.forms.retain(|k, _| k.task != task);
         self.live.typing.retain(|k, _| k.task != task);
+        self.live.typed.retain(|k, _| k.task != task);
         self.live.in_menu.retain(|k, _| k.task != task);
         self.live.pending.retain(|k, _| k.task != task);
         self.live.last_sent.retain(|k, _| k.task != task);

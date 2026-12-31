@@ -294,6 +294,7 @@ pub struct Exit {
 struct Activity {
     origin: Instant,
     last_output_ms: AtomicU64,
+    reader_done: AtomicBool,
 }
 
 impl Activity {
@@ -502,7 +503,11 @@ impl Session {
             turn_over: Arc::default(),
             reports_at_turn_over: AtomicU64::new(0),
             tap: Arc::default(),
-            activity: Arc::new(Activity { origin: Instant::now(), last_output_ms: AtomicU64::new(0) }),
+            activity: Arc::new(Activity {
+                origin: Instant::now(),
+                last_output_ms: AtomicU64::new(0),
+                reader_done: AtomicBool::new(false),
+            }),
             writer,
             stopping,
             process: Some(process),
@@ -779,6 +784,13 @@ impl Session {
     /// the engine). Within the time between two checks.
     pub fn exited_after(&self) -> Option<(Exit, Duration)> {
         self.exit.zip(self.ran)
+    }
+
+    /// A local child exited but its final output may still be on the way. A holder sends the exit after the output.
+    pub fn draining_output(&self) -> bool {
+        self.exit.is_some()
+            && matches!(&self.process, Some(Process::Own { .. }))
+            && !self.activity.reader_done.load(Ordering::Acquire)
     }
 
     /// 程序自己报告的状态（OSC 7501）。没报告过（不支持，或者还停在启动时的对话框上）时为 None。
@@ -1215,6 +1227,7 @@ fn spawn_reader(mut reader: Box<dyn Read + Send>, output: Output) {
             let mut status = Scanner::default();
             loop {
                 match reader.read(&mut buf) {
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
                         let mut bytes = std::borrow::Cow::Borrowed(&buf[..n]);
@@ -1242,6 +1255,7 @@ fn spawn_reader(mut reader: Box<dyn Read + Send>, output: Output) {
             }
             // The end of its output is news too: it may take a moment to be reaped, so whoever watches looks again
             // soon (as after output) rather than at an idle pace.
+            output.activity.reader_done.store(true, Ordering::Release);
             output.news();
         })
         .expect("cannot spawn reader thread");
@@ -1528,6 +1542,43 @@ mod tests {
         assert!(s.with_screen(|scr| scr.contents().contains("bottom")));
         assert!(!s.with_view(|scr| scr.contents().contains("bottom")), "the user's view");
         assert_eq!(s.scrollback(), 20, "kept where they are");
+    }
+
+    #[test]
+    fn an_interrupted_read_does_not_end_the_output() {
+        struct InterruptedOnce {
+            interrupted: bool,
+            data: &'static [u8],
+        }
+        impl Read for InterruptedOnce {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if !self.interrupted {
+                    self.interrupted = true;
+                    return Err(std::io::ErrorKind::Interrupted.into());
+                }
+                self.data.read(buf)
+            }
+        }
+
+        let output = Output {
+            writer: spawn_writer(Box::new(std::io::sink()), Arc::default()),
+            terminal: Arc::new(Mutex::new(new_parser(Size::new(10, 40), 0))),
+            activity: Arc::new(Activity {
+                origin: Instant::now(),
+                last_output_ms: AtomicU64::new(0),
+                reader_done: AtomicBool::new(false),
+            }),
+            tap: Arc::default(),
+            reported: Arc::default(),
+            working_reports: Arc::default(),
+            turn_over: Arc::default(),
+            hook: None,
+        };
+        let terminal = Arc::clone(&output.terminal);
+        let activity = Arc::clone(&output.activity);
+        spawn_reader(Box::new(InterruptedOnce { interrupted: false, data: b"last lines" }), output);
+        wait_until(|| activity.reader_done.load(Ordering::Acquire));
+        assert_eq!(terminal.lock().unwrap().screen().contents(), "last lines");
     }
 
     #[test]

@@ -2945,6 +2945,18 @@ impl Engine {
         programs
     }
 
+    /// Give the reader one second from the first observation of a failed exit. A descendant
+    /// can keep the terminal open. Even a delivered refusal is undecided until the retry check.
+    fn within_option_grace(session: &Session) -> bool {
+        session
+            .exited_after()
+            .is_some_and(|(exit, ran)| !exit.success && (session.started() + ran).elapsed() < Duration::from_secs(1))
+    }
+
+    pub(crate) fn awaiting_option_check(&self, key: AgentKey) -> bool {
+        self.trying.contains_key(&key) && self.sessions.get(&key).is_some_and(Self::within_option_grace)
+    }
+
     /// Starts over, with the request, an agent whose resume failed because there is nothing to resume: it was closed
     /// before it had a conversation, or its record is gone. One that failed over anything else (no network, a broken
     /// config) keeps its session: the user is told that it quit and can start it again. Called by the UI all the time;
@@ -2977,6 +2989,9 @@ impl Engine {
             };
             match session.poll_exit() {
                 Some(exit) if !exit.success => {
+                    if session.draining_output() && Self::within_option_grace(session) {
+                        continue;
+                    }
                     let said = session.with_screen(|screen| screen.contents());
                     if self.learn_refusal(key, &said) {
                         let resumed = self.resuming.remove(&key);
@@ -2996,6 +3011,10 @@ impl Engine {
         }
         let keys: Vec<AgentKey> = self.resuming.iter().copied().collect();
         for key in keys {
+            // An option refusal must be decided first, even if the process exits between these two loops.
+            if self.trying.contains_key(&key) {
+                continue;
+            }
             let Some(session) = self.sessions.get_mut(&key) else {
                 self.resuming.remove(&key);
                 continue;
@@ -3181,6 +3200,13 @@ impl Engine {
             }
         }
         let fresh = fresh || change.leave;
+        // An explicit start can replace an exit still hidden from the event loop.
+        // An automatic retry has already settled (and removed) the option check.
+        if self.trying.contains_key(&key) {
+            if let Some((exit, _)) = self.sessions.get(&key).and_then(Session::exited_after) {
+                self.note_exit(key, exit);
+            }
+        }
         self.finish_previous_exit(key);
         self.carry_chat_queue(key);
         let previous = self.accounts.used.remove(&key);
@@ -3525,11 +3551,15 @@ impl Engine {
             return chat.status().into();
         }
         let Some(session) = self.sessions.get_mut(&key) else { return AgentStatus::NotStarted };
+        let status = session.state().into();
+        // The process can exit between the retry check and this poll. Don't report a failed turn yet.
+        if matches!(status, AgentStatus::Exited(_)) && self.awaiting_option_check(key) {
+            return AgentStatus::Running;
+        }
         if !self.live.forms.contains_key(&key) {
-            return session.state().into();
+            return status;
         }
         // A selector can remain visible after its process has exited.
-        let status = session.state().into();
         if matches!(status, AgentStatus::Exited(_)) {
             self.live.forms.remove(&key);
             self.live.typing.remove(&key);
@@ -3542,7 +3572,17 @@ impl Engine {
 
     pub fn summary(&mut self) -> Summary {
         let mut summary = Summary::default();
-        let terminal = self.sessions.values_mut().map(|s| AgentStatus::from(s.state()));
+        let terminal = self.sessions.iter_mut().map(|(key, session)| {
+            let status = AgentStatus::from(session.state());
+            if matches!(status, AgentStatus::Exited(_))
+                && self.trying.contains_key(key)
+                && Self::within_option_grace(session)
+            {
+                AgentStatus::Running
+            } else {
+                status
+            }
+        });
         let chat = self.chats.values_mut().map(|c| AgentStatus::from(c.status()));
         for status in terminal.collect::<Vec<_>>().into_iter().chain(chat) {
             match status {
@@ -4727,6 +4767,98 @@ pub(crate) mod tests {
         assert_eq!((engine.surface_of(key), engine.default_surface()), (Surface::Terminal, Surface::Terminal));
         assert_eq!(engine.permission_of(id).unwrap(), permission);
         engine.shutdown();
+    }
+
+    /// Stop the PTY reader between two writes so the process is reaped before the refusal is visible.
+    #[cfg(target_os = "linux")]
+    fn with_blocked_reader(restart: bool, check: impl FnOnce(&mut Engine, AgentKey, std::sync::MutexGuard<'_, ()>)) {
+        use std::sync::{mpsc, Arc, Mutex};
+
+        let script = "case \"$*\" in *--append-system-prompt*) echo checking; read -r line; \
+                      echo \"error: unknown option '--append-system-prompt'\"; exit 1;; esac; exec cat";
+        let (dir, mut engine, project) = crate::live::tests::engine(script);
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        engine.set_cli_dir(dir.path().join("bin"));
+
+        let (reading, ready) = mpsc::channel();
+        let gate = Arc::new(Mutex::new(()));
+        let pause = gate.lock().unwrap();
+        let reader = Arc::clone(&gate);
+        engine.set_output_hook(Arc::new(move || {
+            let _ = reading.send(());
+            drop(reader.lock());
+        }));
+        if restart {
+            engine.relaunch(key).unwrap();
+        } else {
+            engine.stop_agent(key);
+            engine.start_agent(key).unwrap();
+        }
+        ready.recv_timeout(Duration::from_secs(10)).unwrap();
+        let session = engine.session_mut(key).unwrap();
+        session.write(b"\r").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while session.poll_exit().is_none() {
+            assert!(Instant::now() < deadline, "the agent did not exit");
+            thread::sleep(Duration::from_millis(10));
+        }
+        // An exit can be observed by the snapshot or event loop before the next retry check.
+        let status = engine.agent_status(key);
+        let early = engine.early_exit(key);
+        assert!(engine.retry_failed_resumes().is_empty());
+        assert!(engine.trying.contains_key(&key), "the final output has not been read");
+        assert!(engine.resuming.contains(&key));
+        assert!(!engine.is_looking_into(key));
+        assert_eq!(engine.keep_session.contains(&key), restart);
+        assert_eq!(status, AgentStatus::Running);
+        assert_eq!(early, None);
+        assert_eq!(engine.summary().running, 1);
+        assert!(engine.write(key, b"x").is_err());
+        assert!(engine.paste(key, "x", false).is_err());
+        let events = engine.poll_events();
+        assert!(!events.iter().any(|e| matches!(&e.kind, EventKind::Status { status, .. } if status == "failed")));
+        check(&mut engine, key, pause);
+        engine.shutdown();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_restart_keeps_its_session_while_the_last_output_is_in_flight() {
+        with_blocked_reader(true, |engine, key, pause| {
+            drop(pause);
+            assert_eq!(retried(engine), [key]);
+            assert!(engine.refuses(Some(&engine.plugin_of(key).unwrap().kind()), "--append-system-prompt"));
+            assert!(engine.keep_session.contains(&key), "still resuming the original session");
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_resume_is_reported_even_if_the_reader_never_finishes() {
+        with_blocked_reader(true, |engine, key, _pause| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while engine.keep_session.contains(&key) {
+                assert!(Instant::now() < deadline, "still waiting on the terminal");
+                assert!(engine.retry_failed_resumes().is_empty(), "a restart must not replay the task");
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(engine.early_exit(key), Some(1));
+            assert_eq!(engine.agent_status(key).code(), "failed");
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_resume_decides_on_the_option_before_looking_for_the_session() {
+        with_blocked_reader(false, |engine, key, pause| {
+            drop(pause);
+            assert_eq!(retried(engine), [key]);
+            assert!(engine.refuses(Some(&engine.plugin_of(key).unwrap().kind()), "--append-system-prompt"));
+            assert!(engine.resuming.contains(&key), "retry the resume without replaying the task");
+            assert!(!engine.keep_session.contains(&key));
+        });
     }
 
     #[test]

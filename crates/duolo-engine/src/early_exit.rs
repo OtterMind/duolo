@@ -21,6 +21,9 @@ impl Engine {
     pub fn early_exit(&self, key: AgentKey) -> Option<u32> {
         let session = self.sessions.get(&key)?;
         let (exit, ran) = session.exited_after()?;
+        if self.awaiting_option_check(key) {
+            return None;
+        }
         let blank = session.with_screen(|screen| screen.contents().trim().is_empty());
         (ran < EARLY_EXIT && (!exit.success || blank)).then_some(exit.code)
     }

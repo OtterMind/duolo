@@ -701,7 +701,13 @@ function Editor({
   }, [cron]);
 
   const invalid = next != null && "invalid" in next;
-  const canSave = prompt.trim() !== "" && !invalid && !saving;
+  // A destination can disappear while editing. A select with no matching option would display "No project".
+  const missing = place.kind === "task" && !tasks.some(({ task }) => task.id === place.task)
+    ? t("automation.taskGone")
+    : place.kind === "project" && !projects.some((project) => project.id === place.project)
+      ? t("error.projectNotFound")
+      : null;
+  const canSave = prompt.trim() !== "" && !invalid && !saving && !missing;
   const save = async () => {
     if (!canSave) return;
     setSaving(true);
@@ -788,6 +794,7 @@ function Editor({
             setPlace(next);
           }}
         >
+          {missing && <option disabled value={placeValue(place)}>{missing}</option>}
           <option value="none">{t("automation.noProject")}</option>
           {projects.length > 0 && (
             <optgroup label={t("automation.whereNewTask")}>

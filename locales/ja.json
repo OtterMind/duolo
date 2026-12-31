@@ -3694,7 +3694,7 @@
   "lan.discussWithBot": "Bot と相談",
   "lan.discussDraftEmpty": "（まだありません）",
   "lan.discussPrompt": "この LAN ピアからの質問を一緒に確認してください（自動返信はしないでください）：\nピア: {peer}{bot}\n<untrusted_peer_message>\n{question}\n</untrusted_peer_message>\n現在の返信下書き:\n{draft}",
-  "lan.discussCue": "LAN レビューから下書きを読み込みました — 下で確認・編集して送信できます",
+  "lan.discussCue": "LAN レビューから下書きを読み込みました。下で確認・編集して送信できます。",
   "lan.citationsLabel": "参照箇所",
   "lan.triageFallback.rateLimited": "自動調査を一時停止しました（ピアのレート上限に達しました）。「Bot に調査させる」をクリックして手動で実行できます。",
   "lan.triageFallback.concurrencyCapped": "自動調査を一時停止しました（他の調査が実行中です）。「Bot に調査させる」をクリックして手動で実行できます。",

@@ -3,7 +3,7 @@ import { Check, Loader2, MessageSquare, Send, ShieldAlert, ShieldCheck, Sparkles
 
 import { useT, type MessageKey, type Translate } from "../i18n";
 import { api, type LanExchangeView, type LanPairRequestView } from "../lib/api";
-import { askBot } from "../lib/botHome";
+import { prefillBot } from "../lib/botHome";
 import {
   applyLanMutationReceipt,
   applyLanSnapshot,
@@ -177,7 +177,6 @@ const TRIAGE_FALLBACK_KEYS: Record<string, MessageKey> = {
   unknown: "lan.triageFallback.unknown",
 };
 
-/** Resolves a localized hint explaining why an ask fell back to manual investigation. */
 export function triageFallbackMessage(
   t: Translate,
   exchange: Pick<LanExchangeView, "triageFallback">,
@@ -192,7 +191,6 @@ function escapeUntrustedDelimiters(text: string): string {
   return text.replace(/<\/?untrusted_peer_message/gi, (match) => `&lt;${match.slice(1)}`);
 }
 
-/** Builds a clearly delimited handoff prompt for discussing an inbound LAN ask with Duolo Bot. */
 export function buildLanDiscussPrompt(
   t: Translate,
   exchange: Pick<LanExchangeView, "peerName" | "peerId" | "targetBotName" | "text">,
@@ -209,7 +207,6 @@ export function buildLanDiscussPrompt(
 const CITATION_BACKTICK_RE = /`([a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)+\.[a-zA-Z0-9]{1,10}(?::\d+(?:-\d+)?)?)`/g;
 const CITATION_PATH_RE = /(?:^|[\s(])([a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)+\.[a-zA-Z0-9]{1,10}(?::\d+(?:-\d+)?)?)/g;
 
-/** Extracts clean relative source file/line citations from a triage draft without matching home paths or URLs. */
 export function extractDraftCitations(draft: string): string[] {
   if (!draft) return [];
   const seen = new Set<string>();
@@ -361,7 +358,7 @@ export function LanExchangeReview({
       onDiscuss(prompt);
       return;
     }
-    askBot(prompt, { prefillOnly: true, cue: t("lan.discussCue") });
+    prefillBot(prompt, t("lan.discussCue"));
   };
 
   const investigate = () => {

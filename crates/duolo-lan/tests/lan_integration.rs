@@ -1838,7 +1838,6 @@ async fn multi_project_bot_cards_encrypted_sync_privacy_and_targeted_ask_reply()
     let dir_a = tempfile::tempdir().unwrap();
     let dir_b = tempfile::tempdir().unwrap();
 
-    // Legacy LanConfig without `bots` deserializes cleanly; LocalBotCard without `enabled` defaults true.
     let legacy_cfg: LanConfig =
         serde_json::from_str(r#"{"enabled":false,"displayName":"Legacy","allowedProjects":["p1"]}"#).unwrap();
     assert!(legacy_cfg.bots.is_empty());
@@ -1883,7 +1882,6 @@ async fn multi_project_bot_cards_encrypted_sync_privacy_and_targeted_ask_reply()
     svc_a.set_enabled_async(true).await.unwrap();
     svc_b.set_enabled_async(true).await.unwrap();
 
-    // DiscoveryBeacon must NEVER contain bots[] or project info.
     let beacon_json = serde_json::to_string(&DiscoveryBeacon {
         v: WIRE_VERSION,
         peer_id: "p".into(),
@@ -1899,7 +1897,6 @@ async fn multi_project_bot_cards_encrypted_sync_privacy_and_targeted_ask_reply()
     assert!(!beacon_json.contains("bots"));
     assert!(!beacon_json.contains("projects"));
 
-    // 1. Track B pairing exchanges ExposedBotCard[] (enabled only, no projects) over encrypted payloads.
     let inv = svc_b.create_invite().unwrap();
     let inv_json = serde_json::to_value(&inv).unwrap();
     assert!(inv_json.get("qrSvg").is_none());
@@ -1917,7 +1914,6 @@ async fn multi_project_bot_cards_encrypted_sync_privacy_and_targeted_ask_reply()
         vec![ExposedBotCard { id: "a-public".into(), name: "AlphaBot".into(), bio: "Alpha helper".into() }]
     );
 
-    // 2. Targeted Ask threads target_bot_id / target_bot_name, and draft Reply propagates them.
     let ask = svc_a
         .send_ask_async(
             &peer_b_on_a.peer_id,
@@ -1945,7 +1941,6 @@ async fn multi_project_bot_cards_encrypted_sync_privacy_and_targeted_ask_reply()
     assert_eq!(inbound_reply.target_bot_id.as_deref(), Some("b-repo"));
     assert_eq!(inbound_reply.target_bot_name.as_deref(), Some("BetaRepo"));
 
-    // 3. Live profile/bots mutation pushes ProfileSync to online peers without adding exchanges.
     let a_exchanges_before = svc_a.snapshot().exchanges.len();
     let b_exchanges_before = svc_b.snapshot().exchanges.len();
     svc_a
@@ -1986,7 +1981,6 @@ async fn multi_project_bot_cards_encrypted_sync_privacy_and_targeted_ask_reply()
     assert_eq!(svc_a.snapshot().exchanges.len(), a_exchanges_before, "ProfileSync must not add outbound exchanges");
     assert_eq!(svc_b.snapshot().exchanges.len(), b_exchanges_before, "ProfileSync must not add inbound exchanges");
 
-    // 4. Offline reconnect convergence: B goes offline, A disables all bots, B reconnects and converges.
     svc_b.set_enabled_async(false).await.unwrap();
     svc_a.update_bots(vec![]).unwrap();
     assert!(svc_a.snapshot().bots.is_empty());
@@ -1995,7 +1989,6 @@ async fn multi_project_bot_cards_encrypted_sync_privacy_and_targeted_ask_reply()
     wait_until(|| svc_b.snapshot().peers[0].bots.is_empty()).await;
     assert_eq!(svc_b.snapshot().exchanges.len(), b_exchanges_before);
 
-    // 5. Track A pairing also converges ExposedBotCard[] over E2E encrypted ProfileSync.
     let dir_c = tempfile::tempdir().unwrap();
     let dir_d = tempfile::tempdir().unwrap();
     let svc_c = LanService::start_async(test_options(dir_c.path())).await.unwrap();
@@ -2073,12 +2066,10 @@ async fn auto_triage_state_transitions_fallback_and_stale_discard() {
     svc_a.redeem_invite_async(inv.copy_text, None).await.unwrap();
     let peer_b_id = svc_a.snapshot().peers[0].peer_id.clone();
 
-    // Wire peer snapshot must never expose autoTriage.
     let peer_json = serde_json::to_string(&svc_a.snapshot().peers[0]).unwrap();
     assert!(!peer_json.contains("autoTriage"));
     assert!(!peer_json.contains("auto_triage"));
 
-    // Ask 1: fallback -> failure -> manual retry succeeds and clears fallback.
     let ask1 = svc_a
         .send_ask_async(&peer_b_id, "First ask".into(), None, Some("b-auto".into()), Some("AutoBot".into()))
         .await
@@ -2105,7 +2096,6 @@ async fn auto_triage_state_transitions_fallback_and_stale_discard() {
     assert_eq!(ready1.triage_fallback, None);
     assert_eq!(ready1.triage_error_code, None);
 
-    // Ask 2: dismissed mid-flight -> late finish_auto_triage discards cleanly.
     let ask2 = svc_a
         .send_ask_async(&peer_b_id, "Second ask".into(), None, Some("b-auto".into()), Some("AutoBot".into()))
         .await
@@ -2118,7 +2108,6 @@ async fn auto_triage_state_transitions_fallback_and_stale_discard() {
     assert!(late2.is_none());
     assert_eq!(svc_b.get_exchange(&ask2.id).unwrap().triage_status, TriageStatus::Dismissed);
 
-    // Ask 3: peer unpaired mid-flight -> running ask dismissed and late finish/fail discarded.
     let ask3 = svc_a
         .send_ask_async(&peer_b_id, "Third ask".into(), None, Some("b-auto".into()), Some("AutoBot".into()))
         .await

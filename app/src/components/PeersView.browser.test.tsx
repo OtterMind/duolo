@@ -267,12 +267,10 @@ describe("PeersView interactions", () => {
       applyLanSnapshot(lan);
       await act(async () => root.render(<Harness />));
 
-      // Header has no QR/nearby/metadata clutter, has Copy pairing string + LAN toggle.
       expect(container.querySelector(".peers-qr")).toBeNull();
       expect(container.querySelector(".peers-discovered-list")).toBeNull();
       expect(container.querySelector("#peers-redeem-input")).toBeNull();
 
-      // One-click Copy pairing string creates invite on demand and copies to clipboard.
       const copyBtn = container.querySelector<HTMLButtonElement>(".peers-copy-pairing-btn")!;
       await act(async () => {
         copyBtn.click();
@@ -281,14 +279,12 @@ describe("PeersView interactions", () => {
       expect(writeText).toHaveBeenCalledWith("192.168.1.10:47420 555666 pk_test_key");
       expect(container.querySelector(".peers-pairing-hint")).not.toBeNull();
 
-      // Clicking again while activeInvite is valid reuses existing invite without recreating.
       await act(async () => {
         copyBtn.click();
       });
       expect(createInvite).toHaveBeenCalledTimes(1);
       expect(writeText).toHaveBeenCalledTimes(2);
 
-      // Collapsible paste fallback expands, submits single input, and collapses on success.
       const pasteToggle = container.querySelector<HTMLButtonElement>(".peers-paste-toggle")!;
       await act(async () => {
         pasteToggle.click();
@@ -306,7 +302,6 @@ describe("PeersView interactions", () => {
       expect(redeemInvite).toHaveBeenCalledWith("192.168.1.99:47420 112233 pk_invite_key");
       expect(container.querySelector("#peers-redeem-input")).toBeNull();
 
-      // Error on paste preserves input so user can edit.
       await act(async () => {
         pasteToggle.click();
       });
@@ -324,7 +319,6 @@ describe("PeersView interactions", () => {
       expect(container.querySelector<HTMLInputElement>("#peers-redeem-input")!.value).toBe("bad-invite");
       onError.mockClear();
 
-      // Focus 1: node display name update.
       const nodeNameInput = container.querySelector<HTMLInputElement>("#peers-node-name-input")!;
       await act(async () => {
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -336,7 +330,6 @@ describe("PeersView interactions", () => {
       });
       expect(updateProfile).toHaveBeenCalledWith("Renamed Node", "Initial bio", [], []);
 
-      // Focus 1: Add a project bot card (default disabled, local projects only).
       const addBotBtn = container.querySelector<HTMLButtonElement>(".peers-bots-header > button")!;
       await act(async () => {
         addBotBtn.click();
@@ -378,7 +371,6 @@ describe("PeersView interactions", () => {
         },
       ]);
 
-      // Toggle card enable switch -> calls lanUpdateProfile with enabled: true.
       const cardSwitch = container.querySelector<HTMLInputElement>('.peers-bot-card input[type="checkbox"]')!;
       await act(async () => {
         cardSwitch.click();
@@ -394,7 +386,6 @@ describe("PeersView interactions", () => {
         },
       ]);
 
-      // Toggle card Auto-investigate switch -> calls lanUpdateProfile with autoTriage: false, then back to true.
       const cardAutoTriageSwitch = container.querySelector<HTMLInputElement>(
         '.peers-bot-card-triage input[type="checkbox"]',
       )!;
@@ -415,7 +406,6 @@ describe("PeersView interactions", () => {
         container.querySelector<HTMLInputElement>('.peers-bot-card-triage input[type="checkbox"]')!.click();
       });
 
-      // Edit card -> updates bio while preserving id, enabled, and autoTriage state.
       const editBotBtn = container.querySelectorAll<HTMLButtonElement>(".peers-bot-card-actions button")[0]!;
       await act(async () => {
         editBotBtn.click();
@@ -440,14 +430,12 @@ describe("PeersView interactions", () => {
         },
       ]);
 
-      // Delete card -> calls lanUpdateProfile with bots: [].
       const deleteBotBtn = container.querySelectorAll<HTMLButtonElement>(".peers-bot-card-actions button")[1]!;
       await act(async () => {
         deleteBotBtn.click();
       });
       expect(updateProfile).toHaveBeenLastCalledWith("Renamed Node", "Initial bio", [], []);
 
-      // Incoming pair request accept + inbound ask badge + triage.
       const acceptBtn = container.querySelector<HTMLButtonElement>(".lan-pair-card button.bot-go")!;
       await act(async () => {
         acceptBtn.click();
@@ -461,7 +449,6 @@ describe("PeersView interactions", () => {
       });
       expect(investigate).toHaveBeenCalledWith("ex-ask-1");
 
-      // Focus 2: Click exposed @Web Bot pill -> selects ask mode & sends targeted ask.
       const webBotPill = container.querySelector<HTMLButtonElement>(".peers-bot-pill")!;
       await act(async () => {
         webBotPill.click();
@@ -487,7 +474,6 @@ describe("PeersView interactions", () => {
         "Web Bot",
       );
 
-      // Switch to Chat tab and send plain chat.
       const chatTab = container.querySelectorAll<HTMLButtonElement>('.peers-composer-bar [role="tab"]')[0]!;
       await act(async () => {
         chatTab.click();
@@ -502,7 +488,6 @@ describe("PeersView interactions", () => {
       });
       expect(sendMessage).toHaveBeenLastCalledWith("peer-2", "chat", "Hello peer", null, null, null, null);
 
-      // Send draft reply before unpairing removes PeerDetailPane.
       const draftBox = container.querySelector<HTMLTextAreaElement>(".lan-draft-textarea")!;
       await act(async () => {
         const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
@@ -514,7 +499,6 @@ describe("PeersView interactions", () => {
       });
       expect(sendDraft).toHaveBeenCalledWith("ex-ask-1", "Yes, GET /healthz returns 200.", 1);
 
-      // Address update & Unpair confirm.
       const updateAddr = vi.spyOn(api, "lanUpdatePeerAddr").mockImplementation(async () => ({
         ...lan,
         revision: ++nextRev,
@@ -544,7 +528,6 @@ describe("PeersView interactions", () => {
       });
       expect(unpair).toHaveBeenCalledWith("peer-2");
 
-      // Toggle LAN off.
       const toggle = container.querySelector<HTMLInputElement>('.peers-enable-toggle input[type="checkbox"]')!;
       await act(async () => {
         toggle.click();

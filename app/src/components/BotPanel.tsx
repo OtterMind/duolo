@@ -3,7 +3,7 @@ import { Check, ChevronRight, Clock, Eye, ListChecks, MessageCircleQuestion, Mes
 
 import { useT } from "../i18n";
 import { api, type BotWake, type Plan } from "../lib/api";
-import { askBot } from "../lib/botHome";
+import { askBot, prefillBot } from "../lib/botHome";
 import { closeBotPanel, showBotPanel, type BotPanelTab } from "../lib/botPanel";
 import { awaitingYou, plainLine } from "../lib/format";
 import { pendingItems, type Pending } from "../lib/pending";
@@ -42,7 +42,6 @@ export function BotPanel({ bot, botTask, chat, tab, onDiscuss, onError }: Props)
     [botTask, onError],
   );
   const prefill = (text: string) => (chat ? askBot(text) : say(text));
-  // LAN handoffs must never auto-send untrusted peer input, even if the bot is in terminal mode.
   const discuss = useCallback(
     (prompt: string) => {
       if (onDiscuss) {
@@ -52,7 +51,7 @@ export function BotPanel({ bot, botTask, chat, tab, onDiscuss, onError }: Props)
       if (typeof window !== "undefined" && window.innerWidth <= 1100) {
         closeBotPanel();
       }
-      askBot(prompt, { prefillOnly: true, cue: t("lan.discussCue") });
+      prefillBot(prompt, t("lan.discussCue"));
     },
     [onDiscuss, t],
   );

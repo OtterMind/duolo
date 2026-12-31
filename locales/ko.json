@@ -3694,7 +3694,7 @@
   "lan.discussWithBot": "Bot과 더 논의",
   "lan.discussDraftEmpty": "(아직 없음)",
   "lan.discussPrompt": "이 LAN 피어 문의를 함께 검토해 주세요(자동으로 답장을 보내지 마세요):\n피어: {peer}{bot}\n<untrusted_peer_message>\n{question}\n</untrusted_peer_message>\n현재 답장 초안:\n{draft}",
-  "lan.discussCue": "LAN 검토에서 초안을 가져왔습니다 — 아래에서 확인, 수정 후 전송하세요",
+  "lan.discussCue": "LAN 검토에서 초안을 가져왔습니다. 아래에서 확인하고 수정 후 전송하세요.",
   "lan.citationsLabel": "참고 위치",
   "lan.triageFallback.rateLimited": "자동 조사가 일시 중지되었습니다(피어 요청 한도 도달). ‘Bot에게 조사 요청’을 눌러 수동으로 실행하세요.",
   "lan.triageFallback.concurrencyCapped": "자동 조사가 일시 중지되었습니다(다른 문의를 처리 중). ‘Bot에게 조사 요청’을 눌러 수동으로 실행하세요.",

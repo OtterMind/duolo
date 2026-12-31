@@ -85,7 +85,6 @@ function exchangeKindLabelKey(kind: string): MessageKey {
   }
 }
 
-/** Returns the single-string pairing invite payload (`<ips:port> <code> <pk>` or URI). */
 export function inviteCopyString(invite: LanInviteView): string {
   return invite.payload.trim();
 }

@@ -6,13 +6,6 @@ export function requestBotHome() {
   showBotPanel("can");
 }
 
-export interface AskBotOptions {
-  /** Never auto-send in terminal mode; only prefill and focus the composer for human review. */
-  prefillOnly?: boolean;
-  /** Optional status cue displayed above the prefilled composer. */
-  cue?: string;
-}
-
 export interface PendingBotAsk {
   text: string;
   prefillOnly: boolean;
@@ -23,21 +16,28 @@ const ASK = "duolo:ask-bot";
 let pending: PendingBotAsk | null = null;
 
 /** Open Duolo Bot with `text` in its input, from anywhere (Settings → Plugins → "Make one with Duolo Bot"). */
-export function askBot(text: string, options?: AskBotOptions) {
+export function askBot(text: string) {
   pending = {
     text,
-    prefillOnly: Boolean(options?.prefillOnly),
-    cue: options?.cue,
+    prefillOnly: false,
   };
   window.dispatchEvent(new Event(ASK));
 }
 
-/** Returns the pending bot ask without consuming it. */
+/** Open Duolo Bot in chat mode and prefill `text` for human review without auto-sending in terminal mode. */
+export function prefillBot(text: string, cue?: string) {
+  pending = {
+    text,
+    prefillOnly: true,
+    cue,
+  };
+  window.dispatchEvent(new Event(ASK));
+}
+
 export function peekBotAsk(): PendingBotAsk | null {
   return pending;
 }
 
-/** The bot's chat takes the pending ask once, including prefill-only metadata and visual cue. */
 export function takeBotAsk(): PendingBotAsk | null {
   const had = pending;
   pending = null;

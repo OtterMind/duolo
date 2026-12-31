@@ -2163,7 +2163,7 @@ fn reconcile_exchanges_and_outbox(exchanges: &mut ExchangesFile, outbox: &mut Ou
     (ex_dirty, out_dirty)
 }
 
-/// Validates, trims, and normalizes local Bot cards, enforcing caps and unique IDs.
+/// Validates local Bot cards, assigning UUIDs to blank IDs and trimming and deduplicating project lists.
 pub fn validate_and_normalize_bot_cards(cards: Vec<LocalBotCard>) -> Result<Vec<LocalBotCard>, LanError> {
     if cards.len() > MAX_LOCAL_BOT_CARDS {
         return Err(LanError::InvalidBotCard(format!("too many bot cards (max {MAX_LOCAL_BOT_CARDS})")));
@@ -3177,7 +3177,6 @@ mod tests {
 
     #[test]
     fn bot_card_validation_and_exposed_privacy_filtering() {
-        // Empty id gets generated; projects are trimmed & deduplicated.
         let valid = validate_and_normalize_bot_cards(vec![
             LocalBotCard {
                 id: "  ".into(),
@@ -3216,7 +3215,6 @@ mod tests {
         assert!(!json.contains("auto_triage"));
         assert!(!json.contains("HiddenBot"));
 
-        // Rejects empty name, duplicate IDs, and >32 cards.
         assert!(matches!(
             validate_and_normalize_bot_cards(vec![LocalBotCard { name: "   ".into(), ..LocalBotCard::default() }]),
             Err(LanError::InvalidBotCard(_))

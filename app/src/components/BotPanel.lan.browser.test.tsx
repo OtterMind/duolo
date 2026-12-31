@@ -317,7 +317,6 @@ it("handles running triage with Reject/Cancel, Discuss with Bot prefill+focus wi
       ),
     );
 
-    // 1. Running state: non-blocking status + Reject/Cancel works even while triaging.
     expect(container.querySelector(".lan-triage-status.is-running")?.textContent).toContain("Investigating…");
     expect(container.querySelector(".lan-review-body .lan-draft-textarea")).toBeNull();
     const cancelBtn = container.querySelector<HTMLButtonElement>(".lan-review-body .lan-action-dismiss")!;
@@ -327,7 +326,6 @@ it("handles running triage with Reject/Cancel, Discuss with Bot prefill+focus wi
     expect(dismiss).toHaveBeenCalledWith("ask-running", 3);
     dismiss.mockClear();
 
-    // 2. Ready state: citations + 3 actions + Discuss with Bot prefills & focuses composer without auto-sending.
     const heads = container.querySelectorAll<HTMLButtonElement>(".bot-pending-head");
     await act(async () => {
       heads[1].click();
@@ -345,13 +343,11 @@ it("handles running triage with Reject/Cancel, Discuss with Bot prefill+focus wi
     expect(composer.value).toContain("Verified in `src/auth/jwt.ts:42`.");
     expect(document.activeElement).toBe(composer);
     expect(container.querySelector(".chat-composer-cue")).not.toBeNull();
-    // Never auto-sends or resolves the exchange.
     expect(execute).not.toHaveBeenCalled();
     expect(sendDraft).not.toHaveBeenCalled();
     expect(dismiss).not.toHaveBeenCalled();
     expect(container.querySelector(".lan-review-body .lan-draft-textarea")).not.toBeNull();
 
-    // 3. Manual fallback state: renders localized fallback hint + Investigate + Reject.
     await act(async () => {
       heads[2].click();
     });

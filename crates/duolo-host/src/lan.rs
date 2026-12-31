@@ -147,7 +147,6 @@ impl LanHost {
         self
     }
 
-    /// Attaches a weak host reference used for isolated auto-triage on inbound asks.
     pub fn attach_host(&self, host: Weak<HostState>) {
         *self.host_ref.lock().unwrap_or_else(|p| p.into_inner()) = Some(host);
     }
@@ -205,9 +204,7 @@ impl LanHost {
         *self.peers_cache.lock().unwrap_or_else(|p| p.into_inner()) = snap.peers.clone();
     }
 
-    /// Reads cached discovered peers without calling `LanService::snapshot()` (which probes `ifconfig`).
-    /// Safe to call under the `Engine` lock (`held::slow_calls() == 0`).
-    fn cached_discovered(&self) -> Vec<DiscoveredPeer> {
+    fn cached_discovered_nonblocking(&self) -> Vec<DiscoveredPeer> {
         let Some(svc) = self.service.get() else {
             return Vec::new();
         };
@@ -218,9 +215,7 @@ impl LanHost {
         self.discovered_cache.lock().unwrap_or_else(|p| p.into_inner()).values().cloned().collect()
     }
 
-    /// Reads cached paired peers without calling `LanService::snapshot()` (which probes `ifconfig`).
-    /// Safe to call under the `Engine` lock (`held::slow_calls() == 0`).
-    fn cached_peers(&self) -> Vec<PeerRecord> {
+    fn cached_peers_nonblocking(&self) -> Vec<PeerRecord> {
         self.peers_cache.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
@@ -1123,8 +1118,7 @@ pub fn dismiss_exchange(
     Ok(mutation_receipt(&svc, res))
 }
 
-/// Registers `lan.peers`, `lan.profile`, `lan.invite`, `lan.pair`, `lan.ask`, `lan.reply`, and
-/// `lan.send_file` on `engine`.
+/// Registers LAN actions on `engine`.
 ///
 /// When `lan` is `Some`, action execution reuses the host's long-lived [`LanHost`].
 /// When `lan` is `None` (standalone CLI process), `lan.peers` reads strictly read-only from
@@ -1779,7 +1773,7 @@ Params: {\"invite\": \"<addrs> <code> <pk>\" | \"duolo-lan://invite?...\"} or {\
         let p = LanPairParams::read(self.kind(), params)?;
         if let Some(peer_query) = p.peer.as_deref() {
             if let Some(host_lan) = &self.lan {
-                let discovered = host_lan.cached_discovered();
+                let discovered = host_lan.cached_discovered_nonblocking();
                 resolve_discovered_peer(self.kind(), &discovered, peer_query)?;
             }
         }
@@ -1791,7 +1785,7 @@ Params: {\"invite\": \"<addrs> <code> <pk>\" | \"duolo-lan://invite?...\"} or {\
         let p = LanPairParams::read(self.kind(), params)?;
         if let Some(peer_query) = p.peer.as_deref() {
             if let Some(host_lan) = &self.lan {
-                let discovered = host_lan.cached_discovered();
+                let discovered = host_lan.cached_discovered_nonblocking();
                 if !discovered.is_empty() {
                     let matched = resolve_discovered_peer(self.kind(), &discovered, peer_query)?;
                     let addr = matched.addrs[0].clone();
@@ -2033,7 +2027,7 @@ Params: {\"peer\": \"<peerId or displayName>\", \"bot\": \"<optional botId or bo
         let p = LanAskParams::read(self.kind(), params)?;
         if let Some(bot_query) = p.bot.as_deref() {
             if let Some(host_lan) = &self.lan {
-                let peers = host_lan.cached_peers();
+                let peers = host_lan.cached_peers_nonblocking();
                 if !peers.is_empty() || host_lan.is_initialized() {
                     let peer =
                         resolve_paired_peer_entry(self.kind(), &peers, &p.peer, |r| (&r.peer_id, &r.display_name))?;
@@ -2048,7 +2042,7 @@ Params: {\"peer\": \"<peerId or displayName>\", \"bot\": \"<optional botId or bo
         self.check(engine, params)?;
         let p = LanAskParams::read(self.kind(), params)?;
         if let Some(host_lan) = &self.lan {
-            let peers = host_lan.cached_peers();
+            let peers = host_lan.cached_peers_nonblocking();
             if let Ok(peer) = resolve_paired_peer_entry(self.kind(), &peers, &p.peer, |r| (&r.peer_id, &r.display_name))
             {
                 if let Some(obj) = params.as_object_mut() {
@@ -2483,7 +2477,6 @@ mod tests {
         let engine = Engine::open(paths.clone()).unwrap();
         let host = HostState::new(engine);
 
-        // Absent lan.json: status stays lazy and writes nothing.
         let snap = status(&host).unwrap();
         assert!(!snap.enabled);
         assert!(!snap.online);
@@ -2491,7 +2484,6 @@ mod tests {
         assert!(!paths.lan_dir().join("identity.json").exists());
         assert!(!duolo_lan::is_lan_locked(&paths.lan_dir()).unwrap());
 
-        // Disabled lan.json with 0 paired peers: status still stays lazy and writes nothing.
         std::fs::create_dir_all(paths.lan_dir()).unwrap();
         std::fs::write(
             paths.lan_dir().join("lan.json"),
@@ -2510,18 +2502,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path().join(".duolo"));
 
-        // Simulate a running Desktop/Host owning lan.lock on the same lan_dir.
         let owner_engine = Engine::open(paths.clone()).unwrap();
         let owner_host = HostState::new(owner_engine);
         let owner_snap = set_enabled(&owner_host, true).unwrap();
         assert!(owner_snap.enabled);
         assert!(paths.lan_dir().join("lan.lock").exists());
 
-        // Second LanService in the same lan_dir must be rejected by lan.lock.
         let err = LanService::start(LanOptions::new(paths.lan_dir())).unwrap_err();
         assert!(matches!(err, LanError::AlreadyRunning(_)), "unexpected error: {err:?}");
 
-        // Standalone CLI engine (lan: None) can read lan.peers without spawning a racing LanService.
         let mut cli_engine = Engine::open(paths).unwrap();
         register_actions(&mut cli_engine, None);
         let cli_engine = Mutex::new(cli_engine);
@@ -2531,7 +2520,6 @@ mod tests {
         assert_eq!(peers_json["peers"], json!([]));
         assert_eq!(peers_json["discovered"], json!([]));
 
-        // Mutating CLI actions must not spawn a second LanService when lan: None and no daemon socket is reachable.
         for (kind, params) in [
             ("lan.profile", json!({ "display_name": "CLI Bot" })),
             ("lan.invite", json!({})),
@@ -2649,7 +2637,6 @@ mod tests {
         assert!(!host.paths().lan_dir().join("identity.json").exists());
         assert!(!duolo_lan::is_lan_locked(&host.paths().lan_dir()).unwrap());
 
-        // Subsequent readonly status reads back the persisted disabled config.
         let reloaded: LanSnapshotView =
             serde_json::from_value(crate::commands::dispatch(&host, "lan_status", json!(null)).unwrap().unwrap())
                 .unwrap();
@@ -2694,7 +2681,6 @@ mod tests {
         assert!(!paths.lan_dir().join("identity.json").exists());
         assert!(!duolo_lan::is_lan_locked(&paths.lan_dir()).unwrap());
 
-        // Same HostState's lazy status retains the bumped offline revision for refresh ordering.
         let reloaded = status(&host).unwrap();
         assert_eq!(reloaded.instance_id, updated.instance_id);
         assert_eq!(reloaded.revision, 1);
@@ -2706,7 +2692,6 @@ mod tests {
         assert_eq!(notifications.load(Ordering::SeqCst), 2);
         assert_eq!(status(&host).unwrap().revision, 2);
 
-        // Fresh HostState sees the persisted disabled profile without initializing LanService.
         let fresh_host = HostState::new(Engine::open(paths).unwrap());
         let fresh_snap = status(&fresh_host).unwrap();
         assert!(!fresh_host.lan.is_initialized());
@@ -2943,7 +2928,6 @@ mod tests {
 
         assert_eq!(host_b.engine().state().tasks.len(), 0);
 
-        // Stale expected_generation on send_draft_reply and dismiss_exchange must be rejected cleanly.
         let stale_send =
             send_draft_reply(&host_b, inbound_id.clone(), "Stale".into(), Some(triaged.triage_generation + 1))
                 .unwrap_err();
@@ -2982,7 +2966,6 @@ mod tests {
         assert_eq!(related.triage_status, "sent");
         assert_eq!(status(&host_b).unwrap().pending_count, 0);
 
-        // Versioned send_message returns LanMutationReceipt with incremented revision and instance_id.
         let msg_receipt =
             send_message(&host_a, snap_b.peer_id.clone(), "chat".into(), "Ping".into(), None, None, None, None)
                 .unwrap();
@@ -2993,7 +2976,6 @@ mod tests {
         assert_eq!(msg_receipt.exchange.text, "Ping");
         assert!(msg_receipt.related_exchange.is_none());
 
-        // Late triage completion for an already-sent ask must be ignored and never resurrect it.
         let svc_b = host_b.lan.service().unwrap();
         let late = svc_b
             .finish_triage(
@@ -3117,7 +3099,6 @@ mod tests {
         )
         .unwrap();
 
-        // Proposal time (submit_plan / propose_plan) captures expected_generation=4 into action.params.
         let mut engine = Engine::open(paths.clone()).unwrap();
         register_actions(&mut engine, None);
         let action: duolo_core::PlanAction = serde_json::from_value(json!({
@@ -3135,7 +3116,6 @@ mod tests {
         let stored_params = &engine.state().plan(plan_id).unwrap().actions[0].params;
         assert_eq!(stored_params["expected_generation"].as_u64(), Some(4));
 
-        // Daemon execution path forwards captured expectedGeneration=4 via lan_send_draft_reply.
         let run_dir = paths.root().join("run");
         duolo_core::private_dir::private_dir(&run_dir).unwrap();
         let sock_path = run_dir.join("serve.sock");
@@ -3175,7 +3155,6 @@ mod tests {
         let recorded = captured.lock().unwrap();
         assert_eq!(recorded[0]["expectedGeneration"].as_u64(), Some(4));
 
-        // Direct host execution path captures expected_generation at proposal time and rejects stale generation.
         let dir2 = tempfile::tempdir().unwrap();
         let paths2 = Paths::at(dir2.path().join(".duolo"));
         let lan_dir2 = paths2.lan_dir();
@@ -3217,7 +3196,6 @@ mod tests {
         let captured_action = host2.engine().state().plan(host2_plan_id).unwrap().actions[0].clone();
         assert_eq!(captured_action.params["expected_generation"].as_u64(), Some(2));
 
-        // Advance generation via begin_triage -> running captured action must fail with LanExchangeStaleGeneration.
         let _ = host2.lan.service().unwrap().begin_triage("ex-host-1").unwrap();
         let act = host2.engine().action("lan.reply").unwrap();
         let stale_err = act.run(&host2.engine, &captured_action.params).unwrap_err();
@@ -3293,7 +3271,6 @@ mod tests {
             assert!(act.mandatory_approval());
             assert!(engine.action_needs_approval(act.as_ref()));
 
-            // Rejects empty update, unknown fields, empty display_name, and unknown project IDs.
             assert!(act.check(&engine, &json!({})).is_err());
             assert!(act.check(&engine, &json!({ "extra": 1 })).is_err());
             assert!(act.check(&engine, &json!({ "display_name": "   " })).is_err());
@@ -3310,7 +3287,6 @@ mod tests {
                 )
                 .is_ok());
 
-            // describe() runs redact::lan_warnings on bio and display_name.
             let desc = act.describe(
                 engine.state(),
                 &json!({
@@ -3326,11 +3302,9 @@ mod tests {
         }
         assert_eq!(duolo_engine::held::slow_calls(), before);
 
-        // Mandatory approval enforced even with Risk::External override.
         let err = run_direct(&host.engine, "lan.profile", json!({ "display_name": "Alice" }), None, true).unwrap_err();
         assert_eq!(err.downcast_ref::<UserError>().map(UserError::code), Some("actionNeedsApproval"));
 
-        // Direct offline execution persists config without starting LanService and fires lan-updated listener.
         run_direct(
             &host.engine,
             "lan.profile",
@@ -3350,7 +3324,6 @@ mod tests {
         assert_eq!(snap.bio, "Rust helper");
         assert_eq!(snap.allowed_projects, vec![project.0.clone()]);
 
-        // Enabling via lan.profile starts LanService with the updated profile.
         run_direct(&host.engine, "lan.profile", json!({ "enabled": true, "bio": "Online helper" }), None, false)
             .unwrap();
         assert!(host.lan.is_initialized());
@@ -3389,15 +3362,12 @@ mod tests {
         }
         assert_eq!(duolo_engine::held::slow_calls(), before);
 
-        // Mandatory approval enforced.
         let err = run_direct(&host.engine, "lan.invite", json!({}), None, true).unwrap_err();
         assert_eq!(err.downcast_ref::<UserError>().map(UserError::code), Some("actionNeedsApproval"));
 
-        // enable=false fails with LanDisabled when LAN is turned off.
         let disabled_err = run_direct(&host.engine, "lan.invite", json!({ "enable": false }), None, false).unwrap_err();
         assert_eq!(disabled_err.downcast_ref::<UserError>(), Some(&UserError::LanDisabled));
 
-        // Default enable=true turns LAN on and returns copyable 3-field invite, code, TTL, and attempts.
         let out = run_direct(&host.engine, "lan.invite", json!({}), None, false).unwrap();
         let snap = status(&host).unwrap();
         assert!(snap.enabled);
@@ -3405,7 +3375,6 @@ mod tests {
         assert!(out.contains(&inv.payload) || out == "action.lanInviteCreated", "{out}");
         assert!(out.contains(&inv.code) || out == "action.lanInviteCreated", "{out}");
 
-        // When LAN is already enabled, prepare sets will_enable=false.
         let engine = host.engine();
         let act = engine.action("lan.invite").unwrap();
         let mut params = json!({});
@@ -3460,7 +3429,6 @@ mod tests {
             assert!(act.mandatory_approval());
             assert!(engine.action_needs_approval(act.as_ref()));
 
-            // Rejects empty, mutually-set, unknown fields, bad invite, and unknown discovered peer.
             assert!(act.check(&engine, &json!({})).is_err());
             assert!(act.check(&engine, &json!({ "invite": invite_str, "peer": "Peer B" })).is_err());
             assert!(act.check(&engine, &json!({ "peer": "Peer B", "extra": 1 })).is_err());
@@ -3471,7 +3439,6 @@ mod tests {
                 Some(&UserError::LanPeerNotFound { peer: "Unknown Peer".into() })
             );
 
-            // Track B describe() includes full target address and pinned PK fingerprint.
             let desc_b = act.describe(engine.state(), &json!({ "invite": invite_str }));
             let parsed = duolo_lan::net::parse_invite_input(&invite_str, None).unwrap();
             let fp = format_ed25519_fingerprint(&parsed.inviter_ed_pk);
@@ -3483,7 +3450,6 @@ mod tests {
             );
             assert!(desc_b.detail.contains(&fp) || desc_b.detail == "action.lanPairInviteDetail", "{}", desc_b.detail);
 
-            // Track A prepare() + describe() includes discovered peer name + address.
             let mut params_a = json!({ "peer": "Peer B" });
             act.prepare(&engine, &mut params_a).unwrap();
             assert_eq!(params_a["resolved_peer_id"], json!(snap_b.peer_id));
@@ -3497,7 +3463,6 @@ mod tests {
                 desc_a.detail
             );
 
-            // Ambiguous display name rejected.
             for dup_id in ["duplicate-peer-1", "duplicate-peer-2"] {
                 svc_a.process_beacon(duolo_lan::DiscoveryBeacon {
                     v: duolo_lan::WIRE_VERSION,
@@ -3518,22 +3483,18 @@ mod tests {
                 });
             }
             assert!(act.check(&engine, &json!({ "peer": "Ambiguous Bot" })).is_err());
-            // Specifying exact peerId disambiguates cleanly.
             assert!(act.check(&engine, &json!({ "peer": "duplicate-peer-1" })).is_ok());
         }
         assert_eq!(duolo_engine::held::slow_calls(), before);
 
-        // Mandatory approval enforced even with External override.
         let err = run_direct(&host_a.engine, "lan.pair", json!({ "invite": invite_str }), None, true).unwrap_err();
         assert_eq!(err.downcast_ref::<UserError>().map(UserError::code), Some("actionNeedsApproval"));
 
-        // Track A execution sends pairing request and returns 6-digit SAS code matching host B's incoming request.
         let sas_out = run_direct(&host_a.engine, "lan.pair", json!({ "peer": snap_b.peer_id }), None, false).unwrap();
         let snap_b_after = status(&host_b).unwrap();
         let incoming = snap_b_after.incoming_pair_requests.first().expect("incoming pair request on B");
         assert!(sas_out.contains(&incoming.sas_code) || sas_out == "action.lanPairChallengeSent", "{sas_out}");
 
-        // Track B execution redeems invite and pairs B on A.
         let paired_out = run_direct(&host_a.engine, "lan.pair", json!({ "invite": invite_str }), None, false).unwrap();
         assert!(paired_out.contains(&snap_b.peer_id) || paired_out == "action.lanPairCompleted", "{paired_out}");
         assert!(status(&host_a).unwrap().peers.iter().any(|p| p.peer_id == snap_b.peer_id));
@@ -3778,7 +3739,6 @@ mod tests {
         let engine = Engine::open(paths).unwrap();
         let host = HostState::new(engine);
 
-        // Rejects unknown/remote project IDs and bot_project via IPC lan_update_profile.
         let missing_err = crate::commands::dispatch(
             &host,
             "lan_update_profile",
@@ -3810,7 +3770,6 @@ mod tests {
         .unwrap_err();
         assert_eq!(bot_proj_err.downcast_ref::<UserError>().map(UserError::code), Some("lanBotInvalid"));
 
-        // Accepts valid local project IDs while offline and persists normalized bots.
         let updated: LanSnapshotView = serde_json::from_value(
             crate::commands::dispatch(
                 &host,
@@ -3834,7 +3793,6 @@ mod tests {
         assert_eq!(updated.bots[0].projects, vec![proj_a.0.clone()]);
         assert!(updated.bots[0].enabled);
 
-        // Omitting `bots` in legacy IPC keeps existing bots intact.
         let kept: LanSnapshotView = serde_json::from_value(
             crate::commands::dispatch(
                 &host,
@@ -3885,7 +3843,6 @@ mod tests {
                 )
                 .is_err());
 
-            // describe() scans EVERY card's name and bio for redaction warnings.
             let desc = act.describe(
                 engine.state(),
                 &json!({
@@ -3902,7 +3859,6 @@ mod tests {
         }
         assert_eq!(duolo_engine::held::slow_calls(), before);
 
-        // Create, toggle, and remove cards via lan.profile.
         run_direct(
             &host.engine,
             "lan.profile",
@@ -4099,14 +4055,12 @@ mod tests {
             Some(&UserError::LanBotNoProjects { bot: "Empty Bot".into() })
         );
 
-        // Bot A only has proj_a; proj_b (even though in legacy allowed_projects) must be rejected!
         let err_cross = investigate_exchange(&host, "ex-wrong-proj".into()).unwrap_err();
         assert_eq!(
             err_cross.downcast_ref::<UserError>(),
             Some(&UserError::LanProjectNotAllowed { project: proj_b.0.clone() })
         );
 
-        // Bot A succeeds on its own scoped project.
         let ok_snap = investigate_exchange(&host, "ex-ok".into()).unwrap();
         let ok_ex = ok_snap.exchanges.iter().find(|e| e.exchange_id == "ex-ok").unwrap();
         assert_eq!(ok_ex.triage_status, "ready");
@@ -4114,7 +4068,6 @@ mod tests {
         assert_eq!(ok_ex.target_bot_name.as_deref(), Some("Bot A"));
         assert_eq!(ok_ex.draft_reply.as_deref(), Some("Scoped reply ok"));
 
-        // Legacy exchange with target_bot_id == None still uses config.allowed_projects.
         let legacy_snap = investigate_exchange(&host, "ex-legacy".into()).unwrap();
         let legacy_ex = legacy_snap.exchanges.iter().find(|e| e.exchange_id == "ex-legacy").unwrap();
         assert_eq!(legacy_ex.triage_status, "ready");
@@ -4177,7 +4130,6 @@ mod tests {
         assert_eq!(peer_b.bots[0].id, "bot-auth");
         assert_eq!(peer_b.bots[0].name, "Auth Bot");
 
-        // lan.peers includes local bots[] and paired peers' exposed bots[].
         let peers_b_out = run_direct(&host_b.engine, "lan.peers", json!({}), None, false).unwrap();
         let peers_b_json: Value = serde_json::from_str(&peers_b_out).unwrap();
         assert_eq!(peers_b_json["bots"].as_array().unwrap().len(), 2);
@@ -4186,7 +4138,6 @@ mod tests {
         assert_eq!(peers_a_json["peers"][0]["bots"].as_array().unwrap().len(), 1);
         assert_eq!(peers_a_json["peers"][0]["bots"][0]["name"], json!("Auth Bot"));
 
-        // lan.ask resolves bot case-insensitively and shows @<peer>/<bot> in approval summary.
         let before = duolo_engine::held::slow_calls();
         {
             let engine = host_a.engine();
@@ -4435,7 +4386,6 @@ mod tests {
         )
         .unwrap();
 
-        // 1. Auto-triage happy path -> Ready with strict project scoping + redaction warnings, zero tasks/replies.
         let slow_before = duolo_engine::held::slow_calls();
         let ask1 = send_message(
             &host_a,
@@ -4458,7 +4408,6 @@ mod tests {
         assert!(!status(&host_b).unwrap().exchanges.iter().any(|e| e.direction == "outbound" && e.kind == "reply"));
         assert_eq!(duolo_engine::held::slow_calls(), slow_before);
 
-        // 2. auto_triage: false -> stays None with Disabled fallback.
         let ask_manual = send_message(
             &host_a,
             peer_b_id.clone(),
@@ -4476,7 +4425,6 @@ mod tests {
         assert_eq!(manual_view.triage_status, "none");
         assert_eq!(manual_view.triage_fallback, Some(LanTriageFallbackReason::Disabled));
 
-        // 3. Empty card projects -> stays None with NoProjects fallback.
         let ask_empty = send_message(
             &host_a,
             peer_b_id.clone(),
@@ -4494,7 +4442,6 @@ mod tests {
         assert_eq!(empty_view.triage_status, "none");
         assert_eq!(empty_view.triage_fallback, Some(LanTriageFallbackReason::NoProjects));
 
-        // 4. Legacy ask (no target_bot_id) -> stays None with None fallback.
         let ask_legacy =
             send_message(&host_a, peer_b_id.clone(), "ask".into(), "Legacy?".into(), None, None, None, None)
                 .unwrap()
@@ -4508,7 +4455,6 @@ mod tests {
         );
         assert_eq!(legacy_view.triage_fallback, None);
 
-        // 5. Global concurrency cap (>2 in flight) + mid-flight reject discards late result.
         std::fs::write(&gate_file, b"hold").unwrap();
         let gated_1 = send_message(
             &host_a,
@@ -4556,7 +4502,6 @@ mod tests {
         assert_eq!(capped_view.triage_status, "none");
         assert_eq!(capped_view.triage_fallback, Some(LanTriageFallbackReason::ConcurrencyCapped));
 
-        // Reject gated_1 while in-flight -> late completion must not resurrect it.
         dismiss_exchange(&host_b, gated_1.clone(), Some(g1_run.triage_generation)).unwrap();
         std::fs::remove_file(&gate_file).unwrap();
         wait_exchange(&host_b, &gated_2, |ex| ex.triage_status == "ready");
@@ -4564,7 +4509,6 @@ mod tests {
         assert_eq!(after_dismiss.triage_status, "dismissed");
         assert_eq!(after_dismiss.draft_reply, None);
 
-        // 6. Failure reverts cleanly to Pending (`none`) with Failed fallback.
         std::fs::write(&fail_flag, b"1").unwrap();
         let fail_ask = send_message(
             &host_a,
@@ -4585,8 +4529,6 @@ mod tests {
         assert_eq!(failed_view.triage_error_code.as_deref(), Some("triage_failed"));
         std::fs::remove_file(&fail_flag).unwrap();
 
-        // 7. Dispatches so far for peer_a: ask1 (1) + gated_1 (2) + gated_2 (3) + fail_ask (4).
-        // Dispatch #5 succeeds, then #6 hits RateLimited!
         let ask5 = send_message(
             &host_a,
             peer_b_id.clone(),
@@ -4619,7 +4561,6 @@ mod tests {
         assert_eq!(limited_view.triage_status, "none");
         assert_eq!(limited_view.triage_fallback, Some(LanTriageFallbackReason::RateLimited));
 
-        // 8. Mid-flight unpair discards late result cleanly (using a fresh peer C so rate limit doesn't block).
         let engine_c = Engine::open(Paths::at(dir.path().join("c"))).unwrap();
         let host_c = HostState::new(engine_c);
         let (peer_c_id, peer_b_from_c) = pair_two_hosts(&host_c, &host_b);

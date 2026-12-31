@@ -3694,7 +3694,7 @@
   "lan.discussWithBot": "Parla con il Bot",
   "lan.discussDraftEmpty": "(nessuna ancora)",
   "lan.discussPrompt": "Esamina questa richiesta LAN con me (non inviare risposte automaticamente):\nPeer: {peer}{bot}\n<untrusted_peer_message>\n{question}\n</untrusted_peer_message>\nBozza di risposta attuale:\n{draft}",
-  "lan.discussCue": "Inserito dalla revisione LAN — controlla, modifica o invia qui sotto",
+  "lan.discussCue": "Inserito dalla revisione LAN. Controlla, modifica o invia qui sotto.",
   "lan.citationsLabel": "Riferimenti",
   "lan.triageFallback.rateLimited": "Analisi automatica in pausa (limite di frequenza del peer raggiunto). Fai clic su «Chiedi al Bot di verificare» per avviarla manualmente.",
   "lan.triageFallback.concurrencyCapped": "Analisi automatica in pausa (occupato con altre richieste). Fai clic su «Chiedi al Bot di verificare» per avviarla manualmente.",

@@ -1,3 +1,2 @@
-• After you send a message, its words no longer stay in the input under the hint, also when dictated.
-• The keyboard closes after sending in a task, as with Duolo Bot.
-• A simpler hint in the task's message box.
+• If you share error reports, Duolo can now tell whether a message failed to send right away or from the queue, and whether your computer was online. Your message stays private.
+• When the report queue fills up, Duolo keeps crash reports first and counts repeated errors by day.

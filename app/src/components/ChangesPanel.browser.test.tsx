@@ -281,6 +281,56 @@ it("keeps an open review on the commit shown, and takes a newer push only when a
   expect(dialog().textContent).not.toContain("New commits");
 });
 
+it("surfaces a failed changes refresh and waits for a current list before publishing", async () => {
+  await act(async () => root.render(<ChangesPanel task={task} stamp="" width="600px" onClose={vi.fn()} onCloseTask={vi.fn()} onSent={vi.fn()} onError={vi.fn()} />));
+  const buttons = () => [...host.querySelectorAll<HTMLButtonElement>(".changes-foot .btn")].map((b) => b.disabled);
+  const refresh = () => host.querySelector<HTMLButtonElement>('.review-head button[title="Refresh"]')!;
+  expect(buttons()).toEqual([false, false]);
+  let reject!: (reason: unknown) => void;
+  vi.mocked(api.taskChanges).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  await act(async () => refresh().click());
+  expect.soft(buttons()).toEqual([true, true]);
+  await act(async () => reject("refresh failed"));
+  expect(host.querySelector("[role=alert]")?.textContent).toContain("refresh failed");
+  expect(listed()).toHaveLength(3);
+  expect(buttons()).toEqual([true, true]);
+  await act(async () => refresh().click());
+  expect(host.querySelector("[role=alert]")).toBeNull();
+  expect(buttons()).toEqual([false, false]);
+});
+
+it.each(["PR", "merge", "merge commit"])("waits for a current list even when a %s dialog was already open", async (action) => {
+  vi.spyOn(api, "mergeCheck").mockResolvedValue({ base: "main", ahead: true, uncommitted: true, conflicts: [] });
+  vi.spyOn(api, "prTarget").mockResolvedValue({ remote: "origin", head: task.branch, branches: ["main"], base: "main" });
+  const draw = (stamp: string) => act(async () => root.render(
+    <ChangesPanel task={{ ...task, prompt: "Add a field" }} stamp={stamp} width="600px" onClose={vi.fn()} onCloseTask={vi.fn()} onSent={vi.fn()} onError={vi.fn()} />,
+  ));
+  await draw("initial");
+  await act(async () => host.querySelectorAll<HTMLButtonElement>(".changes-foot .btn")[action === "PR" ? 0 : 1].click());
+  const confirm = () => document.querySelector<HTMLButtonElement>(".changes-dialog .dialog-actions .primary")!;
+  const draft = () => document.querySelector<HTMLInputElement>(".changes-dialog .changes-field input")!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(draft(), "My draft");
+    draft().dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  if (action === "merge commit") {
+    vi.spyOn(api, "mergeTask").mockRejectedValueOnce({ code: "mergeNotFastForward" });
+    await act(async () => confirm().click());
+    expect(document.querySelector(".changes-dialog .changes-field")).toBeNull();
+  }
+  expect(confirm().disabled).toBe(false);
+  let reject!: (reason: unknown) => void;
+  vi.mocked(api.taskChanges).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  await draw("changed");
+  expect.soft(confirm().disabled).toBe(true);
+  await act(async () => reject("reload failed"));
+  expect.soft(confirm().disabled).toBe(true);
+  expect(document.querySelector(".changes-dialog")?.textContent).toContain("reload failed");
+  await act(async () => document.querySelector<HTMLButtonElement>('.changes-dialog [role="alert"] button')!.click());
+  expect(confirm().disabled).toBe(false);
+  if (action !== "merge commit") expect(draft().value).toBe("My draft");
+});
+
 it("shows no review chip for a repository with nowhere to open one", async () => {
   const single = { ...task, checkouts: undefined };
   const render = () => root.render(<ChangesPanel task={single} stamp="" width="600px" onClose={vi.fn()} onCloseTask={vi.fn()} onSent={vi.fn()} onError={vi.fn()} />);

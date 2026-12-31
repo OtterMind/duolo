@@ -191,8 +191,14 @@ export function ChangesPanel({
     onSent();
   };
 
-  // Merging or opening a pull request waits for the list of what it would bring.
-  const nothing = changes == null || (changes.files.length === 0 && changes.commits === 0);
+  // The stamp can change while a publish dialog is open. Keep the user's draft and let them retry there.
+  const blocked = loading ? <p className="meta">{t("changes.loading")}</p> : failure != null ? (
+    <p className="changes-error selectable" role="alert">
+      {failure} <button className="btn" onClick={load}>{t("changes.refresh")}</button>
+    </p>
+  ) : changes == null || (!changes.files.length && !changes.commits) ? (
+    <p className="meta">{t("changes.none", { base: task.base })}</p>
+  ) : null;
   return (
     <aside className={`changes-panel ${embedded ? "is-embedded" : ""}`} style={embedded ? undefined : { width }}>
       <div className="review-head">
@@ -217,9 +223,10 @@ export function ChangesPanel({
           </button>
         )}
       </div>
+      {changes && failure && <p className="review-note changes-empty changes-error selectable" role="alert">{failure}</p>}
       <div className="changes-body">
         {changes == null && failure ? (
-          <p className="review-note changes-empty changes-error selectable">{failure}</p>
+          <p className="review-note changes-empty changes-error selectable" role="alert">{failure}</p>
         ) : changes == null ? (
           <p className="review-note changes-empty">{t("changes.loading")}</p>
         ) : changes.files.length === 0 ? (
@@ -268,11 +275,11 @@ export function ChangesPanel({
           sent && <span className="meta">{t("changes.sent", { agent: writer })}</span>
         )}
         <span className="grow" />
-        <button className="btn" disabled={nothing} onClick={() => setDialog("pr")} title={t("changes.prHint")}>
+        <button className="btn" disabled={!!blocked} onClick={() => setDialog("pr")} title={t("changes.prHint")}>
           <GitPullRequest size={13} strokeWidth={1.75} />
           {t("merge.prButton")}
         </button>
-        <button className="btn" disabled={nothing} onClick={() => setDialog("merge")} title={t("merge.hint", { base: task.base })}>
+        <button className="btn" disabled={!!blocked} onClick={() => setDialog("merge")} title={t("merge.hint", { base: task.base })}>
           <GitMerge size={13} strokeWidth={1.75} />
           {t("merge.button")}
         </button>
@@ -280,6 +287,7 @@ export function ChangesPanel({
       {dialog === "merge" && (
         <MergeDialog
           task={task}
+          blocked={blocked}
           uncommitted={changes?.uncommitted ?? false}
           onDone={() => {
             setDialog(null);
@@ -291,6 +299,7 @@ export function ChangesPanel({
       {dialog === "pr" && (
         <PrDialog
           task={task}
+          blocked={blocked}
           uncommitted={changes?.uncommitted ?? false}
           onDone={() => {
             setDialog(null);

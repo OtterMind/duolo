@@ -133,6 +133,7 @@
   "files.preview": "Anteprima",
   "files.source": "Sorgente",
   "files.noViewer": "Questo file non può essere mostrato qui.",
+  "files.serverReadOnly": "Qui i file su un server sono in sola lettura. Chiedi all'agente di modificarli o apri la cartella in VS Code.",
   "files.scriptsOff": "Gli script non vengono eseguiti in questa anteprima. Apri la pagina nell'app predefinita per eseguirli.",
   "files.pageOffline": "Questa anteprima non carica nulla da Internet. Apri la pagina nell'app predefinita per vederla per intero.",
   "browser.title": "Browser",

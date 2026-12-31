@@ -133,6 +133,7 @@
   "files.preview": "Önizleme",
   "files.source": "Kaynak",
   "files.noViewer": "Bu dosya burada gösterilemiyor.",
+  "files.serverReadOnly": "Sunucudaki dosyalar burada salt okunurdur. Değiştirmesini ajandan isteyin veya klasörü VS Code'da açın.",
   "files.scriptsOff": "Betikler bu önizlemede çalışmaz. Çalıştırmak için sayfayı varsayılan uygulamada açın.",
   "files.pageOffline": "Bu önizleme internetten hiçbir şey yüklemez. Sayfanın tamamını görmek için varsayılan uygulamada açın.",
   "browser.title": "Tarayıcı",

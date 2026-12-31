@@ -133,6 +133,7 @@
   "files.preview": "Vorschau",
   "files.source": "Quelltext",
   "files.noViewer": "Diese Datei kann hier nicht angezeigt werden.",
+  "files.serverReadOnly": "Dateien auf einem Server sind hier schreibgeschützt. Bitte den Agent, sie zu ändern, oder öffne den Ordner in VS Code.",
   "files.scriptsOff": "Skripte laufen in dieser Vorschau nicht. Öffne die Seite in der Standard-App, um sie auszuführen.",
   "files.pageOffline": "Diese Vorschau lädt nichts aus dem Internet. Öffne die Seite in der Standard-App, um sie vollständig zu sehen.",
   "browser.title": "Browser",

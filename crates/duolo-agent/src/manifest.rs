@@ -488,6 +488,10 @@ pub struct StartSpec {
     pub mcp_http_args: Vec<String>,
     /// 启动时设置的环境变量，例如关掉启动时的升级提示（在那个界面按回车会选"现在升级"）。
     pub env: std::collections::BTreeMap<String, String>,
+    /// What it says when it ends at once over something outside Duolo, by a word for the kind (`network`, `config`):
+    /// such an end is counted under that word in the error reports, not alerted on. Only for the reports: nothing the
+    /// user sees or that Duolo does depends on it.
+    pub exit_reasons: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// 每种权限在终端里启动时加的参数。没写的那一种不能选；"按 Agent 自己的设置"什么都不加。
@@ -1392,6 +1396,16 @@ impl Manifest {
         if let Some(text) = &self.start.instructions_file_text {
             ensure!(text.contains(INSTRUCTIONS), "instructions_file_text must contain {INSTRUCTIONS}");
         }
+        for (reason, said) in &self.start.exit_reasons {
+            ensure!(
+                !reason.is_empty() && reason.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
+                "start.exit_reasons: {reason:?} must be a lowercase word"
+            );
+            ensure!(
+                !said.is_empty() && said.iter().all(|s| !s.is_empty() && s.trim() == s),
+                "start.exit_reasons.{reason} must not be empty or have spaces around"
+            );
+        }
         let chat_hooks = self.chat.as_ref().is_some_and(|c| c.hooks);
         ensure!(!chat_hooks || self.hooks.is_some(), "chat.hooks needs [hooks]");
         if let Some(chat) = self.chat.as_ref().filter(|c| c.instructions_in_session) {
@@ -1706,6 +1720,9 @@ mod tests {
             &format!("{MINIMAL}[chat]\nprotocol = \"claude\"\nconnection_errors = [\"Error: Lost\"]\n"),
             "chat.connection_errors is for the acp protocol only",
         );
+        // An empty one would match every end.
+        fails(&format!("{MINIMAL}[start]\nexit_reasons = {{ network = [\"\"] }}\n"), "must not be empty");
+        fails(&format!("{MINIMAL}[start]\nexit_reasons = {{ \"No net\" = [\"x\"] }}\n"), "must be a lowercase word");
         // An empty one would match every turn.
         fails(&format!("{MINIMAL}[chat]\nprotocol = \"acp\"\nconnection_errors = [\"\"]\n"), "must not be empty");
         fails(

@@ -8,7 +8,7 @@ use std::time::UNIX_EPOCH;
 
 use anyhow::Result;
 use base64::Engine as _;
-use duolo_core::{AgentKey, Settings, Surface, TaskId, UserError};
+use duolo_core::{Settings, Surface, UserError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -154,6 +154,8 @@ pub const ALLOWED: &[&str] = &[
     "task_changes",
     "file_diff",
     "task_files",
+    "document_version",
+    "view_document",
     "send_comments",
     "merge_task",
     "push_merge",
@@ -358,45 +360,6 @@ host_commands! {
             Some(path) => home.join(path.strip_prefix("~/").unwrap_or(path)),
         })
     }
-
-    /// The version of a file `view_document` showed as it is now, null when it is gone. `path` is that view's.
-    fn document_version(_host, path: String, worktree: String) -> Option<String> {
-        Ok(Path::new(&worktree).join(path).metadata().ok().filter(|m| m.is_file()).map(|m| version_of(&m)))
-    }
-
-    /// A file for the side panel, read only. `path` is taken as an agent wrote it from `cwd`, else from where the
-    /// terminal it was printed in is, else from the task's folder; or, with `exact`, as a file's own in that.
-    fn view_document(
-        host,
-        path: String,
-        worktree: String,
-        cwd: Option<String>,
-        task: Option<u64>,
-        agent: Option<u32>,
-        line: Option<usize>,
-        exact: Option<bool>,
-    ) -> DocumentView {
-        let terminal = || {
-            let key = AgentKey { task: TaskId(task?), agent: agent? };
-            let pid = host.engine().session(key)?.pid()?;
-            duolo_engine::terminal_directory(pid)
-        };
-        let base = match exact {
-            Some(true) => None,
-            _ => cwd.map(PathBuf::from).or_else(terminal),
-        };
-        let base = base.unwrap_or_else(|| PathBuf::from(&worktree));
-        let file = match path.strip_prefix("~/") {
-            Some(rest) if exact != Some(true) => duolo_core::process::home_dir().join(rest),
-            _ => base.join(&path),
-        };
-        document(&file, Path::new(&worktree), line).map_err(|err| match err.kind() {
-            std::io::ErrorKind::PermissionDenied => {
-                UserError::ProjectAccessDenied { path: file.display().to_string() }.into()
-            }
-            _ => UserError::CannotOpenFile { path }.into(),
-        })
-    }
 }
 
 fn list_folder_at(path: &Path) -> Result<FolderView> {
@@ -432,12 +395,12 @@ fn list_folder_at(path: &Path) -> Result<FolderView> {
     })
 }
 
-fn version_of(meta: &std::fs::Metadata) -> String {
+pub(crate) fn version_of(meta: &std::fs::Metadata) -> String {
     let modified = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
     format!("{modified:x}-{:x}", meta.len())
 }
 
-fn document(file: &Path, worktree: &Path, line: Option<usize>) -> std::io::Result<DocumentView> {
+pub(crate) fn document(file: &Path, worktree: &Path, line: Option<usize>) -> std::io::Result<DocumentView> {
     let file = file.canonicalize()?;
     let worktree = worktree.canonicalize().ok();
     let relative = worktree.as_deref().and_then(|dir| file.strip_prefix(dir).ok());

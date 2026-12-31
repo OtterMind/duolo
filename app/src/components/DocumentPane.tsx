@@ -7,6 +7,7 @@ import { useT } from "../i18n";
 import { parentOf } from "../lib/filePaths";
 import { highlightLines } from "../lib/highlight";
 import { kbd } from "../lib/platform";
+import { isSsh } from "../lib/remoteLinks";
 import type { Mode, OpenDocument } from "../lib/useDocument";
 import type { ViewerPrefs } from "../lib/viewerPrefs";
 import { loadsFromElsewhere, PageFrame } from "./PageFrame";
@@ -211,7 +212,7 @@ export function DocumentPane({
         </div>
       ) : (
         <>
-          <p className="files-note">{t(__WEB__ ? "web.readOnly" : "editor.readOnly")}</p>
+          <p className="files-note">{t(__WEB__ ? "web.readOnly" : isSsh(doc.place.host) ? "files.serverReadOnly" : "editor.readOnly")}</p>
           <div
             className={["files-code", "selectable", !prefs.wordWrap && "is-nowrap", prefs.scrollPastEnd && "is-scroll-past-end"]
               .filter(Boolean)

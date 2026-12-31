@@ -2233,7 +2233,8 @@ export const api = {
     { cwd, terminal, line, exact }: { cwd?: string; terminal?: AgentRef; line?: number; exact?: boolean } = {},
   ) =>
     invokeLocal<DocumentView>("view_document", {
-      path, worktree, cwd, host, task: terminal?.task, agent: terminal?.agent, line, exact,
+      // A server reads its own files, and knows the task by its own number.
+      path, worktree, cwd, host, task: terminal && (taskOn(terminal.task)?.id ?? terminal.task), agent: terminal?.agent, line, exact,
     }),
   /** `DocumentView.version` of the file as it is now; null when it is gone. */
   documentVersion: (path: string, { worktree, host }: FilePlace) =>

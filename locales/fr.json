@@ -133,6 +133,7 @@
   "files.preview": "Aperçu",
   "files.source": "Source",
   "files.noViewer": "Ce fichier ne peut pas être affiché ici.",
+  "files.serverReadOnly": "Les fichiers d'un serveur sont ici en lecture seule. Demandez à l'agent de les modifier, ou ouvrez le dossier dans VS Code.",
   "files.scriptsOff": "Les scripts ne s'exécutent pas dans cet aperçu. Ouvrez la page dans l'application par défaut pour les exécuter.",
   "files.pageOffline": "Cet aperçu ne charge rien depuis Internet. Ouvrez la page dans l'application par défaut pour la voir en entier.",
   "browser.title": "Navigateur",

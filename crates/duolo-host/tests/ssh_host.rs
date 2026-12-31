@@ -200,6 +200,13 @@ fn ssh_keeps_agents_while_nobody_is_connected() {
     let document = desktop.call("fetch_document", json!({ "folder": "/home/dev/work", "path": "../.profile" }));
     assert_eq!(document[0], ".profile");
     assert!(document[1].as_str().is_some_and(|data| !data.is_empty()));
+    // The side panel's view of a file there, and its version while it is open.
+    root("echo '# Hello' > /home/dev/work/wt1/notes.md");
+    let file = json!({ "path": "notes.md", "worktree": "/home/dev/work/wt1" });
+    let seen = desktop.call("view_document", file.clone());
+    assert_eq!((&seen["path"], &seen["preview"]), (&json!("notes.md"), &json!("markdown")));
+    assert_eq!(seen["text"]["content"], "# Hello\n");
+    assert_eq!(desktop.call("document_version", file), seen["version"]);
     let agent = desktop.call("open_shell", json!({ "task": 1 })).as_u64().unwrap();
     desktop.attach(agent);
     desktop.write(agent, "n=0; while sleep 0.2; do n=$((n+1)); echo count-$n-; done\r");

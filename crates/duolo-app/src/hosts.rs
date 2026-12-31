@@ -9,7 +9,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use duolo_core::UserError;
 use duolo_host::hosts::{Event, HostEntry, Hosts, HostsFile, Launch, Status};
-use duolo_host::{ssh, wsl};
+use duolo_host::{ssh, view, wsl};
 use duolo_ssh::{Answer, Cancel, Mode, Question, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -372,16 +372,81 @@ pub async fn host_open_vscode(app: AppHandle, host: String, path: String) -> Res
 /// in the file manager.
 pub(crate) async fn open_remote_document(app: AppHandle, host: String, folder: String, path: String) -> Res<()> {
     with_hosts(app, move |_, hosts| {
-        let fetched = hosts.call(&host, "fetch_document", json!({ "folder": folder, "path": path }))?;
-        let (name, data): (String, String) = serde_json::from_value(fetched).map_err(anyhow::Error::from)?;
-        let data = base64::engine::general_purpose::STANDARD.decode(data).map_err(anyhow::Error::from)?;
-        let name = name_here(&name);
+        let (name, data) = fetch_document(hosts, &host, &folder, &path)?;
         let dir = tempfile::Builder::new().prefix("duolo-").tempdir()?.keep();
         std::fs::write(dir.join(&name), data)?;
         crate::platform::open_document(&name, &dir.to_string_lossy(), None)
             .map_err(|_| UserError::CannotOpenFile { path }.into())
     })
     .await
+}
+
+/// Pictures of servers shown lately: which (server, folder, path and version), and the copy on this computer.
+type Pictures = std::collections::VecDeque<([String; 4], tempfile::TempDir, view::DocumentView)>;
+static PICTURES: Mutex<Pictures> = Mutex::new(Pictures::new());
+const PICTURES_KEPT: usize = 8;
+
+/// A server's file for the side panel, read by the server (its `view_document`, `asked` being the arguments). A picture
+/// is shown from a copy; pictures in a Markdown file aren't.
+pub(crate) async fn view_remote_document(
+    app: AppHandle,
+    host: String,
+    worktree: String,
+    asked: serde_json::Value,
+) -> Res<view::DocumentView> {
+    with_hosts(app, move |state, hosts| {
+        let answer = hosts.call(&host, "view_document", asked)?;
+        let mut seen: view::DocumentView = serde_json::from_value(answer).map_err(anyhow::Error::from)?;
+        // Addresses of the server's own, for browsers.
+        (seen.token, seen.file, seen.page) = (None, None, None);
+        if seen.preview != Some(view::Preview::Image) {
+            return Ok(seen);
+        }
+        let pictures = || PICTURES.lock().unwrap_or_else(|p| p.into_inner());
+        let which = [host.clone(), worktree.clone(), seen.path.clone(), seen.version.clone()];
+        let known = pictures().iter().find(|(of, ..)| *of == which).map(|(.., copy)| copy.clone());
+        let copy = match known {
+            Some(copy) => copy,
+            None => {
+                let (name, data) = fetch_document(hosts, &host, &worktree, &seen.path)?;
+                let dir = tempfile::Builder::new().prefix("duolo-").tempdir()?;
+                std::fs::write(dir.path().join(&name), data)?;
+                let folder = dir.path().to_string_lossy().into_owned();
+                let copy = state.previews.view(&name, &folder, &folder, None, None, true)?;
+                let mut pictures = pictures();
+                pictures.push_back((which, dir, copy.clone()));
+                if pictures.len() > PICTURES_KEPT {
+                    pictures.pop_front();
+                }
+                copy
+            }
+        };
+        (seen.token, seen.file) = (copy.token, copy.file);
+        Ok(seen)
+    })
+    .await
+}
+
+/// See `commands::document_version`.
+pub(crate) async fn remote_document_version(
+    app: AppHandle,
+    host: String,
+    worktree: String,
+    path: String,
+) -> Res<Option<String>> {
+    with_hosts(app, move |_, hosts| {
+        let version = hosts.call(&host, "document_version", json!({ "path": path, "worktree": worktree }))?;
+        Ok(serde_json::from_value(version).map_err(anyhow::Error::from)?)
+    })
+    .await
+}
+
+/// A server's file: its name, as one for this computer, and what is in it.
+fn fetch_document(hosts: &Hosts, host: &str, folder: &str, path: &str) -> Res<(String, Vec<u8>)> {
+    let fetched = hosts.call(host, "fetch_document", json!({ "folder": folder, "path": path }))?;
+    let (name, data): (String, String) = serde_json::from_value(fetched).map_err(anyhow::Error::from)?;
+    let data = base64::engine::general_purpose::STANDARD.decode(data).map_err(anyhow::Error::from)?;
+    Ok((name_here(&name), data))
 }
 
 /// A server's file name as one any computer takes: only its last part, and nothing Windows refuses in it.

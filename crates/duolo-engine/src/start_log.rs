@@ -183,7 +183,13 @@ impl Engine {
         }
         // The words stay in the log on this computer: they may hold a path or what the user wrote.
         let cause = format!("exit_{}.{started}", exit.code);
-        duolo_core::errors::failure_with(&format!("{what}.{id}"), "internal", Some(&cause), facts);
+        // Nothing of Duolo's to fix: counted, with no alert.
+        let reason = self.plugin_of(key).ok().and_then(|plugin| plugin.exit_reason(&said));
+        let (code, cause) = match reason {
+            Some(reason) => ("agentCantStart", format!("{cause}.{reason}")),
+            None => ("internal", cause),
+        };
+        duolo_core::errors::failure_with(&format!("{what}.{id}"), code, Some(&cause), facts);
     }
 }
 

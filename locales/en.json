@@ -133,6 +133,7 @@
   "files.preview": "Preview",
   "files.source": "Source",
   "files.noViewer": "This file can't be shown here.",
+  "files.serverReadOnly": "Files on a server are read-only here. Ask the agent to change them, or open the folder in VS Code.",
   "files.scriptsOff": "Scripts don't run in this preview. Open the page in the default app to run them.",
   "files.pageOffline": "This preview loads nothing from the internet. Open the page in the default app to see all of it.",
   "browser.title": "Browser",

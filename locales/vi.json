@@ -133,6 +133,7 @@
   "files.preview": "Xem trước",
   "files.source": "Mã nguồn",
   "files.noViewer": "Không thể hiển thị tệp này ở đây.",
+  "files.serverReadOnly": "Tệp trên máy chủ chỉ đọc được ở đây. Hãy nhờ agent sửa, hoặc mở thư mục trong VS Code.",
   "files.scriptsOff": "Tập lệnh không chạy trong bản xem trước này. Hãy mở trang bằng ứng dụng mặc định để chạy.",
   "files.pageOffline": "Bản xem trước này không tải gì từ internet. Hãy mở trang bằng ứng dụng mặc định để xem đầy đủ.",
   "browser.title": "Trình duyệt",

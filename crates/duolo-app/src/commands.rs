@@ -1539,6 +1539,12 @@ pub async fn view_document(
     line: Option<usize>,
     exact: Option<bool>,
 ) -> Res<view::DocumentView> {
+    if let Some(host) = on_server(&host) {
+        let asked = serde_json::json!({
+            "path": path, "worktree": worktree, "cwd": cwd, "task": task, "agent": agent, "line": line, "exact": exact,
+        });
+        return crate::hosts::view_remote_document(app, host, worktree, asked).await;
+    }
     let distro = host.map(|id| crate::hosts::distro(&app.state::<AppState>(), &id)).transpose()?;
     blocking(app, move |state| {
         let base = match cwd {
@@ -1556,6 +1562,11 @@ pub async fn view_document(
         Ok(view.map_err(|err| document_error(err, path, &base))?)
     })
     .await
+}
+
+/// The server `host` is, reached over SSH: its files are only looked at from here, the server reads them.
+fn on_server(host: &Option<String>) -> Option<String> {
+    host.clone().filter(|id| duolo_host::ssh::is_ssh(id))
 }
 
 /// Runs `work` with the distro of the host a file is on, off the UI's threads.
@@ -1577,6 +1588,9 @@ pub async fn document_version(
     worktree: String,
     host: Option<String>,
 ) -> Res<Option<String>> {
+    if let Some(host) = on_server(&host) {
+        return crate::hosts::remote_document_version(app, host, worktree, path).await;
+    }
     on_document(app, host, move |distro| Ok(crate::documents::version(&path, &worktree, distro))).await
 }
 
@@ -1589,6 +1603,9 @@ pub async fn read_document(
     worktree: String,
     host: Option<String>,
 ) -> Res<Option<view::EditView>> {
+    if on_server(&host).is_some() {
+        return Ok(None);
+    }
     on_document(app, host, move |distro| crate::documents::read(&path, &worktree, distro)).await
 }
 

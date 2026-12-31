@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
-use duolo_core::{EventKind, Store, TaskEvent, TaskId};
+use duolo_core::{AgentKey, EventKind, Speaker, Store, TaskEvent, TaskId};
 
 /// A marker touched less than this long ago may be touched again without its time changing (FAT keeps two seconds).
 const MARKER_SETTLES: Duration = Duration::from_secs(2);
@@ -213,6 +213,22 @@ impl EventLog {
     /// 第 `after` 条之后的事件（`after` 为 0 时是全部）。
     pub fn since(&self, task: TaskId, after: u64) -> Result<Vec<TaskEvent>> {
         read_since(&self.dir, task, after)
+    }
+
+    /// For reading it on another thread.
+    pub(crate) fn reader(&self) -> Self {
+        Self::new(self.dir.clone())
+    }
+
+    /// `key` is on record as having answered or done something; also when that can't be read.
+    pub(crate) fn has_worked(&self, key: AgentKey) -> bool {
+        let by = |event: &TaskEvent| match &event.kind {
+            EventKind::Message { speaker: Speaker::Agent, agent, .. }
+            | EventKind::Tool { agent, .. }
+            | EventKind::Thought { agent, .. } => *agent == key.agent,
+            _ => false,
+        };
+        self.since(key.task, 0).map_or(true, |events| events.iter().any(by))
     }
 
     /// Removes event logs (and their lock files) for tasks that no longer exist.

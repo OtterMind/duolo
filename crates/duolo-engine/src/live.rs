@@ -8494,6 +8494,114 @@ pub(crate) mod tests {
         engine.shutdown();
     }
 
+    /// Resuming fails over something else than the session (no network, a broken config) while its record is there: it
+    /// isn't replaced by a new one that is given the request again, and starting it again resumes it.
+    #[test]
+    fn a_failed_resume_keeps_a_session_that_is_still_there() {
+        let script = "case \"$*\" in *--resume*) echo 'no network'; exit 1;; esac; echo \"args:$*\"; cat";
+        let (dir, mut engine, project) = engine(script);
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "args:");
+        let agent = |engine: &Engine| engine.state().task(task).unwrap().agents[0].clone();
+        let session = agent(&engine).session.unwrap();
+        let worktree = duolo_core::paths::real(&engine.state().task(task).unwrap().worktree).unwrap();
+        let name: String =
+            worktree.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        let records = dir.path().join("user-home/.claude/projects").join(name);
+        std::fs::create_dir_all(&records).unwrap();
+        let record = records.join(format!("{session}.jsonl"));
+        std::fs::write(&record, "{}\n").unwrap();
+        engine.stop_agent(key);
+
+        // Twice: started again by the user, it is the same session that is resumed.
+        for _ in 0..2 {
+            engine.start_agent(key).unwrap();
+            let failed = engine.session_id(key);
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while engine.early_exit(key).is_none() || engine.is_looking_into(key) {
+                assert!(Instant::now() < deadline, "still going");
+                assert!(engine.retry_failed_resumes().is_empty(), "started over with the request");
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert!(engine.retry_failed_resumes().is_empty(), "started over with the request");
+            assert_eq!(engine.session_id(key), failed);
+            assert_eq!(agent(&engine).session.as_ref(), Some(&session));
+        }
+
+        // Once its record is gone there is nothing to keep.
+        std::fs::remove_file(&record).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while engine.retry_failed_resumes().is_empty() {
+            assert!(Instant::now() < deadline, "not started over");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_ne!(agent(&engine).session.as_ref(), Some(&session));
+        wait_screen(&mut engine, key, "Export orders");
+        engine.shutdown();
+    }
+
+    /// Duolo can't look for this agent's sessions: whether it is on record as having done anything decides.
+    #[test]
+    fn a_failed_resume_of_an_agent_without_records_goes_by_what_it_did() {
+        for worked in [false, true] {
+            let (dir, engine, project) = engine("cat");
+            drop(engine);
+            let plugin = dir.path().join("home/agents/toy");
+            std::fs::create_dir_all(&plugin).unwrap();
+            let manifest = "schema = 1\nid = \"toy\"\nname = \"Toy\"\ncommand = \"sh\"\n\
+                 [start]\nargs = [\"-c\", \"case \\\"$*\\\" in *again*) exit 3;; esac; exec cat\", \"toy\"]\n\
+                 resume_args = [\"again\"]\nprompt = \"argument\"\n\
+                 [screen]\napproval = []\nbusy = []\nchoosing = []\n";
+            std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+            let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+            let toy = duolo_core::AgentKind("toy".into());
+            let opts = crate::TaskOptions { writer: Some(toy), ..Default::default() };
+            let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();
+            let key = engine.writer_key(task).unwrap();
+            engine.start_agent(key).unwrap();
+            if worked {
+                let tool = EventKind::Tool { agent: key.agent, tool: "Edit".into(), target: "a.rs".into(), call: None };
+                engine.record(task, tool);
+            }
+            engine.stop_agent(key);
+            engine.start_agent(key).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let mut again = Vec::new();
+            while again.is_empty() && (engine.early_exit(key).is_none() || engine.is_looking_into(key)) {
+                assert!(Instant::now() < deadline, "still going");
+                again = engine.retry_failed_resumes();
+                thread::sleep(Duration::from_millis(20));
+            }
+            again.extend(engine.retry_failed_resumes());
+            assert_eq!(again.is_empty(), worked);
+            engine.shutdown();
+        }
+    }
+
+    /// Looking for the agent's records goes through folders, which everything else would wait for.
+    #[test]
+    fn a_failed_resume_is_looked_into_without_the_lock() {
+        let (_dir, mut engine, project) = engine("case \"$*\" in *--resume*) exit 1;; esac; cat");
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        engine.stop_agent(key);
+        engine.start_agent(key).unwrap();
+        let engine = std::sync::Mutex::new(engine);
+        let before = crate::held::slow_calls();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !crate::held::lock(&engine).is_looking_into(key) {
+            assert!(Instant::now() < deadline, "not looked into");
+            assert!(crate::held::lock(&engine).retry_failed_resumes().is_empty(), "decided under the lock");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(crate::held::slow_calls(), before);
+        engine.into_inner().unwrap().shutdown();
+    }
+
     /// 不能定编号的：读到会话编号后记下来，下次按编号恢复。
     #[test]
     fn resumes_the_session_it_read() {

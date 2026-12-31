@@ -133,6 +133,7 @@
   "files.preview": "Vista previa",
   "files.source": "Código fuente",
   "files.noViewer": "Este archivo no se puede mostrar aquí.",
+  "files.serverReadOnly": "Aquí los archivos de un servidor son de solo lectura. Pide al agente que los cambie o abre la carpeta en VS Code.",
   "files.scriptsOff": "Los scripts no se ejecutan en esta vista previa. Abre la página en la aplicación predeterminada para ejecutarlos.",
   "files.pageOffline": "Esta vista previa no carga nada de internet. Abre la página en la aplicación predeterminada para verla completa.",
   "browser.title": "Navegador",

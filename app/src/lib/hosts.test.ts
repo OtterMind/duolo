@@ -5,7 +5,7 @@ vi.mock("@tauri-apps/api/event", () => ({ emit: vi.fn(), listen: vi.fn() }));
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Automation, Snapshot, Task } from "./api";
+import { api, type Automation, type Snapshot, type Task } from "./api";
 import { REMOTE_BASE, hostIndex, merge, projectOn, remapAutomations, remoteProject, remoteTask, fromUnc, resetHosts, route, sameHost, setHostStatus, setRemote, taskOn, folderOnHost, onWindowsDrive, syncHost, knownHosts, followHosts, hosts } from "./hosts";
 
 function task(id: number, extra: Partial<Task> = {}): Task {
@@ -322,4 +322,13 @@ it("sends what is typed for a remote task in order, one call at a time, and drop
   calls[7].end();
   await elsewhere;
   expect(calls).toHaveLength(8);
+});
+
+it("asks for a server's file with the task's number there", async () => {
+  vi.mocked(invoke).mockResolvedValue({});
+  const host = "ssh:dev@server";
+  await api.viewDocument("a.rs", { worktree: "/work", host }, { terminal: { task: remoteTask(host, 7), agent: 2 } });
+  expect(invoke).toHaveBeenLastCalledWith("view_document", expect.objectContaining({ host, task: 7, agent: 2 }));
+  await api.viewDocument("a.rs", { worktree: "/work", host: undefined }, { terminal: { task: 7, agent: 2 } });
+  expect(invoke).toHaveBeenLastCalledWith("view_document", expect.objectContaining({ task: 7, agent: 2 }));
 });

@@ -133,6 +133,7 @@
   "files.preview": "预览",
   "files.source": "源码",
   "files.noViewer": "这里无法显示此文件。",
+  "files.serverReadOnly": "服务器上的文件在这里只能查看。要修改，请让 Agent 来改，或者在 VS Code 中打开文件夹。",
   "files.scriptsOff": "预览中不会运行脚本。如需运行，请用默认应用打开此页面。",
   "files.pageOffline": "预览不会从网络加载内容。要看完整页面，请用默认应用打开。",
   "browser.title": "浏览器",

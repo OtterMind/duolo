@@ -953,6 +953,9 @@ pub struct Engine {
     /// [`Engine::relaunch`]): a resume that fails is not replaced by a fresh start, which would give the request
     /// again and redo what was done. Set before the start, which keeps it only when it resumes.
     pub(crate) keep_session: HashSet<AgentKey>,
+    /// Resumes that failed and are being looked into on a thread of their own: the process that failed, and whether to
+    /// start over ([`Engine::look_into_resume`]).
+    looking_into: HashMap<AgentKey, (u64, std::sync::mpsc::Receiver<bool>)>,
     /// Where the work a reviewer about to start is to read begins ([`crate::review::fork_of`]): git is asked before the lock is taken
     /// for its start (`ops::start_agent`), which uses it up.
     pub(crate) reviewed_from: HashMap<AgentKey, String>,
@@ -1129,6 +1132,7 @@ impl Engine {
             resuming: HashSet::new(),
             fresh_starts: HashSet::new(),
             keep_session: HashSet::new(),
+            looking_into: HashMap::new(),
             reviewed_from: HashMap::new(),
             releases: HashMap::new(),
             trying: HashMap::new(),
@@ -2931,8 +2935,10 @@ impl Engine {
         programs
     }
 
-    /// 恢复会话很快就异常退出时（通常是上次还没产生对话就被关掉了），改为带着需求重新开始。
-    /// 界面定期调用，返回重新开始的 Agent。
+    /// Starts over, with the request, an agent whose resume failed because there is nothing to resume: it was closed
+    /// before it had a conversation, or its record is gone. One that failed over anything else (no network, a broken
+    /// config) keeps its session: the user is told that it quit and can start it again. Called by the UI all the time;
+    /// returns those started again.
     pub fn retry_failed_resumes(&mut self) -> Vec<AgentKey> {
         self.start_not_held();
         // What to start again, and whether fresh: one decision per process.
@@ -2988,7 +2994,7 @@ impl Engine {
                 Some(exit) if !exit.success => {
                     self.resuming.remove(&key);
                     if !self.keep_session.remove(&key) {
-                        retry.push((key, true));
+                        self.look_into_resume(key);
                     }
                 }
                 Some(_) => {
@@ -3004,8 +3010,53 @@ impl Engine {
         let resuming = &self.resuming;
         self.keep_session.retain(|key| resuming.contains(key));
         self.keep_session.extend(keep);
+        retry.extend(self.nothing_to_resume().into_iter().map(|key| (key, true)));
         retry.retain(|&(key, fresh)| self.spawn_as(key, fresh, None).is_ok());
         retry.into_iter().map(|(key, _)| key).collect()
+    }
+
+    /// `key`'s resume failed: finds out whether there was anything to resume, away from the engine's lock as it looks
+    /// through the agent's records. [`Engine::nothing_to_resume`] has the answer.
+    fn look_into_resume(&mut self, key: AgentKey) {
+        let (Some(process), Ok(plugin)) = (self.session_id(key), self.plugin_of(key).cloned()) else { return };
+        let Some(task) = self.state.task(key.task) else { return };
+        let session = task.agent(key.agent).and_then(|agent| agent.session.clone());
+        let (folder, home) = (task.folder().to_path_buf(), self.home_of(key));
+        let (log, changes) = (self.live.log.reader(), self.changes.clone());
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let gone = session.and_then(|id| plugin.session_gone(&folder, &home, &id));
+            // An agent whose sessions can't be looked for: one that is known to have done something has a conversation.
+            let _ = tell.send(gone.unwrap_or_else(|| !log.has_worked(key)));
+            changes.raise();
+        });
+        self.looking_into.insert(key, (process, told));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_looking_into(&self, key: AgentKey) -> bool {
+        self.looking_into.contains_key(&key)
+    }
+
+    /// Those looked into that had nothing to resume, and weren't started again or stopped meanwhile.
+    fn nothing_to_resume(&mut self) -> Vec<AgentKey> {
+        use std::sync::mpsc::TryRecvError;
+        let mut over = Vec::new();
+        let mut looking = std::mem::take(&mut self.looking_into);
+        looking.retain(|&key, (process, told)| {
+            if self.session_id(key) != Some(*process) {
+                return false;
+            }
+            match told.try_recv() {
+                Ok(start_over) => {
+                    over.extend(start_over.then_some(key));
+                    false
+                }
+                Err(err) => err == TryRecvError::Empty,
+            }
+        });
+        self.looking_into = looking;
+        over
     }
 
     /// 当前进程的编号；没有进程时为 None。

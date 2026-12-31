@@ -2221,7 +2221,7 @@ impl From<duolo_engine::ops::TaskFiles> for TaskFilesView {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Preview {
     Markdown,
@@ -2230,7 +2230,7 @@ pub enum Preview {
 }
 
 /// A file as the side panel shows it. Neither `text` nor `preview`: only another app can open it.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentView {
     /// Relative to the task's folder (with `/`) when inside it, otherwise absolute. Opens the same file again.
@@ -2246,7 +2246,7 @@ pub struct DocumentView {
     pub version: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentText {
     pub content: String,

@@ -76,6 +76,18 @@ impl Format for Codex {
         titles
     }
 
+    /// Codex compresses the records it hasn't touched for a week, and moves archived ones to a folder of their own.
+    fn keeps(&self, data: &Path, _worktree: &Path, id: &str) -> bool {
+        let names = [format!("-{id}.jsonl"), format!("-{id}.jsonl.zst")];
+        let holds = |dir: &Path| {
+            let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+            files.map(|e| e.file_name()).any(|n| names.iter().any(|end| n.to_string_lossy().ends_with(end)))
+        };
+        let days = sorted_dirs(&data.join("sessions")).into_iter().rev();
+        let mut days = days.flat_map(|year| sorted_dirs(&year)).flat_map(|month| sorted_dirs(&month));
+        holds(&data.join("archived_sessions")) || days.any(|day| holds(&day))
+    }
+
     /// 恢复的会话可能是很多天以前建的：文件名以编号结尾。
     fn find(&self, data: &Path, _worktree: &Path, id: &str) -> Option<PathBuf> {
         let suffix = format!("-{id}.jsonl");

@@ -1716,6 +1716,12 @@ impl Plugin {
         serde_json::from_str(&meta.replace(INSTRUCTIONS_JSON, &serde_json::Value::from(text).to_string())).ok()
     }
 
+    /// Why it ended at once, going by what it `said` (`[start].exit_reasons`); None when it isn't one of those known.
+    pub fn exit_reason(&self, said: &str) -> Option<&str> {
+        let mut known = self.manifest.start.exit_reasons.iter();
+        known.find(|(_, words)| words.iter().any(|w| said.contains(w.as_str()))).map(|(reason, _)| reason.as_str())
+    }
+
     /// How the text begins that ends a turn cut short by a lost connection (`[chat].connection_errors`).
     pub fn chat_connection_errors(&self) -> &[String] {
         self.manifest.chat.as_ref().map_or(&[], |chat| &chat.connection_errors)
@@ -1974,6 +1980,32 @@ impl Plugin {
             format.session_path(&data, path, session).is_some_and(|file| matches!(file.try_exists(), Ok(false)))
         };
         missing(worktree) && duolo_core::paths::real(worktree).is_some_and(|real| real == worktree || missing(&real))
+    }
+
+    /// Whether nothing is left of session `id` in `home`; None when that can't be told, which must not be taken for
+    /// gone: starting over gives the agent its request again. Looks through folders: not under the engine's lock.
+    pub fn session_gone(&self, cwd: &Path, home: &Home, id: &str) -> Option<bool> {
+        if !transcript::is_session_id(id) {
+            return None;
+        }
+        let spec = self.manifest.transcript.as_ref();
+        let kept = spec.and_then(|spec| Some((spec, transcript::format(&spec.format).filter(|f| f.watches())?)));
+        if let Some((spec, format)) = kept {
+            let data = home.data_dir(&spec.home, &transcript_envs(spec), cwd);
+            if format.session_path(&data, cwd, id).is_some() {
+                return Some(self.session_file_missing(cwd, home, id));
+            }
+            if std::fs::read_dir(&data).is_err_and(|err| err.kind() != std::io::ErrorKind::NotFound) {
+                return None;
+            }
+            let real = duolo_core::paths::real(cwd);
+            return Some(![Some(cwd), real.as_deref()].into_iter().flatten().any(|dir| format.keeps(&data, dir, id)));
+        }
+        if let Some(spec) = &self.manifest.history {
+            let data = home.data_dir(&spec.home, &[&spec.home_env], cwd);
+            return transcript::indexed_history(spec.format, &data, cwd, Some(id)).ok().map(|rows| rows.is_empty());
+        }
+        transcript::session_database_one(&self.session_database(home)?, id).ok().map(|found| found.is_none())
     }
 
     /// How large session `session`'s context is now. A window the record doesn't say is the declared one: by the model
@@ -2791,6 +2823,44 @@ mod tests {
         let every = |_: &Path| true;
         let (rows, _) = opencode.history_everywhere(&folders, &every, 10, &home, vec![]).unwrap();
         assert_eq!(rows.iter().map(|(_, r)| r.id.as_str()).collect::<Vec<_>>(), ["ses_home"]);
+    }
+
+    /// Codex compresses old records and moves archived ones: those aren't gone, though Duolo doesn't read them.
+    #[test]
+    fn a_session_is_gone_only_when_nothing_is_left_of_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::At(dir.path().join("home"));
+        let cwd = dir.path().join("work");
+        let codex_home = dir.path().join("home/.codex");
+        let day = codex_home.join("sessions/2026/12/01");
+        let archived = codex_home.join("archived_sessions");
+        for folder in [&cwd, &day, &archived] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(day.join("rollout-2026-12-01-plain.jsonl"), "").unwrap();
+        std::fs::write(day.join("rollout-2026-12-01-packed.jsonl.zst"), "").unwrap();
+        std::fs::write(archived.join("rollout-2026-12-01-put-away.jsonl"), "").unwrap();
+        let registry = crate::Registry::builtin();
+        let gone = |kind: &str, id: &str| registry.get(&AgentKind(kind.into())).unwrap().session_gone(&cwd, &home, id);
+        for id in ["plain", "packed", "put-away"] {
+            assert_eq!(gone("codex", id), Some(false), "{id}");
+        }
+        assert_eq!(gone("codex", "never-was"), Some(true));
+        assert_eq!(gone("claude", "never-was"), Some(true));
+        // No way to look for these: not known to be gone.
+        assert_eq!(gone("goose", "20261201_1"), None);
+        assert_eq!(gone("codex", "../plain"), None);
+    }
+
+    #[test]
+    fn codex_ending_over_the_network_or_its_config_is_told_apart() {
+        let registry = crate::Registry::builtin();
+        let codex = registry.get(&AgentKind("codex".into())).unwrap();
+        let said = "Error loading configuration: Failed to load cloud config bundle (workspace-managed policies).";
+        assert_eq!(codex.exit_reason(said), Some("network"));
+        assert_eq!(codex.exit_reason("Error loading config.toml: invalid type"), Some("config"));
+        assert_eq!(codex.exit_reason("thread 'main' panicked at src/main.rs"), None);
+        assert_eq!(registry.get(&AgentKind("claude".into())).unwrap().exit_reason(said), None);
     }
 
     #[test]

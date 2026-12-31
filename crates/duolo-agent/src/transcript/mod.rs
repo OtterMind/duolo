@@ -141,6 +141,11 @@ pub(crate) trait Format: std::fmt::Debug + Send + Sync {
         self.session_path(data, worktree, id).filter(|path| path.is_file())
     }
 
+    /// Whether anything is left of session `id`, also in a form that isn't read here (compressed, archived).
+    fn keeps(&self, data: &Path, worktree: &Path, id: &str) -> bool {
+        self.find(data, worktree, id).is_some()
+    }
+
     /// 一行记录里的内容，不关心的返回空。
     fn parse(&self, line: &Value) -> Vec<Entry>;
 

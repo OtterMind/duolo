@@ -133,6 +133,7 @@
   "files.preview": "Visualização",
   "files.source": "Código-fonte",
   "files.noViewer": "Este arquivo não pode ser mostrado aqui.",
+  "files.serverReadOnly": "Aqui os arquivos de um servidor são somente leitura. Peça ao agente para alterá-los ou abra a pasta no VS Code.",
   "files.scriptsOff": "Os scripts não são executados nesta visualização. Abra a página no aplicativo padrão para executá-los.",
   "files.pageOffline": "Esta visualização não carrega nada da internet. Abra a página no aplicativo padrão para vê-la por completo.",
   "browser.title": "Navegador",

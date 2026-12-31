@@ -274,7 +274,7 @@ volumes:
 
 启动和主流程离不开、现在只在 `duolo-app` 里的：`environment`、`agent_defaults`、`appearance`、`worktree_for_new_tasks`、
 `clone_project` / `clone_into_group` / `clone_repo` / `cancel_clone`（进度改成通知）、`save_image` / `discard_image`、
-`view_document` / `read_document`（`documents.rs` 里和 Tauri、WSL 有关的部分留在桌面）。
+`view_document` / `read_document`（`documents.rs` 里和 Tauri、WSL 有关的部分留在桌面；桌面查看 SSH 服务器上的文件也用主机的 `view_document`）。
 
 ### 步骤
 

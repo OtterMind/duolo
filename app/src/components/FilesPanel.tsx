@@ -30,7 +30,7 @@ import {
   saveTreeWidth,
 } from "../lib/filesTree";
 import { writerOf } from "../lib/format";
-import { desktopOnly, folderEntry } from "../lib/folderMenu";
+import { folderEntry } from "../lib/folderMenu";
 import { isSsh } from "../lib/remoteLinks";
 import { composing } from "../lib/platform";
 import type { OpenFile } from "../lib/sidePanel";
@@ -496,6 +496,9 @@ export function FilesPanel({
     });
   };
 
+  // A browser only looks at files (docs/design/web-client.md), and so does the desktop at a server's.
+  const canChange = !__WEB__ && !isSsh(task.host);
+
   const contextEntries = (node: TreeNode): MenuEntry[] => {
     const fullPath = joinWorktreePath(task.worktree, node.path);
     const dirFullPath = node.dir ? fullPath : joinWorktreePath(task.worktree, parentOf(node.path));
@@ -504,14 +507,15 @@ export function FilesPanel({
       items.push({ label: t("files.attachContext"), kbd: "@", run: () => attachToAgent(node.path) }, { sep: true });
     }
     const folder = node.dir ? node.path : parentOf(node.path);
-    // A browser only looks at files (docs/design/web-client.md).
-    items.push(
-      ...desktopOnly<MenuEntry>(
+    if (canChange) {
+      items.push(
         { label: t("files.newFile"), run: () => startNaming({ kind: "file", at: folder }) },
         { label: t("files.newFolder"), run: () => startNaming({ kind: "folder", at: folder }) },
         { label: t("files.rename"), run: () => startNaming({ kind: "rename", at: node.path }) },
         { sep: true },
-      ),
+      );
+    }
+    items.push(
       { label: t("files.copyRelativePath"), run: () => void navigator.clipboard.writeText(node.path).catch(() => {}) },
       { label: t("files.copyFullPath"), run: () => void navigator.clipboard.writeText(fullPath).catch(() => {}) },
     );
@@ -801,7 +805,7 @@ export function FilesPanel({
                 placeholder={t("files.filterPlaceholder")}
                 aria-label={t("files.filterPlaceholder")}
               />
-              {!__WEB__ && (
+              {canChange && (
                 <button
                   type="button"
                   className="icon-btn"

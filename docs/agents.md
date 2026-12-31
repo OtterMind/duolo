@@ -144,6 +144,9 @@ prompt = "argument"        # 第一句话怎么给：argument（最后一个参�
 prompt_flag = "--prompt="  # prompt = "flag" 时，和第一句话拼成一个参数
 separator = "--"           # 放在第一句话前面。不写时，以 - 开头的第一句话前面会加一个空格
 image_ref = "@{path}"      # 消息带的图片在终端里怎么写，{path} 换成图片文件的路径。不写时就是路径本身（能认出粘贴、拖进来的图片文件的 Agent 会当成附件）
+# If the final output contains a listed phrase, count the failure under that reason without sending an alert.
+# These matches only affect error reports.
+# exit_reasons = { network = ["Failed to load cloud config bundle"], config = ["loading config.toml"] }
 resume_args = ["--continue"]     # 恢复这个目录里上一次会话（还不知道会话编号时用）。"最近一次"不分 worktree 的不要写
 resume_session_args = ["--resume", "{session}"]  # 按编号恢复，{session} 换成会话编号
 resume_creates_session = false                   # 恢复参数在会话不存在时会静默新建会话时设为 true，导入任务启动前会校验原记录还在

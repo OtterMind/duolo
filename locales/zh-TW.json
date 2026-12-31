@@ -133,6 +133,7 @@
   "files.preview": "預覽",
   "files.source": "原始碼",
   "files.noViewer": "這裡無法顯示此檔案。",
+  "files.serverReadOnly": "伺服器上的檔案在這裡只能檢視。要修改，請讓 Agent 來改，或在 VS Code 中開啟資料夾。",
   "files.scriptsOff": "預覽中不會執行指令碼。如需執行，請用預設應用程式開啟此頁面。",
   "files.pageOffline": "預覽不會從網路載入內容。要看完整頁面，請用預設應用程式開啟。",
   "browser.title": "瀏覽器",

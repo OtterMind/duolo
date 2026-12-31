@@ -133,6 +133,7 @@
   "files.preview": "Pratinjau",
   "files.source": "Sumber",
   "files.noViewer": "File ini tidak dapat ditampilkan di sini.",
+  "files.serverReadOnly": "File di server hanya dapat dibaca di sini. Minta agen mengubahnya, atau buka foldernya di VS Code.",
   "files.scriptsOff": "Skrip tidak berjalan di pratinjau ini. Buka halaman di aplikasi default untuk menjalankannya.",
   "files.pageOffline": "Pratinjau ini tidak memuat apa pun dari internet. Buka halaman di aplikasi default untuk melihat semuanya.",
   "browser.title": "Browser",

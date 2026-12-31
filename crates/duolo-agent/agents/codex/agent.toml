@@ -80,6 +80,9 @@ review_args = ["--sandbox", "read-only"]
 # as with Orca and T3 Code. A value given with -c is TOML, which the JSON-quoted text is. For the terminal only: chat
 # mode sets the thread's developerInstructions (instructions_in_session). Checked on 0.177.3.
 instructions_args = ["-c", "developer_instructions={instructions_json}"]
+# Seen with 0.180.0. A business or education sign-in downloads its organization's settings first, and Codex ends when it
+# can't; so it does with a broken config.toml, a provider taken out of it, or a required MCP server that doesn't start.
+exit_reasons = { network = ["Failed to load cloud config bundle"], config = ["loading config.toml", "required MCP servers failed to initialize", "which is no longer configured"] }
 
 [permissions]
 ask = ["-a", "on-request", "-s", "read-only"]

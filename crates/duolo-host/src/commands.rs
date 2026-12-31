@@ -564,6 +564,47 @@ host_commands! {
         write_paste(&dir, &name, &data)
     }
 
+    /// The version of a file `view_document` showed as it is now, null when it is gone. `path` is that view's.
+    fn document_version(_host, path: String, worktree: String) -> Option<String> {
+        let meta = Path::new(&worktree).join(path).metadata().ok().filter(|m| m.is_file());
+        Ok(meta.map(|m| crate::viewer::version_of(&m)))
+    }
+
+    /// A file for the side panel, read only: a browser's, or the desktop's when the file is on this host. `path` is
+    /// taken as an agent wrote it from `cwd`, else from where the terminal it was printed in is, else from the task's
+    /// folder; or, with `exact`, as a file's own in that.
+    fn view_document(
+        host,
+        path: String,
+        worktree: String,
+        cwd: Option<String>,
+        task: Option<u64>,
+        agent: Option<u32>,
+        line: Option<usize>,
+        exact: Option<bool>,
+    ) -> view::DocumentView {
+        let terminal = || {
+            let key = AgentKey { task: TaskId(task?), agent: agent? };
+            let pid = host.engine().session(key)?.pid()?;
+            duolo_engine::terminal_directory(pid)
+        };
+        let base = match exact {
+            Some(true) => None,
+            _ => cwd.map(PathBuf::from).or_else(terminal),
+        };
+        let base = base.unwrap_or_else(|| PathBuf::from(&worktree));
+        let file = match path.strip_prefix("~/") {
+            Some(rest) if exact != Some(true) => duolo_core::process::home_dir().join(rest),
+            _ => base.join(&path),
+        };
+        crate::viewer::document(&file, Path::new(&worktree), line).map_err(|err| match err.kind() {
+            std::io::ErrorKind::PermissionDenied => {
+                UserError::ProjectAccessDenied { path: file.display().to_string() }.into()
+            }
+            _ => UserError::CannotOpenFile { path }.into(),
+        })
+    }
+
     /// A file on this host an agent's text names, for the desktop to open its own copy: its name and content.
     /// `path` is taken from `folder` unless it is a whole one.
     fn fetch_document(_host, folder: String, path: String) -> (String, String) {

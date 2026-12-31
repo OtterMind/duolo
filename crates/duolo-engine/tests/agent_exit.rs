@@ -56,6 +56,33 @@ fn an_agent_that_fails_to_start_is_recorded_without_its_words() {
     assert!(!recorded.contains("secret-words"), "what the agent said stays out: {recorded}");
     assert_eq!(recorded.lines().count(), 1, "once: {recorded}");
     engine.shutdown();
+    drop(engine);
+
+    // Codex that can't reach what it needs: nothing of Duolo's to fix, so it isn't an internal error.
+    let said = "Failed to load cloud config bundle (secret-words)";
+    let config =
+        format!("[agents.codex]\ncommand = \"sh\"\nargs = [\"-c\", \"echo '{said}'; sleep 0.5; exit 1\", \"agent\"]\n");
+    std::fs::write(home.join("config.toml"), config).unwrap();
+    let mut engine = Engine::open(paths.clone()).unwrap();
+    engine.set_agent_home(dir.path().join("user-home"));
+    let codex = duolo_core::AgentKind("codex".into());
+    let opts = duolo_engine::TaskOptions { writer: Some(codex), ..Default::default() };
+    let task = engine.create_task_with(&project, "Fix the import", &opts).unwrap();
+    engine.start_agent(engine.state().task(task).unwrap().key(0)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let recorded = loop {
+        engine.retry_failed_resumes();
+        engine.poll_events();
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        if let Some(line) = text.lines().find(|line| line.contains("agent.start.codex")) {
+            break line.to_string();
+        }
+        assert!(Instant::now() < deadline, "nothing recorded: {text}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(recorded.contains("agentCantStart") && recorded.contains("exit_1.program.network"), "{recorded}");
+    assert!(!recorded.contains("internal") && !recorded.contains("secret-words"), "{recorded}");
+    engine.shutdown();
 }
 
 /// An agent that doesn't ship with Duolo, added by hand: what it is called is the user's.

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronsUpDown, Database, History, Plus, Search, Settings2, Sparkles, SquareTerminal, Star, Table2, X } from "lucide-react";
 import { errorMessage, useT } from "../../i18n";
 import { composing } from "../../lib/platform";
@@ -39,6 +39,14 @@ export function Tree({ connections, linked, connection, catalog, saved, current,
   const [more, setMore] = useState(false);
   const [error, setError] = useState("");
   const ticket = useRef(0);
+  const search = useRef<number>();
+  // Enter can be waiting on the same page as the debounced search.
+  const choice = useRef(0);
+  const cancelSearch = () => {
+    clearTimeout(search.current);
+    ticket.current++;
+    choice.current++;
+  };
   const load = async (search: string, offset: number) => {
     if (!catalog) return;
     const mine = ++ticket.current;
@@ -52,26 +60,31 @@ export function Tree({ connections, linked, connection, catalog, saved, current,
       if (mine === ticket.current) setError(errorMessage(t, e));
     }
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     setTables(null);
+    setMore(false);
     setError("");
     setFilter("");
     setSearching(false);
     void load("", 0);
-    return () => void ticket.current++;
+    return cancelSearch;
   }, [catalog]);
   const again = useRef(() => {});
-  again.current = () => void load(filter.trim(), 0);
+  again.current = () => {
+    cancelSearch();
+    void load(filter.trim(), 0);
+  };
   useEffect(() => catalog?.watch(() => again.current()), [catalog]);
-  const search = useRef<number>();
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => () => clearTimeout(search.current), []);
   useEffect(() => {
     if (searching) input.current?.focus();
   }, [searching]);
   const find = (text: string) => {
+    cancelSearch();
     setFilter(text);
-    clearTimeout(search.current);
+    setTables(null);
+    setMore(false);
+    setError("");
     search.current = window.setTimeout(() => void load(text.trim(), 0), text ? 180 : 0);
   };
   const closeSearch = () => {
@@ -80,7 +93,9 @@ export function Tree({ connections, linked, connection, catalog, saved, current,
   };
   /** Enter opens the first match, also before the list caught up with what was typed. */
   const openFirst = async () => {
+    const mine = ++choice.current;
     const found = await catalog?.page(filter.trim(), 0).catch(() => null);
+    if (mine !== choice.current) return;
     if (found?.tables[0]) onTable(found.tables[0], false);
     else if (queries[0]) onSql(queries[0]);
     else return;
@@ -135,7 +150,10 @@ export function Tree({ connections, linked, connection, catalog, saved, current,
               aria-label={t("db.filterTables")}
               spellCheck={false}
               onChange={(e) => find(e.target.value)}
-              onBlur={(e) => !e.currentTarget.value && setSearching(false)}
+              onBlur={(e) => {
+                choice.current++;
+                if (!e.currentTarget.value) setSearching(false);
+              }}
               onKeyDown={(e) => {
                 if (composing(e.nativeEvent)) return;
                 if (e.key === "Escape") {
@@ -162,7 +180,11 @@ export function Tree({ connections, linked, connection, catalog, saved, current,
         {queries.length > 0 && <div className="db-cap">{t("db.savedQueries")}</div>}
         {queries.map((sql) => (
           <div key={sql} className="db-item">
-            <button title={sql} onClick={() => onSql(sql)}>
+            <button title={sql} onClick={() => {
+              // A saved query is available even while Enter is still waiting for the first matching table.
+              choice.current++;
+              onSql(sql);
+            }}>
               <Star size={13} strokeWidth={1.75} />
               <span className="ellipsis">{sql.replace(/\s+/g, " ")}</span>
             </button>

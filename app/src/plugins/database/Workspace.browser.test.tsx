@@ -1011,6 +1011,94 @@ it("asks about the table in view, unless it is taken out", async () => {
   await w.close();
 });
 
+it("cancels a pending table choice when search closes or the connection changes", async () => {
+  const w = await open({ library: [entry("a", "A"), entry("b", "B")] });
+  const search = async (term: string) => {
+    await w.press("Filter tables");
+    const input = w.box.querySelector<HTMLInputElement>(".db-side-tools input")!;
+    await act(async () => type(input, term));
+    const key = (key: string) => act(async () => void input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+    await key("Enter");
+    return key;
+  };
+  try {
+    const first = w.hold("run");
+    const key = await search("items");
+    await key("Escape");
+    await first();
+    expect(w.all(".db-tabbar [role=tab]")).toHaveLength(0);
+
+    const second = w.hold("run");
+    await search("notes");
+    await w.click(w.box.querySelector<HTMLElement>(".db-switch")!);
+    await w.click(w.all(".db-tree .menu-list .menu-item")[1]);
+    await second();
+    expect(w.box.querySelector(".db-switch")!.textContent).toBe("B");
+    expect(w.all(".db-tabbar [role=tab]")).toHaveLength(0);
+  } finally {
+    await w.close();
+  }
+});
+
+it("keeps the selected SQL tab when an earlier Enter returns after leaving the filter", async () => {
+  const w = await open({ library: [entry("a", "A")] });
+  try {
+    await w.query("SELECT 1");
+    await w.query("SELECT 2");
+    const release = w.hold("run");
+    await w.press("Filter tables");
+    const input = w.box.querySelector<HTMLInputElement>(".db-side-tools input")!;
+    await act(async () => type(input, "items"));
+    await act(async () => void input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    const first = w.all(".db-tabbar [role=tab]")[0];
+    await act(async () => input.blur());
+    await w.click(first);
+    expect(first.getAttribute("aria-selected")).toBe("true");
+    await release();
+    expect(first.getAttribute("aria-selected")).toBe("true");
+    expect(w.all(".db-tabbar [role=tab]")).toHaveLength(2);
+  } finally {
+    await w.close();
+  }
+});
+
+it("keeps a saved query selected over an earlier Enter still waiting for tables", async () => {
+  const w = await open({ library: [entry("a", "A")] });
+  try {
+    await w.query("SELECT * FROM items");
+    await w.press("Save SQL locally");
+    const release = w.hold("run");
+    await w.press("Filter tables");
+    const input = w.box.querySelector<HTMLInputElement>(".db-side-tools input")!;
+    await act(async () => type(input, "items"));
+    await act(async () => void input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await w.click(w.all(".db-item:not(.is-table) button")[0]);
+    expect(w.all(".db-tabbar [role=tab]")).toHaveLength(2);
+    await release();
+    expect(w.all(".db-tabbar [role=tab]")).toHaveLength(2);
+  } finally {
+    await w.close();
+  }
+});
+
+it("drops a delayed table filter when the catalog changes", async () => {
+  const w = await open({
+    library: [entry("a", "A"), entry("b", "B")],
+    run: (op) => op.action === "schema" && op.search ? answer([], [["public", "old"]]) : null,
+  });
+  try {
+    await w.press("Filter tables");
+    await act(async () => type(w.box.querySelector<HTMLInputElement>(".db-side-tools input")!, "old"));
+    await act(async () => w.box.querySelector<HTMLElement>(".db-switch")!.click());
+    await w.click(w.all(".db-tree .menu-list .menu-item")[1]);
+    await w.settle(300);
+    expect(w.box.querySelector(".db-switch")!.textContent).toBe("B");
+    expect(w.all(".db-item.is-table").map((x) => x.textContent)).toEqual(["items", "notes"]);
+  } finally {
+    await w.close();
+  }
+});
+
 it("searches the tables from the row of tools, as the sidebar does", async () => {
   const w = await open({ library: [entry("a", "A")], run: (op) => (op.action === "schema" && !op.table ? answer([], [["public", "items"], ["public", "notes"]].filter(([, n]) => n.includes(op.search ?? ""))) : null) });
   expect(w.box.querySelector(".db-side-tools input")).toBeNull();

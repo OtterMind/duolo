@@ -6388,6 +6388,20 @@ button.dropzone.is-over:hover:not(:disabled) {
 .chat-input.is-recording {
   border-color: var(--focus);
 }
+.chat-input.is-prefilled {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px rgba(var(--focus-rgb), 0.14);
+}
+.chat-composer-cue {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: rgba(var(--focus-rgb), 0.1);
+  color: var(--text-soft);
+  font-size: 11.5px;
+}
 .chat-input textarea {
   flex: 1;
   min-width: 0;
@@ -10657,6 +10671,49 @@ html[data-page-hidden] :is(
   gap: 8px;
   flex-wrap: wrap;
 }
+.lan-triage-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(var(--focus-rgb), 0.28);
+  background: rgba(var(--focus-rgb), 0.08);
+  font-size: 12px;
+}
+.lan-citations {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.lan-citations-label {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.lan-citations-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.lan-citation-pill {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  color: var(--text-soft);
+}
+.lan-fallback-hint {
+  align-self: stretch;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
 .lan-redaction-banner {
   align-self: stretch;
   display: flex;
@@ -10943,6 +11000,18 @@ html[data-page-hidden] :is(
   padding-bottom: 6px;
   cursor: pointer;
 }
+.peers-bot-auto-triage-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.peers-bot-auto-triage-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 .peers-bot-editor-actions {
   display: flex;
   justify-content: flex-end;
@@ -10997,6 +11066,17 @@ html[data-page-hidden] :is(
   flex-wrap: wrap;
   gap: 5px;
   font-size: 11.5px;
+}
+.peers-bot-card-triage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--line);
+  font-size: 11.5px;
+  color: var(--muted);
+  cursor: pointer;
 }
 .peers-bot-card-actions {
   display: flex;

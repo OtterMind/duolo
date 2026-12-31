@@ -30,7 +30,7 @@ use crate::store::{
 use crate::types::{
     BotCard, DeliveryStatus, DiscoveredPeer, ExchangeDirection, ExchangeKind, ExposedBotCard, LanConfig, LanEvent,
     LanExchange, LanInviteView, LanMutationResult, LanSnapshot, LocalBotCard, OutboxStatusSummary,
-    PairRequestDirection, PairRequestView, PeerRecord, TriageStatus,
+    PairRequestDirection, PairRequestView, PeerRecord, TriageFallbackReason, TriageStatus,
 };
 
 pub const MAX_TEXT_BYTES: usize = 64 * 1024;
@@ -1247,6 +1247,7 @@ impl LanCoreState {
             redaction_warnings: Vec::new(),
             triage_error: None,
             triage_error_code: None,
+            triage_fallback: None,
             triage_generation: 0,
         };
 
@@ -1333,6 +1334,18 @@ impl LanCoreState {
                 }
             }
         }
+        for ex in &mut next_exchanges.exchanges {
+            if ex.peer_id == peer_id
+                && ex.direction == ExchangeDirection::Inbound
+                && ex.triage_status == TriageStatus::Running
+            {
+                ex.triage_generation = ex.triage_generation.saturating_add(1);
+                ex.triage_status = TriageStatus::Dismissed;
+                ex.triage_error = None;
+                ex.triage_error_code = None;
+                ex.triage_fallback = None;
+            }
+        }
         for ask_id in ask_ids_to_restore {
             restore_failed_reply_ask(&mut next_exchanges.exchanges, &ask_id, "peer_unpaired", "peer unpaired");
         }
@@ -1417,6 +1430,10 @@ impl LanCoreState {
         })
     }
 
+    pub fn is_peer_paired(&self, peer_id: &str) -> bool {
+        self.peers.peers.iter().any(|p| p.peer_id == peer_id) && !self.is_revoked_peer(Some(peer_id), None, None)
+    }
+
     pub fn begin_triage(&mut self, exchange_id: &str) -> Result<(LanExchange, u64), LanError> {
         let Some(ex) = self.exchanges.exchanges.iter().find(|e| e.id == exchange_id) else {
             return Err(LanError::ExchangeNotFound(exchange_id.to_string()));
@@ -1430,6 +1447,7 @@ impl LanCoreState {
         ex_next.triage_status = TriageStatus::Running;
         ex_next.triage_error = None;
         ex_next.triage_error_code = None;
+        ex_next.triage_fallback = None;
         let gen = ex_next.triage_generation;
         let updated = ex_next.clone();
         save_exchanges(&self.paths.exchanges_file(), &next_exchanges)?;
@@ -1437,6 +1455,90 @@ impl LanCoreState {
         self.bump_revision();
         self.emit(LanEvent::ExchangeUpdated(updated.clone()));
         Ok((updated, gen))
+    }
+
+    pub fn set_triage_fallback(
+        &mut self,
+        exchange_id: &str,
+        fallback: TriageFallbackReason,
+    ) -> Result<Option<LanExchange>, LanError> {
+        let Some(ex) = self.exchanges.exchanges.iter().find(|e| e.id == exchange_id) else {
+            return Err(LanError::ExchangeNotFound(exchange_id.to_string()));
+        };
+        if ex.triage_status != TriageStatus::None || ex.triage_generation != 0 {
+            return Ok(None);
+        }
+        let mut next_exchanges = self.exchanges.clone();
+        let ex_next = next_exchanges.exchanges.iter_mut().find(|e| e.id == exchange_id).unwrap();
+        ex_next.triage_fallback = Some(fallback);
+        let updated = ex_next.clone();
+        save_exchanges(&self.paths.exchanges_file(), &next_exchanges)?;
+        self.exchanges = next_exchanges;
+        self.bump_revision();
+        self.emit(LanEvent::ExchangeUpdated(updated.clone()));
+        Ok(Some(updated))
+    }
+
+    pub fn finish_auto_triage(
+        &mut self,
+        exchange_id: &str,
+        generation: u64,
+        draft_reply: String,
+        redaction_warnings: Vec<String>,
+    ) -> Result<Option<LanExchange>, LanError> {
+        let Some(ex) = self.exchanges.exchanges.iter().find(|e| e.id == exchange_id) else {
+            return Err(LanError::ExchangeNotFound(exchange_id.to_string()));
+        };
+        if ex.triage_generation != generation
+            || ex.triage_status != TriageStatus::Running
+            || !self.is_peer_paired(&ex.peer_id)
+        {
+            return Ok(None);
+        }
+        let mut next_exchanges = self.exchanges.clone();
+        let ex_next = next_exchanges.exchanges.iter_mut().find(|e| e.id == exchange_id).unwrap();
+        ex_next.triage_status = TriageStatus::Ready;
+        ex_next.draft_reply = Some(draft_reply);
+        ex_next.redaction_warnings = redaction_warnings;
+        ex_next.triage_error = None;
+        ex_next.triage_error_code = None;
+        ex_next.triage_fallback = None;
+        let updated = ex_next.clone();
+        save_exchanges(&self.paths.exchanges_file(), &next_exchanges)?;
+        self.exchanges = next_exchanges;
+        self.bump_revision();
+        self.emit(LanEvent::ExchangeUpdated(updated.clone()));
+        Ok(Some(updated))
+    }
+
+    pub fn fail_auto_triage(
+        &mut self,
+        exchange_id: &str,
+        generation: u64,
+        error_code: String,
+        error_detail: String,
+    ) -> Result<Option<LanExchange>, LanError> {
+        let Some(ex) = self.exchanges.exchanges.iter().find(|e| e.id == exchange_id) else {
+            return Err(LanError::ExchangeNotFound(exchange_id.to_string()));
+        };
+        if ex.triage_generation != generation
+            || ex.triage_status != TriageStatus::Running
+            || !self.is_peer_paired(&ex.peer_id)
+        {
+            return Ok(None);
+        }
+        let mut next_exchanges = self.exchanges.clone();
+        let ex_next = next_exchanges.exchanges.iter_mut().find(|e| e.id == exchange_id).unwrap();
+        ex_next.triage_status = TriageStatus::None;
+        ex_next.triage_fallback = Some(TriageFallbackReason::Failed);
+        ex_next.triage_error_code = Some(error_code);
+        ex_next.triage_error = Some(error_detail);
+        let updated = ex_next.clone();
+        save_exchanges(&self.paths.exchanges_file(), &next_exchanges)?;
+        self.exchanges = next_exchanges;
+        self.bump_revision();
+        self.emit(LanEvent::ExchangeUpdated(updated.clone()));
+        Ok(Some(updated))
     }
 
     pub fn finish_triage(
@@ -1463,6 +1565,7 @@ impl LanCoreState {
         ex_next.redaction_warnings = redaction_warnings;
         ex_next.triage_error_code = canonical_triage_error_code(status, triage_error.as_deref());
         ex_next.triage_error = triage_error;
+        ex_next.triage_fallback = None;
         let updated = ex_next.clone();
         save_exchanges(&self.paths.exchanges_file(), &next_exchanges)?;
         self.exchanges = next_exchanges;
@@ -1493,6 +1596,7 @@ impl LanCoreState {
         ex_next.redaction_warnings = redaction_warnings;
         ex_next.triage_error_code = canonical_triage_error_code(status, triage_error.as_deref());
         ex_next.triage_error = triage_error;
+        ex_next.triage_fallback = None;
         let updated = ex_next.clone();
         save_exchanges(&self.paths.exchanges_file(), &next_exchanges)?;
         self.exchanges = next_exchanges;
@@ -1613,6 +1717,7 @@ impl LanCoreState {
             redaction_warnings: Vec::new(),
             triage_error: None,
             triage_error_code: None,
+            triage_fallback: None,
             triage_generation: 0,
         };
 
@@ -1631,6 +1736,7 @@ impl LanCoreState {
             ask.redaction_warnings.clear();
             ask.triage_error = None;
             ask.triage_error_code = None;
+            ask.triage_fallback = None;
             ask.clone()
         };
         next_exchanges.exchanges.push(outbound.clone());
@@ -1684,6 +1790,7 @@ impl LanCoreState {
         ex.triage_status = TriageStatus::Dismissed;
         ex.triage_error = None;
         ex.triage_error_code = None;
+        ex.triage_fallback = None;
         let updated = ex.clone();
         save_exchanges(&self.paths.exchanges_file(), &next_exchanges)?;
         self.exchanges = next_exchanges;
@@ -1861,6 +1968,7 @@ pub(crate) fn restore_failed_reply_ask(
     ask.triage_status = TriageStatus::Failed;
     ask.triage_error = Some(format!("reply_delivery_failed: {reason}"));
     ask.triage_error_code = Some(error_code.to_string());
+    ask.triage_fallback = None;
     let home = duolo_core::process::home_dir();
     let home_opt = (!home.as_os_str().is_empty()).then_some(home);
     ask.redaction_warnings = ask
@@ -1985,6 +2093,7 @@ fn reconcile_exchanges_and_outbox(exchanges: &mut ExchangesFile, outbox: &mut Ou
                 redaction_warnings: Vec::new(),
                 triage_error: None,
                 triage_error_code: None,
+                triage_fallback: None,
                 triage_generation: 0,
             });
             ex_dirty = true;
@@ -2111,7 +2220,7 @@ pub fn validate_and_normalize_bot_cards(cards: Vec<LocalBotCard>) -> Result<Vec<
             return Err(LanError::InvalidBotCard(format!("bot card projects exceed {MAX_BOT_PROJECTS} entries")));
         }
 
-        out.push(LocalBotCard { id, name, bio, projects, enabled: card.enabled });
+        out.push(LocalBotCard { id, name, bio, projects, enabled: card.enabled, auto_triage: card.auto_triage });
     }
     Ok(out)
 }
@@ -3076,6 +3185,7 @@ mod tests {
                 bio: "  Reviews auth  ".into(),
                 projects: vec![" proj-a ".into(), "".into(), "proj-a".into(), "proj-b".into()],
                 enabled: true,
+                auto_triage: false,
             },
             LocalBotCard {
                 id: "bot-2".into(),
@@ -3083,6 +3193,7 @@ mod tests {
                 bio: "Secret".into(),
                 projects: vec!["secret-proj".into()],
                 enabled: false,
+                auto_triage: true,
             },
         ])
         .unwrap();
@@ -3091,6 +3202,8 @@ mod tests {
         assert_eq!(valid[0].name, "RepoBot");
         assert_eq!(valid[0].bio, "Reviews auth");
         assert_eq!(valid[0].projects, vec!["proj-a", "proj-b"]);
+        assert!(!valid[0].auto_triage);
+        assert!(valid[1].auto_triage);
 
         let cfg = LanConfig { bots: valid, ..LanConfig::default() };
         let exposed = exposed_bots_from_config(&cfg);
@@ -3099,6 +3212,8 @@ mod tests {
         let json = serde_json::to_string(&exposed[0]).unwrap();
         assert!(!json.contains("proj-a"));
         assert!(!json.contains("projects"));
+        assert!(!json.contains("autoTriage"));
+        assert!(!json.contains("auto_triage"));
         assert!(!json.contains("HiddenBot"));
 
         // Rejects empty name, duplicate IDs, and >32 cards.

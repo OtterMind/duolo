@@ -1844,6 +1844,7 @@ async fn multi_project_bot_cards_encrypted_sync_privacy_and_targeted_ask_reply()
     assert!(legacy_cfg.bots.is_empty());
     let card_default: LocalBotCard = serde_json::from_str(r#"{"id":"b1","name":"DefaultOn"}"#).unwrap();
     assert!(card_default.enabled);
+    assert!(card_default.auto_triage);
 
     let svc_a = LanService::start_async(test_options(dir_a.path())).await.unwrap();
     let svc_b = LanService::start_async(test_options(dir_b.path())).await.unwrap();
@@ -1856,6 +1857,7 @@ async fn multi_project_bot_cards_encrypted_sync_privacy_and_targeted_ask_reply()
                 bio: "Alpha helper".into(),
                 projects: vec!["proj-alpha".into()],
                 enabled: true,
+                auto_triage: true,
             },
             LocalBotCard {
                 id: "a-hidden".into(),
@@ -1863,6 +1865,7 @@ async fn multi_project_bot_cards_encrypted_sync_privacy_and_targeted_ask_reply()
                 bio: "Disabled".into(),
                 projects: vec!["proj-secret".into()],
                 enabled: false,
+                auto_triage: false,
             },
         ])
         .unwrap();
@@ -1873,6 +1876,7 @@ async fn multi_project_bot_cards_encrypted_sync_privacy_and_targeted_ask_reply()
             bio: "Beta repo helper".into(),
             projects: vec!["proj-beta".into()],
             enabled: true,
+            auto_triage: false,
         }])
         .unwrap();
 
@@ -1956,6 +1960,7 @@ async fn multi_project_bot_cards_encrypted_sync_privacy_and_targeted_ask_reply()
                     bio: "Updated bio".into(),
                     projects: vec!["proj-alpha".into()],
                     enabled: true,
+                    auto_triage: false,
                 },
                 LocalBotCard {
                     id: "a-new".into(),
@@ -1963,6 +1968,7 @@ async fn multi_project_bot_cards_encrypted_sync_privacy_and_targeted_ask_reply()
                     bio: "Gamma".into(),
                     projects: vec!["proj-gamma".into()],
                     enabled: true,
+                    auto_triage: true,
                 },
             ]),
         )
@@ -2001,6 +2007,7 @@ async fn multi_project_bot_cards_encrypted_sync_privacy_and_targeted_ask_reply()
             bio: "Charlie".into(),
             projects: vec!["proj-c".into()],
             enabled: true,
+            auto_triage: true,
         }])
         .unwrap();
     svc_d
@@ -2010,6 +2017,7 @@ async fn multi_project_bot_cards_encrypted_sync_privacy_and_targeted_ask_reply()
             bio: "Delta".into(),
             projects: vec!["proj-d".into()],
             enabled: true,
+            auto_triage: true,
         }])
         .unwrap();
     let snap_c = svc_c.set_enabled_async(true).await.unwrap();
@@ -2030,4 +2038,98 @@ async fn multi_project_bot_cards_encrypted_sync_privacy_and_targeted_ask_reply()
     assert!(svc_c.snapshot().exchanges.is_empty());
     assert!(svc_d.snapshot().exchanges.is_empty());
     let _ = snap_c;
+}
+
+#[tokio::test]
+async fn auto_triage_state_transitions_fallback_and_stale_discard() {
+    use duolo_lan::TriageFallbackReason;
+
+    let legacy_ex: duolo_lan::LanExchange = serde_json::from_str(
+        r#"{"id":"legacy-1","peerId":"p1","direction":"inbound","kind":"ask","text":"hi","triageFallback":"futureReason"}"#,
+    )
+    .unwrap();
+    assert_eq!(legacy_ex.triage_fallback, Some(TriageFallbackReason::Unknown));
+
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let svc_a = LanService::start_async(test_options(dir_a.path())).await.unwrap();
+    let svc_b = LanService::start_async(test_options(dir_b.path())).await.unwrap();
+
+    svc_b
+        .update_bots(vec![LocalBotCard {
+            id: "b-auto".into(),
+            name: "AutoBot".into(),
+            bio: "Handles asks".into(),
+            projects: vec!["proj-b".into()],
+            enabled: true,
+            auto_triage: false,
+        }])
+        .unwrap();
+    assert!(!svc_b.snapshot().bots[0].auto_triage);
+
+    svc_a.set_enabled_async(true).await.unwrap();
+    svc_b.set_enabled_async(true).await.unwrap();
+    let inv = svc_b.create_invite().unwrap();
+    svc_a.redeem_invite_async(inv.copy_text, None).await.unwrap();
+    let peer_b_id = svc_a.snapshot().peers[0].peer_id.clone();
+
+    // Wire peer snapshot must never expose autoTriage.
+    let peer_json = serde_json::to_string(&svc_a.snapshot().peers[0]).unwrap();
+    assert!(!peer_json.contains("autoTriage"));
+    assert!(!peer_json.contains("auto_triage"));
+
+    // Ask 1: fallback -> failure -> manual retry succeeds and clears fallback.
+    let ask1 = svc_a
+        .send_ask_async(&peer_b_id, "First ask".into(), None, Some("b-auto".into()), Some("AutoBot".into()))
+        .await
+        .unwrap()
+        .exchange;
+    wait_until(|| svc_b.get_exchange(&ask1.id).is_some()).await;
+    svc_b.set_triage_fallback(&ask1.id, TriageFallbackReason::RateLimited).unwrap();
+    assert_eq!(svc_b.get_exchange(&ask1.id).unwrap().triage_fallback, Some(TriageFallbackReason::RateLimited));
+
+    let (running1, gen1) = svc_b.begin_triage(&ask1.id).unwrap();
+    assert_eq!(running1.triage_fallback, None);
+    svc_b.fail_auto_triage(&ask1.id, gen1, "triage_timed_out".into(), "timed out".into()).unwrap().unwrap();
+    let reverted1 = svc_b.get_exchange(&ask1.id).unwrap();
+    assert_eq!(reverted1.triage_status, TriageStatus::None);
+    assert_eq!(reverted1.triage_fallback, Some(TriageFallbackReason::Failed));
+    assert_eq!(reverted1.triage_error_code.as_deref(), Some("triage_timed_out"));
+
+    let (_running1b, gen1b) = svc_b.begin_triage(&ask1.id).unwrap();
+    let ready1 = svc_b
+        .finish_auto_triage(&ask1.id, gen1b, "Clean draft".into(), vec!["lan.redaction.homePath".into()])
+        .unwrap()
+        .unwrap();
+    assert_eq!(ready1.triage_status, TriageStatus::Ready);
+    assert_eq!(ready1.triage_fallback, None);
+    assert_eq!(ready1.triage_error_code, None);
+
+    // Ask 2: dismissed mid-flight -> late finish_auto_triage discards cleanly.
+    let ask2 = svc_a
+        .send_ask_async(&peer_b_id, "Second ask".into(), None, Some("b-auto".into()), Some("AutoBot".into()))
+        .await
+        .unwrap()
+        .exchange;
+    wait_until(|| svc_b.get_exchange(&ask2.id).is_some()).await;
+    let (_running2, gen2) = svc_b.begin_triage(&ask2.id).unwrap();
+    svc_b.dismiss_exchange(&ask2.id, Some(gen2)).unwrap();
+    let late2 = svc_b.finish_auto_triage(&ask2.id, gen2, "Late draft".into(), vec![]).unwrap();
+    assert!(late2.is_none());
+    assert_eq!(svc_b.get_exchange(&ask2.id).unwrap().triage_status, TriageStatus::Dismissed);
+
+    // Ask 3: peer unpaired mid-flight -> running ask dismissed and late finish/fail discarded.
+    let ask3 = svc_a
+        .send_ask_async(&peer_b_id, "Third ask".into(), None, Some("b-auto".into()), Some("AutoBot".into()))
+        .await
+        .unwrap()
+        .exchange;
+    wait_until(|| svc_b.get_exchange(&ask3.id).is_some()).await;
+    let (_running3, gen3) = svc_b.begin_triage(&ask3.id).unwrap();
+    let peer_a_id = svc_b.snapshot().peers[0].peer_id.clone();
+    svc_b.unpair(&peer_a_id).unwrap();
+    assert_eq!(svc_b.get_exchange(&ask3.id).unwrap().triage_status, TriageStatus::Dismissed);
+    assert!(svc_b.finish_auto_triage(&ask3.id, gen3, "Should discard".into(), vec![]).unwrap().is_none());
+    assert!(svc_b.fail_auto_triage(&ask3.id, gen3, "triage_failed".into(), "boom".into()).unwrap().is_none());
+    assert_eq!(svc_b.get_exchange(&ask3.id).unwrap().triage_status, TriageStatus::Dismissed);
 }

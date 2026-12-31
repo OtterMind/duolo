@@ -17,11 +17,20 @@ pub struct LocalBotCard {
     pub projects: Vec<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub auto_triage: bool,
 }
 
 impl Default for LocalBotCard {
     fn default() -> Self {
-        Self { id: String::new(), name: String::new(), bio: String::new(), projects: Vec::new(), enabled: true }
+        Self {
+            id: String::new(),
+            name: String::new(),
+            bio: String::new(),
+            projects: Vec::new(),
+            enabled: true,
+            auto_triage: true,
+        }
     }
 }
 
@@ -242,6 +251,18 @@ pub enum TriageStatus {
     Failed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TriageFallbackReason {
+    RateLimited,
+    ConcurrencyCapped,
+    Disabled,
+    NoProjects,
+    Failed,
+    #[serde(other)]
+    Unknown,
+}
+
 /// Persisted message/file/ask/reply exchange record in `<data_dir>/lan/exchanges.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -272,6 +293,8 @@ pub struct LanExchange {
     pub triage_error: Option<String>,
     #[serde(default)]
     pub triage_error_code: Option<String>,
+    #[serde(default)]
+    pub triage_fallback: Option<TriageFallbackReason>,
     pub triage_generation: u64,
 }
 

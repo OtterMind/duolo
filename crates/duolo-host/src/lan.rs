@@ -1,9 +1,10 @@
 //! Host lifecycle, IPC views, outbound bot actions, and isolated read-only triage for `duolo-lan`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use duolo_core::{t, tf, Paths, Risk, State, UserError};
@@ -13,9 +14,9 @@ use duolo_engine::Engine;
 use duolo_lan::{
     DeliveryStatus, DiscoveredPeer, ExchangeDirection, ExchangeKind, LanConfig, LanError, LanEvent, LanExchange,
     LanInviteView as RawInvite, LanMutationResult, LanOptions, LanService, LanSnapshot as RawSnapshot,
-    PairRequestDirection, PairRequestView, PeerRecord, TriageStatus,
+    PairRequestDirection, PairRequestView, PeerRecord, TriageFallbackReason, TriageStatus,
 };
-pub use duolo_lan::{ExposedBotCard, LocalBotCard};
+pub use duolo_lan::{ExposedBotCard, LocalBotCard, TriageFallbackReason as LanTriageFallbackReason};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -28,6 +29,77 @@ fn invoke_callbacks(callbacks: &Mutex<Vec<UpdateCallback>>) {
     let list = callbacks.lock().unwrap_or_else(|p| p.into_inner()).clone();
     for cb in list {
         cb();
+    }
+}
+
+const MAX_CONCURRENT_AUTO_TRIAGES: usize = 2;
+const AUTO_TRIAGE_RATE_LIMIT_MAX: usize = 5;
+const AUTO_TRIAGE_RATE_LIMIT_WINDOW: Duration = Duration::from_secs(300);
+const MAX_RATE_LIMIT_PEERS: usize = 256;
+
+struct AutoTriageSlotGuard {
+    in_flight: Arc<AtomicUsize>,
+}
+
+impl Drop for AutoTriageSlotGuard {
+    fn drop(&mut self) {
+        self.in_flight.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+struct AutoTriageGuardrails {
+    in_flight: Arc<AtomicUsize>,
+    rate_windows: Mutex<HashMap<String, VecDeque<Instant>>>,
+}
+
+impl AutoTriageGuardrails {
+    fn new() -> Self {
+        Self { in_flight: Arc::new(AtomicUsize::new(0)), rate_windows: Mutex::new(HashMap::new()) }
+    }
+
+    fn prune_window(entries: &mut VecDeque<Instant>, now: Instant) {
+        while let Some(&front) = entries.front() {
+            if now.saturating_duration_since(front) >= AUTO_TRIAGE_RATE_LIMIT_WINDOW {
+                entries.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn is_rate_limited(&self, peer_id: &str, now: Instant) -> bool {
+        let mut windows = self.rate_windows.lock().unwrap_or_else(|p| p.into_inner());
+        windows.retain(|_, q| {
+            Self::prune_window(q, now);
+            !q.is_empty()
+        });
+        windows.get(peer_id).is_some_and(|q| q.len() >= AUTO_TRIAGE_RATE_LIMIT_MAX)
+    }
+
+    fn record_dispatch(&self, peer_id: &str, now: Instant) {
+        let mut windows = self.rate_windows.lock().unwrap_or_else(|p| p.into_inner());
+        windows.retain(|_, q| {
+            Self::prune_window(q, now);
+            !q.is_empty()
+        });
+        if !windows.contains_key(peer_id) && windows.len() >= MAX_RATE_LIMIT_PEERS {
+            if let Some(evict_id) = windows.iter().min_by_key(|(_, q)| q.back().copied()).map(|(id, _)| id.clone()) {
+                windows.remove(&evict_id);
+            }
+        }
+        windows.entry(peer_id.to_string()).or_default().push_back(now);
+    }
+
+    fn try_acquire_slot(&self) -> Option<AutoTriageSlotGuard> {
+        loop {
+            let cur = self.in_flight.load(Ordering::SeqCst);
+            if cur >= MAX_CONCURRENT_AUTO_TRIAGES {
+                return None;
+            }
+            if self.in_flight.compare_exchange(cur, cur + 1, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                return Some(AutoTriageSlotGuard { in_flight: self.in_flight.clone() });
+            }
+        }
     }
 }
 
@@ -44,6 +116,8 @@ pub struct LanHost {
     discovered_cache: Arc<Mutex<HashMap<String, DiscoveredPeer>>>,
     peers_cache: Arc<Mutex<Vec<PeerRecord>>>,
     offline_revision: AtomicU64,
+    host_ref: Arc<Mutex<Option<Weak<HostState>>>>,
+    guardrails: Arc<AutoTriageGuardrails>,
 }
 
 impl std::fmt::Debug for LanHost {
@@ -63,12 +137,19 @@ impl LanHost {
             discovered_cache: Arc::new(Mutex::new(HashMap::new())),
             peers_cache: Arc::new(Mutex::new(Vec::new())),
             offline_revision: AtomicU64::new(0),
+            host_ref: Arc::new(Mutex::new(None)),
+            guardrails: Arc::new(AutoTriageGuardrails::new()),
         }
     }
 
     pub fn with_multicast(mut self, enabled: bool) -> Self {
         self.enable_multicast = enabled;
         self
+    }
+
+    /// Attaches a weak host reference used for isolated auto-triage on inbound asks.
+    pub fn attach_host(&self, host: Weak<HostState>) {
+        *self.host_ref.lock().unwrap_or_else(|p| p.into_inner()) = Some(host);
     }
 
     /// Registers a push notification listener invoked whenever `LanService` emits a [`LanEvent`].
@@ -180,6 +261,7 @@ impl LanHost {
         let discovered_cache = self.discovered_cache.clone();
         let peers_cache = self.peers_cache.clone();
         let (refresh_tx, refresh_rx) = std::sync::mpsc::sync_channel::<()>(1);
+        let (auto_triage_tx, auto_triage_rx) = std::sync::mpsc::channel::<LanExchange>();
         let weak_svc = Arc::downgrade(&svc);
         let weak_discovered = Arc::downgrade(&discovered_cache);
         let weak_peers = Arc::downgrade(&peers_cache);
@@ -197,6 +279,15 @@ impl LanHost {
                 if let Some(cache) = weak_peers.upgrade() {
                     *cache.lock().unwrap_or_else(|p| p.into_inner()) = snap.peers;
                 }
+            }
+        });
+        let triage_weak_svc = Arc::downgrade(&svc);
+        let triage_host_ref = self.host_ref.clone();
+        let triage_guardrails = self.guardrails.clone();
+        let _ = std::thread::Builder::new().name("duolo-lan-auto-triage-dispatch".into()).spawn(move || {
+            while let Ok(ex) = auto_triage_rx.recv() {
+                let Some(svc) = triage_weak_svc.upgrade() else { break };
+                dispatch_inbound_auto_triage(&svc, &triage_host_ref, &triage_guardrails, ex);
             }
         });
         svc.on_event(move |event: LanEvent| {
@@ -217,6 +308,11 @@ impl LanHost {
                 }
                 LanEvent::PeerUnpaired { peer_id } => {
                     peers_cache.lock().unwrap_or_else(|p| p.into_inner()).retain(|p| p.peer_id != *peer_id);
+                }
+                LanEvent::ExchangeAdded(ex)
+                    if ex.direction == ExchangeDirection::Inbound && ex.kind == ExchangeKind::Ask =>
+                {
+                    let _ = auto_triage_tx.send(ex.clone());
                 }
                 LanEvent::StateChanged => {
                     let _ = refresh_tx.try_send(());
@@ -350,6 +446,8 @@ pub struct LanExchangeView {
     #[serde(default)]
     pub triage_error_code: Option<String>,
     #[serde(default)]
+    pub triage_fallback: Option<TriageFallbackReason>,
+    #[serde(default)]
     pub triage_generation: u64,
 }
 
@@ -467,6 +565,7 @@ fn exchange_view(ex: LanExchange, peer_names: &HashMap<String, String>) -> LanEx
         redaction_warnings: ex.redaction_warnings,
         triage_error: ex.triage_error,
         triage_error_code: ex.triage_error_code,
+        triage_fallback: ex.triage_fallback,
         triage_generation: ex.triage_generation,
     }
 }
@@ -776,6 +875,145 @@ pub fn send_file(host: &HostState, peer_id: String, path: String) -> Result<LanM
     Ok(mutation_receipt(&svc, res))
 }
 
+fn resolve_valid_local_card_projects(engine: &Mutex<Engine>, card_projects: &[String]) -> Vec<String> {
+    let engine = duolo_engine::held::lock(engine);
+    let state = engine.state();
+    let bot_project = state.bot_project.as_ref();
+    let mut out = Vec::new();
+    for raw_id in card_projects {
+        let id = raw_id.trim();
+        if id.is_empty() {
+            continue;
+        }
+        let pid = duolo_core::ProjectId(id.to_string());
+        if bot_project != Some(&pid) && state.project(&pid).is_some() && !out.iter().any(|x| x == id) {
+            out.push(id.to_string());
+        }
+    }
+    out
+}
+
+fn auto_triage_error_info(err: &anyhow::Error) -> (String, String) {
+    let code = match err.downcast_ref::<UserError>() {
+        Some(UserError::LanTriageTimedOut { .. }) => "triage_timed_out",
+        Some(UserError::LanNoReadOnlyAgent) => "no_read_only_agent",
+        Some(UserError::LanNoAllowedProjects) => "no_allowed_projects",
+        Some(UserError::LanAllowedProjectsMissing) => "allowed_projects_missing",
+        Some(UserError::LanProjectNotAllowed { .. }) => "project_not_allowed",
+        _ => "triage_failed",
+    };
+    (code.to_string(), duolo_core::error::describe(err))
+}
+
+fn dispatch_inbound_auto_triage(
+    svc: &Arc<LanService>,
+    host_ref: &Mutex<Option<Weak<HostState>>>,
+    guardrails: &AutoTriageGuardrails,
+    ex: LanExchange,
+) {
+    let Some(host) = host_ref.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(Weak::upgrade) else {
+        return;
+    };
+    let Some(current) = svc.get_exchange(&ex.id) else {
+        return;
+    };
+    if current.direction != ExchangeDirection::Inbound
+        || current.kind != ExchangeKind::Ask
+        || current.triage_status != TriageStatus::None
+    {
+        return;
+    }
+    if !svc.is_peer_paired(&current.peer_id) {
+        return;
+    }
+    let Some(bot_id) = current.target_bot_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return;
+    };
+
+    let config = svc.config();
+    let Some(card) = config.bots.iter().find(|b| b.id == bot_id) else {
+        let _ = svc.set_triage_fallback(&current.id, TriageFallbackReason::Disabled);
+        return;
+    };
+    if !card.enabled || !card.auto_triage {
+        let _ = svc.set_triage_fallback(&current.id, TriageFallbackReason::Disabled);
+        return;
+    }
+    let valid_local = resolve_valid_local_card_projects(&host.engine, &card.projects);
+    if valid_local.is_empty() {
+        let _ = svc.set_triage_fallback(&current.id, TriageFallbackReason::NoProjects);
+        return;
+    }
+
+    let now = Instant::now();
+    if guardrails.is_rate_limited(&current.peer_id, now) {
+        let _ = svc.set_triage_fallback(&current.id, TriageFallbackReason::RateLimited);
+        return;
+    }
+    let Some(slot) = guardrails.try_acquire_slot() else {
+        let _ = svc.set_triage_fallback(&current.id, TriageFallbackReason::ConcurrencyCapped);
+        return;
+    };
+
+    let Ok((running_ex, generation)) = svc.begin_triage(&current.id) else {
+        return;
+    };
+    guardrails.record_dispatch(&running_ex.peer_id, now);
+
+    let names = peer_names_map(svc);
+    let peer_name = names.get(&running_ex.peer_id).cloned().unwrap_or_else(|| running_ex.peer_id.clone());
+    let req = TriageRequest {
+        peer_id: running_ex.peer_id.clone(),
+        peer_name,
+        kind: running_ex.kind.as_str().to_string(),
+        text: running_ex.text.clone(),
+        project_id: running_ex.project_id.clone(),
+        allowed_projects: valid_local,
+        target_bot_id: Some(card.id.clone()),
+        target_bot_name: Some(card.name.clone()),
+    };
+
+    let svc_worker = svc.clone();
+    let ex_id = running_ex.id.clone();
+    let peer_id = running_ex.peer_id.clone();
+    if let Err(err) = std::thread::Builder::new().name("duolo-lan-auto-triage".into()).spawn(move || {
+        let _slot = slot;
+        run_auto_triage_worker(&host, &svc_worker, &ex_id, &peer_id, generation, &req);
+    }) {
+        let _ = svc.fail_auto_triage(&running_ex.id, generation, "triage_failed".into(), err.to_string());
+    }
+}
+
+fn run_auto_triage_worker(
+    host: &HostState,
+    svc: &LanService,
+    exchange_id: &str,
+    peer_id: &str,
+    generation: u64,
+    req: &TriageRequest,
+) {
+    host.refresh_packages();
+    if !svc.is_peer_paired(peer_id) {
+        return;
+    }
+    let Some(cur) = svc.get_exchange(exchange_id) else {
+        return;
+    };
+    if cur.triage_status != TriageStatus::Running || cur.triage_generation != generation {
+        return;
+    }
+
+    match investigate(&host.engine, req) {
+        Ok(outcome) => {
+            let _ = svc.finish_auto_triage(exchange_id, generation, outcome.draft_reply, outcome.redaction_warnings);
+        }
+        Err(err) => {
+            let (code, detail) = auto_triage_error_info(&err);
+            let _ = svc.fail_auto_triage(exchange_id, generation, code, detail);
+        }
+    }
+}
+
 fn resolve_triage_scope(
     engine: &Mutex<Engine>,
     ex: &LanExchange,
@@ -794,23 +1032,7 @@ fn resolve_triage_scope(
         if card.projects.is_empty() {
             return Err(UserError::LanBotNoProjects { bot: card.name.clone() }.into());
         }
-        let valid_local: Vec<String> = {
-            let engine = duolo_engine::held::lock(engine);
-            let state = engine.state();
-            let bot_project = state.bot_project.as_ref();
-            let mut out = Vec::new();
-            for raw_id in &card.projects {
-                let id = raw_id.trim();
-                if id.is_empty() {
-                    continue;
-                }
-                let pid = duolo_core::ProjectId(id.to_string());
-                if bot_project != Some(&pid) && state.project(&pid).is_some() && !out.iter().any(|x| x == id) {
-                    out.push(id.to_string());
-                }
-            }
-            out
-        };
+        let valid_local = resolve_valid_local_card_projects(engine, &card.projects);
         if valid_local.is_empty() {
             return Err(UserError::LanBotNoProjects { bot: card.name.clone() }.into());
         }
@@ -1152,7 +1374,7 @@ impl Action for LanProfileAction {
     fn guide(&self) -> &str {
         "Update local LAN node visibility, profile settings, and per-project Bot cards (requires user approval). \
 Params: {\"enabled\": <optional bool>, \"display_name\": <optional string>, \"bio\": <optional string>, \
-\"allowed_projects\": <optional list of local project IDs>, \"bots\": <optional list of {id?, name, bio?, projects?, enabled?}>}."
+\"allowed_projects\": <optional list of local project IDs>, \"bots\": <optional list of {id?, name, bio?, projects?, enabled?, autoTriage?}>}."
     }
 
     fn check(&self, engine: &Engine, params: &Value) -> Result<()> {
@@ -3582,6 +3804,7 @@ mod tests {
                 bio: "API".into(),
                 projects: vec![bot_proj.0],
                 enabled: true,
+                auto_triage: true,
             }]),
         )
         .unwrap_err();
@@ -3764,6 +3987,7 @@ mod tests {
                         bio: "A only".into(),
                         projects: vec![proj_a.0.clone()],
                         enabled: true,
+                        auto_triage: true,
                     },
                     LocalBotCard {
                         id: "bot-disabled".into(),
@@ -3771,6 +3995,7 @@ mod tests {
                         bio: String::new(),
                         projects: vec![proj_b.0.clone()],
                         enabled: false,
+                        auto_triage: true,
                     },
                     LocalBotCard {
                         id: "bot-empty".into(),
@@ -3778,6 +4003,7 @@ mod tests {
                         bio: String::new(),
                         projects: vec![],
                         enabled: true,
+                        auto_triage: true,
                     },
                 ],
                 listen_port: None,
@@ -3927,6 +4153,7 @@ mod tests {
                     bio: "Handles auth".into(),
                     projects: vec![proj_b.0.clone()],
                     enabled: true,
+                    auto_triage: false,
                 },
                 LocalBotCard {
                     id: "bot-off".into(),
@@ -3934,6 +4161,7 @@ mod tests {
                     bio: "Hidden".into(),
                     projects: vec![proj_b.0.clone()],
                     enabled: false,
+                    auto_triage: true,
                 },
             ]),
         )
@@ -4017,5 +4245,411 @@ mod tests {
         let err = resolve_remote_bot(&bots, "Shared Bot").unwrap_err();
         assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::LanBotAmbiguous { bot: "Shared Bot".into() }));
         assert_eq!(resolve_remote_bot(&bots, "b2").unwrap().id, "b2");
+    }
+
+    #[test]
+    fn guardrails_enforce_concurrency_raii_sliding_window_and_map_bounds() {
+        let g = AutoTriageGuardrails::new();
+        let s1 = g.try_acquire_slot().expect("slot 1");
+        let s2 = g.try_acquire_slot().expect("slot 2");
+        assert!(g.try_acquire_slot().is_none(), "3rd slot must be capped");
+        drop(s1);
+        let s3 = g.try_acquire_slot().expect("slot released via Drop");
+        drop((s2, s3));
+        assert_eq!(g.in_flight.load(Ordering::SeqCst), 0);
+
+        let t0 = Instant::now();
+        for _ in 0..AUTO_TRIAGE_RATE_LIMIT_MAX {
+            assert!(!g.is_rate_limited("peer-1", t0));
+            g.record_dispatch("peer-1", t0);
+        }
+        assert!(g.is_rate_limited("peer-1", t0 + Duration::from_secs(10)));
+        assert!(!g.is_rate_limited("peer-2", t0 + Duration::from_secs(10)));
+        assert!(!g.is_rate_limited("peer-1", t0 + AUTO_TRIAGE_RATE_LIMIT_WINDOW + Duration::from_secs(1)));
+
+        for i in 0..(MAX_RATE_LIMIT_PEERS + 16) {
+            g.record_dispatch(&format!("peer-{i}"), t0 + AUTO_TRIAGE_RATE_LIMIT_WINDOW + Duration::from_secs(2));
+        }
+        assert!(g.rate_windows.lock().unwrap().len() <= MAX_RATE_LIMIT_PEERS);
+    }
+
+    #[test]
+    fn lan_profile_and_lan_peers_expose_and_update_auto_triage() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo_a = dir.path().join("repo-a");
+        std::fs::create_dir_all(&repo_a).unwrap();
+        duolo_git::init_repo(&repo_a).unwrap();
+
+        let mut engine = Engine::open(Paths::at(dir.path().join(".duolo"))).unwrap();
+        let proj_a = engine.add_project(&repo_a).unwrap();
+        let host = HostState::new(engine);
+
+        run_direct(
+            &host.engine,
+            "lan.profile",
+            json!({
+                "bots": [{ "id": "b1", "name": "Auto Card", "bio": "Docs", "projects": [proj_a.0] }]
+            }),
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(status(&host).unwrap().bots[0].auto_triage);
+
+        run_direct(
+            &host.engine,
+            "lan.profile",
+            json!({
+                "bots": [{ "id": "b1", "name": "Auto Card", "bio": "Docs", "projects": [proj_a.0], "autoTriage": false }]
+            }),
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(!status(&host).unwrap().bots[0].auto_triage);
+
+        let peers_json: Value =
+            serde_json::from_str(&run_direct(&host.engine, "lan.peers", json!({}), None, false).unwrap()).unwrap();
+        assert_eq!(peers_json["bots"][0]["autoTriage"], json!(false));
+    }
+
+    #[cfg(unix)]
+    fn setup_mock_agent_for_host(home: &Path, script_body: &str) {
+        let agent_dir = home.join("agents/mockro");
+        std::fs::create_dir_all(&agent_dir).unwrap();
+        let script = agent_dir.join("run.sh");
+        std::fs::write(&script, format!("#!/bin/sh\n{script_body}\n")).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::fs::write(
+            agent_dir.join("agent.toml"),
+            format!(
+                "schema = 1\nid = \"mockro\"\nname = \"MockRO\"\ncommand = \"{}\"\n[review]\nargs = []\n",
+                script.display()
+            ),
+        )
+        .unwrap();
+        duolo_core::Settings::update(&Paths::at(home).settings_file(), |s| {
+            s.bot_agent = Some(duolo_core::AgentKind("mockro".into()));
+        })
+        .unwrap();
+    }
+
+    #[cfg(unix)]
+    fn pair_two_hosts(host_a: &HostState, host_b: &HostState) -> (String, String) {
+        let snap_a = set_enabled(host_a, true).unwrap();
+        let snap_b = set_enabled(host_b, true).unwrap();
+        let invite = create_invite(host_b).unwrap().active_invite.unwrap();
+        let port_b = snap_b.listen_port.unwrap();
+        let pk = invite.payload.split_whitespace().nth(2).unwrap();
+        let payload = format!("127.0.0.1:{port_b} {} {pk}", invite.code);
+        redeem_invite(host_a, payload, None).unwrap();
+        (snap_a.peer_id, snap_b.peer_id)
+    }
+
+    #[cfg(unix)]
+    fn wait_exchange(host: &HostState, id: &str, pred: impl Fn(&LanExchangeView) -> bool) -> LanExchangeView {
+        for _ in 0..100 {
+            let s = status(host).unwrap();
+            if let Some(ex) = s.exchanges.iter().find(|e| e.exchange_id == id) {
+                if pred(ex) {
+                    return ex.clone();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("timed out waiting for exchange {id}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auto_triage_end_to_end_scoping_fallbacks_limits_and_discard() {
+        let dir = tempfile::tempdir().unwrap();
+        let home_a = dir.path().join("a");
+        let home_b = dir.path().join("b");
+        let repo_a = dir.path().join("repo-a");
+        let repo_b = dir.path().join("repo-b");
+        std::fs::create_dir_all(&repo_a).unwrap();
+        std::fs::create_dir_all(&repo_b).unwrap();
+        duolo_git::init_repo(&repo_a).unwrap();
+        duolo_git::init_repo(&repo_b).unwrap();
+
+        let gate_file = dir.path().join("gate");
+        let fail_flag = dir.path().join("fail");
+        setup_mock_agent_for_host(
+            &home_b,
+            &format!(
+                "cat >/dev/null\n\
+                 while [ -f \"{gate}\" ]; do sleep 0.05; done\n\
+                 if [ -f \"{fail}\" ]; then echo \"mock failure\" >&2; exit 2; fi\n\
+                 echo \"Scoped $(basename \"$PWD\") token ghp_0123456789abcdefghijABCDEFGHIJ012345\"",
+                gate = gate_file.display(),
+                fail = fail_flag.display(),
+            ),
+        );
+
+        let engine_a = Engine::open(Paths::at(&home_a)).unwrap();
+        let host_a = HostState::new(engine_a);
+
+        let mut engine_b = Engine::open(Paths::at(&home_b)).unwrap();
+        engine_b.set_agent_packages(|_| false);
+        let proj_a = engine_b.add_project(&repo_a).unwrap();
+        let proj_b = engine_b.add_project(&repo_b).unwrap();
+        let host_b = Arc::new(HostState::new(engine_b));
+        host_b.lan.attach_host(Arc::downgrade(&host_b));
+
+        let (peer_a_id, peer_b_id) = pair_two_hosts(&host_a, &host_b);
+        update_profile(
+            &host_b,
+            "Host B".into(),
+            String::new(),
+            vec![proj_b.0.clone()],
+            Some(vec![
+                LocalBotCard {
+                    id: "bot-auto".into(),
+                    name: "AutoA".into(),
+                    bio: "Scoped to A".into(),
+                    projects: vec![proj_a.0.clone()],
+                    enabled: true,
+                    auto_triage: true,
+                },
+                LocalBotCard {
+                    id: "bot-manual".into(),
+                    name: "ManualA".into(),
+                    bio: "Auto off".into(),
+                    projects: vec![proj_a.0.clone()],
+                    enabled: true,
+                    auto_triage: false,
+                },
+                LocalBotCard {
+                    id: "bot-empty".into(),
+                    name: "EmptyBot".into(),
+                    bio: "No projects".into(),
+                    projects: vec![],
+                    enabled: true,
+                    auto_triage: true,
+                },
+            ]),
+        )
+        .unwrap();
+
+        // 1. Auto-triage happy path -> Ready with strict project scoping + redaction warnings, zero tasks/replies.
+        let slow_before = duolo_engine::held::slow_calls();
+        let ask1 = send_message(
+            &host_a,
+            peer_b_id.clone(),
+            "ask".into(),
+            "Check repo A".into(),
+            None,
+            None,
+            Some("bot-auto".into()),
+            Some("AutoA".into()),
+        )
+        .unwrap()
+        .exchange
+        .exchange_id;
+        let ready1 = wait_exchange(&host_b, &ask1, |ex| ex.triage_status == "ready");
+        assert_eq!(ready1.triage_fallback, None);
+        assert!(ready1.draft_reply.as_deref().unwrap_or_default().contains("Scoped repo-a"));
+        assert!(!ready1.redaction_warnings.is_empty());
+        assert_eq!(host_b.engine().state().tasks.len(), 0);
+        assert!(!status(&host_b).unwrap().exchanges.iter().any(|e| e.direction == "outbound" && e.kind == "reply"));
+        assert_eq!(duolo_engine::held::slow_calls(), slow_before);
+
+        // 2. auto_triage: false -> stays None with Disabled fallback.
+        let ask_manual = send_message(
+            &host_a,
+            peer_b_id.clone(),
+            "ask".into(),
+            "Manual?".into(),
+            None,
+            None,
+            Some("bot-manual".into()),
+            Some("ManualA".into()),
+        )
+        .unwrap()
+        .exchange
+        .exchange_id;
+        let manual_view = wait_exchange(&host_b, &ask_manual, |ex| ex.triage_fallback.is_some());
+        assert_eq!(manual_view.triage_status, "none");
+        assert_eq!(manual_view.triage_fallback, Some(LanTriageFallbackReason::Disabled));
+
+        // 3. Empty card projects -> stays None with NoProjects fallback.
+        let ask_empty = send_message(
+            &host_a,
+            peer_b_id.clone(),
+            "ask".into(),
+            "Empty?".into(),
+            None,
+            None,
+            Some("bot-empty".into()),
+            Some("EmptyBot".into()),
+        )
+        .unwrap()
+        .exchange
+        .exchange_id;
+        let empty_view = wait_exchange(&host_b, &ask_empty, |ex| ex.triage_fallback.is_some());
+        assert_eq!(empty_view.triage_status, "none");
+        assert_eq!(empty_view.triage_fallback, Some(LanTriageFallbackReason::NoProjects));
+
+        // 4. Legacy ask (no target_bot_id) -> stays None with None fallback.
+        let ask_legacy =
+            send_message(&host_a, peer_b_id.clone(), "ask".into(), "Legacy?".into(), None, None, None, None)
+                .unwrap()
+                .exchange
+                .exchange_id;
+        let legacy_view = wait_exchange(&host_b, &ask_legacy, |_| true);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(
+            status(&host_b).unwrap().exchanges.iter().find(|e| e.exchange_id == ask_legacy).unwrap().triage_status,
+            "none"
+        );
+        assert_eq!(legacy_view.triage_fallback, None);
+
+        // 5. Global concurrency cap (>2 in flight) + mid-flight reject discards late result.
+        std::fs::write(&gate_file, b"hold").unwrap();
+        let gated_1 = send_message(
+            &host_a,
+            peer_b_id.clone(),
+            "ask".into(),
+            "Hold 1".into(),
+            None,
+            None,
+            Some("bot-auto".into()),
+            Some("AutoA".into()),
+        )
+        .unwrap()
+        .exchange
+        .exchange_id;
+        let gated_2 = send_message(
+            &host_a,
+            peer_b_id.clone(),
+            "ask".into(),
+            "Hold 2".into(),
+            None,
+            None,
+            Some("bot-auto".into()),
+            Some("AutoA".into()),
+        )
+        .unwrap()
+        .exchange
+        .exchange_id;
+        let g1_run = wait_exchange(&host_b, &gated_1, |ex| ex.triage_status == "running");
+        wait_exchange(&host_b, &gated_2, |ex| ex.triage_status == "running");
+
+        let capped_3 = send_message(
+            &host_a,
+            peer_b_id.clone(),
+            "ask".into(),
+            "Capped 3".into(),
+            None,
+            None,
+            Some("bot-auto".into()),
+            Some("AutoA".into()),
+        )
+        .unwrap()
+        .exchange
+        .exchange_id;
+        let capped_view = wait_exchange(&host_b, &capped_3, |ex| ex.triage_fallback.is_some());
+        assert_eq!(capped_view.triage_status, "none");
+        assert_eq!(capped_view.triage_fallback, Some(LanTriageFallbackReason::ConcurrencyCapped));
+
+        // Reject gated_1 while in-flight -> late completion must not resurrect it.
+        dismiss_exchange(&host_b, gated_1.clone(), Some(g1_run.triage_generation)).unwrap();
+        std::fs::remove_file(&gate_file).unwrap();
+        wait_exchange(&host_b, &gated_2, |ex| ex.triage_status == "ready");
+        let after_dismiss = status(&host_b).unwrap().exchanges.into_iter().find(|e| e.exchange_id == gated_1).unwrap();
+        assert_eq!(after_dismiss.triage_status, "dismissed");
+        assert_eq!(after_dismiss.draft_reply, None);
+
+        // 6. Failure reverts cleanly to Pending (`none`) with Failed fallback.
+        std::fs::write(&fail_flag, b"1").unwrap();
+        let fail_ask = send_message(
+            &host_a,
+            peer_b_id.clone(),
+            "ask".into(),
+            "Will fail".into(),
+            None,
+            None,
+            Some("bot-auto".into()),
+            Some("AutoA".into()),
+        )
+        .unwrap()
+        .exchange
+        .exchange_id;
+        let failed_view = wait_exchange(&host_b, &fail_ask, |ex| ex.triage_fallback.is_some());
+        assert_eq!(failed_view.triage_status, "none");
+        assert_eq!(failed_view.triage_fallback, Some(LanTriageFallbackReason::Failed));
+        assert_eq!(failed_view.triage_error_code.as_deref(), Some("triage_failed"));
+        std::fs::remove_file(&fail_flag).unwrap();
+
+        // 7. Dispatches so far for peer_a: ask1 (1) + gated_1 (2) + gated_2 (3) + fail_ask (4).
+        // Dispatch #5 succeeds, then #6 hits RateLimited!
+        let ask5 = send_message(
+            &host_a,
+            peer_b_id.clone(),
+            "ask".into(),
+            "Dispatch 5".into(),
+            None,
+            None,
+            Some("bot-auto".into()),
+            Some("AutoA".into()),
+        )
+        .unwrap()
+        .exchange
+        .exchange_id;
+        wait_exchange(&host_b, &ask5, |ex| ex.triage_status == "ready");
+
+        let ask6 = send_message(
+            &host_a,
+            peer_b_id.clone(),
+            "ask".into(),
+            "Rate limited 6".into(),
+            None,
+            None,
+            Some("bot-auto".into()),
+            Some("AutoA".into()),
+        )
+        .unwrap()
+        .exchange
+        .exchange_id;
+        let limited_view = wait_exchange(&host_b, &ask6, |ex| ex.triage_fallback.is_some());
+        assert_eq!(limited_view.triage_status, "none");
+        assert_eq!(limited_view.triage_fallback, Some(LanTriageFallbackReason::RateLimited));
+
+        // 8. Mid-flight unpair discards late result cleanly (using a fresh peer C so rate limit doesn't block).
+        let engine_c = Engine::open(Paths::at(dir.path().join("c"))).unwrap();
+        let host_c = HostState::new(engine_c);
+        let (peer_c_id, peer_b_from_c) = pair_two_hosts(&host_c, &host_b);
+        std::fs::write(&gate_file, b"hold").unwrap();
+        let unpair_ask = send_message(
+            &host_c,
+            peer_b_from_c,
+            "ask".into(),
+            "Unpair mid-flight".into(),
+            None,
+            None,
+            Some("bot-auto".into()),
+            Some("AutoA".into()),
+        )
+        .unwrap()
+        .exchange
+        .exchange_id;
+        wait_exchange(&host_b, &unpair_ask, |ex| ex.triage_status == "running");
+        unpair(&host_b, peer_c_id).unwrap();
+        std::fs::remove_file(&gate_file).unwrap();
+        for _ in 0..40 {
+            if host_b.lan.guardrails.in_flight.load(Ordering::SeqCst) == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(host_b.lan.guardrails.in_flight.load(Ordering::SeqCst), 0);
+        let unpair_view = status(&host_b).unwrap().exchanges.into_iter().find(|e| e.exchange_id == unpair_ask).unwrap();
+        assert_eq!(unpair_view.triage_status, "dismissed");
+        assert_eq!(unpair_view.draft_reply, None);
+        let _ = peer_a_id;
     }
 }

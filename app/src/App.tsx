@@ -64,7 +64,7 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { Dock } from "./components/Dock";
 import { onSetupReady, onSetupRequest, type SetupRequest } from "./lib/setup";
 import { endAgentUpdate, useAgentUpdates } from "./lib/agentUpdates";
-import { onAskBot, requestBotHome, takeBotDraft } from "./lib/botHome";
+import { onAskBot, peekBotAsk, requestBotHome, takeBotDraft } from "./lib/botHome";
 import { showBotPanel, toggleBotPanel } from "./lib/botPanel";
 import { loadLayout, MAX_PANES, saveLayout, type PaneSizes } from "./lib/layout";
 import { setDropHandler, type DropZone } from "./lib/paneDrag";
@@ -855,7 +855,14 @@ export function App() {
         void openBot().then(() => {
           const s = snapRef.current;
           const bot = findTask(s, s?.bot ?? null)?.task;
-          if (!bot || writerOf(bot)?.surface === "chat") return;
+          if (!bot) return;
+          const writer = writerOf(bot);
+          if (writer?.surface === "chat") return;
+          const pending = peekBotAsk();
+          if (pending?.prefillOnly) {
+            if (writer?.chat) void api.setSurface(bot.id, "chat").catch(fail);
+            return;
+          }
           const text = takeBotDraft();
           if (text) api.execute({ type: "send_message", task: bot.id, text }).catch(fail);
         });

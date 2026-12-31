@@ -348,6 +348,11 @@ describe("PeersView interactions", () => {
       const enableNewCheck = container.querySelector<HTMLInputElement>('.peers-bot-enable-check input[type="checkbox"]')!;
       expect(enableNewCheck.checked).toBe(false);
 
+      const autoTriageNewCheck = container.querySelector<HTMLInputElement>(
+        '.peers-bot-auto-triage-check input[type="checkbox"]',
+      )!;
+      expect(autoTriageNewCheck.checked).toBe(true);
+
       const botNameInput = container.querySelector<HTMLInputElement>('.peers-bot-editor input[type="text"]')!;
       const botBioInput = container.querySelector<HTMLTextAreaElement>(".peers-bot-editor textarea")!;
       await act(async () => {
@@ -369,6 +374,7 @@ describe("PeersView interactions", () => {
           bio: "Backend routes",
           projects: ["proj-api"],
           enabled: false,
+          autoTriage: true,
         },
       ]);
 
@@ -384,10 +390,32 @@ describe("PeersView interactions", () => {
           bio: "Backend routes",
           projects: ["proj-api"],
           enabled: true,
+          autoTriage: true,
         },
       ]);
 
-      // Edit card -> updates bio while preserving id and enabled state.
+      // Toggle card Auto-investigate switch -> calls lanUpdateProfile with autoTriage: false, then back to true.
+      const cardAutoTriageSwitch = container.querySelector<HTMLInputElement>(
+        '.peers-bot-card-triage input[type="checkbox"]',
+      )!;
+      await act(async () => {
+        cardAutoTriageSwitch.click();
+      });
+      expect(updateProfile).toHaveBeenLastCalledWith("Renamed Node", "Initial bio", [], [
+        {
+          id: "api-bot",
+          name: "API Bot",
+          bio: "Backend routes",
+          projects: ["proj-api"],
+          enabled: true,
+          autoTriage: false,
+        },
+      ]);
+      await act(async () => {
+        container.querySelector<HTMLInputElement>('.peers-bot-card-triage input[type="checkbox"]')!.click();
+      });
+
+      // Edit card -> updates bio while preserving id, enabled, and autoTriage state.
       const editBotBtn = container.querySelectorAll<HTMLButtonElement>(".peers-bot-card-actions button")[0]!;
       await act(async () => {
         editBotBtn.click();
@@ -408,6 +436,7 @@ describe("PeersView interactions", () => {
           bio: "Backend & GraphQL routes",
           projects: ["proj-api"],
           enabled: true,
+          autoTriage: true,
         },
       ]);
 

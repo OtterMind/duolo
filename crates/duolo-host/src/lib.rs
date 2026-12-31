@@ -150,6 +150,7 @@ pub const QUIET_COMMANDS: &[&str] = &[
 
 pub fn start_loops(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
     let lan_ui = Arc::downgrade(&ui);
+    state.lan.attach_host(Arc::downgrade(&state.shared));
     state.lan.add_listener(Arc::new(move || {
         if let Some(ui) = lan_ui.upgrade() {
             ui.lan_updated();

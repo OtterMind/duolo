@@ -31,7 +31,8 @@ use crate::store::{now_ms, save_config, save_peers, try_acquire_lan_lock, LanOwn
 use crate::transport::{DirectLanTransport, PeerTarget, Transport};
 use crate::types::{
     BotCard, DeliveryStatus, ExchangeDirection, ExchangeKind, LanConfig, LanEvent, LanExchange, LanInviteView,
-    LanMutationResult, LanSnapshot, LocalBotCard, PairRequestDirection, PairRequestView, PeerRecord, TriageStatus,
+    LanMutationResult, LanSnapshot, LocalBotCard, PairRequestDirection, PairRequestView, PeerRecord,
+    TriageFallbackReason, TriageStatus,
 };
 
 const PAIR_REQUEST_TTL_MS: u64 = 10 * 60 * 1000;
@@ -245,8 +246,50 @@ impl LanService {
             .cloned()
     }
 
+    pub fn is_peer_paired(&self, peer_id: &str) -> bool {
+        self.state.read().unwrap_or_else(|p| p.into_inner()).is_peer_paired(peer_id)
+    }
+
     pub fn begin_triage(&self, exchange_id: &str) -> Result<(LanExchange, u64), LanError> {
         self.state.write().unwrap_or_else(|p| p.into_inner()).begin_triage(exchange_id)
+    }
+
+    pub fn set_triage_fallback(
+        &self,
+        exchange_id: &str,
+        fallback: TriageFallbackReason,
+    ) -> Result<Option<LanExchange>, LanError> {
+        self.state.write().unwrap_or_else(|p| p.into_inner()).set_triage_fallback(exchange_id, fallback)
+    }
+
+    pub fn finish_auto_triage(
+        &self,
+        exchange_id: &str,
+        generation: u64,
+        draft_reply: String,
+        redaction_warnings: Vec<String>,
+    ) -> Result<Option<LanExchange>, LanError> {
+        self.state.write().unwrap_or_else(|p| p.into_inner()).finish_auto_triage(
+            exchange_id,
+            generation,
+            draft_reply,
+            redaction_warnings,
+        )
+    }
+
+    pub fn fail_auto_triage(
+        &self,
+        exchange_id: &str,
+        generation: u64,
+        error_code: String,
+        error_detail: String,
+    ) -> Result<Option<LanExchange>, LanError> {
+        self.state.write().unwrap_or_else(|p| p.into_inner()).fail_auto_triage(
+            exchange_id,
+            generation,
+            error_code,
+            error_detail,
+        )
     }
 
     pub fn finish_triage(
@@ -659,6 +702,7 @@ impl LanService {
             redaction_warnings: Vec::new(),
             triage_error: None,
             triage_error_code: None,
+            triage_fallback: None,
             triage_generation: 0,
         };
         st.enqueue_outbox(item, exchange)
@@ -1255,6 +1299,7 @@ async fn execute_queue_file(
         redaction_warnings: Vec::new(),
         triage_error: None,
         triage_error_code: None,
+        triage_fallback: None,
         triage_generation: 0,
     };
     let result = st.enqueue_outbox(item, exchange)?;

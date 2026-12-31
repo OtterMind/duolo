@@ -408,6 +408,7 @@ interface BotDraft {
   bio: string;
   projects: string[];
   enabled: boolean;
+  autoTriage: boolean;
 }
 
 function ProjectBotsSection({
@@ -458,7 +459,7 @@ function ProjectBotsSection({
   };
 
   const startAdd = () => {
-    setEditing({ id: null, name: "", bio: "", projects: [], enabled: false });
+    setEditing({ id: null, name: "", bio: "", projects: [], enabled: false, autoTriage: true });
   };
 
   const startEdit = (bot: LocalBotCard) => {
@@ -468,12 +469,20 @@ function ProjectBotsSection({
       bio: bot.bio,
       projects: [...bot.projects],
       enabled: bot.enabled,
+      autoTriage: bot.autoTriage ?? true,
     });
   };
 
   const toggleCardEnabled = (bot: LocalBotCard) => {
     if (saving) return;
     const nextBots = bots.map((b) => (b.id === bot.id ? { ...b, enabled: !b.enabled } : b));
+    void saveBots(nextBots);
+  };
+
+  const toggleCardAutoTriage = (bot: LocalBotCard) => {
+    if (saving) return;
+    const current = bot.autoTriage ?? true;
+    const nextBots = bots.map((b) => (b.id === bot.id ? { ...b, autoTriage: !current } : b));
     void saveBots(nextBots);
   };
 
@@ -498,6 +507,7 @@ function ProjectBotsSection({
       bio: editing.bio.trim(),
       projects: editing.projects.filter((pid) => validIds.has(pid)),
       enabled: editing.enabled,
+      autoTriage: editing.autoTriage,
     };
     const nextBots = editing.id
       ? bots.map((b) => (b.id === editing.id ? card : b))
@@ -583,6 +593,18 @@ function ProjectBotsSection({
               <span>{t("peers.botEnableOnSave")}</span>
             </label>
           </div>
+
+          <label className="peers-bot-auto-triage-check" title={t("peers.botAutoTriageHint")}>
+            <input
+              type="checkbox"
+              checked={editing.autoTriage}
+              onChange={(e) => setEditing((cur) => (cur ? { ...cur, autoTriage: e.target.checked } : cur))}
+            />
+            <span className="peers-bot-auto-triage-copy">
+              <span>{t("peers.botAutoTriage")}</span>
+              <span className="peers-field-hint">{t("peers.botAutoTriageHint")}</span>
+            </span>
+          </label>
 
           <label className="peers-field">
             <span>{t("peers.bio")}</span>
@@ -674,6 +696,20 @@ function ProjectBotsSection({
                   ))
                 )}
               </div>
+
+              <label className="peers-bot-card-triage" title={t("peers.botAutoTriageHint")}>
+                <span className="peers-bot-card-triage-label">
+                  {bot.autoTriage ?? true ? t("peers.botAutoTriageOn") : t("peers.botAutoTriageOff")}
+                </span>
+                <input
+                  type="checkbox"
+                  className="switch"
+                  aria-label={`${t("peers.botAutoTriage")} @${bot.name}`}
+                  checked={bot.autoTriage ?? true}
+                  disabled={saving}
+                  onChange={() => toggleCardAutoTriage(bot)}
+                />
+              </label>
 
               <div className="peers-bot-card-actions">
                 <button

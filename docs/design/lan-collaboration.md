@@ -24,10 +24,10 @@ Duolo LAN collaboration lets teammates on the same local network pair devices vi
 - **Lazy opt-in lifecycle.** `duolo-host` opens zero sockets or listeners until LAN is enabled or paired peers exist.
 - **Identity and config (`~/.duolo/lan/`).**
   - `identity.json` (mode `0600` on Unix) stores the Ed25519 signing keypair, X25519 key agreement keypair, and deterministic `peerId`.
-  - `lan.json` stores `enabled`, `displayName`, `bio`, `allowedProjects`, and `bots: Vec<LocalBotCard>` (`id`, `name`, `bio`, `projects`, `enabled`; empty and disabled by default).
+  - `lan.json` stores `enabled`, `displayName`, `bio`, `allowedProjects`, and `bots: Vec<LocalBotCard>` (`id`, `name`, `bio`, `projects`, `enabled`, `autoTriage`; empty list by default, with `enabled` and `autoTriage` defaulting to `true`).
 - **Project Bot Cards & Privacy.**
   - `DiscoveryBeacon` only advertises node discovery hints and NEVER includes `bots[]` or project paths.
-  - `ExposedBotCard` exposes only `{ id, name, bio }` for `enabled == true` cards and is synced exclusively over the E2E encrypted paired channel (on pairing completion, profile mutation, and reconnect `ProfileSync`). Local project bindings (`projects`) are never sent to peers.
+  - `ExposedBotCard` exposes only `{ id, name, bio }` for `enabled == true` cards and is synced exclusively over the E2E encrypted paired channel (on pairing completion, profile mutation, and reconnect `ProfileSync`). Local project bindings (`projects`) and `autoTriage` are never sent to peers.
 - **Pluggable `Transport` trait.**
   - V1 provides direct LAN HTTP/1.1 over TCP and UDP multicast discovery (isolated from test suites), falling back to an ephemeral port on `EADDRINUSE`.
   - Future versions can add a `duolo-server` ciphertext relay implementation behind the same trait.
@@ -44,17 +44,25 @@ Duolo LAN collaboration lets teammates on the same local network pair devices vi
 
 - **Host lifecycle and push events.** `duolo-host` owns the long-lived `LanService`, exposes IPC commands across `duolo-app`, `crates/duolo-host/src/viewer.rs`, and `app/src/web/here.ts`, and emits real-time push events to the frontend.
 - **Outbound Bot actions (`Engine::add_action`).**
-  - `lan.peers` (`Risk::Read`) lists local `bots[]` and each paired peer's exposed `bots[]`.
-  - `lan.profile` (`Risk::External`, gated by Pending approval) updates node display name and `LocalBotCard[]`, running `redact::lan_warnings` on every card's `name` and `bio`.
+  - `lan.peers` (`Risk::Read`) lists local `bots[]` (including `autoTriage`) and each paired peer's exposed `bots[]`.
+  - `lan.profile` (`Risk::External`, gated by Pending approval) updates node display name and `LocalBotCard[]` (including `autoTriage`), running `redact::lan_warnings` on every card's `name` and `bio`.
   - `lan.ask`, `lan.reply`, and `lan.send_file` (`Risk::External`, gated by Pending approval); `lan.ask` accepts an optional `bot` selector, threads `targetBotId`/`targetBotName`, and displays `@<peer>/<bot>` in the `PlanCard` approval summary.
-- **Strict scoped read-only inbound triage.**
-  - Incoming peer requests land in `~/.duolo/lan/` and spend zero tokens by default.
-  - Clicking "Ask Bot to investigate" runs a hidden, ephemeral, read-only triage session. When `targetBotId` is specified, triage strictly resolves that `LocalBotCard` (rejecting missing, disabled, or empty-project cards with a localized `UserError` without fallback) and scopes read-only access to its bound local projects.
+- **Guarded auto-triage and strict scoped read-only inbound investigation.**
+  - Inbound paired `Ask` messages targeting an enabled local `LocalBotCard` with `autoTriage: true` and valid bound local projects automatically dispatch a hidden, ephemeral, read-only `lan_triage::investigate` session in the background. Non-ask messages and cards with `autoTriage: false` or no bound projects spend zero tokens unless manually triggered.
+  - **Three Zero-Intrusions preserved:** auto-triage never injects LAN tools/MCP into active coding agents, never calls `Engine::submit` or creates visible tasks or git worktrees, never auto-injects untrusted peer content into the main Duolo Bot conversation, and never auto-sends replies.
+  - **Hard auto-dispatch guardrails:**
+    - Global concurrency cap of 2 concurrent auto-triage runs (`MAX_CONCURRENT_AUTO_TRIAGES = 2` / `MAX_CONCURRENT_TRIAGES = 2`).
+    - Per-peer sliding-window rate limit of 5 dispatches per 5 minutes (`AUTO_TRIAGE_RATE_LIMIT_MAX = 5`, 300 s window).
+    - Bounded execution timeout (`120 s` in production, `10 s` in tests) and strict read-only local project scoping: when `targetBotId` is set, triage resolves that `LocalBotCard` and restricts access to its valid non-host local projects (`!p.host`, excluding `bot_project`); manual triage rejects missing, disabled, or empty-project cards with a localized `UserError` without fallback.
+    - Mid-flight discard & graceful fallback: if the peer is unpaired/revoked or the exchange is rejected/superseded (`triage_generation` mismatch or status no longer `Running`) while triage is in flight, the late result is discarded cleanly. Skipped or failed/timed-out auto-triage never leaves an exchange stuck in `running`; it stays in or reverts cleanly to manual `Pending` (`triageStatus: "none"`) with a `triageFallback` reason (`rateLimited`, `concurrencyCapped`, `disabled`, `noProjects`, `failed`, `unknown`) and optional `triageErrorCode` / `triageError`.
 
 ### 3. Frontend UI and localization
 
-- **Pending panel.** `app/src/lib/pending.ts` and `app/src/components/BotPanel.tsx` surface incoming pair requests and peer asks with `@BotName` badges in `LanReview.tsx`, redaction warnings, editable draft replies, and `@<peer>/<bot>` summaries in `PlanCard.tsx`.
+- **Single-gate `Pending` workflow (`LanReview.tsx`, `BotPanel.tsx`, `ChatView.tsx`).** `app/src/lib/pending.ts` and `BotPanel.tsx` surface incoming pair requests and peer asks with `@BotName` badges, `@<peer>/<bot>` `PlanCard.tsx` summaries, and a single unified review gate per inbound ask:
+  - **Investigating (`triageStatus: "running"`):** non-blocking background status (`Investigating…`) with **Reject** to cancel/dismiss.
+  - **Draft ready (`triageStatus: "ready"`):** shows extracted relative file/line references, local secret/home-path redaction warnings, an editable draft reply, and a 3-action gate: **Send reply**, **Discuss with Bot** (user-initiated handoff that switches to chat mode if needed and prefills + focuses the Duolo Bot composer with `<untrusted_peer_message>` delimiters and a visual cue via `askBot(..., { prefillOnly: true })`, never auto-sending even in terminal mode), and **Reject**.
+  - **Manual fallback (`triageStatus: "none"` / `"failed"`):** shows localized `triageFallback` or `triageErrorCode` guidance, **Ask Bot to investigate** for on-demand triage, editable reply draft, **Send reply**, and **Reject**.
 - **Peers view (`PeersView.tsx`).** Uses a clean header (online/offline indicator, LAN toggle, one-click **Copy pairing string**, and collapsible paste fallback) and a two-focus layout:
-  1. **My Project Bots**: node display name and per-project Bot cards with enable/disable toggles, bio, bound local host projects (`!p.host`), and add/edit/delete controls.
+  1. **My Project Bots**: node display name and per-project Bot cards with enable/disable and per-card **Auto-investigate** (`autoTriage`, default `true`) toggles, bio, bound local host projects (`!p.host`), and add/edit/delete controls.
   2. **Paired Peers**: peer list, exposed `@ProjectBot` pills, selectable target `@Bot` for asks, 1v1 chat, file transfer, exchange history with `@Bot` badges, manual address override, and unpair.
 - **Localization.** All 14 `locales/*.json` files include every user-facing string.

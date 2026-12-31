@@ -893,12 +893,22 @@ export type LanDeliveryStatus = "queued" | "sending" | "delivered" | "failed" | 
 
 export type LanTriageStatus = "none" | "running" | "ready" | "sent" | "dismissed" | "failed";
 
+export type LanTriageFallback =
+  | "rateLimited"
+  | "concurrencyCapped"
+  | "disabled"
+  | "noProjects"
+  | "failed"
+  | "unknown"
+  | (string & {});
+
 export interface LocalBotCard {
   id: string;
   name: string;
   bio: string;
   projects: string[];
   enabled: boolean;
+  autoTriage?: boolean;
 }
 
 export interface ExposedBotCard {
@@ -984,6 +994,7 @@ export interface LanExchangeView {
   redactionWarnings: string[];
   triageError: string | null;
   triageErrorCode?: string | null;
+  triageFallback?: LanTriageFallback | null;
 }
 
 export interface LanSnapshot {

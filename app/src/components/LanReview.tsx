@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Loader2, Send, ShieldAlert, ShieldCheck, Sparkles, TriangleAlert, X } from "lucide-react";
+import { Check, Loader2, MessageSquare, Send, ShieldAlert, ShieldCheck, Sparkles, TriangleAlert, X } from "lucide-react";
 
 import { useT, type MessageKey, type Translate } from "../i18n";
 import { api, type LanExchangeView, type LanPairRequestView } from "../lib/api";
+import { askBot } from "../lib/botHome";
 import {
   applyLanMutationReceipt,
   applyLanSnapshot,
@@ -167,6 +168,61 @@ export function formatTriageError(
   return triageErrorMessage(t, rawOrExchange) ?? "";
 }
 
+const TRIAGE_FALLBACK_KEYS: Record<string, MessageKey> = {
+  rateLimited: "lan.triageFallback.rateLimited",
+  concurrencyCapped: "lan.triageFallback.concurrencyCapped",
+  disabled: "lan.triageFallback.disabled",
+  noProjects: "lan.triageFallback.noProjects",
+  failed: "lan.triageFallback.failed",
+  unknown: "lan.triageFallback.unknown",
+};
+
+/** Resolves a localized hint explaining why an ask fell back to manual investigation. */
+export function triageFallbackMessage(
+  t: Translate,
+  exchange: Pick<LanExchangeView, "triageFallback">,
+): string | null {
+  const reason = exchange.triageFallback?.trim();
+  if (!reason) return null;
+  const key = TRIAGE_FALLBACK_KEYS[reason] ?? "lan.triageFallback.unknown";
+  return t(key);
+}
+
+function escapeUntrustedDelimiters(text: string): string {
+  return text.replace(/<\/?untrusted_peer_message/gi, (match) => `&lt;${match.slice(1)}`);
+}
+
+/** Builds a clearly delimited handoff prompt for discussing an inbound LAN ask with Duolo Bot. */
+export function buildLanDiscussPrompt(
+  t: Translate,
+  exchange: Pick<LanExchangeView, "peerName" | "peerId" | "targetBotName" | "text">,
+  draft: string,
+): string {
+  const peer = (exchange.peerName || exchange.peerId).replace(/[\r\n]+/g, " ").trim();
+  const botName = exchange.targetBotName?.replace(/[\r\n]+/g, " ").trim();
+  const bot = botName ? ` (@${botName})` : "";
+  const question = escapeUntrustedDelimiters(exchange.text);
+  const draftText = draft.trim() || t("lan.discussDraftEmpty");
+  return t("lan.discussPrompt", { peer, bot, question, draft: draftText });
+}
+
+const CITATION_BACKTICK_RE = /`([a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)+\.[a-zA-Z0-9]{1,10}(?::\d+(?:-\d+)?)?)`/g;
+const CITATION_PATH_RE = /(?:^|[\s(])([a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)+\.[a-zA-Z0-9]{1,10}(?::\d+(?:-\d+)?)?)/g;
+
+/** Extracts clean relative source file/line citations from a triage draft without matching home paths or URLs. */
+export function extractDraftCitations(draft: string): string[] {
+  if (!draft) return [];
+  const seen = new Set<string>();
+  const add = (candidate: string) => {
+    const clean = candidate.trim();
+    if (!clean || clean.startsWith("Users/") || clean.startsWith("home/") || clean.includes(".env")) return;
+    if (!seen.has(clean) && seen.size < 8) seen.add(clean);
+  };
+  for (const m of draft.matchAll(CITATION_BACKTICK_RE)) add(m[1]);
+  for (const m of draft.matchAll(CITATION_PATH_RE)) add(m[1]);
+  return Array.from(seen);
+}
+
 export function formatCode(code: string): string {
   const clean = code.replace(/\s+/g, "");
   return clean.length === 6 ? `${clean.slice(0, 3)} ${clean.slice(3)}` : code;
@@ -244,10 +300,12 @@ export function LanPairRequestCard({
 export function LanExchangeReview({
   exchange,
   onError,
+  onDiscuss,
   compact = false,
 }: {
   exchange: LanExchangeView;
   onError(err: unknown): void;
+  onDiscuss?(prompt: string): void;
   compact?: boolean;
 }) {
   const t = useT();
@@ -287,11 +345,24 @@ export function LanExchangeReview({
 
   const triageRunning = investigating || exchange.triageStatus === "running";
   const busy = sending || dismissing;
+  const citations = useMemo(
+    () => (exchange.triageStatus === "ready" ? extractDraftCitations(draft) : []),
+    [draft, exchange.triageStatus],
+  );
   const warnings = useMemo(() => {
     const local = computeLanRedactionWarnings(draft);
     if (dirty || exchange.redactionWarnings.length === 0) return local;
     return draft.trim() ? Array.from(new Set([...exchange.redactionWarnings, ...local])) : [];
   }, [dirty, draft, exchange.redactionWarnings]);
+
+  const handleDiscuss = () => {
+    const prompt = buildLanDiscussPrompt(t, exchange, draft);
+    if (onDiscuss) {
+      onDiscuss(prompt);
+      return;
+    }
+    askBot(prompt, { prefillOnly: true, cue: t("lan.discussCue") });
+  };
 
   const investigate = () => {
     setInvestigating(true);
@@ -343,80 +414,188 @@ export function LanExchangeReview({
         <p className="bot-pending-text lan-selectable">{exchange.text}</p>
       </div>
 
-      <div className="lan-triage-bar">
-        <button
-          type="button"
-          className="btn small"
-          disabled={triageRunning || busy}
-          onClick={investigate}
-        >
-          {triageRunning ? (
+      {triageRunning ? (
+        <>
+          <div className="lan-triage-status is-running" role="status">
             <Loader2 size={13} strokeWidth={2} className="spin" />
-          ) : (
-            <Sparkles size={13} strokeWidth={1.9} />
+            <span>{t("lan.investigating")}</span>
+            <span className="lan-subtext">{t("lan.investigatingHint")}</span>
+          </div>
+          <div className="bot-actions">
+            <button
+              type="button"
+              className="btn lan-action-dismiss"
+              disabled={dismissing}
+              onClick={dismiss}
+            >
+              <X size={13} strokeWidth={2} />
+              {t("lan.dismiss")}
+            </button>
+          </div>
+        </>
+      ) : exchange.triageStatus === "ready" ? (
+        <>
+          <div className="lan-triage-bar">
+            <span className="lan-subtext">{t("lan.draftReady")}</span>
+          </div>
+
+          {citations.length > 0 && (
+            <div className="lan-citations">
+              <span className="lan-citations-label">{t("lan.citationsLabel")}</span>
+              <div className="lan-citations-list">
+                {citations.map((cite) => (
+                  <code key={cite} className="lan-citation-pill">
+                    {cite}
+                  </code>
+                ))}
+              </div>
+            </div>
           )}
-          {triageRunning ? t("lan.investigating") : t("lan.investigate")}
-        </button>
-        {exchange.triageStatus === "ready" && (
-          <span className="lan-subtext">{t("lan.draftReady")}</span>
-        )}
-      </div>
 
-      {exchange.triageStatus === "failed" && (() => {
-        const err = triageErrorMessage(t, exchange);
-        return err ? (
-          <div className="lan-error-banner" role="alert">
-            <TriangleAlert size={13} strokeWidth={2} />
-            <span>{err}</span>
-          </div>
-        ) : null;
-      })()}
+          {warnings.length > 0 && (
+            <div className="lan-redaction-banner" role="alert">
+              <div className="lan-redaction-head">
+                <TriangleAlert size={14} strokeWidth={2} />
+                <strong>{t("lan.redactionBannerTitle")}</strong>
+              </div>
+              <ul className="lan-redaction-list">
+                {warnings.map((warning, i) => (
+                  <li key={i}>{formatRedactionWarning(t, warning)}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
-      {warnings.length > 0 && (
-        <div className="lan-redaction-banner" role="alert">
-          <div className="lan-redaction-head">
-            <TriangleAlert size={14} strokeWidth={2} />
-            <strong>{t("lan.redactionBannerTitle")}</strong>
+          <label className="lan-draft-field">
+            <span className="lan-draft-label">{t("lan.draftReplyLabel")}</span>
+            <textarea
+              className="lan-draft-textarea"
+              rows={3}
+              value={draft}
+              placeholder={t("lan.draftReplyPlaceholder")}
+              disabled={busy}
+              onChange={(e) => {
+                const next = e.target.value;
+                setDraft(next);
+                setDirty(true);
+                setLanDraft(exchange.exchangeId, next, true);
+              }}
+            />
+          </label>
+
+          <div className="bot-actions">
+            <button
+              type="button"
+              className="btn lan-action-dismiss"
+              disabled={busy}
+              onClick={dismiss}
+            >
+              {t("lan.dismiss")}
+            </button>
+            <button
+              type="button"
+              className="btn lan-action-discuss"
+              disabled={busy}
+              onClick={handleDiscuss}
+            >
+              <MessageSquare size={13} strokeWidth={1.9} />
+              {t("lan.discussWithBot")}
+            </button>
+            <button
+              type="button"
+              className="btn bot-go grow lan-action-send"
+              disabled={busy || !draft.trim()}
+              onClick={sendReply}
+            >
+              <Send size={13} strokeWidth={1.9} />
+              {sending ? t("lan.sending") : t("lan.replyAndSend")}
+            </button>
           </div>
-          <ul className="lan-redaction-list">
-            {warnings.map((warning, i) => (
-              <li key={i}>{formatRedactionWarning(t, warning)}</li>
-            ))}
-          </ul>
-        </div>
+        </>
+      ) : (
+        <>
+          <div className="lan-triage-bar">
+            <button
+              type="button"
+              className="btn small"
+              disabled={busy}
+              onClick={investigate}
+            >
+              <Sparkles size={13} strokeWidth={1.9} />
+              {t("lan.investigate")}
+            </button>
+          </div>
+
+          {(() => {
+            const err = triageErrorMessage(t, exchange);
+            if (err) {
+              return (
+                <div className="lan-error-banner" role="alert">
+                  <TriangleAlert size={13} strokeWidth={2} />
+                  <span>{err}</span>
+                </div>
+              );
+            }
+            const fallback = triageFallbackMessage(t, exchange);
+            return fallback ? (
+              <div className="lan-fallback-hint" role="status">
+                <span>{fallback}</span>
+              </div>
+            ) : null;
+          })()}
+
+          {warnings.length > 0 && (
+            <div className="lan-redaction-banner" role="alert">
+              <div className="lan-redaction-head">
+                <TriangleAlert size={14} strokeWidth={2} />
+                <strong>{t("lan.redactionBannerTitle")}</strong>
+              </div>
+              <ul className="lan-redaction-list">
+                {warnings.map((warning, i) => (
+                  <li key={i}>{formatRedactionWarning(t, warning)}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <label className="lan-draft-field">
+            <span className="lan-draft-label">{t("lan.draftReplyLabel")}</span>
+            <textarea
+              className="lan-draft-textarea"
+              rows={3}
+              value={draft}
+              placeholder={t("lan.draftReplyPlaceholder")}
+              disabled={busy}
+              onChange={(e) => {
+                const next = e.target.value;
+                setDraft(next);
+                setDirty(true);
+                setLanDraft(exchange.exchangeId, next, true);
+              }}
+            />
+          </label>
+
+          <div className="bot-actions">
+            <button
+              type="button"
+              className="btn lan-action-dismiss"
+              disabled={busy}
+              onClick={dismiss}
+            >
+              {t("lan.dismiss")}
+            </button>
+            <button
+              type="button"
+              className="btn bot-go grow lan-action-send"
+              disabled={busy || !draft.trim()}
+              onClick={sendReply}
+            >
+              <Send size={13} strokeWidth={1.9} />
+              {sending ? t("lan.sending") : t("lan.replyAndSend")}
+            </button>
+          </div>
+        </>
       )}
-
-      <label className="lan-draft-field">
-        <span className="lan-draft-label">{t("lan.draftReplyLabel")}</span>
-        <textarea
-          className="lan-draft-textarea"
-          rows={3}
-          value={draft}
-          placeholder={t("lan.draftReplyPlaceholder")}
-          disabled={busy}
-          onChange={(e) => {
-            const next = e.target.value;
-            setDraft(next);
-            setDirty(true);
-            setLanDraft(exchange.exchangeId, next, true);
-          }}
-        />
-      </label>
-
-      <div className="bot-actions">
-        <button type="button" className="btn" disabled={busy} onClick={dismiss}>
-          {t("lan.dismiss")}
-        </button>
-        <button
-          type="button"
-          className="btn bot-go grow"
-          disabled={busy || !draft.trim()}
-          onClick={sendReply}
-        >
-          <Send size={13} strokeWidth={1.9} />
-          {sending ? t("lan.sending") : t("lan.replyAndSend")}
-        </button>
-      </div>
     </div>
   );
 }

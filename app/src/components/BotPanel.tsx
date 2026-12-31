@@ -22,6 +22,7 @@ interface Props {
   /** The bot runs in chat: picking an entry can fill its input; in a terminal it is sent. */
   chat: boolean;
   tab: BotPanelTab;
+  onDiscuss?(prompt: string): void;
   onError(err: unknown): void;
 }
 
@@ -30,7 +31,7 @@ interface Props {
  * Three tabs: what waits for you (each item opens in place into its form), the team (plans in progress, recent requests,
  * the bot's follow-ups), and what it can do (the bot's home). Below 1100px it covers the chat as a drawer.
  */
-export function BotPanel({ bot, botTask, chat, tab, onError }: Props) {
+export function BotPanel({ bot, botTask, chat, tab, onDiscuss, onError }: Props) {
   const t = useT();
   const pending = pendingItems(bot.plans, bot.tasks, bot.ask, bot.lan ?? null);
   const say = useCallback(
@@ -41,6 +42,20 @@ export function BotPanel({ bot, botTask, chat, tab, onError }: Props) {
     [botTask, onError],
   );
   const prefill = (text: string) => (chat ? askBot(text) : say(text));
+  // LAN handoffs must never auto-send untrusted peer input, even if the bot is in terminal mode.
+  const discuss = useCallback(
+    (prompt: string) => {
+      if (onDiscuss) {
+        onDiscuss(prompt);
+        return;
+      }
+      if (typeof window !== "undefined" && window.innerWidth <= 1100) {
+        closeBotPanel();
+      }
+      askBot(prompt, { prefillOnly: true, cue: t("lan.discussCue") });
+    },
+    [onDiscuss, t],
+  );
   const tabs: [BotPanelTab, string, number | null][] = [
     ["pending", t("bot.panelPending"), pending.length],
     ["team", t("bot.panelTeam"), null],
@@ -63,7 +78,7 @@ export function BotPanel({ bot, botTask, chat, tab, onError }: Props) {
         </button>
       </div>
       <div className="bot-panel-body">
-        {tab === "pending" && <PendingList bot={bot} pending={pending} prefill={prefill} say={say} onError={onError} />}
+        {tab === "pending" && <PendingList bot={bot} pending={pending} prefill={prefill} discuss={discuss} say={say} onError={onError} />}
         {tab === "team" && <Team bot={bot} say={say} prefill={prefill} onError={onError} />}
         {tab === "can" && <BotHome bot={bot} onSend={say} onPrefill={prefill} embedded onError={onError} />}
       </div>
@@ -76,12 +91,14 @@ function PendingList({
   bot,
   pending,
   prefill,
+  discuss,
   say,
   onError,
 }: {
   bot: BotContext;
   pending: Pending[];
   prefill(text: string): void;
+  discuss(prompt: string): void;
   say(text: string): void;
   onError(err: unknown): void;
 }) {
@@ -144,6 +161,7 @@ function PendingList({
           onToggle={() => setPicked(item.key === open ? "" : item.key)}
           bot={bot}
           prefill={prefill}
+          discuss={discuss}
           say={say}
           onError={onError}
         />
@@ -159,6 +177,7 @@ function PendingCard({
   onToggle,
   bot,
   prefill,
+  discuss,
   say,
   onError,
 }: {
@@ -167,6 +186,7 @@ function PendingCard({
   onToggle(): void;
   bot: BotContext;
   prefill(text: string): void;
+  discuss(prompt: string): void;
   say(text: string): void;
   onError(err: unknown): void;
 }) {
@@ -251,7 +271,7 @@ function PendingCard({
         </div>
       )}
       {open && item.kind === "lanPair" && <LanPairRequestCard request={item.request} onError={onError} compact />}
-      {open && item.kind === "lanExchange" && <LanExchangeReview exchange={item.exchange} onError={onError} compact />}
+      {open && item.kind === "lanExchange" && <LanExchangeReview exchange={item.exchange} onDiscuss={discuss} onError={onError} compact />}
       {open && item.kind === "review" && (
         <div className="bot-pending-body">
           <p className="bot-pending-text">{t("bot.pendingReviewBody")}</p>

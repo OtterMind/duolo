@@ -138,6 +138,7 @@ impl Server {
         });
         server.spawn_loops();
         let weak_server = Arc::downgrade(&server);
+        server.host.lan.attach_host(Arc::downgrade(&server.host));
         server.host.lan.add_listener(Arc::new(move || {
             if let Some(server) = weak_server.upgrade() {
                 server.notify_lan_updated();

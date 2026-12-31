@@ -416,7 +416,7 @@ describe("lan store and helpers", () => {
 
   it("preserves project bot cards and targetBot metadata across snapshot and receipt updates", () => {
     const snap = baseSnapshot({
-      bots: [{ id: "api-bot", name: "API Bot", bio: "Backend", projects: ["p-api"], enabled: true }],
+      bots: [{ id: "api-bot", name: "API Bot", bio: "Backend", projects: ["p-api"], enabled: true, autoTriage: false }],
       peers: [
         {
           peerId: "peer-1",
@@ -432,6 +432,7 @@ describe("lan store and helpers", () => {
     });
     const committed = applyLanSnapshot(snap);
     expect(committed.bots).toHaveLength(1);
+    expect(committed.bots[0].autoTriage).toBe(false);
     expect(committed.peers[0].bots).toEqual([{ id: "docs-bot", name: "Docs Bot", bio: "Docs" }]);
 
     applyLanMutationReceipt({
@@ -454,10 +455,12 @@ describe("lan store and helpers", () => {
           direction: "outbound",
           targetBotId: "docs-bot",
           targetBotName: "Docs Bot",
+          triageFallback: "rateLimited",
         }),
       ],
     });
     expect(refreshed.exchanges[0].targetBotId).toBe("docs-bot");
     expect(refreshed.exchanges[0].targetBotName).toBe("Docs Bot");
+    expect(refreshed.exchanges[0].triageFallback).toBe("rateLimited");
   });
 });

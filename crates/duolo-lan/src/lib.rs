@@ -24,5 +24,5 @@ pub use transport::{BoxFuture, DeliveryAck, DirectLanTransport, FileStreamSpec, 
 pub use types::{
     BotCard, DeliveryStatus, DiscoveredPeer, ExchangeDirection, ExchangeKind, ExposedBotCard, LanConfig, LanEvent,
     LanExchange, LanInviteView, LanMutationResult, LanSnapshot, LocalBotCard, OutboxStatusSummary,
-    PairRequestDirection, PairRequestView, PeerRecord, RevokedPeer, TriageStatus,
+    PairRequestDirection, PairRequestView, PeerRecord, RevokedPeer, TriageFallbackReason, TriageStatus,
 };

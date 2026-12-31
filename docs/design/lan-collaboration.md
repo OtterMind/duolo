@@ -31,7 +31,7 @@ Duolo LAN collaboration lets teammates on the same local network discover peers,
   - Future versions can add a `duolo-server` ciphertext relay implementation behind the same trait.
 - **Dual-track pairing and revocation.**
   - Track A (LAN discovery) uses UDP multicast discovery beacons as discovery hints only, a signed pair request, and a deterministic 6-digit SAS code confirmation. Unsigned beacons never overwrite paired peer public keys or routes.
-  - Track B (invite and QR) uses a copyable `<candidate-ips:port> <6-digit code>` payload with a 10-minute TTL, single-use redemption, and a limit of 5 failed attempts. Key-bound encrypted redemption never sends the raw 6-digit code over plaintext HTTP.
+  - Track B (invite and QR) uses a copyable `<candidate-ips:port> <6-digit code> <pk>` (or `duolo-lan://invite?addrs=...&code=...&pk=...`) payload pinning the inviter's Ed25519 public key with a 10-minute TTL, single-use redemption, and a limit of 5 failed attempts. Key-bound encrypted redemption never sends the raw 6-digit code over plaintext HTTP.
   - Unpair and revoke immediately remove trust and reject future requests from revoked keys.
 - **End-to-end cryptography and reliability.**
   - Message and file encryption reuses `x25519-dalek`, `hkdf` SHA-256, and `chacha20poly1305` with ephemeral and static key agreement for forward secrecy and replay protection.

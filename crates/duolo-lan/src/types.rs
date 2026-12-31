@@ -55,12 +55,31 @@ pub struct PeerRecord {
     pub ed25519_pk: String,
     pub x25519_pk: String,
     pub addrs: Vec<String>,
+    #[serde(default)]
+    pub manual_addrs: Vec<String>,
+    #[serde(default)]
+    pub learned_addrs: Vec<String>,
+    #[serde(default)]
+    pub last_msg_ts_ms: u64,
     pub paired_at: u64,
     pub last_seen: u64,
     #[serde(skip)]
     pub online: bool,
     pub tx_seq: u64,
     pub rx_high_seq: u64,
+}
+
+impl PeerRecord {
+    /// Recomputes effective `addrs` preferring explicit `manual_addrs` over `learned_addrs`.
+    pub fn refresh_effective_addrs(&mut self) {
+        if !self.manual_addrs.is_empty() {
+            self.addrs = self.manual_addrs.clone();
+        } else if !self.learned_addrs.is_empty() {
+            self.addrs = self.learned_addrs.clone();
+        } else {
+            self.addrs.clear();
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,6 +219,8 @@ pub struct LanExchange {
     pub created_at: u64,
     pub status: DeliveryStatus,
     pub error: Option<String>,
+    #[serde(default)]
+    pub error_code: Option<String>,
     pub file_name: Option<String>,
     pub file_size: Option<u64>,
     pub file_sha256: Option<String>,
@@ -222,6 +243,8 @@ pub struct OutboxStatusSummary {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LanSnapshot {
+    #[serde(default)]
+    pub instance_id: String,
     pub revision: u64,
     pub enabled: bool,
     pub online: bool,

@@ -67,3 +67,65 @@ pub enum LanError {
     #[error("{0:#}")]
     Other(#[from] anyhow::Error),
 }
+
+/// Maps a [`LanError`] on an outbound delivery path to a canonical snake_case `error_code`.
+pub fn classify_delivery_error(err: &LanError) -> &'static str {
+    match err {
+        LanError::PeerNotFound(_) => "peer_unpaired",
+        LanError::PeerRevoked(_) => "peer_revoked",
+        LanError::PeerUnreachable(_) | LanError::InvalidAddress(_) => "peer_unreachable",
+        LanError::ChecksumMismatch => "checksum_mismatch",
+        LanError::SignatureInvalid => "signature_invalid",
+        LanError::FileTooLarge { .. } => "file_too_large",
+        LanError::InvalidFileName(_) => "rejected",
+        LanError::Io(io_err) if io_err.kind() == std::io::ErrorKind::NotFound => "file_missing",
+        LanError::Io(_) => "io_error",
+        LanError::Transport(msg) => {
+            let lower = msg.to_ascii_lowercase();
+            if lower.contains("timeout") || lower.contains("timed out") {
+                "timeout"
+            } else if msg.starts_with("HTTP ") {
+                "rejected"
+            } else {
+                "transport_error"
+            }
+        }
+        LanError::Disabled
+        | LanError::AlreadyRunning(_)
+        | LanError::InvalidInvite(_)
+        | LanError::InviteExpired
+        | LanError::InviteLocked
+        | LanError::InvalidCode
+        | LanError::PairRequestNotFound(_)
+        | LanError::CryptoFailed(_)
+        | LanError::ExchangeNotFound(_)
+        | LanError::ExchangeResolved(_)
+        | LanError::Other(_) => "transport_error",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_delivery_error_maps_canonical_codes() {
+        assert_eq!(classify_delivery_error(&LanError::PeerNotFound("p".into())), "peer_unpaired");
+        assert_eq!(classify_delivery_error(&LanError::PeerRevoked("p".into())), "peer_revoked");
+        assert_eq!(classify_delivery_error(&LanError::PeerUnreachable("p".into())), "peer_unreachable");
+        assert_eq!(classify_delivery_error(&LanError::ChecksumMismatch), "checksum_mismatch");
+        assert_eq!(classify_delivery_error(&LanError::SignatureInvalid), "signature_invalid");
+        assert_eq!(classify_delivery_error(&LanError::FileTooLarge { size: 10, max: 5 }), "file_too_large");
+        assert_eq!(
+            classify_delivery_error(&LanError::Io(std::io::Error::from(std::io::ErrorKind::NotFound))),
+            "file_missing"
+        );
+        assert_eq!(
+            classify_delivery_error(&LanError::Io(std::io::Error::from(std::io::ErrorKind::PermissionDenied))),
+            "io_error"
+        );
+        assert_eq!(classify_delivery_error(&LanError::Transport("read timeout from 127.0.0.1".into())), "timeout");
+        assert_eq!(classify_delivery_error(&LanError::Transport("HTTP 400: bad".into())), "rejected");
+        assert_eq!(classify_delivery_error(&LanError::Transport("broken".into())), "transport_error");
+    }
+}

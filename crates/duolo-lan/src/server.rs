@@ -26,7 +26,6 @@ use crate::protocol::{
 use crate::state::LanCoreState;
 use crate::store::now_ms;
 use crate::transport::FILE_CHUNK_SIZE;
-use crate::types::LanEvent;
 
 const MAX_HTTP_HEAD_BYTES: usize = 32 * 1024;
 const MAX_JSON_BODY_BYTES: usize = 4 * 1024 * 1024;
@@ -120,10 +119,7 @@ pub(crate) async fn run_multicast_loop(
             }
             _ = ticker.tick() => {
                 {
-                    let mut st = write_state(&state);
-                    if st.prune_expired(now_ms()) {
-                        st.emit(LanEvent::StateChanged);
-                    }
+                    let _ = write_state(&state).prune_expired(now_ms());
                 }
                 if let Some(sock) = &send_sock {
                     let beacon = { read_state(&state).build_beacon(false) };

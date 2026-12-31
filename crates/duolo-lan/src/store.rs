@@ -23,24 +23,38 @@ const DEDUP_PER_PEER_MAX: usize = 2_048;
 /// Exclusive process lock guarding `<lan_dir>/lan.lock` for the single long-lived LAN owner.
 #[derive(Debug)]
 pub struct LanOwnerLock {
-    _lock: Option<FileLock>,
+    _lock: FileLock,
+}
+
+fn map_try_lock_acquire(file: std::fs::File, res: Result<(), TryLockError>) -> Result<Option<LanOwnerLock>, LanError> {
+    match res {
+        Ok(()) => Ok(Some(LanOwnerLock { _lock: FileLock::held(file) })),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(err)) => Err(LanError::Io(err)),
+    }
+}
+
+fn map_try_lock_probe(file: std::fs::File, res: Result<(), TryLockError>) -> Result<bool, LanError> {
+    match res {
+        Ok(()) => {
+            let _ = file.unlock();
+            Ok(false)
+        }
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Error(err)) => Err(LanError::Io(err)),
+    }
 }
 
 /// Attempts to acquire `<lan_dir>/lan.lock` exclusively without blocking.
 ///
 /// Returns `Ok(None)` when another running process currently holds the lock.
+/// Refuses writable ownership if exclusive locking cannot be established.
 pub fn try_acquire_lan_lock(lan_dir: &Path) -> Result<Option<LanOwnerLock>, LanError> {
     std::fs::create_dir_all(lan_dir)?;
     let lock_path = LanPaths::new(lan_dir).lock_file();
     let file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&lock_path)?;
-    match file.try_lock() {
-        Ok(()) => Ok(Some(LanOwnerLock { _lock: Some(FileLock::held(file)) })),
-        Err(TryLockError::WouldBlock) => Ok(None),
-        Err(TryLockError::Error(err)) if err.kind() == io::ErrorKind::Unsupported => {
-            Ok(Some(LanOwnerLock { _lock: None }))
-        }
-        Err(TryLockError::Error(err)) => Err(LanError::Io(err)),
-    }
+    let res = file.try_lock();
+    map_try_lock_acquire(file, res)
 }
 
 /// Returns `true` if another process currently holds `<lan_dir>/lan.lock` (strictly read-only probe).
@@ -54,15 +68,8 @@ pub fn is_lan_locked(lan_dir: &Path) -> Result<bool, LanError> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(err) => return Err(LanError::Io(err)),
     };
-    match file.try_lock() {
-        Ok(()) => {
-            let _ = file.unlock();
-            Ok(false)
-        }
-        Err(TryLockError::WouldBlock) => Ok(true),
-        Err(TryLockError::Error(err)) if err.kind() == io::ErrorKind::Unsupported => Ok(false),
-        Err(TryLockError::Error(err)) => Err(LanError::Io(err)),
-    }
+    let res = file.try_lock();
+    map_try_lock_probe(file, res)
 }
 
 #[derive(Debug, Clone)]
@@ -180,6 +187,8 @@ pub struct OutboxItem {
     pub created_at: u64,
     pub updated_at: u64,
     pub last_error: Option<String>,
+    #[serde(default)]
+    pub last_error_code: Option<String>,
     /// Pre-sealed envelope for message kinds so retries reuse the same `message_id` and ciphertext.
     pub envelope: Option<EncryptedEnvelope>,
     /// File transfer cipher metadata for streaming retries.
@@ -272,7 +281,9 @@ impl DedupFile {
         if per_peer_counts.values().any(|&c| c > DEDUP_PER_PEER_MAX) {
             let mut overage: HashMap<String, usize> = per_peer_counts
                 .into_iter()
-                .filter_map(|(k, c)| (c > DEDUP_PER_PEER_MAX).then_some((k, c - DEDUP_PER_PEER_MAX)))
+                .filter_map(|(k, c)| {
+                    c.checked_sub(DEDUP_PER_PEER_MAX).filter(|&extra| extra > 0).map(|extra| (k, extra))
+                })
                 .collect();
             let mut next = Vec::with_capacity(kept.len());
             let mut peer_evicted: Vec<(String, u64)> = Vec::new();
@@ -328,6 +339,12 @@ pub fn load_peers(path: &Path) -> Result<PeersFile> {
     let mut file: PeersFile = load_json(path)?;
     let mut seen = HashSet::new();
     file.peers.retain(|p| !p.peer_id.is_empty() && seen.insert(p.peer_id.clone()));
+    for peer in &mut file.peers {
+        if peer.manual_addrs.is_empty() && peer.learned_addrs.is_empty() && !peer.addrs.is_empty() {
+            peer.learned_addrs = peer.addrs.clone();
+        }
+        peer.refresh_effective_addrs();
+    }
     Ok(file)
 }
 
@@ -390,4 +407,43 @@ pub fn save_dedup(path: &Path, dedup: &DedupFile) -> Result<()> {
 
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn try_acquire_lan_lock_refuses_unsupported_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(dir.path().join("lan.lock"))
+            .unwrap();
+        let res = map_try_lock_acquire(file, Err(TryLockError::Error(io::Error::from(io::ErrorKind::Unsupported))));
+        assert!(matches!(res, Err(LanError::Io(ref e)) if e.kind() == io::ErrorKind::Unsupported));
+
+        let file2 = OpenOptions::new().read(true).write(true).open(dir.path().join("lan.lock")).unwrap();
+        let probe = map_try_lock_probe(file2, Err(TryLockError::Error(io::Error::from(io::ErrorKind::Unsupported))));
+        assert!(matches!(probe, Err(LanError::Io(ref e)) if e.kind() == io::ErrorKind::Unsupported));
+    }
+
+    #[test]
+    fn dedup_prune_does_not_panic_when_one_peer_exceeds_limit_and_another_is_below() {
+        let mut dedup = DedupFile::default();
+        let now = 1_000_000;
+        for i in 1..=2_055u64 {
+            assert!(dedup.insert_with_counter("noisy-peer", &format!("m-{i}"), i, now));
+        }
+        for i in 1..=5u64 {
+            assert!(dedup.insert_with_counter("quiet-peer", &format!("q-{i}"), i, now));
+        }
+        assert_eq!(dedup.seen.iter().filter(|e| e.peer_id == "noisy-peer").count(), DEDUP_PER_PEER_MAX);
+        assert_eq!(dedup.seen.iter().filter(|e| e.peer_id == "quiet-peer").count(), 5);
+        assert_eq!(dedup.peer_floor("noisy-peer"), 7);
+        assert_eq!(dedup.peer_floor("quiet-peer"), 0);
+    }
 }

@@ -2,8 +2,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { api, type LanExchangeView, type LanSnapshot, type Snapshot } from "../lib/api";
-import { resetLanStoreForTests, useLan } from "../lib/lan";
+import { api, type LanSnapshot, type Snapshot } from "../lib/api";
+import { applyLanSnapshot, resetLanStoreForTests, useLan } from "../lib/lan";
 import { PeersView } from "./PeersView";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -145,34 +145,47 @@ describe("PeersView interactions", () => {
     });
     const respondPair = vi.spyOn(api, "lanRespondPair").mockResolvedValue(lan);
     const sendMessage = vi.spyOn(api, "lanSendMessage").mockResolvedValue({
-      exchangeId: "ex-out-1",
-      peerId: "peer-2",
-      peerName: "Remote Peer",
-      direction: "outbound",
-      kind: "chat",
-      text: "Hello peer",
-      projectId: null,
-      replyToId: null,
-      createdAt: Date.now(),
-      deliveryStatus: "queued",
-      deliveryError: null,
-      fileName: null,
-      fileSize: null,
-      filePath: null,
-      fileSha256: null,
-      triageStatus: "none",
-      triageGeneration: 0,
-      draftReply: null,
-      redactionWarnings: [],
-      triageError: null,
+      ...lan,
+      revision: 3,
+      exchanges: [
+        ...lan.exchanges,
+        {
+          exchangeId: "ex-out-1",
+          peerId: "peer-2",
+          peerName: "Remote Peer",
+          direction: "outbound",
+          kind: "chat",
+          text: "Hello peer",
+          projectId: null,
+          replyToId: null,
+          createdAt: Date.now(),
+          deliveryStatus: "queued",
+          deliveryError: null,
+          fileName: null,
+          fileSize: null,
+          filePath: null,
+          fileSha256: null,
+          triageStatus: "none",
+          triageGeneration: 0,
+          draftReply: null,
+          redactionWarnings: [],
+          triageError: null,
+        },
+      ],
     });
     const investigate = vi.spyOn(api, "lanInvestigateExchange").mockResolvedValue({
-      ...lan.exchanges[0],
-      triageStatus: "ready",
-      triageGeneration: 1,
-      draftReply: "Yes, GET /healthz returns 200.",
-      redactionWarnings: ["lan.redaction.secret"],
-    } satisfies LanExchangeView);
+      ...lan,
+      revision: 2,
+      exchanges: [
+        {
+          ...lan.exchanges[0],
+          triageStatus: "ready",
+          triageGeneration: 1,
+          draftReply: "Yes, GET /healthz returns 200.",
+          redactionWarnings: ["lan.redaction.secret"],
+        },
+      ],
+    });
     const sendDraft = vi.spyOn(api, "lanSendDraftReply").mockResolvedValue({
       ...lan,
       revision: 2,
@@ -251,14 +264,18 @@ describe("PeersView interactions", () => {
       expect(investigate).toHaveBeenCalledWith("ex-ask-1");
 
       const createInvite = vi.spyOn(api, "lanCreateInvite").mockResolvedValue({
-        inviteId: "inv-2",
-        payload: "192.168.1.10:47420 555666",
-        addrs: ["192.168.1.10:47420"],
-        code: "555666",
-        qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
-        createdAt: Date.now(),
-        expiresAt: Date.now() + 600_000,
-        attemptsLeft: 5,
+        ...lan,
+        revision: 2,
+        activeInvite: {
+          inviteId: "inv-2",
+          payload: "192.168.1.10:47420 555666 pk_test_key",
+          addrs: ["192.168.1.10:47420"],
+          code: "555666",
+          qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+          createdAt: Date.now(),
+          expiresAt: Date.now() + 600_000,
+          attemptsLeft: 5,
+        },
       });
       const redeemInvite = vi.spyOn(api, "lanRedeemInvite").mockResolvedValue(lan);
 
@@ -359,9 +376,16 @@ describe("PeersView interactions", () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     const sendMessage = vi.spyOn(api, "lanSendMessage").mockResolvedValue({
-      ...lan.exchanges[0],
-      exchangeId: "ex-ask-out",
-      direction: "outbound",
+      ...lan,
+      revision: 2,
+      exchanges: [
+        ...lan.exchanges,
+        {
+          ...lan.exchanges[0],
+          exchangeId: "ex-ask-out",
+          direction: "outbound",
+        },
+      ],
     });
     const onRefresh = vi.fn(async () => {});
 
@@ -490,6 +514,130 @@ describe("PeersView interactions", () => {
         container.querySelector<HTMLTextAreaElement>(".lan-draft-textarea")!.dispatchEvent(new Event("input", { bubbles: true }));
       });
       expect(container.querySelector(".lan-redaction-banner")).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+
+  it("recomputes redaction warnings on restored drafts and keeps delivered state across delayed mutations", async () => {
+    const base = makeLan();
+    const initial: LanSnapshot = {
+      ...base,
+      instanceId: "inst-browser-1",
+      revision: 1,
+      exchanges: [
+        {
+          ...base.exchanges[0],
+          triageStatus: "failed",
+          triageGeneration: 1,
+          draftReply: "Check /Users/alice/.ssh/id_rsa for keys",
+          redactionWarnings: [],
+          triageError: "reply_delivery_failed: timeout",
+        },
+      ],
+    };
+
+    let resolveSend!: (snap: LanSnapshot) => void;
+    const sendPromise = new Promise<LanSnapshot>((resolve) => {
+      resolveSend = resolve;
+    });
+    vi.spyOn(api, "lanStatus").mockResolvedValue(initial);
+    vi.spyOn(api, "lanSendMessage").mockReturnValueOnce(sendPromise);
+
+    function Harness() {
+      const { lan, refresh } = useLan();
+      return (
+        <PeersView
+          snap={sampleSnap}
+          lan={lan}
+          loading={false}
+          onRefresh={refresh}
+          onConfirm={vi.fn()}
+          onError={vi.fn()}
+        />
+      );
+    }
+
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+
+    try {
+      applyLanSnapshot(initial);
+      await act(async () => root.render(<Harness />));
+
+      // N9: Restored draft with empty server redactionWarnings still surfaces local warnings immediately.
+      expect(container.querySelector(".lan-redaction-banner")).not.toBeNull();
+      expect(container.textContent).toContain("~/.ssh or ~/.duolo");
+      expect(container.textContent).toContain("Absolute local user home path detected");
+      expect(container.textContent).toContain("Reply delivery failed: Delivery timed out.");
+
+      // N9: Server-updated draft without manual edits also recomputes warnings.
+      await act(async () => {
+        applyLanSnapshot({
+          ...initial,
+          revision: 2,
+          exchanges: [
+            {
+              ...initial.exchanges[0],
+              triageStatus: "ready",
+              triageGeneration: 2,
+              draftReply: "All checks passed cleanly.",
+              redactionWarnings: [],
+              triageError: null,
+            },
+          ],
+        });
+      });
+      expect(container.querySelector(".lan-redaction-banner")).toBeNull();
+
+      // P1-15: Delayed lanSendMessage response with queued status cannot regress delivered -> queued.
+      const chatBox = container.querySelector<HTMLTextAreaElement>(".peers-composer-row textarea")!;
+      await act(async () => {
+        const areaSet = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+        areaSet.call(chatBox, "Ping");
+        chatBox.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>(".peers-composer-row button.primary")!.click();
+      });
+
+      const deliveredSnap: LanSnapshot = {
+        ...initial,
+        revision: 4,
+        exchanges: [
+          initial.exchanges[0],
+          {
+            ...initial.exchanges[0],
+            exchangeId: "ex-out-race",
+            direction: "outbound",
+            kind: "chat",
+            text: "Ping",
+            deliveryStatus: "delivered",
+            triageStatus: "none",
+            draftReply: null,
+            triageError: null,
+          },
+        ],
+      };
+      await act(async () => {
+        applyLanSnapshot(deliveredSnap);
+      });
+      expect(container.textContent).toContain("Delivered");
+
+      await act(async () => {
+        resolveSend({
+          ...deliveredSnap,
+          revision: 3,
+          exchanges: [
+            deliveredSnap.exchanges[0],
+            { ...deliveredSnap.exchanges[1], deliveryStatus: "queued" },
+          ],
+        });
+        await sendPromise;
+      });
+      expect(container.textContent).toContain("Delivered");
+      expect(container.textContent).not.toContain("Queued");
     } finally {
       await act(async () => root.unmount());
       container.remove();

@@ -32,6 +32,7 @@ macro_rules! host_commands {
 
         /// Runs the command `method` with the UI's arguments; `None` when there is no such command.
         pub fn dispatch(host: &HostState, method: &str, params: serde_json::Value) -> Option<Result<serde_json::Value>> {
+            host.refresh_packages();
             let params = if params.is_null() { serde_json::Value::Object(Default::default()) } else { params };
             match method {
                 $(stringify!($name) => Some((|| {
@@ -48,9 +49,11 @@ macro_rules! host_commands {
 }
 pub(crate) use host_commands;
 
-/// Before a command that may start an agent or a terminal: the login shell's first read, for the user's variables (API
-/// keys, proxies); never while holding the engine's lock (see `duolo_core::process::await_shell_env`).
-fn launches() {
+/// Before a command that may start an agent or a terminal: refreshes enabled packages outside the lock, then reads
+/// the login shell's first pass for the user's variables (API keys, proxies); never while holding the engine's lock
+/// (see `duolo_core::process::await_shell_env`).
+fn launches(host: &HostState) {
+    host.refresh_packages();
     duolo_core::process::await_shell_env();
 }
 
@@ -194,7 +197,7 @@ host_commands! {
 
     /// Runs a command (the same format the phone sends).
     fn execute(host, command: Command) -> CommandResult {
-        launches();
+        launches(host);
         Ok(ops::execute(&host.engine, command))
     }
 
@@ -366,6 +369,7 @@ host_commands! {
 
     /// The agents on this host: names, icons and what each can do.
     fn agent_plugins(host) -> Vec<view::PluginView> {
+        host.refresh_packages();
         let (agents, custom_review) = {
             let engine = host.engine();
             (engine.agents().clone(), engine.custom_review())
@@ -375,6 +379,7 @@ host_commands! {
 
     /// Whether each agent on this host is installed, signed in and new enough (runs their `--version` at once).
     fn agent_checks(host) -> Vec<view::CheckView> {
+        host.refresh_packages();
         let (config, agents, accounts) = {
             let engine = host.engine();
             (engine.config().clone(), engine.available_agents(), engine.chosen_accounts())
@@ -535,7 +540,7 @@ host_commands! {
 
     /// A phone's command `id` (a task it creates remembers the id, so a retry doesn't create two).
     fn phone_execute(host, id: String, command: Command) -> CommandResult {
-        launches();
+        launches(host);
         if matches!(command, Command::CreateTask { .. } | Command::Handoff { mode: duolo_core::HandoffMode::Fork, .. }) {
             return Ok(ops::execute_creation_once(&host.engine, &id, command));
         }
@@ -646,7 +651,7 @@ host_commands! {
     /// Runs an automation now: records the request and checks right away (creating tasks takes seconds).
     /// Returns the tasks it created.
     fn run_automation(host, id: u64) -> Vec<u64> {
-        launches();
+        launches(host);
         host.engine().request_automation_run(AutomationId(id))?;
         Ok(automation::run_due(&host.engine).into_iter().map(|t| t.0).collect())
     }
@@ -662,9 +667,10 @@ host_commands! {
     fn start_agent(host, task: u64, agent: u32) -> () {
         // The task on screen starts its agent by itself: one to resume after a restart waits as the others do.
         if ops::is_to_resume(&host.engine, key(task, agent)) {
+            host.refresh_packages();
             duolo_core::process::await_shell_env_to_resume();
         } else {
-            launches();
+            launches(host);
         }
         let still_read = || {
             duolo_core::process::is_shell_env_being_read() && duolo_core::process::await_shell_env_to_resume()
@@ -679,7 +685,7 @@ host_commands! {
 
     /// Runs the writing agent another way, `terminal` or `chat`, continuing the same session.
     fn set_surface(host, task: u64, surface: String) -> () {
-        launches();
+        launches(host);
         ops::find_writer(&host.engine, TaskId(task));
         let surface = if surface == "chat" { Surface::Chat } else { Surface::Terminal };
         host.engine().set_surface(TaskId(task), surface)
@@ -697,7 +703,7 @@ host_commands! {
     /// Updates the model and reasoning effort together, with at most one confirmed restart.
     fn set_task_model(host, task: u64, agent: u32, model: Option<String>, effort: Option<String>, restart: bool) -> () {
         if restart {
-            launches();
+            launches(host);
             ops::find_writer(&host.engine, TaskId(task));
         }
         host.engine().set_task_model(key(task, agent), model, effort, restart)
@@ -709,14 +715,14 @@ host_commands! {
     }
 
     fn start_reviewer(host, task: u64) -> u32 {
-        launches();
+        launches(host);
         Ok(ops::start_reviewer(&host.engine, TaskId(task))?.agent)
     }
 
     /// Switches the writing agent: the current one stops and `kind` continues in the same worktree, with `request`
     /// after the handoff notes. Returns the agent that took over.
     fn switch_writer(host, task: u64, kind: String, request: Option<String>) -> u32 {
-        launches();
+        launches(host);
         let request = request.unwrap_or_default();
         Ok(ops::switch_writer(&host.engine, TaskId(task), AgentKind(kind), &request)?.agent)
     }
@@ -729,14 +735,14 @@ host_commands! {
 
     /// After an account switch started a new session, goes back to the earlier one. Returns the agent resumed.
     fn resume_earlier_session(host, task: u64) -> u32 {
-        launches();
+        launches(host);
         Ok(ops::resume_earlier_session(&host.engine, TaskId(task))?.agent)
     }
 
     /// The task's agent waiting for usage to come back, or that failed to start after switching accounts, goes on
     /// now (docs/design/task-accounts.md).
     fn restart_agent(host, task: u64) -> () {
-        launches();
+        launches(host);
         ops::find_writer(&host.engine, TaskId(task));
         host.engine().restart_agent(TaskId(task))
     }
@@ -744,7 +750,7 @@ host_commands! {
     /// Signs the task's chat-mode writer in with a method it carries out itself (ACP's `authenticate`), then opens its
     /// session again.
     fn chat_sign_in(host, task: u64, method: String) -> () {
-        launches();
+        launches(host);
         ops::find_writer(&host.engine, TaskId(task));
         host.engine().chat_sign_in(TaskId(task), &method)
     }
@@ -752,7 +758,7 @@ host_commands! {
     /// The task's chat-mode writer could not pick its earlier session up: starts a new one, told the task and the
     /// conversation so far.
     fn chat_new_session(host, task: u64) -> () {
-        launches();
+        launches(host);
         ops::find_writer(&host.engine, TaskId(task));
         host.engine().chat_new_session(TaskId(task))
     }
@@ -760,7 +766,7 @@ host_commands! {
     /// The account the task's writer uses (an account's folder; none: the one chosen for the agent), from its next
     /// start, or now when `restart` (docs/design/task-accounts.md).
     fn set_task_account(host, task: u64, account: Option<String>, restart: bool) -> () {
-        launches();
+        launches(host);
         if restart {
             ops::find_writer(&host.engine, TaskId(task));
         }
@@ -770,7 +776,7 @@ host_commands! {
     /// The task's running writer `agent` goes on with `account`, just chosen for its kind. `drop_draft`: the user knows that what is
     /// typed in its terminal and not sent is lost.
     fn follow_chosen_account(host, task: u64, agent: u32, account: String, drop_draft: bool) -> () {
-        launches();
+        launches(host);
         ops::follow_chosen_account(&host.engine, key(task, agent), &account, drop_draft)
     }
 
@@ -789,7 +795,7 @@ host_commands! {
             (engine.model_cache().clone(), engine.model_target(&kind, account.as_deref())?)
         };
         if refresh != duolo_engine::models::Refresh::Never {
-            launches();
+            launches(host);
         }
         let list = cache.list(&target, refresh);
         let can_list = target.can_list();
@@ -831,7 +837,7 @@ host_commands! {
         on_base: Option<bool>,
     ) -> u64 {
         check_project_access(&project_root(host, &project)?)?;
-        launches();
+        launches(host);
         let opts = duolo_engine::TaskOptions {
             account,
             repo: repo.map(PathBuf::from),
@@ -856,7 +862,7 @@ host_commands! {
 
     /// Installed agents that can list and resume their sessions: id and name.
     fn history_agents(host) -> Vec<(String, String)> {
-        launches();
+        launches(host);
         Ok(ops::history_agents(&host.engine))
     }
 
@@ -865,7 +871,7 @@ host_commands! {
         if let Some(project) = &project {
             check_project_access(&project_root(host, project)?)?;
         }
-        launches();
+        launches(host);
         let kind = AgentKind(kind);
         let history = ops::session_history(&host.engine, project.map(ProjectId).as_ref(), &kind, all.unwrap_or(false))?;
         let sessions = history
@@ -895,7 +901,7 @@ host_commands! {
             check_project_access(&project_root(host, project)?)?;
         }
         check_project_access(Path::new(&folder))?;
-        launches();
+        launches(host);
         let task =
             ops::import_session(&host.engine, project.map(ProjectId).as_ref(), Path::new(&folder), &AgentKind(kind), &session)?;
         Ok(task.0)
@@ -908,7 +914,7 @@ host_commands! {
 
     /// The projects, conversations and accounts that can be moved over from Orca.
     fn orca_scan(host) -> view::OrcaScanView {
-        launches();
+        launches(host);
         let scan = ops::orca_scan(&host.engine)?;
         let session = |s: ops::OrcaScanSession| view::OrcaSessionView {
             id: s.session.id,
@@ -940,7 +946,7 @@ host_commands! {
 
     /// Moves `projects`, as `orca_scan` showed them, and `sessions` over; what fails is in the answer.
     fn orca_import(host, projects: Vec<view::OrcaProjectArg>, sessions: Vec<view::OrcaPickArg>) -> view::OrcaImportedView {
-        launches();
+        launches(host);
         let project = |p: view::OrcaProjectArg| ops::OrcaProjectPick {
             path: PathBuf::from(p.path),
             root: PathBuf::from(p.root),
@@ -962,7 +968,7 @@ host_commands! {
     /// A session's latest turns, to look at before resuming it.
     fn session_preview(host, folder: String, kind: String, session: String) -> Vec<view::TurnView> {
         check_project_access(Path::new(&folder))?;
-        launches();
+        launches(host);
         let turns = ops::session_preview(&host.engine, Path::new(&folder), &AgentKind(kind), &session)?;
         Ok(turns.into_iter().map(|(user, text)| view::TurnView { user, text }).collect())
     }
@@ -976,24 +982,24 @@ host_commands! {
     /// A command line that resumes a session in its folder, to run in a terminal of the user's own.
     fn resume_command(host, folder: String, kind: String, session: String) -> String {
         check_project_access(Path::new(&folder))?;
-        launches();
+        launches(host);
         ops::resume_command(&host.engine, Path::new(&folder), &AgentKind(kind), &session)
     }
 
     fn fork_task(host, task: u64, kind: String, request: String) -> u64 {
-        launches();
+        launches(host);
         Ok(ops::fork_task(&host.engine, TaskId(task), AgentKind(kind), &request)?.0)
     }
 
     /// Opens a terminal in the task (the user's own shell, in the task's folder). Returns its number.
     fn open_shell(host, task: u64) -> u32 {
-        launches();
+        launches(host);
         Ok(host.engine().open_shell(TaskId(task))?.agent)
     }
 
     /// Opens a shell in the task with the agent's start command typed, not run, to see why it quit right away.
     fn open_launch_shell(host, task: u64, agent: u32) -> u32 {
-        launches();
+        launches(host);
         Ok(host.engine().open_launch_shell(key(task, agent))?.agent)
     }
 
@@ -1010,12 +1016,12 @@ host_commands! {
     /// Reviews the task's changes in the background. `reviewer` is who reviews this time (remembered); without it,
     /// the last one asked.
     fn start_review(host, task: u64, reviewer: Option<String>) -> () {
-        launches();
+        launches(host);
         ops::review_with(&host.engine, TaskId(task), reviewer, None, None)
     }
 
     fn start_self_review(host, task: u64, agent: u32) -> () {
-        launches();
+        launches(host);
         ops::start_self_review(&host.engine, key(task, agent))
     }
 
@@ -1026,7 +1032,7 @@ host_commands! {
 
     /// Sends the writer review round `round`'s open findings (or only `items`), worded the same as for phones.
     fn send_findings(host, task: u64, round: u32, items: Option<Vec<u32>>, fixer: Option<String>) -> () {
-        launches();
+        launches(host);
         let fixer = fixer.map(duolo_core::AgentKind);
         ops::send_findings(&host.engine, None, TaskId(task), round, items.as_deref(), fixer.as_ref())
     }
@@ -1322,7 +1328,7 @@ host_commands! {
         crate::lan::update_profile(host, display_name, bio, allowed_projects)
     }
 
-    fn lan_create_invite(host) -> crate::lan::LanInviteView {
+    fn lan_create_invite(host) -> crate::lan::LanSnapshotView {
         crate::lan::create_invite(host)
     }
 
@@ -1353,15 +1359,15 @@ host_commands! {
         text: String,
         project_id: Option<String>,
         reply_to_id: Option<String>,
-    ) -> crate::lan::LanExchangeView {
+    ) -> crate::lan::LanSnapshotView {
         crate::lan::send_message(host, peer_id, kind, text, project_id, reply_to_id)
     }
 
-    fn lan_send_file(host, peer_id: String, path: String) -> crate::lan::LanExchangeView {
+    fn lan_send_file(host, peer_id: String, path: String) -> crate::lan::LanSnapshotView {
         crate::lan::send_file(host, peer_id, path)
     }
 
-    fn lan_investigate_exchange(host, exchange_id: String) -> crate::lan::LanExchangeView {
+    fn lan_investigate_exchange(host, exchange_id: String) -> crate::lan::LanSnapshotView {
         crate::lan::investigate_exchange(host, exchange_id)
     }
 

@@ -210,6 +210,7 @@ impl Drop for Claim {
 /// runs in chat mode or in the terminal here (`[chat].alone`) are needed. Returns the agents, and how long it waited
 /// for the lock.
 pub(crate) fn before_snapshot(host: &HostState) -> (duolo_engine::Registry, Duration) {
+    host.refresh_packages();
     let asked = std::time::Instant::now();
     let engine = host.engine();
     let waited = asked.elapsed();

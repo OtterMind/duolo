@@ -1767,7 +1767,7 @@ pub async fn lan_update_profile(
 }
 
 #[tauri::command]
-pub async fn lan_create_invite(app: AppHandle) -> Res<duolo_host::lan::LanInviteView> {
+pub async fn lan_create_invite(app: AppHandle) -> Res<duolo_host::lan::LanSnapshotView> {
     blocking(app, |state| host::lan_create_invite(&state.host)).await
 }
 
@@ -1820,17 +1820,17 @@ pub async fn lan_send_message(
     text: String,
     project_id: Option<String>,
     reply_to_id: Option<String>,
-) -> Res<duolo_host::lan::LanExchangeView> {
+) -> Res<duolo_host::lan::LanSnapshotView> {
     blocking(app, move |state| host::lan_send_message(&state.host, peer_id, kind, text, project_id, reply_to_id)).await
 }
 
 #[tauri::command]
-pub async fn lan_send_file(app: AppHandle, peer_id: String, path: String) -> Res<duolo_host::lan::LanExchangeView> {
+pub async fn lan_send_file(app: AppHandle, peer_id: String, path: String) -> Res<duolo_host::lan::LanSnapshotView> {
     blocking(app, move |state| host::lan_send_file(&state.host, peer_id, path)).await
 }
 
 #[tauri::command]
-pub async fn lan_investigate_exchange(app: AppHandle, exchange_id: String) -> Res<duolo_host::lan::LanExchangeView> {
+pub async fn lan_investigate_exchange(app: AppHandle, exchange_id: String) -> Res<duolo_host::lan::LanSnapshotView> {
     blocking(app, move |state| host::lan_investigate_exchange(&state.host, exchange_id)).await
 }
 

@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 
-import { errorMessage, useI18n, type Translate } from "../i18n";
+import { errorMessage, useI18n, type MessageKey, type Translate } from "../i18n";
 import {
   api,
   type LanDiscoveredPeerView,
@@ -33,11 +33,18 @@ import {
   type Snapshot,
 } from "../lib/api";
 import { userProjects } from "../lib/format";
-import { applyLanExchange, applyLanInvite, applyLanSnapshot, lanNeedsReview } from "../lib/lan";
+import { applyLanSnapshot, lanNeedsReview } from "../lib/lan";
 import { composing } from "../lib/platform";
 import { ago, clock } from "../lib/usage";
 import type { ConfirmSpec } from "./Confirm";
-import { formatBytes, formatCode, formatCountdown, LanExchangeReview, LanPairRequestCard } from "./LanReview";
+import {
+  deliveryErrorMessage,
+  formatBytes,
+  formatCode,
+  formatCountdown,
+  LanExchangeReview,
+  LanPairRequestCard,
+} from "./LanReview";
 
 interface Props {
   snap: Snapshot | null;
@@ -64,11 +71,24 @@ function deliveryLabelKey(status: LanExchangeView["deliveryStatus"]) {
   }
 }
 
-/** Formats a copyable invite string (`<ips:port> <code>`) when `payload` isn't already formatted. */
+function exchangeKindLabelKey(kind: string): MessageKey {
+  switch (kind) {
+    case "chat":
+      return "peers.exchangeKind.chat";
+    case "ask":
+      return "peers.exchangeKind.ask";
+    case "reply":
+      return "peers.exchangeKind.reply";
+    case "file":
+      return "peers.exchangeKind.file";
+    default:
+      return "peers.exchangeKind.unknown";
+  }
+}
+
+/** Returns the 3-field pinned-key invite string (`<ips:port> <code> <pk>`) when `payload` is present. */
 export function inviteCopyString(invite: LanInviteView): string {
-  if (invite.payload.trim()) return invite.payload;
-  const host = invite.addrs.join(",");
-  return host ? `${host} ${invite.code}` : invite.code;
+  return invite.payload.trim();
 }
 
 /** Formats an IP and optional port into a socket address (`ip:port` or `[ipv6]:port`). */
@@ -452,7 +472,7 @@ function PairingSection({
     setCreatingInvite(true);
     void api
       .lanCreateInvite()
-      .then(applyLanInvite, onError)
+      .then(applyLanSnapshot, onError)
       .finally(() => setCreatingInvite(false));
   };
 
@@ -592,19 +612,21 @@ function PairingSection({
                 <span className="dim">{t("peers.inviteCode")}:</span>
                 <code className="lan-sas-code">{formatCode(invite.code)}</code>
               </div>
-              <div className="peers-invite-payload-row">
-                <code className="lan-code-pill ellipsis grow" title={inviteCopyString(invite)}>
-                  {inviteCopyString(invite)}
-                </code>
-                <button
-                  type="button"
-                  className="btn small"
-                  onClick={() => onCopy("invite", inviteCopyString(invite))}
-                >
-                  {copiedKey === "invite" ? <Check size={12} /> : <Copy size={12} />}
-                  {t("peers.copy")}
-                </button>
-              </div>
+              {inviteCopyString(invite) && (
+                <div className="peers-invite-payload-row">
+                  <code className="lan-code-pill ellipsis grow" title={inviteCopyString(invite)}>
+                    {inviteCopyString(invite)}
+                  </code>
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={() => onCopy("invite", inviteCopyString(invite))}
+                  >
+                    {copiedKey === "invite" ? <Check size={12} /> : <Copy size={12} />}
+                    {t("peers.copy")}
+                  </button>
+                </div>
+              )}
               <div className="peers-invite-meta">
                 <span>{t("peers.inviteExpires", { ttl: formatCountdown(invite.expiresAt, nowMs) })}</span>
                 <span>{t("peers.inviteAttempts", { n: invite.attemptsLeft })}</span>
@@ -727,10 +749,10 @@ function PeerDetailPane({
     setSending(true);
     void api
       .lanSendMessage(peer.peerId, kind, trimmed, hint || null, null)
-      .then((ex) => {
+      .then((next) => {
         setMessageText("");
         if (kind === "ask") setProjectHint("");
-        applyLanExchange(ex);
+        applyLanSnapshot(next);
       }, onError)
       .finally(() => setSending(false));
   };
@@ -741,10 +763,10 @@ function PeerDetailPane({
     setSendingFile(true);
     void api
       .lanSendFile(peer.peerId, trimmed)
-      .then((ex) => {
+      .then((next) => {
         setManualFilePath("");
         setShowManualPath(false);
-        applyLanExchange(ex);
+        applyLanSnapshot(next);
       }, onError)
       .finally(() => setSendingFile(false));
   };
@@ -816,7 +838,7 @@ function PeerDetailPane({
               <div key={ex.exchangeId} className={`peers-exchange ${outbound ? "is-outbound" : "is-inbound"}`}>
                 <div className="peers-exchange-head">
                   <strong>{outbound ? t("peers.you") : ex.peerName || peer.displayName}</strong>
-                  <span className="peers-kind-pill">{ex.kind}</span>
+                  <span className="peers-kind-pill">{t(exchangeKindLabelKey(ex.kind))}</span>
                   {ex.projectId && <span className="lan-project-pill">{ex.projectId}</span>}
                   <span className="grow" />
                   <span className="dim">{clock(Math.floor(ex.createdAt / 1000), locale)}</span>
@@ -825,9 +847,10 @@ function PeerDetailPane({
                   </span>
                 </div>
 
-                {ex.deliveryStatus === "failed" && ex.deliveryError && (
-                  <div className="lan-error-banner">{ex.deliveryError}</div>
-                )}
+                {ex.deliveryStatus === "failed" && (() => {
+                  const err = deliveryErrorMessage(t, ex);
+                  return err ? <div className="lan-error-banner">{err}</div> : null;
+                })()}
 
                 {ex.kind === "file" ? (
                   <div className="peers-file-card">

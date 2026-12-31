@@ -79,6 +79,14 @@ pub struct Flash {
     at: Instant,
 }
 
+struct PackageRefresher(Arc<dyn Fn() + Send + Sync>);
+
+impl std::fmt::Debug for PackageRefresher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PackageRefresher")
+    }
+}
+
 #[derive(Debug)]
 pub struct App {
     pub engine: Engine,
@@ -100,12 +108,25 @@ pub struct App {
     flash: Option<Flash>,
     quit: bool,
     env: Arc<Mutex<Option<Vec<Check>>>>,
+    package_refresher: Option<PackageRefresher>,
     /// 上次整理事件流的时间（识别状态、给刚启动的 Agent 发排队的消息）。
     last_events: Instant,
 }
 
 impl App {
-    pub fn new(mut engine: Engine, cwd: &Path) -> Self {
+    #[cfg(test)]
+    pub fn new(engine: Engine, cwd: &Path) -> Self {
+        Self::new_with_refresher(engine, cwd, None)
+    }
+
+    pub fn new_with_refresher(
+        mut engine: Engine,
+        cwd: &Path,
+        package_refresher: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Self {
+        if let Some(ref refresh) = package_refresher {
+            refresh();
+        }
         // 在 git 仓库里启动时，自动把它加入项目。不在仓库里不算错误。
         let current = engine.add_project(cwd).ok();
         let project =
@@ -141,6 +162,7 @@ impl App {
             flash: None,
             quit: false,
             env,
+            package_refresher: package_refresher.map(PackageRefresher),
             last_events: Instant::now(),
         };
         app.start_pending_agents();
@@ -154,6 +176,12 @@ impl App {
             app.error(notices.join(" "));
         }
         app
+    }
+
+    fn refresh_packages(&self) {
+        if let Some(refresher) = &self.package_refresher {
+            (refresher.0)();
+        }
     }
 
     // ---- 查询 ----
@@ -365,6 +393,7 @@ impl App {
     }
 
     fn create_and_start(&mut self, project: &ProjectId, prompt: &str) -> anyhow::Result<TaskId> {
+        self.refresh_packages();
         let id = self.engine.create_task(project, prompt)?;
         let key = self.engine.state().task(id).map(|t| t.key(0)).expect("task was just created");
         self.start_agent(key)?;
@@ -375,6 +404,7 @@ impl App {
 
     /// How an agent starts depends on its version: asked first, in case the check at the start isn't over yet.
     fn start_agent(&mut self, key: AgentKey) -> anyhow::Result<()> {
+        self.refresh_packages();
         let agent = self.engine.state().task(key.task).and_then(|t| t.agent(key.agent)).map(|a| a.kind.clone());
         self.learn_release(key.task, agent);
         self.engine.start_agent(key)
@@ -407,6 +437,7 @@ impl App {
     }
 
     pub fn start_reviewer(&mut self) {
+        self.refresh_packages();
         let Some(task) = self.task_under_cursor() else {
             self.info(t("tui.selectTaskFirst"));
             return;
@@ -422,6 +453,7 @@ impl App {
     }
 
     pub fn pick_agent(&mut self, action: AgentAction) {
+        self.refresh_packages();
         let Some(task) = self.task_under_cursor() else {
             self.info(t("tui.selectTaskFirst"));
             return;
@@ -462,6 +494,7 @@ impl App {
     }
 
     pub fn submit_picker(&mut self) {
+        self.refresh_packages();
         let Some(form) = self.picker.take() else { return };
         self.mode = Mode::Normal;
         let (kind, _) = form.agents[form.agent].clone();
@@ -626,6 +659,7 @@ impl App {
     pub fn poll_background(&mut self) -> bool {
         if self.last_events.elapsed() >= EVENTS_INTERVAL {
             self.last_events = Instant::now();
+            self.refresh_packages();
             self.engine.sync();
             self.engine.poll_events();
         }
@@ -653,5 +687,47 @@ fn expand_home(path: &str) -> String {
     match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
         Some(rest) => duolo_core::process::home_dir().join(rest).to_string_lossy().into_owned(),
         None => path.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use duolo_core::Paths;
+    use duolo_engine::Engine;
+
+    use super::{AgentAction, App};
+
+    #[test]
+    fn tui_refreshes_packages_at_operation_boundaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        let enabled = Arc::new(AtomicBool::new(true));
+        let enabled_pred = enabled.clone();
+        engine.set_agent_packages(move |_| enabled_pred.load(Ordering::SeqCst));
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_ref = calls.clone();
+        let next_state = Arc::new(AtomicBool::new(true));
+        let next_ref = next_state.clone();
+        let refresher: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            calls_ref.fetch_add(1, Ordering::SeqCst);
+            enabled.store(next_ref.load(Ordering::SeqCst), Ordering::SeqCst);
+        });
+
+        let mut app = App::new_with_refresher(engine, &repo, Some(refresher));
+        let after_init = calls.load(Ordering::SeqCst);
+        assert!(after_init >= 1);
+
+        next_state.store(false, Ordering::SeqCst);
+        app.pick_agent(AgentAction::Review);
+        assert!(calls.load(Ordering::SeqCst) > after_init);
+        assert!(!app.engine.package_enabled("test.agent-pkg"));
     }
 }

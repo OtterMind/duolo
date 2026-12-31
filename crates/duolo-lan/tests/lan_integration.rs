@@ -17,8 +17,8 @@ use duolo_lan::store::{
 };
 use duolo_lan::transport::{BoxFuture, DeliveryAck, FileStreamSpec, PeerTarget, Transport};
 use duolo_lan::{
-    is_lan_locked, read_readonly_snapshot, try_acquire_lan_lock, DeliveryStatus, ExchangeDirection, ExchangeKind,
-    LanError, LanEvent, LanOptions, LanService, TriageStatus,
+    is_lan_locked, read_readonly_snapshot, try_acquire_lan_lock, update_disabled_config, DeliveryStatus,
+    ExchangeDirection, ExchangeKind, LanError, LanEvent, LanOptions, LanService, TriageStatus,
 };
 
 fn test_options(dir: &Path) -> LanOptions {
@@ -1320,4 +1320,406 @@ async fn p1_8_large_file_duplicate_retry_avoids_broken_pipe_and_rejects_special_
     assert_eq!(ack2.message_id, "large-dup-1");
     assert_eq!(svc_b.snapshot().exchanges.iter().filter(|e| e.id == "large-dup-1").count(), 1);
     let _ = snap_a;
+}
+
+#[tokio::test]
+async fn p1_3_track_a_pair_decision_idempotent_on_lost_ack() {
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let svc_a = LanService::start_async(test_options(dir_a.path())).await.unwrap();
+    let svc_b = LanService::start_async(test_options(dir_b.path())).await.unwrap();
+    let snap_a = svc_a.set_enabled_async(true).await.unwrap();
+    let snap_b = svc_b.set_enabled_async(true).await.unwrap();
+
+    let b_addr = format!("127.0.0.1:{}", snap_b.card.port.unwrap());
+    let out_req = svc_a.request_pair_async(snap_b.card.peer_id.clone(), b_addr).await.unwrap();
+    wait_until(|| !svc_b.snapshot().pair_requests.is_empty()).await;
+    let req_id = svc_b.snapshot().pair_requests[0].request_id.clone();
+
+    // Simulate initiator receiving the first POST /v1/pair/decision while the HTTP ACK is lost to responder:
+    // construct the exact signed decision wire and post it once directly to A, then let B call respond_pair_async!
+    let id_b_raw: duolo_lan::crypto::IdentityFile =
+        duolo_core::store::load_json(&dir_b.path().join("lan/identity.json")).unwrap();
+    let id_b = LanIdentity::from_file(id_b_raw).unwrap();
+    let b_addrs = vec![format!("127.0.0.1:{}", snap_b.card.port.unwrap())];
+    let b_port = snap_b.card.port.unwrap();
+    let ts_ms = now_ms();
+    let sig_input = format!("{req_id}\n{}\n1\n{}\n{b_port}\n{ts_ms}", id_b.peer_id, b_addrs.join(","));
+    let decision = PairDecisionWire {
+        v: WIRE_VERSION,
+        request_id: req_id.clone(),
+        from_peer_id: id_b.peer_id.clone(),
+        accepted: true,
+        addrs: b_addrs,
+        port: b_port,
+        ts_ms,
+        sig: id_b.sign("duolo-lan/pair-decision/v1", sig_input.as_bytes()),
+    };
+    svc_b
+        .direct_client()
+        .send_pair_decision(&[format!("127.0.0.1:{}", snap_a.card.port.unwrap())], &decision)
+        .await
+        .unwrap();
+    assert_eq!(svc_a.snapshot().peers.len(), 1);
+    assert!(svc_a.snapshot().pair_requests.is_empty());
+
+    // Responder B never received the lost ACK, so B still holds the pending request and retries respond_pair_async!
+    assert_eq!(svc_b.snapshot().pair_requests.len(), 1);
+    let b_after = svc_b.respond_pair_async(out_req.request_id, true).await.unwrap();
+    assert_eq!(b_after.peers.len(), 1);
+    assert!(b_after.pair_requests.is_empty());
+    assert_eq!(svc_a.snapshot().peers[0].peer_id, snap_b.card.peer_id);
+}
+
+#[test]
+fn p1_4_disabled_config_save_and_no_probes_while_disabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let lan_dir = dir.path().join("lan");
+
+    let snap = update_disabled_config(
+        &lan_dir,
+        "Disabled Bot".into(),
+        "Bio here".into(),
+        vec!["proj-a".into(), "proj-b".into()],
+    )
+    .unwrap();
+    assert!(!snap.enabled);
+    assert!(!snap.online);
+    assert_eq!(snap.card.display_name, "Disabled Bot");
+    assert_eq!(snap.card.bio, "Bio here");
+    assert_eq!(snap.allowed_projects, vec!["proj-a", "proj-b"]);
+    assert!(snap.card.candidate_ips.is_empty());
+    assert!(!LanPaths::new(&lan_dir).identity_file().exists(), "must not create identity.json");
+
+    let ro = read_readonly_snapshot(&lan_dir).unwrap();
+    assert_eq!(ro.instance_id, snap.instance_id);
+    assert!(!ro.instance_id.is_empty());
+    assert_eq!(ro.card.display_name, "Disabled Bot");
+
+    // Disabled LanService without candidate_ips_override also skips candidate_ips probing.
+    let mut opts = LanOptions::new(&lan_dir);
+    opts.enable_multicast = false;
+    let svc = LanService::start(opts).unwrap();
+    assert!(svc.bot_card().candidate_ips.is_empty());
+    assert!(svc.snapshot().card.candidate_ips.is_empty());
+
+    // While LanService holds lan.lock, update_disabled_config refuses with AlreadyRunning.
+    let err = update_disabled_config(&lan_dir, "Other".into(), String::new(), vec![]).unwrap_err();
+    assert!(matches!(err, LanError::AlreadyRunning(_)));
+    drop(svc);
+
+    // When enabled == true in lan.json, update_disabled_config refuses with AlreadyRunning so caller uses LanService.
+    std::fs::write(
+        LanPaths::new(&lan_dir).config_file(),
+        serde_json::to_vec(&serde_json::json!({ "enabled": true, "displayName": "Enabled Bot" })).unwrap(),
+    )
+    .unwrap();
+    let err_enabled = update_disabled_config(&lan_dir, "Other".into(), String::new(), vec![]).unwrap_err();
+    assert!(matches!(err_enabled, LanError::AlreadyRunning(_)));
+}
+
+#[tokio::test]
+async fn p1_6_unpaired_heartbeat_does_not_churn_revision_or_events() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = LanService::start_async(test_options(dir.path())).await.unwrap();
+    svc.set_enabled_async(true).await.unwrap();
+    let mut rx = svc.subscribe();
+    while rx.try_recv().is_ok() {}
+
+    let beacon_v1 = DiscoveryBeacon {
+        v: WIRE_VERSION,
+        peer_id: "unpaired-peer-1".into(),
+        display_name: "Neighbor".into(),
+        bio: "Hello".into(),
+        addrs: vec!["127.0.0.1:47499".into()],
+        port: 47499,
+        ts_ms: now_ms(),
+        leaving: false,
+        sig: None,
+    };
+    svc.process_beacon(beacon_v1.clone());
+    let rev1 = svc.snapshot().revision;
+    assert!(matches!(rx.try_recv(), Ok(LanEvent::PeerDiscovered(_))));
+
+    // Repeated heartbeat with only newer ts_ms must NOT bump revision or emit events.
+    let mut heartbeat = beacon_v1.clone();
+    heartbeat.ts_ms += 5_000;
+    svc.process_beacon(heartbeat);
+    assert_eq!(svc.snapshot().revision, rev1);
+    assert!(rx.try_recv().is_err());
+
+    // Changing visible display_name MUST bump revision and emit PeerDiscovered.
+    let mut updated = beacon_v1;
+    updated.display_name = "Neighbor Renamed".into();
+    updated.ts_ms += 10_000;
+    svc.process_beacon(updated);
+    assert!(svc.snapshot().revision > rev1);
+    assert!(matches!(rx.try_recv(), Ok(LanEvent::PeerDiscovered(_))));
+}
+
+#[tokio::test]
+async fn p1_9_failed_then_succeeded_reply_does_not_reopen_ask_on_restart() {
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let svc_a = LanService::start_async(test_options(dir_a.path())).await.unwrap();
+    let svc_b = LanService::start_async(test_options(dir_b.path())).await.unwrap();
+    svc_a.set_enabled_async(true).await.unwrap();
+    svc_b.set_enabled_async(true).await.unwrap();
+    let inv = svc_b.create_invite().unwrap();
+    svc_a.redeem_invite_async(inv.copy_text, None).await.unwrap();
+
+    let peer_b_id = svc_a.snapshot().peers[0].peer_id.clone();
+    let ask = svc_a.send_message_async(&peer_b_id, ExchangeKind::Ask, "Check auth".into(), None, None).await.unwrap();
+    wait_until(|| svc_b.get_exchange(&ask.id).is_some()).await;
+
+    // 1. Send reply R1 while transport fails -> R1 dead-letters and ask restores to Failed.
+    drop(svc_b);
+    let fail_once = Arc::new(FlakyTransport { fail_first: 100, calls: AtomicUsize::new(0) });
+    let svc_b_fail = LanService::start_with_transport(test_options(dir_b.path()), fail_once).unwrap();
+    let r1 = svc_b_fail.send_draft_reply(&ask.id, "First failed try".into()).unwrap();
+    wait_until(|| svc_b_fail.get_exchange(&r1.outbound.id).is_some_and(|e| e.status == DeliveryStatus::Failed)).await;
+    assert_eq!(svc_b_fail.get_exchange(&ask.id).unwrap().triage_status, TriageStatus::Failed);
+    drop(svc_b_fail);
+
+    // 2. Restart with live transport, send reply R2 -> R2 delivers and ask becomes Sent.
+    let svc_b_ok = LanService::start_async(test_options(dir_b.path())).await.unwrap();
+    let r2 = svc_b_ok.send_draft_reply(&ask.id, "Second succeeded try".into()).unwrap();
+    wait_until(|| svc_b_ok.get_exchange(&r2.outbound.id).is_some_and(|e| e.status == DeliveryStatus::Delivered)).await;
+    assert_eq!(svc_b_ok.get_exchange(&ask.id).unwrap().triage_status, TriageStatus::Sent);
+    drop(svc_b_ok);
+
+    // 3. Restart again -> old failed R1 must NOT reopen ask!
+    let ro = read_readonly_snapshot(&dir_b.path().join("lan")).unwrap();
+    assert_eq!(ro.exchanges.iter().find(|e| e.id == ask.id).unwrap().triage_status, TriageStatus::Sent);
+    let svc_b_restarted = LanService::start_async(test_options(dir_b.path())).await.unwrap();
+    assert_eq!(svc_b_restarted.get_exchange(&ask.id).unwrap().triage_status, TriageStatus::Sent);
+}
+
+#[tokio::test]
+async fn n2_manual_addrs_preserved_and_stale_sender_addrs_ignored() {
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let svc_a = LanService::start_async(test_options(dir_a.path())).await.unwrap();
+    let svc_b = LanService::start_async(test_options(dir_b.path())).await.unwrap();
+    svc_a.set_enabled_async(true).await.unwrap();
+    svc_b.set_enabled_async(true).await.unwrap();
+    let inv = svc_b.create_invite().unwrap();
+    svc_a.redeem_invite_async(inv.copy_text, None).await.unwrap();
+
+    let peer_a_id = svc_b.snapshot().peers[0].peer_id.clone();
+    let peer_b_id = svc_a.snapshot().peers[0].peer_id.clone();
+
+    // Set manual override on B for A.
+    let snap_manual = svc_b.update_peer_addr(&peer_a_id, "127.0.0.1:49999".into()).unwrap();
+    assert_eq!(snap_manual.peers[0].addrs, vec!["127.0.0.1:49999"]);
+    assert_eq!(snap_manual.peers[0].manual_addrs, vec!["127.0.0.1:49999"]);
+
+    // Signed beacon from A with different addr must update learned_addrs but NOT overwrite manual addrs.
+    let id_a_raw: duolo_lan::crypto::IdentityFile =
+        duolo_core::store::load_json(&dir_a.path().join("lan/identity.json")).unwrap();
+    let id_a = LanIdentity::from_file(id_a_raw).unwrap();
+    let ts_beacon = now_ms();
+    let beacon_addrs = vec!["127.0.0.1:48001".to_string()];
+    let beacon_sig_in = format!("{WIRE_VERSION}\n{}\n{}\n48001\n{ts_beacon}\n0", id_a.peer_id, beacon_addrs.join(","));
+    svc_b.process_beacon(DiscoveryBeacon {
+        v: WIRE_VERSION,
+        peer_id: id_a.peer_id.clone(),
+        display_name: "A".into(),
+        bio: String::new(),
+        addrs: beacon_addrs.clone(),
+        port: 48001,
+        ts_ms: ts_beacon,
+        leaving: false,
+        sig: Some(id_a.sign("duolo-lan/beacon/v1", beacon_sig_in.as_bytes())),
+    });
+    let after_beacon = svc_b.snapshot().peers[0].clone();
+    assert_eq!(after_beacon.addrs, vec!["127.0.0.1:49999"]);
+    assert_eq!(after_beacon.learned_addrs, beacon_addrs);
+
+    // Clear manual override -> falls back to learned_addrs.
+    let after_clear = svc_b.update_peer_addr(&peer_a_id, "".into()).unwrap();
+    assert!(after_clear.peers[0].manual_addrs.is_empty());
+    assert_eq!(after_clear.peers[0].addrs, vec!["127.0.0.1:48001"]);
+
+    // Newer message updates learned_addrs; older message (ts_ms < latest) ignores stale sender_addrs.
+    let snap_b = svc_b.snapshot();
+    let t_new = now_ms();
+    let t_old = t_new - 5_000;
+    let env_new = id_a
+        .seal_envelope(
+            "n2-new",
+            &peer_b_id,
+            &id_a_raw_x_pk(&dir_b.path().join("lan/identity.json")),
+            1,
+            t_new,
+            &PlainPayload {
+                v: WIRE_VERSION,
+                kind: ExchangeKind::Chat,
+                text: "new".into(),
+                project_id: None,
+                reply_to_id: None,
+                file: None,
+                sender_addrs: vec!["127.0.0.1:50002".into()],
+                sender_port: 50002,
+            },
+        )
+        .unwrap();
+    svc_a
+        .direct_client()
+        .send_envelope(
+            &PeerTarget {
+                peer_id: peer_b_id.clone(),
+                addrs: vec![format!("127.0.0.1:{}", snap_b.card.port.unwrap())],
+                ed25519_pk: String::new(),
+                x25519_pk: String::new(),
+            },
+            &env_new,
+        )
+        .await
+        .unwrap();
+    assert_eq!(svc_b.snapshot().peers[0].addrs, vec!["127.0.0.1:50002"]);
+
+    let env_old = id_a
+        .seal_envelope(
+            "n2-old",
+            &peer_b_id,
+            &id_a_raw_x_pk(&dir_b.path().join("lan/identity.json")),
+            2,
+            t_old,
+            &PlainPayload {
+                v: WIRE_VERSION,
+                kind: ExchangeKind::Chat,
+                text: "old".into(),
+                project_id: None,
+                reply_to_id: None,
+                file: None,
+                sender_addrs: vec!["127.0.0.1:50001".into()],
+                sender_port: 50001,
+            },
+        )
+        .unwrap();
+    svc_a
+        .direct_client()
+        .send_envelope(
+            &PeerTarget {
+                peer_id: peer_b_id,
+                addrs: vec![format!("127.0.0.1:{}", snap_b.card.port.unwrap())],
+                ed25519_pk: String::new(),
+                x25519_pk: String::new(),
+            },
+            &env_old,
+        )
+        .await
+        .unwrap();
+    assert_eq!(svc_b.snapshot().peers[0].addrs, vec!["127.0.0.1:50002"], "stale sender_addrs must be ignored");
+}
+
+fn id_a_raw_x_pk(path: &Path) -> String {
+    let raw: duolo_lan::crypto::IdentityFile = duolo_core::store::load_json(path).unwrap();
+    LanIdentity::from_file(raw).unwrap().x25519_pk_b64().to_string()
+}
+
+#[tokio::test]
+async fn n7_re_pairing_preserves_sequence_state() {
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let svc_a = LanService::start_async(test_options(dir_a.path())).await.unwrap();
+    let svc_b = LanService::start_async(test_options(dir_b.path())).await.unwrap();
+    svc_a.set_enabled_async(true).await.unwrap();
+    svc_b.set_enabled_async(true).await.unwrap();
+    let inv1 = svc_b.create_invite().unwrap();
+    svc_a.redeem_invite_async(inv1.copy_text, None).await.unwrap();
+
+    let peer_a_id = svc_b.snapshot().peers[0].peer_id.clone();
+    let peer_b_id = svc_a.snapshot().peers[0].peer_id.clone();
+
+    for i in 0..3 {
+        let m = svc_a.send_message_async(&peer_b_id, ExchangeKind::Chat, format!("a->{i}"), None, None).await.unwrap();
+        wait_until(|| svc_b.get_exchange(&m.id).is_some()).await;
+    }
+    for i in 0..2 {
+        let m = svc_b.send_message_async(&peer_a_id, ExchangeKind::Chat, format!("b->{i}"), None, None).await.unwrap();
+        wait_until(|| svc_a.get_exchange(&m.id).is_some()).await;
+    }
+    assert_eq!(svc_a.snapshot().peers[0].tx_seq, 3);
+    assert_eq!(svc_b.snapshot().peers[0].rx_high_seq, 3);
+
+    // Re-pair same identities via Track B invite without unpairing.
+    let inv2 = svc_b.create_invite().unwrap();
+    svc_a.redeem_invite_async(inv2.copy_text, None).await.unwrap();
+
+    assert_eq!(svc_a.snapshot().peers[0].tx_seq, 3);
+    assert_eq!(svc_a.snapshot().peers[0].rx_high_seq, 2);
+    assert_eq!(svc_b.snapshot().peers[0].tx_seq, 2);
+    assert_eq!(svc_b.snapshot().peers[0].rx_high_seq, 3);
+
+    // Post-re-pair messages must deliver cleanly (not replay_rejected).
+    let after_a =
+        svc_a.send_message_async(&peer_b_id, ExchangeKind::Chat, "post-repair-a".into(), None, None).await.unwrap();
+    let after_b =
+        svc_b.send_message_async(&peer_a_id, ExchangeKind::Chat, "post-repair-b".into(), None, None).await.unwrap();
+    wait_until(|| svc_b.get_exchange(&after_a.id).is_some() && svc_a.get_exchange(&after_b.id).is_some()).await;
+}
+
+#[tokio::test]
+async fn n9_and_n10_and_n1_and_p1_16_draft_reply_guards_warnings_instance_id_and_error_codes() {
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let svc_a = LanService::start_async(test_options(dir_a.path())).await.unwrap();
+    let svc_b = LanService::start_async(test_options(dir_b.path())).await.unwrap();
+    svc_a.set_enabled_async(true).await.unwrap();
+    svc_b.set_enabled_async(true).await.unwrap();
+    let inv = svc_b.create_invite().unwrap();
+    svc_a.redeem_invite_async(inv.copy_text, None).await.unwrap();
+
+    // N1: instance_id stable within instance, changes across restart.
+    let id1 = svc_b.snapshot().instance_id;
+    assert!(!id1.is_empty());
+    assert_eq!(svc_b.snapshot().instance_id, id1);
+
+    let peer_b_id = svc_a.snapshot().peers[0].peer_id.clone();
+    let ask1 = svc_a.send_message_async(&peer_b_id, ExchangeKind::Ask, "Ask 1".into(), None, None).await.unwrap();
+    let ask2 = svc_a.send_message_async(&peer_b_id, ExchangeKind::Ask, "Ask 2".into(), None, None).await.unwrap();
+    wait_until(|| svc_b.get_exchange(&ask1.id).is_some() && svc_b.get_exchange(&ask2.id).is_some()).await;
+
+    // N10: dismiss ask2 -> send_draft_reply must fail with ExchangeResolved; stale expected_generation fails too.
+    svc_b.dismiss_exchange(&ask2.id).unwrap();
+    assert!(matches!(svc_b.send_draft_reply(&ask2.id, "late".into()), Err(LanError::ExchangeResolved(_))));
+    assert!(matches!(svc_b.dismiss_exchange(&ask2.id), Err(LanError::ExchangeResolved(_))));
+
+    let (_ex_ready, gen1) = svc_b.begin_triage(&ask1.id).unwrap();
+    assert!(matches!(
+        svc_b.send_draft_reply_checked(&ask1.id, "stale".into(), Some(gen1 + 99)),
+        Err(LanError::ExchangeResolved(_))
+    ));
+
+    // Restart B with failing transport to test N9 + P1-16 error_code ("max_retries_exceeded").
+    drop(svc_b);
+    let fail_transport = Arc::new(FlakyTransport { fail_first: 100, calls: AtomicUsize::new(0) });
+    let svc_b2 = LanService::start_with_transport(test_options(dir_b.path()), fail_transport).unwrap();
+    let id2 = svc_b2.snapshot().instance_id;
+    assert_ne!(id1, id2, "instance_id must change on restart");
+
+    let secret_draft = "Token ghp_0123456789abcdefghijABCDEFGHIJ012345";
+    let reply_res = svc_b2.send_draft_reply_checked(&ask1.id, secret_draft.into(), Some(1)).unwrap();
+
+    // N10: duplicate submission while Sent must fail with ExchangeResolved and allocate no new outbound.
+    assert!(matches!(svc_b2.send_draft_reply(&ask1.id, "dup".into()), Err(LanError::ExchangeResolved(_))));
+    assert!(matches!(svc_b2.dismiss_exchange(&ask1.id), Err(LanError::ExchangeResolved(_))));
+    let reply_count = svc_b2
+        .snapshot()
+        .exchanges
+        .iter()
+        .filter(|e| e.direction == ExchangeDirection::Outbound && e.reply_to_id.as_deref() == Some(ask1.id.as_str()))
+        .count();
+    assert_eq!(reply_count, 1);
+
+    // N9 + P1-16: after dead-lettering, error_code is "max_retries_exceeded" and redaction_warnings recomputed.
+    wait_until(|| svc_b2.get_exchange(&reply_res.outbound.id).is_some_and(|e| e.status == DeliveryStatus::Failed))
+        .await;
+    let failed_out = svc_b2.get_exchange(&reply_res.outbound.id).unwrap();
+    assert_eq!(failed_out.error_code.as_deref(), Some("max_retries_exceeded"));
+    let restored_ask = svc_b2.get_exchange(&ask1.id).unwrap();
+    assert_eq!(restored_ask.triage_status, TriageStatus::Failed);
+    assert!(restored_ask.redaction_warnings.iter().any(|w| w == "lan.redaction.secret"));
 }

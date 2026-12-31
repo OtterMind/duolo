@@ -48,21 +48,25 @@ impl LanHost {
         self.callbacks.lock().unwrap_or_else(|p| p.into_inner()).push(cb);
     }
 
+    /// Returns true if `lan.json` has `enabled: true`.
+    fn config_enabled(&self) -> bool {
+        let cfg_path = self.paths.lan_dir().join("lan.json");
+        std::fs::read(&cfg_path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<duolo_lan::LanConfig>(&b).ok())
+            .is_some_and(|c| c.enabled)
+    }
+
     /// Returns true if `lan.json` has `enabled: true` or `peers.json` has paired peers.
     pub fn should_warm(&self) -> bool {
         let lan_dir = self.paths.lan_dir();
-        let cfg_path = lan_dir.join("lan.json");
         let peers_path = lan_dir.join("peers.json");
-        let enabled = std::fs::read(&cfg_path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<duolo_lan::LanConfig>(&b).ok())
-            .is_some_and(|c| c.enabled);
         let has_peers = std::fs::read(&peers_path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .and_then(|v| v.get("peers").and_then(Value::as_array).map(|a| !a.is_empty()))
             .unwrap_or(false);
-        enabled || has_peers
+        self.config_enabled() || has_peers
     }
 
     /// Starts `LanService` automatically at host boot only if LAN was previously enabled or paired peers exist.
@@ -115,6 +119,8 @@ impl LanHost {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanSnapshotView {
+    #[serde(default)]
+    pub instance_id: String,
     #[serde(default)]
     pub revision: u64,
     pub enabled: bool,
@@ -208,6 +214,8 @@ pub struct LanExchangeView {
     pub created_at: u64,
     pub delivery_status: String,
     pub delivery_error: Option<String>,
+    #[serde(default)]
+    pub delivery_error_code: Option<String>,
     pub file_name: Option<String>,
     pub file_size: Option<u64>,
     pub file_path: Option<String>,
@@ -312,6 +320,7 @@ fn exchange_view(ex: LanExchange, peer_names: &HashMap<String, String>) -> LanEx
         created_at: ex.created_at,
         delivery_status: delivery_str(ex.status).to_string(),
         delivery_error: ex.error,
+        delivery_error_code: ex.error_code,
         file_name: ex.file_name,
         file_size: ex.file_size,
         file_path: ex.file_path,
@@ -344,6 +353,7 @@ fn snapshot_view(raw: RawSnapshot) -> LanSnapshotView {
         .count();
     let pending_count = incoming_pair_requests.len() + pending_exchanges;
     LanSnapshotView {
+        instance_id: raw.instance_id,
         revision: raw.revision,
         enabled: raw.enabled,
         online: raw.online,
@@ -408,11 +418,26 @@ pub fn update_profile(
     bio: String,
     allowed_projects: Vec<String>,
 ) -> Result<LanSnapshotView> {
+    if !host.lan.is_initialized() && (!host.lan.should_warm() || !host.lan.config_enabled()) {
+        match duolo_lan::update_disabled_config(
+            &host.paths().lan_dir(),
+            display_name.clone(),
+            bio.clone(),
+            allowed_projects.clone(),
+        ) {
+            Ok(snap) => return Ok(snapshot_view(snap)),
+            // If lan.json was externally enabled after checking disk, fall through to service().
+            Err(LanError::AlreadyRunning(_)) if host.lan.config_enabled() => {}
+            Err(err) => return Err(map_lan_err::<RawSnapshot>(Err(err)).unwrap_err()),
+        }
+    }
     Ok(snapshot_view(map_lan_err(host.lan.service()?.update_profile(display_name, bio, allowed_projects))?))
 }
 
-pub fn create_invite(host: &HostState) -> Result<LanInviteView> {
-    Ok(invite_view(map_lan_err(host.lan.service()?.create_invite())?))
+pub fn create_invite(host: &HostState) -> Result<LanSnapshotView> {
+    let svc = host.lan.service()?;
+    let _ = map_lan_err(svc.create_invite())?;
+    Ok(snapshot_view(svc.snapshot()))
 }
 
 pub fn redeem_invite(host: &HostState, payload: String, code: Option<String>) -> Result<LanSnapshotView> {
@@ -450,20 +475,20 @@ pub fn send_message(
     text: String,
     project_id: Option<String>,
     reply_to_id: Option<String>,
-) -> Result<LanExchangeView> {
+) -> Result<LanSnapshotView> {
     let svc = host.lan.service()?;
     let parsed_kind = match ExchangeKind::parse(&kind) {
         ExchangeKind::Unknown => return Err(UserError::LanInvalidExchangeKind { kind }.into()),
         other => other,
     };
-    let ex = map_lan_err(svc.send_message(&peer_id, parsed_kind, text, project_id, reply_to_id))?;
-    Ok(exchange_view(ex, &peer_names_map(&svc)))
+    let _ = map_lan_err(svc.send_message(&peer_id, parsed_kind, text, project_id, reply_to_id))?;
+    Ok(snapshot_view(svc.snapshot()))
 }
 
-pub fn send_file(host: &HostState, peer_id: String, path: String) -> Result<LanExchangeView> {
+pub fn send_file(host: &HostState, peer_id: String, path: String) -> Result<LanSnapshotView> {
     let svc = host.lan.service()?;
-    let ex = map_lan_err(svc.send_file(&peer_id, Path::new(&path)))?;
-    Ok(exchange_view(ex, &peer_names_map(&svc)))
+    let _ = map_lan_err(svc.send_file(&peer_id, Path::new(&path)))?;
+    Ok(snapshot_view(svc.snapshot()))
 }
 
 /// Runs an isolated, ephemeral, read-only triage session for an inbound peer exchange.
@@ -471,7 +496,7 @@ pub fn send_file(host: &HostState, peer_id: String, path: String) -> Result<LanE
 /// Produces an editable `draft_reply` plus local secret/path `redaction_warnings`; never
 /// auto-sends a reply, never creates visible tasks or git worktrees, and never injects
 /// peer content into the main Duolo Bot conversation.
-pub fn investigate_exchange(host: &HostState, exchange_id: String) -> Result<LanExchangeView> {
+pub fn investigate_exchange(host: &HostState, exchange_id: String) -> Result<LanSnapshotView> {
     // Refresh enabled-package snapshot outside the Engine lock (P1-13).
     host.refresh_packages();
     let svc = host.lan.service()?;
@@ -491,19 +516,18 @@ pub fn investigate_exchange(host: &HostState, exchange_id: String) -> Result<Lan
 
     match investigate(&host.engine, &req) {
         Ok(outcome) => {
-            if let Some(updated) = map_lan_err(svc.finish_triage(
+            let updated = map_lan_err(svc.finish_triage(
                 &exchange_id,
                 generation,
                 TriageStatus::Ready,
                 Some(outcome.draft_reply),
                 outcome.redaction_warnings,
                 None,
-            ))? {
-                return Ok(exchange_view(updated, &names));
+            ))?;
+            if updated.is_none() && svc.get_exchange(&exchange_id).is_none() {
+                return Err(UserError::LanExchangeNotFound { exchange: exchange_id }.into());
             }
-            let current =
-                svc.get_exchange(&exchange_id).ok_or(UserError::LanExchangeNotFound { exchange: exchange_id })?;
-            Ok(exchange_view(current, &names))
+            Ok(snapshot_view(svc.snapshot()))
         }
         Err(err) => {
             let detail = duolo_core::error::describe(&err);
@@ -574,6 +598,43 @@ fn with_mutating_service<T>(
 
 fn invalid_action(kind: &str, detail: impl Into<String>) -> anyhow::Error {
     UserError::ActionInvalid { kind: kind.into(), detail: detail.into() }.into()
+}
+
+fn latest_outbound_match(
+    snap: &LanSnapshotView,
+    peer: Option<&str>,
+    kind: &str,
+    reply_to_id: Option<&str>,
+    text: Option<&str>,
+) -> Option<(String, String)> {
+    snap.exchanges
+        .iter()
+        .rev()
+        .find(|e| {
+            e.direction == "outbound"
+                && e.kind == kind
+                && peer.is_none_or(|p| e.peer_id == p)
+                && reply_to_id.is_none_or(|id| e.reply_to_id.as_deref() == Some(id))
+                && text.is_none_or(|t| e.text == t)
+        })
+        .map(|e| (e.exchange_id.clone(), e.peer_id.clone()))
+}
+
+fn resolve_forwarded_file_path_from(raw: &str, cwd: &Path) -> String {
+    let path = Path::new(raw);
+    if path.is_absolute() {
+        raw.to_string()
+    } else {
+        cwd.join(path).to_string_lossy().into_owned()
+    }
+}
+
+fn resolve_forwarded_file_path(raw: &str) -> Result<String> {
+    if Path::new(raw).is_absolute() {
+        return Ok(raw.to_string());
+    }
+    let cwd = std::env::current_dir().context("cannot read the current directory")?;
+    Ok(resolve_forwarded_file_path_from(raw, &cwd))
 }
 
 fn format_peers_json(peers: impl IntoIterator<Item = (String, String, String, bool)>) -> Result<String> {
@@ -736,8 +797,11 @@ Params: {\"peer\": \"<peerId>\", \"question\": \"...\", \"project\": \"<optional
                 else {
                     return Ok(None);
                 };
-                let ex: LanExchangeView = serde_json::from_value(val)?;
-                Ok(Some((ex.exchange_id, ex.peer_id)))
+                let snap: LanSnapshotView = serde_json::from_value(val)?;
+                Ok(Some(
+                    latest_outbound_match(&snap, Some(&peer), "ask", None, Some(&question))
+                        .unwrap_or_else(|| (String::new(), peer.clone())),
+                ))
             },
         )?;
         Ok(tf("action.lanAskQueued", &[("id", &exchange_id), ("peer", &peer_id)]))
@@ -837,10 +901,8 @@ Params: {\"exchange\": \"<exchangeId>\", \"text\": \"...\"} or {\"peer\": \"<pee
                         return Ok(None);
                     };
                     let snap: LanSnapshotView = serde_json::from_value(val)?;
-                    if let Some(reply) = snap.exchanges.iter().rev().find(|e| {
-                        e.direction == "outbound" && e.kind == "reply" && e.reply_to_id.as_deref() == Some(ex_id)
-                    }) {
-                        return Ok(Some((reply.exchange_id.clone(), reply.peer_id.clone())));
+                    if let Some(found) = latest_outbound_match(&snap, None, "reply", Some(ex_id), None) {
+                        return Ok(Some(found));
                     }
                     let fallback_peer = peer.clone().unwrap_or_default();
                     return Ok(Some((ex_id.clone(), fallback_peer)));
@@ -860,8 +922,11 @@ Params: {\"exchange\": \"<exchangeId>\", \"text\": \"...\"} or {\"peer\": \"<pee
                 else {
                     return Ok(None);
                 };
-                let ex: LanExchangeView = serde_json::from_value(val)?;
-                Ok(Some((ex.exchange_id, ex.peer_id)))
+                let snap: LanSnapshotView = serde_json::from_value(val)?;
+                Ok(Some(
+                    latest_outbound_match(&snap, Some(peer_target), "reply", None, Some(&text))
+                        .unwrap_or_else(|| (String::new(), peer_target.to_string())),
+                ))
             },
         )?;
         Ok(tf("action.lanReplyQueued", &[("id", &reply_id), ("peer", &peer_id)]))
@@ -933,13 +998,20 @@ Params: {\"peer\": \"<peerId>\", \"path\": \"<file path>\"}."
                 Ok((ex.id, ex.peer_id))
             },
             |paths| {
-                let Some(val) =
-                    daemon_request(paths, "lan_send_file", &serde_json::json!({ "peerId": peer, "path": path }))?
+                let resolved_path = resolve_forwarded_file_path(&path)?;
+                let Some(val) = daemon_request(
+                    paths,
+                    "lan_send_file",
+                    &serde_json::json!({ "peerId": peer, "path": resolved_path }),
+                )?
                 else {
                     return Ok(None);
                 };
-                let ex: LanExchangeView = serde_json::from_value(val)?;
-                Ok(Some((ex.exchange_id, ex.peer_id)))
+                let snap: LanSnapshotView = serde_json::from_value(val)?;
+                Ok(Some(
+                    latest_outbound_match(&snap, Some(&peer), "file", None, None)
+                        .unwrap_or_else(|| (String::new(), peer.clone())),
+                ))
             },
         )?;
         Ok(tf("action.lanSendFileQueued", &[("id", &exchange_id), ("peer", &peer_id)]))
@@ -1026,7 +1098,7 @@ mod tests {
         assert!(!snap.online);
         assert!(!host.lan.is_initialized());
         assert!(!paths.lan_dir().join("identity.json").exists());
-        assert!(!paths.lan_dir().join("lan.lock").exists());
+        assert!(!duolo_lan::is_lan_locked(&paths.lan_dir()).unwrap());
 
         // Disabled lan.json with 0 paired peers: status still stays lazy and writes nothing.
         std::fs::create_dir_all(paths.lan_dir()).unwrap();
@@ -1039,7 +1111,7 @@ mod tests {
         assert!(!snap2.enabled);
         assert!(!host.lan.is_initialized());
         assert!(!paths.lan_dir().join("identity.json").exists());
-        assert!(!paths.lan_dir().join("lan.lock").exists());
+        assert!(!duolo_lan::is_lan_locked(&paths.lan_dir()).unwrap());
     }
 
     #[test]
@@ -1174,6 +1246,140 @@ mod tests {
         assert_eq!(updated.display_name, "Alice Bot");
         assert_eq!(updated.bio, "Rust helper");
         assert_eq!(updated.allowed_projects, vec!["shop".to_string()]);
+        assert!(!updated.enabled);
+        assert!(!updated.instance_id.is_empty());
+        assert!(!host.lan.is_initialized(), "updating profile while LAN is disabled must not initialize LanService");
+        assert!(!host.paths().lan_dir().join("identity.json").exists());
+        assert!(!duolo_lan::is_lan_locked(&host.paths().lan_dir()).unwrap());
+
+        // Subsequent readonly status reads back the persisted disabled config.
+        let reloaded: LanSnapshotView =
+            serde_json::from_value(crate::commands::dispatch(&host, "lan_status", json!(null)).unwrap().unwrap())
+                .unwrap();
+        assert_eq!(reloaded.display_name, "Alice Bot");
+        assert_eq!(reloaded.bio, "Rust helper");
+        assert_eq!(reloaded.allowed_projects, vec!["shop".to_string()]);
+        assert!(!reloaded.enabled);
+        assert!(!host.lan.is_initialized());
+    }
+
+    #[test]
+    fn disabled_update_profile_persists_without_starting_service_or_probing() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().join(".duolo"));
+        let engine = Engine::open(paths.clone()).unwrap();
+        let host = HostState::new(engine);
+
+        let updated = update_profile(&host, "Offline Bot".into(), "Local only".into(), vec!["p1".into()]).unwrap();
+        assert!(!host.lan.is_initialized());
+        assert!(!updated.enabled);
+        assert!(!updated.online);
+        assert!(updated.listen_port.is_none());
+        assert!(updated.candidate_ips.is_empty());
+        assert!(!updated.instance_id.is_empty());
+        assert_eq!(updated.display_name, "Offline Bot");
+        assert_eq!(updated.bio, "Local only");
+        assert_eq!(updated.allowed_projects, vec!["p1".to_string()]);
+        assert!(!paths.lan_dir().join("identity.json").exists());
+        assert!(!duolo_lan::is_lan_locked(&paths.lan_dir()).unwrap());
+
+        // Fresh HostState sees the persisted disabled profile without initializing LanService.
+        let fresh_host = HostState::new(Engine::open(paths).unwrap());
+        let fresh_snap = status(&fresh_host).unwrap();
+        assert!(!fresh_host.lan.is_initialized());
+        assert_eq!(fresh_snap.display_name, "Offline Bot");
+        assert_eq!(fresh_snap.bio, "Local only");
+        assert_eq!(fresh_snap.allowed_projects, vec!["p1".to_string()]);
+    }
+
+    #[test]
+    fn exchange_view_maps_delivery_error_code_and_snapshot_view_maps_instance_id() {
+        let raw = RawSnapshot {
+            instance_id: "inst-abc".into(),
+            revision: 7,
+            exchanges: vec![LanExchange {
+                id: "ex-1".into(),
+                peer_id: "peer-1".into(),
+                direction: ExchangeDirection::Outbound,
+                kind: ExchangeKind::Chat,
+                text: "hi".into(),
+                status: DeliveryStatus::Failed,
+                error: Some("peer unreachable".into()),
+                error_code: Some("peer_unreachable".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let view = snapshot_view(raw);
+        assert_eq!(view.instance_id, "inst-abc");
+        assert_eq!(view.revision, 7);
+        assert_eq!(view.exchanges.len(), 1);
+        assert_eq!(view.exchanges[0].delivery_error_code.as_deref(), Some("peer_unreachable"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn forwarded_cli_send_file_resolves_relative_path_against_cli_cwd() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixListener;
+
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().join("cli-cwd");
+        assert_eq!(
+            resolve_forwarded_file_path_from("notes/summary.md", &cwd),
+            cwd.join("notes/summary.md").to_string_lossy()
+        );
+        assert_eq!(resolve_forwarded_file_path_from("/abs/file.txt", &cwd), "/abs/file.txt");
+
+        let paths = Paths::at(dir.path().join(".duolo"));
+        let run_dir = paths.root().join("run");
+        duolo_core::private_dir::private_dir(&run_dir).unwrap();
+        let sock_path = run_dir.join("serve.sock");
+        let listener = UnixListener::bind(&sock_path).unwrap();
+
+        let captured_path = Arc::new(Mutex::new(None::<String>));
+        let captured_clone = captured_path.clone();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+            let req: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(req["method"], "lan_send_file");
+            *captured_clone.lock().unwrap() = req["params"]["path"].as_str().map(str::to_string);
+            let snap = snapshot_view(RawSnapshot {
+                instance_id: "daemon-1".into(),
+                revision: 3,
+                exchanges: vec![LanExchange {
+                    id: "ex-file-1".into(),
+                    peer_id: "peer-1".into(),
+                    direction: ExchangeDirection::Outbound,
+                    kind: ExchangeKind::File,
+                    file_name: Some("report.txt".into()),
+                    status: DeliveryStatus::Queued,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            let resp = serde_json::json!({ "jsonrpc": "2.0", "id": req["id"], "result": snap });
+            writeln!(stream, "{resp}").unwrap();
+        });
+
+        let mut cli_engine = Engine::open(paths).unwrap();
+        register_actions(&mut cli_engine, None);
+        let cli_engine = Mutex::new(cli_engine);
+        let out = run_direct(
+            &cli_engine,
+            "lan.send_file",
+            json!({ "peer": "peer-1", "path": "sub/report.txt" }),
+            None,
+            false,
+        )
+        .unwrap();
+        handle.join().unwrap();
+
+        let expected = std::env::current_dir().unwrap().join("sub/report.txt").to_string_lossy().into_owned();
+        assert_eq!(captured_path.lock().unwrap().as_deref(), Some(expected.as_str()));
+        assert!(out.contains("ex-file-1") || out == "action.lanSendFileQueued", "unexpected output: {out}");
     }
 
     #[cfg(unix)]
@@ -1230,7 +1436,9 @@ mod tests {
         let snap_b = set_enabled(&host_b, true).unwrap();
         update_profile(&host_b, "Peer B".into(), "Repo host".into(), vec![project_b.0.clone()]).unwrap();
 
-        let invite = create_invite(&host_b).unwrap();
+        let invite_snap = create_invite(&host_b).unwrap();
+        assert!(!invite_snap.instance_id.is_empty());
+        let invite = invite_snap.active_invite.expect("active invite");
         let port_b = snap_b.listen_port.unwrap();
         let pk = invite.payload.split_whitespace().nth(2).expect("invite payload includes pk");
         let payload = format!("127.0.0.1:{port_b} {} {pk}", invite.code);
@@ -1265,7 +1473,13 @@ mod tests {
         let inbound_id = inbound_id.expect("peer B should receive inbound ask");
         assert!(updates_b.load(Ordering::SeqCst) > 0);
 
-        let triaged = investigate_exchange(&host_b, inbound_id.clone()).unwrap();
+        let triaged_snap = investigate_exchange(&host_b, inbound_id.clone()).unwrap();
+        assert!(!triaged_snap.instance_id.is_empty());
+        let triaged = triaged_snap
+            .exchanges
+            .iter()
+            .find(|e| e.exchange_id == inbound_id)
+            .expect("triaged exchange present in snapshot");
         assert_eq!(triaged.triage_status, "ready");
         assert!(triaged.triage_generation >= 1);
         assert!(triaged.draft_reply.as_deref().unwrap_or_default().contains("auth uses JWT"));
@@ -1281,6 +1495,12 @@ mod tests {
             .exchanges
             .iter()
             .any(|e| e.direction == "outbound" && e.kind == "reply" && e.reply_to_id.as_deref() == Some(&inbound_id)));
+
+        // Versioned send_message returns LanSnapshotView with incremented revision and instance_id.
+        let msg_snap = send_message(&host_a, snap_b.peer_id.clone(), "chat".into(), "Ping".into(), None, None).unwrap();
+        assert!(!msg_snap.instance_id.is_empty());
+        assert!(msg_snap.revision > 0);
+        assert!(msg_snap.exchanges.iter().any(|e| e.direction == "outbound" && e.kind == "chat" && e.text == "Ping"));
 
         // Late triage completion for an already-sent ask must be ignored and never resurrect it.
         let svc_b = host_b.lan.service().unwrap();

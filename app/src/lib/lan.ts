@@ -60,13 +60,34 @@ export function clearLanDraft(exchangeId: string) {
   exchangeDrafts.delete(exchangeId);
 }
 
+function hasDeliveryRegression(next: LanSnapshot, current: LanSnapshot): boolean {
+  if (current.instanceId && next.instanceId && current.instanceId !== next.instanceId) {
+    return false;
+  }
+  const currentById = new Map(current.exchanges.map((ex) => [ex.exchangeId, ex]));
+  return next.exchanges.some((ex) => {
+    const prev = currentById.get(ex.exchangeId);
+    return (
+      prev?.deliveryStatus === "delivered" &&
+      (ex.deliveryStatus === "queued" || ex.deliveryStatus === "sending")
+    );
+  });
+}
+
 function isStaleSnapshot(next: LanSnapshot, current: LanSnapshot | null): boolean {
-  return (
-    current != null &&
+  if (!current) return false;
+  // Reset the revision watermark when the host restarts with a fresh instanceId.
+  if (current.instanceId && next.instanceId && current.instanceId !== next.instanceId) {
+    return false;
+  }
+  if (
     typeof current.revision === "number" &&
     typeof next.revision === "number" &&
     next.revision < current.revision
-  );
+  ) {
+    return true;
+  }
+  return hasDeliveryRegression(next, current);
 }
 
 /** Updates the cached LAN snapshot immediately from an authoritative IPC response. */
@@ -93,6 +114,12 @@ export function applyLanExchange(exchange: LanExchangeView): LanExchangeView {
     typeof existing.triageGeneration === "number" &&
     typeof exchange.triageGeneration === "number" &&
     exchange.triageGeneration < existing.triageGeneration
+  ) {
+    return existing;
+  }
+  if (
+    existing?.deliveryStatus === "delivered" &&
+    (exchange.deliveryStatus === "queued" || exchange.deliveryStatus === "sending")
   ) {
     return existing;
   }

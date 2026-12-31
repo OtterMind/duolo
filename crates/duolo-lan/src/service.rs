@@ -288,12 +288,17 @@ impl LanService {
     }
 
     pub fn update_peer_addr(&self, peer_id: &str, addr: String) -> Result<LanSnapshot, LanError> {
-        let parsed = parse_target_addrs(&addr)?;
+        let trimmed = addr.trim();
+        let parsed = if trimmed.is_empty() { None } else { Some(parse_target_addrs(trimmed)?) };
         let mut st = self.state.write().unwrap_or_else(|p| p.into_inner());
         let Some(peer) = st.peers.peers.iter_mut().find(|p| p.peer_id == peer_id) else {
             return Err(LanError::PeerNotFound(peer_id.to_string()));
         };
-        peer.addrs = parsed;
+        match parsed {
+            Some(addrs) => peer.manual_addrs = addrs,
+            None => peer.manual_addrs.clear(),
+        }
+        peer.refresh_effective_addrs();
         save_peers(&st.paths.peers_file(), &st.peers)?;
         st.bump_revision();
         st.emit(LanEvent::StateChanged);
@@ -429,7 +434,20 @@ impl LanService {
     }
 
     pub fn send_draft_reply(&self, exchange_id: &str, text: String) -> Result<DraftReplyResult, LanError> {
-        let res = self.state.write().unwrap_or_else(|p| p.into_inner()).send_draft_reply_tx(exchange_id, text)?;
+        self.send_draft_reply_checked(exchange_id, text, None)
+    }
+
+    pub fn send_draft_reply_checked(
+        &self,
+        exchange_id: &str,
+        text: String,
+        expected_generation: Option<u64>,
+    ) -> Result<DraftReplyResult, LanError> {
+        let res = self.state.write().unwrap_or_else(|p| p.into_inner()).send_draft_reply_tx(
+            exchange_id,
+            text,
+            expected_generation,
+        )?;
         self.outbox_wake.notify_one();
         Ok(res)
     }
@@ -505,6 +523,7 @@ impl LanService {
             created_at: now,
             updated_at: now,
             last_error: None,
+            last_error_code: None,
             envelope: Some(envelope),
             file_meta: None,
         };
@@ -519,6 +538,7 @@ impl LanService {
             created_at: now,
             status: DeliveryStatus::Queued,
             error: None,
+            error_code: None,
             file_name: None,
             file_size: None,
             file_sha256: None,
@@ -792,7 +812,10 @@ async fn execute_redeem_invite(
         bio: accepted.bio,
         ed25519_pk: challenge.inviter_ed_pk,
         x25519_pk: challenge.inviter_x_pk,
-        addrs: peer_addrs,
+        addrs: peer_addrs.clone(),
+        manual_addrs: Vec::new(),
+        learned_addrs: peer_addrs,
+        last_msg_ts_ms: 0,
         paired_at: now,
         last_seen: now,
         online: true,
@@ -973,7 +996,6 @@ async fn execute_respond_pair(
     }
 
     let mut st = state.write().unwrap_or_else(|p| p.into_inner());
-    st.pair_requests.remove(request_id);
     if pending.view.direction == PairRequestDirection::Incoming && accept {
         let now = now_ms();
         let peer = PeerRecord {
@@ -982,7 +1004,10 @@ async fn execute_respond_pair(
             bio: pending.view.bio,
             ed25519_pk: pending.ed25519_pk,
             x25519_pk: pending.x25519_pk,
-            addrs: pending.view.addrs,
+            addrs: pending.view.addrs.clone(),
+            manual_addrs: Vec::new(),
+            learned_addrs: pending.view.addrs,
+            last_msg_ts_ms: 0,
             paired_at: now,
             last_seen: now,
             online: true,
@@ -990,7 +1015,9 @@ async fn execute_respond_pair(
             rx_high_seq: 0,
         };
         st.upsert_paired_peer(peer).map_err(|(_, _, m)| LanError::Other(anyhow::anyhow!(m)))?;
+        st.pair_requests.remove(request_id);
     } else {
+        st.pair_requests.remove(request_id);
         st.bump_revision();
         st.emit(LanEvent::StateChanged);
     }
@@ -1057,6 +1084,7 @@ async fn execute_queue_file(
         created_at: now,
         updated_at: now,
         last_error: None,
+        last_error_code: None,
         envelope: Some(envelope),
         file_meta: Some(file_meta),
     };
@@ -1071,6 +1099,7 @@ async fn execute_queue_file(
         created_at: now,
         status: DeliveryStatus::Queued,
         error: None,
+        error_code: None,
         file_name: Some(file_name),
         file_size: Some(file_size),
         file_sha256: Some(file_sha256),

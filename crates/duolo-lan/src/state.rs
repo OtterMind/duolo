@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use duolo_core::store::load_json;
@@ -25,8 +26,8 @@ use crate::protocol::{
 };
 use crate::store::{
     load_config, load_dedup, load_exchanges, load_or_create_identity, load_outbox, load_peers, load_revoked, now_ms,
-    save_dedup, save_exchanges, save_outbox, save_peers, save_revoked, DedupFile, ExchangesFile, LanPaths, OutboxFile,
-    OutboxItem, PeersFile, RevokedFile,
+    save_config, save_dedup, save_exchanges, save_outbox, save_peers, save_revoked, try_acquire_lan_lock, DedupFile,
+    ExchangesFile, LanPaths, OutboxFile, OutboxItem, PeersFile, RevokedFile,
 };
 use crate::types::{
     BotCard, DeliveryStatus, DiscoveredPeer, DraftReplyResult, ExchangeDirection, ExchangeKind, LanConfig, LanEvent,
@@ -36,6 +37,7 @@ use crate::types::{
 
 const PAIR_REQUEST_TTL_MS: u64 = 10 * 60 * 1000;
 const MAX_PENDING_PAIR_REQUESTS: usize = 32;
+const MAX_COMPLETED_PAIR_DECISIONS: usize = 128;
 const MAX_INVITE_CHALLENGES: usize = 32;
 const MAX_DISCOVERED_PEERS: usize = 256;
 const CHALLENGE_TTL_SECS: u64 = 120;
@@ -84,6 +86,15 @@ pub(crate) struct PendingPair {
     pub view: PairRequestView,
     pub ed25519_pk: String,
     pub x25519_pk: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CompletedPairDecision {
+    pub peer_id: String,
+    pub ed25519_pk: String,
+    pub x25519_pk: String,
+    pub accepted: bool,
+    pub expires_at: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -142,6 +153,10 @@ pub(crate) struct LanCoreState {
     pub pair_requests: HashMap<String, PendingPair>,
     pub active_invite: Option<ActiveInvite>,
     pub invite_challenges: HashMap<String, PendingInviteChallenge>,
+    pub completed_pair_decisions: HashMap<String, CompletedPairDecision>,
+    pub ancillary_peers_dirty: bool,
+    pub ancillary_dedup_dirty: bool,
+    pub instance_id: String,
     pub revision: u64,
     pub event_tx: broadcast::Sender<LanEvent>,
     pub callbacks: Vec<EventCallback>,
@@ -152,11 +167,51 @@ impl LanCoreState {
         let paths = LanPaths::new(&options.data_dir);
         let identity = load_or_create_identity(&paths.identity_file())?;
         let config = load_config(&paths.config_file())?;
-        let peers = load_peers(&paths.peers_file())?;
+        let mut peers = load_peers(&paths.peers_file())?;
         let revoked = load_revoked(&paths.revoked_file())?;
         let mut exchanges = load_exchanges(&paths.exchanges_file())?;
         let mut outbox = load_outbox(&paths.outbox_file())?;
         let mut dedup = load_dedup(&paths.dedup_file())?;
+
+        // Reconcile any unpair that succeeded in writing revoked.json before updating peers/outbox.
+        let mut peers_dirty = false;
+        let mut revoked_peer_ids = HashSet::new();
+        let before_peers = peers.peers.len();
+        peers.peers.retain(|p| {
+            if revoked.is_revoked(Some(&p.peer_id), Some(&p.ed25519_pk), Some(&p.x25519_pk)) {
+                revoked_peer_ids.insert(p.peer_id.clone());
+                false
+            } else {
+                true
+            }
+        });
+        if peers.peers.len() != before_peers {
+            peers_dirty = true;
+        }
+        let mut revoked_ex_dirty = false;
+        let mut revoked_out_dirty = false;
+        if !revoked_peer_ids.is_empty() {
+            let mut cancelled_ids = Vec::new();
+            outbox.items.retain(|item| {
+                if revoked_peer_ids.contains(&item.peer_id) || revoked.is_revoked(Some(&item.peer_id), None, None) {
+                    cancelled_ids.push(item.id.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            if !cancelled_ids.is_empty() {
+                revoked_out_dirty = true;
+                for ex in &mut exchanges.exchanges {
+                    if cancelled_ids.contains(&ex.id) && ex.status != DeliveryStatus::Delivered {
+                        ex.status = DeliveryStatus::Failed;
+                        ex.error = Some("peer unpaired".into());
+                        ex.error_code = Some("peer_unpaired".into());
+                        revoked_ex_dirty = true;
+                    }
+                }
+            }
+        }
 
         let (exchanges_dirty, outbox_dirty) = reconcile_exchanges_and_outbox(&mut exchanges, &mut outbox);
         let inbound_ids: HashSet<(String, String)> = exchanges
@@ -167,10 +222,13 @@ impl LanCoreState {
             .collect();
         let dedup_dirty = dedup.reconcile_with_exchanges(&inbound_ids);
 
-        if outbox_dirty {
+        if peers_dirty {
+            save_peers(&paths.peers_file(), &peers)?;
+        }
+        if outbox_dirty || revoked_out_dirty {
             save_outbox(&paths.outbox_file(), &outbox)?;
         }
-        if exchanges_dirty {
+        if exchanges_dirty || revoked_ex_dirty {
             save_exchanges(&paths.exchanges_file(), &exchanges)?;
         }
         if dedup_dirty {
@@ -194,6 +252,10 @@ impl LanCoreState {
             pair_requests: HashMap::new(),
             active_invite: None,
             invite_challenges: HashMap::new(),
+            completed_pair_decisions: HashMap::new(),
+            ancillary_peers_dirty: false,
+            ancillary_dedup_dirty: false,
+            instance_id: Uuid::new_v4().to_string(),
             revision: 1,
             event_tx,
             callbacks: Vec::new(),
@@ -212,6 +274,9 @@ impl LanCoreState {
     }
 
     pub fn candidate_ips(&self) -> Vec<String> {
+        if !self.config.enabled {
+            return Vec::new();
+        }
         if let Some(override_ips) = &self.options.candidate_ips_override {
             return override_ips.clone();
         }
@@ -239,13 +304,14 @@ impl LanCoreState {
     }
 
     pub fn bot_card(&self) -> BotCard {
+        let enabled = self.config.enabled;
         BotCard {
             peer_id: self.identity.peer_id.clone(),
             display_name: self.config.display_name.clone(),
             bio: self.config.bio.clone(),
-            online: self.config.enabled && self.listen_port.is_some(),
-            port: self.listen_port,
-            candidate_ips: self.candidate_ips(),
+            online: enabled && self.listen_port.is_some(),
+            port: if enabled { self.listen_port } else { None },
+            candidate_ips: if enabled { self.candidate_ips() } else { Vec::new() },
         }
     }
 
@@ -288,6 +354,7 @@ impl LanCoreState {
         }
 
         LanSnapshot {
+            instance_id: self.instance_id.clone(),
             revision: self.revision,
             enabled: self.config.enabled,
             online: self.config.enabled && self.listen_port.is_some(),
@@ -303,6 +370,13 @@ impl LanCoreState {
     }
 
     pub fn prune_expired(&mut self, now: u64) -> bool {
+        if self.ancillary_peers_dirty && save_peers(&self.paths.peers_file(), &self.peers).is_ok() {
+            self.ancillary_peers_dirty = false;
+        }
+        if self.ancillary_dedup_dirty && save_dedup(&self.paths.dedup_file(), &self.dedup).is_ok() {
+            self.ancillary_dedup_dirty = false;
+        }
+
         let before_reqs = self.pair_requests.len();
         let before_disc = self.discovered.len();
         let had_invite = self.active_invite.is_some();
@@ -314,6 +388,7 @@ impl LanCoreState {
             self.active_invite = None;
         }
         self.invite_challenges.retain(|_, c| c.created_at.elapsed() <= Duration::from_secs(CHALLENGE_TTL_SECS));
+        self.completed_pair_decisions.retain(|_, d| d.expires_at > now);
 
         let peer_online_ttl_ms = u64::try_from(self.options.beacon_interval.as_millis())
             .unwrap_or(5_000)
@@ -336,6 +411,7 @@ impl LanCoreState {
             || self.online_peers.len() != before_online;
         if changed {
             self.bump_revision();
+            self.emit(LanEvent::StateChanged);
         }
         changed
     }
@@ -404,19 +480,23 @@ impl LanCoreState {
             let was_online = self.online_peers.contains(&beacon.peer_id);
             self.online_peers.insert(beacon.peer_id.clone());
             let valid_addrs = filter_valid_socket_addrs(&beacon.addrs);
-            let mut addrs_changed = false;
+            let mut learned_changed = false;
+            let mut effective_changed = false;
             {
                 let paired = &mut self.peers.peers[paired_idx];
                 paired.last_seen = now;
-                if !valid_addrs.is_empty() && paired.addrs != valid_addrs {
-                    paired.addrs = valid_addrs;
-                    addrs_changed = true;
+                if !valid_addrs.is_empty() && paired.learned_addrs != valid_addrs {
+                    let prev_effective = paired.addrs.clone();
+                    paired.learned_addrs = valid_addrs;
+                    paired.refresh_effective_addrs();
+                    learned_changed = true;
+                    effective_changed = paired.addrs != prev_effective;
                 }
             }
-            if addrs_changed {
-                let _ = save_peers(&self.paths.peers_file(), &self.peers);
+            if learned_changed && save_peers(&self.paths.peers_file(), &self.peers).is_err() {
+                self.ancillary_peers_dirty = true;
             }
-            if !was_online || addrs_changed {
+            if !was_online || effective_changed {
                 self.bump_revision();
                 self.emit(LanEvent::StateChanged);
             }
@@ -428,7 +508,7 @@ impl LanCoreState {
             return;
         }
 
-        self.discovered.retain(|_, d| now.saturating_sub(d.last_seen) <= DISCOVERY_STALE_MS);
+        self.prune_expired(now);
         if !self.discovered.contains_key(&beacon.peer_id) && self.discovered.len() >= MAX_DISCOVERED_PEERS {
             return;
         }
@@ -443,7 +523,12 @@ impl LanCoreState {
             last_seen: now,
             already_paired: false,
         };
-        let changed = self.discovered.get(&beacon.peer_id) != Some(&entry);
+        let changed = self.discovered.get(&beacon.peer_id).is_none_or(|prev| {
+            prev.display_name != entry.display_name
+                || prev.bio != entry.bio
+                || prev.addrs != entry.addrs
+                || prev.port != entry.port
+        });
         self.discovered.insert(beacon.peer_id.clone(), entry.clone());
         if changed {
             self.bump_revision();
@@ -633,7 +718,10 @@ impl LanCoreState {
             bio: proof.bio,
             ed25519_pk: proof.ed25519_pk,
             x25519_pk: proof.x25519_pk,
-            addrs: proof.addrs,
+            addrs: proof.addrs.clone(),
+            manual_addrs: Vec::new(),
+            learned_addrs: proof.addrs,
+            last_msg_ts_ms: 0,
             paired_at: now,
             last_seen: now,
             online: true,
@@ -778,11 +866,43 @@ impl LanCoreState {
         let now = now_ms();
         self.prune_expired(now);
         let Some(pending) = self.pair_requests.get(&decision.request_id).cloned() else {
+            if let Some(completed) = self.completed_pair_decisions.get(&decision.request_id).cloned() {
+                if completed.expires_at <= now {
+                    self.completed_pair_decisions.remove(&decision.request_id);
+                    return Err((410, "expired", "pair request expired".into()));
+                }
+                if completed.peer_id != decision.from_peer_id {
+                    return Err((403, "signature_invalid", "peer mismatch".into()));
+                }
+                if self.is_revoked_peer(
+                    Some(&completed.peer_id),
+                    Some(&completed.ed25519_pk),
+                    Some(&completed.x25519_pk),
+                ) {
+                    return Err((403, "revoked", "peer key is revoked".into()));
+                }
+                if completed.accepted != decision.accepted {
+                    return Err((409, "conflict", "pair decision already completed".into()));
+                }
+                let sig_bytes = pair_decision_sig_bytes(
+                    &decision.request_id,
+                    &decision.from_peer_id,
+                    decision.accepted,
+                    &decision.addrs,
+                    decision.port,
+                    decision.ts_ms,
+                );
+                if verify_b64(&completed.ed25519_pk, "duolo-lan/pair-decision/v1", &sig_bytes, &decision.sig).is_err() {
+                    return Err((403, "signature_invalid", "invalid decision signature".into()));
+                }
+                return Ok(());
+            }
             return Err((404, "not_found", "pair request not found".into()));
         };
         if pending.view.expires_at <= now {
             self.pair_requests.remove(&decision.request_id);
             self.bump_revision();
+            self.emit(LanEvent::StateChanged);
             return Err((410, "expired", "pair request expired".into()));
         }
         if pending.view.direction != PairRequestDirection::Outgoing {
@@ -806,6 +926,13 @@ impl LanCoreState {
             return Err((403, "signature_invalid", "invalid decision signature".into()));
         }
 
+        let completed = CompletedPairDecision {
+            peer_id: pending.view.peer_id.clone(),
+            ed25519_pk: pending.ed25519_pk.clone(),
+            x25519_pk: pending.x25519_pk.clone(),
+            accepted: decision.accepted,
+            expires_at: now + PAIR_REQUEST_TTL_MS,
+        };
         self.pair_requests.remove(&decision.request_id);
         if decision.accepted {
             let valid_addrs = filter_valid_socket_addrs(&decision.addrs);
@@ -816,7 +943,10 @@ impl LanCoreState {
                 bio: pending.view.bio,
                 ed25519_pk: pending.ed25519_pk,
                 x25519_pk: pending.x25519_pk,
-                addrs,
+                addrs: addrs.clone(),
+                manual_addrs: Vec::new(),
+                learned_addrs: addrs,
+                last_msg_ts_ms: 0,
                 paired_at: now,
                 last_seen: now,
                 online: true,
@@ -828,17 +958,41 @@ impl LanCoreState {
             self.bump_revision();
             self.emit(LanEvent::StateChanged);
         }
+        if self.completed_pair_decisions.len() >= MAX_COMPLETED_PAIR_DECISIONS {
+            if let Some(oldest_key) =
+                self.completed_pair_decisions.iter().min_by_key(|(_, d)| d.expires_at).map(|(k, _)| k.clone())
+            {
+                self.completed_pair_decisions.remove(&oldest_key);
+            }
+        }
+        self.completed_pair_decisions.insert(decision.request_id, completed);
         Ok(())
     }
 
-    pub fn upsert_paired_peer(&mut self, peer: PeerRecord) -> Result<(), (u16, &'static str, String)> {
+    pub fn upsert_paired_peer(&mut self, mut peer: PeerRecord) -> Result<(), (u16, &'static str, String)> {
         if self.is_revoked_peer(Some(&peer.peer_id), Some(&peer.ed25519_pk), Some(&peer.x25519_pk)) {
             return Err((403, "revoked", "peer key is revoked".into()));
         }
         let prev_peers = self.peers.clone();
         if let Some(existing) = self.peers.peers.iter_mut().find(|p| p.peer_id == peer.peer_id) {
+            peer.tx_seq = existing.tx_seq.max(peer.tx_seq);
+            peer.rx_high_seq = existing.rx_high_seq.max(peer.rx_high_seq);
+            peer.last_msg_ts_ms = existing.last_msg_ts_ms.max(peer.last_msg_ts_ms);
+            if existing.paired_at > 0 {
+                peer.paired_at = existing.paired_at;
+            }
+            peer.manual_addrs = existing.manual_addrs.clone();
+            if peer.learned_addrs.is_empty() {
+                peer.learned_addrs =
+                    if !peer.addrs.is_empty() { peer.addrs.clone() } else { existing.learned_addrs.clone() };
+            }
+            peer.refresh_effective_addrs();
             *existing = peer.clone();
         } else {
+            if peer.learned_addrs.is_empty() && !peer.addrs.is_empty() {
+                peer.learned_addrs = peer.addrs.clone();
+            }
+            peer.refresh_effective_addrs();
             self.peers.peers.push(peer.clone());
         }
         if let Err(e) = save_peers(&self.paths.peers_file(), &self.peers) {
@@ -929,6 +1083,7 @@ impl LanCoreState {
             created_at: now,
             status: DeliveryStatus::Received,
             error: None,
+            error_code: None,
             file_name,
             file_size,
             file_sha256,
@@ -940,7 +1095,7 @@ impl LanCoreState {
             triage_generation: 0,
         };
 
-        // Persist durable exchange BEFORE persisting dedup receipt.
+        // Persist durable exchange BEFORE persisting ancillary peers/dedup receipts.
         let mut next_exchanges = self.exchanges.clone();
         next_exchanges.exchanges.push(exchange.clone());
         save_exchanges(&self.paths.exchanges_file(), &next_exchanges)?;
@@ -949,18 +1104,33 @@ impl LanCoreState {
         if let Some(peer) = self.peers.peers.iter_mut().find(|p| p.peer_id == env.from_peer_id) {
             peer.last_seen = now;
             peer.rx_high_seq = peer.rx_high_seq.max(env.counter);
-            if !sender_addrs.is_empty() && peer.addrs != sender_addrs {
-                peer.addrs = sender_addrs;
+            if env.ts_ms >= peer.last_msg_ts_ms {
+                peer.last_msg_ts_ms = env.ts_ms;
+                if !sender_addrs.is_empty() && peer.learned_addrs != sender_addrs {
+                    peer.learned_addrs = sender_addrs;
+                    peer.refresh_effective_addrs();
+                }
             }
             self.online_peers.insert(peer.peer_id.clone());
-            save_peers(&self.paths.peers_file(), &self.peers)?;
+            if let Err(err) = save_peers(&self.paths.peers_file(), &self.peers) {
+                eprintln!("lan: ancillary peers save failed after inbound commit: {err:#}");
+                self.ancillary_peers_dirty = true;
+            } else {
+                self.ancillary_peers_dirty = false;
+            }
         }
 
         if self.dedup.insert_with_counter(&env.from_peer_id, &env.message_id, env.counter, now) {
-            save_dedup(&self.paths.dedup_file(), &self.dedup)?;
+            if let Err(err) = save_dedup(&self.paths.dedup_file(), &self.dedup) {
+                eprintln!("lan: ancillary dedup save failed after inbound commit: {err:#}");
+                self.ancillary_dedup_dirty = true;
+            } else {
+                self.ancillary_dedup_dirty = false;
+            }
         }
         self.bump_revision();
         self.emit(LanEvent::ExchangeAdded(exchange.clone()));
+        self.emit(LanEvent::StateChanged);
         Ok(("delivered", Some(exchange)))
     }
 
@@ -990,6 +1160,7 @@ impl LanCoreState {
             if cancelled_ids.contains(&ex.id) && ex.status != DeliveryStatus::Delivered {
                 ex.status = DeliveryStatus::Failed;
                 ex.error = Some("peer unpaired".into());
+                ex.error_code = Some("peer_unpaired".into());
                 if ex.kind == ExchangeKind::Reply {
                     if let Some(ask_id) = &ex.reply_to_id {
                         ask_ids_to_restore.push(ask_id.clone());
@@ -1001,19 +1172,31 @@ impl LanCoreState {
             restore_failed_reply_ask(&mut next_exchanges.exchanges, &ask_id, "peer unpaired");
         }
 
+        // Persist in crash-recoverable order and immediately sync in-memory state with each
+        // committed file so partial failure can never resurrect deleted peer/outbox records.
         save_revoked(&self.paths.revoked_file(), &next_revoked)?;
-        save_peers(&self.paths.peers_file(), &next_peers)?;
-        save_outbox(&self.paths.outbox_file(), &next_outbox)?;
-        save_exchanges(&self.paths.exchanges_file(), &next_exchanges)?;
-
         self.revoked = next_revoked;
+
+        save_peers(&self.paths.peers_file(), &next_peers)?;
         self.peers = next_peers;
-        self.outbox = next_outbox;
-        self.exchanges = next_exchanges;
         self.online_peers.remove(peer_id);
         self.peer_beacon_ts.remove(peer_id);
         self.discovered.remove(peer_id);
         self.pair_requests.retain(|_, req| req.view.peer_id != peer_id);
+
+        if let Err(err) = save_outbox(&self.paths.outbox_file(), &next_outbox) {
+            self.bump_revision();
+            self.emit(LanEvent::PeerUnpaired { peer_id: peer_id.to_string() });
+            return Err(err.into());
+        }
+        self.outbox = next_outbox;
+
+        if let Err(err) = save_exchanges(&self.paths.exchanges_file(), &next_exchanges) {
+            self.bump_revision();
+            self.emit(LanEvent::PeerUnpaired { peer_id: peer_id.to_string() });
+            return Err(err.into());
+        }
+        self.exchanges = next_exchanges;
 
         self.bump_revision();
         self.emit(LanEvent::PeerUnpaired { peer_id: peer_id.to_string() });
@@ -1135,7 +1318,12 @@ impl LanCoreState {
         Ok(updated)
     }
 
-    pub fn send_draft_reply_tx(&mut self, exchange_id: &str, text: String) -> Result<DraftReplyResult, LanError> {
+    pub fn send_draft_reply_tx(
+        &mut self,
+        exchange_id: &str,
+        text: String,
+        expected_generation: Option<u64>,
+    ) -> Result<DraftReplyResult, LanError> {
         if !self.config.enabled {
             return Err(LanError::Disabled);
         }
@@ -1143,6 +1331,14 @@ impl LanCoreState {
             let Some(ask) = self.exchanges.exchanges.iter().find(|e| e.id == exchange_id) else {
                 return Err(LanError::ExchangeNotFound(exchange_id.to_string()));
             };
+            if matches!(ask.triage_status, TriageStatus::Sent | TriageStatus::Dismissed) {
+                return Err(LanError::ExchangeResolved(exchange_id.to_string()));
+            }
+            if let Some(expected_gen) = expected_generation {
+                if ask.triage_generation != expected_gen {
+                    return Err(LanError::ExchangeResolved(exchange_id.to_string()));
+                }
+            }
             ask.peer_id.clone()
         };
         if self.is_revoked_peer(Some(&peer_id), None, None) {
@@ -1197,6 +1393,7 @@ impl LanCoreState {
             created_at: now,
             updated_at: now,
             last_error: None,
+            last_error_code: None,
             envelope: Some(envelope),
             file_meta: None,
         };
@@ -1211,6 +1408,7 @@ impl LanCoreState {
             created_at: now,
             status: DeliveryStatus::Queued,
             error: None,
+            error_code: None,
             file_name: None,
             file_size: None,
             file_sha256: None,
@@ -1262,8 +1460,11 @@ impl LanCoreState {
     }
 
     pub fn dismiss_exchange(&mut self, exchange_id: &str) -> Result<LanSnapshot, LanError> {
-        if !self.exchanges.exchanges.iter().any(|e| e.id == exchange_id) {
+        let Some(current) = self.exchanges.exchanges.iter().find(|e| e.id == exchange_id) else {
             return Err(LanError::ExchangeNotFound(exchange_id.to_string()));
+        };
+        if matches!(current.triage_status, TriageStatus::Sent | TriageStatus::Dismissed) {
+            return Err(LanError::ExchangeResolved(exchange_id.to_string()));
         }
         let mut next_exchanges = self.exchanges.clone();
         let ex = next_exchanges.exchanges.iter_mut().find(|e| e.id == exchange_id).unwrap();
@@ -1276,6 +1477,41 @@ impl LanCoreState {
         self.emit(LanEvent::ExchangeUpdated(updated));
         Ok(self.snapshot())
     }
+}
+
+static READONLY_INSTANCE_ID: OnceLock<String> = OnceLock::new();
+
+fn readonly_instance_id() -> String {
+    READONLY_INSTANCE_ID.get_or_init(|| Uuid::new_v4().to_string()).clone()
+}
+
+/// Updates `display_name`, `bio`, and `allowed_projects` directly in `lan.json` ONLY when
+/// `lan.json` has `enabled == false` and no active [`LanService`] holds `lan.lock`.
+///
+/// Returns `Err(LanError::AlreadyRunning)` if `lan.lock` is held or `enabled == true`.
+/// Does not create `identity.json`, start `LanService`, or probe interfaces/UDP sockets.
+pub fn update_disabled_config(
+    lan_dir: &Path,
+    display_name: String,
+    bio: String,
+    allowed_projects: Vec<String>,
+) -> Result<LanSnapshot, LanError> {
+    let _owner_lock =
+        try_acquire_lan_lock(lan_dir)?.ok_or_else(|| LanError::AlreadyRunning(lan_dir.display().to_string()))?;
+    let paths = LanPaths::new(lan_dir);
+    let mut config: LanConfig =
+        if paths.config_file().exists() { load_config(&paths.config_file())? } else { LanConfig::default() };
+    if config.enabled {
+        return Err(LanError::AlreadyRunning(lan_dir.display().to_string()));
+    }
+    let name = display_name.trim();
+    if !name.is_empty() {
+        config.display_name = name.to_string();
+    }
+    config.bio = bio.trim().to_string();
+    config.allowed_projects = allowed_projects;
+    save_config(&paths.config_file(), &config)?;
+    read_readonly_snapshot(lan_dir)
 }
 
 /// Loads a strictly read-only [`LanSnapshot`] from disk without creating files,
@@ -1316,6 +1552,7 @@ pub fn read_readonly_snapshot(lan_dir: &Path) -> Result<LanSnapshot, LanError> {
     }
 
     Ok(LanSnapshot {
+        instance_id: readonly_instance_id(),
         revision: 0,
         enabled: config.enabled,
         online: false,
@@ -1347,6 +1584,12 @@ pub(crate) fn restore_failed_reply_ask(
     })?;
     ask.triage_status = TriageStatus::Failed;
     ask.triage_error = Some(format!("reply_delivery_failed: {reason}"));
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    ask.redaction_warnings = ask
+        .draft_reply
+        .as_deref()
+        .map(|draft| duolo_core::redact::lan_warnings(draft, home.as_deref()))
+        .unwrap_or_default();
     Some(ask.clone())
 }
 
@@ -1372,9 +1615,10 @@ fn reconcile_exchanges_and_outbox(exchanges: &mut ExchangesFile, outbox: &mut Ou
     for item in &outbox.items {
         outbox_ids.insert(item.id.clone());
         if let Some(ex) = exchanges.exchanges.iter_mut().find(|e| e.id == item.id) {
-            if ex.status != item.status || ex.error != item.last_error {
+            if ex.status != item.status || ex.error != item.last_error || ex.error_code != item.last_error_code {
                 ex.status = item.status;
                 ex.error = item.last_error.clone();
+                ex.error_code = item.last_error_code.clone();
                 ex_dirty = true;
             }
         } else {
@@ -1393,6 +1637,7 @@ fn reconcile_exchanges_and_outbox(exchanges: &mut ExchangesFile, outbox: &mut Ou
                 created_at: item.created_at,
                 status: item.status,
                 error: item.last_error.clone(),
+                error_code: item.last_error_code.clone(),
                 file_name,
                 file_size,
                 file_sha256,
@@ -1407,8 +1652,7 @@ fn reconcile_exchanges_and_outbox(exchanges: &mut ExchangesFile, outbox: &mut Ou
         }
     }
 
-    // 3. Reconcile outbound exchanges missing from outbox, running triages, and failed replies.
-    let mut failed_replies: Vec<(String, String)> = Vec::new();
+    // 3. Reconcile outbound exchanges missing from outbox and running triages.
     for ex in &mut exchanges.exchanges {
         if ex.direction == ExchangeDirection::Outbound
             && matches!(ex.status, DeliveryStatus::Queued | DeliveryStatus::Sending)
@@ -1416,6 +1660,7 @@ fn reconcile_exchanges_and_outbox(exchanges: &mut ExchangesFile, outbox: &mut Ou
         {
             ex.status = DeliveryStatus::Failed;
             ex.error = Some("interrupted before queue persistence".into());
+            ex.error_code = Some("interrupted_before_queue".into());
             ex_dirty = true;
         }
         if ex.direction == ExchangeDirection::Inbound && ex.triage_status == TriageStatus::Running {
@@ -1423,18 +1668,53 @@ fn reconcile_exchanges_and_outbox(exchanges: &mut ExchangesFile, outbox: &mut Ou
             ex.triage_error = Some("triage_interrupted".into());
             ex_dirty = true;
         }
-        if ex.direction == ExchangeDirection::Outbound
-            && ex.kind == ExchangeKind::Reply
-            && ex.status == DeliveryStatus::Failed
-        {
+    }
+
+    // 4. Reconcile inbound asks against their latest outbound reply only (P1-7 / P1-9).
+    let mut latest_replies: HashMap<String, (u64, usize, DeliveryStatus, String, String)> = HashMap::new();
+    for (idx, ex) in exchanges.exchanges.iter().enumerate() {
+        if ex.direction == ExchangeDirection::Outbound && ex.kind == ExchangeKind::Reply {
             if let Some(ask_id) = &ex.reply_to_id {
-                failed_replies.push((ask_id.clone(), ex.error.clone().unwrap_or_else(|| "delivery failed".into())));
+                let replace = latest_replies
+                    .get(ask_id)
+                    .is_none_or(|(prev_ts, prev_idx, _, _, _)| (ex.created_at, idx) >= (*prev_ts, *prev_idx));
+                if replace {
+                    latest_replies.insert(
+                        ask_id.clone(),
+                        (
+                            ex.created_at,
+                            idx,
+                            ex.status,
+                            ex.error.clone().unwrap_or_else(|| "delivery failed".into()),
+                            ex.text.clone(),
+                        ),
+                    );
+                }
             }
         }
     }
-    for (ask_id, reason) in failed_replies {
-        if restore_failed_reply_ask(&mut exchanges.exchanges, &ask_id, &reason).is_some() {
-            ex_dirty = true;
+
+    for (ask_id, (_, _, status, reason, reply_text)) in latest_replies {
+        match status {
+            DeliveryStatus::Failed => {
+                if restore_failed_reply_ask(&mut exchanges.exchanges, &ask_id, &reason).is_some() {
+                    ex_dirty = true;
+                }
+            }
+            DeliveryStatus::Queued | DeliveryStatus::Sending | DeliveryStatus::Delivered => {
+                if let Some(ask) = exchanges.exchanges.iter_mut().find(|e| {
+                    e.id == ask_id
+                        && e.direction == ExchangeDirection::Inbound
+                        && !matches!(e.triage_status, TriageStatus::Sent | TriageStatus::Dismissed)
+                }) {
+                    ask.triage_status = TriageStatus::Sent;
+                    ask.draft_reply = Some(reply_text);
+                    ask.redaction_warnings.clear();
+                    ask.triage_error = None;
+                    ex_dirty = true;
+                }
+            }
+            DeliveryStatus::Received => {}
         }
     }
 
@@ -1530,4 +1810,256 @@ pub(crate) fn invite_proof_sig_bytes(
     inviter_peer_id: &str,
 ) -> Vec<u8> {
     format!("{challenge_id}\n{client_nonce}\n{server_nonce}\n{inviter_peer_id}").into_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::RevokedPeer;
+
+    fn test_core(dir: &Path) -> (LanCoreState, broadcast::Receiver<LanEvent>) {
+        let mut opts = LanOptions::new(dir.join("lan"));
+        opts.enable_multicast = false;
+        opts.candidate_ips_override = Some(vec!["127.0.0.1".to_string()]);
+        let (tx, rx) = broadcast::channel(64);
+        let mut core = LanCoreState::load(opts, tx).unwrap();
+        core.config.enabled = true;
+        core.listen_port = Some(47421);
+        (core, rx)
+    }
+
+    fn make_peer_identity() -> (LanIdentity, PeerRecord) {
+        let id = LanIdentity::generate().unwrap();
+        let peer = PeerRecord {
+            peer_id: id.peer_id.clone(),
+            display_name: "Peer".into(),
+            bio: String::new(),
+            ed25519_pk: id.ed25519_pk_b64().to_string(),
+            x25519_pk: id.x25519_pk_b64().to_string(),
+            addrs: vec!["127.0.0.1:47422".into()],
+            manual_addrs: Vec::new(),
+            learned_addrs: vec!["127.0.0.1:47422".into()],
+            last_msg_ts_ms: 0,
+            paired_at: 100,
+            last_seen: 100,
+            online: true,
+            tx_seq: 0,
+            rx_high_seq: 0,
+        };
+        (id, peer)
+    }
+
+    #[test]
+    fn p1_6_prune_expired_emits_state_changed_for_all_expiry_kinds() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, mut rx) = test_core(dir.path());
+        let now = 1_000_000u64;
+
+        // 1. Discovered peer expiry
+        core.discovered.insert(
+            "disc-1".into(),
+            DiscoveredPeer {
+                peer_id: "disc-1".into(),
+                display_name: "D1".into(),
+                bio: String::new(),
+                addrs: vec![],
+                port: 47421,
+                last_seen: now - DISCOVERY_STALE_MS - 1,
+                already_paired: false,
+            },
+        );
+        assert!(core.prune_expired(now));
+        assert!(matches!(rx.try_recv(), Ok(LanEvent::StateChanged)));
+
+        // 2. Paired online presence expiry
+        let (_id, mut peer) = make_peer_identity();
+        peer.last_seen = now - 60_001;
+        core.online_peers.insert(peer.peer_id.clone());
+        core.peers.peers.push(peer);
+        assert!(core.prune_expired(now));
+        assert!(matches!(rx.try_recv(), Ok(LanEvent::StateChanged)));
+
+        // 3. Pair request expiry
+        core.pair_requests.insert(
+            "req-1".into(),
+            PendingPair {
+                view: PairRequestView {
+                    request_id: "req-1".into(),
+                    direction: PairRequestDirection::Incoming,
+                    peer_id: "p1".into(),
+                    display_name: "P1".into(),
+                    bio: String::new(),
+                    addr: String::new(),
+                    addrs: vec![],
+                    sas_code: "123456".into(),
+                    created_at: now - 10_000,
+                    expires_at: now - 1,
+                },
+                ed25519_pk: String::new(),
+                x25519_pk: String::new(),
+            },
+        );
+        assert!(core.prune_expired(now));
+        assert!(matches!(rx.try_recv(), Ok(LanEvent::StateChanged)));
+
+        // 4. Active invite expiry
+        core.active_invite = Some(ActiveInvite {
+            invite_id: "inv-1".into(),
+            code: "123456".into(),
+            addrs: vec![],
+            copy_text: String::new(),
+            qr_payload: String::new(),
+            qr_svg: String::new(),
+            created_at: now - 10_000,
+            expires_at: now - 1,
+            attempts: 0,
+        });
+        assert!(core.prune_expired(now));
+        assert!(matches!(rx.try_recv(), Ok(LanEvent::StateChanged)));
+    }
+
+    #[test]
+    fn n3_committed_inbound_ask_notifies_even_when_ancillary_saves_fail() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, mut rx) = test_core(dir.path());
+        let (peer_id, peer) = make_peer_identity();
+        core.upsert_paired_peer(peer).unwrap();
+        while rx.try_recv().is_ok() {}
+
+        // Make dedup.json a directory so save_dedup fails.
+        std::fs::create_dir_all(core.paths.dedup_file()).unwrap();
+        let env = peer_id
+            .seal_envelope(
+                "msg-n3",
+                &core.identity.peer_id,
+                core.identity.x25519_pk_b64(),
+                1,
+                now_ms(),
+                &PlainPayload {
+                    v: WIRE_VERSION,
+                    kind: ExchangeKind::Ask,
+                    text: "Question?".into(),
+                    project_id: None,
+                    reply_to_id: None,
+                    file: None,
+                    sender_addrs: vec![],
+                    sender_port: 0,
+                },
+            )
+            .unwrap();
+        let (_p, payload) = core.verify_and_open_envelope(&env).unwrap();
+        let rev_before = core.revision;
+
+        let (status, ex) = core.record_inbound_message(&env, payload, None).unwrap();
+        assert_eq!(status, "delivered");
+        assert!(ex.is_some());
+        assert!(core.revision > rev_before);
+        assert!(core.ancillary_dedup_dirty);
+        assert!(matches!(rx.try_recv(), Ok(LanEvent::ExchangeAdded(_))));
+        assert!(matches!(rx.try_recv(), Ok(LanEvent::StateChanged)));
+
+        // Once writable again, prune_expired flushes dirty ancillary state.
+        std::fs::remove_dir_all(core.paths.dedup_file()).unwrap();
+        let _ = core.prune_expired(now_ms());
+        assert!(!core.ancillary_dedup_dirty);
+        assert!(core.paths.dedup_file().exists());
+    }
+
+    #[test]
+    fn n8_partial_unpair_persistence_keeps_memory_and_disk_consistent() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, _rx) = test_core(dir.path());
+        let (_peer_id, peer) = make_peer_identity();
+        let pid = peer.peer_id.clone();
+        core.upsert_paired_peer(peer).unwrap();
+
+        // Force save_outbox to fail by placing a directory at outbox.json.
+        std::fs::create_dir_all(core.paths.outbox_file()).unwrap();
+        let err = core.unpair_peer(&pid).unwrap_err();
+        assert!(matches!(err, LanError::Other(_) | LanError::Io(_)));
+
+        // In-memory peers & revoked must already match committed disk files.
+        assert!(core.peers.peers.is_empty());
+        assert!(core.revoked.is_revoked(Some(&pid), None, None));
+        let disk_peers = load_peers(&core.paths.peers_file()).unwrap();
+        assert!(disk_peers.peers.is_empty());
+        let disk_revoked = load_revoked(&core.paths.revoked_file()).unwrap();
+        assert!(disk_revoked.is_revoked(Some(&pid), None, None));
+
+        // Subsequent save_peers cannot resurrect the deleted peer.
+        save_peers(&core.paths.peers_file(), &core.peers).unwrap();
+        assert!(load_peers(&core.paths.peers_file()).unwrap().peers.is_empty());
+
+        // Also test startup reconciliation when revoked.json has a peer left in peers.json.
+        std::fs::remove_dir_all(core.paths.outbox_file()).unwrap();
+        let mut stale_peers = PeersFile::default();
+        stale_peers.peers.push(PeerRecord { peer_id: pid.clone(), ..PeerRecord::default() });
+        save_peers(&core.paths.peers_file(), &stale_peers).unwrap();
+        let revoked_file = load_revoked(&core.paths.revoked_file()).unwrap();
+        assert!(revoked_file.revoked.iter().any(|r: &RevokedPeer| r.peer_id == pid));
+
+        let reloaded = LanCoreState::load(core.options.clone(), core.event_tx.clone()).unwrap();
+        assert!(reloaded.peers.peers.is_empty());
+    }
+
+    #[test]
+    fn p1_7_reconcile_interrupted_reply_transactions_with_inbound_asks() {
+        let mut exchanges = ExchangesFile {
+            exchanges: vec![
+                LanExchange {
+                    id: "ask-in-flight".into(),
+                    peer_id: "p1".into(),
+                    direction: ExchangeDirection::Inbound,
+                    kind: ExchangeKind::Ask,
+                    text: "Q1".into(),
+                    triage_status: TriageStatus::Ready,
+                    ..LanExchange::default()
+                },
+                LanExchange {
+                    id: "ask-orphan".into(),
+                    peer_id: "p1".into(),
+                    direction: ExchangeDirection::Inbound,
+                    kind: ExchangeKind::Ask,
+                    text: "Q2".into(),
+                    triage_status: TriageStatus::Sent,
+                    draft_reply: Some("Draft with ghp_0123456789abcdefghijABCDEFGHIJ012345".into()),
+                    ..LanExchange::default()
+                },
+                LanExchange {
+                    id: "reply-orphan".into(),
+                    peer_id: "p1".into(),
+                    direction: ExchangeDirection::Outbound,
+                    kind: ExchangeKind::Reply,
+                    text: "Draft".into(),
+                    reply_to_id: Some("ask-orphan".into()),
+                    status: DeliveryStatus::Sending,
+                    ..LanExchange::default()
+                },
+            ],
+        };
+        let mut outbox = OutboxFile {
+            items: vec![OutboxItem {
+                id: "reply-in-flight".into(),
+                peer_id: "p1".into(),
+                kind: ExchangeKind::Reply,
+                text: "Answer 1".into(),
+                reply_to_id: Some("ask-in-flight".into()),
+                status: DeliveryStatus::Queued,
+                ..OutboxItem::default()
+            }],
+        };
+
+        let (ex_dirty, _out_dirty) = reconcile_exchanges_and_outbox(&mut exchanges, &mut outbox);
+        assert!(ex_dirty);
+        let ask1 = exchanges.exchanges.iter().find(|e| e.id == "ask-in-flight").unwrap();
+        assert_eq!(ask1.triage_status, TriageStatus::Sent);
+        assert_eq!(ask1.draft_reply.as_deref(), Some("Answer 1"));
+
+        let orphan_reply = exchanges.exchanges.iter().find(|e| e.id == "reply-orphan").unwrap();
+        assert_eq!(orphan_reply.status, DeliveryStatus::Failed);
+        assert_eq!(orphan_reply.error_code.as_deref(), Some("interrupted_before_queue"));
+        let ask2 = exchanges.exchanges.iter().find(|e| e.id == "ask-orphan").unwrap();
+        assert_eq!(ask2.triage_status, TriageStatus::Failed);
+        assert!(ask2.redaction_warnings.iter().any(|w| w == "lan.redaction.secret"));
+    }
 }

@@ -956,6 +956,7 @@ export interface LanExchangeView {
   createdAt: number;
   deliveryStatus: LanDeliveryStatus;
   deliveryError: string | null;
+  deliveryErrorCode?: string | null;
   fileName: string | null;
   fileSize: number | null;
   filePath: string | null;
@@ -968,6 +969,7 @@ export interface LanExchangeView {
 }
 
 export interface LanSnapshot {
+  instanceId?: string;
   revision: number;
   enabled: boolean;
   online: boolean;
@@ -2586,7 +2588,7 @@ export const api = {
   lanUpdateProfile: (displayName: string, bio: string, allowedProjects: string[]) =>
     invoke<LanSnapshot>("lan_update_profile", { displayName, bio, allowedProjects }),
   /** Generates a single-use Track B pairing invite with QR SVG and 6-digit code. */
-  lanCreateInvite: () => invoke<LanInviteView>("lan_create_invite"),
+  lanCreateInvite: () => invoke<LanSnapshot>("lan_create_invite"),
   lanRedeemInvite: (payload: string, code?: string) =>
     invoke<LanSnapshot>("lan_redeem_invite", { payload, code: code ?? null }),
   /** Initiates a Track A pair request and returns the 6-digit SAS challenge. */
@@ -2605,16 +2607,16 @@ export const api = {
     projectId?: string | null,
     replyToId?: string | null,
   ) =>
-    invoke<LanExchangeView>("lan_send_message", {
+    invoke<LanSnapshot>("lan_send_message", {
       peerId,
       kind,
       text,
       projectId: projectId ?? null,
       replyToId: replyToId ?? null,
     }),
-  lanSendFile: (peerId: string, path: string) => invoke<LanExchangeView>("lan_send_file", { peerId, path }),
+  lanSendFile: (peerId: string, path: string) => invoke<LanSnapshot>("lan_send_file", { peerId, path }),
   lanInvestigateExchange: (exchangeId: string) =>
-    invoke<LanExchangeView>("lan_investigate_exchange", { exchangeId }),
+    invoke<LanSnapshot>("lan_investigate_exchange", { exchangeId }),
   lanSendDraftReply: (exchangeId: string, text: string) =>
     invoke<LanSnapshot>("lan_send_draft_reply", { exchangeId, text }),
   lanDismissExchange: (exchangeId: string) => invoke<LanSnapshot>("lan_dismiss_exchange", { exchangeId }),

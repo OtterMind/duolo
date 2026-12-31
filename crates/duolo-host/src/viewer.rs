@@ -232,6 +232,7 @@ fn update(host: &HostState, change: impl FnOnce(&mut Settings)) -> Result<()> {
 
 host_commands! {
     fn environment(host) -> Vec<CheckView> {
+        host.refresh_packages();
         let (config, agents, accounts) = {
             let engine = host.engine();
             (engine.config().clone(), engine.available_agents(), engine.chosen_accounts())

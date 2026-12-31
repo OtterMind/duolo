@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import type { LanSnapshot, Snapshot } from "../lib/api";
-import { formatBytes, formatCode, formatCountdown } from "./LanReview";
+import { deliveryErrorMessage, formatBytes, formatCode, formatCountdown } from "./LanReview";
 import { formatSocketAddr, inviteCopyString, PeersView } from "./PeersView";
 
 const sampleLan: LanSnapshot = {
@@ -106,7 +106,7 @@ const sampleLan: LanSnapshot = {
   ],
   activeInvite: {
     inviteId: "inv-1",
-    payload: "192.168.1.12:47420 481920",
+    payload: "192.168.1.12:47420 481920 pk_test_key",
     addrs: ["192.168.1.12:47420"],
     code: "481920",
     qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
@@ -168,7 +168,19 @@ describe("PeersView formatting and static rendering", () => {
         expiresAt: 1000,
         attemptsLeft: 5,
       }),
-    ).toBe("192.168.1.10:47420 112233");
+    ).toBe("");
+    expect(
+      inviteCopyString({
+        inviteId: "i",
+        payload: "192.168.1.10:47420 112233 pk_abc",
+        addrs: ["192.168.1.10:47420"],
+        code: "112233",
+        qrSvg: "",
+        createdAt: 0,
+        expiresAt: 1000,
+        attemptsLeft: 5,
+      }),
+    ).toBe("192.168.1.10:47420 112233 pk_abc");
   });
 
   it("renders status, bot card, pairing, and peer exchanges without leaking remote projects or double ports", () => {
@@ -215,5 +227,82 @@ describe("PeersView formatting and static rendering", () => {
     );
     expect(html).toContain("socket down");
     expect(html).toContain("Retry");
+  });
+
+  it("translates exchange kinds and structured deliveryErrorCode values", () => {
+    const failedLan: LanSnapshot = {
+      ...sampleLan,
+      exchanges: [
+        {
+          ...sampleLan.exchanges[0],
+          exchangeId: "ex-chat",
+          kind: "chat",
+          direction: "outbound",
+          text: "Ping",
+          deliveryStatus: "failed",
+          deliveryErrorCode: "peer_unreachable",
+          deliveryError: "Raw English error that should be overridden",
+        },
+        {
+          ...sampleLan.exchanges[0],
+          exchangeId: "ex-reply",
+          kind: "reply",
+          direction: "outbound",
+          text: "Pong",
+          deliveryStatus: "failed",
+          deliveryErrorCode: null,
+          deliveryError: "Fallback raw message",
+        },
+        {
+          ...sampleLan.exchanges[0],
+          exchangeId: "ex-unknown",
+          kind: "custom_kind" as LanSnapshot["exchanges"][number]["kind"],
+          direction: "inbound",
+          text: "Unknown kind message",
+          triageStatus: "none",
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      <PeersView
+        snap={sampleSnap}
+        lan={failedLan}
+        loading={false}
+        onRefresh={vi.fn()}
+        onConfirm={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain("Chat");
+    expect(html).toContain("Reply");
+    expect(html).toContain("Message");
+    expect(html).toContain("Could not reach the peer on the network.");
+    expect(html).not.toContain("Raw English error that should be overridden");
+    expect(html).toContain("Fallback raw message");
+    expect(html).toContain("Paste &lt;ip:port&gt; &lt;code&gt; &lt;pk&gt;");
+
+    const fakeT = (key: string) => `t:${key}`;
+    const codes = [
+      "peer_unpaired",
+      "interrupted_before_queue",
+      "max_retries_exceeded",
+      "file_missing",
+      "file_too_large",
+      "peer_unreachable",
+      "peer_revoked",
+      "checksum_mismatch",
+      "signature_invalid",
+      "timeout",
+      "transport_error",
+      "rejected",
+      "io_error",
+    ];
+    for (const code of codes) {
+      expect(
+        deliveryErrorMessage(fakeT as never, { deliveryErrorCode: code, deliveryError: "raw" }),
+      ).toMatch(/^t:peers\.deliveryError\./);
+    }
   });
 });

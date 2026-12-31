@@ -423,6 +423,7 @@ impl Server {
                 Ok(serde_json::to_value(Hello::current()).map_err(anyhow::Error::from)?)
             }
             "snapshot" => {
+                host.refresh_packages();
                 let by_recent = projects_by_recent(host);
                 Ok(serde_json::to_value(crate::view::snapshot(&mut host.engine(), by_recent))
                     .map_err(anyhow::Error::from)?)

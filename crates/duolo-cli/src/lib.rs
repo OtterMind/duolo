@@ -970,9 +970,9 @@ fn host_state(paths: Paths) -> Result<std::sync::Arc<duolo_host::HostState>> {
 }
 
 /// 终端界面用的引擎：Agent 的钩子交给这个程序（`duolo __hook`）。
-fn engine_with_hooks(paths: Paths) -> Result<Engine> {
-    let (engine, _) = engine_with_hooks_refresher(paths)?;
-    Ok(engine)
+fn run_tui(paths: Paths, dir: &Path) -> Result<()> {
+    let (engine, refresher) = engine_with_hooks_refresher(paths)?;
+    duolo_tui::run_with_refresher(engine, dir, Some(refresher))
 }
 
 fn engine_with_hooks_refresher(paths: Paths) -> Result<(Engine, std::sync::Arc<dyn Fn() + Send + Sync>)> {
@@ -1111,9 +1111,9 @@ fn run(cli: Cli) -> Result<()> {
                 return Ok(());
             }
             eprintln!("{}", t("cli.appNotFound"));
-            duolo_tui::run(engine_with_hooks(paths)?, &dir)
+            run_tui(paths, &dir)
         }
-        Some(Cmd::Tui { path }) => duolo_tui::run(engine_with_hooks(paths)?, &path.unwrap_or(cwd)),
+        Some(Cmd::Tui { path }) => run_tui(paths, &path.unwrap_or(cwd)),
         #[cfg(unix)]
         Some(Cmd::Serve { daemon: true, .. }) => {
             duolo_core::process::new_session();
@@ -1986,5 +1986,36 @@ mod tests {
         // Refreshing outside the Engine lock updates the in-memory snapshot.
         host.refresh_packages();
         assert!(!host.engine().package_enabled(&first_builtin));
+    }
+
+    #[test]
+    fn cli_host_dispatch_and_tui_refresher_update_package_cache_without_lan_triage() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = duolo_core::Paths::at(dir.path().join(".duolo"));
+        let host = super::host_state(paths.clone()).unwrap();
+        let first_builtin = super::enabled_builtins(&paths).into_iter().next().expect("builtin exists");
+        assert!(host.engine().package_enabled(&first_builtin));
+
+        // Disabling a builtin package on disk must be picked up at ordinary CLI host dispatch boundaries.
+        std::fs::write(
+            paths.plugin_state_file(),
+            serde_json::json!({ "plugins": { &first_builtin: { "enabled": false } } }).to_string(),
+        )
+        .unwrap();
+        let _ = duolo_host::commands::dispatch(&host, "agent_plugins", serde_json::Value::Null)
+            .expect("agent_plugins registered")
+            .expect("agent_plugins succeeds");
+        assert!(!host.engine().package_enabled(&first_builtin));
+
+        // TUI refresher returned by `engine_with_hooks_refresher` updates its Engine predicate when invoked.
+        let (tui_engine, tui_refresh) = super::engine_with_hooks_refresher(paths.clone()).unwrap();
+        assert!(!tui_engine.package_enabled(&first_builtin));
+        std::fs::write(
+            paths.plugin_state_file(),
+            serde_json::json!({ "plugins": { &first_builtin: { "enabled": true } } }).to_string(),
+        )
+        .unwrap();
+        tui_refresh();
+        assert!(tui_engine.package_enabled(&first_builtin));
     }
 }

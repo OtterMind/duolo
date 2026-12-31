@@ -13,6 +13,7 @@ import {
 } from "./lan";
 
 const baseSnapshot = (overrides: Partial<LanSnapshot> = {}): LanSnapshot => ({
+  instanceId: "inst-1",
   revision: 1,
   enabled: true,
   online: true,
@@ -95,7 +96,7 @@ describe("lan store and helpers", () => {
 
     const invite = applyLanInvite({
       inviteId: "inv-1",
-      payload: "192.168.1.5:47420 654321",
+      payload: "192.168.1.5:47420 654321 pk_test_key",
       addrs: ["192.168.1.5:47420"],
       code: "654321",
       qrSvg: "<svg/>",
@@ -157,5 +158,70 @@ describe("lan store and helpers", () => {
     const refreshed = await refreshLan();
     expect(refreshed?.revision).toBe(5);
     expect(refreshed?.exchanges[0].deliveryStatus).toBe("delivered");
+  });
+
+  it("resets revision watermark when host restarts with a new instanceId", async () => {
+    const beforeRestart = baseSnapshot({
+      instanceId: "host-a",
+      revision: 42,
+      displayName: "Before Restart",
+    });
+    applyLanSnapshot(beforeRestart);
+
+    // Host restarts with a fresh instanceId and a lower revision (1 < 42).
+    const afterRestart = baseSnapshot({
+      instanceId: "host-b",
+      revision: 1,
+      displayName: "After Restart",
+    });
+    const applied = applyLanSnapshot(afterRestart);
+    expect(applied.instanceId).toBe("host-b");
+    expect(applied.revision).toBe(1);
+    expect(applied.displayName).toBe("After Restart");
+
+    // Stale revision within the new host instance is still rejected.
+    const staleNewHost = baseSnapshot({
+      instanceId: "host-b",
+      revision: 0,
+      displayName: "Stale New Host",
+    });
+    expect(applyLanSnapshot(staleNewHost).displayName).toBe("After Restart");
+
+    // refreshLan also accepts a fresh instanceId with lower revision after another restart.
+    const thirdRestart = baseSnapshot({
+      instanceId: "host-c",
+      revision: 1,
+      displayName: "Third Instance",
+    });
+    vi.spyOn(api, "lanStatus").mockResolvedValueOnce(thirdRestart);
+    const refreshed = await refreshLan();
+    expect(refreshed?.instanceId).toBe("host-c");
+    expect(refreshed?.revision).toBe(1);
+    expect(refreshed?.displayName).toBe("Third Instance");
+  });
+
+  it("never regresses delivered to queued even at equal revision or delayed exchange update", () => {
+    const delivered = baseSnapshot({
+      instanceId: "host-a",
+      revision: 5,
+      exchanges: [
+        baseExchange({ exchangeId: "ex-1", direction: "outbound", deliveryStatus: "delivered" }),
+      ],
+    });
+    applyLanSnapshot(delivered);
+
+    const regressedSameRevision = baseSnapshot({
+      instanceId: "host-a",
+      revision: 5,
+      exchanges: [
+        baseExchange({ exchangeId: "ex-1", direction: "outbound", deliveryStatus: "queued" }),
+      ],
+    });
+    expect(applyLanSnapshot(regressedSameRevision).exchanges[0].deliveryStatus).toBe("delivered");
+
+    const regressedExchange = applyLanExchange(
+      baseExchange({ exchangeId: "ex-1", direction: "outbound", deliveryStatus: "sending" }),
+    );
+    expect(regressedExchange.deliveryStatus).toBe("delivered");
   });
 });

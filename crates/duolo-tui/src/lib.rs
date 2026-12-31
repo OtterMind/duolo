@@ -35,7 +35,19 @@ const IDLE_REDRAW: Duration = Duration::from_millis(250);
 const POLL_INTERVAL: Duration = Duration::from_millis(30);
 
 /// 打开工作台，直到用户退出。`cwd` 是 git 仓库时会自动加入项目。
-pub fn run(mut engine: Engine, cwd: &Path) -> Result<()> {
+pub fn run(engine: Engine, cwd: &Path) -> Result<()> {
+    run_with_refresher(engine, cwd, None)
+}
+
+/// Opens the TUI workbench with an optional package refresher invoked outside any `Engine` lock.
+pub fn run_with_refresher(
+    mut engine: Engine,
+    cwd: &Path,
+    refresher: Option<Arc<dyn Fn() + Send + Sync>>,
+) -> Result<()> {
+    if let Some(ref refresh) = refresher {
+        refresh();
+    }
     // 审阅结论和界面用同一种语言。
     engine.set_reply_language(duolo_core::i18n::language_name(duolo_core::i18n::locale()));
     let dirty = Arc::new(AtomicBool::new(true));
@@ -48,7 +60,7 @@ pub fn run(mut engine: Engine, cwd: &Path) -> Result<()> {
     duolo_engine::kept::pick_up(&engine, false);
     duolo_engine::kept::pick_up_rest(&engine, false, Some(Duration::from_secs(5)));
     let engine = engine.into_inner().unwrap_or_else(|p| p.into_inner());
-    let mut app = App::new(engine, cwd);
+    let mut app = App::new_with_refresher(engine, cwd, refresher);
 
     let mut terminal = ratatui::init();
     execute!(stdout(), EnableBracketedPaste, EnableMouseCapture)?;

@@ -4,12 +4,41 @@ import { Check, Loader2, Send, ShieldAlert, ShieldCheck, Sparkles, TriangleAlert
 import { useT, type MessageKey, type Translate } from "../i18n";
 import { api, type LanExchangeView, type LanPairRequestView } from "../lib/api";
 import {
-  applyLanExchange,
   applyLanSnapshot,
   clearLanDraft,
   getLanDraft,
   setLanDraft,
 } from "../lib/lan";
+
+const DELIVERY_ERROR_KEYS: Record<string, MessageKey> = {
+  peer_unpaired: "peers.deliveryError.peerUnpaired",
+  interrupted_before_queue: "peers.deliveryError.interruptedBeforeQueue",
+  max_retries_exceeded: "peers.deliveryError.maxRetriesExceeded",
+  file_missing: "peers.deliveryError.fileMissing",
+  file_too_large: "peers.deliveryError.fileTooLarge",
+  peer_unreachable: "peers.deliveryError.peerUnreachable",
+  peer_revoked: "peers.deliveryError.peerRevoked",
+  checksum_mismatch: "peers.deliveryError.checksumMismatch",
+  signature_invalid: "peers.deliveryError.signatureInvalid",
+  timeout: "peers.deliveryError.timeout",
+  transport_error: "peers.deliveryError.transportError",
+  rejected: "peers.deliveryError.rejected",
+  io_error: "peers.deliveryError.ioError",
+};
+
+/** Resolves a localized delivery error message, preferring structured `deliveryErrorCode` over `deliveryError`. */
+export function deliveryErrorMessage(
+  t: Translate,
+  exchange: Pick<LanExchangeView, "deliveryErrorCode" | "deliveryError">,
+): string | null {
+  const code = exchange.deliveryErrorCode?.trim();
+  if (code) {
+    const key = DELIVERY_ERROR_KEYS[code];
+    if (key) return t(key);
+    return exchange.deliveryError || code;
+  }
+  return exchange.deliveryError || null;
+}
 
 const REDACTION_KEYS = new Set<string>([
   "lan.redaction.privateKey",
@@ -63,7 +92,8 @@ export function formatTriageError(t: Translate, raw: string): string {
   if (raw === "triage_interrupted") return t("lan.triageInterrupted");
   if (raw.startsWith("reply_delivery_failed:")) {
     const reason = raw.slice("reply_delivery_failed:".length).trim();
-    return t("lan.replyDeliveryFailed", { reason: reason || t("peers.delivery.failed") });
+    const mapped = reason && DELIVERY_ERROR_KEYS[reason] ? t(DELIVERY_ERROR_KEYS[reason]) : reason;
+    return t("lan.replyDeliveryFailed", { reason: mapped || t("peers.delivery.failed") });
   }
   return raw;
 }
@@ -188,16 +218,17 @@ export function LanExchangeReview({
 
   const triageRunning = investigating || exchange.triageStatus === "running";
   const busy = sending || dismissing;
-  const warnings = useMemo(
-    () => (dirty ? computeLanRedactionWarnings(draft) : exchange.redactionWarnings),
-    [dirty, draft, exchange.redactionWarnings],
-  );
+  const warnings = useMemo(() => {
+    const local = computeLanRedactionWarnings(draft);
+    if (dirty || exchange.redactionWarnings.length === 0) return local;
+    return draft.trim() ? Array.from(new Set([...exchange.redactionWarnings, ...local])) : [];
+  }, [dirty, draft, exchange.redactionWarnings]);
 
   const investigate = () => {
     setInvestigating(true);
     void api
       .lanInvestigateExchange(exchange.exchangeId)
-      .then(applyLanExchange, onError)
+      .then(applyLanSnapshot, onError)
       .finally(() => setInvestigating(false));
   };
 

@@ -470,18 +470,56 @@ describe("Self-review and independent review", () => {
     expect(start).not.toHaveBeenCalled();
   });
 
+  /** The agents' names, without the letter that stands for a missing icon. */
+  const names = (items: Iterable<HTMLElement>) =>
+    [...items].map((item) => [writer, other].find((a) => item.textContent!.endsWith(a.name))?.name);
+  const listed = () => [...document.querySelectorAll<HTMLButtonElement>(".review-body .menu-list:not(.review-self) .menu-item")];
+
   it.each([true, false])("can go straight to another reviewer (native support %s)", (canSelfReview) => {
     const start = vi.spyOn(api, "startReview").mockResolvedValue();
     renderPanel([writer, other, { ...other, id: "other-writer", reviews: false }], "done", null, { ...first, canSelfReview });
     expect(!!document.querySelector(".review-self")).toBe(canSelfReview);
-    const choices = document.querySelectorAll<HTMLButtonElement>(".review-body .menu-list:not(.review-self) .menu-item");
-    expect(choices).toHaveLength(1);
+    // The writer is listed once: as its self-review, or as a reviewer like the others, after them.
+    const choices = listed();
+    expect(names(choices)).toEqual(canSelfReview ? ["Other"] : ["Other", "Writer"]);
     expect(reachable(choices[0])).toBe(true);
     act(() => choices[0].click());
     expect(start).toHaveBeenCalledWith(task.id, other.id);
   });
 
-  it("waits for the user after fixes and offers a different reviewer", () => {
+  it("offers the writer first when it is the task's reviewer", () => {
+    const start = vi.spyOn(api, "startReview").mockResolvedValue();
+    const shown = { ...first, canSelfReview: false, reviewer: { kind: writer.id, name: writer.name } };
+    renderPanel([other, writer], "done", null, shown);
+    const choices = listed();
+    expect(names(choices)).toEqual(["Writer", "Other"]);
+    act(() => choices[0].click());
+    expect(start).toHaveBeenCalledWith(task.id, writer.id);
+  });
+
+  it("doesn't say no agent can review while the writer's self-review is offered", () => {
+    renderPanel([writer], "done", null, first);
+    expect(document.querySelector(".review-self")).not.toBeNull();
+    expect(listed()).toHaveLength(0);
+    expect(document.querySelector(".review-note")).toBeNull();
+  });
+
+  it("starts the full review after a self-review with nothing to fix, not the self-review again", () => {
+    const review = { ...task.review!, selfReview: true, verdict: "pass" as const, findings: [], reviewer: { kind: writer.id, name: writer.name } };
+    renderPanel([writer, other], "done", null, { ...task, canSelfReview: true, review });
+    expect(document.querySelector(".review-foot")?.textContent).toBe("Start Review");
+  });
+
+  it("lets the writer check the fixes after its self-review when no other agent is there", () => {
+    const start = vi.spyOn(api, "startReview").mockResolvedValue();
+    const review = { ...task.review!, selfReview: true, reviewer: { kind: writer.id, name: writer.name } };
+    renderPanel([writer], "done", null, { ...task, canSelfReview: true, review });
+    const menu = openPicker();
+    clickItem(menu, menu.querySelector<HTMLElement>(".menu-item")!);
+    expect(start).toHaveBeenCalledWith(task.id, writer.id);
+  });
+
+  it("waits for the user after fixes and offers another reviewer before the writer", () => {
     const start = vi.spyOn(api, "startReview").mockResolvedValue();
     const review = { ...task.review!, selfReview: true, reviewer: { kind: writer.id, name: writer.name } };
     renderPanel([writer, other], "done", null, { ...task, review });
@@ -490,7 +528,7 @@ describe("Self-review and independent review", () => {
     act(() => document.querySelector<HTMLButtonElement>(".review-foot .btn")!.click());
     const menu = document.querySelector<HTMLElement>(".review-foot .dropdown")!;
     const choices = menu.querySelectorAll<HTMLElement>(".menu-item");
-    expect(choices).toHaveLength(1);
+    expect(names(choices)).toEqual(["Other", "Writer"]);
     clickItem(menu, choices[0]);
     expect(start).toHaveBeenCalledWith(task.id, other.id);
   });

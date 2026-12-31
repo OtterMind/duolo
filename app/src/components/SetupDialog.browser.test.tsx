@@ -114,7 +114,7 @@ describe("SetupDialog", () => {
 
     expect(environment.status).toBe("done");
     const reviewers = [...document.querySelectorAll(".review-body .menu-item")].map((item) => item.textContent ?? "");
-    expect(reviewers, "both independent reviewers are available").toHaveLength(2);
+    expect(reviewers, "both new reviewers are listed with the writer").toHaveLength(3);
     expect(reviewers.some((name) => name.includes("Reviewer B"))).toBe(true);
   });
 

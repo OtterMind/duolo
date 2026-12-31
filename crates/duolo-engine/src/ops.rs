@@ -182,8 +182,7 @@ pub fn review_with(
         engine.available_agent(&AgentKind(kind.clone()))?;
     }
     if let Some(kind) = reviewer.map(AgentKind) {
-        engine.set_reviewer(task, kind.clone())?;
-        engine.set_default_reviewer(kind)?;
+        engine.pick_reviewer(task, kind)?;
     }
     engine.start_review_with(task, reason, focus)
 }

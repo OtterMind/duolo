@@ -858,10 +858,9 @@ fn project_at(engine: &mut Engine, cwd: &Path, task: Option<TaskId>) -> Result<P
     }
 }
 
-/// 叫 `kind` 审阅任务的改动，等它审完，把结论打出来。审阅失败时报错。
+/// Has `kind` review the task's changes, waits for it and prints the conclusion. A failed review is an error.
 fn review_now(engine: &mut Engine, id: TaskId, kind: AgentKind) -> Result<()> {
-    engine.set_reviewer(id, kind.clone())?;
-    engine.set_default_reviewer(kind)?;
+    engine.pick_reviewer(id, kind)?;
     review_and_print(engine, id, None)
 }
 

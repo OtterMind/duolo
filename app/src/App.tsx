@@ -808,8 +808,6 @@ export function App() {
       if (writer && found.task.canSelfReview) {
         setReviewOpen(task);
         api.startSelfReview(task, writer.id).catch(fail);
-      } else if (writer?.kind === found.task.reviewer.kind) {
-        setReviewOpen((open) => (open === task ? null : task));
       } else {
         setReviewOpen(task);
         api.startReview(task).catch(fail);

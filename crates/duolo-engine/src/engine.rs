@@ -2646,11 +2646,21 @@ impl Engine {
         ))
     }
 
-    /// 叫 `kind` 来审阅任务的改动，并记下这次的选择（这个任务和以后的新任务都先用它）。
+    /// Has `kind` review the task's changes, and remembers the choice ([`Engine::pick_reviewer`]).
     pub fn review_with(&mut self, id: TaskId, kind: AgentKind) -> Result<()> {
-        self.set_reviewer(id, kind.clone())?;
-        self.set_default_reviewer(kind)?;
+        self.pick_reviewer(id, kind)?;
         self.start_review(id)
+    }
+
+    /// Remembers `kind` as the reviewer picked for a review of the task: for the task, and for those nobody picked one
+    /// for. The task's own writer is for this task only: picked once, it would have other tasks reviewed by the agent
+    /// that wrote them. The settings can still make it the default ([`Engine::set_default_reviewer`]).
+    pub fn pick_reviewer(&mut self, id: TaskId, kind: AgentKind) -> Result<()> {
+        self.set_reviewer(id, kind.clone())?;
+        if self.writer_kind(id).as_ref() == Some(&kind) {
+            return Ok(());
+        }
+        self.set_default_reviewer(kind)
     }
 
     /// 没选过审阅 Agent 的任务用谁：上次叫的，没有就按配置。
@@ -5118,7 +5128,7 @@ fi"#;
         assert!(engine.state.task(id).unwrap().earlier_reviews[0].self_review);
     }
 
-    /// An explicit reviewer becomes the task and app default across restarts.
+    /// An explicit reviewer becomes the task and app default across restarts; the task's writer, only the task's.
     #[cfg(unix)]
     #[test]
     fn review_with_remembers_the_choice() {
@@ -5129,20 +5139,26 @@ fi"#;
         // 换掉了审阅命令时谁都可以审；结论马上出来。
         std::fs::write(
             home.join("config.toml"),
-            "reviewer = \"codex\"\nreview_command = [\"sh\", \"-c\", \"echo ok\"]\n",
+            "reviewer = \"gemini\"\nreview_command = [\"sh\", \"-c\", \"echo ok\"]\n",
         )
         .unwrap();
         let mut engine = Engine::open(Paths::at(&home)).unwrap();
-        assert_eq!(engine.reviewer_of(first).unwrap().0, "codex");
-        engine.review_with(first, AgentKind("claude".into())).unwrap();
+        assert_eq!(engine.reviewer_of(first).unwrap().0, "gemini");
+        engine.review_with(first, AgentKind("codex".into())).unwrap();
         assert!(engine.review_started_at(first).is_some());
-        assert_eq!(engine.reviewer_of(first).unwrap().0, "claude");
+        assert_eq!(engine.reviewer_of(first).unwrap().0, "codex");
         let second = engine.create_task(&project, "Import orders").unwrap();
-        assert_eq!(engine.reviewer_of(second).unwrap().0, "claude", "新任务先用上次选的");
+        assert_eq!(engine.reviewer_of(second).unwrap().0, "codex", "a new task starts with the last one picked");
+        let writer = engine.writer_kind(second).unwrap();
+        engine.review_with(second, writer.clone()).unwrap();
+        let third = engine.create_task(&project, "Refund orders").unwrap();
         engine.cancel_review(first);
+        engine.cancel_review(second);
         drop(engine);
         let engine = Engine::open(Paths::at(&home)).unwrap();
-        assert_eq!(engine.reviewer_of(second).unwrap().0, "claude", "重开也记得");
+        assert_eq!(engine.reviewer_of(second).unwrap(), writer, "remembered for the task it was picked for");
+        assert_eq!(engine.reviewer_of(third).unwrap().0, "codex", "picking a task's writer leaves the others alone");
+        assert_eq!(engine.default_reviewer().0, "codex");
     }
 
     /// 审阅在一份副本里：看得到没提交的改动，写了文件也不影响任务的 worktree，结束后副本删掉。

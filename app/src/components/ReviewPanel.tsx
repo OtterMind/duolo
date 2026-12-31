@@ -37,10 +37,9 @@ export function ReviewPanel({
   const self = !!review?.selfReview;
   const offerSelf = task.canSelfReview && (!review || (self && !review.ok) || review.staleBase != null);
   const reviewer = running ? task.reviewer : review?.reviewer ?? task.reviewer;
-  const reviewers = reviewersFirst(agents.filter((a) => a.reviews), task.reviewer.kind);
-  const others = reviewers.filter((a) => a.id !== writer?.kind && (!self || a.id !== review?.reviewer?.kind));
-  const independent = self || (!review && (task.canSelfReview || others.some((a) => a.installed)));
-  const choices = independent ? others : reviewers;
+  const reviewers = reviewersFirst(agents.filter((a) => a.reviews), task.reviewer.kind, writer?.kind);
+  // The writer can review its own work too. Before the first round its self-review, offered above the list, stands for it.
+  const choices = !review && offerSelf ? reviewers.filter((a) => a.id !== writer?.kind) : reviewers;
   const start = (id: string) => {
     setPicking(null);
     void api.startReview(task.id, id).catch(onError);
@@ -145,7 +144,7 @@ export function ReviewPanel({
         {!running && !review && (
           <>
             <AgentList agents={choices} selected={task.reviewer.kind} reviewing onPick={start} />
-            {choices.length === 0 && <p className="review-note">{t(EMPTY_NOTE[envStatus])}</p>}
+            {choices.length === 0 && !offerSelf && <p className="review-note">{t(EMPTY_NOTE[envStatus])}</p>}
           </>
         )}
         <More
@@ -217,7 +216,7 @@ export function ReviewPanel({
                 className={!canSend && (self || anyFixed) ? "btn primary" : "quiet-btn"}
                 onClick={() => setPicking((p) => (p === "reviewer" ? null : "reviewer"))}
               >
-                {self ? t("review.independent") : anyFixed ? t("review.recheck") : t("review.rerun")}
+                {t(anyFixed ? "review.recheck" : self ? "review.start" : "review.rerun")}
               </button>
               {picking === "reviewer" && (
                 <FootPicker
@@ -553,9 +552,10 @@ function defaultPicks(review: Review | null): Set<number> {
   return new Set(review.findings.filter((f) => toSend(f) && f.blocking).map((f) => f.id));
 }
 
-/** The current one first. */
-function reviewersFirst(agents: AgentOption[], current: string): AgentOption[] {
-  return [...agents.filter((a) => a.id === current), ...agents.filter((a) => a.id !== current)];
+/** The current one first, the writer last unless it is the current one: it reviews its own work less well. */
+function reviewersFirst(agents: AgentOption[], current: string, writer?: string): AgentOption[] {
+  const rank = (a: AgentOption) => (a.id === current ? 0 : a.id === writer ? 2 : 1);
+  return [...agents].sort((a, b) => rank(a) - rank(b));
 }
 
 /**

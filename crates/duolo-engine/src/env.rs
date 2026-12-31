@@ -350,6 +350,8 @@ mod tests {
         assert!(excluded("zcode", r"C:\Users\me\AppData\Local\Programs\ZCode\ZCode.exe"));
         assert!(excluded("zcode", r"D:\Apps\ZCode\zcode.EXE"));
         assert!(excluded("zcode", "/opt/ZCode/zcode"));
+        assert!(excluded("zcode", "/Applications/ZCode.app/Contents/MacOS/ZCode"));
+        assert!(!excluded("zcode", "/opt/homebrew/bin/zcode"));
         assert!(!excluded("zcode", r"C:\Users\me\AppData\Roaming\npm\zcode.cmd"));
         assert!(!excluded("zcode", "/home/me/.zcode/runtime/current/bin/zcode.mjs"));
     }

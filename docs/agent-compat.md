@@ -413,7 +413,8 @@ Devin CLI 3000.16.16 在测试机上启动后不输出任何东西（连 `--help
 
 最后验证：2026-12-28，macOS，zcode-app-cli 4.2.1-57。没有账号：装在隔离的目录里，模型用本地的模拟服务。
 
-- 桌面版和命令行版同名：Windows 上是安装文件夹里的 `ZCode.exe`，Linux 的安装包把 `/usr/bin/zcode` 指到 `/opt/ZCode/zcode`。
+- 桌面版和命令行版同名：Windows 上是安装文件夹里的 `ZCode.exe`，Linux 的安装包把 `/usr/bin/zcode` 指到 `/opt/ZCode/zcode`，
+  macOS 上是 `ZCode.app/Contents/MacOS/ZCode`（不在 PATH 里，只会在设置里被手动选中）。
   当成命令行启动时它只打开（或切到）自己的窗口，什么也不输出；窗口已经开着时约 4 秒后以 0 退出（2026-12-31，Windows，桌面版 4.2.4 实测）。写在 `[install].namesakes` 里跳过。
 - 实测能用：发消息、确认框（`→` 光标的编号列表）、`--mode yolo/build/edit/guarded`、`--continue`（按目录）、`--resume sess_…`。
 - 第一句话用 `--prompt=<文字>`：`-p` 后面的文字以 `-` 开头时会被当成参数。

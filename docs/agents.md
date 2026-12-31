@@ -65,7 +65,7 @@ Droid 的配对码）。接回旧会话（`session/load`、`session/resume`、`s
   状态靠 OSC 7501、终端标题里的转圈（见 [agent-compat.md](agent-compat.md)）或者最近有没有输出。
   Cursor CLI、Droid、Kiro、Qoder、Auggie、OpenClaw 用真实的 CLI 启动过（带着 Duolo 拼的参数，停在登录上）；
   其余的照官方文档和 Orca 的清单写，插件开头注明"not yet run against a real install"，装上以后按下面「加一个内置插件」核对再往上加。
-  ZCode（没有公开的安装方式）没有内置，用设置里的"添加 Agent"。
+  ZCode 装的是 npm 上的 `zcode-app-cli`（非官方的命令行客户端，带着 ZCode 自己的运行时），用本地的模拟模型跑过，没登录过真实账号。
 - 新任务选 Agent 时，没装的超过 4 个就先收起（"还有 N 个未安装"），一个都没装时全部列出。
 
 ## 声明

@@ -22,7 +22,7 @@
 |---|---|---|
 | Rust panic | `errors::install` 装的 panic hook，桌面应用、命令行、`duolo serve`、内置插件自己的进程都装 | 源码位置、每一帧的模块名和模块内偏移；panic 信息只有在源码里就是固定字符串时才记，拼出来的只留系统错误码（`os error 32`） |
 | 界面异常 | `app/src/lib/errorReport.ts`：`error`、`unhandledrejection`、`ErrorBoundary` | 错误类型、堆栈和组件栈里属于 Duolo 自己脚本的位置 |
-| 命令失败 | `app/src/lib/invoke.ts`：界面调用的命令返回错误时；`errors::failed` 用于后台（写不进文件、Agent 起不来、更新装不上……）、手机发来的命令、命令行的内部错误 | 命令名、`UserError` 错误码；内部错误另记类别（`io.NotFound`），不记原文；用户能处理的错误也带类别（`git.worktree` 是哪个 git 子命令失败）；`plugin_call` 只有内置插件记插件和命令名，装的插件记成 `plugin_call.installed`；主机没连上（`hostNotConnected`）不算命令失败，不记；Tauri 自己拒绝的（参数对不上）记成 `internal` / `refused` |
+| 命令失败 | `app/src/lib/invoke.ts`：界面调用的命令返回错误时；`errors::failed` 用于后台（写不进文件、Agent 起不来、更新装不上……）、手机发来的命令、命令行的内部错误 | 命令名、`UserError` 错误码；内部错误另记类别（`io.NotFound`），不记原文；用户能处理的错误也带类别（`git.worktree` 是哪个 git 子命令失败）；`plugin_call` 只有内置插件记插件和命令名，装的插件记成 `plugin_call.installed`；主机没连上（`hostNotConnected`）不算命令失败，不记；往已经退出的 Agent 的终端里输入（`write`、`newline` 返回 `agentNotRunning`）也不记；Tauri 自己拒绝的（参数对不上）记成 `internal` / `refused` |
 | Agent 启动失败、聊天中断 | `duolo-engine/src/start_log.rs`：Agent 的进程启动了，随后自己带着错误退出（终端里 10 秒内，聊天模式任何时候）。它不是 Duolo 的命令失败，上一行收不到 | `agent.start.<Agent>` 或 `agent.exit.<Agent>`（用户自己加的 Agent 记成 `custom`），退出码和启动方式（`exit_255.program`；还有 `npm_shim`、`batch`、`through_cmd`）。它最后说的几行只写进本机的 `duolo.log` |
 | 审阅失败 | `Engine::poll_reviews`：审阅没有得出结论（用户自己停的不算） | `review.<Agent>`，原因是固定的词（`timed_out`、`no_output`、`agent_error`、`not_started`……），错误码 `reviewFailed`，只计数、不告警 |
 | 内置插件 | 插件进程意外退出由宿主记（`plugin.<id>`）；插件自己用 `errors::failure` 记失败的类别 | 固定的名字和类别，如 `plugin.duolo.database.connect`、`mysql.timed_out`；多半是我们的问题的用 `internal`（会告警），密码错、连不上的用 `plain`（只计数） |

@@ -7,6 +7,10 @@ const UNRECORDED = new Set(["log", "ui_error", "command_failed"]);
  *  task of its is shown. That the connection was lost is recorded where that happens. */
 const EXPECTED = new Set(["hostNotConnected"]);
 
+/** What a terminal sends. An agent that ended keeps its last screen, and refuses the keys, mouse and focus reports
+ *  that still come from there: once per move of the mouse, with nothing gone wrong. */
+const INPUT = new Set(["write", "newline"]);
+
 const text = (value: unknown) => (typeof value === "string" ? value : null);
 const number = (value: unknown) => (typeof value === "number" ? value : null);
 
@@ -24,10 +28,12 @@ export function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
     const given = (args ?? {}) as Record<string, unknown>;
     // A remote host's tasks have numbers of their own.
     const remote = cmd === "host_call";
+    const name = (remote && text(given.method)) || cmd;
+    if (code === "agentNotRunning" && INPUT.has(name)) throw err;
     const plugin = cmd === "plugin_call" ? text(given.plugin) : null;
     const params = given.params as { command?: unknown } | null | undefined;
     const failed = {
-      name: (remote && text(given.method)) || cmd,
+      name,
       code: text(code) ?? "refused",
       cause: text(cause),
       message: text(message),

@@ -3387,7 +3387,16 @@ impl Engine {
         self.write_with(key, bytes, true)
     }
 
+    /// An agent that ended keeps its last screen. What is typed there reaches nobody: refused before anything is taken
+    /// as sent or edited by it.
+    fn check_takes_input(&mut self, key: AgentKey) -> Result<()> {
+        let session = self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?;
+        anyhow::ensure!(session.poll_exit().is_none(), UserError::AgentNotRunning);
+        Ok(())
+    }
+
     fn write_with(&mut self, key: AgentKey, bytes: &[u8], from_scroll: bool) -> Result<()> {
+        self.check_takes_input(key)?;
         self.user_typed_with(key, bytes, from_scroll);
         if !from_scroll && crate::start_log::is_typed(bytes) {
             self.typed_to(key);
@@ -3411,6 +3420,7 @@ impl Engine {
         text: &str,
         submit: Option<&duolo_chat::Outgoing>,
     ) -> Result<()> {
+        self.check_takes_input(key)?;
         if submit.is_none() {
             self.user_typed(key, text.trim_end_matches(['\r', '\n']).as_bytes());
         }

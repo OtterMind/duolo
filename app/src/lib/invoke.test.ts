@@ -47,6 +47,22 @@ it("doesn't record that a host isn't connected", async () => {
   expect(call).toHaveBeenCalledOnce();
 });
 
+it("doesn't record input an agent that ended refuses, but its other failures", async () => {
+  const ended = { code: "agentNotRunning", message: "not running" };
+  call.mockImplementation((cmd: string) => (cmd === "command_failed" ? Promise.resolve() : Promise.reject(ended)));
+  await expect(invoke("write", { task: 1, agent: 0, data: "x" })).rejects.toBe(ended);
+  await expect(invoke("newline", { task: 1, agent: 0 })).rejects.toBe(ended);
+  await expect(invoke("host_call", { host: "h", method: "write", args: {} })).rejects.toBe(ended);
+  expect(call).toHaveBeenCalledTimes(3);
+  await expect(invoke("send_text", { task: 1 })).rejects.toBe(ended);
+  expect(call).toHaveBeenLastCalledWith("command_failed", failed({ name: "send_text", code: "agentNotRunning", message: "not running", task: 1 }));
+  // The terminal of an agent that runs failed.
+  const fault = { code: "internal", message: "the terminal takes no more input" };
+  call.mockImplementation((cmd: string) => (cmd === "command_failed" ? Promise.resolve() : Promise.reject(fault)));
+  await expect(invoke("write", { task: 1 })).rejects.toBe(fault);
+  expect(call).toHaveBeenLastCalledWith("command_failed", failed({ name: "write", code: "internal", message: fault.message, task: 1 }));
+});
+
 it("doesn't record what records", async () => {
   call.mockRejectedValue("no such command");
   await expect(invoke("log", { message: "x" })).rejects.toBe("no such command");

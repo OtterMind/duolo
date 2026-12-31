@@ -5452,6 +5452,36 @@ pub(crate) mod tests {
         engine.shutdown();
     }
 
+    /// Enter typed at an agent that ended before Duolo noticed sends nothing: the findings in its input box stay unsent.
+    #[cfg(unix)]
+    #[test]
+    fn enter_at_an_agent_that_ended_confirms_no_findings() {
+        let (_dir, mut engine, key) = delayed_enter_agent(0.0);
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "SENT:Export orders");
+        settle_sends(&mut engine);
+        let task = key.task;
+        let output = "[ISSUES 1] one\n1. [P0] a.rs:1 — charges twice";
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+        engine.send_findings_message(task, 1, &[1], "fix 1", "fix 1").unwrap();
+        assert!(engine.live.submitting.contains_key(&key));
+        engine.session_mut(key).unwrap().stop();
+        for refused in [engine.write(key, b"\r"), engine.paste(key, "more\rtext", false)] {
+            assert_eq!(refused.unwrap_err().downcast_ref::<UserError>(), Some(&UserError::AgentNotRunning));
+        }
+        let sent = |engine: &Engine| engine.state().task(task).unwrap().review.as_ref().unwrap().findings[0].sent_at;
+        assert!(sent(&engine).is_none());
+        // Then Duolo notices, and they can be handed over again.
+        engine.poll_events();
+        assert!(sent(&engine).is_none() && !engine.is_finding_queued(task, 1, 1));
+        engine.shutdown();
+    }
+
     /// When a queued message fails to write to the terminal, it stays in the queue with its pending findings and the
     /// error is returned to the caller instead of silently dropping the message.
     #[cfg(unix)]

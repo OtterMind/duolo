@@ -2254,7 +2254,6 @@ dependencies = [
  "duolo-core",
  "hkdf 0.12.4",
  "httparse",
- "qrcode",
  "rand_core 0.6.4",
  "ring",
  "serde",

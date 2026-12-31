@@ -76,3 +76,55 @@ it("expands PlanCard action preview to show complete untruncated destination and
     container.remove();
   }
 });
+
+it("shows @<peer>/<bot> in lan.ask approval summary when target bot is specified", async () => {
+  const plan: Plan = {
+    id: 43,
+    title: "Ask peer bot",
+    createdAt: 1_700_000_000_000,
+    items: [],
+    automations: [],
+    actions: [
+      {
+        kind: "lan.ask",
+        title: "Ask LAN peer @Workspace Beta/API Bot",
+        detail: "What port does the local API server bind?",
+        task: null,
+        risk: "external",
+        reason: "Need port before writing client config.",
+        status: null,
+        note: "",
+      },
+    ],
+    direct: false,
+    auto: false,
+    agreement: null,
+    conflicts: [],
+    status: "proposed",
+    decidedAt: null,
+  };
+
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+
+  try {
+    await act(async () =>
+      root.render(
+        <PlanCard
+          plan={plan}
+          tasks={[]}
+          onOpenTask={vi.fn()}
+          onRevise={vi.fn()}
+          onSay={vi.fn()}
+          onError={vi.fn()}
+        />,
+      ),
+    );
+
+    const summary = container.querySelector(".plan-item-title");
+    expect(summary?.textContent).toContain("@Workspace Beta/API Bot");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});

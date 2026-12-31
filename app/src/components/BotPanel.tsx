@@ -200,9 +200,14 @@ function PendingCard({
                 tile: "is-lan-ask",
                 icon: <MessageSquare size={15} strokeWidth={1.9} />,
                 title: t("lan.pendingExchangeTitle", { name: item.exchange.peerName || item.exchange.peerId }),
-                sub: item.exchange.projectId
-                  ? `${item.exchange.projectId} · ${plainLine(item.exchange.text)}`
-                  : plainLine(item.exchange.text) || t("lan.pendingExchangeSub"),
+                sub:
+                  [
+                    item.exchange.targetBotName ? `@${item.exchange.targetBotName}` : null,
+                    item.exchange.projectId,
+                    plainLine(item.exchange.text),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || t("lan.pendingExchangeSub"),
               }
             : {
                 tile: "is-review",

@@ -893,6 +893,20 @@ export type LanDeliveryStatus = "queued" | "sending" | "delivered" | "failed" | 
 
 export type LanTriageStatus = "none" | "running" | "ready" | "sent" | "dismissed" | "failed";
 
+export interface LocalBotCard {
+  id: string;
+  name: string;
+  bio: string;
+  projects: string[];
+  enabled: boolean;
+}
+
+export interface ExposedBotCard {
+  id: string;
+  name: string;
+  bio: string;
+}
+
 export interface LanPeerView {
   peerId: string;
   displayName: string;
@@ -900,6 +914,7 @@ export interface LanPeerView {
   online: boolean;
   addrs: string[];
   manualAddrs?: string[];
+  bots: ExposedBotCard[];
   pairedAt: number;
   lastSeen: number | null;
 }
@@ -939,7 +954,6 @@ export interface LanInviteView {
   payload: string;
   addrs: string[];
   code: string;
-  qrSvg: string;
   createdAt: number;
   expiresAt: number;
   attemptsLeft: number;
@@ -953,6 +967,8 @@ export interface LanExchangeView {
   kind: LanExchangeKind;
   text: string;
   projectId: string | null;
+  targetBotId?: string | null;
+  targetBotName?: string | null;
   replyToId: string | null;
   createdAt: number;
   deliveryStatus: LanDeliveryStatus;
@@ -979,10 +995,11 @@ export interface LanSnapshot {
   displayName: string;
   bio: string;
   allowedProjects: string[];
+  bots: LocalBotCard[];
   listenPort: number | null;
   candidateIps: string[];
   peers: LanPeerView[];
-  discovered: LanDiscoveredPeerView[];
+  discovered?: LanDiscoveredPeerView[];
   incomingPairRequests: LanPairRequestView[];
   exchanges: LanExchangeView[];
   activeInvite: LanInviteView | null;
@@ -2594,9 +2611,14 @@ export const api = {
 
   lanStatus: () => invoke<LanSnapshot>("lan_status"),
   lanSetEnabled: (enabled: boolean) => invoke<LanSnapshot>("lan_set_enabled", { enabled }),
-  lanUpdateProfile: (displayName: string, bio: string, allowedProjects: string[]) =>
-    invoke<LanSnapshot>("lan_update_profile", { displayName, bio, allowedProjects }),
-  /** Generates a single-use Track B pairing invite with QR SVG and 6-digit code. */
+  lanUpdateProfile: (displayName: string, bio: string, allowedProjects: string[], bots?: LocalBotCard[]) =>
+    invoke<LanSnapshot>("lan_update_profile", {
+      displayName,
+      bio,
+      allowedProjects,
+      ...(bots !== undefined ? { bots } : {}),
+    }),
+  /** Generates a single-use Track B pairing invite with a copyable pairing string and 6-digit code. */
   lanCreateInvite: () => invoke<LanSnapshot>("lan_create_invite"),
   lanRedeemInvite: (payload: string, code?: string) =>
     invoke<LanSnapshot>("lan_redeem_invite", { payload, code: code ?? null }),
@@ -2615,6 +2637,8 @@ export const api = {
     text: string,
     projectId?: string | null,
     replyToId?: string | null,
+    targetBotId?: string | null,
+    targetBotName?: string | null,
   ) =>
     invoke<LanMutationReceipt>("lan_send_message", {
       peerId,
@@ -2622,6 +2646,8 @@ export const api = {
       text,
       projectId: projectId ?? null,
       replyToId: replyToId ?? null,
+      targetBotId: targetBotId ?? null,
+      targetBotName: targetBotName ?? null,
     }),
   lanSendFile: (peerId: string, path: string) =>
     invoke<LanMutationReceipt>("lan_send_file", { peerId, path }),

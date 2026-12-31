@@ -23,6 +23,7 @@ it("surfaces LAN pair requests and inbound ask triage with redaction warnings in
     displayName: "Local Bot",
     bio: "",
     allowedProjects: ["proj-1"],
+    bots: [],
     listenPort: 47420,
     candidateIps: ["192.168.1.10"],
     peers: [],
@@ -48,6 +49,8 @@ it("surfaces LAN pair requests and inbound ask triage with redaction warnings in
         kind: "ask",
         text: "What auth scheme is configured?",
         projectId: "proj-1",
+        targetBotId: "bot-api",
+        targetBotName: "API Bot",
         replyToId: null,
         createdAt: now,
         deliveryStatus: "received",
@@ -138,6 +141,7 @@ it("surfaces LAN pair requests and inbound ask triage with redaction warnings in
       heads[1].click();
     });
     expect(container.textContent).toContain("What auth scheme is configured?");
+    expect(container.textContent).toContain("@API Bot");
     expect(container.textContent).toContain("Possible API key, token, or credential detected");
 
     const replyBtn = container.querySelector<HTMLButtonElement>(".lan-review-body .bot-actions button.bot-go")!;
@@ -168,6 +172,7 @@ it("restores failed reply asks and interrupted triage into actionable Pending it
     displayName: "Local Bot",
     bio: "",
     allowedProjects: ["proj-1"],
+    bots: [],
     listenPort: 47420,
     candidateIps: ["192.168.1.10"],
     peers: [],
@@ -275,6 +280,7 @@ it("restores failed reply asks and interrupted triage into actionable Pending it
       displayName: "",
       bio: "",
       allowedProjects: [],
+      bots: [],
       listenPort: null,
       candidateIps: [],
       peers: [],

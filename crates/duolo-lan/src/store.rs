@@ -192,6 +192,10 @@ pub struct OutboxItem {
     pub text: String,
     pub project_id: Option<String>,
     pub reply_to_id: Option<String>,
+    #[serde(default)]
+    pub target_bot_id: Option<String>,
+    #[serde(default)]
+    pub target_bot_name: Option<String>,
     pub file_path: Option<String>,
     pub status: DeliveryStatus,
     pub attempts: u32,

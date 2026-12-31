@@ -335,6 +335,9 @@ export function LanExchangeReview({
             <ShieldAlert size={12} strokeWidth={2} />
             {t("lan.untrustedMessage")}
           </span>
+          {exchange.targetBotName && (
+            <span className="lan-bot-pill">@{exchange.targetBotName}</span>
+          )}
           {exchange.projectId && <span className="lan-project-pill">{exchange.projectId}</span>}
         </div>
         <p className="bot-pending-text lan-selectable">{exchange.text}</p>

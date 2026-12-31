@@ -19,7 +19,7 @@ use crate::HostState;
 macro_rules! host_commands {
     ($(
         $(#[$meta:meta])*
-        fn $name:ident($host:ident $(, $arg:ident: $ty:ty)* $(,)?) -> $ret:ty $body:block
+        fn $name:ident($host:ident $(, $(#[$arg_meta:meta])* $arg:ident: $ty:ty)* $(,)?) -> $ret:ty $body:block
     )*) => {
         $(
             $(#[$meta])*
@@ -38,7 +38,7 @@ macro_rules! host_commands {
                 $(stringify!($name) => Some((|| {
                     #[derive(Deserialize)]
                     #[serde(rename_all = "camelCase")]
-                    struct Args { $($arg: $ty),* }
+                    struct Args { $($(#[$arg_meta])* $arg: $ty),* }
                     let Args { $($arg),* } = serde_json::from_value(params)?;
                     Ok(serde_json::to_value($name(host $(, $arg)*)?)?)
                 })()),)*
@@ -1324,8 +1324,9 @@ host_commands! {
         display_name: String,
         bio: String,
         allowed_projects: Vec<String>,
+        #[serde(default)] bots: Option<Vec<crate::lan::LocalBotCard>>,
     ) -> crate::lan::LanSnapshotView {
-        crate::lan::update_profile(host, display_name, bio, allowed_projects)
+        crate::lan::update_profile(host, display_name, bio, allowed_projects, bots)
     }
 
     fn lan_create_invite(host) -> crate::lan::LanSnapshotView {
@@ -1357,10 +1358,12 @@ host_commands! {
         peer_id: String,
         kind: String,
         text: String,
-        project_id: Option<String>,
-        reply_to_id: Option<String>,
+        #[serde(default)] project_id: Option<String>,
+        #[serde(default)] reply_to_id: Option<String>,
+        #[serde(default)] target_bot_id: Option<String>,
+        #[serde(default)] target_bot_name: Option<String>,
     ) -> crate::lan::LanMutationReceipt {
-        crate::lan::send_message(host, peer_id, kind, text, project_id, reply_to_id)
+        crate::lan::send_message(host, peer_id, kind, text, project_id, reply_to_id, target_bot_id, target_bot_name)
     }
 
     fn lan_send_file(host, peer_id: String, path: String) -> crate::lan::LanMutationReceipt {

@@ -539,6 +539,16 @@ pub enum UserError {
     LanTriageTimedOut { seconds: u64 },
     #[error("LAN investigation failed: {detail}")]
     LanTriageFailed { detail: String },
+    #[error("LAN bot {bot} was not found")]
+    LanBotNotFound { bot: String },
+    #[error("LAN bot {bot} is disabled")]
+    LanBotDisabled { bot: String },
+    #[error("LAN bot {bot} has no bound local projects")]
+    LanBotNoProjects { bot: String },
+    #[error("multiple LAN bots match {bot}; specify the bot ID")]
+    LanBotAmbiguous { bot: String },
+    #[error("invalid LAN bot card: {detail}")]
+    LanBotInvalid { detail: String },
 }
 
 impl UserError {
@@ -777,6 +787,11 @@ impl UserError {
             Self::LanNoReadOnlyAgent => "lanNoReadOnlyAgent",
             Self::LanTriageTimedOut { .. } => "lanTriageTimedOut",
             Self::LanTriageFailed { .. } => "lanTriageFailed",
+            Self::LanBotNotFound { .. } => "lanBotNotFound",
+            Self::LanBotDisabled { .. } => "lanBotDisabled",
+            Self::LanBotNoProjects { .. } => "lanBotNoProjects",
+            Self::LanBotAmbiguous { .. } => "lanBotAmbiguous",
+            Self::LanBotInvalid { .. } => "lanBotInvalid",
         }
     }
 
@@ -1077,8 +1092,15 @@ impl UserError {
             }
             Self::LanInvalidAddress { detail }
             | Self::LanInvalidInvite { detail }
-            | Self::LanTriageFailed { detail } => {
+            | Self::LanTriageFailed { detail }
+            | Self::LanBotInvalid { detail } => {
                 params.insert("detail", detail.clone());
+            }
+            Self::LanBotNotFound { bot }
+            | Self::LanBotDisabled { bot }
+            | Self::LanBotNoProjects { bot }
+            | Self::LanBotAmbiguous { bot } => {
+                params.insert("bot", bot.clone());
             }
             Self::LanPairRequestNotFound { request } => {
                 params.insert("request", request.clone());
@@ -1360,6 +1382,11 @@ mod tests {
             UserError::LanNoReadOnlyAgent,
             UserError::LanTriageTimedOut { seconds: 30 },
             UserError::LanTriageFailed { detail: "d".into() },
+            UserError::LanBotNotFound { bot: "b".into() },
+            UserError::LanBotDisabled { bot: "b".into() },
+            UserError::LanBotNoProjects { bot: "b".into() },
+            UserError::LanBotAmbiguous { bot: "b".into() },
+            UserError::LanBotInvalid { detail: "d".into() },
         ];
         for err in all {
             let key = format!("error.{}", err.code());

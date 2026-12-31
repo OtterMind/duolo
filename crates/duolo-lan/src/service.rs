@@ -24,16 +24,19 @@ use crate::protocol::{
 use crate::server::{bind_tcp_listener, run_http_server, run_multicast_loop};
 use crate::state::{
     invite_challenge_sig_bytes, invite_proof_sig_bytes, pair_challenge_sig_bytes, pair_decision_sig_bytes,
-    pair_req_sig_bytes, LanCoreState, LanOptions, PairChallengeSig, PendingPair, MAX_TEXT_BYTES,
+    pair_req_sig_bytes, sanitize_exposed_bots, sanitize_optional_bot_field, validate_and_normalize_bot_cards,
+    LanCoreState, LanOptions, PairChallengeSig, PendingPair, ProfileSyncRequest, MAX_TEXT_BYTES,
 };
 use crate::store::{now_ms, save_config, save_peers, try_acquire_lan_lock, LanOwnerLock, OutboxItem};
-use crate::transport::{DirectLanTransport, Transport};
+use crate::transport::{DirectLanTransport, PeerTarget, Transport};
 use crate::types::{
     BotCard, DeliveryStatus, ExchangeDirection, ExchangeKind, LanConfig, LanEvent, LanExchange, LanInviteView,
-    LanMutationResult, LanSnapshot, PairRequestDirection, PairRequestView, PeerRecord, TriageStatus,
+    LanMutationResult, LanSnapshot, LocalBotCard, PairRequestDirection, PairRequestView, PeerRecord, TriageStatus,
 };
 
 const PAIR_REQUEST_TTL_MS: u64 = 10 * 60 * 1000;
+const MAX_BOT_ID_LEN: usize = 64;
+const MAX_BOT_NAME_LEN: usize = 80;
 
 /// Thread-safe handle to the LAN peer-to-peer service.
 ///
@@ -97,7 +100,9 @@ impl LanService {
         let owner_lock = try_acquire_lan_lock(&options.data_dir)?
             .ok_or_else(|| LanError::AlreadyRunning(options.data_dir.display().to_string()))?;
         let (event_tx, _) = broadcast::channel(256);
-        let core = LanCoreState::load(options, event_tx)?;
+        let (profile_sync_tx, profile_sync_rx) = mpsc::unbounded_channel();
+        let mut core = LanCoreState::load(options, event_tx)?;
+        core.profile_sync_tx = Some(profile_sync_tx);
         let initially_enabled = core.config.enabled;
         let state = Arc::new(RwLock::new(core));
         let client = DirectLanTransport::new();
@@ -116,7 +121,16 @@ impl LanService {
                 .enable_all()
                 .build()
                 .expect("failed to build duolo-lan tokio runtime");
-            rt.block_on(run_actor(rt_state, rt_transport, rt_client, rt_wake, cmd_rx, shutdown_rx, enabled_rx));
+            rt.block_on(run_actor(
+                rt_state,
+                rt_transport,
+                rt_client,
+                rt_wake,
+                cmd_rx,
+                profile_sync_rx,
+                shutdown_rx,
+                enabled_rx,
+            ));
         })?;
 
         let service = Self {
@@ -147,7 +161,9 @@ impl LanService {
         let owner_lock = try_acquire_lan_lock(&options.data_dir)?
             .ok_or_else(|| LanError::AlreadyRunning(options.data_dir.display().to_string()))?;
         let (event_tx, _) = broadcast::channel(256);
-        let core = LanCoreState::load(options, event_tx)?;
+        let (profile_sync_tx, profile_sync_rx) = mpsc::unbounded_channel();
+        let mut core = LanCoreState::load(options, event_tx)?;
+        core.profile_sync_tx = Some(profile_sync_tx);
         let initially_enabled = core.config.enabled;
         let state = Arc::new(RwLock::new(core));
         let client = DirectLanTransport::new();
@@ -166,7 +182,16 @@ impl LanService {
                 .enable_all()
                 .build()
                 .expect("failed to build duolo-lan tokio runtime");
-            rt.block_on(run_actor(rt_state, rt_transport, rt_client, rt_wake, cmd_rx, shutdown_rx, enabled_rx));
+            rt.block_on(run_actor(
+                rt_state,
+                rt_transport,
+                rt_client,
+                rt_wake,
+                cmd_rx,
+                profile_sync_rx,
+                shutdown_rx,
+                enabled_rx,
+            ));
         })?;
 
         let service = Self {
@@ -273,17 +298,54 @@ impl LanService {
         display_name: String,
         bio: String,
         allowed_projects: Vec<String>,
+        bots: Option<Vec<LocalBotCard>>,
     ) -> Result<LanSnapshot, LanError> {
+        let normalized_bots = bots.map(validate_and_normalize_bot_cards).transpose()?;
         let mut st = self.state.write().unwrap_or_else(|p| p.into_inner());
+        let mut profile_changed = false;
         let name = display_name.trim();
-        if !name.is_empty() {
+        if !name.is_empty() && st.config.display_name != name {
             st.config.display_name = name.to_string();
+            profile_changed = true;
         }
-        st.config.bio = bio.trim().to_string();
+        let trimmed_bio = bio.trim().to_string();
+        if st.config.bio != trimmed_bio {
+            st.config.bio = trimmed_bio;
+            profile_changed = true;
+        }
         st.config.allowed_projects = allowed_projects;
+        if let Some(cards) = normalized_bots {
+            if st.config.bots != cards {
+                st.config.bots = cards;
+                profile_changed = true;
+            }
+        }
         save_config(&st.paths.config_file(), &st.config)?;
+        if profile_changed {
+            st.local_profile_gen = st.local_profile_gen.saturating_add(1);
+        }
         st.bump_revision();
         st.emit(LanEvent::StateChanged);
+        if profile_changed && st.config.enabled {
+            st.request_profile_sync(ProfileSyncRequest::OnlinePeers);
+        }
+        Ok(st.snapshot())
+    }
+
+    pub fn update_bots(&self, bots: Vec<LocalBotCard>) -> Result<LanSnapshot, LanError> {
+        let cards = validate_and_normalize_bot_cards(bots)?;
+        let mut st = self.state.write().unwrap_or_else(|p| p.into_inner());
+        let changed = st.config.bots != cards;
+        st.config.bots = cards;
+        save_config(&st.paths.config_file(), &st.config)?;
+        if changed {
+            st.local_profile_gen = st.local_profile_gen.saturating_add(1);
+        }
+        st.bump_revision();
+        st.emit(LanEvent::StateChanged);
+        if changed && st.config.enabled {
+            st.request_profile_sync(ProfileSyncRequest::OnlinePeers);
+        }
         Ok(st.snapshot())
     }
 
@@ -411,6 +473,7 @@ impl LanService {
         rx.await.map_err(|_| LanError::Transport("service stopped".into()))?
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn send_message(
         &self,
         peer_id: &str,
@@ -418,12 +481,15 @@ impl LanService {
         text: String,
         project_id: Option<String>,
         reply_to_id: Option<String>,
+        target_bot_id: Option<String>,
+        target_bot_name: Option<String>,
     ) -> Result<LanMutationResult, LanError> {
-        let res = self.queue_message(peer_id, kind, text, project_id, reply_to_id)?;
+        let res = self.queue_message(peer_id, kind, text, project_id, reply_to_id, target_bot_id, target_bot_name)?;
         self.outbox_wake.notify_one();
         Ok(res)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn send_message_async(
         &self,
         peer_id: &str,
@@ -431,10 +497,35 @@ impl LanService {
         text: String,
         project_id: Option<String>,
         reply_to_id: Option<String>,
+        target_bot_id: Option<String>,
+        target_bot_name: Option<String>,
     ) -> Result<LanMutationResult, LanError> {
-        let res = self.queue_message(peer_id, kind, text, project_id, reply_to_id)?;
+        let res = self.queue_message(peer_id, kind, text, project_id, reply_to_id, target_bot_id, target_bot_name)?;
         self.outbox_wake.notify_one();
         Ok(res)
+    }
+
+    pub fn send_ask(
+        &self,
+        peer_id: &str,
+        text: String,
+        project_id: Option<String>,
+        target_bot_id: Option<String>,
+        target_bot_name: Option<String>,
+    ) -> Result<LanMutationResult, LanError> {
+        self.send_message(peer_id, ExchangeKind::Ask, text, project_id, None, target_bot_id, target_bot_name)
+    }
+
+    pub async fn send_ask_async(
+        &self,
+        peer_id: &str,
+        text: String,
+        project_id: Option<String>,
+        target_bot_id: Option<String>,
+        target_bot_name: Option<String>,
+    ) -> Result<LanMutationResult, LanError> {
+        self.send_message_async(peer_id, ExchangeKind::Ask, text, project_id, None, target_bot_id, target_bot_name)
+            .await
     }
 
     pub fn send_draft_reply(
@@ -481,6 +572,7 @@ impl LanService {
         &self.client
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn queue_message(
         &self,
         peer_id: &str,
@@ -488,7 +580,14 @@ impl LanService {
         text: String,
         project_id: Option<String>,
         reply_to_id: Option<String>,
+        target_bot_id: Option<String>,
+        target_bot_name: Option<String>,
     ) -> Result<LanMutationResult, LanError> {
+        if matches!(kind, ExchangeKind::ProfileSync | ExchangeKind::Unknown) {
+            return Err(LanError::Other(anyhow::anyhow!("unsupported outbound exchange kind")));
+        }
+        let target_bot_id = sanitize_optional_bot_field(target_bot_id, MAX_BOT_ID_LEN);
+        let target_bot_name = sanitize_optional_bot_field(target_bot_name, MAX_BOT_NAME_LEN);
         let mut st = self.state.write().unwrap_or_else(|p| p.into_inner());
         if !st.config.enabled {
             return Err(LanError::Disabled);
@@ -505,6 +604,11 @@ impl LanService {
             text: text.clone(),
             project_id: project_id.clone(),
             reply_to_id: reply_to_id.clone(),
+            target_bot_id: target_bot_id.clone(),
+            target_bot_name: target_bot_name.clone(),
+            display_name: None,
+            bio: None,
+            bots: Vec::new(),
             file: None,
             sender_addrs: st.advertised_addrs(),
             sender_port: st.listen_port.unwrap_or(0),
@@ -518,6 +622,8 @@ impl LanService {
             text: text.clone(),
             project_id: project_id.clone(),
             reply_to_id: reply_to_id.clone(),
+            target_bot_id: target_bot_id.clone(),
+            target_bot_name: target_bot_name.clone(),
             file_path: None,
             status: DeliveryStatus::Queued,
             attempts: 0,
@@ -538,6 +644,8 @@ impl LanService {
             text,
             project_id,
             reply_to_id,
+            target_bot_id,
+            target_bot_name,
             created_at: now,
             status: DeliveryStatus::Queued,
             error: None,
@@ -559,6 +667,7 @@ impl LanService {
 
 struct ListenerHandles {
     stop_tx: watch::Sender<bool>,
+    stop_rx: watch::Receiver<bool>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -571,12 +680,14 @@ impl ListenerHandles {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_actor(
     state: Arc<RwLock<LanCoreState>>,
     transport: Arc<dyn Transport>,
     client: DirectLanTransport,
     outbox_wake: Arc<Notify>,
     mut cmd_rx: mpsc::UnboundedReceiver<ServiceCmd>,
+    mut profile_sync_rx: mpsc::UnboundedReceiver<ProfileSyncRequest>,
     mut shutdown_rx: watch::Receiver<bool>,
     enabled_rx: watch::Receiver<bool>,
 ) {
@@ -587,6 +698,12 @@ async fn run_actor(
             changed = shutdown_rx.changed() => {
                 if changed.is_err() || *shutdown_rx.borrow() {
                     break;
+                }
+            }
+            Some(sync_req) = profile_sync_rx.recv() => {
+                if let Some(handles) = &mut listeners {
+                    handles.tasks.retain(|t| !t.is_finished());
+                    spawn_profile_sync(&state, &client, sync_req, &handles.stop_rx, &mut handles.tasks);
                 }
             }
             cmd = cmd_rx.recv() => {
@@ -634,10 +751,17 @@ async fn run_actor(
                                     state.clone(),
                                     transport.clone(),
                                     outbox_wake.clone(),
-                                    stop_rx,
+                                    stop_rx.clone(),
                                     enabled_rx.clone(),
                                 )));
-                                listeners = Some(ListenerHandles { stop_tx, tasks });
+                                spawn_profile_sync(
+                                    &state,
+                                    &client,
+                                    ProfileSyncRequest::AllKnownPeers,
+                                    &stop_rx,
+                                    &mut tasks,
+                                );
+                                listeners = Some(ListenerHandles { stop_tx, stop_rx, tasks });
                                 let _ = reply.send(Ok(port));
                             }
                             Err(err) => {
@@ -772,6 +896,7 @@ async fn execute_redeem_invite(
             peer_id: st.identity.peer_id.clone(),
             display_name: st.config.display_name.clone(),
             bio: st.config.bio.clone(),
+            bots: st.exposed_bots(),
             ed25519_pk: st.identity.ed25519_pk_b64().to_string(),
             x25519_pk: st.identity.x25519_pk_b64().to_string(),
             addrs: st.advertised_addrs(),
@@ -809,10 +934,12 @@ async fn execute_redeem_invite(
         peer_addrs.insert(0, chosen_addr);
     }
     let now = now_ms();
+    let inviter_peer_id = challenge.inviter_peer_id.clone();
     let peer = PeerRecord {
         peer_id: challenge.inviter_peer_id,
         display_name: accepted.display_name,
         bio: accepted.bio,
+        bots: sanitize_exposed_bots(accepted.bots),
         ed25519_pk: challenge.inviter_ed_pk,
         x25519_pk: challenge.inviter_x_pk,
         addrs: peer_addrs.clone(),
@@ -828,6 +955,8 @@ async fn execute_redeem_invite(
 
     let mut st = state.write().unwrap_or_else(|p| p.into_inner());
     st.upsert_paired_peer(peer).map_err(|(_, _, m)| LanError::Other(anyhow::anyhow!(m)))?;
+    let sync_gen = st.local_profile_gen;
+    st.synced_profile_gen.insert(inviter_peer_id, sync_gen);
     Ok(st.snapshot())
 }
 
@@ -1001,10 +1130,14 @@ async fn execute_respond_pair(
     let mut st = state.write().unwrap_or_else(|p| p.into_inner());
     if pending.view.direction == PairRequestDirection::Incoming && accept {
         let now = now_ms();
+        let peer_id = pending.view.peer_id.clone();
+        let existing_bots =
+            st.peers.peers.iter().find(|p| p.peer_id == peer_id).map(|p| p.bots.clone()).unwrap_or_default();
         let peer = PeerRecord {
             peer_id: pending.view.peer_id,
             display_name: pending.view.display_name,
             bio: pending.view.bio,
+            bots: existing_bots,
             ed25519_pk: pending.ed25519_pk,
             x25519_pk: pending.x25519_pk,
             addrs: pending.view.addrs.clone(),
@@ -1019,6 +1152,7 @@ async fn execute_respond_pair(
         };
         st.upsert_paired_peer(peer).map_err(|(_, _, m)| LanError::Other(anyhow::anyhow!(m)))?;
         st.pair_requests.remove(request_id);
+        st.request_profile_sync(ProfileSyncRequest::Peers { peer_ids: vec![peer_id], force: true });
     } else {
         st.pair_requests.remove(request_id);
         st.bump_revision();
@@ -1066,6 +1200,11 @@ async fn execute_queue_file(
         text: file_name.clone(),
         project_id: None,
         reply_to_id: None,
+        target_bot_id: None,
+        target_bot_name: None,
+        display_name: None,
+        bio: None,
+        bots: Vec::new(),
         file: Some(file_meta.clone()),
         sender_addrs: st.advertised_addrs(),
         sender_port: st.listen_port.unwrap_or(0),
@@ -1079,6 +1218,8 @@ async fn execute_queue_file(
         text: file_name.clone(),
         project_id: None,
         reply_to_id: None,
+        target_bot_id: None,
+        target_bot_name: None,
         file_path: Some(path.display().to_string()),
         status: DeliveryStatus::Queued,
         attempts: 0,
@@ -1099,6 +1240,8 @@ async fn execute_queue_file(
         text: file_name.clone(),
         project_id: None,
         reply_to_id: None,
+        target_bot_id: None,
+        target_bot_name: None,
         created_at: now,
         status: DeliveryStatus::Queued,
         error: None,
@@ -1117,4 +1260,166 @@ async fn execute_queue_file(
     let result = st.enqueue_outbox(item, exchange)?;
     outbox_wake.notify_one();
     Ok(result)
+}
+
+fn spawn_profile_sync(
+    state: &Arc<RwLock<LanCoreState>>,
+    client: &DirectLanTransport,
+    req: ProfileSyncRequest,
+    stop_rx: &watch::Receiver<bool>,
+    tasks: &mut Vec<tokio::task::JoinHandle<()>>,
+) {
+    let batch = prepare_profile_sync_batch(state, req);
+    for (target, envelope, profile_gen) in batch {
+        let st = state.clone();
+        let cl = client.clone();
+        let mut stop = stop_rx.clone();
+        tasks.push(tokio::spawn(async move {
+            send_profile_sync_one(&st, &cl, target, envelope, profile_gen, &mut stop).await;
+        }));
+    }
+}
+
+fn prepare_profile_sync_batch(
+    state: &Arc<RwLock<LanCoreState>>,
+    req: ProfileSyncRequest,
+) -> Vec<(PeerTarget, crate::protocol::EncryptedEnvelope, u64)> {
+    let mut st = state.write().unwrap_or_else(|p| p.into_inner());
+    if !st.config.enabled {
+        return Vec::new();
+    }
+    let current_gen = st.local_profile_gen;
+    let exposed_bots = st.exposed_bots();
+    let display_name = st.config.display_name.clone();
+    let bio = st.config.bio.clone();
+    let sender_addrs = st.advertised_addrs();
+    let sender_port = st.listen_port.unwrap_or(0);
+    let now = now_ms();
+
+    let (target_ids, force) = match req {
+        ProfileSyncRequest::Peers { peer_ids, force } => (Some(peer_ids), force),
+        ProfileSyncRequest::OnlinePeers => {
+            let ids: Vec<String> = st.online_peers.iter().cloned().collect();
+            (Some(ids), false)
+        }
+        ProfileSyncRequest::AllKnownPeers => (None, false),
+    };
+
+    let selected_indices: Vec<usize> = st
+        .peers
+        .peers
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| {
+            if p.addrs.is_empty() {
+                return false;
+            }
+            if st.revoked.is_revoked(Some(&p.peer_id), Some(&p.ed25519_pk), Some(&p.x25519_pk)) {
+                return false;
+            }
+            if let Some(ids) = &target_ids {
+                if !ids.iter().any(|id| id == &p.peer_id) {
+                    return false;
+                }
+            }
+            force || st.synced_profile_gen.get(&p.peer_id) != Some(&current_gen)
+        })
+        .map(|(idx, _)| idx)
+        .collect();
+
+    if selected_indices.is_empty() {
+        return Vec::new();
+    }
+
+    let mut batch = Vec::with_capacity(selected_indices.len());
+    let mut peers_dirty = false;
+    for idx in selected_indices {
+        let (peer_id, peer_addrs, ed_pk, x_pk, seq) = {
+            let peer = &mut st.peers.peers[idx];
+            peer.tx_seq += 1;
+            peers_dirty = true;
+            (peer.peer_id.clone(), peer.addrs.clone(), peer.ed25519_pk.clone(), peer.x25519_pk.clone(), peer.tx_seq)
+        };
+        let message_id = Uuid::new_v4().to_string();
+        let payload = PlainPayload {
+            v: WIRE_VERSION,
+            kind: ExchangeKind::ProfileSync,
+            text: String::new(),
+            project_id: None,
+            reply_to_id: None,
+            target_bot_id: None,
+            target_bot_name: None,
+            display_name: Some(display_name.clone()),
+            bio: Some(bio.clone()),
+            bots: exposed_bots.clone(),
+            file: None,
+            sender_addrs: sender_addrs.clone(),
+            sender_port,
+        };
+        if let Ok(envelope) = st.identity.seal_envelope(&message_id, &peer_id, &x_pk, seq, now, &payload) {
+            st.synced_profile_gen.insert(peer_id.clone(), current_gen);
+            batch.push((
+                PeerTarget { peer_id, addrs: peer_addrs, ed25519_pk: ed_pk, x25519_pk: x_pk },
+                envelope,
+                current_gen,
+            ));
+        }
+    }
+
+    if peers_dirty && save_peers(&st.paths.peers_file(), &st.peers).is_err() {
+        st.ancillary_peers_dirty = true;
+    }
+    batch
+}
+
+async fn send_profile_sync_one(
+    state: &Arc<RwLock<LanCoreState>>,
+    client: &DirectLanTransport,
+    target: PeerTarget,
+    envelope: crate::protocol::EncryptedEnvelope,
+    profile_gen: u64,
+    stop_rx: &mut watch::Receiver<bool>,
+) {
+    if *stop_rx.borrow() {
+        return;
+    }
+    let mut result = tokio::select! {
+        biased;
+        _ = stop_rx.changed() => return,
+        res = client.send_envelope(&target, &envelope) => res,
+    };
+    if let Err(LanError::Transport(ref msg)) = result {
+        if msg.contains("[unknown_peer]") {
+            tokio::select! {
+                biased;
+                _ = stop_rx.changed() => return,
+                _ = tokio::time::sleep(std::time::Duration::from_millis(75)) => {}
+            }
+            result = tokio::select! {
+                biased;
+                _ = stop_rx.changed() => return,
+                res = client.send_envelope(&target, &envelope) => res,
+            };
+        }
+    }
+
+    let mut st = state.write().unwrap_or_else(|p| p.into_inner());
+    match result {
+        Ok(_) => {
+            let was_online = st.online_peers.contains(&target.peer_id);
+            st.online_peers.insert(target.peer_id.clone());
+            if let Some(peer) = st.peers.peers.iter_mut().find(|p| p.peer_id == target.peer_id) {
+                peer.last_seen = now_ms();
+            }
+            if !was_online {
+                st.bump_revision();
+                st.emit(LanEvent::StateChanged);
+            }
+        }
+        Err(_) => {
+            if st.synced_profile_gen.get(&target.peer_id) == Some(&profile_gen) {
+                st.synced_profile_gen.remove(&target.peer_id);
+            }
+        }
+    }
 }

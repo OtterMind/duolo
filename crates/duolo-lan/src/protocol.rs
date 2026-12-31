@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::types::ExchangeKind;
+use crate::types::{ExchangeKind, ExposedBotCard};
 
 pub const WIRE_VERSION: u32 = 1;
 
@@ -118,6 +118,8 @@ pub struct InviteRedeemProof {
     pub peer_id: String,
     pub display_name: String,
     pub bio: String,
+    #[serde(default)]
+    pub bots: Vec<ExposedBotCard>,
     pub ed25519_pk: String,
     pub x25519_pk: String,
     pub addrs: Vec<String>,
@@ -141,6 +143,8 @@ pub struct InviteRedeemAccepted {
     pub accepted: bool,
     pub display_name: String,
     pub bio: String,
+    #[serde(default)]
+    pub bots: Vec<ExposedBotCard>,
     pub addrs: Vec<String>,
     pub port: u16,
 }
@@ -168,6 +172,16 @@ pub struct PlainPayload {
     pub text: String,
     pub project_id: Option<String>,
     pub reply_to_id: Option<String>,
+    #[serde(default)]
+    pub target_bot_id: Option<String>,
+    #[serde(default)]
+    pub target_bot_name: Option<String>,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub bio: Option<String>,
+    #[serde(default)]
+    pub bots: Vec<ExposedBotCard>,
     pub file: Option<FileOfferMeta>,
     pub sender_addrs: Vec<String>,
     pub sender_port: u16,

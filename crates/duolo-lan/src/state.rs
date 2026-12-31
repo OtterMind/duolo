@@ -7,9 +7,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use duolo_core::store::load_json;
-use qrcode::render::svg;
-use qrcode::QrCode;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
 use x25519_dalek::{EphemeralSecret, PublicKey};
 
@@ -30,12 +28,17 @@ use crate::store::{
     CompletedPairDecisionRecord, DedupFile, ExchangesFile, LanPaths, OutboxFile, OutboxItem, PeersFile, RevokedFile,
 };
 use crate::types::{
-    BotCard, DeliveryStatus, DiscoveredPeer, ExchangeDirection, ExchangeKind, LanConfig, LanEvent, LanExchange,
-    LanInviteView, LanMutationResult, LanSnapshot, OutboxStatusSummary, PairRequestDirection, PairRequestView,
-    PeerRecord, TriageStatus,
+    BotCard, DeliveryStatus, DiscoveredPeer, ExchangeDirection, ExchangeKind, ExposedBotCard, LanConfig, LanEvent,
+    LanExchange, LanInviteView, LanMutationResult, LanSnapshot, LocalBotCard, OutboxStatusSummary,
+    PairRequestDirection, PairRequestView, PeerRecord, TriageStatus,
 };
 
 pub const MAX_TEXT_BYTES: usize = 64 * 1024;
+pub const MAX_LOCAL_BOT_CARDS: usize = 32;
+const MAX_BOT_ID_LEN: usize = 64;
+const MAX_BOT_NAME_LEN: usize = 80;
+const MAX_BOT_BIO_LEN: usize = 500;
+const MAX_BOT_PROJECTS: usize = 64;
 const PAIR_REQUEST_TTL_MS: u64 = 10 * 60 * 1000;
 const MAX_PENDING_PAIR_REQUESTS: usize = 32;
 const MAX_COMPLETED_PAIR_DECISIONS: usize = 128;
@@ -70,7 +73,7 @@ impl LanOptions {
             data_dir: data_dir.into(),
             bind_ip: std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
             multicast_addr: std::net::SocketAddrV4::new(std::net::Ipv4Addr::new(239, 255, 74, 20), 47420),
-            enable_multicast: true,
+            enable_multicast: !cfg!(test),
             beacon_interval: Duration::from_secs(5),
             outbox_base_backoff: Duration::from_secs(2),
             outbox_max_attempts: 5,
@@ -80,6 +83,23 @@ impl LanOptions {
             candidate_ips_override: None,
         }
     }
+
+    pub fn with_multicast(mut self, enabled: bool) -> Self {
+        self.enable_multicast = enabled;
+        self
+    }
+
+    pub fn with_multicast_addr(mut self, addr: std::net::SocketAddrV4) -> Self {
+        self.multicast_addr = addr;
+        self
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum ProfileSyncRequest {
+    Peers { peer_ids: Vec<String>, force: bool },
+    OnlinePeers,
+    AllKnownPeers,
 }
 
 #[derive(Debug, Clone)]
@@ -104,8 +124,6 @@ pub(crate) struct ActiveInvite {
     pub code: String,
     pub addrs: Vec<String>,
     pub copy_text: String,
-    pub qr_payload: String,
-    pub qr_svg: String,
     pub created_at: u64,
     pub expires_at: u64,
     pub attempts: u32,
@@ -118,8 +136,6 @@ impl ActiveInvite {
             code: self.code.clone(),
             copy_text: self.copy_text.clone(),
             addrs: self.addrs.clone(),
-            qr_payload: self.qr_payload.clone(),
-            qr_svg: self.qr_svg.clone(),
             created_at: self.created_at,
             expires_at: self.expires_at,
             attempts_remaining: INVITE_MAX_ATTEMPTS.saturating_sub(self.attempts),
@@ -161,6 +177,9 @@ pub(crate) struct LanCoreState {
     pub ancillary_dedup_dirty: bool,
     pub instance_id: String,
     pub revision: u64,
+    pub local_profile_gen: u64,
+    pub synced_profile_gen: HashMap<String, u64>,
+    pub profile_sync_tx: Option<mpsc::UnboundedSender<ProfileSyncRequest>>,
     pub event_tx: broadcast::Sender<LanEvent>,
     pub callbacks: Vec<EventCallback>,
 }
@@ -250,9 +269,22 @@ impl LanCoreState {
             ancillary_dedup_dirty: false,
             instance_id: Uuid::new_v4().to_string(),
             revision: 1,
+            local_profile_gen: 1,
+            synced_profile_gen: HashMap::new(),
+            profile_sync_tx: None,
             event_tx,
             callbacks: Vec::new(),
         })
+    }
+
+    pub fn exposed_bots(&self) -> Vec<ExposedBotCard> {
+        exposed_bots_from_config(&self.config)
+    }
+
+    pub fn request_profile_sync(&self, req: ProfileSyncRequest) {
+        if let Some(tx) = &self.profile_sync_tx {
+            let _ = tx.send(req);
+        }
     }
 
     pub fn bump_revision(&mut self) {
@@ -353,6 +385,7 @@ impl LanCoreState {
             online: self.config.enabled && self.listen_port.is_some(),
             card: self.bot_card(),
             allowed_projects: self.config.allowed_projects.clone(),
+            bots: self.config.bots.clone(),
             peers,
             discovered,
             pair_requests,
@@ -508,6 +541,13 @@ impl LanCoreState {
             if learned_changed && save_peers(&self.paths.peers_file(), &self.peers).is_err() {
                 self.ancillary_peers_dirty = true;
             }
+            if !was_online {
+                self.synced_profile_gen.remove(&beacon.peer_id);
+                self.request_profile_sync(ProfileSyncRequest::Peers {
+                    peer_ids: vec![beacon.peer_id.clone()],
+                    force: false,
+                });
+            }
             if !was_online || effective_changed {
                 self.bump_revision();
                 self.emit(LanEvent::StateChanged);
@@ -560,13 +600,8 @@ impl LanCoreState {
         let addrs_joined = addrs.join(",");
         let pk = encode_key32_url(&self.identity.ed25519_pk_bytes());
         let copy_text = format!("{addrs_joined} {code} {pk}");
-        let qr_payload = format!("duolo-lan://invite?addrs={addrs_joined}&code={code}&pk={pk}");
-        let qr_svg = QrCode::new(qr_payload.as_bytes())
-            .map(|qr| qr.render::<svg::Color<'_>>().min_dimensions(180, 180).build())
-            .unwrap_or_default();
 
-        let active =
-            ActiveInvite { invite_id, code, addrs, copy_text, qr_payload, qr_svg, created_at, expires_at, attempts: 0 };
+        let active = ActiveInvite { invite_id, code, addrs, copy_text, created_at, expires_at, attempts: 0 };
         let view = active.to_view();
         self.active_invite = Some(active);
         self.bump_revision();
@@ -724,10 +759,12 @@ impl LanCoreState {
         }
 
         self.active_invite = None;
+        let peer_id = proof.peer_id.clone();
         let peer = PeerRecord {
-            peer_id: proof.peer_id.clone(),
+            peer_id: proof.peer_id,
             display_name: proof.display_name,
             bio: proof.bio,
+            bots: sanitize_exposed_bots(proof.bots),
             ed25519_pk: proof.ed25519_pk,
             x25519_pk: proof.x25519_pk,
             addrs: proof.addrs.clone(),
@@ -741,12 +778,14 @@ impl LanCoreState {
             rx_high_seq: 0,
         };
         self.upsert_paired_peer(peer)?;
+        self.synced_profile_gen.insert(peer_id, self.local_profile_gen);
 
         let accepted = InviteRedeemAccepted {
             v: WIRE_VERSION,
             accepted: true,
             display_name: self.config.display_name.clone(),
             bio: self.config.bio.clone(),
+            bots: self.exposed_bots(),
             addrs: self.advertised_addrs(),
             port: self.listen_port.unwrap_or(0),
         };
@@ -956,10 +995,14 @@ impl LanCoreState {
         if decision.accepted {
             let valid_addrs = filter_valid_socket_addrs(&decision.addrs);
             let addrs = if valid_addrs.is_empty() { pending.view.addrs.clone() } else { valid_addrs };
+            let peer_id = pending.view.peer_id.clone();
+            let existing_bots =
+                self.peers.peers.iter().find(|p| p.peer_id == peer_id).map(|p| p.bots.clone()).unwrap_or_default();
             let peer = PeerRecord {
                 peer_id: pending.view.peer_id,
                 display_name: pending.view.display_name,
                 bio: pending.view.bio,
+                bots: existing_bots,
                 ed25519_pk: pending.ed25519_pk,
                 x25519_pk: pending.x25519_pk,
                 addrs: addrs.clone(),
@@ -980,6 +1023,7 @@ impl LanCoreState {
             }
             self.completed_pair_decisions = next_completed;
             self.pair_requests.remove(&decision.request_id);
+            self.request_profile_sync(ProfileSyncRequest::Peers { peer_ids: vec![peer_id], force: true });
         } else {
             let mut next_peers = self.peers.clone();
             sync_completed_decisions_into(&next_completed, &mut next_peers);
@@ -1088,6 +1132,85 @@ impl LanCoreState {
         downloaded_file: Option<(String, u64, String, String)>,
     ) -> Result<(&'static str, Option<LanExchange>), LanError> {
         let now = now_ms();
+        let sender_addrs = filter_valid_socket_addrs(&payload.sender_addrs);
+
+        if payload.kind == ExchangeKind::ProfileSync {
+            if self.dedup.contains(&env.from_peer_id, &env.message_id) {
+                return Ok(("duplicate", None));
+            }
+            let sanitized_bots = sanitize_exposed_bots(payload.bots);
+            let next_name = payload
+                .display_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| truncate_utf8(s, MAX_BOT_NAME_LEN));
+            let next_bio = payload.bio.as_deref().map(|s| truncate_utf8(s.trim(), MAX_BOT_BIO_LEN));
+
+            let was_online = self.online_peers.contains(&env.from_peer_id);
+            let mut changed = !was_online;
+            if let Some(peer) = self.peers.peers.iter_mut().find(|p| p.peer_id == env.from_peer_id) {
+                peer.last_seen = now;
+                peer.rx_high_seq = peer.rx_high_seq.max(env.counter);
+                if let Some(name) = next_name {
+                    if peer.display_name != name {
+                        peer.display_name = name;
+                        changed = true;
+                    }
+                }
+                if let Some(bio) = next_bio {
+                    if peer.bio != bio {
+                        peer.bio = bio;
+                        changed = true;
+                    }
+                }
+                if peer.bots != sanitized_bots {
+                    peer.bots = sanitized_bots;
+                    changed = true;
+                }
+                if !sender_addrs.is_empty() && env.ts_ms >= peer.last_learned_route_ts_ms {
+                    peer.last_learned_route_ts_ms = env.ts_ms;
+                    if peer.learned_addrs != sender_addrs {
+                        let prev_effective = peer.addrs.clone();
+                        peer.learned_addrs = sender_addrs;
+                        peer.refresh_effective_addrs();
+                        if peer.addrs != prev_effective {
+                            changed = true;
+                        }
+                    }
+                }
+                self.online_peers.insert(peer.peer_id.clone());
+                if let Err(err) = save_peers(&self.paths.peers_file(), &self.peers) {
+                    eprintln!("lan: ancillary peers save failed after profile sync: {err:#}");
+                    self.ancillary_peers_dirty = true;
+                } else {
+                    self.ancillary_peers_dirty = false;
+                }
+            }
+            if self.dedup.insert_with_counter(&env.from_peer_id, &env.message_id, env.counter, now) {
+                if let Err(err) = save_dedup(&self.paths.dedup_file(), &self.dedup) {
+                    eprintln!("lan: ancillary dedup save failed after profile sync: {err:#}");
+                    self.ancillary_dedup_dirty = true;
+                } else {
+                    self.ancillary_dedup_dirty = false;
+                }
+            }
+            if !was_online {
+                self.synced_profile_gen.remove(&env.from_peer_id);
+            }
+            if self.synced_profile_gen.get(&env.from_peer_id) != Some(&self.local_profile_gen) {
+                self.request_profile_sync(ProfileSyncRequest::Peers {
+                    peer_ids: vec![env.from_peer_id.clone()],
+                    force: false,
+                });
+            }
+            if changed {
+                self.bump_revision();
+                self.emit(LanEvent::StateChanged);
+            }
+            return Ok(("delivered", None));
+        }
+
         if self.has_inbound_exchange(&env.from_peer_id, &env.message_id) {
             if self.dedup.insert_with_counter(&env.from_peer_id, &env.message_id, env.counter, now) {
                 let _ = save_dedup(&self.paths.dedup_file(), &self.dedup);
@@ -1099,7 +1222,8 @@ impl LanCoreState {
             Some((name, size, sha, path)) => (Some(name), Some(size), Some(sha), Some(path)),
             None => (None, None, None, None),
         };
-        let sender_addrs = filter_valid_socket_addrs(&payload.sender_addrs);
+        let target_bot_id = sanitize_optional_bot_field(payload.target_bot_id, MAX_BOT_ID_LEN);
+        let target_bot_name = sanitize_optional_bot_field(payload.target_bot_name, MAX_BOT_NAME_LEN);
         let exchange = LanExchange {
             id: env.message_id.clone(),
             peer_id: env.from_peer_id.clone(),
@@ -1108,6 +1232,8 @@ impl LanCoreState {
             text: payload.text,
             project_id: payload.project_id,
             reply_to_id: payload.reply_to_id,
+            target_bot_id,
+            target_bot_name,
             created_at: now,
             status: DeliveryStatus::Received,
             error: None,
@@ -1130,6 +1256,7 @@ impl LanCoreState {
         save_exchanges(&self.paths.exchanges_file(), &next_exchanges)?;
         self.exchanges = next_exchanges;
 
+        let was_online = self.online_peers.contains(&env.from_peer_id);
         if let Some(peer) = self.peers.peers.iter_mut().find(|p| p.peer_id == env.from_peer_id) {
             peer.last_seen = now;
             peer.rx_high_seq = peer.rx_high_seq.max(env.counter);
@@ -1147,6 +1274,13 @@ impl LanCoreState {
             } else {
                 self.ancillary_peers_dirty = false;
             }
+        }
+        if !was_online {
+            self.synced_profile_gen.remove(&env.from_peer_id);
+            self.request_profile_sync(ProfileSyncRequest::Peers {
+                peer_ids: vec![env.from_peer_id.clone()],
+                force: false,
+            });
         }
 
         if self.dedup.insert_with_counter(&env.from_peer_id, &env.message_id, env.counter, now) {
@@ -1210,6 +1344,7 @@ impl LanCoreState {
         self.peers = next_peers;
         self.online_peers.remove(peer_id);
         self.peer_beacon_ts.remove(peer_id);
+        self.synced_profile_gen.remove(peer_id);
         self.discovered.remove(peer_id);
         self.pair_requests.retain(|_, req| req.view.peer_id != peer_id);
         self.outbox = next_outbox;
@@ -1378,7 +1513,7 @@ impl LanCoreState {
         if text.len() > MAX_TEXT_BYTES {
             return Err(LanError::TextTooLarge { size: text.len() as u64, max: MAX_TEXT_BYTES as u64 });
         }
-        let peer_id = {
+        let (peer_id, target_bot_id, target_bot_name) = {
             let Some(ask) = self.exchanges.exchanges.iter().find(|e| e.id == exchange_id) else {
                 return Err(LanError::ExchangeNotFound(exchange_id.to_string()));
             };
@@ -1390,7 +1525,7 @@ impl LanCoreState {
                     return Err(LanError::ExchangeStaleGeneration(exchange_id.to_string()));
                 }
             }
-            ask.peer_id.clone()
+            (ask.peer_id.clone(), ask.target_bot_id.clone(), ask.target_bot_name.clone())
         };
         if self.is_revoked_peer(Some(&peer_id), None, None) {
             return Err(LanError::PeerRevoked(peer_id));
@@ -1416,6 +1551,11 @@ impl LanCoreState {
             text: text.clone(),
             project_id: None,
             reply_to_id: Some(exchange_id.to_string()),
+            target_bot_id: target_bot_id.clone(),
+            target_bot_name: target_bot_name.clone(),
+            display_name: None,
+            bio: None,
+            bots: Vec::new(),
             file: None,
             sender_addrs: self.advertised_addrs(),
             sender_port: self.listen_port.unwrap_or(0),
@@ -1436,6 +1576,8 @@ impl LanCoreState {
             text: text.clone(),
             project_id: None,
             reply_to_id: Some(exchange_id.to_string()),
+            target_bot_id: target_bot_id.clone(),
+            target_bot_name: target_bot_name.clone(),
             file_path: None,
             status: DeliveryStatus::Queued,
             attempts: 0,
@@ -1456,6 +1598,8 @@ impl LanCoreState {
             text: text.clone(),
             project_id: None,
             reply_to_id: Some(exchange_id.to_string()),
+            target_bot_id,
+            target_bot_name,
             created_at: now,
             status: DeliveryStatus::Queued,
             error: None,
@@ -1560,8 +1704,8 @@ fn readonly_instance_id() -> String {
     READONLY_INSTANCE_ID.get_or_init(|| Uuid::new_v4().to_string()).clone()
 }
 
-/// Updates `display_name`, `bio`, and `allowed_projects` directly in `lan.json` ONLY when
-/// `lan.json` has `enabled == false` and no active [`LanService`] holds `lan.lock`.
+/// Updates `display_name`, `bio`, `allowed_projects`, and optionally `bots` directly in `lan.json`
+/// ONLY when `lan.json` has `enabled == false` and no active [`LanService`] holds `lan.lock`.
 ///
 /// Returns `Err(LanError::AlreadyRunning)` if `lan.lock` is held or `enabled == true`.
 /// Does not create `identity.json`, start `LanService`, or probe interfaces/UDP sockets.
@@ -1570,6 +1714,7 @@ pub fn update_disabled_config(
     display_name: String,
     bio: String,
     allowed_projects: Vec<String>,
+    bots: Option<Vec<LocalBotCard>>,
 ) -> Result<LanSnapshot, LanError> {
     let _owner_lock =
         try_acquire_lan_lock(lan_dir)?.ok_or_else(|| LanError::AlreadyRunning(lan_dir.display().to_string()))?;
@@ -1578,6 +1723,9 @@ pub fn update_disabled_config(
         if paths.config_file().exists() { load_config(&paths.config_file())? } else { LanConfig::default() };
     if config.enabled {
         return Err(LanError::AlreadyRunning(lan_dir.display().to_string()));
+    }
+    if let Some(cards) = bots {
+        config.bots = validate_and_normalize_bot_cards(cards)?;
     }
     let name = display_name.trim();
     if !name.is_empty() {
@@ -1643,6 +1791,7 @@ pub fn read_readonly_snapshot(lan_dir: &Path) -> Result<LanSnapshot, LanError> {
             candidate_ips: Vec::new(),
         },
         allowed_projects: config.allowed_projects,
+        bots: config.bots,
         peers: peers.peers,
         discovered: Vec::new(),
         pair_requests: Vec::new(),
@@ -1821,6 +1970,8 @@ fn reconcile_exchanges_and_outbox(exchanges: &mut ExchangesFile, outbox: &mut Ou
                 text: item.text.clone(),
                 project_id: item.project_id.clone(),
                 reply_to_id: item.reply_to_id.clone(),
+                target_bot_id: item.target_bot_id.clone(),
+                target_bot_name: item.target_bot_name.clone(),
                 created_at: item.created_at,
                 status: item.status,
                 error: item.last_error.clone(),
@@ -1901,6 +2052,142 @@ fn reconcile_exchanges_and_outbox(exchanges: &mut ExchangesFile, outbox: &mut Ou
     }
 
     (ex_dirty, out_dirty)
+}
+
+/// Validates, trims, and normalizes local Bot cards, enforcing caps and unique IDs.
+pub fn validate_and_normalize_bot_cards(cards: Vec<LocalBotCard>) -> Result<Vec<LocalBotCard>, LanError> {
+    if cards.len() > MAX_LOCAL_BOT_CARDS {
+        return Err(LanError::InvalidBotCard(format!("too many bot cards (max {MAX_LOCAL_BOT_CARDS})")));
+    }
+    let mut seen_ids = HashSet::new();
+    let mut out = Vec::with_capacity(cards.len());
+    for card in cards {
+        let name = card.name.trim().to_string();
+        if name.is_empty() {
+            return Err(LanError::InvalidBotCard("bot card name cannot be empty".into()));
+        }
+        if name.chars().any(char::is_control) {
+            return Err(LanError::InvalidBotCard("bot card name contains control characters".into()));
+        }
+        if name.len() > MAX_BOT_NAME_LEN {
+            return Err(LanError::InvalidBotCard(format!("bot card name exceeds {MAX_BOT_NAME_LEN} bytes")));
+        }
+
+        let id = {
+            let raw = card.id.trim();
+            if raw.is_empty() {
+                let mut generated = Uuid::new_v4().to_string();
+                while seen_ids.contains(&generated) {
+                    generated = Uuid::new_v4().to_string();
+                }
+                generated
+            } else {
+                if raw.chars().any(char::is_control) {
+                    return Err(LanError::InvalidBotCard("bot card id contains control characters".into()));
+                }
+                if raw.len() > MAX_BOT_ID_LEN {
+                    return Err(LanError::InvalidBotCard(format!("bot card id exceeds {MAX_BOT_ID_LEN} bytes")));
+                }
+                raw.to_string()
+            }
+        };
+        if !seen_ids.insert(id.clone()) {
+            return Err(LanError::InvalidBotCard(format!("duplicate bot card id '{id}'")));
+        }
+
+        let bio = card.bio.trim().to_string();
+        if bio.len() > MAX_BOT_BIO_LEN {
+            return Err(LanError::InvalidBotCard(format!("bot card bio exceeds {MAX_BOT_BIO_LEN} bytes")));
+        }
+
+        let mut projects = Vec::new();
+        for p in card.projects {
+            let trimmed = p.trim();
+            if !trimmed.is_empty() && !projects.iter().any(|existing| existing == trimmed) {
+                projects.push(trimmed.to_string());
+            }
+        }
+        if projects.len() > MAX_BOT_PROJECTS {
+            return Err(LanError::InvalidBotCard(format!("bot card projects exceed {MAX_BOT_PROJECTS} entries")));
+        }
+
+        out.push(LocalBotCard { id, name, bio, projects, enabled: card.enabled });
+    }
+    Ok(out)
+}
+
+pub(crate) fn exposed_bots_from_config(config: &LanConfig) -> Vec<ExposedBotCard> {
+    let mut seen_ids = HashSet::new();
+    let mut out = Vec::new();
+    for card in &config.bots {
+        if !card.enabled {
+            continue;
+        }
+        let id = card.id.trim();
+        let name = card.name.trim();
+        if id.is_empty() || name.is_empty() {
+            continue;
+        }
+        let norm_id = truncate_utf8(id, MAX_BOT_ID_LEN);
+        if !seen_ids.insert(norm_id.clone()) {
+            continue;
+        }
+        out.push(ExposedBotCard {
+            id: norm_id,
+            name: truncate_utf8(name, MAX_BOT_NAME_LEN),
+            bio: truncate_utf8(card.bio.trim(), MAX_BOT_BIO_LEN),
+        });
+        if out.len() >= MAX_LOCAL_BOT_CARDS {
+            break;
+        }
+    }
+    out
+}
+
+pub(crate) fn sanitize_exposed_bots(raw: Vec<ExposedBotCard>) -> Vec<ExposedBotCard> {
+    let mut seen_ids = HashSet::new();
+    let mut out = Vec::new();
+    for card in raw {
+        let id = card.id.trim();
+        let name = card.name.trim();
+        if id.is_empty() || name.is_empty() || id.chars().any(char::is_control) {
+            continue;
+        }
+        let norm_id = truncate_utf8(id, MAX_BOT_ID_LEN);
+        if !seen_ids.insert(norm_id.clone()) {
+            continue;
+        }
+        let norm_name = truncate_utf8(name, MAX_BOT_NAME_LEN).replace(['\r', '\n'], " ");
+        if norm_name.trim().is_empty() {
+            continue;
+        }
+        out.push(ExposedBotCard { id: norm_id, name: norm_name, bio: truncate_utf8(card.bio.trim(), MAX_BOT_BIO_LEN) });
+        if out.len() >= MAX_LOCAL_BOT_CARDS {
+            break;
+        }
+    }
+    out
+}
+
+pub(crate) fn sanitize_optional_bot_field(raw: Option<String>, max_len: usize) -> Option<String> {
+    let trimmed = raw?.trim().to_string();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let clean = truncate_utf8(&trimmed, max_len).replace(['\r', '\n'], " ");
+    let clean_trimmed = clean.trim().to_string();
+    (!clean_trimmed.is_empty()).then_some(clean_trimmed)
+}
+
+fn truncate_utf8(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = max_bytes;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
 }
 
 fn filter_valid_socket_addrs(raw: &[String]) -> Vec<String> {
@@ -2016,6 +2303,7 @@ mod tests {
             peer_id: id.peer_id.clone(),
             display_name: "Peer".into(),
             bio: String::new(),
+            bots: Vec::new(),
             ed25519_pk: id.ed25519_pk_b64().to_string(),
             x25519_pk: id.x25519_pk_b64().to_string(),
             addrs: vec!["127.0.0.1:47422".into()],
@@ -2090,8 +2378,6 @@ mod tests {
             code: "123456".into(),
             addrs: vec![],
             copy_text: String::new(),
-            qr_payload: String::new(),
-            qr_svg: String::new(),
             created_at: now - 10_000,
             expires_at: now - 1,
             attempts: 0,
@@ -2126,6 +2412,7 @@ mod tests {
                     file: None,
                     sender_addrs: vec![],
                     sender_port: 0,
+                    ..PlainPayload::default()
                 },
             )
             .unwrap();
@@ -2258,6 +2545,7 @@ mod tests {
                 display_name: "Bot".into(),
                 bio: String::new(),
                 allowed_projects: Vec::new(),
+                bots: Vec::new(),
                 listen_port: Some(47421),
             },
         )
@@ -2321,6 +2609,7 @@ mod tests {
                     file: None,
                     sender_addrs: vec!["127.0.0.1:49001".into()],
                     sender_port: 49001,
+                    ..PlainPayload::default()
                 },
             )
             .unwrap();
@@ -2348,6 +2637,7 @@ mod tests {
                     file: None,
                     sender_addrs: new_msg_addrs.clone(),
                     sender_port: 49002,
+                    ..PlainPayload::default()
                 },
             )
             .unwrap();
@@ -2755,11 +3045,77 @@ mod tests {
                     file: None,
                     sender_addrs: vec![],
                     sender_port: 0,
+                    ..PlainPayload::default()
                 },
             )
             .unwrap();
         let err = core.verify_and_open_envelope(&env).unwrap_err();
         assert_eq!(err.0, 413);
         assert_eq!(err.1, "bad_request");
+    }
+
+    #[test]
+    fn test_multicast_defaults_disabled_in_cfg_test_and_builders_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let default_opts = LanOptions::new(dir.path().join("lan"));
+        assert!(!default_opts.enable_multicast, "LanOptions::new must disable multicast under #[cfg(test)]");
+
+        let custom_addr = std::net::SocketAddrV4::new(std::net::Ipv4Addr::new(239, 255, 99, 1), 49991);
+        let overridden = default_opts.with_multicast(true).with_multicast_addr(custom_addr);
+        assert!(overridden.enable_multicast);
+        assert_eq!(overridden.multicast_addr, custom_addr);
+    }
+
+    #[test]
+    fn bot_card_validation_and_exposed_privacy_filtering() {
+        // Empty id gets generated; projects are trimmed & deduplicated.
+        let valid = validate_and_normalize_bot_cards(vec![
+            LocalBotCard {
+                id: "  ".into(),
+                name: "  RepoBot  ".into(),
+                bio: "  Reviews auth  ".into(),
+                projects: vec![" proj-a ".into(), "".into(), "proj-a".into(), "proj-b".into()],
+                enabled: true,
+            },
+            LocalBotCard {
+                id: "bot-2".into(),
+                name: "HiddenBot".into(),
+                bio: "Secret".into(),
+                projects: vec!["secret-proj".into()],
+                enabled: false,
+            },
+        ])
+        .unwrap();
+        assert_eq!(valid.len(), 2);
+        assert!(!valid[0].id.is_empty());
+        assert_eq!(valid[0].name, "RepoBot");
+        assert_eq!(valid[0].bio, "Reviews auth");
+        assert_eq!(valid[0].projects, vec!["proj-a", "proj-b"]);
+
+        let cfg = LanConfig { bots: valid, ..LanConfig::default() };
+        let exposed = exposed_bots_from_config(&cfg);
+        assert_eq!(exposed.len(), 1);
+        assert_eq!(exposed[0].name, "RepoBot");
+        let json = serde_json::to_string(&exposed[0]).unwrap();
+        assert!(!json.contains("proj-a"));
+        assert!(!json.contains("projects"));
+        assert!(!json.contains("HiddenBot"));
+
+        // Rejects empty name, duplicate IDs, and >32 cards.
+        assert!(matches!(
+            validate_and_normalize_bot_cards(vec![LocalBotCard { name: "   ".into(), ..LocalBotCard::default() }]),
+            Err(LanError::InvalidBotCard(_))
+        ));
+        assert!(matches!(
+            validate_and_normalize_bot_cards(vec![
+                LocalBotCard { id: "dup".into(), name: "A".into(), ..LocalBotCard::default() },
+                LocalBotCard { id: "dup".into(), name: "B".into(), ..LocalBotCard::default() },
+            ]),
+            Err(LanError::InvalidBotCard(_))
+        ));
+        let too_many: Vec<LocalBotCard> = (0..=MAX_LOCAL_BOT_CARDS)
+            .map(|i| LocalBotCard { id: format!("b-{i}"), name: format!("Bot {i}"), ..LocalBotCard::default() })
+            .collect();
+        assert!(matches!(validate_and_normalize_bot_cards(too_many), Err(LanError::InvalidBotCard(_))));
     }
 }

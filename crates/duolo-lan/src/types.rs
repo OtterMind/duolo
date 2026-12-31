@@ -2,6 +2,38 @@
 
 use serde::{Deserialize, Serialize};
 
+fn default_true() -> bool {
+    true
+}
+
+/// Local project-scoped Bot card configured in `<data_dir>/lan/lan.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LocalBotCard {
+    pub id: String,
+    pub name: String,
+    pub bio: String,
+    #[serde(default)]
+    pub projects: Vec<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+impl Default for LocalBotCard {
+    fn default() -> Self {
+        Self { id: String::new(), name: String::new(), bio: String::new(), projects: Vec::new(), enabled: true }
+    }
+}
+
+/// Public subset of an enabled local Bot card shared only with paired peers over E2E encrypted channels.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ExposedBotCard {
+    pub id: String,
+    pub name: String,
+    pub bio: String,
+}
+
 /// Persisted user configuration stored in `<data_dir>/lan/lan.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -10,6 +42,8 @@ pub struct LanConfig {
     pub display_name: String,
     pub bio: String,
     pub allowed_projects: Vec<String>,
+    #[serde(default)]
+    pub bots: Vec<LocalBotCard>,
     pub listen_port: Option<u16>,
 }
 
@@ -20,6 +54,7 @@ impl Default for LanConfig {
             display_name: default_display_name(),
             bio: String::new(),
             allowed_projects: Vec::new(),
+            bots: Vec::new(),
             listen_port: None,
         }
     }
@@ -52,6 +87,8 @@ pub struct PeerRecord {
     pub peer_id: String,
     pub display_name: String,
     pub bio: String,
+    #[serde(default)]
+    pub bots: Vec<ExposedBotCard>,
     pub ed25519_pk: String,
     pub x25519_pk: String,
     pub addrs: Vec<String>,
@@ -133,8 +170,6 @@ pub struct LanInviteView {
     pub code: String,
     pub copy_text: String,
     pub addrs: Vec<String>,
-    pub qr_payload: String,
-    pub qr_svg: String,
     pub created_at: u64,
     pub expires_at: u64,
     pub attempts_remaining: u32,
@@ -156,6 +191,7 @@ pub enum ExchangeKind {
     File,
     Ask,
     Reply,
+    ProfileSync,
     #[serde(other)]
     Unknown,
 }
@@ -177,6 +213,7 @@ impl ExchangeKind {
             Self::File => "file",
             Self::Ask => "ask",
             Self::Reply => "reply",
+            Self::ProfileSync => "profileSync",
             Self::Unknown => "unknown",
         }
     }
@@ -216,6 +253,10 @@ pub struct LanExchange {
     pub text: String,
     pub project_id: Option<String>,
     pub reply_to_id: Option<String>,
+    #[serde(default)]
+    pub target_bot_id: Option<String>,
+    #[serde(default)]
+    pub target_bot_name: Option<String>,
     pub created_at: u64,
     pub status: DeliveryStatus,
     pub error: Option<String>,
@@ -252,6 +293,8 @@ pub struct LanSnapshot {
     pub online: bool,
     pub card: BotCard,
     pub allowed_projects: Vec<String>,
+    #[serde(default)]
+    pub bots: Vec<LocalBotCard>,
     pub peers: Vec<PeerRecord>,
     pub discovered: Vec<DiscoveredPeer>,
     pub pair_requests: Vec<PairRequestView>,

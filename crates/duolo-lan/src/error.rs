@@ -55,6 +55,9 @@ pub enum LanError {
     #[error("message text size {size} bytes exceeds maximum allowed {max} bytes")]
     TextTooLarge { size: u64, max: u64 },
 
+    #[error("invalid bot card: {0}")]
+    InvalidBotCard(String),
+
     #[error("exchange {0} not found")]
     ExchangeNotFound(String),
 
@@ -83,7 +86,7 @@ pub fn classify_delivery_error(err: &LanError) -> &'static str {
         LanError::ChecksumMismatch => "checksum_mismatch",
         LanError::SignatureInvalid => "signature_invalid",
         LanError::FileTooLarge { .. } => "file_too_large",
-        LanError::TextTooLarge { .. } | LanError::InvalidFileName(_) => "rejected",
+        LanError::TextTooLarge { .. } | LanError::InvalidFileName(_) | LanError::InvalidBotCard(_) => "rejected",
         LanError::Io(io_err) if io_err.kind() == std::io::ErrorKind::NotFound => "file_missing",
         LanError::Io(_) => "io_error",
         LanError::Transport(msg) => {

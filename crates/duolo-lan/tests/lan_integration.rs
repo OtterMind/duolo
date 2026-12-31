@@ -18,13 +18,13 @@ use duolo_lan::store::{
 use duolo_lan::transport::{BoxFuture, DeliveryAck, FileStreamSpec, PeerTarget, Transport};
 use duolo_lan::{
     is_lan_locked, read_readonly_snapshot, try_acquire_lan_lock, update_disabled_config, DeliveryStatus,
-    ExchangeDirection, ExchangeKind, LanError, LanEvent, LanOptions, LanService, TriageStatus,
+    ExchangeDirection, ExchangeKind, ExposedBotCard, LanConfig, LanError, LanEvent, LanOptions, LanService,
+    LocalBotCard, TriageStatus,
 };
 
 fn test_options(dir: &Path) -> LanOptions {
-    let mut opts = LanOptions::new(dir.join("lan"));
+    let mut opts = LanOptions::new(dir.join("lan")).with_multicast(false);
     opts.bind_ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    opts.enable_multicast = false;
     opts.candidate_ips_override = Some(vec!["127.0.0.1".to_string()]);
     opts.outbox_base_backoff = Duration::from_millis(25);
     opts.outbox_max_attempts = 3;
@@ -172,6 +172,7 @@ fn crypto_envelope_sas_and_chunk_tamper_detection() {
         file: None,
         sender_addrs: vec![],
         sender_port: 0,
+        ..PlainPayload::default()
     };
     let mut env = alice.seal_envelope("msg-1", &bob.peer_id, bob.x25519_pk_b64(), 1, 12345, &plain).unwrap();
     let opened = bob.open_envelope(&env, alice.ed25519_pk_b64(), alice.x25519_pk_b64()).unwrap();
@@ -262,7 +263,7 @@ async fn track_b_invite_redemption_max_attempts_single_use_and_no_plaintext_code
     svc_c.set_enabled_async(true).await.unwrap();
 
     let invite = svc_a.create_invite().unwrap();
-    assert!(invite.qr_svg.contains("<svg"));
+    assert!(!invite.copy_text.is_empty());
     assert_eq!(invite.attempts_remaining, 5);
 
     let wrong_code = if invite.code == "000000" { "111111" } else { "000000" };
@@ -322,6 +323,8 @@ async fn e2e_message_streaming_file_transfer_and_unpair_revocation() {
             "Please inspect src/lib.rs".into(),
             Some("proj-1".into()),
             None,
+            None,
+            None,
         )
         .await
         .unwrap()
@@ -362,7 +365,7 @@ async fn e2e_message_streaming_file_transfer_and_unpair_revocation() {
     assert!(svc_a.snapshot().peers.is_empty());
 
     let msg_after_revoke = svc_b
-        .send_message_async(&snap_a.card.peer_id, ExchangeKind::Chat, "still there?".into(), None, None)
+        .send_message_async(&snap_a.card.peer_id, ExchangeKind::Chat, "still there?".into(), None, None, None, None)
         .await
         .unwrap()
         .exchange;
@@ -435,6 +438,7 @@ async fn outbox_retries_dead_letters_and_receiver_deduplicates() {
                 file: None,
                 sender_addrs: vec![],
                 sender_port: 0,
+                ..PlainPayload::default()
             },
         )
         .unwrap();
@@ -473,7 +477,7 @@ async fn outbox_retries_dead_letters_and_receiver_deduplicates() {
     let flaky_ok = Arc::new(FlakyTransport { fail_first: 2, calls: AtomicUsize::new(0) });
     let svc_ok = LanService::start_with_transport(test_options(dir_retry.path()), flaky_ok.clone()).unwrap();
     let ex_ok = svc_ok
-        .send_message_async(&target_peer_id, ExchangeKind::Chat, "retry works".into(), None, None)
+        .send_message_async(&target_peer_id, ExchangeKind::Chat, "retry works".into(), None, None, None, None)
         .await
         .unwrap()
         .exchange;
@@ -484,7 +488,7 @@ async fn outbox_retries_dead_letters_and_receiver_deduplicates() {
     let flaky_dead = Arc::new(FlakyTransport { fail_first: 10, calls: AtomicUsize::new(0) });
     let svc_dead = LanService::start_with_transport(test_options(dir_retry.path()), flaky_dead.clone()).unwrap();
     let ex_dead = svc_dead
-        .send_message_async(&target_peer_id, ExchangeKind::Chat, "will dead-letter".into(), None, None)
+        .send_message_async(&target_peer_id, ExchangeKind::Chat, "will dead-letter".into(), None, None, None, None)
         .await
         .unwrap()
         .exchange;
@@ -704,6 +708,7 @@ async fn p0_b_dedup_reconciles_uncommitted_receipt_and_allows_redelivery() {
                 file: None,
                 sender_addrs: vec![],
                 sender_port: 0,
+                ..PlainPayload::default()
             },
         )
         .unwrap();
@@ -849,6 +854,7 @@ async fn p1_2_envelope_replay_rejects_stale_ts_and_evicted_counter() {
         file: None,
         sender_addrs: vec![],
         sender_port: 0,
+        ..PlainPayload::default()
     };
 
     // Stale timestamp (>24h old) rejected.
@@ -974,14 +980,17 @@ async fn p1_4_restart_reuses_port_refreshes_route_expires_presence_and_blocks_be
     assert_ne!(new_port_b, old_port_b);
 
     // B sends a message to A -> authenticated payload.sender_addrs refreshes A's route for B!
-    let msg_b_to_a =
-        svc_b2.send_message_async(&id_a_peer, ExchangeKind::Chat, "I moved".into(), None, None).await.unwrap().exchange;
+    let msg_b_to_a = svc_b2
+        .send_message_async(&id_a_peer, ExchangeKind::Chat, "I moved".into(), None, None, None, None)
+        .await
+        .unwrap()
+        .exchange;
     wait_until(|| svc_b2.get_exchange(&msg_b_to_a.id).is_some_and(|e| e.status == DeliveryStatus::Delivered)).await;
     assert_eq!(svc_a.snapshot().peers[0].addrs, vec![format!("127.0.0.1:{new_port_b}")]);
 
     // A replies to B WITHOUT manually patching destination addrs.
     let msg_a_to_b = svc_a
-        .send_message_async(&id_b_peer, ExchangeKind::Chat, "got your new port".into(), None, None)
+        .send_message_async(&id_b_peer, ExchangeKind::Chat, "got your new port".into(), None, None, None, None)
         .await
         .unwrap()
         .exchange;
@@ -1170,9 +1179,21 @@ async fn p1_6_disabling_lan_cancels_in_flight_outbox_and_stops_queued_work() {
     let transport = Arc::new(SlowCancelTransport { started: started.clone(), calls: AtomicUsize::new(0) });
     let svc = LanService::start_with_transport(test_options(dir_sender.path()), transport.clone()).unwrap();
 
-    let m1 = svc.send_message_async(&peer_id, ExchangeKind::Chat, "msg 1".into(), None, None).await.unwrap().exchange;
-    let m2 = svc.send_message_async(&peer_id, ExchangeKind::Chat, "msg 2".into(), None, None).await.unwrap().exchange;
-    let m3 = svc.send_message_async(&peer_id, ExchangeKind::Chat, "msg 3".into(), None, None).await.unwrap().exchange;
+    let m1 = svc
+        .send_message_async(&peer_id, ExchangeKind::Chat, "msg 1".into(), None, None, None, None)
+        .await
+        .unwrap()
+        .exchange;
+    let m2 = svc
+        .send_message_async(&peer_id, ExchangeKind::Chat, "msg 2".into(), None, None, None, None)
+        .await
+        .unwrap()
+        .exchange;
+    let m3 = svc
+        .send_message_async(&peer_id, ExchangeKind::Chat, "msg 3".into(), None, None, None, None)
+        .await
+        .unwrap()
+        .exchange;
 
     started.notified().await;
     let start_disable = std::time::Instant::now();
@@ -1197,7 +1218,7 @@ async fn p1_7_and_12_and_17_failed_reply_restores_ask_triage_generation_and_revi
 
     let peer_b_id = svc_a.snapshot().peers[0].peer_id.clone();
     let ask = svc_a
-        .send_message_async(&peer_b_id, ExchangeKind::Ask, "Need status".into(), None, None)
+        .send_message_async(&peer_b_id, ExchangeKind::Ask, "Need status".into(), None, None, None, None)
         .await
         .unwrap()
         .exchange;
@@ -1313,6 +1334,7 @@ async fn p1_8_large_file_duplicate_retry_avoids_broken_pipe_and_rejects_special_
                 }),
                 sender_addrs: vec![],
                 sender_port: 0,
+                ..PlainPayload::default()
             },
         )
         .unwrap();
@@ -1394,6 +1416,7 @@ fn p1_4_disabled_config_save_and_no_probes_while_disabled() {
         "Disabled Bot".into(),
         "Bio here".into(),
         vec!["proj-a".into(), "proj-b".into()],
+        None,
     )
     .unwrap();
     assert!(!snap.enabled);
@@ -1417,7 +1440,7 @@ fn p1_4_disabled_config_save_and_no_probes_while_disabled() {
     assert!(svc.snapshot().card.candidate_ips.is_empty());
 
     // While LanService holds lan.lock, update_disabled_config refuses with AlreadyRunning.
-    let err = update_disabled_config(&lan_dir, "Other".into(), String::new(), vec![]).unwrap_err();
+    let err = update_disabled_config(&lan_dir, "Other".into(), String::new(), vec![], None).unwrap_err();
     assert!(matches!(err, LanError::AlreadyRunning(_)));
     drop(svc);
 
@@ -1427,7 +1450,7 @@ fn p1_4_disabled_config_save_and_no_probes_while_disabled() {
         serde_json::to_vec(&serde_json::json!({ "enabled": true, "displayName": "Enabled Bot" })).unwrap(),
     )
     .unwrap();
-    let err_enabled = update_disabled_config(&lan_dir, "Other".into(), String::new(), vec![]).unwrap_err();
+    let err_enabled = update_disabled_config(&lan_dir, "Other".into(), String::new(), vec![], None).unwrap_err();
     assert!(matches!(err_enabled, LanError::AlreadyRunning(_)));
 }
 
@@ -1483,7 +1506,7 @@ async fn p1_9_failed_then_succeeded_reply_does_not_reopen_ask_on_restart() {
 
     let peer_b_id = svc_a.snapshot().peers[0].peer_id.clone();
     let ask = svc_a
-        .send_message_async(&peer_b_id, ExchangeKind::Ask, "Check auth".into(), None, None)
+        .send_message_async(&peer_b_id, ExchangeKind::Ask, "Check auth".into(), None, None, None, None)
         .await
         .unwrap()
         .exchange;
@@ -1578,6 +1601,7 @@ async fn n2_manual_addrs_preserved_and_stale_sender_addrs_ignored() {
                 file: None,
                 sender_addrs: vec!["127.0.0.1:50002".into()],
                 sender_port: 50002,
+                ..PlainPayload::default()
             },
         )
         .unwrap();
@@ -1612,6 +1636,7 @@ async fn n2_manual_addrs_preserved_and_stale_sender_addrs_ignored() {
                 file: None,
                 sender_addrs: vec!["127.0.0.1:50001".into()],
                 sender_port: 50001,
+                ..PlainPayload::default()
             },
         )
         .unwrap();
@@ -1652,7 +1677,7 @@ async fn n7_re_pairing_preserves_sequence_state() {
 
     for i in 0..3 {
         let m = svc_a
-            .send_message_async(&peer_b_id, ExchangeKind::Chat, format!("a->{i}"), None, None)
+            .send_message_async(&peer_b_id, ExchangeKind::Chat, format!("a->{i}"), None, None, None, None)
             .await
             .unwrap()
             .exchange;
@@ -1660,7 +1685,7 @@ async fn n7_re_pairing_preserves_sequence_state() {
     }
     for i in 0..2 {
         let m = svc_b
-            .send_message_async(&peer_a_id, ExchangeKind::Chat, format!("b->{i}"), None, None)
+            .send_message_async(&peer_a_id, ExchangeKind::Chat, format!("b->{i}"), None, None, None, None)
             .await
             .unwrap()
             .exchange;
@@ -1680,12 +1705,12 @@ async fn n7_re_pairing_preserves_sequence_state() {
 
     // Post-re-pair messages must deliver cleanly (not replay_rejected).
     let after_a = svc_a
-        .send_message_async(&peer_b_id, ExchangeKind::Chat, "post-repair-a".into(), None, None)
+        .send_message_async(&peer_b_id, ExchangeKind::Chat, "post-repair-a".into(), None, None, None, None)
         .await
         .unwrap()
         .exchange;
     let after_b = svc_b
-        .send_message_async(&peer_a_id, ExchangeKind::Chat, "post-repair-b".into(), None, None)
+        .send_message_async(&peer_a_id, ExchangeKind::Chat, "post-repair-b".into(), None, None, None, None)
         .await
         .unwrap()
         .exchange;
@@ -1709,10 +1734,16 @@ async fn n9_and_n10_and_n1_and_p1_16_draft_reply_guards_warnings_instance_id_and
     assert_eq!(svc_b.snapshot().instance_id, id1);
 
     let peer_b_id = svc_a.snapshot().peers[0].peer_id.clone();
-    let ask1 =
-        svc_a.send_message_async(&peer_b_id, ExchangeKind::Ask, "Ask 1".into(), None, None).await.unwrap().exchange;
-    let ask2 =
-        svc_a.send_message_async(&peer_b_id, ExchangeKind::Ask, "Ask 2".into(), None, None).await.unwrap().exchange;
+    let ask1 = svc_a
+        .send_message_async(&peer_b_id, ExchangeKind::Ask, "Ask 1".into(), None, None, None, None)
+        .await
+        .unwrap()
+        .exchange;
+    let ask2 = svc_a
+        .send_message_async(&peer_b_id, ExchangeKind::Ask, "Ask 2".into(), None, None, None, None)
+        .await
+        .unwrap()
+        .exchange;
     wait_until(|| svc_b.get_exchange(&ask1.id).is_some() && svc_b.get_exchange(&ask2.id).is_some()).await;
 
     // N10: dismiss ask2 -> send_draft_reply must fail with ExchangeResolved; stale expected_generation fails with ExchangeStaleGeneration.
@@ -1800,4 +1831,203 @@ async fn w5_6_http_boundary_permanent_file_failure_dead_letters_immediately() {
 
     let failed = svc_a.get_exchange(&send_res.exchange.id).unwrap();
     assert_eq!(failed.error_code.as_deref(), Some("file_too_large"));
+}
+
+#[tokio::test]
+async fn multi_project_bot_cards_encrypted_sync_privacy_and_targeted_ask_reply() {
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+
+    // Legacy LanConfig without `bots` deserializes cleanly; LocalBotCard without `enabled` defaults true.
+    let legacy_cfg: LanConfig =
+        serde_json::from_str(r#"{"enabled":false,"displayName":"Legacy","allowedProjects":["p1"]}"#).unwrap();
+    assert!(legacy_cfg.bots.is_empty());
+    let card_default: LocalBotCard = serde_json::from_str(r#"{"id":"b1","name":"DefaultOn"}"#).unwrap();
+    assert!(card_default.enabled);
+
+    let svc_a = LanService::start_async(test_options(dir_a.path())).await.unwrap();
+    let svc_b = LanService::start_async(test_options(dir_b.path())).await.unwrap();
+
+    svc_a
+        .update_bots(vec![
+            LocalBotCard {
+                id: "a-public".into(),
+                name: "AlphaBot".into(),
+                bio: "Alpha helper".into(),
+                projects: vec!["proj-alpha".into()],
+                enabled: true,
+            },
+            LocalBotCard {
+                id: "a-hidden".into(),
+                name: "HiddenAlpha".into(),
+                bio: "Disabled".into(),
+                projects: vec!["proj-secret".into()],
+                enabled: false,
+            },
+        ])
+        .unwrap();
+    svc_b
+        .update_bots(vec![LocalBotCard {
+            id: "b-repo".into(),
+            name: "BetaRepo".into(),
+            bio: "Beta repo helper".into(),
+            projects: vec!["proj-beta".into()],
+            enabled: true,
+        }])
+        .unwrap();
+
+    svc_a.set_enabled_async(true).await.unwrap();
+    svc_b.set_enabled_async(true).await.unwrap();
+
+    // DiscoveryBeacon must NEVER contain bots[] or project info.
+    let beacon_json = serde_json::to_string(&DiscoveryBeacon {
+        v: WIRE_VERSION,
+        peer_id: "p".into(),
+        display_name: "Node".into(),
+        bio: "Bio".into(),
+        addrs: vec!["127.0.0.1:12345".into()],
+        port: 12345,
+        ts_ms: now_ms(),
+        leaving: false,
+        sig: None,
+    })
+    .unwrap();
+    assert!(!beacon_json.contains("bots"));
+    assert!(!beacon_json.contains("projects"));
+
+    // 1. Track B pairing exchanges ExposedBotCard[] (enabled only, no projects) over encrypted payloads.
+    let inv = svc_b.create_invite().unwrap();
+    let inv_json = serde_json::to_value(&inv).unwrap();
+    assert!(inv_json.get("qrSvg").is_none());
+    assert!(inv_json.get("qrPayload").is_none());
+
+    svc_a.redeem_invite_async(inv.copy_text, None).await.unwrap();
+    let peer_b_on_a = svc_a.snapshot().peers[0].clone();
+    assert_eq!(
+        peer_b_on_a.bots,
+        vec![ExposedBotCard { id: "b-repo".into(), name: "BetaRepo".into(), bio: "Beta repo helper".into() }]
+    );
+    let peer_a_on_b = svc_b.snapshot().peers[0].clone();
+    assert_eq!(
+        peer_a_on_b.bots,
+        vec![ExposedBotCard { id: "a-public".into(), name: "AlphaBot".into(), bio: "Alpha helper".into() }]
+    );
+
+    // 2. Targeted Ask threads target_bot_id / target_bot_name, and draft Reply propagates them.
+    let ask = svc_a
+        .send_ask_async(
+            &peer_b_on_a.peer_id,
+            "Explain beta architecture".into(),
+            None,
+            Some("b-repo".into()),
+            Some("BetaRepo".into()),
+        )
+        .await
+        .unwrap()
+        .exchange;
+    assert_eq!(ask.target_bot_id.as_deref(), Some("b-repo"));
+    assert_eq!(ask.target_bot_name.as_deref(), Some("BetaRepo"));
+
+    wait_until(|| svc_b.get_exchange(&ask.id).is_some()).await;
+    let inbound_ask = svc_b.get_exchange(&ask.id).unwrap();
+    assert_eq!(inbound_ask.target_bot_id.as_deref(), Some("b-repo"));
+    assert_eq!(inbound_ask.target_bot_name.as_deref(), Some("BetaRepo"));
+
+    let reply = svc_b.send_draft_reply(&ask.id, "Beta uses clean layers".into(), None).unwrap().exchange;
+    assert_eq!(reply.target_bot_id.as_deref(), Some("b-repo"));
+    assert_eq!(reply.target_bot_name.as_deref(), Some("BetaRepo"));
+    wait_until(|| svc_a.get_exchange(&reply.id).is_some()).await;
+    let inbound_reply = svc_a.get_exchange(&reply.id).unwrap();
+    assert_eq!(inbound_reply.target_bot_id.as_deref(), Some("b-repo"));
+    assert_eq!(inbound_reply.target_bot_name.as_deref(), Some("BetaRepo"));
+
+    // 3. Live profile/bots mutation pushes ProfileSync to online peers without adding exchanges.
+    let a_exchanges_before = svc_a.snapshot().exchanges.len();
+    let b_exchanges_before = svc_b.snapshot().exchanges.len();
+    svc_a
+        .update_profile(
+            "Alice Updated".into(),
+            "Updated node bio".into(),
+            vec![],
+            Some(vec![
+                LocalBotCard {
+                    id: "a-public".into(),
+                    name: "AlphaV2".into(),
+                    bio: "Updated bio".into(),
+                    projects: vec!["proj-alpha".into()],
+                    enabled: true,
+                },
+                LocalBotCard {
+                    id: "a-new".into(),
+                    name: "GammaBot".into(),
+                    bio: "Gamma".into(),
+                    projects: vec!["proj-gamma".into()],
+                    enabled: true,
+                },
+            ]),
+        )
+        .unwrap();
+
+    wait_until(|| {
+        let p = &svc_b.snapshot().peers[0];
+        p.display_name == "Alice Updated" && p.bots.len() == 2
+    })
+    .await;
+    let synced_a_on_b = svc_b.snapshot().peers[0].clone();
+    assert_eq!(synced_a_on_b.bio, "Updated node bio");
+    assert_eq!(synced_a_on_b.bots[0].name, "AlphaV2");
+    assert_eq!(synced_a_on_b.bots[1].id, "a-new");
+    assert_eq!(svc_a.snapshot().exchanges.len(), a_exchanges_before, "ProfileSync must not add outbound exchanges");
+    assert_eq!(svc_b.snapshot().exchanges.len(), b_exchanges_before, "ProfileSync must not add inbound exchanges");
+
+    // 4. Offline reconnect convergence: B goes offline, A disables all bots, B reconnects and converges.
+    svc_b.set_enabled_async(false).await.unwrap();
+    svc_a.update_bots(vec![]).unwrap();
+    assert!(svc_a.snapshot().bots.is_empty());
+
+    svc_b.set_enabled_async(true).await.unwrap();
+    wait_until(|| svc_b.snapshot().peers[0].bots.is_empty()).await;
+    assert_eq!(svc_b.snapshot().exchanges.len(), b_exchanges_before);
+
+    // 5. Track A pairing also converges ExposedBotCard[] over E2E encrypted ProfileSync.
+    let dir_c = tempfile::tempdir().unwrap();
+    let dir_d = tempfile::tempdir().unwrap();
+    let svc_c = LanService::start_async(test_options(dir_c.path())).await.unwrap();
+    let svc_d = LanService::start_async(test_options(dir_d.path())).await.unwrap();
+    svc_c
+        .update_bots(vec![LocalBotCard {
+            id: "c-bot".into(),
+            name: "CharlieBot".into(),
+            bio: "Charlie".into(),
+            projects: vec!["proj-c".into()],
+            enabled: true,
+        }])
+        .unwrap();
+    svc_d
+        .update_bots(vec![LocalBotCard {
+            id: "d-bot".into(),
+            name: "DeltaBot".into(),
+            bio: "Delta".into(),
+            projects: vec!["proj-d".into()],
+            enabled: true,
+        }])
+        .unwrap();
+    let snap_c = svc_c.set_enabled_async(true).await.unwrap();
+    let snap_d = svc_d.set_enabled_async(true).await.unwrap();
+    let addr_d = format!("127.0.0.1:{}", snap_d.card.port.unwrap());
+
+    let _req = svc_c.request_pair_async(snap_d.card.peer_id.clone(), addr_d).await.unwrap();
+    let pending_d = svc_d.snapshot().pair_requests;
+    svc_d.respond_pair_async(pending_d[0].request_id.clone(), true).await.unwrap();
+
+    wait_until(|| {
+        svc_c.snapshot().peers.first().is_some_and(|p| p.bots.len() == 1)
+            && svc_d.snapshot().peers.first().is_some_and(|p| p.bots.len() == 1)
+    })
+    .await;
+    assert_eq!(svc_c.snapshot().peers[0].bots[0].name, "DeltaBot");
+    assert_eq!(svc_d.snapshot().peers[0].bots[0].name, "CharlieBot");
+    assert!(svc_c.snapshot().exchanges.is_empty());
+    assert!(svc_d.snapshot().exchanges.is_empty());
+    let _ = snap_c;
 }

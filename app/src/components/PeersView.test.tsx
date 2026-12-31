@@ -13,6 +13,22 @@ const sampleLan: LanSnapshot = {
   displayName: "Workspace Alpha",
   bio: "Backend and API builds",
   allowedProjects: ["p-api"],
+  bots: [
+    {
+      id: "api-bot",
+      name: "API Bot",
+      bio: "Answers API questions",
+      projects: ["p-api"],
+      enabled: true,
+    },
+    {
+      id: "hidden-bot",
+      name: "Draft Bot",
+      bio: "Not exposed yet",
+      projects: [],
+      enabled: false,
+    },
+  ],
   listenPort: 47420,
   candidateIps: ["192.168.1.12"],
   peers: [
@@ -22,28 +38,15 @@ const sampleLan: LanSnapshot = {
       bio: "Frontend client",
       online: true,
       addrs: ["192.168.1.33:47420"],
+      bots: [
+        {
+          id: "docs-bot",
+          name: "Docs Bot",
+          bio: "Documentation and guides",
+        },
+      ],
       pairedAt: 1_700_000_000_000,
       lastSeen: 1_700_000_100_000,
-    },
-  ],
-  discovered: [
-    {
-      peerId: "peer-nearby-03",
-      displayName: "Workspace Gamma",
-      bio: "Docs",
-      addrs: ["192.168.1.44:47420"],
-      port: 47420,
-      lastSeen: 1_700_000_120_000,
-      alreadyPaired: false,
-    },
-    {
-      peerId: "peer-nearby-v6",
-      displayName: "Workspace Delta",
-      bio: "IPv6",
-      addrs: ["[fe80::1]:47420"],
-      port: 47420,
-      lastSeen: 1_700_000_120_000,
-      alreadyPaired: false,
     },
   ],
   incomingPairRequests: [
@@ -89,6 +92,8 @@ const sampleLan: LanSnapshot = {
       kind: "ask",
       text: "Which port does the local server use?",
       projectId: "p-api",
+      targetBotId: "api-bot",
+      targetBotName: "API Bot",
       replyToId: null,
       createdAt: 1_700_000_120_000,
       deliveryStatus: "received",
@@ -109,7 +114,6 @@ const sampleLan: LanSnapshot = {
     payload: "192.168.1.12:47420 481920 pk_test_key",
     addrs: ["192.168.1.12:47420"],
     code: "481920",
-    qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
     createdAt: Date.now() - 10_000,
     expiresAt: Date.now() + 590_000,
     attemptsLeft: 4,
@@ -163,7 +167,6 @@ describe("PeersView formatting and static rendering", () => {
         payload: "",
         addrs: ["192.168.1.10:47420"],
         code: "112233",
-        qrSvg: "",
         createdAt: 0,
         expiresAt: 1000,
         attemptsLeft: 5,
@@ -175,7 +178,6 @@ describe("PeersView formatting and static rendering", () => {
         payload: "192.168.1.10:47420 112233 pk_abc",
         addrs: ["192.168.1.10:47420"],
         code: "112233",
-        qrSvg: "",
         createdAt: 0,
         expiresAt: 1000,
         attemptsLeft: 5,
@@ -183,7 +185,7 @@ describe("PeersView formatting and static rendering", () => {
     ).toBe("192.168.1.10:47420 112233 pk_abc");
   });
 
-  it("renders status, bot card, pairing, and peer exchanges without leaking remote projects or double ports", () => {
+  it("renders simplified header, project bot cards, paired peer bots, and exchanges without QR or nearby clutter", () => {
     const html = renderToStaticMarkup(
       <PeersView
         snap={sampleSnap}
@@ -195,18 +197,20 @@ describe("PeersView formatting and static rendering", () => {
       />,
     );
 
+    expect(html).toContain("Copy pairing string");
+    expect(html).toContain("Paste colleague’s pairing string");
+    expect(html).not.toContain("peers-qr");
+    expect(html).not.toContain("peers-discovered-list");
+    expect(html).not.toContain("peers-endpoint-meta");
+    expect(html).not.toContain("peer-local-01");
+
     expect(html).toContain("Workspace Alpha");
-    expect(html).toContain("47420");
-    expect(html).toContain("192.168.1.12");
+    expect(html).toContain("@API Bot");
+    expect(html).toContain("@Draft Bot");
     expect(html).toContain("api-service");
     expect(html).not.toContain("remote-only-repo");
-    expect(html).toContain("Workspace Gamma");
-    expect(html).toContain("192.168.1.44:47420");
-    expect(html).not.toContain("192.168.1.44:47420:47420");
-    expect(html).toContain("[fe80::1]:47420");
-    expect(html).not.toContain("[fe80::1]:47420:47420");
+    expect(html).toContain("@Docs Bot");
     expect(html).toContain("742 910");
-    expect(html).toContain("481 920");
     expect(html).toContain("schema.json");
     expect(html).toContain("/tmp/downloads/schema.json");
     expect(html).toContain("Absolute local user home path detected");
@@ -281,8 +285,6 @@ describe("PeersView formatting and static rendering", () => {
     expect(html).toContain("Could not reach the peer on the network.");
     expect(html).not.toContain("Raw English error that should be overridden");
     expect(html).toContain("Fallback raw message");
-    expect(html).toContain("Paste &lt;ip:port&gt; &lt;code&gt; &lt;pk&gt; or duolo-lan://invite…");
-    expect(html).not.toContain("6-digit code");
 
     const fakeT = (key: string) => `t:${key}`;
     const codes = [

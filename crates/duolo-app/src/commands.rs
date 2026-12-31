@@ -1762,8 +1762,9 @@ pub async fn lan_update_profile(
     display_name: String,
     bio: String,
     allowed_projects: Vec<String>,
+    bots: Option<Vec<duolo_host::lan::LocalBotCard>>,
 ) -> Res<duolo_host::lan::LanSnapshotView> {
-    blocking(app, move |state| host::lan_update_profile(&state.host, display_name, bio, allowed_projects)).await
+    blocking(app, move |state| host::lan_update_profile(&state.host, display_name, bio, allowed_projects, bots)).await
 }
 
 #[tauri::command]
@@ -1813,6 +1814,7 @@ pub async fn lan_unpair(app: AppHandle, peer_id: String) -> Res<duolo_host::lan:
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn lan_send_message(
     app: AppHandle,
     peer_id: String,
@@ -1820,8 +1822,22 @@ pub async fn lan_send_message(
     text: String,
     project_id: Option<String>,
     reply_to_id: Option<String>,
+    target_bot_id: Option<String>,
+    target_bot_name: Option<String>,
 ) -> Res<duolo_host::lan::LanMutationReceipt> {
-    blocking(app, move |state| host::lan_send_message(&state.host, peer_id, kind, text, project_id, reply_to_id)).await
+    blocking(app, move |state| {
+        host::lan_send_message(
+            &state.host,
+            peer_id,
+            kind,
+            text,
+            project_id,
+            reply_to_id,
+            target_bot_id,
+            target_bot_name,
+        )
+    })
+    .await
 }
 
 #[tauri::command]

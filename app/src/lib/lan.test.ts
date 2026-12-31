@@ -22,6 +22,7 @@ const baseSnapshot = (overrides: Partial<LanSnapshot> = {}): LanSnapshot => ({
   displayName: "Local Bot",
   bio: "Helper",
   allowedProjects: [],
+  bots: [],
   listenPort: 47420,
   candidateIps: ["192.168.1.5"],
   peers: [],
@@ -100,7 +101,6 @@ describe("lan store and helpers", () => {
       payload: "192.168.1.5:47420 654321 pk_test_key",
       addrs: ["192.168.1.5:47420"],
       code: "654321",
-      qrSvg: "<svg/>",
       createdAt: 1000,
       expiresAt: 601_000,
       attemptsLeft: 5,
@@ -412,5 +412,52 @@ describe("lan store and helpers", () => {
     expect(updated.instanceId).toBe("live-inst");
     expect(updated.revision).toBe(2);
     expect(updated.displayName).toBe("Live Bot Updated");
+  });
+
+  it("preserves project bot cards and targetBot metadata across snapshot and receipt updates", () => {
+    const snap = baseSnapshot({
+      bots: [{ id: "api-bot", name: "API Bot", bio: "Backend", projects: ["p-api"], enabled: true }],
+      peers: [
+        {
+          peerId: "peer-1",
+          displayName: "Peer One",
+          bio: "",
+          online: true,
+          addrs: ["192.168.1.20:47420"],
+          bots: [{ id: "docs-bot", name: "Docs Bot", bio: "Docs" }],
+          pairedAt: 1000,
+          lastSeen: 2000,
+        },
+      ],
+    });
+    const committed = applyLanSnapshot(snap);
+    expect(committed.bots).toHaveLength(1);
+    expect(committed.peers[0].bots).toEqual([{ id: "docs-bot", name: "Docs Bot", bio: "Docs" }]);
+
+    applyLanMutationReceipt({
+      instanceId: "inst-1",
+      revision: 2,
+      exchange: baseExchange({
+        exchangeId: "ex-ask-bot",
+        direction: "outbound",
+        targetBotId: "docs-bot",
+        targetBotName: "Docs Bot",
+      }),
+      relatedExchange: null,
+    });
+    const refreshed = applyLanSnapshot({
+      ...snap,
+      revision: 2,
+      exchanges: [
+        baseExchange({
+          exchangeId: "ex-ask-bot",
+          direction: "outbound",
+          targetBotId: "docs-bot",
+          targetBotName: "Docs Bot",
+        }),
+      ],
+    });
+    expect(refreshed.exchanges[0].targetBotId).toBe("docs-bot");
+    expect(refreshed.exchanges[0].targetBotName).toBe("Docs Bot");
   });
 });

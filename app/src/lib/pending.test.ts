@@ -79,6 +79,7 @@ const lanSnapshot = (overrides: Partial<LanSnapshot>): LanSnapshot => ({
   displayName: "My Duolo",
   bio: "",
   allowedProjects: [],
+  bots: [],
   listenPort: 47420,
   candidateIps: ["192.168.1.10"],
   peers: [],

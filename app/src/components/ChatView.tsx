@@ -911,57 +911,98 @@ function useTimeline(task: number, kindOf: (agent: number) => string | undefined
   kinds.current = kindOf;
   useEffect(() => {
     let alive = true;
-    let last = 0;
-    let buffered: TaskEvent[] = [];
-    let loaded = false;
-    const keep = (events: TaskEvent[]) => {
-      const fresh = events.filter((e) => e.task === task && e.seq > last);
-      if (fresh.length === 0) return;
-      last = fresh[fresh.length - 1].seq;
-      setTimeline((old) => {
-        let { items, earlier } = old;
-        for (const e of fresh) {
-          if (e.type === "conversation_started") {
-            // Fold each previous conversation separately so a group never crosses a session boundary.
-            earlier = [...earlier, ...fold(items, kinds.current)];
-            items = [];
-          } else if (isItem(e)) {
-            items = keepItem(items, e);
-          }
+    let confirmed = { last: 0, items: [] as Item[], earlier: [] as Entry[] };
+    let shown = confirmed;
+    const buffered = new Map<number, TaskEvent>();
+    const spans: { first: number; last: number }[] = [];
+    const bySeq = (a: TaskEvent, b: TaskEvent) => a.seq - b.seq;
+    let status: "loading" | "repairing" | "failed" | "live" = "loading";
+    const append = (old: typeof confirmed, events: TaskEvent[]) => {
+      let { last, items, earlier } = old;
+      for (const e of events) {
+        if (e.task !== task || e.seq <= last) continue;
+        last = e.seq;
+        if (e.type === "conversation_started") {
+          // Fold each previous conversation separately so a group never crosses a session boundary.
+          earlier = [...earlier, ...fold(items, kinds.current)];
+          items = [];
+        } else if (isItem(e)) {
+          items = keepItem(items, e);
         }
-        return items === old.items && earlier === old.earlier ? old : { items, earlier };
+      }
+      return last === old.last ? old : { last, items, earlier };
+    };
+    // Keep only timeline events. Even statuses fill their place in sequence, tracked as contiguous runs.
+    const buffer = (batch: TaskEvent[]) => {
+      for (const e of batch) {
+        if (e.type === "conversation_started" || isItem(e)) buffered.set(e.seq, e);
+        spans.push({ first: e.seq, last: e.seq });
+      }
+      const all = spans.splice(0).sort((a, b) => a.first - b.first);
+      for (const span of all) {
+        const tail = spans[spans.length - 1];
+        if (tail && span.first <= tail.last + 1) tail.last = Math.max(tail.last, span.last);
+        else spans.push(span);
+      }
+    };
+    const display = (next: typeof shown) => {
+      if (next.items !== shown.items || next.earlier !== shown.earlier) setTimeline(next);
+      shown = next;
+    };
+    const replay = () => {
+      const next = append(confirmed, [...buffered.values()].sort(bySeq));
+      const tail = spans[spans.length - 1];
+      display(tail && tail.last > next.last ? { ...next, last: tail.last } : next);
+      // A successful history read can still end before the first push. Keep the gap open for a late batch.
+      if (status === "live" && (!tail || tail.first <= confirmed.last + 1)) {
+        confirmed = shown;
+        buffered.clear();
+        spans.length = 0;
+      }
+    };
+    setTimeline(shown);
+    let generation = 0;
+    const load = (during: "loading" | "repairing") => {
+      status = during;
+      const request = ++generation;
+      api.taskEvents(task, confirmed.last).catch(() => null).then((events) => {
+        if (!alive || status === "live") return;
+        // An overlapping read can supply earlier events, but only the latest can release the buffer.
+        if (events) confirmed = append(confirmed, events);
+        if (request === generation) status = events ? "live" : "failed";
+        if (status === "failed" || status === "live") replay();
       });
     };
-    setTimeline({ items: [], earlier: [] });
-    // 取已有事件期间推来的先攒着，取完再接上，不丢不重。
-    const unlisten = listen<TaskEvent[]>("task-events", (e) => (loaded ? keep(e.payload) : buffered.push(...e.payload)));
-    const load = () =>
-      api.taskEvents(task, last).then(
-        (events) => {
-          if (!alive) return;
-          keep(events);
-          loaded = true;
-          keep(buffered);
-          buffered = [];
-        },
-        () => (loaded = true),
-      );
-    void load();
+    const unlisten = listen<TaskEvent[]>("task-events", ({ payload }) => {
+      if (!alive) return;
+      // An event from another process can follow our own later one, even in the next batch.
+      const batch = payload.filter((e) => e.task === task && e.seq > confirmed.last).sort(bySeq);
+      if (!batch.length) return;
+      if (status === "live" && !spans.length) {
+        const gap = batch.some((e, i) => e.seq > (batch[i - 1]?.seq ?? confirmed.last) + 1);
+        if (!gap) {
+          confirmed = append(confirmed, batch);
+          return display(confirmed);
+        }
+        load("repairing");
+      }
+      // During a repair or after a failure, show new messages without advancing past the gap.
+      buffer(batch);
+      if (status === "loading") return;
+      if (batch[0].seq <= shown.last) replay();
+      else display(append(shown, batch));
+    });
+    const reload = () => load("loading");
+    reload();
     // What a server's agent said while the connection to it was gone.
     const offConnected = onHostConnected((host) => {
-      if (taskOn(task)?.host !== host) return;
-      loaded = false;
-      void load();
+      if (taskOn(task)?.host === host) reload();
     });
-    const caughtUp = () => {
-      loaded = false;
-      void load();
-    };
-    if (__WEB__) window.addEventListener("duolo:reconnected", caughtUp);
+    if (__WEB__) window.addEventListener("duolo:reconnected", reload);
     return () => {
       alive = false;
       offConnected();
-      if (__WEB__) window.removeEventListener("duolo:reconnected", caughtUp);
+      if (__WEB__) window.removeEventListener("duolo:reconnected", reload);
       void unlisten.then((stop) => stop());
     };
   }, [task]);

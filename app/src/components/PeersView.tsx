@@ -326,7 +326,7 @@ export function PeersView({ snap, lan, loading, error = null, onRefresh, onConfi
                 </section>
               )}
 
-              <ProjectBotsSection lan={lan} projects={projects} onError={onError} />
+              <ProjectBotsSection lan={lan} projects={projects} hasSnap={snap !== null} onError={onError} />
 
               <section className="peers-workspace">
                 <div className="peers-section-head">
@@ -413,10 +413,12 @@ interface BotDraft {
 function ProjectBotsSection({
   lan,
   projects,
+  hasSnap,
   onError,
 }: {
   lan: LanSnapshot;
   projects: Project[];
+  hasSnap: boolean;
   onError(err: unknown): void;
 }) {
   const { t } = useI18n();
@@ -431,11 +433,16 @@ function ProjectBotsSection({
   }, [lan.displayName, nameDirty]);
 
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
+  const validProjectIds = useMemo(() => new Set(projects.map((p) => p.id)), [projects]);
+  const cleanBots = (list: LocalBotCard[]) =>
+    hasSnap
+      ? list.map((b) => ({ ...b, projects: b.projects.filter((pid) => validProjectIds.has(pid)) }))
+      : list;
 
   const saveBots = (nextBots: LocalBotCard[], nextName = lan.displayName) => {
     setSaving(true);
     return api
-      .lanUpdateProfile(nextName.trim(), lan.bio, lan.allowedProjects, nextBots)
+      .lanUpdateProfile(nextName.trim(), lan.bio, lan.allowedProjects, cleanBots(nextBots))
       .then((next) => {
         applyLanSnapshot(next);
         return next;
@@ -449,7 +456,7 @@ function ProjectBotsSection({
     if (!trimmed || saving) return;
     setSaving(true);
     void api
-      .lanUpdateProfile(trimmed, lan.bio, lan.allowedProjects, bots)
+      .lanUpdateProfile(trimmed, lan.bio, lan.allowedProjects, cleanBots(bots))
       .then((next) => {
         setNameDirty(false);
         applyLanSnapshot(next);

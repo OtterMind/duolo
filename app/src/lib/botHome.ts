@@ -54,3 +54,35 @@ export function onAskBot(ask: () => void): () => void {
   window.addEventListener(ASK, ask);
   return () => window.removeEventListener(ASK, ask);
 }
+
+/** Routes a pending bot ask/prefill once the bot task is known, clearing stale prefill state when chat is unavailable. */
+export function applyPendingBotAsk(
+  bot: { id: number; surface?: string; hasChat?: boolean } | null | undefined,
+  actions: {
+    setSurface(taskId: number, surface: "chat"): Promise<unknown>;
+    sendMessage(taskId: number, text: string): Promise<unknown>;
+    onError(err: unknown): void;
+  },
+): void {
+  if (!bot) {
+    takeBotAsk();
+    return;
+  }
+  if (bot.surface === "chat") return;
+  const pending = peekBotAsk();
+  if (pending?.prefillOnly) {
+    if (bot.hasChat) {
+      void actions.setSurface(bot.id, "chat").catch((err) => {
+        takeBotAsk();
+        actions.onError(err);
+      });
+    } else {
+      takeBotAsk();
+    }
+    return;
+  }
+  const text = takeBotDraft();
+  if (text) {
+    void actions.sendMessage(bot.id, text).catch(actions.onError);
+  }
+}

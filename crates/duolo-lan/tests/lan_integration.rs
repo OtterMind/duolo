@@ -682,6 +682,7 @@ async fn p0_b_dedup_reconciles_uncommitted_receipt_and_allows_redelivery() {
         message_id: "orphan-msg-1".into(),
         received_at: now_ms(),
         counter: 1,
+        ..DedupEntry::default()
     });
     save_dedup(&paths_b.dedup_file(), &dedup).unwrap();
 

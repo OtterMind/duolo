@@ -776,6 +776,7 @@ impl LanCoreState {
             online: true,
             tx_seq: 0,
             rx_high_seq: 0,
+            last_profile_sync_seq: 0,
         };
         self.upsert_paired_peer(peer)?;
         self.synced_profile_gen.insert(peer_id, self.local_profile_gen);
@@ -1014,6 +1015,7 @@ impl LanCoreState {
                 online: true,
                 tx_seq: 0,
                 rx_high_seq: 0,
+                last_profile_sync_seq: 0,
             };
             let prev_decisions = self.peers.completed_pair_decisions.clone();
             sync_completed_decisions_into(&next_completed, &mut self.peers);
@@ -1046,6 +1048,7 @@ impl LanCoreState {
         if let Some(existing) = self.peers.peers.iter_mut().find(|p| p.peer_id == peer.peer_id) {
             peer.tx_seq = existing.tx_seq.max(peer.tx_seq);
             peer.rx_high_seq = existing.rx_high_seq.max(peer.rx_high_seq);
+            peer.last_profile_sync_seq = existing.last_profile_sync_seq.max(peer.last_profile_sync_seq);
             peer.last_learned_route_ts_ms = existing.last_learned_route_ts_ms.max(peer.last_learned_route_ts_ms);
             if existing.paired_at > 0 {
                 peer.paired_at = existing.paired_at;
@@ -1152,21 +1155,24 @@ impl LanCoreState {
             if let Some(peer) = self.peers.peers.iter_mut().find(|p| p.peer_id == env.from_peer_id) {
                 peer.last_seen = now;
                 peer.rx_high_seq = peer.rx_high_seq.max(env.counter);
-                if let Some(name) = next_name {
-                    if peer.display_name != name {
-                        peer.display_name = name;
+                if env.counter > peer.last_profile_sync_seq {
+                    peer.last_profile_sync_seq = env.counter;
+                    if let Some(name) = next_name {
+                        if peer.display_name != name {
+                            peer.display_name = name;
+                            changed = true;
+                        }
+                    }
+                    if let Some(bio) = next_bio {
+                        if peer.bio != bio {
+                            peer.bio = bio;
+                            changed = true;
+                        }
+                    }
+                    if peer.bots != sanitized_bots {
+                        peer.bots = sanitized_bots;
                         changed = true;
                     }
-                }
-                if let Some(bio) = next_bio {
-                    if peer.bio != bio {
-                        peer.bio = bio;
-                        changed = true;
-                    }
-                }
-                if peer.bots != sanitized_bots {
-                    peer.bots = sanitized_bots;
-                    changed = true;
                 }
                 if !sender_addrs.is_empty() && env.ts_ms >= peer.last_learned_route_ts_ms {
                     peer.last_learned_route_ts_ms = env.ts_ms;
@@ -1187,7 +1193,7 @@ impl LanCoreState {
                     self.ancillary_peers_dirty = false;
                 }
             }
-            if self.dedup.insert_with_counter(&env.from_peer_id, &env.message_id, env.counter, now) {
+            if self.dedup.insert_profile_sync(&env.from_peer_id, &env.message_id, env.counter, now) {
                 if let Err(err) = save_dedup(&self.paths.dedup_file(), &self.dedup) {
                     eprintln!("lan: ancillary dedup save failed after profile sync: {err:#}");
                     self.ancillary_dedup_dirty = true;
@@ -1337,7 +1343,7 @@ impl LanCoreState {
         for ex in &mut next_exchanges.exchanges {
             if ex.peer_id == peer_id
                 && ex.direction == ExchangeDirection::Inbound
-                && ex.triage_status == TriageStatus::Running
+                && !matches!(ex.triage_status, TriageStatus::Sent | TriageStatus::Dismissed)
             {
                 ex.triage_generation = ex.triage_generation.saturating_add(1);
                 ex.triage_status = TriageStatus::Dismissed;
@@ -1435,11 +1441,22 @@ impl LanCoreState {
     }
 
     pub fn begin_triage(&mut self, exchange_id: &str) -> Result<(LanExchange, u64), LanError> {
+        self.begin_triage_inner(exchange_id, false)
+    }
+
+    pub fn begin_auto_triage(&mut self, exchange_id: &str) -> Result<(LanExchange, u64), LanError> {
+        self.begin_triage_inner(exchange_id, true)
+    }
+
+    fn begin_triage_inner(&mut self, exchange_id: &str, require_none: bool) -> Result<(LanExchange, u64), LanError> {
         let Some(ex) = self.exchanges.exchanges.iter().find(|e| e.id == exchange_id) else {
             return Err(LanError::ExchangeNotFound(exchange_id.to_string()));
         };
         if matches!(ex.triage_status, TriageStatus::Sent | TriageStatus::Dismissed) {
             return Err(LanError::ExchangeResolved(exchange_id.to_string()));
+        }
+        if require_none && ex.triage_status != TriageStatus::None {
+            return Err(LanError::ExchangeStaleGeneration(exchange_id.to_string()));
         }
         let mut next_exchanges = self.exchanges.clone();
         let ex_next = next_exchanges.exchanges.iter_mut().find(|e| e.id == exchange_id).unwrap();
@@ -2424,6 +2441,7 @@ mod tests {
             online: true,
             tx_seq: 0,
             rx_high_seq: 0,
+            last_profile_sync_seq: 0,
         };
         (id, peer)
     }
@@ -3230,5 +3248,187 @@ mod tests {
             .map(|i| LocalBotCard { id: format!("b-{i}"), name: format!("Bot {i}"), ..LocalBotCard::default() })
             .collect();
         assert!(matches!(validate_and_normalize_bot_cards(too_many), Err(LanError::InvalidBotCard(_))));
+    }
+
+    fn seal_profile_sync(
+        sender: &LanIdentity,
+        target: &LanIdentity,
+        msg_id: &str,
+        counter: u64,
+        display_name: &str,
+        bio: &str,
+        bots: Vec<ExposedBotCard>,
+    ) -> EncryptedEnvelope {
+        sender
+            .seal_envelope(
+                msg_id,
+                &target.peer_id,
+                target.x25519_pk_b64(),
+                counter,
+                now_ms(),
+                &PlainPayload {
+                    v: WIRE_VERSION,
+                    kind: ExchangeKind::ProfileSync,
+                    display_name: Some(display_name.into()),
+                    bio: Some(bio.into()),
+                    bots,
+                    ..PlainPayload::default()
+                },
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn p1_profile_sync_dedup_persists_across_restart_and_prevents_revert() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, _rx) = test_core(dir.path());
+        let (peer_id, peer) = make_peer_identity();
+        let pid = peer.peer_id.clone();
+        core.upsert_paired_peer(peer).unwrap();
+
+        let bot_old = ExposedBotCard { id: "b-old".into(), name: "OldBot".into(), bio: "Old".into() };
+        let bot_new = ExposedBotCard { id: "b-new".into(), name: "NewBot".into(), bio: "New".into() };
+        let env_old =
+            seal_profile_sync(&peer_id, &core.identity, "ps-old", 1, "Alice Old", "Old bio", vec![bot_old.clone()]);
+        let env_new = seal_profile_sync(
+            &peer_id,
+            &core.identity,
+            "ps-new",
+            2,
+            "Alice New",
+            "New bio",
+            vec![bot_old.clone(), bot_new.clone()],
+        );
+
+        let (_, p_old) = core.verify_and_open_envelope(&env_old).unwrap();
+        assert_eq!(core.record_inbound_message(&env_old, p_old, None).unwrap().0, "delivered");
+        let (_, p_new) = core.verify_and_open_envelope(&env_new).unwrap();
+        assert_eq!(core.record_inbound_message(&env_new, p_new, None).unwrap().0, "delivered");
+
+        let mut reloaded = LanCoreState::load(core.options.clone(), core.event_tx.clone()).unwrap();
+        reloaded.config.enabled = true;
+        assert!(reloaded.dedup.contains(&pid, "ps-old"));
+        assert!(reloaded.dedup.contains(&pid, "ps-new"));
+
+        let (_, p_replay) = reloaded.verify_and_open_envelope(&env_old).unwrap();
+        assert_eq!(reloaded.record_inbound_message(&env_old, p_replay, None).unwrap().0, "duplicate");
+        let peer_after = reloaded.peers.peers.iter().find(|p| p.peer_id == pid).unwrap();
+        assert_eq!(peer_after.display_name, "Alice New");
+        assert_eq!(peer_after.bio, "New bio");
+        assert_eq!(peer_after.bots, vec![bot_old, bot_new]);
+    }
+
+    #[test]
+    fn p1_out_of_order_profile_sync_does_not_overwrite_newer_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, _rx) = test_core(dir.path());
+        let (peer_id, peer) = make_peer_identity();
+        let pid = peer.peer_id.clone();
+        core.upsert_paired_peer(peer).unwrap();
+
+        let bot_old = ExposedBotCard { id: "b-old".into(), name: "OldBot".into(), bio: "Old".into() };
+        let bot_new = ExposedBotCard { id: "b-new".into(), name: "NewBot".into(), bio: "New".into() };
+        let env_new = seal_profile_sync(
+            &peer_id,
+            &core.identity,
+            "ps-2",
+            2,
+            "Alice New",
+            "New bio",
+            vec![bot_old.clone(), bot_new.clone()],
+        );
+        let env_old =
+            seal_profile_sync(&peer_id, &core.identity, "ps-1", 1, "Alice Old", "Old bio", vec![bot_old.clone()]);
+
+        let (_, p_new) = core.verify_and_open_envelope(&env_new).unwrap();
+        assert_eq!(core.record_inbound_message(&env_new, p_new, None).unwrap().0, "delivered");
+        let (_, p_old) = core.verify_and_open_envelope(&env_old).unwrap();
+        assert_eq!(core.record_inbound_message(&env_old, p_old, None).unwrap().0, "delivered");
+
+        let peer_after = core.peers.peers.iter().find(|p| p.peer_id == pid).unwrap();
+        assert_eq!(peer_after.display_name, "Alice New");
+        assert_eq!(peer_after.bio, "New bio");
+        assert_eq!(peer_after.bots, vec![bot_old, bot_new]);
+        assert_eq!(peer_after.last_profile_sync_seq, 2);
+    }
+
+    #[test]
+    fn p1_unpair_peer_dismisses_all_unresolved_inbound_asks() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, _rx) = test_core(dir.path());
+        let (_peer_id, peer) = make_peer_identity();
+        let pid = peer.peer_id.clone();
+        core.upsert_paired_peer(peer).unwrap();
+
+        for (id, status) in [
+            ("ask-none", TriageStatus::None),
+            ("ask-running", TriageStatus::Running),
+            ("ask-ready", TriageStatus::Ready),
+            ("ask-failed", TriageStatus::Failed),
+        ] {
+            core.exchanges.exchanges.push(LanExchange {
+                id: id.into(),
+                peer_id: pid.clone(),
+                direction: ExchangeDirection::Inbound,
+                kind: ExchangeKind::Ask,
+                text: "Question".into(),
+                triage_status: status,
+                triage_generation: 1,
+                ..LanExchange::default()
+            });
+        }
+
+        let snap = core.unpair_peer(&pid).unwrap();
+        for id in ["ask-none", "ask-running", "ask-ready", "ask-failed"] {
+            let ex = snap.exchanges.iter().find(|e| e.id == id).unwrap();
+            assert_eq!(ex.triage_status, TriageStatus::Dismissed, "{id} should be Dismissed");
+            assert_eq!(ex.triage_generation, 2, "{id} generation should increment");
+        }
+        let unresolved = snap
+            .exchanges
+            .iter()
+            .filter(|e| {
+                e.direction == ExchangeDirection::Inbound
+                    && e.kind == ExchangeKind::Ask
+                    && !matches!(e.triage_status, TriageStatus::Sent | TriageStatus::Dismissed)
+            })
+            .count();
+        assert_eq!(unresolved, 0);
+    }
+
+    #[test]
+    fn p2_begin_auto_triage_rejects_running_and_ready_states() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, _rx) = test_core(dir.path());
+        let (_peer_id, peer) = make_peer_identity();
+        let pid = peer.peer_id.clone();
+        core.upsert_paired_peer(peer).unwrap();
+
+        for (id, status) in [
+            ("ask-none", TriageStatus::None),
+            ("ask-running", TriageStatus::Running),
+            ("ask-ready", TriageStatus::Ready),
+            ("ask-failed", TriageStatus::Failed),
+        ] {
+            core.exchanges.exchanges.push(LanExchange {
+                id: id.into(),
+                peer_id: pid.clone(),
+                direction: ExchangeDirection::Inbound,
+                kind: ExchangeKind::Ask,
+                text: "Q".into(),
+                triage_status: status,
+                triage_generation: 3,
+                ..LanExchange::default()
+            });
+        }
+
+        let (started, gen) = core.begin_auto_triage("ask-none").unwrap();
+        assert_eq!(started.triage_status, TriageStatus::Running);
+        assert_eq!(gen, 4);
+
+        assert!(matches!(core.begin_auto_triage("ask-running"), Err(LanError::ExchangeStaleGeneration(_))));
+        assert!(matches!(core.begin_auto_triage("ask-ready"), Err(LanError::ExchangeStaleGeneration(_))));
+        assert!(matches!(core.begin_auto_triage("ask-failed"), Err(LanError::ExchangeStaleGeneration(_))));
+        assert_eq!(core.exchanges.exchanges.iter().find(|e| e.id == "ask-ready").unwrap().triage_generation, 3);
     }
 }

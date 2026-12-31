@@ -3,11 +3,12 @@ import { createRoot } from "react-dom/client";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { api, type Agent, type LanSnapshot, type Task } from "../lib/api";
+import { api, type Agent, type LanMutationReceipt, type LanSnapshot, type Task } from "../lib/api";
 import { resetLanStoreForTests } from "../lib/lan";
 import type { Voice } from "../lib/voice";
 import { BotPanel } from "./BotPanel";
 import { ChatView } from "./ChatView";
+import { LanExchangeReview } from "./LanReview";
 import { forgetDrafts, TaskContext } from "./TaskContext";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -501,6 +502,95 @@ it("restores failed reply asks and interrupted triage into actionable Pending it
       ),
     );
     expect(container.querySelector(".bot-panel-empty")).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+it("resets LanExchangeReview busy spinners on exchangeId change and ignores stale request completion", async () => {
+  const now = Date.now();
+  const baseEx = {
+    peerId: "peer-1",
+    peerName: "Peer One",
+    direction: "inbound" as const,
+    kind: "ask" as const,
+    projectId: "proj-1",
+    replyToId: null,
+    createdAt: now,
+    deliveryStatus: "received" as const,
+    deliveryError: null,
+    fileName: null,
+    fileSize: null,
+    filePath: null,
+    fileSha256: null,
+    triageStatus: "ready" as const,
+    triageGeneration: 1,
+    redactionWarnings: [],
+    triageError: null,
+  };
+  const ex1 = { ...baseEx, exchangeId: "ex-1", text: "First question", draftReply: "Draft one" };
+  const ex2 = { ...baseEx, exchangeId: "ex-2", text: "Second question", draftReply: "Draft two" };
+
+  let resolveEx1!: (val: LanMutationReceipt) => void;
+  const ex1Promise = new Promise<LanMutationReceipt>((resolve) => {
+    resolveEx1 = resolve;
+  });
+  let resolveEx2!: (val: LanMutationReceipt) => void;
+  const ex2Promise = new Promise<LanMutationReceipt>((resolve) => {
+    resolveEx2 = resolve;
+  });
+
+  const sendDraft = vi
+    .spyOn(api, "lanSendDraftReply")
+    .mockImplementationOnce(() => ex1Promise)
+    .mockImplementationOnce(() => ex2Promise);
+
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+
+  try {
+    await act(async () => root.render(<LanExchangeReview exchange={ex1} onError={vi.fn()} />));
+
+    const sendBtn1 = container.querySelector<HTMLButtonElement>(".lan-review-inline .bot-actions button.bot-go")!;
+    expect(sendBtn1.disabled).toBe(false);
+    await act(async () => {
+      sendBtn1.click();
+    });
+    expect(sendDraft).toHaveBeenCalledWith("ex-1", "Draft one", 1);
+    expect(sendBtn1.disabled).toBe(true);
+
+    await act(async () => root.render(<LanExchangeReview exchange={ex2} onError={vi.fn()} />));
+    const sendBtn2 = container.querySelector<HTMLButtonElement>(".lan-review-inline .bot-actions button.bot-go")!;
+    expect(sendBtn2.disabled).toBe(false);
+
+    await act(async () => {
+      sendBtn2.click();
+    });
+    expect(sendDraft).toHaveBeenCalledWith("ex-2", "Draft two", 1);
+    expect(sendBtn2.disabled).toBe(true);
+
+    await act(async () => {
+      resolveEx1({
+        instanceId: "inst-1",
+        revision: 2,
+        exchange: { ...ex1, direction: "outbound", kind: "reply", triageStatus: "none" },
+        relatedExchange: { ...ex1, triageStatus: "sent" },
+      });
+      await ex1Promise;
+    });
+    expect(sendBtn2.disabled).toBe(true);
+
+    await act(async () => {
+      resolveEx2({
+        instanceId: "inst-1",
+        revision: 3,
+        exchange: { ...ex2, direction: "outbound", kind: "reply", triageStatus: "none" },
+        relatedExchange: { ...ex2, triageStatus: "sent" },
+      });
+      await ex2Promise;
+    });
+    expect(sendBtn2.disabled).toBe(false);
   } finally {
     await act(async () => root.unmount());
     container.remove();

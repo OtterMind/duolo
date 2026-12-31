@@ -225,6 +225,8 @@ pub struct DedupEntry {
     pub message_id: String,
     pub received_at: u64,
     pub counter: u64,
+    #[serde(default)]
+    pub is_profile_sync: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,6 +250,21 @@ impl DedupFile {
     }
 
     pub fn insert_with_counter(&mut self, peer_id: &str, message_id: &str, counter: u64, now_ms: u64) -> bool {
+        self.insert_entry(peer_id, message_id, counter, now_ms, false)
+    }
+
+    pub fn insert_profile_sync(&mut self, peer_id: &str, message_id: &str, counter: u64, now_ms: u64) -> bool {
+        self.insert_entry(peer_id, message_id, counter, now_ms, true)
+    }
+
+    fn insert_entry(
+        &mut self,
+        peer_id: &str,
+        message_id: &str,
+        counter: u64,
+        now_ms: u64,
+        is_profile_sync: bool,
+    ) -> bool {
         if self.contains(peer_id, message_id) {
             return false;
         }
@@ -256,15 +273,16 @@ impl DedupFile {
             message_id: message_id.to_string(),
             received_at: now_ms,
             counter,
+            is_profile_sync,
         });
         self.prune(now_ms);
         true
     }
 
-    /// Removes dedup receipts whose inbound exchange is not durably present on disk.
+    /// Removes non-profile-sync dedup receipts whose inbound exchange is not durably present on disk.
     pub fn reconcile_with_exchanges(&mut self, inbound_ids: &HashSet<(String, String)>) -> bool {
         let before = self.seen.len();
-        self.seen.retain(|e| inbound_ids.contains(&(e.peer_id.clone(), e.message_id.clone())));
+        self.seen.retain(|e| e.is_profile_sync || inbound_ids.contains(&(e.peer_id.clone(), e.message_id.clone())));
         self.seen.len() != before
     }
 

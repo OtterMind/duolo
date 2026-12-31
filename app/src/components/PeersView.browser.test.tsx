@@ -877,4 +877,106 @@ describe("PeersView interactions", () => {
       container.remove();
     }
   });
+
+  it("filters stale project IDs from other cards on toggle/rename when snap is loaded, and preserves projects when snap is null", async () => {
+    const base = makeLan();
+    const lanWithStale: LanSnapshot = {
+      ...base,
+      bots: [
+        {
+          id: "bot-a",
+          name: "Bot A",
+          bio: "Has stale project",
+          projects: ["proj-api", "proj-deleted"],
+          enabled: true,
+          autoTriage: true,
+        },
+        {
+          id: "bot-b",
+          name: "Bot B",
+          bio: "Clean card",
+          projects: ["proj-api"],
+          enabled: false,
+          autoTriage: true,
+        },
+      ],
+    };
+
+    const updateProfile = vi.spyOn(api, "lanUpdateProfile").mockImplementation(async (displayName, bio, allowedProjects, bots) => ({
+      ...lanWithStale,
+      revision: lanWithStale.revision + 1,
+      displayName,
+      bio,
+      allowedProjects,
+      bots: bots ?? [],
+    }));
+
+    function Harness({ snap }: { snap: Snapshot | null }) {
+      const { lan, refresh } = useLan();
+      return (
+        <PeersView
+          snap={snap}
+          lan={lan}
+          loading={false}
+          onRefresh={refresh}
+          onConfirm={vi.fn()}
+          onError={vi.fn()}
+        />
+      );
+    }
+
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+
+    try {
+      applyLanSnapshot(lanWithStale);
+      await act(async () => root.render(<Harness snap={sampleSnap} />));
+
+      const botBToggle = container.querySelector<HTMLInputElement>('input[aria-label="@Bot B"]')!;
+      await act(async () => {
+        botBToggle.click();
+      });
+      expect(updateProfile).toHaveBeenCalledTimes(1);
+      const sentAfterToggle = updateProfile.mock.calls[0][3]!;
+      expect(sentAfterToggle.find((b) => b.id === "bot-a")?.projects).toEqual(["proj-api"]);
+      expect(sentAfterToggle.find((b) => b.id === "bot-b")).toMatchObject({ enabled: true, projects: ["proj-api"] });
+
+      await act(async () => {
+        resetLanStoreForTests();
+        applyLanSnapshot(lanWithStale);
+      });
+      const nameInput = container.querySelector<HTMLInputElement>("#peers-node-name-input")!;
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        setter.call(nameInput, "Renamed Node");
+        nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const saveNameBtn = container.querySelector<HTMLButtonElement>(".peers-node-name-form button[type='submit']")!;
+      await act(async () => {
+        saveNameBtn.click();
+      });
+      expect(updateProfile).toHaveBeenCalledTimes(2);
+      expect(updateProfile.mock.calls[1][0]).toBe("Renamed Node");
+      expect(updateProfile.mock.calls[1][3]!.find((b) => b.id === "bot-a")?.projects).toEqual(["proj-api"]);
+
+      await act(async () => {
+        resetLanStoreForTests();
+        applyLanSnapshot(lanWithStale);
+        root.render(<Harness snap={null} />);
+      });
+      const botBToggleNoSnap = container.querySelector<HTMLInputElement>('input[aria-label="@Bot B"]')!;
+      await act(async () => {
+        botBToggleNoSnap.click();
+      });
+      expect(updateProfile).toHaveBeenCalledTimes(3);
+      expect(updateProfile.mock.calls[2][3]!.find((b) => b.id === "bot-a")?.projects).toEqual([
+        "proj-api",
+        "proj-deleted",
+      ]);
+      expect(updateProfile.mock.calls[2][3]!.find((b) => b.id === "bot-b")?.projects).toEqual(["proj-api"]);
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
 });

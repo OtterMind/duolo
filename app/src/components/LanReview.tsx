@@ -315,9 +315,19 @@ export function LanExchangeReview({
   const [sending, setSending] = useState(false);
   const [dismissing, setDismissing] = useState(false);
   const lastServerDraft = useRef(exchange.draftReply);
+  const activeExchangeId = useRef(exchange.exchangeId);
+  activeExchangeId.current = exchange.exchangeId;
+
+  useEffect(() => () => {
+    activeExchangeId.current = "";
+  }, []);
 
   useEffect(() => {
+    activeExchangeId.current = exchange.exchangeId;
     lastServerDraft.current = exchange.draftReply;
+    setInvestigating(false);
+    setSending(false);
+    setDismissing(false);
     const saved = getLanDraft(exchange.exchangeId);
     if (saved?.dirty) {
       setDraft(saved.text);
@@ -362,37 +372,46 @@ export function LanExchangeReview({
   };
 
   const investigate = () => {
+    const reqId = exchange.exchangeId;
     setInvestigating(true);
     void api
-      .lanInvestigateExchange(exchange.exchangeId)
+      .lanInvestigateExchange(reqId)
       .then(applyLanSnapshot, onError)
-      .finally(() => setInvestigating(false));
+      .finally(() => {
+        if (activeExchangeId.current === reqId) setInvestigating(false);
+      });
   };
 
   const sendReply = () => {
     const trimmed = draft.trim();
     if (!trimmed) return;
+    const reqId = exchange.exchangeId;
     setSending(true);
     void api
-      .lanSendDraftReply(exchange.exchangeId, trimmed, exchange.triageGeneration)
+      .lanSendDraftReply(reqId, trimmed, exchange.triageGeneration)
       .then((receipt) => {
-        clearLanDraft(exchange.exchangeId);
-        setDirty(false);
+        clearLanDraft(reqId);
+        if (activeExchangeId.current === reqId) setDirty(false);
         applyLanMutationReceipt(receipt);
       }, onError)
-      .finally(() => setSending(false));
+      .finally(() => {
+        if (activeExchangeId.current === reqId) setSending(false);
+      });
   };
 
   const dismiss = () => {
+    const reqId = exchange.exchangeId;
     setDismissing(true);
     void api
-      .lanDismissExchange(exchange.exchangeId, exchange.triageGeneration)
+      .lanDismissExchange(reqId, exchange.triageGeneration)
       .then((receipt) => {
-        clearLanDraft(exchange.exchangeId);
-        setDirty(false);
+        clearLanDraft(reqId);
+        if (activeExchangeId.current === reqId) setDirty(false);
         applyLanMutationReceipt(receipt);
       }, onError)
-      .finally(() => setDismissing(false));
+      .finally(() => {
+        if (activeExchangeId.current === reqId) setDismissing(false);
+      });
   };
 
   return (

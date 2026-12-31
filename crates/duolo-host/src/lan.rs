@@ -115,6 +115,7 @@ pub struct LanHost {
     callbacks: Arc<Mutex<Vec<UpdateCallback>>>,
     discovered_cache: Arc<Mutex<HashMap<String, DiscoveredPeer>>>,
     peers_cache: Arc<Mutex<Vec<PeerRecord>>>,
+    bots_cache: Arc<Mutex<Vec<LocalBotCard>>>,
     offline_revision: AtomicU64,
     host_ref: Arc<Mutex<Option<Weak<HostState>>>>,
     guardrails: Arc<AutoTriageGuardrails>,
@@ -136,6 +137,7 @@ impl LanHost {
             callbacks: Arc::new(Mutex::new(Vec::new())),
             discovered_cache: Arc::new(Mutex::new(HashMap::new())),
             peers_cache: Arc::new(Mutex::new(Vec::new())),
+            bots_cache: Arc::new(Mutex::new(Vec::new())),
             offline_revision: AtomicU64::new(0),
             host_ref: Arc::new(Mutex::new(None)),
             guardrails: Arc::new(AutoTriageGuardrails::new()),
@@ -202,6 +204,7 @@ impl LanHost {
         }
         drop(disc);
         *self.peers_cache.lock().unwrap_or_else(|p| p.into_inner()) = snap.peers.clone();
+        *self.bots_cache.lock().unwrap_or_else(|p| p.into_inner()) = snap.bots.clone();
     }
 
     fn cached_discovered_nonblocking(&self) -> Vec<DiscoveredPeer> {
@@ -217,6 +220,10 @@ impl LanHost {
 
     fn cached_peers_nonblocking(&self) -> Vec<PeerRecord> {
         self.peers_cache.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    fn cached_bots_nonblocking(&self) -> Vec<LocalBotCard> {
+        self.bots_cache.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     /// Returns a snapshot without starting `LanService` when LAN is disabled and has no paired peers.
@@ -255,11 +262,13 @@ impl LanHost {
         let callbacks = self.callbacks.clone();
         let discovered_cache = self.discovered_cache.clone();
         let peers_cache = self.peers_cache.clone();
+        let bots_cache = self.bots_cache.clone();
         let (refresh_tx, refresh_rx) = std::sync::mpsc::sync_channel::<()>(1);
         let (auto_triage_tx, auto_triage_rx) = std::sync::mpsc::channel::<LanExchange>();
         let weak_svc = Arc::downgrade(&svc);
         let weak_discovered = Arc::downgrade(&discovered_cache);
         let weak_peers = Arc::downgrade(&peers_cache);
+        let weak_bots = Arc::downgrade(&bots_cache);
         let _ = std::thread::Builder::new().name("duolo-lan-cache".into()).spawn(move || {
             while refresh_rx.recv().is_ok() {
                 let Some(svc) = weak_svc.upgrade() else { break };
@@ -273,6 +282,9 @@ impl LanHost {
                 }
                 if let Some(cache) = weak_peers.upgrade() {
                     *cache.lock().unwrap_or_else(|p| p.into_inner()) = snap.peers;
+                }
+                if let Some(cache) = weak_bots.upgrade() {
+                    *cache.lock().unwrap_or_else(|p| p.into_inner()) = snap.bots;
                 }
             }
         });
@@ -688,7 +700,11 @@ pub fn set_enabled(host: &HostState, enabled: bool) -> Result<LanSnapshotView> {
     Ok(snapshot_view(snap))
 }
 
-fn validate_bot_cards_for_engine(engine: &Engine, cards: Vec<LocalBotCard>) -> Result<Vec<LocalBotCard>> {
+fn validate_bot_cards_for_engine(
+    engine: &Engine,
+    existing_bots: &[LocalBotCard],
+    cards: Vec<LocalBotCard>,
+) -> Result<Vec<LocalBotCard>> {
     for card in &cards {
         if card.projects.iter().any(|id| id.trim().is_empty()) {
             return Err(UserError::LanBotInvalid { detail: "project id in bot card cannot be empty".into() }.into());
@@ -698,6 +714,7 @@ fn validate_bot_cards_for_engine(engine: &Engine, cards: Vec<LocalBotCard>) -> R
     let state = engine.state();
     let bot_project = state.bot_project.as_ref();
     for card in &normalized {
+        let existing_for_card = existing_bots.iter().find(|b| b.id == card.id);
         for raw_id in &card.projects {
             let pid = duolo_core::ProjectId(raw_id.clone());
             if bot_project == Some(&pid) {
@@ -706,7 +723,8 @@ fn validate_bot_cards_for_engine(engine: &Engine, cards: Vec<LocalBotCard>) -> R
                 }
                 .into());
             }
-            if state.project(&pid).is_none() {
+            let kept_stale = existing_for_card.is_some_and(|prev| prev.projects.iter().any(|p| p == raw_id));
+            if state.project(&pid).is_none() && !kept_stale {
                 return Err(
                     UserError::LanBotInvalid { detail: format!("unknown or non-local project '{raw_id}'") }.into()
                 );
@@ -725,8 +743,13 @@ pub fn update_profile(
 ) -> Result<LanSnapshotView> {
     let validated_bots = match bots {
         Some(cards) => {
+            let existing_bots = if host.lan.is_initialized() {
+                host.lan.service()?.config().bots
+            } else {
+                map_lan_err(duolo_lan::read_readonly_snapshot(&host.paths().lan_dir()))?.bots
+            };
             let engine = duolo_engine::held::lock(&host.engine);
-            Some(validate_bot_cards_for_engine(&engine, cards)?)
+            Some(validate_bot_cards_for_engine(&engine, &existing_bots, cards)?)
         }
         None => None,
     };
@@ -950,7 +973,7 @@ fn dispatch_inbound_auto_triage(
         return;
     };
 
-    let Ok((running_ex, generation)) = svc.begin_triage(&current.id) else {
+    let Ok((running_ex, generation)) = svc.begin_auto_triage(&current.id) else {
         return;
     };
     guardrails.record_dispatch(&running_ex.peer_id, now);
@@ -1330,7 +1353,7 @@ impl LanProfileParams {
         Ok(p)
     }
 
-    fn check(kind: &str, engine: &Engine, params: &Value) -> Result<Self> {
+    fn check(kind: &str, engine: &Engine, params: &Value, existing_bots: &[LocalBotCard]) -> Result<Self> {
         let mut p = Self::read(kind, params)?;
         if let Some(projects) = &p.allowed_projects {
             for raw_id in projects {
@@ -1342,7 +1365,7 @@ impl LanProfileParams {
             }
         }
         if let Some(cards) = p.bots.take() {
-            p.bots = Some(validate_bot_cards_for_engine(engine, cards)?);
+            p.bots = Some(validate_bot_cards_for_engine(engine, existing_bots, cards)?);
         }
         Ok(p)
     }
@@ -1350,6 +1373,16 @@ impl LanProfileParams {
 
 struct LanProfileAction {
     lan: Option<Arc<LanHost>>,
+}
+
+impl LanProfileAction {
+    fn existing_bots(&self, engine: &Engine) -> Vec<LocalBotCard> {
+        if let Some(host_lan) = &self.lan {
+            host_lan.cached_bots_nonblocking()
+        } else {
+            duolo_lan::read_readonly_snapshot(&engine.paths().lan_dir()).map(|s| s.bots).unwrap_or_default()
+        }
+    }
 }
 
 impl Action for LanProfileAction {
@@ -1372,7 +1405,8 @@ Params: {\"enabled\": <optional bool>, \"display_name\": <optional string>, \"bi
     }
 
     fn check(&self, engine: &Engine, params: &Value) -> Result<()> {
-        LanProfileParams::check(self.kind(), engine, params).map(|_| ())
+        let existing_bots = self.existing_bots(engine);
+        LanProfileParams::check(self.kind(), engine, params, &existing_bots).map(|_| ())
     }
 
     fn describe(&self, state: &State, params: &Value) -> Described {
@@ -1462,7 +1496,8 @@ Params: {\"enabled\": <optional bool>, \"display_name\": <optional string>, \"bi
     fn run(&self, engine: &Mutex<Engine>, params: &Value) -> Result<String> {
         let (p, paths) = {
             let engine = duolo_engine::held::lock(engine);
-            let p = LanProfileParams::check(self.kind(), &engine, params)?;
+            let existing_bots = self.existing_bots(&engine);
+            let p = LanProfileParams::check(self.kind(), &engine, params, &existing_bots)?;
             (p, engine.paths().clone())
         };
         let allowed_projects = p.allowed_projects.map(|list| {
@@ -2001,6 +2036,49 @@ fn resolve_remote_bot<'a>(bots: &'a [ExposedBotCard], query: &str) -> Result<&'a
     }
 }
 
+trait AskPeerTarget {
+    fn ask_target_meta(&self) -> (&str, &str, &[ExposedBotCard]);
+}
+
+impl AskPeerTarget for PeerRecord {
+    fn ask_target_meta(&self) -> (&str, &str, &[ExposedBotCard]) {
+        (&self.peer_id, &self.display_name, &self.bots)
+    }
+}
+
+impl AskPeerTarget for LanPeerView {
+    fn ask_target_meta(&self) -> (&str, &str, &[ExposedBotCard]) {
+        (&self.peer_id, &self.display_name, &self.bots)
+    }
+}
+
+fn resolve_ask_target<P: AskPeerTarget>(
+    kind: &str,
+    peers: &[P],
+    peer_query: &str,
+    bot_query: Option<&str>,
+    pre_bot_id: &Option<String>,
+    pre_bot_name: &Option<String>,
+) -> Result<(String, Option<String>, Option<String>)> {
+    if let Some(query) = bot_query {
+        let peer = resolve_paired_peer_entry(kind, peers, peer_query, |r| {
+            let (id, name, _) = r.ask_target_meta();
+            (id, name)
+        })?;
+        let (peer_id, _, bots) = peer.ask_target_meta();
+        let bot = resolve_remote_bot(bots, query)?;
+        Ok((peer_id.to_string(), Some(bot.id.clone()), Some(bot.name.clone())))
+    } else if let Ok(peer) = resolve_paired_peer_entry(kind, peers, peer_query, |r| {
+        let (id, name, _) = r.ask_target_meta();
+        (id, name)
+    }) {
+        let (peer_id, _, _) = peer.ask_target_meta();
+        Ok((peer_id.to_string(), pre_bot_id.clone(), pre_bot_name.clone()))
+    } else {
+        Ok((peer_query.to_string(), pre_bot_id.clone(), pre_bot_name.clone()))
+    }
+}
+
 struct LanAskAction {
     lan: Option<Arc<LanHost>>,
 }
@@ -2094,19 +2172,14 @@ Params: {\"peer\": \"<peerId or displayName>\", \"bot\": \"<optional botId or bo
                 if let Some(host_lan) = &self.lan {
                     host_lan.sync_caches(&snap);
                 }
-                let (target_peer_id, target_bot_id, target_bot_name) = if let Some(query) = bot_query.as_deref() {
-                    let peer = resolve_paired_peer_entry(self.kind(), &snap.peers, &peer_query, |r| {
-                        (&r.peer_id, &r.display_name)
-                    })?;
-                    let bot = resolve_remote_bot(&peer.bots, query)?;
-                    (peer.peer_id.clone(), Some(bot.id.clone()), Some(bot.name.clone()))
-                } else if let Ok(peer) =
-                    resolve_paired_peer_entry(self.kind(), &snap.peers, &peer_query, |r| (&r.peer_id, &r.display_name))
-                {
-                    (peer.peer_id.clone(), pre_bot_id.clone(), pre_bot_name.clone())
-                } else {
-                    (peer_query.clone(), pre_bot_id.clone(), pre_bot_name.clone())
-                };
+                let (target_peer_id, target_bot_id, target_bot_name) = resolve_ask_target(
+                    self.kind(),
+                    &snap.peers,
+                    &peer_query,
+                    bot_query.as_deref(),
+                    &pre_bot_id,
+                    &pre_bot_name,
+                )?;
                 let res = map_lan_err(svc.send_message(
                     &target_peer_id,
                     ExchangeKind::Ask,
@@ -2119,19 +2192,18 @@ Params: {\"peer\": \"<peerId or displayName>\", \"bot\": \"<optional botId or bo
                 Ok((res.exchange.id, res.exchange.peer_id))
             },
             |paths| {
-                let (target_peer_id, target_bot_id, target_bot_name) = if let Some(query) = bot_query.as_deref() {
-                    let Some(snap_val) = daemon_request(paths, "lan_status", &Value::Null)? else {
-                        return Ok(None);
-                    };
-                    let snap: LanSnapshotView = serde_json::from_value(snap_val)?;
-                    let peer = resolve_paired_peer_entry(self.kind(), &snap.peers, &peer_query, |r| {
-                        (&r.peer_id, &r.display_name)
-                    })?;
-                    let bot = resolve_remote_bot(&peer.bots, query)?;
-                    (peer.peer_id.clone(), Some(bot.id.clone()), Some(bot.name.clone()))
-                } else {
-                    (peer_query.clone(), pre_bot_id.clone(), pre_bot_name.clone())
+                let Some(snap_val) = daemon_request(paths, "lan_status", &Value::Null)? else {
+                    return Ok(None);
                 };
+                let snap: LanSnapshotView = serde_json::from_value(snap_val)?;
+                let (target_peer_id, target_bot_id, target_bot_name) = resolve_ask_target(
+                    self.kind(),
+                    &snap.peers,
+                    &peer_query,
+                    bot_query.as_deref(),
+                    &pre_bot_id,
+                    &pre_bot_name,
+                )?;
                 let Some(val) = daemon_request(
                     paths,
                     "lan_send_message",
@@ -2761,30 +2833,61 @@ mod tests {
         let captured = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
         let captured_clone = captured.clone();
         let handle = std::thread::spawn(move || {
-            for (ex_id, kind) in [("ex-file-1", "file"), ("ex-ask-1", "ask"), ("ex-reply-1", "reply")] {
+            for idx in 0..4 {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut line = String::new();
                 BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
                 let req: Value = serde_json::from_str(&line).unwrap();
                 let method = req["method"].as_str().unwrap().to_string();
-                captured_clone.lock().unwrap().push((method, req["params"].clone()));
-                let receipt = LanMutationReceipt {
-                    instance_id: "daemon-1".into(),
-                    revision: 3,
-                    exchange: exchange_view(
-                        LanExchange {
-                            id: ex_id.into(),
-                            peer_id: "peer-1".into(),
-                            direction: ExchangeDirection::Outbound,
-                            kind: ExchangeKind::parse(kind),
-                            status: DeliveryStatus::Queued,
-                            ..Default::default()
-                        },
-                        &HashMap::new(),
-                    ),
-                    related_exchange: None,
+                captured_clone.lock().unwrap().push((method.clone(), req["params"].clone()));
+                let result = match (idx, method.as_str()) {
+                    (1, "lan_status") => serde_json::to_value(LanSnapshotView {
+                        instance_id: "daemon-1".into(),
+                        revision: 2,
+                        enabled: true,
+                        online: true,
+                        peer_id: "local-1".into(),
+                        display_name: "Local".into(),
+                        bio: String::new(),
+                        allowed_projects: vec![],
+                        bots: vec![],
+                        listen_port: Some(47421),
+                        candidate_ips: vec!["127.0.0.1".into()],
+                        peers: vec![],
+                        discovered: vec![],
+                        incoming_pair_requests: vec![],
+                        exchanges: vec![],
+                        active_invite: None,
+                        pending_count: 0,
+                    })
+                    .unwrap(),
+                    (0, "lan_send_file") | (2, "lan_send_message") | (3, "lan_send_draft_reply") => {
+                        let (ex_id, kind) = match idx {
+                            0 => ("ex-file-1", "file"),
+                            2 => ("ex-ask-1", "ask"),
+                            _ => ("ex-reply-1", "reply"),
+                        };
+                        serde_json::to_value(LanMutationReceipt {
+                            instance_id: "daemon-1".into(),
+                            revision: 3,
+                            exchange: exchange_view(
+                                LanExchange {
+                                    id: ex_id.into(),
+                                    peer_id: "peer-1".into(),
+                                    direction: ExchangeDirection::Outbound,
+                                    kind: ExchangeKind::parse(kind),
+                                    status: DeliveryStatus::Queued,
+                                    ..Default::default()
+                                },
+                                &HashMap::new(),
+                            ),
+                            related_exchange: None,
+                        })
+                        .unwrap()
+                    }
+                    other => panic!("unexpected RPC call: {other:?}"),
                 };
-                let resp = serde_json::json!({ "jsonrpc": "2.0", "id": req["id"], "result": receipt });
+                let resp = serde_json::json!({ "jsonrpc": "2.0", "id": req["id"], "result": result });
                 writeln!(stream, "{resp}").unwrap();
             }
         });
@@ -2813,9 +2916,10 @@ mod tests {
         let expected_path = std::env::current_dir().unwrap().join("sub/report.txt").to_string_lossy().into_owned();
         assert_eq!(recorded[0].0, "lan_send_file");
         assert_eq!(recorded[0].1["path"].as_str(), Some(expected_path.as_str()));
-        assert_eq!(recorded[1].0, "lan_send_message");
-        assert_eq!(recorded[2].0, "lan_send_draft_reply");
-        assert_eq!(recorded[2].1["exchangeId"].as_str(), Some("ex-in-1"));
+        assert_eq!(recorded[1].0, "lan_status");
+        assert_eq!(recorded[2].0, "lan_send_message");
+        assert_eq!(recorded[3].0, "lan_send_draft_reply");
+        assert_eq!(recorded[3].1["exchangeId"].as_str(), Some("ex-in-1"));
 
         assert!(file_out.contains("ex-file-1") || file_out == "action.lanSendFileQueued", "{file_out}");
         assert!(ask_out.contains("ex-ask-1") || ask_out == "action.lanAskQueued", "{ask_out}");
@@ -4592,5 +4696,184 @@ mod tests {
         assert_eq!(unpair_view.triage_status, "dismissed");
         assert_eq!(unpair_view.draft_reply, None);
         let _ = peer_a_id;
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn p1_unpair_peer_clears_pending_count_for_all_unresolved_asks() {
+        let dir = tempfile::tempdir().unwrap();
+        let host_a = HostState::new(Engine::open(Paths::at(dir.path().join("a"))).unwrap());
+        let host_b = HostState::new(Engine::open(Paths::at(dir.path().join("b"))).unwrap());
+        let (peer_a_id, peer_b_id) = pair_two_hosts(&host_a, &host_b);
+
+        let mut ask_ids = Vec::new();
+        for i in 0..4 {
+            let id =
+                send_message(&host_a, peer_b_id.clone(), "ask".into(), format!("Question {i}"), None, None, None, None)
+                    .unwrap()
+                    .exchange
+                    .exchange_id;
+            ask_ids.push(id);
+        }
+
+        for id in &ask_ids {
+            wait_exchange(&host_b, id, |_| true);
+        }
+        let svc_b = host_b.lan.service().unwrap();
+        svc_b.begin_triage(&ask_ids[1]).unwrap();
+        let (_, gen_ready) = svc_b.begin_triage(&ask_ids[2]).unwrap();
+        svc_b.finish_triage(&ask_ids[2], gen_ready, TriageStatus::Ready, Some("Draft".into()), vec![], None).unwrap();
+        let (_, gen_failed) = svc_b.begin_triage(&ask_ids[3]).unwrap();
+        svc_b.finish_triage(&ask_ids[3], gen_failed, TriageStatus::Failed, None, vec![], Some("boom".into())).unwrap();
+
+        let before = status(&host_b).unwrap();
+        assert_eq!(before.pending_count, 4);
+
+        let after = unpair(&host_b, peer_a_id).unwrap();
+        assert_eq!(after.pending_count, 0);
+        for id in &ask_ids {
+            let ex = after.exchanges.iter().find(|e| &e.exchange_id == id).unwrap();
+            assert_eq!(ex.triage_status, "dismissed");
+        }
+    }
+
+    #[test]
+    fn p2_stale_bot_project_id_does_not_block_other_card_or_node_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo_a = dir.path().join("repo-a");
+        let repo_b = dir.path().join("repo-b");
+        std::fs::create_dir_all(&repo_a).unwrap();
+        std::fs::create_dir_all(&repo_b).unwrap();
+        duolo_git::init_repo(&repo_a).unwrap();
+        duolo_git::init_repo(&repo_b).unwrap();
+
+        let mut engine = Engine::open(Paths::at(dir.path().join(".duolo"))).unwrap();
+        let proj_a = engine.add_project(&repo_a).unwrap();
+        let proj_b = engine.add_project(&repo_b).unwrap();
+        let host = HostState::new(engine);
+
+        let card_a = LocalBotCard {
+            id: "bot-a".into(),
+            name: "Bot A".into(),
+            bio: String::new(),
+            projects: vec![proj_a.0.clone()],
+            enabled: true,
+            auto_triage: true,
+        };
+        let card_b = LocalBotCard {
+            id: "bot-b".into(),
+            name: "Bot B".into(),
+            bio: String::new(),
+            projects: vec![proj_b.0.clone()],
+            enabled: false,
+            auto_triage: true,
+        };
+        update_profile(&host, "Node One".into(), String::new(), vec![], Some(vec![card_a.clone(), card_b.clone()]))
+            .unwrap();
+
+        host.engine().remove_project(&proj_a).unwrap();
+
+        let toggled_b = LocalBotCard { enabled: true, ..card_b };
+        let renamed =
+            update_profile(&host, "Node Two".into(), String::new(), vec![], Some(vec![card_a.clone(), toggled_b]))
+                .unwrap();
+        assert_eq!(renamed.display_name, "Node Two");
+        assert!(renamed.bots.iter().find(|b| b.id == "bot-b").unwrap().enabled);
+
+        let added_bogus = LocalBotCard { projects: vec![proj_a.0, "bogus-new".into()], ..card_a };
+        let err = update_profile(&host, "Node Two".into(), String::new(), vec![], Some(vec![added_bogus])).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>().map(UserError::code), Some("lanBotInvalid"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn p2_daemon_forwarded_lan_ask_without_bot_resolves_peer_display_name() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixListener;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().join(".duolo"));
+        let run_dir = paths.root().join("run");
+        duolo_core::private_dir::private_dir(&run_dir).unwrap();
+        let listener = UnixListener::bind(run_dir.join("serve.sock")).unwrap();
+
+        let captured = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
+        let captured_clone = captured.clone();
+        let handle = std::thread::spawn(move || {
+            for idx in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+                let req: Value = serde_json::from_str(&line).unwrap();
+                let method = req["method"].as_str().unwrap().to_string();
+                captured_clone.lock().unwrap().push((method.clone(), req["params"].clone()));
+                let result = match (idx, method.as_str()) {
+                    (0, "lan_status") => serde_json::to_value(LanSnapshotView {
+                        instance_id: "d1".into(),
+                        revision: 1,
+                        enabled: true,
+                        online: true,
+                        peer_id: "local-1".into(),
+                        display_name: "Local".into(),
+                        bio: String::new(),
+                        allowed_projects: vec![],
+                        bots: vec![],
+                        listen_port: Some(47421),
+                        candidate_ips: vec!["127.0.0.1".into()],
+                        peers: vec![LanPeerView {
+                            peer_id: "peer-alice".into(),
+                            display_name: "Alice".into(),
+                            bio: String::new(),
+                            bots: vec![],
+                            online: true,
+                            addrs: vec!["127.0.0.1:47422".into()],
+                            manual_addrs: vec![],
+                            paired_at: 100,
+                            last_seen: Some(200),
+                        }],
+                        discovered: vec![],
+                        incoming_pair_requests: vec![],
+                        exchanges: vec![],
+                        active_invite: None,
+                        pending_count: 0,
+                    })
+                    .unwrap(),
+                    (1, "lan_send_message") => serde_json::to_value(LanMutationReceipt {
+                        instance_id: "d1".into(),
+                        revision: 2,
+                        exchange: exchange_view(
+                            LanExchange {
+                                id: "ex-ask-alice".into(),
+                                peer_id: "peer-alice".into(),
+                                direction: ExchangeDirection::Outbound,
+                                kind: ExchangeKind::Ask,
+                                status: DeliveryStatus::Queued,
+                                ..Default::default()
+                            },
+                            &HashMap::new(),
+                        ),
+                        related_exchange: None,
+                    })
+                    .unwrap(),
+                    other => panic!("unexpected RPC call: {other:?}"),
+                };
+                let resp = serde_json::json!({ "jsonrpc": "2.0", "id": req["id"], "result": result });
+                writeln!(stream, "{resp}").unwrap();
+            }
+        });
+
+        let mut cli_engine = Engine::open(paths).unwrap();
+        register_actions(&mut cli_engine, None);
+        let cli_engine = Mutex::new(cli_engine);
+
+        let out =
+            run_direct(&cli_engine, "lan.ask", json!({ "peer": "Alice", "question": "Status?" }), None, false).unwrap();
+        handle.join().unwrap();
+
+        let recorded = captured.lock().unwrap();
+        assert_eq!(recorded[0].0, "lan_status");
+        assert_eq!(recorded[1].0, "lan_send_message");
+        assert_eq!(recorded[1].1["peerId"], json!("peer-alice"));
+        assert!(out.contains("ex-ask-alice") || out.contains("peer-alice") || out == "action.lanAskQueued", "{out}");
     }
 }

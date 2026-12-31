@@ -113,6 +113,8 @@ pub struct PeerRecord {
     pub online: bool,
     pub tx_seq: u64,
     pub rx_high_seq: u64,
+    #[serde(default)]
+    pub last_profile_sync_seq: u64,
 }
 
 impl PeerRecord {

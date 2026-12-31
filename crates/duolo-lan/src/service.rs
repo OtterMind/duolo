@@ -254,6 +254,10 @@ impl LanService {
         self.state.write().unwrap_or_else(|p| p.into_inner()).begin_triage(exchange_id)
     }
 
+    pub fn begin_auto_triage(&self, exchange_id: &str) -> Result<(LanExchange, u64), LanError> {
+        self.state.write().unwrap_or_else(|p| p.into_inner()).begin_auto_triage(exchange_id)
+    }
+
     pub fn set_triage_fallback(
         &self,
         exchange_id: &str,
@@ -461,6 +465,7 @@ impl LanService {
         if !enabled {
             st.active_invite = None;
             st.online_peers.clear();
+            st.synced_profile_gen.clear();
         }
         let _ = self.enabled_tx.send(enabled);
         st.bump_revision();
@@ -995,6 +1000,7 @@ async fn execute_redeem_invite(
         online: true,
         tx_seq: 0,
         rx_high_seq: 0,
+        last_profile_sync_seq: 0,
     };
 
     let mut st = state.write().unwrap_or_else(|p| p.into_inner());
@@ -1193,6 +1199,7 @@ async fn execute_respond_pair(
             online: true,
             tx_seq: 0,
             rx_high_seq: 0,
+            last_profile_sync_seq: 0,
         };
         st.upsert_paired_peer(peer).map_err(|(_, _, m)| LanError::Other(anyhow::anyhow!(m)))?;
         st.pair_requests.remove(request_id);

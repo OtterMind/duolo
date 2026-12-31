@@ -29,7 +29,6 @@ const MAX_HTTP_HEAD_BYTES: usize = 32 * 1024;
 const MAX_JSON_BODY_BYTES: usize = 4 * 1024 * 1024;
 const AEAD_TAG_LEN: usize = 16;
 
-/// Binds the TCP/HTTP listener, falling back to an ephemeral port on `EADDRINUSE`.
 pub(crate) async fn bind_tcp_listener(
     bind_ip: IpAddr,
     preferred_port: Option<u16>,
@@ -50,7 +49,6 @@ pub(crate) async fn bind_tcp_listener(
     Ok((listener, bound_port))
 }
 
-/// Runs the HTTP/1.1 TCP accept loop until `stop_rx` signals shutdown.
 pub(crate) async fn run_http_server(
     listener: TcpListener,
     state: Arc<RwLock<LanCoreState>>,
@@ -78,7 +76,6 @@ pub(crate) async fn run_http_server(
     }
 }
 
-/// Runs the UDP multicast beacon sender and receiver until `stop_rx` signals shutdown.
 pub(crate) async fn run_multicast_loop(
     state: Arc<RwLock<LanCoreState>>,
     multicast_addr: SocketAddrV4,
@@ -88,7 +85,6 @@ pub(crate) async fn run_multicast_loop(
     let recv_sock = bind_multicast_receiver(multicast_addr).ok();
     let send_sock = bind_multicast_sender(multicast_addr).ok();
 
-    // Send initial announcement immediately.
     if let Some(sock) = &send_sock {
         let beacon = { read_state(&state).build_beacon(false) };
         if let Some(beacon) = beacon {

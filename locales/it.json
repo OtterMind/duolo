@@ -3517,7 +3517,7 @@
   "lan.investigate": "Chiedi al Bot di indagare",
   "lan.investigating": "Analisi in corso…",
   "lan.draftReady": "Bozza pronta per la revisione",
-  "lan.redactionBannerTitle": "Possibili dati sensibili rilevati — controlla prima di inviare",
+  "lan.redactionBannerTitle": "Possibili dati sensibili rilevati. Controlla prima di inviare",
   "lan.draftReplyLabel": "Bozza di risposta",
   "lan.draftReplyPlaceholder": "Scrivi o modifica la risposta prima di inviare…",
   "lan.dismiss": "Ignora",

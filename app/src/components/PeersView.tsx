@@ -48,7 +48,6 @@ interface Props {
   onError(err: unknown): void;
 }
 
-/** Formats the delivery status key for an exchange. */
 function deliveryLabelKey(status: LanExchangeView["deliveryStatus"]) {
   switch (status) {
     case "queued":
@@ -71,7 +70,6 @@ export function inviteCopyString(invite: LanInviteView): string {
   return host ? `${host} ${invite.code}` : invite.code;
 }
 
-/** Dedicated Peers view for LAN discovery, dual-track pairing, Bot Card, and 1v1 E2E exchanges. */
 export function PeersView({ snap, lan, loading, onRefresh, onConfirm, onError }: Props) {
   const { t, locale } = useI18n();
   const projects = useMemo(() => userProjects(snap), [snap]);
@@ -94,7 +92,6 @@ export function PeersView({ snap, lan, loading, onRefresh, onConfirm, onError }:
     return () => window.clearInterval(id);
   }, [hasCountdown]);
 
-  // Keep a valid peer selected whenever the peers list changes.
   useEffect(() => {
     const peers = lan?.peers ?? [];
     if (peers.length === 0) {
@@ -296,7 +293,6 @@ export function PeersView({ snap, lan, loading, onRefresh, onConfirm, onError }:
   );
 }
 
-/** Local Bot Card editor: displayName, bio, and allowedProjects multi-select. */
 function BotCardEditor({
   lan,
   projects,
@@ -313,7 +309,6 @@ function BotCardEditor({
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Sync from server when not editing locally.
   useEffect(() => {
     if (dirty) return;
     setDisplayName(lan.displayName);
@@ -401,7 +396,6 @@ function BotCardEditor({
   );
 }
 
-/** Dual-track pairing section: Nearby multicast discovery (Track A) + Invite / QR (Track B). */
 function PairingSection({
   lan,
   challenge,
@@ -470,7 +464,6 @@ function PairingSection({
         <h2>{t("peers.pairingTitle")}</h2>
       </div>
 
-      {/* Incoming Track A pair requests */}
       {lan.incomingPairRequests.length > 0 && (
         <div className="peers-subblock">
           <div className="peers-subhead">
@@ -485,7 +478,6 @@ function PairingSection({
         </div>
       )}
 
-      {/* Active outbound Track A SAS verification challenge */}
       {challenge && challenge.expiresAt > nowMs && (
         <div className="lan-pair-card is-challenge">
           <div className="peers-challenge-head">
@@ -512,7 +504,6 @@ function PairingSection({
         </div>
       )}
 
-      {/* Nearby discovered peers (UDP multicast) */}
       <div className="peers-subblock">
         <div className="peers-subhead">
           <Radio size={13} strokeWidth={1.75} />
@@ -552,7 +543,6 @@ function PairingSection({
         )}
       </div>
 
-      {/* Track B: Invite / QR generator */}
       <div className="peers-subblock">
         <div className="peers-subhead">
           <QrCode size={13} strokeWidth={1.75} />
@@ -610,7 +600,6 @@ function PairingSection({
         )}
       </div>
 
-      {/* Track B: Redeem invite */}
       <form className="peers-subblock peers-redeem-form" onSubmit={redeemInvite}>
         <div className="peers-subhead">
           <span>{t("peers.redeemTitle")}</span>
@@ -644,7 +633,6 @@ function PairingSection({
   );
 }
 
-/** Selected paired peer details, address management, unpair, and 1v1 E2E exchange timeline. */
 function PeerDetailPane({
   peer,
   exchanges,
@@ -743,7 +731,6 @@ function PeerDetailPane({
         sendFilePath(picked);
       }
     } catch {
-      // Fallback to manual path entry in environments without native file picker (e.g. web viewer).
       setShowManualPath(true);
     }
   };

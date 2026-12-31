@@ -69,7 +69,6 @@ impl LanHost {
         }
     }
 
-    /// Returns whether `LanService` has been initialized in memory.
     pub fn is_initialized(&self) -> bool {
         self.service.get().is_some()
     }
@@ -99,7 +98,6 @@ impl LanHost {
     }
 }
 
-/// Complete LAN snapshot returned to the desktop and web UI (`camelCase`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanSnapshotView {
@@ -483,8 +481,6 @@ pub fn dismiss_exchange(host: &HostState, exchange_id: String) -> Result<LanSnap
     Ok(snapshot_view(host.lan.service()?.dismiss_exchange(&exchange_id)?))
 }
 
-// ---- Outbound Bot Actions via Engine::add_action ----
-
 /// Registers `lan.peers`, `lan.ask`, `lan.reply`, and `lan.send_file` on `engine`.
 ///
 /// When `lan` is `Some`, action execution reuses the host's long-lived [`LanHost`].
@@ -835,7 +831,6 @@ mod tests {
         }
         assert_eq!(duolo_engine::held::slow_calls(), before);
 
-        // `lan.peers` runs cleanly and returns an empty JSON array when no peers are paired.
         let out = run_direct(&host.engine, "lan.peers", json!({}), None, false).unwrap();
         assert_eq!(out, "[]");
         assert!(host.lan.is_initialized());
@@ -882,7 +877,6 @@ mod tests {
         std::fs::create_dir_all(&repo_b).unwrap();
         duolo_git::init_repo(&repo_b).unwrap();
 
-        // Prepare mock read-only agent on node B before opening Engine B.
         let agent_dir = home_b.join("agents/mockro");
         std::fs::create_dir_all(&agent_dir).unwrap();
         let script = agent_dir.join("run.sh");
@@ -920,7 +914,6 @@ mod tests {
             updates_b_clone.fetch_add(1, Ordering::SeqCst);
         }));
 
-        // Enable both hosts and pair via Track B invite.
         let snap_a = set_enabled(&host_a, true).unwrap();
         let snap_b = set_enabled(&host_b, true).unwrap();
         update_profile(&host_b, "Peer B".into(), "Repo host".into(), vec![project_b.0.clone()]).unwrap();
@@ -930,7 +923,6 @@ mod tests {
         let payload = format!("127.0.0.1:{port_b} {}", invite.code);
         redeem_invite(&host_a, payload, None).unwrap();
 
-        // Peer A asks Peer B via `lan.ask` action.
         let ask_note = run_direct(
             &host_a.engine,
             "lan.ask",
@@ -945,7 +937,6 @@ mod tests {
         .unwrap();
         assert!(ask_note.contains("Queued LAN question"));
 
-        // Wait for Peer B to receive the inbound Ask exchange.
         let mut inbound_id = None;
         for _ in 0..50 {
             let s = status(&host_b).unwrap();
@@ -958,20 +949,16 @@ mod tests {
         let inbound_id = inbound_id.expect("peer B should receive inbound ask");
         assert!(updates_b.load(Ordering::SeqCst) > 0);
 
-        // Run isolated read-only triage on Peer B.
         let triaged = investigate_exchange(&host_b, inbound_id.clone()).unwrap();
         assert_eq!(triaged.triage_status, "ready");
         assert!(triaged.draft_reply.as_deref().unwrap_or_default().contains("auth uses JWT"));
         assert!(!triaged.redaction_warnings.is_empty());
 
-        // Verify zero visible tasks were created on Peer B.
         assert_eq!(host_b.engine().state().tasks.len(), 0);
 
-        // Human reviews, edits out the path, and sends reply.
         let sent = send_draft_reply(&host_b, inbound_id, "Auth uses JWT tokens.".into()).unwrap();
         assert_eq!(sent.kind, "reply");
 
-        // Wait for Peer A to receive the reply.
         let mut got_reply = false;
         for _ in 0..50 {
             let s = status(&host_a).unwrap();

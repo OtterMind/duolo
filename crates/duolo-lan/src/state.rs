@@ -37,7 +37,6 @@ const CHALLENGE_TTL_SECS: u64 = 120;
 const INVITE_MAX_ATTEMPTS: u32 = 5;
 const DISCOVERY_STALE_MS: u64 = 60 * 1000;
 
-/// Configuration options for [`crate::LanService`].
 #[derive(Debug, Clone)]
 pub struct LanOptions {
     pub data_dir: PathBuf,
@@ -296,10 +295,6 @@ impl LanCoreState {
         })
     }
 
-    /// Processes a received UDP multicast discovery beacon.
-    ///
-    /// Security rule: unsigned beacons (or beacons with invalid signatures) NEVER overwrite paired
-    /// peer public keys, identities, or routes (`PeerRecord.addrs`).
     pub fn handle_beacon(&mut self, beacon: DiscoveryBeacon) {
         if beacon.v != WIRE_VERSION || beacon.peer_id.is_empty() || beacon.peer_id == self.identity.peer_id {
             return;
@@ -310,7 +305,6 @@ impl LanCoreState {
 
         let now = now_ms();
         if let Some(paired) = self.peers.peers.iter_mut().find(|p| p.peer_id == beacon.peer_id) {
-            // Only accept authenticated beacons for already-paired peers; NEVER overwrite keys or addrs.
             let Some(sig) = beacon.sig.as_deref() else {
                 return;
             };
@@ -521,7 +515,6 @@ impl LanCoreState {
             return Err((403, "signature_invalid", "invalid peer signature".into()));
         }
 
-        // Single-use invite consumed!
         self.active_invite = None;
         let peer = PeerRecord {
             peer_id: proof.peer_id.clone(),
@@ -635,16 +628,16 @@ impl LanCoreState {
         let resp_ts = now_ms();
         let my_addrs = self.advertised_addrs();
         let my_port = self.listen_port.unwrap_or(0);
-        let ack_sig_bytes = pair_challenge_sig_bytes(
-            &req.request_id,
-            &self.identity.peer_id,
-            self.identity.ed25519_pk_b64(),
-            self.identity.x25519_pk_b64(),
-            &req.from_peer_id,
-            &req.nonce,
-            &nonce_b,
-            resp_ts,
-        );
+        let ack_sig_bytes = pair_challenge_sig_bytes(&PairChallengeSig {
+            request_id: &req.request_id,
+            responder_peer_id: &self.identity.peer_id,
+            ed25519_pk: self.identity.ed25519_pk_b64(),
+            x25519_pk: self.identity.x25519_pk_b64(),
+            initiator_peer_id: &req.from_peer_id,
+            nonce_a: &req.nonce,
+            nonce_b: &nonce_b,
+            ts_ms: resp_ts,
+        });
         let sig = self.identity.sign("duolo-lan/pair-challenge/v1", &ack_sig_bytes);
 
         Ok(PairChallengeResponseWire {
@@ -911,19 +904,28 @@ pub(crate) fn pair_req_sig_bytes(
     format!("{request_id}\n{from_peer_id}\n{ed25519_pk}\n{x25519_pk}\n{nonce}\n{ts_ms}").into_bytes()
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn pair_challenge_sig_bytes(
-    request_id: &str,
-    responder_peer_id: &str,
-    ed25519_pk: &str,
-    x25519_pk: &str,
-    initiator_peer_id: &str,
-    nonce_a: &str,
-    nonce_b: &str,
-    ts_ms: u64,
-) -> Vec<u8> {
+pub(crate) struct PairChallengeSig<'a> {
+    pub request_id: &'a str,
+    pub responder_peer_id: &'a str,
+    pub ed25519_pk: &'a str,
+    pub x25519_pk: &'a str,
+    pub initiator_peer_id: &'a str,
+    pub nonce_a: &'a str,
+    pub nonce_b: &'a str,
+    pub ts_ms: u64,
+}
+
+pub(crate) fn pair_challenge_sig_bytes(sig: &PairChallengeSig<'_>) -> Vec<u8> {
     format!(
-        "{request_id}\n{responder_peer_id}\n{ed25519_pk}\n{x25519_pk}\n{initiator_peer_id}\n{nonce_a}\n{nonce_b}\n{ts_ms}"
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        sig.request_id,
+        sig.responder_peer_id,
+        sig.ed25519_pk,
+        sig.x25519_pk,
+        sig.initiator_peer_id,
+        sig.nonce_a,
+        sig.nonce_b,
+        sig.ts_ms
     )
     .into_bytes()
 }

@@ -122,7 +122,6 @@ pub trait Ui: Send + Sync {
     }
     fn badge(&self, plugin: &str, count: Option<u32>);
     fn plugin_event(&self, event: plugins::UiEvent);
-    /// LAN peer/discovery/pairing/exchange state changed.
     fn lan_updated(&self) {}
     /// The window is on screen: the snapshot loop looks more often while it is (see [`pace`]).
     fn visible(&self) -> bool {

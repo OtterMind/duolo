@@ -15,7 +15,6 @@ export function lanNeedsReview(exchange: LanExchangeView): boolean {
   );
 }
 
-/** Returns the count of actionable LAN items (incoming pair requests and exchanges needing review). */
 export function lanPendingCount(lan: LanSnapshot | null | undefined): number {
   if (!lan || !Array.isArray(lan.incomingPairRequests) || !Array.isArray(lan.exchanges)) return 0;
   const computed = lan.incomingPairRequests.length + lan.exchanges.filter(lanNeedsReview).length;
@@ -44,14 +43,12 @@ function emit() {
 
 /** Updates the cached LAN snapshot immediately from an authoritative IPC response. */
 export function applyLanSnapshot(next: LanSnapshot): LanSnapshot {
-  // Invalidate any older in-flight fetch so stale status never overwrites a newer mutation.
   requestSeq++;
   state = { lan: next, loading: false };
   emit();
   return next;
 }
 
-/** Updates or inserts a single exchange in the cached snapshot and refreshes counts in the background. */
 export function applyLanExchange(exchange: LanExchangeView): LanExchangeView {
   if (!state.lan) {
     void refreshLan();
@@ -68,7 +65,6 @@ export function applyLanExchange(exchange: LanExchangeView): LanExchangeView {
   return exchange;
 }
 
-/** Stores a newly created invite in the cached snapshot. */
 export function applyLanInvite(invite: LanInviteView): LanInviteView {
   if (!state.lan) {
     void refreshLan();
@@ -89,7 +85,6 @@ function isLanSnapshot(value: unknown): value is LanSnapshot {
   );
 }
 
-/** Fetches the latest LAN snapshot from the backend. */
 export async function refreshLan(): Promise<LanSnapshot | null> {
   const seq = ++requestSeq;
   if (!state.lan && !state.loading) {
@@ -147,7 +142,6 @@ function ensureSubscribed() {
         try {
           unlisten();
         } catch {
-          // Ignore synchronous unlisten failures when Tauri event internals are absent in tests.
         }
       })
       .catch(() => {});
@@ -174,7 +168,6 @@ export function useLan(): LanStoreState & { refresh: () => Promise<LanSnapshot |
   return { ...snap, refresh: refreshLan };
 }
 
-/** Resets store state (for isolated unit tests). */
 export function resetLanStoreForTests() {
   stopEvents?.();
   requestSeq = 0;

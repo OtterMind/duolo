@@ -3517,7 +3517,7 @@
   "lan.investigate": "Demander au Bot d’analyser",
   "lan.investigating": "Analyse en cours…",
   "lan.draftReady": "Brouillon prêt à être vérifié",
-  "lan.redactionBannerTitle": "Informations potentiellement sensibles détectées — relisez avant d’envoyer",
+  "lan.redactionBannerTitle": "Informations potentiellement sensibles détectées. Relisez avant d’envoyer",
   "lan.draftReplyLabel": "Brouillon de réponse",
   "lan.draftReplyPlaceholder": "Rédigez ou modifiez votre réponse avant l’envoi…",
   "lan.dismiss": "Ignorer",

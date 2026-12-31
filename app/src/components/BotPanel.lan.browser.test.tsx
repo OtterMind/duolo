@@ -89,7 +89,6 @@ it("surfaces LAN pair requests and inbound ask triage with redaction warnings in
       ),
     );
 
-    // First pending card (pair request) opens automatically and displays the 6-digit SAS code.
     expect(container.textContent).toContain("908 172");
     const acceptBtn = container.querySelector<HTMLButtonElement>(".lan-review-body .bot-actions button.bot-go")!;
     await act(async () => {
@@ -97,7 +96,6 @@ it("surfaces LAN pair requests and inbound ask triage with redaction warnings in
     });
     expect(respondPair).toHaveBeenCalledWith("pair-1", true);
 
-    // Open the second pending card (inbound ask exchange) and verify redaction banner + send + dismiss.
     const heads = container.querySelectorAll<HTMLButtonElement>(".bot-pending-head");
     await act(async () => {
       heads[1].click();

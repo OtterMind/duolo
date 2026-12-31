@@ -10503,7 +10503,6 @@ html[data-page-hidden] :is(
   font-size: 11px;
 }
 
-/* LAN review & dedicated Peers view */
 .lan-selectable {
   user-select: text;
 }

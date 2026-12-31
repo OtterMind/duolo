@@ -134,7 +134,6 @@ export type View =
   | { kind: "tokens" }
   /** The user's notes and other files opened to edit. */
   | { kind: "notes" }
-  /** LAN peer-to-peer pairing and exchanges. */
   | { kind: "peers" };
 
 /** With no agent installed, the environment is checked again on focus at most this often at first… */

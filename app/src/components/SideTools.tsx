@@ -11,7 +11,6 @@ export interface SideTool {
   icon: LucideIcon;
   /** Its page, window or panel is open. Null for one that only does something. */
   on: boolean | null;
-  /** Optional unread/pending count badge shown on the tool button. */
   badge?: number;
   run(): void;
 }

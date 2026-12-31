@@ -3517,7 +3517,7 @@
   "lan.investigate": "讓 Bot 查一下",
   "lan.investigating": "正在調查…",
   "lan.draftReady": "草稿已產生，請審閱",
-  "lan.redactionBannerTitle": "偵測到疑似敏感資訊 — 發送前請仔細檢查",
+  "lan.redactionBannerTitle": "偵測到疑似敏感資訊，發送前請仔細檢查",
   "lan.draftReplyLabel": "回覆草稿",
   "lan.draftReplyPlaceholder": "發送前編寫或修改回覆內容…",
   "lan.dismiss": "忽略",

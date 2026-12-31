@@ -13,12 +13,9 @@ use crate::error::LanError;
 use crate::protocol::{EncryptedEnvelope, FileOfferMeta};
 use crate::types::{DeliveryStatus, ExchangeKind, LanConfig, LanExchange, PeerRecord, RevokedPeer};
 
-/// Retention window for message deduplication records (30 days in ms).
 const DEDUP_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000;
-/// Maximum persisted dedup entries.
 const DEDUP_MAX_ENTRIES: usize = 10_000;
 
-/// Directory and file layout under `<data_dir>/lan/`.
 #[derive(Debug, Clone)]
 pub struct LanPaths {
     pub root: PathBuf,
@@ -73,14 +70,12 @@ impl LanPaths {
     }
 }
 
-/// Persisted list of paired peers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PeersFile {
     pub peers: Vec<PeerRecord>,
 }
 
-/// Persisted set of revoked peer identities and public keys.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RevokedFile {
@@ -88,7 +83,6 @@ pub struct RevokedFile {
 }
 
 impl RevokedFile {
-    /// Returns `true` if `peer_id` or either public key has been revoked.
     pub fn is_revoked(&self, peer_id: Option<&str>, ed25519_pk: Option<&str>, x25519_pk: Option<&str>) -> bool {
         self.revoked.iter().any(|r| {
             peer_id.is_some_and(|id| !id.is_empty() && r.peer_id == id)
@@ -97,7 +91,6 @@ impl RevokedFile {
         })
     }
 
-    /// Records a peer's ID and public keys in the revocation set.
     pub fn add(&mut self, peer: &PeerRecord, now_ms: u64) {
         if self.revoked.iter().any(|r| r.peer_id == peer.peer_id && r.ed25519_pk == peer.ed25519_pk) {
             return;
@@ -111,14 +104,12 @@ impl RevokedFile {
     }
 }
 
-/// Persisted exchange timeline.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ExchangesFile {
     pub exchanges: Vec<LanExchange>,
 }
 
-/// One queued/sending/failed entry in the persistent transactional outbox.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct OutboxItem {
@@ -142,14 +133,12 @@ pub struct OutboxItem {
     pub file_meta: Option<FileOfferMeta>,
 }
 
-/// Persisted outbox queue.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct OutboxFile {
     pub items: Vec<OutboxItem>,
 }
 
-/// Persisted deduplication record for received `message_id` values.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DedupEntry {
@@ -158,7 +147,6 @@ pub struct DedupEntry {
     pub received_at: u64,
 }
 
-/// Persistent `messageId` deduplication store.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DedupFile {
@@ -170,7 +158,6 @@ impl DedupFile {
         self.seen.iter().any(|e| e.peer_id == peer_id && e.message_id == message_id)
     }
 
-    /// Inserts `(peer_id, message_id)` if new; returns `false` if duplicate.
     pub fn insert(&mut self, peer_id: &str, message_id: &str, now_ms: u64) -> bool {
         if self.contains(peer_id, message_id) {
             return false;
@@ -241,14 +228,17 @@ pub fn save_exchanges(path: &Path, exchanges: &ExchangesFile) -> Result<()> {
     save_json(path, exchanges)
 }
 
-pub fn load_outbox(path: &Path) -> Result<OutboxFile> {
-    let mut file: OutboxFile = load_json(path)?;
-    // Any entry stuck in `Sending` from an unclean shutdown returns to `Queued`.
-    for item in &mut file.items {
+fn recover_interrupted_sends(outbox: &mut OutboxFile) {
+    for item in &mut outbox.items {
         if item.status == DeliveryStatus::Sending {
             item.status = DeliveryStatus::Queued;
         }
     }
+}
+
+pub fn load_outbox(path: &Path) -> Result<OutboxFile> {
+    let mut file: OutboxFile = load_json(path)?;
+    recover_interrupted_sends(&mut file);
     Ok(file)
 }
 

@@ -21,7 +21,7 @@ const choosing = (task: Task) => !!task.waiting || task.state === "needs_you";
 /**
  * What waits for you: plans to approve (oldest first), the bot's question, then tasks waiting for a choice, then reviews
  * waiting for a decision (not looked at since they changed), then incoming LAN pair requests and peer asks needing
- * review (oldest first). Calling with 3 arguments remains 100% compatible with `mobile/contract/behavior.json`.
+ * review (oldest first).
  */
 export function pendingItems(
   plans: Plan[],

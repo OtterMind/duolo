@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::ExchangeKind;
 
-/// Current wire protocol version.
 pub const WIRE_VERSION: u32 = 1;
 
 /// UDP multicast discovery beacon.
@@ -112,7 +111,6 @@ pub struct InviteRedeemRequestWire {
     pub ciphertext: String,
 }
 
-/// Decrypted Track B Step 2 client proof payload.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct InviteRedeemProof {
@@ -129,7 +127,6 @@ pub struct InviteRedeemProof {
     pub sig: String,
 }
 
-/// Track B Step 2 response: AEAD-sealed acceptance from inviter.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct InviteRedeemResponseWire {
@@ -137,7 +134,6 @@ pub struct InviteRedeemResponseWire {
     pub ciphertext: String,
 }
 
-/// Decrypted Track B Step 2 inviter acceptance payload.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct InviteRedeemAccepted {
@@ -149,7 +145,6 @@ pub struct InviteRedeemAccepted {
     pub port: u16,
 }
 
-/// E2E encrypted and Ed25519-signed envelope carried over any `Transport`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct EncryptedEnvelope {
@@ -165,7 +160,6 @@ pub struct EncryptedEnvelope {
     pub sig: String,
 }
 
-/// Decrypted plaintext payload inside `EncryptedEnvelope`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PlainPayload {
@@ -179,7 +173,6 @@ pub struct PlainPayload {
     pub sender_port: u16,
 }
 
-/// File transfer metadata carried inside an E2E-encrypted `PlainPayload`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct FileOfferMeta {
@@ -191,7 +184,6 @@ pub struct FileOfferMeta {
     pub nonce_prefix: String,
 }
 
-/// Acknowledgment returned by `POST /v1/message` and `POST /v1/file`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct WireAck {

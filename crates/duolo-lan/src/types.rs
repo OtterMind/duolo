@@ -34,7 +34,6 @@ fn default_display_name() -> String {
         .map_or_else(|| "Duolo Bot".to_string(), |u| format!("{u}'s Bot"))
 }
 
-/// Public identity card advertised to LAN peers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct BotCard {
@@ -64,7 +63,6 @@ pub struct PeerRecord {
     pub rx_high_seq: u64,
 }
 
-/// Revoked peer key entry stored in `<data_dir>/lan/revoked.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RevokedPeer {
@@ -74,7 +72,6 @@ pub struct RevokedPeer {
     pub revoked_at: u64,
 }
 
-/// Unpaired peer discovered via UDP multicast beacon.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DiscoveredPeer {
@@ -87,7 +84,6 @@ pub struct DiscoveredPeer {
     pub already_paired: bool,
 }
 
-/// Direction of a Track A SAS pairing request.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PairRequestDirection {
@@ -96,7 +92,6 @@ pub enum PairRequestDirection {
     Outgoing,
 }
 
-/// Pending Track A pairing request awaiting local or remote user confirmation.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PairRequestView {
@@ -112,7 +107,6 @@ pub struct PairRequestView {
     pub expires_at: u64,
 }
 
-/// Track B invite view returned when generating a pairing invite.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LanInviteView {
@@ -127,7 +121,6 @@ pub struct LanInviteView {
     pub attempts_remaining: u32,
 }
 
-/// Direction of an exchange record.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ExchangeDirection {
@@ -136,7 +129,6 @@ pub enum ExchangeDirection {
     Outbound,
 }
 
-/// Structured kind of a peer exchange.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ExchangeKind {
@@ -171,7 +163,6 @@ impl ExchangeKind {
     }
 }
 
-/// Delivery lifecycle state for an exchange or outbox item.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DeliveryStatus {
@@ -183,7 +174,6 @@ pub enum DeliveryStatus {
     Received,
 }
 
-/// Triage workflow state for an inbound exchange.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TriageStatus {
@@ -220,7 +210,6 @@ pub struct LanExchange {
     pub triage_error: Option<String>,
 }
 
-/// Summary counts of the persistent transactional outbox.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct OutboxStatusSummary {
@@ -229,7 +218,6 @@ pub struct OutboxStatusSummary {
     pub failed: usize,
 }
 
-/// Complete snapshot of LAN state for host/UI consumption.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LanSnapshot {
@@ -245,7 +233,6 @@ pub struct LanSnapshot {
     pub outbox: OutboxStatusSummary,
 }
 
-/// Push event emitted by `LanService` whenever LAN state changes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum LanEvent {

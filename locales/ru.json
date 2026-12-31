@@ -3517,7 +3517,7 @@
   "lan.investigate": "Поручить Bot проверить",
   "lan.investigating": "Проверка…",
   "lan.draftReady": "Черновик готов к проверке",
-  "lan.redactionBannerTitle": "Обнаружены возможные конфиденциальные данные — проверьте перед отправкой",
+  "lan.redactionBannerTitle": "Обнаружены возможные конфиденциальные данные. Проверьте перед отправкой",
   "lan.draftReplyLabel": "Черновик ответа",
   "lan.draftReplyPlaceholder": "Напишите или отредактируйте ответ перед отправкой…",
   "lan.dismiss": "Пропустить",

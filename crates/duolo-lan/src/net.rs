@@ -27,13 +27,11 @@ pub fn candidate_ips() -> Vec<String> {
     sort_and_dedup_ips(ips, primary_v4)
 }
 
-/// Checks whether a network interface name corresponds to loopback or a virtual/tunnel adapter.
 pub fn is_virtual_or_loopback_iface(name: &str) -> bool {
     let lower = name.trim().to_ascii_lowercase();
     lower == "lo" || lower.starts_with("lo0") || VIRTUAL_IFACE_PREFIXES.iter().any(|prefix| lower.starts_with(prefix))
 }
 
-/// Checks whether an IP address is suitable for LAN peer connectivity.
 pub fn is_usable_lan_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_usable_v4(v4),
@@ -240,7 +238,6 @@ pub fn parse_target_addrs(raw: &str) -> Result<Vec<String>, LanError> {
     Ok(out)
 }
 
-/// Formats `ip:port` strings for a list of candidate IPs and listening port.
 pub fn format_candidate_addrs(ips: &[String], port: u16) -> Vec<String> {
     ips.iter().filter_map(|raw| raw.parse::<IpAddr>().ok()).map(|ip| SocketAddr::new(ip, port).to_string()).collect()
 }

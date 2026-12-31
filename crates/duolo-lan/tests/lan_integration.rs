@@ -172,7 +172,7 @@ fn crypto_envelope_sas_and_chunk_tamper_detection() {
     let opened = bob.open_envelope(&env, alice.ed25519_pk_b64(), alice.x25519_pk_b64()).unwrap();
     assert_eq!(opened.text, "Can you check auth.rs?");
 
-    env.counter = 2; // Tampering AAD/signature field fails verification.
+    env.counter = 2;
     assert!(bob.open_envelope(&env, alice.ed25519_pk_b64(), alice.x25519_pk_b64()).is_err());
 
     let key = derive_invite_key(&[7u8; 32], "123456", "ch1", "na", "nb").unwrap();
@@ -199,7 +199,6 @@ async fn track_a_sas_pairing_and_spoofed_multicast_rejection() {
     let snap_b = svc_b.set_enabled_async(true).await.unwrap();
     let addr_b = format!("127.0.0.1:{}", snap_b.card.port.unwrap());
 
-    // Simulate discovery beacon from B to A.
     svc_a.process_beacon(DiscoveryBeacon {
         v: WIRE_VERSION,
         peer_id: snap_b.card.peer_id.clone(),
@@ -213,14 +212,12 @@ async fn track_a_sas_pairing_and_spoofed_multicast_rejection() {
     });
     assert_eq!(svc_a.snapshot().discovered.len(), 1);
 
-    // Initiate Track A pair from A -> B.
     let challenge_a = svc_a.request_pair_async(snap_b.card.peer_id.clone(), addr_b.clone()).await.unwrap();
 
     let pending_b = svc_b.snapshot().pair_requests;
     assert_eq!(pending_b.len(), 1);
     assert_eq!(pending_b[0].sas_code, challenge_a.sas_code);
 
-    // Responder B accepts.
     svc_b.respond_pair_async(pending_b[0].request_id.clone(), true).await.unwrap();
 
     wait_until(|| !svc_a.snapshot().peers.is_empty()).await;
@@ -228,7 +225,6 @@ async fn track_a_sas_pairing_and_spoofed_multicast_rejection() {
     assert_eq!(paired_b_on_a.peer_id, snap_b.card.peer_id);
     assert_eq!(paired_b_on_a.addrs, vec![addr_b.clone()]);
 
-    // Spoofed unsigned multicast beacon claiming B's peerId and attacker's IP must be rejected!
     svc_a.process_beacon(DiscoveryBeacon {
         v: WIRE_VERSION,
         peer_id: snap_b.card.peer_id.clone(),
@@ -267,7 +263,6 @@ async fn track_b_invite_redemption_max_attempts_single_use_and_no_plaintext_code
     let wrong_code = if invite.code == "000000" { "111111" } else { "000000" };
     let bad_payload = format!("{} {}", invite.addrs[0], wrong_code);
 
-    // Verify the encrypted challenge-response never carries the raw 6-digit code in wire structs.
     let redeem_wire_sample = serde_json::to_string(&InviteRedeemRequestWire {
         v: 1,
         challenge_id: "c1".into(),
@@ -277,7 +272,6 @@ async fn track_b_invite_redemption_max_attempts_single_use_and_no_plaintext_code
     assert!(!redeem_wire_sample.contains(&invite.code));
     let _ = InviteChallengeRequestWire::default();
 
-    // 4 wrong attempts leave 1 attempt remaining; 5th wrong attempt locks & invalidates the invite.
     for attempt in 1..=5 {
         let err = svc_b.redeem_invite_async(bad_payload.clone(), None).await.unwrap_err();
         if attempt < 5 {
@@ -289,11 +283,9 @@ async fn track_b_invite_redemption_max_attempts_single_use_and_no_plaintext_code
         }
     }
 
-    // Even the real code cannot redeem the burned invite.
     let err = svc_b.redeem_invite_async(invite.copy_text.clone(), None).await.unwrap_err();
     assert!(matches!(err, LanError::InviteExpired));
 
-    // Fresh invite works once (single-use) and rejects a second peer.
     let invite2 = svc_a.create_invite().unwrap();
     let snap_b = svc_b.redeem_invite_async(invite2.copy_text.clone(), None).await.unwrap();
     assert_eq!(snap_b.peers.len(), 1);
@@ -317,7 +309,6 @@ async fn e2e_message_streaming_file_transfer_and_unpair_revocation() {
     let invite = svc_a.create_invite().unwrap();
     svc_b.redeem_invite_async(invite.copy_text, None).await.unwrap();
 
-    // Send encrypted ask message A -> B.
     let sent = svc_a
         .send_message_async(
             &snap_b.card.peer_id,
@@ -341,7 +332,6 @@ async fn e2e_message_streaming_file_transfer_and_unpair_revocation() {
     assert_eq!(recv.text, "Please inspect src/lib.rs");
     assert_eq!(recv.project_id.as_deref(), Some("proj-1"));
 
-    // Send multi-chunk encrypted file (200 KiB > 3 x 64 KiB chunks) B -> A.
     let src_dir = tempfile::tempdir().unwrap();
     let src_file = src_dir.path().join("report.bin");
     let data: Vec<u8> = (0..(200 * 1024 + 77)).map(|i| (i % 251) as u8).collect();
@@ -361,7 +351,6 @@ async fn e2e_message_streaming_file_transfer_and_unpair_revocation() {
     let saved_path = recv_file.file_path.expect("saved download path");
     assert_eq!(std::fs::read(&saved_path).unwrap(), data);
 
-    // Unpair B on A -> immediate revocation rejects subsequent messages from B!
     svc_a.unpair(&snap_b.card.peer_id).unwrap();
     assert!(svc_a.snapshot().peers.is_empty());
 
@@ -409,7 +398,6 @@ async fn outbox_retries_dead_letters_and_receiver_deduplicates() {
     let dir_a = tempfile::tempdir().unwrap();
     let dir_b = tempfile::tempdir().unwrap();
 
-    // 1. Receiver dedup over real HTTP + persistence across restart.
     let svc_a = LanService::start(test_options(dir_a.path())).unwrap();
     let svc_b = LanService::start(test_options(dir_b.path())).unwrap();
     let snap_a = svc_a.set_enabled_async(true).await.unwrap();
@@ -420,7 +408,6 @@ async fn outbox_retries_dead_letters_and_receiver_deduplicates() {
     let peer_b = svc_a.snapshot().peers.into_iter().next().unwrap();
     let peer_a_on_b = svc_b.snapshot().peers.into_iter().next().unwrap();
 
-    // Craft and send the exact same envelope twice via DirectLanTransport.
     let identity_raw: duolo_lan::crypto::IdentityFile =
         duolo_core::store::load_json(&dir_a.path().join("lan/identity.json")).unwrap();
     let id_a = LanIdentity::from_file(identity_raw).unwrap();
@@ -454,7 +441,6 @@ async fn outbox_retries_dead_letters_and_receiver_deduplicates() {
     assert_eq!(svc_b.snapshot().exchanges.iter().filter(|e| e.id == "dedup-msg-1").count(), 1);
     drop(svc_b);
 
-    // Restart B and send the same messageId again -> still deduplicated from dedup.json!
     let svc_b2 = LanService::start(test_options(dir_b.path())).unwrap();
     svc_b2.set_enabled_async(true).await.unwrap();
     let new_port = svc_b2.snapshot().card.port.unwrap();
@@ -464,13 +450,11 @@ async fn outbox_retries_dead_letters_and_receiver_deduplicates() {
     drop(svc_a);
     drop(svc_b2);
 
-    // 2. Outbox exponential backoff -> eventual success, and dead-letter on max_attempts exceeded.
     let dir_retry = tempfile::tempdir().unwrap();
     let dir_peer = tempfile::tempdir().unwrap();
     let svc_peer = LanService::start(test_options(dir_peer.path())).unwrap();
     svc_peer.set_enabled_async(true).await.unwrap();
 
-    // Pair via normal invite first, then restart with FlakyTransport.
     let svc_tmp = LanService::start(test_options(dir_retry.path())).unwrap();
     svc_tmp.set_enabled_async(true).await.unwrap();
     let inv = svc_peer.create_invite().unwrap();
@@ -478,7 +462,6 @@ async fn outbox_retries_dead_letters_and_receiver_deduplicates() {
     let target_peer_id = svc_tmp.snapshot().peers[0].peer_id.clone();
     drop(svc_tmp);
 
-    // Fail first 2 attempts, succeed on 3rd.
     let flaky_ok = Arc::new(FlakyTransport { fail_first: 2, calls: AtomicUsize::new(0) });
     let svc_ok = LanService::start_with_transport(test_options(dir_retry.path()), flaky_ok.clone()).unwrap();
     let ex_ok =
@@ -487,7 +470,6 @@ async fn outbox_retries_dead_letters_and_receiver_deduplicates() {
     assert_eq!(flaky_ok.calls.load(Ordering::SeqCst), 3);
     drop(svc_ok);
 
-    // Fail 10 times (> max_attempts = 3) -> transitions to dead-letter Failed!
     let flaky_dead = Arc::new(FlakyTransport { fail_first: 10, calls: AtomicUsize::new(0) });
     let svc_dead = LanService::start_with_transport(test_options(dir_retry.path()), flaky_dead.clone()).unwrap();
     let ex_dead = svc_dead
@@ -514,7 +496,6 @@ async fn revoked_peer_cannot_re_pair_and_zero_byte_file_transfers() {
     let inv = svc_a.create_invite().unwrap();
     svc_b.redeem_invite_async(inv.copy_text, None).await.unwrap();
 
-    // Transfer a 0-byte file cleanly.
     let src_dir = tempfile::tempdir().unwrap();
     let empty_file = src_dir.path().join("empty.txt");
     std::fs::write(&empty_file, b"").unwrap();
@@ -528,7 +509,6 @@ async fn revoked_peer_cannot_re_pair_and_zero_byte_file_transfers() {
     assert_eq!(recv.file_size, Some(0));
     assert_eq!(std::fs::read(recv.file_path.unwrap()).unwrap(), b"");
 
-    // Unpair B on A -> B is now revoked and cannot re-pair via Track A or Track B.
     svc_a.unpair(&snap_b.card.peer_id).unwrap();
     let inv2 = svc_a.create_invite().unwrap();
     let err_b = svc_b.redeem_invite_async(inv2.copy_text, None).await.unwrap_err();

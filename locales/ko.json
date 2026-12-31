@@ -3517,7 +3517,7 @@
   "lan.investigate": "Bot에게 조사 요청",
   "lan.investigating": "조사 중…",
   "lan.draftReady": "검토할 초안이 준비됨",
-  "lan.redactionBannerTitle": "민감한 정보가 감지되었을 수 있습니다 — 보내기 전에 확인하세요",
+  "lan.redactionBannerTitle": "민감한 정보가 감지되었을 수 있습니다. 보내기 전에 확인하세요",
   "lan.draftReplyLabel": "답장 초안",
   "lan.draftReplyPlaceholder": "보내기 전에 답장을 작성하거나 수정하세요…",
   "lan.dismiss": "무시",

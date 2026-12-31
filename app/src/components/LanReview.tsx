@@ -5,7 +5,6 @@ import { useT } from "../i18n";
 import { api, type LanExchangeView, type LanPairRequestView } from "../lib/api";
 import { applyLanExchange, applyLanSnapshot } from "../lib/lan";
 
-/** Formats a 6-digit SAS or invite code as `123 456` for readability. */
 export function formatCode(code: string): string {
   const clean = code.replace(/\s+/g, "");
   return clean.length === 6 ? `${clean.slice(0, 3)} ${clean.slice(3)}` : code;
@@ -19,7 +18,6 @@ export function formatCountdown(expiresAt: number, nowMs: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
-/** Formats a byte count cleanly for file transfers. */
 export function formatBytes(bytes: number | null): string {
   if (bytes == null || bytes < 0) return "";
   if (bytes < 1024) return `${bytes} B`;
@@ -27,7 +25,6 @@ export function formatBytes(bytes: number | null): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** Incoming Track A pair request card with 6-digit SAS verification and Accept / Reject actions. */
 export function LanPairRequestCard({
   request,
   onError,
@@ -82,11 +79,6 @@ export function LanPairRequestCard({
   );
 }
 
-/**
- * Review and triage controls for an inbound LAN peer message/ask:
- * displays untrusted peer input, triggers isolated read-only Bot investigation,
- * shows redaction warnings when sensitive data is detected, and lets the user edit & send or dismiss.
- */
 export function LanExchangeReview({
   exchange,
   onError,

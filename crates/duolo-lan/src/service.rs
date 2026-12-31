@@ -24,7 +24,7 @@ use crate::protocol::{
 use crate::server::{bind_tcp_listener, run_http_server, run_multicast_loop};
 use crate::state::{
     invite_challenge_sig_bytes, invite_proof_sig_bytes, pair_challenge_sig_bytes, pair_decision_sig_bytes,
-    pair_req_sig_bytes, LanCoreState, LanOptions, PendingPair,
+    pair_req_sig_bytes, LanCoreState, LanOptions, PairChallengeSig, PendingPair,
 };
 use crate::store::{now_ms, save_config, save_peers, OutboxItem};
 use crate::transport::{DirectLanTransport, Transport};
@@ -85,12 +85,10 @@ enum ServiceCmd {
 }
 
 impl LanService {
-    /// Starts `LanService` with the default [`DirectLanTransport`].
     pub fn start(options: LanOptions) -> Result<Self, LanError> {
         Self::start_with_transport(options, Arc::new(DirectLanTransport::new()))
     }
 
-    /// Starts `LanService` with a custom [`Transport`] implementation (e.g. relay or test mock).
     pub fn start_with_transport(options: LanOptions, transport: Arc<dyn Transport>) -> Result<Self, LanError> {
         let (event_tx, _) = broadcast::channel(256);
         let core = LanCoreState::load(options, event_tx)?;
@@ -177,12 +175,10 @@ impl LanService {
         Ok(service)
     }
 
-    /// Subscribes to push [`LanEvent`] notifications via a broadcast channel.
     pub fn subscribe(&self) -> broadcast::Receiver<LanEvent> {
         self.state.read().unwrap_or_else(|p| p.into_inner()).event_tx.subscribe()
     }
 
-    /// Registers a push event callback invoked whenever LAN state changes.
     pub fn on_event(&self, cb: impl Fn(LanEvent) + Send + Sync + 'static) {
         self.state.write().unwrap_or_else(|p| p.into_inner()).callbacks.push(Arc::new(cb));
     }
@@ -428,12 +424,10 @@ impl LanService {
         self.state.write().unwrap_or_else(|p| p.into_inner()).handle_beacon(beacon);
     }
 
-    /// Returns a reference to the underlying [`Transport`].
     pub fn transport(&self) -> &Arc<dyn Transport> {
         &self.transport
     }
 
-    /// Returns a client handle for direct HTTP checks.
     pub fn direct_client(&self) -> &DirectLanTransport {
         &self.client
     }
@@ -823,16 +817,16 @@ async fn execute_request_pair(
             return Err(LanError::PeerRevoked(resp.responder_peer_id));
         }
     }
-    let challenge_sig_bytes = pair_challenge_sig_bytes(
-        &resp.request_id,
-        &resp.responder_peer_id,
-        &resp.ed25519_pk,
-        &resp.x25519_pk,
-        &my_peer_id,
-        &nonce_a,
-        &resp.nonce_b,
-        resp.ts_ms,
-    );
+    let challenge_sig_bytes = pair_challenge_sig_bytes(&PairChallengeSig {
+        request_id: &resp.request_id,
+        responder_peer_id: &resp.responder_peer_id,
+        ed25519_pk: &resp.ed25519_pk,
+        x25519_pk: &resp.x25519_pk,
+        initiator_peer_id: &my_peer_id,
+        nonce_a: &nonce_a,
+        nonce_b: &resp.nonce_b,
+        ts_ms: resp.ts_ms,
+    });
     verify_b64(&resp.ed25519_pk, "duolo-lan/pair-challenge/v1", &challenge_sig_bytes, &resp.sig)?;
 
     let sas_code = derive_sas_code(

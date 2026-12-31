@@ -3517,7 +3517,7 @@
   "lan.investigate": "Bot に調査を依頼",
   "lan.investigating": "調査中…",
   "lan.draftReady": "下書きの準備ができました",
-  "lan.redactionBannerTitle": "機密情報の可能性がある内容を検出しました — 送信前に確認してください",
+  "lan.redactionBannerTitle": "機密情報の可能性がある内容を検出しました。送信前に確認してください",
   "lan.draftReplyLabel": "返信の下書き",
   "lan.draftReplyPlaceholder": "送信前に返信を入力または編集…",
   "lan.dismiss": "無視",

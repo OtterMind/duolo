@@ -117,7 +117,6 @@ interface Props {
   onTokens(): void;
   /** Opens the notes page. */
   onNotes(): void;
-  /** Opens the LAN peers page. */
   onPeers?(): void;
   /** The plugin page shown for the whole app, by view name. */
   page: NativeView | null;

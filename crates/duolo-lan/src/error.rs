@@ -2,7 +2,6 @@
 
 use thiserror::Error;
 
-/// Errors returned by LAN peer discovery, pairing, crypto, and transport operations.
 #[derive(Debug, Error)]
 pub enum LanError {
     #[error("LAN peer service is disabled")]

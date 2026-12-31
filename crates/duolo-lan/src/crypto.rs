@@ -29,7 +29,6 @@ pub struct IdentityFile {
     pub x25519_pk: String,
 }
 
-/// Runtime cryptographic identity for the local node.
 pub struct LanIdentity {
     pub peer_id: String,
     ed25519: Ed25519KeyPair,
@@ -46,7 +45,6 @@ impl std::fmt::Debug for LanIdentity {
 }
 
 impl LanIdentity {
-    /// Generates a fresh Ed25519 + X25519 identity with a deterministic `peer_id`.
     pub fn generate() -> Result<Self, LanError> {
         let rng = SystemRandom::new();
         let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng)
@@ -73,7 +71,6 @@ impl LanIdentity {
         Ok(Self { peer_id, ed25519, ed25519_pk, x25519_sk, x25519_pk, raw })
     }
 
-    /// Reconstructs an identity from a persisted [`IdentityFile`].
     pub fn from_file(raw: IdentityFile) -> Result<Self, LanError> {
         let pkcs8_bytes = STANDARD
             .decode(raw.ed25519_pkcs8.trim())
@@ -122,7 +119,6 @@ impl LanIdentity {
         &self.raw.x25519_pk
     }
 
-    /// Signs a domain-separated payload and returns base64 signature.
     pub fn sign(&self, domain: &str, payload: &[u8]) -> String {
         let msg = domain_msg(domain, payload);
         STANDARD.encode(self.ed25519.sign(&msg).as_ref())
@@ -153,16 +149,16 @@ impl LanIdentity {
             return Err(LanError::CryptoFailed("non-contributory X25519 key".into()));
         }
 
-        let key = derive_envelope_key(
-            shared_eph.as_bytes(),
-            shared_static.as_bytes(),
+        let key = derive_envelope_key(&EnvelopeKeyInputs {
+            shared_eph: shared_eph.as_bytes(),
+            shared_static: shared_static.as_bytes(),
             message_id,
-            &self.peer_id,
+            from_peer_id: &self.peer_id,
             to_peer_id,
-            &eph_pk,
-            &self.x25519_pk,
-            &peer_x_bytes,
-        );
+            eph_pk: &eph_pk,
+            sender_x_pk: &self.x25519_pk,
+            receiver_x_pk: &peer_x_bytes,
+        });
 
         let plaintext = serde_json::to_vec(payload)
             .map_err(|e| LanError::CryptoFailed(format!("failed to serialize payload: {e}")))?;
@@ -172,17 +168,17 @@ impl LanIdentity {
         let eph_pk_b64 = STANDARD.encode(eph_pk);
         let nonce_b64 = STANDARD.encode(nonce);
         let ciphertext_b64 = STANDARD.encode(ciphertext);
-        let sig_input = envelope_sig_bytes(
-            WIRE_VERSION,
+        let sig_input = envelope_sig_bytes(&EnvelopeSigInputs {
+            v: WIRE_VERSION,
             message_id,
-            &self.peer_id,
-            to_peer_id,
-            &eph_pk_b64,
+            from: &self.peer_id,
+            to: to_peer_id,
+            eph_pk: &eph_pk_b64,
             counter,
             ts_ms,
-            &nonce_b64,
-            &ciphertext_b64,
-        );
+            nonce: &nonce_b64,
+            ciphertext: &ciphertext_b64,
+        });
         let sig = self.sign("duolo-lan/envelope/v1", &sig_input);
 
         Ok(EncryptedEnvelope {
@@ -199,7 +195,6 @@ impl LanIdentity {
         })
     }
 
-    /// Verifies signature and decrypts an [`EncryptedEnvelope`] from a paired peer.
     pub fn open_envelope(
         &self,
         envelope: &EncryptedEnvelope,
@@ -212,17 +207,17 @@ impl LanIdentity {
         if envelope.to_peer_id != self.peer_id {
             return Err(LanError::CryptoFailed("envelope recipient mismatch".into()));
         }
-        let sig_input = envelope_sig_bytes(
-            envelope.v,
-            &envelope.message_id,
-            &envelope.from_peer_id,
-            &envelope.to_peer_id,
-            &envelope.eph_pk,
-            envelope.counter,
-            envelope.ts_ms,
-            &envelope.nonce,
-            &envelope.ciphertext,
-        );
+        let sig_input = envelope_sig_bytes(&EnvelopeSigInputs {
+            v: envelope.v,
+            message_id: &envelope.message_id,
+            from: &envelope.from_peer_id,
+            to: &envelope.to_peer_id,
+            eph_pk: &envelope.eph_pk,
+            counter: envelope.counter,
+            ts_ms: envelope.ts_ms,
+            nonce: &envelope.nonce,
+            ciphertext: &envelope.ciphertext,
+        });
         verify_b64(sender_ed25519_pk_b64, "duolo-lan/envelope/v1", &sig_input, &envelope.sig)?;
 
         let eph_pk_bytes = decode_key32(&envelope.eph_pk)?;
@@ -233,16 +228,16 @@ impl LanIdentity {
             return Err(LanError::CryptoFailed("non-contributory X25519 key".into()));
         }
 
-        let key = derive_envelope_key(
-            shared_eph.as_bytes(),
-            shared_static.as_bytes(),
-            &envelope.message_id,
-            &envelope.from_peer_id,
-            &envelope.to_peer_id,
-            &eph_pk_bytes,
-            &sender_x_bytes,
-            &self.x25519_pk,
-        );
+        let key = derive_envelope_key(&EnvelopeKeyInputs {
+            shared_eph: shared_eph.as_bytes(),
+            shared_static: shared_static.as_bytes(),
+            message_id: &envelope.message_id,
+            from_peer_id: &envelope.from_peer_id,
+            to_peer_id: &envelope.to_peer_id,
+            eph_pk: &eph_pk_bytes,
+            sender_x_pk: &sender_x_bytes,
+            receiver_x_pk: &self.x25519_pk,
+        });
         let nonce = decode_nonce12(&envelope.nonce)?;
         let ciphertext = STANDARD
             .decode(envelope.ciphertext.trim())
@@ -289,7 +284,6 @@ pub fn verify_b64(ed25519_pk_b64: &str, domain: &str, payload: &[u8], sig_b64: &
     UnparsedPublicKey::new(&ED25519, &pk).verify(&msg, &sig).map_err(|_| LanError::SignatureInvalid)
 }
 
-/// Peer identity and nonce tuple passed into [`derive_sas_code`].
 #[derive(Debug, Clone, Copy)]
 pub struct SasPeer<'a> {
     pub peer_id: &'a str,
@@ -355,14 +349,12 @@ pub fn derive_invite_key(
     Ok(key)
 }
 
-/// Generates a random base64 nonce (24 bytes).
 pub fn random_nonce_b64() -> String {
     let mut bytes = [0u8; 24];
     OsRng.fill_bytes(&mut bytes);
     STANDARD.encode(bytes)
 }
 
-/// Generates a random 6-digit numeric string (`000000..=999999`).
 pub fn random_6digit_code() -> String {
     let mut bytes = [0u8; 4];
     OsRng.fill_bytes(&mut bytes);
@@ -370,7 +362,6 @@ pub fn random_6digit_code() -> String {
     format!("{val:06}")
 }
 
-/// Generates a random 32-byte key and 4-byte chunk nonce prefix for streaming file transfer.
 pub fn random_file_cipher() -> ([u8; 32], [u8; 4]) {
     let mut key = [0u8; 32];
     let mut prefix = [0u8; 4];
@@ -379,7 +370,6 @@ pub fn random_file_cipher() -> ([u8; 32], [u8; 4]) {
     (key, prefix)
 }
 
-/// Encrypts plaintext with ChaCha20-Poly1305 and a fresh random 12-byte nonce.
 pub fn seal_aead(key: &[u8; 32], plaintext: &[u8], aad: &[u8]) -> Result<([u8; 12], Vec<u8>), LanError> {
     let mut nonce = [0u8; 12];
     OsRng.fill_bytes(&mut nonce);
@@ -390,7 +380,6 @@ pub fn seal_aead(key: &[u8; 32], plaintext: &[u8], aad: &[u8]) -> Result<([u8; 1
     Ok((nonce, sealed))
 }
 
-/// Decrypts ciphertext with ChaCha20-Poly1305.
 pub fn open_aead(key: &[u8; 32], nonce: &[u8; 12], ciphertext: &[u8], aad: &[u8]) -> Result<Vec<u8>, LanError> {
     let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
     cipher
@@ -462,14 +451,12 @@ fn chunk_aad(transfer_id: &str, chunk_index: u64, is_final: bool) -> Vec<u8> {
     format!("duolo-lan/file-chunk/v1\n{transfer_id}\n{chunk_index}\n{}", u8::from(is_final)).into_bytes()
 }
 
-/// Computes lowercase hex SHA-256 of a byte slice.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     hex_encode(&hasher.finalize())
 }
 
-/// Encodes arbitrary bytes as lowercase hex.
 pub fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -497,7 +484,6 @@ pub fn sanitize_file_name(raw: &str) -> Result<String, LanError> {
     if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
         return Err(LanError::InvalidFileName(raw.to_string()));
     }
-    // Truncate overly long names while keeping extension if possible.
     if trimmed.len() > 180 {
         Ok(trimmed.chars().take(180).collect())
     } else {
@@ -551,26 +537,27 @@ fn domain_msg(domain: &str, payload: &[u8]) -> Vec<u8> {
     out
 }
 
-#[allow(clippy::too_many_arguments)]
-fn derive_envelope_key(
-    shared_eph: &[u8; 32],
-    shared_static: &[u8; 32],
-    message_id: &str,
-    from_peer_id: &str,
-    to_peer_id: &str,
-    eph_pk: &[u8; 32],
-    sender_x_pk: &[u8; 32],
-    receiver_x_pk: &[u8; 32],
-) -> [u8; 32] {
-    let mut ikm = [0u8; 64];
-    ikm[..32].copy_from_slice(shared_eph);
-    ikm[32..].copy_from_slice(shared_static);
+struct EnvelopeKeyInputs<'a> {
+    shared_eph: &'a [u8; 32],
+    shared_static: &'a [u8; 32],
+    message_id: &'a str,
+    from_peer_id: &'a str,
+    to_peer_id: &'a str,
+    eph_pk: &'a [u8; 32],
+    sender_x_pk: &'a [u8; 32],
+    receiver_x_pk: &'a [u8; 32],
+}
 
-    let salt = format!("{message_id}\n{from_peer_id}\n{to_peer_id}");
+fn derive_envelope_key(input: &EnvelopeKeyInputs<'_>) -> [u8; 32] {
+    let mut ikm = [0u8; 64];
+    ikm[..32].copy_from_slice(input.shared_eph);
+    ikm[32..].copy_from_slice(input.shared_static);
+
+    let salt = format!("{}\n{}\n{}", input.message_id, input.from_peer_id, input.to_peer_id);
     let mut info = b"duolo-lan/msg-key/v1\n".to_vec();
-    info.extend_from_slice(eph_pk);
-    info.extend_from_slice(sender_x_pk);
-    info.extend_from_slice(receiver_x_pk);
+    info.extend_from_slice(input.eph_pk);
+    info.extend_from_slice(input.sender_x_pk);
+    info.extend_from_slice(input.receiver_x_pk);
 
     let mut key = [0u8; 32];
     Hkdf::<Sha256>::new(Some(salt.as_bytes()), &ikm)
@@ -583,17 +570,30 @@ fn envelope_aad(v: u32, message_id: &str, from: &str, to: &str, counter: u64, ts
     format!("duolo-lan/envelope-aad/v{v}\n{message_id}\n{from}\n{to}\n{counter}\n{ts_ms}").into_bytes()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn envelope_sig_bytes(
+struct EnvelopeSigInputs<'a> {
     v: u32,
-    message_id: &str,
-    from: &str,
-    to: &str,
-    eph_pk: &str,
+    message_id: &'a str,
+    from: &'a str,
+    to: &'a str,
+    eph_pk: &'a str,
     counter: u64,
     ts_ms: u64,
-    nonce: &str,
-    ciphertext: &str,
-) -> Vec<u8> {
-    format!("{v}\n{message_id}\n{from}\n{to}\n{eph_pk}\n{counter}\n{ts_ms}\n{nonce}\n{ciphertext}").into_bytes()
+    nonce: &'a str,
+    ciphertext: &'a str,
+}
+
+fn envelope_sig_bytes(input: &EnvelopeSigInputs<'_>) -> Vec<u8> {
+    format!(
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        input.v,
+        input.message_id,
+        input.from,
+        input.to,
+        input.eph_pk,
+        input.counter,
+        input.ts_ms,
+        input.nonce,
+        input.ciphertext
+    )
+    .into_bytes()
 }

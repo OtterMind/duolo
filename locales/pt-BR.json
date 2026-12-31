@@ -3517,7 +3517,7 @@
   "lan.investigate": "Pedir ao Bot para investigar",
   "lan.investigating": "Investigando…",
   "lan.draftReady": "Rascunho pronto para revisão",
-  "lan.redactionBannerTitle": "Possível informação sensível detectada — revise antes de enviar",
+  "lan.redactionBannerTitle": "Possível informação sensível detectada. Revise antes de enviar",
   "lan.draftReplyLabel": "Rascunho da resposta",
   "lan.draftReplyPlaceholder": "Escreva ou edite sua resposta antes de enviar…",
   "lan.dismiss": "Dispensar",

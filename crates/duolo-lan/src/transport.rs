@@ -20,7 +20,6 @@ use crate::protocol::{
     InviteRedeemResponseWire, PairChallengeResponseWire, PairDecisionWire, PairRequestWire, WireAck,
 };
 
-/// Chunk size (64 KiB) used for streaming AEAD file transfers.
 pub const FILE_CHUNK_SIZE: usize = 64 * 1024;
 const AEAD_TAG_LEN: usize = 16;
 const MAX_HTTP_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
@@ -28,10 +27,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const STREAM_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Boxed future returned by [`Transport`] trait methods.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// Target peer routing and identity info passed to a [`Transport`].
 #[derive(Debug, Clone)]
 pub struct PeerTarget {
     pub peer_id: String,
@@ -40,14 +37,12 @@ pub struct PeerTarget {
     pub x25519_pk: String,
 }
 
-/// Result of delivering an envelope or file stream to a peer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeliveryAck {
     pub message_id: String,
     pub remote_addr: String,
 }
 
-/// Parameters describing an encrypted streaming file transfer.
 #[derive(Debug, Clone, Copy)]
 pub struct FileStreamSpec<'a> {
     pub offer: &'a EncryptedEnvelope,
@@ -76,7 +71,6 @@ pub trait Transport: Send + Sync + std::fmt::Debug {
     ) -> BoxFuture<'a, Result<DeliveryAck, LanError>>;
 }
 
-/// Direct V1 LAN transport over TCP/HTTP1.1.
 #[derive(Debug, Clone, Default)]
 pub struct DirectLanTransport;
 
@@ -85,7 +79,6 @@ impl DirectLanTransport {
         Self
     }
 
-    /// Sends a Track A pairing request to `addr` and returns the responder's signed SAS challenge.
     pub async fn send_pair_request(
         &self,
         addr: &str,
@@ -94,7 +87,6 @@ impl DirectLanTransport {
         post_json(addr, "/v1/pair/request", req).await
     }
 
-    /// Sends a Track A pairing Accept/Reject decision back to the initiator.
     pub async fn send_pair_decision(&self, addrs: &[String], decision: &PairDecisionWire) -> Result<(), LanError> {
         let mut last_err = LanError::PeerUnreachable("no candidate address".into());
         for addr in addrs {
@@ -131,7 +123,6 @@ impl DirectLanTransport {
         post_json(addr, "/v1/invite/redeem", req).await
     }
 
-    /// Checks whether a peer HTTP endpoint is reachable.
     pub async fn ping(&self, addrs: &[String]) -> Option<String> {
         for addr in addrs {
             if let Ok(mut stream) = connect_with_timeout(addr).await {

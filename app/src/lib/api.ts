@@ -885,19 +885,14 @@ export interface InstallCode {
   svg: string;
 }
 
-/** Direction of a LAN peer exchange. */
 export type LanDirection = "inbound" | "outbound";
 
-/** Kind of a LAN peer exchange. */
 export type LanExchangeKind = "chat" | "file" | "ask" | "reply";
 
-/** Delivery state of a LAN exchange or outbox item. */
 export type LanDeliveryStatus = "queued" | "sending" | "delivered" | "failed" | "received";
 
-/** Isolated read-only triage status for an inbound LAN exchange. */
 export type LanTriageStatus = "none" | "running" | "ready" | "sent" | "dismissed" | "failed";
 
-/** A paired LAN peer (`duolo_host::lan::LanPeerView`). */
 export interface LanPeerView {
   peerId: string;
   displayName: string;
@@ -908,7 +903,6 @@ export interface LanPeerView {
   lastSeen: number | null;
 }
 
-/** A peer discovered via UDP multicast hint (`duolo_host::lan::LanDiscoveredPeerView`). */
 export interface LanDiscoveredPeerView {
   peerId: string;
   displayName: string;
@@ -919,7 +913,6 @@ export interface LanDiscoveredPeerView {
   alreadyPaired: boolean;
 }
 
-/** An incoming Track A pair request awaiting SAS verification (`duolo_host::lan::LanPairRequestView`). */
 export interface LanPairRequestView {
   requestId: string;
   peerId: string;
@@ -931,7 +924,6 @@ export interface LanPairRequestView {
   expiresAt: number;
 }
 
-/** Outbound Track A pairing challenge returned when initiating pairing (`duolo_host::lan::LanPairingChallenge`). */
 export interface LanPairingChallenge {
   requestId: string;
   peerId: string;
@@ -941,7 +933,6 @@ export interface LanPairingChallenge {
   expiresAt: number;
 }
 
-/** Active Track B invite with QR SVG and 6-digit code (`duolo_host::lan::LanInviteView`). */
 export interface LanInviteView {
   inviteId: string;
   payload: string;
@@ -953,7 +944,6 @@ export interface LanInviteView {
   attemptsLeft: number;
 }
 
-/** A structured LAN exchange (`chat`, `file`, `ask`, `reply`) (`duolo_host::lan::LanExchangeView`). */
 export interface LanExchangeView {
   exchangeId: string;
   peerId: string;
@@ -976,7 +966,6 @@ export interface LanExchangeView {
   triageError: string | null;
 }
 
-/** Full LAN peer-to-peer state snapshot (`duolo_host::lan::LanSnapshot`). */
 export interface LanSnapshot {
   enabled: boolean;
   online: boolean;
@@ -2590,30 +2579,23 @@ export const api = {
   /** Opens the desktop app that shares `agent`'s account (`Check.app`). */
   openAgentApp: (agent: string) => invoke<void>("open_agent_app", { agent }),
 
-  /** Returns the current LAN peer-to-peer state snapshot. */
   lanStatus: () => invoke<LanSnapshot>("lan_status"),
-  /** Enables or disables LAN networking and returns the updated snapshot. */
   lanSetEnabled: (enabled: boolean) => invoke<LanSnapshot>("lan_set_enabled", { enabled }),
-  /** Updates this device's Bot Card profile and allowed project IDs. */
   lanUpdateProfile: (displayName: string, bio: string, allowedProjects: string[]) =>
     invoke<LanSnapshot>("lan_update_profile", { displayName, bio, allowedProjects }),
   /** Generates a single-use Track B pairing invite with QR SVG and 6-digit code. */
   lanCreateInvite: () => invoke<LanInviteView>("lan_create_invite"),
-  /** Redeems a peer's Track B invite payload (and optional 6-digit code). */
   lanRedeemInvite: (payload: string, code?: string) =>
     invoke<LanSnapshot>("lan_redeem_invite", { payload, code: code ?? null }),
   /** Initiates a Track A pair request and returns the 6-digit SAS challenge. */
   lanRequestPair: (peerId: string, addr: string) =>
     invoke<LanPairingChallenge>("lan_request_pair", { peerId, addr }),
-  /** Accepts or rejects an incoming Track A pair request. */
   lanRespondPair: (requestId: string, accept: boolean) =>
     invoke<LanSnapshot>("lan_respond_pair", { requestId, accept }),
   /** Manually updates a paired peer's reachable address (`ip:port`). */
   lanUpdatePeerAddr: (peerId: string, addr: string) =>
     invoke<LanSnapshot>("lan_update_peer_addr", { peerId, addr }),
-  /** Unpairs and revokes a paired peer immediately. */
   lanUnpair: (peerId: string) => invoke<LanSnapshot>("lan_unpair", { peerId }),
-  /** Sends an end-to-end encrypted LAN message (`chat`, `ask`, `reply`). */
   lanSendMessage: (
     peerId: string,
     kind: LanExchangeKind,
@@ -2628,15 +2610,11 @@ export const api = {
       projectId: projectId ?? null,
       replyToId: replyToId ?? null,
     }),
-  /** Sends an end-to-end encrypted file to a paired peer. */
   lanSendFile: (peerId: string, path: string) => invoke<LanExchangeView>("lan_send_file", { peerId, path }),
-  /** Triggers isolated read-only Bot triage on an inbound LAN exchange. */
   lanInvestigateExchange: (exchangeId: string) =>
     invoke<LanExchangeView>("lan_investigate_exchange", { exchangeId }),
-  /** Sends the human-reviewed draft reply for an inbound LAN exchange. */
   lanSendDraftReply: (exchangeId: string, text: string) =>
     invoke<LanExchangeView>("lan_send_draft_reply", { exchangeId, text }),
-  /** Dismisses an inbound LAN exchange from Pending review. */
   lanDismissExchange: (exchangeId: string) => invoke<LanSnapshot>("lan_dismiss_exchange", { exchangeId }),
 };
 

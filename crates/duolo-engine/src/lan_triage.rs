@@ -20,11 +20,9 @@ use duolo_core::{AgentKind, Settings, UserError};
 /// Maximum number of concurrent read-only LAN triage runs allowed globally.
 pub const MAX_CONCURRENT_TRIAGES: usize = 2;
 
-/// Maximum duration for a single read-only triage run.
 const TRIAGE_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 10 } else { 120 });
 const KILL_WAIT: Duration = Duration::from_secs(2);
 
-/// Input for an isolated read-only LAN triage run.
 #[derive(Debug, Clone)]
 pub struct TriageRequest {
     pub peer_id: String,
@@ -35,7 +33,6 @@ pub struct TriageRequest {
     pub allowed_projects: Vec<String>,
 }
 
-/// Output of an isolated read-only LAN triage run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TriageOutcome {
     pub draft_reply: String,
@@ -50,7 +47,6 @@ struct TriageTarget {
     root: PathBuf,
 }
 
-/// Global concurrency gate for LAN triage runs (max [`MAX_CONCURRENT_TRIAGES`]).
 struct TriageSemaphore {
     active: Mutex<usize>,
     wake: Condvar,
@@ -90,7 +86,6 @@ fn lock(engine: &Mutex<crate::Engine>) -> crate::held::Held<'_> {
     crate::held::lock(engine)
 }
 
-/// Resolves allowed target projects under the engine lock without doing any disk or PATH I/O.
 fn resolve_targets(
     engine: &crate::Engine,
     project_id: Option<&str>,
@@ -154,7 +149,6 @@ struct PreparedCommand {
     inspected_projects: Vec<String>,
 }
 
-/// Phase 1 + 2: reads engine metadata under lock (zero slow calls), then finds an installed read-only agent outside lock.
 fn prepare_triage(engine: &Mutex<crate::Engine>, req: &TriageRequest) -> Result<PreparedCommand> {
     let (targets, paths, agents, config_writer, home, chosen) = {
         let engine = lock(engine);
@@ -391,7 +385,6 @@ mod tests {
             "mockro",
             "cat >/dev/null; echo \"Draft answer with token ghp_0123456789abcdefghijABCDEFGHIJ012345\"",
         );
-        // Disable built-in packages and reload agents so only mockro is picked deterministically.
         engine.set_agent_packages(|_| false);
         let engine = Mutex::new(engine);
         let engine_guard = lock(&engine);
@@ -402,7 +395,6 @@ mod tests {
         let settings_path = lock(&engine).paths().settings_file();
         Settings::update(&settings_path, |s| s.bot_agent = Some(AgentKind("mockro".into()))).unwrap();
 
-        // Reload engine so it picks up mockro from ~/.duolo/agents/
         let mut reopened = crate::Engine::open(duolo_core::Paths::at(&home)).unwrap();
         reopened.set_agent_packages(|_| false);
         let engine = Mutex::new(reopened);

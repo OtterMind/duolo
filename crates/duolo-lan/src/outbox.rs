@@ -18,7 +18,6 @@ use crate::types::{DeliveryStatus, ExchangeKind, LanEvent};
 
 const MAX_BACKOFF_MS: u64 = 60_000;
 
-/// Runs the background outbox delivery loop until `stop_rx` signals shutdown.
 pub(crate) async fn run_outbox_loop(
     state: Arc<RwLock<LanCoreState>>,
     transport: Arc<dyn Transport>,
@@ -255,7 +254,6 @@ fn mark_dead_letter(st: &mut LanCoreState, pos: usize, reason: &str) {
     }
 }
 
-/// Streams a local file to compute `(size, sha256_hex)` without buffering the file in RAM.
 pub(crate) async fn hash_file_streaming(path: &Path, max_bytes: u64) -> Result<(u64, String), LanError> {
     let path = path.to_path_buf();
     tokio::task::spawn_blocking(move || {

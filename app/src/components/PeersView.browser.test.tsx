@@ -175,14 +175,12 @@ describe("PeersView interactions", () => {
         ),
       );
 
-      // Toggle LAN switch
       const toggle = container.querySelector<HTMLInputElement>('.peers-enable-toggle input[type="checkbox"]')!;
       await act(async () => {
         toggle.click();
       });
       expect(setEnabled).toHaveBeenCalledWith(false);
 
-      // Update Bot Card profile
       const nameInput = container.querySelector<HTMLInputElement>('.peers-field input[type="text"]')!;
       const projCheckbox = container.querySelector<HTMLInputElement>('.peers-project-pill input[type="checkbox"]')!;
       await act(async () => {
@@ -197,7 +195,6 @@ describe("PeersView interactions", () => {
       });
       expect(updateProfile).toHaveBeenCalledWith("Renamed Bot", "Initial bio", ["proj-api"]);
 
-      // Pair with discovered peer -> shows 6-digit SAS challenge
       const pairBtn = container.querySelector<HTMLButtonElement>(".peers-discovered-row button")!;
       await act(async () => {
         pairBtn.click();
@@ -205,21 +202,18 @@ describe("PeersView interactions", () => {
       expect(requestPair).toHaveBeenCalledWith("peer-3", "192.168.1.33:47420");
       expect(container.textContent).toContain("654 321");
 
-      // Accept incoming pair request
       const acceptBtn = container.querySelector<HTMLButtonElement>(".lan-pair-card button.bot-go")!;
       await act(async () => {
         acceptBtn.click();
       });
       expect(respondPair).toHaveBeenCalledWith("req-9", true);
 
-      // Trigger Ask Bot to investigate -> shows redaction banner and draft reply -> Reply & Send
       const investigateBtn = container.querySelector<HTMLButtonElement>(".lan-triage-bar button")!;
       await act(async () => {
         investigateBtn.click();
       });
       expect(investigate).toHaveBeenCalledWith("ex-ask-1");
 
-      // Generate invite & redeem invite
       const createInvite = vi.spyOn(api, "lanCreateInvite").mockResolvedValue({
         inviteId: "inv-2",
         payload: "192.168.1.10:47420 555666",
@@ -253,7 +247,6 @@ describe("PeersView interactions", () => {
       });
       expect(redeemInvite).toHaveBeenCalledWith("192.168.1.99:47420", "112233");
 
-      // Update peer address & request unpair confirmation
       const updateAddr = vi.spyOn(api, "lanUpdatePeerAddr").mockResolvedValue(lan);
       const unpair = vi.spyOn(api, "lanUnpair").mockResolvedValue({ ...lan, peers: [] });
       const addrInput = container.querySelector<HTMLInputElement>("#peer-addr-input")!;
@@ -278,7 +271,6 @@ describe("PeersView interactions", () => {
       });
       expect(unpair).toHaveBeenCalledWith("peer-2");
 
-      // Send 1v1 chat message
       const chatBox = container.querySelector<HTMLTextAreaElement>(".peers-composer-row textarea")!;
       await act(async () => {
         const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
@@ -291,7 +283,6 @@ describe("PeersView interactions", () => {
       });
       expect(sendMessage).toHaveBeenCalledWith("peer-2", "chat", "Hello peer", null, null);
 
-      // Also verify draft reply send works when draft textarea has text
       const draftBox = container.querySelector<HTMLTextAreaElement>(".lan-draft-textarea")!;
       await act(async () => {
         const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;

@@ -303,20 +303,44 @@ describe("PeersView interactions", () => {
       });
       expect(createInvite).toHaveBeenCalledTimes(1);
 
-      const redeemPayloadInput = container.querySelector<HTMLInputElement>(".peers-redeem-inputs input.grow")!;
-      const redeemCodeInput = container.querySelector<HTMLInputElement>(".peers-redeem-inputs input.peers-redeem-code")!;
+      expect(container.querySelector(".peers-redeem-code")).toBeNull();
+      const redeemPayloadInput = container.querySelector<HTMLInputElement>("#peers-redeem-input")!;
       await act(async () => {
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-        setter.call(redeemPayloadInput, "192.168.1.99:47420");
+        setter.call(redeemPayloadInput, "192.168.1.99:47420 112233 pk_invite_key");
         redeemPayloadInput.dispatchEvent(new Event("input", { bubbles: true }));
-        setter.call(redeemCodeInput, "112233");
-        redeemCodeInput.dispatchEvent(new Event("input", { bubbles: true }));
       });
       const redeemBtn = container.querySelector<HTMLButtonElement>('.peers-redeem-inputs button[type="submit"]')!;
       await act(async () => {
         redeemBtn.click();
       });
-      expect(redeemInvite).toHaveBeenCalledWith("192.168.1.99:47420", "112233");
+      expect(redeemInvite).toHaveBeenCalledWith("192.168.1.99:47420 112233 pk_invite_key");
+      expect(redeemPayloadInput.value).toBe("");
+
+      const inviteUri = "duolo-lan://invite?addrs=192.168.1.99:47420&code=112233&pk=pk_invite_key";
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        setter.call(redeemPayloadInput, inviteUri);
+        redeemPayloadInput.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        redeemBtn.click();
+      });
+      expect(redeemInvite).toHaveBeenCalledWith(inviteUri);
+      expect(redeemPayloadInput.value).toBe("");
+
+      redeemInvite.mockRejectedValueOnce(new Error("invalid invite"));
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        setter.call(redeemPayloadInput, "bad-invite");
+        redeemPayloadInput.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        redeemBtn.click();
+      });
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(redeemPayloadInput.value).toBe("bad-invite");
+      onError.mockClear();
 
       const updateAddr = vi.spyOn(api, "lanUpdatePeerAddr").mockResolvedValue(lan);
       const unpair = vi.spyOn(api, "lanUnpair").mockResolvedValue({ ...lan, peers: [] });

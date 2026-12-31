@@ -281,7 +281,8 @@ describe("PeersView formatting and static rendering", () => {
     expect(html).toContain("Could not reach the peer on the network.");
     expect(html).not.toContain("Raw English error that should be overridden");
     expect(html).toContain("Fallback raw message");
-    expect(html).toContain("Paste &lt;ip:port&gt; &lt;code&gt; &lt;pk&gt;");
+    expect(html).toContain("Paste &lt;ip:port&gt; &lt;code&gt; &lt;pk&gt; or duolo-lan://invite…");
+    expect(html).not.toContain("6-digit code");
 
     const fakeT = (key: string) => `t:${key}`;
     const codes = [

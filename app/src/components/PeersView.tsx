@@ -452,7 +452,6 @@ function PairingSection({
   const [pairingPeerId, setPairingPeerId] = useState<string | null>(null);
   const [creatingInvite, setCreatingInvite] = useState(false);
   const [redeemPayload, setRedeemPayload] = useState("");
-  const [redeemCode, setRedeemCode] = useState("");
   const [redeeming, setRedeeming] = useState(false);
 
   const invite = lan.activeInvite;
@@ -479,13 +478,12 @@ function PairingSection({
   const redeemInvite = (e: React.FormEvent) => {
     e.preventDefault();
     const payload = redeemPayload.trim();
-    if (!payload) return;
+    if (!payload || redeeming) return;
     setRedeeming(true);
     void api
-      .lanRedeemInvite(payload, redeemCode.trim() || undefined)
+      .lanRedeemInvite(payload)
       .then((next) => {
         setRedeemPayload("");
-        setRedeemCode("");
         applyLanSnapshot(next);
       }, onError)
       .finally(() => setRedeeming(false));
@@ -637,31 +635,25 @@ function PairingSection({
       </div>
 
       <form className="peers-subblock peers-redeem-form" onSubmit={redeemInvite}>
-        <div className="peers-subhead">
+        <label className="peers-subhead" htmlFor="peers-redeem-input">
           <span>{t("peers.redeemTitle")}</span>
-        </div>
+        </label>
         <div className="peers-redeem-inputs">
           <input
+            id="peers-redeem-input"
             type="text"
             className="grow"
+            aria-label={t("peers.redeemTitle")}
             value={redeemPayload}
             placeholder={t("peers.redeemPayloadPlaceholder")}
             onChange={(e) => setRedeemPayload(e.target.value)}
-          />
-          <input
-            type="text"
-            className="peers-redeem-code"
-            value={redeemCode}
-            placeholder={t("peers.redeemCodePlaceholder")}
-            maxLength={12}
-            onChange={(e) => setRedeemCode(e.target.value)}
           />
           <button
             type="submit"
             className="btn primary small"
             disabled={redeeming || !redeemPayload.trim()}
           >
-            {redeeming ? t("common.pleaseWait") : t("peers.redeemButton")}
+            {redeeming ? t("common.pleaseWait") : t("peers.pairButton")}
           </button>
         </div>
       </form>

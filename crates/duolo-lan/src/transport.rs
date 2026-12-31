@@ -257,42 +257,101 @@ async fn stream_encrypted_file(
 
     let mut file = File::open(file_path)?;
     let stream = connect_with_timeout(addr).await?;
-    let (mut rd, mut wr) = tokio::io::split(stream);
+    let (rd, wr) = tokio::io::split(stream);
     let head = format!(
         "POST /v1/file HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/octet-stream\r\nContent-Length: {body_len}\r\nConnection: close\r\n\r\n"
     );
+    stream_encrypted_file_with_io(
+        addr,
+        rd,
+        wr,
+        &head,
+        &env_bytes,
+        &mut file,
+        transfer_id,
+        file_size,
+        file_key,
+        base_nonce_prefix,
+    )
+    .await
+}
 
+enum WriteOutcome {
+    Completed,
+    PeerClosed(LanError),
+}
+
+fn is_peer_close_write_error(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn stream_encrypted_file_with_io<R, W>(
+    addr: &str,
+    mut rd: R,
+    mut wr: W,
+    head: &str,
+    env_bytes: &[u8],
+    file: &mut File,
+    transfer_id: &str,
+    file_size: u64,
+    file_key: &[u8; 32],
+    base_nonce_prefix: [u8; 4],
+) -> Result<WireAck, LanError>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
     let write_fut = timeout(STREAM_TIMEOUT, async {
-        wr.write_all(head.as_bytes()).await?;
-        let env_len =
-            u32::try_from(env_bytes.len()).map_err(|_| LanError::Transport("envelope header too large".into()))?;
-        wr.write_all(&env_len.to_be_bytes()).await?;
-        wr.write_all(&env_bytes).await?;
+        let write_res: Result<(), LanError> = async {
+            wr.write_all(head.as_bytes()).await?;
+            let env_len =
+                u32::try_from(env_bytes.len()).map_err(|_| LanError::Transport("envelope header too large".into()))?;
+            wr.write_all(&env_len.to_be_bytes()).await?;
+            wr.write_all(env_bytes).await?;
 
-        let mut buf = vec![0u8; FILE_CHUNK_SIZE];
-        let mut remaining = file_size;
-        let mut chunk_index: u64 = 0;
+            let mut buf = vec![0u8; FILE_CHUNK_SIZE];
+            let mut remaining = file_size;
+            let mut chunk_index: u64 = 0;
 
-        if file_size == 0 {
-            let sealed = seal_file_chunk(file_key, &base_nonce_prefix, transfer_id, 0, true, &[])?;
-            write_chunk_frame(&mut wr, 0, true, &sealed).await?;
-        } else {
-            while remaining > 0 {
-                let to_read = usize::try_from(remaining.min(FILE_CHUNK_SIZE as u64)).unwrap_or(FILE_CHUNK_SIZE);
-                let n = read_exact_or_eof(&mut file, &mut buf[..to_read])?;
-                if n == 0 {
-                    return Err(LanError::Transport("file truncated while sending".into()));
+            if file_size == 0 {
+                let sealed = seal_file_chunk(file_key, &base_nonce_prefix, transfer_id, 0, true, &[])?;
+                write_chunk_frame(&mut wr, 0, true, &sealed).await?;
+            } else {
+                while remaining > 0 {
+                    let to_read = usize::try_from(remaining.min(FILE_CHUNK_SIZE as u64)).unwrap_or(FILE_CHUNK_SIZE);
+                    let n = read_exact_or_eof(file, &mut buf[..to_read])?;
+                    if n == 0 {
+                        return Err(LanError::Transport("file truncated while sending".into()));
+                    }
+                    remaining -= n as u64;
+                    let is_final = remaining == 0;
+                    let sealed =
+                        seal_file_chunk(file_key, &base_nonce_prefix, transfer_id, chunk_index, is_final, &buf[..n])?;
+                    write_chunk_frame(&mut wr, chunk_index, is_final, &sealed).await?;
+                    chunk_index += 1;
+                    if remaining > 0 {
+                        tokio::task::yield_now().await;
+                    }
                 }
-                remaining -= n as u64;
-                let is_final = remaining == 0;
-                let sealed =
-                    seal_file_chunk(file_key, &base_nonce_prefix, transfer_id, chunk_index, is_final, &buf[..n])?;
-                write_chunk_frame(&mut wr, chunk_index, is_final, &sealed).await?;
-                chunk_index += 1;
             }
+            wr.flush().await?;
+            Ok(())
         }
-        wr.flush().await?;
-        Ok::<(), LanError>(())
+        .await;
+
+        match write_res {
+            Ok(()) => Ok(WriteOutcome::Completed),
+            Err(LanError::Io(io_err)) if is_peer_close_write_error(&io_err) => {
+                // Treat Windows ConnectionAborted (10053) identically to BrokenPipe/ConnectionReset:
+                // exit the write loop cleanly and await the concurrent HTTP response reader.
+                Ok(WriteOutcome::PeerClosed(LanError::Io(io_err)))
+            }
+            Err(err) => Err(err),
+        }
     });
 
     tokio::pin!(write_fut);
@@ -305,13 +364,13 @@ async fn stream_encrypted_file(
         }
         write_res = &mut write_fut => {
             match write_res {
-                Ok(Ok(())) => {
+                Ok(Ok(WriteOutcome::Completed)) => {
                     timeout(REQUEST_TIMEOUT, &mut read_fut)
                         .await
                         .map_err(|_| LanError::Transport(format!("read ack timeout from {addr}")))??
                 }
-                Ok(Err(write_err)) => {
-                    if let Ok(Ok(resp)) = timeout(Duration::from_secs(2), &mut read_fut).await {
+                Ok(Ok(WriteOutcome::PeerClosed(write_err))) | Ok(Err(write_err)) => {
+                    if let Ok(Ok(resp)) = timeout(Duration::from_secs(5), &mut read_fut).await {
                         resp
                     } else {
                         return Err(write_err);
@@ -580,5 +639,91 @@ mod tests {
         let err = DirectLanTransport::new().send_envelope(&target, &dummy_env).await.unwrap_err();
         assert!(matches!(err, LanError::PeerRevoked(_)), "unexpected error: {err:?}");
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    struct AbortingWriter {
+        written: usize,
+        abort_after: usize,
+        aborted_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    }
+
+    impl AsyncWrite for AbortingWriter {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<Result<usize, std::io::Error>> {
+            if self.written >= self.abort_after {
+                if let Some(tx) = self.aborted_tx.take() {
+                    let _ = tx.send(());
+                }
+                return std::task::Poll::Ready(Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionAborted,
+                    "simulated winsock 10053",
+                )));
+            }
+            let take = buf.len().min(self.abort_after - self.written);
+            self.written += take;
+            std::task::Poll::Ready(Ok(take))
+        }
+
+        fn poll_flush(
+            self: Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), std::io::Error>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(
+            self: Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), std::io::Error>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn connection_aborted_on_write_resolves_to_concurrent_duplicate_ack() {
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("large.bin");
+        let payload = vec![0xABu8; 256 * 1024];
+        std::fs::write(&file_path, &payload).unwrap();
+        let mut file = File::open(&file_path).unwrap();
+
+        let (rd, mut server_wr) = tokio::io::duplex(4096);
+        let (aborted_tx, aborted_rx) = tokio::sync::oneshot::channel();
+        let wr = AbortingWriter { written: 0, abort_after: 512, aborted_tx: Some(aborted_tx) };
+
+        tokio::spawn(async move {
+            let _ = aborted_rx.await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let body =
+                serde_json::to_string(&WireAck { v: 1, message_id: "dup-10053".into(), status: "duplicate".into() })
+                    .unwrap();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = server_wr.write_all(resp.as_bytes()).await;
+            let _ = server_wr.shutdown().await;
+        });
+
+        let ack = stream_encrypted_file_with_io(
+            "127.0.0.1:0",
+            rd,
+            wr,
+            "POST /v1/file HTTP/1.1\r\nHost: 127.0.0.1:0\r\nContent-Length: 262144\r\n\r\n",
+            b"{}",
+            &mut file,
+            "tx-dup-10053",
+            payload.len() as u64,
+            &[9u8; 32],
+            [1, 2, 3, 4],
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(ack.message_id, "dup-10053");
+        assert_eq!(ack.status, "duplicate");
     }
 }

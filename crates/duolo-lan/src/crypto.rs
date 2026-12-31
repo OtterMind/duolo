@@ -523,7 +523,7 @@ pub fn decode_key32_url_or_hex(raw: &str) -> Result<[u8; 32], LanError> {
     let trimmed = raw.trim();
     if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
         let mut out = [0u8; 32];
-        for (i, chunk) in trimmed.as_bytes().chunks_exact(2).enumerate() {
+        for (i, chunk) in trimmed.as_bytes().as_chunks::<2>().0.iter().enumerate() {
             let s = std::str::from_utf8(chunk).map_err(|_| LanError::CryptoFailed("invalid hex key".into()))?;
             out[i] = u8::from_str_radix(s, 16).map_err(|_| LanError::CryptoFailed("invalid hex key".into()))?;
         }

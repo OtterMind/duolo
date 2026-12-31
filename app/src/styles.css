@@ -10986,9 +10986,6 @@ html[data-page-hidden] :is(
   gap: 6px;
   flex-wrap: wrap;
 }
-.peers-redeem-code {
-  width: 110px;
-}
 .peers-workspace {
   display: flex;
   flex-direction: column;

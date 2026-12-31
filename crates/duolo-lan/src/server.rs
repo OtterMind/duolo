@@ -641,11 +641,12 @@ async fn write_early_json_response<T: Serialize>(
     body: &T,
 ) -> Result<(), LanError> {
     write_json_response(stream, status, reason, body).await?;
-    let _ = stream.shutdown().await;
+    // Drain bounded inbound bytes after flushing and shutting down the write half so
+    // peers streaming a large body can read the early HTTP response without hitting TCP RST.
     let mut drain_buf = [0u8; 4096];
     let mut drained = 0usize;
     let _ = timeout(Duration::from_millis(250), async {
-        while drained < 256 * 1024 {
+        while drained < 2 * 1024 * 1024 {
             match stream.read(&mut drain_buf).await {
                 Ok(0) | Err(_) => break,
                 Ok(n) => drained += n,
@@ -671,6 +672,7 @@ async fn write_json_response<T: Serialize>(
         stream.write_all(head.as_bytes()).await?;
         stream.write_all(&bytes).await?;
         stream.flush().await?;
+        let _ = stream.shutdown().await;
         Ok::<(), std::io::Error>(())
     })
     .await

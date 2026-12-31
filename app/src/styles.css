@@ -3927,6 +3927,7 @@ body.is-dragging-pane * {
   z-index: 0;
   border-radius: 8px;
   background: var(--input);
+  box-shadow: 0 0 0 1px light-dark(var(--line-strong), transparent);
   pointer-events: none;
 }
 /* xterm draws its own scrollbar; its colors are --term-scrollbar*. */

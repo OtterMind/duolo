@@ -6,7 +6,7 @@ import { api } from "./api";
 import { remoteTask } from "./hosts";
 import { bindDocuments, type DocumentChoice } from "./documentLinks";
 import { isMac, isWindows } from "./platform";
-import { attach, closeShell, disposeTask, fit, inputBlock, mount, reattachHost, terminalFor } from "./terminals";
+import { attach, closeShell, disposeTask, fit, inputBlock, mount, reattachHost, refreshTerminalColors, terminalFor } from "./terminals";
 
 it("opens OSC 8 targets and wrapped file paths on click but not on drag", async () => {
   const ref = { task: 14, agent: 0 };
@@ -781,5 +781,39 @@ it("gives a server its terminals' sizes again once it is back, but only those on
     disposeTask(shown.task);
     disposeTask(hidden.task);
     host.remove();
+  }
+});
+
+it("outlines the light input block without recoloring the terminal's ANSI palette", async () => {
+  const ref = { task: 91, agent: 0 };
+  const host = document.body.appendChild(document.createElement("div"));
+  const style = document.documentElement.style;
+  const original = style.cssText;
+  try {
+    style.colorScheme = "light";
+    style.setProperty("--bg", "#ffffff"); // fixed: the light theme
+    style.setProperty("--line-strong", "#d0d7de"); // fixed: the light theme
+    style.setProperty("--term-blue", "#0969da"); // fixed: ANSI blue
+    style.setProperty("--term-bright-blue", "#218bff"); // fixed: bright ANSI blue
+    const { term, block, el } = terminalFor(ref)!;
+    // Open the DOM renderer to inspect the colors of the text and the prompt independently.
+    host.appendChild(el);
+    term.open(el);
+    const rule = "─".repeat(30);
+    await new Promise<void>((done) => term.write(`\x1b[34mBlue\x1b[94mBright\x1b[0m\r\n${rule}\r\ninput\r\n${rule}\x1b[A`, done));
+    await expect.poll(() => inputBlock(ref)).not.toBeNull();
+    const shadow = () => getComputedStyle(block).boxShadow;
+    expect(shadow()).toContain("rgb(208, 215, 222)"); // fixed: outline in the light theme
+    const blue = () => host.querySelector(".xterm-rows span")!;
+    await expect.poll(() => blue()?.textContent).toBe("Blue");
+    expect(getComputedStyle(blue()).color).toBe("rgb(9, 105, 218)"); // fixed: ANSI blue
+    expect(getComputedStyle(blue().nextElementSibling!).color).toBe("rgb(33, 139, 255)"); // fixed: bright ANSI blue
+    style.colorScheme = "dark";
+    refreshTerminalColors();
+    expect(shadow()).not.toContain("rgb(208, 215, 222)"); // fixed: no light outline
+  } finally {
+    disposeTask(ref.task);
+    host.remove();
+    style.cssText = original;
   }
 });

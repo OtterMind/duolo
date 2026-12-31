@@ -11,7 +11,8 @@ use sha2::{Digest, Sha256};
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::watch;
+use tokio::sync::{watch, Semaphore};
+use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::crypto::{
@@ -23,10 +24,17 @@ use crate::protocol::{
     PairRequestWire, WireAck, WIRE_VERSION,
 };
 use crate::state::LanCoreState;
+use crate::store::now_ms;
 use crate::transport::FILE_CHUNK_SIZE;
+use crate::types::LanEvent;
 
 const MAX_HTTP_HEAD_BYTES: usize = 32 * 1024;
 const MAX_JSON_BODY_BYTES: usize = 4 * 1024 * 1024;
+const MAX_CONCURRENT_CONNECTIONS: usize = 64;
+const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(5);
+const BODY_READ_TIMEOUT: Duration = Duration::from_secs(15);
+const STREAM_IO_TIMEOUT: Duration = Duration::from_secs(30);
+const RESPONSE_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const AEAD_TAG_LEN: usize = 16;
 
 pub(crate) async fn bind_tcp_listener(
@@ -54,6 +62,7 @@ pub(crate) async fn run_http_server(
     state: Arc<RwLock<LanCoreState>>,
     mut stop_rx: watch::Receiver<bool>,
 ) {
+    let conn_limit = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
     loop {
         tokio::select! {
             changed = stop_rx.changed() => {
@@ -64,8 +73,13 @@ pub(crate) async fn run_http_server(
             accepted = listener.accept() => {
                 match accepted {
                     Ok((stream, _peer_addr)) => {
+                        let Ok(permit) = conn_limit.clone().try_acquire_owned() else {
+                            drop(stream);
+                            continue;
+                        };
                         let st = state.clone();
                         tokio::spawn(async move {
+                            let _permit = permit;
                             let _ = handle_connection(stream, st).await;
                         });
                     }
@@ -105,6 +119,12 @@ pub(crate) async fn run_multicast_loop(
                 }
             }
             _ = ticker.tick() => {
+                {
+                    let mut st = write_state(&state);
+                    if st.prune_expired(now_ms()) {
+                        st.emit(LanEvent::StateChanged);
+                    }
+                }
                 if let Some(sock) = &send_sock {
                     let beacon = { read_state(&state).build_beacon(false) };
                     if let Some(beacon) = beacon {
@@ -164,13 +184,26 @@ fn bind_multicast_sender(multicast_addr: SocketAddrV4) -> Result<UdpSocket, std:
 async fn handle_connection(mut stream: TcpStream, state: Arc<RwLock<LanCoreState>>) -> Result<(), LanError> {
     let mut buf = Vec::with_capacity(2048);
     let mut tmp = [0u8; 2048];
-    let header_end;
-    loop {
-        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4) {
-            header_end = pos;
-            break;
+    let header_end = match timeout(HEADER_READ_TIMEOUT, async {
+        loop {
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4) {
+                return Ok(Some(pos));
+            }
+            if buf.len() > MAX_HTTP_HEAD_BYTES {
+                return Ok(None);
+            }
+            let n = stream.read(&mut tmp).await?;
+            if n == 0 {
+                return Ok(Some(0));
+            }
+            buf.extend_from_slice(&tmp[..n]);
         }
-        if buf.len() > MAX_HTTP_HEAD_BYTES {
+    })
+    .await
+    {
+        Ok(Ok(Some(0))) => return Ok(()),
+        Ok(Ok(Some(pos))) => pos,
+        Ok(Ok(None)) => {
             return write_json_response(
                 &mut stream,
                 431,
@@ -179,12 +212,9 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<RwLock<LanCoreState
             )
             .await;
         }
-        let n = stream.read(&mut tmp).await?;
-        if n == 0 {
-            return Ok(());
-        }
-        buf.extend_from_slice(&tmp[..n]);
-    }
+        Ok(Err(err)) => return Err(LanError::Io(err)),
+        Err(_) => return Err(LanError::Transport("HTTP header read timeout".into())),
+    };
 
     let (method, path, content_length) = {
         let mut headers = [httparse::EMPTY_HEADER; 64];
@@ -195,13 +225,22 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<RwLock<LanCoreState
         }
         let method = req.method.unwrap_or("").to_string();
         let path = req.path.unwrap_or("").split('?').next().unwrap_or("").to_string();
-        let content_length = req
-            .headers
-            .iter()
-            .find(|h| h.name.eq_ignore_ascii_case("content-length"))
-            .and_then(|h| std::str::from_utf8(h.value).ok())
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .unwrap_or(0);
+        let cl_header = req.headers.iter().find(|h| h.name.eq_ignore_ascii_case("content-length"));
+        let content_length = match cl_header {
+            None => 0u64,
+            Some(h) => match std::str::from_utf8(h.value).ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+                Some(len) => len,
+                None => {
+                    return write_json_response(
+                        &mut stream,
+                        400,
+                        "Bad Request",
+                        &err_json("bad_request", "invalid Content-Length"),
+                    )
+                    .await;
+                }
+            },
+        };
         (method, path, content_length)
     };
 
@@ -356,7 +395,7 @@ async fn handle_streaming_file(
 
     let (max_file_bytes, peer_dl_dir, already_seen, opened) = {
         let st = read_state(&state);
-        let seen = st.dedup.contains(&env.from_peer_id, &env.message_id);
+        let seen = st.is_inbound_duplicate(&env.from_peer_id, &env.message_id);
         let opened = st.verify_and_open_envelope(&env);
         let dir = st.paths.peer_downloads_dir(&env.from_peer_id);
         (st.options.max_file_bytes, dir, seen, opened)
@@ -370,13 +409,26 @@ async fn handle_streaming_file(
     };
 
     if already_seen {
-        return write_json_response(
+        write_json_response(
             reader.stream,
             200,
             "OK",
             &WireAck { v: WIRE_VERSION, message_id: env.message_id, status: "duplicate".into() },
         )
+        .await?;
+        let _ = reader.stream.shutdown().await;
+        let mut drain_buf = [0u8; 4096];
+        let mut drained = 0usize;
+        let _ = timeout(Duration::from_millis(250), async {
+            while drained < 256 * 1024 {
+                match reader.stream.read(&mut drain_buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => drained += n,
+                }
+            }
+        })
         .await;
+        return Ok(());
     }
 
     let Some(file_meta) = payload.file.clone() else {
@@ -532,7 +584,9 @@ impl<'a> BodyReader<'a> {
             filled += take;
         }
         while filled < dst.len() {
-            let n = self.stream.read(&mut dst[filled..]).await?;
+            let n = timeout(STREAM_IO_TIMEOUT, self.stream.read(&mut dst[filled..]))
+                .await
+                .map_err(|_| LanError::Transport("HTTP stream read timeout".into()))??;
             if n == 0 {
                 return Err(LanError::Transport("truncated HTTP stream".into()));
             }
@@ -553,17 +607,20 @@ async fn read_exact_body(
         body.truncate(content_length);
         return Ok(body);
     }
-    body.reserve(content_length - body.len());
-    let mut tmp = [0u8; 4096];
-    while body.len() < content_length {
-        let need = (content_length - body.len()).min(tmp.len());
-        let n = stream.read(&mut tmp[..need]).await?;
-        if n == 0 {
-            return Err(LanError::Transport("truncated HTTP request body".into()));
+    timeout(BODY_READ_TIMEOUT, async {
+        let mut tmp = [0u8; 8192];
+        while body.len() < content_length {
+            let need = (content_length - body.len()).min(tmp.len());
+            let n = stream.read(&mut tmp[..need]).await?;
+            if n == 0 {
+                return Err(LanError::Transport("truncated HTTP request body".into()));
+            }
+            body.extend_from_slice(&tmp[..n]);
         }
-        body.extend_from_slice(&tmp[..n]);
-    }
-    Ok(body)
+        Ok(body)
+    })
+    .await
+    .map_err(|_| LanError::Transport("HTTP request body read timeout".into()))?
 }
 
 async fn write_json_response<T: Serialize>(
@@ -577,9 +634,14 @@ async fn write_json_response<T: Serialize>(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         bytes.len()
     );
-    stream.write_all(head.as_bytes()).await?;
-    stream.write_all(&bytes).await?;
-    stream.flush().await?;
+    timeout(RESPONSE_WRITE_TIMEOUT, async {
+        stream.write_all(head.as_bytes()).await?;
+        stream.write_all(&bytes).await?;
+        stream.flush().await?;
+        Ok::<(), std::io::Error>(())
+    })
+    .await
+    .map_err(|_| LanError::Transport("HTTP response write timeout".into()))??;
     Ok(())
 }
 

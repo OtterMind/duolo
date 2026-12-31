@@ -7,6 +7,9 @@ pub enum LanError {
     #[error("LAN peer service is disabled")]
     Disabled,
 
+    #[error("LAN directory {0} is already locked by another running instance")]
+    AlreadyRunning(String),
+
     #[error("peer {0} not found")]
     PeerNotFound(String),
 
@@ -51,6 +54,9 @@ pub enum LanError {
 
     #[error("exchange {0} not found")]
     ExchangeNotFound(String),
+
+    #[error("exchange {0} is already resolved")]
+    ExchangeResolved(String),
 
     #[error("transport error: {0}")]
     Transport(String),

@@ -11,6 +11,7 @@ import { PeersView } from "./PeersView";
 function makeLan(): LanSnapshot {
   const now = Date.now();
   return {
+    revision: 1,
     enabled: true,
     online: true,
     peerId: "self-peer",
@@ -18,7 +19,7 @@ function makeLan(): LanSnapshot {
     bio: "Initial bio",
     allowedProjects: [],
     listenPort: 47420,
-    candidateIps: ["192.168.1.10"],
+    candidateIps: ["192.168.1.10", "fe80::1"],
     peers: [
       {
         peerId: "peer-2",
@@ -35,9 +36,18 @@ function makeLan(): LanSnapshot {
         peerId: "peer-3",
         displayName: "Nearby Peer",
         bio: "Mobile workspace",
-        addrs: ["192.168.1.33"],
+        addrs: ["192.168.1.33:47420"],
         port: 47420,
         lastSeen: now - 1_000,
+        alreadyPaired: false,
+      },
+      {
+        peerId: "peer-v6",
+        displayName: "Nearby IPv6 Peer",
+        bio: "IPv6 workspace",
+        addrs: ["[fe80::1]:47420"],
+        port: 47420,
+        lastSeen: now - 500,
         alreadyPaired: false,
       },
     ],
@@ -71,6 +81,7 @@ function makeLan(): LanSnapshot {
         filePath: null,
         fileSha256: null,
         triageStatus: "none",
+        triageGeneration: 0,
         draftReply: null,
         redactionWarnings: [],
         triageError: null,
@@ -87,6 +98,14 @@ const sampleSnap: Snapshot = {
       id: "proj-api",
       name: "api-service",
       root: "/tmp/api-service",
+      setup: null,
+      tasks: [],
+    },
+    {
+      id: "ssh:remote\u001fproj-secret",
+      name: "remote-secret",
+      root: "/srv/remote-secret",
+      host: "ssh:remote",
       setup: null,
       tasks: [],
     },
@@ -142,6 +161,7 @@ describe("PeersView interactions", () => {
       filePath: null,
       fileSha256: null,
       triageStatus: "none",
+      triageGeneration: 0,
       draftReply: null,
       redactionWarnings: [],
       triageError: null,
@@ -149,13 +169,20 @@ describe("PeersView interactions", () => {
     const investigate = vi.spyOn(api, "lanInvestigateExchange").mockResolvedValue({
       ...lan.exchanges[0],
       triageStatus: "ready",
+      triageGeneration: 1,
       draftReply: "Yes, GET /healthz returns 200.",
-      redactionWarnings: ["Token-like string redacted"],
+      redactionWarnings: ["lan.redaction.secret"],
     } satisfies LanExchangeView);
     const sendDraft = vi.spyOn(api, "lanSendDraftReply").mockResolvedValue({
-      ...lan.exchanges[0],
-      triageStatus: "sent",
-      draftReply: "Yes, GET /healthz returns 200.",
+      ...lan,
+      revision: 2,
+      exchanges: [
+        {
+          ...lan.exchanges[0],
+          triageStatus: "sent",
+          draftReply: "Yes, GET /healthz returns 200.",
+        },
+      ],
     });
 
     const onError = vi.fn();
@@ -181,8 +208,12 @@ describe("PeersView interactions", () => {
       });
       expect(setEnabled).toHaveBeenCalledWith(false);
 
+      const projCheckboxes = container.querySelectorAll<HTMLInputElement>('.peers-project-pill input[type="checkbox"]');
+      expect(projCheckboxes.length).toBe(1);
+      expect(container.textContent).not.toContain("remote-secret");
+
       const nameInput = container.querySelector<HTMLInputElement>('.peers-field input[type="text"]')!;
-      const projCheckbox = container.querySelector<HTMLInputElement>('.peers-project-pill input[type="checkbox"]')!;
+      const projCheckbox = projCheckboxes[0]!;
       await act(async () => {
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
         setter.call(nameInput, "Renamed Bot");
@@ -195,12 +226,17 @@ describe("PeersView interactions", () => {
       });
       expect(updateProfile).toHaveBeenCalledWith("Renamed Bot", "Initial bio", ["proj-api"]);
 
-      const pairBtn = container.querySelector<HTMLButtonElement>(".peers-discovered-row button")!;
+      const pairBtns = container.querySelectorAll<HTMLButtonElement>(".peers-discovered-row button");
       await act(async () => {
-        pairBtn.click();
+        pairBtns[0].click();
       });
       expect(requestPair).toHaveBeenCalledWith("peer-3", "192.168.1.33:47420");
       expect(container.textContent).toContain("654 321");
+
+      await act(async () => {
+        pairBtns[1].click();
+      });
+      expect(requestPair).toHaveBeenCalledWith("peer-v6", "[fe80::1]:47420");
 
       const acceptBtn = container.querySelector<HTMLButtonElement>(".lan-pair-card button.bot-go")!;
       await act(async () => {
@@ -305,14 +341,158 @@ describe("PeersView interactions", () => {
   it("subscribes and unmounts useLan cleanly even without Tauri event internals", async () => {
     vi.spyOn(api, "lanStatus").mockRejectedValue(new Error("no tauri"));
     function Probe() {
-      const { lan } = useLan();
-      return <span>{lan ? "loaded" : "empty"}</span>;
+      const { lan, error } = useLan();
+      return <span>{lan ? "loaded" : error ? "error" : "empty"}</span>;
     }
     const container = document.body.appendChild(document.createElement("div"));
     const root = createRoot(container);
     await act(async () => root.render(<Probe />));
-    expect(container.textContent).toBe("empty");
+    expect(container.textContent).toBe("error");
     await act(async () => root.unmount());
     container.remove();
+  });
+
+  it("brackets IPv6 copy addresses, uses freeform ask hint, preserves dirty addr/drafts, recomputes warnings, and retries errors", async () => {
+    const lan = makeLan();
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const sendMessage = vi.spyOn(api, "lanSendMessage").mockResolvedValue({
+      ...lan.exchanges[0],
+      exchangeId: "ex-ask-out",
+      direction: "outbound",
+    });
+    const onRefresh = vi.fn(async () => {});
+
+    try {
+      // Initial error state with retry button.
+      await act(async () =>
+        root.render(
+          <PeersView
+            snap={sampleSnap}
+            lan={null}
+            loading={false}
+            error={new Error("daemon unavailable")}
+            onRefresh={onRefresh}
+            onConfirm={vi.fn()}
+            onError={vi.fn()}
+          />,
+        ),
+      );
+      expect(container.textContent).toContain("daemon unavailable");
+      const retryBtn = container.querySelector<HTMLButtonElement>(".peers-error-card button")!;
+      await act(async () => {
+        retryBtn.click();
+      });
+      expect(onRefresh).toHaveBeenCalledTimes(1);
+
+      await act(async () =>
+        root.render(
+          <PeersView
+            snap={sampleSnap}
+            lan={lan}
+            loading={false}
+            onRefresh={onRefresh}
+            onConfirm={vi.fn()}
+            onError={vi.fn()}
+          />,
+        ),
+      );
+
+      // Candidate IP copy button brackets IPv6.
+      const ipChips = container.querySelectorAll<HTMLButtonElement>(".lan-ip-chip");
+      await act(async () => {
+        ipChips[1].click();
+      });
+      expect(writeText).toHaveBeenCalledWith("[fe80::1]:47420");
+
+      // Outbound ask has no sender-local <select>, accepts freeform hint.
+      expect(container.querySelector(".peers-composer-bar select")).toBeNull();
+      const askTab = container.querySelectorAll<HTMLButtonElement>('.peers-composer-bar [role="tab"]')[1];
+      await act(async () => {
+        askTab.click();
+      });
+      const hintInput = container.querySelector<HTMLInputElement>(".peers-project-hint")!;
+      const chatBox = container.querySelector<HTMLTextAreaElement>(".peers-composer-row textarea")!;
+      await act(async () => {
+        const inputSet = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        inputSet.call(hintInput, "backend-api");
+        hintInput.dispatchEvent(new Event("input", { bubbles: true }));
+        const areaSet = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+        areaSet.call(chatBox, "What auth scheme?");
+        chatBox.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>(".peers-composer-row button.primary")!.click();
+      });
+      expect(sendMessage).toHaveBeenCalledWith("peer-2", "ask", "What auth scheme?", "backend-api", null);
+
+      // Dirty addrInput survives beacon refreshes.
+      const addrInput = container.querySelector<HTMLInputElement>("#peer-addr-input")!;
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        setter.call(addrInput, "192.168.1.77:47420");
+        addrInput.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const refreshedLan: LanSnapshot = {
+        ...lan,
+        revision: 2,
+        peers: [{ ...lan.peers[0], addrs: ["192.168.1.22:47420"] }],
+      };
+      await act(async () =>
+        root.render(
+          <PeersView
+            snap={sampleSnap}
+            lan={refreshedLan}
+            loading={false}
+            onRefresh={onRefresh}
+            onConfirm={vi.fn()}
+            onError={vi.fn()}
+          />,
+        ),
+      );
+      expect(container.querySelector<HTMLInputElement>("#peer-addr-input")!.value).toBe("192.168.1.77:47420");
+
+      // Editing draft recomputes redaction warnings dynamically and persists across unmount/remount.
+      const draftBox = container.querySelector<HTMLTextAreaElement>(".lan-draft-textarea")!;
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+        setter.call(draftBox, "See /Users/alice/.ssh/id_rsa and ghp_0123456789abcdefghij012345");
+        draftBox.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(container.querySelector(".lan-redaction-banner")).not.toBeNull();
+      expect(container.textContent).toContain("API key, token, or credential");
+      expect(container.textContent).toContain("~/.ssh or ~/.duolo");
+
+      // Unmount and remount retains edited draft and recomputes warnings.
+      await act(async () => root.render(<div />));
+      await act(async () =>
+        root.render(
+          <PeersView
+            snap={sampleSnap}
+            lan={refreshedLan}
+            loading={false}
+            onRefresh={onRefresh}
+            onConfirm={vi.fn()}
+            onError={vi.fn()}
+          />,
+        ),
+      );
+      expect(container.querySelector<HTMLTextAreaElement>(".lan-draft-textarea")!.value).toBe(
+        "See /Users/alice/.ssh/id_rsa and ghp_0123456789abcdefghij012345",
+      );
+
+      // Removing sensitive text clears redaction banner.
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+        setter.call(container.querySelector<HTMLTextAreaElement>(".lan-draft-textarea")!, "Auth uses JWT tokens.");
+        container.querySelector<HTMLTextAreaElement>(".lan-draft-textarea")!.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(container.querySelector(".lan-redaction-banner")).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
   });
 });

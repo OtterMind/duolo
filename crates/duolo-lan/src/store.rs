@@ -1,11 +1,14 @@
 //! Persistent storage under `<data_dir>/lan/` using atomic writes from `duolo_core::store`.
 
 use std::collections::{HashMap, HashSet};
+use std::fs::{OpenOptions, TryLockError};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use duolo_core::store::{load_json, save_json, save_private_json};
+use duolo_core::FileLock;
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::{sanitize_file_name, LanIdentity};
@@ -15,6 +18,52 @@ use crate::types::{DeliveryStatus, ExchangeKind, LanConfig, LanExchange, PeerRec
 
 const DEDUP_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 const DEDUP_MAX_ENTRIES: usize = 10_000;
+const DEDUP_PER_PEER_MAX: usize = 2_048;
+
+/// Exclusive process lock guarding `<lan_dir>/lan.lock` for the single long-lived LAN owner.
+#[derive(Debug)]
+pub struct LanOwnerLock {
+    _lock: Option<FileLock>,
+}
+
+/// Attempts to acquire `<lan_dir>/lan.lock` exclusively without blocking.
+///
+/// Returns `Ok(None)` when another running process currently holds the lock.
+pub fn try_acquire_lan_lock(lan_dir: &Path) -> Result<Option<LanOwnerLock>, LanError> {
+    std::fs::create_dir_all(lan_dir)?;
+    let lock_path = LanPaths::new(lan_dir).lock_file();
+    let file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&lock_path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(LanOwnerLock { _lock: Some(FileLock::held(file)) })),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(err)) if err.kind() == io::ErrorKind::Unsupported => {
+            Ok(Some(LanOwnerLock { _lock: None }))
+        }
+        Err(TryLockError::Error(err)) => Err(LanError::Io(err)),
+    }
+}
+
+/// Returns `true` if another process currently holds `<lan_dir>/lan.lock` (strictly read-only probe).
+pub fn is_lan_locked(lan_dir: &Path) -> Result<bool, LanError> {
+    let lock_path = LanPaths::new(lan_dir).lock_file();
+    if !lock_path.exists() {
+        return Ok(false);
+    }
+    let file = match OpenOptions::new().read(true).write(true).open(&lock_path) {
+        Ok(f) => f,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(LanError::Io(err)),
+    };
+    match file.try_lock() {
+        Ok(()) => {
+            let _ = file.unlock();
+            Ok(false)
+        }
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Error(err)) if err.kind() == io::ErrorKind::Unsupported => Ok(false),
+        Err(TryLockError::Error(err)) => Err(LanError::Io(err)),
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct LanPaths {
@@ -24,6 +73,10 @@ pub struct LanPaths {
 impl LanPaths {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
+    }
+
+    pub fn lock_file(&self) -> PathBuf {
+        self.root.join("lan.lock")
     }
 
     pub fn identity_file(&self) -> PathBuf {
@@ -145,12 +198,14 @@ pub struct DedupEntry {
     pub peer_id: String,
     pub message_id: String,
     pub received_at: u64,
+    pub counter: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DedupFile {
     pub seen: Vec<DedupEntry>,
+    pub peer_floors: HashMap<String, u64>,
 }
 
 impl DedupFile {
@@ -158,7 +213,15 @@ impl DedupFile {
         self.seen.iter().any(|e| e.peer_id == peer_id && e.message_id == message_id)
     }
 
+    pub fn peer_floor(&self, peer_id: &str) -> u64 {
+        self.peer_floors.get(peer_id).copied().unwrap_or(0)
+    }
+
     pub fn insert(&mut self, peer_id: &str, message_id: &str, now_ms: u64) -> bool {
+        self.insert_with_counter(peer_id, message_id, 0, now_ms)
+    }
+
+    pub fn insert_with_counter(&mut self, peer_id: &str, message_id: &str, counter: u64, now_ms: u64) -> bool {
         if self.contains(peer_id, message_id) {
             return false;
         }
@@ -166,17 +229,77 @@ impl DedupFile {
             peer_id: peer_id.to_string(),
             message_id: message_id.to_string(),
             received_at: now_ms,
+            counter,
         });
         self.prune(now_ms);
         true
     }
 
-    pub fn prune(&mut self, now_ms: u64) {
-        self.seen.retain(|e| now_ms.saturating_sub(e.received_at) <= DEDUP_TTL_MS);
-        if self.seen.len() > DEDUP_MAX_ENTRIES {
-            let excess = self.seen.len() - DEDUP_MAX_ENTRIES;
-            self.seen.drain(0..excess);
+    /// Removes dedup receipts whose inbound exchange is not durably present on disk.
+    pub fn reconcile_with_exchanges(&mut self, inbound_ids: &HashSet<(String, String)>) -> bool {
+        let before = self.seen.len();
+        self.seen.retain(|e| inbound_ids.contains(&(e.peer_id.clone(), e.message_id.clone())));
+        self.seen.len() != before
+    }
+
+    fn advance_floor(&mut self, peer_id: &str, counter: u64) {
+        if counter == 0 {
+            return;
         }
+        let entry = self.peer_floors.entry(peer_id.to_string()).or_insert(0);
+        *entry = (*entry).max(counter);
+    }
+
+    pub fn prune(&mut self, now_ms: u64) {
+        let mut evicted: Vec<(String, u64)> = Vec::new();
+        let mut kept = Vec::with_capacity(self.seen.len());
+        for entry in std::mem::take(&mut self.seen) {
+            if now_ms.saturating_sub(entry.received_at) <= DEDUP_TTL_MS {
+                kept.push(entry);
+            } else {
+                evicted.push((entry.peer_id, entry.counter));
+            }
+        }
+        for (peer_id, counter) in evicted {
+            self.advance_floor(&peer_id, counter);
+        }
+
+        // Enforce per-peer cap first so one noisy peer cannot evict another peer's recent window.
+        let mut per_peer_counts: HashMap<String, usize> = HashMap::new();
+        for entry in &kept {
+            *per_peer_counts.entry(entry.peer_id.clone()).or_insert(0) += 1;
+        }
+        if per_peer_counts.values().any(|&c| c > DEDUP_PER_PEER_MAX) {
+            let mut overage: HashMap<String, usize> = per_peer_counts
+                .into_iter()
+                .filter_map(|(k, c)| (c > DEDUP_PER_PEER_MAX).then_some((k, c - DEDUP_PER_PEER_MAX)))
+                .collect();
+            let mut next = Vec::with_capacity(kept.len());
+            let mut peer_evicted: Vec<(String, u64)> = Vec::new();
+            for entry in kept {
+                if let Some(drop_n) = overage.get_mut(&entry.peer_id) {
+                    if *drop_n > 0 {
+                        *drop_n -= 1;
+                        peer_evicted.push((entry.peer_id, entry.counter));
+                        continue;
+                    }
+                }
+                next.push(entry);
+            }
+            for (peer_id, counter) in peer_evicted {
+                self.advance_floor(&peer_id, counter);
+            }
+            kept = next;
+        }
+
+        if kept.len() > DEDUP_MAX_ENTRIES {
+            let excess = kept.len() - DEDUP_MAX_ENTRIES;
+            let global_evicted: Vec<(String, u64)> = kept.drain(0..excess).map(|e| (e.peer_id, e.counter)).collect();
+            for (peer_id, counter) in global_evicted {
+                self.advance_floor(&peer_id, counter);
+            }
+        }
+        self.seen = kept;
     }
 }
 

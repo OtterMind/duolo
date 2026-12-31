@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use base64::engine::general_purpose::STANDARD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
@@ -513,6 +513,28 @@ pub fn unique_download_path(dir: &Path, sanitized_name: &str) -> std::path::Path
 pub fn decode_key32(b64: &str) -> Result<[u8; 32], LanError> {
     let bytes = decode_b64(b64)?;
     bytes.try_into().map_err(|_| LanError::CryptoFailed("expected 32-byte key".into()))
+}
+
+pub fn encode_key32_url(bytes: &[u8; 32]) -> String {
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+pub fn decode_key32_url_or_hex(raw: &str) -> Result<[u8; 32], LanError> {
+    let trimmed = raw.trim();
+    if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let mut out = [0u8; 32];
+        for (i, chunk) in trimmed.as_bytes().chunks_exact(2).enumerate() {
+            let s = std::str::from_utf8(chunk).map_err(|_| LanError::CryptoFailed("invalid hex key".into()))?;
+            out[i] = u8::from_str_radix(s, 16).map_err(|_| LanError::CryptoFailed("invalid hex key".into()))?;
+        }
+        return Ok(out);
+    }
+    if let Ok(bytes) = URL_SAFE_NO_PAD.decode(trimmed) {
+        if let Ok(arr) = <[u8; 32]>::try_from(bytes) {
+            return Ok(arr);
+        }
+    }
+    decode_key32(trimmed)
 }
 
 pub fn decode_nonce4(b64: &str) -> Result<[u8; 4], LanError> {

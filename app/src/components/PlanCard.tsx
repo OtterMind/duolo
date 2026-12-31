@@ -248,7 +248,9 @@ function ActionRow({
   onOpenTask(id: number): void;
 }) {
   const t = useT();
+  const [expanded, setExpanded] = useState(false);
   const risky = a.risk === "hard" || a.risk === "external";
+  const hasPreview = Boolean(a.detail || a.reason);
   const mark =
     a.status === "done" ? (
       <Check size={13} strokeWidth={2.2} className="plan-action-done" />
@@ -265,7 +267,7 @@ function ActionRow({
       <span className="plan-no">{mark}</span>
       <div className="plan-item-main">
         <div className="plan-item-title">
-          <span className="ellipsis" title={a.title}>
+          <span className={expanded ? undefined : "ellipsis"} title={a.title}>
             {a.title}
           </span>
           {a.task != null && (
@@ -281,10 +283,27 @@ function ActionRow({
               {t(RISK_TEXT[a.risk].name)}
             </span>
           )}
-          {a.detail && <span className="ellipsis">{a.detail}</span>}
-          {a.reason && <span className="plan-reason ellipsis">{a.reason}</span>}
+          {!expanded && a.detail && <span className="ellipsis">{a.detail}</span>}
+          {!expanded && a.reason && <span className="plan-reason ellipsis">{a.reason}</span>}
           {a.status === "skipped" && <span>{t("plan.skipped")}</span>}
+          {hasPreview && (
+            <button
+              type="button"
+              className="plan-detail-toggle"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((prev) => !prev)}
+            >
+              {t(expanded ? "plan.hideDetails" : "plan.showDetails")}
+            </button>
+          )}
         </div>
+        {expanded && hasPreview && (
+          <div className="plan-action-preview">
+            <div className="plan-action-preview-title">{a.title}</div>
+            {a.detail && <div className="plan-action-preview-detail">{a.detail}</div>}
+            {a.reason && <div className="plan-action-preview-reason">{a.reason}</div>}
+          </div>
+        )}
         {a.note && a.status !== "skipped" && <div className={`plan-action-note ${a.status === "failed" ? "is-failed" : ""}`}>{a.note}</div>}
       </div>
     </div>

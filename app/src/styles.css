@@ -8117,6 +8117,43 @@ button.dropzone.is-over:hover:not(:disabled) {
 .plan-action-note.is-failed {
   color: var(--danger-text);
 }
+.plan-detail-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--brand);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.plan-detail-toggle:hover {
+  text-decoration: underline;
+}
+.plan-action-preview {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--sunken);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.plan-action-preview-title {
+  font-weight: 500;
+  color: var(--text-strong);
+}
+.plan-action-preview-detail {
+  color: var(--text);
+}
+.plan-action-preview-reason {
+  color: var(--muted);
+}
 .plan-card.is-direct .plan-head {
   padding-top: 8px;
   padding-bottom: 8px;
@@ -11159,13 +11196,33 @@ html[data-page-hidden] :is(
   gap: 8px;
   flex-wrap: wrap;
 }
-.peers-composer-bar select {
+.peers-composer-bar select,
+.peers-project-hint {
   padding: 4px 8px;
   border-radius: 6px;
   border: 1px solid var(--line-strong);
   background: var(--input);
   color: var(--text);
   font: 12px var(--sans);
+}
+.peers-project-hint {
+  min-width: 170px;
+}
+.peers-project-hint:focus {
+  outline: none;
+  border-color: var(--focus);
+}
+.peers-error-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(var(--danger-rgb), 0.3);
+  background: rgba(var(--danger-rgb), 0.08);
+  color: var(--danger-text);
+  font-size: 13px;
 }
 .peers-composer-row {
   display: flex;

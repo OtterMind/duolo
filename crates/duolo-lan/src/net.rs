@@ -2,12 +2,30 @@
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
-use std::process::Command;
 
+use duolo_core::process::command;
+
+use crate::crypto::decode_key32_url_or_hex;
 use crate::error::LanError;
 
-const VIRTUAL_IFACE_PREFIXES: &[&str] =
-    &["docker", "veth", "br-", "tailscale", "utun", "tun", "tap", "clash", "wg", "vmnet", "vboxnet", "lo"];
+const VIRTUAL_IFACE_PREFIXES: &[&str] = &[
+    "docker",
+    "veth",
+    "br-",
+    "tailscale",
+    "utun",
+    "tun",
+    "tap",
+    "clash",
+    "wg",
+    "vmnet",
+    "vboxnet",
+    "vethernet",
+    "virbr",
+    "podman",
+    "zt",
+    "lo",
+];
 
 /// Returns filtered, deterministically ordered candidate LAN IPs for advertising in `BotCard`.
 pub fn candidate_ips() -> Vec<String> {
@@ -25,6 +43,19 @@ pub fn candidate_ips() -> Vec<String> {
     }
 
     sort_and_dedup_ips(ips, primary_v4)
+}
+
+/// Returns candidate LAN IPs matching the socket address family of `bind_ip`.
+pub fn candidate_ips_for_bind(bind_ip: IpAddr) -> Vec<String> {
+    let want_v4 = bind_ip.is_ipv4();
+    let mut ips: Vec<IpAddr> = enumerate_os_interfaces().into_iter().filter(|ip| ip.is_ipv4() == want_v4).collect();
+    let primary = probe_primary_ip(!want_v4).filter(|ip| ip.is_ipv4() == want_v4);
+    if ips.is_empty() {
+        if let Some(ip) = primary {
+            ips.push(ip);
+        }
+    }
+    sort_and_dedup_ips(ips, if want_v4 { primary } else { None })
 }
 
 pub fn is_virtual_or_loopback_iface(name: &str) -> bool {
@@ -83,7 +114,7 @@ fn probe_primary_ip(ipv6: bool) -> Option<IpAddr> {
 fn enumerate_os_interfaces() -> Vec<IpAddr> {
     #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
     {
-        if let Ok(out) = Command::new("ifconfig").output() {
+        if let Ok(out) = command("ifconfig").output() {
             if out.status.success() {
                 return parse_ifconfig(&String::from_utf8_lossy(&out.stdout));
             }
@@ -91,12 +122,12 @@ fn enumerate_os_interfaces() -> Vec<IpAddr> {
     }
     #[cfg(target_os = "linux")]
     {
-        if let Ok(out) = Command::new("ip").args(["-o", "addr", "show"]).output() {
+        if let Ok(out) = command("ip").args(["-o", "addr", "show"]).output() {
             if out.status.success() {
                 return parse_ip_addr_oneline(&String::from_utf8_lossy(&out.stdout));
             }
         }
-        if let Ok(out) = Command::new("ifconfig").output() {
+        if let Ok(out) = command("ifconfig").output() {
             if out.status.success() {
                 return parse_ifconfig(&String::from_utf8_lossy(&out.stdout));
             }
@@ -104,7 +135,7 @@ fn enumerate_os_interfaces() -> Vec<IpAddr> {
     }
     #[cfg(windows)]
     {
-        if let Ok(out) = Command::new("netsh").args(["interface", "ip", "show", "addresses"]).output() {
+        if let Ok(out) = command("netsh").args(["interface", "ip", "show", "addresses"]).output() {
             if out.status.success() {
                 return parse_netsh_addresses(&String::from_utf8_lossy(&out.stdout));
             }
@@ -242,17 +273,27 @@ pub fn format_candidate_addrs(ips: &[String], port: u16) -> Vec<String> {
     ips.iter().filter_map(|raw| raw.parse::<IpAddr>().ok()).map(|ip| SocketAddr::new(ip, port).to_string()).collect()
 }
 
-/// Parses either `"<addrs> <6-digit code>"` or `"duolo-lan://invite?addrs=...&code=..."` (with optional code override).
-pub fn parse_invite_input(payload: &str, code_override: Option<&str>) -> Result<(Vec<String>, String), LanError> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedInvite {
+    pub addrs: Vec<String>,
+    pub code: String,
+    pub inviter_ed_pk: [u8; 32],
+}
+
+/// Parses `"<addrs> <6-digit code> <pk>"` or `"duolo-lan://invite?addrs=...&code=...&pk=..."`
+/// (with optional code override). Requires the pinned inviter Ed25519 public key `pk`.
+pub fn parse_invite_input(payload: &str, code_override: Option<&str>) -> Result<ParsedInvite, LanError> {
     let trimmed = payload.trim();
     if let Some(query) = trimmed.strip_prefix("duolo-lan://invite?") {
         let mut addrs_raw = None;
         let mut code_raw = None;
+        let mut pk_raw = None;
         for pair in query.split('&') {
             if let Some((k, v)) = pair.split_once('=') {
                 match k {
                     "addrs" => addrs_raw = Some(v),
                     "code" => code_raw = Some(v),
+                    "pk" => pk_raw = Some(v),
                     _ => {}
                 }
             }
@@ -264,27 +305,31 @@ pub fn parse_invite_input(payload: &str, code_override: Option<&str>) -> Result<
             .or(code_raw)
             .ok_or_else(|| LanError::InvalidInvite("missing 6-digit code".into()))?;
         validate_6digit_code(code)?;
-        return Ok((addrs, code.to_string()));
+        let pk_str = pk_raw.ok_or_else(|| LanError::InvalidInvite("missing inviter public key (pk)".into()))?;
+        let inviter_ed_pk = decode_key32_url_or_hex(pk_str)
+            .map_err(|_| LanError::InvalidInvite("invalid inviter public key".into()))?;
+        return Ok(ParsedInvite { addrs, code: code.to_string(), inviter_ed_pk });
     }
 
     let tokens: Vec<&str> = trimmed.split_whitespace().collect();
-    match (tokens.as_slice(), code_override.map(str::trim).filter(|c| !c.is_empty())) {
-        ([addrs_str, code_str], None) => {
+    let code_override = code_override.map(str::trim).filter(|c| !c.is_empty());
+    match (tokens.as_slice(), code_override) {
+        ([addrs_str, code_str, pk_str], None) => {
             let addrs = parse_target_addrs(addrs_str)?;
             validate_6digit_code(code_str)?;
-            Ok((addrs, code_str.to_string()))
+            let inviter_ed_pk = decode_key32_url_or_hex(pk_str)
+                .map_err(|_| LanError::InvalidInvite("invalid inviter public key".into()))?;
+            Ok(ParsedInvite { addrs, code: code_str.to_string(), inviter_ed_pk })
         }
-        ([addrs_str], Some(code_str)) => {
+        ([addrs_str, _, pk_str], Some(code_str)) | ([addrs_str, pk_str], Some(code_str)) => {
             let addrs = parse_target_addrs(addrs_str)?;
             validate_6digit_code(code_str)?;
-            Ok((addrs, code_str.to_string()))
+            let inviter_ed_pk = decode_key32_url_or_hex(pk_str)
+                .map_err(|_| LanError::InvalidInvite("invalid inviter public key".into()))?;
+            Ok(ParsedInvite { addrs, code: code_str.to_string(), inviter_ed_pk })
         }
-        ([addrs_str, _], Some(code_str)) => {
-            let addrs = parse_target_addrs(addrs_str)?;
-            validate_6digit_code(code_str)?;
-            Ok((addrs, code_str.to_string()))
-        }
-        _ => Err(LanError::InvalidInvite("expected '<ip:port> <6-digit code>'".into())),
+        ([_, _], None) => Err(LanError::InvalidInvite("missing inviter public key (pk)".into())),
+        _ => Err(LanError::InvalidInvite("expected '<ip:port> <6-digit code> <pk>'".into())),
     }
 }
 
@@ -351,12 +396,37 @@ en1: flags=8863<UP,BROADCAST,RUNNING> mtu 1500
 
     #[test]
     fn parses_copyable_and_qr_invite_payloads() {
-        let (addrs, code) = parse_invite_input("192.168.1.10:47421,10.0.0.4:47421 042918", None).unwrap();
-        assert_eq!(addrs, vec!["192.168.1.10:47421", "10.0.0.4:47421"]);
-        assert_eq!(code, "042918");
+        let pk = crate::crypto::encode_key32_url(&[7u8; 32]);
+        let parsed = parse_invite_input(&format!("192.168.1.10:47421,10.0.0.4:47421 042918 {pk}"), None).unwrap();
+        assert_eq!(parsed.addrs, vec!["192.168.1.10:47421", "10.0.0.4:47421"]);
+        assert_eq!(parsed.code, "042918");
+        assert_eq!(parsed.inviter_ed_pk, [7u8; 32]);
 
-        let (addrs, code) = parse_invite_input("duolo-lan://invite?addrs=127.0.0.1:47421&code=654321", None).unwrap();
-        assert_eq!(addrs, vec!["127.0.0.1:47421"]);
-        assert_eq!(code, "654321");
+        let parsed =
+            parse_invite_input(&format!("duolo-lan://invite?addrs=127.0.0.1:47421&code=654321&pk={pk}"), None).unwrap();
+        assert_eq!(parsed.addrs, vec!["127.0.0.1:47421"]);
+        assert_eq!(parsed.code, "654321");
+        assert_eq!(parsed.inviter_ed_pk, [7u8; 32]);
+
+        assert!(parse_invite_input("127.0.0.1:47421 654321", None).is_err());
+        assert!(parse_invite_input("duolo-lan://invite?addrs=127.0.0.1:47421&code=654321", None).is_err());
+    }
+
+    #[test]
+    fn filters_windows_virtual_ifaces_and_ipv4_bind_family() {
+        let sample = "\
+Configuration for interface \"vEthernet (WSL)\"
+    IP Address:                           172.25.16.1
+Configuration for interface \"Ethernet\"
+    IP Address:                           192.168.1.50
+";
+        assert_eq!(parse_netsh_addresses(sample), vec![IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50))]);
+        assert!(is_virtual_or_loopback_iface("vEthernet (Default Switch)"));
+        assert!(is_virtual_or_loopback_iface("virbr0"));
+        assert!(is_virtual_or_loopback_iface("podman0"));
+        assert!(is_virtual_or_loopback_iface("ztmos42"));
+
+        let v4_only = candidate_ips_for_bind(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        assert!(v4_only.iter().all(|s| s.parse::<IpAddr>().is_ok_and(|ip| ip.is_ipv4())));
     }
 }

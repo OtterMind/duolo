@@ -487,6 +487,54 @@ pub enum UserError {
     /// A download's SHA-256 isn't the one the release states.
     #[error("{file} didn't download correctly")]
     ChecksumMismatch { file: String },
+    #[error("LAN peer service is disabled")]
+    LanDisabled,
+    #[error("LAN peer {peer} not found")]
+    LanPeerNotFound { peer: String },
+    #[error("LAN peer {peer} has been unpaired")]
+    LanPeerRevoked { peer: String },
+    #[error("LAN peer {peer} is unreachable")]
+    LanPeerUnreachable { peer: String },
+    #[error("invalid peer address: {detail}")]
+    LanInvalidAddress { detail: String },
+    #[error("invalid invite payload: {detail}")]
+    LanInvalidInvite { detail: String },
+    #[error("invite has expired or is no longer active")]
+    LanInviteExpired,
+    #[error("invite locked after too many failed attempts")]
+    LanInviteLocked,
+    #[error("invalid invite code")]
+    LanInvalidCode,
+    #[error("pairing request {request} not found or expired")]
+    LanPairRequestNotFound { request: String },
+    #[error("cryptographic signature verification failed")]
+    LanSignatureInvalid,
+    #[error("file checksum verification failed")]
+    LanChecksumMismatch,
+    #[error("file size {size} bytes exceeds maximum {max} bytes")]
+    LanFileTooLarge { size: u64, max: u64 },
+    #[error("LAN exchange {exchange} not found")]
+    LanExchangeNotFound { exchange: String },
+    #[error("LAN exchange {exchange} is already resolved")]
+    LanExchangeResolved { exchange: String },
+    #[error("this LAN action requires the running Duolo desktop app or host")]
+    LanHostRequired,
+    #[error("another Duolo process already owns the LAN service")]
+    LanAlreadyRunning,
+    #[error("invalid LAN message kind: {kind}")]
+    LanInvalidExchangeKind { kind: String },
+    #[error("no projects are shared in LAN settings")]
+    LanNoAllowedProjects,
+    #[error("project {project} is not shared in LAN settings")]
+    LanProjectNotAllowed { project: String },
+    #[error("none of the shared LAN projects exist in this workspace")]
+    LanAllowedProjectsMissing,
+    #[error("no read-only agent CLI is installed for LAN investigation")]
+    LanNoReadOnlyAgent,
+    #[error("LAN investigation timed out after {seconds}s")]
+    LanTriageTimedOut { seconds: u64 },
+    #[error("LAN investigation failed: {detail}")]
+    LanTriageFailed { detail: String },
 }
 
 impl UserError {
@@ -699,6 +747,30 @@ impl UserError {
             Self::WslNoGlibc { .. } => "wslNoGlibc",
             Self::DownloadFailed { .. } => "downloadFailed",
             Self::ChecksumMismatch { .. } => "checksumMismatch",
+            Self::LanDisabled => "lanDisabled",
+            Self::LanPeerNotFound { .. } => "lanPeerNotFound",
+            Self::LanPeerRevoked { .. } => "lanPeerRevoked",
+            Self::LanPeerUnreachable { .. } => "lanPeerUnreachable",
+            Self::LanInvalidAddress { .. } => "lanInvalidAddress",
+            Self::LanInvalidInvite { .. } => "lanInvalidInvite",
+            Self::LanInviteExpired => "lanInviteExpired",
+            Self::LanInviteLocked => "lanInviteLocked",
+            Self::LanInvalidCode => "lanInvalidCode",
+            Self::LanPairRequestNotFound { .. } => "lanPairRequestNotFound",
+            Self::LanSignatureInvalid => "lanSignatureInvalid",
+            Self::LanChecksumMismatch => "lanChecksumMismatch",
+            Self::LanFileTooLarge { .. } => "lanFileTooLarge",
+            Self::LanExchangeNotFound { .. } => "lanExchangeNotFound",
+            Self::LanExchangeResolved { .. } => "lanExchangeResolved",
+            Self::LanHostRequired => "lanHostRequired",
+            Self::LanAlreadyRunning => "lanAlreadyRunning",
+            Self::LanInvalidExchangeKind { .. } => "lanInvalidExchangeKind",
+            Self::LanNoAllowedProjects => "lanNoAllowedProjects",
+            Self::LanProjectNotAllowed { .. } => "lanProjectNotAllowed",
+            Self::LanAllowedProjectsMissing => "lanAllowedProjectsMissing",
+            Self::LanNoReadOnlyAgent => "lanNoReadOnlyAgent",
+            Self::LanTriageTimedOut { .. } => "lanTriageTimedOut",
+            Self::LanTriageFailed { .. } => "lanTriageFailed",
         }
     }
 
@@ -994,6 +1066,33 @@ impl UserError {
             Self::RewindFailed { reason } | Self::RewindFilesFailed { reason } => {
                 params.insert("reason", reason.clone());
             }
+            Self::LanPeerNotFound { peer } | Self::LanPeerRevoked { peer } | Self::LanPeerUnreachable { peer } => {
+                params.insert("peer", peer.clone());
+            }
+            Self::LanInvalidAddress { detail }
+            | Self::LanInvalidInvite { detail }
+            | Self::LanTriageFailed { detail } => {
+                params.insert("detail", detail.clone());
+            }
+            Self::LanPairRequestNotFound { request } => {
+                params.insert("request", request.clone());
+            }
+            Self::LanFileTooLarge { size, max } => {
+                params.insert("size", size.to_string());
+                params.insert("max", max.to_string());
+            }
+            Self::LanExchangeNotFound { exchange } | Self::LanExchangeResolved { exchange } => {
+                params.insert("exchange", exchange.clone());
+            }
+            Self::LanInvalidExchangeKind { kind } => {
+                params.insert("kind", kind.clone());
+            }
+            Self::LanProjectNotAllowed { project } => {
+                params.insert("project", project.clone());
+            }
+            Self::LanTriageTimedOut { seconds } => {
+                params.insert("seconds", seconds.to_string());
+            }
             _ => {}
         }
         params
@@ -1227,6 +1326,30 @@ mod tests {
             UserError::WslNoGlibc { distro: "d".into() },
             UserError::DownloadFailed { url: "u".into(), detail: "x".into() },
             UserError::ChecksumMismatch { file: "f".into() },
+            UserError::LanDisabled,
+            UserError::LanPeerNotFound { peer: "p".into() },
+            UserError::LanPeerRevoked { peer: "p".into() },
+            UserError::LanPeerUnreachable { peer: "p".into() },
+            UserError::LanInvalidAddress { detail: "d".into() },
+            UserError::LanInvalidInvite { detail: "d".into() },
+            UserError::LanInviteExpired,
+            UserError::LanInviteLocked,
+            UserError::LanInvalidCode,
+            UserError::LanPairRequestNotFound { request: "r".into() },
+            UserError::LanSignatureInvalid,
+            UserError::LanChecksumMismatch,
+            UserError::LanFileTooLarge { size: 10, max: 5 },
+            UserError::LanExchangeNotFound { exchange: "e".into() },
+            UserError::LanExchangeResolved { exchange: "e".into() },
+            UserError::LanHostRequired,
+            UserError::LanAlreadyRunning,
+            UserError::LanInvalidExchangeKind { kind: "k".into() },
+            UserError::LanNoAllowedProjects,
+            UserError::LanProjectNotAllowed { project: "p".into() },
+            UserError::LanAllowedProjectsMissing,
+            UserError::LanNoReadOnlyAgent,
+            UserError::LanTriageTimedOut { seconds: 30 },
+            UserError::LanTriageFailed { detail: "d".into() },
         ];
         for err in all {
             let key = format!("error.{}", err.code());

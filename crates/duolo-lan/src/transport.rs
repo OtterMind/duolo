@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
@@ -128,7 +128,7 @@ impl DirectLanTransport {
             if let Ok(mut stream) = connect_with_timeout(addr).await {
                 let req = format!("GET /v1/card HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
                 if timeout(REQUEST_TIMEOUT, stream.write_all(req.as_bytes())).await.is_ok() {
-                    if let Ok((status, _)) = read_http_response(&mut stream).await {
+                    if let Ok(Ok((status, _))) = timeout(REQUEST_TIMEOUT, read_http_response(&mut stream)).await {
                         if status == 200 {
                             return Some(addr.clone());
                         }
@@ -237,22 +237,27 @@ async fn stream_encrypted_file(
     file_key: &[u8; 32],
     base_nonce_prefix: [u8; 4],
 ) -> Result<WireAck, LanError> {
+    let meta = std::fs::metadata(file_path)?;
+    if !meta.is_file() {
+        return Err(LanError::InvalidFileName("source path is not a regular file".into()));
+    }
     let env_bytes = serde_json::to_vec(offer).map_err(|e| LanError::Transport(e.to_string()))?;
     let num_chunks = if file_size == 0 { 1 } else { file_size.div_ceil(FILE_CHUNK_SIZE as u64) };
     let body_len = 4u64 + env_bytes.len() as u64 + num_chunks * (4 + 8 + 1 + AEAD_TAG_LEN as u64) + file_size;
 
     let mut file = File::open(file_path)?;
-    let mut stream = connect_with_timeout(addr).await?;
+    let stream = connect_with_timeout(addr).await?;
+    let (mut rd, mut wr) = tokio::io::split(stream);
     let head = format!(
         "POST /v1/file HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/octet-stream\r\nContent-Length: {body_len}\r\nConnection: close\r\n\r\n"
     );
 
-    timeout(STREAM_TIMEOUT, async {
-        stream.write_all(head.as_bytes()).await?;
+    let write_fut = timeout(STREAM_TIMEOUT, async {
+        wr.write_all(head.as_bytes()).await?;
         let env_len =
             u32::try_from(env_bytes.len()).map_err(|_| LanError::Transport("envelope header too large".into()))?;
-        stream.write_all(&env_len.to_be_bytes()).await?;
-        stream.write_all(&env_bytes).await?;
+        wr.write_all(&env_len.to_be_bytes()).await?;
+        wr.write_all(&env_bytes).await?;
 
         let mut buf = vec![0u8; FILE_CHUNK_SIZE];
         let mut remaining = file_size;
@@ -260,7 +265,7 @@ async fn stream_encrypted_file(
 
         if file_size == 0 {
             let sealed = seal_file_chunk(file_key, &base_nonce_prefix, transfer_id, 0, true, &[])?;
-            write_chunk_frame(&mut stream, 0, true, &sealed).await?;
+            write_chunk_frame(&mut wr, 0, true, &sealed).await?;
         } else {
             while remaining > 0 {
                 let to_read = usize::try_from(remaining.min(FILE_CHUNK_SIZE as u64)).unwrap_or(FILE_CHUNK_SIZE);
@@ -272,19 +277,40 @@ async fn stream_encrypted_file(
                 let is_final = remaining == 0;
                 let sealed =
                     seal_file_chunk(file_key, &base_nonce_prefix, transfer_id, chunk_index, is_final, &buf[..n])?;
-                write_chunk_frame(&mut stream, chunk_index, is_final, &sealed).await?;
+                write_chunk_frame(&mut wr, chunk_index, is_final, &sealed).await?;
                 chunk_index += 1;
             }
         }
-        stream.flush().await?;
+        wr.flush().await?;
         Ok::<(), LanError>(())
-    })
-    .await
-    .map_err(|_| LanError::Transport(format!("file stream timeout to {addr}")))??;
+    });
 
-    let (status, resp_body) = timeout(REQUEST_TIMEOUT, read_http_response(&mut stream))
-        .await
-        .map_err(|_| LanError::Transport(format!("read ack timeout from {addr}")))??;
+    tokio::pin!(write_fut);
+    let read_fut = read_http_response(&mut rd);
+    tokio::pin!(read_fut);
+
+    let (status, resp_body) = tokio::select! {
+        resp = &mut read_fut => {
+            resp?
+        }
+        write_res = &mut write_fut => {
+            match write_res {
+                Ok(Ok(())) => {
+                    timeout(REQUEST_TIMEOUT, &mut read_fut)
+                        .await
+                        .map_err(|_| LanError::Transport(format!("read ack timeout from {addr}")))??
+                }
+                Ok(Err(write_err)) => {
+                    if let Ok(Ok(resp)) = timeout(Duration::from_secs(2), &mut read_fut).await {
+                        resp
+                    } else {
+                        return Err(write_err);
+                    }
+                }
+                Err(_) => return Err(LanError::Transport(format!("file stream timeout to {addr}"))),
+            }
+        }
+    };
 
     if !(200..300).contains(&status) {
         return Err(map_http_error(status, &resp_body));
@@ -293,8 +319,8 @@ async fn stream_encrypted_file(
         .map_err(|e| LanError::Transport(format!("invalid file ack JSON from {addr}: {e}")))
 }
 
-async fn write_chunk_frame(
-    stream: &mut TcpStream,
+async fn write_chunk_frame<W: AsyncWrite + Unpin>(
+    stream: &mut W,
     chunk_index: u64,
     is_final: bool,
     sealed: &[u8],
@@ -320,7 +346,7 @@ fn read_exact_or_eof(file: &mut File, buf: &mut [u8]) -> Result<usize, std::io::
     Ok(filled)
 }
 
-async fn read_http_response(stream: &mut TcpStream) -> Result<(u16, Vec<u8>), LanError> {
+async fn read_http_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<(u16, Vec<u8>), LanError> {
     let mut buf = Vec::with_capacity(1024);
     let mut tmp = [0u8; 2048];
     let header_end;

@@ -961,12 +961,14 @@ export interface LanExchangeView {
   filePath: string | null;
   fileSha256: string | null;
   triageStatus: LanTriageStatus;
+  triageGeneration: number;
   draftReply: string | null;
   redactionWarnings: string[];
   triageError: string | null;
 }
 
 export interface LanSnapshot {
+  revision: number;
   enabled: boolean;
   online: boolean;
   peerId: string;
@@ -2614,7 +2616,7 @@ export const api = {
   lanInvestigateExchange: (exchangeId: string) =>
     invoke<LanExchangeView>("lan_investigate_exchange", { exchangeId }),
   lanSendDraftReply: (exchangeId: string, text: string) =>
-    invoke<LanExchangeView>("lan_send_draft_reply", { exchangeId, text }),
+    invoke<LanSnapshot>("lan_send_draft_reply", { exchangeId, text }),
   lanDismissExchange: (exchangeId: string) => invoke<LanSnapshot>("lan_dismiss_exchange", { exchangeId }),
 };
 

@@ -1839,7 +1839,7 @@ pub async fn lan_send_draft_reply(
     app: AppHandle,
     exchange_id: String,
     text: String,
-) -> Res<duolo_host::lan::LanExchangeView> {
+) -> Res<duolo_host::lan::LanSnapshotView> {
     blocking(app, move |state| host::lan_send_draft_reply(&state.host, exchange_id, text)).await
 }
 

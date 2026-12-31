@@ -11,8 +11,8 @@ use uuid::Uuid;
 use x25519_dalek::{EphemeralSecret, PublicKey};
 
 use crate::crypto::{
-    derive_invite_key, derive_sas_code, open_aead_packed, random_file_cipher, random_nonce_b64, sanitize_file_name,
-    seal_aead_packed, verify_b64, verify_peer_id,
+    decode_key32, derive_invite_key, derive_sas_code, open_aead_packed, random_file_cipher, random_nonce_b64,
+    sanitize_file_name, seal_aead_packed, verify_b64, verify_peer_id,
 };
 use crate::error::LanError;
 use crate::net::{parse_invite_input, parse_target_addrs};
@@ -26,11 +26,11 @@ use crate::state::{
     invite_challenge_sig_bytes, invite_proof_sig_bytes, pair_challenge_sig_bytes, pair_decision_sig_bytes,
     pair_req_sig_bytes, LanCoreState, LanOptions, PairChallengeSig, PendingPair,
 };
-use crate::store::{now_ms, save_config, save_peers, OutboxItem};
+use crate::store::{now_ms, save_config, save_peers, try_acquire_lan_lock, LanOwnerLock, OutboxItem};
 use crate::transport::{DirectLanTransport, Transport};
 use crate::types::{
-    BotCard, DeliveryStatus, ExchangeDirection, ExchangeKind, LanConfig, LanEvent, LanExchange, LanInviteView,
-    LanSnapshot, PairRequestDirection, PairRequestView, PeerRecord, TriageStatus,
+    BotCard, DeliveryStatus, DraftReplyResult, ExchangeDirection, ExchangeKind, LanConfig, LanEvent, LanExchange,
+    LanInviteView, LanSnapshot, PairRequestDirection, PairRequestView, PeerRecord, TriageStatus,
 };
 
 const PAIR_REQUEST_TTL_MS: u64 = 10 * 60 * 1000;
@@ -44,6 +44,7 @@ pub struct LanService {
     transport: Arc<dyn Transport>,
     client: DirectLanTransport,
     cmd_tx: mpsc::UnboundedSender<ServiceCmd>,
+    enabled_tx: watch::Sender<bool>,
     outbox_wake: Arc<Notify>,
     _runtime: Arc<RuntimeGuard>,
 }
@@ -62,6 +63,7 @@ impl std::fmt::Debug for LanService {
 struct RuntimeGuard {
     shutdown_tx: Mutex<Option<watch::Sender<bool>>>,
     thread: Mutex<Option<thread::JoinHandle<()>>>,
+    owner_lock: Mutex<Option<LanOwnerLock>>,
 }
 
 impl Drop for RuntimeGuard {
@@ -72,6 +74,8 @@ impl Drop for RuntimeGuard {
         if let Some(handle) = self.thread.lock().unwrap_or_else(|p| p.into_inner()).take() {
             let _ = handle.join();
         }
+        // Release lan.lock only after the actor runtime thread has fully stopped.
+        drop(self.owner_lock.lock().unwrap_or_else(|p| p.into_inner()).take());
     }
 }
 
@@ -90,6 +94,8 @@ impl LanService {
     }
 
     pub fn start_with_transport(options: LanOptions, transport: Arc<dyn Transport>) -> Result<Self, LanError> {
+        let owner_lock = try_acquire_lan_lock(&options.data_dir)?
+            .ok_or_else(|| LanError::AlreadyRunning(options.data_dir.display().to_string()))?;
         let (event_tx, _) = broadcast::channel(256);
         let core = LanCoreState::load(options, event_tx)?;
         let initially_enabled = core.config.enabled;
@@ -97,6 +103,7 @@ impl LanService {
         let client = DirectLanTransport::new();
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let (enabled_tx, enabled_rx) = watch::channel(initially_enabled);
         let outbox_wake = Arc::new(Notify::new());
 
         let rt_state = state.clone();
@@ -109,7 +116,7 @@ impl LanService {
                 .enable_all()
                 .build()
                 .expect("failed to build duolo-lan tokio runtime");
-            rt.block_on(run_actor(rt_state, rt_transport, rt_client, rt_wake, cmd_rx, shutdown_rx));
+            rt.block_on(run_actor(rt_state, rt_transport, rt_client, rt_wake, cmd_rx, shutdown_rx, enabled_rx));
         })?;
 
         let service = Self {
@@ -117,10 +124,12 @@ impl LanService {
             transport,
             client,
             cmd_tx,
+            enabled_tx,
             outbox_wake,
             _runtime: Arc::new(RuntimeGuard {
                 shutdown_tx: Mutex::new(Some(shutdown_tx)),
                 thread: Mutex::new(Some(thread)),
+                owner_lock: Mutex::new(Some(owner_lock)),
             }),
         };
 
@@ -135,6 +144,8 @@ impl LanService {
 
     /// Async-friendly version of [`LanService::start`] for callers running inside a Tokio runtime.
     pub async fn start_async(options: LanOptions) -> Result<Self, LanError> {
+        let owner_lock = try_acquire_lan_lock(&options.data_dir)?
+            .ok_or_else(|| LanError::AlreadyRunning(options.data_dir.display().to_string()))?;
         let (event_tx, _) = broadcast::channel(256);
         let core = LanCoreState::load(options, event_tx)?;
         let initially_enabled = core.config.enabled;
@@ -142,6 +153,7 @@ impl LanService {
         let client = DirectLanTransport::new();
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let (enabled_tx, enabled_rx) = watch::channel(initially_enabled);
         let outbox_wake = Arc::new(Notify::new());
 
         let rt_state = state.clone();
@@ -154,7 +166,7 @@ impl LanService {
                 .enable_all()
                 .build()
                 .expect("failed to build duolo-lan tokio runtime");
-            rt.block_on(run_actor(rt_state, rt_transport, rt_client, rt_wake, cmd_rx, shutdown_rx));
+            rt.block_on(run_actor(rt_state, rt_transport, rt_client, rt_wake, cmd_rx, shutdown_rx, enabled_rx));
         })?;
 
         let service = Self {
@@ -162,10 +174,12 @@ impl LanService {
             transport: Arc::new(DirectLanTransport::new()),
             client,
             cmd_tx,
+            enabled_tx,
             outbox_wake,
             _runtime: Arc::new(RuntimeGuard {
                 shutdown_tx: Mutex::new(Some(shutdown_tx)),
                 thread: Mutex::new(Some(thread)),
+                owner_lock: Mutex::new(Some(owner_lock)),
             }),
         };
 
@@ -206,6 +220,29 @@ impl LanService {
             .cloned()
     }
 
+    pub fn begin_triage(&self, exchange_id: &str) -> Result<(LanExchange, u64), LanError> {
+        self.state.write().unwrap_or_else(|p| p.into_inner()).begin_triage(exchange_id)
+    }
+
+    pub fn finish_triage(
+        &self,
+        exchange_id: &str,
+        generation: u64,
+        status: TriageStatus,
+        draft_reply: Option<String>,
+        redaction_warnings: Vec<String>,
+        triage_error: Option<String>,
+    ) -> Result<Option<LanExchange>, LanError> {
+        self.state.write().unwrap_or_else(|p| p.into_inner()).finish_triage(
+            exchange_id,
+            generation,
+            status,
+            draft_reply,
+            redaction_warnings,
+            triage_error,
+        )
+    }
+
     pub fn set_exchange_triage(
         &self,
         exchange_id: &str,
@@ -241,6 +278,7 @@ impl LanService {
         st.config.bio = bio.trim().to_string();
         st.config.allowed_projects = allowed_projects;
         save_config(&st.paths.config_file(), &st.config)?;
+        st.bump_revision();
         st.emit(LanEvent::StateChanged);
         Ok(st.snapshot())
     }
@@ -257,6 +295,7 @@ impl LanService {
         };
         peer.addrs = parsed;
         save_peers(&st.paths.peers_file(), &st.peers)?;
+        st.bump_revision();
         st.emit(LanEvent::StateChanged);
         Ok(st.snapshot())
     }
@@ -309,6 +348,8 @@ impl LanService {
             st.active_invite = None;
             st.online_peers.clear();
         }
+        let _ = self.enabled_tx.send(enabled);
+        st.bump_revision();
         st.emit(LanEvent::StateChanged);
         Ok(())
     }
@@ -387,20 +428,10 @@ impl LanService {
         Ok(exchange)
     }
 
-    pub fn send_draft_reply(&self, exchange_id: &str, text: String) -> Result<LanExchange, LanError> {
-        let (peer_id, kind) = {
-            let st = self.state.read().unwrap_or_else(|p| p.into_inner());
-            let Some(ex) = st.exchanges.exchanges.iter().find(|e| e.id == exchange_id) else {
-                return Err(LanError::ExchangeNotFound(exchange_id.to_string()));
-            };
-            (ex.peer_id.clone(), ex.kind)
-        };
-        let _ = kind;
-        let reply_ex =
-            self.send_message(&peer_id, ExchangeKind::Reply, text.clone(), None, Some(exchange_id.into()))?;
-        let mut st = self.state.write().unwrap_or_else(|p| p.into_inner());
-        let _ = st.set_exchange_triage(exchange_id, TriageStatus::Sent, Some(text), Vec::new(), None);
-        Ok(reply_ex)
+    pub fn send_draft_reply(&self, exchange_id: &str, text: String) -> Result<DraftReplyResult, LanError> {
+        let res = self.state.write().unwrap_or_else(|p| p.into_inner()).send_draft_reply_tx(exchange_id, text)?;
+        self.outbox_wake.notify_one();
+        Ok(res)
     }
 
     pub fn send_file(&self, peer_id: &str, path: &Path) -> Result<LanExchange, LanError> {
@@ -496,6 +527,7 @@ impl LanService {
             draft_reply: None,
             redaction_warnings: Vec::new(),
             triage_error: None,
+            triage_generation: 0,
         };
         st.enqueue_outbox(item, exchange.clone())?;
         Ok(exchange)
@@ -523,6 +555,7 @@ async fn run_actor(
     outbox_wake: Arc<Notify>,
     mut cmd_rx: mpsc::UnboundedReceiver<ServiceCmd>,
     mut shutdown_rx: watch::Receiver<bool>,
+    enabled_rx: watch::Receiver<bool>,
 ) {
     let mut listeners: Option<ListenerHandles> = None;
 
@@ -556,6 +589,11 @@ async fn run_actor(
                                 {
                                     let mut st = state.write().unwrap_or_else(|p| p.into_inner());
                                     st.listen_port = Some(port);
+                                    if st.config.listen_port != Some(port) {
+                                        st.config.listen_port = Some(port);
+                                        let _ = save_config(&st.paths.config_file(), &st.config);
+                                    }
+                                    st.bump_revision();
                                     st.emit(LanEvent::StateChanged);
                                 }
                                 let (stop_tx, stop_rx) = watch::channel(false);
@@ -574,6 +612,7 @@ async fn run_actor(
                                     transport.clone(),
                                     outbox_wake.clone(),
                                     stop_rx,
+                                    enabled_rx.clone(),
                                 )));
                                 listeners = Some(ListenerHandles { stop_tx, tasks });
                                 let _ = reply.send(Ok(port));
@@ -590,6 +629,7 @@ async fn run_actor(
                         {
                             let mut st = state.write().unwrap_or_else(|p| p.into_inner());
                             st.listen_port = None;
+                            st.bump_revision();
                             st.emit(LanEvent::StateChanged);
                         }
                         let _ = reply.send(());
@@ -626,7 +666,7 @@ async fn execute_redeem_invite(
     payload: &str,
     code_override: Option<&str>,
 ) -> Result<LanSnapshot, LanError> {
-    let (addrs, code) = parse_invite_input(payload, code_override)?;
+    let parsed = parse_invite_input(payload, code_override)?;
     {
         let st = state.read().unwrap_or_else(|p| p.into_inner());
         if !st.config.enabled {
@@ -640,7 +680,7 @@ async fn execute_redeem_invite(
 
     let (chosen_addr, challenge) = client
         .invite_challenge(
-            &addrs,
+            &parsed.addrs,
             &InviteChallengeRequestWire {
                 v: WIRE_VERSION,
                 client_eph_pk: client_eph_pk.clone(),
@@ -651,6 +691,11 @@ async fn execute_redeem_invite(
 
     if challenge.v != WIRE_VERSION {
         return Err(LanError::InvalidInvite("unsupported wire version".into()));
+    }
+    // Pin the inviter's Ed25519 key from the invite payload BEFORE deriving the code-bound key.
+    let challenge_ed_bytes = decode_key32(&challenge.inviter_ed_pk).map_err(|_| LanError::SignatureInvalid)?;
+    if challenge_ed_bytes != parsed.inviter_ed_pk {
+        return Err(LanError::SignatureInvalid);
     }
     verify_peer_id(&challenge.inviter_peer_id, &challenge.inviter_ed_pk, &challenge.inviter_x_pk)?;
     {
@@ -677,13 +722,18 @@ async fn execute_redeem_invite(
         &challenge.inviter_sig,
     )?;
 
-    let server_eph_bytes = crate::crypto::decode_key32(&challenge.server_eph_pk)?;
+    let server_eph_bytes = decode_key32(&challenge.server_eph_pk)?;
     let shared = client_eph_sk.diffie_hellman(&PublicKey::from(server_eph_bytes));
     if !shared.was_contributory() {
         return Err(LanError::CryptoFailed("non-contributory DH key".into()));
     }
-    let invite_key =
-        derive_invite_key(shared.as_bytes(), &code, &challenge.challenge_id, &client_nonce, &challenge.server_nonce)?;
+    let invite_key = derive_invite_key(
+        shared.as_bytes(),
+        &parsed.code,
+        &challenge.challenge_id,
+        &client_nonce,
+        &challenge.server_nonce,
+    )?;
 
     let proof_ciphertext = {
         let st = state.read().unwrap_or_else(|p| p.into_inner());
@@ -865,6 +915,7 @@ async fn execute_request_pair(
     let mut st = state.write().unwrap_or_else(|p| p.into_inner());
     st.pair_requests
         .insert(request_id, PendingPair { view: view.clone(), ed25519_pk: resp.ed25519_pk, x25519_pk: resp.x25519_pk });
+    st.bump_revision();
     st.emit(LanEvent::StateChanged);
     Ok(view)
 }
@@ -877,53 +928,74 @@ async fn execute_respond_pair(
 ) -> Result<LanSnapshot, LanError> {
     let (pending, decision_wire) = {
         let mut st = state.write().unwrap_or_else(|p| p.into_inner());
-        let Some(pending) = st.pair_requests.remove(request_id) else {
+        let now = now_ms();
+        st.prune_expired(now);
+        if !st.config.enabled {
+            return Err(LanError::Disabled);
+        }
+        let Some(pending) = st.pair_requests.get(request_id).cloned() else {
             return Err(LanError::PairRequestNotFound(request_id.to_string()));
         };
         if pending.view.direction == PairRequestDirection::Incoming && accept {
             if st.is_revoked_peer(Some(&pending.view.peer_id), Some(&pending.ed25519_pk), Some(&pending.x25519_pk)) {
                 return Err(LanError::PeerRevoked(pending.view.peer_id));
             }
-            let now = now_ms();
-            let peer = PeerRecord {
-                peer_id: pending.view.peer_id.clone(),
-                display_name: pending.view.display_name.clone(),
-                bio: pending.view.bio.clone(),
-                ed25519_pk: pending.ed25519_pk.clone(),
-                x25519_pk: pending.x25519_pk.clone(),
-                addrs: pending.view.addrs.clone(),
-                paired_at: now,
-                last_seen: now,
-                online: true,
-                tx_seq: 0,
-                rx_high_seq: 0,
-            };
-            st.upsert_paired_peer(peer).map_err(|(_, _, m)| LanError::Other(anyhow::anyhow!(m)))?;
-        } else {
-            st.emit(LanEvent::StateChanged);
+            if pending.view.addrs.is_empty() {
+                return Err(LanError::PeerUnreachable("peer has no reachable address".into()));
+            }
         }
 
+        let my_addrs = st.advertised_addrs();
+        let my_port = st.listen_port.unwrap_or(0);
         let ts_ms = now_ms();
-        let sig_bytes = pair_decision_sig_bytes(request_id, &st.identity.peer_id, accept, ts_ms);
+        let sig_bytes = pair_decision_sig_bytes(request_id, &st.identity.peer_id, accept, &my_addrs, my_port, ts_ms);
         let sig = st.identity.sign("duolo-lan/pair-decision/v1", &sig_bytes);
         let wire = PairDecisionWire {
             v: WIRE_VERSION,
             request_id: request_id.to_string(),
             from_peer_id: st.identity.peer_id.clone(),
             accepted: accept,
-            addrs: st.advertised_addrs(),
-            port: st.listen_port.unwrap_or(0),
+            addrs: my_addrs,
+            port: my_port,
             ts_ms,
             sig,
         };
         (pending, wire)
     };
 
-    if pending.view.direction == PairRequestDirection::Incoming && !pending.view.addrs.is_empty() {
-        let _ = client.send_pair_decision(&pending.view.addrs, &decision_wire).await;
+    if pending.view.direction == PairRequestDirection::Incoming {
+        if accept {
+            // Surface delivery errors and keep the request retryable until the initiator confirms.
+            client.send_pair_decision(&pending.view.addrs, &decision_wire).await?;
+        } else if !pending.view.addrs.is_empty() {
+            let _ = client.send_pair_decision(&pending.view.addrs, &decision_wire).await;
+        }
     }
 
-    Ok(state.write().unwrap_or_else(|p| p.into_inner()).snapshot())
+    let mut st = state.write().unwrap_or_else(|p| p.into_inner());
+    st.pair_requests.remove(request_id);
+    if pending.view.direction == PairRequestDirection::Incoming && accept {
+        let now = now_ms();
+        let peer = PeerRecord {
+            peer_id: pending.view.peer_id,
+            display_name: pending.view.display_name,
+            bio: pending.view.bio,
+            ed25519_pk: pending.ed25519_pk,
+            x25519_pk: pending.x25519_pk,
+            addrs: pending.view.addrs,
+            paired_at: now,
+            last_seen: now,
+            online: true,
+            tx_seq: 0,
+            rx_high_seq: 0,
+        };
+        st.upsert_paired_peer(peer).map_err(|(_, _, m)| LanError::Other(anyhow::anyhow!(m)))?;
+    } else {
+        st.bump_revision();
+        st.emit(LanEvent::StateChanged);
+    }
+
+    Ok(st.snapshot())
 }
 
 async fn execute_queue_file(
@@ -1007,6 +1079,7 @@ async fn execute_queue_file(
         draft_reply: None,
         redaction_warnings: Vec::new(),
         triage_error: None,
+        triage_generation: 0,
     };
     st.enqueue_outbox(item, exchange.clone())?;
     outbox_wake.notify_one();

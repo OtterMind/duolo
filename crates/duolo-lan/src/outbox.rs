@@ -11,8 +11,8 @@ use tokio::sync::{watch, Notify};
 
 use crate::crypto::{decode_key32, decode_nonce4, hex_encode};
 use crate::error::LanError;
-use crate::state::LanCoreState;
-use crate::store::{now_ms, save_exchanges, save_outbox, OutboxItem};
+use crate::state::{restore_failed_reply_ask, LanCoreState};
+use crate::store::{now_ms, save_exchanges, save_outbox, save_peers, OutboxItem};
 use crate::transport::{FileStreamSpec, PeerTarget, Transport, FILE_CHUNK_SIZE};
 use crate::types::{DeliveryStatus, ExchangeKind, LanEvent};
 
@@ -23,6 +23,7 @@ pub(crate) async fn run_outbox_loop(
     transport: Arc<dyn Transport>,
     wake: Arc<Notify>,
     mut stop_rx: watch::Receiver<bool>,
+    mut enabled_rx: watch::Receiver<bool>,
 ) {
     let base_backoff = {
         let st = state.read().unwrap_or_else(|p| p.into_inner());
@@ -31,14 +32,25 @@ pub(crate) async fn run_outbox_loop(
     let poll_interval = base_backoff.clamp(Duration::from_millis(20), Duration::from_millis(500));
 
     loop {
-        if *stop_rx.borrow() {
+        if *stop_rx.borrow() || !*enabled_rx.borrow() {
             break;
         }
-        process_due_items(&state, &transport).await;
+        {
+            let mut st = state.write().unwrap_or_else(|p| p.into_inner());
+            if st.prune_expired(now_ms()) {
+                st.emit(LanEvent::StateChanged);
+            }
+        }
+        process_due_items(&state, &transport, &mut stop_rx, &mut enabled_rx).await;
 
         tokio::select! {
             changed = stop_rx.changed() => {
                 if changed.is_err() || *stop_rx.borrow() {
+                    break;
+                }
+            }
+            changed = enabled_rx.changed() => {
+                if changed.is_err() || !*enabled_rx.borrow() {
                     break;
                 }
             }
@@ -48,7 +60,12 @@ pub(crate) async fn run_outbox_loop(
     }
 }
 
-pub(crate) async fn process_due_items(state: &Arc<RwLock<LanCoreState>>, transport: &Arc<dyn Transport>) {
+pub(crate) async fn process_due_items(
+    state: &Arc<RwLock<LanCoreState>>,
+    transport: &Arc<dyn Transport>,
+    stop_rx: &mut watch::Receiver<bool>,
+    enabled_rx: &mut watch::Receiver<bool>,
+) {
     let due_ids: Vec<String> = {
         let st = state.read().unwrap_or_else(|p| p.into_inner());
         if !st.config.enabled {
@@ -64,13 +81,31 @@ pub(crate) async fn process_due_items(state: &Arc<RwLock<LanCoreState>>, transpo
     };
 
     for id in due_ids {
-        deliver_one(state, transport, &id).await;
+        if *stop_rx.borrow() || !*enabled_rx.borrow() {
+            break;
+        }
+        {
+            let st = state.read().unwrap_or_else(|p| p.into_inner());
+            if !st.config.enabled {
+                break;
+            }
+        }
+        deliver_one(state, transport, &id, stop_rx, enabled_rx).await;
     }
 }
 
-async fn deliver_one(state: &Arc<RwLock<LanCoreState>>, transport: &Arc<dyn Transport>, item_id: &str) {
+async fn deliver_one(
+    state: &Arc<RwLock<LanCoreState>>,
+    transport: &Arc<dyn Transport>,
+    item_id: &str,
+    stop_rx: &mut watch::Receiver<bool>,
+    enabled_rx: &mut watch::Receiver<bool>,
+) {
     let job: Option<(OutboxItem, PeerTarget, u64)> = {
         let mut st = state.write().unwrap_or_else(|p| p.into_inner());
+        if !st.config.enabled {
+            return;
+        }
         let Some(pos) = st.outbox.items.iter().position(|i| i.id == item_id && i.status == DeliveryStatus::Queued)
         else {
             return;
@@ -91,14 +126,26 @@ async fn deliver_one(state: &Arc<RwLock<LanCoreState>>, transport: &Arc<dyn Tran
         }
 
         let now = now_ms();
-        st.outbox.items[pos].status = DeliveryStatus::Sending;
-        st.outbox.items[pos].updated_at = now;
-        let cloned_item = st.outbox.items[pos].clone();
-        if let Some(ex) = st.exchanges.exchanges.iter_mut().find(|e| e.id == item_id) {
+        let mut next_outbox = st.outbox.clone();
+        next_outbox.items[pos].status = DeliveryStatus::Sending;
+        next_outbox.items[pos].updated_at = now;
+        let cloned_item = next_outbox.items[pos].clone();
+
+        let mut next_exchanges = st.exchanges.clone();
+        if let Some(ex) = next_exchanges.exchanges.iter_mut().find(|e| e.id == item_id) {
             ex.status = DeliveryStatus::Sending;
         }
-        let _ = save_outbox(&st.paths.outbox_file(), &st.outbox);
-        let _ = save_exchanges(&st.paths.exchanges_file(), &st.exchanges);
+
+        if save_outbox(&st.paths.outbox_file(), &next_outbox).is_err() {
+            return;
+        }
+        if save_exchanges(&st.paths.exchanges_file(), &next_exchanges).is_err() {
+            let _ = save_outbox(&st.paths.outbox_file(), &st.outbox);
+            return;
+        }
+        st.outbox = next_outbox;
+        st.exchanges = next_exchanges;
+        st.bump_revision();
         st.emit(LanEvent::OutboxUpdated {
             exchange_id: item_id.to_string(),
             status: DeliveryStatus::Sending,
@@ -126,7 +173,12 @@ async fn deliver_one(state: &Arc<RwLock<LanCoreState>>, transport: &Arc<dyn Tran
         return;
     };
 
-    let result = if item.kind == ExchangeKind::File {
+    enum Outcome {
+        Done(Result<crate::transport::DeliveryAck, LanError>),
+        Cancelled,
+    }
+
+    let outcome = if item.kind == ExchangeKind::File {
         let Some(file_path_str) = item.file_path.as_deref() else {
             let mut st = state.write().unwrap_or_else(|p| p.into_inner());
             if let Some(pos) = st.outbox.items.iter().position(|i| i.id == item_id) {
@@ -148,24 +200,32 @@ async fn deliver_one(state: &Arc<RwLock<LanCoreState>>, transport: &Arc<dyn Tran
             });
         match file_meta {
             Ok((transfer_id, size, file_key, nonce_prefix)) => {
-                transport
-                    .send_file_stream(
-                        &target,
-                        FileStreamSpec {
-                            offer: envelope,
-                            transfer_id: &transfer_id,
-                            file_path: Path::new(file_path_str),
-                            file_size: size,
-                            file_key: &file_key,
-                            base_nonce_prefix: nonce_prefix,
-                        },
-                    )
-                    .await
+                let fut = transport.send_file_stream(
+                    &target,
+                    FileStreamSpec {
+                        offer: envelope,
+                        transfer_id: &transfer_id,
+                        file_path: Path::new(file_path_str),
+                        file_size: size,
+                        file_key: &file_key,
+                        base_nonce_prefix: nonce_prefix,
+                    },
+                );
+                tokio::select! {
+                    biased;
+                    _ = wait_cancelled(stop_rx, enabled_rx) => Outcome::Cancelled,
+                    res = fut => Outcome::Done(res),
+                }
             }
-            Err(err) => Err(err),
+            Err(err) => Outcome::Done(Err(err)),
         }
     } else {
-        transport.send_envelope(&target, envelope).await
+        let fut = transport.send_envelope(&target, envelope);
+        tokio::select! {
+            biased;
+            _ = wait_cancelled(stop_rx, enabled_rx) => Outcome::Cancelled,
+            res = fut => Outcome::Done(res),
+        }
     };
 
     let mut st = state.write().unwrap_or_else(|p| p.into_inner());
@@ -174,21 +234,43 @@ async fn deliver_one(state: &Arc<RwLock<LanCoreState>>, transport: &Arc<dyn Tran
     };
     let now = now_ms();
 
+    let result = match outcome {
+        Outcome::Cancelled => {
+            requeue_interrupted(&mut st, pos, now);
+            return;
+        }
+        Outcome::Done(res) => res,
+    };
+
     match result {
         Ok(_ack) => {
-            st.outbox.items.remove(pos);
-            st.online_peers.insert(target.peer_id.clone());
-            if let Some(peer) = st.peers.peers.iter_mut().find(|p| p.peer_id == target.peer_id) {
-                peer.last_seen = now;
-                let _ = crate::store::save_peers(&st.paths.peers_file(), &st.peers);
-            }
-            let updated_ex = st.exchanges.exchanges.iter_mut().find(|e| e.id == item_id).map(|ex| {
+            let mut next_exchanges = st.exchanges.clone();
+            let updated_ex = next_exchanges.exchanges.iter_mut().find(|e| e.id == item_id).map(|ex| {
                 ex.status = DeliveryStatus::Delivered;
                 ex.error = None;
                 ex.clone()
             });
-            let _ = save_outbox(&st.paths.outbox_file(), &st.outbox);
-            let _ = save_exchanges(&st.paths.exchanges_file(), &st.exchanges);
+            // Persist exchanges(Delivered) BEFORE removing from outbox so crash recovery never re-sends.
+            if save_exchanges(&st.paths.exchanges_file(), &next_exchanges).is_err() {
+                requeue_interrupted(&mut st, pos, now);
+                return;
+            }
+
+            let mut next_outbox = st.outbox.clone();
+            next_outbox.items.remove(pos);
+            if save_outbox(&st.paths.outbox_file(), &next_outbox).is_err() {
+                st.exchanges = next_exchanges;
+                return;
+            }
+
+            st.exchanges = next_exchanges;
+            st.outbox = next_outbox;
+            st.online_peers.insert(target.peer_id.clone());
+            if let Some(peer) = st.peers.peers.iter_mut().find(|p| p.peer_id == target.peer_id) {
+                peer.last_seen = now;
+                let _ = save_peers(&st.paths.peers_file(), &st.peers);
+            }
+            st.bump_revision();
             st.emit(LanEvent::OutboxUpdated {
                 exchange_id: item_id.to_string(),
                 status: DeliveryStatus::Delivered,
@@ -210,17 +292,29 @@ async fn deliver_one(state: &Arc<RwLock<LanCoreState>>, transport: &Arc<dyn Tran
             } else {
                 let shift = (next_attempts - 1).min(10);
                 let backoff = base_backoff_ms.saturating_mul(1u64 << shift).min(MAX_BACKOFF_MS);
-                st.outbox.items[pos].attempts = next_attempts;
-                st.outbox.items[pos].status = DeliveryStatus::Queued;
-                st.outbox.items[pos].next_retry_ms = now + backoff;
-                st.outbox.items[pos].updated_at = now;
-                st.outbox.items[pos].last_error = Some(err_msg.clone());
-                if let Some(ex) = st.exchanges.exchanges.iter_mut().find(|e| e.id == item_id) {
+                let mut next_outbox = st.outbox.clone();
+                next_outbox.items[pos].attempts = next_attempts;
+                next_outbox.items[pos].status = DeliveryStatus::Queued;
+                next_outbox.items[pos].next_retry_ms = now + backoff;
+                next_outbox.items[pos].updated_at = now;
+                next_outbox.items[pos].last_error = Some(err_msg.clone());
+
+                let mut next_exchanges = st.exchanges.clone();
+                if let Some(ex) = next_exchanges.exchanges.iter_mut().find(|e| e.id == item_id) {
                     ex.status = DeliveryStatus::Queued;
                     ex.error = Some(err_msg.clone());
                 }
-                let _ = save_outbox(&st.paths.outbox_file(), &st.outbox);
-                let _ = save_exchanges(&st.paths.exchanges_file(), &st.exchanges);
+
+                if save_outbox(&st.paths.outbox_file(), &next_outbox).is_err() {
+                    return;
+                }
+                if save_exchanges(&st.paths.exchanges_file(), &next_exchanges).is_err() {
+                    let _ = save_outbox(&st.paths.outbox_file(), &st.outbox);
+                    return;
+                }
+                st.outbox = next_outbox;
+                st.exchanges = next_exchanges;
+                st.bump_revision();
                 st.emit(LanEvent::OutboxUpdated {
                     exchange_id: item_id.to_string(),
                     status: DeliveryStatus::Queued,
@@ -231,19 +325,82 @@ async fn deliver_one(state: &Arc<RwLock<LanCoreState>>, transport: &Arc<dyn Tran
     }
 }
 
+async fn wait_cancelled(stop_rx: &mut watch::Receiver<bool>, enabled_rx: &mut watch::Receiver<bool>) {
+    loop {
+        if *stop_rx.borrow() || !*enabled_rx.borrow() {
+            return;
+        }
+        tokio::select! {
+            res = stop_rx.changed() => {
+                if res.is_err() || *stop_rx.borrow() {
+                    return;
+                }
+            }
+            res = enabled_rx.changed() => {
+                if res.is_err() || !*enabled_rx.borrow() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+fn requeue_interrupted(st: &mut LanCoreState, pos: usize, now: u64) {
+    let item_id = st.outbox.items[pos].id.clone();
+    let mut next_outbox = st.outbox.clone();
+    next_outbox.items[pos].status = DeliveryStatus::Queued;
+    next_outbox.items[pos].updated_at = now;
+
+    let mut next_exchanges = st.exchanges.clone();
+    let updated_ex = next_exchanges.exchanges.iter_mut().find(|e| e.id == item_id).map(|ex| {
+        ex.status = DeliveryStatus::Queued;
+        ex.clone()
+    });
+    if save_outbox(&st.paths.outbox_file(), &next_outbox).is_ok()
+        && save_exchanges(&st.paths.exchanges_file(), &next_exchanges).is_ok()
+    {
+        st.outbox = next_outbox;
+        st.exchanges = next_exchanges;
+        st.bump_revision();
+        st.emit(LanEvent::OutboxUpdated { exchange_id: item_id, status: DeliveryStatus::Queued, error: None });
+        if let Some(ex) = updated_ex {
+            st.emit(LanEvent::ExchangeUpdated(ex));
+        }
+    }
+}
+
 fn mark_dead_letter(st: &mut LanCoreState, pos: usize, reason: &str) {
     let now = now_ms();
     let item_id = st.outbox.items[pos].id.clone();
-    st.outbox.items[pos].status = DeliveryStatus::Failed;
-    st.outbox.items[pos].updated_at = now;
-    st.outbox.items[pos].last_error = Some(reason.to_string());
-    let updated_ex = st.exchanges.exchanges.iter_mut().find(|e| e.id == item_id).map(|ex| {
+    let mut next_outbox = st.outbox.clone();
+    next_outbox.items[pos].status = DeliveryStatus::Failed;
+    next_outbox.items[pos].updated_at = now;
+    next_outbox.items[pos].last_error = Some(reason.to_string());
+
+    let mut next_exchanges = st.exchanges.clone();
+    let mut ask_to_restore: Option<String> = None;
+    let updated_ex = next_exchanges.exchanges.iter_mut().find(|e| e.id == item_id).map(|ex| {
         ex.status = DeliveryStatus::Failed;
         ex.error = Some(reason.to_string());
+        if ex.kind == ExchangeKind::Reply {
+            ask_to_restore = ex.reply_to_id.clone();
+        }
         ex.clone()
     });
-    let _ = save_outbox(&st.paths.outbox_file(), &st.outbox);
-    let _ = save_exchanges(&st.paths.exchanges_file(), &st.exchanges);
+    let restored_ask =
+        ask_to_restore.and_then(|ask_id| restore_failed_reply_ask(&mut next_exchanges.exchanges, &ask_id, reason));
+
+    if save_outbox(&st.paths.outbox_file(), &next_outbox).is_err() {
+        return;
+    }
+    if save_exchanges(&st.paths.exchanges_file(), &next_exchanges).is_err() {
+        let _ = save_outbox(&st.paths.outbox_file(), &st.outbox);
+        return;
+    }
+
+    st.outbox = next_outbox;
+    st.exchanges = next_exchanges;
+    st.bump_revision();
     st.emit(LanEvent::OutboxUpdated {
         exchange_id: item_id,
         status: DeliveryStatus::Failed,
@@ -252,12 +409,18 @@ fn mark_dead_letter(st: &mut LanCoreState, pos: usize, reason: &str) {
     if let Some(ex) = updated_ex {
         st.emit(LanEvent::ExchangeUpdated(ex));
     }
+    if let Some(ask) = restored_ask {
+        st.emit(LanEvent::ExchangeUpdated(ask));
+    }
 }
 
 pub(crate) async fn hash_file_streaming(path: &Path, max_bytes: u64) -> Result<(u64, String), LanError> {
     let path = path.to_path_buf();
     tokio::task::spawn_blocking(move || {
         let meta = std::fs::metadata(&path)?;
+        if !meta.is_file() {
+            return Err(LanError::InvalidFileName(format!("{} is not a regular file", path.display())));
+        }
         let size = meta.len();
         if size > max_bytes {
             return Err(LanError::FileTooLarge { size, max: max_bytes });
@@ -271,8 +434,11 @@ pub(crate) async fn hash_file_streaming(path: &Path, max_bytes: u64) -> Result<(
             if n == 0 {
                 break;
             }
+            total = total.checked_add(n as u64).ok_or(LanError::FileTooLarge { size: u64::MAX, max: max_bytes })?;
+            if total > max_bytes {
+                return Err(LanError::FileTooLarge { size: total, max: max_bytes });
+            }
             hasher.update(&buf[..n]);
-            total += n as u64;
         }
         Ok((total, hex_encode(&hasher.finalize())))
     })

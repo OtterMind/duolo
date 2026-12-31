@@ -3,6 +3,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use duolo_engine::Engine;
 
+struct PackageRefresher(Arc<dyn Fn() + Send + Sync>);
+
+impl std::fmt::Debug for PackageRefresher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PackageRefresher")
+    }
+}
+
 /// One host's running state: its engine and what its commands keep between calls.
 #[derive(Debug)]
 pub struct HostState {
@@ -31,6 +39,8 @@ pub struct HostState {
     pub remote: crate::remote::Remote,
     /// The built-in plugins, whose themes browsers get (`duolo serve --web`); set by the program that has them.
     pub builtins: OnceLock<&'static duolo_plugin_host::Builtins>,
+    /// Refreshes the in-memory enabled-package snapshot outside the `Engine` lock (used by `duolo serve`).
+    package_refresher: OnceLock<PackageRefresher>,
     /// Raised when something waits for `live::deliver_messages`.
     pub(crate) deliveries: duolo_core::wake::Signal,
     changes: Arc<duolo_core::wake::Signal>,
@@ -69,6 +79,19 @@ impl HostState {
             hosts: OnceLock::new(),
             remote,
             builtins: OnceLock::new(),
+            package_refresher: OnceLock::new(),
+        }
+    }
+
+    /// Registers a callback that refreshes the host's in-memory enabled-package snapshot outside the `Engine` lock.
+    pub fn set_package_refresher(&self, refresher: Arc<dyn Fn() + Send + Sync>) {
+        let _ = self.package_refresher.set(PackageRefresher(refresher));
+    }
+
+    /// Refreshes the in-memory enabled-package snapshot without holding the `Engine` lock.
+    pub fn refresh_packages(&self) {
+        if let Some(refresher) = self.package_refresher.get() {
+            (refresher.0)();
         }
     }
 

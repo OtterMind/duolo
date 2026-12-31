@@ -147,7 +147,7 @@ export function App() {
   const t = useT();
   const accountPlugins = useAccountPlugins();
   const [snap, setSnap] = useState<Snapshot | null>(null);
-  const { lan, loading: lanLoading, refresh: refreshLan } = useLan();
+  const { lan, loading: lanLoading, error: lanError, refresh: refreshLan } = useLan();
   const { env, status: envStatus, check: checkEnv } = useEnvironment();
   /** Checks the environment again, e.g. after the user installed Claude or Codex. Returns nothing: it is also run as an effect. */
   const refreshEnv = useCallback(() => void checkEnv(), [checkEnv]);
@@ -1417,6 +1417,7 @@ export function App() {
             snap={snap}
             lan={lan}
             loading={lanLoading}
+            error={lanError}
             onRefresh={refreshLan}
             onConfirm={setConfirm}
             onError={fail}

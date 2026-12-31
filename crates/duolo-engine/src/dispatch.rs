@@ -412,8 +412,8 @@ impl Engine {
         }
         let mut asked = Vec::new();
         for action in std::mem::take(&mut draft.actions) {
-            let risk = self.action(&action.kind)?.risk();
-            if settings.needs_approval(risk) {
+            let act = self.action(&action.kind)?;
+            if act.mandatory_approval() || settings.needs_approval(act.risk()) {
                 asked.push(action);
             } else {
                 draft.actions.push(action);
@@ -1750,6 +1750,57 @@ mod tests {
         let done = plan(&lock(&engine), id);
         assert!(!done.starting);
         assert_eq!(done.actions[0].outcome.as_ref().map(|o| o.status), Some(ActionStatus::Done));
+    }
+
+    #[test]
+    fn mandatory_approval_actions_cannot_be_auto_approved_by_bot_settings() {
+        struct MandatoryExternalAction;
+        impl crate::actions::Action for MandatoryExternalAction {
+            fn kind(&self) -> &str {
+                "test.mandatory"
+            }
+            fn risk(&self) -> duolo_core::Risk {
+                duolo_core::Risk::External
+            }
+            fn mandatory_approval(&self) -> bool {
+                true
+            }
+            fn guide(&self) -> &str {
+                "test"
+            }
+            fn check(&self, _engine: &Engine, _params: &serde_json::Value) -> Result<()> {
+                Ok(())
+            }
+            fn describe(&self, _state: &duolo_core::State, _params: &serde_json::Value) -> crate::actions::Described {
+                crate::actions::Described { title: "Mandatory".into(), ..Default::default() }
+            }
+            fn run(&self, _engine: &Mutex<Engine>, _params: &serde_json::Value) -> Result<String> {
+                Ok("ran".into())
+            }
+        }
+
+        let (dir, mut engine, _project) = engine_with_repo();
+        engine.open_bot_in(dir.path()).unwrap();
+        engine.add_action(std::sync::Arc::new(MandatoryExternalAction));
+        let settings = engine.paths().settings_file();
+        duolo_core::Settings::update(&settings, |s| {
+            s.bot_autonomy = Some(duolo_core::Autonomy::Open);
+            s.bot_approval.insert(duolo_core::Risk::External, false);
+        })
+        .unwrap();
+
+        let action: PlanAction =
+            serde_json::from_value(serde_json::json!({"kind": "test.mandatory", "params": {}})).unwrap();
+        let submitted = engine
+            .submit_plan(PlanDraft { title: "Send".into(), actions: vec![action], ..PlanDraft::default() }, true)
+            .unwrap();
+        assert!(submitted.started.is_none());
+        let waiting_id = submitted.waiting.expect("mandatory action must wait for approval");
+        assert_eq!(engine.state().plan(waiting_id).unwrap().status, PlanStatus::Proposed);
+
+        let engine = Mutex::new(engine);
+        let err = crate::actions::run_direct(&engine, "test.mandatory", serde_json::json!({}), None, true).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>().map(UserError::code), Some("actionNeedsApproval"));
     }
 
     /// 定时任务建的任务：Agent 报告的结果记在执行上，等你处理、发现问题的马上告诉 bot；报告过的不再被状态覆盖。

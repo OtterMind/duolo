@@ -15,11 +15,11 @@ pub mod types;
 pub use error::LanError;
 pub use protocol::{DiscoveryBeacon, EncryptedEnvelope, PlainPayload, WIRE_VERSION};
 pub use service::LanService;
-pub use state::LanOptions;
-pub use store::LanPaths;
+pub use state::{read_readonly_snapshot, LanOptions};
+pub use store::{is_lan_locked, try_acquire_lan_lock, LanOwnerLock, LanPaths};
 pub use transport::{BoxFuture, DeliveryAck, DirectLanTransport, FileStreamSpec, PeerTarget, Transport};
 pub use types::{
-    BotCard, DeliveryStatus, DiscoveredPeer, ExchangeDirection, ExchangeKind, LanConfig, LanEvent, LanExchange,
-    LanInviteView, LanSnapshot, OutboxStatusSummary, PairRequestDirection, PairRequestView, PeerRecord, RevokedPeer,
-    TriageStatus,
+    BotCard, DeliveryStatus, DiscoveredPeer, DraftReplyResult, ExchangeDirection, ExchangeKind, LanConfig, LanEvent,
+    LanExchange, LanInviteView, LanSnapshot, OutboxStatusSummary, PairRequestDirection, PairRequestView, PeerRecord,
+    RevokedPeer, TriageStatus,
 };

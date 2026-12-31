@@ -64,6 +64,7 @@ const exchange = (overrides: Partial<LanExchangeView>): LanExchangeView => ({
   filePath: null,
   fileSha256: null,
   triageStatus: "none",
+  triageGeneration: 0,
   draftReply: null,
   redactionWarnings: [],
   triageError: null,
@@ -71,6 +72,7 @@ const exchange = (overrides: Partial<LanExchangeView>): LanExchangeView => ({
 });
 
 const lanSnapshot = (overrides: Partial<LanSnapshot>): LanSnapshot => ({
+  revision: 1,
   enabled: true,
   online: true,
   peerId: "self-peer",
@@ -101,6 +103,7 @@ describe("pendingItems", () => {
       exchanges: [
         exchange({ exchangeId: "ask-new", kind: "ask", triageStatus: "none", createdAt: 300 }),
         exchange({ exchangeId: "ask-ready", kind: "ask", triageStatus: "ready", createdAt: 250 }),
+        exchange({ exchangeId: "ask-failed", kind: "ask", triageStatus: "failed", triageError: "reply_delivery_failed: timeout", createdAt: 255 }),
         exchange({ exchangeId: "ask-sent", kind: "ask", triageStatus: "sent", createdAt: 260 }),
         exchange({ exchangeId: "ask-dismissed", kind: "ask", triageStatus: "dismissed", createdAt: 270 }),
         exchange({ exchangeId: "chat-plain", kind: "chat", triageStatus: "none", createdAt: 280 }),
@@ -121,8 +124,12 @@ describe("pendingItems", () => {
       "lan-pair-r1",
       "lan-pair-r2",
       "lan-exchange-ask-ready",
+      "lan-exchange-ask-failed",
       "lan-exchange-chat-triaged",
       "lan-exchange-ask-new",
     ]);
+
+    const disabledLan = lanSnapshot({ enabled: false, online: false, peers: [], exchanges: [], incomingPairRequests: [] });
+    expect(pendingItems([], [], null, disabledLan)).toEqual([]);
   });
 });

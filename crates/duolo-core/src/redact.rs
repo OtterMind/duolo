@@ -148,24 +148,32 @@ static DOTENV_ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// Scans a draft LAN reply for potential secret or local path leaks before a human sends it.
+/// Structured localization keys emitted by [`lan_warnings`].
+pub const LAN_WARNING_PRIVATE_KEY: &str = "lan.redaction.privateKey";
+pub const LAN_WARNING_SECRET: &str = "lan.redaction.secret";
+pub const LAN_WARNING_SENSITIVE_DIR: &str = "lan.redaction.sensitiveDir";
+pub const LAN_WARNING_DOTENV: &str = "lan.redaction.dotenv";
+pub const LAN_WARNING_HOME_PATH: &str = "lan.redaction.homePath";
+
+/// Scans a draft LAN reply for potential secret or local path leaks before a human sends it,
+/// returning structured localization keys (`lan.redaction.*`).
 pub fn lan_warnings(text: &str, home_dir: Option<&std::path::Path>) -> Vec<String> {
     let mut warnings = Vec::new();
     if text.contains("PRIVATE KEY-----") {
-        warnings.push("Possible private key block detected".into());
+        warnings.push(LAN_WARNING_PRIVATE_KEY.into());
     }
     if secrets(text) != text {
-        warnings.push("Possible API key, token, or credential detected".into());
+        warnings.push(LAN_WARNING_SECRET.into());
     }
     if SENSITIVE_DOTDIR.is_match(text) {
-        warnings.push("Reference to sensitive directory (~/.ssh or ~/.duolo) detected".into());
+        warnings.push(LAN_WARNING_SENSITIVE_DIR.into());
     }
     if DOTENV_REF.is_match(text) || DOTENV_ASSIGN.is_match(text) {
-        warnings.push("Possible .env reference or environment secret value detected".into());
+        warnings.push(LAN_WARNING_DOTENV.into());
     }
     let home_hit = home_dir.and_then(|h| h.to_str()).filter(|h| h.len() > 1).is_some_and(|h| text.contains(h));
     if home_hit || HOME_PATH.is_match(text) {
-        warnings.push("Absolute local user home path detected".into());
+        warnings.push(LAN_WARNING_HOME_PATH.into());
     }
     warnings
 }
@@ -227,18 +235,18 @@ mod tests {
 
         let priv_key =
             lan_warnings("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----", Some(home));
-        assert!(priv_key.iter().any(|w| w.contains("private key")));
+        assert!(priv_key.iter().any(|w| w == LAN_WARNING_PRIVATE_KEY));
 
         let token = lan_warnings("Use ghp_0123456789abcdefghijABCDEFGHIJ012345 to auth", Some(home));
-        assert!(token.iter().any(|w| w.contains("API key")));
+        assert!(token.iter().any(|w| w == LAN_WARNING_SECRET));
 
         let ssh = lan_warnings("Check ~/.ssh/id_ed25519 or ~/.duolo/lan/identity.json", Some(home));
-        assert!(ssh.iter().any(|w| w.contains("~/.ssh")));
+        assert!(ssh.iter().any(|w| w == LAN_WARNING_SENSITIVE_DIR));
 
         let env = lan_warnings("From .env.local:\nOPENAI_API_KEY=sk_test_1234567890", Some(home));
-        assert!(env.iter().any(|w| w.contains(".env")));
+        assert!(env.iter().any(|w| w == LAN_WARNING_DOTENV));
 
         let abs = lan_warnings("File is at /Users/alice/work/repo/main.rs", Some(home));
-        assert!(abs.iter().any(|w| w.contains("home path")));
+        assert!(abs.iter().any(|w| w == LAN_WARNING_HOME_PATH));
     }
 }

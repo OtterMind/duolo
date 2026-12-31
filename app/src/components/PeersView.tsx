@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 
-import { useI18n, type Translate } from "../i18n";
+import { errorMessage, useI18n, type Translate } from "../i18n";
 import {
   api,
   type LanDiscoveredPeerView,
@@ -43,6 +43,7 @@ interface Props {
   snap: Snapshot | null;
   lan: LanSnapshot | null;
   loading: boolean;
+  error?: unknown | null;
   onRefresh(): Promise<unknown>;
   onConfirm(spec: ConfirmSpec): void;
   onError(err: unknown): void;
@@ -70,9 +71,15 @@ export function inviteCopyString(invite: LanInviteView): string {
   return host ? `${host} ${invite.code}` : invite.code;
 }
 
-export function PeersView({ snap, lan, loading, onRefresh, onConfirm, onError }: Props) {
+/** Formats an IP and optional port into a socket address (`ip:port` or `[ipv6]:port`). */
+export function formatSocketAddr(ip: string, port: number | null): string {
+  if (!port) return ip;
+  return ip.includes(":") && !ip.startsWith("[") ? `[${ip}]:${port}` : `${ip}:${port}`;
+}
+
+export function PeersView({ snap, lan, loading, error = null, onRefresh, onConfirm, onError }: Props) {
   const { t, locale } = useI18n();
-  const projects = useMemo(() => userProjects(snap), [snap]);
+  const projects = useMemo(() => userProjects(snap).filter((p) => !p.host), [snap]);
   const [toggling, setToggling] = useState(false);
   const [selectedPeerId, setSelectedPeerId] = useState<string | null>(() => lan?.peers[0]?.peerId ?? null);
   const [challenge, setChallenge] = useState<LanPairingChallenge | null>(null);
@@ -171,7 +178,7 @@ export function PeersView({ snap, lan, loading, onRefresh, onConfirm, onError }:
                           type="button"
                           className="lan-ip-chip"
                           title={t("peers.copy")}
-                          onClick={() => copyText(`ip-${ip}`, lan.listenPort ? `${ip}:${lan.listenPort}` : ip)}
+                          onClick={() => copyText(`ip-${ip}`, formatSocketAddr(ip, lan.listenPort))}
                         >
                           {ip}
                           {copiedKey === `ip-${ip}` && <Check size={11} />}
@@ -210,7 +217,16 @@ export function PeersView({ snap, lan, loading, onRefresh, onConfirm, onError }:
           </div>
 
           {!lan ? (
-            <div className="automations-empty">{t("common.pleaseWait")}</div>
+            error != null && !loading ? (
+              <div className="peers-error-card" role="alert">
+                <span>{t("peers.loadFailed", { message: errorMessage(t, error) })}</span>
+                <button type="button" className="btn small" onClick={() => void onRefresh()}>
+                  {t("peers.retry")}
+                </button>
+              </div>
+            ) : (
+              <div className="automations-empty">{t("common.pleaseWait")}</div>
+            )
           ) : (
             <>
               <div className="peers-top-grid">
@@ -273,7 +289,6 @@ export function PeersView({ snap, lan, loading, onRefresh, onConfirm, onError }:
                         key={selectedPeer.peerId}
                         peer={selectedPeer}
                         exchanges={lan.exchanges.filter((ex) => ex.peerId === selectedPeer.peerId)}
-                        projects={projects}
                         copiedKey={copiedKey}
                         onCopy={copyText}
                         onConfirm={onConfirm}
@@ -424,9 +439,8 @@ function PairingSection({
   const inviteExpired = invite != null && invite.expiresAt <= nowMs;
 
   const startPair = (peer: LanDiscoveredPeerView) => {
-    const firstIp = peer.addrs[0];
-    if (!firstIp) return;
-    const addr = firstIp.includes(":") && !firstIp.startsWith("[") ? `[${firstIp}]:${peer.port}` : `${firstIp}:${peer.port}`;
+    const addr = peer.addrs[0];
+    if (!addr) return;
     setPairingPeerId(peer.peerId);
     void api
       .lanRequestPair(peer.peerId, addr)
@@ -520,7 +534,7 @@ function PairingSection({
                 <div className="grow peers-list-main">
                   <div className="peers-list-name ellipsis">{peer.displayName || peer.peerId}</div>
                   <div className="peers-list-sub ellipsis">
-                    {peer.addrs[0] ? `${peer.addrs[0]}:${peer.port}` : peer.peerId}
+                    {peer.addrs[0] || peer.peerId}
                     {peer.bio ? ` · ${peer.bio}` : ""}
                   </div>
                 </div>
@@ -636,7 +650,6 @@ function PairingSection({
 function PeerDetailPane({
   peer,
   exchanges,
-  projects,
   copiedKey,
   onCopy,
   onConfirm,
@@ -646,7 +659,6 @@ function PeerDetailPane({
 }: {
   peer: LanPeerView;
   exchanges: LanExchangeView[];
-  projects: Project[];
   copiedKey: string | null;
   onCopy(key: string, text: string): void;
   onConfirm(spec: ConfirmSpec): void;
@@ -654,10 +666,12 @@ function PeerDetailPane({
   t: Translate;
   locale: string;
 }) {
-  const [addrInput, setAddrInput] = useState(peer.addrs[0] ?? "");
+  const serverAddr = peer.addrs[0] ?? "";
+  const [addrInput, setAddrInput] = useState(serverAddr);
+  const [addrDirty, setAddrDirty] = useState(false);
   const [updatingAddr, setUpdatingAddr] = useState(false);
   const [kind, setKind] = useState<LanExchangeKind>("chat");
-  const [projectId, setProjectId] = useState<string>("");
+  const [projectHint, setProjectHint] = useState<string>("");
   const [messageText, setMessageText] = useState("");
   const [sending, setSending] = useState(false);
   const [sendingFile, setSendingFile] = useState(false);
@@ -665,8 +679,14 @@ function PeerDetailPane({
   const [showManualPath, setShowManualPath] = useState(false);
 
   useEffect(() => {
-    setAddrInput(peer.addrs[0] ?? "");
-  }, [peer.peerId, peer.addrs]);
+    setAddrDirty(false);
+  }, [peer.peerId]);
+
+  useEffect(() => {
+    if (!addrDirty) {
+      setAddrInput(serverAddr);
+    }
+  }, [peer.peerId, serverAddr, addrDirty]);
 
   const sortedExchanges = useMemo(
     () => [...exchanges].sort((a, b) => a.createdAt - b.createdAt),
@@ -680,7 +700,10 @@ function PeerDetailPane({
     setUpdatingAddr(true);
     void api
       .lanUpdatePeerAddr(peer.peerId, addr)
-      .then(applyLanSnapshot, onError)
+      .then((next) => {
+        setAddrDirty(false);
+        applyLanSnapshot(next);
+      }, onError)
       .finally(() => setUpdatingAddr(false));
   };
 
@@ -700,11 +723,13 @@ function PeerDetailPane({
   const sendMessage = () => {
     const trimmed = messageText.trim();
     if (!trimmed || sending) return;
+    const hint = kind === "ask" ? projectHint.trim() : "";
     setSending(true);
     void api
-      .lanSendMessage(peer.peerId, kind, trimmed, kind === "ask" && projectId ? projectId : null, null)
+      .lanSendMessage(peer.peerId, kind, trimmed, hint || null, null)
       .then((ex) => {
         setMessageText("");
+        if (kind === "ask") setProjectHint("");
         applyLanExchange(ex);
       }, onError)
       .finally(() => setSending(false));
@@ -770,7 +795,10 @@ function PeerDetailPane({
           className="grow"
           value={addrInput}
           placeholder="192.168.1.20:47420"
-          onChange={(e) => setAddrInput(e.target.value)}
+          onChange={(e) => {
+            setAddrInput(e.target.value);
+            setAddrDirty(true);
+          }}
         />
         <button type="submit" className="btn small" disabled={updatingAddr || !addrInput.trim()}>
           {updatingAddr ? t("common.pleaseWait") : t("peers.updateAddr")}
@@ -876,19 +904,15 @@ function PeerDetailPane({
             ))}
           </div>
 
-          {kind === "ask" && projects.length > 0 && (
-            <select
+          {kind === "ask" && (
+            <input
+              type="text"
+              className="peers-project-hint"
               aria-label={t("peers.targetProject")}
-              value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
-            >
-              <option value="">{t("peers.noProject")}</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+              placeholder={t("peers.projectHintPlaceholder")}
+              value={projectHint}
+              onChange={(e) => setProjectHint(e.target.value)}
+            />
           )}
 
           <span className="grow" />

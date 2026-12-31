@@ -13,6 +13,7 @@ import {
 } from "./lan";
 
 const baseSnapshot = (overrides: Partial<LanSnapshot> = {}): LanSnapshot => ({
+  revision: 1,
   enabled: true,
   online: true,
   peerId: "self-1",
@@ -47,6 +48,7 @@ const baseExchange = (overrides: Partial<LanExchangeView> = {}): LanExchangeView
   filePath: null,
   fileSha256: null,
   triageStatus: "none",
+  triageGeneration: 0,
   draftReply: null,
   redactionWarnings: [],
   triageError: null,
@@ -112,11 +114,48 @@ describe("lan store and helpers", () => {
     vi.spyOn(api, "lanStatus").mockReturnValueOnce(slowPromise);
 
     const refreshPromise = refreshLan();
-    const newer = baseSnapshot({ displayName: "Updated Name", enabled: false });
+    const newer = baseSnapshot({ revision: 2, displayName: "Updated Name", enabled: false });
     applyLanSnapshot(newer);
 
-    resolveSlow(baseSnapshot({ displayName: "Stale Name", enabled: true }));
+    resolveSlow(baseSnapshot({ revision: 1, displayName: "Stale Name", enabled: true }));
     const result = await refreshPromise;
     expect(result?.displayName).toBe("Updated Name");
+  });
+
+  it("enforces monotonic revision guard so out-of-order snapshots never regress state", async () => {
+    const delivered = baseSnapshot({
+      revision: 5,
+      exchanges: [
+        baseExchange({ exchangeId: "ex-out", direction: "outbound", deliveryStatus: "delivered" }),
+        baseExchange({ exchangeId: "ex-in", triageStatus: "ready", triageGeneration: 2 }),
+      ],
+    });
+    applyLanSnapshot(delivered);
+
+    // Delayed older revision trying to regress Delivered -> Queued and Ready -> Running.
+    const stale = baseSnapshot({
+      revision: 4,
+      exchanges: [
+        baseExchange({ exchangeId: "ex-out", direction: "outbound", deliveryStatus: "queued" }),
+        baseExchange({ exchangeId: "ex-in", triageStatus: "running", triageGeneration: 1 }),
+      ],
+    });
+    const after = applyLanSnapshot(stale);
+    expect(after.revision).toBe(5);
+    expect(after.exchanges[0].deliveryStatus).toBe("delivered");
+    expect(after.exchanges[1].triageStatus).toBe("ready");
+
+    // Stale triageGeneration exchange update is also ignored.
+    const regressedEx = applyLanExchange(
+      baseExchange({ exchangeId: "ex-in", triageStatus: "running", triageGeneration: 1 }),
+    );
+    expect(regressedEx.triageStatus).toBe("ready");
+    expect(regressedEx.triageGeneration).toBe(2);
+
+    // Delayed lanStatus() with lower revision is rejected even if no newer mutation happened mid-flight.
+    vi.spyOn(api, "lanStatus").mockResolvedValueOnce(stale);
+    const refreshed = await refreshLan();
+    expect(refreshed?.revision).toBe(5);
+    expect(refreshed?.exchanges[0].deliveryStatus).toBe("delivered");
   });
 });

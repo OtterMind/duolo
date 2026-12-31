@@ -4,15 +4,15 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use anyhow::{bail, Result};
-use duolo_core::{text::truncate_chars, Paths, Risk, State, UserError};
+use anyhow::{Context, Result};
+use duolo_core::{t, tf, Paths, Risk, State, UserError};
 use duolo_engine::actions::{Action, Described};
 use duolo_engine::lan_triage::{investigate, TriageRequest};
 use duolo_engine::Engine;
 use duolo_lan::{
-    DeliveryStatus, DiscoveredPeer, ExchangeDirection, ExchangeKind, LanEvent, LanExchange, LanInviteView as RawInvite,
-    LanOptions, LanService, LanSnapshot as RawSnapshot, PairRequestDirection, PairRequestView, PeerRecord,
-    TriageStatus,
+    DeliveryStatus, DiscoveredPeer, ExchangeDirection, ExchangeKind, LanError, LanEvent, LanExchange,
+    LanInviteView as RawInvite, LanOptions, LanService, LanSnapshot as RawSnapshot, PairRequestDirection,
+    PairRequestView, PeerRecord, TriageStatus,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -48,8 +48,8 @@ impl LanHost {
         self.callbacks.lock().unwrap_or_else(|p| p.into_inner()).push(cb);
     }
 
-    /// Starts `LanService` automatically at host boot only if LAN was previously enabled or paired peers exist.
-    pub fn warm_if_enabled(&self) {
+    /// Returns true if `lan.json` has `enabled: true` or `peers.json` has paired peers.
+    pub fn should_warm(&self) -> bool {
         let lan_dir = self.paths.lan_dir();
         let cfg_path = lan_dir.join("lan.json");
         let peers_path = lan_dir.join("peers.json");
@@ -62,7 +62,12 @@ impl LanHost {
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .and_then(|v| v.get("peers").and_then(Value::as_array).map(|a| !a.is_empty()))
             .unwrap_or(false);
-        if enabled || has_peers {
+        enabled || has_peers
+    }
+
+    /// Starts `LanService` automatically at host boot only if LAN was previously enabled or paired peers exist.
+    pub fn warm_if_enabled(&self) {
+        if self.should_warm() {
             if let Err(err) = self.service() {
                 eprintln!("lan: failed to warm service: {err:#}");
             }
@@ -71,6 +76,17 @@ impl LanHost {
 
     pub fn is_initialized(&self) -> bool {
         self.service.get().is_some()
+    }
+
+    /// Returns a snapshot without starting `LanService` when LAN is disabled and has no paired peers.
+    fn snapshot_lazy(&self) -> Result<RawSnapshot> {
+        if let Some(svc) = self.service.get() {
+            return Ok(svc.snapshot());
+        }
+        if self.should_warm() {
+            return Ok(self.service()?.snapshot());
+        }
+        map_lan_err(duolo_lan::read_readonly_snapshot(&self.paths.lan_dir()))
     }
 
     /// Returns the running [`LanService`], starting it lazily on first access.
@@ -82,10 +98,8 @@ impl LanHost {
         if let Some(svc) = self.service.get() {
             return Ok(svc.clone());
         }
-        let svc = Arc::new(
-            LanService::start(LanOptions::new(self.paths.lan_dir()))
-                .map_err(|e| anyhow::anyhow!("failed to start LAN service: {e}"))?,
-        );
+        let svc =
+            Arc::new(LanService::start(LanOptions::new(self.paths.lan_dir())).context("failed to start LAN service")?);
         let callbacks = self.callbacks.clone();
         svc.on_event(move |_event: LanEvent| {
             let list = callbacks.lock().unwrap_or_else(|p| p.into_inner()).clone();
@@ -101,6 +115,8 @@ impl LanHost {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanSnapshotView {
+    #[serde(default)]
+    pub revision: u64,
     pub enabled: bool,
     pub online: bool,
     pub peer_id: String,
@@ -200,6 +216,8 @@ pub struct LanExchangeView {
     pub draft_reply: Option<String>,
     pub redaction_warnings: Vec<String>,
     pub triage_error: Option<String>,
+    #[serde(default)]
+    pub triage_generation: u64,
 }
 
 fn peer_view(p: PeerRecord) -> LanPeerView {
@@ -302,6 +320,7 @@ fn exchange_view(ex: LanExchange, peer_names: &HashMap<String, String>) -> LanEx
         draft_reply: ex.draft_reply,
         redaction_warnings: ex.redaction_warnings,
         triage_error: ex.triage_error,
+        triage_generation: ex.triage_generation,
     }
 }
 
@@ -325,6 +344,7 @@ fn snapshot_view(raw: RawSnapshot) -> LanSnapshotView {
         .count();
     let pending_count = incoming_pair_requests.len() + pending_exchanges;
     LanSnapshotView {
+        revision: raw.revision,
         enabled: raw.enabled,
         online: raw.online,
         peer_id: raw.card.peer_id,
@@ -342,16 +362,44 @@ fn snapshot_view(raw: RawSnapshot) -> LanSnapshotView {
     }
 }
 
+/// Maps user-actionable [`LanError`] variants into localized [`UserError`] values.
+pub(crate) fn lan_user_error(err: &LanError) -> Option<UserError> {
+    match err {
+        LanError::Disabled => Some(UserError::LanDisabled),
+        LanError::AlreadyRunning(_) => Some(UserError::LanAlreadyRunning),
+        LanError::PeerNotFound(peer) => Some(UserError::LanPeerNotFound { peer: peer.clone() }),
+        LanError::PeerRevoked(peer) => Some(UserError::LanPeerRevoked { peer: peer.clone() }),
+        LanError::PeerUnreachable(peer) => Some(UserError::LanPeerUnreachable { peer: peer.clone() }),
+        LanError::InvalidAddress(detail) => Some(UserError::LanInvalidAddress { detail: detail.clone() }),
+        LanError::InvalidInvite(detail) => Some(UserError::LanInvalidInvite { detail: detail.clone() }),
+        LanError::InviteExpired => Some(UserError::LanInviteExpired),
+        LanError::InviteLocked => Some(UserError::LanInviteLocked),
+        LanError::InvalidCode => Some(UserError::LanInvalidCode),
+        LanError::PairRequestNotFound(request) => Some(UserError::LanPairRequestNotFound { request: request.clone() }),
+        LanError::SignatureInvalid => Some(UserError::LanSignatureInvalid),
+        LanError::ChecksumMismatch => Some(UserError::LanChecksumMismatch),
+        LanError::InvalidFileName(name) => Some(UserError::InvalidFileName { name: name.clone() }),
+        LanError::FileTooLarge { size, max } => Some(UserError::LanFileTooLarge { size: *size, max: *max }),
+        LanError::ExchangeNotFound(exchange) => Some(UserError::LanExchangeNotFound { exchange: exchange.clone() }),
+        LanError::ExchangeResolved(exchange) => Some(UserError::LanExchangeResolved { exchange: exchange.clone() }),
+        LanError::CryptoFailed(_) | LanError::Transport(_) | LanError::Io(_) | LanError::Other(_) => None,
+    }
+}
+
+fn map_lan_err<T>(res: std::result::Result<T, LanError>) -> Result<T> {
+    res.map_err(|err| lan_user_error(&err).map_or_else(|| anyhow::Error::new(err), Into::into))
+}
+
 fn peer_names_map(svc: &LanService) -> HashMap<String, String> {
     svc.snapshot().peers.into_iter().map(|p| (p.peer_id, p.display_name)).collect()
 }
 
 pub fn status(host: &HostState) -> Result<LanSnapshotView> {
-    Ok(snapshot_view(host.lan.service()?.snapshot()))
+    Ok(snapshot_view(host.lan.snapshot_lazy()?))
 }
 
 pub fn set_enabled(host: &HostState, enabled: bool) -> Result<LanSnapshotView> {
-    Ok(snapshot_view(host.lan.service()?.set_enabled(enabled)?))
+    Ok(snapshot_view(map_lan_err(host.lan.service()?.set_enabled(enabled))?))
 }
 
 pub fn update_profile(
@@ -360,19 +408,19 @@ pub fn update_profile(
     bio: String,
     allowed_projects: Vec<String>,
 ) -> Result<LanSnapshotView> {
-    Ok(snapshot_view(host.lan.service()?.update_profile(display_name, bio, allowed_projects)?))
+    Ok(snapshot_view(map_lan_err(host.lan.service()?.update_profile(display_name, bio, allowed_projects))?))
 }
 
 pub fn create_invite(host: &HostState) -> Result<LanInviteView> {
-    Ok(invite_view(host.lan.service()?.create_invite()?))
+    Ok(invite_view(map_lan_err(host.lan.service()?.create_invite())?))
 }
 
 pub fn redeem_invite(host: &HostState, payload: String, code: Option<String>) -> Result<LanSnapshotView> {
-    Ok(snapshot_view(host.lan.service()?.redeem_invite(payload, code)?))
+    Ok(snapshot_view(map_lan_err(host.lan.service()?.redeem_invite(payload, code))?))
 }
 
 pub fn request_pair(host: &HostState, peer_id: String, addr: String) -> Result<LanPairingChallenge> {
-    let req = host.lan.service()?.request_pair(peer_id, addr)?;
+    let req = map_lan_err(host.lan.service()?.request_pair(peer_id, addr))?;
     Ok(LanPairingChallenge {
         request_id: req.request_id,
         peer_id: req.peer_id,
@@ -384,15 +432,15 @@ pub fn request_pair(host: &HostState, peer_id: String, addr: String) -> Result<L
 }
 
 pub fn respond_pair(host: &HostState, request_id: String, accept: bool) -> Result<LanSnapshotView> {
-    Ok(snapshot_view(host.lan.service()?.respond_pair(request_id, accept)?))
+    Ok(snapshot_view(map_lan_err(host.lan.service()?.respond_pair(request_id, accept))?))
 }
 
 pub fn update_peer_addr(host: &HostState, peer_id: String, addr: String) -> Result<LanSnapshotView> {
-    Ok(snapshot_view(host.lan.service()?.update_peer_addr(&peer_id, addr)?))
+    Ok(snapshot_view(map_lan_err(host.lan.service()?.update_peer_addr(&peer_id, addr))?))
 }
 
 pub fn unpair(host: &HostState, peer_id: String) -> Result<LanSnapshotView> {
-    Ok(snapshot_view(host.lan.service()?.unpair(&peer_id)?))
+    Ok(snapshot_view(map_lan_err(host.lan.service()?.unpair(&peer_id))?))
 }
 
 pub fn send_message(
@@ -405,16 +453,16 @@ pub fn send_message(
 ) -> Result<LanExchangeView> {
     let svc = host.lan.service()?;
     let parsed_kind = match ExchangeKind::parse(&kind) {
-        ExchangeKind::Unknown => bail!("invalid exchange kind: {kind}"),
+        ExchangeKind::Unknown => return Err(UserError::LanInvalidExchangeKind { kind }.into()),
         other => other,
     };
-    let ex = svc.send_message(&peer_id, parsed_kind, text, project_id, reply_to_id)?;
+    let ex = map_lan_err(svc.send_message(&peer_id, parsed_kind, text, project_id, reply_to_id))?;
     Ok(exchange_view(ex, &peer_names_map(&svc)))
 }
 
 pub fn send_file(host: &HostState, peer_id: String, path: String) -> Result<LanExchangeView> {
     let svc = host.lan.service()?;
-    let ex = svc.send_file(&peer_id, Path::new(&path))?;
+    let ex = map_lan_err(svc.send_file(&peer_id, Path::new(&path)))?;
     Ok(exchange_view(ex, &peer_names_map(&svc)))
 }
 
@@ -424,19 +472,13 @@ pub fn send_file(host: &HostState, peer_id: String, path: String) -> Result<LanE
 /// auto-sends a reply, never creates visible tasks or git worktrees, and never injects
 /// peer content into the main Duolo Bot conversation.
 pub fn investigate_exchange(host: &HostState, exchange_id: String) -> Result<LanExchangeView> {
+    // Refresh enabled-package snapshot outside the Engine lock (P1-13).
+    host.refresh_packages();
     let svc = host.lan.service()?;
-    let ex = svc.get_exchange(&exchange_id).ok_or_else(|| anyhow::anyhow!("exchange '{exchange_id}' not found"))?;
+    let (ex, generation) = map_lan_err(svc.begin_triage(&exchange_id))?;
     let config = svc.config();
     let names = peer_names_map(&svc);
     let peer_name = names.get(&ex.peer_id).cloned().unwrap_or_else(|| ex.peer_id.clone());
-
-    let _ = svc.set_exchange_triage(
-        &exchange_id,
-        TriageStatus::Running,
-        ex.draft_reply.clone(),
-        ex.redaction_warnings.clone(),
-        None,
-    );
 
     let req = TriageRequest {
         peer_id: ex.peer_id.clone(),
@@ -449,42 +491,51 @@ pub fn investigate_exchange(host: &HostState, exchange_id: String) -> Result<Lan
 
     match investigate(&host.engine, &req) {
         Ok(outcome) => {
-            let updated = svc.set_exchange_triage(
+            if let Some(updated) = map_lan_err(svc.finish_triage(
                 &exchange_id,
+                generation,
                 TriageStatus::Ready,
                 Some(outcome.draft_reply),
                 outcome.redaction_warnings,
                 None,
-            )?;
-            Ok(exchange_view(updated, &names))
+            ))? {
+                return Ok(exchange_view(updated, &names));
+            }
+            let current =
+                svc.get_exchange(&exchange_id).ok_or(UserError::LanExchangeNotFound { exchange: exchange_id })?;
+            Ok(exchange_view(current, &names))
         }
         Err(err) => {
-            let _ = svc.set_exchange_triage(
+            let detail = duolo_core::error::describe(&err);
+            let _ = svc.finish_triage(
                 &exchange_id,
+                generation,
                 TriageStatus::Failed,
                 ex.draft_reply,
                 ex.redaction_warnings,
-                Some(err.to_string()),
+                Some(detail),
             );
             Err(err)
         }
     }
 }
 
-pub fn send_draft_reply(host: &HostState, exchange_id: String, text: String) -> Result<LanExchangeView> {
+pub fn send_draft_reply(host: &HostState, exchange_id: String, text: String) -> Result<LanSnapshotView> {
     let svc = host.lan.service()?;
-    let ex = svc.send_draft_reply(&exchange_id, text)?;
-    Ok(exchange_view(ex, &peer_names_map(&svc)))
+    let res = map_lan_err(svc.send_draft_reply(&exchange_id, text))?;
+    Ok(snapshot_view(res.snapshot))
 }
 
 pub fn dismiss_exchange(host: &HostState, exchange_id: String) -> Result<LanSnapshotView> {
-    Ok(snapshot_view(host.lan.service()?.dismiss_exchange(&exchange_id)?))
+    Ok(snapshot_view(map_lan_err(host.lan.service()?.dismiss_exchange(&exchange_id))?))
 }
 
 /// Registers `lan.peers`, `lan.ask`, `lan.reply`, and `lan.send_file` on `engine`.
 ///
 /// When `lan` is `Some`, action execution reuses the host's long-lived [`LanHost`].
-/// When `lan` is `None` (standalone CLI process), actions open `LanService` on `paths.lan_dir()`.
+/// When `lan` is `None` (standalone CLI process), `lan.peers` reads strictly read-only from
+/// the running daemon or disk, and mutating actions forward to a reachable daemon or return
+/// [`UserError::LanHostRequired`] without spawning a racing [`LanService`].
 pub fn register_actions(engine: &mut Engine, lan: Option<Arc<LanHost>>) {
     engine.add_action(Arc::new(LanPeersAction { lan: lan.clone() }));
     engine.add_action(Arc::new(LanAskAction { lan: lan.clone() }));
@@ -492,23 +543,52 @@ pub fn register_actions(engine: &mut Engine, lan: Option<Arc<LanHost>>) {
     engine.add_action(Arc::new(LanSendFileAction { lan }));
 }
 
-fn with_service<T>(
+fn daemon_request(paths: &Paths, method: &str, params: &Value) -> Result<Option<Value>> {
+    #[cfg(unix)]
+    {
+        Ok(crate::daemon::request(paths, method, params)?)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (paths, method, params);
+        Ok(None)
+    }
+}
+
+fn with_mutating_service<T>(
     lan: &Option<Arc<LanHost>>,
     engine: &Mutex<Engine>,
-    f: impl FnOnce(&LanService) -> Result<T>,
+    on_host: impl FnOnce(&LanService) -> Result<T>,
+    on_daemon: impl FnOnce(&Paths) -> Result<Option<T>>,
 ) -> Result<T> {
     if let Some(host_lan) = lan {
         let svc = host_lan.service()?;
-        return f(&svc);
+        return on_host(&svc);
     }
-    let lan_dir = duolo_engine::held::lock(engine).paths().lan_dir();
-    let svc =
-        LanService::start(LanOptions::new(lan_dir)).map_err(|e| anyhow::anyhow!("failed to start LAN service: {e}"))?;
-    f(&svc)
+    let paths = duolo_engine::held::lock(engine).paths().clone();
+    if let Some(result) = on_daemon(&paths)? {
+        return Ok(result);
+    }
+    Err(UserError::LanHostRequired.into())
 }
 
 fn invalid_action(kind: &str, detail: impl Into<String>) -> anyhow::Error {
     UserError::ActionInvalid { kind: kind.into(), detail: detail.into() }.into()
+}
+
+fn format_peers_json(peers: impl IntoIterator<Item = (String, String, String, bool)>) -> Result<String> {
+    let list: Vec<Value> = peers
+        .into_iter()
+        .map(|(peer_id, display_name, bio, online)| {
+            serde_json::json!({
+                "peerId": peer_id,
+                "displayName": display_name,
+                "bio": bio,
+                "online": online,
+            })
+        })
+        .collect();
+    Ok(serde_json::to_string_pretty(&list)?)
 }
 
 #[derive(Debug, Deserialize)]
@@ -542,7 +622,7 @@ impl Action for LanPeersAction {
     }
 
     fn describe(&self, _state: &State, _params: &Value) -> Described {
-        Described { title: "List paired LAN peers".into(), detail: String::new(), task: None }
+        Described { title: t("action.lanPeersTitle"), detail: String::new(), task: None }
     }
 
     fn run(&self, engine: &Mutex<Engine>, params: &Value) -> Result<String> {
@@ -550,22 +630,17 @@ impl Action for LanPeersAction {
             serde_json::from_value::<EmptyParams>(params.clone())
                 .map_err(|e| invalid_action(self.kind(), e.to_string()))?;
         }
-        with_service(&self.lan, engine, |svc| {
-            let snap = svc.snapshot();
-            let list: Vec<Value> = snap
-                .peers
-                .into_iter()
-                .map(|p| {
-                    serde_json::json!({
-                        "peerId": p.peer_id,
-                        "displayName": p.display_name,
-                        "bio": p.bio,
-                        "online": p.online,
-                    })
-                })
-                .collect();
-            Ok(serde_json::to_string_pretty(&list)?)
-        })
+        if let Some(host_lan) = &self.lan {
+            let snap = host_lan.snapshot_lazy()?;
+            return format_peers_json(snap.peers.into_iter().map(|p| (p.peer_id, p.display_name, p.bio, p.online)));
+        }
+        let paths = duolo_engine::held::lock(engine).paths().clone();
+        if let Some(val) = daemon_request(&paths, "lan_status", &Value::Null)? {
+            let snap: LanSnapshotView = serde_json::from_value(val)?;
+            return format_peers_json(snap.peers.into_iter().map(|p| (p.peer_id, p.display_name, p.bio, p.online)));
+        }
+        let snap = map_lan_err(duolo_lan::read_readonly_snapshot(&paths.lan_dir()))?;
+        format_peers_json(snap.peers.into_iter().map(|p| (p.peer_id, p.display_name, p.bio, p.online)))
     }
 }
 
@@ -609,6 +684,10 @@ impl Action for LanAskAction {
         Risk::External
     }
 
+    fn mandatory_approval(&self) -> bool {
+        true
+    }
+
     fn guide(&self) -> &str {
         "Send a question to a paired LAN peer's bot (requires user approval). \
 Params: {\"peer\": \"<peerId>\", \"question\": \"...\", \"project\": \"<optional projectId>\"}."
@@ -623,18 +702,45 @@ Params: {\"peer\": \"<peerId>\", \"question\": \"...\", \"project\": \"<optional
             return Described { title: self.kind().into(), ..Described::default() };
         };
         let detail = match p.project {
-            Some(proj) => format!("[{proj}] {}", truncate_chars(&p.question, 120)),
-            None => truncate_chars(&p.question, 120),
+            Some(proj) => format!("[{proj}] {}", p.question),
+            None => p.question,
         };
-        Described { title: format!("Ask LAN peer {}", p.peer), detail, task: None }
+        Described { title: tf("action.lanAskTitle", &[("peer", &p.peer)]), detail, task: None }
     }
 
     fn run(&self, engine: &Mutex<Engine>, params: &Value) -> Result<String> {
         let p = LanAskParams::read(self.kind(), params)?;
-        with_service(&self.lan, engine, |svc| {
-            let ex = svc.send_message(p.peer.trim(), ExchangeKind::Ask, p.question, p.project, None)?;
-            Ok(format!("Queued LAN question {} for peer {}", ex.id, ex.peer_id))
-        })
+        let peer = p.peer.trim().to_string();
+        let question = p.question;
+        let project = p.project;
+        let (exchange_id, peer_id) = with_mutating_service(
+            &self.lan,
+            engine,
+            |svc| {
+                let ex =
+                    map_lan_err(svc.send_message(&peer, ExchangeKind::Ask, question.clone(), project.clone(), None))?;
+                Ok((ex.id, ex.peer_id))
+            },
+            |paths| {
+                let Some(val) = daemon_request(
+                    paths,
+                    "lan_send_message",
+                    &serde_json::json!({
+                        "peerId": peer,
+                        "kind": "ask",
+                        "text": question,
+                        "projectId": project,
+                        "replyToId": Value::Null,
+                    }),
+                )?
+                else {
+                    return Ok(None);
+                };
+                let ex: LanExchangeView = serde_json::from_value(val)?;
+                Ok(Some((ex.exchange_id, ex.peer_id)))
+            },
+        )?;
+        Ok(tf("action.lanAskQueued", &[("id", &exchange_id), ("peer", &peer_id)]))
     }
 }
 
@@ -676,6 +782,10 @@ impl Action for LanReplyAction {
         Risk::External
     }
 
+    fn mandatory_approval(&self) -> bool {
+        true
+    }
+
     fn guide(&self) -> &str {
         "Send a reply to a LAN peer or inbound exchange (requires user approval). \
 Params: {\"exchange\": \"<exchangeId>\", \"text\": \"...\"} or {\"peer\": \"<peerId>\", \"text\": \"...\"}."
@@ -689,26 +799,72 @@ Params: {\"exchange\": \"<exchangeId>\", \"text\": \"...\"} or {\"peer\": \"<pee
         let Ok(p) = LanReplyParams::read(self.kind(), params) else {
             return Described { title: self.kind().into(), ..Described::default() };
         };
-        let target = p
-            .exchange
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .map(|id| format!("exchange {id}"))
-            .unwrap_or_else(|| format!("peer {}", p.peer.as_deref().unwrap_or_default()));
-        Described { title: format!("Reply to LAN {target}"), detail: truncate_chars(&p.text, 120), task: None }
+        let title = if let Some(id) = p.exchange.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            tf("action.lanReplyExchangeTitle", &[("id", &id)])
+        } else {
+            let peer = p.peer.as_deref().map(str::trim).unwrap_or_default();
+            tf("action.lanReplyPeerTitle", &[("peer", &peer)])
+        };
+        Described { title, detail: p.text, task: None }
     }
 
     fn run(&self, engine: &Mutex<Engine>, params: &Value) -> Result<String> {
         let p = LanReplyParams::read(self.kind(), params)?;
-        with_service(&self.lan, engine, |svc| {
-            let ex = if let Some(ex_id) = p.exchange.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                svc.send_draft_reply(ex_id, p.text)?
-            } else {
-                let peer = p.peer.as_deref().map(str::trim).unwrap_or_default();
-                svc.send_message(peer, ExchangeKind::Reply, p.text, None, None)?
-            };
-            Ok(format!("Queued LAN reply {} for peer {}", ex.id, ex.peer_id))
-        })
+        let exchange_id = p.exchange.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        let peer = p.peer.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        let text = p.text;
+        let (reply_id, peer_id) = with_mutating_service(
+            &self.lan,
+            engine,
+            |svc| {
+                if let Some(ex_id) = &exchange_id {
+                    let res = map_lan_err(svc.send_draft_reply(ex_id, text.clone()))?;
+                    Ok((res.outbound.id, res.outbound.peer_id))
+                } else {
+                    let peer = peer.as_deref().unwrap_or_default();
+                    let ex = map_lan_err(svc.send_message(peer, ExchangeKind::Reply, text.clone(), None, None))?;
+                    Ok((ex.id, ex.peer_id))
+                }
+            },
+            |paths| {
+                if let Some(ex_id) = &exchange_id {
+                    let Some(val) = daemon_request(
+                        paths,
+                        "lan_send_draft_reply",
+                        &serde_json::json!({ "exchangeId": ex_id, "text": text }),
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    let snap: LanSnapshotView = serde_json::from_value(val)?;
+                    if let Some(reply) = snap.exchanges.iter().rev().find(|e| {
+                        e.direction == "outbound" && e.kind == "reply" && e.reply_to_id.as_deref() == Some(ex_id)
+                    }) {
+                        return Ok(Some((reply.exchange_id.clone(), reply.peer_id.clone())));
+                    }
+                    let fallback_peer = peer.clone().unwrap_or_default();
+                    return Ok(Some((ex_id.clone(), fallback_peer)));
+                }
+                let peer_target = peer.as_deref().unwrap_or_default();
+                let Some(val) = daemon_request(
+                    paths,
+                    "lan_send_message",
+                    &serde_json::json!({
+                        "peerId": peer_target,
+                        "kind": "reply",
+                        "text": text,
+                        "projectId": Value::Null,
+                        "replyToId": Value::Null,
+                    }),
+                )?
+                else {
+                    return Ok(None);
+                };
+                let ex: LanExchangeView = serde_json::from_value(val)?;
+                Ok(Some((ex.exchange_id, ex.peer_id)))
+            },
+        )?;
+        Ok(tf("action.lanReplyQueued", &[("id", &reply_id), ("peer", &peer_id)]))
     }
 }
 
@@ -745,6 +901,10 @@ impl Action for LanSendFileAction {
         Risk::External
     }
 
+    fn mandatory_approval(&self) -> bool {
+        true
+    }
+
     fn guide(&self) -> &str {
         "Send a file to a paired LAN peer over encrypted streaming transfer (requires user approval). \
 Params: {\"peer\": \"<peerId>\", \"path\": \"<file path>\"}."
@@ -758,15 +918,31 @@ Params: {\"peer\": \"<peerId>\", \"path\": \"<file path>\"}."
         let Ok(p) = LanSendFileParams::read(self.kind(), params) else {
             return Described { title: self.kind().into(), ..Described::default() };
         };
-        Described { title: format!("Send file to LAN peer {}", p.peer), detail: p.path, task: None }
+        Described { title: tf("action.lanSendFileTitle", &[("peer", &p.peer)]), detail: p.path, task: None }
     }
 
     fn run(&self, engine: &Mutex<Engine>, params: &Value) -> Result<String> {
         let p = LanSendFileParams::read(self.kind(), params)?;
-        with_service(&self.lan, engine, |svc| {
-            let ex = svc.send_file(p.peer.trim(), Path::new(&p.path))?;
-            Ok(format!("Queued encrypted file transfer {} for peer {}", ex.id, ex.peer_id))
-        })
+        let peer = p.peer.trim().to_string();
+        let path = p.path;
+        let (exchange_id, peer_id) = with_mutating_service(
+            &self.lan,
+            engine,
+            |svc| {
+                let ex = map_lan_err(svc.send_file(&peer, Path::new(&path)))?;
+                Ok((ex.id, ex.peer_id))
+            },
+            |paths| {
+                let Some(val) =
+                    daemon_request(paths, "lan_send_file", &serde_json::json!({ "peerId": peer, "path": path }))?
+                else {
+                    return Ok(None);
+                };
+                let ex: LanExchangeView = serde_json::from_value(val)?;
+                Ok(Some((ex.exchange_id, ex.peer_id)))
+            },
+        )?;
+        Ok(tf("action.lanSendFileQueued", &[("id", &exchange_id), ("peer", &peer_id)]))
     }
 }
 
@@ -833,7 +1009,143 @@ mod tests {
 
         let out = run_direct(&host.engine, "lan.peers", json!({}), None, false).unwrap();
         assert_eq!(out, "[]");
-        assert!(host.lan.is_initialized());
+        assert!(!host.lan.is_initialized(), "lan.peers must remain lazy when LAN is disabled");
+        assert!(!host.paths().lan_dir().join("identity.json").exists());
+    }
+
+    #[test]
+    fn lazy_status_does_not_initialize_service_or_create_identity_when_disabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().join(".duolo"));
+        let engine = Engine::open(paths.clone()).unwrap();
+        let host = HostState::new(engine);
+
+        // Absent lan.json: status stays lazy and writes nothing.
+        let snap = status(&host).unwrap();
+        assert!(!snap.enabled);
+        assert!(!snap.online);
+        assert!(!host.lan.is_initialized());
+        assert!(!paths.lan_dir().join("identity.json").exists());
+        assert!(!paths.lan_dir().join("lan.lock").exists());
+
+        // Disabled lan.json with 0 paired peers: status still stays lazy and writes nothing.
+        std::fs::create_dir_all(paths.lan_dir()).unwrap();
+        std::fs::write(
+            paths.lan_dir().join("lan.json"),
+            serde_json::to_vec(&duolo_lan::LanConfig { enabled: false, ..Default::default() }).unwrap(),
+        )
+        .unwrap();
+        let snap2 = status(&host).unwrap();
+        assert!(!snap2.enabled);
+        assert!(!host.lan.is_initialized());
+        assert!(!paths.lan_dir().join("identity.json").exists());
+        assert!(!paths.lan_dir().join("lan.lock").exists());
+    }
+
+    #[test]
+    fn standalone_cli_lan_peers_is_strictly_readonly_and_mutating_requires_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().join(".duolo"));
+
+        // Simulate a running Desktop/Host owning lan.lock on the same lan_dir.
+        let owner_engine = Engine::open(paths.clone()).unwrap();
+        let owner_host = HostState::new(owner_engine);
+        let owner_snap = set_enabled(&owner_host, true).unwrap();
+        assert!(owner_snap.enabled);
+        assert!(paths.lan_dir().join("lan.lock").exists());
+
+        // Second LanService in the same lan_dir must be rejected by lan.lock.
+        let err = LanService::start(LanOptions::new(paths.lan_dir())).unwrap_err();
+        assert!(matches!(err, LanError::AlreadyRunning(_)), "unexpected error: {err:?}");
+
+        // Standalone CLI engine (lan: None) can read lan.peers without spawning a racing LanService.
+        let mut cli_engine = Engine::open(paths).unwrap();
+        register_actions(&mut cli_engine, None);
+        let cli_engine = Mutex::new(cli_engine);
+        let peers_out = run_direct(&cli_engine, "lan.peers", json!({}), None, false).unwrap();
+        assert_eq!(peers_out, "[]");
+
+        // Mutating CLI actions must not spawn a second LanService when lan: None and no daemon socket is reachable.
+        for (kind, params) in [
+            ("lan.ask", json!({ "peer": "peer-1", "question": "Status?" })),
+            ("lan.reply", json!({ "peer": "peer-1", "text": "Reply" })),
+            ("lan.send_file", json!({ "peer": "peer-1", "path": "/tmp/a.txt" })),
+        ] {
+            let err = run_direct(&cli_engine, kind, params, None, false).unwrap_err();
+            assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::LanHostRequired), "{kind}: {err}");
+        }
+    }
+
+    #[test]
+    fn lan_mutating_actions_require_mandatory_approval_even_with_external_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join(".duolo"))).unwrap();
+        duolo_core::Settings::update(&engine.paths().settings_file(), |s| {
+            s.bot_autonomy = Some(duolo_core::Autonomy::Open);
+            s.bot_approval.insert(Risk::External, false);
+        })
+        .unwrap();
+        register_actions(&mut engine, None);
+
+        for kind in ["lan.ask", "lan.reply", "lan.send_file"] {
+            let act = engine.action(kind).unwrap();
+            assert!(act.mandatory_approval(), "{kind} must declare mandatory_approval");
+            assert!(engine.action_needs_approval(act.as_ref()), "{kind} must require approval");
+        }
+
+        let long_question = "x".repeat(200);
+        let ask_desc = engine
+            .action("lan.ask")
+            .unwrap()
+            .describe(engine.state(), &json!({ "peer": "peer-1", "question": long_question }));
+        assert!(ask_desc.detail.ends_with(&long_question), "describe must not truncate payload");
+
+        let reply_desc = engine
+            .action("lan.reply")
+            .unwrap()
+            .describe(engine.state(), &json!({ "exchange": "ex-1", "text": long_question }));
+        assert_eq!(reply_desc.detail, long_question, "describe must not truncate reply");
+
+        let ask_action: duolo_core::PlanAction = serde_json::from_value(json!({
+            "kind": "lan.ask",
+            "params": { "peer": "peer-1", "question": "How does auth work?" }
+        }))
+        .unwrap();
+        let submitted = engine
+            .submit_plan(
+                duolo_engine::dispatch::PlanDraft {
+                    title: "Ask peer".into(),
+                    actions: vec![ask_action],
+                    ..Default::default()
+                },
+                true,
+            )
+            .unwrap();
+        assert!(submitted.started.is_none());
+        let plan_id = submitted.waiting.expect("lan.ask must wait for approval");
+        assert_eq!(engine.state().plan(plan_id).unwrap().status, duolo_core::PlanStatus::Proposed);
+
+        let engine = Mutex::new(engine);
+        for (kind, params) in [
+            ("lan.ask", json!({ "peer": "peer-1", "question": "Hi" })),
+            ("lan.reply", json!({ "peer": "peer-1", "text": "Reply" })),
+            ("lan.send_file", json!({ "peer": "peer-1", "path": "/tmp/a.txt" })),
+        ] {
+            let err = run_direct(&engine, kind, params, None, true).unwrap_err();
+            assert_eq!(err.downcast_ref::<UserError>().map(UserError::code), Some("actionNeedsApproval"));
+        }
+    }
+
+    #[test]
+    fn lan_error_maps_to_localized_host_user_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(Paths::at(dir.path().join(".duolo"))).unwrap();
+        let host = HostState::new(engine);
+
+        let err = crate::commands::dispatch(&host, "lan_create_invite", json!(null)).unwrap().unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::LanDisabled));
+        let host_err = crate::Error::from(err);
+        assert_eq!(host_err.code(), "lanDisabled");
     }
 
     #[test]
@@ -920,7 +1232,8 @@ mod tests {
 
         let invite = create_invite(&host_b).unwrap();
         let port_b = snap_b.listen_port.unwrap();
-        let payload = format!("127.0.0.1:{port_b} {}", invite.code);
+        let pk = invite.payload.split_whitespace().nth(2).expect("invite payload includes pk");
+        let payload = format!("127.0.0.1:{port_b} {} {pk}", invite.code);
         redeem_invite(&host_a, payload, None).unwrap();
 
         let ask_note = run_direct(
@@ -935,7 +1248,10 @@ mod tests {
             false,
         )
         .unwrap();
-        assert!(ask_note.contains("Queued LAN question"));
+        assert!(
+            ask_note.contains(&snap_b.peer_id) || ask_note == "action.lanAskQueued",
+            "unexpected ask_note: {ask_note}"
+        );
 
         let mut inbound_id = None;
         for _ in 0..50 {
@@ -951,13 +1267,35 @@ mod tests {
 
         let triaged = investigate_exchange(&host_b, inbound_id.clone()).unwrap();
         assert_eq!(triaged.triage_status, "ready");
+        assert!(triaged.triage_generation >= 1);
         assert!(triaged.draft_reply.as_deref().unwrap_or_default().contains("auth uses JWT"));
         assert!(!triaged.redaction_warnings.is_empty());
+        assert!(triaged.redaction_warnings.iter().all(|w| w.starts_with("lan.redaction.")));
 
         assert_eq!(host_b.engine().state().tasks.len(), 0);
 
-        let sent = send_draft_reply(&host_b, inbound_id, "Auth uses JWT tokens.".into()).unwrap();
-        assert_eq!(sent.kind, "reply");
+        let sent = send_draft_reply(&host_b, inbound_id.clone(), "Auth uses JWT tokens.".into()).unwrap();
+        assert!(sent.revision > 0);
+        assert_eq!(sent.pending_count, 0);
+        assert!(sent
+            .exchanges
+            .iter()
+            .any(|e| e.direction == "outbound" && e.kind == "reply" && e.reply_to_id.as_deref() == Some(&inbound_id)));
+
+        // Late triage completion for an already-sent ask must be ignored and never resurrect it.
+        let svc_b = host_b.lan.service().unwrap();
+        let late = svc_b
+            .finish_triage(
+                &inbound_id,
+                triaged.triage_generation,
+                TriageStatus::Ready,
+                Some("Stale draft".into()),
+                vec![],
+                None,
+            )
+            .unwrap();
+        assert!(late.is_none());
+        assert_eq!(svc_b.get_exchange(&inbound_id).unwrap().triage_status, TriageStatus::Sent);
 
         let mut got_reply = false;
         for _ in 0..50 {

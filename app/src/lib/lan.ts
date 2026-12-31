@@ -30,10 +30,17 @@ export function lanPendingExchanges(lan: LanSnapshot | null | undefined): LanExc
 interface LanStoreState {
   lan: LanSnapshot | null;
   loading: boolean;
+  error: unknown | null;
 }
 
-let state: LanStoreState = { lan: null, loading: false };
+export interface LanDraftEntry {
+  text: string;
+  dirty: boolean;
+}
+
+let state: LanStoreState = { lan: null, loading: false, error: null };
 const listeners = new Set<() => void>();
+const exchangeDrafts = new Map<string, LanDraftEntry>();
 let requestSeq = 0;
 let stopEvents: (() => void) | null = null;
 
@@ -41,20 +48,54 @@ function emit() {
   for (const listener of listeners) listener();
 }
 
+export function getLanDraft(exchangeId: string): LanDraftEntry | undefined {
+  return exchangeDrafts.get(exchangeId);
+}
+
+export function setLanDraft(exchangeId: string, text: string, dirty: boolean) {
+  exchangeDrafts.set(exchangeId, { text, dirty });
+}
+
+export function clearLanDraft(exchangeId: string) {
+  exchangeDrafts.delete(exchangeId);
+}
+
+function isStaleSnapshot(next: LanSnapshot, current: LanSnapshot | null): boolean {
+  return (
+    current != null &&
+    typeof current.revision === "number" &&
+    typeof next.revision === "number" &&
+    next.revision < current.revision
+  );
+}
+
 /** Updates the cached LAN snapshot immediately from an authoritative IPC response. */
 export function applyLanSnapshot(next: LanSnapshot): LanSnapshot {
+  if (isStaleSnapshot(next, state.lan)) {
+    return state.lan!;
+  }
   requestSeq++;
-  state = { lan: next, loading: false };
+  state = { lan: next, loading: false, error: null };
   emit();
   return next;
 }
 
 export function applyLanExchange(exchange: LanExchangeView): LanExchangeView {
+  requestSeq++;
   if (!state.lan) {
     void refreshLan();
     return exchange;
   }
   const idx = state.lan.exchanges.findIndex((e) => e.exchangeId === exchange.exchangeId);
+  const existing = idx >= 0 ? state.lan.exchanges[idx] : undefined;
+  if (
+    existing &&
+    typeof existing.triageGeneration === "number" &&
+    typeof exchange.triageGeneration === "number" &&
+    exchange.triageGeneration < existing.triageGeneration
+  ) {
+    return existing;
+  }
   const exchanges =
     idx >= 0
       ? state.lan.exchanges.map((e, i) => (i === idx ? exchange : e))
@@ -66,6 +107,7 @@ export function applyLanExchange(exchange: LanExchangeView): LanExchangeView {
 }
 
 export function applyLanInvite(invite: LanInviteView): LanInviteView {
+  requestSeq++;
   if (!state.lan) {
     void refreshLan();
     return invite;
@@ -88,19 +130,20 @@ function isLanSnapshot(value: unknown): value is LanSnapshot {
 export async function refreshLan(): Promise<LanSnapshot | null> {
   const seq = ++requestSeq;
   if (!state.lan && !state.loading) {
-    state = { ...state, loading: true };
+    state = { ...state, loading: true, error: null };
     emit();
   }
   try {
     const snap = await api.lanStatus();
     if (seq === requestSeq) {
-      state = { lan: isLanSnapshot(snap) ? snap : state.lan, loading: false };
+      const next = isLanSnapshot(snap) && !isStaleSnapshot(snap, state.lan) ? snap : state.lan;
+      state = { lan: next, loading: false, error: null };
       emit();
     }
     return state.lan;
-  } catch {
+  } catch (err) {
     if (seq === requestSeq) {
-      state = { ...state, loading: false };
+      state = { ...state, loading: false, error: err };
       emit();
     }
     return state.lan;
@@ -171,5 +214,6 @@ export function useLan(): LanStoreState & { refresh: () => Promise<LanSnapshot |
 export function resetLanStoreForTests() {
   stopEvents?.();
   requestSeq = 0;
-  state = { lan: null, loading: false };
+  exchangeDrafts.clear();
+  state = { lan: null, loading: false, error: null };
 }

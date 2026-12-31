@@ -3,9 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { LanSnapshot, Snapshot } from "../lib/api";
 import { formatBytes, formatCode, formatCountdown } from "./LanReview";
-import { inviteCopyString, PeersView } from "./PeersView";
+import { formatSocketAddr, inviteCopyString, PeersView } from "./PeersView";
 
 const sampleLan: LanSnapshot = {
+  revision: 1,
   enabled: true,
   online: true,
   peerId: "peer-local-01",
@@ -30,7 +31,16 @@ const sampleLan: LanSnapshot = {
       peerId: "peer-nearby-03",
       displayName: "Workspace Gamma",
       bio: "Docs",
-      addrs: ["192.168.1.44"],
+      addrs: ["192.168.1.44:47420"],
+      port: 47420,
+      lastSeen: 1_700_000_120_000,
+      alreadyPaired: false,
+    },
+    {
+      peerId: "peer-nearby-v6",
+      displayName: "Workspace Delta",
+      bio: "IPv6",
+      addrs: ["[fe80::1]:47420"],
       port: 47420,
       lastSeen: 1_700_000_120_000,
       alreadyPaired: false,
@@ -66,6 +76,7 @@ const sampleLan: LanSnapshot = {
       filePath: "/tmp/downloads/schema.json",
       fileSha256: "abcdef0123456789abcdef0123456789",
       triageStatus: "none",
+      triageGeneration: 0,
       draftReply: null,
       redactionWarnings: [],
       triageError: null,
@@ -87,8 +98,9 @@ const sampleLan: LanSnapshot = {
       filePath: null,
       fileSha256: null,
       triageStatus: "ready",
+      triageGeneration: 1,
       draftReply: "It listens on port 8787.",
-      redactionWarnings: ["Matched local home path"],
+      redactionWarnings: ["lan.redaction.homePath"],
       triageError: null,
     },
   ],
@@ -114,6 +126,14 @@ const sampleSnap: Snapshot = {
       setup: null,
       tasks: [],
     },
+    {
+      id: "ssh:box\u001fp-remote",
+      name: "remote-only-repo",
+      root: "/srv/remote-only-repo",
+      host: "ssh:box",
+      setup: null,
+      tasks: [],
+    },
   ],
   projectsByRecent: false,
   automations: [],
@@ -128,12 +148,15 @@ const sampleSnap: Snapshot = {
 };
 
 describe("PeersView formatting and static rendering", () => {
-  it("formats SAS codes, countdowns, byte sizes, and invite copy strings", () => {
+  it("formats SAS codes, countdowns, byte sizes, socket addresses, and invite copy strings", () => {
     expect(formatCode("123456")).toBe("123 456");
     expect(formatCountdown(125_000, 0)).toBe("2:05");
     expect(formatCountdown(0, 5_000)).toBe("0:00");
     expect(formatBytes(512)).toBe("512 B");
     expect(formatBytes(2048)).toBe("2.0 KB");
+    expect(formatSocketAddr("192.168.1.10", 47420)).toBe("192.168.1.10:47420");
+    expect(formatSocketAddr("fe80::1", 47420)).toBe("[fe80::1]:47420");
+    expect(formatSocketAddr("[fe80::1]", 47420)).toBe("[fe80::1]:47420");
     expect(
       inviteCopyString({
         inviteId: "i",
@@ -148,7 +171,7 @@ describe("PeersView formatting and static rendering", () => {
     ).toBe("192.168.1.10:47420 112233");
   });
 
-  it("renders status, bot card, pairing, and peer exchanges", () => {
+  it("renders status, bot card, pairing, and peer exchanges without leaking remote projects or double ports", () => {
     const html = renderToStaticMarkup(
       <PeersView
         snap={sampleSnap}
@@ -164,12 +187,33 @@ describe("PeersView formatting and static rendering", () => {
     expect(html).toContain("47420");
     expect(html).toContain("192.168.1.12");
     expect(html).toContain("api-service");
+    expect(html).not.toContain("remote-only-repo");
     expect(html).toContain("Workspace Gamma");
+    expect(html).toContain("192.168.1.44:47420");
+    expect(html).not.toContain("192.168.1.44:47420:47420");
+    expect(html).toContain("[fe80::1]:47420");
+    expect(html).not.toContain("[fe80::1]:47420:47420");
     expect(html).toContain("742 910");
     expect(html).toContain("481 920");
     expect(html).toContain("schema.json");
     expect(html).toContain("/tmp/downloads/schema.json");
-    expect(html).toContain("Matched local home path");
+    expect(html).toContain("Absolute local user home path detected");
     expect(html).toContain("It listens on port 8787.");
+  });
+
+  it("renders initial load error and retry action when lan snapshot fails to load", () => {
+    const html = renderToStaticMarkup(
+      <PeersView
+        snap={sampleSnap}
+        lan={null}
+        loading={false}
+        error={new Error("socket down")}
+        onRefresh={vi.fn()}
+        onConfirm={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+    expect(html).toContain("socket down");
+    expect(html).toContain("Retry");
   });
 });

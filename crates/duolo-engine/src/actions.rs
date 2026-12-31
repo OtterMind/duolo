@@ -42,6 +42,10 @@ pub trait Action: Send + Sync {
     fn describe(&self, state: &State, params: &Value) -> Described;
     /// Runs it and returns a sentence (translated) for the bot and the plan. Slow work happens outside the lock.
     fn run(&self, engine: &Mutex<Engine>, params: &Value) -> Result<String>;
+    /// Whether this action always requires explicit human approval, even if `bot_approval` overrides its risk level.
+    fn mandatory_approval(&self) -> bool {
+        false
+    }
     /// A card on the bot's home that offers it to the user; most actions have none.
     fn card(&self) -> Option<Card> {
         None
@@ -97,9 +101,10 @@ impl Engine {
             .ok_or_else(|| UserError::UnknownAction { kind: kind.into() }.into())
     }
 
-    /// Whether this action needs your approval now (by the risk-level settings).
+    /// Whether this action needs your approval now (mandatory approval or risk-level settings).
     pub fn action_needs_approval(&self, action: &dyn Action) -> bool {
-        Settings::load(&self.paths().settings_file()).unwrap_or_default().needs_approval(action.risk())
+        action.mandatory_approval()
+            || Settings::load(&self.paths().settings_file()).unwrap_or_default().needs_approval(action.risk())
     }
 
     /// Whether the task's agent is working or waiting for you: what this process sees plus the live status the desktop app writes (for the CLI).

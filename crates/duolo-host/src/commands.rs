@@ -1365,7 +1365,7 @@ host_commands! {
         crate::lan::investigate_exchange(host, exchange_id)
     }
 
-    fn lan_send_draft_reply(host, exchange_id: String, text: String) -> crate::lan::LanExchangeView {
+    fn lan_send_draft_reply(host, exchange_id: String, text: String) -> crate::lan::LanSnapshotView {
         crate::lan::send_draft_reply(host, exchange_id, text)
     }
 

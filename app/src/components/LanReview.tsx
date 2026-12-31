@@ -1,9 +1,72 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Loader2, Send, ShieldAlert, ShieldCheck, Sparkles, TriangleAlert, X } from "lucide-react";
 
-import { useT } from "../i18n";
+import { useT, type MessageKey, type Translate } from "../i18n";
 import { api, type LanExchangeView, type LanPairRequestView } from "../lib/api";
-import { applyLanExchange, applyLanSnapshot } from "../lib/lan";
+import {
+  applyLanExchange,
+  applyLanSnapshot,
+  clearLanDraft,
+  getLanDraft,
+  setLanDraft,
+} from "../lib/lan";
+
+const REDACTION_KEYS = new Set<string>([
+  "lan.redaction.privateKey",
+  "lan.redaction.secret",
+  "lan.redaction.sensitiveDir",
+  "lan.redaction.dotenv",
+  "lan.redaction.homePath",
+]);
+
+const SECRET_PATTERNS: RegExp[] = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY/,
+  /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}|sk-[\w-]{20,}|npm_[A-Za-z0-9]{30,}|xox[a-z]-[\w-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{35}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*)\b/,
+  /\b(?:bearer|basic)\s+[\w.~+/=-]{12,}/i,
+  /:\/\/[^/\s@]+@/,
+  /\b[\w-]*(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|authorization|cookie)\\?["']?\s*[:=]\s*(?:\\?"[^"\n]*"?|'[^'\n]*'?|[^\s"',;&}]+)/i,
+];
+const SENSITIVE_DOTDIR_RE = /(?:~[/\\]|[/\\]|^|\s)\.(?:ssh|duolo)(?:[/\\]|$|\b)/i;
+const DOTENV_REF_RE = /(?:^|[\s"'`/\\])\.env(?:\.[\w-]+)?\b/i;
+const DOTENV_ASSIGN_RE =
+  /^[ \t]*(?:export[ \t]+)?[A-Z][A-Z0-9_]{2,}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIAL|DSN|URI)[A-Z0-9_]*=[^\s#]+/m;
+const HOME_PATH_RE =
+  /(?:\/Users\/[^\s"'`<>|)\],;]+|\/home\/[^\s"'`<>|)\],;]+|[A-Za-z]:[/\\]Users[/\\][^\s"'`<>|)\],;]+)/i;
+
+/** Scans draft reply text locally for potential secrets, sensitive directories, or home paths. */
+export function computeLanRedactionWarnings(text: string): string[] {
+  const warnings: string[] = [];
+  if (!text) return warnings;
+  if (text.includes("PRIVATE KEY-----") || SECRET_PATTERNS[0].test(text)) {
+    warnings.push("lan.redaction.privateKey");
+  }
+  if (SECRET_PATTERNS.some((re) => re.test(text))) {
+    warnings.push("lan.redaction.secret");
+  }
+  if (SENSITIVE_DOTDIR_RE.test(text)) {
+    warnings.push("lan.redaction.sensitiveDir");
+  }
+  if (DOTENV_REF_RE.test(text) || DOTENV_ASSIGN_RE.test(text)) {
+    warnings.push("lan.redaction.dotenv");
+  }
+  if (HOME_PATH_RE.test(text)) {
+    warnings.push("lan.redaction.homePath");
+  }
+  return warnings;
+}
+
+export function formatRedactionWarning(t: Translate, warning: string): string {
+  return REDACTION_KEYS.has(warning) ? t(warning as MessageKey) : warning;
+}
+
+export function formatTriageError(t: Translate, raw: string): string {
+  if (raw === "triage_interrupted") return t("lan.triageInterrupted");
+  if (raw.startsWith("reply_delivery_failed:")) {
+    const reason = raw.slice("reply_delivery_failed:".length).trim();
+    return t("lan.replyDeliveryFailed", { reason: reason || t("peers.delivery.failed") });
+  }
+  return raw;
+}
 
 export function formatCode(code: string): string {
   const clean = code.replace(/\s+/g, "");
@@ -89,25 +152,46 @@ export function LanExchangeReview({
   compact?: boolean;
 }) {
   const t = useT();
-  const [draft, setDraft] = useState(exchange.draftReply ?? "");
-  const [dirty, setDirty] = useState(false);
+  const [draft, setDraft] = useState(() => {
+    const saved = getLanDraft(exchange.exchangeId);
+    return saved?.dirty ? saved.text : (exchange.draftReply ?? "");
+  });
+  const [dirty, setDirty] = useState(() => Boolean(getLanDraft(exchange.exchangeId)?.dirty));
   const [investigating, setInvestigating] = useState(false);
   const [sending, setSending] = useState(false);
   const [dismissing, setDismissing] = useState(false);
   const lastServerDraft = useRef(exchange.draftReply);
 
   useEffect(() => {
+    lastServerDraft.current = exchange.draftReply;
+    const saved = getLanDraft(exchange.exchangeId);
+    if (saved?.dirty) {
+      setDraft(saved.text);
+      setDirty(true);
+    } else {
+      setDraft(exchange.draftReply ?? "");
+      setDirty(false);
+    }
+  }, [exchange.exchangeId]);
+
+  useEffect(() => {
     if (exchange.draftReply !== lastServerDraft.current) {
       lastServerDraft.current = exchange.draftReply;
       if (!dirty || !draft.trim()) {
-        setDraft(exchange.draftReply ?? "");
+        const next = exchange.draftReply ?? "";
+        setDraft(next);
         setDirty(false);
+        clearLanDraft(exchange.exchangeId);
       }
     }
-  }, [exchange.draftReply, dirty, draft]);
+  }, [exchange.exchangeId, exchange.draftReply, dirty, draft]);
 
   const triageRunning = investigating || exchange.triageStatus === "running";
   const busy = sending || dismissing;
+  const warnings = useMemo(
+    () => (dirty ? computeLanRedactionWarnings(draft) : exchange.redactionWarnings),
+    [dirty, draft, exchange.redactionWarnings],
+  );
 
   const investigate = () => {
     setInvestigating(true);
@@ -123,9 +207,10 @@ export function LanExchangeReview({
     setSending(true);
     void api
       .lanSendDraftReply(exchange.exchangeId, trimmed)
-      .then((updated) => {
+      .then((snap) => {
+        clearLanDraft(exchange.exchangeId);
         setDirty(false);
-        applyLanExchange(updated);
+        applyLanSnapshot(snap);
       }, onError)
       .finally(() => setSending(false));
   };
@@ -134,7 +219,11 @@ export function LanExchangeReview({
     setDismissing(true);
     void api
       .lanDismissExchange(exchange.exchangeId)
-      .then(applyLanSnapshot, onError)
+      .then((snap) => {
+        clearLanDraft(exchange.exchangeId);
+        setDirty(false);
+        applyLanSnapshot(snap);
+      }, onError)
       .finally(() => setDismissing(false));
   };
 
@@ -173,19 +262,19 @@ export function LanExchangeReview({
       {exchange.triageStatus === "failed" && exchange.triageError && (
         <div className="lan-error-banner" role="alert">
           <TriangleAlert size={13} strokeWidth={2} />
-          <span>{exchange.triageError}</span>
+          <span>{formatTriageError(t, exchange.triageError)}</span>
         </div>
       )}
 
-      {exchange.redactionWarnings.length > 0 && (
+      {warnings.length > 0 && (
         <div className="lan-redaction-banner" role="alert">
           <div className="lan-redaction-head">
             <TriangleAlert size={14} strokeWidth={2} />
             <strong>{t("lan.redactionBannerTitle")}</strong>
           </div>
           <ul className="lan-redaction-list">
-            {exchange.redactionWarnings.map((warning, i) => (
-              <li key={i}>{warning}</li>
+            {warnings.map((warning, i) => (
+              <li key={i}>{formatRedactionWarning(t, warning)}</li>
             ))}
           </ul>
         </div>
@@ -200,8 +289,10 @@ export function LanExchangeReview({
           placeholder={t("lan.draftReplyPlaceholder")}
           disabled={busy}
           onChange={(e) => {
-            setDraft(e.target.value);
+            const next = e.target.value;
+            setDraft(next);
             setDirty(true);
+            setLanDraft(exchange.exchangeId, next, true);
           }}
         />
       </label>

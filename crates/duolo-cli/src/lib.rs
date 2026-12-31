@@ -897,6 +897,11 @@ pub(crate) fn builtins() -> &'static duolo_plugin_host::Builtins {
 
 /// CLI and TUI processes resolve native contributions from the same registry as the desktop host.
 fn engine_with_plugins(paths: Paths) -> Result<Engine> {
+    let (engine, _) = engine_with_plugins_refresher(paths)?;
+    Ok(engine)
+}
+
+fn engine_with_plugins_refresher(paths: Paths) -> Result<(Engine, std::sync::Arc<dyn Fn() + Send + Sync>)> {
     // Agents are looked for where the desktop app does, whatever the command: one would find an agent that another
     // can't start otherwise.
     duolo_host::agent_path::refresh_quick();
@@ -907,17 +912,24 @@ fn engine_with_plugins(paths: Paths) -> Result<Engine> {
     let plugin_dir = paths.plugins();
     let modified = |path: &Path| std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
     let stamps = move || (modified(&state_file), modified(&plugin_dir));
-    let cache = Mutex::new((stamps(), enabled_builtins(&paths)));
+    let initial_stamps = stamps();
+    let bundled = std::sync::Arc::new(std::sync::RwLock::new(enabled_builtins(&paths)));
+    let predicate_bundled = bundled.clone();
+    // Strictly memory-only inside `Engine` lock (matching desktop) so `available_agents()` never touches disk.
+    engine.set_agent_packages(move |id| predicate_bundled.read().unwrap_or_else(|p| p.into_inner()).contains(id));
+
+    let last_stamps = Mutex::new(initial_stamps);
     let registry_paths = paths.clone();
-    engine.set_agent_packages(move |id| {
+    let refresh: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(move || {
         let current = stamps();
-        let mut cache = cache.lock().unwrap_or_else(|p| p.into_inner());
-        if cache.0 != current {
-            *cache = (current, enabled_builtins(&registry_paths));
+        let mut last = last_stamps.lock().unwrap_or_else(|p| p.into_inner());
+        if *last != current {
+            let next = enabled_builtins(&registry_paths);
+            *bundled.write().unwrap_or_else(|p| p.into_inner()) = next;
+            *last = current;
         }
-        cache.1.contains(id)
     });
-    Ok(engine)
+    Ok((engine, refresh))
 }
 
 /// Ids of the built-in plugins that are on, as the desktop app knows them (`plugins::enabled_builtins`).
@@ -935,7 +947,7 @@ fn host_state(paths: Paths) -> Result<std::sync::Arc<duolo_host::HostState>> {
     duolo_host::shell_env::load();
     // Only now: it starts a thread, and none may run while the line above sets variables.
     duolo_core::errors::write_behind();
-    let mut engine = engine_with_hooks(paths)?;
+    let (mut engine, refresh) = engine_with_hooks_refresher(paths)?;
     let agents = engine.available_agents();
     std::thread::scope(|scope| {
         for plugin in agents.iter() {
@@ -949,6 +961,7 @@ fn host_state(paths: Paths) -> Result<std::sync::Arc<duolo_host::HostState>> {
         engine.set_cli_dir(dir);
     }
     let host = std::sync::Arc::new(duolo_host::HostState::new(engine));
+    host.set_package_refresher(refresh);
     let _ = host.builtins.set(builtins());
     // Images of tasks closed since, as the desktop does for its own.
     let sweeping = host.clone();
@@ -958,11 +971,16 @@ fn host_state(paths: Paths) -> Result<std::sync::Arc<duolo_host::HostState>> {
 
 /// 终端界面用的引擎：Agent 的钩子交给这个程序（`duolo __hook`）。
 fn engine_with_hooks(paths: Paths) -> Result<Engine> {
-    let mut engine = engine_with_plugins(paths)?;
+    let (engine, _) = engine_with_hooks_refresher(paths)?;
+    Ok(engine)
+}
+
+fn engine_with_hooks_refresher(paths: Paths) -> Result<(Engine, std::sync::Arc<dyn Fn() + Send + Sync>)> {
+    let (mut engine, refresh) = engine_with_plugins_refresher(paths)?;
     if let Ok(exe) = std::env::current_exe() {
         engine.set_hook_program(exe);
     }
-    Ok(engine)
+    Ok((engine, refresh))
 }
 
 /// 打开引擎，启动时发现的问题写到 stderr。
@@ -1944,5 +1962,29 @@ mod tests {
         assert_eq!(named(&second.to_string()), Some(ids[1].clone()));
         assert_eq!(named("default"), Some(String::new()));
         assert_eq!(named("2027"), None);
+    }
+
+    #[test]
+    fn host_package_snapshot_is_memory_only_under_engine_lock_and_refreshes_outside() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = duolo_core::Paths::at(dir.path().join(".duolo"));
+        let host = super::host_state(paths.clone()).unwrap();
+        let first_builtin = super::enabled_builtins(&paths).into_iter().next().expect("builtin exists");
+
+        // While holding the Engine lock, modifying plugins.json on disk must NOT be read by the predicate.
+        assert!(host.engine().package_enabled(&first_builtin));
+        std::fs::write(
+            paths.plugin_state_file(),
+            serde_json::json!({ "plugins": { &first_builtin: { "enabled": false } } }).to_string(),
+        )
+        .unwrap();
+        assert!(
+            host.engine().package_enabled(&first_builtin),
+            "predicate under Engine lock must stay memory-only without FS I/O"
+        );
+
+        // Refreshing outside the Engine lock updates the in-memory snapshot.
+        host.refresh_packages();
+        assert!(!host.engine().package_enabled(&first_builtin));
     }
 }

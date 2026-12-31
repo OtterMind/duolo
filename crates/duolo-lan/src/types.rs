@@ -208,6 +208,7 @@ pub struct LanExchange {
     pub draft_reply: Option<String>,
     pub redaction_warnings: Vec<String>,
     pub triage_error: Option<String>,
+    pub triage_generation: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,6 +222,7 @@ pub struct OutboxStatusSummary {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LanSnapshot {
+    pub revision: u64,
     pub enabled: bool,
     pub online: bool,
     pub card: BotCard,
@@ -231,6 +233,14 @@ pub struct LanSnapshot {
     pub active_invite: Option<LanInviteView>,
     pub exchanges: Vec<LanExchange>,
     pub outbox: OutboxStatusSummary,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DraftReplyResult {
+    pub inbound: LanExchange,
+    pub outbound: LanExchange,
+    pub snapshot: LanSnapshot,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

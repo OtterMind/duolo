@@ -52,6 +52,9 @@ pub enum LanError {
     #[error("file size {size} bytes exceeds maximum allowed {max} bytes")]
     FileTooLarge { size: u64, max: u64 },
 
+    #[error("message text size {size} bytes exceeds maximum allowed {max} bytes")]
+    TextTooLarge { size: u64, max: u64 },
+
     #[error("exchange {0} not found")]
     ExchangeNotFound(String),
 
@@ -80,7 +83,7 @@ pub fn classify_delivery_error(err: &LanError) -> &'static str {
         LanError::ChecksumMismatch => "checksum_mismatch",
         LanError::SignatureInvalid => "signature_invalid",
         LanError::FileTooLarge { .. } => "file_too_large",
-        LanError::InvalidFileName(_) => "rejected",
+        LanError::TextTooLarge { .. } | LanError::InvalidFileName(_) => "rejected",
         LanError::Io(io_err) if io_err.kind() == std::io::ErrorKind::NotFound => "file_missing",
         LanError::Io(_) => "io_error",
         LanError::Transport(msg) => {
@@ -115,12 +118,16 @@ pub fn is_non_retryable_delivery_error(err: &LanError) -> bool {
         | LanError::SignatureInvalid
         | LanError::ChecksumMismatch
         | LanError::FileTooLarge { .. }
+        | LanError::TextTooLarge { .. }
         | LanError::InvalidFileName(_)
         | LanError::CryptoFailed(_) => true,
         LanError::Io(io_err) => io_err.kind() == std::io::ErrorKind::NotFound,
         LanError::Transport(msg) => {
             msg.contains("[transfer_failed]")
                 || msg.contains("[bad_request]")
+                || msg.contains("[invalid_payload]")
+                || msg.contains("[unauthorized]")
+                || msg.contains("[forbidden]")
                 || msg.contains("[stale_envelope]")
                 || msg.contains("[replay_rejected]")
                 || msg.contains("[unknown_peer]")

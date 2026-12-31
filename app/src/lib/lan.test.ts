@@ -325,4 +325,92 @@ describe("lan store and helpers", () => {
     expect(current.exchanges[0].triageStatus).toBe("sent");
     expect(current.exchanges[1].deliveryStatus).toBe("queued");
   });
+
+  it("W6-1: accepts full snapshot at same revision after partial receipt and refreshes skipped inbound items", async () => {
+    const askA = baseExchange({ exchangeId: "ask-a", text: "Question A", triageStatus: "ready", triageGeneration: 1 });
+    const askB = baseExchange({ exchangeId: "ask-b", text: "Question B", triageStatus: "none", triageGeneration: 0, createdAt: 2000 });
+    applyLanSnapshot(baseSnapshot({ instanceId: "inst-1", revision: 1, exchanges: [askA], pendingCount: 1 }));
+
+    const fullRev3 = baseSnapshot({
+      instanceId: "inst-1",
+      revision: 3,
+      exchanges: [
+        { ...askA, triageStatus: "dismissed", triageGeneration: 2 },
+        askB,
+      ],
+      pendingCount: 1,
+    });
+    const statusSpy = vi.spyOn(api, "lanStatus").mockResolvedValueOnce(fullRev3);
+
+    // Partial dismiss receipt jumps rev 1 -> rev 3 (skipping rev 2 where ask B arrived).
+    applyLanMutationReceipt({
+      instanceId: "inst-1",
+      revision: 3,
+      exchange: { ...askA, triageStatus: "dismissed", triageGeneration: 2 },
+      relatedExchange: null,
+    });
+
+    expect(statusSpy).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(lanPendingExchanges(applyLanSnapshot({ ...fullRev3, revision: 2 })).map((e) => e.exchangeId)).toEqual([
+        "ask-b",
+      ]);
+    });
+    // Also verify applying fullRev3 directly at the exact same revision (rev 3 === rev 3) works.
+    resetLanStoreForTests();
+    vi.spyOn(api, "lanStatus").mockResolvedValueOnce(fullRev3);
+    applyLanSnapshot(baseSnapshot({ instanceId: "inst-1", revision: 1, exchanges: [askA], pendingCount: 1 }));
+    applyLanMutationReceipt({
+      instanceId: "inst-1",
+      revision: 3,
+      exchange: { ...askA, triageStatus: "dismissed", triageGeneration: 2 },
+      relatedExchange: null,
+    });
+    const applied = applyLanSnapshot(fullRev3);
+    expect(lanPendingExchanges(applied).map((e) => e.exchangeId)).toEqual(["ask-b"]);
+    expect(lanPendingCount(applied)).toBe(1);
+  });
+
+  it("W6-2: delayed cold snapshot never retires active live instance", async () => {
+    let resolveCold!: (v: LanSnapshot) => void;
+    const coldPromise = new Promise<LanSnapshot>((resolve) => {
+      resolveCold = resolve;
+    });
+    vi.spyOn(api, "lanStatus").mockReturnValueOnce(coldPromise);
+
+    // Cold lanStatus() starts before live instance snapshot arrives.
+    const coldRefresh = refreshLan();
+
+    // Live instance snapshot arrives first.
+    const liveRev1 = baseSnapshot({
+      instanceId: "live-inst",
+      revision: 1,
+      displayName: "Live Bot",
+    });
+    applyLanSnapshot(liveRev1);
+
+    // Delayed cold response resolves with a different cold instanceId; must be ignored.
+    resolveCold(
+      baseSnapshot({
+        instanceId: "cold-inst",
+        revision: 0,
+        displayName: "Cold Bot",
+        enabled: false,
+      }),
+    );
+    const afterCold = await coldRefresh;
+    expect(afterCold?.instanceId).toBe("live-inst");
+    expect(afterCold?.displayName).toBe("Live Bot");
+
+    // Subsequent live snapshots for live-inst must continue to apply (not retired!).
+    const liveRev2 = baseSnapshot({
+      instanceId: "live-inst",
+      revision: 2,
+      displayName: "Live Bot Updated",
+    });
+    const updated = applyLanSnapshot(liveRev2);
+    expect(updated.instanceId).toBe("live-inst");
+    expect(updated.revision).toBe(2);
+    expect(updated.displayName).toBe("Live Bot Updated");
+  });
 });

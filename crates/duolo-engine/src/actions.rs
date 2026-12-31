@@ -38,6 +38,11 @@ pub trait Action: Send + Sync {
     fn guide(&self) -> &str;
     /// Checks params before proposing or running; nothing slow under the lock.
     fn check(&self, engine: &Engine, params: &Value) -> Result<()>;
+    /// Validates and optionally normalizes/enriches params before proposing or running (for example capturing
+    /// optimistic concurrency tokens at proposal time). Nothing slow under the lock.
+    fn prepare(&self, engine: &Engine, params: &mut Value) -> Result<()> {
+        self.check(engine, params)
+    }
     /// The plan-card line; called on every UI refresh, so it only reads state, never disk or git.
     fn describe(&self, state: &State, params: &Value) -> Described;
     /// Runs it and returns a sentence (translated) for the bot and the plan. Slow work happens outside the lock.
@@ -344,14 +349,14 @@ fn outcome(result: &Result<String>) -> ActionOutcome {
 pub fn run_direct(
     engine: &Mutex<Engine>,
     kind: &str,
-    params: Value,
+    mut params: Value,
     reason: Option<String>,
     by_bot: bool,
 ) -> Result<String> {
     let action = {
         let engine = lock(engine);
         let action = engine.action(kind)?;
-        action.check(&engine, &params)?;
+        action.prepare(&engine, &mut params)?;
         if by_bot && engine.action_needs_approval(action.as_ref()) {
             return Err(UserError::ActionNeedsApproval { kind: kind.into() }.into());
         }

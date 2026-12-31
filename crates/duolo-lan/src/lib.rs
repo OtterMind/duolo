@@ -15,7 +15,7 @@ pub mod types;
 pub use error::LanError;
 pub use protocol::{DiscoveryBeacon, EncryptedEnvelope, PlainPayload, WIRE_VERSION};
 pub use service::LanService;
-pub use state::{read_readonly_snapshot, update_disabled_config, LanOptions};
+pub use state::{read_readonly_snapshot, update_disabled_config, LanOptions, MAX_TEXT_BYTES};
 pub use store::{is_lan_locked, try_acquire_lan_lock, LanOwnerLock, LanPaths};
 pub use transport::{BoxFuture, DeliveryAck, DirectLanTransport, FileStreamSpec, PeerTarget, Transport};
 pub use types::{

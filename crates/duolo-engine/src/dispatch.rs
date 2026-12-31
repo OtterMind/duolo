@@ -394,8 +394,8 @@ impl Engine {
     }
 
     /// Records the bot's plan to wait for approval, whatever the autonomy level (see [`Engine::submit_plan`]).
-    pub fn propose_plan(&mut self, draft: PlanDraft) -> Result<PlanId> {
-        self.check_plan(&draft, true)?;
+    pub fn propose_plan(&mut self, mut draft: PlanDraft) -> Result<PlanId> {
+        self.check_plan(&mut draft, true)?;
         self.record_plan(draft, false, true)
     }
 
@@ -405,7 +405,7 @@ impl Engine {
     /// The autonomy level is the bot's: a plan not `by_bot` (another task's agent, the user's own terminal) waits for
     /// approval whatever the level, and is recorded [`Plan::by_others`](duolo_core::Plan::by_others).
     pub fn submit_plan(&mut self, mut draft: PlanDraft, by_bot: bool) -> Result<Submitted> {
-        self.check_plan(&draft, by_bot)?;
+        self.check_plan(&mut draft, by_bot)?;
         let settings = Settings::load(&self.paths().settings_file()).unwrap_or_default();
         if !by_bot || draft.ask || settings.bot_autonomy().asks_for_plan(self.is_big(&draft)) {
             return Ok(Submitted { started: None, waiting: Some(self.record_plan(draft, false, by_bot)?) });
@@ -454,7 +454,7 @@ impl Engine {
 
     /// Checks each item of a plan: a continued task must exist, a new one needs a project, agents must be known. The bot may
     /// replace any waiting plan ("Change" on a plan asks the bot for the new version); anyone else only one not the bot's.
-    fn check_plan(&mut self, draft: &PlanDraft, by_bot: bool) -> Result<()> {
+    fn check_plan(&mut self, draft: &mut PlanDraft, by_bot: bool) -> Result<()> {
         self.require_dispatch()?;
         if draft.items.is_empty() && draft.automations.is_empty() && draft.actions.is_empty() {
             return Err(UserError::PlanItemIncomplete { item: 1 }.into());
@@ -505,12 +505,12 @@ impl Engine {
             }
         }
         // Actions follow tasks and automations; the kind must be known, and that kind checks its own params.
-        for (n, action) in draft.actions.iter().enumerate() {
+        for (n, action) in draft.actions.iter_mut().enumerate() {
             let n = (draft.items.len() + draft.automations.len() + n) as u32 + 1;
             if action.kind.trim().is_empty() {
                 return Err(UserError::PlanItemIncomplete { item: n }.into());
             }
-            self.action(&action.kind)?.check(self, &action.params)?;
+            self.action(&action.kind)?.prepare(self, &mut action.params)?;
         }
         if let Some(old) = draft.replaces {
             match self.state().plan(old) {

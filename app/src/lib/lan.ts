@@ -49,6 +49,8 @@ const listeners = new Set<() => void>();
 const exchangeDrafts = new Map<string, LanDraftEntry>();
 const retiredInstances = new Set<string>();
 let requestSeq = 0;
+let latestAcceptedSeq = 0;
+let lastFullRevision: number | null = null;
 let stopEvents: (() => void) | null = null;
 
 function emit() {
@@ -127,27 +129,64 @@ function isStaleExchangeUpdate(
 
 function isStaleSnapshot(next: LanSnapshot, current: LanSnapshot | null): boolean {
   const rel = compareLanVersion(next.instanceId, next.revision, current);
-  if (rel === "stale" || rel === "equal") {
+  if (rel === "stale") {
     return true;
   }
   if (rel === "new_instance") {
     return false;
   }
+  if (rel === "equal") {
+    const hasUnflushedPartialRevision =
+      typeof next.revision === "number" && (lastFullRevision === null || next.revision > lastFullRevision);
+    if (!hasUnflushedPartialRevision) {
+      return true;
+    }
+  }
   return current ? hasDeliveryRegression(next, current) : false;
 }
 
-/** Updates the cached LAN snapshot immediately from an authoritative IPC response. */
-export function applyLanSnapshot(next: LanSnapshot): LanSnapshot {
+function canAcceptRefreshSnapshot(
+  next: LanSnapshot,
+  seq: number,
+  current: LanSnapshot | null,
+): boolean {
+  if (isStaleSnapshot(next, current)) {
+    return false;
+  }
+  if (
+    current &&
+    current.instanceId &&
+    next.instanceId &&
+    current.instanceId !== next.instanceId &&
+    seq < latestAcceptedSeq
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function commitLanSnapshot(next: LanSnapshot, sourceSeq?: number): LanSnapshot {
   if (isStaleSnapshot(next, state.lan)) {
     return state.lan!;
   }
   if (state.lan?.instanceId && next.instanceId && state.lan.instanceId !== next.instanceId) {
     retiredInstances.add(state.lan.instanceId);
   }
-  requestSeq++;
+  if (sourceSeq === undefined) {
+    const seq = ++requestSeq;
+    latestAcceptedSeq = seq;
+  } else {
+    latestAcceptedSeq = Math.max(latestAcceptedSeq, sourceSeq);
+  }
+  lastFullRevision = typeof next.revision === "number" ? next.revision : null;
   state = { lan: next, loading: false, error: null };
   emit();
   return next;
+}
+
+/** Updates the cached LAN snapshot immediately from an authoritative IPC response. */
+export function applyLanSnapshot(next: LanSnapshot): LanSnapshot {
+  return commitLanSnapshot(next);
 }
 
 /** Merges a compact versioned mutation receipt into the cached LAN snapshot. */
@@ -202,12 +241,14 @@ export function applyLanMutationReceipt(receipt: LanMutationReceipt): LanMutatio
 
   const pendingCount =
     state.lan.incomingPairRequests.length + exchanges.filter(lanNeedsReview).length;
-  requestSeq++;
+  const seq = ++requestSeq;
+  latestAcceptedSeq = seq;
+  const nextRevision = Math.max(state.lan.revision, receipt.revision);
   state = {
     lan: {
       ...state.lan,
       instanceId: receipt.instanceId || state.lan.instanceId,
-      revision: Math.max(state.lan.revision, receipt.revision),
+      revision: nextRevision,
       exchanges,
       pendingCount,
     },
@@ -215,11 +256,15 @@ export function applyLanMutationReceipt(receipt: LanMutationReceipt): LanMutatio
     error: null,
   };
   emit();
+  if (lastFullRevision !== null && receipt.revision > lastFullRevision + 1) {
+    void refreshLan();
+  }
   return receipt;
 }
 
 export function applyLanExchange(exchange: LanExchangeView): LanExchangeView {
-  requestSeq++;
+  const seq = ++requestSeq;
+  latestAcceptedSeq = seq;
   if (!state.lan) {
     void refreshLan();
     return exchange;
@@ -240,7 +285,8 @@ export function applyLanExchange(exchange: LanExchangeView): LanExchangeView {
 }
 
 export function applyLanInvite(invite: LanInviteView): LanInviteView {
-  requestSeq++;
+  const seq = ++requestSeq;
+  latestAcceptedSeq = seq;
   if (!state.lan) {
     void refreshLan();
     return invite;
@@ -269,10 +315,12 @@ export async function refreshLan(): Promise<LanSnapshot | null> {
   try {
     const snap = await api.lanStatus();
     if (isLanSnapshot(snap)) {
-      // Accept any strictly newer revision or new instanceId regardless of requestSeq so
-      // a slower status refresh is never discarded after an earlier mutation receipt.
-      if (!isStaleSnapshot(snap, state.lan)) {
-        applyLanSnapshot(snap);
+      // Within the same instance, accept any strictly newer revision (or full snapshot
+      // catching up to a partial receipt) regardless of requestSeq. Across different
+      // instances, require seq >= latestAcceptedSeq so stale cold responses never retire
+      // an active live instance.
+      if (canAcceptRefreshSnapshot(snap, seq, state.lan)) {
+        commitLanSnapshot(snap, seq);
       } else if (seq === requestSeq && (state.loading || state.error !== null)) {
         state = { ...state, loading: false, error: null };
         emit();
@@ -355,6 +403,8 @@ export function useLan(): LanStoreState & { refresh: () => Promise<LanSnapshot |
 export function resetLanStoreForTests() {
   stopEvents?.();
   requestSeq = 0;
+  latestAcceptedSeq = 0;
+  lastFullRevision = null;
   exchangeDrafts.clear();
   retiredInstances.clear();
   state = { lan: null, loading: false, error: null };

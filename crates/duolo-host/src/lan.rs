@@ -366,13 +366,39 @@ fn exchange_view(ex: LanExchange, peer_names: &HashMap<String, String>) -> LanEx
     }
 }
 
+fn truncate_utf8_bytes(s: String, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
+}
+
+const MAX_RECEIPT_TRIAGE_ERROR_BYTES: usize = 4 * 1024;
+
+fn bound_receipt_exchange(mut ex: LanExchangeView) -> LanExchangeView {
+    if ex.text.len() > duolo_lan::MAX_TEXT_BYTES {
+        ex.text = truncate_utf8_bytes(ex.text, duolo_lan::MAX_TEXT_BYTES);
+    }
+    if let Some(draft) = ex.draft_reply {
+        ex.draft_reply = Some(truncate_utf8_bytes(draft, duolo_lan::MAX_TEXT_BYTES));
+    }
+    if let Some(err) = ex.triage_error {
+        ex.triage_error = Some(truncate_utf8_bytes(err, MAX_RECEIPT_TRIAGE_ERROR_BYTES));
+    }
+    ex
+}
+
 fn mutation_receipt(svc: &LanService, res: LanMutationResult) -> LanMutationReceipt {
     let peer_names = peer_names_map(svc);
     LanMutationReceipt {
         instance_id: res.instance_id,
         revision: res.revision,
-        exchange: exchange_view(res.exchange, &peer_names),
-        related_exchange: res.related_exchange.map(|ex| exchange_view(ex, &peer_names)),
+        exchange: bound_receipt_exchange(exchange_view(res.exchange, &peer_names)),
+        related_exchange: res.related_exchange.map(|ex| bound_receipt_exchange(exchange_view(ex, &peer_names))),
     }
 }
 
@@ -433,11 +459,11 @@ pub(crate) fn lan_user_error(err: &LanError) -> Option<UserError> {
         LanError::ChecksumMismatch => Some(UserError::LanChecksumMismatch),
         LanError::InvalidFileName(name) => Some(UserError::InvalidFileName { name: name.clone() }),
         LanError::FileTooLarge { size, max } => Some(UserError::LanFileTooLarge { size: *size, max: *max }),
+        LanError::TextTooLarge { size, max } => Some(UserError::LanTextTooLarge { size: *size, max: *max }),
         LanError::ExchangeNotFound(exchange) => Some(UserError::LanExchangeNotFound { exchange: exchange.clone() }),
         LanError::ExchangeResolved(exchange) => Some(UserError::LanExchangeResolved { exchange: exchange.clone() }),
-        // Reuse LanExchangeResolved so stale-generation conflicts remain localized without adding a new locale key.
         LanError::ExchangeStaleGeneration(exchange) => {
-            Some(UserError::LanExchangeResolved { exchange: exchange.clone() })
+            Some(UserError::LanExchangeStaleGeneration { exchange: exchange.clone() })
         }
         LanError::CryptoFailed(_) | LanError::Transport(_) | LanError::Io(_) | LanError::Other(_) => None,
     }
@@ -771,6 +797,13 @@ impl LanAskParams {
         if p.question.trim().is_empty() {
             return Err(invalid_action(kind, "\"question\" must not be empty"));
         }
+        if p.question.len() > duolo_lan::MAX_TEXT_BYTES {
+            return Err(UserError::LanTextTooLarge {
+                size: p.question.len() as u64,
+                max: duolo_lan::MAX_TEXT_BYTES as u64,
+            }
+            .into());
+        }
         if let Some(proj) = &p.project {
             if proj.trim().is_empty() {
                 return Err(invalid_action(kind, "\"project\" must not be empty when provided"));
@@ -860,6 +893,8 @@ struct LanReplyParams {
     #[serde(default)]
     peer: Option<String>,
     text: String,
+    #[serde(default, alias = "expectedGeneration")]
+    expected_generation: Option<u64>,
 }
 
 impl LanReplyParams {
@@ -867,6 +902,13 @@ impl LanReplyParams {
         let p: Self = serde_json::from_value(params.clone()).map_err(|e| invalid_action(kind, e.to_string()))?;
         if p.text.trim().is_empty() {
             return Err(invalid_action(kind, "\"text\" must not be empty"));
+        }
+        if p.text.len() > duolo_lan::MAX_TEXT_BYTES {
+            return Err(UserError::LanTextTooLarge {
+                size: p.text.len() as u64,
+                max: duolo_lan::MAX_TEXT_BYTES as u64,
+            }
+            .into());
         }
         let has_exchange = p.exchange.as_deref().is_some_and(|s| !s.trim().is_empty());
         let has_peer = p.peer.as_deref().is_some_and(|s| !s.trim().is_empty());
@@ -879,6 +921,23 @@ impl LanReplyParams {
 
 struct LanReplyAction {
     lan: Option<Arc<LanHost>>,
+}
+
+impl LanReplyAction {
+    fn lookup_exchange_generation(&self, engine: &Engine, exchange_id: &str) -> Option<u64> {
+        if let Some(host_lan) = &self.lan {
+            if let Some(svc) = host_lan.service.get() {
+                return svc.get_exchange(exchange_id).map(|e| e.triage_generation);
+            }
+        }
+        let lan_dir = engine.paths().lan_dir();
+        if lan_dir.join("exchanges.json").exists() {
+            if let Ok(snap) = duolo_lan::read_readonly_snapshot(&lan_dir) {
+                return snap.exchanges.into_iter().find(|e| e.id == exchange_id).map(|e| e.triage_generation);
+            }
+        }
+        None
+    }
 }
 
 impl Action for LanReplyAction {
@@ -896,11 +955,25 @@ impl Action for LanReplyAction {
 
     fn guide(&self) -> &str {
         "Send a reply to a LAN peer or inbound exchange (requires user approval). \
-Params: {\"exchange\": \"<exchangeId>\", \"text\": \"...\"} or {\"peer\": \"<peerId>\", \"text\": \"...\"}."
+Params: {\"exchange\": \"<exchangeId>\", \"text\": \"...\", \"expected_generation\": <optional u64>} or {\"peer\": \"<peerId>\", \"text\": \"...\"}."
     }
 
     fn check(&self, _engine: &Engine, params: &Value) -> Result<()> {
         LanReplyParams::read(self.kind(), params).map(|_| ())
+    }
+
+    fn prepare(&self, engine: &Engine, params: &mut Value) -> Result<()> {
+        let p = LanReplyParams::read(self.kind(), params)?;
+        if p.expected_generation.is_none() {
+            if let Some(ex_id) = p.exchange.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if let Some(gen) = self.lookup_exchange_generation(engine, ex_id) {
+                    if let Some(obj) = params.as_object_mut() {
+                        obj.insert("expected_generation".into(), serde_json::json!(gen));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     fn describe(&self, _state: &State, params: &Value) -> Described {
@@ -921,12 +994,13 @@ Params: {\"exchange\": \"<exchangeId>\", \"text\": \"...\"} or {\"peer\": \"<pee
         let exchange_id = p.exchange.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
         let peer = p.peer.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
         let text = p.text;
+        let expected_generation = p.expected_generation;
         let (reply_id, peer_id) = with_mutating_service(
             &self.lan,
             engine,
             |svc| {
                 if let Some(ex_id) = &exchange_id {
-                    let res = map_lan_err(svc.send_draft_reply(ex_id, text.clone(), None))?;
+                    let res = map_lan_err(svc.send_draft_reply(ex_id, text.clone(), expected_generation))?;
                     Ok((res.exchange.id, res.exchange.peer_id))
                 } else {
                     let peer = peer.as_deref().unwrap_or_default();
@@ -942,7 +1016,7 @@ Params: {\"exchange\": \"<exchangeId>\", \"text\": \"...\"} or {\"peer\": \"<pee
                         &serde_json::json!({
                             "exchangeId": ex_id,
                             "text": text,
-                            "expectedGeneration": Value::Null,
+                            "expectedGeneration": expected_generation,
                         }),
                     )?
                     else {
@@ -1586,13 +1660,13 @@ mod tests {
                 .unwrap_err();
         assert_eq!(
             stale_send.downcast_ref::<UserError>(),
-            Some(&UserError::LanExchangeResolved { exchange: inbound_id.clone() })
+            Some(&UserError::LanExchangeStaleGeneration { exchange: inbound_id.clone() })
         );
         let stale_dismiss =
             dismiss_exchange(&host_b, inbound_id.clone(), Some(triaged.triage_generation + 1)).unwrap_err();
         assert_eq!(
             stale_dismiss.downcast_ref::<UserError>(),
-            Some(&UserError::LanExchangeResolved { exchange: inbound_id.clone() })
+            Some(&UserError::LanExchangeStaleGeneration { exchange: inbound_id.clone() })
         );
 
         let sent: LanMutationReceipt = serde_json::from_value(
@@ -1656,5 +1730,210 @@ mod tests {
         }
         assert!(got_reply, "peer A should receive encrypted reply from peer B");
         let _ = snap_a;
+    }
+
+    #[test]
+    fn w5_1_send_message_rejects_oversized_text_and_bounds_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(Paths::at(dir.path().join(".duolo"))).unwrap();
+        let host = HostState::new(engine);
+        set_enabled(&host, true).unwrap();
+
+        let oversized = "x".repeat(duolo_lan::MAX_TEXT_BYTES + 1);
+        let err = send_message(&host, "peer-1".into(), "chat".into(), oversized, None, None).unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<UserError>(),
+            Some(&UserError::LanTextTooLarge {
+                size: (duolo_lan::MAX_TEXT_BYTES + 1) as u64,
+                max: duolo_lan::MAX_TEXT_BYTES as u64,
+            })
+        );
+
+        let huge_inbound = LanExchange {
+            id: "ex-huge-in".into(),
+            peer_id: "peer-1".into(),
+            direction: ExchangeDirection::Inbound,
+            kind: ExchangeKind::Ask,
+            text: "a".repeat(duolo_lan::MAX_TEXT_BYTES * 3),
+            draft_reply: Some("b".repeat(duolo_lan::MAX_TEXT_BYTES * 3)),
+            triage_error: Some("c".repeat(duolo_lan::MAX_TEXT_BYTES * 2)),
+            ..Default::default()
+        };
+        let bounded_in = bound_receipt_exchange(exchange_view(huge_inbound, &HashMap::new()));
+        assert!(bounded_in.text.len() <= duolo_lan::MAX_TEXT_BYTES);
+        assert!(bounded_in.draft_reply.as_deref().unwrap().len() <= duolo_lan::MAX_TEXT_BYTES);
+        assert!(bounded_in.triage_error.as_deref().unwrap().len() <= MAX_RECEIPT_TRIAGE_ERROR_BYTES);
+
+        let outbound_reply = exchange_view(
+            LanExchange {
+                id: "ex-out".into(),
+                peer_id: "peer-1".into(),
+                direction: ExchangeDirection::Outbound,
+                kind: ExchangeKind::Reply,
+                text: "b".repeat(duolo_lan::MAX_TEXT_BYTES),
+                ..Default::default()
+            },
+            &HashMap::new(),
+        );
+        let reply_receipt = LanMutationReceipt {
+            instance_id: "inst-1".into(),
+            revision: 1,
+            exchange: bound_receipt_exchange(outbound_reply),
+            related_exchange: Some(bounded_in.clone()),
+        };
+        let reply_json_len = serde_json::to_vec(&reply_receipt).unwrap().len();
+        assert!(
+            reply_json_len < 256 * 1024,
+            "reply receipt JSON ({reply_json_len} bytes) must fit below 256 KiB RPC cache"
+        );
+
+        let dismiss_receipt = LanMutationReceipt {
+            instance_id: "inst-1".into(),
+            revision: 2,
+            exchange: bounded_in,
+            related_exchange: None,
+        };
+        let dismiss_json_len = serde_json::to_vec(&dismiss_receipt).unwrap().len();
+        assert!(
+            dismiss_json_len < 256 * 1024,
+            "dismiss receipt JSON ({dismiss_json_len} bytes) must fit below 256 KiB RPC cache"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn n10_lan_reply_captures_and_forwards_expected_generation() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixListener;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().join(".duolo"));
+        let lan_dir = paths.lan_dir();
+        std::fs::create_dir_all(&lan_dir).unwrap();
+        duolo_lan::store::save_exchanges(
+            &duolo_lan::LanPaths::new(&lan_dir).exchanges_file(),
+            &duolo_lan::store::ExchangesFile {
+                exchanges: vec![LanExchange {
+                    id: "ex-ask-1".into(),
+                    peer_id: "peer-1".into(),
+                    direction: ExchangeDirection::Inbound,
+                    kind: ExchangeKind::Ask,
+                    text: "Question?".into(),
+                    triage_status: TriageStatus::Ready,
+                    triage_generation: 4,
+                    ..Default::default()
+                }],
+            },
+        )
+        .unwrap();
+
+        // Proposal time (submit_plan / propose_plan) captures expected_generation=4 into action.params.
+        let mut engine = Engine::open(paths.clone()).unwrap();
+        register_actions(&mut engine, None);
+        let action: duolo_core::PlanAction = serde_json::from_value(json!({
+            "kind": "lan.reply",
+            "params": { "exchange": "ex-ask-1", "text": "Proposed reply" }
+        }))
+        .unwrap();
+        let plan_id = engine
+            .propose_plan(duolo_engine::dispatch::PlanDraft {
+                title: "Reply to peer".into(),
+                actions: vec![action],
+                ..Default::default()
+            })
+            .unwrap();
+        let stored_params = &engine.state().plan(plan_id).unwrap().actions[0].params;
+        assert_eq!(stored_params["expected_generation"].as_u64(), Some(4));
+
+        // Daemon execution path forwards captured expectedGeneration=4 via lan_send_draft_reply.
+        let run_dir = paths.root().join("run");
+        duolo_core::private_dir::private_dir(&run_dir).unwrap();
+        let sock_path = run_dir.join("serve.sock");
+        let listener = UnixListener::bind(&sock_path).unwrap();
+        let captured = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let captured_clone = captured.clone();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+            let req: Value = serde_json::from_str(&line).unwrap();
+            captured_clone.lock().unwrap().push(req["params"].clone());
+            let receipt = LanMutationReceipt {
+                instance_id: "daemon-1".into(),
+                revision: 5,
+                exchange: exchange_view(
+                    LanExchange {
+                        id: "ex-reply-9".into(),
+                        peer_id: "peer-1".into(),
+                        direction: ExchangeDirection::Outbound,
+                        kind: ExchangeKind::Reply,
+                        status: DeliveryStatus::Queued,
+                        ..Default::default()
+                    },
+                    &HashMap::new(),
+                ),
+                related_exchange: None,
+            };
+            let resp = serde_json::json!({ "jsonrpc": "2.0", "id": req["id"], "result": receipt });
+            writeln!(stream, "{resp}").unwrap();
+        });
+
+        let cli_engine = Mutex::new(engine);
+        run_direct(&cli_engine, "lan.reply", json!({ "exchange": "ex-ask-1", "text": "Direct reply" }), None, false)
+            .unwrap();
+        handle.join().unwrap();
+        let recorded = captured.lock().unwrap();
+        assert_eq!(recorded[0]["expectedGeneration"].as_u64(), Some(4));
+
+        // Direct host execution path captures expected_generation at proposal time and rejects stale generation.
+        let dir2 = tempfile::tempdir().unwrap();
+        let paths2 = Paths::at(dir2.path().join(".duolo"));
+        let lan_dir2 = paths2.lan_dir();
+        std::fs::create_dir_all(&lan_dir2).unwrap();
+        duolo_lan::store::save_config(
+            &duolo_lan::LanPaths::new(&lan_dir2).config_file(),
+            &duolo_lan::LanConfig { enabled: true, ..Default::default() },
+        )
+        .unwrap();
+        duolo_lan::store::save_exchanges(
+            &duolo_lan::LanPaths::new(&lan_dir2).exchanges_file(),
+            &duolo_lan::store::ExchangesFile {
+                exchanges: vec![LanExchange {
+                    id: "ex-host-1".into(),
+                    peer_id: "peer-1".into(),
+                    direction: ExchangeDirection::Inbound,
+                    kind: ExchangeKind::Ask,
+                    text: "Question?".into(),
+                    triage_status: TriageStatus::Ready,
+                    triage_generation: 2,
+                    ..Default::default()
+                }],
+            },
+        )
+        .unwrap();
+        let host2 = HostState::new(Engine::open(paths2).unwrap());
+        let host2_plan_id = host2
+            .engine()
+            .propose_plan(duolo_engine::dispatch::PlanDraft {
+                title: "Reply host".into(),
+                actions: vec![serde_json::from_value(json!({
+                    "kind": "lan.reply",
+                    "params": { "exchange": "ex-host-1", "text": "Reply" }
+                }))
+                .unwrap()],
+                ..Default::default()
+            })
+            .unwrap();
+        let captured_action = host2.engine().state().plan(host2_plan_id).unwrap().actions[0].clone();
+        assert_eq!(captured_action.params["expected_generation"].as_u64(), Some(2));
+
+        // Advance generation via begin_triage -> running captured action must fail with LanExchangeStaleGeneration.
+        let _ = host2.lan.service().unwrap().begin_triage("ex-host-1").unwrap();
+        let act = host2.engine().action("lan.reply").unwrap();
+        let stale_err = act.run(&host2.engine, &captured_action.params).unwrap_err();
+        assert_eq!(
+            stale_err.downcast_ref::<UserError>(),
+            Some(&UserError::LanExchangeStaleGeneration { exchange: "ex-host-1".into() })
+        );
     }
 }

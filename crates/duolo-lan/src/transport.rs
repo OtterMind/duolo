@@ -14,7 +14,7 @@ use tokio::net::TcpStream;
 use tokio::time::timeout;
 
 use crate::crypto::seal_file_chunk;
-use crate::error::LanError;
+use crate::error::{is_non_retryable_delivery_error, LanError};
 use crate::protocol::{
     EncryptedEnvelope, InviteChallengeRequestWire, InviteChallengeResponseWire, InviteRedeemRequestWire,
     InviteRedeemResponseWire, PairChallengeResponseWire, PairDecisionWire, PairRequestWire, WireAck,
@@ -153,7 +153,12 @@ impl Transport for DirectLanTransport {
                     Ok(ack) => {
                         return Ok(DeliveryAck { message_id: ack.message_id, remote_addr: addr.clone() });
                     }
-                    Err(err) => last_err = err,
+                    Err(err) => {
+                        if is_non_retryable_delivery_error(&err) {
+                            return Err(err);
+                        }
+                        last_err = err;
+                    }
                 }
             }
             Err(last_err)
@@ -182,7 +187,12 @@ impl Transport for DirectLanTransport {
                     Ok(ack) => {
                         return Ok(DeliveryAck { message_id: ack.message_id, remote_addr: addr.clone() });
                     }
-                    Err(err) => last_err = err,
+                    Err(err) => {
+                        if is_non_retryable_delivery_error(&err) {
+                            return Err(err);
+                        }
+                        last_err = err;
+                    }
                 }
             }
             Err(last_err)
@@ -445,4 +455,130 @@ fn map_http_error(status: u16, body: &[u8]) -> LanError {
     }
     let text = String::from_utf8_lossy(body);
     LanError::Transport(format!("HTTP {status}: {}", text.trim()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    async fn spawn_one_shot_http_error(status_line: &'static str, body: &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut sink = [0u8; 4096];
+                let _ = stream.read(&mut sink).await;
+                let resp = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+        addr
+    }
+
+    async fn spawn_silent_listener() -> (String, tokio::sync::oneshot::Sender<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            if let Ok((_stream, _)) = listener.accept().await {
+                let _ = rx.await;
+            }
+        });
+        (addr, tx)
+    }
+
+    #[tokio::test]
+    async fn w5_6_permanent_file_and_envelope_errors_stop_before_next_address_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("sample.bin");
+        std::fs::write(&file_path, b"hello world").unwrap();
+
+        let dummy_env = EncryptedEnvelope {
+            v: 1,
+            message_id: "m-1".into(),
+            from_peer_id: "p-from".into(),
+            to_peer_id: "p-to".into(),
+            counter: 1,
+            ts_ms: 1_000,
+            eph_pk: "pk".into(),
+            nonce: "nonce".into(),
+            ciphertext: "ct".into(),
+            sig: "sig".into(),
+        };
+
+        for (status_line, json_body, check) in [
+            (
+                "413 Payload Too Large",
+                r#"{"code":"too_large","error":"too large","size":99,"max":10}"#,
+                Box::new(|e: &LanError| matches!(e, LanError::FileTooLarge { size: 99, max: 10 }))
+                    as Box<dyn Fn(&LanError) -> bool>,
+            ),
+            (
+                "400 Bad Request",
+                r#"{"code":"checksum_mismatch","error":"bad sha256"}"#,
+                Box::new(|e: &LanError| matches!(e, LanError::ChecksumMismatch)),
+            ),
+            (
+                "403 Forbidden",
+                r#"{"code":"revoked","error":"peer-1"}"#,
+                Box::new(|e: &LanError| matches!(e, LanError::PeerRevoked(_))),
+            ),
+            (
+                "401 Unauthorized",
+                r#"{"code":"unauthorized","error":"bad auth"}"#,
+                Box::new(|e: &LanError| matches!(e, LanError::Transport(m) if m.contains("[unauthorized]"))),
+            ),
+            (
+                "400 Bad Request",
+                r#"{"code":"invalid_payload","error":"malformed"}"#,
+                Box::new(|e: &LanError| matches!(e, LanError::Transport(m) if m.contains("[invalid_payload]"))),
+            ),
+        ] {
+            let err_addr = spawn_one_shot_http_error(status_line, json_body).await;
+            let (silent_addr, _keep_open) = spawn_silent_listener().await;
+            let target = PeerTarget {
+                peer_id: "peer-1".into(),
+                addrs: vec![err_addr, silent_addr],
+                ed25519_pk: String::new(),
+                x25519_pk: String::new(),
+            };
+            let transport = DirectLanTransport::new();
+            let started = std::time::Instant::now();
+            let err = transport
+                .send_file_stream(
+                    &target,
+                    FileStreamSpec {
+                        offer: &dummy_env,
+                        transfer_id: "tx-1",
+                        file_path: &file_path,
+                        file_size: 11,
+                        file_key: &[7u8; 32],
+                        base_nonce_prefix: [1, 2, 3, 4],
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert!(check(&err), "unexpected error for {json_body}: {err:?}");
+            assert!(started.elapsed() < Duration::from_secs(2), "must stop immediately without hitting silent timeout");
+        }
+
+        // Also verify send_envelope stops immediately on permanent error before silent address timeout.
+        let revoked_addr = spawn_one_shot_http_error("403 Forbidden", r#"{"code":"revoked","error":"peer-1"}"#).await;
+        let (silent_addr, _keep_open) = spawn_silent_listener().await;
+        let target = PeerTarget {
+            peer_id: "peer-1".into(),
+            addrs: vec![revoked_addr, silent_addr],
+            ed25519_pk: String::new(),
+            x25519_pk: String::new(),
+        };
+        let started = std::time::Instant::now();
+        let err = DirectLanTransport::new().send_envelope(&target, &dummy_env).await.unwrap_err();
+        assert!(matches!(err, LanError::PeerRevoked(_)), "unexpected error: {err:?}");
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
 }

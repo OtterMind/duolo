@@ -24,7 +24,7 @@ use crate::protocol::{
 use crate::server::{bind_tcp_listener, run_http_server, run_multicast_loop};
 use crate::state::{
     invite_challenge_sig_bytes, invite_proof_sig_bytes, pair_challenge_sig_bytes, pair_decision_sig_bytes,
-    pair_req_sig_bytes, LanCoreState, LanOptions, PairChallengeSig, PendingPair,
+    pair_req_sig_bytes, LanCoreState, LanOptions, PairChallengeSig, PendingPair, MAX_TEXT_BYTES,
 };
 use crate::store::{now_ms, save_config, save_peers, try_acquire_lan_lock, LanOwnerLock, OutboxItem};
 use crate::transport::{DirectLanTransport, Transport};
@@ -492,6 +492,9 @@ impl LanService {
         let mut st = self.state.write().unwrap_or_else(|p| p.into_inner());
         if !st.config.enabled {
             return Err(LanError::Disabled);
+        }
+        if text.len() > MAX_TEXT_BYTES {
+            return Err(LanError::TextTooLarge { size: text.len() as u64, max: MAX_TEXT_BYTES as u64 });
         }
         let (peer, seq) = st.next_tx_seq(peer_id)?;
         let message_id = Uuid::new_v4().to_string();

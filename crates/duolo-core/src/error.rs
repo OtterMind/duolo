@@ -513,10 +513,14 @@ pub enum UserError {
     LanChecksumMismatch,
     #[error("file size {size} bytes exceeds maximum {max} bytes")]
     LanFileTooLarge { size: u64, max: u64 },
+    #[error("LAN message text is {size} bytes, which exceeds {max} bytes")]
+    LanTextTooLarge { size: u64, max: u64 },
     #[error("LAN exchange {exchange} not found")]
     LanExchangeNotFound { exchange: String },
     #[error("LAN exchange {exchange} is already resolved")]
     LanExchangeResolved { exchange: String },
+    #[error("LAN exchange {exchange} changed while you were reviewing it")]
+    LanExchangeStaleGeneration { exchange: String },
     #[error("this LAN action requires the running Duolo desktop app or host")]
     LanHostRequired,
     #[error("another Duolo process already owns the LAN service")]
@@ -760,8 +764,10 @@ impl UserError {
             Self::LanSignatureInvalid => "lanSignatureInvalid",
             Self::LanChecksumMismatch => "lanChecksumMismatch",
             Self::LanFileTooLarge { .. } => "lanFileTooLarge",
+            Self::LanTextTooLarge { .. } => "lanTextTooLarge",
             Self::LanExchangeNotFound { .. } => "lanExchangeNotFound",
             Self::LanExchangeResolved { .. } => "lanExchangeResolved",
+            Self::LanExchangeStaleGeneration { .. } => "lanExchangeStaleGeneration",
             Self::LanHostRequired => "lanHostRequired",
             Self::LanAlreadyRunning => "lanAlreadyRunning",
             Self::LanInvalidExchangeKind { .. } => "lanInvalidExchangeKind",
@@ -1077,11 +1083,13 @@ impl UserError {
             Self::LanPairRequestNotFound { request } => {
                 params.insert("request", request.clone());
             }
-            Self::LanFileTooLarge { size, max } => {
+            Self::LanFileTooLarge { size, max } | Self::LanTextTooLarge { size, max } => {
                 params.insert("size", size.to_string());
                 params.insert("max", max.to_string());
             }
-            Self::LanExchangeNotFound { exchange } | Self::LanExchangeResolved { exchange } => {
+            Self::LanExchangeNotFound { exchange }
+            | Self::LanExchangeResolved { exchange }
+            | Self::LanExchangeStaleGeneration { exchange } => {
                 params.insert("exchange", exchange.clone());
             }
             Self::LanInvalidExchangeKind { kind } => {
@@ -1339,8 +1347,10 @@ mod tests {
             UserError::LanSignatureInvalid,
             UserError::LanChecksumMismatch,
             UserError::LanFileTooLarge { size: 10, max: 5 },
+            UserError::LanTextTooLarge { size: 10, max: 5 },
             UserError::LanExchangeNotFound { exchange: "e".into() },
             UserError::LanExchangeResolved { exchange: "e".into() },
+            UserError::LanExchangeStaleGeneration { exchange: "e".into() },
             UserError::LanHostRequired,
             UserError::LanAlreadyRunning,
             UserError::LanInvalidExchangeKind { kind: "k".into() },

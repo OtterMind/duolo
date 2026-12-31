@@ -92,6 +92,7 @@ const DELIVERIES_EVERY: std::time::Duration = std::time::Duration::from_secs(30)
 /// Starts the plans the bot submitted that need no approval (see `duolo_engine::dispatch::start_pending`).
 /// Called about once a second in a loop of its own: creating worktrees takes seconds.
 pub fn start_plans(host: &HostState) {
+    host.refresh_packages();
     duolo_engine::dispatch::start_pending(&host.engine);
 }
 
@@ -99,6 +100,7 @@ pub fn start_plans(host: &HostState) {
 /// `duolo_engine::automation::CHECK_EVERY` in a loop of its own: creating a task and reading usage take seconds and
 /// must not slow the snapshots.
 pub fn run_due(host: &HostState) {
+    host.refresh_packages();
     duolo_engine::automation::run_due(&host.engine);
     duolo_engine::patrol::run_due(&host.engine);
     duolo_engine::wake::run_due(&host.engine);

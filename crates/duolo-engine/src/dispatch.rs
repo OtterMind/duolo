@@ -394,8 +394,8 @@ impl Engine {
     }
 
     /// Records the bot's plan to wait for approval, whatever the autonomy level (see [`Engine::submit_plan`]).
-    pub fn propose_plan(&mut self, draft: PlanDraft) -> Result<PlanId> {
-        self.check_plan(&draft, true)?;
+    pub fn propose_plan(&mut self, mut draft: PlanDraft) -> Result<PlanId> {
+        self.check_plan(&mut draft, true)?;
         self.record_plan(draft, false, true)
     }
 
@@ -405,15 +405,15 @@ impl Engine {
     /// The autonomy level is the bot's: a plan not `by_bot` (another task's agent, the user's own terminal) waits for
     /// approval whatever the level, and is recorded [`Plan::by_others`](duolo_core::Plan::by_others).
     pub fn submit_plan(&mut self, mut draft: PlanDraft, by_bot: bool) -> Result<Submitted> {
-        self.check_plan(&draft, by_bot)?;
+        self.check_plan(&mut draft, by_bot)?;
         let settings = Settings::load(&self.paths().settings_file()).unwrap_or_default();
         if !by_bot || draft.ask || settings.bot_autonomy().asks_for_plan(self.is_big(&draft)) {
             return Ok(Submitted { started: None, waiting: Some(self.record_plan(draft, false, by_bot)?) });
         }
         let mut asked = Vec::new();
         for action in std::mem::take(&mut draft.actions) {
-            let risk = self.action(&action.kind)?.risk();
-            if settings.needs_approval(risk) {
+            let act = self.action(&action.kind)?;
+            if act.mandatory_approval() || settings.needs_approval(act.risk()) {
                 asked.push(action);
             } else {
                 draft.actions.push(action);
@@ -454,7 +454,7 @@ impl Engine {
 
     /// Checks each item of a plan: a continued task must exist, a new one needs a project, agents must be known. The bot may
     /// replace any waiting plan ("Change" on a plan asks the bot for the new version); anyone else only one not the bot's.
-    fn check_plan(&mut self, draft: &PlanDraft, by_bot: bool) -> Result<()> {
+    fn check_plan(&mut self, draft: &mut PlanDraft, by_bot: bool) -> Result<()> {
         self.require_dispatch()?;
         if draft.items.is_empty() && draft.automations.is_empty() && draft.actions.is_empty() {
             return Err(UserError::PlanItemIncomplete { item: 1 }.into());
@@ -505,12 +505,12 @@ impl Engine {
             }
         }
         // Actions follow tasks and automations; the kind must be known, and that kind checks its own params.
-        for (n, action) in draft.actions.iter().enumerate() {
+        for (n, action) in draft.actions.iter_mut().enumerate() {
             let n = (draft.items.len() + draft.automations.len() + n) as u32 + 1;
             if action.kind.trim().is_empty() {
                 return Err(UserError::PlanItemIncomplete { item: n }.into());
             }
-            self.action(&action.kind)?.check(self, &action.params)?;
+            self.action(&action.kind)?.prepare(self, &mut action.params)?;
         }
         if let Some(old) = draft.replaces {
             match self.state().plan(old) {
@@ -1750,6 +1750,57 @@ mod tests {
         let done = plan(&lock(&engine), id);
         assert!(!done.starting);
         assert_eq!(done.actions[0].outcome.as_ref().map(|o| o.status), Some(ActionStatus::Done));
+    }
+
+    #[test]
+    fn mandatory_approval_actions_cannot_be_auto_approved_by_bot_settings() {
+        struct MandatoryExternalAction;
+        impl crate::actions::Action for MandatoryExternalAction {
+            fn kind(&self) -> &str {
+                "test.mandatory"
+            }
+            fn risk(&self) -> duolo_core::Risk {
+                duolo_core::Risk::External
+            }
+            fn mandatory_approval(&self) -> bool {
+                true
+            }
+            fn guide(&self) -> &str {
+                "test"
+            }
+            fn check(&self, _engine: &Engine, _params: &serde_json::Value) -> Result<()> {
+                Ok(())
+            }
+            fn describe(&self, _state: &duolo_core::State, _params: &serde_json::Value) -> crate::actions::Described {
+                crate::actions::Described { title: "Mandatory".into(), ..Default::default() }
+            }
+            fn run(&self, _engine: &Mutex<Engine>, _params: &serde_json::Value) -> Result<String> {
+                Ok("ran".into())
+            }
+        }
+
+        let (dir, mut engine, _project) = engine_with_repo();
+        engine.open_bot_in(dir.path()).unwrap();
+        engine.add_action(std::sync::Arc::new(MandatoryExternalAction));
+        let settings = engine.paths().settings_file();
+        duolo_core::Settings::update(&settings, |s| {
+            s.bot_autonomy = Some(duolo_core::Autonomy::Open);
+            s.bot_approval.insert(duolo_core::Risk::External, false);
+        })
+        .unwrap();
+
+        let action: PlanAction =
+            serde_json::from_value(serde_json::json!({"kind": "test.mandatory", "params": {}})).unwrap();
+        let submitted = engine
+            .submit_plan(PlanDraft { title: "Send".into(), actions: vec![action], ..PlanDraft::default() }, true)
+            .unwrap();
+        assert!(submitted.started.is_none());
+        let waiting_id = submitted.waiting.expect("mandatory action must wait for approval");
+        assert_eq!(engine.state().plan(waiting_id).unwrap().status, PlanStatus::Proposed);
+
+        let engine = Mutex::new(engine);
+        let err = crate::actions::run_direct(&engine, "test.mandatory", serde_json::json!({}), None, true).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>().map(UserError::code), Some("actionNeedsApproval"));
     }
 
     /// 定时任务建的任务：Agent 报告的结果记在执行上，等你处理、发现问题的马上告诉 bot；报告过的不再被状态覆盖。

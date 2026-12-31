@@ -15,6 +15,7 @@ pub mod daemon;
 mod error;
 pub mod hosts;
 pub mod in_order;
+pub mod lan;
 pub mod live;
 mod pace;
 #[doc(hidden)]
@@ -121,6 +122,7 @@ pub trait Ui: Send + Sync {
     }
     fn badge(&self, plugin: &str, count: Option<u32>);
     fn plugin_event(&self, event: plugins::UiEvent);
+    fn lan_updated(&self) {}
     /// The window is on screen: the snapshot loop looks more often while it is (see [`pace`]).
     fn visible(&self) -> bool {
         true
@@ -134,6 +136,7 @@ pub const QUIET_COMMANDS: &[&str] = &[
     "document_version",
     "link_status",
     "link_phones",
+    "lan_status",
     "log",
     "ui_error",
     "command_failed",
@@ -146,6 +149,14 @@ pub const QUIET_COMMANDS: &[&str] = &[
 ];
 
 pub fn start_loops(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
+    let lan_ui = Arc::downgrade(&ui);
+    state.lan.attach_host(Arc::downgrade(&state.shared));
+    state.lan.add_listener(Arc::new(move || {
+        if let Some(ui) = lan_ui.upgrade() {
+            ui.lan_updated();
+        }
+    }));
+    state.lan.warm_if_enabled();
     let plans = Arc::new(duolo_core::wake::Signal::new());
     spawn_snapshot_loop(state.clone(), ui.clone(), plans.clone());
     spawn_automation_loop(state.clone());
@@ -200,6 +211,7 @@ impl Drop for Claim {
 /// runs in chat mode or in the terminal here (`[chat].alone`) are needed. Returns the agents, and how long it waited
 /// for the lock.
 pub(crate) fn before_snapshot(host: &HostState) -> (duolo_engine::Registry, Duration) {
+    host.refresh_packages();
     let asked = std::time::Instant::now();
     let engine = host.engine();
     let waited = asked.elapsed();

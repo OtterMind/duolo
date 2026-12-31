@@ -46,7 +46,9 @@ import { QuitDialog } from "./components/QuitDialog";
 import { HandoffDialog, type Handoff } from "./components/HandoffDialog";
 import { AutomationsPage } from "./components/AutomationsPage";
 import { NotesPage } from "./components/NotesPage";
+import { PeersView } from "./components/PeersView";
 import { TokenPage } from "./components/TokenPage";
+import { useLan } from "./lib/lan";
 import { useAccountPlugins } from "./lib/accountPlugins";
 import { Notice } from "./components/Notice";
 import { SessionHistoryDialog } from "./components/SessionHistoryDialog";
@@ -62,7 +64,7 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { Dock } from "./components/Dock";
 import { onSetupReady, onSetupRequest, type SetupRequest } from "./lib/setup";
 import { endAgentUpdate, useAgentUpdates } from "./lib/agentUpdates";
-import { onAskBot, requestBotHome, takeBotDraft } from "./lib/botHome";
+import { onAskBot, peekBotAsk, requestBotHome, takeBotDraft } from "./lib/botHome";
 import { showBotPanel, toggleBotPanel } from "./lib/botPanel";
 import { loadLayout, MAX_PANES, saveLayout, type PaneSizes } from "./lib/layout";
 import { setDropHandler, type DropZone } from "./lib/paneDrag";
@@ -131,7 +133,8 @@ export type View =
   /** The tokens the agents used (plugin `duolo.token-usage`). */
   | { kind: "tokens" }
   /** The user's notes and other files opened to edit. */
-  | { kind: "notes" };
+  | { kind: "notes" }
+  | { kind: "peers" };
 
 /** With no agent installed, the environment is checked again on focus at most this often at first… */
 const FOCUS_CHECK_MIN_MS = 15 * 1000;
@@ -144,6 +147,7 @@ export function App() {
   const t = useT();
   const accountPlugins = useAccountPlugins();
   const [snap, setSnap] = useState<Snapshot | null>(null);
+  const { lan, loading: lanLoading, error: lanError, refresh: refreshLan } = useLan();
   const { env, status: envStatus, check: checkEnv } = useEnvironment();
   /** Checks the environment again, e.g. after the user installed Claude or Codex. Returns nothing: it is also run as an effect. */
   const refreshEnv = useCallback(() => void checkEnv(), [checkEnv]);
@@ -851,7 +855,14 @@ export function App() {
         void openBot().then(() => {
           const s = snapRef.current;
           const bot = findTask(s, s?.bot ?? null)?.task;
-          if (!bot || writerOf(bot)?.surface === "chat") return;
+          if (!bot) return;
+          const writer = writerOf(bot);
+          if (writer?.surface === "chat") return;
+          const pending = peekBotAsk();
+          if (pending?.prefillOnly) {
+            if (writer?.chat) void api.setSurface(bot.id, "chat").catch(fail);
+            return;
+          }
           const text = takeBotDraft();
           if (text) api.execute({ type: "send_message", task: bot.id, text }).catch(fail);
         });
@@ -1117,6 +1128,7 @@ export function App() {
     },
     { id: "open-file", label: t("notes.openFile"), run: () => void openAnyFile() },
     { id: "automations", label: t("command.automations"), run: () => openAutomations(null) },
+    { id: "peers", label: t("peers.title"), run: () => setView({ kind: "peers" }) },
     ...(accountPlugins.tokens ? [{ id: "tokens", label: t("tokens.title"), run: () => setView({ kind: "tokens" }) }] : []),
     ...(snap?.dispatch
       ? [
@@ -1269,6 +1281,7 @@ export function App() {
         collapsed={sidebarCollapsed}
         onToggleCollapse={toggleSidebar}
         snap={snap}
+        lan={lan}
         preparing={preparing}
         cloning={adder.cloning && adder.cloneName ? { name: adder.cloneName, percent: cloneOverall(adder.cloning) } : null}
         onConfirm={setConfirm}
@@ -1301,6 +1314,7 @@ export function App() {
         onAutomations={openAutomations}
         onTokens={() => setView({ kind: "tokens" })}
         onNotes={() => setView({ kind: "notes" })}
+        onPeers={() => setView({ kind: "peers" })}
         page={page.shown?.full && !page.shown.project ? page.shown.view : null}
         onPage={page.open}
         onClosePane={closePane}
@@ -1357,6 +1371,7 @@ export function App() {
                             ask: snap.botAsk,
                             tasks: userProjects(snap).flatMap((p) => p.tasks),
                             projects: userProjects(snap).length,
+                            lan,
                             onOpenTask: openTask,
                           }
                         : undefined
@@ -1401,6 +1416,16 @@ export function App() {
               .slice(0, 12)}
             onSendTo={sendToTask}
             onNewTask={(text) => newTask(undefined, text)}
+            onConfirm={setConfirm}
+            onError={fail}
+          />
+        ) : view.kind === "peers" ? (
+          <PeersView
+            snap={snap}
+            lan={lan}
+            loading={lanLoading}
+            error={lanError}
+            onRefresh={refreshLan}
             onConfirm={setConfirm}
             onError={fail}
           />

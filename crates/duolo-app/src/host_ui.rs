@@ -48,4 +48,7 @@ impl Ui for DesktopUi {
             UiEvent::PluginsChanged => self.0.emit("plugins-changed", ()),
         };
     }
+    fn lan_updated(&self) {
+        let _ = self.0.emit("lan-updated", ());
+    }
 }

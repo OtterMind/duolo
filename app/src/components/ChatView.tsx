@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, Copy, ImagePlus, Mic, Plus, RefreshCw, Square, SquareTerminal, Undo2, Wrench } from "lucide-react";
+import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, Copy, ImagePlus, Mic, Plus, RefreshCw, Square, SquareTerminal, Undo2, Wrench, X } from "lucide-react";
 
 import { errorCode, errorMessage, useT } from "../i18n";
 import { api, type Agent, type AgentLogin, type SessionTurn, type Task, type TaskEvent } from "../lib/api";
@@ -10,7 +10,7 @@ import { onHostConnected, taskOn } from "../lib/hosts";
 import { isCommandTool } from "../lib/plugins";
 import { useBotAccountPicker } from "./BotAccountPicker";
 import { BotHome, type BotContext } from "./Bot";
-import { onAskBot, takeBotDraft } from "../lib/botHome";
+import { onAskBot, takeBotAsk } from "../lib/botHome";
 import { showBotPanel, useBotPanel } from "../lib/botPanel";
 import { pendingItems } from "../lib/pending";
 import { botAskShown } from "../lib/botAsk";
@@ -193,14 +193,27 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
   const picker = useReferences({ input, pickImages });
   const { commands, load: loadCommands } = useChatCommands(task.id, agent);
   const slash = useCommandMenu({ input, text, setText, commands, load: loadCommands });
+  const [composerCue, setComposerCue] = useState<string | null>(null);
   // Text another page asked to put in the bot's input (`askBot`), for the user to finish and send.
   useEffect(() => {
     if (!bot) return;
     const fill = () => {
-      const asked = takeBotDraft();
+      const asked = takeBotAsk();
       if (!asked) return;
-      setText(asked);
-      input.current?.focus();
+      setText(asked.text);
+      setComposerCue(asked.cue ?? null);
+      const focusComposer = () => {
+        const el = input.current;
+        if (!el) return;
+        el.focus();
+        const len = asked.text.length;
+        try {
+          el.setSelectionRange(len, len);
+        } catch {
+        }
+      };
+      focusComposer();
+      requestAnimationFrame(focusComposer);
     };
     fill();
     return onAskBot(fill);
@@ -380,6 +393,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
     const images = pics.take();
     stick.current = true;
     setText("");
+    setComposerCue(null);
     const sent = lookup
       ? await api.sendChatContext({ task: task.id, agent: agent.id }, message, refs, images).then(() => true, (e) => {
           onError(e);
@@ -448,7 +462,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
     input.current?.focus();
   };
   // The one entry to what waits for you, while the panel is closed.
-  const pending = bot ? pendingItems(bot.plans, bot.tasks, bot.ask).length : 0;
+  const pending = bot ? pendingItems(bot.plans, bot.tasks, bot.ask, bot.lan ?? null).length : 0;
 
   return (
     <div className="chat" ref={root}>
@@ -646,7 +660,21 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
         <BackgroundTasks task={task.id} agent={agent} onError={onError} />
         <TaskActivity />
         <DraftImages images={pics.images} onRemove={pics.remove} />
-        <div className={`chat-input ${recording ? "is-recording" : ""}`} data-focus-home>
+        <div className={`chat-input ${recording ? "is-recording" : ""} ${composerCue ? "is-prefilled" : ""}`} data-focus-home>
+          {composerCue && (
+            <div className="chat-composer-cue" role="status">
+              <span className="grow">{composerCue}</span>
+              <button
+                type="button"
+                className="icon-btn"
+                title={t("common.collapse")}
+                aria-label={t("common.collapse")}
+                onClick={() => setComposerCue(null)}
+              >
+                <X size={12} strokeWidth={2} />
+              </button>
+            </div>
+          )}
           {picker.bar}
           {slash.menu}
           <textarea

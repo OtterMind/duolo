@@ -17,6 +17,7 @@ pub use duolo_host::bot_tools::{tools_source, ToolRunner};
 /// Adds the host's actions to `engine`.
 pub fn register(engine: &mut Engine) {
     engine.add_action(Arc::new(InstallPlugin));
+    duolo_host::lan::register_actions(engine, None);
 }
 
 /// The command line's tools: read from the plugin registry once per process, each run in a host started for it.

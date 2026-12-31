@@ -136,6 +136,48 @@ pub fn replace_word(text: &str, word: &str, with: &str) -> String {
     out
 }
 
+static HOME_PATH: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r#"(?i)(?:/Users/[^\s"'`<>|)\],;]+|/home/[^\s"'`<>|)\],;]+|[A-Za-z]:[/\\]Users[/\\][^\s"'`<>|)\],;]+)"#)
+});
+static SENSITIVE_DOTDIR: LazyLock<Regex> =
+    LazyLock::new(|| regex(r#"(?i)(?:~[/\\]|[/\\]|^|\s)\.(?:ssh|duolo)(?:[/\\]|$|\b)"#));
+static DOTENV_REF: LazyLock<Regex> = LazyLock::new(|| regex(r#"(?i)(?:^|[\s"'`/\\])\.env(?:\.[\w-]+)?\b"#));
+static DOTENV_ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r#"(?m)^[ \t]*(?:export[ \t]+)?[A-Z][A-Z0-9_]{2,}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIAL|DSN|URI)[A-Z0-9_]*=[^\s#]+"#,
+    )
+});
+
+/// Structured localization keys emitted by [`lan_warnings`].
+pub const LAN_WARNING_PRIVATE_KEY: &str = "lan.redaction.privateKey";
+pub const LAN_WARNING_SECRET: &str = "lan.redaction.secret";
+pub const LAN_WARNING_SENSITIVE_DIR: &str = "lan.redaction.sensitiveDir";
+pub const LAN_WARNING_DOTENV: &str = "lan.redaction.dotenv";
+pub const LAN_WARNING_HOME_PATH: &str = "lan.redaction.homePath";
+
+/// Scans a draft LAN reply for potential secret or local path leaks before a human sends it,
+/// returning structured localization keys (`lan.redaction.*`).
+pub fn lan_warnings(text: &str, home_dir: Option<&std::path::Path>) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if text.contains("PRIVATE KEY-----") {
+        warnings.push(LAN_WARNING_PRIVATE_KEY.into());
+    }
+    if secrets(text) != text {
+        warnings.push(LAN_WARNING_SECRET.into());
+    }
+    if SENSITIVE_DOTDIR.is_match(text) {
+        warnings.push(LAN_WARNING_SENSITIVE_DIR.into());
+    }
+    if DOTENV_REF.is_match(text) || DOTENV_ASSIGN.is_match(text) {
+        warnings.push(LAN_WARNING_DOTENV.into());
+    }
+    let home_hit = home_dir.and_then(|h| h.to_str()).filter(|h| h.len() > 1).is_some_and(|h| text.contains(h));
+    if home_hit || HOME_PATH.is_match(text) {
+        warnings.push(LAN_WARNING_HOME_PATH.into());
+    }
+    warnings
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,5 +226,27 @@ mod tests {
             private("acme opened acme-shop, not acmeology; the app is fine", &names),
             "[user] opened [project], not acmeology; the app is fine"
         );
+    }
+
+    #[test]
+    fn lan_warnings_detect_secrets_dotdirs_dotenv_and_home_paths() {
+        let home = std::path::Path::new("/Users/alice");
+        assert!(lan_warnings("Everything looks clean in src/main.rs", Some(home)).is_empty());
+
+        let priv_key =
+            lan_warnings("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----", Some(home));
+        assert!(priv_key.iter().any(|w| w == LAN_WARNING_PRIVATE_KEY));
+
+        let token = lan_warnings("Use ghp_0123456789abcdefghijABCDEFGHIJ012345 to auth", Some(home));
+        assert!(token.iter().any(|w| w == LAN_WARNING_SECRET));
+
+        let ssh = lan_warnings("Check ~/.ssh/id_ed25519 or ~/.duolo/lan/identity.json", Some(home));
+        assert!(ssh.iter().any(|w| w == LAN_WARNING_SENSITIVE_DIR));
+
+        let env = lan_warnings("From .env.local:\nOPENAI_API_KEY=sk_test_1234567890", Some(home));
+        assert!(env.iter().any(|w| w == LAN_WARNING_DOTENV));
+
+        let abs = lan_warnings("File is at /Users/alice/work/repo/main.rs", Some(home));
+        assert!(abs.iter().any(|w| w == LAN_WARNING_HOME_PATH));
     }
 }

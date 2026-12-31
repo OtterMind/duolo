@@ -137,6 +137,14 @@ impl Server {
             light,
         });
         server.spawn_loops();
+        let weak_server = Arc::downgrade(&server);
+        server.host.lan.attach_host(Arc::downgrade(&server.host));
+        server.host.lan.add_listener(Arc::new(move || {
+            if let Some(server) = weak_server.upgrade() {
+                server.notify_lan_updated();
+            }
+        }));
+        server.host.lan.warm_if_enabled();
         let h = server.host.clone();
         thread::spawn(move || {
             let resumed = duolo_engine::ops::resume_after_restart(&h.engine);
@@ -153,6 +161,15 @@ impl Server {
 
     fn viewers(&self) -> Vec<Arc<Viewer>> {
         self.viewers.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    fn notify_lan_updated(&self) {
+        if let Some(Client { out, .. }) = self.client().as_ref() {
+            let _ = out.notify_latest("lan-updated", Value::Null);
+        }
+        for viewer in self.viewers() {
+            let _ = viewer.out.notify_latest("lan-updated", Value::Null);
+        }
     }
 
     pub fn host(&self) -> &Arc<HostState> {
@@ -407,6 +424,7 @@ impl Server {
                 Ok(serde_json::to_value(Hello::current()).map_err(anyhow::Error::from)?)
             }
             "snapshot" => {
+                host.refresh_packages();
                 let by_recent = projects_by_recent(host);
                 Ok(serde_json::to_value(crate::view::snapshot(&mut host.engine(), by_recent))
                     .map_err(anyhow::Error::from)?)

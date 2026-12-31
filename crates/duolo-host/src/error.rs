@@ -84,12 +84,15 @@ impl From<anyhow::Error> for Error {
             // A remote host's error, passed on unchanged.
             return remote.clone();
         }
-        match err.chain().find_map(|e| e.downcast_ref::<UserError>()) {
-            Some(user) => {
-                Self { message: format!("{err:#}"), cause: duolo_core::errors::cause(&err), ..user.clone().into() }
-            }
-            None => Self { cause: duolo_core::errors::cause(&err), ..Self::internal(format!("{err:#}")) },
+        if let Some(user) = err.chain().find_map(|e| e.downcast_ref::<UserError>()) {
+            return Self { message: format!("{err:#}"), cause: duolo_core::errors::cause(&err), ..user.clone().into() };
         }
+        if let Some(user) =
+            err.chain().find_map(|e| e.downcast_ref::<duolo_lan::LanError>()).and_then(crate::lan::lan_user_error)
+        {
+            return Self { message: format!("{err:#}"), cause: duolo_core::errors::cause(&err), ..user.into() };
+        }
+        Self { cause: duolo_core::errors::cause(&err), ..Self::internal(format!("{err:#}")) }
     }
 }
 

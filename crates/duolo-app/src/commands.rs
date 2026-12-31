@@ -1763,6 +1763,129 @@ pub async fn link_unpair(app: AppHandle, id: String) -> Res<()> {
     .await
 }
 
+#[tauri::command]
+pub async fn lan_status(app: AppHandle) -> Res<duolo_host::lan::LanSnapshotView> {
+    blocking(app, |state| host::lan_status(&state.host)).await
+}
+
+#[tauri::command]
+pub async fn lan_set_enabled(app: AppHandle, enabled: bool) -> Res<duolo_host::lan::LanSnapshotView> {
+    blocking(app, move |state| host::lan_set_enabled(&state.host, enabled)).await
+}
+
+#[tauri::command]
+pub async fn lan_update_profile(
+    app: AppHandle,
+    display_name: String,
+    bio: String,
+    allowed_projects: Vec<String>,
+    bots: Option<Vec<duolo_host::lan::LocalBotCard>>,
+) -> Res<duolo_host::lan::LanSnapshotView> {
+    blocking(app, move |state| host::lan_update_profile(&state.host, display_name, bio, allowed_projects, bots)).await
+}
+
+#[tauri::command]
+pub async fn lan_create_invite(app: AppHandle) -> Res<duolo_host::lan::LanSnapshotView> {
+    blocking(app, |state| host::lan_create_invite(&state.host)).await
+}
+
+#[tauri::command]
+pub async fn lan_redeem_invite(
+    app: AppHandle,
+    payload: String,
+    code: Option<String>,
+) -> Res<duolo_host::lan::LanSnapshotView> {
+    blocking(app, move |state| host::lan_redeem_invite(&state.host, payload, code)).await
+}
+
+#[tauri::command]
+pub async fn lan_request_pair(
+    app: AppHandle,
+    peer_id: String,
+    addr: String,
+) -> Res<duolo_host::lan::LanPairingChallenge> {
+    blocking(app, move |state| host::lan_request_pair(&state.host, peer_id, addr)).await
+}
+
+#[tauri::command]
+pub async fn lan_respond_pair(
+    app: AppHandle,
+    request_id: String,
+    accept: bool,
+) -> Res<duolo_host::lan::LanSnapshotView> {
+    blocking(app, move |state| host::lan_respond_pair(&state.host, request_id, accept)).await
+}
+
+#[tauri::command]
+pub async fn lan_update_peer_addr(
+    app: AppHandle,
+    peer_id: String,
+    addr: String,
+) -> Res<duolo_host::lan::LanSnapshotView> {
+    blocking(app, move |state| host::lan_update_peer_addr(&state.host, peer_id, addr)).await
+}
+
+#[tauri::command]
+pub async fn lan_unpair(app: AppHandle, peer_id: String) -> Res<duolo_host::lan::LanSnapshotView> {
+    blocking(app, move |state| host::lan_unpair(&state.host, peer_id)).await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn lan_send_message(
+    app: AppHandle,
+    peer_id: String,
+    kind: String,
+    text: String,
+    project_id: Option<String>,
+    reply_to_id: Option<String>,
+    target_bot_id: Option<String>,
+    target_bot_name: Option<String>,
+) -> Res<duolo_host::lan::LanMutationReceipt> {
+    blocking(app, move |state| {
+        host::lan_send_message(
+            &state.host,
+            peer_id,
+            kind,
+            text,
+            project_id,
+            reply_to_id,
+            target_bot_id,
+            target_bot_name,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn lan_send_file(app: AppHandle, peer_id: String, path: String) -> Res<duolo_host::lan::LanMutationReceipt> {
+    blocking(app, move |state| host::lan_send_file(&state.host, peer_id, path)).await
+}
+
+#[tauri::command]
+pub async fn lan_investigate_exchange(app: AppHandle, exchange_id: String) -> Res<duolo_host::lan::LanSnapshotView> {
+    blocking(app, move |state| host::lan_investigate_exchange(&state.host, exchange_id)).await
+}
+
+#[tauri::command]
+pub async fn lan_send_draft_reply(
+    app: AppHandle,
+    exchange_id: String,
+    text: String,
+    expected_generation: Option<u64>,
+) -> Res<duolo_host::lan::LanMutationReceipt> {
+    blocking(app, move |state| host::lan_send_draft_reply(&state.host, exchange_id, text, expected_generation)).await
+}
+
+#[tauri::command]
+pub async fn lan_dismiss_exchange(
+    app: AppHandle,
+    exchange_id: String,
+    expected_generation: Option<u64>,
+) -> Res<duolo_host::lan::LanMutationReceipt> {
+    blocking(app, move |state| host::lan_dismiss_exchange(&state.host, exchange_id, expected_generation)).await
+}
+
 /// 配好对的手机能不能打开这台电脑本机的网页。
 #[tauri::command]
 pub fn link_localhost(state: State<'_, AppState>) -> bool {

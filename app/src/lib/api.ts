@@ -885,6 +885,145 @@ export interface InstallCode {
   svg: string;
 }
 
+export type LanDirection = "inbound" | "outbound";
+
+export type LanExchangeKind = "chat" | "file" | "ask" | "reply";
+
+export type LanDeliveryStatus = "queued" | "sending" | "delivered" | "failed" | "received";
+
+export type LanTriageStatus = "none" | "running" | "ready" | "sent" | "dismissed" | "failed";
+
+export type LanTriageFallback =
+  | "rateLimited"
+  | "concurrencyCapped"
+  | "disabled"
+  | "noProjects"
+  | "failed"
+  | "unknown"
+  | (string & {});
+
+export interface LocalBotCard {
+  id: string;
+  name: string;
+  bio: string;
+  projects: string[];
+  enabled: boolean;
+  autoTriage?: boolean;
+}
+
+export interface ExposedBotCard {
+  id: string;
+  name: string;
+  bio: string;
+}
+
+export interface LanPeerView {
+  peerId: string;
+  displayName: string;
+  bio: string;
+  online: boolean;
+  addrs: string[];
+  manualAddrs?: string[];
+  bots: ExposedBotCard[];
+  pairedAt: number;
+  lastSeen: number | null;
+}
+
+export interface LanDiscoveredPeerView {
+  peerId: string;
+  displayName: string;
+  bio: string;
+  addrs: string[];
+  port: number;
+  lastSeen: number;
+  alreadyPaired: boolean;
+}
+
+export interface LanPairRequestView {
+  requestId: string;
+  peerId: string;
+  displayName: string;
+  bio: string;
+  addr: string;
+  sasCode: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface LanPairingChallenge {
+  requestId: string;
+  peerId: string;
+  displayName: string;
+  addr: string;
+  sasCode: string;
+  expiresAt: number;
+}
+
+export interface LanInviteView {
+  inviteId: string;
+  payload: string;
+  addrs: string[];
+  code: string;
+  createdAt: number;
+  expiresAt: number;
+  attemptsLeft: number;
+}
+
+export interface LanExchangeView {
+  exchangeId: string;
+  peerId: string;
+  peerName: string;
+  direction: LanDirection;
+  kind: LanExchangeKind;
+  text: string;
+  projectId: string | null;
+  targetBotId?: string | null;
+  targetBotName?: string | null;
+  replyToId: string | null;
+  createdAt: number;
+  deliveryStatus: LanDeliveryStatus;
+  deliveryError: string | null;
+  deliveryErrorCode?: string | null;
+  fileName: string | null;
+  fileSize: number | null;
+  filePath: string | null;
+  fileSha256: string | null;
+  triageStatus: LanTriageStatus;
+  triageGeneration: number;
+  draftReply: string | null;
+  redactionWarnings: string[];
+  triageError: string | null;
+  triageErrorCode?: string | null;
+  triageFallback?: LanTriageFallback | null;
+}
+
+export interface LanSnapshot {
+  instanceId?: string;
+  revision: number;
+  enabled: boolean;
+  online: boolean;
+  peerId: string;
+  displayName: string;
+  bio: string;
+  allowedProjects: string[];
+  bots: LocalBotCard[];
+  listenPort: number | null;
+  candidateIps: string[];
+  peers: LanPeerView[];
+  discovered?: LanDiscoveredPeerView[];
+  incomingPairRequests: LanPairRequestView[];
+  exchanges: LanExchangeView[];
+  activeInvite: LanInviteView | null;
+  pendingCount: number;
+}
+
+export interface LanMutationReceipt {
+  instanceId: string;
+  revision: number;
+  exchange: LanExchangeView;
+  relatedExchange: LanExchangeView | null;
+}
+
 export interface Updates {
   /** Duolo 的新版本，已经是最新时为 null。 */
   duolo: { version: string; url: string; /** 能在应用里直接更新并重启；否则只能打开下载页。 */ installable: boolean } | null;
@@ -2481,5 +2620,61 @@ export const api = {
   setupAiPrompt: (agent: string) => invoke<string>("setup_ai_prompt", { agent }),
   /** Opens the desktop app that shares `agent`'s account (`Check.app`). */
   openAgentApp: (agent: string) => invoke<void>("open_agent_app", { agent }),
+
+  lanStatus: () => invoke<LanSnapshot>("lan_status"),
+  lanSetEnabled: (enabled: boolean) => invoke<LanSnapshot>("lan_set_enabled", { enabled }),
+  lanUpdateProfile: (displayName: string, bio: string, allowedProjects: string[], bots?: LocalBotCard[]) =>
+    invoke<LanSnapshot>("lan_update_profile", {
+      displayName,
+      bio,
+      allowedProjects,
+      ...(bots !== undefined ? { bots } : {}),
+    }),
+  /** Generates a single-use Track B pairing invite with a copyable pairing string and 6-digit code. */
+  lanCreateInvite: () => invoke<LanSnapshot>("lan_create_invite"),
+  lanRedeemInvite: (payload: string, code?: string) =>
+    invoke<LanSnapshot>("lan_redeem_invite", { payload, code: code ?? null }),
+  /** Initiates a Track A pair request and returns the 6-digit SAS challenge. */
+  lanRequestPair: (peerId: string, addr: string) =>
+    invoke<LanPairingChallenge>("lan_request_pair", { peerId, addr }),
+  lanRespondPair: (requestId: string, accept: boolean) =>
+    invoke<LanSnapshot>("lan_respond_pair", { requestId, accept }),
+  /** Manually updates a paired peer's reachable address (`ip:port`). */
+  lanUpdatePeerAddr: (peerId: string, addr: string) =>
+    invoke<LanSnapshot>("lan_update_peer_addr", { peerId, addr }),
+  lanUnpair: (peerId: string) => invoke<LanSnapshot>("lan_unpair", { peerId }),
+  lanSendMessage: (
+    peerId: string,
+    kind: LanExchangeKind,
+    text: string,
+    projectId?: string | null,
+    replyToId?: string | null,
+    targetBotId?: string | null,
+    targetBotName?: string | null,
+  ) =>
+    invoke<LanMutationReceipt>("lan_send_message", {
+      peerId,
+      kind,
+      text,
+      projectId: projectId ?? null,
+      replyToId: replyToId ?? null,
+      targetBotId: targetBotId ?? null,
+      targetBotName: targetBotName ?? null,
+    }),
+  lanSendFile: (peerId: string, path: string) =>
+    invoke<LanMutationReceipt>("lan_send_file", { peerId, path }),
+  lanInvestigateExchange: (exchangeId: string) =>
+    invoke<LanSnapshot>("lan_investigate_exchange", { exchangeId }),
+  lanSendDraftReply: (exchangeId: string, text: string, expectedGeneration?: number | null) =>
+    invoke<LanMutationReceipt>("lan_send_draft_reply", {
+      exchangeId,
+      text,
+      expectedGeneration: expectedGeneration ?? null,
+    }),
+  lanDismissExchange: (exchangeId: string, expectedGeneration?: number | null) =>
+    invoke<LanMutationReceipt>("lan_dismiss_exchange", {
+      exchangeId,
+      expectedGeneration: expectedGeneration ?? null,
+    }),
 };
 

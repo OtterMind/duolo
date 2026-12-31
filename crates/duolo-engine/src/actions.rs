@@ -38,10 +38,19 @@ pub trait Action: Send + Sync {
     fn guide(&self) -> &str;
     /// Checks params before proposing or running; nothing slow under the lock.
     fn check(&self, engine: &Engine, params: &Value) -> Result<()>;
+    /// Validates and optionally normalizes/enriches params before proposing or running (for example capturing
+    /// optimistic concurrency tokens at proposal time). Nothing slow under the lock.
+    fn prepare(&self, engine: &Engine, params: &mut Value) -> Result<()> {
+        self.check(engine, params)
+    }
     /// The plan-card line; called on every UI refresh, so it only reads state, never disk or git.
     fn describe(&self, state: &State, params: &Value) -> Described;
     /// Runs it and returns a sentence (translated) for the bot and the plan. Slow work happens outside the lock.
     fn run(&self, engine: &Mutex<Engine>, params: &Value) -> Result<String>;
+    /// Whether this action always requires explicit human approval, even if `bot_approval` overrides its risk level.
+    fn mandatory_approval(&self) -> bool {
+        false
+    }
     /// A card on the bot's home that offers it to the user; most actions have none.
     fn card(&self) -> Option<Card> {
         None
@@ -97,9 +106,10 @@ impl Engine {
             .ok_or_else(|| UserError::UnknownAction { kind: kind.into() }.into())
     }
 
-    /// Whether this action needs your approval now (by the risk-level settings).
+    /// Whether this action needs your approval now (mandatory approval or risk-level settings).
     pub fn action_needs_approval(&self, action: &dyn Action) -> bool {
-        Settings::load(&self.paths().settings_file()).unwrap_or_default().needs_approval(action.risk())
+        action.mandatory_approval()
+            || Settings::load(&self.paths().settings_file()).unwrap_or_default().needs_approval(action.risk())
     }
 
     /// Whether the task's agent is working or waiting for you: what this process sees plus the live status the desktop app writes (for the CLI).
@@ -339,14 +349,14 @@ fn outcome(result: &Result<String>) -> ActionOutcome {
 pub fn run_direct(
     engine: &Mutex<Engine>,
     kind: &str,
-    params: Value,
+    mut params: Value,
     reason: Option<String>,
     by_bot: bool,
 ) -> Result<String> {
     let action = {
         let engine = lock(engine);
         let action = engine.action(kind)?;
-        action.check(&engine, &params)?;
+        action.prepare(&engine, &mut params)?;
         if by_bot && engine.action_needs_approval(action.as_ref()) {
             return Err(UserError::ActionNeedsApproval { kind: kind.into() }.into());
         }

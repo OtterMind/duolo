@@ -17,6 +17,7 @@ import {
   Settings,
   SquareTerminal,
   TriangleAlert,
+  Users,
   X,
   NotebookPen,
 } from "lucide-react";
@@ -24,7 +25,8 @@ import {
 import { useI18n, useT } from "../i18n";
 import { useDiff } from "../lib/useDiff";
 import { closeShell } from "../lib/terminals";
-import { api, type AppUpdate, type NativeView, type PluginEntry, type Snapshot, type Task } from "../lib/api";
+import { api, type AppUpdate, type LanSnapshot, type NativeView, type PluginEntry, type Snapshot, type Task } from "../lib/api";
+import { lanPendingCount } from "../lib/lan";
 import { allTasks, findTask, isLive, listOf, reviewState, userProjects, writerOf } from "../lib/format";
 import type { AgentUpdate } from "../lib/agentUpdates";
 import { LogsDialog } from "./ErrorReports";
@@ -79,6 +81,7 @@ interface Props {
   collapsed?: boolean;
   onToggleCollapse?(): void;
   snap: Snapshot | null;
+  lan?: LanSnapshot | null;
   preparing: PreparingTask[];
   cloning: CloningProjectView | null;
   /** Asks the user first (changing a running task's account now). */
@@ -114,6 +117,7 @@ interface Props {
   onTokens(): void;
   /** Opens the notes page. */
   onNotes(): void;
+  onPeers?(): void;
   /** The plugin page shown for the whole app, by view name. */
   page: NativeView | null;
   /** Opens a plugin's page: for a project, beside a task, or for the whole app. Without a view, closes it; so does
@@ -345,6 +349,18 @@ export function Sidebar(props: Props) {
       on: view.kind === "automations",
       run: () => props.onAutomations(null),
     },
+    ...(props.onPeers
+      ? [
+          {
+            id: "peers",
+            title: t("peers.title"),
+            icon: Users,
+            on: view.kind === "peers",
+            badge: lanPendingCount(props.lan),
+            run: props.onPeers,
+          },
+        ]
+      : []),
     ...topEntries.map((entry) => {
       const page = !!entry.panel.native && PAGES.has(entry.panel.native);
       const on = page
@@ -468,6 +484,7 @@ export function Sidebar(props: Props) {
         {!__WEB__ && snap?.dispatch && !needle && (
           <BotRow
             snap={snap}
+            lan={props.lan}
             active={view.kind === "task" && view.task === snap.bot}
             onOpen={props.onOpenBot}
           />
@@ -955,10 +972,10 @@ function TaskRow({
  * 置顶的 Duolo Bot：头像是 Duolo 的标志；第二行先是等你拍板的件数（等批准的方案、在等你的任务、
  * 审阅里等你决定的），后面是它最后说的话。右边有要你拍板的事时显示个数，否则是 bot 自己的状态。
  */
-function BotRow({ snap, active, onOpen }: { snap: Snapshot; active: boolean; onOpen(): void }) {
+function BotRow({ snap, lan, active, onOpen }: { snap: Snapshot; lan?: LanSnapshot | null; active: boolean; onOpen(): void }) {
   const t = useT();
   const tasks = userProjects(snap).flatMap((p) => p.tasks);
-  const decide = decideCount(snap.plans, tasks, snap.botAsk);
+  const decide = decideCount(snap.plans, tasks, snap.botAsk, lan);
   const bot = snap.bot != null ? taskById(snap, snap.bot) : undefined;
   const last = firstLine(bot?.last ?? "");
   return (

@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, ChevronRight, Clock, Eye, ListChecks, MessageCircleQuestion, PanelRightClose, X } from "lucide-react";
+import { Check, ChevronRight, Clock, Eye, ListChecks, MessageCircleQuestion, MessageSquare, PanelRightClose, ShieldCheck, X } from "lucide-react";
 
 import { useT } from "../i18n";
 import { api, type BotWake, type Plan } from "../lib/api";
 import { askBot } from "../lib/botHome";
 import { closeBotPanel, showBotPanel, type BotPanelTab } from "../lib/botPanel";
-import { awaitingYou } from "../lib/format";
+import { awaitingYou, plainLine } from "../lib/format";
 import { pendingItems, type Pending } from "../lib/pending";
 import { composing, kbd, matches } from "../lib/platform";
 import { APPROVE_PLAN } from "./PlanCard";
 import { planProgress } from "../lib/plans";
 import { AgentIcon } from "./AgentIcon";
 import { BotHome, PlanMark, type BotContext } from "./Bot";
+import { LanExchangeReview, LanPairRequestCard } from "./LanReview";
 import { PlanCard } from "./PlanCard";
 
 interface Props {
@@ -31,7 +32,7 @@ interface Props {
  */
 export function BotPanel({ bot, botTask, chat, tab, onError }: Props) {
   const t = useT();
-  const pending = pendingItems(bot.plans, bot.tasks, bot.ask);
+  const pending = pendingItems(bot.plans, bot.tasks, bot.ask, bot.lan ?? null);
   const say = useCallback(
     (text: string) =>
       void api
@@ -187,12 +188,28 @@ function PendingCard({
             title: `#${item.task.id} ${item.task.title}`,
             sub: t("bot.pendingChoice"),
           }
-        : {
-            tile: "is-review",
-            icon: <Eye size={15} strokeWidth={1.9} />,
-            title: `#${item.task.id} ${item.task.title}`,
-            sub: t("bot.pendingReview", { n: item.task.review?.findings.filter(awaitingYou).length ?? 0 }),
-          };
+        : item.kind === "lanPair"
+          ? {
+              tile: "is-lan-pair",
+              icon: <ShieldCheck size={15} strokeWidth={1.9} />,
+              title: t("lan.pendingPairTitle", { name: item.request.displayName || item.request.peerId }),
+              sub: t("lan.pendingPairSub", { code: item.request.sasCode }),
+            }
+          : item.kind === "lanExchange"
+            ? {
+                tile: "is-lan-ask",
+                icon: <MessageSquare size={15} strokeWidth={1.9} />,
+                title: t("lan.pendingExchangeTitle", { name: item.exchange.peerName || item.exchange.peerId }),
+                sub: item.exchange.projectId
+                  ? `${item.exchange.projectId} · ${plainLine(item.exchange.text)}`
+                  : plainLine(item.exchange.text) || t("lan.pendingExchangeSub"),
+              }
+            : {
+                tile: "is-review",
+                icon: <Eye size={15} strokeWidth={1.9} />,
+                title: `#${item.task.id} ${item.task.title}`,
+                sub: t("bot.pendingReview", { n: item.task.review?.findings.filter(awaitingYou).length ?? 0 }),
+              };
   return (
     <div className={`bot-pending-card ${open ? "is-open" : ""}`}>
       <button className="bot-pending-head" aria-expanded={open} onClick={onToggle}>
@@ -228,6 +245,8 @@ function PendingCard({
           <span className="bot-panel-hint">{t("bot.askHint")}</span>
         </div>
       )}
+      {open && item.kind === "lanPair" && <LanPairRequestCard request={item.request} onError={onError} compact />}
+      {open && item.kind === "lanExchange" && <LanExchangeReview exchange={item.exchange} onError={onError} compact />}
       {open && item.kind === "review" && (
         <div className="bot-pending-body">
           <p className="bot-pending-text">{t("bot.pendingReviewBody")}</p>

@@ -29,6 +29,7 @@ pub mod hooks;
 pub mod hosted;
 pub mod install;
 pub mod kept;
+pub mod lan_triage;
 mod live;
 pub mod models;
 mod notes;

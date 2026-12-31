@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import behavior from "../../../mobile/contract/behavior.json";
-import type { BotAsk, Plan, Task } from "./api";
+import type { BotAsk, LanExchangeView, LanPairRequestView, LanSnapshot, Plan, Task } from "./api";
 import { pendingItems } from "./pending";
 
 // The same cases the phones test (mobile/contract/behavior.json, `pending`).
@@ -36,10 +36,93 @@ const task = (t: CaseTask) =>
       : null,
   }) as unknown as Task;
 
+const pairReq = (requestId: string, createdAt: number): LanPairRequestView => ({
+  requestId,
+  peerId: `peer-${requestId}`,
+  displayName: `Peer ${requestId}`,
+  bio: "",
+  addr: "192.168.1.20:47420",
+  sasCode: "123456",
+  createdAt,
+  expiresAt: createdAt + 600_000,
+});
+
+const exchange = (overrides: Partial<LanExchangeView>): LanExchangeView => ({
+  exchangeId: "ex-1",
+  peerId: "peer-1",
+  peerName: "Peer One",
+  direction: "inbound",
+  kind: "ask",
+  text: "What tests exist?",
+  projectId: "proj-a",
+  replyToId: null,
+  createdAt: 100,
+  deliveryStatus: "received",
+  deliveryError: null,
+  fileName: null,
+  fileSize: null,
+  filePath: null,
+  fileSha256: null,
+  triageStatus: "none",
+  draftReply: null,
+  redactionWarnings: [],
+  triageError: null,
+  ...overrides,
+});
+
+const lanSnapshot = (overrides: Partial<LanSnapshot>): LanSnapshot => ({
+  enabled: true,
+  online: true,
+  peerId: "self-peer",
+  displayName: "My Duolo",
+  bio: "",
+  allowedProjects: [],
+  listenPort: 47420,
+  candidateIps: ["192.168.1.10"],
+  peers: [],
+  discovered: [],
+  incomingPairRequests: [],
+  exchanges: [],
+  activeInvite: null,
+  pendingCount: 0,
+  ...overrides,
+});
+
 describe("pendingItems", () => {
   for (const c of contract.cases) {
     it(c.name, () => {
       expect(pendingItems(c.plans.map(plan), c.tasks.map(task), c.ask ?? null).map((p) => p.key)).toEqual(c.out);
     });
   }
+
+  it("includes incoming LAN pair requests and actionable inbound exchanges after task items", () => {
+    const lan = lanSnapshot({
+      incomingPairRequests: [pairReq("r2", 200), pairReq("r1", 100)],
+      exchanges: [
+        exchange({ exchangeId: "ask-new", kind: "ask", triageStatus: "none", createdAt: 300 }),
+        exchange({ exchangeId: "ask-ready", kind: "ask", triageStatus: "ready", createdAt: 250 }),
+        exchange({ exchangeId: "ask-sent", kind: "ask", triageStatus: "sent", createdAt: 260 }),
+        exchange({ exchangeId: "ask-dismissed", kind: "ask", triageStatus: "dismissed", createdAt: 270 }),
+        exchange({ exchangeId: "chat-plain", kind: "chat", triageStatus: "none", createdAt: 280 }),
+        exchange({ exchangeId: "chat-triaged", kind: "chat", triageStatus: "running", createdAt: 290 }),
+        exchange({ exchangeId: "ask-outbound", direction: "outbound", kind: "ask", triageStatus: "none", createdAt: 310 }),
+      ],
+    });
+
+    const items = pendingItems(
+      [plan({ id: 1, status: "proposed", createdAt: 10, items: [] })],
+      [],
+      null,
+      lan,
+    );
+
+    expect(items.map((p) => p.key)).toEqual([
+      "plan-1",
+      "lan-pair-r1",
+      "lan-pair-r2",
+      "lan-exchange-ask-ready",
+      "lan-exchange-chat-triaged",
+      "lan-exchange-ask-new",
+    ]);
+  });
 });

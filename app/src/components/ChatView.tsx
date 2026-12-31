@@ -448,7 +448,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
     input.current?.focus();
   };
   // The one entry to what waits for you, while the panel is closed.
-  const pending = bot ? pendingItems(bot.plans, bot.tasks, bot.ask).length : 0;
+  const pending = bot ? pendingItems(bot.plans, bot.tasks, bot.ask, bot.lan ?? null).length : 0;
 
   return (
     <div className="chat" ref={root}>

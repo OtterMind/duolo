@@ -1,0 +1,33 @@
+[package]
+name = "duolo-lan"
+description = "Peer-to-peer LAN bot discovery, pairing, E2E encrypted messaging, and streaming file transfer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+chacha20poly1305.workspace = true
+duolo-core.workspace = true
+hkdf.workspace = true
+httparse.workspace = true
+qrcode.workspace = true
+rand_core.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+socket2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+x25519-dalek.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

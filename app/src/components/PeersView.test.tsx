@@ -1,0 +1,175 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+import type { LanSnapshot, Snapshot } from "../lib/api";
+import { formatBytes, formatCode, formatCountdown } from "./LanReview";
+import { inviteCopyString, PeersView } from "./PeersView";
+
+const sampleLan: LanSnapshot = {
+  enabled: true,
+  online: true,
+  peerId: "peer-local-01",
+  displayName: "Workspace Alpha",
+  bio: "Backend and API builds",
+  allowedProjects: ["p-api"],
+  listenPort: 47420,
+  candidateIps: ["192.168.1.12"],
+  peers: [
+    {
+      peerId: "peer-remote-02",
+      displayName: "Workspace Beta",
+      bio: "Frontend client",
+      online: true,
+      addrs: ["192.168.1.33:47420"],
+      pairedAt: 1_700_000_000_000,
+      lastSeen: 1_700_000_100_000,
+    },
+  ],
+  discovered: [
+    {
+      peerId: "peer-nearby-03",
+      displayName: "Workspace Gamma",
+      bio: "Docs",
+      addrs: ["192.168.1.44"],
+      port: 47420,
+      lastSeen: 1_700_000_120_000,
+      alreadyPaired: false,
+    },
+  ],
+  incomingPairRequests: [
+    {
+      requestId: "req-1",
+      peerId: "peer-nearby-03",
+      displayName: "Workspace Gamma",
+      bio: "Docs",
+      addr: "192.168.1.44:47420",
+      sasCode: "742910",
+      createdAt: 1_700_000_120_000,
+      expiresAt: 1_700_000_720_000,
+    },
+  ],
+  exchanges: [
+    {
+      exchangeId: "ex-file",
+      peerId: "peer-remote-02",
+      peerName: "Workspace Beta",
+      direction: "inbound",
+      kind: "file",
+      text: "",
+      projectId: null,
+      replyToId: null,
+      createdAt: 1_700_000_110_000,
+      deliveryStatus: "received",
+      deliveryError: null,
+      fileName: "schema.json",
+      fileSize: 2048,
+      filePath: "/tmp/downloads/schema.json",
+      fileSha256: "abcdef0123456789abcdef0123456789",
+      triageStatus: "none",
+      draftReply: null,
+      redactionWarnings: [],
+      triageError: null,
+    },
+    {
+      exchangeId: "ex-ask",
+      peerId: "peer-remote-02",
+      peerName: "Workspace Beta",
+      direction: "inbound",
+      kind: "ask",
+      text: "Which port does the local server use?",
+      projectId: "p-api",
+      replyToId: null,
+      createdAt: 1_700_000_120_000,
+      deliveryStatus: "received",
+      deliveryError: null,
+      fileName: null,
+      fileSize: null,
+      filePath: null,
+      fileSha256: null,
+      triageStatus: "ready",
+      draftReply: "It listens on port 8787.",
+      redactionWarnings: ["Matched local home path"],
+      triageError: null,
+    },
+  ],
+  activeInvite: {
+    inviteId: "inv-1",
+    payload: "192.168.1.12:47420 481920",
+    addrs: ["192.168.1.12:47420"],
+    code: "481920",
+    qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+    createdAt: Date.now() - 10_000,
+    expiresAt: Date.now() + 590_000,
+    attemptsLeft: 4,
+  },
+  pendingCount: 2,
+};
+
+const sampleSnap: Snapshot = {
+  projects: [
+    {
+      id: "p-api",
+      name: "api-service",
+      root: "/tmp/api-service",
+      setup: null,
+      tasks: [],
+    },
+  ],
+  projectsByRecent: false,
+  automations: [],
+  automationsProject: null,
+  bot: null,
+  dispatch: true,
+  botProject: null,
+  plans: [],
+  botAsk: null,
+  running: 0,
+  needsInput: 0,
+};
+
+describe("PeersView formatting and static rendering", () => {
+  it("formats SAS codes, countdowns, byte sizes, and invite copy strings", () => {
+    expect(formatCode("123456")).toBe("123 456");
+    expect(formatCountdown(125_000, 0)).toBe("2:05");
+    expect(formatCountdown(0, 5_000)).toBe("0:00");
+    expect(formatBytes(512)).toBe("512 B");
+    expect(formatBytes(2048)).toBe("2.0 KB");
+    expect(
+      inviteCopyString({
+        inviteId: "i",
+        payload: "",
+        addrs: ["192.168.1.10:47420"],
+        code: "112233",
+        qrSvg: "",
+        createdAt: 0,
+        expiresAt: 1000,
+        attemptsLeft: 5,
+      }),
+    ).toBe("192.168.1.10:47420 112233");
+  });
+
+  it("renders status, bot card, pairing, and peer exchanges", () => {
+    const html = renderToStaticMarkup(
+      <PeersView
+        snap={sampleSnap}
+        lan={sampleLan}
+        loading={false}
+        onRefresh={vi.fn()}
+        onConfirm={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain("Workspace Alpha");
+    expect(html).toContain("47420");
+    expect(html).toContain("192.168.1.12");
+    expect(html).toContain("api-service");
+    expect(html).toContain("Workspace Gamma");
+    expect(html).toContain("742 910");
+    expect(html).toContain("481 920");
+    expect(html).toContain("schema.json");
+    expect(html).toContain("/tmp/downloads/schema.json");
+    expect(html).toContain("Matched local home path");
+    expect(html).toContain("It listens on port 8787.");
+  });
+});

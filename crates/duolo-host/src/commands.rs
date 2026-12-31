@@ -1304,6 +1304,74 @@ host_commands! {
         let pr = prs.into_iter().next().ok_or(duolo_core::UserError::TaskNotFound)?;
         Ok(view::PullRequestView { forge: pr.forge, url: pr.url, existed: pr.existed, pushed_only: pr.pushed_only })
     }
+
+    fn lan_status(host) -> crate::lan::LanSnapshotView {
+        crate::lan::status(host)
+    }
+
+    fn lan_set_enabled(host, enabled: bool) -> crate::lan::LanSnapshotView {
+        crate::lan::set_enabled(host, enabled)
+    }
+
+    fn lan_update_profile(
+        host,
+        display_name: String,
+        bio: String,
+        allowed_projects: Vec<String>,
+    ) -> crate::lan::LanSnapshotView {
+        crate::lan::update_profile(host, display_name, bio, allowed_projects)
+    }
+
+    fn lan_create_invite(host) -> crate::lan::LanInviteView {
+        crate::lan::create_invite(host)
+    }
+
+    fn lan_redeem_invite(host, payload: String, code: Option<String>) -> crate::lan::LanSnapshotView {
+        crate::lan::redeem_invite(host, payload, code)
+    }
+
+    fn lan_request_pair(host, peer_id: String, addr: String) -> crate::lan::LanPairingChallenge {
+        crate::lan::request_pair(host, peer_id, addr)
+    }
+
+    fn lan_respond_pair(host, request_id: String, accept: bool) -> crate::lan::LanSnapshotView {
+        crate::lan::respond_pair(host, request_id, accept)
+    }
+
+    fn lan_update_peer_addr(host, peer_id: String, addr: String) -> crate::lan::LanSnapshotView {
+        crate::lan::update_peer_addr(host, peer_id, addr)
+    }
+
+    fn lan_unpair(host, peer_id: String) -> crate::lan::LanSnapshotView {
+        crate::lan::unpair(host, peer_id)
+    }
+
+    fn lan_send_message(
+        host,
+        peer_id: String,
+        kind: String,
+        text: String,
+        project_id: Option<String>,
+        reply_to_id: Option<String>,
+    ) -> crate::lan::LanExchangeView {
+        crate::lan::send_message(host, peer_id, kind, text, project_id, reply_to_id)
+    }
+
+    fn lan_send_file(host, peer_id: String, path: String) -> crate::lan::LanExchangeView {
+        crate::lan::send_file(host, peer_id, path)
+    }
+
+    fn lan_investigate_exchange(host, exchange_id: String) -> crate::lan::LanExchangeView {
+        crate::lan::investigate_exchange(host, exchange_id)
+    }
+
+    fn lan_send_draft_reply(host, exchange_id: String, text: String) -> crate::lan::LanExchangeView {
+        crate::lan::send_draft_reply(host, exchange_id, text)
+    }
+
+    fn lan_dismiss_exchange(host, exchange_id: String) -> crate::lan::LanSnapshotView {
+        crate::lan::dismiss_exchange(host, exchange_id)
+    }
 }
 
 /// A branch to start a task from: `remote` for a remote one (`origin/topic`) with no local branch of that name.

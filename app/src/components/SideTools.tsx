@@ -11,6 +11,8 @@ export interface SideTool {
   icon: LucideIcon;
   /** Its page, window or panel is open. Null for one that only does something. */
   on: boolean | null;
+  /** Optional unread/pending count badge shown on the tool button. */
+  badge?: number;
   run(): void;
 }
 
@@ -45,7 +47,7 @@ export function SideTools({ tools }: { tools: SideTool[] }) {
   const rest = tools.slice(shown.length);
   return (
     <div className="side-tools" ref={row}>
-      {shown.map(({ id, title, icon: Icon, on, run }) => (
+      {shown.map(({ id, title, icon: Icon, on, badge, run }) => (
         <button
           key={id}
           className={on ? "side-tool is-on" : "side-tool"}
@@ -55,6 +57,11 @@ export function SideTools({ tools }: { tools: SideTool[] }) {
           onClick={run}
         >
           <Icon {...TOOL_ICON} />
+          {badge != null && badge > 0 && (
+            <span className="side-tool-badge" aria-label={String(badge)}>
+              {badge > 99 ? "99+" : badge}
+            </span>
+          )}
         </button>
       ))}
       {rest.length > 0 && (
@@ -74,12 +81,16 @@ export function SideTools({ tools }: { tools: SideTool[] }) {
           }}
         >
           <Ellipsis {...TOOL_ICON} />
+          {rest.some((tool) => (tool.badge ?? 0) > 0) && <span className="side-tool-dot" />}
         </button>
       )}
       {menu && rest.length > 0 && (
         <ContextMenu
           at={menu}
-          entries={rest.map((tool) => ({ label: tool.title, run: tool.run }))}
+          entries={rest.map((tool) => ({
+            label: tool.badge && tool.badge > 0 ? `${tool.title} (${tool.badge})` : tool.title,
+            run: tool.run,
+          }))}
           onDismiss={() => setMenu(null)}
         />
       )}

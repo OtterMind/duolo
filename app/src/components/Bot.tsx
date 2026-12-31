@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { ArrowRight, Check, Clock, Eye, RefreshCw, Sparkles, X } from "lucide-react";
 
 import { useI18n, useT } from "../i18n";
-import { api, type BotAsk, type BotHome as BotHomeData, type BotHomeEntry, type Plan, type Task } from "../lib/api";
+import { api, type BotAsk, type BotHome as BotHomeData, type BotHomeEntry, type LanSnapshot, type Plan, type Task } from "../lib/api";
 import { pendingItems } from "../lib/pending";
 import { iconTone, pluginIcon } from "../lib/pluginIcons";
 import { formatWhen } from "../lib/schedule";
@@ -16,18 +16,19 @@ export interface BotContext {
   ask: BotAsk | null;
   tasks: Task[];
   projects: number;
+  lan?: LanSnapshot | null;
   onOpenTask(id: number): void;
 }
 
 /** What waits for you: the "Waiting for you" tab of the bot's panel (see `pendingItems`). */
-export function decideCount(plans: Plan[], tasks: Task[], ask: BotAsk | null = null): number {
-  return pendingItems(plans, tasks, ask).length;
+export function decideCount(plans: Plan[], tasks: Task[], ask: BotAsk | null = null, lan: LanSnapshot | null = null): number {
+  return pendingItems(plans, tasks, ask, lan).length;
 }
 
 /** 对话页顶部的第二行：等你拍板的、在跑的；都没有时是管着几个项目。 */
 export function useBotStatus(bot: BotContext): string {
   const t = useT();
-  const decide = decideCount(bot.plans, bot.tasks, bot.ask);
+  const decide = decideCount(bot.plans, bot.tasks, bot.ask, bot.lan ?? null);
   const running = bot.tasks.filter((task) => task.state === "writing" || task.state === "reviewing").length;
   const parts = [decide > 0 && t("bot.metaDecide", { n: decide }), running > 0 && t("bot.metaRunning", { n: running })];
   const shown = parts.filter((p): p is string => !!p);
@@ -63,7 +64,7 @@ export function BotHome({
 
   const entries = home.groups.flatMap((g) => g.entries);
   const use = (entry: BotHomeEntry) => (entry.send ? onSend(entry.say) : onPrefill(entry.say));
-  const decide = decideCount(bot.plans, bot.tasks, bot.ask);
+  const decide = decideCount(bot.plans, bot.tasks, bot.ask, bot.lan ?? null);
   const found = home.patrols.filter((p) => p.enabled && p.items > 0);
   const answer = (on: boolean) => void api.answerPatrols(on).then(reload, onError);
   const toggle = (id: string, on: boolean) => void api.setPatrolEnabled(id, on).then(reload, onError);

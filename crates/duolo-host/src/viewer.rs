@@ -163,6 +163,20 @@ pub const ALLOWED: &[&str] = &[
     "hosted_review",
     "pr_target",
     "create_pr",
+    "lan_status",
+    "lan_set_enabled",
+    "lan_update_profile",
+    "lan_create_invite",
+    "lan_redeem_invite",
+    "lan_request_pair",
+    "lan_respond_pair",
+    "lan_update_peer_addr",
+    "lan_unpair",
+    "lan_send_message",
+    "lan_send_file",
+    "lan_investigate_exchange",
+    "lan_send_draft_reply",
+    "lan_dismiss_exchange",
 ];
 
 pub fn allowed(method: &str) -> bool {

@@ -15,6 +15,7 @@ pub mod daemon;
 mod error;
 pub mod hosts;
 pub mod in_order;
+pub mod lan;
 pub mod live;
 mod pace;
 #[doc(hidden)]
@@ -121,6 +122,8 @@ pub trait Ui: Send + Sync {
     }
     fn badge(&self, plugin: &str, count: Option<u32>);
     fn plugin_event(&self, event: plugins::UiEvent);
+    /// LAN peer/discovery/pairing/exchange state changed.
+    fn lan_updated(&self) {}
     /// The window is on screen: the snapshot loop looks more often while it is (see [`pace`]).
     fn visible(&self) -> bool {
         true
@@ -134,6 +137,7 @@ pub const QUIET_COMMANDS: &[&str] = &[
     "document_version",
     "link_status",
     "link_phones",
+    "lan_status",
     "log",
     "ui_error",
     "command_failed",
@@ -146,6 +150,13 @@ pub const QUIET_COMMANDS: &[&str] = &[
 ];
 
 pub fn start_loops(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
+    let lan_ui = Arc::downgrade(&ui);
+    state.lan.add_listener(Arc::new(move || {
+        if let Some(ui) = lan_ui.upgrade() {
+            ui.lan_updated();
+        }
+    }));
+    state.lan.warm_if_enabled();
     let plans = Arc::new(duolo_core::wake::Signal::new());
     spawn_snapshot_loop(state.clone(), ui.clone(), plans.clone());
     spawn_automation_loop(state.clone());

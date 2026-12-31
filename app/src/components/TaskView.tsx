@@ -281,7 +281,7 @@ function TaskBody(props: Props) {
   };
   const panel = useBotPanel();
   // Something new waits for you: the bot's panel opens on it by itself (closing it again is remembered per item).
-  const pendingKeys = props.bot ? pendingItems(props.bot.plans, props.bot.tasks, props.bot.ask).map((p) => p.key).join(" ") : "";
+  const pendingKeys = props.bot ? pendingItems(props.bot.plans, props.bot.tasks, props.bot.ask, props.bot.lan ?? null).map((p) => p.key).join(" ") : "";
   useEffect(() => {
     if (pendingKeys && noticeNew(pendingKeys.split(" "))) showBotPanel("pending");
   }, [pendingKeys]);

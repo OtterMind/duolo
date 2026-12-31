@@ -13,6 +13,8 @@ pub struct HostState {
     pub clone_cancel: AtomicBool,
     /// What phones see of this host.
     pub phone: crate::phone::PhoneView,
+    /// Peer-to-peer LAN bot discovery, pairing, encrypted messaging, and file transfer.
+    pub lan: Arc<crate::lan::LanHost>,
     /// The quota its accounts have left: a host's agents use the accounts signed in on it.
     pub usage: duolo_engine::usage::UsageCache,
     /// What the user saved for reading that quota (`crate::accounts::set_usage_keys`).
@@ -41,7 +43,7 @@ impl HostState {
         Self::with_settings(engine, &settings)
     }
 
-    pub fn with_settings(engine: Engine, settings: &duolo_core::Settings) -> Self {
+    pub fn with_settings(mut engine: Engine, settings: &duolo_core::Settings) -> Self {
         let changes = engine.changes();
         let tokens = duolo_engine::tokens::TokenLedger::new(engine.paths().token_usage_file());
         let remote = crate::remote::Remote::default();
@@ -49,6 +51,8 @@ impl HostState {
         let phone = crate::phone::PhoneView::default();
         phone.raise_on_change(changes.clone());
         let usage_keys = crate::accounts::UsageKeyStore::default();
+        let lan = Arc::new(crate::lan::LanHost::new(engine.paths().clone()));
+        crate::lan::register_actions(&mut engine, Some(lan.clone()));
         Self {
             changes,
             deliveries: Default::default(),
@@ -57,6 +61,7 @@ impl HostState {
             projects_by_recent: AtomicBool::new(settings.projects_by_recent()),
             clone_cancel: AtomicBool::new(false),
             phone,
+            lan,
             usage: duolo_engine::usage::UsageCache::with_keys(Arc::new(usage_keys.clone())),
             usage_keys,
             resets: Default::default(),

@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import type { LanSnapshot, Snapshot } from "../lib/api";
-import { deliveryErrorMessage, formatBytes, formatCode, formatCountdown } from "./LanReview";
+import { deliveryErrorMessage, formatBytes, formatCode, formatCountdown, triageErrorMessage } from "./LanReview";
 import { formatSocketAddr, inviteCopyString, PeersView } from "./PeersView";
 
 const sampleLan: LanSnapshot = {
@@ -304,5 +304,71 @@ describe("PeersView formatting and static rendering", () => {
         deliveryErrorMessage(fakeT as never, { deliveryErrorCode: code, deliveryError: "raw" }),
       ).toMatch(/^t:peers\.deliveryError\./);
     }
+  });
+
+  it("prefers canonical triageErrorCode over legacy triageError and localizes fallbacks", () => {
+    const failedLan: LanSnapshot = {
+      ...sampleLan,
+      exchanges: [
+        {
+          ...sampleLan.exchanges[0],
+          exchangeId: "ex-code-delivery",
+          kind: "ask",
+          direction: "inbound",
+          triageStatus: "failed",
+          triageErrorCode: "peer_unreachable",
+          triageError: "reply_delivery_failed: raw English error",
+        },
+        {
+          ...sampleLan.exchanges[0],
+          exchangeId: "ex-code-agent",
+          kind: "ask",
+          direction: "inbound",
+          triageStatus: "failed",
+          triageErrorCode: "no_read_only_agent",
+          triageError: "Raw agent missing",
+        },
+        {
+          ...sampleLan.exchanges[0],
+          exchangeId: "ex-legacy-unknown",
+          kind: "ask",
+          direction: "inbound",
+          triageStatus: "failed",
+          triageErrorCode: null,
+          triageError: "Agent exited with status 2",
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      <PeersView
+        snap={sampleSnap}
+        lan={failedLan}
+        loading={false}
+        onRefresh={vi.fn()}
+        onConfirm={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain("Reply delivery failed: Could not reach the peer on the network.");
+    expect(html).not.toContain("raw English error");
+    expect(html).toContain("No read-only agent CLI is installed to investigate this message.");
+    expect(html).toContain("LAN investigation failed: Agent exited with status 2");
+
+    const fakeT = (key: string, vars?: Record<string, string | number>) =>
+      vars ? `${key}:${JSON.stringify(vars)}` : key;
+    expect(
+      triageErrorMessage(fakeT as never, { triageErrorCode: "triage_interrupted", triageError: "raw" }),
+    ).toBe("lan.triageInterrupted");
+    expect(
+      triageErrorMessage(fakeT as never, { triageErrorCode: "triage_timed_out", triageError: "raw" }),
+    ).toBe("lan.triageError.timedOut");
+    expect(
+      triageErrorMessage(fakeT as never, { triageErrorCode: "project_not_allowed", triageError: "raw" }),
+    ).toBe("lan.triageError.projectNotAllowed");
+    expect(
+      triageErrorMessage(fakeT as never, { triageErrorCode: "unknown_future_code", triageError: null }),
+    ).toBe("lan.triageError.failed");
   });
 });

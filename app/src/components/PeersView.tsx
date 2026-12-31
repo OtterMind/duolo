@@ -33,7 +33,7 @@ import {
   type Snapshot,
 } from "../lib/api";
 import { userProjects } from "../lib/format";
-import { applyLanSnapshot, lanNeedsReview } from "../lib/lan";
+import { applyLanMutationReceipt, applyLanSnapshot, lanNeedsReview } from "../lib/lan";
 import { composing } from "../lib/platform";
 import { ago, clock } from "../lib/usage";
 import type { ConfirmSpec } from "./Confirm";
@@ -715,6 +715,8 @@ function PeerDetailPane({
     [exchanges],
   );
 
+  const hasManualAddr = (peer.manualAddrs?.length ?? 0) > 0;
+
   const saveAddr = (e: React.FormEvent) => {
     e.preventDefault();
     const addr = addrInput.trim();
@@ -722,6 +724,17 @@ function PeerDetailPane({
     setUpdatingAddr(true);
     void api
       .lanUpdatePeerAddr(peer.peerId, addr)
+      .then((next) => {
+        setAddrDirty(false);
+        applyLanSnapshot(next);
+      }, onError)
+      .finally(() => setUpdatingAddr(false));
+  };
+
+  const resetAddr = () => {
+    setUpdatingAddr(true);
+    void api
+      .lanUpdatePeerAddr(peer.peerId, "")
       .then((next) => {
         setAddrDirty(false);
         applyLanSnapshot(next);
@@ -749,10 +762,10 @@ function PeerDetailPane({
     setSending(true);
     void api
       .lanSendMessage(peer.peerId, kind, trimmed, hint || null, null)
-      .then((next) => {
+      .then((receipt) => {
         setMessageText("");
         if (kind === "ask") setProjectHint("");
-        applyLanSnapshot(next);
+        applyLanMutationReceipt(receipt);
       }, onError)
       .finally(() => setSending(false));
   };
@@ -763,10 +776,10 @@ function PeerDetailPane({
     setSendingFile(true);
     void api
       .lanSendFile(peer.peerId, trimmed)
-      .then((next) => {
+      .then((receipt) => {
         setManualFilePath("");
         setShowManualPath(false);
-        applyLanSnapshot(next);
+        applyLanMutationReceipt(receipt);
       }, onError)
       .finally(() => setSendingFile(false));
   };
@@ -825,6 +838,11 @@ function PeerDetailPane({
         <button type="submit" className="btn small" disabled={updatingAddr || !addrInput.trim()}>
           {updatingAddr ? t("common.pleaseWait") : t("peers.updateAddr")}
         </button>
+        {hasManualAddr && (
+          <button type="button" className="btn small" disabled={updatingAddr} onClick={resetAddr}>
+            {t("peers.resetAddr")}
+          </button>
+        )}
       </form>
 
       <div className="peers-timeline">

@@ -899,6 +899,7 @@ export interface LanPeerView {
   bio: string;
   online: boolean;
   addrs: string[];
+  manualAddrs?: string[];
   pairedAt: number;
   lastSeen: number | null;
 }
@@ -966,6 +967,7 @@ export interface LanExchangeView {
   draftReply: string | null;
   redactionWarnings: string[];
   triageError: string | null;
+  triageErrorCode?: string | null;
 }
 
 export interface LanSnapshot {
@@ -985,6 +987,13 @@ export interface LanSnapshot {
   exchanges: LanExchangeView[];
   activeInvite: LanInviteView | null;
   pendingCount: number;
+}
+
+export interface LanMutationReceipt {
+  instanceId: string;
+  revision: number;
+  exchange: LanExchangeView;
+  relatedExchange: LanExchangeView | null;
 }
 
 export interface Updates {
@@ -2607,18 +2616,27 @@ export const api = {
     projectId?: string | null,
     replyToId?: string | null,
   ) =>
-    invoke<LanSnapshot>("lan_send_message", {
+    invoke<LanMutationReceipt>("lan_send_message", {
       peerId,
       kind,
       text,
       projectId: projectId ?? null,
       replyToId: replyToId ?? null,
     }),
-  lanSendFile: (peerId: string, path: string) => invoke<LanSnapshot>("lan_send_file", { peerId, path }),
+  lanSendFile: (peerId: string, path: string) =>
+    invoke<LanMutationReceipt>("lan_send_file", { peerId, path }),
   lanInvestigateExchange: (exchangeId: string) =>
     invoke<LanSnapshot>("lan_investigate_exchange", { exchangeId }),
-  lanSendDraftReply: (exchangeId: string, text: string) =>
-    invoke<LanSnapshot>("lan_send_draft_reply", { exchangeId, text }),
-  lanDismissExchange: (exchangeId: string) => invoke<LanSnapshot>("lan_dismiss_exchange", { exchangeId }),
+  lanSendDraftReply: (exchangeId: string, text: string, expectedGeneration?: number | null) =>
+    invoke<LanMutationReceipt>("lan_send_draft_reply", {
+      exchangeId,
+      text,
+      expectedGeneration: expectedGeneration ?? null,
+    }),
+  lanDismissExchange: (exchangeId: string, expectedGeneration?: number | null) =>
+    invoke<LanMutationReceipt>("lan_dismiss_exchange", {
+      exchangeId,
+      expectedGeneration: expectedGeneration ?? null,
+    }),
 };
 

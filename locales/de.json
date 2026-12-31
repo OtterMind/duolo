@@ -3657,5 +3657,9 @@
   "peers.deliveryError.timeout": "Zeitüberschreitung bei der Zustellung.",
   "peers.deliveryError.transportError": "Netzwerktransportfehler bei der Zustellung.",
   "peers.deliveryError.rejected": "Der Peer hat die Nachricht abgelehnt.",
-  "peers.deliveryError.ioError": "Datei- oder Datenträger-E/A-Fehler bei der Zustellung."
+  "peers.deliveryError.ioError": "Datei- oder Datenträger-E/A-Fehler bei der Zustellung.",
+  "peers.resetAddr": "Auf automatisch zurücksetzen",
+  "lan.triageError.failed": "Prüfung fehlgeschlagen. Klicke auf „Bot prüfen lassen“, um es erneut zu versuchen.",
+  "lan.triageError.timedOut": "LAN-Prüfung abgelaufen. Klicke auf „Bot prüfen lassen“, um es erneut zu versuchen.",
+  "lan.triageError.projectNotAllowed": "Das angeforderte Projekt ist nicht in der Liste freigegebener LAN-Projekte."
 }

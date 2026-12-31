@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { api, type LanExchangeView, type LanSnapshot } from "./api";
+import { api, type LanExchangeView, type LanMutationReceipt, type LanSnapshot } from "./api";
 import {
   applyLanExchange,
   applyLanInvite,
+  applyLanMutationReceipt,
   applyLanSnapshot,
   lanNeedsReview,
   lanPendingCount,
@@ -223,5 +224,105 @@ describe("lan store and helpers", () => {
       baseExchange({ exchangeId: "ex-1", direction: "outbound", deliveryStatus: "sending" }),
     );
     expect(regressedExchange.deliveryStatus).toBe("delivered");
+  });
+
+  it("merges mutation receipts and keeps in-flight rev=3 refresh over rev=2 mutation response", async () => {
+    const initial = baseSnapshot({
+      instanceId: "inst-1",
+      revision: 1,
+      exchanges: [baseExchange({ exchangeId: "ask-1", triageStatus: "ready", triageGeneration: 1 })],
+      pendingCount: 1,
+    });
+    applyLanSnapshot(initial);
+
+    let resolveRefresh!: (v: LanSnapshot) => void;
+    const refreshPromise = new Promise<LanSnapshot>((resolve) => {
+      resolveRefresh = resolve;
+    });
+    vi.spyOn(api, "lanStatus").mockReturnValueOnce(refreshPromise);
+
+    // Start an in-flight refresh that will observe rev=3 (delivered).
+    const inflight = refreshLan();
+
+    // Mutation response arrives first at rev=2 (queued), advancing requestSeq.
+    const outboundQueued = baseExchange({
+      exchangeId: "out-1",
+      direction: "outbound",
+      kind: "chat",
+      text: "Hello",
+      deliveryStatus: "queued",
+    });
+    const receiptRev2: LanMutationReceipt = {
+      instanceId: "inst-1",
+      revision: 2,
+      exchange: outboundQueued,
+      relatedExchange: null,
+    };
+    applyLanMutationReceipt(receiptRev2);
+    expect(lanPendingCount(await Promise.resolve(applyLanSnapshot({ ...initial, revision: 1 })))).toBe(1);
+
+    // In-flight rev=3 refresh resolves later; it must NOT be discarded by requestSeq mismatch.
+    const snapRev3 = baseSnapshot({
+      instanceId: "inst-1",
+      revision: 3,
+      exchanges: [
+        initial.exchanges[0],
+        { ...outboundQueued, deliveryStatus: "delivered" },
+      ],
+      pendingCount: 1,
+    });
+    resolveRefresh(snapRev3);
+    const afterRefresh = await inflight;
+    expect(afterRefresh?.revision).toBe(3);
+    expect(afterRefresh?.exchanges[1].deliveryStatus).toBe("delivered");
+
+    // A stale rev=2 receipt arriving after rev=3 is rejected and cannot regress delivered -> queued.
+    applyLanMutationReceipt(receiptRev2);
+    const snapAfterStale = await vi.spyOn(api, "lanStatus").mockResolvedValueOnce({
+      ...snapRev3,
+      revision: 3,
+    }) && (await refreshLan());
+    expect(snapAfterStale?.revision).toBe(3);
+    expect(snapAfterStale?.exchanges[1].deliveryStatus).toBe("delivered");
+  });
+
+  it("merges receipt exchange + relatedExchange and rejects stale receipts", () => {
+    const ask = baseExchange({ exchangeId: "ask-1", triageStatus: "ready", triageGeneration: 1 });
+    applyLanSnapshot(baseSnapshot({ instanceId: "inst-1", revision: 2, exchanges: [ask], pendingCount: 1 }));
+
+    const reply = baseExchange({
+      exchangeId: "reply-1",
+      direction: "outbound",
+      kind: "reply",
+      replyToId: "ask-1",
+      text: "All green",
+      deliveryStatus: "queued",
+      triageStatus: "none",
+    });
+    const sentAsk = { ...ask, triageStatus: "sent" as const, draftReply: "All green" };
+    applyLanMutationReceipt({
+      instanceId: "inst-1",
+      revision: 3,
+      exchange: reply,
+      relatedExchange: sentAsk,
+    });
+
+    // Stale rev=2 snapshot cannot override rev=3 receipt state.
+    const afterStaleSnap = applyLanSnapshot(baseSnapshot({ instanceId: "inst-1", revision: 2, exchanges: [ask], pendingCount: 1 }));
+    expect(afterStaleSnap.revision).toBe(3);
+    expect(afterStaleSnap.pendingCount).toBe(0);
+    expect(afterStaleSnap.exchanges.map((e) => e.exchangeId)).toEqual(["ask-1", "reply-1"]);
+    expect(afterStaleSnap.exchanges[0].triageStatus).toBe("sent");
+
+    // Stale rev=2 receipt is also ignored.
+    applyLanMutationReceipt({
+      instanceId: "inst-1",
+      revision: 2,
+      exchange: { ...reply, deliveryStatus: "failed" },
+      relatedExchange: { ...ask, triageStatus: "failed" },
+    });
+    const current = applyLanSnapshot(baseSnapshot({ instanceId: "inst-1", revision: 2, exchanges: [ask] }));
+    expect(current.exchanges[0].triageStatus).toBe("sent");
+    expect(current.exchanges[1].deliveryStatus).toBe("queued");
   });
 });

@@ -59,8 +59,8 @@ pub struct PeerRecord {
     pub manual_addrs: Vec<String>,
     #[serde(default)]
     pub learned_addrs: Vec<String>,
-    #[serde(default)]
-    pub last_msg_ts_ms: u64,
+    #[serde(default, alias = "lastMsgTsMs")]
+    pub last_learned_route_ts_ms: u64,
     pub paired_at: u64,
     pub last_seen: u64,
     #[serde(skip)]
@@ -229,6 +229,8 @@ pub struct LanExchange {
     pub draft_reply: Option<String>,
     pub redaction_warnings: Vec<String>,
     pub triage_error: Option<String>,
+    #[serde(default)]
+    pub triage_error_code: Option<String>,
     pub triage_generation: u64,
 }
 
@@ -260,10 +262,11 @@ pub struct LanSnapshot {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-pub struct DraftReplyResult {
-    pub inbound: LanExchange,
-    pub outbound: LanExchange,
-    pub snapshot: LanSnapshot,
+pub struct LanMutationResult {
+    pub instance_id: String,
+    pub revision: u64,
+    pub exchange: LanExchange,
+    pub related_exchange: Option<LanExchange>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

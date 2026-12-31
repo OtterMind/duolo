@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { api, type LanSnapshot, type Snapshot } from "../lib/api";
+import { api, type LanMutationReceipt, type LanSnapshot, type Snapshot } from "../lib/api";
 import { applyLanSnapshot, resetLanStoreForTests, useLan } from "../lib/lan";
 import { PeersView } from "./PeersView";
 
@@ -145,33 +145,31 @@ describe("PeersView interactions", () => {
     });
     const respondPair = vi.spyOn(api, "lanRespondPair").mockResolvedValue(lan);
     const sendMessage = vi.spyOn(api, "lanSendMessage").mockResolvedValue({
-      ...lan,
+      instanceId: "inst-1",
       revision: 3,
-      exchanges: [
-        ...lan.exchanges,
-        {
-          exchangeId: "ex-out-1",
-          peerId: "peer-2",
-          peerName: "Remote Peer",
-          direction: "outbound",
-          kind: "chat",
-          text: "Hello peer",
-          projectId: null,
-          replyToId: null,
-          createdAt: Date.now(),
-          deliveryStatus: "queued",
-          deliveryError: null,
-          fileName: null,
-          fileSize: null,
-          filePath: null,
-          fileSha256: null,
-          triageStatus: "none",
-          triageGeneration: 0,
-          draftReply: null,
-          redactionWarnings: [],
-          triageError: null,
-        },
-      ],
+      exchange: {
+        exchangeId: "ex-out-1",
+        peerId: "peer-2",
+        peerName: "Remote Peer",
+        direction: "outbound",
+        kind: "chat",
+        text: "Hello peer",
+        projectId: null,
+        replyToId: null,
+        createdAt: Date.now(),
+        deliveryStatus: "queued",
+        deliveryError: null,
+        fileName: null,
+        fileSize: null,
+        filePath: null,
+        fileSha256: null,
+        triageStatus: "none",
+        triageGeneration: 0,
+        draftReply: null,
+        redactionWarnings: [],
+        triageError: null,
+      },
+      relatedExchange: null,
     });
     const investigate = vi.spyOn(api, "lanInvestigateExchange").mockResolvedValue({
       ...lan,
@@ -187,15 +185,35 @@ describe("PeersView interactions", () => {
       ],
     });
     const sendDraft = vi.spyOn(api, "lanSendDraftReply").mockResolvedValue({
-      ...lan,
+      instanceId: "inst-1",
       revision: 2,
-      exchanges: [
-        {
-          ...lan.exchanges[0],
-          triageStatus: "sent",
-          draftReply: "Yes, GET /healthz returns 200.",
-        },
-      ],
+      exchange: {
+        exchangeId: "ex-reply-1",
+        peerId: "peer-2",
+        peerName: "Remote Peer",
+        direction: "outbound",
+        kind: "reply",
+        text: "Yes, GET /healthz returns 200.",
+        projectId: null,
+        replyToId: "ex-ask-1",
+        createdAt: Date.now(),
+        deliveryStatus: "queued",
+        deliveryError: null,
+        fileName: null,
+        fileSize: null,
+        filePath: null,
+        fileSha256: null,
+        triageStatus: "none",
+        triageGeneration: 0,
+        draftReply: null,
+        redactionWarnings: [],
+        triageError: null,
+      },
+      relatedExchange: {
+        ...lan.exchanges[0],
+        triageStatus: "sent",
+        draftReply: "Yes, GET /healthz returns 200.",
+      },
     });
 
     const onError = vi.fn();
@@ -346,7 +364,7 @@ describe("PeersView interactions", () => {
       await act(async () => {
         replySendBtn.click();
       });
-      expect(sendDraft).toHaveBeenCalledWith("ex-ask-1", "Yes, GET /healthz returns 200.");
+      expect(sendDraft).toHaveBeenCalledWith("ex-ask-1", "Yes, GET /healthz returns 200.", 0);
 
       expect(onError).not.toHaveBeenCalled();
     } finally {
@@ -376,16 +394,14 @@ describe("PeersView interactions", () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     const sendMessage = vi.spyOn(api, "lanSendMessage").mockResolvedValue({
-      ...lan,
+      instanceId: "inst-1",
       revision: 2,
-      exchanges: [
-        ...lan.exchanges,
-        {
-          ...lan.exchanges[0],
-          exchangeId: "ex-ask-out",
-          direction: "outbound",
-        },
-      ],
+      exchange: {
+        ...lan.exchanges[0],
+        exchangeId: "ex-ask-out",
+        direction: "outbound",
+      },
+      relatedExchange: null,
     });
     const onRefresh = vi.fn(async () => {});
 
@@ -538,8 +554,8 @@ describe("PeersView interactions", () => {
       ],
     };
 
-    let resolveSend!: (snap: LanSnapshot) => void;
-    const sendPromise = new Promise<LanSnapshot>((resolve) => {
+    let resolveSend!: (receipt: LanMutationReceipt) => void;
+    const sendPromise = new Promise<LanMutationReceipt>((resolve) => {
       resolveSend = resolve;
     });
     vi.spyOn(api, "lanStatus").mockResolvedValue(initial);
@@ -627,17 +643,87 @@ describe("PeersView interactions", () => {
 
       await act(async () => {
         resolveSend({
-          ...deliveredSnap,
+          instanceId: "inst-browser-1",
           revision: 3,
-          exchanges: [
-            deliveredSnap.exchanges[0],
-            { ...deliveredSnap.exchanges[1], deliveryStatus: "queued" },
-          ],
+          exchange: { ...deliveredSnap.exchanges[1], deliveryStatus: "queued" },
+          relatedExchange: null,
         });
         await sendPromise;
       });
       expect(container.textContent).toContain("Delivered");
       expect(container.textContent).not.toContain("Queued");
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+
+  it("shows manual route reset button only when manualAddrs is non-empty and resets via lanUpdatePeerAddr", async () => {
+    const base = makeLan();
+    const manualLan: LanSnapshot = {
+      ...base,
+      instanceId: "inst-manual-1",
+      revision: 1,
+      peers: [
+        {
+          ...base.peers[0],
+          addrs: ["192.168.1.99:47420"],
+          manualAddrs: ["192.168.1.99:47420"],
+        },
+      ],
+    };
+    const autoLan: LanSnapshot = {
+      ...manualLan,
+      revision: 2,
+      peers: [
+        {
+          ...base.peers[0],
+          addrs: ["192.168.1.22:47420"],
+          manualAddrs: [],
+        },
+      ],
+    };
+
+    vi.spyOn(api, "lanStatus").mockResolvedValue(manualLan);
+    const updateAddr = vi.spyOn(api, "lanUpdatePeerAddr").mockResolvedValue(autoLan);
+
+    function Harness() {
+      const { lan, refresh } = useLan();
+      return (
+        <PeersView
+          snap={sampleSnap}
+          lan={lan}
+          loading={false}
+          onRefresh={refresh}
+          onConfirm={vi.fn()}
+          onError={vi.fn()}
+        />
+      );
+    }
+
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+
+    try {
+      applyLanSnapshot(manualLan);
+      await act(async () => root.render(<Harness />));
+
+      const resetBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".peers-addr-bar button")).find(
+        (b) => b.textContent?.includes("Reset to automatic"),
+      );
+      expect(resetBtn).toBeTruthy();
+
+      await act(async () => {
+        resetBtn!.click();
+      });
+      expect(updateAddr).toHaveBeenCalledWith("peer-2", "");
+
+      // After reset applies the returned snapshot, manualAddrs is empty and button disappears.
+      expect(container.querySelector<HTMLInputElement>("#peer-addr-input")!.value).toBe("192.168.1.22:47420");
+      const resetAfter = Array.from(container.querySelectorAll<HTMLButtonElement>(".peers-addr-bar button")).find(
+        (b) => b.textContent?.includes("Reset to automatic"),
+      );
+      expect(resetAfter).toBeUndefined();
     } finally {
       await act(async () => root.unmount());
       container.remove();

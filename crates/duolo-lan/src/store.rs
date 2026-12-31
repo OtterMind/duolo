@@ -132,8 +132,21 @@ impl LanPaths {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
+pub struct CompletedPairDecisionRecord {
+    pub request_id: String,
+    pub peer_id: String,
+    pub ed25519_pk: String,
+    pub x25519_pk: String,
+    pub accepted: bool,
+    pub expires_at: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct PeersFile {
     pub peers: Vec<PeerRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub completed_pair_decisions: Vec<CompletedPairDecisionRecord>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -435,11 +448,11 @@ mod tests {
     fn dedup_prune_does_not_panic_when_one_peer_exceeds_limit_and_another_is_below() {
         let mut dedup = DedupFile::default();
         let now = 1_000_000;
-        for i in 1..=2_055u64 {
-            assert!(dedup.insert_with_counter("noisy-peer", &format!("m-{i}"), i, now));
-        }
         for i in 1..=5u64 {
             assert!(dedup.insert_with_counter("quiet-peer", &format!("q-{i}"), i, now));
+        }
+        for i in 1..=2_055u64 {
+            assert!(dedup.insert_with_counter("noisy-peer", &format!("m-{i}"), i, now));
         }
         assert_eq!(dedup.seen.iter().filter(|e| e.peer_id == "noisy-peer").count(), DEDUP_PER_PEER_MAX);
         assert_eq!(dedup.seen.iter().filter(|e| e.peer_id == "quiet-peer").count(), 5);

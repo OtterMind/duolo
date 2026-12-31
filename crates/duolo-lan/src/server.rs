@@ -400,54 +400,52 @@ async fn handle_streaming_file(
     let (_peer, payload) = match opened {
         Ok(ok) => ok,
         Err((status, code, msg)) => {
-            return write_json_response(reader.stream, status, status_text(status), &err_json(code, &msg)).await;
+            return write_early_json_response(reader.stream, status, status_text(status), &err_json(code, &msg)).await;
         }
     };
 
     if already_seen {
-        write_json_response(
+        return write_early_json_response(
             reader.stream,
             200,
             "OK",
             &WireAck { v: WIRE_VERSION, message_id: env.message_id, status: "duplicate".into() },
         )
-        .await?;
-        let _ = reader.stream.shutdown().await;
-        let mut drain_buf = [0u8; 4096];
-        let mut drained = 0usize;
-        let _ = timeout(Duration::from_millis(250), async {
-            while drained < 256 * 1024 {
-                match reader.stream.read(&mut drain_buf).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => drained += n,
-                }
-            }
-        })
         .await;
-        return Ok(());
     }
 
     let Some(file_meta) = payload.file.clone() else {
-        return write_json_response(reader.stream, 400, "Bad Request", &err_json("bad_request", "missing file meta"))
-            .await;
+        return write_early_json_response(
+            reader.stream,
+            400,
+            "Bad Request",
+            &err_json("bad_request", "missing file meta"),
+        )
+        .await;
     };
     if file_meta.size > max_file_bytes {
-        return write_json_response(
+        return write_early_json_response(
             reader.stream,
             413,
             "Payload Too Large",
-            &err_json("too_large", "file exceeds max allowed size"),
+            &serde_json::json!({
+                "v": WIRE_VERSION,
+                "code": "too_large",
+                "error": "file exceeds max allowed size",
+                "size": file_meta.size,
+                "max": max_file_bytes,
+            }),
         )
         .await;
     }
     let sanitized_name = match sanitize_file_name(&file_meta.file_name) {
         Ok(name) => name,
         Err(_) => {
-            return write_json_response(
+            return write_early_json_response(
                 reader.stream,
                 400,
                 "Bad Request",
-                &err_json("bad_request", "invalid file name"),
+                &err_json("invalid_file_name", "invalid file name"),
             )
             .await;
         }
@@ -472,8 +470,25 @@ async fn handle_streaming_file(
 
     if let Err(err) = transfer_res {
         let _ = fs::remove_file(&tmp_path);
-        return write_json_response(reader.stream, 400, "Bad Request", &err_json("transfer_failed", &err.to_string()))
-            .await;
+        let (status, code) = match &err {
+            LanError::ChecksumMismatch => (400, "checksum_mismatch"),
+            LanError::CryptoFailed(_) => (400, "transfer_failed"),
+            LanError::Io(_) => (500, "io_error"),
+            LanError::Transport(msg)
+                if msg.contains("timeout") || msg.contains("EOF") || msg.contains("truncated HTTP") =>
+            {
+                (408, "timeout")
+            }
+            LanError::Transport(_) => (400, "transfer_failed"),
+            _ => (400, "transfer_failed"),
+        };
+        return write_early_json_response(
+            reader.stream,
+            status,
+            status_text(status),
+            &err_json(code, &err.to_string()),
+        )
+        .await;
     }
 
     let final_path = unique_download_path(&peer_dl_dir, &sanitized_name);
@@ -619,6 +634,28 @@ async fn read_exact_body(
     .map_err(|_| LanError::Transport("HTTP request body read timeout".into()))?
 }
 
+async fn write_early_json_response<T: Serialize>(
+    stream: &mut TcpStream,
+    status: u16,
+    reason: &str,
+    body: &T,
+) -> Result<(), LanError> {
+    write_json_response(stream, status, reason, body).await?;
+    let _ = stream.shutdown().await;
+    let mut drain_buf = [0u8; 4096];
+    let mut drained = 0usize;
+    let _ = timeout(Duration::from_millis(250), async {
+        while drained < 256 * 1024 {
+            match stream.read(&mut drain_buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => drained += n,
+            }
+        }
+    })
+    .await;
+    Ok(())
+}
+
 async fn write_json_response<T: Serialize>(
     stream: &mut TcpStream,
     status: u16,
@@ -650,6 +687,7 @@ fn status_text(code: u16) -> &'static str {
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
+        408 => "Request Timeout",
         409 => "Conflict",
         410 => "Gone",
         413 => "Payload Too Large",

@@ -3657,5 +3657,9 @@
   "peers.deliveryError.timeout": "Истекло время ожидания доставки.",
   "peers.deliveryError.transportError": "Ошибка сетевого транспорта при доставке.",
   "peers.deliveryError.rejected": "Узел отклонил сообщение.",
-  "peers.deliveryError.ioError": "Ошибка ввода-вывода файла или диска при доставке."
+  "peers.deliveryError.ioError": "Ошибка ввода-вывода файла или диска при доставке.",
+  "peers.resetAddr": "Сбросить на авто",
+  "lan.triageError.failed": "Проверка не удалась. Нажмите «Поручить Bot проверить», чтобы повторить.",
+  "lan.triageError.timedOut": "Время проверки LAN истекло. Нажмите «Поручить Bot проверить», чтобы повторить.",
+  "lan.triageError.projectNotAllowed": "Запрошенный проект отсутствует в списке общих LAN-проектов."
 }

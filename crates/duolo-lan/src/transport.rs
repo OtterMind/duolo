@@ -414,6 +414,10 @@ struct ErrorBody {
     code: String,
     #[serde(default)]
     error: String,
+    #[serde(default)]
+    size: Option<u64>,
+    #[serde(default)]
+    max: Option<u64>,
 }
 
 fn map_http_error(status: u16, body: &[u8]) -> LanError {
@@ -424,9 +428,17 @@ fn map_http_error(status: u16, body: &[u8]) -> LanError {
             "invite_locked" => return LanError::InviteLocked,
             "invalid_code" => return LanError::InvalidCode,
             "signature_invalid" => return LanError::SignatureInvalid,
+            "checksum_mismatch" => return LanError::ChecksumMismatch,
+            "too_large" => {
+                return LanError::FileTooLarge { size: parsed.size.unwrap_or(0), max: parsed.max.unwrap_or(0) };
+            }
+            "invalid_file_name" => return LanError::InvalidFileName(parsed.error),
             _ => {
                 if !parsed.error.is_empty() {
-                    return LanError::Transport(format!("HTTP {status}: {}", parsed.error));
+                    if parsed.code.is_empty() {
+                        return LanError::Transport(format!("HTTP {status}: {}", parsed.error));
+                    }
+                    return LanError::Transport(format!("HTTP {status} [{}]: {}", parsed.code, parsed.error));
                 }
             }
         }

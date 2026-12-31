@@ -1,7 +1,13 @@
 import { useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
 
-import { api, type LanExchangeView, type LanInviteView, type LanSnapshot } from "./api";
+import {
+  api,
+  type LanExchangeView,
+  type LanInviteView,
+  type LanMutationReceipt,
+  type LanSnapshot,
+} from "./api";
 
 /** Returns true when an inbound LAN exchange requires human review in Pending or Peers. */
 export function lanNeedsReview(exchange: LanExchangeView): boolean {
@@ -41,6 +47,7 @@ export interface LanDraftEntry {
 let state: LanStoreState = { lan: null, loading: false, error: null };
 const listeners = new Set<() => void>();
 const exchangeDrafts = new Map<string, LanDraftEntry>();
+const retiredInstances = new Set<string>();
 let requestSeq = 0;
 let stopEvents: (() => void) | null = null;
 
@@ -74,20 +81,59 @@ function hasDeliveryRegression(next: LanSnapshot, current: LanSnapshot): boolean
   });
 }
 
-function isStaleSnapshot(next: LanSnapshot, current: LanSnapshot | null): boolean {
-  if (!current) return false;
-  // Reset the revision watermark when the host restarts with a fresh instanceId.
-  if (current.instanceId && next.instanceId && current.instanceId !== next.instanceId) {
-    return false;
+type VersionRelation = "new_instance" | "newer" | "equal" | "stale";
+
+function compareLanVersion(
+  nextInstanceId: string | undefined,
+  nextRevision: number | undefined,
+  current: LanSnapshot | null,
+): VersionRelation {
+  if (!current) return "newer";
+  if (nextInstanceId && retiredInstances.has(nextInstanceId)) {
+    return "stale";
   }
+  // Reset the revision watermark when the host restarts with a fresh instanceId.
+  if (current.instanceId && nextInstanceId && current.instanceId !== nextInstanceId) {
+    return "new_instance";
+  }
+  if (typeof current.revision === "number" && typeof nextRevision === "number") {
+    if (nextRevision > current.revision) return "newer";
+    if (nextRevision === current.revision) return "equal";
+    return "stale";
+  }
+  return "newer";
+}
+
+function isStaleExchangeUpdate(
+  existing: LanExchangeView | undefined,
+  incoming: LanExchangeView,
+): boolean {
+  if (!existing) return false;
   if (
-    typeof current.revision === "number" &&
-    typeof next.revision === "number" &&
-    next.revision < current.revision
+    typeof existing.triageGeneration === "number" &&
+    typeof incoming.triageGeneration === "number" &&
+    incoming.triageGeneration < existing.triageGeneration
   ) {
     return true;
   }
-  return hasDeliveryRegression(next, current);
+  if (
+    existing.deliveryStatus === "delivered" &&
+    (incoming.deliveryStatus === "queued" || incoming.deliveryStatus === "sending")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isStaleSnapshot(next: LanSnapshot, current: LanSnapshot | null): boolean {
+  const rel = compareLanVersion(next.instanceId, next.revision, current);
+  if (rel === "stale" || rel === "equal") {
+    return true;
+  }
+  if (rel === "new_instance") {
+    return false;
+  }
+  return current ? hasDeliveryRegression(next, current) : false;
 }
 
 /** Updates the cached LAN snapshot immediately from an authoritative IPC response. */
@@ -95,10 +141,81 @@ export function applyLanSnapshot(next: LanSnapshot): LanSnapshot {
   if (isStaleSnapshot(next, state.lan)) {
     return state.lan!;
   }
+  if (state.lan?.instanceId && next.instanceId && state.lan.instanceId !== next.instanceId) {
+    retiredInstances.add(state.lan.instanceId);
+  }
   requestSeq++;
   state = { lan: next, loading: false, error: null };
   emit();
   return next;
+}
+
+/** Merges a compact versioned mutation receipt into the cached LAN snapshot. */
+export function applyLanMutationReceipt(receipt: LanMutationReceipt): LanMutationReceipt {
+  if (!state.lan) {
+    void refreshLan();
+    return receipt;
+  }
+  const rel = compareLanVersion(receipt.instanceId, receipt.revision, state.lan);
+  if (rel === "stale") {
+    return receipt;
+  }
+  if (rel === "new_instance") {
+    if (state.lan.instanceId) {
+      retiredInstances.add(state.lan.instanceId);
+    }
+    // A fresh host instance may have new peers, keys, or config; fetch the full snapshot.
+    void refreshLan();
+    return receipt;
+  }
+
+  const updates = receipt.relatedExchange
+    ? [receipt.exchange, receipt.relatedExchange]
+    : [receipt.exchange];
+  const nextById = new Map(state.lan.exchanges.map((ex) => [ex.exchangeId, ex]));
+  let changed = false;
+  for (const incoming of updates) {
+    const existing = nextById.get(incoming.exchangeId);
+    if (isStaleExchangeUpdate(existing, incoming)) {
+      continue;
+    }
+    nextById.set(incoming.exchangeId, incoming);
+    changed = true;
+  }
+
+  if (!changed && rel === "equal") {
+    return receipt;
+  }
+
+  // Preserve existing order while updating in place and appending newly created exchanges.
+  const seenIds = new Set<string>();
+  const exchanges = state.lan.exchanges.map((ex) => {
+    seenIds.add(ex.exchangeId);
+    return nextById.get(ex.exchangeId) ?? ex;
+  });
+  for (const incoming of updates) {
+    if (!seenIds.has(incoming.exchangeId) && nextById.has(incoming.exchangeId)) {
+      exchanges.push(nextById.get(incoming.exchangeId)!);
+      seenIds.add(incoming.exchangeId);
+    }
+  }
+
+  const pendingCount =
+    state.lan.incomingPairRequests.length + exchanges.filter(lanNeedsReview).length;
+  requestSeq++;
+  state = {
+    lan: {
+      ...state.lan,
+      instanceId: receipt.instanceId || state.lan.instanceId,
+      revision: Math.max(state.lan.revision, receipt.revision),
+      exchanges,
+      pendingCount,
+    },
+    loading: false,
+    error: null,
+  };
+  emit();
+  return receipt;
 }
 
 export function applyLanExchange(exchange: LanExchangeView): LanExchangeView {
@@ -109,19 +226,8 @@ export function applyLanExchange(exchange: LanExchangeView): LanExchangeView {
   }
   const idx = state.lan.exchanges.findIndex((e) => e.exchangeId === exchange.exchangeId);
   const existing = idx >= 0 ? state.lan.exchanges[idx] : undefined;
-  if (
-    existing &&
-    typeof existing.triageGeneration === "number" &&
-    typeof exchange.triageGeneration === "number" &&
-    exchange.triageGeneration < existing.triageGeneration
-  ) {
-    return existing;
-  }
-  if (
-    existing?.deliveryStatus === "delivered" &&
-    (exchange.deliveryStatus === "queued" || exchange.deliveryStatus === "sending")
-  ) {
-    return existing;
+  if (isStaleExchangeUpdate(existing, exchange)) {
+    return existing!;
   }
   const exchanges =
     idx >= 0
@@ -162,9 +268,17 @@ export async function refreshLan(): Promise<LanSnapshot | null> {
   }
   try {
     const snap = await api.lanStatus();
-    if (seq === requestSeq) {
-      const next = isLanSnapshot(snap) && !isStaleSnapshot(snap, state.lan) ? snap : state.lan;
-      state = { lan: next, loading: false, error: null };
+    if (isLanSnapshot(snap)) {
+      // Accept any strictly newer revision or new instanceId regardless of requestSeq so
+      // a slower status refresh is never discarded after an earlier mutation receipt.
+      if (!isStaleSnapshot(snap, state.lan)) {
+        applyLanSnapshot(snap);
+      } else if (seq === requestSeq && (state.loading || state.error !== null)) {
+        state = { ...state, loading: false, error: null };
+        emit();
+      }
+    } else if (seq === requestSeq && state.loading) {
+      state = { ...state, loading: false };
       emit();
     }
     return state.lan;
@@ -242,5 +356,6 @@ export function resetLanStoreForTests() {
   stopEvents?.();
   requestSeq = 0;
   exchangeDrafts.clear();
+  retiredInstances.clear();
   state = { lan: null, loading: false, error: null };
 }

@@ -324,7 +324,8 @@ async fn e2e_message_streaming_file_transfer_and_unpair_revocation() {
             None,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .exchange;
 
     wait_until(|| {
         svc_a.get_exchange(&sent.id).is_some_and(|e| e.status == DeliveryStatus::Delivered)
@@ -344,7 +345,7 @@ async fn e2e_message_streaming_file_transfer_and_unpair_revocation() {
     std::fs::write(&src_file, &data).unwrap();
     let expected_sha = sha256_hex(&data);
 
-    let file_ex = svc_b.send_file_async(&snap_a.card.peer_id, &src_file).await.unwrap();
+    let file_ex = svc_b.send_file_async(&snap_a.card.peer_id, &src_file).await.unwrap().exchange;
     wait_until(|| {
         svc_b.get_exchange(&file_ex.id).is_some_and(|e| e.status == DeliveryStatus::Delivered)
             && svc_a.get_exchange(&file_ex.id).is_some()
@@ -363,7 +364,8 @@ async fn e2e_message_streaming_file_transfer_and_unpair_revocation() {
     let msg_after_revoke = svc_b
         .send_message_async(&snap_a.card.peer_id, ExchangeKind::Chat, "still there?".into(), None, None)
         .await
-        .unwrap();
+        .unwrap()
+        .exchange;
     wait_until(|| svc_b.get_exchange(&msg_after_revoke.id).is_some_and(|e| e.status == DeliveryStatus::Failed)).await;
     let failed = svc_b.get_exchange(&msg_after_revoke.id).unwrap();
     assert!(failed.error.unwrap_or_default().contains("revoked"));
@@ -470,8 +472,11 @@ async fn outbox_retries_dead_letters_and_receiver_deduplicates() {
 
     let flaky_ok = Arc::new(FlakyTransport { fail_first: 2, calls: AtomicUsize::new(0) });
     let svc_ok = LanService::start_with_transport(test_options(dir_retry.path()), flaky_ok.clone()).unwrap();
-    let ex_ok =
-        svc_ok.send_message_async(&target_peer_id, ExchangeKind::Chat, "retry works".into(), None, None).await.unwrap();
+    let ex_ok = svc_ok
+        .send_message_async(&target_peer_id, ExchangeKind::Chat, "retry works".into(), None, None)
+        .await
+        .unwrap()
+        .exchange;
     wait_until(|| svc_ok.get_exchange(&ex_ok.id).is_some_and(|e| e.status == DeliveryStatus::Delivered)).await;
     assert_eq!(flaky_ok.calls.load(Ordering::SeqCst), 3);
     drop(svc_ok);
@@ -481,7 +486,8 @@ async fn outbox_retries_dead_letters_and_receiver_deduplicates() {
     let ex_dead = svc_dead
         .send_message_async(&target_peer_id, ExchangeKind::Chat, "will dead-letter".into(), None, None)
         .await
-        .unwrap();
+        .unwrap()
+        .exchange;
     wait_until(|| svc_dead.get_exchange(&ex_dead.id).is_some_and(|e| e.status == DeliveryStatus::Failed)).await;
     assert_eq!(flaky_dead.calls.load(Ordering::SeqCst), 3);
     assert_eq!(svc_dead.snapshot().outbox.failed, 1);
@@ -505,7 +511,7 @@ async fn revoked_peer_cannot_re_pair_and_zero_byte_file_transfers() {
     let src_dir = tempfile::tempdir().unwrap();
     let empty_file = src_dir.path().join("empty.txt");
     std::fs::write(&empty_file, b"").unwrap();
-    let ex = svc_b.send_file_async(&snap_a.card.peer_id, &empty_file).await.unwrap();
+    let ex = svc_b.send_file_async(&snap_a.card.peer_id, &empty_file).await.unwrap().exchange;
     wait_until(|| {
         svc_b.get_exchange(&ex.id).is_some_and(|e| e.status == DeliveryStatus::Delivered)
             && svc_a.get_exchange(&ex.id).is_some()
@@ -969,13 +975,16 @@ async fn p1_4_restart_reuses_port_refreshes_route_expires_presence_and_blocks_be
 
     // B sends a message to A -> authenticated payload.sender_addrs refreshes A's route for B!
     let msg_b_to_a =
-        svc_b2.send_message_async(&id_a_peer, ExchangeKind::Chat, "I moved".into(), None, None).await.unwrap();
+        svc_b2.send_message_async(&id_a_peer, ExchangeKind::Chat, "I moved".into(), None, None).await.unwrap().exchange;
     wait_until(|| svc_b2.get_exchange(&msg_b_to_a.id).is_some_and(|e| e.status == DeliveryStatus::Delivered)).await;
     assert_eq!(svc_a.snapshot().peers[0].addrs, vec![format!("127.0.0.1:{new_port_b}")]);
 
     // A replies to B WITHOUT manually patching destination addrs.
-    let msg_a_to_b =
-        svc_a.send_message_async(&id_b_peer, ExchangeKind::Chat, "got your new port".into(), None, None).await.unwrap();
+    let msg_a_to_b = svc_a
+        .send_message_async(&id_b_peer, ExchangeKind::Chat, "got your new port".into(), None, None)
+        .await
+        .unwrap()
+        .exchange;
     wait_until(|| {
         svc_a.get_exchange(&msg_a_to_b.id).is_some_and(|e| e.status == DeliveryStatus::Delivered)
             && svc_b2.get_exchange(&msg_a_to_b.id).is_some()
@@ -1161,9 +1170,9 @@ async fn p1_6_disabling_lan_cancels_in_flight_outbox_and_stops_queued_work() {
     let transport = Arc::new(SlowCancelTransport { started: started.clone(), calls: AtomicUsize::new(0) });
     let svc = LanService::start_with_transport(test_options(dir_sender.path()), transport.clone()).unwrap();
 
-    let m1 = svc.send_message_async(&peer_id, ExchangeKind::Chat, "msg 1".into(), None, None).await.unwrap();
-    let m2 = svc.send_message_async(&peer_id, ExchangeKind::Chat, "msg 2".into(), None, None).await.unwrap();
-    let m3 = svc.send_message_async(&peer_id, ExchangeKind::Chat, "msg 3".into(), None, None).await.unwrap();
+    let m1 = svc.send_message_async(&peer_id, ExchangeKind::Chat, "msg 1".into(), None, None).await.unwrap().exchange;
+    let m2 = svc.send_message_async(&peer_id, ExchangeKind::Chat, "msg 2".into(), None, None).await.unwrap().exchange;
+    let m3 = svc.send_message_async(&peer_id, ExchangeKind::Chat, "msg 3".into(), None, None).await.unwrap().exchange;
 
     started.notified().await;
     let start_disable = std::time::Instant::now();
@@ -1187,7 +1196,11 @@ async fn p1_7_and_12_and_17_failed_reply_restores_ask_triage_generation_and_revi
     svc_a.redeem_invite_async(inv.copy_text, None).await.unwrap();
 
     let peer_b_id = svc_a.snapshot().peers[0].peer_id.clone();
-    let ask = svc_a.send_message_async(&peer_b_id, ExchangeKind::Ask, "Need status".into(), None, None).await.unwrap();
+    let ask = svc_a
+        .send_message_async(&peer_b_id, ExchangeKind::Ask, "Need status".into(), None, None)
+        .await
+        .unwrap()
+        .exchange;
     wait_until(|| svc_b.get_exchange(&ask.id).is_some()).await;
     drop(svc_a);
     let _ = snap_a;
@@ -1209,11 +1222,11 @@ async fn p1_7_and_12_and_17_failed_reply_restores_ask_triage_generation_and_revi
     assert_eq!(gen2, 2);
 
     let rev_before = svc_b2.snapshot().revision;
-    let reply_res = svc_b2.send_draft_reply(&ask.id, "Manual reply".into()).unwrap();
-    assert_eq!(reply_res.inbound.triage_status, TriageStatus::Sent);
-    assert_eq!(reply_res.outbound.kind, ExchangeKind::Reply);
-    assert_eq!(reply_res.outbound.reply_to_id.as_deref(), Some(ask.id.as_str()));
-    assert!(reply_res.snapshot.revision > rev_before);
+    let reply_res = svc_b2.send_draft_reply(&ask.id, "Manual reply".into(), None).unwrap();
+    assert_eq!(reply_res.related_exchange.as_ref().unwrap().triage_status, TriageStatus::Sent);
+    assert_eq!(reply_res.exchange.kind, ExchangeKind::Reply);
+    assert_eq!(reply_res.exchange.reply_to_id.as_deref(), Some(ask.id.as_str()));
+    assert!(reply_res.revision > rev_before);
 
     let late =
         svc_b2.finish_triage(&ask.id, gen2, TriageStatus::Ready, Some("Stale bot draft".into()), vec![], None).unwrap();
@@ -1221,7 +1234,7 @@ async fn p1_7_and_12_and_17_failed_reply_restores_ask_triage_generation_and_revi
     assert_eq!(svc_b2.get_exchange(&ask.id).unwrap().draft_reply.as_deref(), Some("Manual reply"));
 
     // Wait for outbound reply to dead-letter -> inbound ask must be restored to Failed + actionable Pending!
-    wait_until(|| svc_b2.get_exchange(&reply_res.outbound.id).is_some_and(|e| e.status == DeliveryStatus::Failed))
+    wait_until(|| svc_b2.get_exchange(&reply_res.exchange.id).is_some_and(|e| e.status == DeliveryStatus::Failed))
         .await;
     let restored_ask = svc_b2.get_exchange(&ask.id).unwrap();
     assert_eq!(restored_ask.triage_status, TriageStatus::Failed);
@@ -1232,7 +1245,7 @@ async fn p1_7_and_12_and_17_failed_reply_restores_ask_triage_generation_and_revi
     drop(svc_b2);
     let paths_b = LanPaths::new(dir_b.path().join("lan"));
     let mut exchanges = load_exchanges(&paths_b.exchanges_file()).unwrap();
-    exchanges.exchanges.iter_mut().find(|e| e.id == reply_res.outbound.id).unwrap().status = DeliveryStatus::Delivered;
+    exchanges.exchanges.iter_mut().find(|e| e.id == reply_res.exchange.id).unwrap().status = DeliveryStatus::Delivered;
     save_exchanges(&paths_b.exchanges_file(), &exchanges).unwrap();
     let svc_b3 = LanService::start_async(test_options(dir_b.path())).await.unwrap();
     assert!(load_outbox(&paths_b.outbox_file()).unwrap().items.is_empty());
@@ -1469,22 +1482,26 @@ async fn p1_9_failed_then_succeeded_reply_does_not_reopen_ask_on_restart() {
     svc_a.redeem_invite_async(inv.copy_text, None).await.unwrap();
 
     let peer_b_id = svc_a.snapshot().peers[0].peer_id.clone();
-    let ask = svc_a.send_message_async(&peer_b_id, ExchangeKind::Ask, "Check auth".into(), None, None).await.unwrap();
+    let ask = svc_a
+        .send_message_async(&peer_b_id, ExchangeKind::Ask, "Check auth".into(), None, None)
+        .await
+        .unwrap()
+        .exchange;
     wait_until(|| svc_b.get_exchange(&ask.id).is_some()).await;
 
     // 1. Send reply R1 while transport fails -> R1 dead-letters and ask restores to Failed.
     drop(svc_b);
     let fail_once = Arc::new(FlakyTransport { fail_first: 100, calls: AtomicUsize::new(0) });
     let svc_b_fail = LanService::start_with_transport(test_options(dir_b.path()), fail_once).unwrap();
-    let r1 = svc_b_fail.send_draft_reply(&ask.id, "First failed try".into()).unwrap();
-    wait_until(|| svc_b_fail.get_exchange(&r1.outbound.id).is_some_and(|e| e.status == DeliveryStatus::Failed)).await;
+    let r1 = svc_b_fail.send_draft_reply(&ask.id, "First failed try".into(), None).unwrap();
+    wait_until(|| svc_b_fail.get_exchange(&r1.exchange.id).is_some_and(|e| e.status == DeliveryStatus::Failed)).await;
     assert_eq!(svc_b_fail.get_exchange(&ask.id).unwrap().triage_status, TriageStatus::Failed);
     drop(svc_b_fail);
 
     // 2. Restart with live transport, send reply R2 -> R2 delivers and ask becomes Sent.
     let svc_b_ok = LanService::start_async(test_options(dir_b.path())).await.unwrap();
-    let r2 = svc_b_ok.send_draft_reply(&ask.id, "Second succeeded try".into()).unwrap();
-    wait_until(|| svc_b_ok.get_exchange(&r2.outbound.id).is_some_and(|e| e.status == DeliveryStatus::Delivered)).await;
+    let r2 = svc_b_ok.send_draft_reply(&ask.id, "Second succeeded try".into(), None).unwrap();
+    wait_until(|| svc_b_ok.get_exchange(&r2.exchange.id).is_some_and(|e| e.status == DeliveryStatus::Delivered)).await;
     assert_eq!(svc_b_ok.get_exchange(&ask.id).unwrap().triage_status, TriageStatus::Sent);
     drop(svc_b_ok);
 
@@ -1634,11 +1651,19 @@ async fn n7_re_pairing_preserves_sequence_state() {
     let peer_b_id = svc_a.snapshot().peers[0].peer_id.clone();
 
     for i in 0..3 {
-        let m = svc_a.send_message_async(&peer_b_id, ExchangeKind::Chat, format!("a->{i}"), None, None).await.unwrap();
+        let m = svc_a
+            .send_message_async(&peer_b_id, ExchangeKind::Chat, format!("a->{i}"), None, None)
+            .await
+            .unwrap()
+            .exchange;
         wait_until(|| svc_b.get_exchange(&m.id).is_some()).await;
     }
     for i in 0..2 {
-        let m = svc_b.send_message_async(&peer_a_id, ExchangeKind::Chat, format!("b->{i}"), None, None).await.unwrap();
+        let m = svc_b
+            .send_message_async(&peer_a_id, ExchangeKind::Chat, format!("b->{i}"), None, None)
+            .await
+            .unwrap()
+            .exchange;
         wait_until(|| svc_a.get_exchange(&m.id).is_some()).await;
     }
     assert_eq!(svc_a.snapshot().peers[0].tx_seq, 3);
@@ -1654,10 +1679,16 @@ async fn n7_re_pairing_preserves_sequence_state() {
     assert_eq!(svc_b.snapshot().peers[0].rx_high_seq, 3);
 
     // Post-re-pair messages must deliver cleanly (not replay_rejected).
-    let after_a =
-        svc_a.send_message_async(&peer_b_id, ExchangeKind::Chat, "post-repair-a".into(), None, None).await.unwrap();
-    let after_b =
-        svc_b.send_message_async(&peer_a_id, ExchangeKind::Chat, "post-repair-b".into(), None, None).await.unwrap();
+    let after_a = svc_a
+        .send_message_async(&peer_b_id, ExchangeKind::Chat, "post-repair-a".into(), None, None)
+        .await
+        .unwrap()
+        .exchange;
+    let after_b = svc_b
+        .send_message_async(&peer_a_id, ExchangeKind::Chat, "post-repair-b".into(), None, None)
+        .await
+        .unwrap()
+        .exchange;
     wait_until(|| svc_b.get_exchange(&after_a.id).is_some() && svc_a.get_exchange(&after_b.id).is_some()).await;
 }
 
@@ -1678,20 +1709,25 @@ async fn n9_and_n10_and_n1_and_p1_16_draft_reply_guards_warnings_instance_id_and
     assert_eq!(svc_b.snapshot().instance_id, id1);
 
     let peer_b_id = svc_a.snapshot().peers[0].peer_id.clone();
-    let ask1 = svc_a.send_message_async(&peer_b_id, ExchangeKind::Ask, "Ask 1".into(), None, None).await.unwrap();
-    let ask2 = svc_a.send_message_async(&peer_b_id, ExchangeKind::Ask, "Ask 2".into(), None, None).await.unwrap();
+    let ask1 =
+        svc_a.send_message_async(&peer_b_id, ExchangeKind::Ask, "Ask 1".into(), None, None).await.unwrap().exchange;
+    let ask2 =
+        svc_a.send_message_async(&peer_b_id, ExchangeKind::Ask, "Ask 2".into(), None, None).await.unwrap().exchange;
     wait_until(|| svc_b.get_exchange(&ask1.id).is_some() && svc_b.get_exchange(&ask2.id).is_some()).await;
 
-    // N10: dismiss ask2 -> send_draft_reply must fail with ExchangeResolved; stale expected_generation fails too.
-    svc_b.dismiss_exchange(&ask2.id).unwrap();
-    assert!(matches!(svc_b.send_draft_reply(&ask2.id, "late".into()), Err(LanError::ExchangeResolved(_))));
-    assert!(matches!(svc_b.dismiss_exchange(&ask2.id), Err(LanError::ExchangeResolved(_))));
+    // N10: dismiss ask2 -> send_draft_reply must fail with ExchangeResolved; stale expected_generation fails with ExchangeStaleGeneration.
+    let dismiss_res = svc_b.dismiss_exchange(&ask2.id, Some(ask2.triage_generation)).unwrap();
+    assert_eq!(dismiss_res.exchange.triage_status, TriageStatus::Dismissed);
+    assert!(dismiss_res.related_exchange.is_none());
+    assert!(matches!(svc_b.send_draft_reply(&ask2.id, "late".into(), None), Err(LanError::ExchangeResolved(_))));
+    assert!(matches!(svc_b.dismiss_exchange(&ask2.id, None), Err(LanError::ExchangeResolved(_))));
 
     let (_ex_ready, gen1) = svc_b.begin_triage(&ask1.id).unwrap();
     assert!(matches!(
-        svc_b.send_draft_reply_checked(&ask1.id, "stale".into(), Some(gen1 + 99)),
-        Err(LanError::ExchangeResolved(_))
+        svc_b.send_draft_reply(&ask1.id, "stale".into(), Some(gen1 + 99)),
+        Err(LanError::ExchangeStaleGeneration(_))
     ));
+    assert!(matches!(svc_b.dismiss_exchange(&ask1.id, Some(gen1 + 99)), Err(LanError::ExchangeStaleGeneration(_))));
 
     // Restart B with failing transport to test N9 + P1-16 error_code ("max_retries_exceeded").
     drop(svc_b);
@@ -1701,11 +1737,11 @@ async fn n9_and_n10_and_n1_and_p1_16_draft_reply_guards_warnings_instance_id_and
     assert_ne!(id1, id2, "instance_id must change on restart");
 
     let secret_draft = "Token ghp_0123456789abcdefghijABCDEFGHIJ012345";
-    let reply_res = svc_b2.send_draft_reply_checked(&ask1.id, secret_draft.into(), Some(1)).unwrap();
+    let reply_res = svc_b2.send_draft_reply(&ask1.id, secret_draft.into(), Some(1)).unwrap();
 
     // N10: duplicate submission while Sent must fail with ExchangeResolved and allocate no new outbound.
-    assert!(matches!(svc_b2.send_draft_reply(&ask1.id, "dup".into()), Err(LanError::ExchangeResolved(_))));
-    assert!(matches!(svc_b2.dismiss_exchange(&ask1.id), Err(LanError::ExchangeResolved(_))));
+    assert!(matches!(svc_b2.send_draft_reply(&ask1.id, "dup".into(), None), Err(LanError::ExchangeResolved(_))));
+    assert!(matches!(svc_b2.dismiss_exchange(&ask1.id, None), Err(LanError::ExchangeResolved(_))));
     let reply_count = svc_b2
         .snapshot()
         .exchanges
@@ -1714,12 +1750,54 @@ async fn n9_and_n10_and_n1_and_p1_16_draft_reply_guards_warnings_instance_id_and
         .count();
     assert_eq!(reply_count, 1);
 
-    // N9 + P1-16: after dead-lettering, error_code is "max_retries_exceeded" and redaction_warnings recomputed.
-    wait_until(|| svc_b2.get_exchange(&reply_res.outbound.id).is_some_and(|e| e.status == DeliveryStatus::Failed))
+    // N9 + P1-16: after dead-lettering, error_code and triage_error_code are "max_retries_exceeded" and redaction_warnings recomputed.
+    wait_until(|| svc_b2.get_exchange(&reply_res.exchange.id).is_some_and(|e| e.status == DeliveryStatus::Failed))
         .await;
-    let failed_out = svc_b2.get_exchange(&reply_res.outbound.id).unwrap();
+    let failed_out = svc_b2.get_exchange(&reply_res.exchange.id).unwrap();
     assert_eq!(failed_out.error_code.as_deref(), Some("max_retries_exceeded"));
     let restored_ask = svc_b2.get_exchange(&ask1.id).unwrap();
     assert_eq!(restored_ask.triage_status, TriageStatus::Failed);
+    assert_eq!(restored_ask.triage_error_code.as_deref(), Some("max_retries_exceeded"));
     assert!(restored_ask.redaction_warnings.iter().any(|w| w == "lan.redaction.secret"));
+
+    // P1-16: re-triaging clears triage_error_code, and finish_triage(Failed) sets canonical code.
+    let (re_triaged, gen_re) = svc_b2.begin_triage(&ask1.id).unwrap();
+    assert_eq!(re_triaged.triage_error_code, None);
+    let failed_triage = svc_b2
+        .finish_triage(&ask1.id, gen_re, TriageStatus::Failed, None, vec![], Some("boom".into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(failed_triage.triage_error_code.as_deref(), Some("triage_failed"));
+    let dismissed = svc_b2.dismiss_exchange(&ask1.id, Some(gen_re)).unwrap();
+    assert_eq!(dismissed.exchange.triage_error_code, None);
+}
+
+#[tokio::test]
+async fn w5_6_http_boundary_permanent_file_failure_dead_letters_immediately() {
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let mut opts_a = test_options(dir_a.path());
+    opts_a.outbox_max_attempts = 5;
+    opts_a.outbox_base_backoff = Duration::from_millis(5);
+    let mut opts_b = test_options(dir_b.path());
+    opts_b.max_file_bytes = 16;
+
+    let svc_a = LanService::start_async(opts_a).await.unwrap();
+    let svc_b = LanService::start_async(opts_b).await.unwrap();
+    svc_a.set_enabled_async(true).await.unwrap();
+    svc_b.set_enabled_async(true).await.unwrap();
+    let inv = svc_b.create_invite().unwrap();
+    svc_a.redeem_invite_async(inv.copy_text, None).await.unwrap();
+
+    let peer_b_id = svc_a.snapshot().peers[0].peer_id.clone();
+    let src_dir = tempfile::tempdir().unwrap();
+    let file_path = src_dir.path().join("too_big_for_peer.bin");
+    std::fs::write(&file_path, vec![b'x'; 64]).unwrap();
+
+    let send_res = svc_a.send_file_async(&peer_b_id, &file_path).await.unwrap();
+    assert!(send_res.related_exchange.is_none());
+    wait_until(|| svc_a.get_exchange(&send_res.exchange.id).is_some_and(|e| e.status == DeliveryStatus::Failed)).await;
+
+    let failed = svc_a.get_exchange(&send_res.exchange.id).unwrap();
+    assert_eq!(failed.error_code.as_deref(), Some("file_too_large"));
 }

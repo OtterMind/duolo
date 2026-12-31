@@ -4,6 +4,7 @@ import { Check, Loader2, Send, ShieldAlert, ShieldCheck, Sparkles, TriangleAlert
 import { useT, type MessageKey, type Translate } from "../i18n";
 import { api, type LanExchangeView, type LanPairRequestView } from "../lib/api";
 import {
+  applyLanMutationReceipt,
   applyLanSnapshot,
   clearLanDraft,
   getLanDraft,
@@ -88,14 +89,82 @@ export function formatRedactionWarning(t: Translate, warning: string): string {
   return REDACTION_KEYS.has(warning) ? t(warning as MessageKey) : warning;
 }
 
-export function formatTriageError(t: Translate, raw: string): string {
+const TRIAGE_ERROR_KEYS: Record<string, MessageKey> = {
+  triage_interrupted: "lan.triageInterrupted",
+  triage_timed_out: "lan.triageError.timedOut",
+  lan_triage_timed_out: "lan.triageError.timedOut",
+  no_allowed_projects: "error.lanNoAllowedProjects",
+  lan_no_allowed_projects: "error.lanNoAllowedProjects",
+  project_not_allowed: "lan.triageError.projectNotAllowed",
+  lan_project_not_allowed: "lan.triageError.projectNotAllowed",
+  allowed_projects_missing: "error.lanAllowedProjectsMissing",
+  lan_allowed_projects_missing: "error.lanAllowedProjectsMissing",
+  no_read_only_agent: "error.lanNoReadOnlyAgent",
+  lan_no_read_only_agent: "error.lanNoReadOnlyAgent",
+};
+
+function formatReplyDeliveryFailure(t: Translate, raw: string): string {
+  const reason = raw.startsWith("reply_delivery_failed:")
+    ? raw.slice("reply_delivery_failed:".length).trim()
+    : raw;
+  const mapped = reason && DELIVERY_ERROR_KEYS[reason] ? t(DELIVERY_ERROR_KEYS[reason]) : reason;
+  return t("lan.replyDeliveryFailed", { reason: mapped || t("peers.delivery.failed") });
+}
+
+function formatLegacyTriageError(t: Translate, raw: string): string {
   if (raw === "triage_interrupted") return t("lan.triageInterrupted");
   if (raw.startsWith("reply_delivery_failed:")) {
-    const reason = raw.slice("reply_delivery_failed:".length).trim();
-    const mapped = reason && DELIVERY_ERROR_KEYS[reason] ? t(DELIVERY_ERROR_KEYS[reason]) : reason;
-    return t("lan.replyDeliveryFailed", { reason: mapped || t("peers.delivery.failed") });
+    return formatReplyDeliveryFailure(t, raw);
   }
-  return raw;
+  return t("error.lanTriageFailed", { detail: raw });
+}
+
+/** Resolves a localized triage error message, preferring canonical `triageErrorCode` over legacy `triageError`. */
+export function triageErrorMessage(
+  t: Translate,
+  exchange: Pick<LanExchangeView, "triageErrorCode" | "triageError">,
+): string | null {
+  const code = exchange.triageErrorCode?.trim();
+  const raw = exchange.triageError?.trim() ?? "";
+
+  if (code) {
+    if (code in TRIAGE_ERROR_KEYS) {
+      return t(TRIAGE_ERROR_KEYS[code]);
+    }
+    if (code === "reply_delivery_failed") {
+      return formatReplyDeliveryFailure(t, raw);
+    }
+    if (code.startsWith("reply_delivery_failed:")) {
+      const subcode = code.slice("reply_delivery_failed:".length).trim();
+      const mapped = subcode && DELIVERY_ERROR_KEYS[subcode] ? t(DELIVERY_ERROR_KEYS[subcode]) : "";
+      if (mapped) return t("lan.replyDeliveryFailed", { reason: mapped });
+      return formatReplyDeliveryFailure(t, raw || subcode);
+    }
+    if (code in DELIVERY_ERROR_KEYS) {
+      return t("lan.replyDeliveryFailed", { reason: t(DELIVERY_ERROR_KEYS[code]) });
+    }
+    if (code === "triage_failed" || code === "lan_triage_failed") {
+      return raw ? t("error.lanTriageFailed", { detail: raw }) : t("lan.triageError.failed");
+    }
+  }
+
+  if (raw) {
+    return formatLegacyTriageError(t, raw);
+  }
+  if (code) {
+    return t("lan.triageError.failed");
+  }
+  return null;
+}
+
+export function formatTriageError(
+  t: Translate,
+  rawOrExchange: string | Pick<LanExchangeView, "triageErrorCode" | "triageError">,
+): string {
+  if (typeof rawOrExchange === "string") {
+    return formatLegacyTriageError(t, rawOrExchange);
+  }
+  return triageErrorMessage(t, rawOrExchange) ?? "";
 }
 
 export function formatCode(code: string): string {
@@ -237,11 +306,11 @@ export function LanExchangeReview({
     if (!trimmed) return;
     setSending(true);
     void api
-      .lanSendDraftReply(exchange.exchangeId, trimmed)
-      .then((snap) => {
+      .lanSendDraftReply(exchange.exchangeId, trimmed, exchange.triageGeneration)
+      .then((receipt) => {
         clearLanDraft(exchange.exchangeId);
         setDirty(false);
-        applyLanSnapshot(snap);
+        applyLanMutationReceipt(receipt);
       }, onError)
       .finally(() => setSending(false));
   };
@@ -249,11 +318,11 @@ export function LanExchangeReview({
   const dismiss = () => {
     setDismissing(true);
     void api
-      .lanDismissExchange(exchange.exchangeId)
-      .then((snap) => {
+      .lanDismissExchange(exchange.exchangeId, exchange.triageGeneration)
+      .then((receipt) => {
         clearLanDraft(exchange.exchangeId);
         setDirty(false);
-        applyLanSnapshot(snap);
+        applyLanMutationReceipt(receipt);
       }, onError)
       .finally(() => setDismissing(false));
   };
@@ -290,12 +359,15 @@ export function LanExchangeReview({
         )}
       </div>
 
-      {exchange.triageStatus === "failed" && exchange.triageError && (
-        <div className="lan-error-banner" role="alert">
-          <TriangleAlert size={13} strokeWidth={2} />
-          <span>{formatTriageError(t, exchange.triageError)}</span>
-        </div>
-      )}
+      {exchange.triageStatus === "failed" && (() => {
+        const err = triageErrorMessage(t, exchange);
+        return err ? (
+          <div className="lan-error-banner" role="alert">
+            <TriangleAlert size={13} strokeWidth={2} />
+            <span>{err}</span>
+          </div>
+        ) : null;
+      })()}
 
       {warnings.length > 0 && (
         <div className="lan-redaction-banner" role="alert">

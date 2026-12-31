@@ -1359,11 +1359,11 @@ host_commands! {
         text: String,
         project_id: Option<String>,
         reply_to_id: Option<String>,
-    ) -> crate::lan::LanSnapshotView {
+    ) -> crate::lan::LanMutationReceipt {
         crate::lan::send_message(host, peer_id, kind, text, project_id, reply_to_id)
     }
 
-    fn lan_send_file(host, peer_id: String, path: String) -> crate::lan::LanSnapshotView {
+    fn lan_send_file(host, peer_id: String, path: String) -> crate::lan::LanMutationReceipt {
         crate::lan::send_file(host, peer_id, path)
     }
 
@@ -1371,12 +1371,21 @@ host_commands! {
         crate::lan::investigate_exchange(host, exchange_id)
     }
 
-    fn lan_send_draft_reply(host, exchange_id: String, text: String) -> crate::lan::LanSnapshotView {
-        crate::lan::send_draft_reply(host, exchange_id, text)
+    fn lan_send_draft_reply(
+        host,
+        exchange_id: String,
+        text: String,
+        expected_generation: Option<u64>,
+    ) -> crate::lan::LanMutationReceipt {
+        crate::lan::send_draft_reply(host, exchange_id, text, expected_generation)
     }
 
-    fn lan_dismiss_exchange(host, exchange_id: String) -> crate::lan::LanSnapshotView {
-        crate::lan::dismiss_exchange(host, exchange_id)
+    fn lan_dismiss_exchange(
+        host,
+        exchange_id: String,
+        expected_generation: Option<u64>,
+    ) -> crate::lan::LanMutationReceipt {
+        crate::lan::dismiss_exchange(host, exchange_id, expected_generation)
     }
 }
 

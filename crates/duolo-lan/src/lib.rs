@@ -19,7 +19,7 @@ pub use state::{read_readonly_snapshot, update_disabled_config, LanOptions};
 pub use store::{is_lan_locked, try_acquire_lan_lock, LanOwnerLock, LanPaths};
 pub use transport::{BoxFuture, DeliveryAck, DirectLanTransport, FileStreamSpec, PeerTarget, Transport};
 pub use types::{
-    BotCard, DeliveryStatus, DiscoveredPeer, DraftReplyResult, ExchangeDirection, ExchangeKind, LanConfig, LanEvent,
-    LanExchange, LanInviteView, LanSnapshot, OutboxStatusSummary, PairRequestDirection, PairRequestView, PeerRecord,
-    RevokedPeer, TriageStatus,
+    BotCard, DeliveryStatus, DiscoveredPeer, ExchangeDirection, ExchangeKind, LanConfig, LanEvent, LanExchange,
+    LanInviteView, LanMutationResult, LanSnapshot, OutboxStatusSummary, PairRequestDirection, PairRequestView,
+    PeerRecord, RevokedPeer, TriageStatus,
 };

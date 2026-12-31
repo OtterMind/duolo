@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{watch, Notify};
 
 use crate::crypto::{decode_key32, decode_nonce4, hex_encode};
-use crate::error::{classify_delivery_error, LanError};
+use crate::error::{classify_delivery_error, is_non_retryable_delivery_error, LanError};
 use crate::state::{restore_failed_reply_ask, LanCoreState};
 use crate::store::{now_ms, save_exchanges, save_outbox, save_peers, OutboxItem};
 use crate::transport::{FileStreamSpec, PeerTarget, Transport, FILE_CHUNK_SIZE};
@@ -288,14 +288,7 @@ async fn deliver_one(
         Err(err) => {
             let err_msg = err.to_string();
             let err_code = classify_delivery_error(&err);
-            let non_retryable = matches!(
-                err,
-                LanError::PeerRevoked(_)
-                    | LanError::SignatureInvalid
-                    | LanError::ChecksumMismatch
-                    | LanError::FileTooLarge { .. }
-                    | LanError::InvalidFileName(_)
-            ) || matches!(&err, LanError::Io(e) if e.kind() == std::io::ErrorKind::NotFound);
+            let non_retryable = is_non_retryable_delivery_error(&err);
             let next_attempts = st.outbox.items[pos].attempts + 1;
             let max_attempts = st.outbox.items[pos].max_attempts.max(1);
 
@@ -407,8 +400,8 @@ fn mark_dead_letter(st: &mut LanCoreState, pos: usize, error_code: &str, reason:
         }
         ex.clone()
     });
-    let restored_ask =
-        ask_to_restore.and_then(|ask_id| restore_failed_reply_ask(&mut next_exchanges.exchanges, &ask_id, reason));
+    let restored_ask = ask_to_restore
+        .and_then(|ask_id| restore_failed_reply_ask(&mut next_exchanges.exchanges, &ask_id, error_code, reason));
 
     if let Err(err) = save_outbox(&st.paths.outbox_file(), &next_outbox) {
         eprintln!("lan: dead-letter outbox save failed, reverting to queued for retry: {err:#}");
@@ -624,6 +617,108 @@ mod tests {
             assert_eq!(st.outbox.items[0].status, DeliveryStatus::Failed);
             assert_eq!(st.exchanges.exchanges[0].status, DeliveryStatus::Failed);
             assert_eq!(st.exchanges.exchanges[0].error_code.as_deref(), Some("max_retries_exceeded"));
+        }
+    }
+
+    #[derive(Debug)]
+    struct PermanentFileErrorTransport {
+        calls: AtomicUsize,
+        kind: &'static str,
+    }
+
+    impl Transport for PermanentFileErrorTransport {
+        fn send_envelope<'a>(
+            &'a self,
+            _target: &'a PeerTarget,
+            _envelope: &'a crate::protocol::EncryptedEnvelope,
+        ) -> BoxFuture<'a, Result<DeliveryAck, LanError>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move { Err(LanError::Transport("unexpected envelope call".into())) })
+        }
+
+        fn send_file_stream<'a>(
+            &'a self,
+            _target: &'a PeerTarget,
+            _spec: FileStreamSpec<'a>,
+        ) -> BoxFuture<'a, Result<DeliveryAck, LanError>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let err = match self.kind {
+                "too_large" => LanError::FileTooLarge { size: 1024, max: 128 },
+                "checksum_mismatch" => LanError::ChecksumMismatch,
+                _ => LanError::Transport("HTTP 400 [transfer_failed]: corrupt stream".into()),
+            };
+            Box::pin(async move { Err(err) })
+        }
+    }
+
+    #[tokio::test]
+    async fn w5_6_permanent_file_failures_dead_letter_without_retry() {
+        for (kind, expected_code) in [
+            ("too_large", "file_too_large"),
+            ("checksum_mismatch", "checksum_mismatch"),
+            ("transfer_failed", "rejected"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut opts = LanOptions::new(dir.path().join("lan"));
+            opts.enable_multicast = false;
+            opts.candidate_ips_override = Some(vec!["127.0.0.1".to_string()]);
+            opts.outbox_max_attempts = 5;
+            let (tx, _rx) = broadcast::channel(16);
+            let mut core = LanCoreState::load(opts, tx).unwrap();
+            core.config.enabled = true;
+            core.peers.peers.push(PeerRecord {
+                peer_id: "peer-1".into(),
+                addrs: vec!["127.0.0.1:47422".into()],
+                ..PeerRecord::default()
+            });
+            let src = dir.path().join("data.bin");
+            std::fs::write(&src, b"payload").unwrap();
+            let item = OutboxItem {
+                id: "file-1".into(),
+                peer_id: "peer-1".into(),
+                kind: ExchangeKind::File,
+                text: "data.bin".into(),
+                file_path: Some(src.display().to_string()),
+                status: DeliveryStatus::Queued,
+                attempts: 0,
+                max_attempts: 5,
+                next_retry_ms: 0,
+                envelope: Some(crate::protocol::EncryptedEnvelope::default()),
+                file_meta: Some(crate::protocol::FileOfferMeta {
+                    transfer_id: "t1".into(),
+                    file_name: "data.bin".into(),
+                    size: 7,
+                    sha256: "00".repeat(32),
+                    file_key: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [1u8; 32]),
+                    nonce_prefix: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [2u8; 4]),
+                }),
+                ..OutboxItem::default()
+            };
+            let ex = LanExchange {
+                id: "file-1".into(),
+                peer_id: "peer-1".into(),
+                direction: ExchangeDirection::Outbound,
+                kind: ExchangeKind::File,
+                text: "data.bin".into(),
+                status: DeliveryStatus::Queued,
+                ..LanExchange::default()
+            };
+            core.enqueue_outbox(item, ex).unwrap();
+
+            let state = Arc::new(RwLock::new(core));
+            let transport_impl = Arc::new(PermanentFileErrorTransport { calls: AtomicUsize::new(0), kind });
+            let transport: Arc<dyn Transport> = transport_impl.clone();
+            let (_stop_tx, mut stop_rx) = watch::channel(false);
+            let (_en_tx, mut en_rx) = watch::channel(true);
+
+            deliver_one(&state, &transport, "file-1", &mut stop_rx, &mut en_rx).await;
+            assert_eq!(transport_impl.calls.load(Ordering::SeqCst), 1, "{kind} must not retry");
+            let st = state.read().unwrap();
+            assert_eq!(st.outbox.items[0].status, DeliveryStatus::Failed);
+            assert_eq!(st.outbox.items[0].attempts, 5);
+            assert_eq!(st.outbox.items[0].last_error_code.as_deref(), Some(expected_code));
+            assert_eq!(st.exchanges.exchanges[0].status, DeliveryStatus::Failed);
+            assert_eq!(st.exchanges.exchanges[0].error_code.as_deref(), Some(expected_code));
         }
     }
 }

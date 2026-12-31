@@ -69,41 +69,45 @@ it("surfaces LAN pair requests and inbound ask triage with redaction warnings in
 
   const respondPair = vi.spyOn(api, "lanRespondPair").mockResolvedValue({ ...lan, revision: 2, incomingPairRequests: [] });
   const sendDraft = vi.spyOn(api, "lanSendDraftReply").mockResolvedValue({
-    ...lan,
+    instanceId: "inst-1",
     revision: 3,
-    incomingPairRequests: [],
-    exchanges: [
-      {
-        ...lan.exchanges[0],
-        triageStatus: "sent",
-        draftReply: "Uses bearer JWT tokens.",
-      },
-      {
-        exchangeId: "reply-1",
-        peerId: "peer-2",
-        peerName: "Peer Two",
-        direction: "outbound",
-        kind: "reply",
-        text: "Uses bearer JWT tokens.",
-        projectId: null,
-        replyToId: "ask-1",
-        createdAt: now + 100,
-        deliveryStatus: "queued",
-        deliveryError: null,
-        fileName: null,
-        fileSize: null,
-        filePath: null,
-        fileSha256: null,
-        triageStatus: "none",
-        triageGeneration: 0,
-        draftReply: null,
-        redactionWarnings: [],
-        triageError: null,
-      },
-    ],
-    pendingCount: 0,
+    exchange: {
+      exchangeId: "reply-1",
+      peerId: "peer-2",
+      peerName: "Peer Two",
+      direction: "outbound",
+      kind: "reply",
+      text: "Uses bearer JWT tokens.",
+      projectId: null,
+      replyToId: "ask-1",
+      createdAt: now + 100,
+      deliveryStatus: "queued",
+      deliveryError: null,
+      fileName: null,
+      fileSize: null,
+      filePath: null,
+      fileSha256: null,
+      triageStatus: "none",
+      triageGeneration: 0,
+      draftReply: null,
+      redactionWarnings: [],
+      triageError: null,
+    },
+    relatedExchange: {
+      ...lan.exchanges[0],
+      triageStatus: "sent",
+      draftReply: "Uses bearer JWT tokens.",
+    },
   });
-  const dismiss = vi.spyOn(api, "lanDismissExchange").mockResolvedValue({ ...lan, revision: 4, exchanges: [] });
+  const dismiss = vi.spyOn(api, "lanDismissExchange").mockResolvedValue({
+    instanceId: "inst-1",
+    revision: 4,
+    exchange: {
+      ...lan.exchanges[0],
+      triageStatus: "dismissed",
+    },
+    relatedExchange: null,
+  });
   const onError = vi.fn();
 
   const container = document.body.appendChild(document.createElement("div"));
@@ -140,13 +144,13 @@ it("surfaces LAN pair requests and inbound ask triage with redaction warnings in
     await act(async () => {
       replyBtn.click();
     });
-    expect(sendDraft).toHaveBeenCalledWith("ask-1", "Uses bearer JWT tokens.");
+    expect(sendDraft).toHaveBeenCalledWith("ask-1", "Uses bearer JWT tokens.", 1);
 
     const dismissBtn = container.querySelector<HTMLButtonElement>(".lan-review-body .bot-actions button:not(.bot-go)")!;
     await act(async () => {
       dismissBtn.click();
     });
-    expect(dismiss).toHaveBeenCalledWith("ask-1");
+    expect(dismiss).toHaveBeenCalledWith("ask-1", 1);
     expect(onError).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());

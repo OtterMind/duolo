@@ -29,8 +29,8 @@ use crate::state::{
 use crate::store::{now_ms, save_config, save_peers, try_acquire_lan_lock, LanOwnerLock, OutboxItem};
 use crate::transport::{DirectLanTransport, Transport};
 use crate::types::{
-    BotCard, DeliveryStatus, DraftReplyResult, ExchangeDirection, ExchangeKind, LanConfig, LanEvent, LanExchange,
-    LanInviteView, LanSnapshot, PairRequestDirection, PairRequestView, PeerRecord, TriageStatus,
+    BotCard, DeliveryStatus, ExchangeDirection, ExchangeKind, LanConfig, LanEvent, LanExchange, LanInviteView,
+    LanMutationResult, LanSnapshot, PairRequestDirection, PairRequestView, PeerRecord, TriageStatus,
 };
 
 const PAIR_REQUEST_TTL_MS: u64 = 10 * 60 * 1000;
@@ -85,7 +85,7 @@ enum ServiceCmd {
     RedeemInvite { payload: String, code: Option<String>, reply: oneshot::Sender<Result<LanSnapshot, LanError>> },
     RequestPair { peer_id: String, addr: String, reply: oneshot::Sender<Result<PairRequestView, LanError>> },
     RespondPair { request_id: String, accept: bool, reply: oneshot::Sender<Result<LanSnapshot, LanError>> },
-    SendFile { peer_id: String, path: PathBuf, reply: oneshot::Sender<Result<LanExchange, LanError>> },
+    SendFile { peer_id: String, path: PathBuf, reply: oneshot::Sender<Result<LanMutationResult, LanError>> },
 }
 
 impl LanService {
@@ -260,8 +260,12 @@ impl LanService {
         )
     }
 
-    pub fn dismiss_exchange(&self, exchange_id: &str) -> Result<LanSnapshot, LanError> {
-        self.state.write().unwrap_or_else(|p| p.into_inner()).dismiss_exchange(exchange_id)
+    pub fn dismiss_exchange(
+        &self,
+        exchange_id: &str,
+        expected_generation: Option<u64>,
+    ) -> Result<LanMutationResult, LanError> {
+        self.state.write().unwrap_or_else(|p| p.into_inner()).dismiss_exchange(exchange_id, expected_generation)
     }
 
     pub fn update_profile(
@@ -414,10 +418,10 @@ impl LanService {
         text: String,
         project_id: Option<String>,
         reply_to_id: Option<String>,
-    ) -> Result<LanExchange, LanError> {
-        let exchange = self.queue_message(peer_id, kind, text, project_id, reply_to_id)?;
+    ) -> Result<LanMutationResult, LanError> {
+        let res = self.queue_message(peer_id, kind, text, project_id, reply_to_id)?;
         self.outbox_wake.notify_one();
-        Ok(exchange)
+        Ok(res)
     }
 
     pub async fn send_message_async(
@@ -427,22 +431,18 @@ impl LanService {
         text: String,
         project_id: Option<String>,
         reply_to_id: Option<String>,
-    ) -> Result<LanExchange, LanError> {
-        let exchange = self.queue_message(peer_id, kind, text, project_id, reply_to_id)?;
+    ) -> Result<LanMutationResult, LanError> {
+        let res = self.queue_message(peer_id, kind, text, project_id, reply_to_id)?;
         self.outbox_wake.notify_one();
-        Ok(exchange)
+        Ok(res)
     }
 
-    pub fn send_draft_reply(&self, exchange_id: &str, text: String) -> Result<DraftReplyResult, LanError> {
-        self.send_draft_reply_checked(exchange_id, text, None)
-    }
-
-    pub fn send_draft_reply_checked(
+    pub fn send_draft_reply(
         &self,
         exchange_id: &str,
         text: String,
         expected_generation: Option<u64>,
-    ) -> Result<DraftReplyResult, LanError> {
+    ) -> Result<LanMutationResult, LanError> {
         let res = self.state.write().unwrap_or_else(|p| p.into_inner()).send_draft_reply_tx(
             exchange_id,
             text,
@@ -452,7 +452,7 @@ impl LanService {
         Ok(res)
     }
 
-    pub fn send_file(&self, peer_id: &str, path: &Path) -> Result<LanExchange, LanError> {
+    pub fn send_file(&self, peer_id: &str, path: &Path) -> Result<LanMutationResult, LanError> {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
             .send(ServiceCmd::SendFile { peer_id: peer_id.to_string(), path: path.to_path_buf(), reply: tx })
@@ -460,7 +460,7 @@ impl LanService {
         rx.blocking_recv().map_err(|_| LanError::Transport("service stopped".into()))?
     }
 
-    pub async fn send_file_async(&self, peer_id: &str, path: &Path) -> Result<LanExchange, LanError> {
+    pub async fn send_file_async(&self, peer_id: &str, path: &Path) -> Result<LanMutationResult, LanError> {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
             .send(ServiceCmd::SendFile { peer_id: peer_id.to_string(), path: path.to_path_buf(), reply: tx })
@@ -488,7 +488,7 @@ impl LanService {
         text: String,
         project_id: Option<String>,
         reply_to_id: Option<String>,
-    ) -> Result<LanExchange, LanError> {
+    ) -> Result<LanMutationResult, LanError> {
         let mut st = self.state.write().unwrap_or_else(|p| p.into_inner());
         if !st.config.enabled {
             return Err(LanError::Disabled);
@@ -547,10 +547,10 @@ impl LanService {
             draft_reply: None,
             redaction_warnings: Vec::new(),
             triage_error: None,
+            triage_error_code: None,
             triage_generation: 0,
         };
-        st.enqueue_outbox(item, exchange.clone())?;
-        Ok(exchange)
+        st.enqueue_outbox(item, exchange)
     }
 }
 
@@ -815,7 +815,7 @@ async fn execute_redeem_invite(
         addrs: peer_addrs.clone(),
         manual_addrs: Vec::new(),
         learned_addrs: peer_addrs,
-        last_msg_ts_ms: 0,
+        last_learned_route_ts_ms: 0,
         paired_at: now,
         last_seen: now,
         online: true,
@@ -1007,7 +1007,7 @@ async fn execute_respond_pair(
             addrs: pending.view.addrs.clone(),
             manual_addrs: Vec::new(),
             learned_addrs: pending.view.addrs,
-            last_msg_ts_ms: 0,
+            last_learned_route_ts_ms: 0,
             paired_at: now,
             last_seen: now,
             online: true,
@@ -1030,7 +1030,7 @@ async fn execute_queue_file(
     outbox_wake: &Arc<Notify>,
     peer_id: &str,
     path: &Path,
-) -> Result<LanExchange, LanError> {
+) -> Result<LanMutationResult, LanError> {
     let max_bytes = state.read().unwrap_or_else(|p| p.into_inner()).options.max_file_bytes;
     let raw_name = path
         .file_name()
@@ -1108,9 +1108,10 @@ async fn execute_queue_file(
         draft_reply: None,
         redaction_warnings: Vec::new(),
         triage_error: None,
+        triage_error_code: None,
         triage_generation: 0,
     };
-    st.enqueue_outbox(item, exchange.clone())?;
+    let result = st.enqueue_outbox(item, exchange)?;
     outbox_wake.notify_one();
-    Ok(exchange)
+    Ok(result)
 }

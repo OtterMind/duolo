@@ -58,6 +58,9 @@ pub enum LanError {
     #[error("exchange {0} is already resolved")]
     ExchangeResolved(String),
 
+    #[error("exchange {0} changed since last read")]
+    ExchangeStaleGeneration(String),
+
     #[error("transport error: {0}")]
     Transport(String),
 
@@ -100,7 +103,29 @@ pub fn classify_delivery_error(err: &LanError) -> &'static str {
         | LanError::CryptoFailed(_)
         | LanError::ExchangeNotFound(_)
         | LanError::ExchangeResolved(_)
+        | LanError::ExchangeStaleGeneration(_)
         | LanError::Other(_) => "transport_error",
+    }
+}
+
+/// Returns `true` when an outbound delivery error is permanent and retrying would not help.
+pub fn is_non_retryable_delivery_error(err: &LanError) -> bool {
+    match err {
+        LanError::PeerRevoked(_)
+        | LanError::SignatureInvalid
+        | LanError::ChecksumMismatch
+        | LanError::FileTooLarge { .. }
+        | LanError::InvalidFileName(_)
+        | LanError::CryptoFailed(_) => true,
+        LanError::Io(io_err) => io_err.kind() == std::io::ErrorKind::NotFound,
+        LanError::Transport(msg) => {
+            msg.contains("[transfer_failed]")
+                || msg.contains("[bad_request]")
+                || msg.contains("[stale_envelope]")
+                || msg.contains("[replay_rejected]")
+                || msg.contains("[unknown_peer]")
+        }
+        _ => false,
     }
 }
 
@@ -127,5 +152,15 @@ mod tests {
         assert_eq!(classify_delivery_error(&LanError::Transport("read timeout from 127.0.0.1".into())), "timeout");
         assert_eq!(classify_delivery_error(&LanError::Transport("HTTP 400: bad".into())), "rejected");
         assert_eq!(classify_delivery_error(&LanError::Transport("broken".into())), "transport_error");
+    }
+
+    #[test]
+    fn is_non_retryable_delivery_error_distinguishes_permanent_and_transient() {
+        assert!(is_non_retryable_delivery_error(&LanError::FileTooLarge { size: 100, max: 50 }));
+        assert!(is_non_retryable_delivery_error(&LanError::ChecksumMismatch));
+        assert!(is_non_retryable_delivery_error(&LanError::InvalidFileName("bad".into())));
+        assert!(is_non_retryable_delivery_error(&LanError::Transport("HTTP 400 [transfer_failed]: bad frame".into())));
+        assert!(!is_non_retryable_delivery_error(&LanError::Transport("HTTP 408 [timeout]: slow".into())));
+        assert!(!is_non_retryable_delivery_error(&LanError::PeerUnreachable("offline".into())));
     }
 }

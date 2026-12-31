@@ -1820,12 +1820,12 @@ pub async fn lan_send_message(
     text: String,
     project_id: Option<String>,
     reply_to_id: Option<String>,
-) -> Res<duolo_host::lan::LanSnapshotView> {
+) -> Res<duolo_host::lan::LanMutationReceipt> {
     blocking(app, move |state| host::lan_send_message(&state.host, peer_id, kind, text, project_id, reply_to_id)).await
 }
 
 #[tauri::command]
-pub async fn lan_send_file(app: AppHandle, peer_id: String, path: String) -> Res<duolo_host::lan::LanSnapshotView> {
+pub async fn lan_send_file(app: AppHandle, peer_id: String, path: String) -> Res<duolo_host::lan::LanMutationReceipt> {
     blocking(app, move |state| host::lan_send_file(&state.host, peer_id, path)).await
 }
 
@@ -1839,13 +1839,18 @@ pub async fn lan_send_draft_reply(
     app: AppHandle,
     exchange_id: String,
     text: String,
-) -> Res<duolo_host::lan::LanSnapshotView> {
-    blocking(app, move |state| host::lan_send_draft_reply(&state.host, exchange_id, text)).await
+    expected_generation: Option<u64>,
+) -> Res<duolo_host::lan::LanMutationReceipt> {
+    blocking(app, move |state| host::lan_send_draft_reply(&state.host, exchange_id, text, expected_generation)).await
 }
 
 #[tauri::command]
-pub async fn lan_dismiss_exchange(app: AppHandle, exchange_id: String) -> Res<duolo_host::lan::LanSnapshotView> {
-    blocking(app, move |state| host::lan_dismiss_exchange(&state.host, exchange_id)).await
+pub async fn lan_dismiss_exchange(
+    app: AppHandle,
+    exchange_id: String,
+    expected_generation: Option<u64>,
+) -> Res<duolo_host::lan::LanMutationReceipt> {
+    blocking(app, move |state| host::lan_dismiss_exchange(&state.host, exchange_id, expected_generation)).await
 }
 
 /// 配好对的手机能不能打开这台电脑本机的网页。

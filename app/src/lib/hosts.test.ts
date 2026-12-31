@@ -307,4 +307,19 @@ it("sends what is typed for a remote task in order, one call at a time, and drop
   void type("c");
   await settled();
   expect(calls[5].args.data).toBe("c");
+
+  calls[5].end();
+  await settled();
+
+  // An agent that ended refuses what the mouse does on its last screen: what is typed into another one still goes.
+  const refused = [type("d"), type("e")].map((p) => p.then(() => "ok", () => "lost"));
+  const elsewhere = route("write", { task, agent: 1, data: "ls" })!;
+  await settled();
+  calls[6].end({ code: "agentNotRunning" });
+  expect(await Promise.all(refused)).toEqual(["lost", "lost"]);
+  await settled();
+  expect(calls[7].args).toMatchObject({ agent: 1, data: "ls" });
+  calls[7].end();
+  await elsewhere;
+  expect(calls).toHaveLength(8);
 });

@@ -12,6 +12,10 @@ icon_color = "#3b6cff"
 [install]
 default = "npm install -g zcode-app-cli@latest"
 npm = "zcode-app-cli"
+# ZCode's desktop app goes by the same name: `ZCode.exe` in the folder its Windows installer makes, and what its Linux
+# packages link /usr/bin/zcode to. Started as the CLI it prints nothing: it opens its window, or
+# hands over to the one open and exits with 0.
+namesakes = ["/ZCode/ZCode.exe", "/opt/ZCode/zcode"]
 
 [account]
 # `zcode login` asks which site (Z.AI or BigModel) and opens the browser.

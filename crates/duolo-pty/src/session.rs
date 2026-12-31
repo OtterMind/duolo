@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use duolo_core::proctree::{Members, ProcessTree};
+use duolo_core::UserError;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 
 use crate::detect::{classify, classify_spinning, shows_dialog, AgentState, Rules};
@@ -391,7 +392,7 @@ impl Session {
         let child = pair
             .slave
             .spawn_command(spec.command()?)
-            .map_err(|_| duolo_core::UserError::CommandNotFound { program: spec.program.clone() })?;
+            .map_err(|_| UserError::CommandNotFound { program: spec.program.clone() })?;
         // The child has its end; with ours closed too, reading ends when the program exits.
         drop(pair.slave);
         let pid = child.process_id();
@@ -415,7 +416,7 @@ impl Session {
     pub fn spawn_held(spec: SessionSpec, holder: &crate::holder::Holder, label: serde_json::Value) -> Result<Self> {
         duolo_core::paths::check_run_dir(&spec.cwd)?;
         if !spec.cwd.join(duolo_core::process::resolve(&spec.program)).is_file() {
-            return Err(duolo_core::UserError::CommandNotFound { program: spec.program }.into());
+            return Err(UserError::CommandNotFound { program: spec.program }.into());
         }
         let launch = spec.launch(label)?;
         let link = holder.link();
@@ -566,9 +567,21 @@ impl Session {
         drop(self);
     }
 
-    /// 把字节原样写给 Agent，例如按键编码。马上返回，Agent 暂时不读也不会卡住调用方。
+    /// Writes bytes to the agent as they are (a key's code, for example). Returns at once: an agent that isn't reading
+    /// doesn't block the caller. One that ended keeps its last screen, and a terminal showing that still sends what the
+    /// mouse and the focus do when the agent had asked for it: refused as not running, which is no fault of Duolo's.
     pub fn write(&mut self, bytes: &[u8]) -> Result<()> {
-        self.writer.send(bytes.to_vec()).context("the agent has exited")
+        self.check_running()?;
+        // Running, but its terminal failed: that is a fault, not an agent that ended.
+        self.writer.send(bytes.to_vec()).context("the terminal takes no more input")
+    }
+
+    /// Asks the process itself: the engine may not have noticed yet that it ended.
+    fn check_running(&mut self) -> Result<()> {
+        if self.process.is_none() || self.not_started() || self.poll_exit().is_some() {
+            return Err(UserError::AgentNotRunning.into());
+        }
+        Ok(())
     }
 
     /// Everything written so far has reached the terminal (a big paste waits there while the agent reads slowly).
@@ -617,7 +630,10 @@ impl Session {
             Some(Process::Held(..)) => {
                 let to = crate::holder::Resize { rows: size.rows, cols: size.cols };
                 let frame = crate::holder::json_frame(crate::holder::RESIZE, &to)?;
-                self.writer.frame(frame).context("the agent has exited")?;
+                if self.writer.frame(frame).is_err() {
+                    self.check_running()?;
+                    anyhow::bail!("the terminal takes no more input");
+                }
             }
             _ => {}
         }
@@ -1533,6 +1549,38 @@ mod tests {
         let expected = std::env::temp_dir().display().to_string();
         wait_until(|| s.with_screen(|scr| scr.contents().contains(expected.trim_end_matches('/'))));
         wait_until(|| s.poll_exit().is_some());
+    }
+
+    /// Its last screen stays, and what the mouse does there is still sent when it had asked for that.
+    #[test]
+    fn writing_to_one_that_ended_says_it_is_not_running() {
+        let refused = |result: Result<()>| {
+            let err = result.unwrap_err();
+            assert!(matches!(err.downcast_ref(), Some(UserError::AgentNotRunning)), "{err:#}");
+        };
+        let (program, args) = if cfg!(windows) { ("cmd", ["/c", "exit 0"]) } else { ("sh", ["-c", "exit 0"]) };
+        let mut session = Session::spawn(spec(program, &args)).unwrap();
+        wait_until(|| session.poll_exit().is_some());
+        refused(session.write(b"\x1b[<35;5;5M"));
+        refused(session.paste("text"));
+        // Its end not noticed yet.
+        (session.exit, session.ran) = (None, None);
+        refused(session.write(b"x"));
+        session.stop();
+        refused(session.write(b"x"));
+    }
+
+    /// One that runs while its terminal takes nothing more is a fault to hear of, not an agent that ended.
+    #[test]
+    fn a_failed_terminal_is_not_an_agent_that_ended() {
+        let (program, args) =
+            if cfg!(windows) { ("cmd", ["/c", "ping -n 60 127.0.0.1"]) } else { ("sh", ["-c", "sleep 60"]) };
+        let mut session = Session::spawn(spec(program, &args)).unwrap();
+        // As when the writer thread stopped at a failed write.
+        session.writer.sender = mpsc::channel().0;
+        let err = session.write(b"x").unwrap_err();
+        assert!(err.downcast_ref::<UserError>().is_none(), "{err:#}");
+        session.stop();
     }
 
     /// 在终端里启动真实的批处理文件（npm 装的 claude.cmd 就是），参数里的特殊字符不能变。

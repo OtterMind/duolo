@@ -267,9 +267,14 @@ async function runLane(lane: string) {
     } catch (error) {
       call.settle.forEach((s) => s.reject(error));
       if (call.cmd !== "write" && call.cmd !== "newline") continue;
-      // Keys that didn't arrive: the ones typed after them would mean something else without them.
-      const typed = (c: Waiting) => c.cmd === "write" || c.cmd === "newline";
-      while (waiting.length > 0 && typed(waiting[0])) waiting.shift()!.settle.forEach((s) => s.reject(error));
+      // Keys that didn't arrive: the ones typed after them would mean something else without them. Another agent's
+      // still go: the one that ended refuses what the mouse and the focus do on its last screen.
+      const { agent } = call.args;
+      const other = waiting.findIndex((c) => c.cmd !== "write" && c.cmd !== "newline");
+      const typed = waiting.splice(0, other < 0 ? waiting.length : other);
+      const lost = typed.filter((c) => c.args.agent === agent);
+      waiting.unshift(...typed.filter((c) => c.args.agent !== agent));
+      lost.forEach((c) => c.settle.forEach((s) => s.reject(error)));
     }
   }
   inOrder.delete(lane);

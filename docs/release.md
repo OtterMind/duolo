@@ -139,7 +139,8 @@ App 支持 iPad，商店页面除了 iPhone 截图还要有 13 寸 iPad 的截�
 应用的界面改了要跟着改：苹果要求图片和应用实际的样子一致。画好后用
 `node scripts/ci/app-store-screenshots.mjs --apply` 换到还没提交审核的那个版本上（不加 `--apply` 只查看，密钥和 `app-store.mjs` 的一样）。
 密钥只在 GitHub 上时，用 Actions → **App Store pictures** → Run workflow 做同样的事：它重新画图再上传，不勾 apply 只查看。
-iPhone Duo 的图苹果的接口还不收（4.6.1 版没有这个类型），要在 App Store Connect 网页上手动传 `duo-outer`、`duo-inner` 两个文件夹里的；
+iPhone Duo 的图苹果的接口还不收（4.6.1 版没有这个类型），要在 App Store Connect 网页上手动传。
+外屏和内屏的图在网页上是同一组，每种语言最多 10 张：传 `duo-inner` 的 9 张，再加 `duo-outer` 的 `04-tasks.png`（内屏没有这张）。
 苹果从 2027 年 4 月起要求有这两种图。
 要换图就在发布 Release 之前换：发布后 `app-store.mjs` 会直接送审，送审后不能再改图。上一个版本过审后才能在 App Store Connect 里加下一个版本。
 

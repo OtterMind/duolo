@@ -489,12 +489,13 @@ fn execute(
     Ok(output)
 }
 
-/// How a dialect pages: `LIMIT … OFFSET …`, or the standard's `OFFSET … ROWS FETCH NEXT … ROWS ONLY` (Oracle,
-/// SQL Server).
+/// How a dialect pages: `LIMIT … OFFSET …`, the standard's `OFFSET … ROWS FETCH NEXT … ROWS ONLY` (SQL Server,
+/// Db2), or `ROWNUM` around the statement (Oracle, whose 11g has no row-limiting clause).
 #[derive(Clone, Copy)]
 enum Paging {
     Limit,
     OffsetFetch,
+    Rownum,
 }
 
 /// Only plugin-owned metadata statements receive paging clauses. The lookahead row
@@ -529,6 +530,23 @@ fn statement(
     let sql = match paging {
         Paging::Limit => format!("{sql} LIMIT {} OFFSET {}", MAX_ROWS + 1, op.offset),
         Paging::OffsetFetch => format!("{sql} OFFSET {} ROWS FETCH NEXT {} ROWS ONLY", op.offset, MAX_ROWS + 1),
+        Paging::Rownum => {
+            let last = op.offset + MAX_ROWS as u32 + 1;
+            if op.offset == 0 {
+                format!("SELECT * FROM ({sql}) WHERE ROWNUM <= {last}")
+            } else {
+                // ROWNUM numbers only the rows of the query that selects them; the outer query selects the
+                // same columns by name, without the row number.
+                let listed = match op.table {
+                    None => r#""schema", "name", "type""#,
+                    Some(_) => r#""name", "type", "nullable", "pk""#,
+                };
+                format!(
+                    "SELECT {listed} FROM (SELECT t.*, ROWNUM AS \"__duolo_rn\" FROM ({sql}) t WHERE ROWNUM <= {last}) WHERE \"__duolo_rn\" > {}",
+                    op.offset
+                )
+            }
+        }
     };
     (sql, params)
 }
@@ -561,6 +579,38 @@ mod tests {
             Some(Refusal(duolo_core::tf("db.tlsFailed", &[("detail", &"not trusted")])))
         );
         assert_eq!(tls_refusal(&anyhow::anyhow!("Access denied")), None);
+    }
+
+    #[test]
+    fn oracle_pages_with_rownum() {
+        let mut op = Operation {
+            action: Action::Schema,
+            offset: 0,
+            cell: None,
+            search: String::new(),
+            table: None,
+            schema: None,
+            sql: String::new(),
+            params: vec![],
+        };
+        let (sql, _) = statement(&op, "TABLES", "COLUMNS", None, "P", Paging::Rownum);
+        assert_eq!(sql, format!("SELECT * FROM (TABLES ORDER BY 1, 2) WHERE ROWNUM <= {}", MAX_ROWS + 1));
+
+        op.offset = 200;
+        let (sql, _) = statement(&op, "TABLES", "COLUMNS", None, "P", Paging::Rownum);
+        assert_eq!(
+            sql,
+            format!(
+                "SELECT \"schema\", \"name\", \"type\" FROM (SELECT t.*, ROWNUM AS \"__duolo_rn\" FROM (TABLES ORDER BY 1, 2) t WHERE ROWNUM <= {}) WHERE \"__duolo_rn\" > 200",
+                200 + MAX_ROWS + 1
+            )
+        );
+
+        op.table = Some("ORDERS".into());
+        op.offset = 0;
+        let (sql, params) = statement(&op, "TABLES", "COLUMNS", None, "P", Paging::Rownum);
+        assert_eq!(sql, format!("SELECT * FROM (COLUMNS) WHERE ROWNUM <= {}", MAX_ROWS + 1));
+        assert_eq!(params, vec![Value::String("ORDERS".into())]);
     }
 
     #[test]

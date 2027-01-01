@@ -2,8 +2,8 @@ import DuoloKit
 import SwiftUI
 import UIKit
 
-// What the wide layout (an iPad's regular width, docs/mobile.md) adds to the pages: on a phone, and in a narrow window on an
-// iPad, none of it shows.
+// What the wide layout (the regular width of an iPad and of an open iPhone Duo, docs/mobile.md) adds to the pages: on a phone,
+// and in a narrow window on an iPad, none of it shows.
 
 extension EnvironmentValues {
     /// Brings the home screen's sidebar back; nil while it's shown, and where there is none (a narrow window).
@@ -51,9 +51,17 @@ extension View {
     }
 
     /// A page's top row makes room for the window's own buttons (close, minimize, full screen), which an iPad draws over the
-    /// top left corner of a window that isn't full screen. Nothing moves where they aren't.
-    @ViewBuilder func clearsWindowControls() -> some View {
-        if #available(iOS 26, *) { containerCornerOffset(.leading, sizeToFit: true) } else { self }
+    /// top left corner of a window that isn't full screen, and for the round corners of a screen with no status bar above
+    /// the page (iPhone Duo has it at the side). Nothing moves where there is neither.
+    func clearsWindowControls() -> some View { modifier(TopRow()) }
+
+    /// Where the fold of a screen that isn't lying flat (iPhone Duo) crosses the view from top to bottom, from its leading
+    /// edge; nil where there is none.
+    func onFoldChange(_ action: @escaping (CGFloat?) -> Void) -> some View {
+        onGeometryChange(for: CGFloat?.self) { view in
+            guard #available(iOS 27.1, *) else { return nil }
+            return view.reservedRegions(kind: .division).first { $0.isActive && $0.frame.height > $0.frame.width }?.frame.midX
+        } action: { action($0) }
     }
 
     /// Return on an attached keyboard in a field of several lines: held with `modifiers` it starts a new line, otherwise it
@@ -78,6 +86,21 @@ struct LinesField: View {
         TextField(label, text: $text, prompt: prompt.map { Text($0) }, axis: .vertical)
             .focused($focused)
             .onReturn(focused: $focused)
+    }
+}
+
+private struct TopRow: ViewModifier {
+    @State private var atEdge = false
+
+    func body(content: Content) -> some View {
+        clear(content)
+            .padding(.top, atEdge ? 14 : 0)
+            // A few points: some rows have padding of their own around this.
+            .onGeometryChange(for: Bool.self) { (0..<8).contains($0.frame(in: .global).minY) } action: { atEdge = $0 }
+    }
+
+    @ViewBuilder private func clear(_ content: Content) -> some View {
+        if #available(iOS 26, *) { content.containerCornerOffset(.leading, sizeToFit: true) } else { content }
     }
 }
 

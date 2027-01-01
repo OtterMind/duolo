@@ -23,7 +23,6 @@ struct TaskListView: View {
         var awaiting: String?
         /// The automations whose folded tasks are shown (`Fold.id`).
         var openFolds: Set<String> = []
-        var sheetOpen: Bool { answering != nil || addingProject }
     }
 
     @Environment(AppModel.self) private var model
